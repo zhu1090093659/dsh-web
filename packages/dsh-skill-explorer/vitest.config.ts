@@ -1,7 +1,11 @@
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
+import { DSH_DYNAMIC_CLIENT_ALIASES } from '../../shared/vitest-client-aliases.ts'
 
 export default defineConfig({
+  resolve: {
+    alias: DSH_DYNAMIC_CLIENT_ALIASES,
+  },
   plugins: [tsconfigPaths({
     projects: [
       './tsconfig.vitest.json',

@@ -26,7 +26,7 @@ vi.mock('@deepseek-ai/dsh-client-store', () => ({
   },
 }))
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => {
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
   const create = (React.createElement as (...args: unknown[]) => unknown).bind(React)
   return {
     Button: (props: Record<string, unknown>) =>

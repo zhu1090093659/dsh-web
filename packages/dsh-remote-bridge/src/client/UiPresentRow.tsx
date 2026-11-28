@@ -17,7 +17,7 @@
  * a theme that cannot be read costs the injected variables, never the card.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   CARD_DEFAULT_HEIGHT,
   FRAME_HEIGHT_CHANNEL,

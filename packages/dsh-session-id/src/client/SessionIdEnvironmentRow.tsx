@@ -6,8 +6,8 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { CheckIcon, CopyIcon, SessionIdIcon } from './icons.tsx'
 import { SESSION_ID_PART_COPY, SESSION_ID_PART_ENV_ROW, SESSION_ID_PLUGIN_ATTR } from './semantic.ts'
 import css from './session-id.module.css'

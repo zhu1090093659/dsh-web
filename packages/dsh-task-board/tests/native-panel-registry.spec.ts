@@ -11,7 +11,7 @@
  * the GUI.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { registerTaskBoardPanel } from '../src/client/native-panel.tsx'
 import type { BoardController, ControllerSnapshot } from '../src/core/controller.ts'
 

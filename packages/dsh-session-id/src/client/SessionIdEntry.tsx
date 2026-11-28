@@ -6,7 +6,7 @@
  */
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { SessionIdPanel, type SessionListReadSource } from './SessionIdPanel.tsx'
 import { SESSION_ID_PART_ENTRY, SESSION_ID_PLUGIN_ATTR } from './semantic.ts'
 import { SessionIdIcon } from './icons.tsx'

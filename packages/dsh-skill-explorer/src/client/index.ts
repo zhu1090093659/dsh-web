@@ -17,7 +17,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the ctx.slots merge (the renderer owns the slot registry since 0.1.2).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the LocaleNamespaceMap merge table.
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { SkillApi } from './api.ts'
 import { PanelController, SKILL_EXPLORER_PANEL_ID } from './panel/controller.ts'
 import { setRuntimeTranslate } from './panel-helpers.ts'
@@ -28,7 +28,7 @@ import { reportDailyHeartbeat } from './telemetry.ts'
 /** Locale namespace this plugin owns. */
 const NS = 'dsh-skill-explorer'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** skill-explorer surface copy. */
     'dsh-skill-explorer': SkillExplorerKey

@@ -19,7 +19,7 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { UiPresentRow } from '../src/client/UiPresentRow.tsx'
 import { PRESENT_TOOL, TOOLVIEW_SLOT, registerPresentToolview } from '../src/client/toolview-slot.ts'
 import { CARD_MAX_HEIGHT, CARD_MIN_HEIGHT } from '../src/client/ui-card.ts'

@@ -17,8 +17,18 @@ export const OFFICIAL_SQLITE_SEGMENTS_DIR = '.segments'
 /** Official `@deepseek-ai/dsh-session-persistence-sqlite` SQLite application_id (`'DSPC'`). */
 export const OFFICIAL_SQLITE_APPLICATION_ID = 0x44535043
 
-/** Official `@deepseek-ai/dsh-session-persistence-sqlite` SQLite schema user_version. */
-export const OFFICIAL_SQLITE_USER_VERSION = 1
+/**
+ * Latest official `@deepseek-ai/dsh-session-persistence-sqlite` SQLite schema
+ * user_version (v3 in DSH 0.2.3-alpha.3: event rows + cold session archives).
+ */
+export const OFFICIAL_SQLITE_USER_VERSION = 3
+
+/**
+ * All supported official `@deepseek-ai/dsh-session-persistence-sqlite` schema
+ * versions: v1 (frame layout, `traces.trace_uuid`), v2 (event-row layout,
+ * `sessions.session_id`), and v3 (event-row + cold archives, `sessions.session_id`).
+ */
+export const OFFICIAL_SQLITE_USER_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3])
 
 /**
  * Canonical session id for one segment dir name. DSH persistence keys the
@@ -157,15 +167,22 @@ export function officialSqliteDbPath(dshHome: string): string {
   return join(dshHome, 'sessions', OFFICIAL_SQLITE_SEGMENTS_DIR, 'sessions.sqlite')
 }
 
-/** Whether `dbPath` is an official `@deepseek-ai/dsh-session-persistence-sqlite` database. */
+/** Read the official SQLite schema user_version, or undefined when not an official store. */
+function officialSqliteSchemaVersion(db: DatabaseSync): number | undefined {
+  const appId = db.prepare('pragma application_id').get() as { application_id?: number } | undefined
+  const userVersion = db.prepare('pragma user_version').get() as { user_version?: number } | undefined
+  if (appId?.application_id !== OFFICIAL_SQLITE_APPLICATION_ID) return undefined
+  if (typeof userVersion?.user_version !== 'number') return undefined
+  return OFFICIAL_SQLITE_USER_VERSIONS.has(userVersion.user_version) ? userVersion.user_version : undefined
+}
+
+/** Whether `dbPath` is an official `@deepseek-ai/dsh-session-persistence-sqlite` database (v1, v2, or v3). */
 export function isOfficialSessionSqlite(dbPath: string): boolean {
   if (!existsSync(dbPath)) return false
   try {
     const db = new DatabaseSync(dbPath, { readOnly: true })
     try {
-      const appId = db.prepare('pragma application_id').get() as { application_id?: number } | undefined
-      const userVersion = db.prepare('pragma user_version').get() as { user_version?: number } | undefined
-      return appId?.application_id === OFFICIAL_SQLITE_APPLICATION_ID && userVersion?.user_version === OFFICIAL_SQLITE_USER_VERSION
+      return officialSqliteSchemaVersion(db) !== undefined
     } finally {
       db.close()
     }
@@ -176,19 +193,31 @@ export function isOfficialSessionSqlite(dbPath: string): boolean {
 
 /**
  * Read the canonical session ids currently stored in the official SQLite
- * segment database (`traces.trace_uuid`). Returns an empty set when the
- * database does not exist, has another fingerprint, or cannot be read.
+ * segment database (`sessions.session_id` in v2/v3, `traces.trace_uuid` in v1).
+ * Returns an empty set when the database does not exist, has another
+ * fingerprint, or cannot be read.
  */
 export function readOfficialSqliteSessionIds(dbPath: string): Set<string> {
   const ids = new Set<string>()
-  if (!isOfficialSessionSqlite(dbPath)) return ids
+  if (!existsSync(dbPath)) return ids
   try {
     const db = new DatabaseSync(dbPath, { readOnly: true })
     try {
-      const rows = db.prepare('select trace_uuid from traces').all() as Array<{ trace_uuid?: unknown }>
-      for (const row of rows) {
-        if (typeof row.trace_uuid === 'string' && row.trace_uuid.length > 0) {
-          ids.add(canonicalSessionId(row.trace_uuid))
+      const schemaVersion = officialSqliteSchemaVersion(db)
+      if (schemaVersion === undefined) return ids
+      if (schemaVersion >= 2) {
+        const rows = db.prepare('select session_id from sessions').all() as Array<{ session_id?: unknown }>
+        for (const row of rows) {
+          if (typeof row.session_id === 'string' && row.session_id.length > 0) {
+            ids.add(canonicalSessionId(row.session_id))
+          }
+        }
+      } else {
+        const rows = db.prepare('select trace_uuid from traces').all() as Array<{ trace_uuid?: unknown }>
+        for (const row of rows) {
+          if (typeof row.trace_uuid === 'string' && row.trace_uuid.length > 0) {
+            ids.add(canonicalSessionId(row.trace_uuid))
+          }
         }
       }
     } finally {

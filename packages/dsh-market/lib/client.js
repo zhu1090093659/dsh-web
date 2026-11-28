@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 		let react = require("react");
-		let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+		let _deepseek_ai_dsh_client_ui_primitives_client = require("@deepseek-ai/dsh-client-ui-primitives/client");
 		let react_jsx_runtime = require("react/jsx-runtime");
 		let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 		//#region src/client/turnstile.ts
@@ -2064,7 +2064,7 @@ window.__ModuleLoader__.load({
 						}) : failed ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
 							className: market_module_css_default.empty,
 							role: "status",
-							children: [t("empty"), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							children: [t("empty"), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 								className: market_module_css_default.retry,
 								onClick: () => {
 									setLoadAttempt((value) => value + 1);
@@ -2242,7 +2242,7 @@ window.__ModuleLoader__.load({
 							children: t("remote.note")
 						}) : null
 					]
-				}) : null, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Modal, {
+				}) : null, /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Modal, {
 					title: conflict ? t("conflict.title") : "",
 					open: conflict !== null,
 					onClose: () => {
@@ -2251,14 +2251,14 @@ window.__ModuleLoader__.load({
 					closeLabel: t("cancel"),
 					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", { children: t("conflict.text", { dest: conflict?.dest ?? "" }) }), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: market_module_css_default.modalActions,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 							onClick: () => {
 								const target = conflict;
 								setConflict(null);
 								if (target) installAssetKind(target.kind, target.id, true);
 							},
 							children: t("replace")
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives_client.Button, {
 							onClick: () => {
 								setConflict(null);
 							},

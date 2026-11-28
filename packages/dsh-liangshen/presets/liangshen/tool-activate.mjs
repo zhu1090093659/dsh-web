@@ -67,14 +67,51 @@ export function apply(ctx, config) {
     DEFAULT_IDLE_RECLAIM_STEPS,
   )
 
+  const scopedToolsOf = (agent) => {
+    const agentCtx = agent?.ctx
+    if (agentCtx === undefined || agentCtx === null) return undefined
+    if (typeof agentCtx.get === 'function') {
+      const bound = agentCtx.get('tools')
+      if (bound !== undefined) return bound
+    }
+    try {
+      return agentCtx.tools
+    } catch {
+      return undefined
+    }
+  }
+
   /**
-   * Read the session's visible tool schemas from the public API, tolerating
-   * test stubs that only provide sdkSchemas.
+   * Read the session's visible tool schemas from the public API.
+   * Supports 0.2.3-alpha.3 `tools.getAll(agent)` (falling back to unscoped
+   * `tools.getAll()` when a PTC root collapses scoped reads to `run_code`),
+   * and tolerates legacy `schemas` / `sdkSchemas` test stubs.
    */
   const schemasFor = (agent) => {
-    const candidates = [agent?.ctx?.tools, ctx.tools, ctx.get('tools')]
+    const candidates = [scopedToolsOf(agent), ctx.tools, ctx.get('tools')]
     for (const tools of candidates) {
       if (tools === undefined) continue
+      if (typeof tools?.getAll === 'function') {
+        try {
+          const scoped = tools.getAll(agent)
+          if (Array.isArray(scoped)) {
+            const nonTransport = scoped.filter(entry => entry?.name && entry.name !== 'run_code')
+            if (nonTransport.length > 0) return nonTransport
+            // Under a 0.2.3-alpha.3 PTC root registry, scoped getAll(agent)
+            // returns only [run_code]; the unscoped root stays native and holds
+            // the global/plugin/MCP registrations that paging covers.
+            if (scoped.some(entry => entry?.name === 'run_code')) {
+              const globalEntries = tools.getAll()
+              if (Array.isArray(globalEntries)) {
+                return globalEntries.filter(entry => entry?.name && entry.name !== 'run_code')
+              }
+            }
+            return []
+          }
+        } catch {
+          // A hostile or unavailable projection falls through to the next source.
+        }
+      }
       for (const method of ['schemas', 'sdkSchemas']) {
         if (typeof tools?.[method] !== 'function') continue
         try {

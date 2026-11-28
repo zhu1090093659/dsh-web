@@ -11,7 +11,7 @@
  * of in the GUI.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SkillApi } from '../src/client/api.ts'
 import { registerSkillExplorerPanel } from '../src/client/native-panel.tsx'
 import { PanelController } from '../src/client/panel/controller.ts'

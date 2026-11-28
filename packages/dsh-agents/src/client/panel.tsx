@@ -21,7 +21,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // The renderer package is what merges `slots` onto the cordis Context; the
 // slots package itself only owns the registry types.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { AgentsPage } from './AgentsPage.tsx'

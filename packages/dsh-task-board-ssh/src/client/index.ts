@@ -24,7 +24,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the renderer's Context merge (ctx.slots) and uiRenderer.
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { SshSettingsCardController, SshSettingsSection, type SshSettings } from './ssh/settings-section.tsx'
 import { installSshClientHalf, type ExtensionEnabledSource } from './ssh/extension.ts'
 import { en, setRuntimeTranslate, zh, type TaskBoardSshKey } from './locales.ts'
@@ -55,7 +55,7 @@ interface SettingsFormBinder {
   bind<T>(spec: { namespace: string }): ConfigForm<T>
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Provider task-detail section; the board declares and renders it. */
     'task-board.detail.section': { kind: 'list'; scope: 'root'; owner: import('./seat-props.ts').SshDetailSectionProps }

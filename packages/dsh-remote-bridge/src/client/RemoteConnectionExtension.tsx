@@ -10,8 +10,8 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-remote-connection/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { PairPanel, type PairCopyState, type PairPanelState } from './PairPanel.tsx'
 import type { PairTokenOutcome } from './pair-token.ts'
 import { PLUGIN_ATTR } from './semantic.ts'

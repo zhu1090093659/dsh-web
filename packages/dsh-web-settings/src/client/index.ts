@@ -21,7 +21,7 @@ export type { WebExtensionsSectionProps } from './WebExtensionsSection.tsx'
 export { WEB_EXTENSIONS_SECTION_ID, WEB_EXTENSIONS_SLOT, WebUiExtensions } from './web-ui-extensions.ts'
 export type { WebUiExtensionsFace } from './web-ui-extensions.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     'web-ui-plugins': WebUIPluginsKey
   }

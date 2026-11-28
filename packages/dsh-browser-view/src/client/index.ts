@@ -50,7 +50,7 @@ import { BROWSER_VIEW_CONFIG_KEYS, BrowserViewConfig } from './config.tsx'
 import { bindBrowserViewSettingsForm, BrowserViewSettingsCard, BrowserViewSettingsCardController } from './BrowserViewSettingsCard.tsx'
 import { installPluginCard } from './plugin-card-seat.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Browser-view surface copy. */
     'browser-view': BrowserViewKey

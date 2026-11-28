@@ -22,7 +22,7 @@ import { SessionIdEnvironmentRow } from './SessionIdEnvironmentRow.tsx'
 import { en, zh, type SessionIdKey } from './locales.ts'
 import { reportDailyHeartbeat } from './telemetry.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Session-id surface copy. */
     'session-id': SessionIdKey

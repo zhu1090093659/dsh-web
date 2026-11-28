@@ -183,6 +183,26 @@ export function liveServiceRoutes(service) {
 }
 
 /**
+ * Resolve the optional live default child route (`subagentModelSelection.defaultRoute()`,
+ * added in DSH 0.2.3-alpha.3 #9373). Returns `{ provider, model }` when a valid
+ * default route is configured, or undefined when absent / unsupported / throwing.
+ * @param service - Optional `ctx.get('subagentModelSelection')` service instance.
+ */
+export function liveServiceDefaultRoute(service) {
+  if (typeof service?.defaultRoute !== 'function') return undefined
+  let raw
+  try {
+    raw = service.defaultRoute()
+  } catch {
+    return undefined
+  }
+  const route = asRecord(raw)
+  const provider = asString(route?.['provider'])
+  const model = asString(route?.['model'])
+  return provider !== undefined && model !== undefined ? { provider, model } : undefined
+}
+
+/**
  * Resolve the allowlist a delegation from this agent must respect: the agent's
  * own recorded policy, else the nearest ancestor Session that recorded one.
  *
@@ -260,18 +280,48 @@ export function delegationModeOf(toolName, explicitToolNames, inheritToolNames) 
   return undefined
 }
 
+/** Read whether one tool definition declares `provider` or `model` parameter fields. */
+function definitionDeclaresRouteFields(definition) {
+  const parameters = asRecord(definition?.parameters)
+  if (parameters === undefined) return undefined
+  const properties = asRecord(parameters['properties'])
+  if (properties !== undefined) {
+    return properties['provider'] !== undefined || properties['model'] !== undefined
+  }
+  return parameters['provider'] !== undefined || parameters['model'] !== undefined
+}
+
 /**
- * Ask the tool registry whether one delegation tool currently declares the
- * route fields. The answer is read per call: an HMR replacement or a preset
+ * Ask the tool execution or registry whether one delegation tool currently declares
+ * the route fields. The answer is read per call: an HMR replacement or a preset
  * change can remount the tool, and a stale answer would put the guard back on
  * the branch no call can satisfy.
+ *
+ * In DSH 0.2.3-alpha.3+ (`tool-registry-roots`), `tools.definitions()` was removed
+ * and every `ToolExecution` carries its resolved `definition` directly (including
+ * nested PTC calls); fall back to `tools.get(toolName, agent)` and finally legacy
+ * `tools.definitions(agent)` for older Hosts and test stubs.
  * @param tools - Tool registry from the Host context.
  * @param agent - Calling agent, whose scope selects the visible definitions.
  * @param toolName - Tool being dispatched.
+ * @param executionDefinition - Resolved `ToolExecution.definition` when available.
  * @returns whether the tool declares a route field, or undefined when the
  *   registry cannot answer (which keeps the configured mode in charge).
  */
-export function routeParameterProbe(tools, agent, toolName) {
+export function routeParameterProbe(tools, agent, toolName, executionDefinition) {
+  if (executionDefinition !== undefined) {
+    const fromExec = definitionDeclaresRouteFields(executionDefinition)
+    if (fromExec !== undefined) return fromExec
+  }
+  if (typeof tools?.get === 'function') {
+    try {
+      const definition = tools.get(toolName, agent)
+      const fromGet = definitionDeclaresRouteFields(definition)
+      if (fromGet !== undefined) return fromGet
+    } catch {
+      // Fall through to legacy probe when root lookup throws.
+    }
+  }
   if (typeof tools?.definitions !== 'function') return undefined
   let definitions
   try {
@@ -280,9 +330,7 @@ export function routeParameterProbe(tools, agent, toolName) {
     return undefined
   }
   const definition = (Array.isArray(definitions) ? definitions : []).find(entry => entry?.name === toolName)
-  const parameters = asRecord(definition?.parameters)
-  if (parameters === undefined) return undefined
-  return parameters['provider'] !== undefined || parameters['model'] !== undefined
+  return definitionDeclaresRouteFields(definition)
 }
 
 /** Denial reason for a delegation that named a route on an inherit-only tool. */
@@ -384,7 +432,20 @@ export function delegationDenialReason(input) {
     // child would inherit. Only the COMPLETE pair falls through.
     if (!complete) return inheritedRouteDenial(agent, toolName, allowed)
   }
-  if (!complete) return missingPairReason(toolName, named, inheritedRouteOf(agent), allowed)
+  if (!complete) {
+    // DSH 0.2.3-alpha.3 (#9373): when the operator configured a default child
+    // model on the Plugins page (`subagentModelSelection.defaultRoute()`), a
+    // call that omits both `provider` and `model` runs on that default route
+    // instead of inheriting the parent route. Allow it whenever that configured
+    // default route is itself authorized by the active allowlist.
+    if (named.provider === undefined && named.model === undefined) {
+      const defaultRoute = liveServiceDefaultRoute(liveService)
+      if (defaultRoute !== undefined && routesInclude(allowed, defaultRoute.provider, defaultRoute.model)) {
+        return undefined
+      }
+    }
+    return missingPairReason(toolName, named, inheritedRouteOf(agent), allowed)
+  }
   if (!routesInclude(allowed, named.provider, named.model)) {
     return unauthorizedReason(toolName, named.provider, named.model, allowed)
   }
@@ -413,7 +474,7 @@ export function installSubagentRoutes(ctx, config = {}) {
     getModelSelection,
     explicitToolNames,
     inheritToolNames,
-    probe: (agent, toolName) => routeParameterProbe(tools, agent, toolName),
+    probe: (agent, toolName) => routeParameterProbe(tools, agent, toolName, execution?.definition),
   }))
 }
 

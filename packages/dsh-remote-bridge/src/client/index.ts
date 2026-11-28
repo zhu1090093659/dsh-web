@@ -28,14 +28,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 // Type-only: pulls the official remote-connection SlotMap merge ('settings.remoteConnection.extensions').
 import type {} from '@deepseek-ai/dsh-client-remote-connection/client'
-import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { PairEntry } from './PairEntry.tsx'
 import { RemoteConnectionExtension } from './RemoteConnectionExtension.tsx'
 import { readPairToken } from './pair-token.ts'
 import { registerPresentToolview } from './toolview-slot.ts'
 import { en, zh, type RemoteBridgeKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Protocol v1 pairing panel copy. */
     'remote-bridge': RemoteBridgeKey

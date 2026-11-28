@@ -199,9 +199,11 @@ describe('the built-in switch', () => {
     fireEvent.click(switches()[0] as HTMLElement)
 
     // Then the manager was asked to disable exactly that entry, and the group re-read the Loader
-    await waitFor(() => { expect(switches()[0]?.getAttribute('aria-checked')).toBe('false') })
+    await waitFor(() => {
+      expect(under.reads()).toBe(2)
+      expect(switches()[0]?.getAttribute('aria-checked')).toBe('false')
+    })
     expect(under.calls).toEqual([{ entryId: 'computer-use', enabled: false }])
-    expect(under.reads()).toBe(2)
   })
 
   it('user sees the switch come back and the code named when the manager refuses', async () => {

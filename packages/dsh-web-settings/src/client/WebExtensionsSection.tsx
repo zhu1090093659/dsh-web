@@ -10,7 +10,7 @@
  */
 
 import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
-import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WebUiExtensions } from './web-ui-extensions.ts'
 import { SegmentGroup } from './SegmentGroup.tsx'
 import cardCss from './settings-card.module.css'

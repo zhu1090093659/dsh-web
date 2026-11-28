@@ -17,7 +17,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PluginBatchUpdateResult, PluginUpdateItem, RestartMode, RestartPlanWire } from '../core/protocol.ts'
 import { applicableUpdates, ignoredUpdates, thirdPartyUpdates, unignoredUpdates, type IgnoredPluginUpdate } from '../core/updates.ts'
 import { displayMinimumVersion } from '../core/version.ts'

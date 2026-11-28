@@ -58,12 +58,14 @@ html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] {
 /* 输入座自身（strip / composerStack）保留官方 token 底色（近不透明），
    只为最外层的 dock 做透明，让输入卡稳定浮在列面上。 */
 html[data-dsh-skin="war-thunder"] [data-dsh-surface="composer"] > div,
-html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] > * > * {
+html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] > *:not([data-slot-item]) > *,
+html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] > [data-slot-item] > * > * {
   background: transparent;
 }
 
 html[data-dsh-skin="war-thunder"] body[data-ds-dark-theme] [data-dsh-surface="composer"] > div,
-html[data-dsh-skin="war-thunder"] body[data-ds-dark-theme] [data-slot="conversation.input.dock"] > * > * {
+html[data-dsh-skin="war-thunder"] body[data-ds-dark-theme] [data-slot="conversation.input.dock"] > *:not([data-slot-item]) > *,
+html[data-dsh-skin="war-thunder"] body[data-ds-dark-theme] [data-slot="conversation.input.dock"] > [data-slot-item] > * > * {
   background: transparent;
 }
 
@@ -178,7 +180,8 @@ html[data-dsh-skin="war-thunder"] [data-pane="sidebar"] > div > div,
 html[data-dsh-skin="war-thunder"] [data-pane="conversation"] > div > div,
 html[data-dsh-skin="war-thunder"] [data-pane="details"] > div > div,
 html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"],
-html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] > *,
+html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] > *:not([data-slot-item]),
+html[data-dsh-skin="war-thunder"] [data-slot="conversation.input.dock"] > [data-slot-item] > *,
 html[data-dsh-skin="war-thunder"] [role="dialog"] {
   transition: background-color 0.4s ease, background 0.4s ease;
 }

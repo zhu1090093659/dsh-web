@@ -13,7 +13,7 @@
  * can be driven by a test without patching a module.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { PairPanel, type PairCopyState, type PairPanelState } from './PairPanel.tsx'
 import type { PairTokenOutcome } from './pair-token.ts'
 import { PART_ENTRY, PLUGIN_ATTR } from './semantic.ts'

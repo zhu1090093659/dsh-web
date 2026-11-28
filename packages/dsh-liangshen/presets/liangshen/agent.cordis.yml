@@ -10,7 +10,7 @@
 # the roster on the wire, and `'ptc'` collapses the wire to the single
 # `run_code` transport with every other tool reached from inside the program
 # through the generated SDK. The settings overlay turns that key into the
-# `tool-executor-ptc` row below, which is what actually decides the wire:
+# `tool-registry-ptc` row below, which is what actually decides the wire:
 # 0.2.2 retired `agent.ctx.tools.presentAs`, so no plugin declares it per
 # scope any more, and a deployment with no code runtime keeps the native
 # surface. The retired anchor-turn staging is gone: the legacy `anchorTools`
@@ -218,8 +218,8 @@
 # ── the wire ────────────────────────────────────────────────────────────────
 #
 # `presentation` on the `tool-catalog` row above IS the wire, because the
-# settings overlay turns it into the `tool-executor-ptc` row below: a mounted
-# ptc executor collapses the wire to the single `run_code` transport, and the
+# settings overlay turns it into the `tool-registry-ptc` row below: a mounted
+# ptc root registry collapses the wire to the single `run_code` transport, and the
 # `native` value disables that row so the roster is what the request carries.
 # The catalog reads the same fact back (a `ptc` setting plus a mounted
 # runtime) because no reader can observe the collapse itself: the ptc
@@ -577,8 +577,8 @@
     fetch: false
     searchTimeoutMs: 60000
 
-# PTC execution is an agent-scoped plugin in this cohort, and this row IS the
+# PTC execution is an agent-scoped root registry in 0.2.3-alpha.3+, and this row IS the
 # presentation: the settings overlay disables it for the native presentation.
-# Without that executor the wire has no `run_code` to carry a program.
-- id: tool-executor-ptc
-  name: '@deepseek-ai/dsh-tool-executor-ptc'
+# Without that root registry the wire has no `run_code` to carry a program.
+- id: tool-registry-ptc
+  name: '@deepseek-ai/dsh-tool-registry-ptc'

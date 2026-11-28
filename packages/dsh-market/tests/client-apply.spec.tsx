@@ -13,7 +13,7 @@ vi.mock('../src/client/plugin-manager-bridge.ts', () => ({
   bridgePluginManager: () => {},
 }))
 
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   Button: (_props: Record<string, unknown>) => null,
   Modal: (_props: Record<string, unknown>) => null,
 }))

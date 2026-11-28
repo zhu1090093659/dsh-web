@@ -13,7 +13,7 @@ import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   MarketCardController,
   MarketSection,
@@ -56,7 +56,7 @@ const AGGREGATE_ENTRY_ID = 'web-ui-market'
 /** Profile entry ids this package's patch rows carry, most likely first. */
 const MARKET_ENTRY_IDS: readonly string[] = [AGGREGATE_ENTRY_ID, 'ui-market', MARKET_NS]
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Market card copy. */
     'dsh-web-ui-market': MarketKey

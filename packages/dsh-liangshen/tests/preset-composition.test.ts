@@ -129,7 +129,7 @@ describe('liangshen preset composition', () => {
     expect(row('tool-catalog')).toContain("presentation: 'ptc'")
     expect(row('tool-catalog')).not.toContain('ptcPresentation')
     expect(row('tool-catalog')).not.toContain('anchorTools')
-    expect(row('tool-executor-ptc')).toContain("name: '@deepseek-ai/dsh-tool-executor-ptc'")
+    expect(row('tool-registry-ptc')).toContain("name: '@deepseek-ai/dsh-tool-registry-ptc'")
   })
 
   it('operator gets the shipped paging default entry by entry, on every row that pages from it', () => {

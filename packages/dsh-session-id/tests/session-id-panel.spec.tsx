@@ -10,7 +10,7 @@ import { zh, type SessionIdKey } from '../src/client/locales.ts'
 // The npm SDK's client half is a closure-factory bundle for the GUI's
 // __ModuleLoader__ (not importable under vitest); stub the one value member
 // the panel uses so copy clicks resolve deterministically.
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   writeClipboard: vi.fn(async () => true),
 }))
 
@@ -115,7 +115,7 @@ describe('SessionIdPanel', () => {
 
   it('copies the row id to the clipboard when the copy button is clicked', async () => {
     // The top-level mock keeps this import binding the stubbed writeClipboard.
-    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives/client')
     const spy = vi.mocked(primitives.writeClipboard)
 
     const list = sourceOf(makeList([
@@ -132,7 +132,7 @@ describe('SessionIdPanel', () => {
   })
 
   it('shows an actionable failed state when the clipboard write fails', async () => {
-    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives/client')
     vi.mocked(primitives.writeClipboard).mockResolvedValueOnce(false)
 
     const list = sourceOf(makeList([
@@ -232,7 +232,7 @@ describe('SessionIdPanel', () => {
   })
 
   it('flips to the failed state when writeClipboard rejects', async () => {
-    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives/client')
     vi.mocked(primitives.writeClipboard).mockRejectedValueOnce(new Error('clipboard unavailable'))
 
     const list = sourceOf(makeList([
@@ -249,7 +249,7 @@ describe('SessionIdPanel', () => {
   })
 
   it('keeps a single pending status-reset timer across rapid repeated copies', async () => {
-    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives/client')
     vi.mocked(primitives.writeClipboard).mockResolvedValue(true)
     vi.useFakeTimers()
 
@@ -279,7 +279,7 @@ describe('SessionIdPanel', () => {
   })
 
   it('clears the pending status-reset timer when the row unmounts', async () => {
-    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = await import('@deepseek-ai/dsh-client-ui-primitives/client')
     vi.mocked(primitives.writeClipboard).mockResolvedValue(true)
     vi.useFakeTimers()
 

@@ -587,7 +587,7 @@ export function applyPresetOverrides(
   const table = overrideTargets(overrides)
   return rows.map((row) => {
     const id = (row as CompositionRow).id
-    if (id === 'tool-executor-ptc' && overrides.presentation !== undefined) {
+    if ((id === 'tool-registry-ptc' || id === 'tool-executor-ptc') && overrides.presentation !== undefined) {
       return { ...row, disabled: overrides.presentation !== 'ptc' }
     }
     const target = table.find(([targetId]) => targetId === id)

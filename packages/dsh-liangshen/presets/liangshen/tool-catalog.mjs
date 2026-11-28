@@ -11,8 +11,8 @@
  *   generated SDK.
  *
  * The preset composition is what actually selects it: `src/composition.ts`
- * enables or disables the `tool-executor-ptc` row from the same setting, and
- * that row is what installs the executor whose `describe()` decides the wire
+ * enables or disables the `tool-registry-ptc` row from the same setting, and
+ * that row is what installs the root registry whose entries decide the wire
  * (0.2.2 retired `ctx.tools.presentAs`, the old per-scope declaration, so this
  * plugin no longer declares anything). A deployment with no code runtime keeps
  * the native surface, and the catalog says so. There is no turn-boundary
@@ -649,6 +649,120 @@ function stateCatalogText(state) {
   return state.text
 }
 
+/**
+ * Parse tool bindings rendered by `@deepseek-ai/dsh-tool-registry-ptc` into
+ * the `tools:sdk` system-prompt section (`interface ToolArgsMap { ... }`).
+ *
+ * Under DSH 0.2.3-alpha.3+ (`tool-registry-roots`), `ctx.tools.getAll(agent)`
+ * returns only `[run_code]` when a PTC root registry is active, while
+ * `PtcToolRegistry.renderSdk(toolStep)` deterministically emits every bound
+ * tool's JSDoc summary and argument signature in `interface ToolArgsMap`.
+ * Parsing that block reconstructs `{ name, description, parameters }` without
+ * reaching into private registry internals.
+ * @param sdkText - Rendered `tools:sdk` section text.
+ * @returns parsed tool entries (excluding `run_code`), or undefined when no
+ *   `ToolArgsMap` block is present.
+ */
+export function parseToolsSdkSurface(sdkText) {
+  if (typeof sdkText !== 'string') return undefined
+  const startMatch = /^interface ToolArgsMap \{/m.exec(sdkText)
+  if (startMatch === null) return undefined
+  const bodyStart = startMatch.index + startMatch[0].length
+  const rest = sdkText.slice(bodyStart)
+  const lines = rest.split(/\r?\n/)
+  const entries = []
+  let pendingDoc = ''
+  let current = undefined
+
+  const unquoteKey = (bare, quoted) => {
+    if (bare !== undefined) return bare
+    try {
+      return JSON.parse(`"${quoted}"`)
+    } catch {
+      return quoted
+    }
+  }
+
+  /** Map a single-line TS type emitted by `jsonSchemaToTs` back to a compact JSON-Schema node. */
+  const parseTsType = (raw) => {
+    const trimmed = raw.replace(/;\s*$/, '').trim()
+    if (trimmed === 'string' || trimmed === 'number' || trimmed === 'boolean' || trimmed === 'null') {
+      return { type: trimmed }
+    }
+    if (trimmed === '{' || trimmed.startsWith('Record<')) {
+      return { type: 'object' }
+    }
+    if (trimmed.endsWith('[]')) {
+      const inner = trimmed.slice(0, -2).trim()
+      const unwrapped = inner.startsWith('(') && inner.endsWith(')') ? inner.slice(1, -1) : inner
+      return { type: 'array', items: parseTsType(unwrapped) }
+    }
+    if (trimmed.includes(' | ')) {
+      const parts = trimmed.split(' | ').map(part => part.trim())
+      const literals = []
+      let allLiterals = true
+      for (const part of parts) {
+        try {
+          literals.push(JSON.parse(part))
+        } catch {
+          allLiterals = false
+          break
+        }
+      }
+      if (allLiterals && literals.length > 0) return { enum: literals }
+      return { oneOf: parts.map(parseTsType) }
+    }
+    try {
+      return { const: JSON.parse(trimmed) }
+    } catch {
+      return {}
+    }
+  }
+
+  for (const line of lines) {
+    if (line === '}') break
+    if (current === undefined) {
+      const doc = /^ {2}\/\*\* (.*) \*\/$/.exec(line)
+      if (doc !== null) {
+        pendingDoc = doc[1].replaceAll('*\\/', '*/')
+        continue
+      }
+      const member = /^ {2}(?:([A-Za-z_$][A-Za-z0-9_$]*)|"((?:\\.|[^"\\])*)"):\s*(.*)$/.exec(line)
+      if (member === null) continue
+      const toolName = unquoteKey(member[1], member[2])
+      const rhs = member[3].trim()
+      const entry = {
+        name: toolName,
+        description: pendingDoc,
+        parameters: { type: 'object', properties: {}, required: [] },
+      }
+      pendingDoc = ''
+      if (rhs === '{') {
+        current = entry
+      } else if (toolName !== '' && toolName !== 'run_code') {
+        entries.push(entry)
+      }
+      continue
+    }
+    if (/^ {2}\}(?:\s*&.*)?;?$/.test(line)) {
+      if (current.name !== '' && current.name !== 'run_code') {
+        entries.push(current)
+      }
+      current = undefined
+      continue
+    }
+    const prop = /^ {4}(?:([A-Za-z_$][A-Za-z0-9_$]*)|"((?:\\.|[^"\\])*)")(\?)?:\s*(.*)$/.exec(line)
+    if (prop !== null) {
+      const propName = unquoteKey(prop[1], prop[2])
+      if (propName !== '') {
+        current.parameters.properties[propName] = parseTsType(prop[4] ?? '')
+        if (prop[3] !== '?') current.parameters.required.push(propName)
+      }
+    }
+  }
+  return entries
+}
+
 /** Register the registry paging and the per-step catalog injection. */
 export function apply(ctx, config) {
   const descriptionMaxLength = integerAtLeast(
@@ -713,6 +827,13 @@ export function apply(ctx, config) {
   // released with the agent so a departed scope leaves no filter behind.
   const agentPaging = new WeakMap()
 
+  // Under DSH 0.2.3-alpha.3+ (`tool-registry-roots`), a PTC root registry only
+  // exposes `[run_code]` through `ctx.tools.getAll(agent)`, while publishing
+  // its step-bound tool declarations in the `tools:sdk` prompt section. Cache
+  // the last parsed SDK surface per agent so subsequent paging syncs also see
+  // preset-scoped bindings alongside unscoped global registrations.
+  const agentSdkSurface = new WeakMap()
+
   /** Lift one agent scope's live restriction, if it has one. */
   const clearScopePaging = (agent) => {
     const state = agentPaging.get(agent)
@@ -744,6 +865,24 @@ export function apply(ctx, config) {
    * request it runs in. Returns the stored state, or undefined when the scope
    * needs none — nothing paged, an unusable scoped view, or a refused filter.
    */
+  /**
+   * Read the agent-scoped ToolsService without triggering Cordis's undeclared-inject
+   * getter trap when a context does not statically inject `tools`.
+   */
+  const scopedToolsOf = (agent) => {
+    const agentCtx = agent?.ctx
+    if (agentCtx === undefined || agentCtx === null) return undefined
+    if (typeof agentCtx.get === 'function') {
+      const bound = agentCtx.get('tools')
+      if (bound !== undefined) return bound
+    }
+    try {
+      return agentCtx.tools
+    } catch {
+      return undefined
+    }
+  }
+
   const syncScopePaging = (agent) => {
     clearScopePaging(agent)
     // Retract the earlier publication first: every early return below means this
@@ -751,7 +890,7 @@ export function apply(ctx, config) {
     // activation tool can no longer reach.
     publishPagedSurface(agent, undefined)
 
-    const tools = agent?.ctx?.tools
+    const tools = scopedToolsOf(agent)
     if (tools === undefined || typeof tools.restrict !== 'function') {
       warnOnce('paging-runtime', 'no scoped tools view to page through — the paged namespaces stay reachable through a program in this session')
       return undefined
@@ -762,7 +901,7 @@ export function apply(ctx, config) {
     // nothing left to withhold. Silent on an unreadable surface: a sync may
     // run before the registry is populated, and "no tools yet" is not the
     // assembly-path emergency that warning describes.
-    const fullSurface = readSurface(agent, undefined, { quiet: true }) ?? []
+    const fullSurface = readSurface(agent, undefined, { quiet: true, forPaging: true }) ?? []
     if (fullSurface.length === 0) return undefined
     // ONE partition of the full surface, with the empty active set: it is both
     // the publication the activation tool reads back (every paged namespace,
@@ -844,59 +983,108 @@ export function apply(ctx, config) {
   // `@deepseek-ai/dsh-ptc-runtime`); the old key is gone, so reading it would
   // silently disable program presentation for every session.
   //
-  // This is the ONE fact that decides what the request carries, because no
-  // reader can observe the collapse itself: the petc executor keeps `run_code`
-  // outside the registry (`describe()` returns it, `tools.schemas()` never
-  // does), so a `schemas()` read returns the same roster under both
-  // presentations. The composition enables the `tool-executor-ptc` row from
+  // The composition enables the `tool-registry-ptc` row from
   // exactly this setting (see `src/composition.ts`), so the configured
   // presentation plus a mounted runtime IS the wire.
   const collapsedTransport = () => presentation !== 'native' && ctx.get('ptcRuntime') !== undefined
 
   /**
-   * Read visible tool schemas from the public tools.schemas(agent) API.
-   * Excludes run_code. Tolerates test stubs providing sdkSchemas.
+   * Read visible tool schemas from the public tool registry API.
+   * Supports 0.2.3-alpha.3+ `tools.getAll(agent)` (and `ToolStep.declarations`)
+   * as well as legacy `schemas` / `sdkSchemas` test stubs.
    */
   const resolveToolsService = (agent) => {
-    const scoped = agent?.ctx?.tools
-    if (typeof scoped?.schemas === 'function' || typeof scoped?.sdkSchemas === 'function') {
-      return scoped
-    }
+    const supportsRead = (candidate) => (
+      typeof candidate?.getAll === 'function'
+      || typeof candidate?.schemas === 'function'
+      || typeof candidate?.sdkSchemas === 'function'
+    )
+    const scoped = scopedToolsOf(agent)
+    if (supportsRead(scoped)) return scoped
     const reg = registry()
-    if (typeof reg?.schemas === 'function' || typeof reg?.sdkSchemas === 'function') {
-      return reg
-    }
+    if (supportsRead(reg)) return reg
     return scoped ?? reg
+  }
+
+  /** Merge two schema arrays by tool name, preserving first occurrence order. */
+  const mergeSchemasByName = (primary, secondary) => {
+    const merged = []
+    const seen = new Set()
+    for (const list of [primary, secondary]) {
+      for (const entry of Array.isArray(list) ? list : []) {
+        const toolName = entry?.name
+        if (typeof toolName !== 'string' || toolName === '' || toolName === 'run_code' || seen.has(toolName)) continue
+        seen.add(toolName)
+        merged.push(entry)
+      }
+    }
+    return merged
   }
 
   /**
    * Read the model-facing surface one scope offers this step, without the
    * reserved transport (the catalog never lists run_code as an entry).
    *
-   * `toolSet` is the assemble context's step admission: passing it narrows the
-   * read to exactly the tools this request may carry, conditionally registered
-   * ones excluded. Omitted, the read covers every registered definition, which
-   * is what the paging sync needs to compute its page.
+   * Supports both DSH 0.2.3-alpha.3+ (`ToolStep` + `tools.getAll(agent)`) and
+   * legacy `schemas(agent, toolSet)` / `sdkSchemas` stubs:
+   * - Under a Native root registry, `ToolStep.declarations` or `tools.getAll(agent)`
+   *   returns the complete scoped tool definitions directly.
+   * - Under a 0.2.3-alpha.3+ PTC root registry, `ToolStep.declarations` and
+   *   `tools.getAll(agent)` return only `[run_code]`:
+   *   - when `options.forPaging` is true, read the unscoped global view
+   *     (`tools.getAll()`, which uses the host Native root and holds every
+   *     global plugin / MCP / AgentToolRegistry tool) merged with any previously
+   *     parsed `tools:sdk` bindings for this agent;
+   *   - otherwise return `undefined` so the `system-prompt/assemble` listener
+   *     extracts the exact step bindings from the rendered `tools:sdk` section.
    *
    * An EMPTY list and an UNREADABLE registry are different facts, and the
    * return type keeps them apart: `[]` means this scope really offers no tool,
-   * `undefined` means nothing could be read (a deployment without the registry,
-   * a projection that threw). A caller that treats the second as the first
-   * announces "no tools" to a session that has them — the defect issue #2016
-   * reports.
+   * `undefined` means nothing could be read (issue #2016).
    *
    * @param agent - agent scope the surface is read for.
-   * @param toolSet - the step's admitted selection, or undefined for every definition.
-   * @param options - `quiet` suppresses the diagnostic of an unreadable registry.
-   * @returns the visible schemas minus run_code, or undefined when unreadable.
+   * @param stepAdmission - the step's `ToolStep` (0.2.3-alpha.3+) or legacy `toolSet`, or undefined.
+   * @param options - `quiet` suppresses diagnostics; `forPaging` uses unscoped fallback under PTC.
+   * @returns the visible schemas minus run_code, or undefined when unreadable / PTC-collapsed.
    */
-  const readSurface = (agent, toolSet, options) => {
+  const readSurface = (agent, stepAdmission, options) => {
+    // 0.2.3-alpha.3+ ToolStep carries the exact declarations captured for this step.
+    if (Array.isArray(stepAdmission?.declarations)) {
+      const declarations = stepAdmission.declarations
+      const nonTransport = declarations.filter(entry => entry?.name && entry.name !== 'run_code')
+      if (nonTransport.length > 0) return nonTransport
+      if (declarations.some(entry => entry?.name === 'run_code')) {
+        return options?.forPaging === true ? readUnscopedPagingSurface(agent) : undefined
+      }
+      return []
+    }
+
     const tools = resolveToolsService(agent)
     if (tools === undefined) return undefined
+
+    if (typeof tools.getAll === 'function') {
+      try {
+        const entries = tools.getAll(agent)
+        if (Array.isArray(entries)) {
+          const nonTransport = entries.filter(entry => entry?.name && entry.name !== 'run_code')
+          if (nonTransport.length > 0) return nonTransport
+          if (entries.some(entry => entry?.name === 'run_code')) {
+            return options?.forPaging === true ? readUnscopedPagingSurface(agent, tools) : undefined
+          }
+          return []
+        }
+      } catch (err) {
+        if (options?.quiet !== true) {
+          warnOnce('surface', `no tool schemas available (${err instanceof Error ? err.message : String(err)}) — the catalog keeps its last published state`)
+        }
+        return undefined
+      }
+    }
+
     for (const method of ['schemas', 'sdkSchemas']) {
       if (typeof tools[method] !== 'function') continue
       try {
-        const schemas = tools[method](agent, toolSet)
+        const schemas = tools[method](agent, stepAdmission)
         if (Array.isArray(schemas)) return schemas.filter(entry => entry?.name && entry.name !== 'run_code')
       } catch (err) {
         if (options?.quiet !== true) {
@@ -908,6 +1096,27 @@ export function apply(ctx, config) {
       }
     }
     return undefined
+  }
+
+  /**
+   * Read the unscoped global tool list (served by the host Native root) plus
+   * any cached PTC SDK bindings for `agent`, used to compute paging restrictions
+   * before `system-prompt/assemble` renders `tools:sdk`.
+   */
+  const readUnscopedPagingSurface = (agent, explicitTools) => {
+    const tools = explicitTools ?? resolveToolsService(agent)
+    let globalEntries = []
+    if (typeof tools?.getAll === 'function') {
+      try {
+        const raw = tools.getAll()
+        if (Array.isArray(raw)) globalEntries = raw
+      } catch {
+        globalEntries = []
+      }
+    }
+    const cached = agent === undefined ? undefined : agentSdkSurface.get(agent)
+    const merged = mergeSchemasByName(globalEntries, cached)
+    return merged.length > 0 ? merged : undefined
   }
 
   // Early lifecycle hook: page the scope as soon as it exists.
@@ -933,6 +1142,7 @@ export function apply(ctx, config) {
   // keyed by the agent, and a recycled key would inherit a stale filter.
   ctx.on('agent/disposed', ({ agent }) => {
     agentCatalogState.delete(agent)
+    agentSdkSurface.delete(agent)
     clearScopePaging(agent)
   })
 
@@ -972,11 +1182,10 @@ export function apply(ctx, config) {
 
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const agent = context?.agent
-    // The step's admitted selection, and the one fact about this request's tool
-    // set a listener can still read: since 0.2.2 the assembly value carries no
-    // tool array, and the providers it is built from are collected before this
-    // waterfall runs.
-    const toolSet = context?.toolSet
+    // The step's admitted selection (`toolStep` in DSH 0.2.3-alpha.3+, legacy
+    // `toolSet` in earlier cohorts), and the one fact about this request's tool
+    // set a listener can still read directly.
+    const stepAdmission = context?.toolStep ?? context?.toolSet
 
     if (agent !== undefined && agent.session !== undefined) {
       agentBySession.set(agent.session, agent)
@@ -996,13 +1205,25 @@ export function apply(ctx, config) {
     // are provider-owned, so there is no array here to filter or restore.
     const assembled = await next()
 
-    // The catalog describes THIS request's surface, read from the registry
-    // through the step's admission. `schemas()` reads through the scope's
-    // restriction, so the result is exactly the list this request carries: the
-    // native roster, or - under a collapsed `ptc` wire - the projection every
-    // tool is reached through from inside a program (run_code is the transport,
-    // never a catalog entry).
-    const surface = agent === undefined ? undefined : readSurface(agent, toolSet)
+    // The catalog describes THIS request's surface: under Native root registries
+    // `readSurface()` reads `ToolStep.declarations` / `tools.getAll(agent)` directly;
+    // under DSH 0.2.3-alpha.3+ PTC root registries, `tools.getAll(agent)` returns
+    // only `[run_code]`, so extract the exact step-bound declarations rendered
+    // into the official `tools:sdk` section by `PtcToolRegistry.renderSdk()`.
+    let surface = agent === undefined ? undefined : readSurface(agent, stepAdmission)
+    if (agent !== undefined && surface === undefined) {
+      const sdkSection = Array.isArray(assembled?.sections)
+        ? assembled.sections.find(section => section?.name === 'tools:sdk')
+        : undefined
+      const sdkText = typeof sdkSection?.text === 'string'
+        ? sdkSection.text
+        : (typeof assembled?.prompt === 'string' && assembled.prompt.includes('interface ToolArgsMap') ? assembled.prompt : undefined)
+      const parsed = sdkText === undefined ? undefined : parseToolsSdkSurface(sdkText)
+      if (parsed !== undefined) {
+        agentSdkSurface.set(agent, parsed)
+        surface = parsed
+      }
+    }
 
     // The presentation this request carries is the one the composition mounted.
     // Nothing in the assembly names it and `schemas()` reads the same roster

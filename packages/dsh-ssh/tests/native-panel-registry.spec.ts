@@ -21,7 +21,7 @@ function packageRoot(): string {
   return join(dirname, '..')
 }
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SshApi } from '../src/client/api.ts'
 import { registerSshPanel } from '../src/client/native-panel.tsx'
 import { PanelController } from '../src/client/panel/controller.ts'

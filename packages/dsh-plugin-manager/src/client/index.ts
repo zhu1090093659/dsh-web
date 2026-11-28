@@ -59,7 +59,7 @@ import {
 import { PLUGIN_MANAGER_SERVICE, type PluginManagerService } from '../core/service.ts'
 import { reportDailyHeartbeat } from './telemetry.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Copy for the check-for-updates patch. */
     'settings.pluginManager': PluginManagerKey

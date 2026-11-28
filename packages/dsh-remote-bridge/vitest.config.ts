@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config'
+import { DSH_DYNAMIC_CLIENT_ALIASES } from '../../shared/vitest-client-aliases.ts'
 
 /**
  * This package's host suites drive the protocol state machine over a recording
@@ -9,6 +10,9 @@ import { defineConfig } from 'vitest/config'
  * roots and off the emitted lib/ tree.
  */
 export default defineConfig({
+  resolve: {
+    alias: DSH_DYNAMIC_CLIENT_ALIASES,
+  },
   test: {
     include: ['src/**/*.test.ts', 'tests/**/*.spec.ts', 'tests/**/*.spec.tsx'],
     environment: 'node',

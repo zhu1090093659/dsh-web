@@ -5,7 +5,7 @@
  */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 export const WEB_EXTENSIONS_SECTION_ID = 'web-ui-plugins'
 export const WEB_EXTENSIONS_SLOT = 'web-ui.extension'

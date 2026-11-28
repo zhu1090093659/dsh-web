@@ -12,7 +12,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { HocShare, PropsRuntime, SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HocShare, PropsRuntime, SlotMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   DATA_SOURCE,
   DATA_STATE,

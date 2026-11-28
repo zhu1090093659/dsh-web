@@ -21,7 +21,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // LocaleNamespaceMap merge table.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { installTeamClientHalf, type ExtensionEnabledSource } from './team/extension.ts'
 import { optionalService } from './optional-service.ts'
 import { en, setRuntimeTranslate, t, zh, type TeamKey } from './locales.ts'
@@ -40,7 +40,7 @@ export interface TeamSettingsValue {
   enabled?: boolean
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Provider task-detail section; the board declares and renders it. */
     'task-board.detail.section': { kind: 'list'; scope: 'root'; owner: import('../core/contract.ts').TaskBoardDetailSectionProps }

@@ -211,7 +211,7 @@ export function t(key: string, params?: Record<string, unknown>): string {
   return text
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** dsh-usage UI copy. */
     'dsh-web-ui-usage': UsageKey

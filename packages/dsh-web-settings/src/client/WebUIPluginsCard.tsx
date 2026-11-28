@@ -6,7 +6,7 @@
  */
 
 import type { ReactNode } from 'react'
-import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TelemetryToggle } from './TelemetryToggle.tsx'
 import css from './web-ui-settings.module.css'
 

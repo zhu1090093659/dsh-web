@@ -20,7 +20,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // LocaleNamespaceMap merge table.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { GitHubSettingsSection, GithubSettingsCardController, type GitHubSettings } from './GithubSettingsCard.tsx'
 import { createGitHubSetupApi } from './setup-api.ts'
 import { installGitHubClientHalf, type ExtensionEnabledSource } from './github/extension.ts'
@@ -55,7 +55,7 @@ interface SettingsFormBinder {
   bind<T>(spec: { namespace: string }): ConfigForm<T>
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Provider task-detail section; the board declares and renders it. */
     'task-board.detail.section': { kind: 'list'; scope: 'root'; owner: import('../core/contract.ts').TaskBoardDetailSectionProps }

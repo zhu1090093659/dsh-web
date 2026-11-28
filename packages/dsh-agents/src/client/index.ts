@@ -11,7 +11,7 @@
  * @module @linxin666/dsh-agents/client
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -104,7 +104,7 @@ export function bindSettingsForm(ctx: ClientContext): ConfigForm<AgentsSettings>
   return createServedEntryForm<AgentsSettings>({ forms, entryIds: AGENTS_ENTRY_IDS })
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
      * The child slot the Web UI plugin group declares; this card registers into

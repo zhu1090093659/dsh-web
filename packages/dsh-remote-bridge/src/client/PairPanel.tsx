@@ -15,8 +15,8 @@ import { QRCodeSVG } from 'qrcode.react'
 import {
   Button, IconCheckOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular,
   IconRefreshOutlineRegular, IconWarningOutlineRegular, Modal,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { isLanOrigin, type PairOriginSource } from '../core/pair-address.ts'
 import {
   EXPIRED_ATTR, PART_COPY, PART_NOTICE, PART_PANEL, PART_QR, PART_REFRESH, PLUGIN_ATTR, QR_VALUE_ATTR,

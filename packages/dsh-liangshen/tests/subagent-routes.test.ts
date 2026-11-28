@@ -394,4 +394,54 @@ describe('liangshen-subagent-routes', () => {
     // Then the guard reads the live service per call without reinstalling
     expect(registered).toHaveLength(1)
   })
+
+  it('operator configuring a default subagent model on the Plugins page allows bare calls when the default is authorized', () => {
+    // Given an allowlist plus a configured default child model inside that allowlist (#9373)
+    const agent = agentAt(OFF_LIST_ROUTE, unpolicedSession())
+    const authorizedDefault = { allowedRoutes: () => ROUTES, defaultRoute: () => ROUTES[1] }
+    const unauthorizedDefault = { allowedRoutes: () => ROUTES, defaultRoute: () => OFF_LIST_ROUTE }
+
+    // When the model omits both provider and model
+    const allowedBare = delegationDenialReason({ agent, toolName: 'subagent', args: { prompt: 'do work' }, modelSelection: authorizedDefault })
+    const deniedHalf = delegationDenialReason({ agent, toolName: 'subagent', args: { provider: 'alpha' }, modelSelection: authorizedDefault })
+    const deniedOffListDefault = delegationDenialReason({ agent, toolName: 'subagent', args: { prompt: 'do work' }, modelSelection: unauthorizedDefault })
+
+    // Then an authorized default route passes, while a half-named pair or unauthorized default is still refused
+    expect(allowedBare).toBeUndefined()
+    expect(deniedHalf).toContain('names only provider')
+    expect(deniedOffListDefault).toContain('names no provider or model')
+  })
+
+  it('operator running on DSH 0.2.3-alpha.3+ probes route fields from execution.definition without tools.definitions()', () => {
+    // Given a 0.2.3-alpha.3+ tool registry without tools.definitions() where ToolExecution carries definition
+    const guards: Array<(exec: unknown) => string | undefined> = []
+    const ctx = {
+      tools: {
+        guard: (fn: (exec: unknown) => string | undefined) => { guards.push(fn); return () => {} },
+        get: () => undefined,
+      },
+      get: (key: string) => (key === 'subagentModelSelection' ? { allowedRoutes: () => ROUTES } : undefined),
+    }
+    installSubagentRoutes(ctx)
+    const guard = guards[0]!
+
+    // When a delegation tool without provider/model parameters runs on an authorized parent route
+    const inheritOk = guard({
+      agent: agentAt(PARENT_ROUTE, unpolicedSession()),
+      name: 'subagent',
+      arguments: { prompt: 'check' },
+      definition: { name: 'subagent', parameters: { type: 'object', properties: { prompt: { type: 'string' } } } },
+    })
+    // And when the same tool declares provider/model parameters and omits them
+    const explicitDenied = guard({
+      agent: agentAt(PARENT_ROUTE, unpolicedSession()),
+      name: 'subagent',
+      arguments: { prompt: 'check' },
+      definition: { name: 'subagent', parameters: { type: 'object', properties: { prompt: { type: 'string' }, provider: { type: 'string' }, model: { type: 'string' } } } },
+    })
+
+    // Then execution.definition decides parameter presence cleanly
+    expect(inheritOk).toBeUndefined()
+    expect(explicitDenied).toContain('names no provider or model')
+  })
 })

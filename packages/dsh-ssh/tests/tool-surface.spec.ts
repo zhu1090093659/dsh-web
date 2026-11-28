@@ -81,4 +81,22 @@ describe('visible tool guidance', () => {
     // Then nothing claims the guidance applies
     expect(visibleToolText(registryWith(['ssh_list']), [], 'GUIDANCE')({})).toBe('')
   })
+
+  it('user running under a PTC root registry still receives guidance when the tools exist globally', () => {
+    // Given a 0.2.3-alpha.3+ PTC root registry where scoped lookup returns only run_code
+    // while unscoped lookup exposes the global tool registrations
+    const ptcTools = {
+      get(name: string, scope?: unknown) {
+        if (scope !== undefined) return name === 'run_code' ? { name: 'run_code' } : undefined
+        return name === 'ssh_list' ? { name: 'ssh_list' } : undefined
+      },
+    }
+    const text = visibleToolText(ptcTools, ['ssh_list', 'ssh_exec'], 'GUIDANCE')
+
+    // When rendered for a PTC agent scope
+    // Then the guidance survives because the tools are bound in run_code programs
+    expect(text({ scope: {} })).toBe('GUIDANCE')
+    // And when the tools are absent globally too, guidance stays hidden
+    expect(visibleToolText(ptcTools, ['missing_tool'], 'GUIDANCE')({ scope: {} })).toBe('')
+  })
 })

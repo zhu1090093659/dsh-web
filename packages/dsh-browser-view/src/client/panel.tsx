@@ -34,8 +34,8 @@ import {
   IconRefreshOutlineRegular,
   StateDot,
   type StateDotState,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { BrowserActionTrace, BrowserPanelState } from '../core/protocol.ts'
 import { BROWSER_VIEW_API_VERSION } from '../core/protocol.ts'
 import type { BrowserViewLiveTitleStore } from './live-title.ts'

@@ -751,7 +751,8 @@ html[data-dsh-skin="maid-atelier"] body[data-maid-cordis-panel-open] :is([data-p
   z-index: 40;
 }
 
-html[data-dsh-skin="maid-atelier"] [data-slot="sidebar.footer.action"] > :has([data-cordis-badge]) {
+html[data-dsh-skin="maid-atelier"] [data-slot="sidebar.footer.action"] > :not([data-slot-item]):has([data-cordis-badge]),
+html[data-dsh-skin="maid-atelier"] [data-slot="sidebar.footer.action"] > [data-slot-item] > :has([data-cordis-badge]) {
   width: 100%;
   margin-top: 0;
 }
@@ -1715,23 +1716,27 @@ html[data-dsh-skin="maid-atelier"] [data-phase="active"] [data-composer-card]:ha
   margin-block-end: 12px;
 }
 
-html[data-dsh-skin="maid-atelier"] body:not([data-ds-dark-theme]) [data-slot="conversation.composer.dock"] > * {
+html[data-dsh-skin="maid-atelier"] body:not([data-ds-dark-theme]) [data-slot="conversation.composer.dock"] > *:not([data-slot-item]),
+html[data-dsh-skin="maid-atelier"] body:not([data-ds-dark-theme]) [data-slot="conversation.composer.dock"] > [data-slot-item] > * {
   color: #4a5d82;
   backdrop-filter: blur(2px);
   background: linear-gradient(90deg, #0000, #f8faff4d 10% 90%, #0000);
 }
 
-html[data-dsh-skin="maid-atelier"] body:not([data-ds-dark-theme]) [data-slot="conversation.composer.dock"] > * [class*="sep"] {
+html[data-dsh-skin="maid-atelier"] body:not([data-ds-dark-theme]) [data-slot="conversation.composer.dock"] > *:not([data-slot-item]) [class*="sep"],
+html[data-dsh-skin="maid-atelier"] body:not([data-ds-dark-theme]) [data-slot="conversation.composer.dock"] > [data-slot-item] > * [class*="sep"] {
   color: #4a5d828c;
 }
 
-html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] [data-slot="conversation.composer.dock"] > * {
+html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] [data-slot="conversation.composer.dock"] > *:not([data-slot-item]),
+html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] [data-slot="conversation.composer.dock"] > [data-slot-item] > * {
   color: #aebdde;
   backdrop-filter: blur(2px);
   background: linear-gradient(90deg, #0000, #0a14307a 10% 90%, #0000);
 }
 
-html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] [data-slot="conversation.composer.dock"] > * [class*="sep"] {
+html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] [data-slot="conversation.composer.dock"] > *:not([data-slot-item]) [class*="sep"],
+html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] [data-slot="conversation.composer.dock"] > [data-slot-item] > * [class*="sep"] {
   color: #aebdde80;
 }
 

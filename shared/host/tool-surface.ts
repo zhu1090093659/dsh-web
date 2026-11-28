@@ -62,11 +62,15 @@ export interface SectionScopeContext {
 }
 
 /**
- * Build a section provider that renders \`text\` only while at least one of
- * \`toolNames\` is visible to the rendering scope.
+ * Build a section provider that renders `text` only while at least one of
+ * `toolNames` is visible to the rendering scope.
  *
  * The native convention: a tool that a restriction, a preset, or a missing
  * registry removed must not leave guidance behind telling the model to call it.
+ * Under a 0.2.3-alpha.3+ PTC root registry (`PtcToolRegistry`), `tools.get(name,
+ * scope)` exposes only the `run_code` transport while binding registered tools
+ * inside programs; when `run_code` is active in the rendering scope, fall back
+ * to checking the unscoped registry so guidance does not vanish under PTC.
  * An unreadable registry renders the text unchanged — guidance that outlives a
  * momentary read failure is recoverable; guidance for a tool that is gone is
  * not.
@@ -87,6 +91,17 @@ export function visibleToolText(
         if (tools.get(name, context.scope) !== undefined) return text
       } catch {
         // A refused lookup is not proof the tool is gone; keep the guidance.
+        return text
+      }
+    }
+    if (context.scope !== undefined && toolNames.length > 0) {
+      try {
+        if (tools.get('run_code', context.scope) !== undefined) {
+          for (const name of toolNames) {
+            if (tools.get(name) !== undefined) return text
+          }
+        }
+      } catch {
         return text
       }
     }

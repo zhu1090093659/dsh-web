@@ -25,19 +25,41 @@ function makeHome(): string {
   return dir
 }
 
-function createOfficialSqliteDb(dshHome: string, traceIds: readonly string[]): string {
+function createOfficialSqliteDb(
+  dshHome: string,
+  traceIds: readonly string[],
+  schemaVersion: 1 | 2 | 3 = OFFICIAL_SQLITE_USER_VERSION,
+): string {
   const dbPath = officialSqliteDbPath(dshHome)
   mkdirSync(join(dshHome, 'sessions', OFFICIAL_SQLITE_SEGMENTS_DIR), { recursive: true })
   const db = new DatabaseSync(dbPath)
   try {
-    db.exec(`
-      CREATE TABLE traces (trace_uuid TEXT PRIMARY KEY, header TEXT NOT NULL, tail_segment_uuid TEXT NOT NULL, inherited_count INTEGER NOT NULL);
-      PRAGMA application_id = ${OFFICIAL_SQLITE_APPLICATION_ID};
-      PRAGMA user_version = ${OFFICIAL_SQLITE_USER_VERSION};
-    `)
-    const stmt = db.prepare('INSERT INTO traces (trace_uuid, header, tail_segment_uuid, inherited_count) VALUES (?, ?, ?, ?)')
-    for (const id of traceIds) {
-      stmt.run(id, '{}', `seg-${id}`, 0)
+    if (schemaVersion === 1) {
+      db.exec(`
+        CREATE TABLE traces (trace_uuid TEXT PRIMARY KEY, header TEXT NOT NULL, tail_segment_uuid TEXT NOT NULL, inherited_count INTEGER NOT NULL);
+        PRAGMA application_id = ${OFFICIAL_SQLITE_APPLICATION_ID};
+        PRAGMA user_version = 1;
+      `)
+      const stmt = db.prepare('INSERT INTO traces (trace_uuid, header, tail_segment_uuid, inherited_count) VALUES (?, ?, ?, ?)')
+      for (const id of traceIds) {
+        stmt.run(id, '{}', `seg-${id}`, 0)
+      }
+    } else {
+      db.exec(`
+        CREATE TABLE sessions (
+          session_key INTEGER PRIMARY KEY,
+          session_id TEXT NOT NULL UNIQUE,
+          header TEXT NOT NULL,
+          head_segment_id INTEGER NOT NULL UNIQUE,
+          inherited_count INTEGER NOT NULL
+        );
+        PRAGMA application_id = ${OFFICIAL_SQLITE_APPLICATION_ID};
+        PRAGMA user_version = ${schemaVersion};
+      `)
+      const stmt = db.prepare('INSERT INTO sessions (session_id, header, head_segment_id, inherited_count) VALUES (?, ?, ?, ?)')
+      traceIds.forEach((id, index) => {
+        stmt.run(id, '{}', index + 1, 0)
+      })
     }
   } finally {
     db.close()
@@ -65,21 +87,31 @@ describe('official SQLite session persistence compatibility', () => {
   })
 
   it('operator inspecting official SQLite persistence reads trace ids and routing markers accurately', () => {
-    // Given an official SQLite database with one trace and a routing marker for another session
+    // Given an official SQLite v3 database with one session, a v1 database with one trace,
+    // a cold archive directory under .segments, and a routing marker for another session
     const home = makeHome()
-    const dbPath = createOfficialSqliteDb(home, ['sql-1'])
+    const dbPath = createOfficialSqliteDb(home, ['sql-1'], 3)
+    const coldDir = join(home, 'sessions', OFFICIAL_SQLITE_SEGMENTS_DIR, 'sessions.sqlite.cold')
+    mkdirSync(coldDir, { recursive: true })
+    writeFileSync(join(coldDir, 'seg-1.jsonl.zst'), 'cold-payload')
     const markerHash = createHash('sha256').update('session-marker-2').digest('hex')
     writeFileSync(join(home, 'sessions', '.segments', `${markerHash}.json`), JSON.stringify({ id: 'session-marker-2', database: dbPath }))
-    // When the official SQLite fingerprint, trace index, and marker lookup run
+    // When the official SQLite fingerprint, session index, and marker lookup run
     const recognized = isOfficialSessionSqlite(dbPath)
     const ids = readOfficialSqliteSessionIds(dbPath)
     const marked = hasOfficialSqliteMarker(home, 'session-marker-2')
     const unmarked = hasOfficialSqliteMarker(home, 'session-other')
-    // Then the database and marker are both recognized cleanly
+    // Then the v3 database and marker are both recognized cleanly
     expect(recognized).toBe(true)
     expect([...ids]).toEqual(['session-sql-1'])
     expect(marked).toBe(true)
     expect(unmarked).toBe(false)
+
+    // And a legacy v1 SQLite database (`traces.trace_uuid`) remains recognized too
+    const v1Home = makeHome()
+    const v1DbPath = createOfficialSqliteDb(v1Home, ['legacy-sql-1'], 1)
+    expect(isOfficialSessionSqlite(v1DbPath)).toBe(true)
+    expect([...readOfficialSqliteSessionIds(v1DbPath)]).toEqual(['session-legacy-sql-1'])
   })
 
   it('user physically deleting a mixed batch protects official SQLite sessions while still deleting legacy JSONL sessions', async () => {

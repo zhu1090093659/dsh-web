@@ -127,7 +127,7 @@ dsh plugin --profile web add link:<dsh-web>/packages/dsh-web-all
 ```
 
 - **类型来源（只能基于官方 NPM SDK）**：各包把用到的 `@deepseek-ai/*` 包声明为 `devDependencies`
-  （`^0.2.3-alpha.2`；cordis 用 `~4.2.0-alpha.1`），TS 从 node_modules 自动解析类型
+  （`^0.2.3-alpha.3`；cordis 用 `~4.2.0-alpha.2`），TS 从 node_modules 自动解析类型
   （SDK 包的 `exports["."].types` 统一指向 `lib/types/index.d.ts`，client 半区子路径
   `./client` 同理）。**禁止** tsconfig `extends` / `paths` / `references` 指向任何 DSH 源码
   checkout（历史形态：`../../../test-zhu1090093659` 相对路径、`~/.dsh/source/current` 绝对
@@ -136,19 +136,23 @@ dsh plugin --profile web add link:<dsh-web>/packages/dsh-web-all
   参照 `packages/dsh-task-board/tsconfig.json`）。构建/类型/测试全部以 node_modules 的 SDK 包为
   唯一类型来源，克隆后无需任何源码 checkout 即可构建。
 - **浏览器 client 半区**：`@deepseek-ai/*/client` 子路径由 SDK 包 exports 提供（闭包工厂产物，
-  运行时经 `window.__ModuleLoader__` 加载）。官方 SDK 尚未发布的槽位（如
-  `conversation.input.selector.*`）用**模块形式**的本地 augmentation 补齐类型
-  （`import type {}` + `declare module '@deepseek-ai/dsh-client-ui-slots'`，参照
+  运行时经 `window.__ModuleLoader__` 加载）。DSH 0.2.3-alpha.3 起 `dsh-client-ui-slots`、
+  `dsh-client-ui-primitives`、`dsh-client-ui-dockkit` 成为 `immediately: true` 动态插件，
+  包根仅为空 Host 入口，客户端代码与类型扩展统一使用 `<pkg>/client`（例如
+  `import type {}` + `declare module '@deepseek-ai/dsh-client-ui-slots/client'`，参照
   `packages/dsh-liangshen/src/client/index.ts`），SDK 发布对应槽位后移除。
 - **构建预设**：统一走仓库内单一共享副本 `shared/tsdown.client.ts`（平台模块表
   `shared/web-platform.ts`），各包 `tsdown.config.ts` 引用它并传参（`libExternal` /
-  `companions` 等）。预设把 CSS Modules 以 `[hash]_[local]` 编译并通过模块加载器的
+  `companions` 等）。预设同时对 `<platform>` 与 `<platform>/client` 执行外置与纯净门禁放行，
+  并把 CSS Modules 以 `[hash]_[local]` 编译并通过模块加载器的
   `meta: () => ({ stylesheets })` 契约注册进官方 `DocumentStyles`。**禁止**再复制预设到包内。
 - **宿主 HTTP 路由准入**：DSH 0.2.3-alpha.2+ 中 `WebRoute.auth` 默认为 `'authenticated'`；
   自行用 loopback / `pair-access` / `connection-trust` 实施围栏的插件路由必须显式声明
   `auth: 'anonymous'`，放行后再由插件围栏裁决。
 - **测试基建**：vitest 配置需 `server.deps.inline: [/@deepseek-ai\//]`（SDK 包走 vite 转译，
-  处理 CSS）；client 半区闭包工厂在测试中不可直接 import——用 `vitest.setup.ts` 的最小
+  处理 CSS），引入上述三个动态 Client 包真实值（而非 `vi.mock`）的测试包在 `vitest.config.ts`
+  中挂载 `shared/vitest-client-aliases.ts` 将包根与 `/client` 映射到 `./src/client/index.ts`；
+  其余 client 半区闭包工厂在测试中不可直接 import——用 `vitest.setup.ts` 的最小
   `__ModuleLoader__` stub（`packages/dsh-task-board/vitest.setup.ts`）或 `vi.mock` 替换
   （`packages/dsh-ssh/tests/connection-pool.test.ts` 的 service mock）。
 - **设置页插件配置（20260811+ 可选能力）**：DSH web 的插件管理页为每个 bundle 的页面提供一片配置区（`plugins.bundle.config` 槽，按 bundle 包名分派）。`dsh-web-settings` 注册一级设置分区「Web 扩展」（`settings.section` id `web-ui-plugins`）并声明 `web-ui.extension` 动态页签槽与 `web-ui.plugin.item` 家族插件卡子槽，供 Web 插件、皮肤中心、桌面宠物、创意工坊与使用统计统一挂载（独立安装、父级缺席时各自回落到独立的一级 `settings.section` 入口；`dsh-community-plugins` 仅保留惰性 cordis 行）。插件接入只需两步：

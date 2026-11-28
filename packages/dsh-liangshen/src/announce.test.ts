@@ -373,8 +373,8 @@ describe('dsh-liangshen preset parse reuse', () => {
     // And the declaration the write replaced still reports what it declared,
     // so the overlay derived a new row list instead of mutating the cached one
     expect(catalogOf(0)).toBe('ptc')
-    expect(rowsOf(host, 0).find(row => row.id === 'tool-executor-ptc')?.disabled).toBe(false)
-    expect(rowsOf(host, 1).find(row => row.id === 'tool-executor-ptc')?.disabled).toBe(true)
+    expect(rowsOf(host, 0).find(row => row.id === 'tool-registry-ptc')?.disabled).toBe(false)
+    expect(rowsOf(host, 1).find(row => row.id === 'tool-registry-ptc')?.disabled).toBe(true)
 
     // When the operator commits the shipped value back
     presentation = 'ptc'

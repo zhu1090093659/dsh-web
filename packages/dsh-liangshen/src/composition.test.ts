@@ -321,10 +321,10 @@ describe('applyPresetOverrides', () => {
     // a presentation, Then the catalog and the executor select the same mode.
     const ptc = applyPresetOverrides(rows(), { presentation: 'ptc' })
     expect(configOf(rowOf(ptc, 'tool-catalog'))['presentation']).toBe('ptc')
-    expect(rowOf(ptc, 'tool-executor-ptc').disabled).toBe(false)
+    expect(rowOf(ptc, 'tool-registry-ptc').disabled).toBe(false)
     const native = applyPresetOverrides(rows(), { presentation: 'native' })
     expect(configOf(rowOf(native, 'tool-catalog'))['presentation']).toBe('native')
-    expect(rowOf(native, 'tool-executor-ptc').disabled).toBe(true)
+    expect(rowOf(native, 'tool-registry-ptc').disabled).toBe(true)
     expect(rowOf(native, 'tool-catalog').disabled).toBeUndefined()
   })
 

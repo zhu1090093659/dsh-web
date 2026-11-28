@@ -7,7 +7,7 @@
 
 // Type-only: the locale service translate signature. The locale service
 // itself is injected by the host through ctx.locale, never imported here.
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Dictionary namespace this package registers. */
 export const NS = 'dsh-web-ui-session-archive'
@@ -278,7 +278,7 @@ export const en: Record<ArchKey, string> = {
   'arch.current.badge': 'current',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** dsh-session-archive UI copy. */
     'dsh-web-ui-session-archive': ArchKey

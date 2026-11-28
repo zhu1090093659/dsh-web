@@ -12,7 +12,7 @@
  * the other. It is deliberately not the shipped browser tab's artwork: this tab
  * is a different implementation and does not pass itself off as that one.
  */
-import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { IconProps } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /**
  * Render the guide glyph.

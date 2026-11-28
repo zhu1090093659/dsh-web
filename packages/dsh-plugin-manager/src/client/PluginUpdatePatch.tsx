@@ -19,7 +19,7 @@
  * @module @linxin666/dsh-client-ui-plugin-manager/client
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InstallProgressItem, PluginUpdateItem, PluginUpdateResult } from '../core/protocol.ts'
 import { isUpdateIgnored, type IgnoredPluginUpdate } from '../core/updates.ts'
 import { displayMinimumVersion } from '../core/version.ts'
@@ -71,7 +71,7 @@ export type PluginPageSubject =
   | { kind: 'row'; pkg: PluginPageBundleRef; row: PluginPageRowRef }
   | { kind: 'item'; id: string }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
      * One section contributed under a Plugins page's own content. Declared at

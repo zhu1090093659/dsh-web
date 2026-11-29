@@ -70,7 +70,7 @@ test('client-only platform UI plugins stay on pnpm copies instead of repointing 
 
     // Reverse drift check: a client-build-only package accidentally pointed at
     // host.dir must fail verification.
-    rmSync(join(pkgScope, 'dsh-client-ui-slots'), { force: true })
+    rmSync(join(pkgScope, 'dsh-client-ui-slots'), { recursive: true, force: true })
     symlinkSync(join(hostDir, 'dsh-client-ui-slots'), join(pkgScope, 'dsh-client-ui-slots'))
     const drifted = verifyHostSdk(host, repoRoot)
     assert.equal(drifted.ok, false)

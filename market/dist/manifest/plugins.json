@@ -2918,9 +2918,37 @@
       "subcategory": "api"
     },
     {
+      "id": "dsh-science-plugin",
+      "name": "科研工作台",
+      "rank": 212,
+      "nameEn": "DSH Science Workbench",
+      "author": "SPYfighting",
+      "description": "在项目面板管理研究问题、目标结果与支持证据，并向专业子代理分派科研任务。",
+      "descriptionEn": "Organizes research questions, target results and supporting evidence in a project dashboard, and assigns research tasks to specialist agents.",
+      "repo": "https://github.com/SPYfighting/dsh-science-plugin",
+      "npm": "dsh-science-plugin",
+      "version": "0.15.1",
+      "category": "ui",
+      "subcategory": "panel"
+    },
+    {
+      "id": "dsh-science-review",
+      "name": "回答审查",
+      "rank": 213,
+      "nameEn": "DSH Science Review",
+      "author": "SPYfighting",
+      "description": "对照用户要求、工具记录和交付文件审查回答，并在回答下方展示发现的问题及证据原文。",
+      "descriptionEn": "Reviews answers against the user's instructions, tool results and delivered files. Findings and quoted evidence appear beneath the answer.",
+      "repo": "https://github.com/SPYfighting/dsh-science-review",
+      "npm": "dsh-science-review",
+      "version": "0.4.1",
+      "category": "ui",
+      "subcategory": "chat"
+    },
+    {
       "id": "dsh-score",
       "name": "插件评分",
-      "rank": 212,
+      "rank": 214,
       "nameEn": "Plugin Scoring",
       "author": "PerryLink",
       "description": "插件多维质量评分：安装成功率、维护活跃度、文档完整度、安全扫描与协议合规，每条结论都有真实 CLI 证据支撑。",
@@ -2934,7 +2962,7 @@
     {
       "id": "dsh-screen-capture-record-desktop",
       "name": "录屏与截图",
-      "rank": 213,
+      "rank": 215,
       "nameEn": "Screen Capture & Record",
       "author": "Link-h1j",
       "description": "把「说不清」的界面问题变成能直接发给模型的视频 / 图片证据，减少人机沟通的来回损耗：在输入框工具条的「听写」左边加「录屏」「截图」两个按钮。截图：弹出选区浮层（拖动框选 / 单击整屏 / Enter 确认 / Esc 取消），选中的画面直接进附件，拖完框选手一松就能用画笔 / 矩形 / 箭头 / 文字标注，只在选区内生效。录屏：点一下先选「录哪一个」（整个桌面 / 某台显示器 / 某个窗口——跟着窗口移动改大小 / 自定义区域拖框，都带缩略图），再点一下结束（Esc 亦可），产出一个 .webm 视频并自动进附件；抽帧交给会话里的 agent 做。抓屏在宿主进程完成 —— 桌面壳禁用了 getDisplayMedia，浏览器端拿不到流。录屏需要本机 Python 3 + Pillow 与一个带 libvpx 的 ffmpeg（起录前会做能力预检，缺什么会直接说清怎么补，可用 DSH_CAPTURE_PYTHON / DSH_CAPTURE_FFMPEG 指定路径）；截图只需要 PowerShell。仅支持 Windows。",
@@ -2948,7 +2976,7 @@
     {
       "id": "dsh-security-pack",
       "name": "插件安全技能包与门禁",
-      "rank": 214,
+      "rank": 216,
       "nameEn": "Plugin Security Pack & Gate",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的插件供应链安全技能包与安装前门禁：八个中英双语审计技能讲解方法论，plugin_vet 工具执行许可证、SBOM、commit 锁定、恶意模式与数据责任检查，并给出五维加权风险卡（PASS / WARN / FAIL）与 warn|deny 策略。",
@@ -2962,7 +2990,7 @@
     {
       "id": "dsh-session-color",
       "name": "会话背景色",
-      "rank": 215,
+      "rank": 217,
       "nameEn": "Session Color",
       "author": "muutot",
       "description": "给左侧会话列表的单条会话换背景色：会话行右键 → 选 9 个预设色（色块随深浅色主题适配）或「自定义颜色…」（原生取色器 + 实时预览），颜色按会话持久保存（宿主 JSON 存储，不进模型上下文）。需 DSH 0.2.2+（官方 contextMenus 菜单）；0.2.1-rc.5 请安装旧版 0.2.1。",
@@ -2976,7 +3004,7 @@
     {
       "id": "dsh-session-enhance",
       "name": "会话增强（dsh-session-enhance）",
-      "rank": 216,
+      "rank": 218,
       "nameEn": "Session Enhance",
       "author": "Tinger-X",
       "description": "会话管理增强插件：支持真实物理删除、跨工作区分组拖拽搬移会话、一键物理文件与 storages JSON 对账及墓碑防复活机制。",
@@ -2990,7 +3018,7 @@
     {
       "id": "dsh-session-history",
       "name": "会话历史",
-      "rank": 217,
+      "rank": 219,
       "nameEn": "Session History",
       "author": "youxia",
       "description": "把 Claude Code、Codex、Antigravity、Pi、DSH、OpenCode、LobsterAI 以及实验性的 WorkBuddy 的对话整理成按天存放的原文 Markdown 日志，并建本地全文索引；以一个共用技能提供给这些 agent，让它们能查到彼此聊过什么。保留原话，不做摘要，不用向量，不调用模型；数据在 ~/.session-history。",
@@ -3004,7 +3032,7 @@
     {
       "id": "dsh-session-id",
       "name": "会话 ID",
-      "rank": 218,
+      "rank": 220,
       "nameEn": "Session ID",
       "author": "yufengnigel",
       "description": "侧边栏底部会话 ID 面板：列出全部会话的完整 ID 并一键复制（纯浏览器、只读，不修改会话状态）。",
@@ -3018,7 +3046,7 @@
     {
       "id": "dsh-session-insights",
       "name": "会话复盘",
-      "rank": 219,
+      "rank": 221,
       "nameEn": "Session Insights",
       "author": "GreenLv",
       "description": "回头看看你是怎么使用 AI 的：/session-insights 会整理一段时间内的 DSH 会话，找出哪些做法有效、哪些问题总在重复、最终真正留下了哪些成果，并生成一份保存在本机的复盘报告。",
@@ -3032,7 +3060,7 @@
     {
       "id": "dsh-session-sync",
       "name": "会话同步",
-      "rank": 220,
+      "rank": 222,
       "nameEn": "Session Sync",
       "author": "PerryLink",
       "description": "跨设备会话同步：用一个专用 git 镜像在多台机器之间同步 DeepSeek Harness 的会话与设置，冲突按 append-only 保留双方（分叉文件、不静默覆盖），提供 /sync 命令与 sync_* 工具。",
@@ -3046,7 +3074,7 @@
     {
       "id": "dsh-settlement-docs",
       "name": "结算资料核对",
-      "rank": 221,
+      "rank": 223,
       "nameEn": "Settlement Docs Check",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的纯本地结算资料齐套核对：读资料清单 CSV 与实际提交清单 CSV 逐项对齐，算出齐套率并列出缺件、份数不足、未签字/未盖章与非必需缺失，导出 Excel 可直接打开的核对表——只读文件名、份数与签章标记，不读内容、不联网。",
@@ -3060,7 +3088,7 @@
     {
       "id": "dsh-sherlock",
       "name": "公开用户名核查",
-      "rank": 222,
+      "rank": 224,
       "nameEn": "Public Username Check",
       "author": "PerryLink",
       "description": "基于固定 481 站点 Sherlock 清单检查公开用户名，返回六态结果，对 claimed 做随机负样本校验；默认 core 41，all 单次最多 120，NSFW 默认关闭。",
@@ -3074,7 +3102,7 @@
     {
       "id": "dsh-sidebar-suite",
       "name": "侧栏布局套件",
-      "rank": 223,
+      "rank": 225,
       "nameEn": "Sidebar Suite",
       "author": "YONAN1269",
       "description": "给 DSH 左侧栏加一条控制栏：把「工作区」和「会话」两组排成标签页或浮层，也可以切回完全不改动布局的官方默认；会话列表默认全部展开。同时管理临时会话——默认在退出 DSH 时删除，可在插件详情页改成每天定时清理，右键可以把单个临时会话保留为正式会话或立即删除。9 项配置在详情页都有图形开关，改配置文件约 3 秒生效、不用重启。",
@@ -3088,7 +3116,7 @@
     {
       "id": "dsh-site-log-check",
       "name": "监理日志核对",
-      "rank": 224,
+      "rank": 226,
       "nameEn": "Supervision Log Check",
       "author": "PerryLink",
       "description": "面向工程监理的纯本地监理日志核对：依据 GB/T 50319-2013 等公开文件，核对监理日志的跨日连续性（缺日、同日重复）与旁站监理的覆盖情况，把缺日、重复与漏项逐条指到具体日期、具体栏目与所引条款——只报告缺漏与覆盖差异供人复核。",
@@ -3102,7 +3130,7 @@
     {
       "id": "dsh-sixlayer-memory",
       "name": "六层记忆底座",
-      "rank": 225,
+      "rank": 227,
       "nameEn": "Six-layer Memory",
       "author": "z9134",
       "description": "会先审后记、还带审计链的本地记忆：每一轮按你的输入自动召回，写入先过闸门进待审，凭证级内容永不外显，全部动作留哈希链。零外部依赖，数据不出本机；点关系图上的圆点就能看这一条记忆的全部。",
@@ -3116,7 +3144,7 @@
     {
       "id": "dsh-skill-explorer",
       "name": "技能中心（Skill Explorer）",
-      "rank": 226,
+      "rank": 228,
       "nameEn": "Skill Explorer",
       "author": "wingsky-1",
       "description": "DSH 技能中心：按来源分级浏览已加载 skill（系统内置 / 项目 / 用户 / 自定义 / 运行时），支持启用/禁用、创建与删除（移入 .trash）。",
@@ -3130,7 +3158,7 @@
     {
       "id": "dsh-skill-fuzzy",
       "name": "技能模糊搜索",
-      "rank": 227,
+      "rank": 229,
       "nameEn": "Skill Fuzzy Search",
       "author": "ch1bug",
       "description": "Codex 风格模糊技能搜索：/bug、/diag、/regression 都能在 / 技能菜单里命中 diagnosing-bugs（名称子序列 + 描述连续子串匹配）。",
@@ -3142,7 +3170,7 @@
     {
       "id": "dsh-skill-install",
       "name": "技能安装",
-      "rank": 228,
+      "rank": 230,
       "nameEn": "Skill Install",
       "author": "Joey-K-tsubame",
       "description": "从 GitHub 仓库搜索并安装 SKILL.md 技能：装到全局 / 当前项目 / 自定义目录，与内置 skill-filesystem 联动，装完即时生效；安装会把第三方仓库的 SKILL.md 原样写入技能根目录，只装信任的仓库。",
@@ -3154,7 +3182,7 @@
     {
       "id": "dsh-skills-tools",
       "name": "Skills 管理器",
-      "rank": 229,
+      "rank": 231,
       "nameEn": "Skills Manager",
       "author": "hxlog",
       "description": "在 DSH 设置中从 Git 仓库导入 Agent Skills，按仓库分组管理，逐项启用或停用，展开查看 SKILL.md 正文；停用的技能不会注册进模型，仓库以只读快照保存。",
@@ -3168,7 +3196,7 @@
     {
       "id": "dsh-soe-decision-check",
       "name": "三重一大决策台账核对",
-      "rank": 230,
+      "rank": 232,
       "nameEn": "SOE Decision Register Check",
       "author": "PerryLink",
       "description": "面向国企与事业单位办公室、纪检的纯本地「三重一大」决策台账核对：依据中办发〔2010〕17号意见与版本化规则库，读取企业表头与每个议题一行，逐条核对前置研究、会议审议与决议记录的程序留痕是否齐备、议题类别是否取自取值口径、会议与决议日期是否可解析且先后成立、表决与回避是否记录，输出带行号与栏位的差异清单——只提示差异，原件只读。",
@@ -3182,7 +3210,7 @@
     {
       "id": "dsh-soilwater-check",
       "name": "土壤与地下水监测台账核对",
-      "rank": 231,
+      "rank": 233,
       "nameEn": "Soil and Groundwater Register Check",
       "author": "PerryLink",
       "description": "面向环保调查与监测机构的纯本地土壤与地下水监测台账核对：依据《建设用地土壤污染状况调查技术导则》《地下水环境监测技术规范》与随包规则包（SW-001…SW-008），逐条核对点位信息、监测项目、限值与超标判定、检出限与单位是否齐备且算术自洽，输出「哪一行、哪一栏、差什么」的清单——只提示差异，原件只读。",
@@ -3196,7 +3224,7 @@
     {
       "id": "dsh-sop-sync-check",
       "name": "作业规程同步核对",
-      "rank": 232,
+      "rank": 234,
       "nameEn": "SOP Sync Check",
       "author": "PerryLink",
       "description": "面向工艺、质量与文件管理人员的纯本地作业规程同步核对：交一份作业规程台账，按版本化规则库与它引用的 PFMEA、控制计划做机械比对（IATF 16949／汽车行业核心工具手册），核对编号与版本是否一致、控制特性是否对应、工序与文件版本是否同步、引用是否可解析，输出「哪一行、哪一栏、差什么」的清单——不改原件，不判合规、不认定责任，只提示差异，结论留给审核人。",
@@ -3210,7 +3238,7 @@
     {
       "id": "dsh-source-cnki",
       "name": "中文文献记录",
-      "rank": 233,
+      "rank": 235,
       "nameEn": "Chinese Literature Records",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的中文文献记录工具（不抓取 CNKI）：读取 RIS/EndNote 风格或「题名：/作者：/来源：」标注文本导出，分配稳定记录 id，按 GB/T 7714-2015（顺序编码制）或 APA 7 排版引用，并做结构性元数据校验（缺字段、年份离谱、DOI 格式错误、重复）——不登录、不绕过访问控制，缺字段只报缺失、绝不臆造。",
@@ -3224,7 +3252,7 @@
     {
       "id": "dsh-spc-gbt-adapter",
       "name": "SPC 控制图核对",
-      "rank": 234,
+      "rank": 236,
       "nameEn": "SPC Control Chart Check",
       "author": "PerryLink",
       "description": "按现行 GB/T 17989.2—2020 控制图常数表核对 SPC 控制图台账：控制限、中心线、Cp/Cpk 的算术与常数表自洽性，只列差异，不判过程是否受控。",
@@ -3238,7 +3266,7 @@
     {
       "id": "dsh-sr-ledger",
       "name": "系统综述台账",
-      "rank": 235,
+      "rank": 237,
       "nameEn": "Systematic Review Ledger",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的系统综述台账：记录 PRISMA 2020 方案修订、导入记录（按 DOI/PMID/arXiv/标题去重）、带评审人与阶段的双人筛选、冲突裁决与 RoB 2/ROBINS-I/GRADE 评估，从只追加的决策账本推导 PRISMA 计数并列出完整性问题，导出 prisma.json/md、证据表与台账——任何事项不被静默消解，账本带哈希链可审计。",
@@ -3252,7 +3280,7 @@
     {
       "id": "dsh-statcheck",
       "name": "统计数值复核",
-      "rank": 236,
+      "rank": 238,
       "nameEn": "Stat Check",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的稿件统计复核：解析 APA 风格的 t/F/χ²/r/z 报告值，用零依赖分布重算双侧与上尾 p 值，核对 CI 与 p 是否自洽，给出精确字符定位，并输出 Markdown、SARIF 2.1.0 与 REP v1 证据记录；只做算术，不下指控。",
@@ -3266,7 +3294,7 @@
     {
       "id": "dsh-store-replenish",
       "name": "门店补货计算",
-      "rank": 237,
+      "rank": 239,
       "nameEn": "Store Replenishment",
       "author": "PerryLink",
       "description": "面向门店零售的补货计算：按「日均销量 ×（补货周期 + 安全天数）− 当前库存 − 在途」算出每个 SKU 的目标缺口并向上取整到起订量，输出按 SKU 的补货建议、按门店汇总的补货单与补货 CSV，顺带标出滞销与缺货风险——纯本地、零运行时依赖、不联网、不下采购单。",
@@ -3280,7 +3308,7 @@
     {
       "id": "dsh-streamfold",
       "name": "流式折叠",
-      "rank": 238,
+      "rank": 240,
       "nameEn": "Stream Fold",
       "author": "rezon-aki",
       "description": "在官方对话流上做展示增强：运行中自动展开最新的思考小窗、旧过程行折成一条摘要；一轮跑完把思考与工具调用折起，穿插正文保留。折叠按 3 行一组错峰、逐帧推进，不依赖历史是否加载完；折叠内容保持可搜索（hidden=until-found），Ctrl+F 仍能命中；跑完平滑回到你那一问。启用「折叠」档会接管官方「对话显示」设置：把官方 transcriptView 写成 verbose 并隐藏官方那一行；从本插件切回官方档会写回所选档，卸载后官方档停在「完全展开」，需要时到官方设置里改回。",
@@ -3294,7 +3322,7 @@
     {
       "id": "dsh-t3-inbox",
       "name": "收件箱侧边栏 (dsh-t3-inbox)",
-      "rank": 239,
+      "rank": 241,
       "nameEn": "Inbox Sidebar (dsh-t3-inbox)",
       "author": "tungloong",
       "description": "面向 DeepSeek Harness 的 T3 Code 风格注意力收件箱侧边栏插件：把运行中与待处理分区隔开，卡片直接显示明确状态文字（待批准/待输入/失败/受限/已唤醒/完成）与 Git 分支/worktree 信息，支持单点收尾、竖向扫选（Sweep）与 5 秒撤销、可编辑暂缓快捷选项与日历弹窗、高相关搜索、多选项目筛选、自动跟随第三方皮肤与 8 语言界面；仅写轻量插件元数据，随时可一键切回原生工作区视图。",
@@ -3308,7 +3336,7 @@
     {
       "id": "dsh-table-ingest",
       "name": "表格导入",
-      "rank": 240,
+      "rank": 242,
       "nameEn": "Table Ingest",
       "author": "PerryLink",
       "description": "把 .docx、.xlsx、.xlsm、.csv、.tsv 中的表格转换成规则核查器可读的 table JSON；识别不了时明确报告，不做猜测。",
@@ -3322,7 +3350,7 @@
     {
       "id": "dsh-talk",
       "name": "语音交互",
-      "rank": 241,
+      "rank": 243,
       "nameEn": "Voice Session",
       "author": "PerryLink",
       "description": "语音优先的会话环：输入框麦克风按钮接浏览器或本地语音识别，speak 工具朗读回复，事件播报可静音，说话即可打断。",
@@ -3336,7 +3364,7 @@
     {
       "id": "dsh-taskfold",
       "name": "任务折叠",
-      "rank": 242,
+      "rank": 244,
       "nameEn": "Taskfold",
       "author": "yindf",
       "description": "把已完成的 agent 工作折叠成一条带标题的简短摘要，长会话保持可读、请求更省；每次折叠的原始内容随时可用 fold_recall 原样读回。",
@@ -3350,7 +3378,7 @@
     {
       "id": "dsh-tender-extract",
       "name": "招标文件条款摘录核对",
-      "rank": 243,
+      "rank": 245,
       "nameEn": "Tender Clause Extract Check",
       "author": "PerryLink",
       "description": "面向招标代理与投标专员的纯本地招标条款摘录核对：读一份招标文件条款摘录表，按随包的 7 条规则核对出处（条款编号）是否可定位、原文是否逐字照录、提炼要求是否与原文一致、类别是否取自取值口径、序号是否唯一、模板占位符是否残留，每条发现都带行号、字段与修改提示，输出「哪一行、哪一栏、差什么」的清单——不判合规、不认定责任，只提示差异，原件只读。",
@@ -3364,7 +3392,7 @@
     {
       "id": "dsh-tender-matrix",
       "name": "评标矩阵核对",
-      "rank": 244,
+      "rank": 246,
       "nameEn": "Bid Scoring Matrix Check",
       "author": "PerryLink",
       "description": "面向招标采购的纯本地评标评分矩阵核对：核对评标因素的分值上限、所记分值与合计之间的内部算术自洽性，在评审会前把矩阵里的算术错误逐行指出来——只列差异，不评价评标本身是否正确或公平，不替评标委员会下结论。",
@@ -3378,7 +3406,7 @@
     {
       "id": "dsh-tender-requirements",
       "name": "招标要点提取",
-      "rank": 245,
+      "rank": 247,
       "nameEn": "Tender Requirements Extract",
       "author": "PerryLink",
       "description": "从招标文件提取截止时间、保证金、有效期、最高限价、投标文件组成与正副本份数；未找到的项也逐条报告，不省略。",
@@ -3392,7 +3420,7 @@
     {
       "id": "dsh-test-drive",
       "name": "隔离试驾",
-      "rank": 246,
+      "rank": 248,
       "nameEn": "Isolated Test Drive",
       "author": "PerryLink",
       "description": "隔离安装冒烟：把仓库或 npm 包装进一次性 DSH_HOME profile，验证 bundle patch 层与启动日志，并记录结构化的通过/失败矩阵。",
@@ -3406,7 +3434,7 @@
     {
       "id": "dsh-thanks-carl",
       "name": "谢谢卡尔",
-      "rank": 247,
+      "rank": 249,
       "nameEn": "Thanks, Carl",
       "author": "gongfpp",
       "description": "DSH Web 刺猬卡尔桌宠，带 12 种预生成 AI 动作、摸摸互动、25/45 分钟专注、快捷菜单、可选边缘闲逛和本地喝水/吃饭/休息提醒。AI 动作不是原照片连拍，可关闭恢复原图；失败、取消和中断不庆祝，完成彩蛋默认概率 15%、冷却 30 分钟。不读聊天正文、不调用模型或系统通知，页面关闭不提醒，错过不补放。需 HTTPS 或 localhost 及 Web Locks；代码 MIT，照片及 AI 衍生素材仅限随插件个人非商用。",
@@ -3420,7 +3448,7 @@
     {
       "id": "dsh-tianshu-tui",
       "name": "天书 TUI",
-      "rank": 248,
+      "rank": 250,
       "nameEn": "Tianshu TUI",
       "author": "huiliyi37",
       "description": "基于官方 DeepSeek Harness 的交互式终端 UI 插件，在官方基础上增加 TDD 与证据门等工作流。",
@@ -3432,7 +3460,7 @@
     {
       "id": "dsh-trae-relay",
       "name": "TRAE CN 反代与控制台",
-      "rank": 249,
+      "rank": 251,
       "nameEn": "TRAE CN Relay and Console",
       "author": "FuSheng-cs",
       "description": "TRAE CN 反代与内嵌控制台，支持自动签到、多账号管理和轮询、模型发现、思考档位及模型显示/隐藏。自动签到与轮询默认关闭；仅限有权使用且服务方允许的账号与功能，详见仓库免责声明。",
@@ -3444,7 +3472,7 @@
     {
       "id": "dsh-translate",
       "name": "参数翻译",
-      "rank": 250,
+      "rank": 252,
       "nameEn": "Parameter Translation",
       "author": "PerryLink",
       "description": "厂商参数翻译与确定性 JSON 修复：/translate 在 11 家厂商间映射 temperature、top_p、max_tokens、stop 与 system，后置层修复损坏的 JSON 输出。",
@@ -3458,7 +3486,7 @@
     {
       "id": "dsh-travel-recon",
       "name": "差旅费用核对",
-      "rank": 251,
+      "rank": 253,
       "nameEn": "Travel Expense Recon",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的差旅费用核对：导入行程单、发票与卡流水，去重后做三单匹配与只读政策校验，输出可核对的台账——5 个 travel.* 工具。",
@@ -3472,7 +3500,7 @@
     {
       "id": "dsh-triage",
       "name": "分诊台",
-      "rank": 252,
+      "rank": 254,
       "nameEn": "Triage",
       "author": "jjjjjjjjnnjnn",
       "description": "装前判断与装后归因：一条命令说明插件为什么从你的组合里消失。默认只读——不安装到你的 profile、不卸载、不判安全；只有显式 `--apply` 才改配置，先备份、可 `--undo` 逐字节还原。",
@@ -3486,7 +3514,7 @@
     {
       "id": "dsh-tui",
       "name": "dsh-TUI",
-      "rank": 253,
+      "rank": 255,
       "nameEn": "dsh-TUI",
       "author": "ccch1mneyyy",
       "description": "Claude Code 风格全屏交互终端插件：像素鲸鱼顶栏、实时工作状态行、思考流式展开、双击 Esc 回滚、上下文进度条与 TPS 仪表。",
@@ -3500,7 +3528,7 @@
     {
       "id": "dsh-tutorloop",
       "name": "TutorLoop 学习陪练",
-      "rank": 254,
+      "rank": 256,
       "nameEn": "TutorLoop Study Companion",
       "author": "Qinling-Melon-Farmers",
       "description": "围绕自选资料进行小步练习、证据反馈和 Leitner 间隔复习；18 个教师工具与中英双语学生面板，复用当前 DSH 会话模型，无需另配模型密钥。学习记录按工作区保存在本地，选用材料和作答可发送给宿主模型；主观反馈需核对。需 DSH >=0.2.1-rc.2 <0.3.0-0、Python 3.11+，安装后运行 dsh-tutorloop setup 配置 Python 依赖。内置 6 道自编示例题，真题库需自行导入。",
@@ -3514,7 +3542,7 @@
     {
       "id": "dsh-url-router",
       "name": "地址栏深链",
-      "rank": 255,
+      "rank": 257,
       "nameEn": "URL Router",
       "author": "DDDMUC",
       "description": "给 DSH 的每个界面一个自己的链接：会话（可带它所在的工作区）、主面板与面板里的插件页 / 组件页、任务看板的任务与新建表单、设置三层（浮层 / 分区 / 页签）、会话内视图、轮次、轨迹行、右栏 pane 都写进地址栏；粘贴链接就打开那个界面，轮次链接还会先把历史翻页回那一轮、再滚到它。侧边栏会话行本身是真链接，浏览器原生的右键菜单、中键与 Ctrl/Cmd 点击照常可用；点击某一行或某一轮只把位置反映进地址栏，不拦截点击。链接落地前，挡在前面的主面板或设置浮层会先让开。Windows 桌面版把它画进标题栏那条空白；macOS 桌面版把它放进会话标题行里最宽的一段空白，两侧握把可拖动调宽、宽度按窗口比例记住，回车后没落地会标红并写明原因。地址栏的唯一写者：只写 fragment、只用 replaceState，路径与查询串原样保留，任何一步都不抛异常；遇到别的插件写的 fragment 只报告一次、绝不覆盖；路由健康报告见 window.__dshUrlRouter.report()。",
@@ -3528,7 +3556,7 @@
     {
       "id": "dsh-usage-panel",
       "name": "消耗统计面板",
-      "rank": 256,
+      "rank": 258,
       "nameEn": "Usage Panel",
       "author": "AlfredChaos",
       "description": "设置页 Token 用量统计：累计 KPI 与侧边栏会话列表同口径、半年活跃热力图、按模型堆叠的每日柱状图、模型环形图、Top 会话与 provider 分布，支持 JSON/CSV 导出。基于投影增量聚合、只读重算会话日志；fork/seed 历史去重、resume 会话完整保留、子代理消耗独立归属——历史账单的准确记账，与实时监控类插件互补。",
@@ -3542,7 +3570,7 @@
     {
       "id": "dsh-version-guard",
       "name": "DSH 版本守卫",
-      "rank": 257,
+      "rank": 259,
       "nameEn": "DSH Version Guard",
       "author": "skyjjgw",
       "description": "记录插件版本与 profile 配置快照；插件冲突导致 DSH 无法启动时，通过独立恢复页回退到已知可用配置。支持单插件停用、恢复启用、版本锁定和显式依赖同步，不回退 DSH 应用本身。",
@@ -3554,7 +3582,7 @@
     {
       "id": "dsh-vitals",
       "name": "硬件监视",
-      "rank": 258,
+      "rank": 260,
       "nameEn": "Vitals",
       "author": "JoblessJoe",
       "description": "btop 风格的实时硬件监视：会话标题栏中的 CPU / GPU 迷你小组件（点击打开完整视图），以及 Chat / Trajectory 旁边的 Hardware 标签页：CPU 总负载、60 秒走势和每核负载、内存、CPU 温度，以及每块 NVIDIA GPU 的温度、负载、功耗和显存（通过 nvidia-smi）。已在 Linux 上实测；macOS 和 Windows 的读取逻辑目前仅用样例输出测试过。每项信号使用系统提供的免特权数据源，没有时自动隐藏。零运行时依赖，无需配置。",
@@ -3568,7 +3596,7 @@
     {
       "id": "dsh-wallpaper-engine",
       "name": "壁纸引擎",
-      "rank": 259,
+      "rank": 261,
       "nameEn": "Wallpaper Engine",
       "author": "elysia395",
       "description": "把本机 Wallpaper Engine 壁纸渲染到 DSH 聊天界面后方：Scene/Web 由内置 WebWallGL 实时渲染，Video 直接播放；附液态玻璃、壁纸属性面板、Now Playing 联动与主题随壁纸。与皮肤类插件互斥（二选一）。",
@@ -3582,7 +3610,7 @@
     {
       "id": "dsh-warranty-calc",
       "name": "质保期与索赔金额核对",
-      "rank": 260,
+      "rank": 262,
       "nameEn": "Warranty Claim Check",
       "author": "PerryLink",
       "description": "面向合同管理与质保结算的纯本地质保期与索赔金额核对：依据《家用汽车产品修理更换退货责任规定》（市场监管总局令第43号），读取一份质保索赔台账，逐条核对质保期月数与里程是否在限值内、销售日期与索赔日期是否可解析且先后成立、索赔金额算式是否自洽、台账写明的截止日期是否已过，输出「哪一行、哪一栏、差什么」的清单与修法——不判断索赔是否应当受理、故障是否属于质保范围；只提示差异，不作出定性结论，原件只读。",
@@ -3596,7 +3624,7 @@
     {
       "id": "dsh-web-start-ui",
       "name": "dsh web start ui · 启动动画",
-      "rank": 261,
+      "rank": 263,
       "nameEn": "dsh web start ui (Launch Video)",
       "author": "stushansusu",
       "description": "打开 DSH 时的全屏启动动画（视频皮肤）：宿主半区在界面首绘之前就把视频起播，浏览器半区接管同一个 <video>（不重播），视频播完才落帘。包内自带一段皮肤（青花瓷 · 水墨，12.3s），设置页可选皮肤、上传与删除自定义皮肤（存 $DSH_HOME/launch-animations）、即时预览、播放频率与点击跳过；资产路由带 ETag 与 Range，二次启动走 304 不再重下。独立插件，不并入全家桶。",
@@ -3608,7 +3636,7 @@
     {
       "id": "dsh-whale-girl",
       "name": "鲸鱼娘·灵动挂件",
-      "rank": 262,
+      "rank": 264,
       "nameEn": "Whale Girl Widget",
       "author": "nickkkkkk123123",
       "description": "会卖萌、会记账的 DSH 桌面挂件：实时余额与用量、上下文进度条、CPU/内存信息面板（独立窗口+物理跟随）、拖拽甩抛与碰撞反弹、子代理状态徽章、右键菜单与彩蛋。",
@@ -3620,7 +3648,7 @@
     {
       "id": "dsh-widget-board",
       "name": "组件看板",
-      "rank": 263,
+      "rank": 265,
       "nameEn": "Widget Board",
       "author": "Nwflower",
       "description": "DSH Web 组件看板插件：侧栏「看板」入口打开可拖拽、缩放的多标签卡片看板页，首次打开自带默认看板，设置页支持看板重命名、移除与切换。每个组件由 widget.json、index.html、style.css（及可选 main.js）组成，运行在严格 CSP、无网络与 Cookie 的独立沙箱 iframe 中，仅经 MessagePort 桥通信；权限授权绑定组件内容哈希，凭据由宿主凭据服务保管且对组件不可读。支持内置、用户自写、Agent 生成以及第三方插件经 widgetBoard 服务注册组件、数据源、动作与宿主能力；向会话注册 7 个 widget_* 工具与 widget-authoring 技能，可用 widget_show 在回复中内联渲染卡片。",
@@ -3634,7 +3662,7 @@
     {
       "id": "dsh-widgets",
       "name": "组件栏",
-      "rank": 264,
+      "rank": 266,
       "nameEn": "Widget Rail",
       "author": "Physicolor",
       "description": "会话右侧的多列组件栏：55 个内置单元覆盖会话（轮次·步数、上下文水位、token 与缓存命中率、首 token 延迟、工具调用、后台任务、子代理）、额度（OpenCode Go 与 Command Code 的滚动/周/月窗口、余额、月末外推与今日推荐）、机器（CPU / GPU / 内存 / 磁盘 / 网络 / 供电，含迷你折线与环形图，另有本地服务与代理出口看板）与 GitHub（待审队列、提交、Issue）。每个单元独立安装，2×2 或 2×4，悬浮时沿组件栏形成连续放大波；设置页可安装、排序、改尺寸与逐实例配置。",
@@ -3648,7 +3676,7 @@
     {
       "id": "dsh-workbench",
       "name": "工作台：迭代时间轴与技能库",
-      "rank": 265,
+      "rank": 267,
       "nameEn": "Workbench: Iteration Timeline & Skill Library",
       "author": "liiydong",
       "description": "DSH Web 的「工作台」面板，把一个项目里「AI 改 Markdown → 生成 Word/PDF/Excel → 你审这一版」的过程变成一条看得见的时间轴，可停在主区域，也可停在右侧栏与对话并排（对话留在中间，两边对照着看）。① 迭代（默认）：按产线分组、产线内按天分小节、一轮一行，显示时间 / 产物类型 / 这一版干了什么 / 改自哪几个 md / 审批状态；鼠标悬停浮出摘要卡（摘要、产出时间与体积、生成命令、改动来源、快照路径、你的历史意见）；点开一轮可【通过】【要改】【重置为待审】，写进 .versions/decisions.jsonl。时间轴不是猜的：数据来自各产线目录下的 .versions/produced.jsonl，由产出方在产出那一刻写入；对「文件躺在目录里、记录里却没有」的产物，面板会列出来（未入记录），补一句说明即可收编成一版——复制一份快照到 .versions/ 并追加一行记录，同时从 DSH 会话日志里反推「最近一次生成它的命令」。看过之后可以直接【打开这一版】/【打开成品】/【在文件夹里】。② 和上一版比：把这一版和上一版的正文摆到一起，段落级 diff（新增标绿、删掉标红），配成对的改动段再按词高亮；Excel 一族按行分块、只把改了的那一格描出来，和 Word 用同一套 diff。③ 技能库：读核心 ctx.skills 注册表（模型实际加载的同一份目录），可搜索、按来源过滤、读 SKILL.md 全文。④ 文档：把 md/tex 源与 docx/pdf 产物按主干配对，把「产物比源旧」排最前。⑤ 左侧栏图标带「待我审」角标（还有几轮没审），零运行时依赖。",
@@ -3660,7 +3688,7 @@
     {
       "id": "dsh-workspace-activity",
       "name": "侧边栏工作区运行标记",
-      "rank": 266,
+      "rank": 268,
       "nameEn": "Sidebar Workspace Activity",
       "author": "charliesbyte",
       "description": "在侧边栏的工作区行上显示其下会话的运行状态：有会话运行时显示与产品状态点同几何的转圈，全部停止后短暂保留一个已完成圆点，折叠时把文件夹图标染成产品「所在分组」的蓝色。只贡献一张样式表，不替换侧边栏组件。",
@@ -3674,7 +3702,7 @@
     {
       "id": "dsh-workspace-api",
       "name": "企业信息查询 Agent",
-      "rank": 267,
+      "rank": 269,
       "nameEn": "Workspace API",
       "author": "liaoyonghong",
       "description": "把企业文档变成可对话的聊天机器人：员工或应用系统用自然语言提问，AI 代理查阅文档后带出处回答；同时提供 workspace 内容 HTTP API。",
@@ -3688,7 +3716,7 @@
     {
       "id": "dsh-workspace-tints",
       "name": "工作区色阶",
-      "rank": 268,
+      "rank": 270,
       "nameEn": "Workspace Tints",
       "author": "Veduis",
       "description": "为侧栏中的每个工作区从同一条由暖到冷的“白瓷”色阶取一个固定色调，轻染其标题行，并在其会话旁画一条细轨；工作区名作为分组标题，会话缩进其下；已完成但未读的会话整行染绿。强度可调，关闭染色后层级与完成提示仍在。",
@@ -3702,7 +3730,7 @@
     {
       "id": "dsh-worktime-board",
       "name": "牛马修仙看板",
-      "rank": 269,
+      "rank": 271,
       "nameEn": "Worktime Cultivation Board",
       "author": "spacexun2",
       "description": "DeepSeek Harness 工时统计 × 修仙养成：日/周/月/学年四档汇总 agent 活跃时长、token、输入与工具调用，十二重境界（炼气→宇宙洪荒）量化进度，纯本地存储。",
@@ -3716,7 +3744,7 @@
     {
       "id": "dsh-wsl-bridge",
       "name": "WSL Windows 桥",
-      "rank": 270,
+      "rank": 272,
       "nameEn": "WSL Windows Bridge",
       "author": "ch1bug",
       "description": "让 WSL 里的 agent 访问 Windows 侧：读写 C:\\ 文件、运行 .exe、Explorer 打开、wslpath 路径互转与盘符枚举（win_ls/read/write/run/open/path/drives）。",
@@ -3728,7 +3756,7 @@
     {
       "id": "dsh-wx-bridge",
       "name": "微信接入 DSH",
-      "rank": 271,
+      "rank": 273,
       "nameEn": "WeChat Bridge",
       "author": "zhy5",
       "description": "把手机微信接到本机 DSH：自建 iLink 桥 + 常驻 ACP 原生会话（上下文由 DSH 持有、可 resume），手机对话就是桌面工作区里的会话；支持图片识别、直接发文件（Excel / Word / PDF 等，由会话里的 agent 自行解析）与语音转写，带「微信连接」设置面板。准入默认 strict（只服务已登记设备）；权限预设默认 workspace-write，越界的写与提权会先在微信里弹审批卡、可直接在微信内应答，120 秒未应答按拒绝；danger-full-access 现在是需要手动开启的选项。",
@@ -3742,7 +3770,7 @@
     {
       "id": "dsh-zotero-bridge",
       "name": "Zotero 文献桥",
-      "rank": 272,
+      "rank": 274,
       "nameEn": "Zotero Bridge",
       "author": "PerryLink",
       "description": "面向 DeepSeek Harness 的只读 Zotero 桥：通过 Local API 或临时复制的 zotero.sqlite 搜索并读取本地文献库，可把条目登记为 REP 证据；不写入、不同步、不访问云端。",
@@ -3756,7 +3784,7 @@
     {
       "id": "fanframe",
       "name": "繁界",
-      "rank": 273,
+      "rank": 275,
       "nameEn": "FanFrame",
       "author": "AngleNaris",
       "description": "繁界 - 意思是“繁星的域界”，这个插件通过对DSH桌面版的UI界面进行轻度的打磨，带来更舒适的日常交互体验。提供放置图标的统一侧边栏，给对话列表充足的空间，同时避免插件喜欢随意摆放自己的图标造成的混乱。此外，为对话正文增加了染色处理，让文字阅读更轻松愉快。最后，通过冷峻的无圆角风格和大量增加的细微交互动画，增加一些小小的精致感。",
@@ -3770,7 +3798,7 @@
     {
       "id": "rss-pal-dsh",
       "name": "RSS Pal",
-      "rank": 274,
+      "rank": 276,
       "nameEn": "RSS Pal",
       "author": "MoreFreeze",
       "description": "本地优先的 RSS/Atom 阅读器，支持全文搜索、批量标记已读、按需 AI 总结和原生伴读。",
@@ -3784,7 +3812,7 @@
     {
       "id": "session-chains",
       "name": "交接鏈",
-      "rank": 275,
+      "rank": 277,
       "nameEn": "Session Chains",
       "author": "HildebrandYu",
       "description": "把互相交接的對話自動聚成一條鏈：從交接提示詞判定、場次編號、就地改名、搜尋與拖拉多選歸鏈、置頂與封存、本場上下文與請求數讀數。每條鏈預設只顯示最近 5 場（可調 0–50，0＝全部列出），較舊的折成一行、點一下展開 —— 折疊不等於封存。自動交接、語音播報、工作區收合三項預設關閉，需到設定裡自行打開；自動編號會改寫既有會話標題，第一次要先按「套用」確認，卸載後不會自動還原，面板另有「還原全部原標題」入口。",
@@ -3798,7 +3826,7 @@
     {
       "id": "slumberpavilion",
       "name": "沉眠阁",
-      "rank": 276,
+      "rank": 278,
       "nameEn": "Slumber Pavilion",
       "author": "AngleNaris",
       "description": "把 DSH 里已归档会话的日志与投影记录搬出加载路径，装好后约 15 秒开始自动搬移；提供归档、读取、还原、删除五个工具，其中 archive_delete 不可恢复且没有二次确认，启用前建议先备份会话。",
@@ -3812,7 +3840,7 @@
     {
       "id": "smart-compaction",
       "name": "智能压缩",
-      "rank": 277,
+      "rank": 279,
       "nameEn": "Smart Compaction",
       "author": "JoblessJoe",
       "description": "让模型在安全时机自己压缩上下文：compact_now 工具基于 dsh 公开的 compactRegion() 接口，回合中途也可用；context_status 工具对照会话实际的上下文窗口报告真实 token 用量（需要 dsh-token-meter）。另外，待办事项标记为完成且用量超过 safePointRatio（默认 0.5）时会自动压缩。dsh 自带的 80% 阈值仍作为兜底。不改动 dsh 核心。安装不运行任何脚本，也无需额外步骤：在 web 配置的各 preset 中，插件通过 preset 注册表找到该 agent 自己的压缩服务。需要 dsh 0.2.0-rc.2 及以上。",
@@ -3826,7 +3854,7 @@
     {
       "id": "travel-agent",
       "name": "旅行模式 Travel Story",
-      "rank": 278,
+      "rank": 280,
       "nameEn": "Travel Story Mode",
       "author": "wang-bool",
       "description": "把完整 Travel Story 旅行规划应用搬进 DSH：地图、时间线、播放整页接管，对话变浮窗；18 个 agent 工具覆盖地点搜索、天气预报、路线计算与行程编辑，消息自动注入当前界面上下文（「这一站」「第 5 天」可直接引用），自带 travel-story-planner skill。",

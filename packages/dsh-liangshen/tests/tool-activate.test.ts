@@ -126,7 +126,7 @@ describe('paging helpers', () => {
     // When each builtin is resolved against the whole pattern chain
     // Then none is claimed: paging only ever reaches plugin tool families
     const builtins = [
-      'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'str_replace_editor',
+      'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'str_replace_editor',
       'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'skill',
       'ask_user_question', 'todo_write', 'web_search', 'subagent', 'subagent_fork',
       'list_subagent_models', 'send_message', 'list_agents', 'wait_agent', 'interrupt_agent', 'ralph',

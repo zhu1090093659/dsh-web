@@ -1,5 +1,13 @@
 {
   "compilerOptions": {
+    // The host tree does not ship `dsh-client-store`, so `dsh-client-ui-slots`
+    // referenced transitively by host-pinned client packages cannot resolve
+    // `SnapshotSelectorHook` without this mapping. Same mechanism as
+    // packages/dsh-web-settings/tsconfig.json.
+    "paths": {
+      "@deepseek-ai/dsh-client-store": ["./node_modules/@deepseek-ai/dsh-client-store"],
+      "@deepseek-ai/dsh-client-store/*": ["./node_modules/@deepseek-ai/dsh-client-store/*"]
+    },
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",

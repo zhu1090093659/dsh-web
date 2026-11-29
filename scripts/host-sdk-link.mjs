@@ -64,6 +64,30 @@ const HOST_SDK_DEFAULT =
 const MIN_HOST_PACKAGES = 100
 
 /**
+ * Pure browser-client platform plugins that became `immediately: true` dynamic
+ * plugins inside the host tree in 0.2.3-alpha.3 with an empty Node entry
+ * (`lib/index.js` exports only `apply() {}`). Their Vitest source aliases
+ * (`./src/client/index.ts`) import browser-only dependencies (`react`, `clsx`,
+ * `shiki`, `@deepseek-ai/dsh-client-store`, etc.) that live only in pnpm's
+ * `.pnpm` tree and are absent from the host tree. Leaving these three on
+ * pnpm's copies keeps Vitest client suites working without splitting host
+ * `cordis` for `dsh-client-locale` and other pinned SDK packages.
+ */
+export const CLIENT_BUILD_ONLY_PACKAGES = new Set([
+  'dsh-client-ui-slots',
+  'dsh-client-ui-primitives',
+  'dsh-client-ui-dockkit',
+])
+
+/**
+ * @param {string} name - package directory name under `@deepseek-ai/`
+ * @returns {boolean}
+ */
+export function isClientBuildOnlyPackage(name) {
+  return CLIENT_BUILD_ONLY_PACKAGES.has(name)
+}
+
+/**
  * Candidate host SDK trees, most specific first. Versioned node builds next to
  * "current" are a fallback for the window where "current" is being swapped.
  *
@@ -205,7 +229,7 @@ export function pinWorkspaceScopeEntries(scopeDir, host, log) {
   if (entryKind(scopeDir) !== 'dir') return summary
   for (const name of readdirSync(scopeDir).sort()) {
     const target = join(host.dir, name)
-    if (!existsSync(target)) {
+    if (isClientBuildOnlyPackage(name) || !existsSync(target)) {
       summary.foreign.push(name)
       continue
     }
@@ -285,6 +309,13 @@ export function verifyHostSdk(host, repoRoot = REPO_ROOT) {
     if (entryKind(scopeDir) !== 'dir') continue
     for (const name of readdirSync(scopeDir).sort()) {
       const target = join(host.dir, name)
+      if (isClientBuildOnlyPackage(name)) {
+        summary.foreign += 1
+        if (existsSync(target) && realpathOrNull(join(scopeDir, name)) === realpathOrNull(target)) {
+          problems.push(project.name + ': @deepseek-ai/' + name + ' must stay on pnpm copy (client-build-only)')
+        }
+        continue
+      }
       if (!existsSync(target)) {
         summary.foreign += 1
         continue

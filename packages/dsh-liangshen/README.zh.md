@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-liangshen?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.2-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -65,7 +65,7 @@ DeepSeek V4.1 Flash 的后训练直接对齐其原生 DSML 工具调用面，官
 | `instructionSource` | `host` | 工作区指令送达模型的方式。`host`（默认）不追加任何自有段，也不改动宿主的 agent-instructions 注入，工作区指令以宿主自己的 user 角色消息送达：一条持久基线，加上触碰目录后的增量、替换与移除；`system-prompt` 在组装时读取 AGENTS.md 链并追加进系统提示词（harness 自己的注入被丢弃）；`hint` 把首次注入替换为一次性的、非命令式的参考文件提示，后续注入丢弃。 |
 | `instructionMaxBytes` | `65536` | 渲染后的 workspace-instructions 段的字节预算，仅在 `system-prompt` 模式下生效：最宽的文件先被省略，最具体的文件最后被截断。 |
 | `descriptionMaxLength` | `200` | 注入目录中单个工具一行摘要的长度上限，作用于所有未被策展表覆盖的工具；被策展的宿主内置工具直接使用整行手写短描述。完整关键参数语义保持完整。 |
-| `presentation` | `ptc` | 整个会话的 wire 呈现方式。`ptc`（出厂默认）把 wire 收拢为 `run_code`，其余工具经生成的 SDK 调用；`native` 保持组装出的原生清单。设置覆盖层把该取值写进组合：`ptc` 时保留官方 `@deepseek-ai/dsh-tool-executor-ptc` 行并借此执行 PTC 程序，`native` 时停用该行——**那一行就是 wire**（0.2.2 已移除按 scope 的 `agent.ctx.tools.presentAs` 声明）。部署没有 PTC runtime 时保持原生面。已删除的 `both` 取值不被接受：旧 profile 写明它会在注册时被拒绝，请迁移为 `ptc` 或 `native`。 |
+| `presentation` | `ptc` | 整个会话的 wire 呈现方式。`ptc`（出厂默认）把 wire 收拢为 `run_code`，其余工具经生成的 SDK 调用；`native` 保持组装出的原生清单。设置覆盖层把该取值写进组合：`ptc` 时保留官方 `@deepseek-ai/dsh-tool-registry-ptc` 行并借此执行 PTC 程序，`native` 时停用该行——**那一行就是 wire**（0.2.2 已移除按 scope 的 `agent.ctx.tools.presentAs` 声明）。部署没有 PTC runtime 时保持原生面。已删除的 `both` 取值不被接受：旧 profile 写明它会在注册时被拒绝，请迁移为 `ptc` 或 `native`。 |
 | `pagedToolPatterns` | `['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']` | 出厂开启按需温和分页：每项为不含 `*` 的非空字面头部加单个结尾 `*`（裸 `*` 会被拒绝）。命中的 MCP 与插件工具被扣留在 wire 与生成的 SDK 之外，直到模型经 `tool_activate({ namespace })` 激活其命名空间，期间在目录中以一行摘要出现，宿主内建工具全部常驻。以 `__` 结尾的头部取余下工具名的第一个 `__` 段作为命名空间（MCP server）；其余头部去掉至多一个结尾 `_`（`task_board_*` -> `task_board`，`squad*` -> `squad`）。同时最多保持三个活跃的分页命名空间（`maxActiveNamespaces`，默认 `3`，`>= 1` 的整数），LRU 新近度与激活状态均从持久事件流重建。 |
 | `idleReclaimSteps` | `0` | 延迟空闲收回的步数阈值（`>= 0` 的整数），与 `pagedToolPatterns` 一样三行同源写入 `tool-catalog`、`tool-activate`、`working-context`。`0`（出厂）保持激活后常驻至 LRU 驱逐；正整数 N 让连续 N 步无成功激活或调用的命名空间过期，过期只在下一次激活或压缩边界应用——这些时机前缀缓存本就要重建，因此不新增缓存重建；应用前仍常驻可达，再次调用即续命。过期判定同样从持久事件流重放（`step/start` 计步），无步数证据的日志不收回。 |
 | `maxResidentTokens` | `8000` | 常驻 wire 面的估算 token 上限（按序列化 schema 约四字符一 token），按 V4.1 的 KV 压缩重新校准后仍高于出厂清单，用于发现真实增长而非出厂配置本身。超过时告警一次、列出最重的工具并指向 `pagedToolPatterns`；不会截断工具清单。 |
@@ -118,7 +118,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 | --- | --- | --- |
 | `enabled` | `true` | 总开关：关闭后不声明预设、也不发公告。 |
 | `announceToAgent` | `false` | 按需开启：开启后向 agent 系统提示注入本插件公告。默认关闭，保持系统提示词干净。 |
-| `presentation` | `ptc` | 本插件所声明 preset 的 wire 呈现。取值写进 `tool-catalog` 行并驱动组合：它启用的 `@deepseek-ai/dsh-tool-executor-ptc` 行**就是** wire，`ptc` 因此收拢为 `run_code`、`native` 保持原生清单，目录文本描述的就是该组合产生的面。Host 提交改动后立即重新声明 preset，此后新建的会话即采用新值；已开始的会话保持其已声明的组合。已删除的 `both` 取值在注册时被拒绝——旧 profile 请迁移为 `ptc` 或 `native`。 |
+| `presentation` | `ptc` | 本插件所声明 preset 的 wire 呈现。取值写进 `tool-catalog` 行并驱动组合：它启用的 `@deepseek-ai/dsh-tool-registry-ptc` 行**就是** wire，`ptc` 因此收拢为 `run_code`、`native` 保持原生清单，目录文本描述的就是该组合产生的面。Host 提交改动后立即重新声明 preset，此后新建的会话即采用新值；已开始的会话保持其已声明的组合。已删除的 `both` 取值在注册时被拒绝——旧 profile 请迁移为 `ptc` 或 `native`。 |
 | `dispatcher` | `true` | 身份开关：开启时（出厂默认）所声明的 preset 在 persona 之后追加调度者规则段——复杂度分诊（L0/L1 直接执行；L2 分 L2-Clear 直接写计划后执行与 L2-Governed 走澄清访谈与计划审批）、共享任务板只是记账、不是第二个调度者（R0.5 兼容性闸门已随上游在 0.72.0 删除——新 harness 已整体移除旧代 Agent Teams 运行期，判据恒为缺席，与代次无关的任务板契约抽为常驻段保留）、L2 任务先澄清访谈再规划、Lead & Dispatch 身份与按「耦合度 × 并行收益」三选一的执行拓扑（Lead-Core / Hybrid / Fan-out）、R9 计划模式管线（计划模式是用户的开关：已经在该模式里就只读探索、写计划、经 `exit_plan_mode` 提交；不在就照常规划后执行，不向用户索要这个模式）、派发子代理并逐层审查与验收，以及落在 `todo_write` 的任务跟踪——其后是本地英文补充：访谈类新增内容，加上让任务看板停在做跟踪的表面、而不是派发路径的那一条，以及让登记的事实保持为锚点、而不是当前状态的那一条。这个块在本仓维护：2026-10-18 重新抽取，2026-11-02 按 0.55.0 同步，2026-11-03 再按 0.56.0 及该包尚未发布的 Agent Teams 改动同步一次，2026-11-13 又按 0.72.0 同步一次（二十三条反模式；删除 R0.5 闸门并把任务板契约留为常驻段；R0 补 L2-Clear / L2-Governed 分档与 [Execution Economy] 的「每步最多两次无进展就换招」闸门；G4 要求先检索外部先例（GitHub 文档与仓库、官方文档、论文、规范）再问用户；R1 的三套执行拓扑；Lead & Dispatch 身份；R2 补上 Harness 0.2.2 起显式路由可能仍受父路由限制；R8 改为相对 R1 授权的计划内直执来定义；R6 补上 Lead-Core / Hybrid 主干上「先修后交付」；R2 的 allowlist 三态；R8 被撤回的空 allowlist 兜底；R6 记录化的重派次数、不罚 hand_back、以及只对回归风险的界面改动要求 Before/After（纯文案、纯逻辑或新增改动不需要，无可靠 Before 时 After 加说明即可）；R7 每轮扫描即将升级或过期的项，以及删除测试；R5 的 [Limits] 规则——每个上限都写明它约束什么、单位、上限值、以及是否累计，外加 [Compact Delta Brief] 的精简任务书默认形态；R0 的「按影响而非按工作量停手」；常设子代理契约、报告协议与主控专用工具清单；以及 R9——按「计划模式是用户的开关」做了适配：本部署没有 enter_plan_mode 行，调度者也不主动向用户索要它）；行文按上游那套精简写法处理——每条规则一句判定，正文从约 35,000 字符压到约 22,200 字符，而每一条更正与新增都保留；更正就地应用，而不是作为一条自相矛盾的第二份副本追加；`DISPATCHER_RULES_PROVENANCE` 逐条记录每一次更正与每一处新增，并带上它来自的上游提交；`DISPATCHER_RULES_PROVENANCE.omissions` 记录本预设有意不带的两条上游内容，它们各自指向本预设没挂的工具（`dispatch_ledger` 工具，以及 `enter_plan_mode` / `leave_plan_mode` 两行），`DISPATCHER_RULES_PROVENANCE.removals` 记录上游已删除、本地随之移除的 R0.5 闸门；`node tools/check-dispatcher-rules.mjs` 对已安装的来源包报告漂移。关闭后回到仅含工作纪律的极简 persona。它与 `presentation` 正交：`presentation` 决定工具面，`dispatcher` 决定身份与流程纪律。 |
 | `pagedToolPatterns` | `''` | 按需工具族（插件设置卡片中的「按需工具族」文本字段）：逗号分隔的前缀模式，每项为不含 `*` 的非空字面头部加单个结尾 `*`（例如 `mcp__*, browser_*, task_board_*`）。`parsePagedToolPatterns` 去空白、跳过空项后把解析出的数组同时写入所声明 preset 的 `tool-catalog`、`tool-activate` 与 `working-context` 三行（三行都按各自的 `pagedToolPatterns` 重放同一份会话日志，必须保持同源，否则目录的驱逐限制、`tool_activate` 的激活判定与 working-context 的状态投影会发生分叉，导致被扣留的命名空间无法再被重新激活）。留空或重置时不写覆盖项，继承 preset 出厂的 7 项清单（`['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`）；在设置卡片中，任一条目格式非法时草稿保持未写入状态，Host 侧收到含非法条目的文本时同样忽略并沿用出厂清单。 |
 | `idleReclaimSteps` | `0` | 空闲收回步数（插件设置卡片中的「空闲收回步数」数字字段）：非负整数，经覆盖层同时写入所声明 preset 的 `tool-catalog`、`tool-activate` 与 `working-context` 三行（三行按同一阈值重放会话日志，必须同源，否则目录的扣留、`tool_activate` 的判定与 working-context 的投影会对「哪些命名空间仍活跃」发生分叉）。`0` 或留空/重置继承出厂的「不收回」；负数或小数在设置卡片中保持草稿未写入，Host schema 以 `min(0)` 拒绝。收回是延迟的：过期只在下一次激活或压缩边界应用，不新增前缀缓存重建。 |
@@ -148,7 +148,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - preset 与 shell 访问具有相同信任等级，安装前可自行审阅 `presets/liangshen/`；
 - 插件不发起网络请求，也不增加遥测；
 - 不要在已经产生内容的会话中途切换 preset；
-- 需要 DSH 0.2.3-alpha.2+（preset 机制、`system-prompt/assemble` 瀑布、persona 的 `prefix` schema，以及 PTC 呈现 API）。
+- 需要 DSH 0.2.3-alpha.3+（preset 机制、`system-prompt/assemble` 瀑布、persona 的 `prefix` schema，以及 `tool-registry-roots` / `PtcToolRegistry`）。
 
 ## 许可
 

@@ -703,3 +703,60 @@ describe('the shipped description states the shell preference', () => {
     expect(/^[\x20-\x7e]+$/u.test(description)).toBe(true)
   })
 })
+
+describe('the replacement works with DSH 0.2.3-alpha.3 tool-registry-roots', () => {
+  it('operator on a 0.2.3-alpha.3 native host without tools.schemas() gets pwsh withdrawn via getAll()', () => {
+    // Given a Windows deployment exposing only 0.2.3-alpha.3 get()/getAll() (no legacy schemas()),
+    const { agent, state } = session(['win_bash', 'pwsh'])
+    const context = {
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      get: (service: string) => {
+        if (service === 'tools') {
+          return {
+            get: (name: string) => (state.names.includes(name) ? { name } : undefined),
+            getAll: () => state.names.map(name => ({ name })),
+          }
+        }
+        if (service === 'sandboxPolicy') {
+          return { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: process.cwd() }) }
+        }
+        if (service === 'agents') return { list: () => [agent] }
+        return undefined
+      },
+      on: () => () => {},
+      effect: (body: () => unknown) => body(),
+    } as unknown as Context
+    // When the replacement installs on win32,
+    installPwshReplacement(context, { platform: 'win32' })
+    // Then pwsh is discovered through getAll() and withdrawn from the session.
+    expect(state.restrictions).toEqual([['pwsh']])
+    expect(state.names).toEqual(['win_bash'])
+  })
+
+  it('operator on a 0.2.3-alpha.3 PTC root where getAll() returns only run_code still gets pwsh denied', () => {
+    // Given a Windows deployment on a PTC root exposing only run_code through get()/getAll(),
+    const { agent, state } = session(['run_code'])
+    const context = {
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      get: (service: string) => {
+        if (service === 'tools') {
+          return {
+            get: (name: string) => (name === 'run_code' ? { name: 'run_code' } : undefined),
+            getAll: () => [{ name: 'run_code' }],
+          }
+        }
+        if (service === 'sandboxPolicy') {
+          return { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: process.cwd() }) }
+        }
+        if (service === 'agents') return { list: () => [agent] }
+        return undefined
+      },
+      on: () => () => {},
+      effect: (body: () => unknown) => body(),
+    } as unknown as Context
+    // When the replacement installs on win32,
+    installPwshReplacement(context, { platform: 'win32' })
+    // Then pwsh is still denied on the scope so PTC program bindings drop it too.
+    expect(state.restrictions).toEqual([['pwsh']])
+  })
+})

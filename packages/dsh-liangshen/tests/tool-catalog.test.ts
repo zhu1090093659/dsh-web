@@ -853,7 +853,7 @@ describe('liangshen-tool-catalog', () => {
     // hostile one-character cap, and every line stays one printable ASCII
     // line well inside the shipped 200-character summary budget.
     const hostBuiltins = [
-      'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'str_replace_editor',
+      'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'str_replace_editor',
       'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'todo_write',
       'create_goal', 'get_goal', 'update_goal', 'exit_plan_mode',
       'subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'list_agents', 'wait_agent', 'interrupt_agent',

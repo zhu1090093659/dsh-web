@@ -33,10 +33,10 @@
  *   node scripts/install-deps.mjs --help
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { REPO_ROOT, resolveHostSdk, runLink } from './host-sdk-link.mjs'
+import { isClientBuildOnlyPackage, REPO_ROOT, resolveHostSdk, runLink } from './host-sdk-link.mjs'
 
 const ROOT_SCOPE = join(REPO_ROOT, 'node_modules/@deepseek-ai')
 
@@ -125,6 +125,46 @@ function discardModulesDirs() {
   }
 }
 
+/**
+ * Remove any client-build-only workspace symlinks that an older host-sdk pin
+ * pointed into the host tree, returning how many were detached so pnpm can
+ * restore their pnpm-managed copies with `--force`.
+ */
+function detachClientBuildOnlyHostPins(host) {
+  if (!host) return 0
+  let hostReal
+  try {
+    hostReal = realpathSync(host.dir)
+  } catch {
+    return 0
+  }
+  let detached = 0
+  for (const modulesDir of modulesDirs().slice(1)) {
+    const scopeDir = join(modulesDir, '@deepseek-ai')
+    if (!existsSync(scopeDir)) continue
+    for (const name of readdirSync(scopeDir)) {
+      if (!isClientBuildOnlyPackage(name)) continue
+      const entry = join(scopeDir, name)
+      try {
+        if (!lstatSync(entry).isSymbolicLink()) continue
+        const resolved = realpathSync(entry)
+        if (resolved === join(hostReal, name)) {
+          unlinkSync(entry)
+          detached += 1
+        }
+      } catch {
+        // Ignore broken or inaccessible entries; pnpm will recreate them.
+      }
+    }
+  }
+  if (detached > 0) {
+    const modulesYaml = join(REPO_ROOT, 'node_modules/.modules.yaml')
+    if (existsSync(modulesYaml)) unlinkSync(modulesYaml)
+    log('detached ' + detached + ' stale client-build-only host pin(s); invalidated .modules.yaml so pnpm restores them')
+  }
+  return detached
+}
+
 function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) {
     usage()
@@ -142,6 +182,7 @@ function main(argv) {
   // pnpm-lock.yaml, which frozen-lockfile refuses and CI=true makes the default,
   // so the frozen half of BASE_ARGS is dropped when the caller asks to re-resolve.
   const noFrozen = argv.includes('--no-frozen-lockfile') || argv.includes('--update')
+  detachClientBuildOnlyHostPins(host)
   const forwarded = (noFrozen ? BASE_ARGS.filter((flag) => flag !== '--frozen-lockfile') : BASE_ARGS).concat(argv)
   log('running: pnpm ' + forwarded.join(' '))
 

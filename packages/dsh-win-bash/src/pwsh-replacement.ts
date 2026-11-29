@@ -125,8 +125,12 @@ interface AgentScopeLike {
 
 /** The registry read this module consumes. */
 interface SurfaceReader {
-  /** The model-facing surface one scope sees, or the global view when omitted. */
-  schemas(agent?: unknown): unknown
+  /** Single-tool lookup on DSH 0.2.3-alpha.3+ (`tool-registry-roots`). */
+  get?(name: string, agent?: unknown): unknown
+  /** All visible model-facing definitions on DSH 0.2.3-alpha.3+ (`tool-registry-roots`). */
+  getAll?(agent?: unknown): unknown
+  /** Legacy model-facing surface lookup (pre-0.2.3-alpha.3 / test stubs). */
+  schemas?(agent?: unknown): unknown
 }
 
 /** One watched agent scope and the restriction it currently carries. */
@@ -236,14 +240,46 @@ function servingVerdict(read: SessionPolicyReader | undefined, session: unknown)
 }
 
 /**
- * The tool names one agent scope currently sees.
+ * The tool names one agent scope currently sees (or `denied` directly under a
+ * PTC root where `tools.get('run_code', agent)` hides program bindings from
+ * `getAll()`).
  * @param ctx - the plugin context.
  * @param agent - the scope to read for.
+ * @param denied - the tool names this replacement intends to withdraw.
  * @returns the names, or undefined when no usable projection is readable.
  */
-function visibleNames(ctx: Context, agent: unknown): readonly string[] | undefined {
+function visibleNames(ctx: Context, agent: unknown, denied: readonly string[]): readonly string[] | undefined {
   const service = readService(ctx, 'tools') as SurfaceReader | undefined
-  if (service === null || typeof service !== 'object' || typeof service.schemas !== 'function') return undefined
+  if (service === null || typeof service !== 'object') return undefined
+  // Under DSH 0.2.3-alpha.3 PTC roots, `getAll()` exposes only `run_code` while
+  // `pwsh` remains callable inside PTC programs; `restrict({ deny })` accepts
+  // arbitrary tool names and strips `pwsh` from the program bindings.
+  if (typeof service.get === 'function') {
+    try {
+      if (service.get('run_code', agent) !== undefined) return [...denied]
+    } catch {
+      // Fall through to surface listing when single lookup refuses.
+    }
+  }
+  if (typeof service.getAll === 'function') {
+    try {
+      const entries = service.getAll(agent)
+      if (!Array.isArray(entries)) return undefined
+      return entries
+        .map(entry => (entry as { name?: unknown } | undefined)?.name)
+        .filter((name): name is string => typeof name === 'string' && name !== '')
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof service.get === 'function') {
+    try {
+      return denied.filter(name => service.get!(name, agent) !== undefined)
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof service.schemas !== 'function') return undefined
   try {
     const schemas = service.schemas(agent)
     if (!Array.isArray(schemas)) return undefined
@@ -372,7 +408,8 @@ export function installPwshReplacement(ctx: Context, options: PwshReplacementOpt
       return
     }
     if (record.dispose !== undefined) return
-    const names = denied.filter(name => (visibleNames(ctx, scope) ?? []).includes(name))
+    const visible = visibleNames(ctx, scope, denied) ?? []
+    const names = denied.filter(name => visible.includes(name))
     if (names.length === 0) return
     const restrict = scope.ctx?.tools?.restrict
     if (typeof restrict !== 'function') {

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with git hash-object.
-2026-10-31-remote-bridge-owns-ingress-stack.md: 1bf6d83299d00e5b0f9a720c134448e2cf13ffd6
-2026-10-31-remote-bridge-owns-ingress-stack.zh.md: d01970ef5e0b13fced8709f8a29040f604a77127
+2026-10-31-remote-bridge-owns-ingress-stack.md: e1d7bd135f649f2279c8202c8bbb227dd5a6b20e
+2026-10-31-remote-bridge-owns-ingress-stack.zh.md: 165444cacef45f30be2c152b25764cc34fb6419e

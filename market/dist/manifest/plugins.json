@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-30",
+  "generated": "2026-12-01",
   "items": [
     {
       "id": "bloomtutor-dsh",
@@ -3810,9 +3810,37 @@
       "subcategory": "panel"
     },
     {
+      "id": "hpc-quantchem-workflow",
+      "name": "SSH 超算量化与光电工作流",
+      "rank": 277,
+      "nameEn": "HPC QuantChem Workflow",
+      "author": "yangdw2024",
+      "description": "零硬编码 SSH 超算集群（SGE、Slurm、PBS）与量化/有机光电技能及脚本套件：SSH 接入与登录节点保护规范、.fchk/.fch 性质解析、Gaussian 16 输入生成（Opt+Freq / TD-DFT / S1 优化 / 内重组能 / 二聚体耦合）、Marcus 电荷转移速率计算与 11 项 Multiwfn_noGUI 队列批处理。",
+      "descriptionEn": "Zero-hardcoding skill bundle and Bash/Python stdlib toolkit for SSH HPC clusters (SGE, Slurm, PBS): SSH onboarding and login-node safety rules, .fchk/.fch property parser, Gaussian 16 workflow input generator (Opt+Freq, TD-DFT, S1 opt, reorganization energy, dimer coupling), Marcus charge-transfer kinetics calculator, and 11-mode queued Multiwfn_noGUI batch runner.",
+      "repo": "https://github.com/yangdw2024/hpc-quantchem-workflow",
+      "npm": "@yangdw2024/hpc-quantchem-workflow",
+      "version": "1.0.1",
+      "category": "tools",
+      "subcategory": "dev"
+    },
+    {
+      "id": "hpc-web-copilot",
+      "name": "高校 Web 超算协同技能包",
+      "rank": 278,
+      "nameEn": "HPC Web Copilot",
+      "author": "yangdw2024",
+      "description": "零硬编码高校 Web 超算门户（KKVIEW、曙光 AC Console、Open OnDemand、Donau、LiCO）技能与 Slurm 脚本套件：持久化 CDP 浏览器启动与 xterm.js 桥接指南、只读集群探针、公用账号安全护栏、Gaussian 16 / ORCA / GROMACS / VASP / CP2K / LAMMPS 统一提交脚本与本地 Multiwfn/VMD 后处理。",
+      "descriptionEn": "Zero-hardcoding skill bundle and Slurm scripts for university Web HPC portals (KKVIEW, Sugon AC Console, Open OnDemand, Donau, LiCO): persistent CDP browser launch and xterm.js bridging guide, read-only cluster probe, shared-account guardrails, unified submitters for Gaussian 16, ORCA, GROMACS, VASP, CP2K, and LAMMPS, plus Multiwfn/VMD ESP post-processing.",
+      "repo": "https://github.com/yangdw2024/hpc-web-copilot",
+      "npm": "@yangdw2024/hpc-web-copilot",
+      "version": "1.0.1",
+      "category": "tools",
+      "subcategory": "dev"
+    },
+    {
       "id": "rss-pal-dsh",
       "name": "RSS Pal",
-      "rank": 277,
+      "rank": 279,
       "nameEn": "RSS Pal",
       "author": "MoreFreeze",
       "description": "本地优先的 RSS/Atom 阅读器，支持全文搜索、批量标记已读、按需 AI 总结和原生伴读。",
@@ -3826,7 +3854,7 @@
     {
       "id": "session-chains",
       "name": "交接鏈",
-      "rank": 278,
+      "rank": 280,
       "nameEn": "Session Chains",
       "author": "HildebrandYu",
       "description": "把互相交接的對話自動聚成一條鏈：從交接提示詞判定、場次編號、就地改名、搜尋與拖拉多選歸鏈、置頂與封存、本場上下文與請求數讀數。每條鏈預設只顯示最近 5 場（可調 0–50，0＝全部列出），較舊的折成一行、點一下展開 —— 折疊不等於封存。自動交接、語音播報、工作區收合三項預設關閉，需到設定裡自行打開；自動編號會改寫既有會話標題，第一次要先按「套用」確認，卸載後不會自動還原，面板另有「還原全部原標題」入口。",
@@ -3840,7 +3868,7 @@
     {
       "id": "slumberpavilion",
       "name": "沉眠阁",
-      "rank": 279,
+      "rank": 281,
       "nameEn": "Slumber Pavilion",
       "author": "AngleNaris",
       "description": "把 DSH 里已归档会话的日志与投影记录搬出加载路径，装好后约 15 秒开始自动搬移；提供归档、读取、还原、删除五个工具，其中 archive_delete 不可恢复且没有二次确认，启用前建议先备份会话。",
@@ -3854,7 +3882,7 @@
     {
       "id": "smart-compaction",
       "name": "智能压缩",
-      "rank": 280,
+      "rank": 282,
       "nameEn": "Smart Compaction",
       "author": "JoblessJoe",
       "description": "让模型在安全时机自己压缩上下文：compact_now 工具基于 dsh 公开的 compactRegion() 接口，回合中途也可用；context_status 工具对照会话实际的上下文窗口报告真实 token 用量（需要 dsh-token-meter）。另外，待办事项标记为完成且用量超过 safePointRatio（默认 0.5）时会自动压缩。dsh 自带的 80% 阈值仍作为兜底。不改动 dsh 核心。安装不运行任何脚本，也无需额外步骤：在 web 配置的各 preset 中，插件通过 preset 注册表找到该 agent 自己的压缩服务。需要 dsh 0.2.0-rc.2 及以上。",
@@ -3868,7 +3896,7 @@
     {
       "id": "travel-agent",
       "name": "旅行模式 Travel Story",
-      "rank": 281,
+      "rank": 283,
       "nameEn": "Travel Story Mode",
       "author": "wang-bool",
       "description": "把完整 Travel Story 旅行规划应用搬进 DSH：地图、时间线、播放整页接管，对话变浮窗；18 个 agent 工具覆盖地点搜索、天气预报、路线计算与行程编辑，消息自动注入当前界面上下文（「这一站」「第 5 天」可直接引用），自带 travel-story-planner skill。",

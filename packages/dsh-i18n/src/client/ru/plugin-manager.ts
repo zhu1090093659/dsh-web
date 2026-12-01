@@ -53,6 +53,7 @@ export const ru: Record<string, string> = {
   'presetRowConditionalUnnamed': 'Условное включение',
   'presetRowOff': 'Выключено',
   'presetRowOn': 'Включено',
+  'presetSummary': 'Позиции: {total}, включено: {on}',
   'restartHint': 'Изменения плагинов вступят в силу после перезапуска приложения.',
   'updatesAvailable': 'Доступно обновлений: {count}',
   'updateAll': 'Обновить все ({count})',

@@ -161,6 +161,11 @@ function presetRowText(row: AgentPresetRow, t: Translate): string {
   return row.enabled ? t('presetRowOn') : t('presetRowOff')
 }
 
+/** How many of a preset's rows the composition switches on outright. */
+function presetEnabledCount(preset: AgentPreset): number {
+  return preset.rows.filter(row => row.enabled === true).length
+}
+
 /**
  * Read one manager list, treating a refused or failed read as unknown. A row
  * whose writability could not be read is shown locked, never writable.
@@ -508,27 +513,43 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
                 data-preset-id={preset.id}
                 data-default={preset.isDefault ? 'yes' : 'no'}
               >
-                <span className={css.presetHead}>
-                  <span className={css.presetName}>{preset.name ?? preset.id}</span>
-                  {preset.isDefault && <span className={css.presetTag}>{t('presetDefault')}</span>}
-                </span>
-                {preset.broken === undefined ? (
-                  <ul className={css.presetRows}>
-                    {preset.rows.map((row, index) => (
-                      <li
-                        key={row.entryId ?? `${preset.id}:${String(index)}`}
-                        className={css.presetRow}
-                        data-dsh-part="preset-row"
-                        data-preset-state={presetRowState(row)}
-                      >
-                        <span className={css.presetRowName}>{row.moduleName}</span>
-                        <span className={css.presetRowState}>{presetRowText(row, t)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className={css.hint}>{t('presetBroken', { reason: preset.broken })}</p>
-                )}
+                <details
+                  className={css.presetDetails}
+                  open={preset.broken === undefined ? undefined : true}
+                >
+                  <summary className={css.presetHead}>
+                    <span className={css.presetName}>{preset.name ?? preset.id}</span>
+                    {preset.isDefault && <span className={css.presetTag}>{t('presetDefault')}</span>}
+                    {preset.broken === undefined && (
+                      <span className={css.presetCount}>
+                        {t('presetSummary', {
+                          total: String(preset.rows.length),
+                          on: String(presetEnabledCount(preset)),
+                        })}
+                      </span>
+                    )}
+                    <span className={css.presetChevron} aria-hidden="true" />
+                  </summary>
+                  <div className={css.presetBody}>
+                    {preset.broken === undefined ? (
+                      <ul className={css.presetRows}>
+                        {preset.rows.map((row, index) => (
+                          <li
+                            key={row.entryId ?? `${preset.id}:${String(index)}`}
+                            className={css.presetRow}
+                            data-dsh-part="preset-row"
+                            data-preset-state={presetRowState(row)}
+                          >
+                            <span className={css.presetRowName}>{row.moduleName}</span>
+                            <span className={css.presetRowState}>{presetRowText(row, t)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className={css.hint}>{t('presetBroken', { reason: preset.broken })}</p>
+                    )}
+                  </div>
+                </details>
               </li>
             ))}
           </ul>

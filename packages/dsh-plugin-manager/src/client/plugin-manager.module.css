@@ -531,12 +531,13 @@
   overflow-wrap: anywhere;
 }
 
-/* Agent presets: the same column, one level down and read-only, so it is set
- * apart by a hairline above it instead of by a card of its own. */
+/* Agent presets: a compact accordion. Closed presets leave the plugin page
+ * short; opening one lays its read-only rows out as a table that uses the
+ * available width instead of stretching further down. */
 .presetGroup {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   padding-top: 12px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
@@ -552,50 +553,107 @@
 .presetList {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .presetCard {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  min-width: 0;
+}
+
+.presetCard + .presetCard {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.presetDetails {
   min-width: 0;
 }
 
 .presetHead {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.presetHead:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.presetHead:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.presetHead::-webkit-details-marker {
+  display: none;
 }
 
 .presetName {
   font-size: 13px;
+  font-weight: 500;
   line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .presetTag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.presetCount {
+  flex: none;
+  margin-left: auto;
+  color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   line-height: 18px;
-  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.presetChevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border-right: 1.5px solid var(--dsw-alias-label-tertiary);
+  border-bottom: 1.5px solid var(--dsw-alias-label-tertiary);
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+
+.presetDetails[open] .presetChevron {
+  transform: rotate(45deg);
+}
+
+.presetBody {
+  padding: 0 10px 8px 22px;
 }
 
 .presetRows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 2px 20px;
   margin: 0;
   padding: 0;
   list-style: none;
-  padding-left: 12px;
 }
 
 .presetRow {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
@@ -610,6 +668,6 @@
 }
 
 .presetRowState {
-  flex: none;
   color: var(--dsw-alias-label-tertiary);
+  text-align: right;
 }

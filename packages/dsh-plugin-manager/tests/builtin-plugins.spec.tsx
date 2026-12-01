@@ -795,17 +795,21 @@ describe('agent preset compositions', () => {
     },
   ]
 
-  it('user reads the preset name and its rows without a switch', async () => {
+  it('user reads the preset name, its collapsed row summary and no switch', async () => {
     // Given a composed preset roster
     const under = deployment({ entries: [COMPUTER_USE], presets })
 
     // When the group renders
     await renderGroup(under)
 
-    // Then the preset and its rows are listed read-only
+    // Then the preset is compact until asked, and its rows are listed read-only
     const group = document.querySelector('[data-dsh-part="preset-group"]')
-    expect(group?.textContent).toContain('Muxiang')
-    expect(group?.textContent).toContain('Default')
+    const details = group?.querySelector('details')
+    const summary = details?.querySelector('summary')
+    expect(details?.open).toBe(false)
+    expect(summary?.textContent).toContain('Muxiang')
+    expect(summary?.textContent).toContain('Default')
+    expect(summary?.textContent).toContain('3 rows, 1 on')
     expect(group?.querySelectorAll('[data-dsh-part="preset-row"]')).toHaveLength(3)
     expect(group?.querySelector('button')).toBeNull()
   })
@@ -834,8 +838,9 @@ describe('agent preset compositions', () => {
     await renderGroup(under)
 
     // Then the group names the reason and lists no rows for it
-    expect(document.querySelector('[data-dsh-part="preset"]')?.textContent)
-      .toContain('This preset composition cannot be read: no rows')
+    const preset = document.querySelector('[data-dsh-part="preset"]')
+    expect(preset?.querySelector('details')?.open).toBe(true)
+    expect(preset?.textContent).toContain('This preset composition cannot be read: no rows')
   })
 })
 

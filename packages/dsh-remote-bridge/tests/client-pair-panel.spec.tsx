@@ -408,7 +408,7 @@ describe('protocol v1 pairing panel', () => {
       { kind: 'failed', status: 500 },
       { kind: 'unreachable' },
     ]
-    expect(COMMUNITY_INVITE_URL).toBe('https://discord.gg/nBy28kjun')
+    expect(COMMUNITY_INVITE_URL).toBe('https://discord.gg/JdKTTdpUH')
     for (const state of states) {
       // When each renders
       const panel = mount(state)

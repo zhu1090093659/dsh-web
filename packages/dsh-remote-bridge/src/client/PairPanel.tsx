@@ -32,7 +32,7 @@ const EXIT_NAME_VAR = '--pair-exit-name'
  * destination, so a translation cannot retarget the link and a check can assert
  * the real one.
  */
-export const COMMUNITY_INVITE_URL = 'https://discord.gg/nBy28kjun'
+export const COMMUNITY_INVITE_URL = 'https://discord.gg/JdKTTdpUH'
 
 /** What the panel is currently showing. */
 export type PairPanelState =

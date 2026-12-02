@@ -158,7 +158,7 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 
 网络接入协议面仅暴露 `/ios/v1` 一个 WebSocket 端点，隧道与局域网转发均指向仅放行该路径的入站闸门，公网无法直接访问 Web GUI 路由。服务地址按实时状态（中继租约或运行中的隧道）、环境变量 `DSH_REMOTE_PUBLIC_BASE_URL` 以及局域网转发器实际监听地址的顺序解析。默认配置下公网可用（中继默认开启、隧道默认关闭、局域网转发默认关闭）；若需在局域网内直连，需在插件配置中开启局域网转发。
 
-[iOS App 还在内测，欢迎来 Discord 交流](https://discord.gg/nBy28kjun)。
+[iOS App 还在内测，欢迎来 Discord 交流](https://discord.gg/JdKTTdpUH)。
 
 ### 远程连接（SSH Ops · Web 终端、SFTP 传输与集群运维）
 
@@ -455,7 +455,7 @@ dsh-web 针对主流操作系统、现代化浏览器及网络拓扑进行了深
 
 <img src="docs/community-center.jpg" alt="DeepSeek Harness DSH Web 用户与开发者交流群二维码" width="240">
 
-也可以通过 [Discord 社区](https://discord.gg/6v4gm9u4S) 进行交流，或前往 [GitHub Issues](https://github.com/zhu1090093659/dsh-web/issues) 提交缺陷报告与功能需求。
+也可以通过 [Discord 社区](https://discord.gg/JdKTTdpUH) 进行交流，或前往 [GitHub Issues](https://github.com/zhu1090093659/dsh-web/issues) 提交缺陷报告与功能需求。
 
 
 ### 关键词索引（Keywords & Topics）

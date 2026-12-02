@@ -158,7 +158,7 @@ The pairing panel is protected by a loopback security gate on `/remote-bridge/pa
 
 The network protocol surface exposes only one WebSocket endpoint at `/ios/v1`. Both tunnels and the LAN forwarder route exclusively to an ingress gate that forwards this path, keeping Web GUI routes inaccessible from the public internet. Host dial addresses resolve in order from live runtime state (relay lease or running tunnel), to the `DSH_REMOTE_PUBLIC_BASE_URL` environment variable, to the active LAN forwarding address when listening. By default, public access is available out of the box (relay is enabled by default, tunnels are off, and LAN forwarding is off); for direct local network access, enable LAN forwarding in the plugin settings.
 
-[The iOS app is in beta. Come talk to us on Discord](https://discord.gg/nBy28kjun).
+[The iOS app is in beta. Come talk to us on Discord](https://discord.gg/JdKTTdpUH).
 
 ### SSH Remote Ops (Web Terminal, SFTP Transfer & Cluster Commands)
 
@@ -455,7 +455,7 @@ Scan the QR code to join the "DSH Web" QQ community:
 
 <img src="docs/community-center.jpg" alt="DeepSeek Harness DSH Web Community QR Code" width="240">
 
-You can also join our [Discord community](https://discord.gg/6v4gm9u4S), or submit bug reports and feature requests directly via [GitHub Issues](https://github.com/zhu1090093659/dsh-web/issues).
+You can also join our [Discord community](https://discord.gg/JdKTTdpUH), or submit bug reports and feature requests directly via [GitHub Issues](https://github.com/zhu1090093659/dsh-web/issues).
 
 
 ### Keywords and Topics Index

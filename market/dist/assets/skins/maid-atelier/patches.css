@@ -255,6 +255,47 @@ body:has([data-slot="main"] [data-plugin-detail]) [data-skin-chrome="top-trim"] 
   display: none;
 }
 
+/* #113: the manager page column paints no reading floor of its own. The skin
+   deliberately keeps --dsw-alias-bg-base transparent so the palace artwork can
+   show through, which leaves the fixed character stage and the palace running
+   directly under the list rows, cards and page tabs. Give the main column a
+   glass sheet while that page is mounted, then lift the page root above it.
+   The sheet hangs on the column rather than the page root: switching between
+   two keyed pages replaces the root, and a backdrop-filter recreated with it
+   would re-sample the whole backdrop on every switch. The column, artwork and
+   trims stay put. data-plugin-panel / data-plugin-detail are the manager's
+   official stable attributes; no hashed CSS-module class is involved. */
+body:has([data-slot="main"] [data-plugin-panel]) [class*="centerCol"],
+body:has([data-slot="main"] [data-plugin-detail]) [class*="centerCol"] {
+  position: relative;
+}
+
+body:has([data-slot="main"] [data-plugin-panel]) [class*="centerCol"]::before,
+body:has([data-slot="main"] [data-plugin-detail]) [class*="centerCol"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--maid-reading-surface);
+  backdrop-filter: blur(16px) saturate(.95);
+  pointer-events: none;
+}
+
+/* Sticky rows paint --dsw-alias-bg-base over scrolling content, and controls
+   use it as inverse ink, so it must be opaque on this page. Cards, fields and
+   chips keep the translucent layers and read on the sheet. */
+body:has([data-slot="main"] [data-plugin-panel]) [data-slot="main"] > *,
+body:has([data-slot="main"] [data-plugin-detail]) [data-slot="main"] > * {
+  position: relative;
+  z-index: 2;
+  --dsw-alias-bg-base: #f8faff;
+}
+
+body[data-ds-dark-theme]:has([data-slot="main"] [data-plugin-panel]) [data-slot="main"] > *,
+body[data-ds-dark-theme]:has([data-slot="main"] [data-plugin-detail]) [data-slot="main"] > * {
+  --dsw-alias-bg-base: #0d193b;
+}
+
 [data-skin-trim-layer="landing"]:after {
   content: "";
   /* The bow is centered in the band, and the band is now already the width of
@@ -290,6 +331,15 @@ body[data-maid-conversation-active] [data-skin-chrome="bottom-trim"] {
 
 body[data-maid-composer-motion] [data-skin-chrome="bottom-trim"] {
   will-change: transform;
+}
+
+/* The bottom trim is a 60px fixed band at z-index 19, while the manager page
+   reserves only 48px at its bottom; on that page the band covers the last row.
+   It is decoration only, so it yields here for the same reason the top trim
+   does. */
+body:has([data-slot="main"] [data-plugin-panel]) [data-skin-chrome="bottom-trim"],
+body:has([data-slot="main"] [data-plugin-detail]) [data-skin-chrome="bottom-trim"] {
+  display: none;
 }
 
 [data-skin-chrome="bottom-trim"]:after {
@@ -350,19 +400,19 @@ header:has([role="tablist"]) {
   border-color: #e1bf7c8c;
 }
 
-:is([data-pane="conversation"], [class*="centerCol"]) [class*="tabs"] {
+:is([data-pane="conversation"], [class*="centerCol"]) header:has([data-conversation-tabs]) [class*="tabs"] {
   border-color: #e1cfaa66;
 }
 
-:is([data-pane="conversation"], [class*="centerCol"]) button[class*="tab"] {
+:is([data-pane="conversation"], [class*="centerCol"]) header:has([data-conversation-tabs]) button[class*="tab"] {
   color: #b5c1dd;
 }
 
-:is([data-pane="conversation"], [class*="centerCol"]) button[class*="tab"]:hover {
+:is([data-pane="conversation"], [class*="centerCol"]) header:has([data-conversation-tabs]) button[class*="tab"]:hover {
   color: #f8f3e8;
 }
 
-:is([data-pane="conversation"], [class*="centerCol"]) button[class*="tabActive"] {
+:is([data-pane="conversation"], [class*="centerCol"]) header:has([data-conversation-tabs]) button[class*="tabActive"] {
   color: #f8f3e8;
   border-bottom-color: var(--maid-gold);
 }

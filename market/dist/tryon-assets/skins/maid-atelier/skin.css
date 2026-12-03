@@ -10,6 +10,7 @@ html[data-dsh-skin="maid-atelier"] {
   --maid-gold-soft: #e2cfaa;
   --maid-ink: #172347;
   --maid-glass: #f8faffad;
+  --maid-reading-surface: #f9fbffc7;
   --maid-shadow: 0 18px 54px #0f1e4833, 0 2px 8px #0f1e481f;
   --maid-top-trim-art: url(assets/maid-top-trim-tile-v1.webp);
   --maid-bottom-trim-art: url(assets/maid-bottom-trim-tile-v1.webp);
@@ -103,6 +104,7 @@ html[data-dsh-skin="maid-atelier"] body {
   --maid-gold-soft: #e2cfaa;
   --maid-ink: #172347;
   --maid-glass: #f8faffad;
+  --maid-reading-surface: #f9fbffc7;
   --maid-shadow: 0 18px 54px #0f1e4833, 0 2px 8px #0f1e481f;
   --maid-top-trim-art: url(assets/maid-top-trim-tile-v1.webp);
   --maid-bottom-trim-art: url(assets/maid-bottom-trim-tile-v1.webp);
@@ -157,6 +159,7 @@ html[data-dsh-skin="maid-atelier"] body {
 html[data-dsh-skin="maid-atelier"] body[data-ds-dark-theme] {
   color: #e5eaf6;
   --maid-glass: #0d193bbd;
+  --maid-reading-surface: #0a122ac7;
   --maid-shadow: 0 18px 58px #00000061, 0 2px 10px #0000004d;
   --dsw-alias-bg-base: transparent;
   --dsw-alias-bg-layer-1: #121f43e6;

@@ -520,6 +520,35 @@
   margin-left: 4px;
 }
 
+/* Delete confirmation stays inside the row instead of relying on a browser
+   dialog: embedded WebViews may implement window.confirm as a silent false. */
+.deleteConfirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  border-radius: 8px;
+}
+
+.deleteConfirmText {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.deleteConfirmActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
 .skillDesc {
   margin: 6px 0 0;
   font-size: 12px;

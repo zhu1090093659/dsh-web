@@ -327,9 +327,8 @@ describe('SkillPanel mutation identity', () => {
     mount_.dispose()
   })
 
-  it('user deleting a skill certifies the displayed path', async () => {
-    // Given a listed skill and a confirmed delete prompt
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  it('user pressing delete gets an inline confirmation without a native dialog or host request (#2106)', async () => {
+    // Given a listed skill and an embedded WebView that cannot show a native dialog
     const api = fakeApi([async () => payload(['demo-skill'])])
     const remove = vi.fn(async () => ({ ok: true as const, name: 'demo-skill', moved: '/trash/SKILL.md' }))
     api.remove = remove
@@ -340,8 +339,53 @@ describe('SkillPanel mutation identity', () => {
     await act(async () => {
       deleteButton?.click()
     })
+    // Then the row asks for confirmation itself, focuses the safe choice, and
+    // neither depends on window.confirm nor sends a request before confirmation.
+    expect(remove).not.toHaveBeenCalled()
+    expect(mount_.container.textContent).toContain('删除技能「demo-skill」？将移入 .trash。')
+    expect(document.activeElement?.textContent?.trim()).toBe('取消')
+    mount_.dispose()
+  })
+
+  it('user cancelling the inline delete keeps the skill and sends no request (#2106)', async () => {
+    // Given a listed skill whose inline confirmation is open
+    const api = fakeApi([async () => payload(['demo-skill'])])
+    const remove = vi.fn(async () => ({ ok: true as const, name: 'demo-skill', moved: '/trash/SKILL.md' }))
+    api.remove = remove
+    const mount_ = mount(api)
     await flush()
+    await act(async () => {
+      Array.from(mount_.container.querySelectorAll('button')).find(button => button.textContent?.trim() === '删除')?.click()
+    })
+    // When the user cancels
+    await act(async () => {
+      Array.from(mount_.container.querySelectorAll('button')).find(button => button.textContent?.trim() === '取消')?.click()
+    })
+    // Then the confirmation disappears and nothing reaches the host
+    expect(remove).not.toHaveBeenCalled()
+    expect(mount_.container.textContent).not.toContain('删除技能「demo-skill」？将移入 .trash。')
+    expect(Array.from(mount_.container.querySelectorAll('button')).some(button => button.textContent?.trim() === '删除')).toBe(true)
+    mount_.dispose()
+  })
+
+  it('user confirming the inline delete certifies the displayed path (#2106)', async () => {
+    // Given a listed skill whose inline confirmation is open
+    const api = fakeApi([async () => payload(['demo-skill'])])
+    const remove = vi.fn(async () => ({ ok: true as const, name: 'demo-skill', moved: '/trash/SKILL.md' }))
+    api.remove = remove
+    const mount_ = mount(api)
+    await flush()
+    await act(async () => {
+      Array.from(mount_.container.querySelectorAll('button')).find(button => button.textContent?.trim() === '删除')?.click()
+    })
+    // When the user confirms the destructive action
+    await act(async () => {
+      Array.from(mount_.container.querySelectorAll('button')).find(button => button.textContent?.trim() === '确认删除')?.click()
+    })
+    await flush()
+    // Then the host receives exactly the displayed identity without a native dialog
     expect(remove).toHaveBeenCalledWith('demo-skill', '/work/demo-skill/SKILL.md')
+    expect(remove).toHaveBeenCalledOnce()
     mount_.dispose()
   })
 

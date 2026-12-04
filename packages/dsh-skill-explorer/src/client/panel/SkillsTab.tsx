@@ -128,9 +128,18 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
 }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   // Sync ref guard: React state updates are async, so a double click before
   // the re-render would fire the same request twice with the stale target.
   const busyRef = useRef(false)
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null)
+  const canDelete = skill.path !== undefined && skill.linked !== true
+
+  // The destructive action is never the control that receives focus when the
+  // inline confirmation opens; cancelling is the safe default for Enter/Space.
+  useEffect(() => {
+    if (confirmingDelete) cancelDeleteRef.current?.focus()
+  }, [confirmingDelete])
 
   const toggle = async (): Promise<void> => {
     if (busyRef.current || !canToggle(skill)) return
@@ -152,16 +161,27 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
     }
   }
 
+  const requestDelete = (): void => {
+    if (busyRef.current || !canDelete) return
+    setError(undefined)
+    setConfirmingDelete(true)
+  }
+
+  const cancelDelete = (): void => {
+    if (busyRef.current) return
+    setConfirmingDelete(false)
+  }
+
   const remove = async (): Promise<void> => {
     const path = skill.path
     if (path === undefined) return
-    if (!window.confirm(tt('list.deleteConfirm', { name: skill.name }))) return
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
     setError(undefined)
     try {
       await api.remove(skill.name, path)
+      setConfirmingDelete(false)
       onChanged()
     } catch (err) {
       setError(tt('list.deleteFailed', { error: err instanceof Error ? err.message : String(err) }))
@@ -241,28 +261,41 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
             aria-checked={skill.modelInvocable}
             aria-label={skill.modelInvocable ? tt('list.enabled') : tt('list.disabled')}
             title={skill.modelInvocable ? tt('list.enabled') : tt('list.disabled')}
-            disabled={busy}
+            disabled={busy || confirmingDelete}
             onClick={() => { void toggle() }}
           >
             <span className={css.switchTrack}><span className={css.switchThumb} /></span>
           </button>
         )}
         {canCopy && (
-          <button type="button" className={css.linkButton} disabled={busy} onClick={() => { void duplicate() }}>
+          <button type="button" className={css.linkButton} disabled={busy || confirmingDelete} onClick={() => { void duplicate() }}>
             {tt('list.duplicate')}
           </button>
         )}
         {skill.path !== undefined && skill.linked !== true && (
-          <button type="button" className={css.linkButton} disabled={busy} onClick={() => { onEdit(skill) }}>
+          <button type="button" className={css.linkButton} disabled={busy || confirmingDelete} onClick={() => { onEdit(skill) }}>
             {tt('list.edit')}
           </button>
         )}
-        {skill.path !== undefined && skill.linked !== true && (
-          <button type="button" className={`${css.linkButton} ${css.deleteButton}`} data-danger="" disabled={busy} onClick={() => { void remove() }}>
+        {canDelete && !confirmingDelete && (
+          <button type="button" className={`${css.linkButton} ${css.deleteButton}`} data-danger="" disabled={busy} onClick={requestDelete}>
             {tt('list.delete')}
           </button>
         )}
       </header>
+      {canDelete && confirmingDelete && (
+        <div className={css.deleteConfirm} role="alert">
+          <span className={css.deleteConfirmText}>{tt('list.deleteConfirm', { name: skill.name })}</span>
+          <span className={css.deleteConfirmActions}>
+            <button ref={cancelDeleteRef} type="button" className={css.linkButton} disabled={busy} onClick={cancelDelete}>
+              {tt('list.deleteCancel')}
+            </button>
+            <button type="button" className={css.linkButton} data-danger="" disabled={busy} onClick={() => { void remove() }}>
+              {tt('list.deleteConfirmAction')}
+            </button>
+          </span>
+        </div>
+      )}
       <p className={css.skillDesc}>{skill.description}</p>
       {skill.whenToUse !== undefined && skill.whenToUse !== '' && (
         <p className={css.skillWhen}>{tt('list.when', { when: skill.whenToUse })}</p>

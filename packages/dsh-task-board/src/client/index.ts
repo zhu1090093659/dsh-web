@@ -32,6 +32,8 @@ import { LocalStorageTaskStore } from '../core/store.ts'
 import { hasOpenExecution } from '../core/tasks.ts'
 import { claimTaskboardApply, releaseTaskboardApply } from './apply-guard.ts'
 import { registerTaskBoardPanel } from './native-panel.tsx'
+import { registerTaskBoardSessionActivity } from './session-activity.tsx'
+import { registerUserMessageTaskAction } from './user-message-action.tsx'
 import { TaskBoardSettingsCard, TaskBoardSettingsCardController, type TaskBoardSettings } from './TaskBoardSettingsCard.tsx'
 import { en, zh, setRuntimeTranslate, type TaskBoardKey } from './locales.ts'
 import { HttpTaskBoardHostTransport } from './host-api.ts'
@@ -353,25 +355,27 @@ export function apply(ctx: ClientContext): void {
       const created = await workspaces.create({ path })
       return { workspaceId: created.workspaceId }
     })
-    const pushModelOptions = async (): Promise<void> => {
+    type ModelsCatalogRemote = { catalog?: () => Promise<{ ok: boolean; value?: unknown }> }
+    const pushModelOptions = async (scopedModels?: ModelsCatalogRemote): Promise<void> => {
       try {
         let models: ExecutionModelOption[] = []
-        let sessionRemote: ClientRemote['session'] | undefined
-        try {
-          sessionRemote = (remote as Partial<ClientRemote>).session
-        } catch {
-          sessionRemote = undefined
+        let modelsRemote: ModelsCatalogRemote | undefined = scopedModels
+        if (modelsRemote === undefined) {
+          try {
+            modelsRemote = (remote as unknown as { models?: ModelsCatalogRemote }).models
+          } catch {
+            modelsRemote = undefined
+          }
         }
-        if (typeof sessionRemote?.modelCatalog === 'function') {
-          const res = await sessionRemote.modelCatalog()
+        if (typeof modelsRemote?.catalog === 'function') {
+          const res = await modelsRemote.catalog()
           if (res.ok) models = modelOptionsFromCatalog(res.value)
         }
         if (models.length === 0) {
           const conn = ctx.get('connection') as {
             api?: {
               llm?: { discoverModels?: () => Promise<unknown> }
-              sessions?: { modelCatalog?: () => Promise<unknown> }
-              session?: { modelCatalog?: () => Promise<unknown> }
+              models?: { catalog?: () => Promise<unknown> }
             }
           } | undefined
           if (conn?.api) {
@@ -379,13 +383,8 @@ export function apply(ctx: ClientContext): void {
               const res = await conn.api.llm.discoverModels() as { result?: { value?: { models?: unknown } } }
               models = modelOptionsFromDiscoveredModels(res?.result?.value?.models)
             }
-            const catalogFn = typeof conn.api.session?.modelCatalog === 'function'
-              ? conn.api.session.modelCatalog
-              : typeof conn.api.sessions?.modelCatalog === 'function'
-                ? conn.api.sessions.modelCatalog
-                : undefined
-            if (models.length === 0 && catalogFn !== undefined) {
-              const res = await catalogFn() as { result?: { value?: unknown } }
+            if (models.length === 0 && typeof conn.api.models?.catalog === 'function') {
+              const res = await conn.api.models.catalog() as { result?: { value?: unknown } }
               models = modelOptionsFromCatalog(res?.result?.value)
             }
           }
@@ -397,6 +396,13 @@ export function apply(ctx: ClientContext): void {
         console.error('[dsh-task-board] model options read failed', error)
       }
     }
+    const modelsCatalogFeed = ctx.inject(['remote.models' as never], (inner) => {
+      const modelsRemote = inner.get('remote.models' as never) as ModelsCatalogRemote | undefined
+      if (modelsRemote === undefined) return
+      void pushModelOptions(modelsRemote)
+      return inner.on('connection/reset', () => { void pushModelOptions(modelsRemote) })
+    })
+    disposers.push(() => { void modelsCatalogFeed.dispose() })
     void pushModelOptions()
     disposers.push(ctx.on('connection/reset', () => { void pushModelOptions() }))
     // Native panel surfaces: one sidebar row and one center-column page, both
@@ -405,6 +411,12 @@ export function apply(ctx: ClientContext): void {
     // view state follows the user clicking another panel row.
     try {
       disposers.push(registerTaskBoardPanel(ctx, controller))
+      disposers.push(registerTaskBoardSessionActivity(ctx, controller))
+      disposers.push(registerUserMessageTaskAction(ctx, controller, (sessionId) => {
+        const cwd = sessions.list.getSnapshot().byId[sessionId as never]?.cwd
+        if (cwd === undefined || cwd === '') return undefined
+        return workspaces.list.getSnapshot().items.find(item => item.path === cwd)?.workspaceId
+      }))
       const layoutFace = ctx.get('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined
       if (layoutFace?.panelInfo !== undefined) {
         const sync = (): void => {

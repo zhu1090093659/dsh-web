@@ -212,6 +212,23 @@ which ARE confined, so a restricted session keeps a route rather than losing one
 
 This tool offers no per-call escalation argument.
 
+### Remote execution environments (`0.2.3-alpha.4+`)
+
+`win_bash` declares `environment: 'bound'`. When a session targets a remote execution
+environment (`exec.environment !== undefined`), the tool does **not** touch the local
+MSYS2 shell: it resolves the session's sandbox policy, converts it via
+`remoteSandboxPolicy`, and forwards the command through the optional `ctx.environments`
+registry as a self-contained `/usr/bin/env bash -c` invocation (foreground or
+`run_in_background` via `ctx.jobs`). Because the Windows MSYS2 restricted-token
+limitation does not apply on remote POSIX hosts, `read-only`, `workspace-write`, and
+`danger-full-access` modes are forwarded to and enforced by the remote daemon
+(fail-closed when the daemon cannot confine the command). Remote calls are ephemeral
+(no persistent shell state across calls, matching `@deepseek-ai/dsh-tool-bash`). Missing
+`ctx.environments` throws `EnvironmentUnavailableError`; remote `win32` targets are
+refused with `REMOTE_SHELL_UNSUPPORTED`; invalid remote `workdir` values throw
+`ToolArgsError`. Local calls (`exec.environment === undefined`) keep the exact
+`danger-full-access`-only persistent MSYS2 contract above.
+
 ## Payload
 
 The vendored runtime comes from Git for Windows `v2.56.0.windows.2` (the

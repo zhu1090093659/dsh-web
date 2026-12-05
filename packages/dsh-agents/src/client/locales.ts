@@ -15,6 +15,7 @@ export const AGENTS_LOCALE_NAMESPACE = 'dsh-agents'
 /** zh dictionary (key-set source of truth). */
 export const zh = {
   'entry.label': '智能体',
+  'activity.title': '智能体小队',
   'agents.title': '智能体',
   'agents.subtitle': '小队是成员的集合，成员可以单独点播成会话',
   'agents.refresh': '刷新',
@@ -168,6 +169,7 @@ export type AgentsKey = keyof typeof zh
 /** en dictionary (full mirror of the zh key set). */
 export const en: Record<AgentsKey, string> = {
   'entry.label': 'Agents',
+  'activity.title': 'Agent Squads',
   'agents.title': 'Agents',
   'agents.subtitle': 'A squad groups members; start any member as its own session',
   'agents.refresh': 'Refresh',

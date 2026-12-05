@@ -21,6 +21,7 @@
  */
 
 import type { TerminalConnection } from '../api.ts'
+import type { TunnelInfo } from '../../protocol.ts'
 
 /** The panel's tab identifiers. */
 export type SshTab = 'hosts' | 'keys' | 'terminal' | 'transfer' | 'tunnels' | 'cluster'
@@ -173,6 +174,7 @@ export class PanelController {
   private terminalTabs: readonly TerminalTabRecord[] = []
   private activeTerminalTabId: string | undefined
   private draftAlias = ''
+  private activeTunnels: readonly TunnelInfo[] = []
   private nextTerminalTabSeq = 0
   private listeners = new Set<() => void>()
   /**
@@ -200,6 +202,25 @@ export class PanelController {
 
   getSnapshot(): PanelControllerSnapshot {
     return this.snapshot
+  }
+
+  /** Latest host tunnel list mirrored by the Tunnels tab (kept outside PanelControllerSnapshot). */
+  getActiveTunnels(): readonly TunnelInfo[] {
+    return this.activeTunnels
+  }
+
+  /** Mirror the latest host tunnel list so subscribers such as sessionActivities stay current. */
+  setActiveTunnels(tunnels: readonly TunnelInfo[]): void {
+    if (
+      this.activeTunnels.length === tunnels.length
+      && this.activeTunnels.every((item, index) =>
+        item.id === tunnels[index]?.id && item.state === tunnels[index]?.state,
+      )
+    ) {
+      return
+    }
+    this.activeTunnels = [...tunnels]
+    for (const fn of [...this.listeners]) fn()
   }
 
   subscribe(fn: () => void): () => void {

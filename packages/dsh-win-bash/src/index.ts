@@ -92,6 +92,17 @@ export {
 export { WIN_BASH_TOOL, renderResult, readJobRegistry, stripTerminalEscapes, truncationNotice } from './tool.ts'
 export type { RenderFacts } from './tool.ts'
 export {
+  createRemoteWinBashRunner,
+  remoteBashOutcomeValidator,
+  remoteEnvironmentBash,
+  type EnvironmentRegistryLike,
+  type RemoteBashOutcome,
+  type RemoteBashRequest,
+  type RemoteEnvironmentContextLike,
+  type RemoteForegroundResult,
+  type RemoteWinBashRunner,
+} from './environment.ts'
+export {
   SHELL_TEMP_PREFIX,
   ShellRegistry,
   ShellUnavailableError,

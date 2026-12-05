@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-remote-bridge?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -353,6 +353,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-bridge
 - **header 是更安全的载体。** `Authorization: Bearer <deviceToken>` 让凭据不进入 URL；`?token=` 是给无法设置握手 header 的客户端的，此时中继、边缘与访问日志都会看到一条以该设备身份鉴权的 URL。
 - **一张图只能由点过它的那条会话取。** `session.attachment.path` 只在拿到的字符串逐字节等于**这次会话自己的持久 transcript** 点过的某个路径时才回字节：来源是消息体里的 offload 占位符，或持久工具结果发布的图像引用。白名单每次请求都从该会话自己的存储现算，别的什么都不读——走的就是 `session.history.deep` 那条持久读面、同一道栅栏，所以父会话不是本连接可读的委派子会话在任何存储调用之前就被拒——而客户端一个路径都贡献不了。白名单与字节之间还立着四道判定：逐字节相等、`realpath()` 必须解析回它自己（指向别处的软链接被拒而不是被跟随）、那里必须是常规文件、头几个字节必须是四种图像签名之一；扩展名一律不看。白名单之外的文件一个都不读，也不会去列目录。不是宿主绝对路径的条目根本不进白名单，所以 `browser_screenshot` 那个磁盘上没有对应文件的插件命名空间名永远发不出去。
 - **中继档位分流与授权凭据边界。** 名册（`devices.json`）schema 3 → 4，每台设备行新增可选的 `relay: {grant, receivedAt}`。那枚 `grant` 是账号服务签发的 30 天 HS256 凭据，经**已配对的加密连接**由手机交给宿主，宿主只把它原样放进 claim 请求体。宿主因此仍然不知道账号是谁、也不知道档位：它只知道「我有没有一份被中继承认的租约」。档位判定发生在自建中继与账号服务之间的一次回环请求里，中继只把额度写进租约行，不落任何用户标识。`hello.relay`、能力名 `relay.tier.v1`、`relay.grant` 这一帧**只在配置了第二个会合点时才存在**；不配置时握手逐字节等于今天，那一帧回 `unknown-method`。两个配置项名：`relaySecondaryControlUrl` 与 `relaySecondaryPublicSuffix`，缺省都不配置。
+- **`ui_present` 执行环境边界。** `ui_present` 声明 `environment: 'independent'`（DSH 0.2.3-alpha.4+）：它仅通过宿主 hub 向已配对的远程客户端推送自包含 HTML 交互卡片，不读写任何宿主或远程执行环境文件系统。
 
 ## 已知限制
 

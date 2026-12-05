@@ -4,6 +4,7 @@
 
 export const zh = {
   'entry.label': 'SSH',
+  'activity.title': 'SSH 连接',
   'entry.tooltip': '远程 SSH 运维面板',
   'panel.title': '远程 SSH',
   'panel.backToConversation': '返回会话',
@@ -148,6 +149,7 @@ export const zh = {
   'transfer.done': '完成：{bytes} 字节',
   'transfer.failed': '传输失败：{error}',
   'transfer.browseRemote': '浏览远程目录',
+  'transfer.pickDirectory': '选择目录…',
   'transfer.refresh': '刷新',
   'transfer.name': '名称',
   'transfer.upLevel': '上级目录',
@@ -206,6 +208,7 @@ export const zh = {
 
 export const en: Record<keyof typeof zh, string> = {
   'entry.label': 'SSH',
+  'activity.title': 'SSH',
   'entry.tooltip': 'Remote SSH operations panel',
   'panel.title': 'Remote SSH',
   'panel.backToConversation': 'Back to chat',
@@ -345,6 +348,7 @@ export const en: Record<keyof typeof zh, string> = {
   'transfer.done': 'Done: {bytes} bytes',
   'transfer.failed': 'Transfer failed: {error}',
   'transfer.browseRemote': 'Browse remote',
+  'transfer.pickDirectory': 'Pick folder…',
   'transfer.refresh': 'Refresh',
   'transfer.name': 'Name',
   'transfer.upLevel': 'Parent directory',

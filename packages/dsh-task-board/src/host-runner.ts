@@ -428,8 +428,8 @@ function nonCompletedTurnEnd(data: unknown): string | undefined {
  */
 function invokeWireArgs(namespace: string, method: string, request: Record<string, unknown>): Record<string, unknown> {
   if (namespace === 'agentPresets' && method === 'list') return {}
-  // session/modelCatalog declares zero parameters, so its args must be {}.
-  if (namespace === 'session' && method === 'modelCatalog') return {}
+  // models/catalog declares zero parameters, so its args must be {}.
+  if (namespace === 'models' && method === 'catalog') return {}
   if (namespace === 'session' && method === 'list') return { _request: request }
   return { request }
 }
@@ -839,9 +839,9 @@ export class HostExecutionRunner {
    */
   async modelCatalog(): Promise<unknown> {
     try {
-      return await this.invoke('session', 'modelCatalog', {})
+      return await this.invoke('models', 'catalog', {})
     } catch (error) {
-      console.warn('[dsh-task-board] session/modelCatalog failed; the board falls back to the pinned route', error)
+      console.warn('[dsh-task-board] models/catalog failed; the board falls back to the pinned route', error)
       return undefined
     }
   }

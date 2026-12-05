@@ -52,8 +52,8 @@ function scriptedGateway(): { gateway: TypertGateway; prompts: DeliveredPrompt[]
     if (request.namespace === 'agentPresets' && request.method === 'list') {
       return { presets: [{ id: 'liangshen' }, { id: 'review' }] }
     }
+    if (request.namespace === 'models' && request.method === 'catalog') return {}
     if (request.namespace !== 'session') throw new Error('unexpected gateway namespace: ' + request.namespace)
-    if (request.method === 'modelCatalog') return {}
     if (request.method === 'list') return { items: sessions.map(sessionId => ({ sessionId, running: false })) }
     if (request.method === 'create') {
       created += 1

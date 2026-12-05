@@ -146,8 +146,8 @@ describe('agents entry services', () => {
     // When the plugin applies
     // Then the absent seat degrades instead of failing boot...
     expect(() => { apply(withoutLocale as never) }).not.toThrow()
-    // ...and both seats are still registered
-    expect(capture.injected).toEqual(['sidebar.panellist', 'main'])
+    // ...and the panel seats plus optional session-island activity icon are still registered
+    expect(capture.injected).toEqual(['sidebar.panellist', 'main', 'conversation.session.panel.activity.icon'])
     expect(capture.released).toBe(0)
   })
 })

@@ -65,4 +65,4 @@ pnpm build
 node scripts/verify-version.mjs 0.4.22
 ```
 
-CI 与发布挂载冒烟测试挂载目标为 `@deepseek-ai/dsh@0.2.3-alpha.3`，与家族包通过 `dsh.engines.dsh >=0.2.3-alpha.3` 声明的最低宿主版本一致。
+CI 与发布挂载冒烟测试挂载目标为 `@deepseek-ai/dsh@0.2.3-alpha.4`，与家族包通过 `dsh.engines.dsh >=0.2.3-alpha.4` 声明的最低宿主版本一致。

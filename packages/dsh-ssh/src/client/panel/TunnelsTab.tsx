@@ -39,10 +39,12 @@ export interface TunnelsTabProps {
   api: SshApi
   /** Pause automatic reads while the owning panel is closed, preserving form state. */
   active?: boolean
+  /** Optional listener mirroring refreshed tunnel state back to PanelController. */
+  onTunnelsChange?: (tunnels: readonly TunnelInfo[]) => void
 }
 
 /** The tunnels tab. */
-export function TunnelsTab({ api, active = true }: TunnelsTabProps) {
+export function TunnelsTab({ api, active = true, onTunnelsChange }: TunnelsTabProps) {
   const [hosts, setHosts] = useState<SshHostSummary[]>([])
   const [tunnels, setTunnels] = useState<TunnelInfo[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -73,6 +75,8 @@ export function TunnelsTab({ api, active = true }: TunnelsTabProps) {
   // previous state reference (no wasted re-render).
   const seqRef = useRef(0)
   const mountedRef = useRef(true)
+  const onTunnelsChangeRef = useRef(onTunnelsChange)
+  onTunnelsChangeRef.current = onTunnelsChange
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
@@ -91,6 +95,7 @@ export function TunnelsTab({ api, active = true }: TunnelsTabProps) {
         const list = await api.listTunnels()
         if (disposed || seq !== seqRef.current) return
         setTunnels(prev => diffTunnels(prev, list) ?? prev)
+        onTunnelsChangeRef.current?.(list)
         setError(null)
       } catch (cause) {
         if (disposed || seq !== seqRef.current) return
@@ -139,6 +144,7 @@ export function TunnelsTab({ api, active = true }: TunnelsTabProps) {
       const list = await api.listTunnels()
       if (!mountedRef.current || seq !== seqRef.current) return
       setTunnels(list)
+      onTunnelsChangeRef.current?.(list)
       if (!preserveError) setError(null)
     } catch (cause) {
       if (!mountedRef.current || seq !== seqRef.current) return

@@ -595,11 +595,9 @@ html[data-dsh-skin="blue-fantasy"] body[data-ds-dark-theme] [data-slot="main.con
   background: rgb(16 22 42 / calc(var(--dsh-skin-bubble-alpha, .5) * .8));
 }
 
-html[data-dsh-skin="blue-fantasy"] [data-slot="conversation.session"] [class*="callRow"] [class*="o3BgMG_root"],
-html[data-dsh-skin="blue-fantasy"] [data-slot="conversation.session"] [class*="callRow"] [class*="o3BgMG_summary"],
+html[data-dsh-skin="blue-fantasy"] [data-slot="conversation.session"] [class*="callRow"] [data-slot="tool.call.toolview"] > [data-tool],
 html[data-dsh-skin="blue-fantasy"] [data-slot="conversation.session"] [class*="callRow"] [data-disclosure-row],
-html[data-dsh-skin="blue-fantasy"] body[data-ds-dark-theme] [data-slot="conversation.session"] [class*="callRow"] [class*="o3BgMG_root"],
-html[data-dsh-skin="blue-fantasy"] body[data-ds-dark-theme] [data-slot="conversation.session"] [class*="callRow"] [class*="o3BgMG_summary"],
+html[data-dsh-skin="blue-fantasy"] body[data-ds-dark-theme] [data-slot="conversation.session"] [class*="callRow"] [data-slot="tool.call.toolview"] > [data-tool],
 html[data-dsh-skin="blue-fantasy"] body[data-ds-dark-theme] [data-slot="conversation.session"] [class*="callRow"] [data-disclosure-row] {
   background: none;
   -webkit-backdrop-filter: none;

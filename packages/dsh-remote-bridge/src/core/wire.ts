@@ -128,7 +128,7 @@ export const WIRE_TABLE: readonly WireRow[] = [
   { namespace: 'session', method: 'cancel', wire: 'request' },
   { namespace: 'session', method: 'attachment', wire: 'request' },
   { namespace: 'session', method: 'projections', wire: 'request' },
-  { namespace: 'session', method: 'modelCatalog', wire: 'none' },
+  { namespace: 'models', method: 'catalog', wire: 'none' },
   { namespace: 'session', method: 'selectModel', wire: 'request' },
   { namespace: 'session', method: 'rename', wire: 'request' },
   { namespace: 'workspace', method: 'pinSession', wire: 'request' },

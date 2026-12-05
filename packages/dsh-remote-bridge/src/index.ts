@@ -312,20 +312,20 @@ function sessionRoster(ctx: Context, peer: GatewayPeer, log: (message: string) =
  * @returns 路由 face。
  */
 function sessionRoute(ctx: Context, peer: GatewayPeer, log: (message: string) => void): SessionRouteFace {
-  const invoke = async (method: string, args: Readonly<Record<string, unknown>>): Promise<unknown> => await ctx.typertGateway.invoke({
-    namespace: 'session',
+  const invoke = async (namespace: string, method: string, args: Readonly<Record<string, unknown>>): Promise<unknown> => await ctx.typertGateway.invoke({
+    namespace,
     method,
-    args: wireArgs('session', method, args),
+    args: wireArgs(namespace, method, args),
     peer,
   })
   return {
     current: async (sessionId: string) => {
       try {
-        const folded = modelSelectionOf(await invoke('projections', { sessionId }))
+        const folded = modelSelectionOf(await invoke('session', 'projections', { sessionId }))
         const selected = folded.next ?? folded.lastUsed
         // 还没选过模型的会话在目录默认上——它下一步就会用那个，也正是
         // `session.models` 对同一条会话给出的答案。
-        const fallback = selected === undefined ? selectionOf(catalogDefaultOf(await invoke('modelCatalog', {}))) : undefined
+        const fallback = selected === undefined ? selectionOf(catalogDefaultOf(await invoke('models', 'catalog', {}))) : undefined
         const answer = selected ?? fallback
         return answer === undefined ? undefined : { provider: answer.provider, model: answer.model }
       } catch (error) {
@@ -336,7 +336,7 @@ function sessionRoute(ctx: Context, peer: GatewayPeer, log: (message: string) =>
   }
 }
 
-/** `session/modelCatalog` 里的 `default` 一格。 */
+/** `models/catalog` 里的 `default` 一格。 */
 function catalogDefaultOf(value: unknown): unknown {
   return typeof value === 'object' && value !== null ? (value as { default?: unknown }).default : undefined
 }

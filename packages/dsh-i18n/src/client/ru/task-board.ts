@@ -6,10 +6,13 @@
  */
 
 export const ru: Record<string, string> = {
+  'activity.title': 'Доска задач',
   'archive.empty': 'Нет задач в архиве',
   'board.archive': 'Архив',
   'board.archiveView': 'Архив ({count})',
   'board.backToBoard': 'Вернуться к доске',
+  'board.projectBrowse': 'Обзор…',
+  'chat.turnIntoTask': 'Создать карточку задачи',
   'board.close': 'Вернуться к сессии',
   'board.created': 'Создана',
   'board.empty': 'В этой колонке нет задач',

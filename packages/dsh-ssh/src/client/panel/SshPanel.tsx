@@ -18,6 +18,7 @@ import { KeysTab } from './KeysTab.tsx'
 import { TerminalTab } from './TerminalTab.tsx'
 import { TransferTab } from './TransferTab.tsx'
 import { TunnelsTab } from './TunnelsTab.tsx'
+import type { RenderDirectoryDialog } from './directory-dialog.ts'
 import css from './panel.module.css'
 
 /** Panel shell props. */
@@ -28,6 +29,8 @@ export interface SshPanelProps {
   api: SshApi
   /** Live terminal-font setting source handed to the terminal tab (issue #577). */
   terminalFont?: TerminalFontSource
+  /** Optional shell `directory.browser.dialog` factory renderer for remote folder picks. */
+  renderDirectoryDialog?: RenderDirectoryDialog
 }
 
 /** The tab bar definition (labels resolved at render time). */
@@ -41,7 +44,7 @@ const TABS: ReadonlyArray<{ id: SshTab; label: () => string }> = [
 ]
 
 /** The tabbed SSH panel. */
-export function SshPanel({ controller, api, terminalFont }: SshPanelProps) {
+export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog }: SshPanelProps) {
   const { panelOpen, activeTab } = useSyncExternalStore(
     useCallback(listener => controller.subscribe(listener), [controller]),
     useCallback(() => controller.getSnapshot(), [controller]),
@@ -76,8 +79,10 @@ export function SshPanel({ controller, api, terminalFont }: SshPanelProps) {
         {activeTab === 'terminal' && (
           <TerminalTab api={api} controller={controller} terminalFont={terminalFont} />
         )}
-        {activeTab === 'transfer' && <TransferTab api={api} />}
-        {activeTab === 'tunnels' && <TunnelsTab api={api} active={panelOpen} />}
+        {activeTab === 'transfer' && <TransferTab api={api} renderDirectoryDialog={renderDirectoryDialog} />}
+        {activeTab === 'tunnels' && (
+          <TunnelsTab api={api} active={panelOpen} onTunnelsChange={list => { controller.setActiveTunnels(list) }} />
+        )}
         {activeTab === 'cluster' && <ClusterTab api={api} />}
       </div>
     </div>

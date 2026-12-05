@@ -492,7 +492,7 @@ describe('protocol v1 composer parity: models', () => {
   it('user reads models and current is the pending next selection, above the default', async () => {
     // Given a session with a pending selection and a different last-used one
     const harness = makeConnection({ paired: true })
-    harness.gateway.handler = async call => (call.method === 'modelCatalog'
+    harness.gateway.handler = async call => (call.namespace === 'models' && call.method === 'catalog'
       ? CATALOG
       : { asOfSeq: 9, values: { modelSelection: { lastUsed: { provider: 'p-1', model: 'default-model' }, next: { provider: 'p-1', model: 'next-model', reasoningEffort: 'high' } } } })
     // When the user asks for the models
@@ -504,14 +504,14 @@ describe('protocol v1 composer parity: models', () => {
       groups: CATALOG.groups,
       failures: [],
     })
-    expect(harness.gateway.lastArgs('session', 'modelCatalog')).toEqual({})
+    expect(harness.gateway.lastArgs('models', 'catalog')).toEqual({})
     expect(harness.gateway.lastArgs('session', 'projections')).toEqual({ request: { sessionId: 's-1' } })
   })
 
   it('user reads models with no pending selection and current falls back to last used', async () => {
     // Given a session whose last used selection differs from the catalog default
     const harness = makeConnection({ paired: true })
-    harness.gateway.handler = async call => (call.method === 'modelCatalog'
+    harness.gateway.handler = async call => (call.namespace === 'models' && call.method === 'catalog'
       ? CATALOG
       : { asOfSeq: 9, values: { modelSelection: { lastUsed: { provider: 'p-1', model: 'next-model' }, next: null } } })
     // When the user asks for the models
@@ -523,7 +523,7 @@ describe('protocol v1 composer parity: models', () => {
   it('user reads models on a session that never ran and current is the catalog default', async () => {
     // Given a session with neither a pending nor a used selection
     const harness = makeConnection({ paired: true })
-    harness.gateway.handler = async call => (call.method === 'modelCatalog'
+    harness.gateway.handler = async call => (call.namespace === 'models' && call.method === 'catalog'
       ? CATALOG
       : { asOfSeq: 0, values: { modelSelection: { lastUsed: null, next: null } } })
     // When the user asks for the models
@@ -608,7 +608,7 @@ describe('protocol v1 composer parity: model efforts', () => {
   function connectionOver(table: ModelEffortPreferences, onDefault = true): ConnectionHarness {
     const harness = makeConnection({ paired: true, modelEfforts: table })
     harness.gateway.handler = async call => {
-      if (call.method === 'modelCatalog') return EFFORT_CATALOG
+      if (call.namespace === 'models' && call.method === 'catalog') return EFFORT_CATALOG
       if (call.method === 'projections') return onDefault ? ON_DEFAULT : { asOfSeq: 9, values: { modelSelection: { lastUsed: null, next: { provider: 'p-1', model: 'next-model', reasoningEffort: 'low' } } } }
       return { selected: { provider: 'p-1', model: 'next-model', reasoningEffort: 'high' } }
     }
@@ -627,6 +627,68 @@ describe('protocol v1 composer parity: model efforts', () => {
     expect(groups[0]?.models[0]).toEqual(EFFORT_CATALOG.groups[0]?.models[0])
     expect(Object.hasOwn(groups[0]?.models[0] ?? {}, 'preferredEffort')).toBe(false)
     expect(groups[0]?.models[1]).toEqual({ ...EFFORT_CATALOG.groups[0]?.models[1], preferredEffort: 'high' })
+  })
+
+  it('user reads models and DeepSeek routes hide off unless off is the default effort while setEffort still accepts off', async () => {
+    // Given a catalog publishing off on deepseek-account, deepseek-official, and a third-party provider
+    const table = new ModelEffortPreferences({ file })
+    const harness = makeConnection({ paired: true, modelEfforts: table })
+    const rawCatalog = {
+      default: { provider: 'deepseek-account', model: 'ds-chat' },
+      routableProviders: ['deepseek-account', 'deepseek-official', 'p-1'],
+      groups: [
+        {
+          id: 'deepseek-account',
+          name: 'DeepSeek Account',
+          models: [
+            { id: 'ds-chat', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }, { id: 'xhigh' }], defaultEffort: 'high' } },
+            { id: 'ds-off', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'off' } },
+          ],
+        },
+        {
+          id: 'deepseek-official',
+          name: 'DeepSeek API',
+          models: [
+            { id: 'reasoner', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'high' } },
+          ],
+        },
+        {
+          id: 'p-1',
+          name: 'Third Party',
+          models: [
+            { id: 'other', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'high' } },
+          ],
+        },
+      ],
+      failures: [],
+    }
+    harness.gateway.handler = async call => {
+      if (call.namespace === 'models' && call.method === 'catalog') return rawCatalog
+      if (call.method === 'projections') return { asOfSeq: 1, values: { modelSelection: { lastUsed: null, next: { provider: 'p-1', model: 'other' } } } }
+      return { selected: { provider: 'deepseek-official', model: 'reasoner', reasoningEffort: 'off' } }
+    }
+
+    // When the user reads session.models for the picker
+    await harness.connection.handleText(requestFrame(701, 'session.models', { sessionId: 's-1' }))
+    const groups = (answerOf(harness, 701).r as { groups: Array<{ id: string; models: Array<{ id: string; reasoning: { efforts: Array<{ id: string }> } }> }> }).groups
+    const ids = (provider: string, model: string) =>
+      groups.find(g => g.id === provider)?.models.find(m => m.id === model)?.reasoning.efforts.map(e => e.id)
+
+    // Then off is filtered from DeepSeek picker lists unless defaultEffort is off, while p-1 keeps off
+    expect(ids('deepseek-account', 'ds-chat')).toEqual(['high', 'xhigh'])
+    expect(ids('deepseek-account', 'ds-off')).toEqual(['off', 'high'])
+    expect(ids('deepseek-official', 'reasoner')).toEqual(['high'])
+    expect(ids('p-1', 'other')).toEqual(['off', 'high'])
+
+    // And backend validation in session.setEffort still honours the raw catalog's off effort
+    await harness.connection.handleText(requestFrame(702, 'session.setEffort', {
+      sessionId: 's-1',
+      provider: 'deepseek-official',
+      model: 'reasoner',
+      effort: 'off',
+    }))
+    expect(answerOf(harness, 702).e).toBeUndefined()
+    expect(table.effortOf('deepseek-official', 'reasoner')).toBe('off')
   })
 
   it('user sets the effort of a model the session is not on, and nothing is switched', async () => {
@@ -773,7 +835,7 @@ describe('protocol v1 composer parity: model efforts', () => {
     const table = new ModelEffortPreferences({ file, log: message => { logs.push(message) } })
     await table.save('p-1', 'next-model', 'high')
     const harness = makeConnection({ paired: true, modelEfforts: table })
-    harness.gateway.handler = async call => (call.method === 'modelCatalog'
+    harness.gateway.handler = async call => (call.namespace === 'models' && call.method === 'catalog'
       ? {
         ...EFFORT_CATALOG,
         groups: [{
@@ -804,7 +866,7 @@ describe('protocol v1 composer parity: model efforts', () => {
     await table.save('p-1', 'next-model', 'high')
     const harness = makeConnection({ paired: true, modelEfforts: table })
     harness.gateway.handler = async call => {
-      if (call.method === 'modelCatalog') {
+      if (call.namespace === 'models' && call.method === 'catalog') {
         // The user drags the slider for the very model this switch is deciding about
         await table.save('p-1', 'next-model', 'medium')
         return {
@@ -832,7 +894,7 @@ describe('protocol v1 composer parity: model efforts', () => {
     const table = new ModelEffortPreferences({ file, log: message => { logs.push(message) } })
     await table.save('p-1', 'next-model', 'high')
     const harness = makeConnection({ paired: true, modelEfforts: table })
-    harness.gateway.handler = async call => (call.method === 'modelCatalog'
+    harness.gateway.handler = async call => (call.namespace === 'models' && call.method === 'catalog'
       ? {
         ...EFFORT_CATALOG,
         groups: [{ id: 'p-1', name: 'Provider One', models: [{ id: 'default-model', name: 'Default', reasoning: { efforts: [{ id: 'low' }], defaultEffort: 'low' } }] }],

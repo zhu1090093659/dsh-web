@@ -3,7 +3,7 @@
  * Creates through the Host and closes only after the Host confirms it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BoardController } from '../../core/controller.ts'
+import type { BoardController, ComposeTaskDraft } from '../../core/controller.ts'
 import { isTaskBoardExtensionPayload, type TaskBoardComposeDraftOptions, type TaskBoardExtensionPayload } from '../../core/extension.ts'
 import { resolveCardTargets, type CardTargetSource } from '../../core/card-defaults.ts'
 import { isValidCron, nextRunAtMs } from '../../core/schedule.ts'
@@ -30,6 +30,8 @@ export interface NewTaskModalProps {
   onClose: () => void
   /** Optional task template to clone/duplicate from. */
   initialTask?: TaskRecord
+  /** Optional prefilled draft (creates a fresh card, not a duplicate). */
+  initialDraft?: ComposeTaskDraft
   /**
    * Workspace the board's project filter has selected (#1536): a task created
    * while a project is open belongs to that project unless the user changes it.
@@ -62,11 +64,11 @@ function markStaged(
 }
 
 /** New-task form overlay. */
-export function NewTaskModal({ controller, onClose, initialTask, defaultWorkspaceId, onDuplicateSuccess, parentTask, phase }: NewTaskModalProps) {
+export function NewTaskModal({ controller, onClose, initialTask, initialDraft, defaultWorkspaceId, onDuplicateSuccess, parentTask, phase }: NewTaskModalProps) {
   const isDuplicate = initialTask !== undefined
-  const [title, setTitle] = useState(initialTask?.title ?? '')
-  const [description, setDescription] = useState(initialTask?.description ?? '')
-  const [prompt, setPrompt] = useState(initialTask?.prompt ?? '')
+  const [title, setTitle] = useState(initialTask?.title ?? initialDraft?.title ?? '')
+  const [description, setDescription] = useState(initialTask?.description ?? initialDraft?.description ?? '')
+  const [prompt, setPrompt] = useState(initialTask?.prompt ?? initialDraft?.prompt ?? '')
   // The four execution targets this dialog opens on, resolved by the one rule
   // the Host create path also uses (core/card-defaults.ts): what the card is
   // created from (a duplicate's source, a subtask's parent) first, the board's
@@ -85,7 +87,7 @@ export function NewTaskModal({ controller, onClose, initialTask, defaultWorkspac
   // what makes the Host inherit the parent's binding together with its human
   // confirmation, while picking a value pins this card's own binding and
   // re-arms the gate. A parent's permission never travels here at all.
-  const [workspaceId, setWorkspaceId] = useState(initialTask?.workspaceId ?? parentTask?.workspaceId ?? defaultWorkspaceId ?? '')
+  const [workspaceId, setWorkspaceId] = useState(initialTask?.workspaceId ?? parentTask?.workspaceId ?? initialDraft?.workspaceId ?? defaultWorkspaceId ?? '')
   const [mode, setMode] = useState(seed.mode)
   const [permission, setPermission] = useState(seed.permission)
   const [model, setModel] = useState(seed.model)

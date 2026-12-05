@@ -20,6 +20,7 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { JobRegistryLike } from './background.ts'
 import { BACKGROUND_STDERR_BYTES, BACKGROUND_STDOUT_BYTES, startBackgroundJob } from './background.ts'
 import type { WinBashConfig } from './config.ts'
+import { createRemoteWinBashRunner } from './environment.ts'
 import { shellArgv, shellEnvironment, shellTempDir, type ShellRegistry } from './shell.ts'
 
 /** The registered tool name. Deliberately not bash. */
@@ -324,8 +325,10 @@ export function buildWinBashTool(
   // no job registry, so run_in_background is not advertised where it could
   // never be honoured.
   const jobs = config.enableRunInBackground ? readJobRegistry(ctx) : undefined
+  const remote = createRemoteWinBashRunner(ctx)
   return defineTool({
     name: WIN_BASH_TOOL,
+    environment: 'bound',
     description: config.description,
     parameters: {
       command: {
@@ -389,10 +392,6 @@ export function buildWinBashTool(
       if (agent === undefined) {
         throw new Error('win_bash needs an owning agent session: the persistent shell belongs to the session that calls it.')
       }
-      const cwd = sessionCwd(agent)
-      if (cwd === undefined) {
-        throw new Error('win_bash needs a calling session with a working directory.')
-      }
       const policy = resolvePolicy(ctx, agent)
       if (policy === undefined) {
         throw new Error(
@@ -401,10 +400,60 @@ export function buildWinBashTool(
           + ' whenever win_bash cannot serve a call.',
         )
       }
+      const timeoutMs = clampTimeout(args.timeoutMs, config.timeoutMs)
+
+      // Remote execution environment branch (DSH 0.2.3-alpha.4+): forwards to
+      // `ctx.environments` with `remoteSandboxPolicy`, so confined modes work
+      // on POSIX target hosts without hitting Windows MSYS2's restricted-token crash.
+      if (exec.environment !== undefined) {
+        const workdir = args.workdir === undefined || args.workdir === '' ? undefined : args.workdir
+        if (args.run_in_background === true) {
+          if (!config.enableRunInBackground) {
+            throw new Error(
+              'win_bash: run_in_background is disabled for this deployment (enableRunInBackground: false),'
+              + ' so this call was not started.',
+            )
+          }
+          const registry = readJobRegistry(ctx)
+          if (registry === undefined) {
+            throw new Error(
+              'BACKGROUND_UNAVAILABLE: this deployment composes no background job registry (ctx.jobs), so win_bash cannot'
+              + ' register a background command. This call was not run in the foreground instead. Run it without'
+              + ' run_in_background, or start it in the background with the host pwsh tool, which is the native shell for'
+              + ' this platform and stays available whenever win_bash cannot serve a call.',
+            )
+          }
+          const jobId = remote.startBackground({
+            jobs: registry,
+            owner: agent.id,
+            target: exec.environment,
+            command: args.command,
+            workdir,
+            maxStdoutBytes: BACKGROUND_STDOUT_BYTES,
+            maxStderrBytes: BACKGROUND_STDERR_BYTES,
+            policy,
+          })
+          return { stdout: '', stderr: '', exitCode: 0, jobId }
+        }
+        return await remote.runForeground({
+          target: exec.environment,
+          signal: exec.signal,
+          command: args.command,
+          workdir,
+          timeoutMs,
+          maxStdoutBytes: config.maxStdoutBytes,
+          maxStderrBytes: config.maxStderrBytes,
+          policy,
+        })
+      }
+
+      const cwd = sessionCwd(agent)
+      if (cwd === undefined) {
+        throw new Error('win_bash needs a calling session with a working directory.')
+      }
       // Before anything is spawned or registered: a restricted session is told
       // so, rather than handed a shell that dies before running its command.
       assertUnconfined(policy)
-      const timeoutMs = clampTimeout(args.timeoutMs, config.timeoutMs)
       const command = args.workdir === undefined || args.workdir === ''
         ? args.command
         : 'cd ' + shellQuote(normalizeWorkdir(args.workdir)) + ' && ' + args.command

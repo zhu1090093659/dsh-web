@@ -162,6 +162,14 @@ export interface ExecutionOptionsSnapshot {
  */
 export type HostMirror = Pick<TaskBoardSnapshot, 'revision' | 'extensionsRevision' | 'scheduler' | 'power' | 'sessionDefaultPermission' | 'maxSubtaskDepth' | 'cardDefaults' | 'extensions' | 'attachmentLimits'>
 
+/** Optional prefilled draft handed to the board's create-task modal (e.g. from a chat message action). */
+export interface ComposeTaskDraft {
+  readonly title?: string
+  readonly description?: string
+  readonly prompt?: string
+  readonly workspaceId?: string
+}
+
 /** Immutable controller snapshot for UI subscriptions. */
 export interface ControllerSnapshot {
   tasks: readonly TaskRecord[]
@@ -226,6 +234,7 @@ export class BoardController {
   private boardOpen = false
   private archiveView = false
   private selectedTaskId: string | undefined
+  private pendingComposeDraft: ComposeTaskDraft | undefined
   private executionOptions: ExecutionOptionsSnapshot = { workspaces: [], presets: [], models: [] }
   private workspaceCreator: WorkspaceCreator | undefined
   private listeners = new Set<() => void>()
@@ -386,6 +395,27 @@ export class BoardController {
     this.boardOpen = true
     this.notify()
     this.selectPanel(TASK_BOARD_PANEL_ID)
+  }
+
+  /**
+   * Queue a prefilled draft for the create-task modal and open the board panel.
+   * Stored outside {@link BoardSnapshot} so existing snapshot equality holds;
+   * the mounted {@link TaskBoard} consumes it once on mount or update.
+   */
+  openNewTaskWithDraft(draft: ComposeTaskDraft): void {
+    this.pendingComposeDraft = draft
+    if (!this.boardOpen) {
+      this.openBoard()
+      return
+    }
+    this.notify()
+  }
+
+  /** Read and clear any queued create-task draft. */
+  consumeComposeDraft(): ComposeTaskDraft | undefined {
+    const draft = this.pendingComposeDraft
+    this.pendingComposeDraft = undefined
+    return draft
   }
 
   /**

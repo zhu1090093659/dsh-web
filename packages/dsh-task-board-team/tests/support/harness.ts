@@ -71,8 +71,8 @@ export function scriptedGateway() {
     if (request.namespace === 'agentPresets' && request.method === 'list') {
       return { presets: [{ id: 'liangshen' }, { id: 'review' }] }
     }
+    if (request.namespace === 'models' && request.method === 'catalog') return {}
     if (request.namespace !== 'session') throw new Error('unexpected namespace: ' + request.namespace)
-    if (request.method === 'modelCatalog') return {}
     // The roster reports every session this gateway opened, idle: a card whose
     // recorded session is still in the roster is the one a rework may continue.
     if (request.method === 'list') return { items: sessions.map(sessionId => ({ sessionId, running: false })) }

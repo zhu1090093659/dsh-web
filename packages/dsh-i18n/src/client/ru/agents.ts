@@ -7,6 +7,7 @@
 
 export const ru: Record<string, string> = {
   'entry.label': 'Агенты',
+  'activity.title': 'Отряды агентов',
   'agents.title': 'Агенты',
   'agents.subtitle': 'Отряд объединяет участников; каждого можно запустить отдельной сессией',
   'agents.refresh': 'Обновить',

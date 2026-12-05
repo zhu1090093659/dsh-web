@@ -22,6 +22,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { SshApi } from './api.ts'
 import { en, zh, type SshKey } from './locales.ts'
 import { registerSshPanel } from './native-panel.tsx'
+import { registerSshSessionActivity } from './session-activity.tsx'
 import { PanelController, SSH_PANEL_ID } from './panel/controller.ts'
 import type { TerminalFontSource } from './panel/helpers.ts'
 import { setRuntimeTranslate } from './panel/helpers.ts'
@@ -120,6 +121,7 @@ export function apply(ctx: ClientContext): void {
   const disposers: Array<() => void> = []
   try {
     disposers.push(registerSshPanel(ctx, controller, api, terminalFont))
+    disposers.push(registerSshSessionActivity(ctx, controller))
     // The layout's panel selection is reconciled back into the controller, so
     // the panel follows the user clicking another panel row.
     const layoutFace = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined

@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-ssh?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -56,6 +56,7 @@
 - Agent 使用工具前，主机需先在 GUI 中配置（或从 ~/.ssh/config 导入）。
 - `ssh_upload` / `ssh_download` 以宿主进程权限直接读写本机任意路径（不经 bash 沙箱）——与 ssh-skill 的宿主本地路径语义一致，注意该权限面。
 - Agent 传输工具只在本机与远程 SSH 主机之间移动文件；本机文件的读写一律使用本地文件工具（read / write / edit / bash），不要使用 `ssh_*` 工具。
+- 远程执行环境声明（DSH 0.2.3-alpha.4+）：`ssh_list` 声明 `environment: 'independent'`，`ssh_exec` 与 `ssh_cluster` 声明 `environment: 'explicit'`（始终按调用方指定的 SSH 别名路由）；`ssh_upload`、`ssh_download` 与 `ssh_tunnel` 刻意不声明 `environment`（保持仅本机可用），避免绑定到远程执行环境的会话把宿主本机的 `localPath` 或 `127.0.0.1` 端口与远端主机混淆。
 - exec / cluster 的远程输出原样返回（不脱敏），命令如 `env` 可能把远端环境中的密钥带回对话记录。
 - `dshSsh` 是宿主进程内的服务，不是网络面：装载进本宿主的任何插件都能经它执行远程命令、传输文件，可达范围与 `ssh_*` 工具相同，且没有按消费方的权限分级。它绝不交出凭据材料——`hosts.list()` 与 `hosts.find()` 只返回主机的公开字段，不含密码、口令、私钥路径、agent 路径与 `proxyCommand` 原文。
 

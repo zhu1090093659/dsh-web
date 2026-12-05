@@ -59,7 +59,7 @@ export function parseModelRoute(qualified: string | undefined): { provider: stri
 }
 
 /**
- * Normalize the raw `session/modelCatalog` reply into the shape the board
+ * Normalize the raw `models/catalog` reply into the shape the board
  * reads. Everything is optional in the wire value, so every level is checked:
  * an unreadable catalog degrades to "unknown", never to a crash.
  * @param value - the raw gateway reply.

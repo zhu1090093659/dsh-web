@@ -157,7 +157,7 @@ export const WORKSPACE_INSTRUCTIONS_VARIABLE = 'workspace_instructions'
 export const INSTRUCTION_SOURCES = ['host', 'system-prompt', 'hint']
 
 /** Tools whose executions touch workspace files and may trigger dynamic instruction discovery. */
-export const FILE_TOUCH_TOOL_NAMES = new Set(['read', 'write', 'edit', 'str_replace_editor'])
+export const FILE_TOUCH_TOOL_NAMES = new Set(['read', 'write', 'edit', 'apply_patch', 'str_replace_editor'])
 
 /**
  * Instruction file candidates per directory, in the harness's order: the
@@ -516,31 +516,99 @@ export function instructionHintMessages(messages, state) {
   return kept
 }
 
+const APPLY_PATCH_FILE_PREFIXES = [
+  '*** Add File: ',
+  '*** Update File: ',
+  '*** Delete File: ',
+  '*** Move to: ',
+]
+
+function extractApplyPatchPaths(input) {
+  if (typeof input !== 'string' || input.length === 0) return []
+  const paths = []
+  const seen = new Set()
+  const record = (raw) => {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0 || seen.has(trimmed)) return
+    seen.add(trimmed)
+    paths.push(trimmed)
+  }
+
+  let mode = 'header'
+  for (const line of input.split(/\r?\n/)) {
+    if (mode === 'add') {
+      if (line.startsWith('+')) continue
+      mode = 'header'
+    } else if (mode === 'hunk') {
+      if (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ')) continue
+      if (line === '@@' || line.startsWith('@@ ') || line.trim() === '*** End of File') continue
+      mode = 'header'
+    } else if (mode === 'update') {
+      if (line === '@@' || line.startsWith('@@ ')) {
+        mode = 'hunk'
+        continue
+      }
+      if (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ')) {
+        mode = 'hunk'
+        continue
+      }
+    }
+
+    const trimmed = line.trim()
+    if (trimmed === '*** End Patch') break
+    let matched = false
+    for (const prefix of APPLY_PATCH_FILE_PREFIXES) {
+      if (!trimmed.startsWith(prefix)) continue
+      record(trimmed.slice(prefix.length))
+      if (prefix === '*** Add File: ') mode = 'add'
+      else if (prefix === '*** Update File: ' || prefix === '*** Move to: ') mode = 'update'
+      else mode = 'header'
+      matched = true
+      break
+    }
+    if (!matched && mode === 'update') mode = 'header'
+  }
+  return paths
+}
+
 /**
- * Extract touched file path from a ToolExecution object.
- * Synchronously extracts path from:
+ * Extract all touched file paths from a ToolExecution object.
+ * Synchronously extracts paths from:
  * - `read`, `write`, `edit` via `exec.arguments.file_path`
+ * - `apply_patch` via patch headers in `exec.arguments.input`
  * - `str_replace_editor` via `exec.arguments.path`
  * Supports both top-level and PTC nested executions without guessing code strings.
  */
-export function filePathFromExecution(exec) {
-  if (!exec || typeof exec !== 'object') return undefined
-  if (typeof exec.name !== 'string') return undefined
-  if (typeof exec.arguments !== 'object' || exec.arguments === null) return undefined
+export function filePathsFromExecution(exec) {
+  if (!exec || typeof exec !== 'object') return []
+  if (typeof exec.name !== 'string') return []
+  if (typeof exec.arguments !== 'object' || exec.arguments === null) return []
+
+  if (exec.name === 'apply_patch') {
+    return extractApplyPatchPaths(exec.arguments.input)
+  }
 
   if (exec.name === 'str_replace_editor') {
     if ('path' in exec.arguments && typeof exec.arguments.path === 'string') {
       const p = exec.arguments.path.trim()
-      return p.length > 0 ? p : undefined
+      return p.length > 0 ? [p] : []
     }
   }
 
   if ('file_path' in exec.arguments && typeof exec.arguments.file_path === 'string') {
     const p = exec.arguments.file_path.trim()
-    return p.length > 0 ? p : undefined
+    return p.length > 0 ? [p] : []
   }
 
-  return undefined
+  return []
+}
+
+/**
+ * Extract the first touched file path from a ToolExecution object.
+ * Kept for compatibility alongside {@link filePathsFromExecution}.
+ */
+export function filePathFromExecution(exec) {
+  return filePathsFromExecution(exec)[0]
 }
 
 /**
@@ -804,12 +872,14 @@ export function apply(ctx, config) {
             // an error touched nothing.
             if (ev?.type !== 'tool/call' && ev?.type !== 'tool/ptc-dispatch') continue
             if (!ev.data || ev.data.isError === true) continue
+            if (ev.data.environment !== undefined) continue
             let args = ev.data.arguments
             if (typeof args === 'string') {
               try { args = JSON.parse(args) } catch {}
             }
-            const p = filePathFromExecution({ name: ev.data.name, arguments: args })
-            if (p) state.touchedDirs.add(dirname(resolve(cwd, p)))
+            for (const p of filePathsFromExecution({ name: ev.data.name, arguments: args })) {
+              state.touchedDirs.add(dirname(resolve(cwd, p)))
+            }
           }
         } catch {
           // Replay reconstruction fallback
@@ -909,15 +979,19 @@ export function apply(ctx, config) {
   ctx.on('tools/result', (exec, result) => {
     if (instructionSource !== 'system-prompt') return
     if (result?.isError || !exec?.agent || exec?.signal?.aborted) return
-    const path = filePathFromExecution(exec)
-    if (!path) return
+    // Remote execution environment paths belong to the remote host, not this machine's cwd.
+    if (exec.environment !== undefined) return
+    const paths = filePathsFromExecution(exec)
+    if (paths.length === 0) return
 
     const session = exec.agent.session
     if (!session) return
 
     const cwd = session.header?.cwd ?? process.cwd()
     const state = getSessionState(session)
-    state.touchedDirs.add(dirname(resolve(cwd, path)))
+    for (const path of paths) {
+      state.touchedDirs.add(dirname(resolve(cwd, path)))
+    }
   })
 
   // 3. Agent pre-step message filter & dynamic discovery

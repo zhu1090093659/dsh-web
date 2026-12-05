@@ -21,7 +21,7 @@ describe('DSH Remote wire argument layout', () => {
   it('user asks for the model catalog and the call carries no arguments at all', () => {
     // Given the model catalog endpoint, which declares zero parameters
     // When the bridge builds its named arguments
-    const args = wireArgs('session', 'modelCatalog')
+    const args = wireArgs('models', 'catalog')
     // Then the object is empty rather than carrying an empty request
     expect(args).toEqual({})
   })
@@ -46,7 +46,7 @@ describe('DSH Remote wire argument layout', () => {
     // When the zero-argument rows are collected
     const inventory = WIRE_TABLE.filter(row => row.wire === 'none').length
     // Then exactly the four zero-parameter endpoints are marked, and the rest carry named arguments
-    expect(zeroArgument).toEqual(['session/modelCatalog', 'agentPresets/list', 'pluginInventory/list', 'pluginManager/listPlugins'])
+    expect(zeroArgument).toEqual(['models/catalog', 'agentPresets/list', 'pluginInventory/list', 'pluginManager/listPlugins'])
     expect(WIRE_TABLE.length - inventory).toBe(20)
   })
 

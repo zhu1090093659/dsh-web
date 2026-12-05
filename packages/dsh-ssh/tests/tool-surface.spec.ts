@@ -6,6 +6,14 @@
  * `@deepseek-ai/dsh-tool-subagent`: guidance follows tool visibility.
  */
 import { describe, expect, it } from 'vitest'
+import {
+  sshClusterTool,
+  sshDownloadTool,
+  sshExecTool,
+  sshListTool,
+  sshTunnelTool,
+  sshUploadTool,
+} from '../src/tools.ts'
 import { EXTENSION_TOOL_SECTION_ORDER, PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from '../src/tool-surface.ts'
 
 /** A registry stub whose visibility the test controls by name. */
@@ -98,5 +106,31 @@ describe('visible tool guidance', () => {
     expect(text({ scope: {} })).toBe('GUIDANCE')
     // And when the tools are absent globally too, guidance stays hidden
     expect(visibleToolText(ptcTools, ['missing_tool'], 'GUIDANCE')({ scope: {} })).toBe('')
+  })
+})
+
+describe('ssh tool environment declarations', () => {
+  it('user in a remote session reaches ssh_list, ssh_exec, and ssh_cluster while local-path and loopback tools stay local-only', () => {
+    // Given the full SSH tool suite
+    const stubEngine = {} as never
+    const tools = [
+      sshListTool(stubEngine),
+      sshExecTool(stubEngine),
+      sshClusterTool(stubEngine),
+      sshUploadTool(stubEngine),
+      sshDownloadTool(stubEngine),
+      sshTunnelTool(stubEngine),
+    ]
+    const byName = new Map(tools.map(tool => [tool.name, tool.environment]))
+
+    // When each tool's environment mode is inspected
+    // Then host-config lookup is independent, alias-targeted commands are explicit,
+    // and tools binding host localPath or 127.0.0.1 stay undeclared (local-only)
+    expect(byName.get('ssh_list')).toBe('independent')
+    expect(byName.get('ssh_exec')).toBe('explicit')
+    expect(byName.get('ssh_cluster')).toBe('explicit')
+    expect(byName.get('ssh_upload')).toBeUndefined()
+    expect(byName.get('ssh_download')).toBeUndefined()
+    expect(byName.get('ssh_tunnel')).toBeUndefined()
   })
 })

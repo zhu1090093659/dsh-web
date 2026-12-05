@@ -138,6 +138,7 @@ function presentationOf(args: { html: string; title?: string; height?: number },
 export function createUiPresentTool(host: UiToolHost): ToolDefinition {
   return defineTool({
     name: 'ui_present',
+    environment: 'independent',
     description: UI_PRESENT_DESCRIPTION,
     parameters: {
       html: {

@@ -180,7 +180,7 @@ function applyContext(form: Record<string, unknown>, binder = true) {
     connection: {
       isLoopback: true,
       rpc: {},
-      api: { session: { modelCatalog: async () => ({ result: { value: MODEL_CATALOG } }) } },
+      api: { models: { catalog: async () => ({ result: { value: MODEL_CATALOG } }) } },
       start: () => ({ stop: () => {} }),
       generation: { getSnapshot: () => undefined },
     },

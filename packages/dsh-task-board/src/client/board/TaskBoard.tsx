@@ -3,8 +3,8 @@
  * active. Cards open the task detail (never execute directly); the header
  * offers filter, new-task, and a back-to-chat escape.
  */
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { selectedTaskOf, type BoardController } from '../../core/controller.ts'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { selectedTaskOf, type BoardController, type ComposeTaskDraft } from '../../core/controller.ts'
 import { COLUMNS, MANUAL_STATUSES, canMoveTask, collectKnownTags, hasOpenExecution, tagTone, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
 import { t } from '../locales.ts'
 import css from '../board.module.css'
@@ -124,8 +124,20 @@ export const COLUMN_FOLD_THRESHOLD = 30
 /** Column key of the archive view in the fold-open set. */
 const ARCHIVE_COLUMN = 'archived'
 
+/** Props accepted by the optional `directory.browser.dialog` slot factory wrapper. */
+export interface ProjectDirectoryDialogProps {
+  readonly open: boolean
+  readonly busy: boolean
+  readonly onOpen: (path: string) => void
+  readonly onClose: () => void
+}
+
 /** Board component; subscribes to the controller snapshot. */
-export function TaskBoard({ controller }: { controller: BoardController }) {
+export function TaskBoard({ controller, renderDirectoryDialog }: {
+  controller: BoardController
+  /** Optional shell `directory.browser.dialog` factory renderer for choosing a project folder. */
+  renderDirectoryDialog?: (props: ProjectDirectoryDialogProps) => ReactNode
+}) {
   const [snapshot, setSnapshot] = useState(controller.getSnapshot())
   useEffect(
     () => controller.subscribe(() => setSnapshot(controller.getSnapshot())),
@@ -146,14 +158,24 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
   // Grouped columns whose folded "earlier" group the user expanded this visit.
   const [unfolded, setUnfolded] = useState<string[]>([])
   const [showNew, setShowNew] = useState(false)
+  const [newTaskDraft, setNewTaskDraft] = useState<ComposeTaskDraft | undefined>(undefined)
+  const [newTaskDraftSeq, setNewTaskDraftSeq] = useState(0)
   const [showTagManager, setShowTagManager] = useState(false)
   // Project partition (#1536): '' means "all projects". A selected project
   // narrows the board and becomes the new-task form's default workspace.
   const [projectId, setProjectId] = useState('')
   const [showNewProject, setShowNewProject] = useState(false)
+  const [browseProjectOpen, setBrowseProjectOpen] = useState(false)
   const [newProjectPath, setNewProjectPath] = useState('')
   const [newProjectError, setNewProjectError] = useState<string | undefined>(undefined)
   const [newProjectPending, setNewProjectPending] = useState(false)
+  useEffect(() => {
+    const draft = controller.consumeComposeDraft?.()
+    if (draft === undefined) return
+    setNewTaskDraft(draft)
+    setNewTaskDraftSeq(seq => seq + 1)
+    setShowNew(true)
+  }, [controller, snapshot])
   const selected = selectedTaskOf(snapshot)
   const archiveView = snapshot.archiveView
   // Overlay lifecycle: both the detail view and the create dialog keep the
@@ -413,7 +435,7 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
           <button
             type="button"
             className={css.primaryButton}
-            onClick={() => { setShowNew(true) }}
+            onClick={() => { setNewTaskDraft(undefined); setNewTaskDraftSeq(seq => seq + 1); setShowNew(true) }}
           >
             <IconPlus size={15} />
             {t('board.new')}
@@ -425,20 +447,32 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         <div className={css.projectDialog} data-dsh-part="project-dialog">
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('board.projectNewPath')}</span>
-            <input
-              className={css.input}
-              value={newProjectPath}
-              placeholder={t('board.projectNewPathPlaceholder')}
-              spellCheck={false}
-              onChange={event => { setNewProjectPath(event.target.value); setNewProjectError(undefined) }}
-            />
+            <div className={css.projectPathRow}>
+              <input
+                className={css.input}
+                value={newProjectPath}
+                placeholder={t('board.projectNewPathPlaceholder')}
+                spellCheck={false}
+                onChange={event => { setNewProjectPath(event.target.value); setNewProjectError(undefined) }}
+              />
+              {renderDirectoryDialog !== undefined && (
+                <button
+                  type="button"
+                  className={css.ghostButton}
+                  disabled={newProjectPending}
+                  onClick={() => { setBrowseProjectOpen(true) }}
+                >
+                  {t('board.projectBrowse')}
+                </button>
+              )}
+            </div>
           </label>
           {newProjectError !== undefined && <p className={css.formError}>{t('board.projectCreateFailed', { error: newProjectError })}</p>}
           <div className={css.projectDialogActions}>
             <button
               type="button"
               className={css.ghostButton}
-              onClick={() => { setShowNewProject(false); setNewProjectError(undefined) }}
+              onClick={() => { setBrowseProjectOpen(false); setShowNewProject(false); setNewProjectError(undefined) }}
             >
               {t('new.cancel')}
             </button>
@@ -451,6 +485,16 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
               {t('board.projectCreate')}
             </button>
           </div>
+          {browseProjectOpen && renderDirectoryDialog !== undefined && renderDirectoryDialog({
+            open: true,
+            busy: newProjectPending,
+            onOpen: (picked) => {
+              setNewProjectPath(picked)
+              setNewProjectError(undefined)
+              setBrowseProjectOpen(false)
+            },
+            onClose: () => { setBrowseProjectOpen(false) },
+          })}
         </div>
       )}
 
@@ -577,9 +621,11 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
       )}
       {newTaskPresence.mounted && (
         <NewTaskModal
+          key={newTaskDraftSeq}
           controller={controller}
+          {...(newTaskDraft === undefined ? {} : { initialDraft: newTaskDraft })}
           {...(projectId === '' ? {} : { defaultWorkspaceId: projectId })}
-          onClose={() => { setShowNew(false) }}
+          onClose={() => { setShowNew(false); setNewTaskDraft(undefined) }}
           phase={newTaskPresence.phase}
         />
       )}

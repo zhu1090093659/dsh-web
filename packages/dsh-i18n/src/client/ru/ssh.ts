@@ -6,6 +6,7 @@
  */
 
 export const ru: Record<string, string> = {
+  'activity.title': 'SSH',
   'cluster.aliases': 'Псевдонимы хостов (через запятую; укажите хотя бы один фильтр)',
   'cluster.col.alias': 'Хост',
   'cluster.col.duration': 'Длительность',
@@ -161,6 +162,7 @@ export const ru: Record<string, string> = {
   'terminal.tabExited': 'завершён',
   'terminal.tabs': 'Вкладки терминала',
   'transfer.browseRemote': 'Обзор удалённого каталога',
+  'transfer.pickDirectory': 'Выбрать папку…',
   'transfer.bytes': '{value} Б',
   'transfer.dir': 'Каталог',
   'transfer.done': 'Готово: {bytes} Б',

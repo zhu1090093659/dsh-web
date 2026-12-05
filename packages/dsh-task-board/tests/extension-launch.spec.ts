@@ -66,8 +66,8 @@ function scriptedGateway(script: { roster?: Array<{ sessionId: string; running: 
   async function invoke(request: GatewayRequest): Promise<unknown> {
     const body = (request.args.request ?? {}) as Record<string, unknown>
     if (request.namespace === 'agentPresets' && request.method === 'list') return { presets: [] }
+    if (request.namespace === 'models' && request.method === 'catalog') return {}
     if (request.namespace !== 'session') throw new Error('unexpected namespace: ' + request.namespace)
-    if (request.method === 'modelCatalog') return {}
     if (request.method === 'list') return { items: script.roster ?? [] }
     if (request.method === 'create') {
       created += 1

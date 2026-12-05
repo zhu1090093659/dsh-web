@@ -370,7 +370,7 @@ interface GatewayFace {
 
 /**
  * Read the host's default model route (the route an unconfigured session
- * starts at) from the optional gateway's `session/modelCatalog`. Any failure
+ * starts at) from the optional gateway's `models/catalog`. Any failure
  * reads as "no default": the analysis then needs an explicit model.
  * @param ctx - host context.
  * @returns the qualified provider/model, or undefined.
@@ -381,8 +381,8 @@ export async function resolveHostDefaultModel(ctx: Context): Promise<string | un
     if (typeof get !== 'function') return undefined
     const gateway = get.call(ctx, 'typertGateway') as GatewayFace | undefined
     if (gateway === undefined || typeof gateway.invoke !== 'function') return undefined
-    // session/modelCatalog declares zero parameters, so its args must be {}.
-    const catalog = await gateway.invoke({ namespace: 'session', method: 'modelCatalog', args: {} })
+    // models/catalog declares zero parameters, so its args must be {}.
+    const catalog = await gateway.invoke({ namespace: 'models', method: 'catalog', args: {} })
     if (typeof catalog !== 'object' || catalog === null) return undefined
     const route = (catalog as { default?: { provider?: unknown; model?: unknown } }).default
     if (typeof route?.provider !== 'string' || route.provider === '') return undefined

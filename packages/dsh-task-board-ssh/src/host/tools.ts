@@ -280,6 +280,7 @@ async function runResult(engine: SshRunEngine, taskId: string, args: Record<stri
 function buildUnifiedTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh',
+    environment: 'explicit',
     description: [
       'Run a task board card on a remote host over SSH, end to end, with the fewest calls: task_board_ssh {action:"create", title, prompt, host, workspacePath, run:true, wait:true} creates the card WITH its target, checks the host/agent/directory first, starts the run and blocks until it settles - one call.',
       'Actions: create (new card bound to a target; run:true starts it, wait:true blocks for the verdict), bind (set or replace the target of an existing card), read (current target plus the host aliases), run (start a bound direct card and get its handle: executionId, runId, logPath, target, estimatedDurationMs), status (one uniform shape whether running or settled: phase, exitCode, result, summary, error{code,message,retryHint}, durationMs, remoteSessionId, lastActivityAt, plus lastActivity = the agent\'s last tool call while running; wait:true with timeoutMs blocks until it settles), log (the run log with thinking_tokens/system noise removed; tail N lines or since a cursor, at most 64 KB per reply, stats.filteredLines/filteredBytes tell the cost first; statsOnly:true returns only the counts; raw:true skips the filter), followup (one more instruction for the remote session; kind rework asks again for wrong work).',
@@ -352,6 +353,7 @@ function buildUnifiedTool(engine: SshRunEngine): ToolDefinition {
 function buildTargetTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh_target',
+    environment: 'explicit',
     description: 'Compatibility entry of task_board_ssh (actions read and bind). Read or pin the SSH execution target of one task board card; pinning now checks the host, the agent program and the directory first and refuses with a stable code before anything is saved. direct mode starts a headless agent on the host and keeps no local session; proxy mode runs a local session that drives the host. ' + CODE_HELP,
     parameters: {
       action: { type: 'string', required: true, enum: ['read', 'set'], description: 'read reports the current pin and the hosts available; set stores a new pin.' },
@@ -377,6 +379,7 @@ function buildTargetTool(engine: SshRunEngine): ToolDefinition {
 function buildStatusTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh_status',
+    environment: 'independent',
     description: 'Compatibility entry of task_board_ssh (actions status and log). Read the remote run state of one card. `state` is the uniform shape (phase, exitCode, result, summary, error, durationMs, remoteSessionId, lastActivityAt) for a running and a settled run alike; wait:true with timeoutMs blocks until it settles. `status` keeps the older shape with the run history. Pass logOffset/logLimit for one raw byte page of the log, or tail/since for the filtered log (at most 64 KB by default).',
     parameters: {
       taskId: { type: 'string', required: true, description: 'Card whose remote run to inspect.' },
@@ -422,6 +425,7 @@ function buildStatusTool(engine: SshRunEngine): ToolDefinition {
 function buildFollowUpTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh_follow_up',
+    environment: 'independent',
     description: 'Compatibility entry of task_board_ssh (action followup). Send one more instruction to the remote agent session of a task board card. On a card whose run is still going the instruction waits for that run to finish and then continues the same remote session; on a settled card it re-enters the card run with the earlier session resumed. An agent that cannot resume degrades to a fresh run that carries the previous summary, which the execution record says.',
     parameters: {
       taskId: { type: 'string', required: true, description: 'Card whose remote session receives the instruction.' },

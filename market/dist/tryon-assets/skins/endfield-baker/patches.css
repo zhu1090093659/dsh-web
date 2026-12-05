@@ -1839,8 +1839,8 @@ html[data-dsh-skin="endfield-baker"] [data-slot="tool.call.toolview"] > [data-to
    行内再叠一层就比卡片内边距那一圈深 ——「上下文条悬停蓝块没填满、右边留一条缝」就是这么来的。
    现在颜色完全交给卡片，整张卡均匀一块。 */
 html[data-dsh-skin="endfield-baker"] [data-slot="tool.call.toolview"] > [data-tool] [data-disclosure-row]:hover,
+html[data-dsh-skin="endfield-baker"] [data-chat-flow-kind="tool-call"] [data-disclosure-row]:hover,
 html[data-dsh-skin="endfield-baker"] :is([class*="lcKema_root"], [class*="_3GBCTG_root"]) [data-disclosure-row]:hover,
-html[data-dsh-skin="endfield-baker"] :is([class*="o3BgMG_root"], [class*="pFy1Ka_root"]) [data-disclosure-row]:hover,
 html[data-dsh-skin="endfield-baker"] [data-chat-flow-kind="context"] > div > [class*="root"] [data-disclosure-row]:hover,
 html[data-dsh-skin="endfield-baker"] [data-chat-flow-kind="system-prompt"] > div > [class*="root"] [data-disclosure-row]:hover {
   background-color: transparent;

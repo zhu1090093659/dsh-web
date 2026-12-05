@@ -374,7 +374,7 @@ export function TaskBoardSettingsCard(props: TaskBoardSettingsCardProps) {
     invalidLabel: t('settings.invalidNumber'),
     disabled,
   }
-  // The new-card-defaults topic reads the SAME catalog the create dialog reads (session/modelCatalog, served here through the
+  // The new-card-defaults topic reads the SAME catalog the create dialog reads (models/catalog, served here through the
   // model-catalog payload), normalized once into the roster the reasoning
   // helpers below consume, so the default level can only offer levels the
   // chosen default model really declares.

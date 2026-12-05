@@ -153,6 +153,14 @@
 # 含糊时可以反问：
 #     keep:
 #       - ask_user_question
+# 远端 SSH 执行环境说明（DSH 0.2.3-alpha.4+）：
+# - 上方的 `persistent-bash` / `persistent-pwsh` 持久 shell 为 local-only，不支持远端
+#   执行环境绑定（`environment: 'bound'`）；若要在远端环境执行命令，请改用
+#   `@deepseek-ai/dsh-tool-bash`。
+# - 若宿主启用了 Environment 插件并开启 `allowHostSwitch: true`，可通过 `keep`
+#   放行全局 `change_host` 工具，例如：
+#     keep:
+#       - change_host
 # 不写 `keep` 就等同于空列表（插件的默认值）。注意这里不要写成 `keep: []`：
 # preset center 的 YAML 读取器不支持 flow 集合，`[]` 会让整份组合读取失败。
 - id: tool-surface

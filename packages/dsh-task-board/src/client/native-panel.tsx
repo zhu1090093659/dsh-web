@@ -23,7 +23,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { TASK_BOARD_PANEL_ID, type BoardController } from '../core/controller.ts'
-import { TaskBoard } from './board/TaskBoard.tsx'
+import { TaskBoard, type ProjectDirectoryDialogProps } from './board/TaskBoard.tsx'
 import { seatsFromRenderSlot, TaskBoardSeatsProvider, type SlotRenderBinding } from './seats.tsx'
 import { t } from './locales.ts'
 import css from './board.module.css'
@@ -66,6 +66,54 @@ export function TaskBoardPanelIcon({ size }: { size: number; active: boolean }):
   )
 }
 
+/** Slot factory name owned by `@deepseek-ai/dsh-client-ui-directory-picker-browse`. */
+export const DIRECTORY_BROWSER_DIALOG_FACTORY = 'directory.browser.dialog'
+
+type RenderFactorySlotFn = (
+  name: string,
+  props: Record<string, unknown>,
+  options?: { readonly fallback?: ReactNode },
+) => ReactNode
+
+/** Minimal slice of `ctx.uiWorkspace` needed to drive `directory.browser.dialog`. */
+export interface WorkspaceDirectorySource {
+  readonly listDirectory: (path?: string, signal?: AbortSignal) => Promise<unknown>
+  readonly createDirectory?: (path: string, name: string) => Promise<string>
+}
+
+/** Whether the host slot registry currently exposes the reusable `directory.browser.dialog` factory. */
+export function hasDirectoryBrowserFactory(slots: unknown): boolean {
+  if (typeof slots !== 'object' || slots === null) return false
+  const snapshot = (slots as { snapshot?: (root?: string) => unknown }).snapshot
+  if (typeof snapshot !== 'function') return false
+  try {
+    const nodes = snapshot.call(slots, `factory:${DIRECTORY_BROWSER_DIALOG_FACTORY}`)
+    return Array.isArray(nodes) && nodes.length > 0
+  } catch {
+    return false
+  }
+}
+
+function readWorkspaceDirectorySource(ctx: ClientContext): WorkspaceDirectorySource | undefined {
+  try {
+    const raw = (ctx as unknown as { get?(name: string): unknown }).get?.('uiWorkspace')
+    if (typeof raw !== 'object' || raw === null) return undefined
+    const face = raw as {
+      listDirectory?: (path?: string, signal?: AbortSignal) => Promise<unknown>
+      createDirectory?: (path: string, name: string) => Promise<string>
+    }
+    if (typeof face.listDirectory !== 'function') return undefined
+    return {
+      listDirectory: (path, signal) => face.listDirectory!(path, signal),
+      ...(typeof face.createDirectory === 'function'
+        ? { createDirectory: (path: string, name: string) => face.createDirectory!(path, name) }
+        : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The main-slot page. The layout mounts it only while the board is the selected
  * panel, so the conversation keeps the center column untouched the rest of the
@@ -75,16 +123,42 @@ export function TaskBoardPanelIcon({ size }: { size: number; active: boolean }):
  * @param props - the framework main-slot share plus this entry's injected face.
  * @returns the board page.
  */
-export function TaskBoardPanel({ controller, renderSlot }: {
+export function TaskBoardPanel({ controller, renderSlot, renderFactorySlot, directorySource, hasDirectoryDialog }: {
   controller: BoardController
   /** Child-slot renderer the registration declares (detail, card decoration, new-card section). */
   renderSlot?: SlotRenderBinding
+  /** Factory-slot renderer supplied automatically by the shell slot renderer. */
+  renderFactorySlot?: RenderFactorySlotFn
+  /** Optional host directory listing/creation calls from `ctx.uiWorkspace`. */
+  directorySource?: WorkspaceDirectorySource
+  /** Live check for whether `directory.browser.dialog` is registered in `ctx.slots`. */
+  hasDirectoryDialog?: () => boolean
 }): ReactNode {
   const seats = useMemo(() => seatsFromRenderSlot(renderSlot), [renderSlot])
+  const dialogAvailable = renderFactorySlot !== undefined
+    && directorySource !== undefined
+    && (hasDirectoryDialog === undefined || hasDirectoryDialog())
+  const renderDirectoryDialog = useMemo(
+    () => (dialogAvailable
+      ? (dialogProps: ProjectDirectoryDialogProps): ReactNode => renderFactorySlot!(
+        DIRECTORY_BROWSER_DIALOG_FACTORY,
+        {
+          open: dialogProps.open,
+          busy: dialogProps.busy,
+          listDirectory: directorySource!.listDirectory,
+          ...(directorySource!.createDirectory === undefined ? {} : { createDirectory: directorySource!.createDirectory }),
+          onOpen: dialogProps.onOpen,
+          onClose: dialogProps.onClose,
+        },
+        { fallback: null },
+      )
+      : undefined),
+    [dialogAvailable, directorySource, renderFactorySlot],
+  )
   return (
     <div className={css.panel} data-dsh-taskboard-view="" data-dsh-plugin="task-board">
       <TaskBoardSeatsProvider value={seats}>
-        <TaskBoard controller={controller} />
+        <TaskBoard controller={controller} renderDirectoryDialog={renderDirectoryDialog} />
       </TaskBoardSeatsProvider>
     </div>
   )
@@ -93,6 +167,8 @@ export function TaskBoardPanel({ controller, renderSlot }: {
 /** The injected face both registrations receive. */
 interface PanelFace {
   controller: BoardController
+  directorySource?: WorkspaceDirectorySource
+  hasDirectoryDialog: () => boolean
 }
 
 /**
@@ -132,7 +208,11 @@ export function registerTaskBoardPanel(ctx: ClientContext, controller: BoardCont
       'task-board.card.decoration': { kind: 'list', scope: 'root' },
       'task-board.compose.section': { kind: 'list', scope: 'root' },
     },
-    inject: (): PanelFace => ({ controller }),
+    inject: (): PanelFace => ({
+      controller,
+      directorySource: readWorkspaceDirectorySource(ctx),
+      hasDirectoryDialog: () => hasDirectoryBrowserFactory(slots),
+    }),
   }, TaskBoardPanel as never)))
 
   return () => {

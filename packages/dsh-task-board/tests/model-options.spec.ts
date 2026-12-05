@@ -10,7 +10,7 @@ describe('task-board client inject', () => {
   })
 })
 
-/** One `session/modelCatalog` reply in the official wire shape. */
+/** One `models/catalog` reply in the official wire shape. */
 function catalog(...groups: Array<{ id: string; models: Array<Record<string, unknown>> }>): unknown {
   return {
     default: { provider: 'acme', model: 'fast' },
@@ -52,6 +52,40 @@ describe('execution model options read from the official catalog', () => {
     expect(options).toEqual([
       { id: 'acme/reasoner', name: 'Reasoner', provider: 'acme', reasoning: { supported: true, efforts: ['low', 'high'] } },
     ])
+  })
+
+  it('operator picking a DeepSeek official or account model does not see off unless off is the default effort', () => {
+    // Given DeepSeek account/official models (one with default high, one with default off) and a third-party provider
+    const reply = catalog(
+      {
+        id: 'deepseek-account',
+        models: [
+          { id: 'ds-chat', name: 'DS Chat', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }, { id: 'xhigh' }], defaultEffort: 'high' } },
+          { id: 'ds-default-off', name: 'DS Off', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'off' } },
+        ],
+      },
+      {
+        id: 'deepseek-official',
+        models: [
+          { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', reasoning: { efforts: [{ id: 'off' }, { id: 'medium' }, { id: 'high' }], defaultEffort: 'high' } },
+        ],
+      },
+      {
+        id: 'anthropic',
+        models: [
+          { id: 'sonnet', name: 'Sonnet', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'high' } },
+        ],
+      },
+    )
+
+    // When normalizing catalog rows for picker display
+    const options = modelOptionsFromCatalog(reply)
+
+    // Then off is hidden for deepseek-account/deepseek-official unless defaultEffort is off, while other providers keep off
+    expect(reasoningEffortsFor(options, 'deepseek-account/ds-chat')).toEqual(['high', 'xhigh'])
+    expect(reasoningEffortsFor(options, 'deepseek-account/ds-default-off')).toEqual(['off', 'high'])
+    expect(reasoningEffortsFor(options, 'deepseek-official/deepseek-reasoner')).toEqual(['medium', 'high'])
+    expect(reasoningEffortsFor(options, 'anthropic/sonnet')).toEqual(['off', 'high'])
   })
 
   it('operator picking a catalog model without reasoning metadata is told it supports none', () => {

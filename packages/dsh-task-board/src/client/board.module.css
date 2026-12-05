@@ -2606,10 +2606,42 @@
   border-radius: 10px;
 }
 
+.projectPathRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.projectPathRow .input {
+  flex: 1;
+  min-width: 0;
+}
+
 .projectDialogActions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.chatUserAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(28px + var(--dsh-content-font-delta, 0px));
+  height: calc(28px + var(--dsh-content-font-delta, 0px));
+  padding: 6px;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .chatUserAction:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
 }
 
 /* --- AI parse of pasted text (#1540) ------------------------------------------ */

@@ -49,7 +49,7 @@ export interface MemberRunGateway {
    */
   listPresets(): Promise<readonly PresetInfo[] | undefined>
   /**
-   * Read the host model catalog — the same `session/modelCatalog` reply the task
+   * Read the host model catalog — the same `models/catalog` reply the task
    * board's runner reads, so a route the panel offers is a route this Host
    * itself publishes.
    *
@@ -150,13 +150,13 @@ export interface HostRunFaces {
 }
 
 /**
- * Args shape per endpoint: `agentPresets/list` and `session/modelCatalog` both
+ * Args shape per endpoint: `agentPresets/list` and `models/catalog` both
  * declare no parameters, so their args must be `{}`; every other call this
  * package makes wraps its payload in `request`.
  */
 function wireArgs(namespace: string, method: string, request: Record<string, unknown>): Record<string, unknown> {
   if (namespace === 'agentPresets' && method === 'list') return {}
-  if (namespace === 'session' && method === 'modelCatalog') return {}
+  if (namespace === 'models' && method === 'catalog') return {}
   return { request }
 }
 
@@ -198,7 +198,7 @@ export function createHostRunGateway(faces: HostRunFaces): MemberRunGateway {
       }
     },
     async modelCatalog() {
-      return await call('session', 'modelCatalog', {})
+      return await call('models', 'catalog', {})
     },
     async createSession(input) {
       const created = await call('session', 'create', {

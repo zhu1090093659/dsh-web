@@ -24,6 +24,7 @@ import { createAgentsTransport } from './host-api.ts'
 import { AGENTS_LOCALE_NAMESPACE, registerAgentLocales } from './locales.ts'
 import type { AgentsKey, LocaleRegistrar } from './locales.ts'
 import { registerAgentsPanel } from './panel.tsx'
+import { createSquadRunMirror, observeAgentsTransport, registerAgentsSessionActivity } from './session-activity.tsx'
 import { installPluginCard } from './plugin-card-seat.ts'
 import type { PluginCardContext, SettingsPluginItemOwnerProps } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
@@ -134,10 +135,17 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => registerAgentLocales(ctx as unknown as { locale?: LocaleRegistrar }), 'dsh-agents: dictionaries')
 
-  const transport = createAgentsTransport()
+  const runMirror = createSquadRunMirror()
+  const transport = observeAgentsTransport(createAgentsTransport(), runMirror)
   const faces = createSessionFaces()
   bridgeSessionFaces(ctx, faces)
   ctx.effect(() => registerAgentsPanel(ctx, transport, faces), 'dsh-agents: sidebar row and page')
+  try {
+    const disposeActivity = registerAgentsSessionActivity(ctx, runMirror, async () => (await transport.state()).runs)
+    ctx.effect(() => disposeActivity, 'dsh-agents: session activity')
+  } catch {
+    // A deployment without sessionActivities keeps the squad page untouched.
+  }
 
   // Plugin configuration card: one staged form over the `dsh-agents` settings
   // namespace, contributed to the Web UI plugin group beside the other family

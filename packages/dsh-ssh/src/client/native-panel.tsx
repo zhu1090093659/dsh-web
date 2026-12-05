@@ -28,6 +28,12 @@ import type { SshApi } from './api.ts'
 import { SSH_PANEL_ID, type PanelController } from './panel/controller.ts'
 import { tt, type TerminalFontSource } from './panel/helpers.ts'
 import { SshPanel } from './panel/SshPanel.tsx'
+import {
+  DIRECTORY_BROWSER_DIALOG_FACTORY,
+  hasDirectoryBrowserFactory,
+  type DirectoryDialogRenderProps,
+  type RenderFactorySlotFn,
+} from './panel/directory-dialog.ts'
 import css from './panel/panel.module.css'
 
 /** The panel id shared by the sidebar row and the main-slot occupant. */
@@ -76,14 +82,35 @@ export function SshPanelIcon({ size }: { size: number; active: boolean }): React
  * @param props - the framework main-slot share plus this entry's injected face.
  * @returns the SSH panel page.
  */
-export function SshPanelPage({ controller, api, terminalFont }: {
+export function SshPanelPage({ controller, api, terminalFont, renderFactorySlot, hasDirectoryDialog }: {
   controller: PanelController
   api: SshApi
   terminalFont?: TerminalFontSource
+  renderFactorySlot?: RenderFactorySlotFn
+  hasDirectoryDialog?: () => boolean
 }): React.ReactElement {
+  const canRenderDialog = renderFactorySlot !== undefined && (hasDirectoryDialog === undefined || hasDirectoryDialog())
+  const renderDirectoryDialog = canRenderDialog
+    ? (dialogProps: DirectoryDialogRenderProps) => renderFactorySlot!(
+      DIRECTORY_BROWSER_DIALOG_FACTORY,
+      {
+        open: dialogProps.open,
+        busy: dialogProps.busy,
+        listDirectory: dialogProps.listDirectory,
+        onOpen: dialogProps.onOpen,
+        onClose: dialogProps.onClose,
+      },
+      { fallback: null },
+    )
+    : undefined
   return (
     <div className={css.view} data-dsh-ssh-view="" data-dsh-plugin="ssh">
-      <SshPanel controller={controller} api={api} terminalFont={terminalFont} />
+      <SshPanel
+        controller={controller}
+        api={api}
+        terminalFont={terminalFont}
+        renderDirectoryDialog={renderDirectoryDialog}
+      />
     </div>
   )
 }
@@ -93,6 +120,7 @@ interface PanelFace {
   controller: PanelController
   api: SshApi
   terminalFont?: TerminalFontSource
+  hasDirectoryDialog: () => boolean
 }
 
 /**
@@ -132,7 +160,12 @@ export function registerSshPanel(
   disposers.push(slots.inject('main', () => slots.register({
     name: 'main',
     key: SSH_PANEL_ID,
-    inject: (): PanelFace => ({ controller, api, terminalFont }),
+    inject: (): PanelFace => ({
+      controller,
+      api,
+      terminalFont,
+      hasDirectoryDialog: () => hasDirectoryBrowserFactory(slots),
+    }),
   }, SshPanelPage as never)))
 
   return () => {

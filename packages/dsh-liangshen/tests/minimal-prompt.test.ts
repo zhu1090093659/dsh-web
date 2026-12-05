@@ -847,9 +847,12 @@ describe('liangshen-minimal-prompt', () => {
         '- G14 Fact-check dispatches:',
         '- G15 Task board is not a dispatch:',
         '- G16 Facts are anchors, not sources of truth:',
+        '- G17 Subagent settlement diagnostics:',
+        '- G18 Directory links in replies:',
         'A. Asking instead of judging:',
         'B. Asking one decision twice,',
         'C. Planning on a pinned fact whose subject changed,',
+        'D. Auto-re-dispatching a subagent whose settlement notification reports a user-initiated stop.',
       ]) {
         expect(text, marker).toContain(marker)
         expect(text.split(marker)).toHaveLength(2)
@@ -862,7 +865,7 @@ describe('liangshen-minimal-prompt', () => {
       // interview rule, so the whole line is pinned verbatim.
       const glossary = DISPATCHER_RULES_APPENDIX.split('\n')[1]
       expect(glossary).toBe(
-        'G7 to G14 below are the local additions to G1 to G6 above: where they conflict with G1 to G6, those entries win. G15 below is a separate addition to R5, and G16 a separate rule for the fact register this preset injects; neither has a counterpart upstream.',
+        'G7 to G14 below are the local additions to G1 to G6 above: where they conflict with G1 to G6, those entries win. G15 below is a separate addition to R5, G16 governs the fact register this preset injects, G17 amends R6/R-W settlement diagnostics, and G18 covers directory links in replies; none has a counterpart upstream.',
       )
       // No sentence in the appendix files G15 as an addition to G1 to G6. The
       // check is per sentence, because the glossary sentence above names both

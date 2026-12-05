@@ -2,7 +2,7 @@
  * The Host's model catalog, as the member form's two pickers need it.
  *
  * One read through the same gateway face a run's model pin is applied through
- * (`session/modelCatalog` — the reply the task board's runner already reads),
+ * (`models/catalog` — the reply the task board's runner already reads),
  * and one normalization: the browser is handed routes it can pin plus the
  * reasoning levels each route declares, never the raw adapter reply.
  *
@@ -61,21 +61,32 @@ function text(value: unknown): string | undefined {
 }
 
 /**
- * The level ids one model's reasoning block declares, in catalog order.
+ * Providers whose own routes still accept `off` in requests but hide it from
+ * pickers unless the model declares `off` as its default effort (DSH #9860).
+ */
+const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
+
+/**
+ * The level ids one model's reasoning block declares for picker display, in catalog order.
  * @param reasoning - the model's `reasoning` block.
+ * @param provider - the catalog group's provider id.
  * @returns the ids, empty when the block publishes no usable one.
  */
-function effortIds(reasoning: Record<string, unknown>): string[] {
+function effortIds(reasoning: Record<string, unknown>, provider: string): string[] {
+  const hidesOff = OFF_HIDDEN_PROVIDERS.has(provider)
+  const defaultEffort = text(reasoning.defaultEffort)
   const ids: string[] = []
   for (const entry of Array.isArray(reasoning.efforts) ? reasoning.efforts : []) {
     const id = text(record(entry)?.id)
-    if (id !== undefined && !ids.includes(id)) ids.push(id)
+    if (id === undefined || ids.includes(id)) continue
+    if (hidesOff && id === 'off' && id !== defaultEffort) continue
+    ids.push(id)
   }
   return ids
 }
 
 /**
- * Normalize a `session/modelCatalog` reply into picker rows.
+ * Normalize a `models/catalog` reply into picker rows.
  *
  * A model published with a `reasoning` block carries the levels it declares —
  * possibly none, which is a statement about that model; a model published
@@ -104,7 +115,7 @@ export function readModelCatalog(value: unknown): AgentsModelCatalog | undefined
       if (offered.has(route)) continue
       offered.add(route)
       const reasoning = record(model.reasoning)
-      const declared = reasoning === undefined ? undefined : effortIds(reasoning)
+      const declared = reasoning === undefined ? undefined : effortIds(reasoning, provider)
       for (const level of declared ?? []) {
         if (!efforts.includes(level)) efforts.push(level)
       }

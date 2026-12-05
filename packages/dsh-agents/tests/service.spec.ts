@@ -372,7 +372,7 @@ describe('the preset list the state view reports', () => {
 })
 
 describe('the model catalog the state view reports', () => {
-  /** A reply shaped like the `session/modelCatalog` this Host serves. */
+  /** A reply shaped like the `models/catalog` this Host serves. */
   const catalogReply = {
     groups: [{ id: 'deepseek', models: [{ id: 'deepseek-v4', name: 'DeepSeek V4', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }] }],
   }

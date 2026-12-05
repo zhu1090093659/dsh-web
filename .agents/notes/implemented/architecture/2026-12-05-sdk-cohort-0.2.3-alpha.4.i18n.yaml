@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
+# side as of the last confirmed-consistent state.
+2026-12-05-sdk-cohort-0.2.3-alpha.4.md: d4e0c7eb8415c3d5134570e1c09573d928f48c7b
+2026-12-05-sdk-cohort-0.2.3-alpha.4.zh.md: 6504af2788bba4e11cf6d7a7fc26bc5dd16f5bb4

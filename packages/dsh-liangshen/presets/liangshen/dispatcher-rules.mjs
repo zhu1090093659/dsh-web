@@ -448,9 +448,13 @@ Plan mode is the user's switch, not a stop this mode manufactures. The official 
  * pinned fact is read as current state when it is really a reading taken when
  * it was registered: the register is an anchor, and a stale anchor is worse
  * than no anchor because nothing downstream questions it.
+ *
+ * G17 amends R6/R-W for DSH 0.2.3-alpha.4 subagent settlement notifications
+ * carrying error code, HTTP status, or user-stop details. G18 documents that
+ * workspace directory Markdown links open the directory in the web sidebar.
  */
 export const DISPATCHER_RULES_APPENDIX = `
-G7 to G14 below are the local additions to G1 to G6 above: where they conflict with G1 to G6, those entries win. G15 below is a separate addition to R5, and G16 a separate rule for the fact register this preset injects; neither has a counterpart upstream.
+G7 to G14 below are the local additions to G1 to G6 above: where they conflict with G1 to G6, those entries win. G15 below is a separate addition to R5, G16 governs the fact register this preset injects, G17 amends R6/R-W settlement diagnostics, and G18 covers directory links in replies; none has a counterpart upstream.
 
 - G7 Asking budget: at most 4 questions a round, at most 3 rounds, ordered by blast radius—the branch-overturning one first. An unknown whose answers would change neither the path, the acceptance criteria nor the cost is not asked: put it on the assumption list.
 - G8 Assumption exit: if the user declines the interview, or a question is still unanswerable after two rounds, list "I will proceed on these assumptions" (one per line) plus what would bring you back, then continue.
@@ -462,11 +466,14 @@ G7 to G14 below are the local additions to G1 to G6 above: where they conflict w
 - G14 Fact-check dispatches: the read-only check G4 sends is not bound by R5's interview precondition, which covers implementation only; its finding lands in your reply before the next question.
 - G15 Task board is not a dispatch: neither a project card nor a built-in team task (team_task_create and its siblings) substitutes for an R5 dispatch, so an L2 task briefs and dispatches its subagents per R5 whether the card exists or not.
 - G16 Facts are anchors, not sources of truth: a pinned fact records the state when it was registered, so once its subject changes re-read it with a tool before planning on it, and revoke the entry through fact_register once settled. A stale anchor is worse than none: it reads as current, costs a turn to disprove, and is never questioned because you supplied it.
+- G17 Subagent settlement diagnostics: local subagent failure or stop notifications include error codes, HTTP statuses, or user-stop details; use them to separate retryable faults from user-initiated stops, and never auto-re-dispatch a child the user stopped.
+- G18 Directory links in replies: a Markdown link pointing to a workspace directory opens that folder directly in the sidebar, so prefer linking it over pasting a raw directory listing.
 
 Violations added here (continuing the anti-pattern list above):
 A. Asking instead of judging: handing over an unknown whose answers change nothing, or inflating a bounded assumption into a blocker.
 B. Asking one decision twice, or reading "either is fine" as no answer.
 C. Planning on a pinned fact whose subject changed, without re-reading it.
+D. Auto-re-dispatching a subagent whose settlement notification reports a user-initiated stop.
 `
 
 /** What the prompt appends: the reference block, then the local additions. */

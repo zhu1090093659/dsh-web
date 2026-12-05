@@ -724,6 +724,26 @@ function effortIdsOf(groups: unknown, provider: string, model: string): readonly
  * @param efforts - the host's preference table.
  * @returns the rows to publish, with the remembered levels injected.
  */
+/**
+ * Providers whose own routes still accept `off` in requests but hide it from
+ * picker choices unless the model declares `off` as its default effort (DSH #9860).
+ */
+const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
+
+/** Hide `off` from DeepSeek picker rows unless it is the model's declared default effort. */
+function filterPickerReasoning(provider: string, row: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+  if (!OFF_HIDDEN_PROVIDERS.has(provider)) return row
+  const reasoning = row.reasoning
+  if (!isRecord(reasoning) || !Array.isArray(reasoning.efforts)) return row
+  const defaultEffort = optionalText(reasoning.defaultEffort)
+  const filtered = reasoning.efforts.filter(effort => {
+    const id = isRecord(effort) ? optionalText(effort.id) : undefined
+    return id !== 'off' || id === defaultEffort
+  })
+  if (filtered.length === reasoning.efforts.length) return row
+  return { ...row, reasoning: { ...reasoning, efforts: filtered } }
+}
+
 function withPreferredEfforts(groups: unknown, efforts: ModelEffortPreferences): readonly unknown[] {
   if (!Array.isArray(groups)) return []
   return groups.map(group => {
@@ -734,9 +754,10 @@ function withPreferredEfforts(groups: unknown, efforts: ModelEffortPreferences):
       ...group,
       models: group.models.map(row => {
         if (!isRecord(row)) return row
-        const model = optionalText(row.id)
+        const visible = filterPickerReasoning(provider, row)
+        const model = optionalText(visible.id)
         const preferred = model === undefined ? undefined : efforts.effortOf(provider, model)
-        return preferred === undefined ? row : { ...row, preferredEffort: preferred }
+        return preferred === undefined ? visible : { ...visible, preferredEffort: preferred }
       }),
     }
   })
@@ -2027,9 +2048,9 @@ export class BridgeConnection {
   async #sessionModels(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
     const sessionId = stringArg(payload, 'sessionId')
     if (sessionId === undefined) return refusal(CODE_INVALID_ARGS, 'session.models requires sessionId')
-    const catalog = await this.#unary('session', 'modelCatalog')
+    const catalog = await this.#unary('models', 'catalog')
     if (!catalog.ok) return catalog
-    if (!isRecord(catalog.value)) return refusal(CODE_INTERNAL, 'session/modelCatalog returned no catalog')
+    if (!isRecord(catalog.value)) return refusal(CODE_INTERNAL, 'models/catalog returned no catalog')
     const folded = await this.#sessionCurrent(sessionId, catalog.value)
     if (!folded.ok) return folded
     await this.#options.modelEfforts.load()
@@ -2059,7 +2080,7 @@ export class BridgeConnection {
     catalog: Readonly<Record<string, unknown>>,
   ): Promise<{ readonly ok: true; readonly current: ModelSelection; readonly fallback: ModelSelection } | CallFailure> {
     const fallback = selectionOf(catalog.default)
-    if (fallback === undefined) return refusal(CODE_INTERNAL, 'session/modelCatalog returned no default model')
+    if (fallback === undefined) return refusal(CODE_INTERNAL, 'models/catalog returned no default model')
     const projections = await this.#unary('session', 'projections', { sessionId })
     if (!projections.ok) return projections
     const folded = modelSelectionOf(projections.value)
@@ -2120,7 +2141,7 @@ export class BridgeConnection {
   async #rememberedEffort(provider: string, model: string): Promise<string | undefined> {
     const remembered = this.#options.modelEfforts.effortOf(provider, model)
     if (remembered === undefined) return undefined
-    const catalog = await this.#unary('session', 'modelCatalog')
+    const catalog = await this.#unary('models', 'catalog')
     // A catalog this call cannot read is not evidence the level went stale: the
     // stored value crosses exactly as it did before this check existed.
     if (!catalog.ok || !isRecord(catalog.value)) return remembered
@@ -2163,9 +2184,9 @@ export class BridgeConnection {
     // Read before any write: the table is rewritten whole, so a save must never
     // overwrite rows this process has not read yet.
     await this.#options.modelEfforts.load()
-    const catalog = await this.#unary('session', 'modelCatalog')
+    const catalog = await this.#unary('models', 'catalog')
     if (!catalog.ok) return catalog
-    if (!isRecord(catalog.value)) return refusal(CODE_INTERNAL, 'session/modelCatalog returned no catalog')
+    if (!isRecord(catalog.value)) return refusal(CODE_INTERNAL, 'models/catalog returned no catalog')
     const offered = effortIdsOf(catalog.value.groups, provider, model)
     if (offered === undefined) {
       return refusal(CODE_INVALID_ARGS, `session.setEffort: this host publishes no model ${provider}/${model}`)

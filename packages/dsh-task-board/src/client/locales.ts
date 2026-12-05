@@ -8,6 +8,7 @@
 /** zh dictionary (key-set source of truth). */
 export const zh = {
   'entry.label': '任务看板',
+  'activity.title': '任务看板',
   'board.title': '任务看板',
   'board.close': '返回会话',
   'board.new': '新建任务',
@@ -42,8 +43,10 @@ export const zh = {
   'board.projectNew': '新建项目…',
   'board.projectNewPath': '项目目录（宿主上的绝对路径）',
   'board.projectNewPathPlaceholder': '例如 C:\\work\\my-project 或 /home/me/project',
+  'board.projectBrowse': '浏览…',
   'board.projectCreate': '创建项目',
   'board.projectCreateFailed': '创建项目失败：{error}',
+  'chat.turnIntoTask': '转为任务卡片',
   'new.aiParse': 'AI 解析',
   'new.aiParseHint': '把从别处复制的一段话粘进来，让模型整理成标题、描述和执行 Prompt；解析结果只填进下面的表单，你可以先改再创建。',
   'new.aiParsePlaceholder': '粘贴要变成任务的内容…',
@@ -408,6 +411,7 @@ export const zh = {
 /** en dictionary, complete against the zh key set. */
 export const en: Record<keyof typeof zh, string> = {
   'entry.label': 'Task Board',
+  'activity.title': 'Task Board',
   'board.title': 'Task Board',
   'board.close': 'Back to chat',
   'board.new': 'New Task',
@@ -442,8 +446,10 @@ export const en: Record<keyof typeof zh, string> = {
   'board.projectNew': 'New project…',
   'board.projectNewPath': 'Project directory (absolute path on the Host)',
   'board.projectNewPathPlaceholder': 'e.g. C:\\work\\my-project or /home/me/project',
+  'board.projectBrowse': 'Browse…',
   'board.projectCreate': 'Create project',
   'board.projectCreateFailed': 'Could not create the project: {error}',
+  'chat.turnIntoTask': 'Turn into task card',
   'new.aiParse': 'Parse with AI',
   'new.aiParseHint': 'Paste text copied from somewhere else and let a model turn it into a title, description, and run prompt; the result only fills the form below, so you can edit it before creating the task.',
   'new.aiParsePlaceholder': 'Paste the content to turn into a task…',

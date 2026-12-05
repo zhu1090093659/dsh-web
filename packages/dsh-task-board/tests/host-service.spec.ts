@@ -109,7 +109,7 @@ describe('single-session runs', () => {
       if (request.namespace === 'agentPresets' && request.method === 'list') {
         return { presets: presets.map(id => ({ id })) }
       }
-      if (request.namespace === 'session' && request.method === 'modelCatalog') return {}
+      if (request.namespace === 'models' && request.method === 'catalog') return {}
       if (request.namespace !== 'session') throw new Error('unexpected namespace: ' + request.namespace)
       if (request.method === 'create') {
         created += 1
@@ -1202,6 +1202,7 @@ describe('TaskBoardHostService poll heartbeat', () => {
       // The card keeps an unfinished subtask, so its run is composed from the
       // dispatcher preset the registry has to serve.
       if (request.namespace === 'agentPresets' && request.method === 'list') return { presets: [{ id: 'liangshen' }] }
+      if (request.namespace === 'models' && request.method === 'catalog') return {}
       if (request.namespace !== 'session') throw new Error('unexpected namespace')
       if (request.method === 'create') {
         const sessionId = 'session-' + String(sessions.length + 1)
@@ -1210,7 +1211,6 @@ describe('TaskBoardHostService poll heartbeat', () => {
       }
       if (request.method === 'rename') return { title: 'renamed', seq: 1 }
       if (request.method === 'prompt') return { accepted: true }
-      if (request.method === 'modelCatalog') return {}
       throw new Error('unexpected gateway call')
     })
     const service = new TaskBoardHostService(gateway, {

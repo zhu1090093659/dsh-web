@@ -1,6 +1,6 @@
 /**
  * Execution model options: the picker rows built from the official
- * `session/modelCatalog` reply, and the reasoning-effort derivation both
+ * `models/catalog` reply, and the reasoning-effort derivation both
  * execution-target editors read off them (the create dialog and the detail
  * page share one contract here, so they cannot promise different levels).
  *
@@ -22,6 +22,12 @@ import type { TaskBoardKey } from '../locales.ts'
 /** One model's declared reasoning capability, as a picker row carries it. */
 type ModelReasoning = NonNullable<ExecutionModelOption['reasoning']>
 
+/**
+ * Providers whose own routes still accept `off` in requests but hide it from
+ * pickers unless the model declares `off` as its default effort (DSH #9860).
+ */
+const OFF_HIDDEN_PROVIDERS: ReadonlySet<string> = new Set(['deepseek-account', 'deepseek-official'])
+
 /** A plain JSON object, or undefined for anything else (including arrays). */
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -32,12 +38,16 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-/** The effort ids an adapter published for one model, in catalog order. */
-function effortIdsOf(reasoning: Record<string, unknown>): string[] {
+/** The effort ids an adapter published for one model, filtered for picker display in catalog order. */
+function effortIdsOf(reasoning: Record<string, unknown>, provider: string | undefined): string[] {
+  const hidesOff = provider !== undefined && OFF_HIDDEN_PROVIDERS.has(provider)
+  const defaultEffort = text(reasoning.defaultEffort)
   const efforts: string[] = []
   for (const entry of Array.isArray(reasoning.efforts) ? reasoning.efforts : []) {
     const id = text(record(entry)?.id)
-    if (id !== undefined && !efforts.includes(id)) efforts.push(id)
+    if (id === undefined || efforts.includes(id)) continue
+    if (hidesOff && id === 'off' && id !== defaultEffort) continue
+    efforts.push(id)
   }
   return efforts
 }
@@ -48,10 +58,10 @@ function effortIdsOf(reasoning: Record<string, unknown>): string[] {
  * without one is declared to have none. A model the reply never described at
  * all is a different state, expressed by the row carrying no capability.
  */
-function reasoningOf(model: Record<string, unknown>): ModelReasoning {
+function reasoningOf(model: Record<string, unknown>, provider: string | undefined): ModelReasoning {
   const reasoning = record(model.reasoning)
   if (reasoning === undefined) return { supported: false }
-  const efforts = effortIdsOf(reasoning)
+  const efforts = effortIdsOf(reasoning, provider)
   return { supported: true, ...(efforts.length === 0 ? {} : { efforts }) }
 }
 
@@ -63,7 +73,7 @@ function reasoningOf(model: Record<string, unknown>): ModelReasoning {
 function rowOf(model: Record<string, unknown>, provider: string | undefined, withCapability: boolean): ExecutionModelOption | undefined {
   const id = text(model.id)
   if (id === undefined) return undefined
-  const reasoning = withCapability ? reasoningOf(model) : undefined
+  const reasoning = withCapability ? reasoningOf(model, provider) : undefined
   return {
     id: provider === undefined ? id : `${provider}/${id}`,
     name: text(model.name) ?? id,
@@ -73,7 +83,7 @@ function rowOf(model: Record<string, unknown>, provider: string | undefined, wit
 }
 
 /**
- * Normalize a `session/modelCatalog` reply into picker rows: one row per model
+ * Normalize a `models/catalog` reply into picker rows: one row per model
  * of every provider group, keyed by the qualified route an execution pins.
  * @param value - the raw catalog reply.
  * @returns the rows, empty when the reply is unreadable.

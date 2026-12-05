@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { listOfferedModelCatalog, readModelCatalog } from '../src/host/model-catalog.ts'
 import type { MemberRunGateway } from '../src/host/run-gateway.ts'
 
-/** A reply shaped exactly like the `session/modelCatalog` this Host serves. */
+/** A reply shaped exactly like the `models/catalog` this Host serves. */
 const REPLY = {
   groups: [
     {
@@ -79,5 +79,37 @@ describe('reading the host model catalog', () => {
     const catalog = await listOfferedModelCatalog({ modelCatalog })
     expect(modelCatalog).toHaveBeenCalledTimes(1)
     expect(catalog?.models).toHaveLength(4)
+  })
+
+  it('user picking a DeepSeek account or official route hides off unless off is the default effort', () => {
+    // Given deepseek-account, deepseek-official, and a third-party provider all advertising off
+    const catalog = readModelCatalog({
+      groups: [
+        {
+          id: 'deepseek-account',
+          models: [
+            { id: 'v4', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }, { id: 'xhigh' }], defaultEffort: 'high' } },
+            { id: 'v4-off', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'off' } },
+          ],
+        },
+        {
+          id: 'deepseek-official',
+          models: [{ id: 'reasoner', reasoning: { efforts: [{ id: 'off' }, { id: 'high' }], defaultEffort: 'high' } }],
+        },
+        {
+          id: 'openai',
+          models: [{ id: 'gpt', reasoning: { efforts: [{ id: 'off' }, { id: 'medium' }], defaultEffort: 'medium' } }],
+        },
+      ],
+    })
+
+    // When inspecting each route's offered effort levels
+    const byRoute = new Map(catalog?.models.map(m => [`${m.provider}/${m.model}`, m.efforts]))
+
+    // Then off is filtered only for DeepSeek's own routes when not defaultEffort
+    expect(byRoute.get('deepseek-account/v4')).toEqual(['high', 'xhigh'])
+    expect(byRoute.get('deepseek-account/v4-off')).toEqual(['off', 'high'])
+    expect(byRoute.get('deepseek-official/reasoner')).toEqual(['high'])
+    expect(byRoute.get('openai/gpt')).toEqual(['off', 'medium'])
   })
 })

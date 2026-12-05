@@ -7,11 +7,19 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import type { SshApi } from '../api.ts'
 import type { RemoteDirEntry, SshHostSummary, TransferProgress } from '../../protocol.ts'
 import { errorMessage, tt } from './helpers.ts'
+import {
+  formatRemoteDirectoryPath,
+  normalizeRemoteDirPath,
+  remoteEntriesToDirectoryListing,
+  type RenderDirectoryDialog,
+} from './directory-dialog.ts'
 import css from './panel.module.css'
 
 /** Transfer tab props. */
 export interface TransferTabProps {
   api: SshApi
+  /** Optional shell `directory.browser.dialog` factory renderer for remote folder picks. */
+  renderDirectoryDialog?: RenderDirectoryDialog
 }
 
 /** One in-flight transfer (drives the progress bar). */
@@ -49,12 +57,13 @@ function formatBytes(bytes: number): string {
 }
 
 /** The upload/download tab. */
-export function TransferTab({ api }: TransferTabProps) {
+export function TransferTab({ api, renderDirectoryDialog }: TransferTabProps) {
   const [hosts, setHosts] = useState<SshHostSummary[]>([])
   const [listError, setListError] = useState<string | null>(null)
   const [alias, setAlias] = useState('')
   const [remotePath, setRemotePath] = useState('')
   const [browseOpen, setBrowseOpen] = useState(false)
+  const [dialogOpen, setDialogOpen] = useState(false)
   const [browseDir, setBrowseDir] = useState('/')
   const [entries, setEntries] = useState<RemoteDirEntry[]>([])
   const [browsing, setBrowsing] = useState(false)
@@ -174,6 +183,9 @@ export function TransferTab({ api }: TransferTabProps) {
         </select>
         <input className={css.input} placeholder={tt('transfer.remotePathHint')} value={remotePath} onChange={event => { setRemotePath(event.target.value) }} />
         <button type="button" className={css.ghostButton} disabled={alias === ''} onClick={openBrowse}>{tt('transfer.browseRemote')}</button>
+        {renderDirectoryDialog !== undefined && (
+          <button type="button" className={css.ghostButton} disabled={alias === ''} onClick={() => { setDialogOpen(true) }}>{tt('transfer.pickDirectory')}</button>
+        )}
         <div className={css.toolbarSpacer} />
         <button type="button" className={css.primaryButton} disabled={!ready} onClick={() => { fileRef.current?.click() }}>{tt('transfer.upload')}</button>
         <button type="button" className={css.ghostButton} disabled={!ready} onClick={() => { void handleDownload() }}>{tt('transfer.download')}</button>
@@ -222,6 +234,20 @@ export function TransferTab({ api }: TransferTabProps) {
           </div>
         </div>
       )}
+      {dialogOpen && alias !== '' && renderDirectoryDialog !== undefined && renderDirectoryDialog({
+        open: true,
+        busy: transfer !== null,
+        listDirectory: async (path) => {
+          const target = path === undefined ? normalizeRemoteDirPath(remotePath) : normalizeRemoteDirPath(path)
+          const list = await api.ls(alias, target)
+          return remoteEntriesToDirectoryListing(target, list)
+        },
+        onOpen: (picked) => {
+          setRemotePath(formatRemoteDirectoryPath(picked))
+          setDialogOpen(false)
+        },
+        onClose: () => { setDialogOpen(false) },
+      })}
       {status !== null && (
         <div className={css.banner} data-kind={status.kind}>
           {status.kind === 'ok' ? tt('transfer.done', { bytes: status.bytes }) : tt('transfer.failed', { error: status.error })}

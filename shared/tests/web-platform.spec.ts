@@ -3,8 +3,9 @@ import { PLATFORM_MODULES } from '../web-platform.ts'
 
 /**
  * Mirrors the shell's shared client external module table (verified against
- * the 0.2.3-alpha.3 cohort: static modules plus the three `immediately: true`
- * dynamic plugin packages `dsh-client-ui-slots`, `dsh-client-ui-primitives`,
+ * the 0.2.3-alpha.4 cohort: static shell modules plus the `immediately: true`
+ * dynamic plugin packages `dsh-client-ui-react` (react / react-dom /
+ * @tanstack/react-virtual), `dsh-client-ui-slots`, `dsh-client-ui-primitives`,
  * and `dsh-client-ui-dockkit` — all eleven package names stay externalized in
  * client bundles, and `shared/tsdown.client.ts` normalizes `/client` suffixes
  * onto these entries). The 0.1.2 shell

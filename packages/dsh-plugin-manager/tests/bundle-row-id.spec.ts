@@ -65,7 +65,7 @@ function familyClaimedIds(): Map<string, string[]> {
 /**
  * Row ids the official DSH bundles already claim, snapshotted from the
  * installed `@deepseek-ai/dsh-base` and `@deepseek-ai/dsh-web-app` bundle
- * patches (0.2.3-alpha.3 cohort, both bundles: the
+ * patches (0.2.3-alpha.4 cohort, both bundles: the
  * official id space is not only `ui-*` — `dsh-base` claims a bare
  * `plugin-manager`, which is why this package's own id could not simply drop
  * the prefix). A family row must stay out of this set: the loader cannot mount
@@ -92,7 +92,7 @@ const OFFICIAL_ROW_IDS: ReadonlySet<string> = new Set([
   'plugin-recommendations', 'product-analytics', 'ptc-runtime', 'pwsh-sandbox', 'remote-access',
   'remote-connection', 'repeat-tool-reminder', 'resources', 'sandbox', 'sandbox-policy',
   'schedule', 'script-realm', 'script-realm-iframe', 'session', 'session-checkpoint-policy',
-  'session-controller', 'session-log-deepseek', 'session-log-download',
+  'session-controller', 'session-data-persisted', 'session-log-deepseek', 'session-log-download',
   'session-persistence-jsonl', 'session-projection', 'session-projection-cache',
   'session-query-sqlite', 'session-reference', 'session-stats', 'session-telemetry-otel',
   'session-title', 'session-title-llm', 'session-turn-outline', 'settings', 'settings-controller',
@@ -107,10 +107,11 @@ const OFFICIAL_ROW_IDS: ReadonlySet<string> = new Set([
   'tools', 'typert', 'typert-gateway', 'typert-loader', 'ui-account-notifications',
   'ui-agent-preset', 'ui-agent-team', 'ui-approval', 'ui-attachment', 'ui-brand-official',
   'ui-chat', 'ui-commands', 'ui-connector-account', 'ui-context-menu', 'ui-conversation',
-  'ui-cordis', 'ui-deliverables', 'ui-dockkit', 'ui-file-actions', 'ui-file-drag', 'ui-goal',
+  'ui-cordis', 'ui-deliverables', 'ui-directory-picker-browse', 'ui-directory-picker-native',
+  'ui-dockkit', 'ui-file-actions', 'ui-file-drag', 'ui-goal',
   'ui-input-trigger', 'ui-jobs', 'ui-layout', 'ui-message-feedback', 'ui-model-selection',
   'ui-open-in-app', 'ui-permission', 'ui-plan', 'ui-plugin-manager', 'ui-primitives',
-  'ui-reference', 'ui-renderer', 'ui-responsive', 'ui-schedule', 'ui-secret-mask', 'ui-session',
+  'ui-react', 'ui-reference', 'ui-renderer', 'ui-responsive', 'ui-schedule', 'ui-secret-mask', 'ui-session',
   'ui-session-panel', 'ui-session-status', 'ui-settings', 'ui-settings-account',
   'ui-settings-agent-loop', 'ui-settings-general', 'ui-settings-models',
   'ui-settings-session-log', 'ui-settings-shell', 'ui-settings-subagent',

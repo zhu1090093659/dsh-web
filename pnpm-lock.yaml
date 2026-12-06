@@ -16,7 +16,7 @@ importers:
   .:
     dependencies:
       '@linxin666/dsh-web-all':
-        specifier: ^0.4.22
+        specifier: ^0.4.23
         version: link:packages/dsh-web-all
     devDependencies:
       '@deepseek-ai/cordis':
@@ -1404,8 +1404,8 @@ importers:
         specifier: workspace:*
         version: link:../dsh-browser-view
       '@linxin666/dsh-client-ui-community-plugins':
-        specifier: ^0.4.22
-        version: 0.4.22
+        specifier: ^0.4.23
+        version: 0.4.23(react@19.3.1)
       '@linxin666/dsh-client-ui-diagrams':
         specifier: workspace:*
         version: link:../dsh-diagrams
@@ -1416,14 +1416,14 @@ importers:
         specifier: workspace:*
         version: link:../dsh-plugin-manager
       '@linxin666/dsh-client-ui-preset-center':
-        specifier: ^0.4.22
-        version: 0.4.22
+        specifier: ^0.4.23
+        version: 0.4.23(react@19.3.1)
       '@linxin666/dsh-client-ui-skill-explorer':
         specifier: workspace:*
         version: link:../dsh-skill-explorer
       '@linxin666/dsh-client-ui-skin-center':
-        specifier: ^0.4.22
-        version: 0.4.22
+        specifier: ^0.4.23
+        version: 0.4.23(react@19.3.1)
       '@linxin666/dsh-client-ui-task-board':
         specifier: workspace:*
         version: link:../dsh-task-board
@@ -1446,8 +1446,8 @@ importers:
         specifier: workspace:*
         version: link:../dsh-liangshen
       '@linxin666/dsh-pet':
-        specifier: ^0.4.22
-        version: 0.4.22
+        specifier: ^0.4.23
+        version: 0.4.23(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@linxin666/dsh-remote-bridge':
         specifier: workspace:*
         version: link:../dsh-remote-bridge
@@ -1858,9 +1858,6 @@ packages:
 
   '@deepseek-ai/cosmokit@1.10.0-alpha.3':
     resolution: {integrity: sha512-QA2nUuwjTq+K5898sZ3N3xSyxXRX2Skr00saAKTpFF9Vk0WlT5xD8TxntW5Ic2LY1jm7kovfqwG6kEiwy8/kDA==}
-
-  '@deepseek-ai/cosmokit@1.9.0':
-    resolution: {integrity: sha512-5O1S53mZiJyZYcvxxD0Qv1EY7qFPSxbGyD8CbVK6gw7W9FvcXZj2YIX1ZkOqyQQ3Xt2rFkZDHJv0+V3Zmmp8CA==}
 
   '@deepseek-ai/dsh-agent-preset-registry@0.2.3-alpha.4':
     resolution: {integrity: sha512-Bh8Ac5MhuonpIva6kHmd/Mu9PWiAwDm68UjxQEKgHXdVpHRDg9wYuoCHXsYdslREunp4vPN+I7gYaHg+TLRgbw==}
@@ -2341,9 +2338,6 @@ packages:
       '@deepseek-ai/dsh-storage-domain': 0.2.3-alpha.4
       '@deepseek-ai/dsh-typert-protocol': 0.2.3-alpha.4
 
-  '@deepseek-ai/schemastery@3.19.0':
-    resolution: {integrity: sha512-bDXoYQa7ghAhmdYD5VPlzKxEzJV/aKkz5l4V5h1u06z8GAPN1ROewSjvR9WiXhpa52E9fng8lpH5QdCRIQgnyQ==}
-
   '@deepseek-ai/schemastery@3.20.0-alpha.3':
     resolution: {integrity: sha512-Apa5biZZmQZHonNcq1FRCotLjf6tNPspgbfSl8uqJXL4jJ5oXO9HNkzbgH+7S5C0n9nM3zjOSH8UOJ/OYe4dAQ==}
 
@@ -2392,31 +2386,34 @@ packages:
     resolution: {integrity: sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ==}
     engines: {node: '>=12'}
 
-  '@linxin666/dsh-client-ui-community-plugins@0.4.22':
-    resolution: {integrity: sha512-bys18Ld33N2aU/a6vpOs8RflKJe+vIb4cyTQrZ6r2onIFnMSQrTx7hp+412qhepeMqqMzE496vV5EMJhZ3RWdA==}
+  '@linxin666/dsh-client-ui-community-plugins@0.4.23':
+    resolution: {integrity: sha512-85m9FZqrGxWbucOSzKVZdoL/OOeBG44XEcpV9mma2KA0P/PLXSZ4UbMbl3O7e1wK30JRiu9v+T7KR6WJ+bBzBQ==}
+    engines: {node: ^24.22.3 || >=26.13.1}
     peerDependencies:
-      '@deepseek-ai/dsh': '>=0.2.2-rc.2'
-      react: ^18.2.0
+      '@deepseek-ai/dsh': '>=0.2.3-alpha.4'
+      react: ^19.3.1
 
-  '@linxin666/dsh-client-ui-preset-center@0.4.22':
-    resolution: {integrity: sha512-RgBCqxPG0zJBTyth7vK0C3pD4AAe9NlvXTCh/zSBsu0+DImGgY8AWDP3FmNIR6u18HbepLol2ABaF7Bk+WH0bQ==}
+  '@linxin666/dsh-client-ui-preset-center@0.4.23':
+    resolution: {integrity: sha512-M4MKah3d+E5PQF5vN892b1tPDFAQcSgd9GSQZQkFwECZ2VbEBSehhI2mFEeS5ATRzu4OnjPLHypgEb4UE5vI3Q==}
+    engines: {node: ^24.22.3 || >=26.13.1}
     peerDependencies:
-      '@deepseek-ai/dsh': '>=0.2.2-rc.2'
-      react: ^18.2.0
+      '@deepseek-ai/dsh': '>=0.2.3-alpha.4'
+      react: ^19.3.1
 
-  '@linxin666/dsh-client-ui-skin-center@0.4.22':
-    resolution: {integrity: sha512-WP6KYwcM6ELMmvVUXSNEzvACtzBeq0PxtOgcmXn7OEep9BSONQ4MxKJXsmGrVQkZ4YZ4UlqoUffm2RS8c58IKQ==}
+  '@linxin666/dsh-client-ui-skin-center@0.4.23':
+    resolution: {integrity: sha512-qfTMZR0Lk9Jb5HsUOY/dlc+D2DSScBC5xvbwb+JASZK9w6r3b6lu6p2QfDjBaTWe1WSWnrbDsutpzOimKr3FKw==}
+    engines: {node: ^24.22.3 || >=26.13.1}
     peerDependencies:
-      '@deepseek-ai/dsh': '>=0.2.2-rc.2'
-      react: ^18.2.0
+      '@deepseek-ai/dsh': '>=0.2.3-alpha.4'
+      react: ^19.3.1
 
-  '@linxin666/dsh-pet@0.4.22':
-    resolution: {integrity: sha512-g0JIJTIV+CZ0iWd7W34gDrPWWf//NWb0N/uYxfasei/3Lj0IN4D3aMdNF37L4xtbHEXseU/KB8uDM3j0S10xqg==}
-    engines: {node: '>=24.9.0'}
+  '@linxin666/dsh-pet@0.4.23':
+    resolution: {integrity: sha512-Hz6f8rv81TLAhk8csy7wDqZufte8ty2Ps2v5dOHGGPXHCv/6ZHA+qrKKJz4aztG3uvTdT+0H0QiIWEIW69P3Jg==}
+    engines: {node: ^24.22.3 || >=26.13.1}
     peerDependencies:
-      '@deepseek-ai/dsh': '>=0.2.2-rc.2'
-      react: ^18.2.0
-      react-dom: ^18.2.0
+      '@deepseek-ai/dsh': '>=0.2.3-alpha.4'
+      react: ^19.3.1
+      react-dom: ^19.3.1
 
   '@mermaid-js/parser@2.0.1':
     resolution: {integrity: sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA==}
@@ -4813,8 +4810,6 @@ snapshots:
 
   '@deepseek-ai/cosmokit@1.10.0-alpha.3': {}
 
-  '@deepseek-ai/cosmokit@1.9.0': {}
-
   '@deepseek-ai/dsh-agent-preset-registry@0.2.3-alpha.4(a9f01dd8327b0f401e12df11e82c190f)':
     dependencies:
       '@deepseek-ai/cordis': 4.2.0-alpha.3(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.3)
@@ -5330,11 +5325,6 @@ snapshots:
       p-limit: 7.3.3
       zod: 4.6.6
 
-  '@deepseek-ai/schemastery@3.19.0':
-    dependencies:
-      '@deepseek-ai/cosmokit': 1.9.0
-      '@standard-schema/spec': 1.1.0
-
   '@deepseek-ai/schemastery@3.20.0-alpha.3':
     dependencies:
       '@deepseek-ai/cosmokit': 1.10.0-alpha.3
@@ -5386,23 +5376,28 @@ snapshots:
     dependencies:
       jsbi: 4.3.2
 
-  '@linxin666/dsh-client-ui-community-plugins@0.4.22':
+  '@linxin666/dsh-client-ui-community-plugins@0.4.23(react@19.3.1)':
     dependencies:
+      react: 19.3.1
       schemastery: 3.18.0
 
-  '@linxin666/dsh-client-ui-preset-center@0.4.22':
+  '@linxin666/dsh-client-ui-preset-center@0.4.23(react@19.3.1)':
     dependencies:
+      react: 19.3.1
       schemastery: 3.18.0
 
-  '@linxin666/dsh-client-ui-skin-center@0.4.22':
+  '@linxin666/dsh-client-ui-skin-center@0.4.23(react@19.3.1)':
     dependencies:
-      '@deepseek-ai/schemastery': 3.19.0
+      '@deepseek-ai/schemastery': 3.20.0-alpha.3
       lightningcss: 1.33.0
+      react: 19.3.1
 
-  '@linxin666/dsh-pet@0.4.22':
+  '@linxin666/dsh-pet@0.4.23(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@deepseek-ai/schemastery': 3.19.0
+      '@deepseek-ai/schemastery': 3.20.0-alpha.3
       clsx: 2.1.1
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@mermaid-js/parser@2.0.1':
     dependencies:

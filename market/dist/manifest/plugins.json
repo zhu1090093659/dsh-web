@@ -3107,7 +3107,7 @@
       "descriptionEn": "Sidebar-foot Session ID panel: lists every session with its full id and one-click copy (browser-only and read-only, never mutates sessions).",
       "repo": "https://github.com/zhu1090093659/dsh-web/tree/main/packages/dsh-session-id",
       "npm": "@linxin666/dsh-client-ui-session-id",
-      "version": "0.4.22",
+      "version": "0.4.23",
       "category": "ui",
       "subcategory": "panel"
     },
@@ -3233,7 +3233,7 @@
       "descriptionEn": "DSH skill center: browse loaded skills grouped by source (bundled / project / user / custom / runtime), with enable/disable, create and delete (move to .trash).",
       "repo": "https://github.com/wingsky-1/dsh-skill-explorer",
       "npm": "@linxin666/dsh-client-ui-skill-explorer",
-      "version": "0.4.22",
+      "version": "0.4.23",
       "category": "tools",
       "subcategory": "dev"
     },

@@ -12,7 +12,7 @@ import { HostTaskLedger } from '../src/host-ledger.ts'
 import { TaskBoardHostService } from '../src/host-service.ts'
 import { PowerInhibitor } from '../src/power-inhibitor.ts'
 import { fixtureWorkspaces } from './workspace-fixture.ts'
-import type { TaskPermission } from '../src/core/tasks.ts'
+import { TASK_PERMISSIONS, type TaskPermission } from '../src/core/tasks.ts'
 
 const roots: string[] = []
 const NOW = 1_700_000_000_000
@@ -102,6 +102,12 @@ async function onlyTaskId(live: Harness): Promise<string> {
   return id
 }
 
+function schemaKeys(value: unknown): string[] {
+  if (typeof value !== 'object' || value === null) return []
+  if (Array.isArray(value)) return value.flatMap(schemaKeys)
+  return Object.entries(value).flatMap(([key, nested]) => [key, ...schemaKeys(nested)])
+}
+
 
 describe('agent tool definitions', () => {
   it('operator builds every declared tool with a unique name', () => {
@@ -133,19 +139,23 @@ describe('agent tool definitions', () => {
     expect(actions).toContain('settle')
   })
 
-  it('operator can clear a permission without an empty member in any enum', () => {
+  it('operator can clear a permission without an enum, const, or oneOf in the update schema', () => {
     // Given a live board service
     const live = harness()
     const update = live.tools.find(tool => tool.name === 'task_board_update')
-    const permission = (update!.parameters as { properties?: Record<string, { oneOf?: Array<{ enum?: string[] }> }> }).properties?.permission
+    const create = live.tools.find(tool => tool.name === 'task_board_create')
+    const updatePermission = (update!.parameters as { properties?: Record<string, unknown> }).properties?.permission
+    const createPermission = (create!.parameters as { properties?: Record<string, unknown> }).properties?.permission
 
-    // Gemini rejects an empty enum member and fails every request carrying the tool list.
     // When the update tool's permission parameter is read
-    // Then the clearing value is its own const branch, because an OpenAI-compatible
-    const members = permission?.oneOf?.flatMap(branch => branch.enum ?? []) ?? []
-    expect(members).toEqual(['read-only', 'workspace-write', 'danger-full-access'])
-    expect(members).not.toContain('')
-    expect(permission?.oneOf).toHaveLength(2)
+    const keys = schemaKeys(updatePermission)
+
+    // Then it is a plain string schema, while create keeps its legal-value enum
+    expect(updatePermission).toMatchObject({ type: 'string' })
+    expect(keys).not.toContain('enum')
+    expect(keys).not.toContain('const')
+    expect(keys).not.toContain('oneOf')
+    expect(createPermission).toMatchObject({ type: 'string', enum: [...TASK_PERMISSIONS] })
   })
 })
 
@@ -786,6 +796,68 @@ describe('task_board_update', () => {
 
     // Then no permission pin remains
     expect((updated.task as { permission?: string }).permission).toBeUndefined()
+  })
+
+  it('user clearing the pinned permission with session-default falls back to the session default', async () => {
+    // Given a card pinned to a permission
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'root', permission: 'workspace-write' })
+    const taskId = await onlyTaskId(live)
+
+    // When the user names the session default explicitly
+    const updated = await call(live, 'task_board_update', { taskId, permission: 'session-default' })
+
+    // Then no permission pin remains
+    expect((updated.task as { permission?: string }).permission).toBeUndefined()
+  })
+
+  it('user pinning a legal permission persists it on the card', async () => {
+    // Given a card pinned to one permission
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'root', permission: 'workspace-write' })
+    const taskId = await onlyTaskId(live)
+
+    // When the user pins another legal permission
+    const updated = await call(live, 'task_board_update', { taskId, permission: 'danger-full-access' })
+
+    // Then the new binding is stored
+    expect((updated.task as { permission?: string }).permission).toBe('danger-full-access')
+  })
+
+  it('user pinning an invalid permission is refused without a partial update', async () => {
+    // Given a card with a pinned permission, a model and its original title
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'root', permission: 'workspace-write', model: 'p/keep' })
+    const taskId = await onlyTaskId(live)
+
+    // When the user sends an invalid permission alongside other changes
+    const refused = await call(live, 'task_board_update', {
+      taskId,
+      title: 'renamed',
+      model: 'p/changed',
+      permission: 'owner',
+    })
+
+    // Then the call is refused and no field was written
+    expect(refused).toMatchObject({ ok: false, code: 'invalid-permission' })
+    const detail = await call(live, 'task_board_get', { taskId })
+    const task = detail.task as { title: string; permission?: string; model?: string }
+    expect(task.title).toBe('root')
+    expect(task.permission).toBe('workspace-write')
+    expect(task.model).toBe('p/keep')
+  })
+
+  it('user editing another field leaves the pinned permission unchanged', async () => {
+    // Given a card pinned to a permission
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'root', permission: 'workspace-write' })
+    const taskId = await onlyTaskId(live)
+
+    // When the user edits only the title
+    const updated = await call(live, 'task_board_update', { taskId, title: 'renamed' })
+
+    // Then the permission binding is untouched
+    expect((updated.task as { permission?: string }).permission).toBe('workspace-write')
   })
 
   it('user submitting an edit with no fields at all gets a refusal', async () => {

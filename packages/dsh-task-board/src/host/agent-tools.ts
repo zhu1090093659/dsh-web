@@ -4,6 +4,7 @@ import { DEFAULT_SESSION_PERMISSION, requiresPermissionConfirmation } from '../c
 import { DEFAULT_SUBTASK_DEPTH, directSubtasks, taskDepth } from '../core/subtask.ts'
 import {
   TASK_PERMISSIONS,
+  isTaskPermission,
   type ExecutionRecord,
   type NewTaskInput,
   type ScheduleMode,
@@ -667,20 +668,9 @@ function buildUpdateTool(host: TaskBoardToolHost): ToolDefinition {
       prompt: { type: 'string', description: 'New execution prompt.' },
       workspaceId: { type: 'string', description: 'New workspace id; an empty string clears it.' },
       mode: { type: 'string', description: 'New agent preset id; an empty string clears it.' },
-      // `enum` with a clearing value would advertise the empty string as a
-// legal member of the enum. Some OpenAI-compatible gateways forward the
-// tool schema to Gemini, which rejects an empty enum member outright
-// ("cannot be empty") and fails the whole request - not just this tool -
-// even for a plain greeting, because the schema ships with every call
-//. Splitting the clear value into its own `const` branch
-// keeps both the real enum intact and the wire representation valid for
-// those gateways.
       permission: {
-        oneOf: [
-          { type: 'string', enum: [...TASK_PERMISSIONS] },
-          { type: 'string', const: '' },
-        ],
-        description: 'New permission preset; an empty string clears it back to the session default.',
+        type: 'string',
+        description: 'New permission preset: read-only, workspace-write, or danger-full-access. An empty string or session-default clears it back to the session default; omit it to leave the pinned permission unchanged.',
       },
       model: { type: 'string', description: 'New pinned model; an empty string clears it.' },
       reasoningEffort: { type: 'string', description: 'New reasoning effort id for the pinned model; an empty string clears it back to the model own default. Only an effort the target model declares is sent at run time.' },
@@ -711,9 +701,14 @@ function buildUpdateTool(host: TaskBoardToolHost): ToolDefinition {
       if (has(args, 'reasoningEffort') && typeof args.reasoningEffort === 'string') {
         patch.reasoningEffort = args.reasoningEffort
       }
-      // An empty permission is the wire's clearing value (back to the session default).
       if (has(args, 'permission') && typeof args.permission === 'string') {
-        patch.permission = args.permission === '' ? undefined : args.permission
+        if (args.permission === '' || args.permission === 'session-default') {
+          patch.permission = undefined
+        } else if (isTaskPermission(args.permission)) {
+          patch.permission = args.permission
+        } else {
+          return refused('invalid-permission', 'permission must be read-only, workspace-write, danger-full-access, an empty string, or session-default')
+        }
       }
       if (has(args, 'reuseSession')) patch.reuseSession = args.reuseSession === true
       if (has(args, 'tags')) {

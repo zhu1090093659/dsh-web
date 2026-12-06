@@ -22,6 +22,8 @@ Status: implemented
 
    **推广到全家族（#1816，2026-10-06）。** 插件管理器的 set-enabled 写入撞上了同一条拒绝，因此该机制现在只存在于 `shared/host/detached-work.ts` 一处，并在同步清单里登记了两个消费方；`packages/dsh-plugin-manager/src/host/detached-work.ts` 是第二份生成副本，它自己的放置与机制用例与下文所列同名同形。见 [the open issue resolution](2026-10-06-open-issues-resolution-1816-1818.md)。
 2. **清空值不进 `enum`，改用 `oneOf` 精确分支（#1748）**：`permission` 拆成 `oneOf: [{ type: 'string', enum: [...TASK_PERMISSIONS] }, { type: 'string', const: '' }]`。合法值校验与「空串清除」语义都保留，而 `enum` 里不再出现空成员，网关的 Gemini 转发不再被拒。
+
+   **已被 #2111 取代（2026-12-06）。** `const` 分支同样不安全：会把 `const` 重写成单值 `enum` 的网关仍会产出 `enum: ['']`，Gemini 因此拒绝整个请求。`task_board_update.permission` 现为纯字符串 schema，不含 `enum`、`const` 或 `oneOf`；`execute` 只接受三种权限预设，把空串或 `session-default` 视为清除值，其他字符串在触碰账本之前即返回 `invalid-permission`。#1748 的语义保留，而线上不再携带空枚举成员或 `const`。
 3. **按「网页方案」而非「已知外壳方案」分类（#1744）**：`terminalSocketUrl()` 只在 `WEB_PAGE_PROTOCOLS` 列出的方案上拨号，其余方案返回 `undefined`，客户端据此直接回报可执行的说明（改用浏览器打开 Web 界面），而不是开一个注定失败的 socket 再报 `connection error`。该清单与 remote channel 的 `isWebPageProtocol`、update 席位的 `isApplicationDeliveredPage` 描述同一事实，取网页侧可覆盖官方将来发布的任何外壳。
 
    **部分被取代（#1744，2026-10-02）。** 拒绝 socket 对页面而言是对的，对外壳却是错的：桌面外壳已经通过 `__DSH_TRANSPORT__.streamBaseUrl` 公布可达的 Host authority 并改写其 WebSocket 握手，终端改为拨向那里，而不是在产品自家客户端上把操作者引向死路。`WEB_PAGE_PROTOCOLS` 仍用于判定页面，只是不再终结整个判断。见[终端改拨外壳自有的 Host](2026-10-02-ssh-terminal-dials-shell-owned-host.zh.md)。

@@ -8,7 +8,8 @@ import { AGENTS_TOOL_GUIDANCE, AGENTS_TOOL_NAMES, buildAgentsTools } from './hos
 import { createLlmSquadDescriber } from './host/describe.ts'
 import { agentsHomeDirectory } from './host/home.ts'
 import { assembleIdentity, registerMemberPromptSeam, type MemberPromptRegistry } from './host/member-prompt.ts'
-import { makeAgentsRoutes } from './host/routes.ts'
+import { createAgentsTrust, makeAgentsRoutes } from './host/routes.ts'
+import { captureConnection, type HostConnectionReader } from './host/connection-trust.ts'
 import { createHostRunGateway, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
 import { AgentsHostService } from './host/service.ts'
 import { readService } from './host/services.ts'
@@ -38,6 +39,14 @@ export const Config: z<ConfigInput, Config> = z.object({
 export const DEFAULT_ENABLED = true
 
 export const DEFAULT_ANNOUNCE_TO_AGENT = false
+
+function captureAgentsConnection(ctx: Context): HostConnectionReader {
+  try {
+    return captureConnection(ctx, 'dsh-agents: connection trust')
+  } catch {
+    return () => undefined
+  }
+}
 
 /** Read volatile fields at use time because the Loader commits their references in place. */
 function readConfigField<T>(field: ConfigField<T> | undefined, fallback: T): T {
@@ -155,6 +164,7 @@ declare module '@deepseek-ai/cordis' {
 
 export function apply(ctx: Context, config?: Config): void {
   if (readConfigField(config?.enabled, DEFAULT_ENABLED) !== true) return
+  const connection = captureAgentsConnection(ctx)
   const abort = new AbortController()
   const workspaces = (): WorkspaceRegistryFace | undefined => resolveWorkspaceRegistry(ctx)
   const gateway = createHostRunGateway({
@@ -201,7 +211,8 @@ export function apply(ctx: Context, config?: Config): void {
       } catch (error) {
         warn(ctx, '[dsh-agents] the squad ledger is unusable; every route answers with its named failure and the file is left untouched', error)
       }
-      for (const route of makeAgentsRoutes(service)) disposers.push(ctx.webServer.register(route))
+      const isTrusted = createAgentsTrust(connection)
+      for (const route of makeAgentsRoutes(service, isTrusted)) disposers.push(ctx.webServer.register(route))
       const systemPrompt = resolveSystemPrompt(ctx)
       if (systemPrompt !== undefined) {
         // Read the ledger at assemble time so edits apply on the next turn.

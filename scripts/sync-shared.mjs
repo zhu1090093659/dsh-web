@@ -177,7 +177,12 @@ const MANIFEST = [
   {
     file: 'connection-trust.ts',
     source: 'shared/host/connection-trust.ts',
-    targets: ['packages/dsh-ssh/src/connection-trust.ts', 'packages/dsh-session-archive/src/host/connection-trust.ts'],
+    targets: [
+      'packages/dsh-ssh/src/connection-trust.ts',
+      'packages/dsh-session-archive/src/host/connection-trust.ts',
+      'packages/dsh-usage/src/host/connection-trust.ts',
+      'packages/dsh-agents/src/host/connection-trust.ts',
+    ],
   },
   {
     file: 'loopback.ts',

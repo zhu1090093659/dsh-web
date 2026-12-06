@@ -5,6 +5,7 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { AgentsError, isAgentsError, statusForCode } from '../core/errors.ts'
+import { connectionAdmits, type HostConnectionReader } from './connection-trust.ts'
 import {
   DSH_AGENTS_API_PREFIX,
   gateMemberRequestBody,
@@ -68,6 +69,12 @@ export function isTrustedAgentsRequest(req: IncomingMessage): boolean {
   return isLoopbackAddress(req.socket.remoteAddress)
 }
 
+export type AgentsTrust = (req: IncomingMessage) => boolean
+
+export function createAgentsTrust(connection: HostConnectionReader): AgentsTrust {
+  return req => isTrustedAgentsRequest(req) || connectionAdmits(connection(), req)
+}
+
 async function readJson(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
@@ -90,9 +97,9 @@ export function replyFailure(res: ServerResponse, error: unknown): void {
 }
 
 /** Register exactly the frozen contract paths, in contract order. */
-export function makeAgentsRoutes(service: AgentsHostService): WebRoute[] {
+export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest): WebRoute[] {
   const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
-    if (isTrustedAgentsRequest(req)) return true
+    if (req.headers['sec-fetch-site'] !== 'cross-site' && isTrusted(req)) return true
     refuse(res, 403, 'forbidden', 'this route is served to this machine\'s own browser only')
     return false
   }

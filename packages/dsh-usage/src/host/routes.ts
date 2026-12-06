@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { isUsageAllowed } from './access.ts'
+import type { HostConnectionReader } from './connection-trust.ts'
 import { writeJson } from './http.ts'
 import { isLedgerDateKey } from '../core/ledger.ts'
 import type { UsageDayResponse } from '../core/types.ts'
@@ -10,14 +11,14 @@ import type { UsageService } from './usage-service.ts'
 export const USAGE_API_PREFIX = '/api/dsh-usage'
 
 
-export function makeUsageOverviewRoute(ctx: Context, service: UsageService): WebRoute {
+export function makeUsageOverviewRoute(ctx: Context, service: UsageService, connection?: HostConnectionReader): WebRoute {
   return {
     kind: 'exact',
     path: USAGE_API_PREFIX + '/overview',
     // Self-fenced: the Host must not pre-reject loopback or paired remote requests.
     auth: 'anonymous',
     handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-      if (!isUsageAllowed(ctx, req)) {
+      if (!isUsageAllowed(ctx, req, connection)) {
         writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })
         return
       }
@@ -27,13 +28,13 @@ export function makeUsageOverviewRoute(ctx: Context, service: UsageService): Web
 }
 
 
-export function makeUsageDayRoute(ctx: Context, service: UsageService): WebRoute {
+export function makeUsageDayRoute(ctx: Context, service: UsageService, connection?: HostConnectionReader): WebRoute {
   return {
     kind: 'exact',
     path: USAGE_API_PREFIX + '/day',
     auth: 'anonymous',
     handler: (req: IncomingMessage, res: ServerResponse): void => {
-      if (!isUsageAllowed(ctx, req)) {
+      if (!isUsageAllowed(ctx, req, connection)) {
         writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })
         return
       }
@@ -48,13 +49,13 @@ export function makeUsageDayRoute(ctx: Context, service: UsageService): WebRoute
 }
 
 
-export function makeUsageRefreshRoute(ctx: Context, service: UsageService): WebRoute {
+export function makeUsageRefreshRoute(ctx: Context, service: UsageService, connection?: HostConnectionReader): WebRoute {
   return {
     kind: 'exact',
     path: USAGE_API_PREFIX + '/refresh',
     auth: 'anonymous',
     handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-      if (!isUsageAllowed(ctx, req)) {
+      if (!isUsageAllowed(ctx, req, connection)) {
         writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })
         return
       }

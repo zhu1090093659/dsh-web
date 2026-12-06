@@ -4,6 +4,7 @@ import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import z from '@deepseek-ai/schemastery'
 import { mountOnce } from './mount-once.ts'
 import { UsageService, type UsageServiceOptions } from './host/usage-service.ts'
+import { captureConnection } from './host/connection-trust.ts'
 import { DEFAULT_CNY_PER_USD, resolveSpendDisplay, type SpendDisplay } from './core/spend.ts'
 import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsageRefreshRoute } from './host/routes.ts'
 
@@ -96,12 +97,17 @@ export const apply = mountOnce('@linxin666/dsh-usage', (ctx: Context, config?: U
   let live = true
   let service: UsageService | undefined
   let disposeRoutes: (() => void) | undefined
+  const connection = captureConnection(ctx, 'dsh-usage: connection trust')
 
   let queued = false
 
 
   const mountRoutes = (next: UsageService): (() => void) => {
-    const disposers = [makeUsageOverviewRoute(ctx, next), makeUsageDayRoute(ctx, next), makeUsageRefreshRoute(ctx, next)]
+    const disposers = [
+      makeUsageOverviewRoute(ctx, next, connection),
+      makeUsageDayRoute(ctx, next, connection),
+      makeUsageRefreshRoute(ctx, next, connection),
+    ]
       .map((route) => ctx.webServer.register(route))
     return () => {
       for (const dispose of disposers) {

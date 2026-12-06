@@ -68,6 +68,14 @@ CI changes follow the [CI optimization checklist](.agents/notes/implemented/proc
 - Keep each fact in its owning document. Update documentation when behavior changes, and put temporary handoffs or validation snapshots in `docs/archive/`.
 - Plugin package READMEs require English, Chinese, and `README.i18n.yaml`; skin asset READMEs require English and Chinese. Follow [docs/AGENTS.md](docs/AGENTS.md) for the contract.
 
+## Comments
+
+- Default to no comment. Keep one only when it explains a non-obvious reason, invariant, compatibility or security boundary, or tool-required directive that the code and types cannot express.
+- Delete comments that restate names or control flow, label sections or tests, narrate history, duplicate documentation, preserve commented-out code, or instruct agents about workflow. Update every retained comment to current behavior in the present tense and keep it beside the code it constrains.
+- Preserve shebangs, license notices, generated-file headers, TypeScript, lint, coverage, i18n and test directives, and other markers consumed by tooling. Never hand-edit generated or vendored comments; change the owning source and regenerate.
+- Public API JSDoc is optional: retain only contract information not recoverable from the signature, types or nearby tests. A TODO needs a concrete owner or trigger and is removed once resolved.
+- Comments are code-local rationale, not task handoffs, change logs or substitutes for Agent Notes and documentation. Historical rationale belongs in the owning Agent Note; current user or maintainer contracts belong in docs.
+
 ## Development Workflow
 
 - For implementation and maintenance tasks, load [dsh-web-agent-coding](.agents/skills/dsh-web-agent-coding/SKILL.md) and the focused skill it selects.

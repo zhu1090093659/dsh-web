@@ -1,13 +1,3 @@
-/**
- * Degraded-ledger contract (issues #1528, #1730).
- *
- * The shell's health route is what a degraded family plugin's own panel reads
- * to name WHY its row failed: a plugin that throws during apply registers no
- * route, so the bare 404 from its own API is all the panel otherwise has. The
- * record shape must therefore carry a one-line reason next to the full
- * message/stack, and it must exist for the stage that used to be invisible
- * (import ok, apply threw).
- */
 import { Context } from '@deepseek-ai/cordis'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +5,6 @@ import { _resetDegradedForTest, failureReason, listDegraded, recordDegraded } fr
 import { shellState } from '../src/state.ts'
 import { apply, _resetDegradedRouteForTest } from '../src/shell.ts'
 
-/** Real module whose plugin body throws during start (the #1730 shape). */
 const THROWING_ROW = fileURLToPath(new URL('./fixtures/throwing-row.ts', import.meta.url))
 const MISSING_SPEC = '@linxin666/dsh-web-all/definitely-missing-row'
 
@@ -24,7 +13,6 @@ function resetAll(): void {
   _resetDegradedForTest()
 }
 
-/** Minimal response double for the route handler. */
 function fakeRes() {
   const res = {
     status: undefined as number | undefined,
@@ -102,7 +90,6 @@ describe('a shell row that fails during apply is recorded as degraded', () => {
     expect(record.plugin).toBe(THROWING_ROW)
     expect(record.stage).toBe('start')
     expect(record.reason).toBe('task-board ledger is already owned by process 4242')
-    // …and the health route serves that reason to the degraded plugin's panel.
     const handler = routes.get('/api/dsh-web-all/degraded')
     expect(typeof handler).toBe('function')
     const res = fakeRes()

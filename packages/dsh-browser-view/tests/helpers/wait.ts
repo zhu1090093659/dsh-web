@@ -1,28 +1,7 @@
-/**
- * Bounded waiting for tests that observe a real socket or a fake backend.
- *
- * The test-standards gate forbids fixed-duration sleeps: a fixed sleep is
- * either too short under load (flaky) or paid in full on every run. These
- * helpers make the test say what it is waiting for instead, and turn a wait
- * that never completes into a named failure rather than a hang.
- *
- * @module tests/helpers/wait
- */
-
-/** Default bound for one wait, in milliseconds. */
 export const WAIT_TIMEOUT_MS = 2_000
 
-/** Pause between two predicate polls, in milliseconds. */
 const POLL_MS = 5
 
-/**
- * Wait until a predicate holds.
- * @param label - what is awaited, used in the failure message.
- * @param predicate - the condition the test expresses; polled until it holds.
- * @param timeoutMs - bound for the whole wait in milliseconds.
- * @returns resolves once the predicate reports true.
- * @throws Error naming the label once the bound elapses.
- */
 export async function waitUntil(
   label: string,
   predicate: () => boolean,
@@ -35,14 +14,6 @@ export async function waitUntil(
   }
 }
 
-/**
- * Wait for the value an event handler reports through the settle callback.
- * @param label - what is awaited, used in the failure message.
- * @param setup - registers the listener and calls settle with the observed value.
- * @param timeoutMs - bound for the whole wait in milliseconds.
- * @returns the settled value.
- * @throws Error naming the label once the bound elapses.
- */
 export function waitForSignal<T>(
   label: string,
   setup: (settle: (value: T) => void) => void,

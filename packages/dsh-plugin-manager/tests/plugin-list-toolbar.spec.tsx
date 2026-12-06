@@ -1,16 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The list-level update toolbar on the official Plugins page: what it offers
- * before and after a check, which rows the bulk action may touch (third-party,
- * compatibility-gated), what a failed update leaves on screen, and the restart
- * handshake. The injected face is a plain object of fakes passed as props, so
- * nothing is patched into the module graph.
- *
- * Assertions read the toolbar's own state attributes, its rendered copy and the
- * calls the fake face received, so a wrong row set, a swallowed failure, or a
- * bulk run that touches an official package fails the test.
- */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -25,29 +14,24 @@ afterEach(() => {
   localStorage.clear()
 })
 
-/** English translate stub with {param} interpolation. */
 const t: ComponentProps<typeof PluginListToolbar>['t'] = (key, params) => {
   const text = (en as Record<string, string>)[key as PluginManagerKey] ?? String(key)
   if (params === undefined) return text
   return text.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match))
 }
 
-/** One row a batch run applied, at the version that landed. */
 function applied(id: string, version: string, restartRequired = false): PluginUpdateOutcome {
   return { id, phase: 'done', targetVersion: version, landed: version, ...restartRequired ? { restartRequired: true } : {} }
 }
 
-/** One row a batch run could not apply, with the host's reason. */
 function refused(id: string, error: string): PluginUpdateOutcome {
   return { id, phase: 'error', error }
 }
 
-/** The result of one batch run: the rows that landed and the rows that did not. */
 function batch(appliedRows: PluginUpdateOutcome[], refusedRows: PluginUpdateOutcome[] = []): PluginBatchUpdateResult {
   return { applied: appliedRows, failed: refusedRows }
 }
 
-/** A face fake; every member is overridable per case. */
 function face(overrides: Partial<ComponentProps<typeof PluginListToolbar>> = {}) {
   return {
     isLoopback: true,
@@ -59,7 +43,6 @@ function face(overrides: Partial<ComponentProps<typeof PluginListToolbar>> = {})
   }
 }
 
-/** Render the toolbar and hand back its root. */
 function renderToolbar(injected: ReturnType<typeof face>): HTMLElement {
   const { container } = render(
     <PluginListToolbar {...injected as unknown as ComponentProps<typeof PluginListToolbar>} t={t} />,
@@ -67,19 +50,15 @@ function renderToolbar(injected: ReturnType<typeof face>): HTMLElement {
   return container.querySelector('[data-update-toolbar]') as HTMLElement
 }
 
-/** The summary control's rendered copy. */
 function summaryText(): string {
   return document.querySelector('[data-update-summary]')?.textContent ?? ''
 }
 
-/** The update rows the flyout currently lists, by package id. */
 function listedRows(): string[] {
   return [...document.querySelectorAll('[data-update-row]')].map(row => row.getAttribute('data-update-row') ?? '')
 }
 
-/** A third-party row with an update available. */
 const thirdParty: PluginUpdateItem = { id: 'dsh-usage', current: '0.9.1', latest: '0.9.2' }
-/** A DSH-shipped package: listed by the host, never updated in bulk. */
 const official: PluginUpdateItem = { id: '@deepseek-ai/dsh-client-ui-chat', current: '0.2.0', latest: '0.3.0' }
 
 describe('update toolbar gating', () => {
@@ -180,11 +159,9 @@ describe('updating every third-party plugin', () => {
     await waitFor(() => { expect(updateAll).toHaveBeenCalledWith(['dsh-weather'], expect.anything()) })
     expect(updateAll.mock.calls[0]?.[0]).toEqual(['dsh-weather'])
 
-    // When the ignored offer is restored after the batch
     await waitFor(() => { expect(document.querySelector('[data-update-restart]')?.getAttribute('data-restart-pending')).toBe('1') })
     fireEvent.click(document.querySelector('[data-update-restore="dsh-usage"]') as HTMLElement)
 
-    // Then it alone returns to the offered list and its persisted rule is gone
     expect(listedRows()).toEqual(['dsh-usage'])
     expect(document.querySelector('[data-ignored-update-row="dsh-usage"]')).toBeNull()
     expect(JSON.parse(localStorage.getItem('dsh.plugin-manager.ignored-updates.v1') ?? '[]')).toEqual([])
@@ -209,7 +186,6 @@ describe('updating every third-party plugin', () => {
 
   it('user reads the same verdict on a row the host could not verify as on a row below the minimum', async () => {
     // Given one row the host proved too old and one it could not verify, so
-    // only the second comes back without the running DSH version
     const below: PluginUpdateItem = {
       id: 'dsh-too-old', current: '1.0.0', latest: '2.0.0', requiresDsh: '>=9.0.0', compatible: false, hostVersion: '0.2.1-rc.3',
     }
@@ -223,7 +199,6 @@ describe('updating every third-party plugin', () => {
     await waitFor(() => { expect(listedRows()).toEqual(['dsh-too-old', 'dsh-unverified']) })
 
     // Then each row is named by its own verdict: only the compared one tells
-    // the user to upgrade DSH, and neither is offered to the bulk action
     const belowRow = document.querySelector('[data-update-row="dsh-too-old"]')
     const unverifiedRow = document.querySelector('[data-update-row="dsh-unverified"]')
     expect(belowRow?.querySelector('[data-update-row-compat-reason]')?.getAttribute('data-update-row-compat-reason')).toBe('below-minimum')
@@ -246,7 +221,6 @@ describe('updating every third-party plugin', () => {
     fireEvent.click(document.querySelector('[data-update-all]') as HTMLElement)
 
     // Then the applied row left the list, the refused row kept its place and
-    // carries the host's reason, and the run reads as the partial run it was
     await waitFor(() => {
       expect(document.querySelector('[data-update-row-error="dsh-usage"]')?.textContent)
         .toBe(t('updateFailedRow', { reason: 'pnpm refused the install' }))
@@ -255,9 +229,7 @@ describe('updating every third-party plugin', () => {
     expect(document.querySelector('[data-update-applied]')?.textContent)
       .toBe(t('updateAllPartial', { done: '1', failed: '1' }))
     expect(summaryText()).toBe(t('updatesAvailable', { count: '1' }))
-    // The failure never reached the alert line: nothing about the request failed.
     expect(document.querySelector('[data-update-error]')).toBeNull()
-    // The landed row still counts for the restart entry.
     expect(document.querySelector('[data-update-restart]')?.getAttribute('data-restart-pending')).toBe('1')
   })
 
@@ -284,8 +256,6 @@ describe('updating every third-party plugin', () => {
 
   it('user sees an update that landed but needs a restart named, while the run carries on', async () => {
     // Given the host applies the first row only as far as a restart can load it
-    // (the replaced bundle's rows left this process, issue #1905) and the
-    // second one in place
     const second: PluginUpdateItem = { id: 'dsh-weather', current: '1.0.0', latest: '1.1.0' }
     const updateAll = vi.fn(async () => batch([
       applied('dsh-usage', '0.9.2', true),
@@ -299,7 +269,6 @@ describe('updating every third-party plugin', () => {
     fireEvent.click(document.querySelector('[data-update-all]') as HTMLElement)
 
     // Then both rows were applied, nothing is reported as a failure, and the
-    // restart-only row states its own fact
     await waitFor(() => {
       expect(document.querySelector('[data-update-restart-row="dsh-usage"]')?.textContent).toContain(
         t('updateRestartRequired', { version: '0.9.2' }),
@@ -308,7 +277,6 @@ describe('updating every third-party plugin', () => {
     expect(updateAll.mock.calls).toHaveLength(1)
     expect(document.querySelector('[data-update-error]')).toBeNull()
     expect(document.querySelector('[data-update-restart-row="dsh-weather"]')).toBeNull()
-    // Both rows landed, so both count and the restart entry is offered
     expect(document.querySelector('[data-update-restart]')?.getAttribute('data-restart-pending')).toBe('2')
     expect(listedRows()).toEqual([])
   })
@@ -329,15 +297,12 @@ describe('restarting to apply the updates', () => {
     })
     expect(restart.mock.calls).toHaveLength(0)
 
-    // When the user confirms
     fireEvent.click(document.querySelector('[data-restart-confirm]') as HTMLElement)
 
-    // Then the host was asked once and the relaunch hint is on screen
     await waitFor(() => {
       expect(document.querySelector('[data-update-restart-hint]')?.getAttribute('data-update-restart-hint')).toBe('relaunch')
     })
     expect(restart.mock.calls).toHaveLength(1)
-    // The action is spent: the button now reads as the restart in progress.
     expect(document.querySelector('[data-update-restart]')?.textContent).toBe(t('restarting'))
   })
 
@@ -358,10 +323,8 @@ describe('restarting to apply the updates', () => {
     expect(document.querySelector('[data-restart-confirm]')?.textContent).toBe(t('restartConfirm'))
     expect(restart.mock.calls).toHaveLength(0)
 
-    // When the user confirms
     fireEvent.click(document.querySelector('[data-restart-confirm]') as HTMLElement)
 
-    // Then the host is asked once and the hint points at its own dialog
     await waitFor(() => {
       expect(document.querySelector('[data-update-restart-hint]')?.textContent).toBe(t('restartDesktopHint'))
     })

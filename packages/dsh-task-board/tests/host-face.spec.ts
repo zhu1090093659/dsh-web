@@ -1,12 +1,4 @@
-/**
- * The `taskBoard` cordis service as an IN-PROCESS consumer sees it.
- *
- * The board publishes more than the provider-registration pair: the read/write
- * face the remote bridge forwards to a paired phone lives on the same service.
- * These tests mount the real activation and drive the board only through that
- * service, so what they observe is the board's own ledger and its own gates —
- * not a second path that could ever be more permissive than a browser.
- */
+// The in-process service must enforce the same ledger gates as the browser path.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,7 +9,6 @@ import { HostTaskLedger } from '../src/host-ledger.ts'
 import type { TaskBoardSnapshot, TaskBoardAction, TaskBoardModelCatalog } from '../src/protocol.ts'
 import { TASK_BOARD_SERVICE_NAME, type TaskBoardExtension } from '../src/core/extension.ts'
 
-/** The face a consumer inside the Host process drives the board through. */
 interface PublishedFace {
   registerExtension(extension: TaskBoardExtension): () => void
   isExtensionEnabled(extensionId: string): boolean
@@ -27,13 +18,11 @@ interface PublishedFace {
   modelCatalogOptions(): Promise<TaskBoardModelCatalog>
 }
 
-/** One mounted activation, observed through the service it published. */
 interface MountedFace {
   readonly face: PublishedFace
   dispose(): void
 }
 
-/** A gateway with no sessions: the board has nothing to reconcile here. */
 function emptyGateway(): TypertGateway {
   return {
     invoke: async () => ({ items: [] }),
@@ -41,11 +30,6 @@ function emptyGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/**
- * Mount the board's host half into a capture-only context and keep the service
- * it published.
- * @param config - the parsed row config the Host hands the activation.
- */
 function mountFace(config: ReturnType<typeof Config>): MountedFace {
   const disposers: (() => void)[] = []
   const published = new Map<string, unknown>()
@@ -83,7 +67,6 @@ let scratchHome: string | undefined
 const mounted: MountedFace[] = []
 
 beforeEach(() => {
-  // The activation builds a disk-backed ledger: keep every test off the real DSH home.
   previousHome = process.env.DSH_HOME
   scratchHome = mkdtempSync(join(tmpdir(), 'dsh-task-board-face-'))
   process.env.DSH_HOME = scratchHome
@@ -97,7 +80,6 @@ afterEach(() => {
   else process.env.DSH_HOME = previousHome
 })
 
-/** Mount one board and register it for teardown. */
 function mount(config: ReturnType<typeof Config>): MountedFace {
   const board = mountFace(config)
   mounted.push(board)
@@ -167,11 +149,11 @@ describe('the published taskBoard service', () => {
     let heard = 0
     const unsubscribe = board.face.subscribe(() => { heard += 1 })
     // When one action lands and the subscription is then released before another
+    // When one action lands and the subscription is then released before another
     await board.face.apply('req-create', { kind: 'create', id: 'card', input: { title: 'Ship it', description: '', prompt: 'work' } })
     const afterFirst = heard
     unsubscribe()
     await board.face.apply('req-move', { kind: 'move', taskId: 'card', status: 'done' })
-    // Then the first change was announced and the released listener heard nothing more
     expect(afterFirst).toBeGreaterThan(0)
     expect(heard).toBe(afterFirst)
   })
@@ -199,7 +181,6 @@ describe('the published taskBoard service', () => {
     const after = board.face.snapshot()
     expect(after.revision).toBe(before.revision)
     expect(after.tasks).toEqual(before.tasks)
-    // And no client is told to reload a snapshot that did not change
     expect(heard).toBe(0)
   })
 
@@ -265,7 +246,6 @@ describe('the published taskBoard service', () => {
       }
     }
     // Then none of them is refused as an unknown kind: each is implemented, so a refusal
-    // that does happen is the action's own (a missing card, a missing extension)
     expect(Object.keys(actions)).toHaveLength(17)
     expect(refusals.filter(entry => entry.includes('unknown task board action kind'))).toEqual([])
   })

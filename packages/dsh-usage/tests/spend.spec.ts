@@ -1,8 +1,4 @@
-/**
- * Canonical tests for the spend display (core/spend.ts): the stored ledger
- * value stays CNY, and the display currency is a rendering decision that can
- * never blank the card (issue #1937).
- */
+
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CNY_PER_USD, DEFAULT_SPEND_DISPLAY, formatSpend, resolveSpendDisplay } from '../src/core/spend.ts'
 

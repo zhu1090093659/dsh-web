@@ -11,7 +11,6 @@ import {
   webSocketAccept,
 } from '../src/core/ws-frames.ts'
 
-/** One masked client frame, built the way a browser or iOS client sends it. */
 function maskedFrame(opcode: number, payload: Buffer, fin = true): Buffer {
   const mask = Buffer.from([0x11, 0x22, 0x33, 0x44])
   const masked = Buffer.from(payload.map((byte, index) => byte ^ (mask[index % 4] ?? 0)))

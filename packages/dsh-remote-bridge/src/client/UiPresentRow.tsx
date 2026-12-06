@@ -1,21 +1,3 @@
-/**
- * The transcript row of one `ui_present` call: the whole page an agent handed
- * into the session, drawn in a controlled frame (protocol §35.11).
- *
- * The row renders and does not answer. The frame carries `srcdoc` and the one
- * sandbox value §35.7 allows — never `allow-same-origin`, which is what turns a
- * sandboxed document back into a same-origin one and would hand an agent page the
- * GUI's own storage and cookies. There is no host request on any path here: an
- * action the page posts arrives as one visible sentence telling the operator to
- * answer on the phone, and nothing is forwarded, stored or sent.
- *
- * Height is measured from the inside because the frame is opaque from the
- * outside: the injected reporter posts the document's own content height, the
- * presenter's suggested `height` carries the first frame, and the measurement
- * replaces it as soon as one arrives. The theme is handed in as variables read
- * off the GUI root, so a card follows the running theme without importing one;
- * a theme that cannot be read costs the injected variables, never the card.
- */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
@@ -34,13 +16,10 @@ import { PLUGIN_ATTR } from './semantic.ts'
 import css from './ui-present.module.css'
 
 export type UiPresentRowProps = PropsLocale<'remote-bridge'> & {
-  /** The stage the Tool slot published (`preparing`, `start` or `result`). */
   readonly phase?: unknown
-  /** The call material of that stage: the argument view, argument text, meta. */
   readonly block?: unknown
 }
 
-/** @returns the GUI root's theme tokens, or none when the theme cannot be read. */
 function readThemeTokens(): readonly ThemeToken[] {
   try {
     return cardThemeTokens(getComputedStyle(document.documentElement))
@@ -49,23 +28,14 @@ function readThemeTokens(): readonly ThemeToken[] {
   }
 }
 
-/**
- * Render one card, or the neutral line of a call that carries no page.
- * @param props - the stage, the call material and the locale seat.
- * @returns the card body placed inside the official tool row.
- */
 export function UiPresentRow({ phase, block, t }: UiPresentRowProps) {
   const read = useMemo(() => presentReadOf(phase, block), [phase, block])
   const card = read.kind === 'card' ? read.card : undefined
   const frame = useRef<HTMLIFrameElement | null>(null)
-  // Read once, before the first paint: a token list that arrived after mount
-  // would be a second document load for a card that already showed one.
   const [tokens, setTokens] = useState<readonly ThemeToken[]>(readThemeTokens)
   const [measured, setMeasured] = useState<number | undefined>(undefined)
   const [interacted, setInteracted] = useState(false)
 
-  // The GUI switches between light and dark while a card is on screen; the
-  // document is rebuilt from the tokens of whichever theme is now in force.
   useEffect(() => {
     let media: MediaQueryList | undefined
     try {
@@ -82,8 +52,6 @@ export function UiPresentRow({ phase, block, t }: UiPresentRowProps) {
     return () => { media.removeListener(sync) }
   }, [])
 
-  // A new page is a new measurement and a new notice: carrying either across
-  // would size the next card to the previous one's content.
   const html = card?.html
   useEffect(() => {
     setMeasured(undefined)
@@ -93,8 +61,7 @@ export function UiPresentRow({ phase, block, t }: UiPresentRowProps) {
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
       const element = frame.current
-      // Identity is the frame element, not the origin: a sandboxed document has
-      // an opaque origin and can assert nothing about itself.
+      // Trust the owned frame element because the sandboxed frame has an opaque origin.
       if (element === null || element.contentWindow === null || event.source !== element.contentWindow) return
       const frameEvent = frameEventOf(event.data)
       if (frameEvent === undefined) return
@@ -102,8 +69,6 @@ export function UiPresentRow({ phase, block, t }: UiPresentRowProps) {
         setMeasured(clampCardHeight(frameEvent.height))
         return
       }
-      // The page asked the desktop for an answer. Nothing leaves this row; the
-      // operator is told where answering actually happens.
       setInteracted(true)
     }
     window.addEventListener('message', onMessage)

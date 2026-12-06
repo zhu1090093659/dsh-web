@@ -1,13 +1,3 @@
-/**
- * The new-card defaults as the deployment sees them: the four volatile config
- * keys, the read-only snapshot the create dialog prefills from, and the live
- * path a settings edit takes to the next card created through the Host.
- *
- * The last three cases mount the real host half into a capture-only context and
- * drive its HTTP surface over loopback, so what they observe is the shipped
- * activation — schema, reader, snapshot and create path together — rather than a
- * re-implementation of it.
- */
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,31 +8,23 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Config, apply, readConfigField } from '../src/index.ts'
 import type { TaskRecord } from '../src/core/tasks.ts'
 
-/** The write protocol a volatile reference shares across cosmokit copies. */
+// Volatile references share this write protocol across cosmokit copies.
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
-/** The four new-card default keys the settings card edits. */
 type CardDefaultField = 'cardDefaultMode' | 'cardDefaultPermission' | 'cardDefaultModel' | 'cardDefaultReasoningEffort'
 
-/** The snapshot subset the cases below read. */
 interface BoardState {
   tasks?: TaskRecord[]
   cardDefaults?: { mode?: string; permission?: string; model?: string; reasoningEffort?: string }
 }
 
-/** One mounted activation under test. */
 interface MountedBoard {
-  /** Replace one volatile config value in the running activation, as the Loader does. */
   commit(field: CardDefaultField, value: string): void
-  /** GET the snapshot the browser mirrors. */
   state(): Promise<BoardState>
-  /** POST one action envelope to the mounted surface. */
   action(envelope: { requestId: string; action: Record<string, unknown> }): Promise<{ status: number; body: BoardState & { error?: string } }>
-  /** Tear the activation and its HTTP surface down. */
   dispose(): Promise<void>
 }
 
-/** A session-list gateway double: the board's poll reads an empty roster through it. */
 function emptyRosterGateway(): TypertGateway {
   return {
     invoke: async () => ({ items: [] }),
@@ -50,11 +32,6 @@ function emptyRosterGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/**
- * Mount the board's host half into a capture-only context and serve its routes.
- * @param config - the parsed row config the Host hands the activation.
- * @returns the mounted activation's observation surface.
- */
 async function mountBoard(config: ReturnType<typeof Config>): Promise<MountedBoard> {
   const routes: WebRoute[] = []
   const disposers: Array<() => void> = []
@@ -125,7 +102,6 @@ async function mountBoard(config: ReturnType<typeof Config>): Promise<MountedBoa
   }
 }
 
-/** One create action, opting into the new-card defaults when asked. */
 function createAction(requestId: string, applyCardDefaults?: boolean): { requestId: string; action: Record<string, unknown> } {
   return {
     requestId,
@@ -142,14 +118,12 @@ function createAction(requestId: string, applyCardDefaults?: boolean): { request
   }
 }
 
-/** The one card named `id` in a snapshot, or a failure when it is absent. */
 function cardOf(state: BoardState, id: string): TaskRecord {
   const task = state.tasks?.find(candidate => candidate.id === id)
   if (task === undefined) throw new Error('no card ' + id)
   return task
 }
 
-/** The schema node one Config field declares, as the Host reads it for its settings page. */
 function configField(field: string): { meta?: { volatile?: boolean } } | undefined {
   const dict: Record<string, { meta?: { volatile?: boolean } }> = Config.dict ?? {}
   return dict[field]
@@ -160,7 +134,7 @@ let previousHome: string | undefined
 let scratchHome: string | undefined
 
 beforeEach(() => {
-  // The activation builds a disk-backed ledger: keep every case off the user's real DSH home.
+  // The activation uses a disk-backed ledger, so every case must avoid the user's DSH home.
   previousHome = process.env.DSH_HOME
   scratchHome = mkdtempSync(join(tmpdir(), 'dsh-task-board-card-defaults-config-'))
   process.env.DSH_HOME = scratchHome
@@ -302,7 +276,6 @@ describe('the new-card defaults a mounted board applies', () => {
     const second = await board.action(createAction('task-two', true))
 
     // Then the first card kept what was configured when it was created, the
-    // second adopted the edit, and the published snapshot follows it
     expect(cardOf(first.body, 'task-one').model).toBe('acme/one')
     expect(cardOf(second.body, 'task-two').model).toBe('acme/two')
     expect((await board.state()).cardDefaults).toEqual({ model: 'acme/two' })

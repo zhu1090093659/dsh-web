@@ -1,9 +1,3 @@
-/**
- * Remote close/reopen synchronization against the contract-level fake board.
- * These cases assert durable card state and event provenance rather than HTTP
- * calls: the remote state may guide a close cycle, but never interrupts a run
- * or fabricates an execution result.
- */
 import { describe, expect, it } from 'vitest'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
 import type { ExecutionRecord, TaskRecord, TaskStatus } from '../src/core/task-record.ts'
@@ -82,15 +76,12 @@ describe('GitHub remote close synchronization', () => {
     expect(board.statusChanges.at(-1)).toMatchObject({ status: 'done', initiator: 'github:remote-close' })
     const moveCount = board.statusChanges.length
 
-    // And another closed pass does not move it again
     await service.syncRepository('deepseek-ai', 'dsh')
     expect(board.statusChanges).toHaveLength(moveCount)
 
-    // When the issue reopens
     backend.issues[0]!.state = 'open'
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then only that automatic completion returns to todo and the cycle clears
     expect(board.records.get(task.id)?.status).toBe('todo')
     expect(readTaskGitHubMetadata(board.records.get(task.id))?.remoteClose).toBeUndefined()
     expect(board.statusChanges.at(-1)).toMatchObject({ status: 'todo', initiator: 'github:remote-reopen' })
@@ -133,14 +124,12 @@ describe('GitHub remote close synchronization', () => {
     expect(board.records.get(task.id)?.status).toBe('todo')
     expect(readTaskGitHubMetadata(board.records.get(task.id))?.remoteClose?.state).toBe('overridden')
 
-    // When the issue reopens and then enters a new close cycle
     backend.issues[0]!.state = 'open'
     await service.syncRepository('deepseek-ai', 'dsh')
     expect(board.records.get(task.id)?.status).toBe('todo')
     backend.issues[0]!.state = 'closed'
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then the new close auto-completes it again
     expect(board.records.get(task.id)?.status).toBe('done')
     expect(readTaskGitHubMetadata(board.records.get(task.id))?.remoteClose?.state).toBe('auto-done')
   })
@@ -174,7 +163,6 @@ describe('GitHub remote close synchronization', () => {
       settledStatus,
     })
 
-    // Then the next closed sync completes the deferred migration
     await service.syncRepository('deepseek-ai', 'dsh')
     expect(board.records.get(imported.id)?.status).toBe('done')
     expect(readTaskGitHubMetadata(board.records.get(imported.id))?.remoteClose?.state).toBe('auto-done')
@@ -221,7 +209,6 @@ describe('GitHub remote close synchronization', () => {
     expect(readTaskGitHubMetadata(board.records.get(imported.id))?.remoteClose).toBeUndefined()
 
     // And when a separate close cycle lacks its settlement event, the provider
-    // treats the changed column as local instead of guessing at a migration
     backend.issues[0]!.state = 'closed'
     await service.syncRepository('deepseek-ai', 'dsh')
     const settledExecution: ExecutionRecord = { ...openExecution, result: 'failed', settledAt: 120 }

@@ -892,59 +892,17 @@ defineMethod("transform", [
 //#endregion
 //#region src/mount-once.ts
 /**
-* Host single-instance guard shared by the plugin family. The family bundle
-* (dsh-web-all / dsh-skins) namespaces every child row id (web-ui-*), so
-* the loader accepts a standalone install of the same package side by side;
-* without this guard the second instance would still re-register the same
-* webserver routes, tools, settings namespaces, and system-prompt sections
-* and fail the boot. mountOnce makes a mount of an already-mounted package a
-* no-op for as long as the first instance lives (the browser half is already
-* deduped by package name in the client module host).
-*
-* A no-op is only safe while the holder is ALIVE. The holder can be disposed
-* long after the refused mount ran its course: the Host reloads a profile by
-* creating the new loader entries before the old ones are torn down (a
-* plugin-manager enable/disable/install write, a settings-driven row reload,
-* HMR), so the new aggregate shell entry mounts its family plugin while the
-* previous entry still owns the name. Dropping that refused mount lost the
-* plugin for good - the previous entry then disposed its own mount, releasing
-* the name with nobody left to take it, and the family row stayed listed as
-* active while its host routes 404ed (the task-board panel showed
-* "board.hostError.notMounted", no degraded record appeared, and only a Host
-* restart recovered it).
-*
-* The refused mount is therefore QUEUED, not dropped, and replayed the moment
-* the holder releases the name - if the waiting fiber is still alive then. The
-* single-instance guarantee is unchanged: exactly one mount is live per
-* package name, and the replay re-enters the guard so a later mount still
-* dedupes against it.
-*
-* The registry rides a global symbol so two module instances of the same
-* package (npm copy vs repository link) still share one verdict. That symbol
-* is a CROSS-REPOSITORY contract, not this file's private state: the four
-* satellite packages (dsh-skins / dsh-pet / dsh-presets /
-* dsh-community-plugins) are separate repositories carrying their own copy of
-* this guard, rebuilt on their own schedule, so the value under `MOUNTED`
-* must keep the shape every published copy reads (a `Set` of package names
-* with `has`/`add`/`delete`). The wait queues this guard added therefore live
-* under their own additive key, and the registry reads back a `Set` even when
-* some other build left a different value there. Changing `MOUNTED`'s shape
-* in place broke that contract once: a satellite's legacy copy created a
-* `Set`, the family's new copy read it as a `Map`, and every family row
-* mounted after it failed with "claims.get is not a function".
-*
-* cordis `ctx.effect` runs its callback immediately and treats the callback's
-* return value as the fiber disposer, so the unmarker is returned, not run.
+* Keeps one live mount per package while preserving a mount refused during an overlapping reload.
+* A refused live fiber waits for the holder and replays unless its own fiber disposes first.
+* MOUNTED is a cross-repository Set contract; WAITERS is additive and tolerates foreign MOUNTED values.
+* Global symbols let npm and linked copies share one verdict.
 */
-/** Published cross-repository contract: package names currently mounted. */
+/** Cross-repository contract: package names currently mounted; the value must remain a Set. */
 const MOUNTED = Symbol.for("dsh-web.mounted-plugins");
-/** Additive key this guard owns: refused mounts waiting for the name. */
+/** Additive key for mounts waiting on a live holder. */
 const WAITERS = Symbol.for("dsh-web.mounted-plugins.waiters");
 /**
-* The shared name registry, always a `Set` whatever another build stored here:
-* a foreign value (an interim shape, a hand-written global) must not take every
-* family plugin down with it.
-* @returns the process-wide set of mounted package names.
+* Repairs a foreign MOUNTED value to a Set so an incompatible build cannot break every family mount.
 */
 function mountedSet() {
 	const registry = globalThis;
@@ -954,20 +912,11 @@ function mountedSet() {
 	registry[MOUNTED] = created;
 	return created;
 }
-/** Queue per package name for mounts refused while a holder was alive. */
 function mountWaiters() {
 	const registry = globalThis;
 	return registry[WAITERS] ??= /* @__PURE__ */ new Map();
 }
-/**
-* Wrap a cordis plugin apply so the package runs at most once per process.
-* The first mount registers normally and releases the name when its fiber
-* disposes; a mount refused while that name is held waits for the release and
-* then runs, unless its own fiber disposes first.
-* @param packageName - npm package identity shared by every install source.
-* @param fn - the original plugin apply.
-* @returns an apply of the same shape.
-*/
+/** Wraps apply so one package name is live at a time; refused mounts wait for release unless their fiber disposes first. */
 function mountOnce(packageName, fn) {
 	const mount = (...args) => {
 		const mounted = mountedSet();
@@ -1005,12 +954,7 @@ function mountOnce(packageName, fn) {
 }
 //#endregion
 //#region src/dsh-home.ts
-/**
-* DSH_HOME and DSH_AGENTS_HOME resolution shared by the plugin family's Host
-* halves: environment overrides win (blank values treated as unset), then the
-* platform home fallbacks follow — mirroring `@deepseek-ai/dsh-home-paths`.
-*/
-/** Expand a leading ~ (or ~user) in a path, platform-style. */
+/** Resolves DSH_HOME and DSH_AGENTS_HOME from non-blank environment overrides, then platform home fallbacks matching @deepseek-ai/dsh-home-paths. */
 function expandHome(path, home = homedir()) {
 	const j = home.startsWith("/") ? join$1 : join;
 	if (path === "~") return home;
@@ -1027,27 +971,18 @@ function resolveUserRoot(envValue, defaultDirName, home) {
 	}
 	return j(home, defaultDirName);
 }
-/**
-* Resolve the DSH home directory.
-* @param env - process environment to read DSH_HOME from.
-* @param home - platform home directory fallback (test seam).
-* @returns the absolute DSH home path.
-*/
 function resolveDshHome(env = process.env, home = homedir()) {
 	return resolveUserRoot(env.DSH_HOME, ".dsh", home);
 }
-/** Resolve the DSH home directory from the live environment. */
 function dshHome() {
 	return resolveDshHome();
 }
 //#endregion
 //#region src/loopback.ts
-/** IPv4 127/8 predicate (four decimal octets, first == 127). */
 function isIPv4Loopback(v4) {
 	const parts = v4.split(".");
 	return parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }
-/** Whether a socket remote address names the loopback range (127/8, ::1, IPv4-mapped). */
 function isLoopbackAddress(address) {
 	if (address === void 0) return false;
 	const normalized = address.toLowerCase();
@@ -1055,28 +990,15 @@ function isLoopbackAddress(address) {
 	if (normalized.startsWith("::ffff:")) return isIPv4Loopback(normalized.slice(7));
 	return isIPv4Loopback(normalized);
 }
-/** Whether a normalized URL hostname names the loopback authority (localhost, [::1], 127/8). */
 function isLoopbackHostname(hostname) {
 	if (hostname === "localhost" || hostname === "[::1]") return true;
 	return isIPv4Loopback(hostname);
 }
-/**
-* Whether a reverse proxy stood between the client and this host: the request
-* carries CF-Connecting-IP or X-Forwarded-For. Either header is stamped by a
-* hop that forwards traffic, so the request did not originate on this machine.
-* @param request - node HTTP request.
-* @returns true when a forwarding header is present.
-*/
 function isProxiedRequest(request) {
 	return request.headers["cf-connecting-ip"] !== void 0 || request.headers["x-forwarded-for"] !== void 0;
 }
 /**
-* Request-level trust fence: a loopback socket address AND a loopback Host
-* header, plus browser same-origin markers. The socket address is
-* authoritative for a direct connection; a request that carries a forwarding
-* header is refused outright, because a proxy in front of the host makes both
-* the socket address and the Host header describe the proxy rather than the
-* client. X-Forwarded-For is therefore never evidence *for* loopback.
+* Refuses forwarded requests because a proxy makes the socket and Host describe the proxy, not the client.
 */
 function isLoopbackRequest(request) {
 	if (!isLoopbackAddress(request.socket.remoteAddress)) return false;
@@ -1101,20 +1023,14 @@ function isLoopbackRequest(request) {
 }
 //#endregion
 //#region src/http.ts
-/** Default body cap for readJsonBody: 64 KiB. */
 const DEFAULT_JSON_BODY_MAX_BYTES = 64 * 1024;
-/** Family-default JSON response headers; callers may append or override. */
 const JSON_HEADERS = {
 	"content-type": "application/json; charset=utf-8",
 	"referrer-policy": "no-referrer"
 };
 /**
-* Lenient bounded body reader: parse a request body as JSON, or null on an
-* empty body, invalid JSON, or a body past maxBytes (default 64 KiB).
-* Overflow destroys the request instead of draining the remainder (no drain
-* call, matching the current repo-wide behavior); callers must not keep
-* reading the request afterwards. With objectOnly, non-JSON-object payloads
-* also yield null.
+* Returns null for empty, invalid, oversized, or (with objectOnly) non-object bodies.
+* Overflow abandons the request without draining it; callers must not read it again.
 */
 async function readJsonBody(req, opts = {}) {
 	const maxBytes = opts.maxBytes ?? DEFAULT_JSON_BODY_MAX_BYTES;
@@ -1139,23 +1055,12 @@ async function readJsonBody(req, opts = {}) {
 		return null;
 	}
 }
-/** Whether a value is a JSON object: typeof object, not null, not an array. */
 function isJsonObject(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 /**
-* Request init that asks a remote origin for an uncompressed body.
-*
-* The DSH host boots `@deepseek-ai/dsh-http-proxy`, whose top-level import of
-* the npm `undici` copy replaces the legacy `undici.globalDispatcher.1` slot
-* Node's built-in `fetch()` reads. That cross-major wrapper drops the
-* `content-encoding` header and automatic decompression, so a plain fetch
-* resolves to raw gzip/brotli/zstd bytes — compressed noise no JSON or text
-* consumer can read. Every host fetch that parses a remote body must request
-* identity encoding. Caller headers survive; `accept-encoding` is forced to
-* `identity` because a caller value has no decoder behind it in this host.
-* @param init - the caller's request init (signal, headers, method, ...).
-* @returns a copy with `accept-encoding: identity` merged in.
+* Forces identity encoding because the Host's undici wrapper drops content-encoding and automatic decompression.
+* Caller headers survive, but any accept-encoding value is unusable without a decoder.
 */
 function withIdentityEncoding(init = {}) {
 	const headers = new Headers(init.headers);
@@ -1165,11 +1070,7 @@ function withIdentityEncoding(init = {}) {
 		headers
 	};
 }
-/**
-* Write one JSON response. Default headers are the family defaults
-* (content-type and referrer-policy); caller headers are appended or
-* override them.
-*/
+/** Writes JSON with the shared headers; caller headers may append or override them. */
 function writeJson(res, status, body, headers = {}) {
 	const payload = JSON.stringify(body);
 	res.writeHead(status, {
@@ -1180,48 +1081,7 @@ function writeJson(res, status, body, headers = {}) {
 }
 //#endregion
 //#region src/core/installer.ts
-/**
-* Market asset installer core: builds the download plan from the public
-* dsh-market.com manifest and writes it into the DSH home asset
-* directories ($DSH_HOME/skins/<id>, $DSH_HOME/pets/<id>,
-* $DSH_HOME/agent-presets/<id>).
-*
-* A `preset` install lands in the preset LIBRARY ($DSH_HOME/agent-presets/<id>):
-* a downloaded composition stays inert on disk until the preset center
-* declares it to the agent-preset registry, because a preset is code.
-*
-* Security model (host half):
-*  - the manifest is fetched from MARKET_ORIGIN only;
-*  - every relative path comes from that manifest and is validated against
-*    a conservative allowlist (no '..', no absolute paths, no empty parts);
-*  - the download URL is rebuilt from the validated rel, never taken from
-*    the client (the client only sends the asset id);
-*  - the manifest and every downloaded file are size-capped (1 MiB manifest,
-*    2000 files per asset, 200 MiB per file) and every fetch has a bounded
-*    per-attempt timeout (120 s by default) with exponential backoff, so a
-*    hostile manifest cannot exhaust host memory or disk while a slow or
-*    transiently unavailable origin still has a real chance to answer
-*    (issues #1941);
-*  - writes are staged in a hidden sibling of the destination — the parent
-*    directory's '.' + <id> + '.install-<suffix>' — and renamed into place
-*    only after every file downloaded successfully, so a failed install never
-*    leaves a half-written asset directory. Staging and destination share one
-*    directory, so the rename stays an atomic same-volume move. Consumers that
-*    skip dot entries — the pet registry and the preset library do — never
-*    list it; the skin center lists every directory and refuses one whose
-*    skin.json is missing or whose manifest id differs from the directory
-*    name, so its refusal is that consistency check, not a name filter (issue
-*    #1952);
-*  - an existing directory is replaced only with force (the UI confirms);
-*  - every install records dsh-market.provenance.json (sha256 of each
-*    installed file, pinned to MARKET_ORIGIN), so consumers like the skin
-*    center can tell official-market content — same-review code built from
-*    the dsh-web repository — apart from hand-dropped directories
-*    (issue #1073).
-* @module @linxin666/dsh-client-ui-market/core
-*/
 const MARKET_ORIGIN = "https://dsh-market.com";
-/** Provenance manifest written into every installed asset directory. */
 const PROVENANCE_FILENAME = "dsh-market.provenance.json";
 /**
 * Max files one asset may declare. Frame-sequence (frames2d) pets are
@@ -1231,13 +1091,11 @@ const PROVENANCE_FILENAME = "dsh-market.provenance.json";
 * crosses it, so content and installer policy cannot drift apart.
 */
 const MAX_FILES_PER_ASSET = 2e3;
-/** DSH home directory per asset kind (presets land in the inert library). */
 const KIND_DIR = {
 	skin: "skins",
 	pet: "pets",
 	preset: "agent-presets"
 };
-/** Manifest basename per asset kind (dsh-market.com/manifest/<name>.json). */
 const KIND_MANIFEST = {
 	skin: "skins",
 	pet: "pets",
@@ -1250,17 +1108,14 @@ const KIND_ID_RE = {
 	preset: /^[a-z0-9][a-z0-9-]*$/
 };
 const SAFE_REL_RE = /^[A-Za-z0-9._][A-Za-z0-9._\-/]{0,199}$/;
-/** Whether one manifest-relative path passes the conservative allowlist. */
 function isSafeRel(rel) {
 	if (typeof rel !== "string" || !SAFE_REL_RE.test(rel)) return false;
 	if (rel.includes("..") || rel.includes("//") || rel.startsWith("/") || rel.endsWith("/")) return false;
 	return true;
 }
-/** The market asset base URL for one kind/id (skins/<id>/, pets/<id>/, presets/<id>/). */
 function assetBase(kind, id) {
 	return `${MARKET_ORIGIN}/assets/${KIND_MANIFEST[kind]}/${encodeURIComponent(id)}/`;
 }
-/** Build the validated download plan from a manifest file list. */
 function planDownload(kind, id, files) {
 	if (!id || !KIND_ID_RE[kind].test(id)) throw new Error(`invalid asset id: ${id}`);
 	if (!Array.isArray(files) || files.length === 0) throw new Error(`asset ${id} declares no files`);
@@ -1279,12 +1134,10 @@ function planDownload(kind, id, files) {
 	}
 	return plan;
 }
-/** The destination directory for one asset (dsh home + kind directory + id). */
 function targetDir(dshHome, kind, id) {
 	return join(dshHome, KIND_DIR[kind], id);
 }
 var MarketInstallError = class extends Error {
-	/** `blocked` is a Cloudflare challenge: retrying cannot clear it. */
 	code;
 	constructor(code, message) {
 		super(message);
@@ -1295,7 +1148,6 @@ function isAbortError(err) {
 	const name = typeof err === "object" && err !== null ? err.name : void 0;
 	return name === "AbortError" || name === "TimeoutError";
 }
-/** HTTP statuses worth another attempt: the origin is overloaded or transiently unavailable. */
 function isRetryableStatus(status) {
 	return status === 408 || status === 429 || status >= 500;
 }
@@ -1311,7 +1163,6 @@ function isCloudflareChallenge(res) {
 	const server = res.headers.get("server") ?? "";
 	return (res.status === 403 || res.status === 503) && server.toLowerCase().includes("cloudflare");
 }
-/** Wait between two attempts; injected so a test can drive the backoff. */
 function sleep(ms) {
 	return new Promise((resolve) => {
 		setTimeout(resolve, ms);
@@ -1485,17 +1336,6 @@ async function installAsset(kind, id, options) {
 }
 //#endregion
 //#region src/routes.ts
-/**
-* Market host HTTP routes — the loopback-only install gateway the browser
-* half calls to install skins/pets/presets from dsh-market.com into the DSH
-* home asset directories. Endpoints (all under /api/market):
-*  - POST /api/market/install-skin { id, force? }
-*  - POST /api/market/install-pet { id, force? }
-*  - POST /api/market/install-preset { id, force? }  (writes the preset library)
-* The host fetches the manifest itself, validates every path, and never
-* accepts a URL or a file list from the client (see core/installer).
-* @module @linxin666/dsh-client-ui-market/routes
-*/
 const MARKET_API_PREFIX = "/api/market";
 function isLoopback(req) {
 	try {
@@ -1504,7 +1344,6 @@ function isLoopback(req) {
 		return false;
 	}
 }
-/** Build the market install routes. */
 function makeMarketRoutes(deps = {}) {
 	const home = deps.dshHome ?? dshHome();
 	const fetchImpl = deps.fetchImpl ?? fetch;
@@ -1615,9 +1454,7 @@ function makeMarketRoutes(deps = {}) {
 }
 //#endregion
 //#region src/index.ts
-/** Stable cordis plugin name (matches cordis.patch.yml insert id). */
 const name = "ui-market";
-/** Services the routes need; the gateway requires the host webserver. */
 const inject = ["webServer"];
 const Config = Schema.object({
 	enabled: Schema.boolean().default(true).volatile(),
@@ -1632,7 +1469,6 @@ function readConfigNumber(field, fallback) {
 	const live = typeof field === "object" && field !== null && typeof field.get === "function" ? field.get() : field;
 	return typeof live === "number" && Number.isFinite(live) ? live : fallback;
 }
-/** Mount the install gateway (once). */
 const apply = mountOnce("@linxin666/dsh-client-ui-market", applyImpl);
 function applyImpl(ctx, config) {
 	const installPolicy = () => ({

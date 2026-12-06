@@ -1,15 +1,6 @@
 /**
- * The Host's HTTP surface: the six routes of the frozen contract, served under
- * the root-absolute `/dsh-agents/api` prefix.
- *
- * Every route answers JSON in both directions. A refusal is a stable machine
- * code plus one bounded sentence; no stack trace, no ledger content, no session
- * text ever reaches the browser. The fence admits only this machine's own
- * browser: a cross-site marker is refused outright, the socket must be loopback,
- * and a browser same-origin signal (fetch metadata, an origin matching the Host,
- * or the Host's own browser-auth cookie) must be present.
- *
- * @module @linxin666/dsh-agents/host/routes
+ * Serves only the frozen routes behind a loopback and same-origin browser fence;
+ * refusals never expose stacks or ledger content.
  */
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -27,7 +18,6 @@ import {
 } from '../protocol.ts'
 import type { AgentsHostService } from './service.ts'
 
-/** Byte cap for every request body this API accepts. */
 export const AGENTS_BODY_LIMIT = 64 * 1024
 
 const JSON_HEADERS: OutgoingHttpHeaders = {
@@ -36,11 +26,7 @@ const JSON_HEADERS: OutgoingHttpHeaders = {
   'cache-control': 'no-store',
 }
 
-/**
- * Harness browser-auth cookie prefix (dsh-client-connection): the signed cookie
- * the Host mints in exchange for its launch token, which only an application on
- * this machine can hold. Same constant, same reason, as the task board's fence.
- */
+/** Signed browser-auth cookie prefix; only a local application can hold it. */
 const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
 
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
@@ -52,7 +38,6 @@ function refuse(res: ServerResponse, status: number, code: AgentsErrorBody['code
   writeJson(res, status, { ok: false, code, error: message } satisfies AgentsErrorBody)
 }
 
-/** Whether the request came over a loopback socket. */
 export function isLoopbackAddress(address: string | undefined): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
 }
@@ -62,10 +47,7 @@ function carriesBrowserAuthCookie(header: string | undefined): boolean {
   return header.split(';').some(segment => segment.trim().startsWith(BROWSER_AUTH_COOKIE_PREFIX))
 }
 
-/**
- * Whether the request carries a browser same-origin signal. This is a tripwire,
- * not the authority: the loopback socket check carries that.
- */
+/** The browser signal is a tripwire; the loopback socket check is authoritative. */
 export function hasBrowserSameOriginMarker(req: IncomingMessage): boolean {
   if (req.headers['sec-fetch-site'] === 'same-origin') return true
   const origin = req.headers.origin
@@ -80,12 +62,6 @@ export function hasBrowserSameOriginMarker(req: IncomingMessage): boolean {
   return carriesBrowserAuthCookie(req.headers.cookie)
 }
 
-/**
- * The route fence: cross-site refused, non-loopback refused, and a
- * marker-less request refused.
- * @param req - the incoming request.
- * @returns whether the request may reach the squad API.
- */
 export function isTrustedAgentsRequest(req: IncomingMessage): boolean {
   if (req.headers['sec-fetch-site'] === 'cross-site') return false
   if (!hasBrowserSameOriginMarker(req)) return false
@@ -108,22 +84,12 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-/**
- * Serve one refusal for anything a handler threw.
- * @param res - the response to write.
- * @param error - the caught value.
- */
 export function replyFailure(res: ServerResponse, error: unknown): void {
   if (isAgentsError(error)) return refuse(res, statusForCode(error.code), error.code, error.message)
   refuse(res, 500, 'internal-error', 'the dsh-agents host failed to serve this request')
 }
 
-/**
- * Build the route table. The paths are exactly {@link DSH_AGENTS_ROUTE_PATHS};
- * registering another route means amending the frozen contract first.
- * @param service - the squad service the routes act on.
- * @returns one exact route per contract path, in contract order.
- */
+/** Register exactly the frozen contract paths, in contract order. */
 export function makeAgentsRoutes(service: AgentsHostService): WebRoute[] {
   const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (isTrustedAgentsRequest(req)) return true
@@ -252,8 +218,7 @@ export function makeAgentsRoutes(service: AgentsHostService): WebRoute[] {
         try {
           const body = parseDescribeRequestBody(await post(req, res))
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the describe request names no squad')
-          // The model call is bounded by the Host's own timeout rather than by
-          // this request: the browser always reads the body before it waits.
+          // Let the Host bound the model call; the browser reads the response body before waiting.
           writeJson(res, 200, { description: await service.describe(body) })
         } catch (error) {
           replyFailure(res, error)

@@ -1,16 +1,5 @@
 /**
- * Where the spawned shell comes from: the payload is published OUTSIDE the
- * package before anything runs.
- *
- * The invariant these cases certify is the one Windows imposes: a running
- * executable cannot be renamed or deleted, and a package manager imports a
- * package by renaming a staging directory over it, so a shell started from
- * inside node_modules makes every later update or uninstall of this package
- * fail with ERR_PNPM_EPERM. What runs must therefore be a verified copy under
- * the DSH home, and what fails verification must never be what runs.
- *
- * The fixtures are real directories and real files: the outcome a user's disk
- * sees is the subject, not whether a helper was called.
+ * Windows cannot rename a package directory while its executable runs, so the spawned tree must be a verified copy outside the package.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -29,30 +18,21 @@ import {
 } from '../src/runtime.ts'
 import { readMandatoryLabel } from '../src/integrity.ts'
 
-/** The platform this package serves, used as the host fact in every case. */
 const WINDOWS = { platform: 'win32', arch: 'x64' } as const
 
-/** The files one fixture payload carries, relative to the payload root. */
 const FIXTURE_FILES: Record<string, string> = {
   'usr/bin/bash.exe': 'fixture-bash-bytes',
   'usr/bin/ls.exe': 'fixture-ls-bytes',
 }
 
-/** SHA256 of one fixture file's contents, lowercase hex. */
 function digest(content: string): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
-/** A fresh temp directory for one case, in the fixture and cache roles alike. */
 function tempRoot(role: string): string {
   return mkdtempSync(join(tmpdir(), 'dsh-win-bash-cache-spec-' + role + '-'))
 }
 
-/**
- * Write one payload tree together with the manifest that describes it.
- * @param root - the directory that becomes the payload root.
- * @param files - payload-relative paths and their contents.
- */
 function writePayload(root: string, files: Record<string, string> = FIXTURE_FILES): void {
   const rows = Object.entries(files).map(([rel, content]) => {
     const target = join(root, ...rel.split('/'))
@@ -63,11 +43,6 @@ function writePayload(root: string, files: Record<string, string> = FIXTURE_FILE
   writeFileSync(join(root, 'checksums.sha256'), '# fixture payload\n' + rows.join('\n') + '\n')
 }
 
-/**
- * One package root shaped like the published package: the payload at
- * runtime/win32-x64.
- * @returns the package root and its payload root.
- */
 function packageFixture(): { pkg: string, payload: string } {
   const pkg = tempRoot('pkg')
   const payload = runtimeRoot(pkg)
@@ -75,16 +50,10 @@ function packageFixture(): { pkg: string, payload: string } {
   return { pkg, payload }
 }
 
-/**
- * The key one payload root's manifest produces.
- * @param payload - the payload root.
- * @returns the cache directory name its manifest implies.
- */
 function keyOf(payload: string): string {
   return payloadKey(parseChecksums(readFileSync(join(payload, 'checksums.sha256'), 'utf8')))
 }
 
-/** Remove the directories one case made, through the same recursive delete it created them with. */
 function cleanup(...roots: readonly string[]): void {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 }
@@ -98,7 +67,6 @@ describe('the payload published outside the package', () => {
     // When the runtime is prepared for a Windows x64 host,
     const runtime = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
     // Then the shell is the published copy, named by the payload's own
-    // identity, carrying the shipped bytes, and verifiable in its own right.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('cache')
@@ -107,8 +75,6 @@ describe('the payload published outside the package', () => {
     expect(runtime.bin).toBe(join(cache, key, 'usr', 'bin'))
     expect(readFileSync(runtime.bash, 'utf8')).toBe(FIXTURE_FILES['usr/bin/bash.exe'] ?? '')
     expect(verifyPayloadRoot(runtime.payloadRoot).mismatches).toEqual([])
-    // And the copy is the only thing in the cache root: no staging directory
-    // survives a publication.
     expect(readdirSync(cache)).toEqual([key])
     cleanup(pkg, cache)
   })
@@ -120,7 +86,6 @@ describe('the payload published outside the package', () => {
     const first = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
     expect('code' in first).toBe(false)
     // When a second mount prepares the same package and the copy step refuses
-    // to run at all,
     let copied = 0
     const second = prepareRuntime({
       host: WINDOWS,
@@ -148,7 +113,6 @@ describe('the payload published outside the package', () => {
     // When the runtime is prepared again,
     const second = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
     // Then the damaged directory was replaced by a fresh copy of the packaged
-    // payload, because a running shell must never be an unverified one.
     expect('code' in second).toBe(false)
     if ('code' in second) return
     expect(second.payloadRoot).toBe(join(cache, keyOf(payload)))
@@ -159,7 +123,6 @@ describe('the payload published outside the package', () => {
 
   it('operator whose published copy carries a rewritten manifest gets a miss rather than a match', () => {
     // Given a published copy whose manifest was rewritten to describe its own
-    // contents (the shape of a directory someone replaced wholesale),
     const { pkg, payload } = packageFixture()
     const cache = tempRoot('cache')
     const first = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
@@ -169,7 +132,6 @@ describe('the payload published outside the package', () => {
     // When the runtime is prepared again,
     const second = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
     // Then the identity test rejected that directory and the shipped payload
-    // was published over it.
     expect('code' in second).toBe(false)
     if ('code' in second) return
     expect(second.payloadRoot).toBe(join(cache, keyOf(payload)))
@@ -193,7 +155,6 @@ describe('the payload published outside the package', () => {
       warn: (message: string) => { warnings.push(message) },
     })
     // Then the verified packaged tree runs instead, and the operator is told
-    // that updates and uninstalls will need this host stopped.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('package')
@@ -204,6 +165,7 @@ describe('the payload published outside the package', () => {
   })
 
   it('operator whose copy fails partway gets no staging directory left behind', () => {
+    // Given a copy step that writes into the staging directory and then fails,
     // Given a copy step that writes into the staging directory and then fails,
     const { pkg } = packageFixture()
     const cache = tempRoot('cache')
@@ -220,9 +182,6 @@ describe('the payload published outside the package', () => {
       },
       warn: (message: string) => { warnings.push(message) },
     })
-    // Then the packaged tree serves the mount, the operator is told why, and
-    // the half-written staging directory is gone rather than left to look like
-    // a payload on the next start.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('package')
@@ -239,7 +198,6 @@ describe('the payload published outside the package', () => {
     // When the runtime is prepared,
     const runtime = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
     // Then the mount is refused with the checksum reason, and nothing was
-    // copied: an unverified tree never becomes the tree that runs.
     expect('code' in runtime).toBe(true)
     if (!('code' in runtime)) return
     expect(runtime.code).toBe('checksum-mismatch')
@@ -259,7 +217,6 @@ describe('the payload published outside the package', () => {
     writeFileSync(join(payload, 'usr', 'bin', 'bash.exe'), 'damaged-after-publish')
     const second = prepareRuntime({ host: WINDOWS, packageRoot: pkg, cacheRoot: cache })
     // Then the host still serves the verified published copy: what runs is
-    // verified, and the packaged tree is only a source, not the runner.
     expect('code' in second).toBe(false)
     if ('code' in second) return
     expect(second.source).toBe('cache')
@@ -312,7 +269,6 @@ describe.skipIf(!RUNNABLE)('the published copy on a real host', () => {
       windowsHide: true,
     })
     // Then it is the pinned bash, and its root is the cache copy rather than
-    // the package directory it was copied out of.
     expect(run.status).toBe(0)
     expect(run.stdout.trim().toLowerCase()).toBe(runtime.bin.replace(/\\/g, '/').toLowerCase())
     expect(runtime.payloadRoot.startsWith(cache)).toBe(true)
@@ -321,7 +277,6 @@ describe.skipIf(!RUNNABLE)('the published copy on a real host', () => {
 
   it('operator reading a real Low-labelled directory gets a Low verdict from icacls', () => {
     // Given a disposable directory carrying an inheritable Low label and a
-    // bash.exe created under it (the condition reported in issue #2007),
     const parent = tempRoot('acl')
     const image = join(parent, 'usr', 'bin', 'bash.exe')
     mkdirSync(dirname(image), { recursive: true })
@@ -334,10 +289,8 @@ describe.skipIf(!RUNNABLE)('the published copy on a real host', () => {
       // When the label is applied to the directory only,
       expect(set('(OI)(CI)L')).toBe(0)
       // Then the reader sees Low on both the directory and the inherited image,
-      // using language-independent SDDL rather than localized icacls output.
       expect(readMandatoryLabel(parent)).toBe('low-or-untrusted')
       expect(readMandatoryLabel(image)).toBe('low-or-untrusted')
-      // And a directory with no explicit label reads as Medium-or-higher.
       const clean = tempRoot('clean')
       try {
         expect(readMandatoryLabel(clean)).toBe('medium-or-higher')
@@ -366,7 +319,6 @@ describe.skipIf(!RUNNABLE)('the published copy on a real host', () => {
         host: WINDOWS, packageRoot: pkg, cacheRoot: cache, isolatedCacheRoot: isolated,
       })
       // Then no shell is spawned from the Low-labelled tree: the verified copy
-      // lives in the isolated root, so a Medium runner starts a Medium bash.
       expect('code' in runtime).toBe(false)
       if ('code' in runtime) return
       expect(runtime.source).toBe('cache')

@@ -1,19 +1,8 @@
 /*
- * The SSH provider's browser surfaces: the task-detail section, the card chip
- * and the board-settings topic card.
- *
- * Everything here is themed by the family's `--dsw-alias-*` tokens, so a skin,
- * the light theme and the dark theme all resolve without a page-local colour.
- * The chrome deliberately mirrors the board's own panel scale (12px meta, 13px
- * body, one 30px control height, 8px radius, one 120ms easing): a provider's
- * section sits inside that panel and must not read as a second design system.
- *
- * Tokens fall back locally where the board declares its scale on its own root,
- * because a seat may be rendered outside that subtree.
+ * Provider surfaces use family tokens and the board's panel scale; local fallbacks
+ * cover seats rendered outside the board root.
  */
 
-/* Shared geometry/motion custom properties declared on every root surface
-   this package mounts independently (detail section, compose dialog, card badge). */
 .section,
 .compose,
 .badge {
@@ -45,7 +34,6 @@
   flex-wrap: wrap;
 }
 
-/* The section's primary fact: where this card runs and on which agent. */
 .targetLine {
   margin: 0;
   font-size: 13px;
@@ -62,8 +50,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The previous run's own conclusion, on its own recessed surface: the box says
-   what the text is, so it needs no label. */
 .summary {
   margin: 0;
   padding: 6px 10px;
@@ -84,7 +70,6 @@
   overflow-wrap: anywhere;
 }
 
-/* --- run-phase chips ------------------------------------------------------- */
 
 .statePill,
 .badge {
@@ -117,8 +102,9 @@
   box-sizing: border-box;
 }
 
-/* The alias names where the card runs, so it is read first and gives way to the
-   state when space runs out: the chip truncates the host, never the phase. */
+/*
+ * The chip truncates the host alias, never the run phase.
+ */
 .badgeHost {
   display: inline-block;
   overflow: hidden;
@@ -137,10 +123,10 @@
   flex: none;
 }
 
-/* One slot per phase, painted on the dot and the pill's edge. The words carry
-   the state in the primary label slot, so the reading never depends on hue —
-   and the hue stays where the 3:1 non-text threshold applies. Hollow = waiting,
-   filled = settled or live. */
+/*
+ * Phase words remain the primary signal; color only marks the dot and edge and must
+ * meet the 3:1 non-text threshold. Hollow means waiting, filled means settled or live.
+ */
 .statePill {
   border-color: var(--ssh-run-tone, var(--dsw-alias-border-l2));
 }
@@ -161,8 +147,9 @@
   background: var(--ssh-run-tone, currentColor);
 }
 
-/* A live run breathes once a second; the outline stands in for travel when the
-   reader asked for less motion. */
+/*
+ * Reduced-motion readers get the outline instead of the traveling pulse.
+ */
 [data-run='running'] .badgeDot {
   animation: ssh-live 2s var(--ssh-ease, ease-in-out) infinite;
 }
@@ -190,7 +177,6 @@
   }
 }
 
-/* --- the log surface ------------------------------------------------------- */
 
 .log {
   display: flex;
@@ -199,9 +185,10 @@
   min-width: 0;
 }
 
-/* `box-sizing: content-box` with zero vertical padding ensures `clientHeight`
-   matches `LOG_VIEWPORT_HEIGHT` (216px) exactly so virtual scroll `maxScroll`
-   never clips the final row. */
+/*
+ * `content-box` with no vertical padding keeps clientHeight equal to the 216px log
+ * viewport so virtual scrolling cannot clip the final row.
+ */
 .logScroller {
   box-sizing: content-box;
   overflow: auto;
@@ -259,7 +246,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* --- controls -------------------------------------------------------------- */
 
 .primaryButton,
 .ghostButton,
@@ -303,8 +289,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* A text action inside a heading row or a notice line: it keeps its words and
-   takes a hit area around them rather than a box. */
 .linkButton {
   margin-left: auto;
   padding: 4px 6px;
@@ -343,7 +327,6 @@
   outline-offset: 2px;
 }
 
-/* --- the target form ------------------------------------------------------- */
 
 .form {
   display: flex;
@@ -352,9 +335,6 @@
   min-width: 0;
 }
 
-/* The field set itself: the detail seat's form and the create dialog's picker
-   render these same fields, so the rhythm belongs here rather than to either
-   frame. */
 .fields {
   display: flex;
   flex-direction: column;
@@ -440,8 +420,9 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* Two or three exclusive options, one radio each: the native control keeps the
-   arrow-key walk and the form semantics, and the label box is the target. */
+/*
+ * Native radios preserve arrow-key navigation; the label is the hit target.
+ */
 .segments {
   display: flex;
   gap: 6px;
@@ -515,8 +496,6 @@
   flex-wrap: wrap;
 }
 
-/* A follow-up accepted while the turn is still running: the chip says when it
-   will be delivered, which the send button alone cannot. */
 .queuedChip {
   display: inline-flex;
   align-items: center;
@@ -534,11 +513,10 @@
   margin-left: auto;
 }
 
-/* --- the create dialog's picker -------------------------------------------- */
 
-/* One row at rest and the shared field set when expanded: the dialog's default
-   is a card with no remote target, so the collapsed state is what most cards
-   cost. */
+/*
+ * The create dialog defaults to no remote target, so the collapsed row is the common case.
+ */
 .compose {
   display: flex;
   flex-direction: column;
@@ -546,8 +524,6 @@
   min-width: 0;
 }
 
-/* The switch owns the rows under it, so its label box is the hit area and it
-   carries the same rhythm as the board's own switches in this region. */
 .composeToggle {
   display: flex;
   align-items: center;
@@ -596,11 +572,10 @@
   min-width: 0;
 }
 
-/* --- the settings topic ---------------------------------------------------- */
 
-/* A field whose label and control already carry the meaning: the card's field
-   row still renders its (now empty) hint paragraph, and this keeps it out of
-   the layout instead of leaving a gap under the control. */
+/*
+ * Hide the card's empty hint paragraph so it does not leave a layout gap.
+ */
 .quietField {
   display: contents;
 }

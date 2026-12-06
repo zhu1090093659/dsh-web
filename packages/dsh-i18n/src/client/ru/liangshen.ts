@@ -1,9 +1,4 @@
-/**
- * Russian dictionary for the "liangshen" locale namespace.
- * Source package: packages/dsh-liangshen (its zh dictionary is the key source).
- * Maintained centrally by the dsh-i18n language pack; when a zh key is added
- * or changed upstream, mirror it here and run `pnpm i18n:check`.
- */
+/** ru dictionary for liangshen; mirrors packages/dsh-liangshen. */
 
 export const ru: Record<string, string> = {
   'burst.line1': 'Три секунды, три жизни кода',

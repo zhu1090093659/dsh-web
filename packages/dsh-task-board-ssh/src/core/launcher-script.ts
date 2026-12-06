@@ -1,16 +1,7 @@
 /**
- * The remote launcher, as text.
- *
- * One POSIX `sh` script, installed once per dsh-ssh host and re-entered for
- * every verb; the state directory it works in is derived at run time, so this
- * text carries no per-host value. It is a line array rather than a template
- * literal so the shell quoting below stays literal: nothing in this file is
- * interpolated by the bundler.
- *
- * @module dsh-task-board-ssh/core/launcher-script
+ * The line array keeps shell quoting literal and prevents bundler interpolation.
  */
 
-/** Remote launcher source; the POSIX `sh` program the provider installs. */
 export const LAUNCHER_SCRIPT: string = [
   "#!/bin/sh",
   "# Remote launcher for the task board SSH provider. POSIX sh only: no bash, no",

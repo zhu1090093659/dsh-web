@@ -1,10 +1,6 @@
 /**
- * Report aggregation: the statistics a default decision would rest on.
- *
- * These tests pin what a reader cannot check by eye: that a task timeout counts
- * as a failure while a request-free run does not, that a single paired task does
- * not manufacture an interval, that a reused results directory cannot mix runs
- * from different baselines, and that the Markdown carries the treatment notes.
+ * Timeouts count as model failures; request-free runs do not. One paired task
+ * cannot produce an interval, and suite indexes prevent mixed baselines.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -150,7 +146,6 @@ describe('benchmark report statistics', () => {
     const dir = scratchDir()
     writeFileSync(join(dir, 'suite.json'), JSON.stringify({ baseline: baseline(), runs: [{ file: 'live-B-t1-r1.json' }] }), 'utf8')
     writeRun(dir, 'live-B-t1-r1.json', { variant: 'B', taskId: 't1', passed: true, requests: [{}], baseline: baseline() })
-    // A leftover record from an earlier run in the same directory.
     writeRun(dir, 'live-P-t1-r1.json', { variant: 'P', taskId: 't1', passed: true, requests: [{}], baseline: baseline() })
     const report = buildReport(dir, 'B')
     expect(report.runs).toBe(1)

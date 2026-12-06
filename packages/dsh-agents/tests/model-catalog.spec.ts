@@ -1,13 +1,7 @@
-/**
- * Owns the Host's model-catalog read: the routes the state view publishes, the
- * levels each route declares, and the difference between "the catalog says this
- * model has no reasoning level" and "the catalog never described this model".
- */
 import { describe, expect, it, vi } from 'vitest'
 import { listOfferedModelCatalog, readModelCatalog } from '../src/host/model-catalog.ts'
 import type { MemberRunGateway } from '../src/host/run-gateway.ts'
 
-/** A reply shaped exactly like the `models/catalog` this Host serves. */
 const REPLY = {
   groups: [
     {

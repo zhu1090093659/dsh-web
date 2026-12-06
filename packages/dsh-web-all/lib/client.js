@@ -5,18 +5,13 @@ window.__ModuleLoader__.load({
 		var exports = module.exports;
 		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 		//#region src/client/body-mutations.ts
-		/** Cross-bundle registry key; `Symbol.for` so every module copy agrees. */
 		const HUB_KEY = Symbol.for("dsh-web.body-mutation-hub");
 		const INVALIDATION_ONLY = Symbol.for("dsh-web.body-mutation-invalidation");
 		function needsRecords(subscribers) {
 			for (const listener of subscribers) if (!listener[INVALIDATION_ONLY]) return true;
 			return false;
 		}
-		/**
-		* Subscribe to a coalesced DOM re-check without retaining mutation records.
-		* The marked wrapper also works with an older hub, which delivers records
-		* that it simply ignores until a page reload picks up the updated hub.
-		*/
+		/** Subscribes without retaining records; older hubs ignore the marker until reload. */
 		function subscribeBodyInvalidations(subscriber) {
 			const listener = () => {
 				subscriber();
@@ -24,13 +19,6 @@ window.__ModuleLoader__.load({
 			listener[INVALIDATION_ONLY] = true;
 			return subscribeBodyMutations(listener);
 		}
-		/**
-		* Subscribe to body-level childList mutations.
-		* @param subscriber - called at most once per animation frame with the records
-		*   collected since the previous flush; must be safe to run repeatedly.
-		* @returns the disposer removing this subscriber (and the observer when it was
-		*   the last one).
-		*/
 		function subscribeBodyMutations(subscriber) {
 			if (typeof globalThis === "undefined" || typeof document === "undefined") return () => {};
 			if (typeof MutationObserver !== "function") return () => {};
@@ -93,13 +81,11 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/index.ts
-		/** Column shims: element selector → attribute to stamp. */
 		const COLUMN_SHIMS = [
 			["[class*=\"sidebarCol\"]", "data-pane=\"sidebar\""],
 			["[class*=\"centerCol\"]", "data-pane=\"conversation\""],
 			["[data-rightbar-col], [class*=\"detailsCol\"], [class*=\"rightbarCol\"]", "data-pane=\"details\""]
 		];
-		/** Stable hooks consumed by the responsive compat layer (never text/hash selectors). */
 		const RESPONSIVE_CSS = `
 [data-dsh-frame] { min-height: 0; }
 /* Viewport lock for installs with no active visual. The identical lock lives in
@@ -530,9 +516,7 @@ html[data-platform="darwin"] body > :is(
 				if (raf !== 0) cancelAnimationFrame(raf);
 			};
 		}
-		/** Root attribute the viewport-lock rules in RESPONSIVE_CSS are scoped to. */
 		const FRAME_LOCK_ATTRIBUTE = "data-dsh-frame-active";
-		/** One pass over the current DOM. Returns false once every stamp is already in place. */
 		function applyShims() {
 			let changed = false;
 			for (const [selector, attribute] of COLUMN_SHIMS) {
@@ -554,11 +538,6 @@ html[data-platform="darwin"] body > :is(
 			if (syncFrameLock(frame !== null)) changed = true;
 			return changed;
 		}
-		/**
-		* Mirror the shell frame's presence onto the document root.
-		* @param present - whether a stamped frame is currently in the document.
-		* @returns whether the root attribute changed.
-		*/
 		function syncFrameLock(present) {
 			const root = document.documentElement;
 			if (root === null) return false;
@@ -598,12 +577,7 @@ html[data-platform="darwin"] body > :is(
 				}
 			};
 		}
-		/** Required services: none — the shim must run before any DOM mount waits. */
 		const inject = [];
-		/**
-		* Register the shim for the page lifetime.
-		* @param ctx - client root context.
-		*/
 		function apply(ctx) {
 			ctx.effect(() => {
 				const responsiveStyle = ensureResponsiveStyle();

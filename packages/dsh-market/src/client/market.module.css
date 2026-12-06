@@ -1,9 +1,3 @@
-/** market card layout */
-/* The Store card follows the community-plugin index visual recipe: the same
- * --dsw-alias-* semantic tokens, card chrome and button states, so the market
- * reads as one family with the other settings sections and every label stays
- * legible in both the light and the dark GUI theme. The kind tabs ride the
- * family's segmented track (settings-card.module.css), spread across the card. */
 .market { display: flex; flex-direction: column; gap: 10px; }
 .tabs { display: flex; align-self: stretch; }
 .tabs > .tab { flex: 1 1 0; min-width: max-content; text-align: center; }

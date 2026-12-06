@@ -139,15 +139,6 @@ export function decideAggregateRelink(existing, currentTarget, satelliteDir, dec
   return 'replace'
 }
 
-/**
- * Whether a satellite checkout can be loaded at all: its built entry exists
- * and every runtime dependency resolves from the checkout itself. Purely
- * observational — the caller decides what to do with the verdict.
- *
- * @param {string} dir satellite checkout directory
- * @returns {{ loadable: boolean, missing: string[] }} missing names the entry
- *   file or the unresolved dependencies, for the report line.
- */
 export function satelliteLoadability(dir) {
   const pkgPath = join(dir, 'package.json')
   if (!existsSync(pkgPath)) return { loadable: false, missing: ['package.json'] }
@@ -213,7 +204,6 @@ function satifies(version, range) {
   if (v.length !== 3 || v.some((n) => Number.isNaN(n))) return false
   return range.split('||').map((s) => s.trim()).filter(Boolean).some((part) => {
     if (part.startsWith('^')) {
-      // ^1.2.3 -> [2,0,0); ^0.4.2 -> [0,5,0); ^0.0.3 -> [0,0,4)
       const base = parse(part.slice(1))
       const upper = bump(base, base[0] > 0 ? 0 : base[1] > 0 ? 1 : 2)
       return gte(v, base) && lt(v, upper)
@@ -288,7 +278,6 @@ function externalPackages() {
       externals.push({ fullName: name, dir: realDir })
       // Aggregate patch rows can come from a bundle's cordis.patch.yml. A
       // bundle-only package (dsh.bundle.patch, no importable entry) cannot be
-      // loaded by the loader itself, but the rows it inserts name its child
       // packages, so those children must also resolve from the profile root.
       const bundleManifest = JSON.parse(readFileSync(join(realDir, 'package.json'), 'utf8'))
       const bundlePatch = bundleManifest.dsh?.bundle?.patch
@@ -310,7 +299,6 @@ function externalPackages() {
   return externals
 }
 
-/** Parse package names referenced by an external bundle's patch rows. */
 export function bundlePatchChildNames(patchText) {
   const names = []
   for (const line of patchText.split(/\r?\n/)) {
@@ -365,8 +353,6 @@ function main() {
     const linkPath = join(LINK_DIR, name)
     // Windows without Developer Mode cannot create symlinks (EPERM), so this
     // machine uses directory junctions instead. Junctions require absolute
-    // targets and readlink reports the absolute target, so the keep-check
-    // compares against that same absolute value on win32.
     const WIN32 = process.platform === 'win32'
     const target = WIN32 ? dir : relative(LINK_DIR, dir) // keep links relative, like the official ones
     let existing = 'missing'
@@ -406,8 +392,6 @@ function main() {
     changed++
   }
 
-  // Report stale family links (pointing outside this repo) so the user can
-  // clean them by hand if needed.
   const stale = []
   for (const entry of readdirSync(LINK_DIR)) {
     const linkPath = join(LINK_DIR, entry)
@@ -425,7 +409,6 @@ function main() {
 
   report(changed === 0 ? 'nothing to do' : `${changed} link(s) ${DRY ? 'would be ' : ''}updated`)
 
-  // Also link the external dependencies dsh-web-all declares as bundled plugin rows
   const extPkgs = externalPackages()
   if (extPkgs.length) {
     report(`found ${extPkgs.length} external package(s) from dsh-web-all`)
@@ -479,7 +462,6 @@ function main() {
 }
 
 // Run only when invoked as the entry script, so the module can be imported
-// (e.g. by the unit tests) without touching the real profile.
 if (resolvePath(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
   main()
 }

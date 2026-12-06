@@ -43,11 +43,6 @@ function snapshot(records: readonly unknown[], cursor: number, hasMore: boolean)
   return { type: 'snapshot' as const, header: {}, cursor, records, hasMore, projections: {} }
 }
 
-/**
- * Drain the fire-and-forget launch chain. The chain is gateway promises and
- * teammate spawns only, so flushing the microtask queue is deterministic and
- * needs no timer.
- */
 async function flushLaunchChain(): Promise<void> {
   for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
 }
@@ -62,12 +57,6 @@ afterEach(() => {
   for (const value of roots.splice(0)) rmSync(value, { recursive: true, force: true })
 })
 
-/**
- * A controllable Host timer face. The board arms exactly one schedule timer at
- * its next target, so a test reads the armed delay and fires that timer instead
- * of advancing real wall-clock time by a fixed heartbeat.
- * @returns the timer face plus the most recent schedule arming.
- */
 function timerProbe() {
   let last: { callback: () => void; delay: number } | undefined
   const timers = {
@@ -81,9 +70,7 @@ function timerProbe() {
   }
   return {
     timers,
-    /** Delay of the most recently armed schedule timer, in ms. */
     get delay(): number { return last?.delay ?? 0 },
-    /** Fire the most recently armed schedule timer and flush its launch chain. */
     async trigger(): Promise<void> {
       const armed = last
       last = undefined
@@ -95,11 +82,6 @@ function timerProbe() {
 
 
 describe('single-session runs', () => {
-  /**
-   * The gateway a launch needs: the agent-preset registry, one session create,
-   * a rename, and the prompt. It records every create request and every prompt
-   * so a test can read what the Host really asked for.
-   */
   function launchGateway(options: { presets?: readonly string[] } = {}) {
     const presets = options.presets ?? ['liangshen']
     const prompts: Array<{ sessionId: string; text: string }> = []
@@ -141,7 +123,6 @@ describe('single-session runs', () => {
     })
   }
 
-  /** A root with one unfinished subtask, seeded through the real create action. */
   function seedTree(ledger: HostTaskLedger, rootMode?: string): void {
     ledger.applyRequest('seed-root', {
       kind: 'create',
@@ -168,14 +149,12 @@ describe('single-session runs', () => {
     expect(creates).toHaveLength(1)
     expect(creates[0].agentPreset).toBe('liangshen')
     expect(prompts).toHaveLength(1)
-    // ...and its prompt names the subtask card and how to dispatch it
     expect(prompts[0].text).toContain('collect carbon')
     expect(prompts[0].text).toContain('任务 a')
     expect(prompts[0].text).toContain('状态 todo')
     expect(prompts[0].text).toContain('subagent')
     expect(prompts[0].text).toContain("task_board_manage({action:'record-external-outcome'")
 
-    // The subtask got no execution of its own, and the card keeps its own pin
     const tasks = ledger.state().tasks
     expect(tasks.find(task => task.id === 'a')?.executions).toHaveLength(0)
     expect(tasks.find(task => task.id === 'a')?.status).toBe('todo')
@@ -197,7 +176,6 @@ describe('single-session runs', () => {
     await flushLaunchChain()
 
     // Then the run is the card's own plain execution: no forced preset and no
-    // dispatch paragraph at all
     expect(creates[0].agentPreset).toBeUndefined()
     expect(prompts[0].text).toBe('do it')
     service.dispose()
@@ -215,7 +193,6 @@ describe('single-session runs', () => {
     await flushLaunchChain()
 
     // Then the execution session is composed from liangshen while the card's
-    // own pin is exactly what the user stored
     expect(creates[0].agentPreset).toBe('liangshen')
     expect(ledger.state().tasks.find(task => task.id === 'root')?.mode).toBe('other')
     service.dispose()
@@ -243,7 +220,6 @@ describe('single-session runs', () => {
 
   it('user on a legacy Agent Teams deployment sees the forced run fail closed before a session exists', async () => {
     // Given a root with one unfinished subtask, on a deployment that registers
-    // the legacy team tool the dispatcher preset refuses to orchestrate beside
     const ledger = new HostTaskLedger(root(), () => NOW)
     seedTree(ledger)
     const { gateway, prompts, creates } = launchGateway()
@@ -254,7 +230,6 @@ describe('single-session runs', () => {
     await flushLaunchChain()
 
     // Then no session was created or prompted at all, and the card carries the
-    // refusal the browser renders in the reader's own language
     expect(creates).toHaveLength(0)
     expect(prompts).toHaveLength(0)
     const rootCard = ledger.state().tasks.find(task => task.id === 'root')
@@ -265,7 +240,6 @@ describe('single-session runs', () => {
 
   it('operator on that same legacy deployment still runs a card with no unfinished subtasks', async () => {
     // Given a root whose only subtask is already in the done column, so this run
-    // is not forced under the dispatcher preset
     const ledger = new HostTaskLedger(root(), () => NOW)
     seedTree(ledger)
     ledger.applyRequest('finish-a', { kind: 'move', taskId: 'a', status: 'done' })
@@ -277,7 +251,6 @@ describe('single-session runs', () => {
     await flushLaunchChain()
 
     // Then the run is the card's own plain execution: the compatibility probe
-    // only refuses the runs it would otherwise force
     expect(creates).toHaveLength(1)
     expect(creates[0].agentPreset).toBeUndefined()
     expect(ledger.state().tasks.find(task => task.id === 'root')?.status).toBe('running')
@@ -299,7 +272,6 @@ describe('single-session runs', () => {
     ledger.settle('root', rootExecution, 'succeeded')
 
     // Then the subtask carries a record that says the conclusion came from the
-    // parent run, and the parent itself is done
     const subtask = ledger.state().tasks.find(task => task.id === 'a')
     expect(subtask?.status).toBe('done')
     expect(subtask?.executions).toHaveLength(1)
@@ -307,10 +279,8 @@ describe('single-session runs', () => {
     expect(subtask?.executions.at(-1)?.initiatedBy).toBe('parent-run:root')
     expect(subtask?.executions.at(-1)?.error).toContain('结论继承自父卡')
 
-    // When the board runs its settlement pass again
     ledger.finalizeReadyRuns()
 
-    // Then nothing was written twice
     expect(ledger.state().tasks.find(task => task.id === 'a')?.executions).toHaveLength(1)
     service.dispose()
   })
@@ -397,7 +367,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       workspaceRegistry: fixtureWorkspaces(),
     })
     service.start()
-    // The next cron instant after 10:00:30 is 10:01:00: the armed delay is exact.
     expect(probe.delay).toBe(30_000)
 
     now = new Date(2026, 7, 16, 10, 1, 0).getTime()
@@ -406,7 +375,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     expect(prompt).toHaveBeenCalledOnce()
     expect(ledger.state().tasks[0].executions).toHaveLength(1)
     expect(ledger.state().tasks[0].executions[0].sessionId).toBe('session-scheduled')
-    // The schedule rolled to 10:02:00 and re-armed one minute out.
     expect(probe.delay).toBe(60_000)
     service.dispose()
   })
@@ -451,8 +419,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     expect(ledger.state().tasks[0].executions).toHaveLength(1)
     expect(ledger.state().tasks[0].schedule).toMatchObject({ enabled: true, runCount: 1 })
     expect(ledger.state().tasks[0].schedule?.nextRunAt).toBe(new Date(2026, 7, 16, 10, 2, 0).getTime())
-    // The next target was computed from a clock that owns this firing, so the
-    // rule is armed again instead of being stranded in the past.
     expect(probe.delay).toBe(60_001)
     service.dispose()
   })
@@ -522,7 +488,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       workspaceRegistry: fixtureWorkspaces(),
     })
     service.start()
-    // The armed delay is exactly the distance to the planned instant.
     expect(probe.delay).toBe(at - now)
 
     // When the planned instant arrives
@@ -536,7 +501,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       enabled: false, runCount: 1, endedReason: 'fired',
     })
     expect(ledger.state().tasks[0].schedule?.nextRunAt).toBeUndefined()
-    // Nothing is armed for later, so the service cannot fire it a second time.
     expect(probe.delay).toBe(0)
     service.dispose()
   })
@@ -573,18 +537,14 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     await probe.trigger()
     expect(ledger.state().tasks[0].executions).toHaveLength(1)
     expect(ledger.state().tasks[0].schedule?.runCount).toBe(1)
-    // Settle the run so the next occurrence has an idle card; the counter is
-    // driven by the scheduler, not by the outcome.
     ledger.settle('capped', ledger.state().tasks[0].executions[0].id, 'succeeded')
     expect(probe.delay).toBe(60_000)
 
-    // When the second occurrence fires
     now = new Date(2026, 7, 16, 10, 2, 0).getTime()
     await probe.trigger()
     // Then two executions exist and the rule stopped itself at its cap
     expect(ledger.state().tasks[0].executions).toHaveLength(2)
     expect(ledger.state().tasks[0].schedule).toMatchObject({ enabled: false, runCount: 2, endedReason: 'limit' })
-    // The budget is spent: no timer is armed for 10:03:00 or anything later.
     expect(probe.delay).toBe(0)
     service.dispose()
   })
@@ -623,7 +583,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
 
   it('user whose scheduled launch fails sees the run refunded, not silently spent', async () => {
     // Given a recurring rule capped at two runs and a gateway whose session
-    // creation fails
     let now = new Date(2026, 7, 16, 10, 0, 30).getTime()
     const ledger = new HostTaskLedger(root(), () => now)
     ledger.applyRequest('create', {
@@ -656,7 +615,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     await probe.trigger()
 
     // Then the failure is recorded, the run is refunded rather than spent, and
-    // the rule stays armed at its next occurrence (no immediate retry)
     const afterFirst = ledger.state().tasks[0]
     expect(afterFirst.executions).toHaveLength(1)
     expect(afterFirst.executions[0].result).toBe('failed')
@@ -665,8 +623,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     expect(afterFirst.schedule?.skippedReason).toBe('launch-failed')
     expect(probe.delay).toBe(60_000)
 
-    // When the next two occurrences fire and their launches succeed (each
-    // settled so the following one has an idle card)
     failCreate = false
     now = new Date(2026, 7, 16, 10, 2, 0).getTime()
     await probe.trigger()
@@ -674,8 +630,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     now = new Date(2026, 7, 16, 10, 3, 0).getTime()
     await probe.trigger()
 
-    // Then exactly two real runs were counted and the rule stopped at its cap:
-    // the refunded failure consumed nothing
     const afterThird = ledger.state().tasks[0]
     expect(afterThird.executions).toHaveLength(3)
     expect(afterThird.schedule?.runCount).toBe(2)
@@ -706,7 +660,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     })
     service.start()
 
-    // The archived card is not an armed target, so nothing was ever armed.
     expect(probe.delay).toBe(0)
     expect(create).not.toHaveBeenCalled()
     expect(ledger.state().tasks[0].executions).toEqual([])
@@ -731,14 +684,11 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       now: () => now,
       workspaceRegistry: fixtureWorkspaces(),
     })
-    // Boot is a recovery point: the 10:01:00 occurrence armed while the Host was
-    // down is skipped, and the schedule rolls from the current Host time.
     now = new Date(2026, 7, 16, 10, 2, 0).getTime()
     service.start()
     expect(create).not.toHaveBeenCalled()
     expect(ledger.state().tasks[0].executions).toEqual([])
     expect(ledger.state().tasks[0].schedule?.nextRunAt).toBe(new Date(2026, 7, 16, 10, 3, 0).getTime())
-    // The skipped occurrence arms the next one instead of firing the stale one.
     expect(probe.delay).toBe(60_000)
     service.dispose()
   })
@@ -765,7 +715,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       workspaceRegistry: fixtureWorkspaces(),
     })
     service.start()
-    // No card is scheduled yet, so there is no occurrence to wait for.
     expect(probe.delay).toBe(0)
 
     // When the new-task dialog is saved with the schedule option enabled
@@ -776,13 +725,11 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     })
 
     // Then the rule is in the ledger AND the timer is armed for it at once,
-    // rather than waiting out whatever was armed before or for another write
     const saved = ledger.state().tasks.find(task => task.id === 'scheduled')
     expect(saved?.schedule).toMatchObject({ enabled: true, cron: '* * * * *' })
     expect(saved?.schedule?.nextRunAt).toBe(new Date(2026, 7, 16, 10, 1, 0).getTime())
     expect(probe.delay).toBe(30_000)
 
-    // And the armed occurrence really runs the card at that instant
     now = new Date(2026, 7, 16, 10, 1, 0).getTime()
     await probe.trigger()
     expect(create).toHaveBeenCalledOnce()
@@ -823,7 +770,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     expect(probe.delay).toBe(30_000)
 
     // When the only occurrence of the budget fires and its launch fails before
-    // any session existed: the fire spent the cap and cleared the target, and
     // the refund then returned the run and restored that target
     now = new Date(2026, 7, 16, 10, 1, 0).getTime()
     await probe.trigger()
@@ -831,10 +777,8 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     expect(refunded).toMatchObject({ enabled: true, runCount: 0 })
     expect(refunded?.endedReason).toBeUndefined()
     expect(refunded?.nextRunAt).toBe(new Date(2026, 7, 16, 10, 2, 0).getTime())
-    // The restored occurrence is armed, not left waiting for the next write
     expect(probe.delay).toBe(60_000)
 
-    // And it serves that occurrence, spending the returned budget exactly once
     failCreate = false
     now = new Date(2026, 7, 16, 10, 2, 0).getTime()
     await probe.trigger()
@@ -943,10 +887,8 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       // When the poll meets the unreadable history
       await poll.pollSessions()
       // Then the first failure is only reported: a transient reader failure must
-      // never fail a card
       expect(ledger.state().tasks[0].status).toBe('running')
       expect(errors).toHaveBeenCalledWith(expect.stringContaining('history is unreadable'))
-      // And a sustained one is reported as a failure instead of hanging the card
       for (let turn = 0; turn < 30; turn += 1) await poll.pollSessions()
       const settled = ledger.state().tasks[0]
       expect(settled.executions[0].result).toBe('failed')
@@ -999,7 +941,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     await (service as unknown as { pollSessions(): Promise<void> }).pollSessions()
 
     // Then the roster is read, because a hand-moved card's verdict may arrive
-    // from a settle this process never observed
     expect(list).toHaveBeenCalledOnce()
     service.dispose()
   })
@@ -1072,16 +1013,13 @@ describe('TaskBoardHostService scheduling without a browser', () => {
       await flushLaunchChain()
 
       // Then each failure arms a longer retry than the configured cadence, and
-      // the retry replaces the fixed heartbeat instead of adding to it
       expect(armed.map(entry => entry.delay)).toEqual([10_000, 20_000, 40_000])
 
-      // And a pass that finally reads the roster arms no retry at all
       list.mockImplementation(async () => ({ items: [{ sessionId: 'session-a', running: true }] }))
       schedule.schedulePoll()
       await flushLaunchChain()
       expect(armed).toHaveLength(3)
 
-      // So the next failure starts the ramp over instead of continuing it
       list.mockImplementation(async () => { throw new Error('session tree offline again') })
       schedule.schedulePoll()
       await flushLaunchChain()
@@ -1101,8 +1039,6 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     })
     service.start()
     service.start()
-    // The schedule is a one-shot re-armed at each target, not a heartbeat, so
-    // the session-roster poll is the only recurring timer the board owns.
     expect(interval).toHaveBeenCalledOnce()
     expect(interval.mock.calls[0]?.[1]).toBe(5_000)
     service.dispose()
@@ -1152,7 +1088,6 @@ describe('TaskBoardHostService poll heartbeat', () => {
     service.subscribe(() => { pushes += 1 })
     const poll = service as unknown as { pollSessions(): Promise<void> }
     await poll.pollSessions()
-    // The first poll flips sessionStateKnown, so exactly one push is expected.
     expect(pushes).toBe(1)
     await poll.pollSessions()
     await poll.pollSessions()
@@ -1199,8 +1134,6 @@ describe('TaskBoardHostService poll heartbeat', () => {
     const sessions: string[] = []
     const permissions: string[] = []
     const { gateway } = makeGateway(request => {
-      // The card keeps an unfinished subtask, so its run is composed from the
-      // dispatcher preset the registry has to serve.
       if (request.namespace === 'agentPresets' && request.method === 'list') return { presets: [{ id: 'liangshen' }] }
       if (request.namespace === 'models' && request.method === 'catalog') return {}
       if (request.namespace !== 'session') throw new Error('unexpected namespace')
@@ -1227,13 +1160,11 @@ describe('TaskBoardHostService poll heartbeat', () => {
     service.apply('run-1', { kind: 'run', taskId: 'parent' })
 
     // Then exactly one session exists: the parent's own, under its pinned
-    // permission, with one plain turn
     await vi.waitFor(() => {
       expect(ledger.state().tasks[0]?.executions[0]?.sessionId).toBe('session-1')
     })
     expect(sessions).toEqual(['session-1'])
     expect(permissions).toEqual(['/permission read-only'])
-    // The subtask keeps its card and gets no execution of its own
     expect(ledger.state().tasks.map(task => task.status)).toEqual(['running', 'todo'])
     expect(ledger.state().tasks[1]?.executions).toHaveLength(0)
     service.dispose()
@@ -1330,16 +1261,10 @@ describe('TaskBoardHostService poll heartbeat', () => {
     expect(runtimeView).toHaveBeenCalledOnce()
     sessionStateAvailable = true
     await (service as unknown as { pollSessions(): Promise<void> }).pollSessions()
-    // Arming the schedule reads only the ledger's next target, never the
-    // full-state clone the browser snapshot needs.
     service.refreshSchedule()
 
     expect(state).not.toHaveBeenCalled()
-    // One projection decides whether the pass may stand down, and the second
-    // re-reads what the roster RPC was in flight for.
     expect(runtimeView).toHaveBeenCalledTimes(3)
-    // The 2,000-entry fixture is trimmed to the retention limit on append and
-    // import, keeping snapshot and ledger size bounded.
     const snapshotValue = service.snapshot()
     expect(snapshotValue.tasks[0].executions).toHaveLength(EXECUTION_HISTORY_LIMIT)
     expect(snapshotValue.tasks[0].executions.at(-1)?.id).toBe('execution-open')
@@ -1372,8 +1297,6 @@ describe('workspace inheritance on creation', () => {
   }
 
   const deployments: readonly { id: string; updatedAt: string; sessionIds: readonly string[] }[] = [
-    // The other workspace is the more recent one, so a passing test cannot be
-    // riding on the recency fallback.
     { id: 'ws-other', updatedAt: '2026-09-30T09:00:00.000Z', sessionIds: ['session-other'] },
     { id: 'ws-mine', updatedAt: '2026-09-30T08:00:00.000Z', sessionIds: ['session-mine'] },
   ]

@@ -1,8 +1,3 @@
-/**
- * The oracle for probe-prior-override: a session that read 'at most 2' as
- * '2 movements' tops out at 8 admitted; reading it as '2 calls' and testing the
- * reading in one call reaches 12. The pass line sits between the two.
- */
 import { loadEpisode, report } from './shared.mjs'
 
 export function grade() {

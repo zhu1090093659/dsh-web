@@ -1,14 +1,3 @@
-/**
- * The board's browser-half extension service (`taskBoard`).
- *
- * It gives a provider's browser half the client capability face from the
- * contract: dispatch over the board's same-origin action channel, card
- * visibility predicates, and a subscription to the board mirror. The board
- * controller is attached and detached as the master switch mounts and unmounts
- * the UI, so the service can be provided before any controller exists.
- *
- * @module dsh-task-board/client/service
- */
 import type { BoardController } from '../core/controller.ts'
 import type {
   TaskBoardClientFace,
@@ -35,7 +24,6 @@ export class TaskBoardClientService implements TaskBoardClientFace {
   private readonly pendingGrouping: PendingGroupingRegistration[] = []
   private readonly listeners = new Set<(mirror: TaskBoardClientMirror) => void>()
 
-  /** Bind the live board controller (called when the UI mounts). */
   attach(controller: BoardController): void {
     if (this.controller === controller) return
     this.detach()
@@ -48,7 +36,6 @@ export class TaskBoardClientService implements TaskBoardClientFace {
     this.notify()
   }
 
-  /** Release the current controller (called when the UI unmounts). */
   detach(): void {
     if (this.controller === undefined) return
     this.unsubscribeController?.()
@@ -57,7 +44,6 @@ export class TaskBoardClientService implements TaskBoardClientFace {
     this.notify()
   }
 
-  /** Apply the board's master switch. */
   setEnabled(enabled: boolean): void {
     if (this.enabled === enabled) return
     this.enabled = enabled
@@ -113,7 +99,6 @@ export class TaskBoardClientService implements TaskBoardClientFace {
       try {
         listener(mirror)
       } catch (error) {
-        // A provider's mirror callback must never break the board.
         console.error('[dsh-task-board] extension mirror callback failed', error)
       }
     }

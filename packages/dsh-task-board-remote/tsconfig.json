@@ -1,7 +1,4 @@
 {
-  // Self-contained compiler settings for a host-only package: the host half runs
-  // in the dsh process, and every type resolves from the @deepseek-ai/* npm SDK
-  // packages declared in devDependencies, never from a DSH source checkout.
   "compilerOptions": {
     "target": "ES2024",
     "module": "ESNext",

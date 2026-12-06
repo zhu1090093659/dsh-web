@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * A typed field inside a settings card reaches the card's own apply without
- * its plugin wiring keys: Enter writes the draft now, Escape puts the stored
- * value back, and leaving the field writes it as well.
- */
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PluginSettingsCard, ValueField } from '../src/client/PluginSettingsCard.tsx'
@@ -12,10 +7,6 @@ import { mount, setupCardEnvironment, shellProps, teardownCardEnvironment } from
 beforeEach(setupCardEnvironment)
 afterEach(teardownCardEnvironment)
 
-/**
- * Mount an open card holding one typed field, recording what the card is asked to do.
- * @returns the field's input and the record of commits and reverts.
- */
 function typedField() {
   const calls: string[] = []
   const container = mount(
@@ -45,7 +36,6 @@ function typedField() {
   return { input, calls }
 }
 
-/** Press one key on the input as the browser delivers it. */
 function press(input: HTMLInputElement, key: string): void {
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })) })
 }
@@ -122,7 +112,6 @@ describe('settings card bounded number field', () => {
     if (!(slider instanceof HTMLInputElement)) throw new Error('the coarse slider did not render')
 
     // When the operator drags the thumb to 120 and lets go (this jsdom has no
-    // PointerEvent; React dispatches on the event name alone)
     act(() => { slider.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(slider, '120')

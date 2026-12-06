@@ -1,9 +1,3 @@
-/**
- * Unit tests for the duplicate-mount guard: the pure newly-added computation,
- * the before-state row-mount collection (including the disabled-override
- * nuance), and the strip decision. Job-level coverage lives in
- * gateway-jobs.spec.ts.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +10,6 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A temp profile whose dependencies carry the given bundle patch texts. */
 function profileWith(depPatches: Record<string, string>, patchText = '[]\n'): { facts: ProfileFacts; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-guard-'))
   const profileDir = join(dir, 'profiles', 'web')
@@ -47,7 +40,6 @@ describe('newlyAddedBundles', () => {
   })
 })
 
-/** Write one installed package's manifest. */
 function writePackageManifest(facts: ProfileFacts, name: string, manifest: Record<string, unknown>): void {
   const moduleDir = join(facts.profileDir, 'node_modules', ...name.split('/'))
   mkdirSync(moduleDir, { recursive: true })
@@ -57,7 +49,6 @@ function writePackageManifest(facts: ProfileFacts, name: string, manifest: Recor
 describe('declaresBundle', () => {
   it('operator: reads which installed dependencies declare a bundle patch', async () => {
     // Given a bundle-declaring aggregate, a plain native dependency, and a
-    // dependency whose manifest is not on disk
     const { facts } = profileWith({})
     writePackageManifest(facts, '@linxin666/dsh-web-all', { name: '@linxin666/dsh-web-all', dsh: { bundle: { patch: './cordis.patch.yml' } } })
     writePackageManifest(facts, 'cpu-features', { name: 'cpu-features' })

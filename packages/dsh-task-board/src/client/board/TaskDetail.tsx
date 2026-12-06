@@ -1,9 +1,3 @@
-/**
- * Task detail: the full view of one task — content, prompt, execution
- * history — and the only place execution can be triggered. Also offers
- * delete (with confirmation), manual status moves, and a jump to the
- * execution's session transcript.
- */
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { BoardController, ControllerSnapshot } from '../../core/controller.ts'
 import type { TaskBoardExtensionActionRequest, TaskBoardExtensionDispatch } from '../../core/extension.ts'
@@ -33,9 +27,7 @@ import { STATUS_KEY } from './status-key.ts'
 import { ClampedMarkdown } from './ClampedMarkdown.tsx'
 import { EXECUTION_RESULT_KEY, ExecutionLog } from './ExecutionLog.tsx'
 
-/** One choice of a compact action menu. */
 interface ActionMenuItem {
-  /** Stable identity of the choice (the status id, or an action name). */
   key: string
   label: string
   disabled: boolean
@@ -43,13 +35,6 @@ interface ActionMenuItem {
   onSelect: () => void
 }
 
-/**
- * A compact action menu: one trigger on the panel's control track, the choices
- * only while it is open, Escape or an outside press to close, and focus back on
- * the trigger afterwards. The panel's dialog owns Escape on `document` in the
- * capture phase, so the menu answers from the window leg of the same event —
- * otherwise the press would close the whole detail view under the menu.
- */
 function ActionMenu({ label, items, disabled }: {
   label: string
   items: readonly ActionMenuItem[]
@@ -61,7 +46,6 @@ function ActionMenu({ label, items, disabled }: {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const menuId = useId()
 
-  /** Close the menu; a keyboard user gets the trigger back instead of the document body. */
   const close = useCallback((restoreFocus: boolean): void => {
     setOpen(false)
     if (restoreFocus) triggerRef.current?.focus()
@@ -88,8 +72,6 @@ function ActionMenu({ label, items, disabled }: {
     }
   }, [open])
 
-  // Focus lands on the first usable choice, so the menu is usable without a
-  // mouse and Tab never has to walk the panel behind it.
   useEffect(() => {
     if (!open) return
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus()
@@ -131,27 +113,9 @@ function ActionMenu({ label, items, disabled }: {
   )
 }
 
-/**
- * One folded region of the detail panel.
- *
- * It reuses the task form's region contract verbatim — `.formSection`, the
- * chevron drawn from borders, the one-line summary, `data-open`, the
- * `data-dsh-part="form-section"` part the semantic-attribute contract already
- * owns — and adds the two things a panel fold needs that a dialog region does
- * not: an `aria-controls` target and a paired exit leg (`usePresence` keeps the
- * body mounted until the close has run). The panel cannot reach into the form
- * module to extend its copy, so the shape is mirrored here rather than forked
- * into a third disclosure style.
- */
 function FoldSection({ title, summary, hint, children }: {
   title: string
-  /** One-line echo of what the folded region holds, shown while it is closed. */
   summary: string
-  /**
-   * The whole line, tooltip only. The row drops whatever does not fit, so what
-   * the summary had to give up — a rule's cron expression, a one-shot's instant
-   * — stays one hover away instead of being lost with the ellipsis.
-   */
   hint?: string
   children: ReactNode
 }) {
@@ -160,8 +124,6 @@ function FoldSection({ title, summary, hint, children }: {
   const panelId = useId()
   const headerRef = useRef<HTMLButtonElement | null>(null)
   const fullLine = hint ?? summary
-  // Collapsing a region whose body holds the focus hands the focus back to the
-  // region row instead of dropping it on the document body.
   const toggle = (): void => {
     if (open) {
       const body = panelId === '' ? null : document.getElementById(panelId)
@@ -193,12 +155,10 @@ function FoldSection({ title, summary, hint, children }: {
   )
 }
 
-/** The execution-target editor: workspace / mode / permission pickers. */
 function ExecutionSettingsSection({ controller, task, pending, executionOptions }: {
   controller: BoardController
   task: TaskRecord
   pending: boolean
-  /** Picker option sets, owned by the detail overlay's snapshot. */
   executionOptions: ControllerSnapshot['executionOptions']
 }) {
   const options = executionOptions
@@ -214,7 +174,6 @@ function ExecutionSettingsSection({ controller, task, pending, executionOptions 
   const workspaceKnown = workspaceId === '' || options.workspaces.some(item => item.workspaceId === workspaceId)
   const modeKnown = mode === '' || options.presets.some(item => item.id === mode)
   const modelKnown = model === '' || models.some(item => item.id === model)
-  // One line for the closed fold: which switches are on.
   const advancedOn: string[] = []
   if (task.reuseSession === true) advancedOn.push(t('detail.settings.summary.reuseSession'))
   const advancedSummary = advancedOn.length === 0 ? t('detail.settings.summary.none') : advancedOn.join(' · ')
@@ -277,12 +236,6 @@ function ExecutionSettingsSection({ controller, task, pending, executionOptions 
           value={model}
           disabled={pending}
           onChange={event => {
-            // The effort is part of this pin: switching to a model that cannot
-            // honor the stored level clears it in the same action instead of
-            // leaving a value the next run would have to reject. The empty
-            // string carries a clear across the JSON transport, where an
-            // `undefined` value would lose the key entirely; the ledger
-            // normalizes blank targets back to "pinned nothing".
             const next = event.target.value
             const effort = reconcileReasoningEffort(models, next, reasoningEffort)
             controller.updateTask(task.id, {
@@ -321,16 +274,9 @@ function ExecutionSettingsSection({ controller, task, pending, executionOptions 
   )
 }
 
-/**
- * The scheduled-runs editor. A one-shot has one planned instant; a recurring
- * rule has a cron expression, an optional run cap, and a zone. The editor
- * shows the rule's own state (next target, run counter, stop/skip record) and
- * can cancel a future plan.
- */
 function ScheduleSection({ controller, task, pending }: { controller: BoardController; task: TaskRecord; pending: boolean }) {
   const schedule = task.schedule
   const hostTimeZone = controller.getSnapshot().host?.scheduler.timeZone
-  // The rule's own zone; '' means "follow the Host zone" (no stored zone).
   const [zone, setZone] = useState<string>(schedule?.timeZone ?? '')
   const [mode, setMode] = useState<ScheduleMode>(schedule?.mode ?? 'cron')
   const [cron, setCron] = useState(schedule?.cron ?? '0 9 * * *')
@@ -343,13 +289,8 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
   const [nextRunAt, setNextRunAt] = useState<number | undefined>(schedule?.nextRunAt)
   const [lastTriggeredAt, setLastTriggeredAt] = useState<number | undefined>(schedule?.lastTriggeredAt)
   const [error, setError] = useState<string | undefined>(undefined)
-  // One clock reading per render pass, so the absolute and relative halves of
-  // the label always describe the same instant.
   const now = Date.now()
 
-  // Keep the editor in sync when the task record changes underneath (the
-  // schedule rolls forward as runs trigger, ends at its budget, or is edited
-  // elsewhere).
   useEffect(() => {
     setMode(schedule?.mode ?? 'cron')
     setCron(schedule?.cron ?? '0 9 * * *')
@@ -365,7 +306,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     setError(undefined)
   }, [task.id, hostTimeZone, schedule?.mode, schedule?.enabled, schedule?.cron, schedule?.at, schedule?.timeZone, schedule?.nextRunAt, schedule?.lastTriggeredAt, schedule?.maxRuns])
 
-  /** Validate + persist the current cron text (Enter or blur). */
   const saveCron = (value: string): void => {
     const trimmed = value.trim()
     setCron(trimmed)
@@ -377,7 +317,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { mode: 'cron', cron: trimmed })
   }
 
-  /** Validate + persist the one-shot's planned instant. */
   const saveAt = (value: string): void => {
     setAtText(value)
     const at = parseZonedInput(value, effectiveZone)
@@ -389,7 +328,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { mode: 'once', at })
   }
 
-  /** Switch the kind of plan, persisting a usable target for the new kind. */
   const changeMode = (next: ScheduleMode): void => {
     if (next === 'once') {
       const at = parseZonedInput(atText, effectiveZone)
@@ -412,12 +350,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { mode: 'cron', cron: trimmed })
   }
 
-  /**
-   * Change the rule's zone. `''` clears the stored zone, which is how a user
-   * returns a rule to following the Host zone. A one-shot's instant is
-   * absolute, so only its rendered wall clock follows the new zone; a cron
-   * rule's wall clock itself moves with the zone.
-   */
   const changeZone = (value: string): void => {
     setZone(value)
     setError(undefined)
@@ -429,7 +361,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { timeZone: value === '' ? null : value })
   }
 
-  /** Change the recurring rule's run cap (unlimited, a preset, or a custom value). */
   const applyMaxRuns = (choice: string): void => {
     setMaxRunsChoice(choice)
     setError(undefined)
@@ -444,7 +375,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { maxRuns: Number(choice) })
   }
 
-  /** Persist a custom run cap; a non-positive or fractional value is refused. */
   const saveCustomMaxRuns = (value: string): void => {
     setMaxRunsText(value)
     const parsed = Number(value.trim())
@@ -456,7 +386,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { maxRuns: parsed })
   }
 
-  /** Arm/disarm the schedule (arming first persists the edited plan). */
   const toggleEnabled = (next: boolean): void => {
     if (next && mode === 'once') {
       const at = parseZonedInput(atText, effectiveZone)
@@ -482,7 +411,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     if (submitted && !controller.isHostBacked()) setEnabled(next)
   }
 
-  /** Drop every future trigger without touching the card's execution history. */
   const cancelSchedule = (): void => {
     setError(undefined)
     const submitted = controller.setSchedule(task.id, { enabled: false })
@@ -497,8 +425,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
     controller.setSchedule(task.id, { mode: 'cron', cron: preset })
   }
 
-  // The zone the rule's wall clock is actually read in: its own when set,
-  // otherwise the Host zone. The preview must use the same one the Host will.
   const effectiveZone = zone === '' ? hostTimeZone : zone
   const nextLabel = !enabled || nextRunAt === undefined
     ? t('detail.schedule.notScheduled')
@@ -506,23 +432,14 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
       ? t('detail.schedule.dueSoon')
       : nextRunLabel(nextRunAt, effectiveZone, formatHostTimestamp, now)
   const lastLabel = lastTriggeredAt === undefined ? '—' : formatHostTimestamp(lastTriggeredAt, effectiveZone)
-  // The rule's own stored zone rides the list even when this runtime's
-  // inventory does not carry it, so opening the editor cannot rewrite it.
   const zones = zoneChoices(hostTimeZone, schedule?.timeZone)
-  // The ledger's own view of the budget and stop record: derived here rather
-  // than tracked in local state, so the display cannot drift from the Host.
   const budget = schedule === undefined ? undefined : budgetLabel(schedule)
   const ended = schedule === undefined ? undefined : endedLabel(schedule)
   const skipped = schedule === undefined ? undefined : skippedLabel(schedule)
-  // One line for the closed fold: whether the rule is armed, what it will do,
-  // and when — or, when it already finished or was skipped, the ledger's own
-  // reason. The editor itself is unchanged inside the fold.
   const plannedAt = mode === 'once' ? parseZonedInput(atText, effectiveZone) : undefined
   const planLabel = mode === 'once'
     ? t('detail.schedule.summary.planOnce', { time: plannedAt === undefined ? '—' : formatHostTimestamp(plannedAt, effectiveZone) })
     : t('detail.schedule.summary.planCron', { cron: cron.trim() === '' ? '—' : cron.trim() })
-  // The row itself carries only the next instant; the rule that produced it is
-  // the fold's tooltip, so a narrow panel clips the row without losing the rule.
   const scheduleHint = enabled && ended === undefined
     ? t('detail.schedule.summary.onFull', { plan: planLabel, next: nextLabel })
     : undefined
@@ -632,8 +549,7 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
           )}
         </>
       )}
-      {/* A list is used instead of a free-text field so only zones the Host can
-          also resolve are offered; the Host zone entry clears the stored value. */}
+      {}
       <label className={css.scheduleZone}>
         <span>{t('detail.schedule.timeZone')}</span>
         <select
@@ -666,14 +582,6 @@ function ScheduleSection({ controller, task, pending }: { controller: BoardContr
   )
 }
 
-/**
- * The read-only note under the subtask list. A card with unfinished descendants
- * runs as ONE session — that card's own — which reads the subtasks and hands
- * them off in dependency order, so the note states what the run does instead of
- * promising a session per member. It counts the same members the run hands off
- * (`joinsCascadeRun` leaves a finished subtask alone, and an archived card never
- * runs at all), and stays a sentence: nothing here is a card field.
- */
 function subtaskDispatchNote(task: TaskRecord, tasks: readonly TaskRecord[], maxSubtaskDepth: number): string {
   const pending = descendantTasks(tasks, task.id, maxSubtaskDepth)
     .filter(descendant => descendant.archivedAt === undefined && joinsCascadeRun(descendant, task.id))
@@ -682,17 +590,11 @@ function subtaskDispatchNote(task: TaskRecord, tasks: readonly TaskRecord[], max
     : t('detail.subtasks.runHintSettled')
 }
 
-/**
- * The subtask block: the parent link, the direct subtasks with their status,
- * and the actions that grow or prune the tree. Every gate here mirrors the
- * Host lineage gate for affordance only; the Host re-checks the action.
- */
 function SubtaskSection({ controller, task, pending, archived, snapshot }: {
   controller: BoardController
   task: TaskRecord
   pending: boolean
   archived: boolean
-  /** Detail-overlay snapshot; the overlay already re-renders on every notify. */
   snapshot: ControllerSnapshot
 }) {
   const [showAdd, setShowAdd] = useState(false)
@@ -703,7 +605,6 @@ function SubtaskSection({ controller, task, pending, archived, snapshot }: {
   const parent = task.parentId === undefined ? undefined : tasks.find(candidate => candidate.id === task.parentId)
   const children = directSubtasks(tasks, task.id)
   const limit = snapshot.host?.maxSubtaskDepth ?? DEFAULT_SUBTASK_DEPTH
-  // A new subtask is a leaf, so it fits whenever one more level is allowed.
   const canAddChild = taskDepth(tasks, task.id) + 1 <= limit
   const editable = !archived && !pending
   return (
@@ -780,17 +681,14 @@ function SubtaskSection({ controller, task, pending, archived, snapshot }: {
 }
 
 
-/** Task detail overlay. */
 export function TaskDetail({ controller, task, phase = 'open' }: { controller: BoardController; task: TaskRecord; phase?: OverlayPhase }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [showEditTags, setShowEditTags] = useState(false)
   const [showDuplicate, setShowDuplicate] = useState(false)
 
-  // Keep the overlay in sync if the task record changes underneath.
   const [latest, setLatest] = useState(task)
   useEffect(() => { setLatest(task) }, [task])
-  // A re-used overlay instance must not carry an edit session across tasks.
   useEffect(() => {
     setShowEdit(false)
     setShowEditTags(false)
@@ -824,8 +722,6 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
   const editPresence = usePresence(editOpen)
   const tagsPresence = usePresence(tagsOpen)
   const duplicatePresence = usePresence(duplicateOpen)
-  // The closed history echoes its own ledger: how many runs, and what the latest
-  // one was and when — the panel then never repeats that per row.
   const latestExecution = current.executions[current.executions.length - 1]
   const historySummary = latestExecution === undefined
     ? t('detail.noExecution')
@@ -836,15 +732,10 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
         ? t('detail.result.running')
         : t(EXECUTION_RESULT_KEY[latestExecution.result]),
     })
-  // Secondary actions leave the footer so it holds exactly three controls on
-  // one primary-to-destructive track; they stay one press away in the header.
   const headerActions: ActionMenuItem[] = []
   if (!archived) {
     headerActions.push({
       key: 'duplicate',
-      // Label keys on execution history, not editability: an executed card
-      // keeps the「duplicate-and-edit」wording even though its content is now
-      // directly editable between runs.
       label: current.executions.length === 0 ? t('detail.duplicate') : t('detail.duplicateAndEdit'),
       disabled: pending,
       onSelect: () => { setShowDuplicate(true) },
@@ -903,10 +794,7 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
             </div>
           )}
 
-          {/* Two columns on a wide panel: what the card says on the left, what
-              the board does with it on the right. Both columns open on the same
-              baseline and share the 8px spacing rhythm; under 1024px the grid
-              collapses to the single reading column. */}
+          {}
           <div className={css.detailColumns} data-detail-layout="columns">
             <div className={css.detailColumn} data-detail-column="content">
               <section className={css.detailSection}>
@@ -995,8 +883,6 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
                   <p className={css.detailText}><strong>{t('detail.handover.references')}</strong></p>
                   <ul className={css.referenceList}>
                     {current.handover.references.map((reference, index) => (
-                      // References are free text from the freeze block, so the same
-                      // string can appear twice; the index keeps the key unique (#1492).
                       <li key={`${reference}-${index}`} className={css.referenceRow}><code>{reference}</code></li>
                     ))}
                   </ul>

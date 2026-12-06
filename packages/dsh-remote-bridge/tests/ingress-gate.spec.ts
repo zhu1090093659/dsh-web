@@ -1,12 +1,6 @@
 /**
- * The ingress gate against real sockets: a local HTTP server stands in for the
- * host's protocol listener, and every assertion is about what that stand-in did
- * or did not see.
- *
- * The four paths this file covers are the whole contract: one admitted upgrade
- * (forwarded, Host rewritten to the loopback authority), one upgrade outside
- * the whitelist (refused, never dialed), one plain request (refused even on the
- * whitelisted path, never dialed), and the predicate that decides between them.
+ * Real sockets pin both halves of the gate: only whitelisted upgrades are
+ * dialed, and the upstream sees the loopback authority as Host.
  */
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -23,10 +17,8 @@ import {
 } from '../src/host/ingress-gate.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-/** The public origin a phone would dial through the tunnel. */
 const PUBLIC_HOST = 'abcd1234abcd1234.dsh-market.com'
 
-/** One request the upstream stand-in received. */
 interface UpstreamCall {
   url: string
   host: string
@@ -39,7 +31,6 @@ interface UpstreamStandIn {
   close(): Promise<void>
 }
 
-/** The host's protocol listener: records, answers 101, and echoes one frame. */
 async function startUpstream(): Promise<UpstreamStandIn> {
   const calls: UpstreamCall[] = []
   const openSockets: import('node:net').Socket[] = []
@@ -69,11 +60,10 @@ async function startUpstream(): Promise<UpstreamStandIn> {
 
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
-  // Newest first: a socket is closed before the listener it was opened on.
+  // Close sockets before the listeners they were opened on.
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** One gate in front of the upstream stand-in. */
 async function startGate(upstream: UpstreamStandIn) {
   const gate = createIngressGate({ upstreamHost: '127.0.0.1', upstreamPort: upstream.port })
   cleanups.push(() => { gate.stop() })
@@ -81,7 +71,6 @@ async function startGate(upstream: UpstreamStandIn) {
   return { gate, port }
 }
 
-/** Dial one upgrade through the gate and report the status line it answered. */
 function upgradeThrough(port: number, path: string): Promise<{ status: number; socket: import('node:net').Socket }> {
   const key = createHash('sha1').update(String(Math.random())).digest('base64')
   return new Promise((resolve) => {
@@ -110,7 +99,6 @@ function upgradeThrough(port: number, path: string): Promise<{ status: number; s
   })
 }
 
-/** One raw request over a plain socket, for the refusal the client cannot parse. */
 async function rawRequest(port: number, text: string): Promise<string> {
   const socket = connect({ host: '127.0.0.1', port })
   cleanups.push(() => { socket.destroy() })
@@ -145,7 +133,6 @@ describe('the gate forwards exactly one upgrade path', () => {
 
     // When its port is read and a loopback client dials it
     // Then it took a real port on the loopback address and nothing else: the
-    // constant is the bind, and a loopback client reaches it
     expect(INGRESS_BIND_HOST).toBe('127.0.0.1')
     expect(port).toBeGreaterThan(0)
     const socket = connect({ host: INGRESS_BIND_HOST, port })
@@ -164,8 +151,6 @@ describe('the gate forwards exactly one upgrade path', () => {
     const answer = await upgradeThrough(port, '/ios/v1?token=abc')
 
     // Then the gate dialed the upstream and handed it the loopback authority as
-    // Host -- not the public origin the phone dialed -- while the path and its
-    // query travelled untouched
     expect(answer.status).toBe(101)
     expect(upstream.calls.length).toBe(1)
     expect(upstream.calls[0].url).toBe('/ios/v1?token=abc')
@@ -204,7 +189,6 @@ describe('the gate forwards exactly one upgrade path', () => {
     })
 
     // Then it is answered 404 by the gate: only the upgrade crosses this hop,
-    // so there is no request shape in which it dials the upstream
     expect(status).toBe(404)
     expect(upstream.calls).toEqual([])
   })

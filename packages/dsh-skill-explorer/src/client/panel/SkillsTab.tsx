@@ -25,52 +25,41 @@ import { selectGroups, type SkillListFilter, type SkillMark, type SkillStatus } 
 import type { SkillDraft } from './controller.ts'
 import css from './panel.module.css'
 
-/** The mark facets, in the order the filter bar lists them. */
 const MARK_FACETS: readonly SkillMark[] = ['provider-file', 'no-file', 'linked']
 
-/** The enabled/disabled facets, in the order the filter bar lists them. */
 const STATUS_FACETS: readonly SkillStatus[] = ['all', 'enabled', 'disabled']
 
-/** Localized provider label with fallback to the raw provider id. */
 function providerLabel(provider: string): string {
   const key = `provider.${provider}` as keyof typeof zh
   return key in zh ? tt(key) : provider
 }
 
-/** Localized source-group title, falling back to the host's own copy. */
 function groupTitle(group: GroupPayload): string {
   const key = `group.${group.key}` as keyof typeof zh
   return key in zh ? tt(key) : group.title
 }
 
-/** Localized source-group hint, falling back to the host's own copy. */
 function groupHintOf(group: GroupPayload): string {
   const key = `groupHint.${group.key}` as keyof typeof zh
   return key in zh ? tt(key) : group.hint
 }
 
-/** The browser's localStorage, or undefined when this context refuses it. */
 function listStorage(): StorageLike | undefined {
   try {
     return typeof localStorage === 'undefined' ? undefined : localStorage
   } catch {
-    // A sandboxed frame throws on the accessor itself; the tab still works,
-    // it just does not remember the view between visits.
     return undefined
   }
 }
 
-/** Whether any facet narrows the list (the source/status/mark facets only). */
 function hasActiveFacets(prefs: ListViewPrefs): boolean {
   return prefs.levels.length > 0 || prefs.status !== 'all' || prefs.marks.length > 0
 }
 
-/** How many facet selections are active, for the toolbar badge. */
 function activeFacetCount(prefs: ListViewPrefs): number {
   return prefs.levels.length + (prefs.status === 'all' ? 0 : 1) + prefs.marks.length
 }
 
-/** The name a duplicate starts from; the user can change it before creating. */
 function duplicateSkillName(name: string): string {
   return `${name}-copy`
 }
@@ -110,7 +99,6 @@ function localFileHint(skill: SkillEntry): string {
   return skill.fileState === 'provider-file' ? tt('list.providerFileHint') : tt('list.noFileHint')
 }
 
-/** Marks shown next to a skill (model/user invocable). */
 function invokableMarks(skill: SkillEntry): string {
   const marks: string[] = []
   if (skill.modelInvocable) marks.push(tt('list.mark.model'))
@@ -118,7 +106,6 @@ function invokableMarks(skill: SkillEntry): string {
   return marks.join(' / ')
 }
 
-/** One skill row: name, badges, enable switch, edit, duplicate and delete actions. */
 function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
   skill: SkillEntry
   api: SkillApi
@@ -129,14 +116,11 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  // Sync ref guard: React state updates are async, so a double click before
   // the re-render would fire the same request twice with the stale target.
   const busyRef = useRef(false)
   const cancelDeleteRef = useRef<HTMLButtonElement>(null)
   const canDelete = skill.path !== undefined && skill.linked !== true
 
-  // The destructive action is never the control that receives focus when the
-  // inline confirmation opens; cancelling is the safe default for Enter/Space.
   useEffect(() => {
     if (confirmingDelete) cancelDeleteRef.current?.focus()
   }, [confirmingDelete])
@@ -147,7 +131,6 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
     setBusy(true)
     setError(undefined)
     try {
-      // Two identities, one switch: a row with a file certifies the path the
       // write routes re-scan, a plugin-provided row certifies the
       // (provider, name) pair the host records in the panel's own store.
       if (skill.path !== undefined) await api.setEnabled(skill.name, skill.path, !skill.modelInvocable)
@@ -191,11 +174,6 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
     }
   }
 
-  /**
-   * Copy this skill's fields into the create form as a starting point. The
-   * read route resolves the row's own path through a fresh scan, so the draft
-   * can only ever come from a skill the panel is showing.
-   */
   const duplicate = async (): Promise<void> => {
     const path = skill.path
     if (path === undefined || busyRef.current) return
@@ -220,11 +198,8 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
   }
 
   const isIsolated = skill.isActiveWorkspace === false
-  // Computed once per render: a row with a writable path needs neither.
   const fileBadge = skill.path === undefined ? localFileBadge(skill) : undefined
   // Linked skills are read-only here (their file belongs to whatever they
-  // point at), so they offer neither edit nor delete; duplication only reads,
-  // so it stays available wherever a path exists.
   const canCopy = skill.path !== undefined
 
   return (
@@ -307,7 +282,6 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
   )
 }
 
-/** The skills tab body. */
 export function SkillsTab({ api, onEdit, onImport, onDuplicate }: {
   api: SkillApi
   onEdit: (skill: SkillEntry) => void
@@ -317,14 +291,11 @@ export function SkillsTab({ api, onEdit, onImport, onDuplicate }: {
   const [payload, setPayload] = useState<ListPayload | undefined>(undefined)
   const [selectedWorkspace, setSelectedWorkspace] = useState<string>('all')
   const [query, setQuery] = useState('')
-  // The persisted view preferences load once; a storage that refuses them
-  // simply yields the defaults, and the effect below is a no-op write.
   const [prefs, setPrefs] = useState<ListViewPrefs>(() => loadListPrefs(listStorage()))
   // Restored facets must be visible, or the list looks inexplicably short.
   const [filtersOpen, setFiltersOpen] = useState<boolean>(() => hasActiveFacets(loadListPrefs(listStorage())))
   const [error, setError] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(true)
-  // Sequence guard: a slow earlier load must not overwrite a newer one.
   const loadSeq = useRef(0)
 
   const load = async (): Promise<void> => {
@@ -339,20 +310,16 @@ export function SkillsTab({ api, onEdit, onImport, onDuplicate }: {
       if (seq !== loadSeq.current) return
       setError(tt('list.loadFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
-      // A newer load owns the flag while it runs.
       if (seq === loadSeq.current) setLoading(false)
     }
   }
 
   useEffect(() => { void load() }, [api])
 
-  // One write per change: the whole document is tiny, and rewriting it keeps
   // the stored shape identical to the in-memory shape (no merge step to drift).
   useEffect(() => { saveListPrefs(listStorage(), prefs) }, [prefs])
 
   // Self-heal a stored source facet whose group is gone (a custom root removed,
-  // a plugin uninstalled): keeping it would empty the list with a facet the
-  // filter bar cannot even show, because it only offers the groups that exist.
   useEffect(() => {
     if (payload === undefined) return
     const present = new Set(payload.groups.map(group => group.key))
@@ -386,8 +353,6 @@ export function SkillsTab({ api, onEdit, onImport, onDuplicate }: {
     setPrefs(current => ({ ...current, collapsed: toggleGroupCollapsed(key, current.collapsed) }))
   }
 
-  // The refresh control is hidden while a load runs: a second request cannot
-  // shorten the first, and the loading state already covers the wait.
   const refreshButton = loading
     ? undefined
     : (
@@ -396,9 +361,6 @@ export function SkillsTab({ api, onEdit, onImport, onDuplicate }: {
       </button>
     )
 
-  // Last-good policy: a failed refresh keeps the previous payload visible and
-  // reports the error inline; the error state replaces the list only when
-  // there is nothing to fall back to.
   if (payload === undefined) {
     return (
       <div className={css.fillBody}>

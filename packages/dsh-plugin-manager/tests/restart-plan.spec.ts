@@ -1,9 +1,3 @@
-/**
- * The restart verdict and its execution. The mode decides whether a plugin
- * update can be made effective in place (a relaunch), must be handed to the
- * packaged Desktop shell that owns the process tree, or cannot be done at all;
- * every case is asserted on the returned mode, not on a string in a message.
- */
 
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -14,7 +8,6 @@ import {
   type RestartFacts,
 } from '../src/host/restart.ts'
 
-/** Launch facts for a plain interactive CLI run. */
 function facts(overrides: Partial<RestartFacts> = {}): RestartFacts {
   return {
     env: {},
@@ -30,7 +23,6 @@ function facts(overrides: Partial<RestartFacts> = {}): RestartFacts {
 describe('restart planning', () => {
   it('operator on a packaged Desktop host whose shell replaces a stopped host: the shell carries the restart', () => {
     // Given a host the packaged Desktop launcher booted, with the shell's
-    // restart guarantee in the environment
     const launch = facts({ desktop: true, env: { DSH_SHELL_RESTARTS_HOST: '1' } })
 
     // When the restart is planned
@@ -49,14 +41,12 @@ describe('restart planning', () => {
     const plan = planRestart(launch)
 
     // Then nothing stops: a self-exit here would leave a dead window with no
-    // host, which is worse than deferring the restart to the user
     expect(plan.mode).toBe('manual')
     expect(plan.command).toBeUndefined()
   })
 
   it('operator on an Electron-spawned host with the restart guarantee gets the shell restart', () => {
     // Given a host whose environment marks it as an Electron child of a shell
-    // that replaces a stopped host
     const launch = facts({
       env: { ELECTRON_RUN_AS_NODE: '1', DSH_SHELL_RESTARTS_HOST: '1' },
       interactive: false,
@@ -129,7 +119,6 @@ describe('restart planning', () => {
 
   it('operator on a systemd user service without a terminal: systemd restarts the unit', () => {
     // Given a host systemd started as a user service, so it has no terminal of
-    // its own and a manager that restarts the unit on request
     const launch = facts({ interactive: false, systemd: { unit: 'dsh-web.service', scope: 'user' } })
 
     // When the restart is planned
@@ -141,7 +130,6 @@ describe('restart planning', () => {
 
   it('operator on a packaged Desktop host that is also a systemd service: the shell still owns it', () => {
     // Given a packaged Desktop launch, which the shell owns, that systemd also
-    // started as a unit
     const launch = facts({
       desktop: true,
       interactive: false,
@@ -236,16 +224,13 @@ describe('restart execution', () => {
     const mode = performRestart({ mode: 'systemd', unit: 'dsh-web.service' }, { exit, schedule, requestUnit })
 
     // Then the response can be written first: nothing has been asked of systemd
-    // yet, and this process has not exited on its own
     expect(mode).toBe('systemd')
     expect(schedule).toHaveBeenCalledWith(expect.any(Function), RESTART_EXIT_DELAY_MS)
     expect(requestUnit).not.toHaveBeenCalled()
     expect(exit).not.toHaveBeenCalled()
 
-    // When the restart delay elapses
     for (const run of pending) run()
 
-    // Then the unit the plan named is the one asked to restart
     expect(requestUnit).toHaveBeenCalledWith('dsh-web.service')
   })
 
@@ -258,7 +243,6 @@ describe('restart execution', () => {
     const mode = performRestart({ mode: 'systemd', unit: 'dsh-web.service' }, { schedule, requestUnit })
 
     // Then the accepted request is what the browser is told: a failed delivery
-    // is journaled by the real seam, not reported as a different restart mode
     expect(mode).toBe('systemd')
     expect(requestUnit).toHaveBeenCalledWith('dsh-web.service')
   })

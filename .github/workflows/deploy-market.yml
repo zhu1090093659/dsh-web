@@ -1,24 +1,9 @@
 name: Deploy Market
 
-# Push 到 dev 且市场相关文件变化时，把已提交的 market/dist 产物部署到
-# Cloudflare Workers（Worker dsh-market，自定义域名 dsh-market.com），
-# 同时幂等应用 D1 migration。
-#
-# 以 dev 为唯一自动部署来源：新皮肤 / 宠物 / 社区插件合并进 dev 即上架
-# 创意工坊，不等发版集成；main 只通过维护者集成接收 dev 内容，不再触发
-# 部署（避免集成瞬间用较旧产物回滚商店）。workflow_dispatch 保留手动兜底。
-#
-# 只部署「已提交」的产物，不在 CI 里重建（market-build --check 校验一致性）：
-# 与本仓库产物部署纪律一致，避免构建机绝对路径/不确定性进入产物。
-#
-# 部署后不在这里做整站资产校验：从 GitHub runner 出口发出的请求会被该 zone 的
-# 托管质询（cf-mitigated: challenge）挡在 Worker 之前，车道从该出口证明不了任何
-# 资产。整站走查由维护者在策略允许的网络上按需执行：
-# node scripts/market-verify-assets.mjs --attest https://dsh-market.com
-#
-# 需要的仓库 secrets：
-#   CLOUDFLARE_API_TOKEN   — Workers Scripts / D1 / Zone · Edit
-#   CLOUDFLARE_ACCOUNT_ID  — Cloudflare 账号 ID
+# Deploy committed market/dist to dsh-market Workers on dev changes and apply D1 migrations idempotently.
+# Never rebuild here; market:check verifies the committed artifacts.
+# Asset attestation cannot run from GitHub because the zone challenges runner requests.
+# Required secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, TURNSTILE_SECRET and MARKET_ATTEST_SECRET.
 
 on:
   push:
@@ -26,8 +11,7 @@ on:
       - dev
     paths:
       - 'market/**'
-      # A submodule gitlink is the skin / pet / community pin; moving one is
-      # what makes an upstream content change reach the site.
+      # A gitlink change moves the pinned skin, pet or community content.
       - 'satellites/**'
       - 'market-inputs.lock.json'
       - 'scripts/market-build'
@@ -50,18 +34,12 @@ concurrency:
 jobs:
   deploy:
     name: Deploy market to Workers
-    # Canonical-repository guard: the production Cloudflare, Turnstile and
-    # attestation secrets exist only here. A fork that enables Actions still
-    # fires this workflow on push and schedule, burns the gates above and then
-    # fails on the empty TURNSTILE_SECRET - noise for the fork, and a
-    # suggestion that the workflow is broken. Skip before checkout instead of
-    # copying credentials or weakening the gates.
+    # Production secrets exist only in the canonical repository; skip forks before checkout.
     if: github.repository == 'zhu1090093659/dsh-web'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    # Step-level if cannot reference the secrets context (actionlint); gate on
-    # the job-level env mirror instead.
+    # Step conditions cannot read secrets, so expose the job-level mirror.
     env:
       TURNSTILE_SECRET: ${{ secrets.TURNSTILE_SECRET }}
 
@@ -81,31 +59,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # The build reads the skin and pet content from the satellite repositories
-      # at the commits pinned in market-inputs.lock.json.
       - name: Fetch market content inputs
         run: node scripts/market-fetch-inputs.mjs
 
-      # The community index is validated in its own repository and consumed here
-      # at the commit pinned in market-inputs.lock.json, so this lane runs only
-      # the gates that belong to this repository.
       - name: Market consistency
         run: pnpm market:check && pnpm test:scripts
 
-      # cf needs Node ^22.23.0; the floating 22 above resolves to the newest
-      # 22.x, which satisfies it.
       - name: Install cf CLI
         run: npm install -g cf@latest
 
-      # cf delegates the bundle to Wrangler (bundler=wrangler) and requires it
-      # in the worker's own tree, so the worker manifest installs from the
-      # committed lockfile instead of a global wrangler.
+      # cf delegates bundling to Wrangler, which must come from the worker lockfile.
       - name: Install worker build dependencies
         run: npm ci --prefix market/worker
 
-      # The worker fails closed without TURNSTILE_SECRET (likes/installs reject
-      # every write), so deploying without the secret must fail loudly here
-      # instead of shipping a write-dead production API.
+      # The worker fails closed without Turnstile; refuse to deploy a write-dead API.
       - name: Assert Turnstile secret is configured
         run: test -n "$TURNSTILE_SECRET" || { echo "::error::TURNSTILE_SECRET repository secret is not configured; the market worker fails closed without it"; exit 1; }
 
@@ -114,7 +81,5 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Refreshes the worker's ASSET_ATTEST_SECRET binding; the deploy fails
-          # loudly when the binding is missing, because the deployed-asset sweep
-          # measures the deployed version through that binding.
+          # The deployed-asset sweep requires this binding.
           MARKET_ATTEST_SECRET: ${{ secrets.MARKET_ATTEST_SECRET }}

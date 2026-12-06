@@ -3,9 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { asJsonObject, readBoundedJson, readJsonBody, withIdentityEncoding, writeJson } from '../host/http.ts'
 
 /**
- * Async-readable IncomingMessage stand-in built from byte chunks; counts
- * destroy calls. A hand-rolled async iterator keeps destroy counting exact:
- * abandoning the loop must not trigger extra destroy activity.
+ * Async request double whose iterator exposes exact destroy counts; abandoning iteration must not destroy again.
  */
 function fakeRequest(chunks: Buffer[] = []): { request: IncomingMessage; destroyCalls: () => number } {
   let destroyCalls = 0
@@ -27,7 +25,6 @@ function bytes(text: string): Buffer {
   return Buffer.from(text, 'utf8')
 }
 
-/** ServerResponse stand-in recording status, headers and the payload. */
 function fakeResponse(): { response: ServerResponse; status: () => number; headers: () => Record<string, unknown>; body: () => string } {
   const state = { status: 0, headers: {} as Record<string, unknown>, body: '' }
   const response = {

@@ -1,8 +1,3 @@
-/**
- * Install-spec validation tests: the market card hands the spec selected
- * from the remote manifest to the pluginManager service, so only npm
- * package names and plain https:// git URLs may pass.
- */
 
 import { describe, expect, it } from 'vitest'
 import { entryInstalled, installSpec, isInstallSpecValid, managePackageName } from './install-source.ts'
@@ -116,12 +111,10 @@ describe('entryInstalled', () => {
   })
 
   it('matches scoped npm package when entry has unscoped id', () => {
-    // e.g. entry is { id: 'dsh-annotation' }, installed row is '@omdsh-dev/dsh-annotation'
     expect(entryInstalled({ id: 'dsh-annotation', repo: 'https://github.com/omdsh-dev/dsh-annotation' }, installedList)).toBe(rowAnnotation)
   })
 
   it('matches declared entry.npm against scoped installed row', () => {
-    // e.g. entry has id 'dsh-auto-memory' and npm '@a9i5k4/dsh-auto-memory'
     expect(entryInstalled({
       id: 'dsh-auto-memory',
       npm: '@a9i5k4/dsh-auto-memory',

@@ -10,7 +10,7 @@ Comments across hand-written source and configuration increasingly restate code,
 
 ## Decision
 
-The root `AGENTS.md` owns one repository-wide comment policy. The default is no comment. A comment remains only when it records a non-obvious reason, invariant, compatibility or security boundary, or a directive consumed by tooling and the surrounding code or types cannot express that fact.
+The root `AGENTS.md` owns one repository-wide comment policy. The default is no comment. A comment remains only when it records a non-obvious reason, invariant, compatibility or security boundary, or a directive consumed by tooling and the surrounding code or types cannot express that fact. Given/When/Then markers required by `scripts/test-standards.mjs` are tool-consumed test directives and remain exempt from the removable-test-label rule.
 
 Comments that restate code, label sections or tests, narrate history, duplicate documentation, preserve commented-out code or instruct agents about workflow are removed. Retained comments describe current behavior in the present tense next to the code they constrain. Public API JSDoc is optional and keeps only contract information not recoverable from signatures, types or nearby tests; a TODO carries a concrete owner or trigger and is removed when resolved.
 

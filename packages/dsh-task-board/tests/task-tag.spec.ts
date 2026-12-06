@@ -1,19 +1,10 @@
-/**
- * Label management (issue: labels could not be cleaned up): the two
- * ledger-wide transitions behind the board's label manager, plus the refusals
- * that keep a stale tab from silently rewriting the wrong label.
- *
- * The filter row is the union of the labels in use, so these transitions are
- * the only way a label ever leaves the board: they are asserted against the
- * whole ledger, not against one card.
- */
+// A stale tab must not rewrite another label during a ledger-wide transition.
 import { describe, expect, it } from 'vitest'
 import { applyDeleteTag, applyRenameTag, cleanupCandidates } from '../src/core/use-cases/task-tag.ts'
 import { TAG_NAME_MAX_LENGTH, createTask, type TaskRecord, type TaskTag } from '../src/core/tasks.ts'
 
 const NOW = 1_700_000_000_000
 
-/** One task carrying the given labels, stamped before NOW. */
 function task(id: string, tags?: TaskTag[], updatedAt = NOW - 10): TaskRecord {
   return {
     ...createTask({ title: id, description: '', prompt: id }, NOW - 1000, id),
@@ -22,7 +13,6 @@ function task(id: string, tags?: TaskTag[], updatedAt = NOW - 10): TaskRecord {
   }
 }
 
-/** The same task in a finished column (done or failed). */
 function finished(id: string, status: 'done' | 'failed', tags?: TaskTag[], updatedAt = NOW - 10): TaskRecord {
   return { ...task(id, tags, updatedAt), status }
 }

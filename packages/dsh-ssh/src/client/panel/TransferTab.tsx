@@ -1,8 +1,8 @@
-/**
- * Transfer tab: upload/download one file with progress, plus a toggleable
- * remote directory browser (api.ls) whose file rows fill the remote path
- * input and whose directory rows navigate.
- */
+
+
+
+
+
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import type { SshApi } from '../api.ts'
 import type { RemoteDirEntry, SshHostSummary, TransferProgress } from '../../protocol.ts'
@@ -15,14 +15,14 @@ import {
 } from './directory-dialog.ts'
 import css from './panel.module.css'
 
-/** Transfer tab props. */
+
 export interface TransferTabProps {
   api: SshApi
-  /** Optional shell `directory.browser.dialog` factory renderer for remote folder picks. */
+
   renderDirectoryDialog?: RenderDirectoryDialog
 }
 
-/** One in-flight transfer (drives the progress bar). */
+
 interface TransferState {
   kind: 'upload' | 'download'
   phase: TransferProgress['phase']
@@ -31,16 +31,16 @@ interface TransferState {
   file: string
 }
 
-/** The last transfer's outcome line. */
+
 type TransferStatus = { kind: 'ok'; bytes: number } | { kind: 'error'; error: string }
 
-/** Join a directory path with a child entry name. */
+
 function joinRemotePath(dir: string, name: string): string {
   const base = dir.endsWith('/') ? dir : dir + '/'
   return base + name
 }
 
-/** Parent path of a remote directory ('/' stays '/'). */
+
 function parentOf(dir: string): string {
   const trimmed = dir.replace(/\/+$/, '')
   const index = trimmed.lastIndexOf('/')
@@ -48,7 +48,7 @@ function parentOf(dir: string): string {
   return trimmed.slice(0, index)
 }
 
-/** Human byte sizes through the transfer.* locale templates. */
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return tt('transfer.bytes', { value: bytes })
   if (bytes < 1024 * 1024) return tt('transfer.kib', { value: (bytes / 1024).toFixed(1) })
@@ -56,7 +56,7 @@ function formatBytes(bytes: number): string {
   return tt('transfer.gib', { value: (bytes / (1024 * 1024 * 1024)).toFixed(1) })
 }
 
-/** The upload/download tab. */
+
 export function TransferTab({ api, renderDirectoryDialog }: TransferTabProps) {
   const [hosts, setHosts] = useState<SshHostSummary[]>([])
   const [listError, setListError] = useState<string | null>(null)
@@ -151,8 +151,7 @@ export function TransferTab({ api, renderDirectoryDialog }: TransferTabProps) {
           file: progress.file,
         })
       })
-      // Streamed downloads (File System Access API) were already saved; the
-      // Blob fallback triggers a browser save here.
+      // Streamed downloads are already saved; only the Blob fallback needs a browser save.
       if (!result.streamed && result.blob !== undefined) {
         const url = URL.createObjectURL(result.blob)
         const anchor = document.createElement('a')
@@ -161,7 +160,7 @@ export function TransferTab({ api, renderDirectoryDialog }: TransferTabProps) {
         document.body.appendChild(anchor)
         anchor.click()
         anchor.remove()
-        // Defer the revoke: some engines need the URL alive past the click.
+        // Some engines still need the object URL after the click.
         setTimeout(() => { URL.revokeObjectURL(url) }, 10_000)
       }
       setStatus({ kind: 'ok', bytes: result.bytes })

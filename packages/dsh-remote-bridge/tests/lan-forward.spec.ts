@@ -1,45 +1,7 @@
 /**
- * The LAN forwarder (issue #1917): a runtime listener on this machine's LAN
- * address that re-issues every request - HTTP and WebSocket upgrade - to the
- * process's own loopback listener.
- *
- * The specs below are the security and robustness contract, on real sockets:
- *
- * (c) a bind that cannot be taken (port already held, address not on this
- *     machine) is reported and leaves the loopback listener serving - it can
- *     never brick the host, which is what the previous design did when the
- *     pinned address disappeared after a network change;
- * (d) a forwarded request carries the LAN authority, not the client's own Host:
- *     the forwarder drops whatever the client sent (a LAN client can forge
- *     127.0.0.1:<port>) and stamps the authority it was reached at;
- * (e) WebSocket upgrades pass through with the same rewrite;
- * and the lifecycle rule: a dispose closes the listener and every connection it
- * opened, so the port is free again.
- *
- * 判据被替换，不是被搬走。老插件靠 web-ui 包的 src/gate.ts::isLoopbackClient 与
- * src/routes.ts::isTrustedApiRequest 判「这个请求算不算桌面」——本包没有这套服务端
- * 会话/配对门，也不打算复刻它。局域网侧现在的公网面由入站闸门裁定：闸门只放行
- * /ios/v1，其余请求在闸门这一跳就 404 且不拨上游，而 /ios/v1 的准入是协议自己的
- * 无条件令牌判定（未配对连接只能 hello / pair.begin / pair.finish）。因此原来那两条
- * 「经转发器不会被判为桌面」的用例整例移出本文件，性质由这两处覆盖：
- *   - tests/ingress-gate.spec.ts
- *       'operator: the whitelist matches the path, not a whole URL'
- *       'operator: an upgrade outside the whitelist is refused and never dialed'
- *       'operator: a plain request is refused even on the served path'
- *   - tests/ingress-gate-forwarding.spec.ts（用本文件的 LanForwarder 串上闸门）
- *       'operator: 非 /ios/v1 的请求在闸门被 404，webServer 一个连接都没有'
- *       'operator: /ios/v1 的升级穿过去，Host 被改写成闸门拨的回环权威'
- * 移出的两个用例名是 'operator: a forged loopback Host does not survive, and the
- * request is not the desktop' 与 'operator: an ordinary LAN request through the
- * forwarder is not the desktop either'。
- *
- * 同一判据在 recordingUpstream 里产生的 client 观测，以及其余两个用例对它的断言，
- * 随判据一并移除；Host 改写与 X-Forwarded-For 的断言原样保留。为使用例名不越过
- * 实际断言，另有两处改名（原 -> 新）：
- *   'operator: a forged loopback Host is replaced by the LAN authority and the request is not the desktop'
- *     -> 'operator: a forged loopback Host is replaced by the LAN authority'
- *   'operator: the desktop itself still reads as the desktop without the forwarder'
- *     -> 'operator: the desktop keeps its own Host when it dials the loopback listener directly'
+ * Real sockets pin the security boundary: forwarded requests must carry the
+ * LAN authority instead of a forgeable client Host, and a failed bind must
+ * leave the loopback listener serving.
  */
 import { createServer as createHttpServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { connect, createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net'
@@ -47,18 +9,12 @@ import type { Duplex } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { LanForwarder, authorityOf, forwardedHeaders, type LanForwardState } from '../src/host/lan-forward.ts'
 
-/** Everything a test opened, torn down in reverse order. */
 const cleanups: (() => Promise<void>)[] = []
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/**
- * Listen one HTTP server on loopback and register its teardown.
- * @param handler - request handler.
- * @returns the port it bound.
- */
 async function serveHttp(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ port: number; server: Server }> {
   const server = createHttpServer(handler)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -69,10 +25,6 @@ async function serveHttp(handler: (req: IncomingMessage, res: ServerResponse) =>
   return { port: (server.address() as AddressInfo).port, server }
 }
 
-/**
- * Bind one TCP listener on loopback and register its teardown.
- * @returns the port it holds.
- */
 async function holdPort(): Promise<number> {
   const server = createTcpServer()
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -80,13 +32,6 @@ async function holdPort(): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
-/**
- * Start one forwarder and register its teardown.
- * @param address - listen address.
- * @param port - listen port.
- * @param upstreamPort - loopback port to re-issue to.
- * @returns the forwarder and its settled state.
- */
 async function forward(address: string, port: number, upstreamPort: number): Promise<{ forwarder: LanForwarder; state: LanForwardState }> {
   const forwarder = new LanForwarder()
   cleanups.push(() => forwarder.stop())
@@ -94,13 +39,6 @@ async function forward(address: string, port: number, upstreamPort: number): Pro
   return { forwarder, state }
 }
 
-/**
- * One HTTP request through a listener.
- * @param port - the port to dial.
- * @param headers - extra request headers (the Host override is the point of the
- *   security case below).
- * @returns the status and body.
- */
 function call(port: number, headers: Record<string, string> = {}, host: string = '127.0.0.1'): Promise<{ status: number | undefined; body: string }> {
   return new Promise((resolve, reject) => {
     const request = httpRequest({ host, port, path: '/api/pair/status', headers }, (response) => {
@@ -115,12 +53,6 @@ function call(port: number, headers: Record<string, string> = {}, host: string =
   })
 }
 
-/**
- * One raw WebSocket-style upgrade through a listener.
- * @param port - the port to dial.
- * @param hostHeader - the Host the client claims.
- * @returns the response head, and whether the loopback leg echoed a byte back.
- */
 function upgrade(port: number, hostHeader: string): Promise<{ head: string; echoed: string }> {
   return new Promise((resolve, reject) => {
     const socket = connect(port, '127.0.0.1')
@@ -163,7 +95,6 @@ function upgrade(port: number, hostHeader: string): Promise<{ head: string; echo
   })
 }
 
-/** The upstream the forwarder is pointed at: records what arrived on the loopback leg. */
 function recordingUpstream() {
   const seen: { host: string | undefined; forwarded: string | undefined }[] = []
   return {
@@ -189,7 +120,6 @@ describe('a forwarded request is never the desktop (issue #1917)', () => {
     // When a LAN client forges the loopback authority the harness trusts
     const response = await call(state.port as number, { host: `127.0.0.1:${String(origin.port)}` })
     // Then the request still reached the loopback listener, and the listener saw
-    // the LAN authority plus the forwarding stamp instead of the forged Host.
     expect(response.status).toBe(200)
     expect(response.body).toBe('upstream-ok')
     const seen = upstream.seen.at(-1)
@@ -205,7 +135,6 @@ describe('a forwarded request is never the desktop (issue #1917)', () => {
     // When a desktop request arrives
     await call(origin.port)
     // Then its Host is still the loopback authority it dialed, so the case above
-    // is about the forwarder's rewrite and not about the listener.
     expect(upstream.seen.at(-1)?.host).toBe(`127.0.0.1:${String(origin.port)}`)
   })
 
@@ -225,7 +154,6 @@ describe('a forwarded request is never the desktop (issue #1917)', () => {
     // When the headers are rebuilt for the loopback leg
     const headers = forwardedHeaders(request, '192.168.1.5:3080', '192.168.1.77')
     // Then the forwarder-owned headers are its own and the hop-by-hop markers
-    // are gone, while ordinary request headers survive.
     expect(headers.host).toBe('192.168.1.5:3080')
     expect(headers['x-forwarded-for']).toBe('192.168.1.77')
     expect(headers['x-forwarded-proto']).toBe('http')
@@ -241,14 +169,10 @@ describe('the forwarder never competes with the loopback listener (issue #1917)'
     // Given the web server listening on 127.0.0.1:<port>
     const origin = await serveHttp((_request, response) => { response.end('loopback-leg') })
     // When the forwarder listens on this machine's other loopback address
-    // (::1) on that same port - the shape a LAN address takes in production:
-    // one port, two addresses, no collision.
     const forwarder = new LanForwarder()
     cleanups.push(() => forwarder.stop())
     const state = await forwarder.start('::1', origin.port, origin.port)
     // Then both listeners coexist, and the LAN-side one answers by forwarding to
-    // the loopback one - which is what makes "same port, host stays on loopback"
-    // possible at all.
     expect(state.listening).toBe(true)
     expect(state.port).toBe(origin.port)
     expect(authorityOf('::1', origin.port)).toBe(`[::1]:${String(origin.port)}`)
@@ -270,7 +194,6 @@ describe('a bind that cannot be taken only loses the LAN edge (issue #1917)', ()
     expect(state.listening).toBe(false)
     expect(state.error).toContain('EADDRINUSE')
     expect(state.port).toBe(held)
-    // And the process's own loopback listener is untouched.
     const direct = await call(origin.port)
     expect(direct.body).toBe('loopback-alive')
   })
@@ -287,7 +210,6 @@ describe('a bind that cannot be taken only loses the LAN edge (issue #1917)', ()
     expect(state.listening).toBe(false)
     expect(state.error).toContain('EADDRNOTAVAIL')
     expect(forwarder.snapshot().listening).toBe(false)
-    // And stop() on a forwarder that never bound is a no-op rather than a throw.
     await expect(forwarder.stop()).resolves.toBeUndefined()
   })
 })
@@ -314,8 +236,7 @@ describe('a WebSocket upgrade passes through (issue #1917)', () => {
     })
     await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
     cleanups.push(() => new Promise<void>((resolve) => {
-      // An upgraded socket is no longer an HTTP connection: close() waits on it,
-      // so the test tears it down explicitly.
+      // An upgraded socket is no longer HTTP, so close it explicitly before listener teardown.
       for (const socket of upgraded.splice(0)) socket.destroy()
       upstream.closeAllConnections?.()
       upstream.close(() => { resolve() })
@@ -328,7 +249,6 @@ describe('a WebSocket upgrade passes through (issue #1917)', () => {
     // Then the handshake was accepted and both directions still carry data.
     expect(result.head).toContain('101 Switching Protocols')
     expect(result.echoed).toContain('ping-after-upgrade')
-    // And the loopback leg saw the LAN authority, exactly like the HTTP path.
     expect(seenHosts.at(-1)).toBe(authorityOf(state.address as string, state.port as number))
   })
 })

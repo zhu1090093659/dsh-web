@@ -1,20 +1,3 @@
-/* Browser view: the right-sidebar chip's contents and the tab body. Design
-   tokens only (no literal colors) so the surface
-   follows the active skin. The shell owns the column, the chip's box and the
-   switch between tabs; only what this plugin draws is styled here.
-
-   The body's geometry mirrors the shipped browser tab (its Browser.module.css):
-   38px toolbar with 28x28 tool buttons and --dsw-radius-sm, a 28px address
-   field on bg-layer-1, then the frame. The column is narrow (roughly
-   300-500px), so nothing here carries a fixed width: the address field takes
-   the remaining toolbar width, the tab chips scroll sideways, and the frame
-   scales to the width it is given. */
-
-/* -- Chip contents --
-
-   The chip box belongs to the shell, so this block sizes only the mark and the
-   text it puts inside that box. */
-
 .tabTitle {
   display: inline-flex;
   align-items: center;
@@ -36,12 +19,6 @@
   text-overflow: ellipsis;
 }
 
-/* -- Tab body --
-
-   Fills the content area the sidebar hands over and scrolls inside itself: the
-   column never grows a scrollbar because of this tab, and no box here is
-   positioned against the viewport. */
-
 .root {
   display: flex;
   flex: 1 1 auto;
@@ -53,11 +30,6 @@
   background: var(--dsw-alias-bg-base);
   overflow: hidden;
 }
-
-/* -- Toolbar --
-
-   One row of chrome, the same height and padding as the shipped browser tab's
-   toolbar: [address .............] [state] [refresh]. */
 
 .toolbar {
   display: flex;
@@ -102,11 +74,6 @@
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 4px var(--dsw-alias-brand-primary);
 }
 
-/* The address display: read-only, since navigation belongs to the agent's
-   tools. It truncates, keeps the full address on the title attribute, and its
-   text stays selectable - the body selects all of it on click - so the address
-   is one ordinary copy gesture away without a second control. */
-
 .addressBox {
   position: relative;
   flex: 1 1 auto;
@@ -137,9 +104,6 @@
   outline-offset: -1px;
 }
 
-/* Connection state: the primitives StateDot carries the phase, the text says
-   it in words. The dot brings its own component stylesheet, so nothing here
-   paints it. */
 .status {
   flex: 0 1 auto;
   min-width: 0;
@@ -175,12 +139,6 @@
     display: none;
   }
 }
-
-/* -- Controlled-browser chips --
-
-   The agent may hold several pages open in its browser; these chips switch
-   which one is streamed. They are drawn only when there is a choice to make,
-   so a single-page tab keeps exactly the shipped browser tab's structure. */
 
 .tabs {
   display: flex;
@@ -230,13 +188,6 @@
   outline: none;
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-base), 0 0 0 4px var(--dsw-alias-brand-primary);
 }
-
-/* -- Frame stage --
-
-   The tab's one scrolling region: a frame taller than the column scrolls here
-   instead of pushing the trace off screen. An auto margin on the children
-   centres them without the clipped-top failure that centring a flex container
-   with overflow produces. */
 
 .content {
   display: flex;
@@ -291,8 +242,6 @@
   font-size: 11px;
   line-height: 16px;
 }
-
-/* -- Footer trace -- */
 
 .trace {
   flex: none;

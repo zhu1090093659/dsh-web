@@ -1,19 +1,10 @@
-/**
- * Host terminal session registry: the shell outlives the view that opened it.
- *
- * These cases drive the registry directly with a fake shell and fake sockets,
- * so the detach/reattach contract, the scrollback replay, the explicit close
- * and the idle reap are pinned without a real ssh2 server or a browser.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebSocket } from 'ws'
 import { TerminalSessionRegistry } from '../src/engine/terminal-sessions.ts'
 import type { ShellSession } from '../src/engine/pty.ts'
 
-/** Frames a socket received, in order. */
 type Sent = Array<Record<string, unknown>>
 
-/** A socket stand-in recording what the host sent it. */
 function fakeSocket() {
   const sent: Sent = []
   const handlers: Record<string, (arg?: unknown) => void> = {}
@@ -38,16 +29,13 @@ function fakeSocket() {
     socket: socket as unknown as WebSocket,
     raw: socket,
     sent,
-    /** Test hook: deliver a client frame as if the browser sent it. */
     deliver: (frame: Record<string, unknown>) => { handlers.message?.(JSON.stringify(frame)) },
-    /** Test hook: invoke pending ws.send callbacks once socket write buffer drains. */
     flushSendCallbacks: () => {
       for (const cb of pendingCallbacks.splice(0)) cb()
     },
   }
 }
 
-/** A fake PTY shell whose output the test drives. */
 function fakeShell() {
   const session = {
     onData: undefined as ((data: Buffer) => void) | undefined,
@@ -66,7 +54,6 @@ function fakeShell() {
   return session
 }
 
-/** The ready frame's session id, or undefined. */
 function sessionIdOf(sent: Sent): string | undefined {
   const ready = sent.find(frame => frame.type === 'ready')
   return ready?.sessionId as string | undefined
@@ -83,7 +70,6 @@ describe('host terminal sessions', () => {
     const first = fakeSocket()
     await registry.open(first.socket, 'web', { cols: 80, rows: 24 })
     const id = sessionIdOf(first.sent)
-    // The id is the host's reattach handle: 9 random bytes rendered as hex.
     expect(id).toMatch(/^[0-9a-f]{18}$/)
     expect(first.sent.some(frame => frame.type === 'ready')).toBe(true)
 
@@ -92,7 +78,6 @@ describe('host terminal sessions', () => {
     first.deliver({ type: 'detach' })
 
     // Then the shell is still alive, and a new socket attaching replays the
-    // scrollback and ready frame for the SAME session id
     expect(shell.closed).toBe(false)
     const second = fakeSocket()
     const attached = registry.attach(second.socket, id as string, { cols: 100, rows: 30 })
@@ -146,14 +131,12 @@ describe('host terminal sessions', () => {
     shell.onExit?.(0)
 
     // Then the attached socket is told, and a reattach before the grace window
-    // still replays the last output plus the exit frame
     expect(first.sent.some(frame => frame.type === 'exit' && frame.code === 0)).toBe(true)
     const second = fakeSocket()
     expect(registry.attach(second.socket, id, { cols: 80, rows: 24 })).toBe(true)
     expect(second.sent.some(frame => frame.type === 'output' && frame.data === 'bye')).toBe(true)
     expect(second.sent.some(frame => frame.type === 'exit')).toBe(true)
 
-    // And once that view leaves too, the grace window reclaims the record
     second.deliver({ type: 'detach' })
     vi.advanceTimersByTime(500)
     expect(registry.size()).toBe(0)
@@ -178,6 +161,7 @@ describe('host terminal sessions', () => {
     client.flushSendCallbacks()
 
     // When output pushes bufferedAmount past 1 MiB, then drains below 512 KiB and its send callback fires
+    // When output pushes bufferedAmount past 1 MiB, then drains below 512 KiB and its send callback fires
     client.raw.bufferedAmount = 2 * 1024 * 1024
     shell.onData?.(Buffer.from('burst-1'))
     expect(shell.paused).toBe(1)
@@ -186,16 +170,13 @@ describe('host terminal sessions', () => {
     client.raw.bufferedAmount = 0
     client.flushSendCallbacks()
 
-    // Then the shell resumes automatically without needing another output frame
     expect(shell.resumed).toBe(1)
 
-    // When a slow socket backs up the shell again and then detaches
     client.raw.bufferedAmount = 2 * 1024 * 1024
     shell.onData?.(Buffer.from('burst-2'))
     expect(shell.paused).toBe(2)
     client.deliver({ type: 'detach' })
 
-    // Then detaching the slow socket also resumes the shell
     expect(shell.resumed).toBe(2)
   })
 
@@ -231,6 +212,7 @@ describe('host terminal sessions', () => {
     const id = sessionIdOf(first.sent) as string
 
     // When several small chunks and then a single 10-byte chunk arrive
+    // When several small chunks and then a single 10-byte chunk arrive
     shell.onData?.(Buffer.from('12345'))
     shell.onData?.(Buffer.from('67890'))
     shell.onData?.(Buffer.from('a中文bcd', 'utf8'))
@@ -238,7 +220,6 @@ describe('host terminal sessions', () => {
     const second = fakeSocket()
     registry.attach(second.socket, id, { cols: 80, rows: 24 })
 
-    // Then the replayed scrollback never exceeds 8 UTF-8 bytes and starts cleanly on a character boundary
     const replayed = second.sent.filter(f => f.type === 'output').map(f => String(f.data)).join('')
     expect(Buffer.byteLength(replayed, 'utf8')).toBeLessThanOrEqual(8)
     expect(replayed).toBe('文bcd')
@@ -267,7 +248,6 @@ describe('host terminal sessions', () => {
     expect(client.raw.closed).toBe(true)
     expect(client.raw.closeCode).toBe(1000)
 
-    // And given an active shell receiving NaN resize dimensions
     const shell = fakeShell()
     const registry2 = new TerminalSessionRegistry({ openShell: async () => shell as unknown as ShellSession })
     const client2 = fakeSocket()

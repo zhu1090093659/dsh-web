@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Task-board project partition (issue #1536): the board offers a project row,
- * narrows the columns to the open project, seeds the new-task form with it,
- * and registers a new project through the same runtime call the GUI's own
- * "add project" uses.
- *
- * The live DSH Web GUI cannot be driven from this process (its per-process
- * token is not available here), so real React rendering against jsdom is the
- * strongest user-visible evidence this environment supports.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -75,7 +65,6 @@ function render(controller: BoardController): HTMLElement {
   return container
 }
 
-/** React's value tracker swallows a direct assignment, so use the native setter. */
 function typeInto(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
   act(() => {
@@ -161,13 +150,11 @@ describe('TaskBoard project partition (#1536)', () => {
     choose(select, NEW_PROJECT_VALUE)
     const dialog = container.querySelector<HTMLElement>('[data-dsh-part="project-dialog"]')
     expect(dialog).not.toBeNull()
-    // The create button stays inert until a path is typed.
     expect(buttonWith(dialog!, t('board.projectCreate')).disabled).toBe(true)
     typeInto(dialog!.querySelector('input')!, 'C:/work/new-project')
     await act(async () => { buttonWith(dialog!, t('board.projectCreate')).click() })
     expect(createWorkspace).toHaveBeenCalledWith('C:/work/new-project')
     expect(container.querySelector('[data-dsh-part="project-dialog"]')).toBeNull()
-    // The board switched to the new project: the w1 card is filtered out.
     expect(cards(container)).toHaveLength(0)
   })
 

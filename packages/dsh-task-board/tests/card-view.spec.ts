@@ -1,7 +1,3 @@
-/**
- * Card view model: title kind split, outcome tone, per-column time, recency
- * groups, the stored density preference, and the issue-form excerpt.
- */
 import { describe, expect, it } from 'vitest'
 import { cardOutcome, cardTimeline, groupByRecency, readCompactColumns, recencyGroup, splitTitleKind, writeCompactColumns, COMPACT_COLUMNS_KEY } from '../src/client/board/card-view.ts'
 import { markdownExcerpt } from '../src/client/board/task-markdown.tsx'
@@ -10,7 +6,6 @@ import type { ExecutionRecord, TaskRecord } from '../src/core/tasks.ts'
 const base: TaskRecord = { id: 't', title: 'T', description: '', prompt: '', status: 'todo', createdAt: 10, updatedAt: 99, executions: [] }
 const run = (overrides: Partial<ExecutionRecord>): ExecutionRecord => ({ id: 'e', sessionId: 's', startedAt: 20, endedAt: 30, result: 'succeeded', error: undefined, ...overrides })
 
-/** In-memory storage standing in for the browser's localStorage. */
 function memoryStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial))
   return { data, getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value) } }
@@ -82,7 +77,6 @@ describe('Given settled cards grouped by recency', () => {
   })
   it('user near midnight sees "today" follow the Host zone, not UTC', () => {
     // Given 23:30 UTC on the 2nd (07:30 on the 3rd in Shanghai) and a settlement at
-    // 15:00 UTC on the 2nd (23:00 on the 2nd in Shanghai)
     const now = Date.UTC(2026, 9, 2, 23, 30, 0)
     const at = Date.UTC(2026, 9, 2, 15, 0, 0)
     // When the instant is bucketed in each zone

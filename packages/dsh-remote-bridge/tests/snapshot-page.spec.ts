@@ -3,7 +3,6 @@ import { HISTORY_PAGE_BYTES } from '../src/core/connection.ts'
 import { MAX_FRAME_BYTES } from '../src/core/envelope.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
@@ -21,7 +20,6 @@ interface WireTurn {
   readonly entries: WireEntry[]
 }
 
-/** A completed turn holding one padded assistant message. */
 function paddedTurn(seq: number, bytes: number, turn: number): unknown[] {
   return [
     record('turn/start', seq, 100 + seq, { turn }),
@@ -30,25 +28,21 @@ function paddedTurn(seq: number, bytes: number, turn: number): unknown[] {
   ]
 }
 
-/** Several completed turns, oldest first. */
 function paddedTurns(count: number, bytesPerMessage: number): unknown[] {
   const records: unknown[] = []
   for (let index = 0; index < count; index += 1) records.push(...paddedTurn(1 + index * 3, bytesPerMessage, index + 1))
   return records
 }
 
-/** Every entry seq a payload carries, oldest first. */
 function seqsOf(turns: readonly WireTurn[]): number[] {
   return turns.flatMap(turn => turn.entries.map(entry => entry.seq))
 }
 
-/** The oldest entry seq a payload carries: the cursor for the next, older page. */
 function oldestSeqOf(turns: readonly WireTurn[]): number | undefined {
   const seqs = seqsOf(turns)
   return seqs.length === 0 ? undefined : Math.min(...seqs)
 }
 
-/** The exact bytes of one answer, as they crossed the wire. */
 function rawBytesOf(harness: ConnectionHarness, id: number): number {
   const text = harness.transport.sent.find(entry => {
     const frame = JSON.parse(entry) as { t?: string; id?: number }
@@ -58,7 +52,6 @@ function rawBytesOf(harness: ConnectionHarness, id: number): number {
   return Buffer.byteLength(text, 'utf8')
 }
 
-/** Feed one follow baseline to a connection and await its snapshot answer. */
 async function openSession(harness: ConnectionHarness, id: number, records: unknown[], cursor: number, payload: Record<string, unknown> = {}, windowHasMore = false): Promise<void> {
   const follow = new ControllableStream()
   harness.gateway.follow = call => follow.attach(call.signal).iterable()
@@ -67,12 +60,10 @@ async function openSession(harness: ConnectionHarness, id: number, records: unkn
   await pending
 }
 
-/** One snapshot answer's payload. */
 function snapshotOf(harness: ConnectionHarness, id: number): { turns: WireTurn[]; lastSeq: number; hasMore?: boolean } {
   return answerOf(harness, id).r as { turns: WireTurn[]; lastSeq: number; hasMore?: boolean }
 }
 
-/** One completed turn of two small entries: a window one page holds whole. */
 const ONE_SMALL_TURN = [
   record('turn/start', 1, 100, { turn: 1 }),
   record('user/message', 2, 101, { text: 'hello' }),
@@ -80,7 +71,6 @@ const ONE_SMALL_TURN = [
   record('turn/end', 4, 103, { turn: 1, reason: { kind: 'completed' } }),
 ]
 
-/** Twelve completed turns of 60 KiB each: one window well past a page, 36 entries in all. */
 const WINDOW_TURNS = 12
 const WHOLE_WINDOW = paddedTurns(WINDOW_TURNS, 60 * 1024)
 const WHOLE_WINDOW_SEQS = Array.from({ length: WINDOW_TURNS * 3 }, (_, index) => index + 1)
@@ -100,7 +90,6 @@ describe('paged opening snapshots over protocol v1', () => {
     expect(page.hasMore).toBe(true)
     expect(seqsOf(page.turns).length).toBeGreaterThan(1)
     expect(seqsOf(page.turns).length).toBeLessThan(WHOLE_WINDOW_SEQS.length)
-    // And the cursor is the page's own oldest entry, so no second field restates it
     expect('nextBefore' in page).toBe(false)
     expect(oldestSeqOf(page.turns)).toBe(Math.min(...seqsOf(page.turns)))
   })
@@ -149,26 +138,19 @@ describe('paged opening snapshots over protocol v1', () => {
 
   it('user declaring the page capability receives a page as large as its newest entry when that one entry is past the budget', async () => {
     // Given a window of ordinary turns whose newest turn is one 2.2 MB message:
-    // the size two real `session.snapshot` replies measured on a relayed iPhone
-    // client on 2026-10-19 against this 512 KiB budget
     const records = [...paddedTurns(4, 60 * 1024), ...paddedTurn(13, 2_200_000, 5)]
     const paged = makeConnection({ paired: true })
     await paged.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['session.snapshot.trim.v1', 'session.snapshot.page.v1'] }))
-    // And the same window with that one turn left out
     const control = makeConnection({ paired: true })
     await control.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['session.snapshot.trim.v1', 'session.snapshot.page.v1'] }))
     // When both open their session
     await openSession(paged, 2, records, 15)
     await openSession(control, 2, paddedTurns(4, 60 * 1024), 12)
     // Then the page is that one entry: nothing is trimmed, split or dropped,
-    // because a page ends at an entry and never inside one
     const page = snapshotOf(paged, 2)
     expect(answerOf(paged, 2).ok).toBe(true)
     expect(seqsOf(page.turns)).toEqual([14])
     expect(page.hasMore).toBe(true)
-    // And the answer is 2200221 bytes against a budget of 524288 — the budget is
-    // measured on the whole reply, which cannot bound a single entry — while the
-    // same window of ordinary entries answers inside it
     expect(rawBytesOf(paged, 2)).toBe(2200221)
     expect(HISTORY_PAGE_BYTES).toBe(512 * 1024)
     expect(rawBytesOf(control, 2)).toBeLessThanOrEqual(HISTORY_PAGE_BYTES)
@@ -183,7 +165,6 @@ describe('paged opening snapshots over protocol v1', () => {
     await openSession(plain, 2, WHOLE_WINDOW, 40)
     await openSession(unrelated, 2, WHOLE_WINDOW, 40, { maxBytes: 100 })
     // Then neither is paged: the whole window crosses, the two answers are the same bytes,
-    // and the page capability's own field is absent
     expect(rawBytesOf(unrelated, 2)).toBe(rawBytesOf(plain, 2))
     expect(rawBytesOf(plain, 2)).toBeGreaterThan(HISTORY_PAGE_BYTES)
     expect(seqsOf(snapshotOf(plain, 2).turns)).toEqual(WHOLE_WINDOW_SEQS)
@@ -202,10 +183,10 @@ describe('paged opening snapshots over protocol v1', () => {
     ]
     await openSession(harness, 2, records, 22)
     // When the client opens it and then asks for the page below its first one
+    // When the client opens it and then asks for the page below its first one
     const first = snapshotOf(harness, 2)
     await harness.connection.handleText(requestFrame(3, 'session.history', { sessionId: 's-1', before: oldestSeqOf(first.turns) }))
     const second = answerOf(harness, 3).r as { turns: WireTurn[]; hasMore: boolean }
-    // Then the same turn carries both pages, each with its own run of entries
     expect(first.turns).toHaveLength(1)
     expect(second.turns).toHaveLength(1)
     expect(first.turns[0]?.seq).toBe(1)
@@ -247,7 +228,6 @@ describe('paged opening snapshots over protocol v1', () => {
     expect(page.hasMore).toBe(true)
     expect(seqsOf(page.turns).length).toBeGreaterThan(1)
     expect(seqsOf(page.turns).length).toBeLessThan(20)
-    // And the cursor stays that page's own oldest entry, with no second field
     expect(Math.min(...seqsOf(page.turns))).toBeGreaterThan(2)
     expect('nextBefore' in page).toBe(false)
   })
@@ -286,10 +266,8 @@ describe('paged opening snapshots over protocol v1', () => {
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['session.snapshot.trim.v1', 'session.snapshot.page.v1'] }))
     // When it opens that session
     await openSession(harness, 2, ONE_SMALL_TURN, 510, {}, true)
+    // hasMore describes only the projected window; durable history below it belongs to session.history.deep.
     // Then the page is whole and reports nothing older, because nothing older exists in
-    // the projection it was cut from: the harness's own window flag is not folded in, so
-    // this field never claims a page the bridge cannot serve. Durable history below the
-    // window is session.history.deep's question, not this field's.
     const page = snapshotOf(harness, 2)
     expect(seqsOf(page.turns)).toEqual([2, 3])
     expect(page.lastSeq).toBe(510)
@@ -320,7 +298,6 @@ describe('paged opening snapshots over protocol v1', () => {
     expect(last?.hasMore).toBe(false)
     expect(Math.min(...seqsOf(last?.turns ?? []))).toBe(2)
     expect(last?.nextBefore).toBeUndefined()
-    // And it got there in finitely many pages, every entry exactly once
     expect(rounds).toBeLessThan(12)
     expect(seen.length).toBe(new Set(seen).size)
   })
@@ -335,7 +312,6 @@ describe('paged opening snapshots over protocol v1', () => {
     await harness.connection.handleText(requestFrame(3, 'session.history', { sessionId: 's-1', before: oldestSeqOf(first.turns) }))
     const below = answerOf(harness, 3).r as { turns: WireTurn[]; nextBefore?: number; hasMore: boolean }
     // Then the answer is empty and terminal rather than another cursor to loop on, so a
-    // client that reads this field as "ask for more" always reaches a false
     expect(below.turns).toEqual([])
     expect(below.hasMore).toBe(false)
     expect(below.nextBefore).toBeUndefined()

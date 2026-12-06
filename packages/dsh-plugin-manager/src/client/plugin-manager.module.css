@@ -1,14 +1,4 @@
-/* Plugin-manager chrome. Palette and shadows come from the host theme
- * through the --dsw-alias-* variables (the same set the official installer
- * page uses); no emoji, no hard-coded colors beyond the variable fallbacks.
- *
- * This stylesheet covers the two surfaces the package renders: the
- * check-for-updates block contributed into the official Plugins page's
- * `plugins.detail.section` seat, and the list-level update toolbar mounted
- * beside that page's "Installed" heading. The former "Plugin manager" tab inside the
- * Plugins settings section — and with it the read-only inventory, conflict
- * ledger, boot-failure repair list and safe-mode banner — was removed, so its
- * list / card / child-row / banner classes are gone too. */
+/* Palette and shadows come from host theme tokens; fallbacks remain only for missing variables. */
 
 .section {
   display: flex;
@@ -46,7 +36,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* Actions. */
 .actionRow {
   display: flex;
   flex-wrap: wrap;
@@ -80,12 +69,7 @@
   outline-offset: 2px;
 }
 
-/* Filled primary: the shell's own CTA recipe (button-primary-fill /
- * label-primary-foreground / button-primary-hover) — the token set the
- * official theme pairs for filled primary buttons and every skin remaps
- * together with its palette. brand-primary is an accent token, not a button
- * fill: in the current official theme it resolves to the same theme-neutral
- * as its invert pair, which renders black-on-black or white-on-white. */
+/* Use the paired primary-button tokens; brand-primary can match its foreground and render invisible text. */
 .primary {
   color: var(--dsw-alias-label-primary-foreground);
   background: var(--dsw-alias-button-primary-fill);
@@ -125,7 +109,6 @@
   word-break: break-word;
 }
 
-/* Progress. */
 .progressRow {
   display: flex;
   flex-direction: column;
@@ -139,12 +122,7 @@
   overflow: hidden;
 }
 
-/* Determinate progress is one full-width bar scaled along its own axis: the
- * animated property is a compositor one, where a `width` transition re-lays-out
- * the row on every frame of the same visual (KFL M6). The track keeps its 6px
- * height, 3px radius and tokens, and the bar still fills that height, so no
- * dimension or colour moves; `transform-origin: left center` anchors the growth
- * at the track's start, where the width it replaces used to grow from. */
+/* Scale a full-width bar so progress updates use a compositor property instead of relayout. */
 .progressBar {
   height: 100%;
   width: 100%;
@@ -154,10 +132,7 @@
   transition: transform 0.2s ease;
 }
 
-/* The indeterminate bar is a 40% slice slid across the track by the keyframes
- * below. `transform: none` hands the property back to that animation instead of
- * leaving the determinate scale on top of it; the slice's own width is what the
- * travel is measured in, so it stays. */
+/* The indeterminate slice owns transform, so remove the determinate scale before animating it. */
 .progressBar[data-indeterminate='true'] {
   width: 40%;
   transform: none;
@@ -170,9 +145,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Neither state moves: the indeterminate slice parks at its 40% start with no
-   * leftover scale, and the determinate bar jumps to its value instead of easing
-   * there. */
+  /* Reduced motion parks the indeterminate slice and removes determinate easing. */
   .progressBar {
     transition: none;
   }
@@ -196,10 +169,7 @@
   color: var(--dsw-alias-brand-primary);
 }
 
-/* List-level toolbar, inserted into the official page's "Installed" heading
- * (the heading is the page's own chrome; no seat is declared beside it). The
- * container is a flex item of that heading row, so it is pushed to the trailing
- * edge and anchors the flyouts below it. */
+/* The toolbar is a trailing flex item in the official heading and anchors its flyouts. */
 .mount {
   position: relative;
   align-self: center;
@@ -259,8 +229,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* Flyouts hang from the toolbar's trailing edge, inside the page's list
- * column so the page's own scroll container never clips them. */
+/* Keep flyouts inside the list column so the page scroll container does not clip them. */
 .panel {
   position: absolute;
   top: calc(100% + 6px);
@@ -321,9 +290,7 @@
   margin-inline-start: auto;
 }
 
-/* Updates that landed but which this process has not loaded. They still count
- * as applied; this list is the fact a clean in-place success would have hidden,
- * and the toolbar's own restart entry is what resolves it. */
+/* Restart-required rows are applied updates, not failures. */
 .restartRequired {
   display: flex;
   flex-direction: column;
@@ -338,12 +305,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* Built-in plugin group, inserted as a direct child of the official page's
- * column right after the installed panel. The page sets that column's rhythm
- * (32px gaps, one 960px measure) and the panel's own groups carry 14px/500
- * headings over a 2px-gapped card list with a hairline per row; these rules
- * hold the same rhythm with the same tokens so the block reads as one more
- * group of that page rather than a card bolted onto it. */
+/* Match the official column rhythm so the injected group reads as another page group. */
 .builtinMount {
   min-width: 0;
 }
@@ -379,11 +341,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The heading's left cluster is the title and the count the group reports; the
- * scope control is the one action and takes the trailing edge, the way every
- * other group on this page keeps a single control there. It is the reader's own
- * view choice rather than a second primary action, so it keeps the quiet
- * treatment the toolbar summary uses. */
+/* The scope control is a quiet trailing view choice, not a primary action. */
 .builtinScope {
   flex: none;
   margin-inline-start: auto;
@@ -414,8 +372,7 @@
   padding: 6px 0 4px;
 }
 
-/* The official page also styles search inputs. Own both flexibility and width
- * at the wrapper + class specificity so the field follows the list's measure. */
+/* Override the official search-input width and flex behavior at this wrapper specificity. */
 .builtinTools .builtinSearch {
   flex: 1 1 0;
   box-sizing: border-box;
@@ -456,9 +413,7 @@
   list-style: none;
 }
 
-/* One entry: its name over the module it names and, when locked, the reason
- * it is locked. The switch is a flex item, so every row shares one trailing
- * edge no matter how many lines the leading column takes. */
+/* Keep the switch on one trailing edge regardless of the leading text height. */
 .builtinRow {
   display: flex;
   align-items: flex-start;
@@ -515,8 +470,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Which installed bundle contributes this row: the reason it appears again on
- * that bundle's own page, so it is set quieter than the row's own name. */
+/* The owner line explains why a row also appears on its bundle page, so keep it quieter than the name. */
 .builtinOwner {
   font-size: 12px;
   line-height: 18px;
@@ -531,9 +485,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Agent presets: a compact accordion. Closed presets leave the plugin page
- * short; opening one lays its read-only rows out as a table that uses the
- * available width instead of stretching further down. */
+/* Closed presets keep the page short; open presets use the available width for read-only rows. */
 .presetGroup {
   display: flex;
   flex-direction: column;

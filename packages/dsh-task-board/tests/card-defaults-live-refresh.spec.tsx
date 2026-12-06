@@ -1,20 +1,5 @@
 // @vitest-environment jsdom
-/**
- * Live refresh of the new-card defaults on the client apply path.
- *
- * The defaults are volatile configuration: writing them republishes the Host
- * snapshot, but the SSE frame that republish emits carries the value as of
- * BEFORE the write, so a board that only followed frames would keep the
- * previous defaults for the rest of the page session and the create dialog
- * would prefill from them. The plugin's own settings form is what the settings
- * card writes through, so the apply wiring follows it and re-reads the
- * authoritative snapshot.
- *
- * These cases drive the real apply() over a context double, count the Host
- * state reads its real HTTP transport makes, and then mount the create dialog
- * on the board's controller — so what they assert is what a user would see
- * after saving, without a page reload.
- */
+// The settings republish frame carries the pre-write value, so the client must reread authoritative state.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -28,14 +13,12 @@ import { openFormSection } from './form-sections.ts'
 
 const roots: Root[] = []
 
-/** The Host event channel the transport opens; no frame is pushed here. */
 class StubEventSource {
   onmessage: ((message: MessageEvent<string>) => void) | null = null
   onerror: (() => void) | null = null
   close(): void {}
 }
 
-/** The global faces this file replaces for the client's own reads. */
 const globalWithFaces = globalThis as { EventSource?: unknown; fetch?: unknown; __dshTaskboardApplied?: boolean }
 
 beforeEach(() => {
@@ -53,15 +36,12 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** The deployment roster the preset feed reads, one built-in row. */
 const PRESET_ROSTER = [{ id: 'standard', name: '', description: '', isDefault: true }]
 
-/** The model catalog the fallback model feed reads, one route with one level. */
 const MODEL_CATALOG = {
   groups: [{ id: 'alpha', models: [{ id: 'fast', name: 'Fast', reasoning: { efforts: [{ id: 'high' }] } }] }],
 }
 
-/** The settings key of each new-card default, and the name the Host publishes it under. */
 const DEFAULT_KEYS = {
   mode: 'cardDefaultMode',
   permission: 'cardDefaultPermission',
@@ -69,7 +49,6 @@ const DEFAULT_KEYS = {
   reasoningEffort: 'cardDefaultReasoningEffort',
 } as const
 
-/** The defaults a settings document names, as the Host publishes them (absent when unconfigured). */
 function hostDefaultsOf(settings: Record<string, unknown>): Record<string, string> | undefined {
   const published: Record<string, string> = {}
   for (const [name, key] of Object.entries(DEFAULT_KEYS)) {
@@ -79,7 +58,6 @@ function hostDefaultsOf(settings: Record<string, unknown>): Record<string, strin
   return Object.keys(published).length === 0 ? undefined : published
 }
 
-/** One full Host snapshot, as `/state` and an action reply both answer it. */
 function hostedSnapshot(cardDefaults?: Record<string, string>): Record<string, unknown> {
   return {
     schemaVersion: 6,
@@ -93,11 +71,6 @@ function hostedSnapshot(cardDefaults?: Record<string, string>): Record<string, u
   }
 }
 
-/**
- * A Host whose `/state` and `/action` answers are the current snapshot, recording
- * every route this page read.
- * @param snapshot - the snapshot the Host serves right now.
- */
 function hostServer(snapshot: () => Record<string, unknown>) {
   const reads: string[] = []
   const fetchImpl = async (url: string): Promise<unknown> => {
@@ -106,12 +79,10 @@ function hostServer(snapshot: () => Record<string, unknown>) {
   }
   return {
     fetchImpl,
-    /** How many authoritative state reads the board made so far. */
     stateReads: () => reads.filter(url => url.endsWith('/state')).length,
   }
 }
 
-/** A live settings-form double: the plugin binds it, the settings card writes it. */
 function liveSettingsForm(initial: Record<string, unknown>) {
   let user = { ...initial }
   let revision = 1
@@ -140,14 +111,11 @@ function liveSettingsForm(initial: Record<string, unknown>) {
   }
   return {
     form,
-    /** Settle one written settings document, as the card's save does. */
     settle: (value: Record<string, unknown>) => { user = { ...value }; revision += 1; announce() },
-    /** Announce the settled document again: one save notifies more than once. */
     announce,
   }
 }
 
-/** A deployment that serves no settings surface at all. */
 function unavailableSettingsForm() {
   return {
     entryId: 'task-board',
@@ -159,24 +127,18 @@ function unavailableSettingsForm() {
   }
 }
 
-/** A client context double carrying just the services this plugin reaches. */
 function applyContext(form: Record<string, unknown>, binder = true) {
   const disposers: Array<() => void> = []
   const registrations: Array<{ name: string; options: Record<string, unknown> }> = []
-  /** Scoped-inject callbacks parked until their namespace is mounted. */
   const parked: Array<() => void> = []
   let presetNamespace: { list: () => Promise<unknown> } | undefined
   const services: Record<string, unknown> = {
     sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } },
     workspaces: { list: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} }, create: async () => ({ workspaceId: 'w1' }) },
-    // The plugin binds the family settings form through the group binder, when
-    // the deployment serves that group at all.
     ...(binder ? { webUiSettings: { bind: () => form } } : {}),
-    // The traced `remote` proxy throws for a namespace the caller never injected.
     remote: new Proxy({}, {
       get: (_target, prop) => { throw new Error(`cannot get property "${String(prop)}" without inject`) },
     }),
-    // The fallback model feed on a page whose api-remotes face serves no catalog.
     connection: {
       isLoopback: true,
       rpc: {},
@@ -228,7 +190,6 @@ function applyContext(form: Record<string, unknown>, binder = true) {
     ctx: ctx as never,
     disposers,
     registrations,
-    /** Mount the roster namespace the way the api-remotes assembly does. */
     mountPresetNamespace: () => {
       presetNamespace = { list: async () => ({ ok: true, value: { presets: PRESET_ROSTER } }) }
       for (const run of parked.splice(0)) run()
@@ -236,19 +197,16 @@ function applyContext(form: Record<string, unknown>, binder = true) {
   }
 }
 
-/** The board controller the panel page receives through its slot injection. */
 function boardController(registrations: Array<{ name: string; options: Record<string, unknown> }>): BoardController | undefined {
   const page = registrations.find(entry => entry.name === 'main')
   const inject = page?.options.inject as (() => { controller: BoardController }) | undefined
   return inject?.().controller
 }
 
-/** Let one Host round trip settle. */
 async function settle(): Promise<void> {
   for (let round = 0; round < 10; round += 1) await Promise.resolve()
 }
 
-/** The dialog's execution-target select, found by the label copy its field renders. */
 function executionSelect(container: HTMLElement, label: string): HTMLSelectElement {
   const field = [...container.querySelectorAll('label')].find(node => node.querySelector('span')?.textContent === label)
   const select = field?.querySelector('select')
@@ -256,7 +214,6 @@ function executionSelect(container: HTMLElement, label: string): HTMLSelectEleme
   return select
 }
 
-/** Mount the create dialog on the board's own controller, as the board does. */
 function renderDialog(controller: BoardController): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -267,11 +224,6 @@ function renderDialog(controller: BoardController): HTMLElement {
   return container
 }
 
-/**
- * Mount the board over one settings document: the form holds it and the Host
- * publishes the defaults it names, which is the state a page loads into.
- * @param settings - the settings document this deployment holds.
- */
 async function mountedBoard(settings: Record<string, unknown> = { enabled: true }) {
   const form = liveSettingsForm(settings)
   let hosted = { ...settings }
@@ -289,10 +241,6 @@ async function mountedBoard(settings: Record<string, unknown> = { enabled: true 
     form,
     server,
     controller,
-    /**
-     * Save one settled settings document: the Host republishes what the new
-     * document configures, exactly as a volatile settings write does.
-     */
     saveSettings: async (next: Record<string, unknown>): Promise<void> => {
       hosted = { ...next }
       form.settle({ enabled: true, ...next })
@@ -301,7 +249,6 @@ async function mountedBoard(settings: Record<string, unknown> = { enabled: true 
   }
 }
 
-/** The mirror the create dialog prefills from. */
 function mirroredDefaults(controller: BoardController): Record<string, unknown> | undefined {
   return (controller.getSnapshot() as ControllerSnapshot).host?.cardDefaults
 }
@@ -314,13 +261,11 @@ describe('new-card defaults refreshed live from the settings form', () => {
     expect(mirroredDefaults(board.controller)).toBeUndefined()
 
     // When the user saves a default permission, which the form announces more
-    // than once (a settled save is not a single notification)
     await board.saveSettings({ cardDefaultPermission: 'workspace-write' })
     board.form.announce()
     await settle()
 
     // Then the board re-read the authoritative snapshot exactly once and its
-    // mirror carries the new value
     expect(board.server.stateReads()).toBe(readsBefore + 1)
     expect(mirroredDefaults(board.controller)).toEqual({ permission: 'workspace-write' })
   })
@@ -335,7 +280,7 @@ describe('new-card defaults refreshed live from the settings form', () => {
     })
 
     // When the user saves the default permission and then opens the create
-    // dialog in the same page session
+    // When the user saves the default permission and then opens the create
     await board.saveSettings({
       cardDefaultMode: 'standard',
       cardDefaultModel: 'alpha/fast',
@@ -344,7 +289,6 @@ describe('new-card defaults refreshed live from the settings form', () => {
     })
     const container = renderDialog(board.controller)
 
-    // Then every execution target is prefilled from the defaults it just saved
     expect(executionSelect(container, t('new.permission')).value).toBe('workspace-write')
     expect(executionSelect(container, t('new.agentPreset')).value).toBe('standard')
     expect(executionSelect(container, t('new.model')).value).toBe('alpha/fast')
@@ -357,11 +301,9 @@ describe('new-card defaults refreshed live from the settings form', () => {
     expect(mirroredDefaults(board.controller)).toEqual({ permission: 'workspace-write' })
 
     // When the user clears that default, so the Host republishes a snapshot that
-    // configures nothing (it omits the key instead of publishing it blank)
     await board.saveSettings({})
 
     // Then the mirror is unconfigured rather than holding the cleared value, and
-    // the dialog opens on the session default again
     expect(mirroredDefaults(board.controller)).toBeUndefined()
     const container = renderDialog(board.controller)
     expect(executionSelect(container, t('new.permission')).value).toBe('')
@@ -377,7 +319,6 @@ describe('new-card defaults refreshed live from the settings form', () => {
     await settle()
 
     // Then that action's own reply was used and the board pulled no extra
-    // snapshot: the follow-the-settings-form refresh is not a general poll
     expect(board.server.stateReads()).toBe(readsBefore)
   })
 
@@ -396,7 +337,6 @@ describe('new-card defaults refreshed live from the settings form', () => {
 
   it('operator on a deployment that serves no settings surface keeps the board mounted', async () => {
     // Given a page with no family settings group and a config service that
-    // serves no namespace to this client
     const server = hostServer(() => hostedSnapshot({ permission: 'workspace-write' }))
     globalWithFaces.fetch = server.fetchImpl
     const context = applyContext(unavailableSettingsForm(), false)
@@ -406,8 +346,6 @@ describe('new-card defaults refreshed live from the settings form', () => {
     await settle()
 
     // Then the board's own page seat mounted and its mirror is the Host's: a
-    // missing settings surface leaves the board alive instead of failing or
-    // hanging the apply, and the defaults still arrive
     expect(context.registrations.map(entry => entry.name)).toContain('main')
     const controller = boardController(context.registrations)
     if (controller === undefined) throw new Error('the board panel never registered')

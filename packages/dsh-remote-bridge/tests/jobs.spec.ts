@@ -1,9 +1,6 @@
 /**
- * The background-job channel: what one `jobs.list` answers, what `jobs.changed`
- * carries, and the two rules that keep it from becoming a second source of
- * truth — the host's own scope fence, and a subscription that only exists for a
- * scope the client actually asked about.
- * @module tests/jobs
+ * Job answers use the host scope fence, and subscriptions exist only for scopes
+ * the client requested.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -11,7 +8,6 @@ import { JOBS_MAX_ROWS } from '../src/core/jobs.ts'
 import type { JobViewLike } from '../src/core/jobs.ts'
 import { FakeJobRegistry, makeConnection, requestFrame, settleJobs } from './support/harness.ts'
 
-/** A host job as the registry projects it, with the fields a phone never sees. */
 function hostJob(overrides: Record<string, unknown> = {}): JobViewLike & Record<string, unknown> {
   return {
     id: 'bash-1a2b3c',
@@ -27,19 +23,15 @@ function hostJob(overrides: Record<string, unknown> = {}): JobViewLike & Record<
   }
 }
 
-/** One connection that declared the job channel, over a scripted registry. */
 async function declaringConnection(rows: readonly JobViewLike[] = []) {
   const registry = new FakeJobRegistry().set(rows)
   const harness = makeConnection({ paired: true, jobs: registry, jobsFlushMs: 0 })
-  // A jobs.list on a session this connection has not listed reads the roster
-  // once. Answer it with an empty table so the paths under test stay quiet.
   harness.gateway.handler = async call =>
     call.namespace === 'session' && call.method === 'list' ? { items: [] } : { accepted: true }
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['jobs.v1'] }))
   return { ...harness, registry }
 }
 
-/** @returns the rows one `jobs.list` answer carried. */
 function rowsOf(harness: { readonly transport: { responseTo(id: number): unknown } }, id: number): Record<string, unknown>[] {
   const answer = harness.transport.responseTo(id) as { r?: { jobs?: Record<string, unknown>[] } } | undefined
   const result = answer === undefined ? undefined : answer.r
@@ -48,7 +40,6 @@ function rowsOf(harness: { readonly transport: { responseTo(id: number): unknown
   return rows
 }
 
-/** @returns every `jobs.changed` payload this connection received, in order. */
 function jobEvents(transport: { frames(): { t: string; m?: string; p?: unknown }[] }): unknown[] {
   return transport.frames().filter(frame => frame.t === 'ev' && frame.m === 'jobs.changed').map(frame => frame.p)
 }
@@ -76,8 +67,6 @@ describe('jobs.list', () => {
         }],
       },
     })
-    // Exactly the declared keys: no output bytes, no progress line, no host
-    // bookkeeping that the host may rename without warning.
     const rows = rowsOf(harness, 2)
     expect(Object.keys(rows[0] ?? {}).sort()).toEqual(['id', 'kind', 'label', 'startedAt', 'status'])
   })
@@ -94,11 +83,9 @@ describe('jobs.list', () => {
     const rows = rowsOf(harness, 2)
     expect(rows.map(row => [row['id'], row['ownerSessionId'], row['status'], row['finishedAt']])).toEqual([
       ['bash-1a2b3c', 'session-a', 'killed', 1_790_000_009_000],
-      // Unowned jobs are visible to every session's scope, and the row simply has no owner key.
       ['bash-unowned', undefined, 'completed', 1_790_000_004_000],
     ])
     expect(Object.hasOwn(rows[1] ?? {}, 'ownerSessionId')).toBe(false)
-    // A producer kind this protocol has never heard of crosses verbatim.
     expect(rows[1]?.['kind']).toBe('workflow')
   })
 
@@ -223,11 +210,11 @@ describe('jobs.v1 capability gating', () => {
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['jobs.v1'] }))
     await harness.connection.handleText(requestFrame(2, 'jobs.list', { sessionId: 'session-a' }))
     // When it greets again without the capability and the set then changes
+    // When it greets again without the capability and the set then changes
     await harness.connection.handleText(requestFrame(3, 'hello', { proto: 1, cap: [] }))
     registry.add(hostJob({ id: 'bash-second', owner: 'session-a' }))
     registry.emit({ type: 'registered', job: hostJob({ id: 'bash-second', owner: 'session-a' }) })
     await settleJobs()
-    // Then the watch it already held publishes nothing
     expect(jobEvents(harness.transport)).toEqual([])
   })
 })

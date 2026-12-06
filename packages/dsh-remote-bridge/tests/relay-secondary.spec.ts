@@ -1,13 +1,6 @@
 /**
- * The second meeting point beside the market edge: one identity, another control
- * plane, another lease, another connector.
- *
- * What these cases protect is the separation, not one happy path: a claim here
- * carries the grant the phone handed over and never carries one it does not have,
- * a tier refusal releases this lease alone and stops announcing the origin, a
- * transient refusal keeps the announcement, and the backoff a downgrade armed is
- * cleared the moment a new grant arrives. The market edge's own lease is not part
- * of this file, because nothing here is allowed to touch it.
+ * The second meeting point shares one identity but must isolate its lease,
+ * connector, announcement, and retry state from the market edge.
  */
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -40,12 +33,10 @@ const CONTROL_URL = 'https://relay.chatwithai.icu/v1/relay'
 const SUFFIX = '.relay.chatwithai.icu'
 const ORIGIN = 'wss://' + ID + SUFFIX
 
-/** The one identity both meeting points share. */
 function identity(): RelayIdentity {
   return { id: ID, secret: SECRET }
 }
 
-/** The bridged lease the second meeting point answers for this identity. */
 function bridgedLease(): RelayClaim {
   return {
     mode: 'bridge',
@@ -54,7 +45,6 @@ function bridgedLease(): RelayClaim {
   }
 }
 
-/** The market edge's own lease: a tunnel transport, which is the shape it always answers. */
 function marketLease(): RelayClaim {
   return {
     mode: 'quick',
@@ -64,7 +54,6 @@ function marketLease(): RelayClaim {
   }
 }
 
-/** A claim seam that answers the scripted outcomes in order and records requests. */
 function scriptedClaim(outcomes: RelayClaimOutcome[]): {
   readonly requests: RelayClaimRequest[]
   claim: (request: RelayClaimRequest) => Promise<RelayClaimOutcome>
@@ -79,7 +68,6 @@ function scriptedClaim(outcomes: RelayClaimOutcome[]): {
   }
 }
 
-/** A retry seam that records the wait it was asked for and lets a test fire it. */
 function scriptedTimer(): { readonly scheduled: { fn: () => void; ms: number }[]; timerFn: (fn: () => void, ms: number) => { unref(): void } } {
   const scheduled: { fn: () => void; ms: number }[] = []
   return {
@@ -91,7 +79,6 @@ function scriptedTimer(): { readonly scheduled: { fn: () => void; ms: number }[]
   }
 }
 
-/** A refresh seam that records the interval it was asked for and lets a test fire one tick. */
 function scriptedRefresh(): {
   readonly armed: { tick: () => void; ms: number }[]
   readonly cancelled: number
@@ -109,7 +96,6 @@ function scriptedRefresh(): {
   }
 }
 
-/** Everything one half was handed, plus what it did with it. */
 function halfOf(overrides: Partial<RelaySecondaryOptions> = {}) {
   const released: RelayIdentity[] = []
   const connectors = { started: 0, stopped: 0 }
@@ -144,10 +130,8 @@ describe('the claim a second meeting point reads', () => {
     // Given a host no phone has handed a grant to
     // When the claim body is built
     // Then the key is absent rather than null, which the meeting point would read
-    // as a present but unverifiable grant
     const body = JSON.parse(relayClaimBody({ id: ID, secret: SECRET, port: 3080 })) as Record<string, unknown>
     expect('grant' in body).toBe(false)
-    // An empty string is the same absence, never a key carrying nothing
     const blank = JSON.parse(relayClaimBody({ id: ID, secret: SECRET, port: 3080, grant: '' })) as Record<string, unknown>
     expect('grant' in blank).toBe(false)
   })
@@ -161,17 +145,14 @@ describe('grading a refusal from the second meeting point', () => {
     expect(relayClaimRetryOf({ ok: false, status: 403, error: RELAY_TIER_REQUIRED }, 0, { maxDelayMs: CLAIM_RETRY_MAX_MS }))
       .toEqual({ retry: true, delayMs: 21_600_000, refreshIdentity: false })
     expect(CLAIM_TIER_REQUIRED_DELAY_MS).toBe(21_600_000)
-    // And a fourth attempt grades the same wait rather than a longer one
     expect(relayClaimRetryOf({ ok: false, status: 403, error: RELAY_TIER_REQUIRED }, 3).delayMs).toBe(CLAIM_TIER_REQUIRED_DELAY_MS)
   })
 
   it('operator holds a grant the service will not vouch for and the retry waits the same six hours', () => {
+    // A tier refusal retries with the same identity; only a fresh grant or re-evaluation can repair it.
     // Given a grant that reached the end of its 30 days, which the meeting point
-    // answers exactly like a tier it will not admit
     // When it is graded
     // Then it takes the tier refusal's branch — six hours, the same identity, the
-    // same freedom from the rate-limit cap — because the repair is a fresh grant or
-    // another evaluation, never a new identity
     expect(relayClaimRetryOf({ ok: false, status: 403, error: RELAY_GRANT_INVALID }, 0, { maxDelayMs: CLAIM_RETRY_MAX_MS }))
       .toEqual({ retry: true, delayMs: 21_600_000, refreshIdentity: false })
   })
@@ -205,7 +186,6 @@ describe('the second lease half', () => {
     // When the half claims for the settled port
     const started = half.claim()
     await settle()
-    // Then the claim carried the grant, the connector came up and the origin is announced
     expect(started).toBe(true)
     expect(script.requests).toHaveLength(1)
     expect(script.requests[0]?.grant).toBe('grant-1')
@@ -261,7 +241,6 @@ describe('the second lease half', () => {
     await half.grantReceived()
     await settle()
     // Then the announcement is gone, the lease was released for this one identity,
-    // the connector stopped, and the wait is the six-hour one rather than the cap
     expect(half.origin()).toBeUndefined()
     expect(released.map(who => who.id + '|' + who.secret)).toEqual([ID + '|' + SECRET])
     expect(connectors.stopped).toBe(1)
@@ -294,7 +273,6 @@ describe('the second lease half', () => {
     // When the phone hands a fresh grant over
     grant = 'fresh-1'
     await half.grantReceived()
-    // Then that claim carries the new text, right away, and the origin comes back
     expect(script.requests).toHaveLength(2)
     expect(script.requests[1]?.grant).toBe('fresh-1')
     expect(half.origin()).toBe(ORIGIN)
@@ -325,7 +303,6 @@ describe('the second lease half', () => {
     await half.grantReceived()
     await settle()
     // Then it is the tier refusal's branch exactly: the announcement goes, the
-    // second lease is released, the connector stops, and the wait is six hours
     expect(half.origin()).toBeUndefined()
     expect(released.map(who => who.id + '|' + who.secret)).toEqual([ID + '|' + SECRET])
     expect(connectors.stopped).toBe(1)
@@ -375,7 +352,6 @@ describe('the second lease half', () => {
     // When it is released (the relay toggle turned off)
     await half.release()
     // Then exactly one lease was released, through this half's own endpoint, and the
-    // announcement is withdrawn with the connector
     expect(released.map(who => who.id + '|' + who.secret)).toEqual([ID + '|' + SECRET])
     expect(connectors.stopped).toBe(1)
     expect(half.origin()).toBeUndefined()
@@ -417,18 +393,14 @@ describe('keeping the second lease fresh', () => {
     // When the lease lands
     half.claim()
     await settle()
-    // Then the loop is armed on the design's six hours
     expect(refresh.armed.map(entry => entry.ms)).toEqual([SECONDARY_CLAIM_REFRESH_MS])
     expect(SECONDARY_CLAIM_REFRESH_MS).toBe(21_600_000)
-    // When a tick fires
     refresh.armed[0]?.tick()
     await settle()
-    // Then the lease is claimed again with the same grant, which is what keeps the
-    // relay from ever seeing a lease older than its 24-hour window
+    // Refresh before the 24-hour lease window expires.
     expect(script.requests).toHaveLength(2)
     expect(script.requests[1]?.grant).toBe('grant-1')
     expect(half.origin()).toBe(ORIGIN)
-    // And disposing the half cancels the loop
     half.dispose()
     expect(refresh.cancelled).toBe(1)
   })
@@ -458,13 +430,10 @@ describe('keeping the second lease fresh', () => {
     await half.grantReceived()
     await settle()
     // Then the loop is cancelled: a half that holds nothing leaves the next attempt
-    // to the six-hour wait that refusal armed
     expect(refresh.cancelled).toBe(1)
     expect(half.origin()).toBeUndefined()
-    // When an admitted lease lands again after a fresh grant
     grant = 'grant-2'
     await half.grantReceived()
-    // Then the loop is armed again, once, and the origin is announced
     expect(refresh.armed).toHaveLength(2)
     expect(half.origin()).toBe(ORIGIN)
   })
@@ -499,15 +468,12 @@ describe('keeping the second lease fresh', () => {
     refresh.armed[0]?.tick()
     await settle()
     // Then the lease is refreshed while the socket keeps serving: a refresh is not a
-    // reason to terminate every stream the connector carries
     expect(script.requests).toHaveLength(2)
     expect(connectors.started).toBe(1)
     expect(connectors.stopped).toBe(0)
-    // When a refused refresh stops the connector
     await half.grantReceived()
     await settle()
     expect(connectors.stopped).toBe(1)
-    // Then the next accepted lease dials again instead of trusting a socket that is gone
     await half.grantReceived()
     await settle()
     expect(connectors.started).toBe(2)
@@ -532,8 +498,6 @@ describe('keeping the second lease fresh', () => {
     half.connectorFailed('connect ECONNREFUSED 127.0.0.1:18789')
     await settle()
     expect(script.requests).toHaveLength(1)
-    // When the attach is refused instead — the relay's answer to a lease nobody
-    // claimed inside its window
     half.connectorFailed('refused with 403')
     await settle()
     // Then one claim goes out at once, carrying the grant the connector presented
@@ -560,7 +524,6 @@ describe('keeping the second lease fresh', () => {
     half.connectorFailed('refused with 403')
     await settle()
     // Then nothing else is claimed: the half already knows it holds nothing, and its
-    // own wait decides when to try again
     expect(script.requests).toHaveLength(1)
   })
 })
@@ -574,7 +537,6 @@ describe('the market edge beside the second meeting point', () => {
     // When it claims its lease
     await pair.start({ port: 3080 })
     // Then not a single timer was armed: the default host's own behaviour is that a
-    // claim happens on lifecycle events only, and this change adds no loop to it
     expect(timer.scheduled).toEqual([])
     expect(pair.state).toEqual({ state: 'claimed', mode: 'quick', hostname: ID + '.dsh-market.com' })
   })
@@ -597,7 +559,6 @@ describe('the meeting point one configuration names', () => {
     // Given the three configurations that are not a second meeting point
     // When each is resolved
     // Then none of them is one: an origin cannot be built from a base alone, and a
-    // base cannot be reached from a suffix alone
     expect(relaySecondaryOf({})).toBeUndefined()
     expect(relaySecondaryOf({ relaySecondaryControlUrl: CONTROL_URL })).toBeUndefined()
     expect(relaySecondaryOf({ relaySecondaryPublicSuffix: SUFFIX })).toBeUndefined()

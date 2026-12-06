@@ -1,10 +1,3 @@
-/**
- * working-context: the one-line recency projection. Fields fold from the
- * durable session events (plan/mode, tool_activate calls, todo/write), unread
- * fields are omitted, an all-empty state injects nothing, and the persistent
- * message republishes only when the rendered line changes or leaves the
- * visible surface.
- */
 
 import { describe, expect, test } from 'vitest'
 
@@ -66,12 +59,10 @@ function activation(namespace: string, callId: string) {
   ]
 }
 
-/** One fact_register call as the `native` wire records it: JSON-string arguments. */
 function factCall(args: Record<string, unknown>) {
   return { type: 'tool/call', data: { callId: 'call_fact', name: 'fact_register', arguments: JSON.stringify(args) } }
 }
 
-/** One fact_register dispatch as the `ptc` wire records it: object arguments. */
 function factDispatch(args: Record<string, unknown>, isError = false) {
   return {
     type: 'tool/ptc-dispatch',
@@ -119,12 +110,11 @@ describe('liangshen-working-context', () => {
 
   test('renders only the fields the log has evidence for', () => {
     expect(renderWorkingContext([])).toBeUndefined()
-    // Plan mode renders only once a plan/mode event exists.
     expect(renderWorkingContext([{ type: 'plan/mode', data: { active: true } }]))
       .toBe('[Working Context: plan mode: on]')
     expect(renderWorkingContext([{ type: 'plan/mode', data: { active: false } }]))
       .toBe('[Working Context: plan mode: off]')
-    // Active namespaces render sorted for byte-stable dedup.
+    // Sort namespaces so identical state renders byte-identically.
     expect(renderWorkingContext([...activation('ssh', 'c1'), ...activation('github', 'c2')]))
       .toBe('[Working Context: active namespaces: github, ssh]')
     expect(renderWorkingContext([{ type: 'todo/write', data: { todos: [{ content: 'Fix auth', status: 'in_progress' }] } }]))
@@ -142,8 +132,6 @@ describe('liangshen-working-context', () => {
 
   test('operator gets the same line from the single-pass fold as from the standalone folds', () => {
     // Given interleaved events: a plan-mode switch, successful activations on both
-    // wire shapes, a failed activation, todos cleared and rewritten, and pins plus
-    // a revocation, with a non-object plan/mode event in between.
     const events = [
       { type: 'plan/mode', data: { active: true } },
       ...activation('github', 'c1'),
@@ -160,7 +148,7 @@ describe('liangshen-working-context', () => {
     ]
 
     // When the line renders, Then it is exactly what the standalone folds compose,
-    // and the failed activation never took effect on the way.
+    // When the line renders, Then it is exactly what the standalone folds compose,
     const line = renderWorkingContext(events, {
       pagedToolPatterns: DEFAULT_PAGED_TOOL_PATTERNS,
       maxActiveNamespaces: DEFAULT_MAX_ACTIVE_NAMESPACES,
@@ -184,7 +172,7 @@ describe('liangshen-working-context', () => {
   test('operator gets an untouched step when the session log cannot be read', async () => {
     // Given a session whose event source throws whenever it is read,
     // When a step is prepared, Then the read folds to nothing, the step still
-    // reaches the model, and no line is injected for a log that was not read.
+    // When a step is prepared, Then the read folds to nothing, the step still
     const harness = register()
     const agent = {
       session: {
@@ -198,7 +186,7 @@ describe('liangshen-working-context', () => {
   test('operator still gets the todo and fact fields from a log without any activation', () => {
     // Given a log that never recorded an activation but carries a todo and a pin,
     // When the line renders, Then those fields render and no namespace field does:
-    // the skipped activation replay cannot cost the other fields.
+    // When the line renders, Then those fields render and no namespace field does:
     const line = renderWorkingContext([
       { type: 'todo/write', data: { todos: [{ content: 'Fold once', status: 'in_progress' }] } },
       factCall({ fact: 'Build uses pnpm', tag: 'build' }),
@@ -214,6 +202,7 @@ describe('liangshen-working-context', () => {
       factDispatch({ fact: 'User requires strict TypeScript', tag: 'constraints' }),
     ]
     // When the line renders, Then the register is one of its fields, tag inline.
+    // When the line renders, Then the register is one of its fields, tag inline.
     expect(renderWorkingContext(events))
       .toBe('[Working Context: plan mode: on | key facts: User requires strict TypeScript [constraints]]')
   })
@@ -226,12 +215,14 @@ describe('liangshen-working-context', () => {
       factDispatch({ revoke: 'constraints' }),
     ]
     // When the line renders, Then only the surviving fact is projected.
+    // When the line renders, Then only the surviving fact is projected.
     expect(renderWorkingContext(events)).toBe('[Working Context: key facts: Auth decided: JWT [auth]]')
   })
 
   test('operator does not see a failed ptc fact dispatch on the line', () => {
     // Given a ptc pin that reported an error and nothing else to say.
     const events = [factDispatch({ fact: 'never pinned' }, true)]
+    // When the line renders, Then no field has anything to say and nothing is injected.
     // When the line renders, Then no field has anything to say and nothing is injected.
     expect(renderWorkingContext(events)).toBeUndefined()
   })
@@ -240,6 +231,7 @@ describe('liangshen-working-context', () => {
     // Given a session whose log carries one pin recorded over the ptc wire.
     const harness = register()
     const agent = agentOf([factDispatch({ fact: 'Build uses pnpm', tag: 'build' })])
+    // When the pre-step hook runs, Then the durable message carries the fact.
     // When the pre-step hook runs, Then the durable message carries the fact.
     const result = await preStep(harness, agent)
     expect(contextOf(result.messages).content[0].text).toBe('[Working Context: key facts: Build uses pnpm [build]]')
@@ -305,7 +297,6 @@ describe('liangshen-working-context', () => {
       { type: 'plan/mode', data: { active: true } },
       { type: 'user/message', seq: 2, data: createContextMessage('[Working Context: plan mode: on]') },
     ]
-    // seq 2 is no longer on the visible surface.
     const agent = agentOf(events, [9])
     const result = await preStep(harness, agent)
     expect(contextOf(result.messages)).toBeDefined()

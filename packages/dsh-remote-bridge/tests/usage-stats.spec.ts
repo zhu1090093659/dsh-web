@@ -6,12 +6,10 @@ import { UsageService } from '../src/core/usage.ts'
 import { hostWebOrigin, LoopbackUsage, USAGE_OVERVIEW_PATH } from '../src/host/usage-stats.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** 宿主台账的一格，五个桶按那个插件的 `UsageTokenTotals` 写。 */
 function totalsOf(input: number, output: number, cacheRead: number, cacheWrite: number, reasoning: number): Record<string, number> {
   return { inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite, reasoningTokens: reasoning, calls: 1, cost: 0 }
 }
 
-/** 一份 `dsh-usage` 的 `/overview` 应答体，形状照那个插件的 `UsageOverviewView`。 */
 function overviewOf(options: { readonly today: string; readonly rows: { readonly date: string; readonly totals: Record<string, number> }[]; readonly availableDays?: readonly string[] }): Record<string, unknown> {
   return {
     updatedAt: 1_700_000_000_000,
@@ -25,7 +23,6 @@ function overviewOf(options: { readonly today: string; readonly rows: { readonly
   }
 }
 
-/** 一份带观测花费的 `/overview` 应答体：两天用量、两个可查日子、一笔观测花费。 */
 function ledgerOverview(): Record<string, unknown> {
   return {
     updatedAt: 1_700_000_000_000,
@@ -43,7 +40,6 @@ function ledgerOverview(): Record<string, unknown> {
   }
 }
 
-/** 一台脚本化的宿主：答什么由套件说，读了几次由它记。 */
 interface ScriptedHost {
   readonly calls: string[]
   readonly transport: UsageStatsTransport
@@ -69,7 +65,6 @@ function hostOf(script: {
   }
 }
 
-/** 一份用量服务，台账那一格接着给出来的宿主。 */
 function usageOver(host: UsageStatsTransport | undefined, clock: { now: number }): UsageService {
   return new UsageService({
     faces: () => ({}),
@@ -79,7 +74,6 @@ function usageOver(host: UsageStatsTransport | undefined, clock: { now: number }
   })
 }
 
-/** 一次握手：宣告给定的能力。 */
 async function greet(harness: ConnectionHarness, cap: readonly string[]): Promise<void> {
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...cap] }))
 }
@@ -91,7 +85,6 @@ describe('usage stats channel over protocol v1', () => {
     // When the user greets it
     await greet(harness, [CAP_USAGE_STATS])
     // Then the announcement carries the name immediately after `usage.v1`, in the
-    // order the frozen table lists them, and the whole served set is the table
     const hello = answerOf(harness, 1).r as { capabilities: string[] }
     expect(hello.capabilities).toEqual([...SERVED_CAPABILITIES])
     expect(hello.capabilities.indexOf(CAP_USAGE_STATS)).toBe(hello.capabilities.indexOf(CAP_USAGE) + 1)
@@ -116,7 +109,6 @@ describe('usage stats channel over protocol v1', () => {
     // When the user asks for three days
     await harness.connection.handleText(requestFrame(2, 'usage.stats', { days: 3 }))
     // Then the window is three calendar days ascending, the empty one is a real
-    // zero, the month folds the two March days, and the spend crosses as it was
     expect(answerOf(harness, 2).r).toEqual({
       updatedAt: 1_700_000_000_000,
       today: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, reasoning: 5 },
@@ -128,13 +120,11 @@ describe('usage stats channel over protocol v1', () => {
       ],
       observedSpend: { cny: 12.5, since: 1_699_000_000_000 },
     })
-    // And the trend the overview already carried was enough: no day was re-read
     expect(host.calls).toEqual(['overview'])
   })
 
   it('user asking deeper than the overview trend is answered the missing day from the day route', async () => {
     // Given a host whose oldest retained day sits seven days back, outside the
-    // two days the overview trend carries
     const clock = { now: 1_700_000_000_000 }
     const host = hostOf({
       overview: { kind: 'answer', body: overviewOf({
@@ -149,7 +139,6 @@ describe('usage stats channel over protocol v1', () => {
     // When the user asks for a window that reaches that day
     await harness.connection.handleText(requestFrame(2, 'usage.stats', { days: 8 }))
     // Then exactly that day was read from the day route, and it landed in its own
-    // slot rather than being folded into today
     expect(host.calls).toEqual(['overview', 'day 2024-03-08'])
     const answer = answerOf(harness, 2).r as { days: { day: string; input: number }[]; month: { input: number } }
     expect(answer.days).toHaveLength(8)
@@ -193,10 +182,8 @@ describe('usage stats channel over protocol v1', () => {
     expect(host.calls).toEqual(['overview'])
     expect(first).toEqual(second)
     expect(third).toEqual(first)
-    // When the window has passed
     clock.now += STATS_CACHE_TTL_MS
     await usage.stats(STATS_DAYS_DEFAULT)
-    // Then a fresh read is asked for
     expect(host.calls).toEqual(['overview', 'overview'])
   })
 
@@ -217,6 +204,7 @@ describe('usage stats channel over protocol v1', () => {
 describe('the usage stats transport over loopback', () => {
   it('user on a host that does not serve the route is told the plugin is absent, and one it cannot reach is told the probe failed', async () => {
     // Given a host origin and two answers: a 404, then a socket that never opens
+    // Given a host origin and two answers: a 404, then a socket that never opens
     const seen: string[] = []
     const answers: Response[] = []
     const usage = new LoopbackUsage({
@@ -233,8 +221,6 @@ describe('the usage stats transport over loopback', () => {
     // When the ledger is read twice, once per host
     const missing = await usage.overview()
     const failed = await usage.overview()
-    // Then the absent plugin and the unreachable host are two different answers,
-    // and both were addressed at this host's own loopback origin
     expect(missing).toEqual({ kind: 'missing' })
     expect(failed).toEqual({ kind: 'failed', reason: 'connect ECONNREFUSED 127.0.0.1:3080' })
     expect(seen).toEqual([
@@ -245,12 +231,10 @@ describe('the usage stats transport over loopback', () => {
 
   it('user on a host that has not bound its listener is still read over the loopback port it listens on', () => {
     // Given a host that has bound an origin, one that has not yet, and one with
-    // no listener at all
     const bound = { getOrigin: () => 'http://192.168.1.9:3080', protocol: 'http:', port: 3080 }
     const unbinding = { getOrigin: () => { throw new Error('not listening') }, protocol: 'http:', port: 4100 }
     // When each origin is resolved
     // Then the bound address wins, the listening port is the fallback, and a host
-    // with no listener has no origin to read at all
     expect(hostWebOrigin(bound)).toBe('http://192.168.1.9:3080')
     expect(hostWebOrigin(unbinding)).toBe('http://127.0.0.1:4100')
     expect(hostWebOrigin({})).toBeUndefined()

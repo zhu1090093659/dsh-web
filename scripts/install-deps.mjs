@@ -199,7 +199,6 @@ function main(argv) {
       cwd: REPO_ROOT,
       stdio: 'inherit',
       shell: process.platform === 'win32',
-      // No terminal: nothing here can answer an interactive prompt. A
       // re-resolve stays out of CI mode so pnpm is allowed to write the lockfile.
       env: noFrozen ? { ...process.env } : { ...process.env, CI: 'true' },
     })

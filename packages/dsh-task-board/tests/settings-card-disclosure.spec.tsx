@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The task-board settings card as an operator meets it: the card's own topics
- * are nested disclosure cards (the board and its runtime behavior, the
- * new-card defaults) beside the provider seat an external integration
- * contributes into, and every one of them starts collapsed.
- */
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { zh } from '../src/client/locales.ts'
@@ -29,7 +23,6 @@ describe('task-board settings card disclosure', () => {
 
     // When the operator has not opened anything
     // Then the card itself is a single collapsed disclosure that renders no
-    // controls, so the settings page opens as a list of topics
     const all = headers(container)
     expect(all).toHaveLength(1)
     expect(all[0]?.textContent).toContain(zh['settings.title'])
@@ -47,7 +40,6 @@ describe('task-board settings card disclosure', () => {
     const topic = header(container, zh['settings.enabledTopic'])
 
     // Then the plugin card leads with a decorative glyph before its title,
-    // while a nested topic keeps the plain header shape without one
     const mark = board.firstElementChild
     expect(mark?.getAttribute('aria-hidden')).toBe('true')
     expect(mark?.firstElementChild?.tagName.toLowerCase()).toBe('svg')
@@ -58,14 +50,12 @@ describe('task-board settings card disclosure', () => {
 
   it('operator expanding the board card finds every topic collapsed in its documented order', () => {
     // Given the collapsed settings card of a deployment whose provider seat
-    // contributes one card
     const container = render(cardProps(true))
 
     // When the operator opens it
     act(() => { header(container, zh['settings.title']).click() })
 
     // Then the topics stand collapsed under it in the order board,
-    // new-card defaults, provider card, and nothing is expanded yet
     const topics = headers(container)
     expect(topics).toHaveLength(4)
     expect(topics[1]?.textContent).toContain(zh['settings.enabledTopic'])
@@ -84,7 +74,6 @@ describe('task-board settings card disclosure', () => {
     act(() => { header(container, zh['settings.enabledTopic']).click() })
 
     // Then its own controls are editable and show the stored board values, the
-    // runtime-behavior fields sit with them, and the sibling topics stayed closed
     expect(header(container, zh['settings.enabledTopic']).getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('#settings-task-board-enabled [aria-pressed="true"]')?.textContent).toBe(zh['settings.on'])
     expect(container.querySelector('#settings-task-board-announce [aria-pressed="true"]')?.textContent).toBe(zh['settings.inherit'])
@@ -103,16 +92,12 @@ describe('task-board settings card disclosure', () => {
     act(() => { header(container, zh['settings.enabledTopic']).click() })
 
     // Then the width is editable beside the depth limit, shows the stored value,
-    // and explains in one line that waiting members still start (they only
-    // start in batches), with the batch reasoning kept on its hover title
     const width = container.querySelector<HTMLInputElement>('#settings-task-board-run-launch-width')
     expect(width?.type).toBe('text')
     expect(width?.value).toBe('8')
     expect(container.textContent).toContain(zh['settings.runLaunchWidth'])
     expect(container.textContent).toContain(zh['settings.runLaunchWidthHintBrief'])
     expect(titles(container)).toContain(zh['settings.runLaunchWidthHint'])
-    // ...and it sits with the runtime-behavior field beside it, whose own
-    // rendered copy is what the operator reads there
     const pollLabel = container.querySelector<HTMLLabelElement>('label[for="settings-task-board-session-poll"]')
     expect(pollLabel?.textContent).toBe(zh['settings.sessionPollSeconds'])
   })
@@ -127,7 +112,6 @@ describe('task-board settings card disclosure', () => {
     act(() => { header(container, zh['settings.cardDefaultsTitle']).click() })
 
     // Then the four prefills are there, each resting on the choice that applies
-    // no default at all, and the sibling topics stayed closed
     const mode = container.querySelector<HTMLSelectElement>('#settings-task-board-card-default-mode')
     expect(mode?.tagName).toBe('SELECT')
     expect([...(mode?.options ?? [])].map(option => option.value)).toEqual([''])

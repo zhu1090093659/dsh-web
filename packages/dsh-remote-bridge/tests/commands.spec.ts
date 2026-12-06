@@ -1,28 +1,19 @@
-/**
- * The command channel: the host's slash-command registry and one session's skill
- * catalog behind one capability, the directory the two fold into, and the
- * dispatch that reports whether a line the phone wrote resolved.
- * @module tests/commands
- */
 
 import { describe, expect, it } from 'vitest'
 import { CAP_COMMANDS, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { commandsUnavailable } from '../src/core/commands.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** The host registry's effective view for one Agent, in the registry's own order. */
 const COMMANDS: readonly Record<string, unknown>[] = [
   { name: 'compact', description: 'compact the conversation above', definitionId: 'compact' },
   { name: 'plan', description: 'plan before acting', input: { hint: 'what to plan' } },
 ]
 
-/** That session's skill catalog, in the catalog's own order. */
 const SKILLS: readonly Record<string, unknown>[] = [
   { name: 'adversarial-acceptance', description: 'review a deliverable before handing it over', modelInvocable: true },
   { name: 'handoff', description: 'compress this session into a hand-off', modelInvocable: true, path: '/skills/handoff/SKILL.md' },
 ]
 
-/** A host whose two catalogs answer the tables above and whose dispatch resolves every line. */
 function catalogs(call: { readonly namespace: string; readonly method: string }): unknown {
   if (call.namespace === 'commands' && call.method === 'list') return [...COMMANDS]
   if (call.namespace === 'skills' && call.method === 'list') return { skills: [...SKILLS] }
@@ -30,12 +21,6 @@ function catalogs(call: { readonly namespace: string; readonly method: string })
   return { accepted: true }
 }
 
-/**
- * Hold the connection until the bridge has answered the handshake.
- * @param options.cap - the capabilities the greeting declares.
- * @param options.paired - whether the connection carries a device token.
- * @returns the harness, so a suite can read what crossed.
- */
 async function commandConnection(options: { readonly cap?: readonly string[]; readonly paired?: boolean } = {}): Promise<ConnectionHarness> {
   const harness = makeConnection({ paired: options.paired ?? true })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...(options.cap ?? [CAP_COMMANDS])] }))
@@ -43,7 +28,6 @@ async function commandConnection(options: { readonly cap?: readonly string[]; re
   return harness
 }
 
-/** @returns how many calls the bridge made into the two catalogs and the dispatch. */
 function channelCalls(harness: ConnectionHarness): number {
   return harness.gateway.countOf('commands', 'list') + harness.gateway.countOf('skills', 'list') + harness.gateway.countOf('commands', 'execute')
 }
@@ -59,17 +43,14 @@ describe('session.commands', () => {
     expect(answer.ok).toBe(true)
     const body = answer.r as { sessionId: string; items: { name: string; description: string; kind: string; line: string }[] }
     expect(body.sessionId).toBe('s-1')
-    // And every command comes before every skill, each in the host's own order
     expect(body.items.map(item => item.name)).toEqual(['compact', 'plan', 'adversarial-acceptance', 'handoff'])
     expect(body.items.map(item => item.kind)).toEqual(['command', 'command', 'skill', 'skill'])
-    // And the summary is the host's own, unedited
     expect(body.items.map(item => item.description)).toEqual([
       'compact the conversation above',
       'plan before acting',
       'review a deliverable before handing it over',
       'compress this session into a hand-off',
     ])
-    // And each row carries the whole draft line, separator space included
     expect(body.items.map(item => item.line)).toEqual(['/compact ', '/plan ', '/adversarial-acceptance ', '/handoff '])
   })
 
@@ -80,7 +61,6 @@ describe('session.commands', () => {
     await harness.connection.handleText(requestFrame(2, 'session.commands', { sessionId: 's-1' }))
     // Then the registry was addressed by its own agent argument, one key and no request wrapper
     expect(harness.gateway.lastArgs('commands', 'list')).toEqual({ agentId: 's-1' })
-    // And the skill catalog was addressed by the session it answers for
     expect(harness.gateway.lastArgs('skills', 'list')).toEqual({ request: { sessionId: 's-1' } })
   })
 
@@ -143,7 +123,6 @@ describe('session.commands', () => {
     // Given the two failures the gateway raises before a call runs, and one it raises during one
     // When each is read as a channel failure
     // Then only an endpoint nothing exports is this bridge's own code; an activation window
-    // and a refusal a handler raised keep their own codes, because both can pass
     expect(commandsUnavailable('gateway/invocation-unavailable')).toBe(true)
     expect(commandsUnavailable('definition-unavailable')).toBe(true)
     expect(commandsUnavailable('gateway/service-unavailable')).toBe(false)
@@ -171,7 +150,6 @@ describe('session.command', () => {
     await harness.connection.handleText(requestFrame(2, 'session.command', { sessionId: 's-1', line: '/compact ' }))
     // Then the line crossed exactly as written, with an empty attachment list
     expect(harness.gateway.lastArgs('commands', 'execute')).toEqual({ agentId: 's-1', line: '/compact ', submittedAttachments: [] })
-    // And the answer is the one decided fact: the host resolved it
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { matched: true } })
   })
 
@@ -237,7 +215,6 @@ describe('commands.v1', () => {
     // Then both are absent from this client's protocol, exactly as before the channel
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'unknown-method', msg: 'unknown method session.commands' } })
     expect(answerOf(harness, 3)).toEqual({ ok: false, e: { code: 'unknown-method', msg: 'unknown method session.command' } })
-    // And the host was asked nothing on its behalf: not one gateway call
     expect(channelCalls(harness)).toBe(0)
   })
 

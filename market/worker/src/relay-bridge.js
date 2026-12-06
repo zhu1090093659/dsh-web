@@ -1,41 +1,17 @@
 /**
- * dsh-market relay bridge: a Durable Object meeting point behind the stateless
- * Worker (`relay.js`). Additive on purpose -- the quick-tunnel proxy path keeps
- * serving every instance until that instance's lease row is flipped to
- * `mode = 'bridge'`.
+ * Durable Object meeting point behind the stateless Worker. Each object holds
+ * one approved connector socket and multiplexes HTTP request/response bodies and
+ * WebSocket streams by stream id. Additive: quick-tunnel instances keep working.
  *
- * The Worker stays at the door. It authenticates the connector upgrade with the
- * lease's own id and secret (hash-compared, rate-limited on the registry's
- * buckets) and hands the upgrade to the object named by `idFromName(id)`, so an
- * object is reachable only through a connection this Worker approved. The object
- * holds that one connector socket and pipes every downstream request to it:
- * plain HTTP with a streaming response body, request bodies, and the phone's
- * WebSocket upgrades, multiplexed on one socket by stream id.
+ * Frames on the socket:
+ *   JSON text controls { t, id, ... }
+ *   binary [kind:u8][streamId:u32be][payload]; kinds 1 HTTP, 2 WS binary,
+ *   3 WS text. pause/resume close/reopen a stream's window; close frees it.
  *
- * Frame contract (one socket, multiplexed):
- *   control frames are JSON text  { t, id, ... }
- *   payload frames are binary     [kind:u8][streamId:u32be][payload]
- *   kinds: 1 HTTP body chunk, 2 WebSocket binary, 3 WebSocket text (UTF-8)
- *   flow control, object -> connector: { t: 'pause', id } closes this stream's
- *   window, { t: 'resume', id } reopens it, and { t: 'close', id, reason }
- *   abandons the stream and frees its upstream -- the frame a phone cancel
- *   already sent, reused so a connector that predates the window still frees
- *   the upstream instead of ignoring it
- *
- * A slow phone must never make this object buffer an instance's whole byte
- * stream: every streamed body queues under BRIDGE_STREAM_HIGH, is paused at
- * that mark, and resumes once the phone has read its way down to
- * BRIDGE_STREAM_LOW. A connector too old to know the window keeps sending, and
- * what it sends past BRIDGE_STREAM_PAUSED_CAP is dropped and counted instead of
- * buffered. A paused stream that makes no drain progress for
- * BRIDGE_STREAM_STALL_MS is harvested and its upstream released.
- *
- * Reconnects are the reason this file has no tickets: the credential is
- * long-lived, so a reconnecting connector dials the same endpoint again and the
- * object replaces the socket it already holds (newest attach wins, the previous
- * socket is closed `1000 replaced`). Streams of the replaced socket fail at once
- * -- the connector that owned them is gone -- while streams the new socket
- * already started keep running.
+ * A slow phone must not make the object buffer the whole stream: bodies pause at
+ * BRIDGE_STREAM_HIGH, resume at LOW, drop overflow past PAUSED_CAP for unknown
+ * connectors, and a stalled stream is harvested. Reconnects replace the socket;
+ * streams on the old socket fail while the new socket's streams continue.
  */
 
 import { relayFailure } from './relay-failure.js'
@@ -67,12 +43,7 @@ import {
  * also requires RELAY_BRIDGE_ATTACH_HEADER, because a downstream phone could type
  * this path on its own relay hostname and must not be mistaken for a connector. */
 export const BRIDGE_ATTACH_PATH = '/__relay_bridge/connector'
-/**
- * The per-stream window, the stalled-harvest window, the head and accept
- * timeouts, the door's budgets and the phone's two close codes are stated
- * once in `relay-limits.js`. They stay exported here because the connector
- * and the flow spec read the window off this module.
- */
+// Limits live in relay-limits.js and stay re-exported here for the connector and flow spec.
 export {
   BRIDGE_CLOSE_REPLACED,
   BRIDGE_CLOSE_STALLED,
@@ -103,12 +74,10 @@ const NO_STORE = {
   'cache-control': 'no-store',
 }
 
-/** Every streamed body queues under this window, which is what makes the
- * controller's own byte accounting the per-stream in-flight count. */
+// Queue window that makes the controller's byte count the per-stream in-flight count.
 const STREAM_QUEUING = new ByteLengthQueuingStrategy({ highWaterMark: BRIDGE_STREAM_HIGH })
 
-/** How many bytes of one streamed body are queued for the phone and not read
- * yet. A null desired size means the stream is already closed or errored. */
+// Bytes queued for the phone but not read; null when the stream is closed or errored.
 function queuedBytes(controller) {
   if (controller === null || controller.desiredSize === null) return null
   const queued = BRIDGE_STREAM_HIGH - controller.desiredSize
@@ -130,11 +99,7 @@ function encodeChunk(kind, id, payload) {
   return bytes
 }
 
-/**
- * A binary WebSocket message arrives as an ArrayBuffer at the edge, as a view in
- * some runtimes, and as a Blob in the local one; the Blob case is why every
- * reader is async.
- */
+// Binary messages arrive as ArrayBuffer, view or Blob; the Blob case is why readers are async.
 async function readIncoming(data) {
   if (typeof data === 'string') return data
   if (data instanceof ArrayBuffer) return new Uint8Array(data)
@@ -161,8 +126,7 @@ class SerialQueue {
   }
 }
 
-/** A timeout that never keeps the runtime alive on its own (the Worker's
- * setTimeout returns a number, Node's a handle). */
+// Timeout that does not keep the runtime alive (Worker setTimeout returns a number, Node a handle).
 function sleep(ms) {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms)
@@ -170,7 +134,6 @@ function sleep(ms) {
   })
 }
 
-/** A promise plus the one resolver that settles it. */
 function deferred() {
   let settle
   const promise = new Promise((resolve) => { settle = resolve })
@@ -192,25 +155,17 @@ function bearerOf(header) {
   return value.slice(7).trim()
 }
 
-/**
- * The object half: one connector socket per relay instance, and every
- * downstream byte pumped across it. No persistent storage -- the credential is
- * long-lived, so nothing has to survive an eviction.
- */
+// No persistent storage: the long-lived credential means nothing survives eviction.
 export class RelayBridge {
   constructor(state) {
     this.state = state
     this.connector = null
-    /** Stream id -> its state. Ids are per object and monotonic, so a stream id
-     * never collides with a later one, and each entry remembers which connector
-     * socket owns it (a replaced socket must not fail its successor's streams). */
+    // Per-object monotonic stream ids; each entry remembers its owning socket.
     this.http = new Map()
     this.sockets = new Map()
     this.verdicts = new Map()
-    /** Connector socket -> its serial frame queue. */
     this.queues = new Map()
-    /** The sockets this object replaced: a close event from one of them is
-     * history, and must touch nothing a newer socket owns. */
+    // Replaced sockets: late close events must not touch a newer socket's streams.
     this.replaced = new WeakSet()
     this.nextId = 1
   }
@@ -223,8 +178,7 @@ export class RelayBridge {
     return await this.bridgeHttp(request)
   }
 
-  /** Attach one connector socket. The credential was checked by the Worker, and
-   * a second attach replaces the first: newest wins, the old one is closed. */
+  // Newest connector wins; the previous socket is closed as replaced.
   async attach(request) {
     if (request.headers.get(RELAY_BRIDGE_ATTACH_HEADER) !== '1') {
       return new Response('not a connector attach', { status: 403, headers: NO_STORE })
@@ -272,7 +226,6 @@ export class RelayBridge {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  /** Per-socket frame queue, created on first use and dropped with the socket. */
   queueOf(socket) {
     const existing = this.queues.get(socket)
     if (existing !== undefined) return existing
@@ -293,9 +246,7 @@ export class RelayBridge {
       chunks: 0,
       bytes: 0,
       connector,
-      /** This stream's flow-control state: whether its window is closed, how
-       * many drain events it has seen (the harvest counts those rather than
-       * reading a clock), what it had to drop, and the armed harvest. */
+      // Flow state: window closed, drain count, dropped bytes and armed harvest.
       paused: false,
       progress: 0,
       dropped: 0,
@@ -364,7 +315,6 @@ export class RelayBridge {
     return new Response(stream, { status: result.status, statusText: result.statusText, headers })
   }
 
-  /** Request body chunks become frames as they arrive, so an upload streams too. */
   async pumpRequestBody(body, connector, id) {
     const reader = body.getReader()
     try {
@@ -378,7 +328,6 @@ export class RelayBridge {
       try {
         connector.send(JSON.stringify({ t: 'close', id, reason: 'upload: ' + String(error) }))
       } catch {
-        // Nothing left to tell; the socket is gone.
       }
     }
   }
@@ -389,12 +338,10 @@ export class RelayBridge {
     try {
       connector.send(JSON.stringify(frame))
     } catch {
-      // That socket's streams are being failed already; nothing left to tell.
     }
   }
 
-  /** The phone read one chunk of a streaming body: record the progress, and
-   * reopen the window once the queue is back down to LOW. */
+  // Phone drained a chunk: reopen the window once the queue is back to LOW.
   onStreamDrain(id, entry) {
     if (entry.paused !== true) return
     entry.progress += 1
@@ -402,8 +349,7 @@ export class RelayBridge {
     if (queued !== null && queued <= BRIDGE_STREAM_LOW) this.resumeStream(id, entry)
   }
 
-  /** Hand one connector chunk to the phone's body: close the window at HIGH, and
-   * drop what a connector that never stops sends past the paused cap. */
+  // Enqueue a connector chunk; pause at HIGH and drop past the paused cap.
   pushPayload(id, entry, payload) {
     const controller = entry.controller
     if (controller === null) return
@@ -427,8 +373,7 @@ export class RelayBridge {
     if (!entry.paused && queued !== null && queued >= BRIDGE_STREAM_HIGH) this.pauseStream(id, entry)
   }
 
-  /** Close one stream's window: the connector stops sending its chunks and stops
-   * reading upstream, and nothing further is queued for the phone. */
+  // Close the stream's window to stop connector chunks and upstream reads.
   pauseStream(id, entry) {
     if (entry.paused) return
     entry.paused = true
@@ -437,7 +382,6 @@ export class RelayBridge {
     console.log(JSON.stringify({ relay: 'stream-pause', id, chunks: entry.chunks, dropped: entry.dropped }))
   }
 
-  /** Reopen it: the phone has read its way back down to LOW. */
   resumeStream(id, entry) {
     if (!entry.paused) return
     entry.paused = false
@@ -468,16 +412,10 @@ export class RelayBridge {
     entry.timer = null
   }
 
-  /**
-   * Terminate one stream that never drained, and release its upstream.
-   *
-   * A body can only fill a window once its head is out, so the HTTP case has no
-   * status left to answer: the body is aborted, which is what a phone retries
-   * on, and the connector is told with the close frame a phone cancel uses --
-   * this contract's name for abandoning a stream and freeing it. The phone
-   * socket's own code is BRIDGE_CLOSE_STALLED, which no path reaches yet: this
-   * half cannot measure a phone socket's drainage.
-   */
+  // Harvest a stream with no drain progress and release its upstream. Once the
+  // body has started no status is left, so abort the body and send the close frame
+  // a phone cancel uses. BRIDGE_CLOSE_STALLED is reserved for a phone socket,
+  // which this half cannot measure yet.
   harvestStream(id, entry) {
     this.http.delete(id)
     this.clearStallWatch(entry)
@@ -486,7 +424,6 @@ export class RelayBridge {
       try {
         entry.controller.error(new Error('stream-stalled'))
       } catch {
-        // The phone left first; nothing is waiting for this body.
       }
     }
     console.log(JSON.stringify({
@@ -675,7 +612,6 @@ export class RelayBridge {
         try {
           entry.controller.error(new Error(reason))
         } catch {
-          // Already settled by a cancel from the other side.
         }
       }
       failed += 1
@@ -688,7 +624,6 @@ export class RelayBridge {
       try {
         peer.socket.close(reason === 'connector-replaced' ? BRIDGE_CLOSE_REPLACED : 1011, reason)
       } catch {
-        // Nothing left to close it with.
       }
       failed += 1
     }
@@ -703,7 +638,6 @@ export class RelayBridge {
   }
 }
 
-/** The queue map has to exist before any socket does. */
 function responseHeaders(raw) {
   const headers = new Headers()
   if (!Array.isArray(raw)) return headers
@@ -731,7 +665,6 @@ async function bridgeSecretHashOf(env, id) {
   return undefined
 }
 
-/** Spend the registry's two windows for one id, and report the resulting counts. */
 async function spendBridgeWindows(env, ip, id) {
   const windowStart = Math.floor(Date.now() / REGISTER_WINDOW_MS) * REGISTER_WINDOW_MS
   const buckets = ['ip:' + ip, 'id:' + id]
@@ -747,12 +680,10 @@ async function spendBridgeWindows(env, ip, id) {
   })
 }
 
-/**
- * The Worker's door for a bridge upgrade (`GET /api/relay/bridge?id=<id>`).
- * It authenticates before the object exists in the picture: an unknown id and a
- * wrong secret answer alike, the upgrade is rate-limited on the registry's
- * windows, and only an approved connection reaches the instance's object.
- */
+// The Worker's bridge door. It authenticates before the object exists: unknown
+// id and wrong secret answer alike, the upgrade shares the registry buckets, and
+// only an approved connection reaches the object.
+
 export async function handleRelayBridgeUpgrade(request, env) {
   const upgrade = (request.headers.get('upgrade') ?? '').toLowerCase()
   if (upgrade !== 'websocket') return new Response('upgrade required', { status: 426, headers: NO_STORE })

@@ -1,10 +1,3 @@
-/**
- * The 会话归档管理 first-level settings section: full inventory list with
- * filters/search/sort, cross-result multi-select, batch archive/unarchive/
- * physical delete with progress and per-session reasons, session preview,
- * and the automatic-maintenance settings panel.
- * @module @linxin666/dsh-session-archive/client/SessionArchiveCard
- */
 
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -19,18 +12,15 @@ import { Select } from './Select.tsx'
 import { t } from './locales.ts'
 import styles from './archive.module.css'
 
-/** The registration-side face the section's slot entry injects. */
 export interface SessionArchiveFace {
   controller: ArchiveController
   settings: ConfigForm<SessionArchiveConfig>
 }
 
 export interface SessionArchiveProps extends SessionArchiveFace {
-  /** Close the settings panel (the shell owns the open state). */
   close: () => void
 }
 
-/** Row status chips: the conjunction of running/blank/archived facts. */
 function statusChips(row: ArchiveSessionRow, currentId: string | undefined): { key: string; label: string; tone: string }[] {
   const chips: { key: string; label: string; tone: string }[] = []
   if (row.running) chips.push({ key: 'running', label: t('arch.status.running'), tone: styles.chipWarn })
@@ -64,17 +54,11 @@ export function SessionArchiveCard(props: SessionArchiveProps): ReactNode {
   )
   const selection = useMemo(() => new Set(ui.selection), [ui.selection])
   const summary = selectionSummary(selection, filtered)
-  // Pagination is a render window only: the filtered set (and therefore
-  // select-all) always spans the complete result, never just this page.
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const page = Math.min(ui.page, totalPages - 1)
   const shown = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE)
   const busy = ui.batch !== null && ui.batch.running
-  // The host's protection facts (running / attached / in-flight / current),
-  // merged with the same precedence the host's authoritative plan uses, so the
-  // affordances here refuse exactly what the host would refuse.
   const protection = useMemo(() => controller.protectedReason(), [controller, rows])
-  // A selection the host protects whole has nothing left to delete.
   const deleteBlocked = selectionFullyProtected(ui.selection, protection)
 
   const workspaceTitle = (id: string): string => workspaces.find((workspace) => workspace.id === id)?.title ?? id

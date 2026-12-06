@@ -1,13 +1,4 @@
-/**
- * The usage statistics settings page: one family settings card whose header
- * carries the plugin switch, whose body holds three tabs (用量: today's
- * usage, balances, trend; 个人套餐: per-provider plan quota windows; Token
- * 银行: the whale-yuan voucher minted from every provider's ledger usage)
- * and, under them, the display rows. Data comes from the host's
- * loopback-fenced /api/dsh-usage/overview document; polling runs only while
- * the section is mounted and the tab is visible.
- * @module @linxin666/dsh-usage/client/UsageSectionCard
- */
+
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { UsageStoreInstance } from './usage-store.ts'
@@ -26,39 +17,32 @@ import { formatSpend, type SpendDisplay } from '../core/spend.ts'
 
 export type { UsageSettings } from './usage-settings-card.ts'
 
-/** The registration-side face the section's slot entry injects. */
+
 export interface UsageSectionFace {
-  /** The section-local store (overview snapshot + lifecycle). */
+
   store: UsageStoreInstance
-  /** Fetch one overview now. */
+
   poll: () => void
-  /** Force a host probe cycle now (resolves with the fresh overview). */
+
   refresh: () => void
-  /**
-   * Fetch one retained local day (YYYY-MM-DD) from the host. The overview
-   * only carries today plus the list of recorded days, so a day the user picks
-   * is one small on-demand request.
-   */
+
   loadDay: (date: string) => Promise<UsageDayView>
-  /** The settings card over the usage namespace: the plugin switch and the display rows. */
+
   settingsCard: UsageSettingsCardFace
 }
 
 export interface UsageSectionProps extends UsageSectionFace {
-  /** Close the settings panel (the shell owns the open state). */
+
   close: () => void
 }
 
-/** Poll cadence while the section is open. */
+
 const SECTION_POLL_MS = 10_000
 
-/**
- * The Token bank's default window: the whole retained ledger. It is a select
- * value rather than a date, so it can never collide with a day key.
- */
+
 const BANK_ALL_DAYS = 'all'
 
-/** Compact token count: 12345 -> 12.3k, 1234567 -> 1.23M. */
+
 export function formatTokens(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0'
   if (value < 1000) return String(value)
@@ -85,9 +69,9 @@ function toneClass(percent: number): string {
   return styles.barFill
 }
 
-/** A provider row backed by a configured credential (api key, env key, or OAuth grant). */
+
 function isConfigured(provider: ProviderSnapshotView): boolean {
-  // An older wire document without the credential field renders as before.
+
   return provider.credential !== 'none'
 }
 
@@ -129,9 +113,7 @@ function balanceLine(provider: ProviderSnapshotView): ReactNode {
   }
   if (provider.credential === 'oauth') return <span className={styles.muted}>{t('usage.oauth')}</span>
   if (provider.credential === 'none') return <span className={styles.muted}>{t('usage.balance.noCredential')}</span>
-  // balanceSupported === false is the origin gate: the adapter has a balance
-  // endpoint but it belongs to another provider's account (issue #1688), so
-  // the row says so instead of silently vanishing from the card.
+
   if (provider.balanceSupported === false) return <span className={styles.muted}>{t('usage.balance.unsupported')}</span>
   if (!provider.supported) return <span className={styles.muted}>{t('usage.balance.unsupported')}</span>
   return null
@@ -150,22 +132,16 @@ function ProviderRow(props: { provider: ProviderSnapshotView; current?: string }
   )
 }
 
-/** One day the pickers selected, as its fetch progresses. */
+
 interface DayLoad {
   status: 'loading' | 'ready' | 'error'
-  /** The served day, once the host answered. */
+
   view?: UsageDayView
-  /** Transport error message, on a failed load. */
+
   error?: string
 }
 
-/**
- * Fetch the day a picker selected, or stay idle for the default window. Today
- * never fetches: the overview already carries it live, so switching back to
- * today is instant and keeps counting with the poll. A superseded selection
- * never lands (the effect cancels), and a failed load reports its own message
- * instead of leaving the card on a stale day.
- */
+
 function useDayView(loadDay: (date: string) => Promise<UsageDayView>, date: string | undefined, today: string | undefined): DayLoad | undefined {
   const [load, setLoad] = useState<DayLoad | undefined>(undefined)
   useEffect(() => {
@@ -184,19 +160,15 @@ function useDayView(loadDay: (date: string) => Promise<UsageDayView>, date: stri
   return load
 }
 
-/**
- * The day picker: today plus every retained day that recorded usage, newest
- * first (the host serves the list ascending). Without that list (an older host
- * document) no picker renders and the card stays on its default window.
- */
+
 function DayPicker(props: {
   value: string
   options: string[]
   today: string
-  /** An extra leading option; the Token bank passes its whole-ledger window. */
+
   leading?: { value: string; label: string }
   onSelect: (date: string) => void
-  /** Namespaces the element id, so the two tabs keep one control each. */
+
   part: string
 }): ReactNode {
   const { value, options, today, leading, onSelect, part } = props
@@ -219,28 +191,22 @@ function DayPicker(props: {
   )
 }
 
-/** The section component; the slot merges the face into these props. */
+
 export function UsageSectionCard(props: UsageSectionProps): ReactNode {
   const { store, poll, refresh, loadDay, settingsCard } = props
   const ui = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  // The card store republishes the Host's accepted value, so the poll below
-  // starts and stops with the switch without waiting for an unrelated render.
+
   const card = useSyncExternalStore(settingsCard.store.subscribe, settingsCard.store.getSnapshot)
   const [tab, setTab] = useState<UsageTab>('usage')
-  // Undefined means "the default window of this tab": today on the usage tab,
-  // the whole retained ledger in the Token bank. A date switches that tab to
-  // one retained day instead.
+
   const [usageDay, setUsageDay] = useState<string | undefined>(undefined)
   const [bankDay, setBankDay] = useState<string | undefined>(undefined)
   const [refreshing, setRefreshing] = useState(false)
   const enabled = card.enabled.text !== 'false'
 
-  // Poll while mounted, enabled and visible; the overview is cheap (no probes —
-  // the host's own cycle owns those) so 10 s keeps balances fresh-ish between
-  // manual refreshes.
+
   useEffect(() => {
-    // A disabled plugin deregisters its host routes, so the poll must stop with
-    // it; the section re-enables by writing the flag back through the switch.
+
     if (!enabled) return undefined
     poll()
     let timer: number | undefined
@@ -266,21 +232,19 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
 
   const snapshot = ui.snapshot
   const todayDate = snapshot?.usage.today.date
-  // Every retained day that recorded usage, newest first, plus today so the
-  // default window is always one of the options even before it has usage.
+
   const dayOptions = snapshot === null
     ? []
     : [...new Set([todayDate, ...(snapshot.usage.availableDays ?? [])]
       .filter((date): date is string => date !== undefined))].sort().reverse()
-  // A selection retention no longer holds falls back to the tab's default
-  // window, so a picker can never keep displaying a day the host dropped.
+
   const usageSelection = usageDay !== undefined && dayOptions.includes(usageDay) ? usageDay : undefined
   const bankSelection = bankDay !== undefined && dayOptions.includes(bankDay) ? bankDay : undefined
   const selectedDay = usageSelection ?? todayDate
   const isToday = selectedDay === todayDate
   const usageDayLoad = useDayView(loadDay, usageSelection, todayDate)
   const bankDayLoad = useDayView(loadDay, bankSelection, todayDate)
-  // A selected day rides its own fetch; the default windows ride the overview.
+
   const day = isToday ? snapshot?.usage.today : usageDayLoad?.view
   const bankDayView = bankSelection === undefined
     ? undefined
@@ -296,14 +260,12 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
     try {
       refresh()
     } finally {
-      // The POST resolves through the next poll tick; unlock shortly either way.
+
       window.setTimeout(() => setRefreshing(false), 3000)
     }
   }
 
-  // Disabled, failed and still-loading states keep the card mounted: its
-  // header owns the switch, so replacing the whole page would leave the user
-  // no way back from the UI.
+
   if (!enabled || ui.status === 'error' || snapshot === null) {
     return (
       <UsagePage card={card} face={settingsCard} enabled={enabled}>
@@ -320,23 +282,18 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
 
   const current = snapshot.current
   const currentProvider = snapshot.providers.find((provider) => provider.provider === current.provider)
-  // Peak-period line: only when the official DeepSeek family is in play this
-  // session (the current route, or spend recorded under one today). It
-  // describes the pricing window now, so a past day's card drops it.
+
   const deepseekPeriod = deepseekPeriodAt(Date.now())
   const deepseekVisible = isToday && ((current.provider !== undefined && isDeepSeekProviderRoute(current.provider))
     || snapshot.usage.today.providers.some((row) => isDeepSeekProviderRoute(row.provider)))
-  // Plans tab: only configured routes with a real coding-plan/subscription
-  // adapter (planSupported; an older host without the flag falls back to "has
-  // a plan fact"). Balance-only providers (DeepSeek, ZenMux, ...) and
-  // unconfigured routes (credential 'none') never appear here.
+
   const planProviders = snapshot.providers.filter((provider) => isConfigured(provider) && (provider.planSupported === true || (provider.planSupported === undefined && provider.plan !== undefined)))
 
   return (
     <UsagePage card={card} face={settingsCard} enabled={enabled}>
       <div className={styles.section}>
         <div className={styles.header} data-dsh-part="header">
-          {/* The cards below already say when there is no usage; without a current route the slot stays empty. */}
+          {}
           <span className={styles.currentProvider}>
             {currentProvider !== undefined
               ? `${providerDisplayName(currentProvider.provider, currentProvider.displayName)}${current.model !== undefined && current.model !== '' ? ' · ' + current.model : ''}`
@@ -413,9 +370,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
               <span className={styles.cardTitle}>{t('usage.balance')}</span>
               {(() => {
                 const configured = snapshot.providers.filter(isConfigured)
-                // Include rows whose balance is deliberately not applicable
-                // (another origin's endpoint): the row itself explains why, which
-                // a single generic line cannot (#1688).
+
                 const rows = configured.filter((provider) => provider.balanceSupported === true || provider.balanceSupported === false || (provider.balanceSupported === undefined && provider.supported))
                 if (rows.length === 0) {
                   return <span className={styles.muted}>{configured.length === 0 ? t('usage.balance.noneConfigured') : t('usage.balance.unsupported')}</span>
@@ -454,9 +409,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
             />
             <VoucherCard
               window={bankWindow}
-              // The observed-spend watch accrues from its own first balance
-              // reading, so it describes the whole window only: a single day's
-              // voucher falls back to that day's fold-time estimate.
+
               observedSpend={bankSelection === undefined ? snapshot.usage.observedSpend : undefined}
               loading={bankSelection !== undefined && bankDayLoad?.status === 'loading'}
               display={snapshot.display}
@@ -469,19 +422,14 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
   )
 }
 
-/** The statistics tabs, in their order on the page. */
+
 const USAGE_TABS = ['usage', 'plans', 'bank'] as const
 type UsageTab = (typeof USAGE_TABS)[number]
 
-/** How many model sub-bars render under one provider bar. */
+
 const CHART_MODEL_CAP = 3
 
-/**
- * The 近 30 天 card: horizontal bars per provider over the trend window,
- * each with its heaviest models as nested sub-bars. Window totals come from
- * the host's aggregated `usage.range` (an older host without it renders no
- * card instead of a wrong one).
- */
+
 function RangeCard(props: { range?: UsageOverviewView['usage']['range']; providers: ProviderSnapshotView[]; currentProvider?: string }): ReactNode {
   const { range, providers, currentProvider } = props
   if (range === undefined) return null
@@ -542,16 +490,7 @@ function totalOf(totals: UsageTokenTotals): number {
   return totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens
 }
 
-/**
- * The Token 银行 card: every provider's retained-ledger usage minted onto the
- * whale-yuan note at 1,000,000 tokens per whale yuan. The window is the whole
- * retained ledger by default (the host's aggregate, falling back to the 30-day
- * trend when an older host serves no `all`) or the single day the user picked;
- * the spend line prefers the official balance watch (whole window only) and
- * falls back to the fold-time estimate, which only the priced family feeds;
- * the artwork draw failure degrades to an error line and never takes the
- * section down.
- */
+
 function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: ObservedSpendView; loading?: boolean; error?: string; display?: SpendDisplay }): ReactNode {
   const { window: ledger, observedSpend, loading, error, display } = props
   const data = voucherData(ledger)
@@ -579,7 +518,7 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
     return () => {
       cancelled = true
     }
-  // dataKey covers every field the draw and the buttons read.
+
   }, [dataKey])
 
   const onSave = (): void => {
@@ -607,7 +546,7 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
       try {
         await navigator.share({ files: [file], title: t('usage.bank.title') })
       } catch {
-        // A user-cancelled share sheet rejects; nothing to report.
+
       }
     }, 'image/png')
   }

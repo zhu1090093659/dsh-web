@@ -6,12 +6,10 @@ import { OPCODE_BINARY, OPCODE_CLOSE, OPCODE_TEXT, encodeTextFrame } from '../sr
 import { WebSocketCarrier, bearerTokenOf, isWebSocketUpgrade, presentedTokenOf, queryTokenOf, serveUpgrade } from '../src/host/websocket.ts'
 import { makeBareHub, nextTurn, requestFrame, settle } from './support/harness.ts'
 
-/** The handshake key of the WebSocket specification's own example. */
 const WEB_SOCKET_KEY = 'dGhlIHNhbXBsZSBub25jZQ=='
 
 const HANDSHAKE_END = Buffer.from('\r\n\r\n')
 
-/** One masked client frame, as a browser or iOS client sends it. */
 function maskedFrame(opcode: number, payload: Buffer, fin = true): Buffer {
   const mask = Buffer.from([0x5a, 0x6b, 0x7c, 0x8d])
   const masked = Buffer.from(payload.map((byte, index) => byte ^ (mask[index % 4] ?? 0)))
@@ -21,32 +19,21 @@ function maskedFrame(opcode: number, payload: Buffer, fin = true): Buffer {
   return Buffer.concat([header, mask, masked])
 }
 
-/** One unmasked server frame read back off the wire. */
 interface ServerFrame {
   readonly opcode: number
   readonly payload: Buffer
 }
 
-/** A socket pair carrying a real byte stream in both directions. */
 interface SocketPair {
-  /** The client end of the inbound direction: writing here is the client talking. */
   readonly inbound: PassThrough
-  /** The server end of the outbound direction: reading here is the client listening. */
   readonly outbound: PassThrough
-  /** The duplex the carrier is handed. */
   readonly socket: Duplex
-  /** @returns everything the carrier has written. */
   serverBytes: () => Buffer
 }
 
 /**
- * A socket pair built from two real streams: the client's bytes enter through
- * `inbound` and the carrier's bytes leave through `outbound`, exactly as on a TCP
- * connection, with no shared read side.
- *
- * A bare `PassThrough` cannot stand in for a socket here: the carrier writes to
- * the socket and reads from it, so a loopback stream would feed the carrier's own
- * handshake bytes and frames back into its own frame loop.
+ * Two real streams model a socket; one PassThrough would feed the carrier's own
+ * writes back into its frame loop.
  */
 function socketPair(): SocketPair {
   const inbound = new PassThrough()
@@ -61,7 +48,6 @@ function socketPair(): SocketPair {
   }
 }
 
-/** A carrier over a real socket pair, handshake already written. */
 function openCarrier(): { carrier: WebSocketCarrier; socket: Duplex; bytes: () => Buffer } {
   const pair = socketPair()
   const carrier = new WebSocketCarrier(pair.socket)
@@ -69,12 +55,10 @@ function openCarrier(): { carrier: WebSocketCarrier; socket: Duplex; bytes: () =
   return { carrier, socket: pair.socket, bytes: pair.serverBytes }
 }
 
-/** Everything written before the handshake finished. */
 function handshakeOf(bytes: Buffer): string {
   return bytes.subarray(0, bytes.indexOf(HANDSHAKE_END) + HANDSHAKE_END.length).toString('latin1')
 }
 
-/** Every unmasked server frame written after the handshake. */
 function serverFrames(bytes: Buffer): ServerFrame[] {
   let rest = bytes.subarray(bytes.indexOf(HANDSHAKE_END) + HANDSHAKE_END.length)
   const frames: ServerFrame[] = []
@@ -92,7 +76,6 @@ function serverFrames(bytes: Buffer): ServerFrame[] {
   return frames
 }
 
-/** A frame body past the compression threshold: one turn's entries, wide enough to shrink. */
 function largeFrameText(): string {
   const entries = Array.from({ length: 40 }, (_, index) => ({
     seq: index + 1,
@@ -102,7 +85,6 @@ function largeFrameText(): string {
   return JSON.stringify({ t: 'res', id: 2, ok: true, r: { turns: [{ seq: 1, reason: 'stop', entries }] } })
 }
 
-/** Twenty sessions' worth of roster: one listing wide enough to be worth compressing. */
 function rosterItems(): readonly unknown[] {
   return Array.from({ length: 20 }, (_, index) => ({
     sessionId: `sess_${index.toString().padStart(2, '0')}`,
@@ -113,12 +95,6 @@ function rosterItems(): readonly unknown[] {
   }))
 }
 
-/**
- * Serve one real upgrade over a socket pair, greet the bridge as a paired device,
- * and list the roster.
- * @param declaresDeflate - whether the hello declares `frame.deflate.v1`.
- * @returns every server frame written after the handshake, in order.
- */
 async function listedAnswer(declaresDeflate: boolean): Promise<ServerFrame[]> {
   const pair = socketPair()
   const bare = makeBareHub()
@@ -134,7 +110,6 @@ async function listedAnswer(declaresDeflate: boolean): Promise<ServerFrame[]> {
   return serverFrames(pair.serverBytes())
 }
 
-/** A request stub whose handshake fields the test chooses. */
 function fakeRequest(headers: Record<string, string>, url = '/ios/v1'): IncomingMessage {
   return { headers, url } as unknown as IncomingMessage
 }
@@ -194,9 +169,9 @@ describe('WebSocket carrier', () => {
     let closes = 0
     carrier.onClose(() => { closes += 1 })
     // When an unmasked frame arrives and the carrier is then closed again
+    // When an unmasked frame arrives and the carrier is then closed again
     carrier.feed(Buffer.from([0x81, 0x02, 0x68, 0x69]))
     carrier.close(1000, '')
-    // Then the peer was told it broke the protocol and the hook ran once
     expect(serverFrames(bytes())[0]?.payload.readUInt16BE(0)).toBe(1002)
     expect(closes).toBe(1)
   })
@@ -337,7 +312,6 @@ describe('WebSocket carrier over a real socket', () => {
     expect(declaring[0]?.opcode).toBe(OPCODE_TEXT)
     expect(binaryAnswer.opcode).toBe(OPCODE_BINARY)
     expect(inflateRawSync(binaryAnswer.payload).equals(textAnswer)).toBe(true)
-    // And the compressed frame is what saved the bytes
     expect(binaryAnswer.payload.length).toBeLessThan(textAnswer.length)
   })
 

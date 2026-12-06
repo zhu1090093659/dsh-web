@@ -1,20 +1,6 @@
 /**
- * Real-chain probe: proves the host half against an actual Chrome, once.
- *
- * The unit tests fake the transport on purpose, which leaves one question
- * unanswered: does this code speak real CDP? This script answers it end to end
- * — launch, navigate, snapshot, screenshot, console, dispose — and prints the
- * evidence. It is a script, not a test file, so `vitest run` never picks it up
- * (a Chrome launch does not belong in the default suite).
- *
- * Run it with Node's own type stripping:
- *
- *   node tests/helpers/probe-chrome.ts
- *
- * It always disposes the browser, including on failure, so no process is left
- * behind.
- *
- * @module tests/helpers/probe-chrome
+ * Manual end-to-end probe against real Chrome; excluded from vitest because a
+ * browser launch does not belong in the default suite.
  */
 
 import { stat } from 'node:fs/promises'
@@ -26,12 +12,7 @@ import { clickElement, pressKey, typeText } from '../../src/core/actions.ts'
 import { waitUntil } from './wait.ts'
 
 /**
- * Poll until the temp profile directory is gone.
- *
- * Removal is asynchronous on Windows: the killed child releases its handles
- * after the kill returns, so probing the directory once would race it.
- * @param dir - the temp profile the launch created.
- * @throws Error naming the path once the bound elapses.
+ * Windows releases child handles after kill returns, so poll for removal.
  */
 async function waitForProfileRemoval(dir: string): Promise<void> {
   const deadline = Date.now() + 5_000
@@ -43,23 +24,18 @@ async function waitForProfileRemoval(dir: string): Promise<void> {
   }
 }
 
-/** The page the probe drives; the console line is what the ring must capture. */
 const PAGE = 'data:text/html,<h1>ok</h1><button onclick="console.log(\'clicked\')">go</button><script>console.log("probe-log")</script>'
 
-/** A second document that logs nothing, used to prove the buffers reset. */
 const SECOND_PAGE = 'data:text/html,<h1>second</h1>'
 
-/** Print one labelled fact as a single JSON line. */
 function report(label: string, value: unknown): void {
   console.log(`${label}: ${JSON.stringify(value)}`)
 }
 
-/** Fail loudly, so the exit code carries the verdict. */
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`probe assertion failed: ${message}`)
 }
 
-/** Whether a pid is still alive. */
 function isAlive(pid: number | undefined): boolean {
   if (pid === undefined) return false
   try {
@@ -124,8 +100,7 @@ async function main(): Promise<void> {
     report('console.entries', consoleEntries.map(entry => `${entry.level}:${entry.text}`))
     assert(consoleEntries.some(entry => entry.text.includes('probe-log')), 'the console ring must capture the page log')
 
-    // Exercise the input path against the real browser: the button's own
-    // onclick handler is what proves a trusted click actually landed.
+    // The button's own onclick proves the trusted click reached the page.
     const buttonRef = snapshot.snapshot.nodes.find(node => node.tag === 'button')?.ref
     assert(buttonRef !== undefined, 'the snapshot must contain the button')
     await clickElement({ transport: cdp, tabs: live }, tab.id, { ref: buttonRef })
@@ -137,8 +112,7 @@ async function main(): Promise<void> {
     await pressKey({ transport: cdp, tabs: live }, tab.id, 'Enter')
     report('input.dispatched', 'type + Enter')
 
-    // A second document must not inherit the first page's observations: the
-    // console read after navigating away is evidence about the new page only.
+    // A new document must not inherit the previous page's observations.
     const beforeNavigation = live.consoleEntries(tab.id)
     assert(beforeNavigation.length > 0, 'the first page must log before the probe navigates away')
     await live.navigate(tab.id, SECOND_PAGE)
@@ -156,16 +130,14 @@ async function main(): Promise<void> {
 
     report('network.entries', live.networkEntries(tab.id).length)
   } finally {
-    // Cleanup runs even when an assertion above failed: a probe that leaks a
-    // headless Chrome would be worse than a red result.
+    // Cleanup must run after a failed assertion so the probe never leaks Chrome.
     if (tabs !== undefined) await tabs.dispose().catch(() => undefined)
     if (cdp !== undefined) cdp.close()
     if (chrome !== undefined) {
       const pid = chrome.info.pid
       const userDataDir = chrome.info.userDataDir
       await chrome.dispose()
-      // Wait for the two facts instead of sleeping on them: a fixed grace is
-      // either short under load (flaky) or paid on every run.
+      // Wait on facts instead of a fixed grace that can be short or wasteful.
       await waitUntil('the Chrome process to exit', () => !isAlive(pid), 5_000)
       await waitForProfileRemoval(userDataDir)
       report('dispose.pidAlive', isAlive(pid))

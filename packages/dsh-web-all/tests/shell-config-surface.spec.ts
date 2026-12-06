@@ -1,25 +1,8 @@
-/**
- * Shell row config surface: the contract that makes an aggregate family row
- * configurable at all.
- *
- * The Host settings surface serves a form — and accepts a write — only for an
- * entry whose own Config schema declares the edited field as volatile. A
- * shell-wrapped family row's Config belongs to THIS package, so the shell must
- * expose the family plugin's fields itself: it declares a shapeless volatile
- * schema (`any`, not an object, so the family's own fields stay at the form
- * root where a standalone install of the same package keeps them) and forwards
- * every row key but its own `plugin` to the real module. Because the schema is
- * root-volatile, the Loader commits an edit into the running entry instead of
- * remounting it, and the shell re-mounts the family plugin with the committed
- * config — the path these tests pin, together with the family schema still
- * governing the value it validates on mount.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { _resetDegradedForTest, listDegraded } from '../src/degraded.ts'
 import { apply, _resetDegradedRouteForTest, Config } from '../src/shell.ts'
 import { HOST_BOOT, dshIt, runBootScript } from './boot-harness.ts'
 
-/** One captured ctx double for the shell's config-sync path. */
 function mockCtx() {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const mounts: Array<{ plugin: unknown; config: unknown; disposed: () => boolean }> = []
@@ -48,7 +31,6 @@ function mockCtx() {
   }
 }
 
-/** A row config reference as the Loader hands it for a root-volatile schema. */
 function liveConfig(config: Record<string, unknown>): { get: () => unknown; commit: (next: Record<string, unknown>) => void } {
   let current: Record<string, unknown> = config
   return {
@@ -57,11 +39,6 @@ function liveConfig(config: Record<string, unknown>): { get: () => unknown; comm
   }
 }
 
-/**
- * Run the shell's serialized sync queue to completion without touching the
- * clock: every step awaits an already-resolved promise (the ESM cache serves a
- * repeated import), so microtask ticks are the whole wait.
- */
 async function drainUntil(reached: () => boolean, ticks = 200): Promise<void> {
   for (let i = 0; i < ticks && !reached(); i++) await Promise.resolve()
 }
@@ -156,14 +133,12 @@ describe('shell config sync', () => {
 })
 
 describe('shelled family row configuration (real boot)', () => {
-  /** A family fixture whose own schema governs the forwarded value. */
   const familyFixture = [
     `import z from '__HOST__/schemastery/lib/index.mjs'`,
     `export const Config = z.object({ maxDepth: z.number().min(1).max(3).default(1).volatile() })`,
     `export function apply(ctx, config) { globalThis.__FAMILY = JSON.stringify({ maxDepth: config.maxDepth.get() }) }`,
   ].join('\n')
 
-  /** One boot scenario: a shelled family row plus a healthy sibling. */
   function familyScenario(id: string, config: string): string {
     return [
       `const { boot } = await import(${JSON.stringify(HOST_BOOT)})`,

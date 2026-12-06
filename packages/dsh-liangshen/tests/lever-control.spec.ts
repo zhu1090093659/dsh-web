@@ -1,9 +1,3 @@
-/**
- * Lever controller over a fake client runtime: which preset a gesture selects,
- * what a refusal maps to, and when the burst counter advances. The controller
- * is the only place that talks to the host, so this is where the switch
- * semantics are pinned.
- */
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -16,9 +10,6 @@ interface FakeOptions {
 }
 
 function fakeCtx(options: FakeOptions = {}) {
-  // `readonly.current` names the Session the main view owns: the catalog carries
-  // no global selection since 0.1.6-alpha.2, so the row itself carries the
-  // main-view ownership marker the controller derives from.
   const current = options.readonly?.current ?? 'session-1'
   const byId: Record<string, unknown> = {
     [current]: {
@@ -35,8 +26,6 @@ function fakeCtx(options: FakeOptions = {}) {
   ]).map(row => ({ isDefault: false, ...row }))
   const selections: [string, string][] = []
   const documentEvents: ((ns: string) => void)[] = []
-  // How often the controller bound its locale namespace, so a face that
-  // resolves its translator once is distinguishable from one that does not.
   const binds = { count: 0 }
   const ctx = {
     sessions: {
@@ -108,7 +97,6 @@ describe('LeverController', () => {
     expect(selections).toEqual([['session-1', 'liangshen']])
     expect(controller.snapshot().getSnapshot().busy).toBe(false)
     expect(controller.snapshot().getSnapshot().burst).toBe(1)
-    // The state itself still comes from the session projection, not the call.
     expect(controller.snapshot().getSnapshot().state).toBe('off')
   })
 
@@ -117,7 +105,6 @@ describe('LeverController', () => {
     controller.face().pull()
     await Promise.resolve()
     await Promise.resolve()
-    // The host records the switch; the next session read reports it.
     state.byId['session-1'] = {
       id: 'session-1', blank: true, projectionValues: { agentPreset: 'liangshen' }, retainedBy: { mainView: 1 },
     } as never
@@ -176,7 +163,6 @@ describe('LeverController', () => {
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(controller.snapshot().getSnapshot().busy).toBe(false)
     expect(controller.snapshot().getSnapshot().error).toEqual({ kind: 'timeout' })
-    // The wait is not a landed switch, so it must not celebrate either.
     expect(controller.snapshot().getSnapshot().burst).toBe(0)
   })
 
@@ -213,8 +199,8 @@ describe('LeverController', () => {
 
   it('operator sees the roster re-read when a committed write can move it', async () => {
     // Given a lever following a roster, When the operator commits a settings
+    // Given a lever following a roster, When the operator commits a settings
     // write to an entry that can move it, Then the lever re-reads the roster
-    // while a write to any other namespace leaves what it reports alone.
     const fake = fakeCtx({ presets: [{ id: 'standard', isDefault: true }] })
     const controller = new LeverController(fake.ctx)
     controller.start()
@@ -263,7 +249,6 @@ describe('LeverController', () => {
     // Then the original non-default preset is restored
     expect(selections).toEqual([['session-1', 'liangshen'], ['session-1', 'command-code']])
 
-    // When the user repeats the pull and push cycle
     state.byId['session-1'] = {
       id: 'session-1', blank: true, projectionValues: { agentPreset: 'command-code' }, retainedBy: { mainView: 1 },
     } as never
@@ -282,7 +267,6 @@ describe('LeverController', () => {
     await Promise.resolve()
     await Promise.resolve()
 
-    // Then the remembered preset is still restored instead of falling back to default
     expect(selections).toEqual([
       ['session-1', 'liangshen'],
       ['session-1', 'command-code'],
@@ -292,13 +276,6 @@ describe('LeverController', () => {
   })
 })
 
-/**
- * The browser context is a proxy that THROWS on any service the fiber did not
- * inject ("cannot get property ... without inject"), and reading a nested
- * remote namespace needs its parent declared too. A controller that reads an
- * unavailable service must leave the lever inert instead of taking the composer
- * row down with it.
- */
 describe('LeverController service resolution', () => {
   it('stays inert instead of throwing when the remote service is refused', async () => {
     const ctx = {
@@ -317,7 +294,6 @@ describe('LeverController service resolution', () => {
     expect(() => { controller.start() }).not.toThrow()
     expect(() => { controller.face().pull(); controller.face().push() }).not.toThrow()
     await Promise.resolve()
-    // No roster read landed, so the lever reports the preset as missing.
     expect(controller.snapshot().getSnapshot().state).toBe('missing')
     expect(controller.face().t('lever.a11y')).toBe('lever.a11y')
   })
@@ -340,25 +316,15 @@ describe('LeverController service resolution', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(() => { controller.face().pull() }).not.toThrow()
-    // No session to read means no switchable window, which reads as locked.
     expect(controller.snapshot().getSnapshot().state).toBe('locked')
   })
 })
 
-/**
- * How many DOM and session-storage lookups a restore-target resolution made.
- * The controller reads both through globals Node does not define, so counting
- * stand-ins are the only definitions it can reach and their counters say
- * whether the lookup ran at all.
- */
 interface ProbeCounts {
-  /** document.querySelector plus document.querySelectorAll calls. */
   dom: number
-  /** sessionStorage.getItem calls. */
   storage: number
 }
 
-/** Install counting stand-ins for the two globals detectPreset reads. */
 function installProbes(): { counts(): ProbeCounts, restore(): void } {
   const counters: ProbeCounts = { dom: 0, storage: 0 }
   vi.stubGlobal('document', {
@@ -382,7 +348,6 @@ describe('LeverController snapshot cost', () => {
     try {
       const { controller } = await started({ readonly: { blank: false } })
       // Then the lever reports the session as locked with nothing to restore,
-      // and paid for no DOM or session-storage lookup to say so
       expect(controller.snapshot().getSnapshot().state).toBe('locked')
       expect(controller.snapshot().getSnapshot().restoreLabel).toBe('')
       expect(probes.counts()).toEqual({ dom: 0, storage: 0 })
@@ -392,7 +357,6 @@ describe('LeverController snapshot cost', () => {
       controller.refresh()
       controller.face().pull()
       await Promise.resolve()
-      // Then the recomputation still probes nothing and restores nothing
       expect(probes.counts()).toEqual(before)
       expect(controller.snapshot().getSnapshot().state).toBe('locked')
       expect(controller.snapshot().getSnapshot().restoreLabel).toBe('')
@@ -403,14 +367,12 @@ describe('LeverController snapshot cost', () => {
 
   it('user sees a blank session keep resolving its restore target from the chip and the storage', async () => {
     // Given a blank session that reports no preset of its own, so nothing was
-    // remembered from an earlier visit and the fallback lookup has to run
     const probes = installProbes()
     try {
       const fake = fakeCtx()
       fake.state.byId['session-1'] = { id: 'session-1', blank: true, projectionValues: {}, retainedBy: { mainView: 1 } } as never
       const controller = new LeverController(fake.ctx)
       controller.start()
-      // (the roster read the activation started lands first)
       await Promise.resolve()
       await Promise.resolve()
       // When the lever recomputes its snapshot
@@ -453,7 +415,6 @@ describe('LeverController face', () => {
     // When a key is translated while no translator exists, the key itself shows
     expect(face.t('lever.a11y')).toBe('lever.a11y')
     // Then the failed lookup was not remembered: once the service arrives the
-    // same face translates, without the view ever holding a second one
     published = true
     expect(controller.face()).toBe(face)
     expect(face.t('lever.a11y')).toBe('zh:lever.a11y')

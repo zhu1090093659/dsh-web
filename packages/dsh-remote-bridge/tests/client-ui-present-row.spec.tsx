@@ -1,14 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The `ui_present` transcript card (protocol §35.11): the one keyed registration
- * it contributes, the exact frame it renders at each stage, the two sources it
- * reads, and the promise that this desktop renders without answering.
- *
- * The frame is the real element — its attributes are the security boundary, so
- * they are asserted literally rather than through a stub. The theme is read from
- * the document root, which a test can set; the frame's messages are dispatched as
- * real `MessageEvent`s carrying the frame's own window as their source, which is
- * the only identity the row trusts.
+ * Frame attributes are a security boundary, and the row trusts messages only
+ * when their source is the frame's own window.
  *
  * test-standards-allow: no-ad-hoc-mock - two lines in this file replace a global
  * rather than a collaborator: the fetch spy is how "this row issued no request"
@@ -27,17 +20,14 @@ import { zh, type RemoteBridgeKey } from '../src/client/locales.ts'
 
 const PAGE = '<!doctype html><html><head></head><body><p>card body</p></body></html>'
 
-/** Translate stub over the zh dictionary: the copy a zh GUI shows. */
 const t: PropsLocale<'remote-bridge'>['t'] = (key) => zh[key as RemoteBridgeKey] ?? key
 
-/** @returns the card frame, or throws when the row drew none. */
 function requireFrame(): HTMLIFrameElement {
   const frame = document.querySelector('iframe')
   if (!(frame instanceof HTMLIFrameElement)) throw new Error('the row drew no card frame')
   return frame
 }
 
-/** @returns the window this frame's messages come from, made available if needed. */
 function frameWindowOf(frame: HTMLIFrameElement): Window {
   const win = frame.contentWindow
   if (win !== null) return win
@@ -46,7 +36,6 @@ function frameWindowOf(frame: HTMLIFrameElement): Window {
   return fake
 }
 
-/** Deliver one message as if the card's own page had posted it. */
 function postFromFrame(frame: HTMLIFrameElement, data: unknown): void {
   const source = frameWindowOf(frame)
   let event: MessageEvent
@@ -59,7 +48,6 @@ function postFromFrame(frame: HTMLIFrameElement, data: unknown): void {
   act(() => { window.dispatchEvent(event) })
 }
 
-/** @returns the notice line the card shows, which is its only status seat. */
 function noticeText(): string | null {
   return screen.getByRole('status').textContent
 }
@@ -97,7 +85,6 @@ describe('the registration', () => {
     if (seats === undefined) throw new Error('the registration handed the slot no seats')
     act(() => { seats() })
 
-    // Then the one cell it claims is the wire tool name, under this package's dictionary
     expect(registered).toHaveLength(1)
     expect(registered[0]?.options).toEqual({ name: 'tool.call.toolview', key: 'ui_present', locale: 'remote-bridge' })
     expect(PRESENT_TOOL).toBe('ui_present')

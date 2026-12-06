@@ -74,7 +74,6 @@ describe('rowDefaultEnabledOf', () => {
     const defaults = rowDefaultEnabledOf(AGGREGATE)
     expect(defaults.get('web-ui-ssh')).toBe(false)
     expect(defaults.get('web-ui-liangshen')).toBe(false)
-    // A row the bundle never mentions carries no opinion, not "enabled".
     expect(defaults.has('web-ui-skin-center')).toBe(false)
   })
 
@@ -128,7 +127,6 @@ describe('setRowEnabled', () => {
 
   it('writes an explicit disabled: false override for a bundle-disabled row', () => {
     // Removing the user row is only equivalent to enabling when no lower layer
-    // disables the id; a bundle that ships it disabled needs the explicit flag.
     const next = setRowEnabled(SAMPLE, 'p', 'web-ui-ssh', '@linxin666/dsh-web-all/ssh', true, false)
     expect(next).not.toBe(SAMPLE)
     const { root } = parsePatch(next, 'p')
@@ -151,7 +149,6 @@ describe('setRowEnabled', () => {
     expect(next).toContain('id: genui, name: "@omdsh-dev/dsh-genui", disabled: true')
     const { root } = parsePatch(next, 'p')
     expect(root.items).toHaveLength(4)
-    // No duplicate bare row is appended.
     expect(root.items.filter(item => typeof item === 'object' && item !== null && 'get' in (item as object) && (item as { get: (k: string, d?: unknown) => unknown }).get('id', true) === 'genui' && !('insert' in (item as object)))).toHaveLength(0)
   })
 
@@ -159,7 +156,6 @@ describe('setRowEnabled', () => {
     const customSample = `[
       { id: web-ui-dsh-perf, name: "@linxin666/dsh-perf", disabled: false },
     ]\n`
-    // Disable using the package id 'dsh-perf' (different from row id 'web-ui-dsh-perf')
     const disabled = setRowEnabled(customSample, 'p', 'dsh-perf', '@linxin666/dsh-perf', false)
     expect(disabled).toContain('id: web-ui-dsh-perf')
     expect(disabled).toContain('disabled: true')
@@ -167,7 +163,6 @@ describe('setRowEnabled', () => {
     const { root: disabledRoot } = parsePatch(disabled, 'p')
     expect(disabledRoot.items).toHaveLength(1)
 
-    // Re-enable: should flip to disabled: false rather than deleting the mounted row
     const reEnabled = setRowEnabled(disabled, 'p', 'dsh-perf', '@linxin666/dsh-perf', true)
     expect(reEnabled).toContain('id: web-ui-dsh-perf')
     expect(reEnabled).toContain('disabled: false')
@@ -187,12 +182,6 @@ describe('setRowEnabled', () => {
   })
 })
 
-/**
- * A user layer as 0.4.6 wrote it: an override the plugin manager owns for a
- * row the aggregate has since retired, an override for a row that still
- * exists, an override on a row the target composition also carries, and a
- * config row carrying keys this manager never writes.
- */
 const PROFILE_LAYER = [
   '# user overrides written by the plugin manager',
   '- id: web-ui-model-capabilities',
@@ -213,7 +202,6 @@ const COMPOSED = new Set(['web-ui-pet', 'web-ui-skin-center'])
 describe('pruneOrphanRowOverrides', () => {
   it('operator: drops the override of a retired row and keeps every other line', () => {
     // Given a profile layer carrying an override for a row the composition no
-    // longer declares, beside rows that still exist and a config row
     // When the orphan pruning runs against the composed entry ids
     const { text, pruned } = pruneOrphanRowOverrides(PROFILE_LAYER, 'cordis.patch.yml', COMPOSED)
 
@@ -296,7 +284,6 @@ describe('pruneOrphanRowOverrides', () => {
 describe('repairStaleRowNames', () => {
   it('operator: points a row at the package that now carries its entry id', () => {
     // Given a profile layer whose row still names the package the aggregate
-    // mounted for that id before issue #1901
     const text = [
       '- id: web-ui-task-board-github',
       '  name: "@linxin666/dsh-web-all/task-board-github"',
@@ -379,7 +366,6 @@ describe('repairStaleRowNames', () => {
 
   it('operator: leaves a row without a name alone', () => {
     // Given a nameless row, which the loader applies to its id whatever the
-    // package is called
     const text = [
       '- id: web-ui-pet',
       '  disabled: true',
@@ -398,7 +384,6 @@ describe('repairStaleRowNames', () => {
 describe('declaredRowIds', () => {
   it('operator: reports every id a layer declares, rows and insert entries alike', () => {
     // Given a bundle layer carrying an insert list, a config row of its own and
-    // the same id twice
     const layer = [
       '- insert:',
       '    - id: web-ui-remote-web-ui',
@@ -420,14 +405,11 @@ describe('declaredRowIds', () => {
     const ids = declaredRowIds(layer, 'cordis.patch.yml')
 
     // Then every layer entry is declared once, in file order, and an id nested
-    // inside a plain (non-group) row's config stays a child, not a layer entry
     expect(ids).toEqual(['web-ui-remote-web-ui', 'ui-schedule', 'web-ui-pet'])
   })
 
   it('operator: declares the entries nested under a group entry config recursively', () => {
     // Given a bundle layer whose insert carries a group entry whose config
-    // holds child entries (one of them a nested group), and a plain row whose
-    // config carries an id-shaped data item that is not an entry (issue #2091)
     const layer = [
       '- insert:',
       '    - id: mnemon-bundle',
@@ -454,7 +436,6 @@ describe('declaredRowIds', () => {
     const ids = declaredRowIds(layer, 'cordis.patch.yml')
 
     // Then every group child id is declared, deepest included, and the id
-    // inside a plain row's config data is not
     expect(ids).toEqual(['mnemon-bundle', 'mnemon-strategy-auto-capture', 'mnemon-inner-group', 'mnemon-deep-child', 'plain-row'])
     expect(ids).not.toContain('data-not-entry')
   })

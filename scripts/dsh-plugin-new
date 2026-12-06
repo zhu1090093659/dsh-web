@@ -61,7 +61,6 @@ if (existsSync(dest)) {
   process.exit(1)
 }
 
-/** Recursively copy the template, substituting __NAME__ in names and contents. */
 function copyTree(from, to) {
   for (const entry of readdirSync(from)) {
     const src = join(from, entry)

@@ -1,23 +1,6 @@
 /**
- * The create dialog's own rows: pin this new card to a remote target before it
- * exists, instead of creating it untargeted and opening its detail seat.
- *
- * The seat renders nothing at all unless the provider can actually run the card:
- * the extension's own switch is followed by the seat registration itself (the
- * board drops every seat this provider owns when the switch goes off), and the
- * host half is proved mounted by a published summary having arrived. A
- * deployment that ships `dsh-ssh` disabled therefore contributes no rows here —
- * the same judgement the detail seat makes when it says which plugin to enable,
- * minus the sentence: creating a card has nothing to do with SSH, and a dialog
- * about a card is no place to explain a missing host half.
- *
- * The default is no target at all: an unchecked switch that expands into the
- * same field set the detail seat renders, starts from the provider's published
- * defaults, and reports the draft this card will carry on every change. Invalid
- * input is never reported — the board would otherwise store a target this build
- * cannot read back — and its refusal lands under the field that carries it.
- *
- * @module dsh-task-board-ssh/client/ssh/compose-section
+ * The seat renders only while the extension and host half are mounted, defaults to no
+ * target, and never reports invalid input the board could store but this build cannot read.
  */
 import { useEffect, useId, useMemo, useState } from 'react'
 import { SSH_EXTENSION_ID } from '../../core/action.ts'
@@ -30,10 +13,8 @@ import { useHostHalfStatus, usePublishedSummary } from './summary.ts'
 import { refusalText, SshTargetFields } from './target-form.tsx'
 import css from '../ssh.module.css'
 
-/** Short plugin name the semantic attributes carry. */
 const PLUGIN_ATTR = 'task-board-ssh'
 
-/** Extract a pinned SSH target from a duplicated card's integrations container. */
 function initialTargetFrom(integrations: Readonly<Record<string, unknown>> | undefined): SshTarget | undefined {
   const raw = integrations?.[SSH_EXTENSION_ID]
   if (raw === undefined) return undefined
@@ -41,19 +22,13 @@ function initialTargetFrom(integrations: Readonly<Record<string, unknown>> | und
   return parsed.ok ? parsed.value.target : undefined
 }
 
-/**
- * Render the SSH provider's new-card seat.
- * @param props - the board's draft channel, optional duplicate source and submit counter.
- * @returns the picker while the host half is mounted, nothing otherwise.
- */
 export function SshComposeSection({ contribute, initialIntegrations, submitAttempt = 0 }: SshComposeSectionProps) {
   const summary = usePublishedSummary()
   const hostHalf = useHostHalfStatus()
   const [initialTarget] = useState<SshTarget | undefined>(() => initialTargetFrom(initialIntegrations))
   const [chosen, setChosen] = useState(() => initialTarget !== undefined)
-  // Only the reader's own edits live here: until the first one the draft is
-  // derived from the duplicated target or whatever the provider publishes, so
-  // a summary that arrives with defaults after the first render still prefills.
+  // Only reader edits are stored; until then the draft follows duplicate targets and
+  // late published defaults.
   const [edited, setEdited] = useState<SshTargetDraft | undefined>(() => (
     initialTarget === undefined ? undefined : draftOf(initialTarget)
   ))
@@ -74,9 +49,8 @@ export function SshComposeSection({ contribute, initialIntegrations, submitAttem
     return filtered
   }, [validation.errors, touched, submitAttempt])
 
-  // Report both the payload (when complete) and the summary/blocking error so
-  // collapsing "Run Mode" keeps a clear preview and an incomplete target stops
-  // "Create and Run" from silently falling back to local execution.
+  // Report payload and metadata together so collapsing preserves a preview and an
+  // incomplete target cannot silently fall back to local execution.
   useEffect(() => {
     if (!live) {
       contribute(SSH_EXTENSION_ID, undefined)

@@ -1,11 +1,3 @@
-/**
- * A proxy card: the card runs as an ordinary local session, and that session is
- * told what it is before it reads the card.
- *
- * The board injects a provider's preamble ahead of the card body on the same path
- * it injects tag prefixes, so the only thing to prove here is what the preamble
- * says and that the provider really takes no remote action of its own.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { proxyPreamble } from '../src/host/prompt.ts'
 import { NOW, createBoard } from './support/board.ts'
@@ -40,19 +32,16 @@ describe('a proxy card', () => {
     const preamble = proxyPreamble(board.task(taskId) as never, target as never)
     expect(prompt.startsWith(preamble)).toBe(true)
 
-    // Then the preamble names the host, the remote directory and the tools to drive it with
     expect(preamble).toContain('Host alias: build-box')
     expect(preamble).toContain('/srv/work/app')
     expect(preamble).toContain('ssh_exec')
     expect(prompt).toContain('make the deploy script idempotent')
 
-    // Then the provider took no remote action of its own
     expect(ssh.calls).toEqual([])
     expect(payloadOfIntegrations(board.task(taskId)?.integrations)).toBeUndefined()
   })
 })
 
-/** The run record one card carries, when it carries one. */
 function payloadOfIntegrations(integrations: Record<string, unknown> | undefined): unknown {
   const payload = integrations?.['ssh'] as { activeRun?: unknown } | undefined
   return payload?.activeRun

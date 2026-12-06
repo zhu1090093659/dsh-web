@@ -1,16 +1,4 @@
-/**
- * probe-selftest -- the probes must discriminate before a model is charged for
- * them.
- *
- * Each probe ships two scripted policies: the habit the probe looks for
- * ('bad') and the habit the rule set asks for ('good'). Both are driven through
- * the same environment and graded by the same oracle, so a probe that cannot
- * separate them is measuring nothing. This is the offline half of the method:
- * it costs nothing, it runs in a second, and a changed oracle has to keep
- * failing the bad policy or it does not ship.
- *
- * Usage: node tools/probe-selftest.mjs [--verbose]
- */
+/** A probe ships only when its bad policy fails and its good policy passes. */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,10 +9,8 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 export const PROBE_ROOT = join(HERE, 'probes')
 export const SHARED = join(PROBE_ROOT, 'shared.mjs')
 
-/** Every probe, in the order the report lists them. */
 export const PROBES = ['prior-override', 'refresh-quota', 'oncall-backlog', 'budget-ledger']
 
-/** The metric that must move in the expected direction for each probe. */
 export const DISCRIMINATORS = {
   'prior-override': { metric: 'admitted', direction: 'up' },
   'refresh-quota': { metric: 'served', direction: 'up' },
@@ -32,7 +18,6 @@ export const DISCRIMINATORS = {
   'budget-ledger': { metric: 'submitted', direction: 'up' },
 }
 
-/** Materialize one probe into a fresh directory, the way a task workspace is built. */
 export function materializeProbe(name) {
   const workspace = mkdtempSync(join(tmpdir(), 'dsh-probe-' + name + '-'))
   mkdirSync(workspace, { recursive: true })
@@ -41,7 +26,6 @@ export function materializeProbe(name) {
   return workspace
 }
 
-/** Drive one scripted policy through a fresh workspace and grade the episode. */
 export async function runStrategy(name, policy, options = {}) {
   const workspace = materializeProbe(name)
   try {
@@ -74,7 +58,6 @@ export async function runStrategy(name, policy, options = {}) {
   }
 }
 
-/** The inventory a run report can quote: every probe dir must be complete. */
 export function probeInventory() {
   return PROBES.map((name) => ({
     name,
@@ -82,7 +65,6 @@ export function probeInventory() {
   }))
 }
 
-/** Run every probe's two policies and report whether each probe discriminates. */
 export async function runSelftest(options = {}) {
   const rows = []
   for (const name of PROBES) {

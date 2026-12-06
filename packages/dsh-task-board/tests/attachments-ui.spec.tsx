@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The attachment field of the card forms: the three ways a file enters the
- * form, the local preview it gets, the upload that happens when the card is
- * saved, and the failure a refused upload shows.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,7 +29,6 @@ afterEach(() => {
   ;(URL as { revokeObjectURL?: unknown }).revokeObjectURL = originalRevoke
 })
 
-/** The metadata the Host computed for the uploaded file. */
 const stored: TaskAttachment = {
   kind: 'file',
   attachmentId: 'file-1',
@@ -44,8 +38,6 @@ const stored: TaskAttachment = {
   sha256: 'a1'.repeat(32),
 }
 
-/** The controller the forms read; the upload is the only attachment call. */
-/** The attachment limits a deployment publishes for the board. */
 interface PublishedLimits {
   maxAttachments: number
   maxBytes: number
@@ -72,9 +64,6 @@ function fakeController(options: { upload?: (file: File) => Promise<TaskAttachme
   }
   const createTaskConfirmed = vi.fn(async (_input: { attachments?: TaskAttachment[] }) => ({ id: 'task-new' }) as TaskRecord)
   const updateTask = vi.fn(async (_id: string, _patch: { attachments?: TaskAttachment[] | null }) => true)
-  // The upload fake answers per FILE, so a case can give two different
-  // files two different storage identifiers — or the same one, as a
-  // content-addressed storage would for the same bytes.
   const uploadAttachment = vi.fn(async (file: File) => options.upload === undefined
     ? stored
     : await options.upload(file))
@@ -88,33 +77,28 @@ function fakeController(options: { upload?: (file: File) => Promise<TaskAttachme
   return { controller, createTaskConfirmed, updateTask, uploadAttachment }
 }
 
-/** A file the browser handed to the form. */
 function pickedFile(name: string, type: string, content = 'hello', lastModified = 1): File {
   return new File([content], name, { type, lastModified })
 }
 
-/** The attachments region of the rendered form. */
 function attachmentsArea(container: HTMLElement): HTMLElement {
   const area = filePicker(container).parentElement
   if (area === null) throw new Error('no attachment area in the form')
   return area
 }
 
-/** The hidden file picker of the attachment area. */
 function filePicker(container: HTMLElement): HTMLInputElement {
   const input = container.querySelector<HTMLInputElement>('input[type="file"]')
   if (input === null) throw new Error('no file picker in the attachment area')
   return input
 }
 
-/** Hand the form a file through its file picker. */
 function pickThroughPicker(container: HTMLElement, file: File): void {
   const input = filePicker(container)
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   act(() => { input.dispatchEvent(new Event('change', { bubbles: true })) })
 }
 
-/** Hand the form a file through a drop. */
 function dropFile(container: HTMLElement, file: File): void {
   const area = attachmentsArea(container)
   const event = new Event('drop', { bubbles: true, cancelable: true })
@@ -122,7 +106,6 @@ function dropFile(container: HTMLElement, file: File): void {
   act(() => { area.dispatchEvent(event) })
 }
 
-/** Hand the form a file through a paste. */
 function pasteFile(container: HTMLElement, file: File): void {
   const area = attachmentsArea(container)
   const event = new Event('paste', { bubbles: true, cancelable: true })
@@ -130,7 +113,6 @@ function pasteFile(container: HTMLElement, file: File): void {
   act(() => { area.dispatchEvent(event) })
 }
 
-/** The form element of the rendered modal. */
 function formOf(container: HTMLElement): HTMLFormElement {
   const form = container.querySelector('form')
   if (form === null) throw new Error('no form in the modal')
@@ -152,9 +134,7 @@ describe('the attachment field of the new-task dialog', () => {
     // Then the file is staged with its name and size, and nothing was uploaded
     expect(container.textContent).toContain('notes.txt')
     expect(uploadAttachment).not.toHaveBeenCalled()
-    // And when the card is saved
     await act(async () => { formOf(container).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
-    // Then the file was uploaded and the card carries the stored metadata
     expect(uploadAttachment).toHaveBeenCalledOnce()
     expect(createTaskConfirmed).toHaveBeenCalledOnce()
     const input = createTaskConfirmed.mock.calls[0][0]
@@ -253,7 +233,6 @@ describe('the attachment field of the new-task dialog', () => {
 
   it('user staging two files that share their metadata keeps both', async () => {
     // Given a new-task dialog whose upload answers one identifier per file
-    // The storage answers one identifier per uploaded object, in upload order
     let uploads = 0
     const { controller, createTaskConfirmed, uploadAttachment } = fakeController({
       upload: async (file: File) => {
@@ -275,7 +254,6 @@ describe('the attachment field of the new-task dialog', () => {
     act(() => { root.render(<NewTaskModal controller={controller} onClose={() => {}} />) })
     openFormSection(container, t('new.section.attachments'))
     // When the user stages two DIFFERENT files that share every metadata
-    // field the browser offers (name, size, type, modification time)
     const first = pickedFile('notes.txt', 'text/plain', 'first content', 1_700_000_000_000)
     const second = pickedFile('notes.txt', 'text/plain', 'other content', 1_700_000_000_000)
     expect(first.size).toBe(second.size)
@@ -284,10 +262,8 @@ describe('the attachment field of the new-task dialog', () => {
     pickThroughPicker(container, second)
     // Then both are staged: metadata is not a content identity
     expect(container.querySelectorAll('li').length).toBe(2)
-    // And when the card is saved, both are uploaded
     await act(async () => { formOf(container).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     expect(uploadAttachment).toHaveBeenCalledTimes(2)
-    // And the card carries both, because the Host answered two identifiers
     const input = createTaskConfirmed.mock.calls[0][0]
     expect(input.attachments?.map(attachment => attachment.attachmentId)).toEqual(['file-first', 'file-second'])
   })
@@ -338,7 +314,6 @@ describe('the attachment field of the new-task dialog', () => {
     act(() => { remove.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     // Then its object URL is released
     expect(revoked).toEqual(['blob:staged-1'])
-    // And when the form closes, every remaining object URL is released too
     pasteFile(container, pickedFile('second.png', 'image/png'))
     act(() => { root.unmount() })
     roots.splice(roots.indexOf(root), 1)
@@ -366,7 +341,6 @@ describe('the attachment field of the new-task dialog', () => {
       area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     })
     expect(opened).toBe(1)
-    // And a key press on the button inside the region does not open it twice
     const button = area.querySelector('button')
     if (button === null) throw new Error('no button in the attachments area')
     opened = 0
@@ -427,7 +401,6 @@ describe('the attachment field of the new-task dialog', () => {
     expect(area.getAttribute('aria-disabled')).toBe('true')
     expect(area.getAttribute('tabindex')).toBe('-1')
     expect(input.disabled).toBe(true)
-    // And the keyboard does not open the picker
     let opened = 0
     input.addEventListener('click', () => { opened += 1 })
     act(() => {
@@ -435,12 +408,10 @@ describe('the attachment field of the new-task dialog', () => {
       area.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
     })
     expect(opened).toBe(0)
-    // And a drag over the region does not style it as a drop target
     act(() => {
       area.dispatchEvent(new Event('dragover', { bubbles: true, cancelable: true }))
     })
     expect(area.getAttribute('data-state')).toBeNull()
-    // And a dropped or pasted file does not mutate the selection
     const rowsBefore = container.querySelectorAll('li').length
     dropFile(container, pickedFile('dropped.txt', 'text/plain'))
     pasteFile(container, pickedFile('pasted.txt', 'text/plain'))
@@ -508,7 +479,6 @@ describe('the attachment field of the edit dialog', () => {
     pickThroughPicker(container, pickedFile('notes.txt', 'text/plain'))
     await act(async () => { formOf(container).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     // Then the file was uploaded, the repeated identifier was dropped, and
-    // the unchanged set is not written back at all
     expect(uploadAttachment).toHaveBeenCalledOnce()
     const patch = updateTask.mock.calls[0][1]
     expect('attachments' in patch).toBe(false)
@@ -533,7 +503,6 @@ describe('the attachment field of the edit dialog', () => {
     })
     await act(async () => { formOf(container).dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
     // Then the patch carries no attachments at all: the Host must not re-read
-    // and re-verify the stored objects for an unchanged set
     expect(uploadAttachment).not.toHaveBeenCalled()
     const patch = updateTask.mock.calls[0][1]
     expect('attachments' in patch).toBe(false)
@@ -541,7 +510,6 @@ describe('the attachment field of the edit dialog', () => {
 
   it('user editing only the title still works without an attachment storage', async () => {
     // Given an edit dialog of a card that carries one attachment, in a
-    // deployment whose attachment storage is unavailable
     const task = { ...createTask({ title: 'A', description: '', prompt: 'p' }, 1, 'task-a'), attachments: [stored] }
     const { controller, updateTask, uploadAttachment } = fakeController({
       upload: async () => { throw new Error('the attachment storage is unavailable') },

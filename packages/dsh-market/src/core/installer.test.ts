@@ -1,7 +1,3 @@
-/**
- * Market installer core tests: path allowlist, download plan building, and
- * the atomic install flow (success, conflict, download failure cleanup).
- */
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
@@ -131,7 +127,6 @@ describe('installAsset', () => {
     expect(result.dest).toBe(targetDir(home, 'skin', 'whale-song'))
     expect(readFileSync(join(home, 'skins', 'whale-song', 'skin.json'), 'utf8')).toBe('data-skin.json')
     expect(readFileSync(join(home, 'skins', 'whale-song', 'assets', 'whale-art.webp'), 'utf8')).toBe('data-whale-art.webp')
-    // The rename target is the plain id: staging left nothing visible behind
     expect(readdirSync(join(home, 'skins'))).toEqual(['whale-song'])
   })
 
@@ -194,8 +189,6 @@ describe('installAsset', () => {
     const result = await installAsset('preset', 'demo-preset', { dshHome: home, fetchImpl: mockFetch() })
     expect(result.dest).toBe(targetDir(home, 'preset', 'demo-preset'))
     expect(readFileSync(join(home, 'agent-presets', 'demo-preset', 'agent.cordis.yml'), 'utf8')).toBe('data-agent.cordis.yml')
-    // The discovery root the roster scans must stay untouched: a downloaded
-    // preset is inert until the user enables it.
     expect(existsSync(join(home, '.agent-presets'))).toBe(false)
     const provenance = JSON.parse(readFileSync(join(home, 'agent-presets', 'demo-preset', PROVENANCE_FILENAME), 'utf8'))
     expect(provenance).toMatchObject({ kind: 'preset', id: 'demo-preset', assetVersion: '1.2.0' })
@@ -220,14 +213,6 @@ describe('installAsset', () => {
     expect(readFileSync(join(dest, 'pet.json'), 'utf8')).toBe('data-pet.json')
   })
 
-  // Staging is a sibling of the destination, so a scanner that lists the kind
-  // directory meets it unless its name starts with a dot. A failed install
-  // must therefore leave no visible entry, and a staging directory the
-  // best-effort cleanup could not remove must still be dot-prefixed
-  // (issue #1952). The previous version of this test called
-  // require('node:fs') — which throws in an ES module — inside a try/catch
-  // that swallowed the error, so its assertion held without reading a
-  // directory at all.
   it.each([
     { kind: 'skin' as const, id: 'whale-song', file: 'whale-art.webp' },
     { kind: 'pet' as const, id: 'whale-girl', file: 'spritesheet.webp' },
@@ -241,8 +226,6 @@ describe('installAsset', () => {
     const base = mockFetch({ [file]: 404 })
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith('/' + file)) {
-        // The staging directory is created before the first download, so this
-        // is exactly what a scanner lists while the install is still running.
         inFlight.push(...readdirSync(parent))
       }
       return base(input, init)
@@ -263,7 +246,6 @@ describe('installAsset', () => {
     // And no visible entry survives the failure, so a scanner lists nothing
     const survivors = readdirSync(parent)
     expect(survivors.filter((name) => !name.startsWith('.'))).toEqual([])
-    // ...and a staging directory the cleanup could not remove is still hidden
     expect(survivors.filter((name) => name.startsWith('.'))).toEqual(survivors)
     expect(survivors).not.toContain(id)
     expect(existsSync(dest)).toBe(false)
@@ -303,9 +285,6 @@ describe('installAsset limits', () => {
   })
 
   it('pins an installer cap that clears the largest published pet asset', () => {
-    // jyn ships 1565 per-frame images; a cap at or below that makes an
-    // official market asset uninstallable for every user (issue #1578).
-    // scripts/market-build-cap.test.mjs holds the pipeline side of the gate.
     expect(MAX_FILES_PER_ASSET).toBe(2000)
   })
 
@@ -359,8 +338,6 @@ describe('installAsset limits', () => {
     expect(DEFAULT_INSTALL_RETRIES).toBeGreaterThanOrEqual(2)
   })
 
-  // A self-contained manifest for the limits block: the shared fixture lives
-  // in the sibling describe.
   const skinsManifest = {
     items: [{ id: 'whale-song', files: ['skin.json', 'skin.css', 'assets/whale-art.webp'] }],
   }

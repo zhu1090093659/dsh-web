@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * L2 semantic attributes of the SSH panel (issue #506): the mounted panel
- * container and the tab bar opt into the semantic-attrs/v1 enum
- * (data-dsh-plugin / data-dsh-part) so skins can target them without
- * hash-class selectors.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -32,7 +26,6 @@ function fakeApi(): SshApi {
   } as unknown as SshApi
 }
 
-/** The real controller: the panel reads its tab and session state from it. */
 function fakeController(): PanelController {
   return new PanelController()
 }

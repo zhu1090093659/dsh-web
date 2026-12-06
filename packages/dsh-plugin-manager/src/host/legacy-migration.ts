@@ -1,52 +1,31 @@
-/**
- * Deterministic mapping for the dsh-web aggregate package rename.
- *
- * The runtime identifiers (web-ui-* rows, settings section, API paths,
- * storage keys) stay frozen; only the npm aggregate package name changes.
- * This module is the single migration map for the plugin-manager update job,
- * the one official writer that rewrites a user profile.
- */
-
-/** The previously published aggregate package name. */
+// Only the npm package name changes; runtime row ids, settings ids, paths and storage keys stay frozen.
 export const LEGACY_AGGREGATE = '@linxin666/dsh-web-ui-all'
 
-/** The current aggregate package name. */
 export const CURRENT_AGGREGATE = '@linxin666/dsh-web-all'
 
-/** One deterministic legacy-to-current package migration. */
 export interface LegacyAggregateMigration {
   from: string
   to: string
 }
 
-/** The only supported legacy aggregate migration. */
 export const LEGACY_AGGREGATE_MIGRATION: LegacyAggregateMigration = {
   from: LEGACY_AGGREGATE,
   to: CURRENT_AGGREGATE,
 }
 
-/** Whether a package name is the legacy aggregate. */
 export function isLegacyAggregate(name: string): boolean {
   return name === LEGACY_AGGREGATE
 }
 
-/** Whether a package name is the current aggregate. */
 export function isCurrentAggregate(name: string): boolean {
   return name === CURRENT_AGGREGATE
 }
 
-/** Return the migration for a package name, or undefined when not legacy. */
 export function legacyMigrationFor(name: string): LegacyAggregateMigration | undefined {
   return isLegacyAggregate(name) ? LEGACY_AGGREGATE_MIGRATION : undefined
 }
 
-/**
- * Build the exact target install spec for one legacy aggregate source.
- *
- * Local repository links are rewritten in place so development checkouts
- * keep using the repository tree; every other source is migrated through the
- * published package pinned to the family release version.
- */
+// Local links keep the checkout source; other specs migrate to the published package version.
 export function targetSpecForLegacy(sourceSpec: string, familyVersion: string): string | undefined {
   const raw = sourceSpec.trim()
   if (raw.startsWith('link:') || raw.startsWith('file:')) {

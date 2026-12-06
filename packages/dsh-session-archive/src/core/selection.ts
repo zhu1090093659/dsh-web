@@ -1,9 +1,3 @@
-/**
- * Browser-side inventory filtering, sorting, and selection accounting. Pure
- * logic over the complete inventory the host serves, so "select all" always
- * means the full filtered result set — never just the rendered window.
- * @module @linxin666/dsh-session-archive/core/selection
- */
 
 import type { ArchiveSessionRow, ArchiveIssueCode } from './types.ts'
 
@@ -19,12 +13,6 @@ export interface FilterState {
   issuesOnly: boolean
 }
 
-/**
- * The section opens on the ARCHIVED view (the management surface's primary
- * audience) with pagination at 20 rows per page. Filtering/sorting resets to
- * the first page; selection always spans the complete filtered set, never
- * just the current page.
- */
 export const DEFAULT_FILTER_STATE: FilterState = {
   status: 'archived',
   workspaceId: 'any',
@@ -32,7 +20,6 @@ export const DEFAULT_FILTER_STATE: FilterState = {
   issuesOnly: false,
 }
 
-/** Rows per page. */
 export const PAGE_SIZE = 20
 
 function matchesQuery(row: ArchiveSessionRow, query: string): boolean {
@@ -74,8 +61,6 @@ export function sortRows(rows: readonly ArchiveSessionRow[], key: SortKey, dir: 
     if (key === 'size') {
       const av = a.sizeBytes
       const bv = b.sizeBytes
-      // Unknown sizes sort last in either direction, exactly like the time
-      // keys below: a missing size is not the smallest file.
       if (av === undefined && bv === undefined) return a.id.localeCompare(b.id)
       if (av === undefined) return 1
       if (bv === undefined) return -1
@@ -84,7 +69,6 @@ export function sortRows(rows: readonly ArchiveSessionRow[], key: SortKey, dir: 
     }
     const av = timeOr(a, key)
     const bv = timeOr(b, key)
-    // Unknown times sort last in either direction.
     if (av === undefined && bv === undefined) return a.id.localeCompare(b.id)
     if (av === undefined) return 1
     if (bv === undefined) return -1
@@ -94,7 +78,6 @@ export function sortRows(rows: readonly ArchiveSessionRow[], key: SortKey, dir: 
   return copy
 }
 
-/** Selection accounting: what the user holds vs what the current filter shows. */
 export interface SelectionSummary {
   selected: number
   inside: number

@@ -1,10 +1,3 @@
-/**
- * The family tool-surface conventions: the shared section-order band and the
- * provider that renders guidance only while the tools it names are reachable.
- *
- * The behavior under test is the native convention copied from
- * `@deepseek-ai/dsh-tool-subagent`: guidance follows tool visibility.
- */
 import { describe, expect, it } from 'vitest'
 import {
   sshClusterTool,
@@ -16,7 +9,6 @@ import {
 } from '../src/tools.ts'
 import { EXTENSION_TOOL_SECTION_ORDER, PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from '../src/tool-surface.ts'
 
-/** A registry stub whose visibility the test controls by name. */
 function registryWith(visible: readonly string[]) {
   const seen = new Set(visible)
   return {
@@ -36,11 +28,8 @@ describe('plugin tool section orders', () => {
     expect(orders.ssh).toBe(150)
     expect(orders['task-board']).toBe(200)
     expect(orders.agents).toBe(220)
-    // Distinctness is the invariant; the count above is today's membership.
     expect(new Set(Object.values(orders)).size).toBe(Object.values(orders).length)
 
-    // And an extension's own section sits after the plugin it extends, in a slot
-    // no host plugin holds (the extension names itself, never its host)
     expect(EXTENSION_TOOL_SECTION_ORDER).toBe(210)
     expect(Object.values(orders) as number[]).not.toContain(EXTENSION_TOOL_SECTION_ORDER)
   })
@@ -92,7 +81,6 @@ describe('visible tool guidance', () => {
 
   it('user running under a PTC root registry still receives guidance when the tools exist globally', () => {
     // Given a 0.2.3-alpha.3+ PTC root registry where scoped lookup returns only run_code
-    // while unscoped lookup exposes the global tool registrations
     const ptcTools = {
       get(name: string, scope?: unknown) {
         if (scope !== undefined) return name === 'run_code' ? { name: 'run_code' } : undefined
@@ -104,7 +92,6 @@ describe('visible tool guidance', () => {
     // When rendered for a PTC agent scope
     // Then the guidance survives because the tools are bound in run_code programs
     expect(text({ scope: {} })).toBe('GUIDANCE')
-    // And when the tools are absent globally too, guidance stays hidden
     expect(visibleToolText(ptcTools, ['missing_tool'], 'GUIDANCE')({ scope: {} })).toBe('')
   })
 })
@@ -125,7 +112,6 @@ describe('ssh tool environment declarations', () => {
 
     // When each tool's environment mode is inspected
     // Then host-config lookup is independent, alias-targeted commands are explicit,
-    // and tools binding host localPath or 127.0.0.1 stay undeclared (local-only)
     expect(byName.get('ssh_list')).toBe('independent')
     expect(byName.get('ssh_exec')).toBe('explicit')
     expect(byName.get('ssh_cluster')).toBe('explicit')

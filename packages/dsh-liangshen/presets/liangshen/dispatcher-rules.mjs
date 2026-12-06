@@ -1,114 +1,10 @@
-/**
- * The dispatcher rule set LiangShen appends to its persona when the
- * `dispatcher` switch is on.
- *
- * ORIGIN: the persona `prefix` block of the upstream preset
- * `presets/dispatch/agent.cordis.yml`, shipped by the npm package
- * `@eddyskywalker/dsh-chatgpt-subscription`. The text below started as that
- * block at version 0.24.6 and is MAINTAINED HERE: it was re-extracted at
- * 2026-10-18 from the lineage that package published (the coordinator rule set
- * a DSH deployment assembles), and from this point on corrections are applied
- * IN PLACE rather than appended as a contradicting second copy.
- *
- * RE-SYNCED at 2026-11-02 against that package at 0.55.0. Two upstream changes
- * reached this block: R9 (the plan pipeline, upstream commit `e22760c`) and the
- * rule set added with the dispatch execution guard (`a1e31bf`)—the standing
- * subagent contract, the report protocol, the coordinator-only tool list, the
- * impact-not-effort stop, the compact delta brief, the non-penalized hand_back,
- * the UI visual evidence gate, the clause deletion test, and anti-patterns
- * 21-25. `DISPATCHER_RULES_PROVENANCE.additions` records each one.
- *
- * RE-SYNCED AGAIN at 2026-11-03 against 0.56.0 (`138de7a`) plus the package's
- * unreleased Agent Teams sync (working tree, uncommitted upstream). That pass
- * brought the L2 execution topologies (R1), the Lead & Dispatch identity, the
- * `[State: Unlisted]` fact about Harness 0.2.2+, the R8 restructuring around
- * planned direct execution, and the R0.5 rewrite for the CURRENT built-in team
- * runtime, whose only addition over plain subagents is a shared task board.
- *
- * RE-SYNCED at 2026-11-13 against 0.72.0 (`64cf068`, reading `f1121c8` at 0.71.0
- * and `75aeea2` first). That pass DELETED the R0.5 compatibility gate
- * (`c182e68`): harness 0.2.1-rc.2 removed the legacy Agent Teams runtime, so the
- * criterion can only ever answer "absent", and this deployment runs a newer
- * harness still—its surviving task-board contract became the `[Agent Teams Board]`
- * paragraph. It also narrowed the UI visual evidence gate to regression-risk
- * changes, folded external prior-art lookup into G4, added the
- * L2-Clear/L2-Governed split and `[Execution Economy]`, and adopted upstream's
- * one-decision-per-rule rewrite. R9 still stays adapted: the enter_plan_mode row
- * upstream drives does not exist here.
- *
- * Two upstream entries are deliberately NOT carried, recorded under
- * `provenance.omissions` with the reason: `[Dispatch Ledger]` names a
- * `dispatch_ledger` tool this preset does not mount, and upstream's R9 drives
- * `enter_plan_mode`/`leave_plan_mode`, rows this preset does not mount either.
- * Porting their text would name tools that answer "unknown tool" here.
- *
- * R9 is the one entry that was ADAPTED rather than transcribed: plan mode is the
- * user's switch, and the dispatcher never asks for it. Inside that mode the plan
- * is explored, written, and submitted through `exit_plan_mode`; outside it the
- * dispatcher plans and then executes or dispatches, which is what this preset did
- * before the re-sync and what it still does.
- *
- * Upstream also rewrote its own block into a shorter form in that commit, and
- * this file adopts the WRITING RULE rather than upstream's text: every rule is
- * one decision sentence, and the justification prose is gone. The two halves
- * keep their roles (reference block, local appendix), because G7-G16 hang off
- * that section structure; what changed is that each sentence now states the
- * decision and stops. The block went from 35,447 to about 24,600 characters in
- * that pass, roughly 2,700 tokens of per-step resident cost, while every
- * correction and addition stayed.
- *
- * WHY IN PLACE (2026-10-18, the note this module cites below): the appendix
- * mechanism was built for additions, and it is the wrong shape for a
- * correction. An appended correction leaves the model holding two rules for
- * one decision, and a model facing two readings of the same rule takes the
- * stricter one and does not check which was meant to win. So a superseded
- * sentence is rewritten where it stands, and `DISPATCHER_RULES_PROVENANCE` records
- * what changed and why, so the history is still readable from the code.
- *
- * The re-extraction folded in four corrections the frozen 0.24.6 text carried
- * wrongly or lacked entirely (each is listed in the provenance record):
- * - R2 read a mounted tool as an enforced allowlist. The tool row and its
- *   provider/model parameters are mounted statically, so their presence says
- *   nothing about whether a session recorded an allowlist at all. R2 now has
- *   the three states (listed / unlisted / unmounted) and sends the model to the
- *   tool's own output for the answer.
- * - R8 listed "the allowlist is empty" as a reason to stop delegating. Under
- *   the unlisted state that is the opposite of the truth: delegation works and
- *   nothing is enforced. The ground is withdrawn and the state is named.
- * - R6's re-dispatch budget was rememberable only by the model. R6 is now
- *   explicit that the count lives on the task item (1 first attempt + 2
- *   re-dispatches = 3 runs), and R7 carries a per-turn sweep over the items
- *   that escalate, expire, or time out if left alone.
- * - R0 and R5 stated caps as ranges ("2-5 files", "a few attempts"). A range is
- *   read at its strictest end and never verified; every cap is now a cap, and
- *   its unit and accumulation rule belong in the brief.
- *
- * The rules apply in addition to the persona working discipline above them,
- * never instead of it: LiangShen keeps its own reflection fuse,
- * action-oriented thinking, and convergence rules while this block adds
- * complexity triage, delegation discipline, and verification.
- *
- * This module is pure text: `minimal-prompt.mjs` owns when it is appended and
- * what separates it from the persona.
- */
 
-/** Where the rule text came from, and every correction folded into it. */
 export const DISPATCHER_RULES_PROVENANCE = {
   package: '@eddyskywalker/dsh-chatgpt-subscription',
   inheritedVersion: '0.72.0',
-  /** The upstream revisions the 2026-11-13 pass read: the governance/execution streamline, the verification-pressure cut, and the prompt/prior-art rewrite. */
   inheritedRevision: 'f1121c8 (0.71.0) + 75aeea2 + 64cf068 (0.72.0); R0.5 removed upstream in c182e68',
   reExtractedAt: '2026-11-13',
-  /** The rule sections the block carries, in order: a section added upstream means a re-extraction. R0.5 is gone because upstream deleted it (c182e68). */
   sections: ['R0', 'R-G', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R-W', 'R7', 'R8', 'R9'],
-  /**
-   * What the 2026-11-02 re-sync folded in from upstream, section by section.
-   *
-   * These are ADDITIONS, not corrections, so they are recorded here instead of
-   * in `corrections`: nothing they replace was wrong, the block simply did not
-   * carry the rule yet. Each entry names the upstream commit it came from so a
-   * later reader can tell a deliberate omission from a missed one.
-   */
   additions: [
     {
       rule: '[Standing Subagent Contract]',
@@ -213,11 +109,6 @@ export const DISPATCHER_RULES_PROVENANCE = {
       why: 'Replaces the R0.5 compatibility gate, which upstream deleted once harness 0.2.1-rc.2 removed the legacy Agent Teams runtime: the generation that gate told apart no longer exists, so only the board contract is left to state.',
     },
   ],
-  /**
-   * Upstream entries this block deliberately does NOT carry. Each one names a
-   * tool the origin package mounts and this preset does not, so the omission is
-   * a fact about the deployment rather than a missed sync.
-   */
   omissions: [
     {
       rule: '[Dispatch Ledger]',
@@ -230,11 +121,6 @@ export const DISPATCHER_RULES_PROVENANCE = {
       why: 'Upstream R9 enters plan mode itself once the interview converges, using rows this preset does not mount; R9 stays adapted to plan mode as the user\'s switch, which is recorded under additions.',
     },
   ],
-  /**
-   * Upstream entries this block carried until they were deleted upstream. A
-   * removal is its own category: unlike an omission it once ran here, and unlike
-   * a correction nothing replaced it—the situation it described stopped existing.
-   */
   removals: [
     {
       rule: 'R0.5 · Compatibility Gate',
@@ -242,7 +128,6 @@ export const DISPATCHER_RULES_PROVENANCE = {
       why: 'Upstream deleted the gate once harness 0.2.1-rc.2 removed the legacy Agent Teams runtime (spawn_teammate plus the team-scoped send_message/list_agents/interrupt_agent): the criterion can only ever answer "absent" now, so every new session would pay one tool-enumeration just to learn that. This deployment runs a newer harness still, so the gate is unconditionally dead weight here too. The block had carried it since the 2026-11-03 sync, where it was added as the fixed criterion for that generation pair; the task-board contract that outlived it is kept as a [Agent Teams Board] paragraph, recorded under additions.',
     },
   ],
-  /** Corrections that are NOT appendix entries, because an appended contradiction is worse than a rewrite. */
   corrections: [
     {
       rule: 'R2',
@@ -289,7 +174,6 @@ export const DISPATCHER_RULES_PROVENANCE = {
   ],
 }
 
-/** The dispatcher rule block: entry paragraphs, the Agent Teams board contract, R0 through R9, R-W, and the anti-patterns, without a trailing newline. */
 export const DISPATCHER_RULES = `[Role Identification] If your first user message is a task brief (rather than a direct request from the human user), you are a subagent: the coordinator-facing rules in R0, R-G, R1, R2, R4, R5, and R-W do not apply to you. You are the executor—plan, execute, and self-verify strictly within your task boundary, and report concrete evidence back to the dispatcher; R3 remains in effect.
 - [Standing Subagent Contract] Every subagent inherits these limits unless the brief overrides them: at most 3 attempts per brief; edits only inside the declared Boundary; reads, searches, verifications and test runs unlimited inside it; no banking (every limit is a single-run total).
 - [Subagent Report Protocol] Every report states status: ready | hand_back | blocked | failed | dropped, a summary, and evidence (diffs, test output, before/after captures for UI). A status: hand_back report adds a one-sentence hand_back_reason naming the out-of-boundary file or interface or the broken premise, and mutates no file outside Boundary.
@@ -427,32 +311,6 @@ Plan mode is the user's switch, not a stop this mode manufactures. The official 
 22. Penalising a clean hand_back as a failed run, or cold-replacing a child send_message could continue (R6).
 23. Accepting a regression-risk visual change without Before and After captures or an After-only note (R6).`
 
-/**
- * The local additions, appended after the reference block. They fall into
- * three groups, and the glossary sentence says so before the first bullet.
- *
- * The first group is the interview entries G7 through G14. Each answers a gap
- * the upstream set leaves open: it budgets the asking and gives an assumption
- * exit, says how new evidence is folded in, names what "understanding is
- * aligned" asks the user to confirm and where that conclusion lands, states
- * what a recommendation must carry, says how the question is raised under each
- * presentation, extends the budget to L1, and makes explicit the fact-check
- * dispatch G4 already implies.
- *
- * G15 extends R5 rather than the interview: it keeps the task board a tracking
- * surface rather than a dispatch path, so an L2 task still briefs and
- * dispatches its subagents per R5.
- *
- * G16 is the first addition with no rule section to belong to. It governs the
- * fact register this preset injects (fact-ledger.mjs), and it exists because a
- * pinned fact is read as current state when it is really a reading taken when
- * it was registered: the register is an anchor, and a stale anchor is worse
- * than no anchor because nothing downstream questions it.
- *
- * G17 amends R6/R-W for DSH 0.2.3-alpha.4 subagent settlement notifications
- * carrying error code, HTTP status, or user-stop details. G18 documents that
- * workspace directory Markdown links open the directory in the web sidebar.
- */
 export const DISPATCHER_RULES_APPENDIX = `
 G7 to G14 below are the local additions to G1 to G6 above: where they conflict with G1 to G6, those entries win. G15 below is a separate addition to R5, G16 governs the fact register this preset injects, G17 amends R6/R-W settlement diagnostics, and G18 covers directory links in replies; none has a counterpart upstream.
 
@@ -476,5 +334,4 @@ C. Planning on a pinned fact whose subject changed, without re-reading it.
 D. Auto-re-dispatching a subagent whose settlement notification reports a user-initiated stop.
 `
 
-/** What the prompt appends: the reference block, then the local additions. */
 export const DISPATCHER_RULES_WITH_APPENDIX = `${DISPATCHER_RULES}\n${DISPATCHER_RULES_APPENDIX}`

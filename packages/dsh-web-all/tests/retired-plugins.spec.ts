@@ -1,18 +1,3 @@
-/**
- * Consistency gate for the shell's retirement registry (issue #1889).
- *
- * Two facts used to live in different places and drifted apart: which
- * shell-metadata family directories the aggregate ships, and which retired
- * package names the shell skips. The registry was a hand-written literal in
- * src/shell.ts, so the 2026-09-23 removal of dsh-doctor and
- * dsh-tool-describe-image left their package names out of it: a stale profile
- * row still naming either package fell through to `await import(spec)`, the
- * import failed (the package is gone from the workspace), and a normal
- * retirement was recorded as a degraded plugin on the health route. The
- * registry is now generated from aggregate.yml's retiredPlugins section, and
- * this suite pins both directions of the mapping plus the boot-safety the
- * tombstones exist for.
- */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,12 +23,10 @@ interface PackageManifest {
   exports: Record<string, string>
 }
 
-/** The aggregate package manifest as committed. */
 function manifest(): PackageManifest {
   return JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8')) as PackageManifest
 }
 
-/** Parse the generated aggregate patch into its insert rows (id, name, config.plugin). */
 function familyRows(): FamilyRow[] {
   const patch = readFileSync(join(PACKAGE_DIR, 'cordis.patch.yml'), 'utf8')
   const rows: FamilyRow[] = []
@@ -54,13 +37,11 @@ function familyRows(): FamilyRow[] {
   return rows
 }
 
-/** Every insert row id in the patch, whether or not the shell wraps it. */
 function insertRowIds(): string[] {
   return [...readFileSync(join(PACKAGE_DIR, 'cordis.patch.yml'), 'utf8').matchAll(/^ {4}- id: (\S+)$/gm)]
     .map((match) => match[1] ?? '')
 }
 
-/** The family subpaths the package exports (single-segment keys resolving to the shell). */
 function familySubpaths(): Set<string> {
   const pkg = manifest()
   return new Set(
@@ -70,13 +51,6 @@ function familySubpaths(): Set<string> {
   )
 }
 
-/**
- * The real plugin package each family row is carried by: the shell-wrapped
- * rows key on config.plugin, the direct-mounted rows (SHELL_EXEMPT children and
- * the npm external rows) carry the package name in `name` itself. Only family
- * subpaths count — the self row and the direct i18n row mount no family
- * subpath and ship no display metadata.
- */
 function dependencyFamilies(): Map<string, string> {
   const families = new Map<string, string>()
   const subpaths = familySubpaths()
@@ -88,7 +62,6 @@ function dependencyFamilies(): Map<string, string> {
   return families
 }
 
-/** Family directories the aggregate actually ships display metadata for. */
 function shellMetadataFamilies(): string[] {
   return readdirSync(join(PACKAGE_DIR, 'shell-metadata'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -101,7 +74,6 @@ function resetAll(): void {
   _resetDegradedForTest()
 }
 
-/** A minimal host: the shell only needs a webServer to hold its health routes. */
 function fakeHost(): Context {
   const root = new Context()
   root.provide('webServer', {
@@ -130,15 +102,9 @@ describe('shell-metadata families map onto dependencies or the retirement regist
         expect(pkg.dependencies?.[retiredPlugin], family + ' is retired, so its plugin must not be a dependency').toBeUndefined()
         continue
       }
-      // A family with no carrying row resolves to undefined and fails the
-      // dependency lookup below by name, which is the message worth reporting.
       const plugin = dependencies.get(family)
-      // Workspace children resolve as workspace:* and npm external rows keep
-      // their explicit semver range; both are listed in dependencies.
       expect(Object.keys(pkg.dependencies ?? {}), 'shell-metadata family ' + family + ' is carried by ' + String(plugin) + ', which must be a dependency').toContain(plugin)
     }
-    // And the disk holds nothing beyond those two sets: a leftover directory is
-    // exactly the drift this gate exists to catch.
     const expected = [...new Set([...dependencies.keys(), ...Object.keys(RETIRED_FAMILIES)])].sort()
     expect(families).toEqual(expected)
     expect([...familySubpaths()].sort(), 'the family subpath exports must cover exactly the carried and retired families').toEqual(expected)
@@ -204,8 +170,6 @@ describe('the retirement skip is driven by the registry, never by a blanket catc
       shell._resetDegradedRouteForTest()
       degraded._resetDegradedForTest()
       const spec = '@linxin666/dsh-not-installed'
-      // The shell's own registrations (its row plus the health-route inject
-      // fiber) are the mount baseline: a row with no plugin key mounts nothing.
       const control = fakeHost()
       await control.plugin(shell.apply as never, {} as never)
       const baseline = control.registry.size
@@ -240,8 +204,6 @@ describe('the retirement registry only names plugins that really left the family
     // Then it is disjoint from both: a package that is still mounted must never
     // be silently skipped as retired...
     expect(overlap).toEqual([])
-    // ...and a retired plugin is never named by a generated row, so the no-op
-    // branch only ever serves the stale rows this registry exists for.
     expect(mounted.map((row) => row.id)).toEqual([])
   })
 

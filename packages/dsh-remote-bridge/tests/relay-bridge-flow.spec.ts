@@ -1,16 +1,6 @@
 /**
- * The bridge connector against real sockets, for the half of the frame contract
- * the object drives: per-stream flow control and stream release.
- *
- * A stand-in for the object speaks the frame contract on one WebSocket, and a
- * local HTTP server stands in for the DSH host. The host keeps producing bytes
- * on its own clock, so a pause is visible as a stream that stops arriving and a
- * resume as one that starts again -- which is the whole rule: a paused stream
- * must not send its payload frames, and its upstream must stop being read.
- *
- * The other direction matters just as much: an object that predates the window
- * sends none of these frames, and this half must behave exactly as it did
- * before.
+ * A paused stream must stop sending and stop reading upstream; an object that
+ * sends no flow-control frames must still behave as before the window existed.
  */
 import { createHash } from 'node:crypto'
 import http from 'node:http'
@@ -26,20 +16,14 @@ const ID = 'abcd1234abcd1234'
 const HOSTNAME = ID + '.dsh-market.com'
 const SECRET = 'A'.repeat(43)
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-/** The one inbound path the connector serves, so a stream reaches the host. */
 const SERVED_PATH = '/ios/v1'
-/** A path this connector does not serve, refused on the spot without dialing. */
 const REFUSED_PATH = '/not-served'
-/** The stream id that refusal is asked under, which no test opens. */
 const FENCE_ID = 99
-/** How long a paused stream is watched for stray frames. */
 const QUIET_MS = 40
-/** How long a stream is given to start flowing before the pause. */
 const FLOW_MS = 10_000
 
 type Control = Record<string, unknown>
 
-/** One unmasked server frame (the dialing side masks, a server does not). */
 function serverFrame(opcode: number, payload: Buffer): Buffer {
   const head = payload.length < 126 ? 2 : 4
   const bytes = Buffer.alloc(head + payload.length)
@@ -54,12 +38,10 @@ function serverFrame(opcode: number, payload: Buffer): Buffer {
   return bytes
 }
 
-/** The payload of one bridge payload frame. */
 function chunkOf(frame: Buffer): { kind: number; id: number; payload: Buffer } {
   return { kind: frame[0], id: frame.readUInt32BE(1), payload: frame.subarray(5) }
 }
 
-/** Poll one predicate until it holds, or fail the test that waited. */
 function waitFor(predicate: () => boolean, what: string, timeoutMs = FLOW_MS): Promise<void> {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + timeoutMs
@@ -79,10 +61,8 @@ function waitFor(predicate: () => boolean, what: string, timeoutMs = FLOW_MS): P
 }
 
 /**
- * Fence everything sent so far. One request for a path this connector refuses
- * on the spot is answered over the same socket, so that answer proves the
- * frames before it were processed and the frames before those already arrived:
- * a count read behind the fence cannot grow by a frame written before it.
+ * A refused request on the same socket fences earlier frames: counts read after
+ * its answer cannot grow from frames written before it.
  */
 async function fence(bridge: BridgeStandIn): Promise<void> {
   bridge.send({ t: 'req', id: FENCE_ID, method: 'GET', url: REFUSED_PATH, host: HOSTNAME, headers: [['host', HOSTNAME]] })
@@ -93,10 +73,8 @@ async function fence(bridge: BridgeStandIn): Promise<void> {
 }
 
 /**
- * Watch one observed count over a quiet window, and fail if it moved. A pause
- * is defined by the frames that do not arrive, so the window is the assertion
- * itself rather than a wait for work to finish; the bound keeps its cost fixed
- * and the failure names the stream that spoke.
+ * The quiet window is the assertion for a paused stream; its bound keeps the
+ * failure cost fixed and names the stream that spoke.
  */
 async function expectQuiet(what: string, observe: () => number, held: number): Promise<void> {
   await new Promise<void>((resolve) => { setTimeout(resolve, QUIET_MS) }) // test-standards-allow: no-arbitrary-sleep — the bounded quiet window a paused stream is asserted against
@@ -107,13 +85,11 @@ interface BridgeStandIn {
   endpoint: string
   controls: Control[]
   frames: Buffer[]
-  /** Everything the connector sent for one stream, of one payload kind. */
   payloadsOf(id: number, kind?: number): Buffer[]
   send(frame: Control): void
   close(): Promise<void>
 }
 
-/** A stand-in for the object: one WS endpoint speaking the bridge contract. */
 async function startBridge(): Promise<BridgeStandIn> {
   const controls: Control[] = []
   const frames: Buffer[] = []
@@ -162,13 +138,10 @@ async function startBridge(): Promise<BridgeStandIn> {
 
 interface StreamingHost {
   origin: string
-  /** What the host observed about the streams it was told to produce. */
   observed: { responses: number; closed: number; writeFails: number }
   close(): Promise<void>
 }
 
-/** A host that streams one bridged response, a chunk at a time, until the peer
- * stops reading or the stream is destroyed. */
 async function startStreamingHost(intervalMs = 2): Promise<StreamingHost> {
   const observed = { responses: 0, closed: 0, writeFails: 0 }
   const sockets: Socket[] = []
@@ -197,7 +170,6 @@ async function startStreamingHost(intervalMs = 2): Promise<StreamingHost> {
   }
 }
 
-/** A host that answers a phone upgrade and then keeps sending text frames. */
 async function startTickingSocketHost(intervalMs = 2): Promise<StreamingHost> {
   const observed = { responses: 0, closed: 0, writeFails: 0 }
   const sockets: Socket[] = []
@@ -237,7 +209,6 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
 })
 
-/** One connector against a bridge and host stand-in, attached and ready. */
 async function attachedConnector(bridge: BridgeStandIn, host: StreamingHost): Promise<RelayBridgeConnector> {
   const connector = new RelayBridgeConnector({
     endpoint: bridge.endpoint,
@@ -252,7 +223,6 @@ async function attachedConnector(bridge: BridgeStandIn, host: StreamingHost): Pr
   return connector
 }
 
-/** Open one bridged stream for the served path, and wait until it flows. */
 async function openStream(bridge: BridgeStandIn, id: number): Promise<void> {
   bridge.send({ t: 'req', id, method: 'GET', url: SERVED_PATH, host: HOSTNAME, headers: [['host', HOSTNAME]] })
   bridge.send({ t: 'end', id })
@@ -274,13 +244,10 @@ describe('a closed window holds one stream back', () => {
     const held = bridge.payloadsOf(5, 1).length
 
     // Then not one more payload frame of that stream arrives: the upstream is
-    // not being read, so the backlog stays in its socket
     await expectQuiet('stream 5 while paused', () => bridge.payloadsOf(5, 1).length, held)
 
-    // When the object reopens it
     bridge.send({ t: 'resume', id: 5 })
 
-    // Then the body flows again, from where it stopped
     await waitFor(() => bridge.payloadsOf(5, 1).length > held, 'the body to flow again')
   })
 
@@ -337,12 +304,10 @@ describe('an abandoned stream releases everything behind it', () => {
     await openStream(bridge, 32)
 
     // When the object abandons them, one under each spelling of the same rule,
-    // and the reason is the one the harvest sends
     bridge.send({ t: 'cancel', id: 31, reason: 'stream-stalled' })
     bridge.send({ t: 'close', id: 32, reason: 'stream-stalled' })
 
     // Then both upstream responses are destroyed, so nothing keeps reading and
-    // nothing keeps sending for a stream the object no longer has
     await waitFor(() => host.observed.closed >= 2, 'both upstream responses to close')
     await fence(bridge)
     const afterCancel = bridge.payloadsOf(31, 1).length
@@ -381,8 +346,6 @@ describe('a half this connector was not written against still works', () => {
     bridge.send({ t: 'future-frame', id: 51, payload: { anything: true } })
 
     // Then the connector neither answers it nor loses the socket, and a request
-    // still travels end to end: that request is served after this frame, so its
-    // answer is also the proof the unknown frame was read and left alone
     await openStream(bridge, 52)
     expect(connector.connected).toBe(true)
     expect(bridge.controls.length).toBeGreaterThan(before)
@@ -405,8 +368,6 @@ describe('a half this connector was not written against still works', () => {
     expect(head?.status).toBe(200)
 
     // Then this half answered exactly the frames it always did: nothing in the
-    // connector's own vocabulary is new, so an object that knows no flow control
-    // reads this connector as it always did
     const known = new Set(['res', 'fin', 'fail', 'ws-accept', 'ws-fail', 'ws-close', 'close'])
     const unknown = bridge.controls.filter((frame) => !known.has(String(frame.t)))
     expect(unknown).toEqual([])

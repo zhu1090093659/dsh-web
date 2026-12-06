@@ -1,22 +1,6 @@
 /**
- * The two edit forms of the agents page: squad details and member details.
- *
- * Both are plain forms with local state and no dialog chrome, so they read the
- * same on a 360px phone as on a desktop column. Optional fields travel as
- * empty strings when the user submits - leaving them empty is how a member
- * asks the Host to inherit its default, and clearing an existing value has to
- * be expressible too.
- *
- * The member's permission, model and reasoning effort are PICKERS, never text
- * boxes: every one of them stores an id the Host resolves later, and free
- * typing is exactly how a member ends up pinning an id no Host will honour. The
- * model and effort rows come from the catalog the Host publishes, and the
- * inherit row is the first one in each.
- *
- * The squad workspace follows the same rule and is ALWAYS a picker, even on a
- * Host that reports no registry: binding none is a first-class choice that runs
- * the squad in the Host default session directory, so the field never falls
- * back to a text box that asks the user to type an id.
+ * Blank optional fields inherit or clear Host defaults.
+ * Permission, model, effort and workspace stay pickers so users cannot enter ids the Host cannot resolve.
  */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
@@ -27,17 +11,6 @@ import { DESCRIPTION_MAX_LENGTH } from '../protocol.ts'
 import type { AgentsModelOption, AgentsWorkspaceOption, MemberDraft, MemberDefinition, AgentsPermission, TeamDefinition, TeamDraft } from '../protocol.ts'
 import css from './agents.module.css'
 
-/**
- * The full-draft view of one squad.
- *
- * The Host replaces every editable field with what a `POST /team` draft carries:
- * a field the draft omits is cleared, not preserved. Anything that saves a squad
- * therefore starts from this function, so an action that only changes one field
- * cannot silently drop the workspace pin, the Lead preset or the sort order.
- * @param team - the current squad.
- * @param overrides - fields the caller is changing; an explicit `undefined`
- *   clears that field.
- */
 export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string }): TeamDraft {
   const leadPreset = overrides !== undefined && 'leadPreset' in overrides ? overrides.leadPreset : team.leadPreset
   return {
@@ -50,35 +23,21 @@ export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: str
   }
 }
 
-/** What the description button asks the page for. */
 export interface DescribeDraft {
-  /** The squad name the description has to fit. */
   name: string
-  /** The user's rough intent, when they wrote one. */
   intent?: string
 }
 
 export interface TeamFormProps {
-  /** The squad being edited; omitted when creating one. */
   team: TeamDefinition | undefined
   busy: boolean
-  /** Agent preset ids the Host reports; empty when it reports none. */
   presets: readonly string[]
-  /** Host workspaces to pin; empty when the Host reports none. */
   workspaces: readonly AgentsWorkspaceOption[]
-  /**
-   * Draft a description with the Host's model. Absent when this page cannot
-   * offer the button at all, and the field stays a plain textarea.
-   */
   onDescribe?: (draft: DescribeDraft) => Promise<string>
   onSubmit: (draft: TeamDraft) => void
   onCancel: () => void
 }
 
-/**
- * Render the squad form.
- * @param props - the squad under edit and the page actions.
- */
 export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit, onCancel }: TeamFormProps): ReactNode {
   const [name, setName] = useState(team?.name ?? '')
   const [description, setDescription] = useState(team?.description ?? '')
@@ -89,13 +48,10 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
   const [generating, setGenerating] = useState(false)
   const [generateError, setGenerateError] = useState('')
   const trimmedName = name.trim()
-  // A field is only marked invalid once the user has actually left it or tried
-  // to submit: an untouched empty form is a place to start, not a mistake.
   const invalidName = trimmedName === '' && nameTouched
   const canSubmit = trimmedName !== ''
   const selectedWorkspace = workspaces.find(workspace => workspace.id === workspaceId)
-  // A pin the registry no longer lists keeps a name in the preview: calling it
-  // "unbound" would claim the squad runs on the Host default when it does not.
+  // Keep an unlisted pin visible; calling it unbound would misstate where the squad runs.
   const workspaceLabel = selectedWorkspace !== undefined
     ? selectedWorkspace.title
     : workspaceId === '' ? t('detail.noWorkspace') : workspaceId + t('form.workspaceUnlisted')
@@ -109,9 +65,6 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
       .then((text) => { setDescription(text) })
       .catch((failure: unknown) => {
         setGenerateError(failure instanceof Error ? failure.message : t('error.unknown'))
-        // A model that cannot answer must not leave the field empty-handed: the
-        // typed template offers the same three lines to fill in, and it never
-        // overwrites text the user already wrote.
         if (intent === '') {
           setDescription(t('form.descriptionTemplate', { name: trimmedName === '' ? t('form.previewName') : trimmedName }))
         }
@@ -131,9 +84,7 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
       name: trimmedName,
       description,
       workspaceId: workspaceId.trim(),
-      // Always present so clearing the field actually clears the pin: the Host
-      // reads an absent field as "keep nothing" for a replace and drops the key
-      // from the JSON body either way.
+      // Send the key even when cleared so a full replacement removes the pin.
       leadPreset: pinnedLead === '' ? undefined : pinnedLead,
     })
   }
@@ -193,8 +144,7 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
             <p className={css.formGroupHint}>{t('form.runtimeHint')}</p>
             <div className={css.field}>
               <span className={css.fieldLabel}>{t('form.workspace')}</span>
-              {/* A pin this registry does not list keeps its own row: dropping it
-                  would quietly clear a workspace the next save then loses. */}
+              {/* Keep an unlisted workspace selectable so saving cannot silently clear it. */}
               <select className={css.input} aria-label={t('form.workspace')} value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value) }}>
                 <option value="">{t('form.workspaceInherit')}</option>
                 {workspaces.map(workspace => (
@@ -244,24 +194,14 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
 
 export interface MemberFormProps {
   teamId: string
-  /** The member being edited; omitted when adding one. */
   member: MemberDefinition | undefined
   busy: boolean
-  /**
-   * The model catalog the Host published. Absent when it published none, and
-   * the form then offers no model picker at all instead of an empty one.
-   */
   models?: readonly AgentsModelOption[]
-  /** The deployment-wide reasoning levels the Host published, when it published any. */
   efforts?: readonly string[]
   onSubmit: (teamId: string, draft: MemberDraft) => void
   onCancel: () => void
 }
 
-/**
- * Render the member form.
- * @param props - the member under edit and the page actions.
- */
 export function MemberForm({ teamId, member, busy, models, efforts, onSubmit, onCancel }: MemberFormProps): ReactNode {
   const [name, setName] = useState(member?.name ?? '')
   const [preset, setPreset] = useState(member?.preset ?? '')
@@ -270,8 +210,6 @@ export function MemberForm({ teamId, member, busy, models, efforts, onSubmit, on
   const [reasoningEffort, setReasoningEffort] = useState(member?.reasoningEffort ?? '')
   const [brief, setBrief] = useState(member?.brief ?? '')
   const [error, setError] = useState('')
-  // Read per render: the picker follows the model currently chosen, not the one
-  // the member arrived with.
   const levels = effortLevels(models, efforts, model)
   const submit = (): void => {
     if (name.trim() === '') {
@@ -319,8 +257,6 @@ export function MemberForm({ teamId, member, busy, models, efforts, onSubmit, on
       {models === undefined && efforts === undefined ? null : (
         <label className={css.field}>
           <span className={css.fieldLabel}>{t('form.reasoningEffort')}</span>
-          {/* The explicit name keeps the control's own label free of the hint
-              beside it, which states why the picker offers so little. */}
           <select
             className={css.input}
             name="reasoningEffort"

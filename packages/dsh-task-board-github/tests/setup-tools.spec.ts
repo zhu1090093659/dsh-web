@@ -1,17 +1,9 @@
-/**
- * The configuration tools: what a model can do to set the integration up.
- *
- * Each case runs the real tool against a setup double and asserts the value the
- * user ends up with, plus the refusals a model must be able to correct from
- * (a missing token, an unknown action, a repository that is already there).
- */
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { GitHubRepoConfig } from '../src/core/types.ts'
 import { GitHubSetupError, type GitHubSetup } from '../src/host/setup.ts'
 import { buildSetupTools } from '../src/host/tools.ts'
 
-/** A setup surface double: an in-memory list, recording what it was asked. */
 function setupDouble(initial: GitHubRepoConfig[] = []) {
   let repositories = [...initial]
   const calls: string[] = []
@@ -33,14 +25,12 @@ function setupDouble(initial: GitHubRepoConfig[] = []) {
   return { setup, calls, list: () => repositories }
 }
 
-/** Locate one setup tool by name. */
 function toolOf(tools: ToolDefinition[], name: string): ToolDefinition {
   const tool = tools.find(candidate => candidate.name === name)
   if (tool === undefined) throw new Error('tool ' + name + ' is not registered')
   return tool
 }
 
-/** Run one tool and return its structured result. */
 async function run(tool: ToolDefinition, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return await tool.execute(args, {} as never) as Record<string, unknown>
 }
@@ -117,7 +107,6 @@ describe('GitHub setup tools', () => {
     const result = await run(tool, { action: 'add', repository: 'deepseek-ai/dsh-web', assignee: '@me' })
 
     // Then the stored entry carries it, which is what makes assigned issues
-    // reach the board without any label
     expect(result.ok).toBe(true)
     expect(list()).toEqual([{ owner: 'deepseek-ai', repository: 'dsh-web', assignee: '@me' }])
   })
@@ -170,7 +159,6 @@ describe('GitHub setup tools', () => {
     const refused = run(tool, { action: 'destroy' })
 
     // Then the declared parameter contract refuses it before the extension is
-    // reached, so an unknown action can never write configuration
     await expect(refused).rejects.toThrow(/action/)
     expect(calls).toEqual([])
   })

@@ -1,10 +1,3 @@
-/**
- * 端口未落定的那一段：0.2.1-rc.2 的 webServer 类型在监听器 bind 之前给 undefined，
- * 一次 recompose 又可以把 apply 跑到 bind 前面。
- *
- * 三条性质全部按行为钉住（不读源码正文）：一个可注入时钟的重试计划、无隧道分支
- * 仍然发起租约申领、ingress-sync 跟随闸门端口。
- */
 import { describe, expect, it } from 'vitest'
 import {
   PORT_SETTLE_RETRY_MS,
@@ -15,7 +8,6 @@ import {
   type PortSettleTimer,
 } from '../src/index.ts'
 
-/** 一个记账的假计时器：记下排了什么、什么时候放，从不真的等。 */
 function recordingTimer(): PortSettleTimer & { fireAll(): void; readonly armedMs: number[] } {
   const pending = new Map<unknown, () => void>()
   const armedMs: number[] = []
@@ -37,10 +29,8 @@ function recordingTimer(): PortSettleTimer & { fireAll(): void; readonly armedMs
   }
 }
 
-/** 一处空的进程环境，供配置解析用。 */
 const NO_ENV: NodeJS.ProcessEnv = {}
 
-/** 让排队里的微任务与立即任务先跑完。 */
 function flush(): Promise<void> {
   return new Promise<void>((resolve) => { setImmediate(resolve) })
 }
@@ -57,9 +47,7 @@ describe('端口没落定时的重试计划', () => {
     // Then one timer is armed, at the constant the family has always used
     expect(timer.armedMs).toEqual([PORT_SETTLE_RETRY_MS])
     expect(retry.pending).toBe(true)
-    // When it fires
     timer.fireAll()
-    // Then the re-plan ran exactly once and the slot is free again
     expect(retries).toBe(1)
     expect(retry.pending).toBe(false)
     expect(retry.request()).toBe(true)
@@ -84,7 +72,6 @@ describe('端口没落定时的重试计划', () => {
     expect(retry.pending).toBe(false)
     timer.fireAll()
     expect(retries).toBe(0)
-    // And a later unsettled window complains again instead of staying silent
     retry.request()
     expect(warns).toHaveLength(2)
   })
@@ -148,7 +135,6 @@ describe('无隧道时租约照样申领', () => {
     expect(claimer.claim(41000, undefined)).toBe(true)
     expect(claimer.claim(41000, undefined)).toBe(false)
     await flush()
-    // Then one request left the process, keyed by that port and no tunnel URL
     expect(claims).toEqual([41000])
     expect(claimer.key).toBe('41000|')
   })

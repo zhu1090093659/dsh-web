@@ -1,9 +1,3 @@
-/**
- * Screenshot planning tests: what one request turns into, and which requests
- * are refused before anything reaches the browser. Every case is a pure
- * function call, so there is no transport, no clock, and no browser here.
- */
-
 import { describe, expect, it } from 'vitest'
 import {
   SCREENSHOT_MAX_OUTPUT_PIXELS,
@@ -12,10 +6,8 @@ import {
   type ScreenshotFormat,
 } from '../../src/core/screenshot.ts'
 
-/** The viewport the service pins: 1280x800 CSS pixels. */
 const VIEWPORT = { width: 1280, height: 800 }
 
-/** The quality the service passes through for JPEG captures. */
 const JPEG_QUALITY = 70
 
 describe('format', () => {

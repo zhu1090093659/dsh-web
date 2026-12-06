@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Plugin wiring: what the browser half contributes to the right sidebar and
- * under which ids. The shell is a hand-written fake here - no module graph
- * patching - so the test reads the same registrations the real services would
- * receive.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { apply, inject as browserViewInject } from '../../src/client/index.ts'
@@ -18,35 +12,20 @@ import {
 import { createFakeTabRegistry, type FakeTabRegistry } from './fake-registry.ts'
 import { render, type RenderedTree } from './render.tsx'
 
-/** One registration the fake slot registry received. */
 interface RecordedRegistration {
-  /** Slot the entry contributes into. */
   readonly name: string
-  /** Registration options as the entry declared them. */
   readonly options: Record<string, unknown>
 }
 
-/** A hand-written shell the plugin can boot against. */
 interface FakeShell {
-  /** The context handed to apply(). */
   readonly ctx: ClientContext
-  /** Registrations in submit order. */
   readonly registrations: ReadonlyArray<RecordedRegistration>
-  /** Seats the plugin waited for, in submit order. */
   readonly awaitedSeats: ReadonlyArray<string>
-  /** The recording tab-type registry. */
   readonly tabs: FakeTabRegistry
-  /** Swap the copy the bound translate resolves (a language switch). */
   setCopy(copy: Record<string, string>): void
-  /** Run every disposer apply() installed, newest first. */
   unload(): void
 }
 
-/**
- * Build the fake shell.
- * @param options - `bindThrows` reproduces a locale face that cannot bind.
- * @returns the shell.
- */
 function createShell(options: { bindThrows?: boolean } = {}): FakeShell {
   let copy: Record<string, string> = {}
   const registrations: Array<RecordedRegistration> = []
@@ -100,16 +79,13 @@ function createShell(options: { bindThrows?: boolean } = {}): FakeShell {
   }
 }
 
-/** Read one registration by slot name, failing loudly when the plugin skipped it. */
 function registrationOf(shell: FakeShell, name: string): RecordedRegistration {
   const found = shell.registrations.find((registration) => registration.name === name)
   if (found === undefined) throw new Error(`no registration for ${name}`)
   return found
 }
 
-/** Shells booted by one case, torn down after it. */
 let shell: FakeShell | null = null
-/** Mounted tree shared by one case. */
 let tree: RenderedTree | null = null
 
 afterEach(() => {
@@ -139,7 +115,6 @@ describe('browser view plugin wiring', () => {
       'plugins.row.config',
       'plugins.bundle.config',
     ])
-    // No session-header entry any more, and nothing takes the center column or the global panel list over.
     expect(shell.awaitedSeats).not.toContain('conversation.session.header.actions')
     expect(shell.awaitedSeats).not.toContain('main')
     expect(shell.awaitedSeats).not.toContain('sidebar.panellist')
@@ -160,7 +135,6 @@ describe('browser view plugin wiring', () => {
     expect(chip.options.key).toBe(BROWSER_VIEW_TAB_ID)
     expect(chip.options.locale).toBe('browser-view')
 
-    // Unloading withdraws the type as well: its disposer runs exactly once.
     shell.unload()
     expect(shell.tabs.disposed()).toBe(1)
   })
@@ -209,7 +183,6 @@ describe('browser view plugin wiring', () => {
     expect(entry.order).toBe(BROWSER_VIEW_GUIDE_ENTRY_ORDER)
     expect(entry.title()).toBe(zh['tab.title'])
     expect(entry.description?.()).toBe(zh['guide.description'])
-    // No keyboard shortcut is registered, so the capsule declares no key hint.
     expect(entry.commandId).toBeUndefined()
   })
 

@@ -1,14 +1,4 @@
-/**
- * Every GitHub tool result must be lossless JSON.
- *
- * The host tool runtime snapshots a successful tool value before it reaches the
- * model and refuses the call outright when the snapshot is not lossless
- * (`value is not lossless JSON`). JSON.stringify hides the difference by
- * silently dropping an `undefined` member, so a projection that only ever
- * checks itself with JSON.stringify passes while the tool is unusable. These
- * cases assert the stricter rule the runtime actually applies, and they assert
- * that the fields a model reads survive the round trip rather than vanishing.
- */
+/** The Host rejects successful tool values that are not lossless JSON, including explicit undefined members. */
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
@@ -18,19 +8,7 @@ import { buildGitHubTools } from '../src/host/tools.ts'
 import { FakeBoard } from './support/fake-board.ts'
 import { FakeGitHubBackend, issueFixture } from './support/fake-github.ts'
 
-/**
- * Report the first value the host tool runtime could not snapshot.
- *
- * The rules mirror the harness `walkJsonValue` walk: only null, booleans,
- * finite non-negative-zero strings and numbers, plain objects and dense arrays
- * are lossless. In particular `typeof undefined === 'undefined'` is not one of
- * them, so an object member explicitly set to undefined is rejected however
- * plausible `JSON.stringify` makes it look.
- * @param value - the candidate tool value.
- * @param path - where this node sits, used to name the offending member.
- * @param ancestors - the object nodes on the current path, so a cycle is reported.
- * @returns a description of the first defect, or undefined when the value is lossless.
- */
+/** Report the first value the Host tool runtime cannot snapshot. */
 function losslessDefect(
   value: unknown,
   path = '$',
@@ -74,16 +52,6 @@ function losslessDefect(
   }
 }
 
-/**
- * Report the first own member a JSON round trip would delete.
- *
- * JSON.stringify drops a member whose value is undefined and writes nothing
- * for it, so the member exists before the round trip and is gone after it. That
- * silent deletion is exactly the data loss a model would never see.
- * @param value - the candidate tool value.
- * @param path - where this node sits.
- * @returns a description of the first dropped member, or undefined when none is.
- */
 function droppedMember(value: unknown, path = '$'): string | undefined {
   if (Array.isArray(value)) {
     for (let index = value.length - 1; index >= 0; index -= 1) {
@@ -103,7 +71,6 @@ function droppedMember(value: unknown, path = '$'): string | undefined {
   return undefined
 }
 
-/** Admit a stub provider and hand back the capability face the board gives it. */
 function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   let face: TaskBoardExtensionHost | undefined
   const stub: TaskBoardExtension = { id: 'github', apiVersion: 1, start: host => { face = host } }
@@ -112,19 +79,16 @@ function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   return face
 }
 
-/** Locate one registered tool by name; a missing tool is a wiring failure. */
 function findTool(tools: ToolDefinition[], name: string): ToolDefinition {
   const tool = tools.find(candidate => candidate.name === name)
   if (tool === undefined) throw new Error(`tool ${name} is not registered`)
   return tool
 }
 
-/** Run one tool and return its structured value. */
 async function runTool(tool: ToolDefinition, args: Record<string, unknown>): Promise<unknown> {
   return await tool.execute(args, {} as never)
 }
 
-/** One GitHub-backed card payload, as a synchronized card would carry it. */
 function githubIntegration(owner: string, repository: string, issueNumber: number): Record<string, unknown> {
   return {
     github: {
@@ -139,7 +103,6 @@ function githubIntegration(owner: string, repository: string, issueNumber: numbe
   }
 }
 
-/** A sync service over one configured repository, with a deterministic backend. */
 function serviceOver(board: FakeBoard, backend: FakeGitHubBackend): GitHubSyncService {
   return new GitHubSyncService({
     host: faceOf(board),
@@ -279,6 +242,7 @@ describe('GitHub tool results are lossless JSON', () => {
     const tools = buildGitHubTools(service)
 
     // When the model creates a pull request and then links an existing one
+    // When the model creates a pull request and then links an existing one
     const created = await runTool(findTool(tools, 'task_board_github_create_pr'), {
       taskId: 'task-40',
       headBranch: 'feature/pr-40',
@@ -288,7 +252,6 @@ describe('GitHub tool results are lossless JSON', () => {
       pullRequestNumber: 99,
     })
 
-    // Then both values are snapshot-able, and the unmerged PR keeps its identity
     expect(losslessDefect(created)).toBeUndefined()
     expect(droppedMember(created)).toBeUndefined()
     expect(losslessDefect(linked)).toBeUndefined()

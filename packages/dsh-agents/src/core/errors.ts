@@ -1,13 +1,5 @@
-/**
- * The Host's own error type: every refusal leaves this plugin carrying one of
- * the frozen codes, so the route layer maps a failure to a status without
- * parsing prose, and the browser never receives a stack trace.
- *
- * @module @linxin666/dsh-agents/core/errors
- */
 import type { AgentsErrorCode } from '../protocol.ts'
 
-/** A refusal this plugin decided, carrying its stable machine code. */
 export class AgentsError extends Error {
   readonly code: AgentsErrorCode
 
@@ -18,16 +10,11 @@ export class AgentsError extends Error {
   }
 }
 
-/** Whether a caught value is this plugin's typed refusal. */
 export function isAgentsError(value: unknown): value is AgentsError {
   return value instanceof AgentsError
 }
 
-/**
- * HTTP status per code. Definition problems the user can fix in the panel are
- * 409 (the request was well-formed, the definition cannot run as written);
- * environment problems are 503; a lost definition is 404.
- */
+/** User-correctable definition conflicts are 409, unavailable environments are 503, and missing definitions are 404. */
 const STATUS_BY_CODE: Record<AgentsErrorCode, number> = {
   'invalid-request': 400,
   'body-too-large': 413,
@@ -55,7 +42,6 @@ const STATUS_BY_CODE: Record<AgentsErrorCode, number> = {
   'internal-error': 500,
 }
 
-/** The HTTP status a refusal is served with. */
 export function statusForCode(code: AgentsErrorCode): number {
   return STATUS_BY_CODE[code]
 }

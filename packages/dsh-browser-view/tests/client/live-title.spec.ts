@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The title channel between a tab body and its chip: one entry per session, a
- * publication only when the title actually changed, and a clear that both drops
- * the entry and wakes the chip up.
- */
 import { describe, expect, it } from 'vitest'
 import { createLiveTitleStore } from '../../src/client/live-title.ts'
 

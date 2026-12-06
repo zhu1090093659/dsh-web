@@ -42,7 +42,6 @@ describe('managed SSH keys (#2069)', () => {
     expect(JSON.stringify(summary)).not.toContain('managed-secret')
     expect('keyPath' in store.summarize(host)).toBe(false)
     expect(store.summarizePanel(host).keyPath).toBe(keyPath)
-    // And deleting only the managed record leaves the host's own path untouched
     store.deleteKey(created.id)
     expect(store.find('web-01')?.auth.keyPath).toBe(keyPath)
   })
@@ -52,11 +51,11 @@ describe('managed SSH keys (#2069)', () => {
     const { store, keyPath } = setup()
     const key = store.createKey({ name: 'Work key', path: keyPath, passphrase: 'secret' })
     // When an edit omits passphrase and then explicitly clears it
+    // When an edit omits passphrase and then explicitly clears it
     store.updateKey(key.id, { name: 'Renamed' })
     const preserved = store.listKeys()[0]!
     store.updateKey(key.id, { passphrase: null })
     const cleared = store.listKeys()[0]!
-    // Then omission preserves the secret state and null clears it
     expect(preserved.hasPassphrase).toBe(true)
     expect(preserved.name).toBe('Renamed')
     expect(cleared.hasPassphrase).toBe(false)
@@ -74,7 +73,6 @@ describe('managed SSH keys (#2069)', () => {
     expect(entry.auth).toMatchObject({ kind: 'key', keyPath, passphrase: 'managed-secret' })
     expect('managedKeyId' in resolved).toBe(false)
     expect('managedKeyId' in entry).toBe(false)
-    // And an unprotected managed key explicitly clears an old host passphrase
     store.updateKey(key.id, { passphrase: null })
     const updated = store.update('web-01', store.resolveManagedKey({ auth: { kind: 'key', keyPath }, managedKeyId: key.id }))
     expect(updated.auth.passphrase).toBeUndefined()

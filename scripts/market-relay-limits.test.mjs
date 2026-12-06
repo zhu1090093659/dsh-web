@@ -24,7 +24,6 @@ import {
 
 const LIMITS_SOURCE = fileURLToPath(new URL('../market/worker/src/relay-limits.js', import.meta.url))
 
-/** The two halves that used to declare these numbers themselves. */
 const SOURCES = {
   'relay.js': fileURLToPath(new URL('../market/worker/src/relay.js', import.meta.url)),
   'relay-bridge.js': fileURLToPath(new URL('../market/worker/src/relay-bridge.js', import.meta.url)),
@@ -77,7 +76,6 @@ const REEXPORTED = {
   ],
 }
 
-/** Every name a file puts on its surface from a local `export { ... }` block. */
 function reexportedNames(source) {
   const names = new Set()
   for (const block of source.matchAll(/export \{([^}]*)\}/g)) {

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-/** Session-id panel: lists every session id, exposes a copy button per row. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
@@ -7,16 +6,13 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import { SessionIdPanel, type SessionIdPanelProps } from '../src/client/SessionIdPanel.tsx'
 import { zh, type SessionIdKey } from '../src/client/locales.ts'
 
-// The npm SDK's client half is a closure-factory bundle for the GUI's
-// __ModuleLoader__ (not importable under vitest); stub the one value member
-// the panel uses so copy clicks resolve deterministically.
+// The SDK client bundle is not importable under vitest; stub the one value member the panel uses.
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => ({
   writeClipboard: vi.fn(async () => true),
 }))
 
 const sid = (value: string): SessionId => value as never
 
-/** Minimal translate over the zh dictionary (template params included). */
 function makeTranslate(): SessionIdPanelProps['t'] {
   return (key, params) => {
     let text = zh[key as SessionIdKey] ?? key
@@ -29,7 +25,6 @@ function makeTranslate(): SessionIdPanelProps['t'] {
   }
 }
 
-/** Build a fake SessionListState from summaries (branded ids via sid). */
 function makeList(sessions: Array<{
   id: string
   displayTitle: string
@@ -47,8 +42,6 @@ function makeList(sessions: Array<{
       blank: row.blank ?? false,
       running: row.running ?? false,
       ...(row.completed !== undefined ? { completed: row.completed } : {}),
-      // The main-view ownership marker the panel reads in place of the removed
-      // list.current field.
       retainedBy: row.id === current ? { mainView: 1 } : {},
     }
   }
@@ -56,13 +49,10 @@ function makeList(sessions: Array<{
     ids: sessions.map(row => sid(row.id)) as never,
     byId,
     phase: 'ready',
-    // No Session projections were read in this fixture; the panel only reads
-    // `ids` and `byId`, so the empty map keeps the snapshot shape complete.
     projectionsBySession: {},
   }
 }
 
-/** A controllable list source for the panel. */
 function sourceOf(snapshot: SessionListState): SessionIdPanelProps['list'] {
   let current = snapshot
   const listeners = new Set<() => void>()
@@ -114,7 +104,6 @@ describe('SessionIdPanel', () => {
   })
 
   it('copies the row id to the clipboard when the copy button is clicked', async () => {
-    // The top-level mock keeps this import binding the stubbed writeClipboard.
     const primitives = await import('@deepseek-ai/dsh-client-ui-primitives/client')
     const spy = vi.mocked(primitives.writeClipboard)
 
@@ -174,18 +163,15 @@ describe('SessionIdPanel', () => {
     render(<SessionIdPanel list={list} onClose={() => {}} t={makeTranslate()} />)
     const input = screen.getByRole('searchbox')
 
-    // Filter by title substring.
     fireEvent.change(input, { target: { value: 'eta' } })
     expect(screen.getByText('Beta')).toBeTruthy()
     expect(screen.queryByText('Alpha')).toBeNull()
     expect(screen.queryByText('Gamma')).toBeNull()
 
-    // Filter by id substring.
     fireEvent.change(input, { target: { value: 'session-aaa' } })
     expect(screen.getByText('Alpha')).toBeTruthy()
     expect(screen.queryByText('Beta')).toBeNull()
 
-    // Empty query restores the full list.
     fireEvent.change(input, { target: { value: '' } })
     expect(screen.getByText('Alpha')).toBeTruthy()
     expect(screen.getByText('Beta')).toBeTruthy()
@@ -212,7 +198,6 @@ describe('SessionIdPanel', () => {
 
     render(<SessionIdPanel list={list} onClose={() => {}} t={makeTranslate()} />)
     // The row renders the id as its visible title when displayTitle is blank:
-    // the id text appears at least twice (title span + id span).
     expect(screen.getAllByText('session-aaa').length).toBeGreaterThanOrEqual(2)
   })
 
@@ -265,13 +250,10 @@ describe('SessionIdPanel', () => {
     expect(screen.getByText('已复制')).toBeTruthy()
     expect(vi.getTimerCount()).toBe(1)
 
-    // A second click must cancel the previous reset before scheduling a new
-    // one; without the clear there would be two stacked timers.
     fireEvent.click(button)
     await act(async () => {})
     expect(vi.getTimerCount()).toBe(1)
 
-    // The single pending timer resets the button exactly once to idle.
     act(() => { vi.advanceTimersByTime(1200) })
     expect(screen.queryByText('已复制')).toBeNull()
     expect(screen.getByText('复制')).toBeTruthy()
@@ -294,7 +276,6 @@ describe('SessionIdPanel', () => {
     await act(async () => {})
     expect(vi.getTimerCount()).toBe(1)
 
-    // Unmount cleanup must clear the handle; no timer may stay registered.
     unmount()
     expect(vi.getTimerCount()).toBe(0)
   })

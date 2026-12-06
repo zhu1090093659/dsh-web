@@ -1,12 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The execution-prompt panel of the GitHub detail seat, as an operator uses
- * it: it tells a templated prompt from a hand-edited or frozen one, shows a
- * fresh analysis and flags a stale one, offers the backlog move when the model
- * judged no change is needed, and sends the analysis actions through the
- * board's dispatch channel (asking for an overwrite only when the prompt was
- * edited).
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -37,7 +29,6 @@ const config = resolveRepoConfig({ owner: 'deepseek-ai', repository: 'dsh' })
 const TITLE = 'Picker follows host'
 const BODY = 'The picker must ask the host.'
 
-/** A card whose prompt is exactly what the provider generated, plus overrides. */
 function issueCard(github: Partial<GitHubTaskMetadata> = {}, overrides: Partial<TaskRecord> = {}): TaskRecord {
   const analysis = github.analysis
   const { prompt, promptHash } = composeIssuePrompt(
@@ -72,7 +63,6 @@ function issueCard(github: Partial<GitHubTaskMetadata> = {}, overrides: Partial<
   }
 }
 
-/** A stored analysis written from the issue as it currently reads. */
 function freshAnalysis(needsCodeChange = true): NonNullable<GitHubTaskMetadata['analysis']> {
   return {
     goal: 'Follow the host capability.',
@@ -85,13 +75,11 @@ function freshAnalysis(needsCodeChange = true): NonNullable<GitHubTaskMetadata['
   }
 }
 
-/** A dispatch channel that records what the panel sent. */
 function recordingDispatch(): { dispatch: (request: TaskBoardExtensionActionRequest) => Promise<boolean>; sent: TaskBoardExtensionActionRequest[] } {
   const sent: TaskBoardExtensionActionRequest[] = []
   return { sent, dispatch: async request => { sent.push(request); return true } }
 }
 
-/** Render one element into a fresh container. */
 function render(element: React.ReactElement): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -101,7 +89,6 @@ function render(element: React.ReactElement): HTMLElement {
   return container
 }
 
-/** The button whose text is exactly the given copy. */
 function button(container: HTMLElement, text: string): HTMLButtonElement | undefined {
   return Array.from(container.querySelectorAll('button')).find(candidate => candidate.textContent === text)
 }
@@ -156,10 +143,8 @@ describe('GitHub execution prompt panel', () => {
     expect(container.querySelector('[data-prompt-state="fresh"]')?.textContent).toContain('deepseek/chat')
     expect(container.querySelector('[data-prompt-state="no-code-change"]')?.textContent).toContain(zh['prompt.noCodeChange'])
 
-    // When the operator moves the card to the backlog
     await act(async () => { button(container, zh['prompt.moveBacklog'])?.click() })
 
-    // Then the move travels through the channel
     expect(channel.sent).toEqual([{ extensionId: 'github', action: 'move-backlog', taskId: 'task-15', payload: {} }])
   })
 

@@ -1,9 +1,3 @@
-/**
- * 接线本身的性质：配置面沿用老插件的字段名与缺省值、公网侧三个端口都是闸门端口、
- * 入站栈的卸载次序。
- *
- * 全部按行为断言：调导出的接线函数，看它算出什么、驱动出什么调用。
- */
 import { describe, expect, it } from 'vitest'
 import {
   bridgeWiringPlanOf,
@@ -16,10 +10,8 @@ import {
 import { RELAY_CONTROL_URL } from '../src/host/relay-control.ts'
 import { RELAY_BASE_SUFFIX } from '../src/host/relay-registry.ts'
 
-/** 一处空的进程环境。 */
 const NO_ENV: NodeJS.ProcessEnv = {}
 
-/** 让排队的微任务与立即任务先跑完。 */
 function flush(): Promise<void> {
   return new Promise<void>((resolve) => { setImmediate(resolve) })
 }
@@ -80,8 +72,8 @@ describe('配置面沿用老插件的字段名与缺省值', () => {
 
   it('operator: 没写 profile 时取 DSH_PROFILE，再缺省 desktop', () => {
     // Given an environment naming one profile, and then none
+    // Given an environment naming one profile, and then none
     // When each row resolves its profile
-    // Then the launched profile wins, and the family default is the last resort
     expect(resolveBridgeConfig({}, { DSH_PROFILE: 'web' }).profile).toBe('web')
     expect(resolveBridgeConfig({}, NO_ENV).profile).toBe('desktop')
   })
@@ -107,13 +99,10 @@ describe('公网侧的端口是闸门端口，不是 webServer 端口', () => {
     // Then the first candidate is chosen, never the wildcard
     expect(bridgeWiringPlanOf({ config: lanOn, gatePort: 41234, ...capability }).forward)
       .toEqual({ host: '192.168.1.5', reason: undefined })
-    // And an operator who bound the host to the network gets the yield, not a second listener
     expect(bridgeWiringPlanOf({ config: lanOn, gatePort: 41234, startupHost: '192.168.1.5', ...capability }).forward)
       .toEqual({ host: undefined, reason: 'host-bind' })
-    // And a machine with no LAN address is told, not silently skipped
     expect(bridgeWiringPlanOf({ config: lanOn, gatePort: 41234, candidates: [] }).forward)
       .toEqual({ host: undefined, reason: 'no-address' })
-    // And an untouched toggle keeps the edge off
     expect(bridgeWiringPlanOf({ config: resolveBridgeConfig({}, NO_ENV), gatePort: 41234, ...capability }).forward)
       .toEqual({ host: undefined, reason: 'off' })
   })
@@ -148,7 +137,6 @@ describe('入站栈的卸载次序', () => {
     }, message => { logs.push(message) })
     // Then the gate is still closed
     expect(released).toEqual(['forwarder', 'gate'])
-    // And the rejected teardown is stated instead of vanishing into a void
     await flush()
     expect(logs.join(' ')).toContain('EADDRINUSE')
   })

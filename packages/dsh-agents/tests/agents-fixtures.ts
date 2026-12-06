@@ -1,10 +1,3 @@
-/**
- * Fixtures and the fake transport shared by the agents client suites.
- *
- * The page talks to the transport interface only, so a suite injects this fake
- * instead of patching `fetch` or spying on a module: reads and runs are
- * counted on the fake, and every answer is the frozen wire shape.
- */
 import type { AgentsTransport } from '../src/client/host-api.ts'
 import type { SessionListFace, SquadTeamSnapshot, SquadTeamSource } from '../src/client/team-source.ts'
 import type {
@@ -19,7 +12,6 @@ import type {
   TeamDraft,
 } from '../src/protocol.ts'
 
-/** One squad with no members unless overridden. */
 export function teamOf(overrides: Partial<TeamDefinition> = {}): TeamDefinition {
   return {
     id: 'team-1',
@@ -33,7 +25,6 @@ export function teamOf(overrides: Partial<TeamDefinition> = {}): TeamDefinition 
   }
 }
 
-/** One member with every optional field pinned unless overridden. */
 export function memberOf(overrides: Partial<MemberDefinition> = {}): MemberDefinition {
   return {
     id: 'member-1',
@@ -49,7 +40,6 @@ export function memberOf(overrides: Partial<MemberDefinition> = {}): MemberDefin
   }
 }
 
-/** One run of a member. */
 export function runOf(overrides: Partial<RunRecord> = {}): RunRecord {
   return {
     id: 'run-1',
@@ -62,7 +52,6 @@ export function runOf(overrides: Partial<RunRecord> = {}): RunRecord {
   }
 }
 
-/** One whole-squad run, the Lead session a live roster belongs to. */
 export function squadRunOf(overrides: Partial<RunRecord> = {}): RunRecord {
   return {
     id: 'squad-run-1',
@@ -76,12 +65,6 @@ export function squadRunOf(overrides: Partial<RunRecord> = {}): RunRecord {
   }
 }
 
-/**
- * The `subagentCatalog` projection value exactly as the Host publishes it: one
- * row per direct child of the session that owns the catalog.
- * @param members - the direct children, in spawn order.
- * @returns the published value.
- */
 export function subagentCatalogOf(
   members: readonly {
     id: string
@@ -100,7 +83,6 @@ export function subagentCatalogOf(
   }))
 }
 
-/** One published state. */
 export function stateOf(
   teams: TeamDefinition[],
   runs: RunRecord[] = [],
@@ -116,7 +98,6 @@ export function stateOf(
   }
 }
 
-/** The fake's configuration; every hook is optional except the read. */
 export interface FakeTransportConfig {
   state: (read: number) => Promise<AgentsStateView>
   run?: (teamId: string, memberId: string) => Promise<RunRecord>
@@ -128,23 +109,15 @@ export interface FakeTransportConfig {
   describe?: (request: DescribeRequestBody) => Promise<string>
 }
 
-/** The injected fake plus the counters the poll suite reads. */
 export interface FakeTransport extends AgentsTransport {
   readonly reads: number
   readonly runs: number
   readonly squadRuns: number
-  /** Every squad-run request the page posted, in order. */
   readonly squadRequests: readonly SquadRunRequestBody[]
-  /** Every team draft the page saved, in order. */
   readonly teamSaves: readonly TeamDraft[]
-  /** Every describe request the page posted, in order. */
   readonly describes: readonly DescribeRequestBody[]
 }
 
-/**
- * Build the fake transport the page drives.
- * @param config - answers per contract route.
- */
 export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   let reads = 0
   let runs = 0
@@ -193,21 +166,12 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   }
 }
 
-/** A live-team source the suite drives itself, so a page test never depends on
- * which surface a deployment happens to expose. */
 export interface FakeTeamSource extends SquadTeamSource {
-  /** Every Lead session the page asked to follow, in order. */
   readonly watches: readonly string[]
-  /** How many subscribers are attached right now. */
   readonly watchers: number
-  /** Push a new snapshot to every subscriber, as a live surface would. */
   publish(snapshot: SquadTeamSnapshot): void
 }
 
-/**
- * Build the driven live-team source.
- * @param initial - the snapshot a fresh subscriber receives, if any.
- */
 export function fakeTeamSource(initial: SquadTeamSnapshot | undefined): FakeTeamSource {
   const watches: string[] = []
   let listeners: Array<(snapshot: SquadTeamSnapshot) => void> = []
@@ -229,17 +193,10 @@ export function fakeTeamSource(initial: SquadTeamSnapshot | undefined): FakeTeam
   }
 }
 
-/** The shared session catalog's list face, driven from the outside. */
 export interface FakeSessionList extends SessionListFace {
-  /** Publish one session's projection values, as a Host frame would. */
   set(sessionId: string, values: Readonly<Record<string, unknown>>): void
 }
 
-/**
- * Build a fake of the client session catalog: exactly the `projectionsBySession`
- * surface the official UI reads `agentTeam` from.
- * @param initial - projection values by Lead session id.
- */
 export function sessionListOf(
   initial: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {},
   byId: Readonly<Record<string, { readonly running?: boolean }>> = {},

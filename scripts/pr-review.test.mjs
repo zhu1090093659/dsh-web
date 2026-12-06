@@ -7,8 +7,8 @@ import {
   finalVerdict, parseArgs, fmtBytes, DEFAULT_MAX_ADDED,
 } from "./pr-review.mjs"
 
-// ---------------------------------------------------------------- parseNumstat
 
+// ---------------------------------------------------------------- parseNumstat
 test(`parseNumstat 解析常规行与二进制行`, () => {
   const stat = parseNumstat(`10\t20\ta.ts\n-\t-\tb.png\n0\t3\tc.ts`)
   assert.equal(stat.files.length, 3)
@@ -26,7 +26,6 @@ test(`parseNumstat 忽略空行与无效行`, () => {
   assert.equal(stat.files.length, 0)
 })
 
-// ---------------------------------------------------------------- parseNameStatus
 
 test(`parseNameStatus 解析 A/M/D`, () => {
   const out = parseNameStatus(`A\tnew.ts\nM\told.ts\nD\tgone.ts`)
@@ -37,7 +36,6 @@ test(`parseNameStatus 解析 A/M/D`, () => {
   ])
 })
 
-// ---------------------------------------------------------------- checkSize
 
 test(`规模上限：恰好等于上限通过，超过拒绝`, () => {
   assert.equal(checkSize({ totalAdded: 10000, totalDeleted: 100 }).length, 0)
@@ -58,7 +56,6 @@ test(`自定义上限生效`, () => {
   assert.equal(checkSize({ totalAdded: 150, totalDeleted: 0 }, 100, 100).length, 1)
 })
 
-// ---------------------------------------------------------------- checkForbiddenFiles
 
 test(`禁止路径：node_modules 与密钥文件拒绝`, () => {
   const f = checkForbiddenFiles([
@@ -92,7 +89,6 @@ test(`超大文本文件拒绝，超大媒体文件警告`, () => {
   assert.equal(f[1].severity, `warn`)
 })
 
-// ---------------------------------------------------------------- addedLinesFromDiff
 
 test(`diff 新增行提取：文件与行号正确`, () => {
   const diff = [
@@ -128,7 +124,6 @@ test(`diff 新增行提取：忽略 '\\ No newline at end of file' 标记`, () =
   assert.deepEqual(out, [{ path: `f.txt`, line: 1, text: `new` }])
 })
 
-// ---------------------------------------------------------------- checkSecrets
 
 test(`密钥扫描：命中拒绝，测试目录降级警告`, () => {
   const diff = [
@@ -152,7 +147,6 @@ test(`私钥块命中`, () => {
   assert.match(f[0].message, /private key/)
 })
 
-// ---------------------------------------------------------------- checkEmoji
 
 test(`emoji 扫描：命中拒绝`, () => {
   const diff = `diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n+hello \u{1F600} world`
@@ -167,7 +161,6 @@ test(`emoji 扫描：纯文本通过`, () => {
   assert.equal(checkEmoji(diff).length, 0)
 })
 
-// ---------------------------------------------------------------- 工作流与 lockfile
 
 test(`修改 CI 工作流拒绝`, () => {
   const f = checkWorkflowChanges([
@@ -187,7 +180,6 @@ test(`lockfile 变更提示`, () => {
   assert.equal(f[0].severity, `info`)
 })
 
-// ---------------------------------------------------------------- checkTemplate
 
 function makeBody(overrides = {}) {
   const parts = [
@@ -236,7 +228,6 @@ test(`摘要为空拒绝`, () => {
 })
 
 test(`PR 类别未勾选拒绝`, () => {
-  // 真实场景：贡献者保留模板选项但未勾选（`- [ ]`），而非删除整行。
   const body = makeBody({ author: { login: `someone` } }).body
     .replace(/^- \[x\] 插件功能/m, `- [ ] 插件功能`)
   const f = checkTemplate({ body, author: { login: `someone` } }, `owner`)
@@ -320,8 +311,6 @@ test(`本地验证为空拒绝`, () => {
 })
 
 test(`本地验证值支持代码围栏与列表格式（不误判字段边界）`, () => {
-  // 回归：readField 曾把 "- xxx：yyy" 这类列表行误判为下一个字段标签，
-  // 导致按模板填写（代码围栏 + 列表格式）的 PR 被误拒。
   const body = makeBody().body
     .replace(`执行的命令：pnpm build`, `执行的命令：\n\n\u0060\u0060\u0060bash\npnpm install\npnpm --filter @linxin666/dsh-remote-bridge test\n\u0060\u0060\u0060\n`)
     .replace(`结果摘要：通过`, `结果摘要：\n\n- typecheck：通过。\n- test：157/158 通过。`)
@@ -331,8 +320,6 @@ test(`本地验证值支持代码围栏与列表格式（不误判字段边界�
 })
 
 test(`本地验证值不以冒号正文行误判字段边界`, () => {
-  // 回归：readField 曾把 "全部通过：typecheck 全绿" 这类摘要正文行误判为
-  // 下一个字段标签，导致结果摘要被读为空（GitHub 证据检查可正常解析）。
   const body = makeBody().body
     .replace(`执行的命令：pnpm build`, `执行的命令：\n\n\u0060\u0060\u0060bash\npnpm typecheck\npnpm test:scripts\n\u0060\u0060\u0060\n`)
     .replace(`结果摘要：通过`, `结果摘要：\n\n全部通过：typecheck 全绿；test:scripts 87/87。`)
@@ -341,7 +328,6 @@ test(`本地验证值不以冒号正文行误判字段边界`, () => {
   assert.ok(!f.some((x) => x.message.includes(`本地验证`)))
 })
 
-// ---------------------------------------------------------------- checkCommits
 
 test(`提交信息检查`, () => {
   const f = checkCommits([
@@ -354,7 +340,6 @@ test(`提交信息检查`, () => {
   assert.ok(bad.some((x) => x.severity === `reject` && x.rule === `emoji`))
 })
 
-// ---------------------------------------------------------------- finalVerdict
 
 test(`verdict 优先级`, () => {
   assert.equal(finalVerdict([], { failures: [] }), `PASS`)
@@ -365,7 +350,6 @@ test(`verdict 优先级`, () => {
   assert.equal(finalVerdict([], null), `PASS`)
 })
 
-// ---------------------------------------------------------------- parseArgs
 
 test(`参数解析`, () => {
   const o = parseArgs([`94`, `117`, `--open`, `--skip-build`, `--json`, `--concurrency`, `4`])

@@ -1,17 +1,3 @@
-/**
- * Family settings transport for the Web UI plugin group.
- *
- * The 0.1.7 settings surface addresses ONE form per active profile entry id
- * (`ctx.configForms.get(entryId)`) and carries no package identity at all, so
- * a family plugin that only knows its own settings namespace cannot reach its
- * form directly. This binder bridges the gap: it asks the host bridge which
- * profile entry id owns the requested namespace, binds the native
- * `ctx.configForms` form for that id, and keeps the loopback bridge controller
- * as the fallback for pages the entry id never reaches (a deployment whose
- * profile row the bridge cannot trace). Family plugins opt in through
- * `ctx.get('webUiSettings')` without a hard service dependency, so a
- * deployment without this package keeps the previous behavior.
- */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 // Type-only: pulls the shared-forms Context merge (ctx.configForms).
@@ -23,10 +9,8 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from '../protocol.ts'
 import type { BridgeDescribeResult, BridgeMutateRequest, BridgeMutateResult } from '../protocol.ts'
 
-/** The JSON value the settings wire admits for one field write. */
 type WireValue = Extract<SettingsPathOpView, { op: 'set' }>['value']
 
-/** True when the value is a well-formed bridge RPC result (the inner result payload the route answers). */
 function isBridgeResult(value: unknown): value is BridgeDescribeResult | BridgeMutateResult {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
@@ -35,7 +19,6 @@ function isBridgeResult(value: unknown): value is BridgeDescribeResult | BridgeM
   return typeof record.code === 'string' && typeof record.message === 'string'
 }
 
-/** The settings wire face the bridge controller consumes. */
 export interface BridgeSettingsFace {
   settings: {
     describe: (payload: Record<string, never>) => Promise<{ result: BridgeDescribeResult }>
@@ -43,14 +26,11 @@ export interface BridgeSettingsFace {
   }
 }
 
-/** One settled bridge POST, always shaped as an RPC result envelope. */
 interface EnvelopedResult {
   result: BridgeDescribeResult | BridgeMutateResult
 }
 
-/** Domain-owned description of one settings namespace a card binds. */
 export interface ConfigFormSpec<T> {
-  /** Settings namespace the card edits. */
   namespace: string
   /**
    * Narrow one wire section; undefined keeps the last accepted value. The
@@ -60,23 +40,15 @@ export interface ConfigFormSpec<T> {
   decode?: (section: unknown) => T | undefined
 }
 
-/** One durable write a batched form mutation performs. */
 export interface BridgeBatchOp {
-  /** Field this entry writes. */
   field: string
-  /** set stores a value; unset drops the leaf. */
   op: 'set' | 'unset'
-  /** Value for op set (absent for unset). */
   value?: unknown
-  /** Preserved ordered path segments for nested sections. */
   path?: string[]
 }
 
-/** Per-field outcome of one batched form mutation. */
 export interface BridgeBatchFieldResult {
-  /** Field this entry writes. */
   field: string
-  /** Whether the Host accepted this field's write (per the read-back view). */
   landed: boolean
 }
 
@@ -87,13 +59,9 @@ export interface BridgeBatchFieldResult {
  * a field the Host silently failed to hold is not cleared on the card.
  */
 export interface BridgeBatchResult {
-  /** Whether the whole mutate was accepted. */
   ok: boolean
-  /** Per-field success, in the request order (always present when ok). */
   fields: BridgeBatchFieldResult[]
-  /** Host rejection code (mutate refused). */
   code?: string
-  /** Host rejection message (mutate refused). */
   message?: string
 }
 
@@ -139,7 +107,6 @@ function readPathInLayer(target: unknown, path: readonly string[]): { found: boo
   return { found: true, value: curr }
 }
 
-/** Structural equality for JSON settings values (primitives, arrays, plain objects). */
 function jsonValuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
   if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) return false
@@ -179,10 +146,8 @@ function judgeLandedFields(fields: BridgeBatchOp[], view: { user?: unknown; secr
   })
 }
 
-/** The snapshots a form publishes before any Host answer, stable per status. */
 const PENDING_SNAPSHOTS = new Map<'loading' | 'unavailable', ConfigFormSnapshot<never>>()
 
-/** The snapshot a page with no Host answer yet reports. */
 function pendingSnapshot<T>(status: 'loading' | 'unavailable'): ConfigFormSnapshot<T> {
   const held = PENDING_SNAPSHOTS.get(status)
   if (held !== undefined) return held as unknown as ConfigFormSnapshot<T>
@@ -198,12 +163,10 @@ function pendingSnapshot<T>(status: 'loading' | 'unavailable'): ConfigFormSnapsh
   return snapshot as unknown as ConfigFormSnapshot<T>
 }
 
-/** The snapshot a page with no settings transport at all reports. */
 function unavailableSnapshot<T>(): ConfigFormSnapshot<T> {
   return pendingSnapshot<T>('unavailable')
 }
 
-/** One path-addressed op on the bridge wire. */
 type BridgeWriteOp = { op: 'set'; path: string[]; value?: unknown } | { op: 'unset'; path: string[] }
 
 /**
@@ -237,7 +200,6 @@ class BridgeScopeController<T> implements ConfigForm<T> {
     return this.store.subscribe(listener)
   }
 
-  /** Queue a Host refresh through the bridge. */
   load(): Promise<void> {
     return this.enqueue(() => this.read())
   }
@@ -266,17 +228,14 @@ class BridgeScopeController<T> implements ConfigForm<T> {
     return this.enqueue(async () => (await this.writeBatch(bridgeFields, expectedRevision)).ok)
   }
 
-  /** Compatibility batch result used by generated settings forms. */
   mutateBatch(fields: BridgeBatchOp[], expectedRevision?: number): Promise<BridgeBatchResult> {
     return this.enqueue(() => this.writeBatch(fields, expectedRevision))
   }
 
-  /** The profile entry id the Host's last answer reported, when it reported one. */
   resolvedEntryId(): string | undefined {
     return this.entryId
   }
 
-  /** Stop queued operations and wait for the current bridge call to settle. */
   async dispose(): Promise<void> {
     this.disposed = true
     await this.tail
@@ -370,7 +329,6 @@ class BridgeScopeController<T> implements ConfigForm<T> {
     return { ok: true, fields: judgeLandedFields(fields, response.result.value) }
   }
 
-  /** Publish one accepted Host view (value narrowed by the optional decoder). */
   private accept(section: unknown, view: { base?: unknown; user?: unknown; revision: number; entryId?: string }, writable: boolean | undefined): void {
     const decoded = this.spec.decode === undefined ? section as T : this.spec.decode(section)
     this.entryId = view.entryId
@@ -386,29 +344,21 @@ class BridgeScopeController<T> implements ConfigForm<T> {
   }
 }
 
-/** The compatibility form: the new ConfigForm contract plus the family extras. */
 export interface CompatScope<T> extends ConfigForm<T> {
   /** Re-read the bridge controller's Host view (a no-op once the native form is bound). */
   load(): Promise<void>
-  /** Profile entry id this scope resolved, when one is known. */
   entryId(): string | undefined
-  /** The legacy per-field batch surface generated settings forms call. */
   mutateBatch?: (fields: BridgeBatchOp[], expectedRevision?: number) => Promise<BridgeBatchResult>
-  /** Release every subscription and the pending bridge call. */
   dispose(): void
 }
 
-/** One native form snapshot projected through the scope's decoder, with a stable reference. */
 interface DecodedSnapshot<T> {
   source: ConfigFormSnapshot<T>
   projected: ConfigFormSnapshot<T>
 }
 
-/** Options of the compatibility form wrapper. */
 export interface CompatScopeOptions<T> {
-  /** Settings namespace the form serves. */
   namespace: string
-  /** Narrow one wire section; undefined keeps the section as the Host resolved it. */
   decode?: (section: unknown) => T | undefined
   /**
    * The shared configuration forms service (ctx.configForms). Present on every
@@ -417,7 +367,6 @@ export interface CompatScopeOptions<T> {
    * the transport that also works off loopback.
    */
   configForms?: ConfigForms
-  /** The fetch implementation; absent on a page with no fetch seat (no bridge). */
   fetchFn?: typeof fetch
 }
 
@@ -453,7 +402,6 @@ export function createCompatScope<T>(options: CompatScopeOptions<T>): CompatScop
   let nativeUnsubscribe: (() => void) | undefined
   let decoded: DecodedSnapshot<T> | undefined
 
-  /** Project one native form's snapshot through this scope's decoder (stable references). */
   const projectNative = (form: ConfigForm<T>): ConfigFormSnapshot<T> => {
     const source = form.getSnapshot()
     if (decode === undefined) return source
@@ -484,7 +432,6 @@ export function createCompatScope<T>(options: CompatScopeOptions<T>): CompatScop
     }
   }
 
-  /** Bind the native form of one profile entry id, if this page serves one. */
   const bindNative = (entryId: string): void => {
     if (configForms === undefined || native !== undefined) return
     let form: ConfigForm<T>
@@ -600,19 +547,16 @@ export function createCompatScope<T>(options: CompatScopeOptions<T>): CompatScop
   }
 }
 
-/** True when the value is the shared configuration forms service. */
 function isConfigFormsFace(value: unknown): value is ConfigForms {
   if (typeof value !== 'object' || value === null) return false
   const face = value as { get?: unknown; describe?: unknown }
   return typeof face.get === 'function' && typeof face.describe === 'function'
 }
 
-/** True when the value exposes the settings invalidation face the wrapper listens to. */
 function isRemoteFace(value: unknown): value is { $on: (event: string, callback: (namespace?: unknown) => void) => () => void } {
   return typeof value === 'object' && value !== null && typeof (value as { $on?: unknown }).$on === 'function'
 }
 
-/** The optional compat binder surface family plugins read from ctx. */
 export interface WebUiSettingsBinderFace {
   bind<T>(spec: ConfigFormSpec<T>): ConfigForm<T>
 }
@@ -683,7 +627,6 @@ export class WebUiSettingsBinder extends Service {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Family settings binder (native shared forms over the bridge fallback). */
     webUiSettings: WebUiSettingsBinder
     /**
      * @deprecated The previous cohort's settings binder seat. This package

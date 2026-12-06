@@ -1,13 +1,4 @@
-/**
- * Forwarded-proxy trust switch (issue #1918).
- *
- * A board reached through the operator's own reverse proxy or tunnel sees a
- * loopback socket (the proxy dials 127.0.0.1:<port>), a loopback Host (the
- * proxy rewrote the authority to its upstream literal), and a forwarding
- * header — so the repository-wide fence refuses it (issue #1906). The board's
- * own switch admits exactly that case and defaults off, which keeps the #1906
- * refusal for every deployment that never configured it.
- */
+// The switch admits only forwarded loopback traffic and stays off by default.
 import { createServer, request, type IncomingMessage } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { makeTaskBoardRoutes, type TaskBoardRouteAccess } from '../src/host-routes.ts'
@@ -27,35 +18,19 @@ const snapshot: TaskBoardSnapshot = {
   },
 }
 
-/** The forwarding headers a proxy or tunnel stamps on the traffic it forwards. */
 const FORWARDED = { 'x-forwarded-for': '203.0.113.5' }
 
-/** The browser marker the board's fence requires in addition to any trust. */
 const BROWSER = { 'sec-fetch-site': 'same-origin' }
 
-/**
- * A request as the origin sees it, for the predicate-level checks: only the
- * two facts the loopback predicates read are real here.
- * @param headers - request headers.
- * @param remoteAddress - the socket address the origin accepted.
- * @returns the request shape the predicates consume.
- */
 function fakeRequest(headers: Record<string, string>, remoteAddress: string): IncomingMessage {
   return { headers, socket: { remoteAddress } } as unknown as IncomingMessage
 }
 
-/** One board bound to a real loopback listener, closed by the caller. */
 interface BoardUnderTest {
   base: string
   close: () => Promise<void>
 }
 
-/**
- * Serve the task-board routes on a loopback listener.
- * @param access - the route access the fence resolves.
- * @param remoteAddress - the socket address the handler reports, overriding the real loopback peer to model a non-local client.
- * @returns the board URL and its teardown.
- */
 async function startBoard(access: TaskBoardRouteAccess, remoteAddress?: string): Promise<BoardUnderTest> {
   const service = {
     snapshot: () => snapshot,
@@ -78,12 +53,6 @@ async function startBoard(access: TaskBoardRouteAccess, remoteAddress?: string):
   }
 }
 
-/**
- * Read the state route's status.
- * @param url - the state route URL.
- * @param headers - request headers.
- * @returns the HTTP status the fence answered with.
- */
 async function stateStatus(url: string, headers: Record<string, string>): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const outgoing = request(url, { headers }, response => {
@@ -102,7 +71,6 @@ describe('forwarded request predicates', () => {
     // When the repository-wide loopback fence judges it
     // Then it is not a local request, so a route that trusts only loopback refuses it
     expect(isLoopbackRequest(forwarded)).toBe(false)
-    // And the same request without the forwarding header still is local
     expect(isLoopbackRequest(fakeRequest({ host: '127.0.0.1:51729' }, '::1'))).toBe(true)
   })
 
@@ -192,14 +160,12 @@ describe('task-board forwarded-proxy switch', () => {
     const board = await startBoard({ trustForwardedProxy: () => true })
     try {
       // When the browser labels it cross-site (it carries an Origin, so the
-      // marker alone would pass) and it asks the board to mutate
       const status = await stateStatus(`${board.base}/api/task-board/state`, {
         ...FORWARDED,
         origin: 'https://evil.example.test',
         'sec-fetch-site': 'cross-site',
       })
       // Then the tunnel's trust does not extend to it: the operator's own page
-      // never sends that marker, so it stays refused
       expect(status).toBe(403)
     } finally {
       await board.close()

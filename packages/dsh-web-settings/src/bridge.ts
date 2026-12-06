@@ -1,16 +1,3 @@
-/**
- * Host-side settings bridge for the Web UI plugin group.
- *
- * Serves the dsh-web family settings namespaces over a same-origin HTTP pair.
- * Access is loopback-only by default; deployments may opt in an authenticated
- * local reverse proxy. The handlers ride the Host settings surface
- * (`ctx.settings`, the SettingsForms service), which keeps the official schema
- * validation, revision fencing, persistence, and event emission for free; the
- * bridge only adds the allowlist gate the apiproxy normally provides and the
- * namespace-to-profile-entry-id mapping the new surface does not carry. Error
- * codes mirror the official RPC codes so the client controller treats
- * refusals exactly like an apiproxy answer.
- */
 
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -22,18 +9,15 @@ import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from './protocol.ts'
 import type { BridgeDescribeResult, BridgeMutateRequest, BridgeMutateResult, BridgeNamespaceView } from './protocol.ts'
 import { readJsonBody, writeJson } from './http.ts'
 
-/** Header an authenticated same-host reverse proxy replaces before forwarding. */
 export const WEB_UI_SETTINGS_PROXY_TOKEN_HEADER = 'x-dsh-web-ui-settings-proxy-token'
 
 /** Optional authenticated reverse-proxy access layered over the loopback default. */
 export interface BridgeAccess {
-  /** Canonical Host authorities accepted from the local reverse proxy. */
   trustedProxyHosts?: readonly string[]
   /** Shared token read from the Host environment; never sent to the browser. */
   proxyToken?: string
 }
 
-/** Resolved access policy used by every bridge route. */
 interface ResolvedBridgeAccess {
   trustedProxyHosts: ReadonlySet<string>
   proxyToken?: string
@@ -51,7 +35,6 @@ function isLoopbackHostname(hostname: string): boolean {
   return parts.length === 4 && parts[0] === '127' && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)
 }
 
-/** Parse one bare Host authority. */
 function parseAuthority(authority: string): { canonical: string; url: URL } | undefined {
   if (authority.trim() !== authority) return undefined
   const authorityMatch = authority.startsWith('[')
@@ -70,7 +53,6 @@ function parseAuthority(authority: string): { canonical: string; url: URL } | un
   }
 }
 
-/** Resolve and validate the opt-in proxy policy once, when routes mount. */
 function resolveBridgeAccess(access: BridgeAccess | undefined): ResolvedBridgeAccess {
   const trustedProxyHosts = new Set<string>()
   for (const entry of access?.trustedProxyHosts ?? []) {
@@ -134,7 +116,6 @@ function isTrustedBridgeRequestResolved(request: IncomingMessage, access: Resolv
 /** One profile entry as the Host config editor reports it (only the fields this bridge reads). */
 export interface BridgeProfileEntry {
   options?: {
-    /** Unique profile entry id; this IS the settings namespace of the new surface. */
     id?: unknown
     /** Package name the row loads: the family client package, or the aggregate's `@linxin666/dsh-web-all/<x>`. */
     name?: unknown
@@ -143,9 +124,7 @@ export interface BridgeProfileEntry {
   }
 }
 
-/** One live namespace the bridge can serve. */
 export interface ServedNamespace {
-  /** The Host's descriptor for the profile entry, read under the caller's describe options. */
   descriptor: SettingsDescriptor
   /**
    * Profile entry id owning this namespace. Undefined when the descriptor is
@@ -155,21 +134,16 @@ export interface ServedNamespace {
   entryId: string | undefined
 }
 
-/** The settings view one namespace projection needs. */
 export interface SettingsSurface {
-  /** The live Host settings view, one descriptor per served entry. */
   describe(options?: SettingsDescribeOptions): SettingsDescriptor[]
 }
 
-/** Minimal dependencies of the namespace projection (the bridge handlers need more). */
 export interface NamespaceProjectionDeps {
-  /** The Host settings surface. */
   settings: SettingsSurface
   /** Live profile entries (`configEditor.entries()`), the only place a package identity survives. */
   entries?: () => BridgeProfileEntry[]
 }
 
-/** The package identities one profile row declares, in resolution order. */
 function entryIdentities(entry: BridgeProfileEntry): string[] {
   const options = entry.options
   if (options === undefined) return []
@@ -183,7 +157,6 @@ function entryIdentities(entry: BridgeProfileEntry): string[] {
   return identities
 }
 
-/** The profile entry id of one row, when it carries one. */
 function entryIdOf(entry: BridgeProfileEntry): string | undefined {
   const id = entry.options?.id
   return typeof id === 'string' ? id : undefined
@@ -278,7 +251,6 @@ export function servedNamespaces(deps: NamespaceProjectionDeps, options?: Settin
   return served
 }
 
-/** Project one served namespace onto the bridge wire view. */
 function toView(ns: string, served: ServedNamespace): BridgeNamespaceView {
   const { descriptor, entryId } = served
   return {
@@ -306,11 +278,8 @@ function failureOf(error: unknown): { ok: false; code: string; message: string }
   return { ok: false, code: 'settings-rejected', message: error instanceof Error ? error.message : String(error) }
 }
 
-/** Dependencies of the bridge handlers. */
 export interface BridgeDeps {
-  /** The host settings surface (already injected). */
   settings: SettingsForms
-  /** Read the raw settings YAML text ('' when unreadable or absent). */
   readSettingsYaml: () => string
   /**
    * Live profile entries (`configEditor.entries()`), the only place a package
@@ -322,7 +291,6 @@ export interface BridgeDeps {
   entries?: () => BridgeProfileEntry[]
 }
 
-/** The describe and mutate handlers the routes wrap. */
 export interface BridgeHandlers {
   describe(): Promise<BridgeDescribeResult>
   mutate(request: unknown): Promise<BridgeMutateResult>

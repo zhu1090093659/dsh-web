@@ -35,8 +35,6 @@ describe('HttpTaskBoardHostTransport migration', () => {
     }))
     const legacy = [createTask({ title: 'legacy', description: '', prompt: '' }, 1, 'legacy')]
     const transport = new HttpTaskBoardHostTransport(storage)
-    // A refused connection is reported as an unreachable Host, never as the
-    // raw fetch rejection (#1528).
     await expect(transport.bootstrap(legacy)).rejects.toMatchObject({ failure: 'unreachable' })
     expect(storage.getItem('dsh.taskBoard.v2.hostImported')).toBeNull()
     fail = false
@@ -54,7 +52,6 @@ describe('HttpTaskBoardHostTransport migration', () => {
     await new HttpTaskBoardHostTransport(storage).bootstrap([
       createTask({ title: 'backup', description: '', prompt: '' }, 1, 'backup'),
     ])
-    // The client posts DOCUMENT-RELATIVE routes (issue #1707).
     expect(fetchMock).toHaveBeenCalledWith('api/task-board/state', expect.objectContaining({ cache: 'no-store', signal: expect.any(AbortSignal) }))
   })
 
@@ -100,8 +97,6 @@ describe('HttpTaskBoardHostTransport Host failure classes (#1528)', () => {
   }
 
   it('names an unmounted Host API instead of leaking a JSON parse error', async () => {
-    // The core webserver answers an unmounted /api path with plain "not found";
-    // JSON.parse over that text used to be the whole error message.
     const failure: HostApiError = await failureOf(() => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain' } }))
     expect(failure.failure).toBe('not-mounted')
     expect(failure.message).toContain('挂载')
@@ -162,11 +157,6 @@ describe('HttpTaskBoardHostTransport Host failure classes (#1528)', () => {
 })
 
 describe('HttpTaskBoardHostTransport ledger-lock diagnosis (#1730)', () => {
-  /**
-   * Serve the board's own routes as absent while the family health route
-   * answers `degraded`. A second DSH process holding the ledger is exactly
-   * this shape: the row exists, its API was never registered.
-   */
   function hostWithHealth(body: unknown, healthStatus = 200): ReturnType<typeof vi.fn> {
     const mock = vi.fn(async (url: string) => {
       if (url === 'api/dsh-web-all/degraded') {
@@ -204,7 +194,6 @@ describe('HttpTaskBoardHostTransport ledger-lock diagnosis (#1730)', () => {
     expect(api.message).toContain('4242')
     expect(api.message).toContain('关闭')
     expect(api.message).not.toContain('重启 DSH 服务后再试')
-    // The health ledger is read document-relative like every board route (#1707).
     expect(fetchMock).toHaveBeenCalledWith('api/dsh-web-all/degraded', expect.objectContaining({ cache: 'no-store' }))
   })
 
@@ -370,26 +359,21 @@ describe('HttpTaskBoardHostTransport SSE subscription', () => {
     if (source === undefined) throw new Error('EventSource was not constructed')
     source.onerror?.()
     expect(calls).toEqual([undefined])
-    // Repeated reconnect errors must not turn into a request per retry.
     source.onerror?.()
     expect(calls).toEqual([undefined])
   })
 
   it('operator sees the panel re-read the snapshot whenever the stream opens or reconnects', () => {
-    // A (re)connected stream is the documented resynchronization point. The
     // frame the route sends on connect only causes a read when its revision
-    // moved past the mirrored one, so the connection itself has to ask.
     // Given a subscribed panel transport,
     const transport = new HttpTaskBoardHostTransport(new MemoryStorage())
     const calls: Array<TaskBoardEventPayload | undefined> = []
     transport.subscribe(event => { calls.push(event) })
     const source = FakeEventSource.instances.at(-1)
     if (source === undefined) throw new Error('EventSource was not constructed')
-    // When the stream opens,
     source.onopen?.()
     // Then the panel asks for the snapshot instead of trusting the connect frame,
     expect(calls).toEqual([undefined])
-    // and a later reconnect resynchronizes the same way.
     source.onopen?.()
     expect(calls).toEqual([undefined, undefined])
   })

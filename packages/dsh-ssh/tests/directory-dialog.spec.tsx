@@ -85,7 +85,6 @@ describe('dsh-ssh directory.browser.dialog adapter', () => {
     const findPick = () => [...view.host.querySelectorAll('button')].find(btn => /Pick folder|选择目录/.test(btn.textContent ?? ''))
     expect(findPick()).toBeUndefined()
 
-    // When rendered with renderDirectoryDialog and selecting a remote folder
     let capturedProps: DirectoryDialogRenderProps | undefined
     view.rerender(
       <TransferTab

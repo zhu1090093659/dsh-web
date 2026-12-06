@@ -1,12 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The built-in plugin group as the page shows it: the rows and their switches,
- * the write that runs through the official manager and the re-read that follows
- * it, the rollback and the named reason a refusal leaves, the locked rows, the
- * read-only preset block — and the DOM seat the group takes after the page's own
- * installed panel.
- */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -29,14 +22,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** English copy, formatted the way the locale service formats it. */
 const t: BuiltinPluginsProps['t'] = (key, params) => {
   const text = (en as Record<string, string>)[key] ?? String(key)
   if (params === undefined) return text
   return text.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match))
 }
 
-/** Metadata resolution stand-in: the English entry of a translation map. */
 const resolveText = (text: DisplayText): string => typeof text === 'string' ? text : text.en
 
 const COMPUTER_USE: LoaderEntry = {
@@ -60,7 +51,6 @@ const INVENTORY_ROW: LoaderEntry = {
   fiberPhase: 'active',
 }
 
-/** One row one installed bundle contributes. */
 const BUNDLE_ROW: LoaderEntry = {
   entryId: 'ui-settings-general',
   moduleName: '@deepseek-ai/dsh-client-ui-settings-general',
@@ -68,11 +58,6 @@ const BUNDLE_ROW: LoaderEntry = {
   fiberPhase: 'active',
 }
 
-/**
- * Whether the running Loader would really carry a write, read from the answer the
- * manager gave: only `applied` lands live. A restart-required change is written
- * but not loaded, and an overridden one is a higher layer's to keep.
- */
 function tookEffect(answer: unknown): boolean {
   if (typeof answer !== 'object' || answer === null) return false
   const envelope = answer as { ok?: unknown; value?: { application?: string }; application?: string }
@@ -80,11 +65,9 @@ function tookEffect(answer: unknown): boolean {
   return result?.application === 'applied'
 }
 
-/** A deployment stand-in: the manager answers, the inventory is re-read. */
 interface Deployment {
   readonly remote: RemoteSnapshot
   readonly calls: { entryId: string; enabled: boolean }[]
-  /** How many times the Loader snapshot was read. */
   reads(): number
 }
 
@@ -94,11 +77,8 @@ function deployment(config: {
   bundles?: unknown
   change?: unknown
   presets?: readonly AgentPreset[]
-  /** A raw inventory answer, verbatim, to model a host that sends another shape. */
   answer?: unknown
-  /** A value the inventory read throws instead of answering with. */
   failure?: unknown
-  /** Set to null to model a deployment that publishes no manager face. */
   noManager?: boolean
 }): Deployment {
   let entries = config.entries
@@ -142,18 +122,15 @@ function deployment(config: {
   }
 }
 
-/** Render the group over one deployment and wait for its first read. */
 async function renderGroup(under: Deployment): Promise<void> {
   render(<BuiltinPlugins remote={under.remote} resolveText={resolveText} t={t} />)
   await waitFor(() => { expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-builtin-state')).toBe('ready') })
 }
 
-/** The switches, in row order. */
 function switches(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>('[data-dsh-part="builtin-row"] button[role="switch"]')]
 }
 
-/** One row by entry id. */
 function row(entryId: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(`[data-dsh-part="builtin-row"][data-entry-id="${entryId}"]`)
   if (found === null) throw new Error(`no row for ${entryId}`)
@@ -277,7 +254,6 @@ describe('the built-in switch', () => {
         .toContain('This change needs a DSH restart: This profile applies changes only at startup.')
     })
 
-    // And it speaks in the passing tone: nothing has taken effect yet
     expect(document.querySelector('[data-dsh-part="builtin-notice"]')?.getAttribute('data-notice-tone')).toBe('note')
   })
 })
@@ -334,14 +310,12 @@ describe('locked rows', () => {
     expect(document.querySelector('[data-builtin-unconfirmed]')?.textContent)
       .toBe('The installed bundles could not be read, so every Loader entry is listed here.')
 
-    // And no count badge claims that every-entry list is the group's own size
     expect(document.querySelector('[data-builtin-count]')).toBeNull()
     expect([...document.querySelectorAll('[data-dsh-part="builtin-row"]')]).toHaveLength(2)
   })
 })
 
 describe('unreadable Loader snapshots', () => {
-  /** The failure line the group shows in place of a list. */
   function failureLine(): string | null | undefined {
     return document.querySelector('[role="alert"]')?.textContent
   }
@@ -436,7 +410,6 @@ describe('rows that share a module', () => {
 describe('rows the list cannot tell apart', () => {
   const AGENT_PRESET = '@deepseek-ai/dsh-agent-preset'
 
-  /** One preset row: a shared title and a shared module, its own entry. */
   function presetRow(entryId: string): LoaderEntry {
     return {
       entryId,
@@ -447,7 +420,6 @@ describe('rows the list cannot tell apart', () => {
     }
   }
 
-  /** The entry ids the rows had to reveal, in list order. */
   function revealed(): (string | null)[] {
     return [...document.querySelectorAll<HTMLElement>('[data-entry-revealed]')]
       .map(node => node.getAttribute('data-entry-revealed'))
@@ -491,7 +463,6 @@ describe('rows the list cannot tell apart', () => {
     expect(revealed()).toEqual([])
     const readsBefore = under.reads()
 
-    // And the list is widened to both rows
     fireEvent.click(document.querySelector('[data-dsh-part="builtin-scope"]') as HTMLElement)
     await waitFor(() => { expect(revealed()).toEqual(['agent-preset-a', 'agent-preset-b']) })
 
@@ -504,19 +475,16 @@ describe('rows the list cannot tell apart', () => {
 })
 
 describe('builtin list scope', () => {
-  /** The scope control beside the heading's count. */
   function scopeControl(): HTMLButtonElement {
     const found = document.querySelector<HTMLButtonElement>('[data-dsh-part="builtin-scope"]')
     if (found === null) throw new Error('the group rendered no scope control')
     return found
   }
 
-  /** The count the heading shows beside the title. */
   function shownCount(): string | null | undefined {
     return document.querySelector('[data-builtin-count]')?.getAttribute('data-builtin-count')
   }
 
-  /** The rows the list currently renders. */
   function listedRows(): HTMLElement[] {
     return [...document.querySelectorAll<HTMLElement>('[data-dsh-part="builtin-row"]')]
   }
@@ -534,7 +502,6 @@ describe('builtin list scope', () => {
     expect(shownCount()).toBe('2')
     expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-builtin-scope')).toBe('default')
 
-    // And the control offers the one row it holds back, collapsed
     expect(scopeControl().getAttribute('aria-expanded')).toBe('false')
     expect(scopeControl().textContent).toBe(t('builtinScopeExpand', { count: '1' }))
   })
@@ -552,7 +519,6 @@ describe('builtin list scope', () => {
     expect(listedRows().map(node => node.getAttribute('data-entry-id')))
       .toEqual(['ui-settings-general', 'computer-use', 'plugin-inventory'])
 
-    // And the bundle-owned row says which bundle contributes it
     expect(row('ui-settings-general').getAttribute('data-owned-by')).toBe('dsh-web-app')
     expect(row('ui-settings-general').textContent).toContain(t('builtinOwnedBy', { name: 'dsh-web-app' }))
     expect(row('computer-use').getAttribute('data-owned-by')).toBeNull()
@@ -632,7 +598,6 @@ describe('builtin list scope', () => {
     await waitFor(() => { expect(under.calls).toEqual([{ entryId: 'computer-use', enabled: false }]) })
     await waitFor(() => { expect(under.reads()).toBe(readsBefore + 1) })
 
-    // And the wider scope is still the one being shown
     expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-builtin-scope')).toBe('all')
     expect(row('computer-use').getAttribute('data-write')).toBe('writable')
   })
@@ -747,13 +712,11 @@ describe('built-in list search and pagination', () => {
     fireEvent.click(firstButtons[1] as HTMLElement)
     await waitFor(() => { expect(listedEntryIds()).toEqual(MANY_ROWS.slice(20).map(row => row.entryId)) })
 
-    // Then only the render window moved, not the Loader or the manager
     expect(pagination().textContent).toContain(t('builtinPageInfo', { page: '2', pages: '2', count: '25' }))
     expect(pagination().querySelectorAll('button')[1]?.hasAttribute('disabled')).toBe(true)
     expect(under.reads()).toBe(readsBefore)
     expect(under.calls).toEqual([])
 
-    // And a search, then clearing it, returns through the first page rather than preserving a stale offset
     await search('global-03')
     expect(listedEntryIds()).toEqual(['global-03'])
     fireEvent.keyDown(searchInput(), { key: 'Escape' })
@@ -844,7 +807,6 @@ describe('agent preset compositions', () => {
   })
 })
 
-/** The official Plugins page's list view: the installed panel and its groups. */
 function pluginPage(): { page: HTMLElement; panel: HTMLElement; group: HTMLElement } {
   const page = document.createElement('section')
   page.setAttribute('data-plugin-panel', '')
@@ -858,7 +820,6 @@ function pluginPage(): { page: HTMLElement; panel: HTMLElement; group: HTMLEleme
   return { page, panel, group }
 }
 
-/** Mount options over one deployment. */
 function mountOptions(under: Deployment, subscribe?: (listener: () => void) => () => void) {
   return {
     props: () => ({ remote: under.remote, resolveText, t }),

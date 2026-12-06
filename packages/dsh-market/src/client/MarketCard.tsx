@@ -1,13 +1,3 @@
-/**
- * The market card: a first-level settings section that browses
- * dsh-market.com (skins / pets / community plugins), ranks entries by
- * device-backed likes, and offers one-click install — assets land in the
- * DSH home directories through the host gateway, while plugins go through the
- * official in-process plugin manager's remote face when the host publishes it
- * (the same call the official Plugins page makes), fall back to the family
- * pluginManager service otherwise, and hand management of an installed plugin
- * over to the official Plugins page instead of re-implementing it.
- */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import { marketTurnstileToken, TURNSTILE_ACTION_INSTALL } from './turnstile.ts'
@@ -52,18 +42,14 @@ import css from './market.module.css'
 
 const MARKET_ORIGIN = 'https://dsh-market.com'
 
-/** The configuration fields this card edits (the settings entry's own schema). */
 export interface MarketSettings {
-  /** Master switch for the market card. */
   enabled?: boolean
 }
 
-/** What the market card renders. */
 export interface MarketCardState extends CardShell {
   enabled: CardFieldState
 }
 
-/** The registration-side face the card's slot entry injects. */
 export interface MarketCardFace extends CardActions {
   hooks: {
     marketCard: SnapshotStore<MarketCardState>
@@ -75,12 +61,10 @@ export interface MarketCardFace extends CardActions {
   openExternal: (url: string) => void
 }
 
-/** Bridges the market config form onto the card's staged form. */
 export class MarketCardController {
   private readonly form: CardForm<MarketSettings>
   private readonly store: SnapshotStore<MarketCardState>
 
-  /** @param scope - the bound configuration form of the market card's settings entry. */
   constructor(scope: ConfigForm<MarketSettings>) {
     this.form = new CardForm(scope, [
       booleanField('enabled'),
@@ -103,7 +87,6 @@ export class MarketCardController {
     return { hooks: { marketCard: this.store }, openExternal, ...this.form.actions() }
   }
 
-  /** Release the form subscription; the slot disposer calls this on teardown. */
   dispose(): void {
     this.form.dispose()
   }
@@ -117,10 +100,8 @@ type Kind = 'skin' | 'pet' | 'plugin' | 'preset'
  */
 type PickKind = 'skin' | 'pet' | 'plugin'
 
-/** Store-card categories: the curated picks tab plus one tab per catalog kind. */
 type Tab = 'picks' | Kind
 
-/** One catalog record the store card hands to the Presets panel. */
 export interface WorkshopPresetRecord {
   id: string
   name?: string
@@ -134,9 +115,7 @@ export interface WorkshopPresetRecord {
   rank?: number
 }
 
-/** Marker key props of the Presets panel cell. */
 export interface WorkshopPanelKeyProps {
-  /** Marker field: key props are intentionally empty. */
   children?: never
 }
 
@@ -146,17 +125,11 @@ export interface WorkshopPanelKeyProps {
  * kind-specific state machine behind them.
  */
 export interface WorkshopPanelOwnerProps {
-  /** Catalog records for the panel's kind. */
   items?: readonly WorkshopPresetRecord[]
-  /** Catalog fetch state. */
   catalogState?: 'loading' | 'ready' | 'error'
-  /** Whether the loopback asset gateway answered. */
   gateway?: boolean
-  /** Install-event counts by asset id. */
   installs?: Record<string, number>
-  /** Download one asset into its DSH home directory. */
   install?: (id: string, force: boolean) => Promise<{ dest: string }>
-  /** Record a successful install with the market. */
   reportInstall?: (id: string) => Promise<number>
 }
 
@@ -188,7 +161,6 @@ interface MarketStats {
   installs?: Record<Kind, Record<string, number>>
 }
 
-/** One fixed 编辑推荐 reference, resolved against the loaded catalogs. */
 interface EditorPickRecord {
   kind?: string
   id?: string
@@ -197,7 +169,6 @@ interface EditorPickRecord {
 interface MarketData {
   items: Record<Kind, MarketRecord[]>
   stats: MarketStats
-  /** Curated picks, in the fixed editorial order published by the workshop. */
   picks?: EditorPickRecord[]
 }
 
@@ -208,7 +179,6 @@ const KIND_LABEL: Record<Kind, MarketKey> = {
   preset: 'tab.preset',
 }
 
-/** Tab order: the curated picks category leads the catalog kinds. */
 const TAB_ORDER: readonly Tab[] = ['picks', 'skin', 'pet', 'plugin', 'preset']
 const TAB_LABEL: Record<Tab, MarketKey> = { picks: 'tab.picks', ...KIND_LABEL }
 
@@ -225,7 +195,6 @@ function deviceFp(): string {
     try {
       window.localStorage.setItem(key, fp)
     } catch {
-      /* ephemeral for this tab */
     }
   }
   return fp
@@ -251,30 +220,22 @@ function formatCount(count: number): string {
   return String(count)
 }
 
-/** Props the renderer binds for the market card. */
 export type MarketCardProps =
   PropsLocale<'dsh-web-ui-market'>
   & InjectFace<MarketCardFace>
   & PropsRenderSlots<'dsh-workshop.panel'>
   & {
-    /** Remote data override (injected for tests). */
     remote?: MarketData | null
     /** Host gateway override; null forces the degraded copy-only UI (injected for tests). */
     gateway?: {
       install(kind: Kind, id: string, force: boolean): Promise<{ dest: string }>
       list(): Promise<{ skins: string[]; pets: string[]; presets: string[] }>
     } | null
-    /** Plugin-manager face override; undefined reads the bridged cordis service. */
     pluginManager?: PluginManagerService | null
-    /** Official remote plugin manager override; undefined reads the bridged remote face. */
     nativePluginManager?: NativePluginManagerService | null
-    /** Official Plugins page navigation override; undefined reads the bridged service. */
     pluginNavigation?: PluginNavigationService | null
-    /** Turnstile token override (injected for tests). */
     turnstileToken?: () => Promise<string>
-    /** Npm-downloads data override: a data object (injected for tests) or a loader. */
     npmDownloads?: Record<string, number> | (() => Promise<Record<string, number> | null>)
-    /** Install-event recorder override (injected for tests); returns the fresh count. */
     reportInstall?: (kind: Kind, id: string) => Promise<number>
     /**
      * Bulk install-event recorder override (injected for tests). One call
@@ -282,13 +243,9 @@ export type MarketCardProps =
      * per asset id.
      */
     reportInstallBatch?: (kind: Kind, ids: string[]) => Promise<Record<string, number>>
-    /** Market-origin base for test injection. */
     marketOrigin?: string
   }
 
-/**
- * Render the market card.
- */
 export function MarketCard(props: MarketCardProps): ReactNode {
   const { t, renderSlot } = props
   const state = props.useMarketCard((snapshot) => snapshot)
@@ -318,7 +275,6 @@ export function MarketCard(props: MarketCardProps): ReactNode {
   const [installAllArmed, setInstallAllArmed] = useState(false)
   const [installAll, setInstallAll] = useState<{ phase: 'idle' | 'checking' | 'running'; done: number; total: number; failed: number; reported: number; note: string } | null>(null)
 
-  // Remote data (test override or the live market site).
   useEffect(() => {
     if (props.remote !== undefined) {
       setData(props.remote)
@@ -421,7 +377,6 @@ export function MarketCard(props: MarketCardProps): ReactNode {
   }, [props.gateway])
   const gateway = props.gateway !== undefined ? props.gateway : (liveGateway ?? null)
 
-  // Plugin-manager face (optional) for the plugins tab.
   const bridge = useSyncExternalStore(subscribePluginManager, getPluginManagerSnapshot)
   const face = props.pluginManager !== undefined ? props.pluginManager : bridge.face
   const faceLoopback = face !== null && face.isLoopback
@@ -437,7 +392,7 @@ export function MarketCard(props: MarketCardProps): ReactNode {
     }
     let alive = true
     const refresh = (): void => {
-      void face.list().then((list) => { if (alive) setPluginList(list) }, () => { /* transient */ })
+      void face.list().then((list) => { if (alive) setPluginList(list) }, () => {  })
     }
     refresh()
     const unsubscribe = face.onChange(refresh)
@@ -546,7 +501,7 @@ export function MarketCard(props: MarketCardProps): ReactNode {
             installs: { ...(prev.stats.installs ?? { skin: {}, pet: {}, plugin: {}, preset: {} }), [kind]: { ...prev.stats.installs?.[kind], [id]: count } },
           },
         } : prev)
-      }).catch(() => { /* non-fatal */ })
+      }).catch(() => {  })
       if (kind === 'skin') {
         try {
           await fetch('api/skin-center/v2/active', {
@@ -622,7 +577,6 @@ export function MarketCard(props: MarketCardProps): ReactNode {
     try {
       setInstalled(await gateway.list())
     } catch { /* the per-asset callouts already carry the outcome */ }
-    // One aggregated report for the whole run.
     let reported = 0
     if (landed.length > 0) {
       try {
@@ -685,7 +639,7 @@ export function MarketCard(props: MarketCardProps): ReactNode {
             installs: { ...(prev.stats.installs ?? { skin: {}, pet: {}, plugin: {}, preset: {} }), plugin: { ...prev.stats.installs?.plugin, [id]: count } },
           },
         } : prev)
-      }).catch(() => { /* non-fatal */ })
+      }).catch(() => {  })
     }).catch((reason: unknown) => {
       setPluginErrors((prev) => ({ ...prev, [id]: t('installFailed', { reason: messageOf(reason) }) }))
     }).finally(() => setInstalling(null))
@@ -1108,7 +1062,6 @@ export function MarketCard(props: MarketCardProps): ReactNode {
   )
 }
 
-/** The section wrapper the slot renderer mounts. */
 export type MarketSectionProps = ComponentProps<typeof MarketCard>
 export function MarketSection(props: ComponentProps<typeof MarketCard>): ReactNode {
   return <div data-dsh-plugin="dsh-web-ui-market" data-dsh-part="panel"><MarketCard {...props} /></div>

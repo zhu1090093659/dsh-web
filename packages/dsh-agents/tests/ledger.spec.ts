@@ -1,7 +1,3 @@
-/**
- * Owns the ledger guarantees: atomic writes, the single-owner lock, and the
- * fail-closed rule that never destroys a user's definitions.
- */
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

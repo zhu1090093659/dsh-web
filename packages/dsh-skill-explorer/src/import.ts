@@ -32,34 +32,20 @@ import { inflateRawSync } from 'node:zlib'
 import { isSkillName, rankOf, type SkillEntry } from './collect.ts'
 import { parseFrontmatter } from './frontmatter.ts'
 
-/** Hard bounds on one import, so a hostile archive cannot exhaust the host. */
 export const IMPORT_LIMITS = {
-  /** Largest archive the route accepts (a base64 body is larger on the wire). */
   archiveBytes: 4 * 1024 * 1024,
-  /** Most entries one archive may carry. */
   entries: 512,
-  /** Largest one imported SKILL.md (the same cap the create/edit routes use). */
   skillBytes: 64 * 1024,
-  /** Largest total uncompressed skill text one import may produce. */
   totalBytes: 4 * 1024 * 1024,
 } as const
 
-/**
- * A failure caused by what the request supplied (a malformed archive, an
- * unreadable source directory), never by the host. The route maps it to 400 so
- * the user reads an actionable message instead of a generic server error.
- */
 export class ImportRequestError extends Error {}
 
-/** One source file found at an import source, before validation. */
 export interface RawCandidate {
-  /** Archive entry path or absolute file path, reported back to the user. */
   origin: string
-  /** The SKILL.md text, verbatim. */
   content: string
 }
 
-/** Why a candidate was not imported. */
 export type ImportSkipReason =
   | 'invalid-frontmatter'
   | 'invalid-name'
@@ -68,51 +54,37 @@ export type ImportSkipReason =
   | 'exists'
   | 'shadowed'
 
-/** The result for one candidate. */
 export interface ImportOutcome {
-  /** The skill name, or the origin when no valid name was found. */
   name: string
-  /** Where the candidate was read from. */
   origin: string
   status: 'imported' | 'skipped'
-  /** Why it was skipped (absent when imported). */
   reason?: ImportSkipReason
-  /** The written SKILL.md path (imported only). */
   path?: string
 }
 
-/** A validated candidate ready to be written. */
 export interface ImportCandidate {
   name: string
   content: string
   origin: string
 }
 
-/** One candidate's fate before any file is written. */
 export interface ImportPlanItem {
   candidate: ImportCandidate
   decision: 'import' | 'skip'
   reason?: ImportSkipReason
 }
 
-/** The import result the route returns. */
 export interface ImportReport {
-  /** The source level the files were written into. */
   level: string
-  /** Per-candidate outcomes, in source order. */
   outcomes: ImportOutcome[]
-  /** How many files were created. */
   imported: number
-  /** How many candidates were skipped. */
   skipped: number
 }
 
-/** The source of an import: a host directory, or an archive the browser sent. */
 export type ImportSource =
   | { kind: 'directory'; path: string }
   | { kind: 'archive'; data: Buffer }
 
-/** One decoded archive entry. */
 export interface ArchiveEntry {
   path: string
   data: Buffer
@@ -126,10 +98,8 @@ const ZIP64_MARKER = 0xffffffff
 const EOCD_SIZE = 22
 const MAX_COMMENT = 0xffff
 
-/** The central-directory file name of a skill instruction file. */
 const SKILL_FILE = 'skill.md'
 
-/** Find the end-of-central-directory record, scanning back over the comment. */
 function findEndOfCentralDirectory(archive: Buffer): number {
   const last = archive.length - EOCD_SIZE
   if (last < 0) return -1
@@ -155,16 +125,6 @@ function safeEntryPath(name: string): string | undefined {
   return normalized
 }
 
-/**
- * Decode a zip archive into its file entries (stored and deflate methods).
- *
- * Only what a skills archive uses is supported; zip64, encrypted entries and
- * unknown compression methods are rejected with a message naming the problem,
- * so an unsupported archive fails loudly instead of importing half of itself.
- * @param archive - the raw archive bytes.
- * @returns every file entry, directories excluded.
- * @throws when the archive is malformed or uses an unsupported feature.
- */
 export function readZipEntries(archive: Buffer): ArchiveEntry[] {
   if (archive.length < EOCD_SIZE) throw new ImportRequestError('not a zip archive: too short')
   const eocd = findEndOfCentralDirectory(archive)
@@ -245,14 +205,6 @@ export function readZipEntries(archive: Buffer): ArchiveEntry[] {
   return entries
 }
 
-/**
- * Pull the SKILL.md candidates out of decoded archive entries. Nested layouts
- * (`<skill>/SKILL.md` at any depth, so a zipped folder of skills works) are
- * accepted; every other file in the archive is ignored rather than reported,
- * because an archive routinely carries READMEs and assets beside the skills.
- * @param entries - decoded archive entries.
- * @returns one candidate per SKILL.md, in archive order.
- */
 export function candidatesFromArchive(entries: readonly ArchiveEntry[]): RawCandidate[] {
   const candidates: RawCandidate[] = []
   for (const entry of entries) {
@@ -298,15 +250,6 @@ export async function candidatesFromDirectory(dir: string): Promise<RawCandidate
   return candidates
 }
 
-/**
- * Validate one raw candidate the way the official provider accepts a skill:
- * the frontmatter must declare a non-empty description and a name inside the
- * official grammar. The skill's identity is the *frontmatter* name — that is
- * the name the registry loads and the model receives, so the imported
- * directory is named after it rather than after the source folder.
- * @param raw - the candidate text and where it came from.
- * @returns the validated candidate, or the reason it cannot be imported.
- */
 export function parseCandidate(raw: RawCandidate): { candidate?: ImportCandidate; name: string; reason?: ImportSkipReason } {
   if (Buffer.byteLength(raw.content, 'utf8') > IMPORT_LIMITS.skillBytes) {
     return { name: basename(dirname(raw.origin)), reason: 'too-large' }
@@ -321,20 +264,6 @@ export function parseCandidate(raw: RawCandidate): { candidate?: ImportCandidate
   return { name: declared, candidate: { name: declared, content: raw.content, origin: raw.origin } }
 }
 
-/**
- * Decide every candidate's fate before writing anything, so a conflict or a
- * duplicate cannot leave a half-applied import behind.
- *
- * Conflicts use the official source rank: a same-name skill at a *stronger*
- * source outranks the target root and the imported file would never be the
- * one the model receives (skipped as shadowed); a same-name skill at the
- * *same* source means the name is already taken in that root (skipped as
- * existing); a weaker source is shadowed by the import, so it is written.
- * @param candidates - validated candidates in source order.
- * @param existing - the skills a fresh collection just found.
- * @param targetLevel - the source level the import writes into.
- * @returns one plan item per candidate, in source order.
- */
 export function planImport(
   candidates: readonly ImportCandidate[],
   existing: readonly SkillEntry[],
@@ -367,15 +296,6 @@ export function planImport(
   return plan
 }
 
-/**
- * Write the planned candidates into one skill root. Every write is a new file:
- * an existing SKILL.md is never overwritten, and a failure after the first
- * file leaves the earlier imports in place (each one is individually valid and
- * the panel simply lists them — the report says which succeeded).
- * @param plan - the plan from planImport.
- * @param baseDir - the target skill root.
- * @returns one outcome per plan item, in plan order.
- */
 export async function executeImport(plan: readonly ImportPlanItem[], baseDir: string): Promise<ImportOutcome[]> {
   const outcomes: ImportOutcome[] = []
   for (const item of plan) {
@@ -390,10 +310,7 @@ export async function executeImport(plan: readonly ImportPlanItem[], baseDir: st
       outcomes.push({ name: candidate.name, origin: candidate.origin, status: 'skipped', reason: 'exists' })
       continue
     }
-    // The name is a validated kebab-case skill name, so this can only ever
-    // create one directory directly under the target root. The write itself
     // uses O_EXCL ('wx'), so two concurrent imports of the same name cannot
-    // both win even if both pass the existsSync check above.
     await mkdir(targetDir, { recursive: true })
     await writeFile(target, candidate.content, { encoding: 'utf8', flag: 'wx' })
     outcomes.push({ name: candidate.name, origin: candidate.origin, status: 'imported', path: target })
@@ -401,30 +318,17 @@ export async function executeImport(plan: readonly ImportPlanItem[], baseDir: st
   return outcomes
 }
 
-/** Arguments for one import run. */
 export interface ImportRequest {
-  /** Target skill root (already resolved from the root choice by the route). */
   baseDir: string
-  /** Source level the root writes into ('user-dsh' or 'project-dsh'). */
   targetLevel: string
-  /** Where the candidates come from. */
   source: ImportSource
-  /** The skills a fresh collection found, for the conflict rule. */
   existing: readonly SkillEntry[]
 }
 
-/**
- * Run one import: extract, validate, plan, then write.
- * @param request - the resolved target root, source and current catalog.
- * @returns per-candidate outcomes plus the counts.
- */
 export async function importSkills(request: ImportRequest): Promise<ImportReport> {
   const raw = request.source.kind === 'archive'
     ? candidatesFromArchive(readZipEntries(request.source.data))
     : await candidatesFromDirectory(request.source.path)
-  // Validate in source order first; the report then walks the same order, and
-  // planImport preserves the relative order of the survivors, so outcome N
-  // always describes candidate N as the user listed them.
   const parsed = raw.map(item => ({ item, result: parseCandidate(item) }))
   const valid = parsed.flatMap(entry => entry.result.candidate === undefined ? [] : [entry.result.candidate])
   const plan = planImport(valid, request.existing, request.targetLevel)

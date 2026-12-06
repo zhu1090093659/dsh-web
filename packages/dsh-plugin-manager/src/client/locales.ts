@@ -1,16 +1,3 @@
-/**
- * Locale dictionaries for the plugin-manager's official-page patch. The zh
- * dictionary is the key source; the en dictionary mirrors the exact key set.
- *
- * The key set covers only what this package renders: the check-for-updates
- * block on a bundle's page in the official Plugins panel, and the list-level
- * update toolbar mounted beside that panel's "Installed" heading.
- * The former tab's keys (inventory, conflicts, repair seeds, safe mode,
- * aggregate children) left with that tab.
- * @module @linxin666/dsh-client-ui-plugin-manager/client
- */
-
-/** Simplified Chinese copy (the key-set source of truth). */
 const STATIC_ZH = {
   'updateSection': '更新',
   'checkUpdates': '检查更新',
@@ -97,7 +84,6 @@ const STATIC_ZH = {
   'localOnlyBody': '为了保护主机配置，插件管理只能从本机打开。'
 } satisfies Record<string, string>
 
-/** English copy, checked complete against the zh key set. */
 const STATIC_EN = {
   'updateSection': 'Update',
   'checkUpdates': 'Check for updates',

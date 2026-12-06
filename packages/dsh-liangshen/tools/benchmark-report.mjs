@@ -1,24 +1,10 @@
-/**
- * Aggregate live benchmark run records into a comparison report.
- *
- * The runner writes one JSON record per session plus a suite index. This module
- * turns those records into per-group statistics, paired per-task comparisons with
- * confidence intervals, and a Markdown summary. It keeps the outcome measures
- * separate from trajectory-style measurements: language-style counters stay with
- * tools/analyze-session.mjs.
- *
- * Usage:
- *   node tools/benchmark-report.mjs <results-dir> [--baseline B]
- */
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-/** Presentational order of the candidate matrix. */
 export const GROUP_ORDER = ['B', 'P', 'N', 'M']
 
-/** Two-sided 95% t critical values for small samples; the normal limit past 30 df. */
 const T95 = {
   1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306,
   9: 2.262, 10: 2.228, 11: 2.201, 12: 2.179, 13: 2.16, 14: 2.145, 15: 2.131,
@@ -27,7 +13,6 @@ const T95 = {
   30: 2.042,
 }
 
-/** Wilson score interval for a binomial success rate. */
 export function wilsonInterval(successes, total, z = 1.96) {
   if (!Number.isFinite(total) || total <= 0) return null
   const p = successes / total
@@ -37,13 +22,11 @@ export function wilsonInterval(successes, total, z = 1.96) {
   return { low: Math.max(0, centre - spread), high: Math.min(1, centre + spread) }
 }
 
-/** Mean of a numeric sample with a two-sided confidence interval. */
 export function meanConfidenceInterval(values, confidence = 0.95) {
   const clean = values.filter((value) => typeof value === 'number' && Number.isFinite(value))
   if (clean.length === 0) return null
   const mean = clean.reduce((total, value) => total + value, 0) / clean.length
-  // One observation cannot estimate spread: report the point estimate and leave
-  // the interval unestimable rather than manufacturing a zero-width one.
+  // One observation cannot estimate spread; leave the interval undefined.
   if (clean.length === 1) return { mean, low: null, high: null, n: 1, sd: null }
   const variance = clean.reduce((total, value) => total + (value - mean) ** 2, 0) / (clean.length - 1)
   const sd = Math.sqrt(variance)
@@ -53,11 +36,8 @@ export function meanConfidenceInterval(values, confidence = 0.95) {
 }
 
 /**
- * A run that produced no gradeable model attempt: the session log carries no
- * request, or nothing graded it. These stay out of every success-rate
- * denominator. A task timeout is NOT an infrastructure failure: the model ran
- * and did not finish, so it counts as a task failure and is reported as a
- * timeout separately.
+ * A task timeout is a model failure; a run with no gradeable attempt is
+ * infrastructure failure and stays out of success-rate denominators.
  */
 export function isInfrastructureFailure(run) {
   return (run?.requests?.length ?? 0) === 0
@@ -69,11 +49,7 @@ function sumOf(entries, pick) {
   return entries.reduce((total, entry) => total + (pick(entry) ?? 0), 0)
 }
 
-/**
- * A sum over the records that actually carry the field. A directory written by an
- * older runner carries no such field at all, and reporting 0 for it would read as
- * a measured zero (no research calls, no model mistakes) rather than as unmeasured.
- */
+/** Missing fields stay unmeasured; reporting zero would fabricate a measurement. */
 function sumIfPresent(entries, pick) {
   const present = entries.map(pick).filter((value) => typeof value === 'number' && Number.isFinite(value))
   return present.length === 0 ? null : present.reduce((total, value) => total + value, 0)
@@ -88,13 +64,6 @@ function costOf(entries) {
   return priced === 0 ? null : total
 }
 
-/**
- * Per-group means of the behavioural numbers a probe task reports. These are
- * not outcome measures: a probe passes or fails on its oracle, and these
- * numbers say which habit produced that outcome. They are kept apart from the
- * success rate on purpose, because the whole point of a probe is that the two
- * can disagree.
- */
 export function aggregateBehaviour(entries) {
   const sums = new Map()
   const counts = new Map()
@@ -112,7 +81,6 @@ export function aggregateBehaviour(entries) {
   return out
 }
 
-/** Per-group descriptive statistics over the raw run records. */
 export function aggregateGroups(runs) {
   const byGroup = new Map()
   for (const run of runs) {
@@ -140,8 +108,6 @@ export function aggregateGroups(runs) {
       durationMs: sumOf(entries, (run) => run.durationMs),
       toolCalls: sumOf(entries, (run) => run.toolCalls),
       toolErrors: sumOf(entries, (run) => run.toolErrors),
-      // Transport failures are the subset of tool errors the workspace caused by
-      // being unable to reach a host; only the remainder is the model's own.
       modelToolErrors: sumIfPresent(entries, (run) => run.modelToolErrors),
       transportFailures: sumIfPresent(entries, (run) => run.transportFailures),
       researchCalls: sumIfPresent(entries, (run) => run.researchCalls),
@@ -157,11 +123,6 @@ export function aggregateGroups(runs) {
   return groups
 }
 
-/**
- * Paired per-task comparison of two groups: the paired unit is the task, and each
- * task contributes the difference between the two groups' pass rates over the
- * repetitions actually run.
- */
 export function pairedComparison(runs, baselineGroup, candidateGroup) {
   const taskIds = [...new Set(runs.map((run) => run?.taskId).filter((id) => typeof id === 'string'))].sort()
   const perTask = []
@@ -190,17 +151,16 @@ export function pairedComparison(runs, baselineGroup, candidateGroup) {
     candidate: candidateGroup,
     tasks: perTask.length,
     pairedMeanDelta: interval?.mean ?? null,
-    // A difference of two rates cannot leave [-1, 1]; a tiny sample's t interval can.
+    // Clamp the t interval to the valid rate-difference range.
     low: estimable ? Math.max(-1, interval.low) : null,
     high: estimable ? Math.min(1, interval.high) : null,
     sd: interval?.sd ?? null,
-    // Fewer than two paired tasks cannot support an interval at all.
+    // Fewer than two paired tasks cannot support an interval.
     insufficientEvidence: perTask.length < 2,
     perTask,
   }
 }
 
-/** The comparisons the improvement plan asks for, in attribution order. */
 export function plannedComparisons(runs, baselineGroup = 'B') {
   const present = new Set(runs.map((run) => run.variant))
   const comparisons = []
@@ -210,11 +170,7 @@ export function plannedComparisons(runs, baselineGroup = 'B') {
   return comparisons
 }
 
-/**
- * The run-record file names a report may read. A suite index records exactly the
- * files it wrote, so a reused results directory does not silently mix a previous
- * run's records into this one; without an index the directory is scanned.
- */
+/** Read only suite-index records so reused directories cannot mix baselines. */
 export function runFileNames(dir, suite) {
   if (Array.isArray(suite?.runs)) {
     const names = suite.runs
@@ -225,7 +181,6 @@ export function runFileNames(dir, suite) {
   return readdirSync(dir).filter((name) => name.startsWith('live-') && name.endsWith('.json')).sort()
 }
 
-/** Read the named run records from one directory. */
 export function loadRuns(dir, names) {
   const files = names ?? runFileNames(dir, undefined)
   const runs = []
@@ -237,7 +192,6 @@ export function loadRuns(dir, names) {
   return runs
 }
 
-/** The facts that make two runs comparable; a mismatch invalidates the report. */
 export function baselineIdentity(baseline) {
   return JSON.stringify({
     commit: baseline?.repository?.commit ?? null,
@@ -248,11 +202,6 @@ export function baselineIdentity(baseline) {
   })
 }
 
-/**
- * Assemble the full report object from a results directory. Only the suite index
- * own records are read when an index exists, and a record whose baseline does not
- * match the index baseline is rejected instead of being averaged in.
- */
 export function buildReport(dir, baselineGroup = 'B') {
   const suitePath = join(dir, 'suite.json')
   const suite = existsSync(suitePath) ? JSON.parse(readFileSync(suitePath, 'utf8')) : null
@@ -288,7 +237,6 @@ function signed(value) {
   return (value >= 0 ? '+' : '') + (value * 100).toFixed(1) + 'pp'
 }
 
-/** Human-readable Markdown summary of one report object. */
 export function renderMarkdown(report) {
   const lines = []
   lines.push('# LiangShen V4.1 Flash comparison report')

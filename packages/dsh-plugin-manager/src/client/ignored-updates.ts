@@ -1,8 +1,6 @@
-/** Browser-local exact-version update ignore rules (issue #2078). */
 import type { PluginUpdateItem } from '../core/protocol.ts'
 import { withIgnoredUpdate, withoutIgnoredUpdate, type IgnoredPluginUpdate } from '../core/updates.ts'
 
-/** localStorage key for the versioned ignore-list document. */
 export const IGNORED_UPDATES_STORAGE_KEY = 'dsh.plugin-manager.ignored-updates.v1'
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
@@ -15,7 +13,6 @@ function browserStorage(): StorageLike | undefined {
   }
 }
 
-/** Read valid unique rules; malformed or unavailable storage yields an empty list. */
 export function loadIgnoredUpdates(storage: StorageLike | undefined = browserStorage()): IgnoredPluginUpdate[] {
   if (storage === undefined) return []
   try {
@@ -38,23 +35,20 @@ export function loadIgnoredUpdates(storage: StorageLike | undefined = browserSto
   }
 }
 
-/** Persist the list when storage permits; the in-memory answer remains usable either way. */
 export function saveIgnoredUpdates(ignored: readonly IgnoredPluginUpdate[], storage: StorageLike | undefined = browserStorage()): void {
   try {
     storage?.setItem(IGNORED_UPDATES_STORAGE_KEY, JSON.stringify(ignored))
   } catch {
-    // Private-mode and quota failures degrade the rule to this page session.
+    // Storage failures leave the in-memory rule usable for this page session.
   }
 }
 
-/** Ignore one exact offer and persist the resulting independent list. */
 export function rememberIgnoredUpdate(current: readonly IgnoredPluginUpdate[], item: PluginUpdateItem): IgnoredPluginUpdate[] {
   const next = withIgnoredUpdate(current, item)
   saveIgnoredUpdates(next)
   return next
 }
 
-/** Restore one exact offer and persist the resulting independent list. */
 export function forgetIgnoredUpdate(current: readonly IgnoredPluginUpdate[], item: PluginUpdateItem): IgnoredPluginUpdate[] {
   const next = withoutIgnoredUpdate(current, item)
   saveIgnoredUpdates(next)

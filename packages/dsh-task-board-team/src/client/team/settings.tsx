@@ -1,27 +1,6 @@
 /**
- * The team configuration block inside the board's own settings card.
- *
- * It renders what the Host published (hub URL, team id, hostname, whether a Host
- * Token is configured, the live connection state and which optional board
- * capabilities this deployment really serves) and it writes through the board's
- * same-origin action channel, which is the only channel a provider has. A token
- * value travels exactly once, from this input to the Host, and is never read
- * back: the field always renders empty and the status line says whether one is
- * stored.
- *
- * The block is one nested settings card of the board's topic list, exactly like
- * the sibling provider sections: the family card chrome supplies the border, the
- * header, the body insets and the hairline between rows, so this module owns only
- * the rows themselves. Its rows use the shared field grid (label and hint on the
- * left, the control at the trailing edge) instead of a hand-rolled flex row, so a
- * label is never squeezed into a character-per-line column by the control beside
- * it.
- *
- * The block stays reachable while the extension is switched off, because it is
- * where the switch is turned back on; it only reports that fact instead of
- * pretending the forms still apply.
- *
- * @module dsh-task-board-team/client/team/settings
+ * The token travels only from this input to the Host and is never read back.
+ * Keep the block mounted while disabled because it owns the re-enable switch.
  */
 import { useState, type ReactElement } from 'react'
 import type { CardShell } from '../settings-form.ts'
@@ -34,7 +13,6 @@ import { t, type TeamKey } from '../locales.ts'
 import { useTeamSummary } from './summary.ts'
 import styles from './team.module.css'
 
-/** What the published summary carries about the configuration itself. */
 interface PublishedConfiguration {
   hubUrl?: string
   teamId?: string
@@ -43,13 +21,6 @@ interface PublishedConfiguration {
   questionWaitMinutes?: number
 }
 
-/**
- * The card state this block reports: the chrome asks for the family shape, and
- * this block answers every field immediately through its own action channel, so
- * there is never a pending draft or an invalid one.
- * @param failed - whether the last write was refused.
- * @returns the shell the card renders.
- */
 function shellOf(failed: boolean): CardShell {
   return {
     available: true,
@@ -62,11 +33,6 @@ function shellOf(failed: boolean): CardShell {
   }
 }
 
-/**
- * Read the configuration half of one summary.
- * @param summary - the published summary, or undefined.
- * @returns the configuration fields the card renders.
- */
 export function readConfiguration(summary: TeamExtensionSummary | undefined): PublishedConfiguration {
   const configuration = summary?.configuration
   if (configuration === undefined) return {}
@@ -79,13 +45,6 @@ export function readConfiguration(summary: TeamExtensionSummary | undefined): Pu
   }
 }
 
-/**
- * Dispatch one action of this extension.
- * @param dispatch - the board's action dispatcher.
- * @param action - provider-owned action name.
- * @param payload - opaque payload.
- * @returns whether the board accepted the action.
- */
 async function send(
   dispatch: TaskBoardExtensionDispatch,
   action: string,
@@ -102,7 +61,6 @@ async function send(
   }
 }
 
-/** A label with its control at the row's trailing edge. */
 function ValueRow({ label, value }: { label: string; value: string }): ReactElement {
   return (
     <div className={card.field}>
@@ -112,7 +70,6 @@ function ValueRow({ label, value }: { label: string; value: string }): ReactElem
   )
 }
 
-/** A label with a text input: the hint sits under the label, the field at the trailing edge. */
 function TextRow(props: {
   id: string
   label: string
@@ -140,10 +97,6 @@ function TextRow(props: {
   )
 }
 
-/**
- * One capability line of the settings block: the name, whether this deployment
- * serves it, and what a reader can do when it does not.
- */
 function Capability({ label, available, missing }: { label: string; available: boolean; missing: string }): ReactElement {
   return (
     <div className={card.field} data-dsh-part="team-capability">
@@ -156,14 +109,6 @@ function Capability({ label, available, missing }: { label: string; available: b
   )
 }
 
-/**
- * The body of the settings card: the configuration form and what the Host
- * reports about it. It is its own component so the card can own the disclosure
- * and the write report while this half owns the drafts.
- * @param props - the board's action dispatcher, plus the write report the card
- *   renders in its footer.
- * @returns the card body.
- */
 export function TeamSettingsBody({ dispatch, onSaved }: {
   dispatch: TaskBoardSettingsSectionProps['dispatch']
   onSaved: (accepted: boolean) => void
@@ -316,17 +261,7 @@ export function TeamSettingsBody({ dispatch, onSaved }: {
   )
 }
 
-/**
- * The settings block: one topic of the board's own settings card.
- *
- * Closed on arrival like the sibling provider card — the settings page opens as
- * a topic list, and this topic is one of them. The body is read only by a reader
- * who opens it, and its rows are written through the board's action channel, so
- * the card holds no staged draft: save and discard are the no-ops of an
- * always-committed form, and the footer reports a refused write.
- * @param props - the board's settings seat props.
- * @returns the block.
- */
+/** Keep the topic closed by default and always committed because writes use the board action channel directly. */
 export function TeamSettingsSection({ dispatch }: TaskBoardSettingsSectionProps): ReactElement {
   const [saved, setSaved] = useState<boolean | undefined>(undefined)
   return (
@@ -334,8 +269,6 @@ export function TeamSettingsSection({ dispatch }: TaskBoardSettingsSectionProps)
       t={t}
       titleKey="section.title"
       descriptionKey="section.description"
-      // One topic inside the board's own settings card, so it takes the same
-      // compact chrome its sibling provider and topic cards use.
       density="nested"
       defaultOpen={false}
       state={shellOf(saved === false)}

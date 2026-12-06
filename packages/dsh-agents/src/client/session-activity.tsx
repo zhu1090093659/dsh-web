@@ -1,11 +1,3 @@
-/**
- * Session island activity source for `dsh-agents`.
- *
- * Mirrors squad/member run records returned through the wrapped
- * {@link AgentsTransport} and cross-checks live `sessions.list` running flags
- * so Lead and member Sessions surface active squad runs in the official
- * `sessionActivities` capsule without polling loops.
- */
 import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RunRecord } from '../protocol.ts'
@@ -13,13 +5,10 @@ import type { AgentsTransport } from './host-api.ts'
 import { t } from './locales.ts'
 import { sessionListFace, type SessionListFace } from './team-source.ts'
 
-/** Stable source id shared with `conversation.session.panel.activity.icon`. */
 export const AGENTS_ACTIVITY_ID = 'dsh-agents'
 
-/** Official `SessionActivityStatus` subset reported to `sessionActivities`. */
 export type AgentsActivityStatus = 'queued' | 'running' | 'stopping' | 'done' | 'failed' | 'inactive'
 
-/** One reported activity unit matching `@deepseek-ai/dsh-client-ui-session-panel`. */
 export interface AgentsSessionActivity {
   readonly id: string
   readonly status: AgentsActivityStatus
@@ -53,10 +42,6 @@ function sameActivities(
     && left.every((item, index) => item.id === right[index]?.id && item.status === right[index]?.status)
 }
 
-/**
- * Derive the activity list belonging to one Session from known squad/member runs
- * and optional live `sessions.list` summaries.
- */
 export function squadActivitiesForSession(
   runs: readonly RunRecord[],
   sessionId: string,
@@ -85,7 +70,6 @@ export function squadActivitiesForSession(
   return activities.length === 0 ? EMPTY_ACTIVITIES : activities
 }
 
-/** Shared run mirror updated by transport calls and primed once on first subscription. */
 export interface SquadRunMirror {
   getRuns(): readonly RunRecord[]
   setRuns(runs: readonly RunRecord[]): void
@@ -96,7 +80,6 @@ export interface SquadRunMirror {
   ensurePrimed(load: () => Promise<readonly RunRecord[]>): void
 }
 
-/** Create one per-plugin-instance mirror of squad/member runs. */
 export function createSquadRunMirror(): SquadRunMirror {
   let runs: readonly RunRecord[] = []
   let primed = false
@@ -174,10 +157,6 @@ export function createSquadRunMirror(): SquadRunMirror {
   }
 }
 
-/**
- * Wrap an {@link AgentsTransport} so normal page reads and launches feed the
- * shared {@link SquadRunMirror} with zero extra HTTP requests.
- */
 export function observeAgentsTransport(transport: AgentsTransport, mirror: SquadRunMirror): AgentsTransport {
   return {
     ...transport,
@@ -199,7 +178,6 @@ export function observeAgentsTransport(transport: AgentsTransport, mirror: Squad
   }
 }
 
-/** 16px squads glyph rendered in the Session island header toggle. */
 export function AgentsActivityIcon(): ReactNode {
   return createElement(
     'svg',
@@ -221,10 +199,6 @@ export function AgentsActivityIcon(): ReactNode {
   )
 }
 
-/**
- * Register the optional `sessionActivities` source and matching island icon.
- * Returns a disposer releasing all registrations and live bridges.
- */
 export function registerAgentsSessionActivity(
   ctx: ClientContext,
   mirror: SquadRunMirror,

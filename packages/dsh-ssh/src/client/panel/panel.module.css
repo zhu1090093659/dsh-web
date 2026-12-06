@@ -1,15 +1,15 @@
-/**
- * dsh-ssh panel styles. Scoped by the plugin's own data attributes so nothing
- * leaks into the rest of the GUI; colors ride the dsh --dsw-* tokens so the
- * panel follows the active theme (light/dark and skins).
- *
- * The panel is a native main-slot page: the shell renders it only while this
- * panel is selected, so this file carries no visibility rule and no rule over
- * the conversation column, and the sidebar row is the shell's own panel row,
- * so there is no injected entry row to style either.
- */
 
-/* --- panel frame -------------------------------------------------------------- */
+
+
+
+
+
+
+
+
+
+
+
 
 .view {
   height: 100%;
@@ -52,7 +52,7 @@
   gap: 4px;
 }
 
-/* --- tab bar ------------------------------------------------------------------ */
+
 
 .tabBar {
   display: flex;
@@ -92,8 +92,7 @@
   overflow: hidden;
 }
 
-/* Scrollable tab body (transfer / tunnels); hosts and cluster use fillBody so
-   their toolbars stay put while the table scrolls internally. */
+/* Keep transfer and tunnel toolbars fixed while their tables scroll internally. */
 .tabBody {
   display: flex;
   flex-direction: column;
@@ -112,7 +111,7 @@
   overflow: hidden;
 }
 
-/* --- toolbar / controls ------------------------------------------------------- */
+
 
 .toolbar {
   display: flex;
@@ -165,7 +164,7 @@
   outline: none;
 }
 
-/* --- host groups (#379) ------------------------------------------------------- */
+
 
 .groupSection + .groupSection {
   border-top: 1px solid var(--dsw-alias-border-l1);
@@ -230,7 +229,7 @@
   flex: none;
 }
 
-/* --- tables ------------------------------------------------------------------- */
+
 
 .tableWrap {
   flex: 1;
@@ -304,7 +303,7 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-/* --- badges ------------------------------------------------------------------- */
+
 
 .badge {
   display: inline-block;
@@ -359,7 +358,7 @@
   border-color: var(--dsw-alias-state-warn-primary);
 }
 
-/* --- buttons ------------------------------------------------------------------ */
+
 
 .primaryButton {
   padding: 6px 14px;
@@ -445,7 +444,7 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-/* --- spinner / banners / states ------------------------------------------------ */
+
 
 .spinner {
   display: inline-block;
@@ -473,7 +472,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Import skip detail: what an import left out and why (#1448). */
+
 .importSkips {
   list-style: none;
   margin: 6px 0 0;
@@ -523,7 +522,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* --- modal (host form) -------------------------------------------------------- */
+
 
 .modalBackdrop {
   position: fixed;
@@ -631,7 +630,7 @@
   cursor: pointer;
 }
 
-/* --- terminal ----------------------------------------------------------------- */
+
 
 .termBody {
   display: flex;
@@ -642,9 +641,7 @@
   overflow: hidden;
 }
 
-/* Terminal tab strip (issue #1950): one row of host PTY sessions above the
-   toolbar. It scrolls sideways instead of wrapping so the controls above the
-   terminal never move as tabs accumulate. */
+/* Scroll tabs sideways so accumulating sessions never move the terminal controls. */
 .termTabs {
   display: flex;
   align-items: stretch;
@@ -756,9 +753,7 @@
 
 .termContainer {
   position: absolute;
-  /* Inset offsets, not padding: FitAddon measures this element's height as
-     the drawable area, so padding here would be measured as terminal space
-     and clip the bottom line under a global border-box reset. */
+  /* FitAddon measures this box as drawable terminal space; padding would clip the bottom line. */
   inset: 8px 10px;
 }
 
@@ -776,7 +771,7 @@
   background: var(--dsw-alias-bg-base);
 }
 
-/* --- transfer ----------------------------------------------------------------- */
+
 
 .hiddenFile {
   display: none;
@@ -891,7 +886,7 @@
   transition: width 120ms linear;
 }
 
-/* --- tunnels ------------------------------------------------------------------ */
+
 
 .tunnelList {
   display: flex;
@@ -943,7 +938,7 @@
   flex: none;
 }
 
-/* --- cluster ------------------------------------------------------------------ */
+
 
 .clusterForm {
   display: flex;

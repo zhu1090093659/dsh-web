@@ -1,9 +1,6 @@
 /**
- * 局域网转发器 -> 入站闸门 -> webServer 这一段。
- *
- * 转发器的上游是闸门时，公网侧能看见的东西只剩一条路径：不是 /ios/v1 的请求在
- * 闸门这一跳就被 404，webServer 一个连接都不会收到；只有 /ios/v1 的升级能穿过去，
- * 而且它的 Host 被改写成闸门自己拨的那个回环权威。真实 socket，不用桩。
+ * Real sockets pin the public boundary: only /ios/v1 upgrades cross the gate,
+ * and the gate rewrites Host to its loopback authority.
  */
 import { createServer, type IncomingMessage } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
@@ -12,24 +9,18 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { INGRESS_NOT_FOUND_BODY, createIngressGate } from '../src/host/ingress-gate.ts'
 import { LanForwarder } from '../src/host/lan-forward.ts'
 
-/** 每个用例打开的东西，按开起来的反序拆掉。 */
 const cleanups: (() => Promise<void> | void)[] = []
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** 一个假的 webServer：数连接，并把 /ios/v1 的升级接住。 */
 interface FakeWebServer {
   port: number
   connections: () => number
   upgrades: IncomingMessage[]
 }
 
-/**
- * 起一个假 webServer。
- * @returns 端口、连接计数与收到的升级请求。
- */
 async function fakeWebServer(): Promise<FakeWebServer> {
   let connections = 0
   const upgrades: IncomingMessage[] = []
@@ -43,7 +34,6 @@ async function fakeWebServer(): Promise<FakeWebServer> {
     upgrades.push(request)
     held.add(socket)
     socket.on('close', () => { held.delete(socket) })
-    // 答完 101 就收线：这一段测的是穿透与 Host 改写，两端都不必留住连接。
     socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n')
   })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
@@ -56,10 +46,6 @@ async function fakeWebServer(): Promise<FakeWebServer> {
   return { port: (server.address() as AddressInfo).port, connections: () => connections, upgrades }
 }
 
-/**
- * 起一个闸门加一个指向它的转发器。
- * @returns 假 webServer 与转发器的监听端口。
- */
 async function gateBehindForwarder(): Promise<{ upstream: FakeWebServer; forwardPort: number }> {
   const upstream = await fakeWebServer()
   const gate = createIngressGate({ upstreamHost: '127.0.0.1', upstreamPort: upstream.port })
@@ -72,12 +58,6 @@ async function gateBehindForwarder(): Promise<{ upstream: FakeWebServer; forward
   return { upstream, forwardPort: state.port as number }
 }
 
-/**
- * 发一个普通 HTTP/1.1 请求，收完整条应答。
- * @param port - 转发器的监听端口。
- * @param path - 请求路径。
- * @returns 服务端答的原文。
- */
 function plainRequest(port: number, path: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const socket = connect({ host: '127.0.0.1', port }, () => {
@@ -90,12 +70,6 @@ function plainRequest(port: number, path: string): Promise<string> {
   })
 }
 
-/**
- * 发一个 WebSocket 升级，只收状态行。
- * @param port - 转发器的监听端口。
- * @param path - 请求路径。
- * @returns 状态行，例如 'HTTP/1.1 101 Switching Protocols'。
- */
 function upgradeRequest(port: number, path: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const socket = connect({ host: '127.0.0.1', port }, () => {
@@ -125,7 +99,6 @@ describe('转发器把公网面钉在闸门上', () => {
     // Then the gate refused it itself
     expect(answer.startsWith('HTTP/1.1 404')).toBe(true)
     expect(answer).toContain(INGRESS_NOT_FOUND_BODY)
-    // And the host's own routes never saw a connection
     expect(upstream.connections()).toBe(0)
   })
 
@@ -139,7 +112,6 @@ describe('转发器把公网面钉在闸门上', () => {
     expect(upstream.connections()).toBe(1)
     expect(upstream.upgrades).toHaveLength(1)
     expect(upstream.upgrades[0]?.url).toBe('/ios/v1')
-    // And the Host is the loopback authority the gate dialed, never the LAN one
     expect(upstream.upgrades[0]?.headers.host).toBe('127.0.0.1:' + String(upstream.port))
   })
 })

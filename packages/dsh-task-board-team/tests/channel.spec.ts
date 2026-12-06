@@ -1,13 +1,4 @@
-/**
- * The team channel handshake against a real upgrade listener.
- *
- * The hub authenticates a Host channel only through the upgrade's Authorization
- * header and refuses a token in the URL, so the platform socket is driven
- * against a local HTTP server and the request it actually sends is inspected.
- * What it has to carry is not restated here: the header names, the scheme prefix,
- * the protocol version and the path template all come from the frozen
- * `team-hub/contract/ws-handshake.json` sample the hub serves the channel under.
- */
+/** Drive the real socket so the frozen handshake proves the token stays in the upgrade header, not the URL. */
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -24,7 +15,6 @@ afterEach(async () => {
   server = undefined
 })
 
-/** Start a listener that records the first upgrade request and drops the socket. */
 async function upgradeListener(): Promise<{ port: number, upgrade: Promise<IncomingMessage> }> {
   let received: (request: IncomingMessage) => void = () => {}
   const upgrade = new Promise<IncomingMessage>(resolve => { received = resolve })
@@ -37,7 +27,6 @@ async function upgradeListener(): Promise<{ port: number, upgrade: Promise<Incom
   return { port: (server.address() as AddressInfo).port, upgrade }
 }
 
-/** The query of one URL, split without a URL parser: the sample host is a template. */
 function queryOf(url: string): URLSearchParams {
   return new URLSearchParams(url.split('?')[1] ?? '')
 }
@@ -60,7 +49,6 @@ describe('team channel handshake', () => {
     socket.close()
 
     // Then the upgrade carries exactly what the sample declares, and the URL only
-    // the cursor and the version
     expect(request.headers[authorizationName.toLowerCase()]).toBe(scheme + ' th_host_secret')
     expect(request.headers[versionName.toLowerCase()]).toBe(sample.headers[versionName])
     const samplePath = sample.url.split('?')[0].replace(/^wss:\/\/<hub-domain>/, '').replace(':teamId', 'team_1')
@@ -71,8 +59,6 @@ describe('team channel handshake', () => {
     expect(actual.get('protocol_version')).toBe(expected.get('protocol_version'))
     expect(actual.get('since_seq')).toBe('7')
 
-    // And the credential is nowhere in the URL the hub refuses (sample: token in
-    // the query string answers UNAUTHORIZED)
     const rejected = sample.rejected.filter(entry => entry.case === 'token in the query string')
     expect(rejected.map(entry => entry.error)).toEqual(['UNAUTHORIZED'])
     expect(String(request.url)).not.toContain('th_host_secret')

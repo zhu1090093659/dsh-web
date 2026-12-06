@@ -3,18 +3,14 @@ import { CAP_USAGE, MINOR, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { BALANCE_CACHE_TTL_MS, UsageService, type UsageFaces, type FetchFace } from '../src/core/usage.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** 一套宿主服务：活会话名单 + 宿主名册 + 凭据 + 设置，缺的就不给。 */
 interface HostServices {
   readonly live?: readonly string[]
-  /** 宿主名册里的会话 id；省略就是这台宿主给不出名册。 */
   readonly roster?: readonly string[]
   readonly credentials?: UsageFaces['credentials']
   readonly settings?: UsageFaces['settings']
-  /** 会话此刻的路由；省略就是这台宿主给不出这一档。 */
   readonly route?: UsageFaces['route']
 }
 
-/** 一份用量服务，时钟与上游都由套件自己拿着。 */
 function usageOver(services: HostServices, clock: { now: number }, fetch: FetchFace, log: (message: string) => void = () => {}): UsageService {
   const live = services.live ?? []
   return new UsageService({
@@ -31,7 +27,6 @@ function usageOver(services: HostServices, clock: { now: number }, fetch: FetchF
   })
 }
 
-/** 一个记录上游调用的 fetch 替身：脚本说答什么，它答什么。 */
 function upstreamOf(answer: { readonly status: number; readonly body: unknown } | 'timeout'): { readonly fetch: FetchFace; readonly calls: string[] } {
   const calls: string[] = []
   return {
@@ -48,12 +43,6 @@ function upstreamOf(answer: { readonly status: number; readonly body: unknown } 
   }
 }
 
-/**
- * 一个按 URL 应答模型目录的 fetch 替身：记下每次请求的地址与请求头。
- *
- * 目录那一档与余额那一档打的是不同主机，各自要断言的也不一样，所以这个替身只
- * 服务 `/models`：读了几次、带没带凭据、打没打到对的 origin，都由调用方检查。
- */
 function catalogOf(answer: { readonly status: number; readonly body: unknown }): {
   readonly fetch: FetchFace
   readonly calls: { readonly url: string; readonly headers: Record<string, string> }[]
@@ -72,24 +61,20 @@ function catalogOf(answer: { readonly status: number; readonly body: unknown }):
   }
 }
 
-/** 一条官方 `/user/balance` 的应答体：金额按字符串给，元口径。 */
 const OFFICIAL_BALANCE = {
   is_available: true,
   balance_infos: [{ currency: 'CNY', total_balance: '110.00', granted_balance: '10.00', topped_up_balance: '100.00' }],
 }
 
-/** 官方路由那一档的凭据：环境变量引用解析出一把 API key。 */
 const OFFICIAL_CREDENTIALS = {
   readRecord: async () => undefined,
   resolve: async (ref: string) => (ref === 'DEEPSEEK_API_KEY' ? { value: 'sk-official' } : undefined),
 }
 
-/** 官方适配器的设置段：没配 `apiKeyEnv` 时读 `DEEPSEEK_API_KEY`。 */
 const OFFICIAL_SETTINGS = {
   get: (ns: string): unknown => (ns === 'llm-deepseek' ? { apiKeyEnv: 'DEEPSEEK_API_KEY' } : undefined),
 }
 
-/** 一次握手：宣告给定的能力。 */
 async function greet(harness: ConnectionHarness, cap: readonly string[]): Promise<void> {
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...cap] }))
 }
@@ -101,7 +86,6 @@ describe('usage channel over protocol v1', () => {
     // When the user greets it
     await greet(harness, [CAP_USAGE])
     // Then the announcement names the capability beside every other served one,
-    // and the minor is the one that carries the two new reply bodies
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     expect(hello.capabilities).toEqual([...SERVED_CAPABILITIES])
     expect(hello.capabilities).toContain(CAP_USAGE)
@@ -126,7 +110,6 @@ describe('usage channel over protocol v1', () => {
 
   it('user reading a session that broadcast its window and its request reads both the host value and the estimate', async () => {
     // Given a live session whose host broadcast a window, a header with one tool,
-    // a system prompt and two messages
     const clock = { now: 1_700_000_000_000 }
     const usage = usageOver({ live: ['s-1'] }, clock, upstreamOf({ status: 200, body: OFFICIAL_BALANCE }).fetch)
     usage.record('s-1', { type: 'request/context', data: { provider: 'deepseek-official', model: 'deepseek-chat', contextWindow: 131072 } })
@@ -139,7 +122,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks what that session's next request is made of
     await harness.connection.handleText(requestFrame(2, 'usage.session', { sessionId: 's-1' }))
     // Then the window is the host's own reading and every component is the UTF-8
-    // byte length divided by four, each one floored and marked as an estimate
     expect(answerOf(harness, 2).r).toEqual({
       contextWindow: 131072,
       composition: { system: 4, tools: 4, messages: 2, estimated: true },
@@ -157,7 +139,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks about it
     await harness.connection.handleText(requestFrame(2, 'usage.session', { sessionId: 's-1' }))
     // Then there is no window key at all, and the tool-less header is a real zero
-    // for its own component rather than a missing one
     expect(answerOf(harness, 2).r).toEqual({
       composition: { system: 0, tools: 0, messages: 1, estimated: true },
     })
@@ -184,7 +165,6 @@ describe('usage channel over protocol v1', () => {
     // When the user reads it after the bridge was reloaded
     await harness.connection.handleText(requestFrame(2, 'usage.session', { sessionId: 's-cold' }))
     // Then it is a session this host has with no reading yet, not a session this
-    // host never had, and nothing was invented for the two missing readings
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: {} })
     expect(Object.keys(answerOf(harness, 2).r as Record<string, unknown>)).toEqual([])
   })
@@ -198,7 +178,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks about a session id nothing ever named
     await harness.connection.handleText(requestFrame(2, 'usage.session', { sessionId: 's-404' }))
     // Then the bridge says the session does not exist instead of answering {} or
-    // a composition of zeros
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'unknown-session', msg: 'session s-404 does not exist on this host' } })
   })
 
@@ -212,7 +191,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks for that route's balance
     await harness.connection.handleText(requestFrame(2, 'usage.balance', { provider: 'deepseek-official' }))
     // Then the money crosses as numbers in the currency the endpoint reported,
-    // stamped with this host's clock, and one upstream call was made
     expect(answerOf(harness, 2).r).toEqual({
       provider: 'deepseek-official',
       currency: 'CNY',
@@ -237,7 +215,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks for that route's balance
     await harness.connection.handleText(requestFrame(2, 'usage.balance', { provider: 'deepseek-official' }))
     // Then the bridge refuses to print the official account's money under it, and
-    // no upstream call was made at all
     expect(answerOf(harness, 2).r).toEqual({ provider: 'deepseek-official', unsupported: 'not-deepseek-route' })
     expect(upstream.calls).toEqual([])
   })
@@ -268,7 +245,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks for that route's balance
     await harness.connection.handleText(requestFrame(2, 'usage.balance', { provider: 'deepseek-official' }))
     // Then the refusal is named as a failed probe with its short reason, and no
-    // amount is invented for a reading that never happened
     expect(answerOf(harness, 2).r).toEqual({ provider: 'deepseek-official', unsupported: 'probe-failed', reason: 'HTTP 401' })
     expect(upstream.calls).toHaveLength(1)
   })
@@ -287,13 +263,10 @@ describe('usage channel over protocol v1', () => {
       usage.balance('deepseek-official'),
     ])
     // Then the window served both from one reading and the single flight merged
-    // the two concurrent calls into no new upstream request at all
     expect(upstream.calls).toHaveLength(1)
     expect(first).toEqual(second)
-    // When the window has passed
     clock.now += BALANCE_CACHE_TTL_MS
     const later = await usage.balance('deepseek-official')
-    // Then a fresh reading is asked for and the answer carries a new timestamp
     expect(upstream.calls).toHaveLength(2)
     expect(later).toEqual({
       provider: 'deepseek-official',
@@ -307,7 +280,6 @@ describe('usage channel over protocol v1', () => {
 
   it('user reading a session the host broadcast a window for is never offered a model declaration', async () => {
     // Given a session whose host broadcast the real window, on a route whose
-    // catalog declares a different one
     const clock = { now: 1_700_000_000_000 }
     const catalog = catalogOf({ status: 200, body: { data: [{ id: 'deepseek-chat', context_length: 65_536 }] } })
     const usage = usageOver({
@@ -320,14 +292,12 @@ describe('usage channel over protocol v1', () => {
     // When the user asks about it
     const answer = await usage.session('s-1')
     // Then only the host's own reading is there: the two numbers are never mixed,
-    // and the catalog was not even read
     expect(answer).toEqual({ contextWindow: 131_072 })
     expect(catalog.calls).toEqual([])
   })
 
   it('user reading a session the host never broadcast a window for is offered the catalog window', async () => {
     // Given a session with no host window, on the official route, whose catalog
-    // declares both a context length and a max input size for that model
     const clock = { now: 1_700_000_000_000 }
     const catalog = catalogOf({
       status: 200,
@@ -342,7 +312,6 @@ describe('usage channel over protocol v1', () => {
     // When the user asks about it
     const answer = await usage.session('s-1')
     // Then the declaration crosses under its own key, first field name first, and
-    // the request went to that route's own catalog with that route's credential
     expect(answer).toEqual({ modelContextWindow: 65_536 })
     expect(catalog.calls).toEqual([{
       url: 'https://api.deepseek.com/models',
@@ -363,7 +332,6 @@ describe('usage channel over protocol v1', () => {
     // When both are read
     const [first, second] = await Promise.all([usage.session('s-1'), usage.session('s-2')])
     // Then one catalog read served both, because the declaration is a fact about
-    // the route rather than about either session
     expect(first).toEqual({ modelContextWindow: 65_536 })
     expect(second).toEqual({ modelContextWindow: 65_536 })
     expect(catalog.calls).toHaveLength(1)
@@ -383,7 +351,6 @@ describe('usage channel over protocol v1', () => {
     // Then the key is absent rather than invented, and the read was attempted once
     expect(await unavailable.session('s-1')).toEqual({})
     expect(failing.calls).toHaveLength(1)
-    // And a catalog that does not list this model is the same absence, not a fallback
     const silent = catalogOf({ status: 200, body: { data: [{ id: 'another-model', context_length: 4_096 }] } })
     const missing = usageOver({
       live: ['s-1'],

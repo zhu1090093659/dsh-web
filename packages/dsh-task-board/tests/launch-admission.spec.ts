@@ -1,21 +1,10 @@
-/**
- * The admission queue on its own: the order it admits launches in, the width it
- * reads live, and what it does with the launches still waiting when it is torn
- * down. Ordering is the part the run-level tests cannot pin down on their own —
- * there a whole subtree is one group, so every member simply goes in order.
- */
 import { describe, expect, it } from 'vitest'
 import { LaunchAdmissionQueue, type QueuedLaunch } from '../src/host/launch-admission.ts'
 
-/** Let the queue's admission microtasks run. */
 async function flush(): Promise<void> {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
 }
 
-/**
- * A queue plus the launches handed to it: every started launch is recorded and
- * held open until the test releases it, and every abandoned one is recorded.
- */
 function harness(width: number | (() => number)) {
   const started: string[] = []
   const abandoned: string[] = []
@@ -59,11 +48,9 @@ describe('launch admission queue', () => {
     expect(bench.queue.pendingCount).toBe(1)
     expect(bench.queue.peakInFlight).toBe(2)
 
-    // When one slot frees
     bench.release('a0')
     await flush()
 
-    // Then exactly the waiting launch takes it
     expect(bench.started).toEqual(['a0', 'a1', 'a2'])
     expect(bench.queue.peakInFlight).toBe(2)
   })
@@ -84,7 +71,6 @@ describe('launch admission queue', () => {
     }
 
     // Then the small group is admitted within a bounded number of admissions,
-    // and never starves behind the large group's remaining members
     expect(bench.started.indexOf('small-0')).toBeLessThanOrEqual(4)
     expect(bench.started).toContain('big-2')
   })
@@ -138,7 +124,6 @@ describe('launch admission queue', () => {
     const abandoned = bench.queue.drain()
 
     // Then every waiting launch is abandoned in arrival order, the in-flight
-    // ones are left alone, and the queue holds nothing afterwards
     expect(abandoned.map(launch => launch.groupId)).toEqual(['a', 'b'])
     expect(bench.abandoned).toEqual(['a1', 'b1'])
     expect(bench.queue.pendingCount).toBe(0)

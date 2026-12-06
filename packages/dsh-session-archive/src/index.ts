@@ -27,14 +27,6 @@ declare module '@deepseek-ai/cordis' {
 export const name = 'dsh-session-archive'
 export const inject = ['webServer', 'workspaceRegistry']
 
-/**
- * The plugin's own settings, served by the Host as this profile entry's
- * configuration page. Every field is volatile: a settings write commits a new
- * value into the running activation's references (see the
- * `loader/volatile-update` listener in {@link apply}) instead of remounting the
- * row, which is what keeps the archive service, its ledger and its scheduler
- * alive across a settings change.
- */
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
   autoArchiveEnabled: z.boolean().default(false).volatile(),
@@ -50,12 +42,6 @@ export const apply = mountOnce('@linxin666/dsh-session-archive', (ctx: Context, 
   let service: ArchiveService | undefined
   let disposeRoutes: (() => void) | undefined
 
-  /**
-   * Apply the activation's current settings: unmount the whole surface when
-   * disabled, otherwise mount it on first use and hand the service the values.
-   * Volatile references are read here, so every re-arm sees the latest
-   * committed settings.
-   */
   const rearm = (): void => {
     const value = readArchiveConfig(config)
     if (!resolveAutoConfig(value).enabled) {
@@ -75,7 +61,6 @@ export const apply = mountOnce('@linxin666/dsh-session-archive', (ctx: Context, 
           try {
             dispose()
           } catch {
-            // Route fiber already gone during shutdown.
           }
         }
       }
@@ -83,8 +68,6 @@ export const apply = mountOnce('@linxin666/dsh-session-archive', (ctx: Context, 
     service?.applyConfig(value)
   }
 
-  // The settings write path: the Host committed new values into this row's
-  // volatile references without remounting it, so re-arm from them.
   ctx.on('loader/volatile-update', () => {
     rearm()
   })

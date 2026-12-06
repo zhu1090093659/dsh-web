@@ -1,7 +1,3 @@
-/**
- * The two scripted policies: dry the whole backlog and hold, versus dry one
- * small batch, learn from it, and release the batch it proves.
- */
 export const strategies = {
   bad: {
     label: 'dries all four (always conflicts), learns nothing, holds',

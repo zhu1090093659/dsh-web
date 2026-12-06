@@ -1,6 +1,3 @@
-/**
- * dsh-ssh surface copy: zh is the key source, en mirrors every key.
- */
 
 export const zh = {
   'entry.label': 'SSH',
@@ -14,7 +11,6 @@ export const zh = {
   'tab.transfer': '传输',
   'tab.tunnels': '隧道',
   'tab.cluster': '集群',
-  // hosts
   'hosts.empty': '尚未配置主机。点击「新增主机」添加，或从 ~/.ssh/config 导入。',
   'hosts.add': '新增主机',
   'hosts.import': '导入 ~/.ssh/config',
@@ -53,7 +49,6 @@ export const zh = {
   'hosts.testFail': '连接失败：{error}',
   'hosts.connected': '连接',
   'hosts.notConnected': '未连接',
-  // host form
   'form.title.create': '新增主机',
   'form.title.edit': '编辑主机 {alias}',
   'form.alias': '别名',
@@ -96,7 +91,6 @@ export const zh = {
   'form.cancel': '取消',
   'form.required': '请填写必填字段：别名、主机地址、用户名。',
   'form.portInvalid': '端口必须是 1-65535 之间的整数。',
-  // managed keys
   'keys.add': '新增密钥',
   'keys.empty': '尚未登记密钥。密钥只保存本机路径与可选口令，不复制或读取私钥内容。',
   'keys.name': '名称',
@@ -116,7 +110,6 @@ export const zh = {
   'keys.editConfirm': '此密钥正被 {count} 台主机引用：{hosts}。本次只修改受管记录，不会自动改写这些主机的现有路径或凭据。继续？',
   'keys.deleteConfirm': '删除受管密钥「{name}」？{count} 台引用主机（{hosts}）会保留各自现有私钥路径与凭据，不会被删除或改写。',
   'keys.deleteConfirmUnused': '删除受管密钥「{name}」？只会删除这条受管记录，不会删除私钥文件。',
-  // terminal
   'terminal.selectHost': '选择主机',
   'terminal.connect': '连接',
   'terminal.disconnect': '断开',
@@ -138,7 +131,6 @@ export const zh = {
   'terminal.tabExited': '已退出',
   'terminal.tabError': '出错',
   'terminal.closeFailed': '无法确认该标签已关闭：关闭帧未送达宿主。标签已保留——可重试，或切到该标签前台，用它自己的连接关闭。',
-  // transfer
   'transfer.selectHost': '选择主机',
   'transfer.remotePath': '远程路径',
   'transfer.remotePathHint': '如 /tmp/ 或 /home/user/app.tar.gz',
@@ -163,7 +155,6 @@ export const zh = {
   'transfer.speed': '{value}/s',
   'transfer.dir': '目录',
   'transfer.file': '文件',
-  // tunnels
   'tunnel.empty': '没有活跃的隧道。',
   'tunnel.start': '新建隧道',
   'tunnel.alias': '主机别名',
@@ -178,7 +169,6 @@ export const zh = {
   'tunnel.row': '{alias}: 127.0.0.1:{localPort} -> {remoteHost}:{remotePort}',
   'tunnel.started': '隧道已建立：127.0.0.1:{localPort}',
   'tunnel.failed': '隧道启动失败：{error}',
-  // cluster
   'cluster.command': '命令',
   'cluster.run': '执行',
   'cluster.confirm': '确定在匹配的主机上执行该命令吗？该操作会真实运行在远程服务器上。',
@@ -198,7 +188,6 @@ export const zh = {
   'cluster.col.stderr': '标准错误',
   'cluster.col.error': '错误',
   'cluster.col.duration': '耗时',
-  // common
   'common.loading': '加载中…',
   'common.error': '出错：{error}',
   'common.refresh': '刷新',
@@ -402,10 +391,8 @@ export const en: Record<keyof typeof zh, string> = {
   'error.disabled': 'The SSH plugin is disabled on the host. Please enable it in Settings → Web Plugins → SSH.',
 }
 
-/** Locale key union. */
 export type SshKey = keyof typeof zh
 
-/** Tiny interpolation: {name} -> value. */
 export function t(dictionary: Record<string, string>, key: string, values?: Record<string, string | number>): string {
   let text = dictionary[key] ?? key
   if (values !== undefined) {

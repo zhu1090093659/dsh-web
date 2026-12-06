@@ -1,7 +1,4 @@
 /**
- * Lever decisions, without a browser: the state the arm shows and the preset a
- * push-up restores. The host only accepts a preset switch while a session is
- * blank, so the blank flag is part of the decision rather than a view filter.
  * test-standards-allow: pure core logic unit tests with synthetic domain facts
  */
 
@@ -27,7 +24,6 @@ describe('leverState', () => {
 
   it('reports locked once the session has started', () => {
     expect(leverState({ ...base, blank: false })).toBe('locked')
-    // Locked outranks the preset match: the mode cannot be switched back either.
     expect(leverState({ ...base, blank: false, agentPreset: LIANGSHEN_PRESET_ID })).toBe('locked')
   })
 

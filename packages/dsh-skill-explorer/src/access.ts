@@ -10,16 +10,10 @@ import type { IncomingMessage } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { isPairedOrLoopbackAllowed } from './pair-access.ts'
 
-/** Structural lookup of the host connection service (`admit` on DSH 0.2.3-alpha.2+). */
 export interface HostConnectionService {
   admit?: (request: IncomingMessage) => { readonly peer?: unknown; readonly rejection?: unknown }
 }
 
-/**
- * Resolve the optional host `connection` service without requiring injection.
- * @param ctx - host context that may expose `connection`.
- * @returns the service when present and shaped, or undefined.
- */
 function resolveConnection(ctx: Context): HostConnectionService | undefined {
   try {
     const candidate = typeof ctx.get === 'function'
@@ -70,16 +64,6 @@ export function isSkillExplorerAllowed(
   return isPairedOrLoopbackAllowed(ctx, request)
 }
 
-/**
- * Capture the host connection service in a scope that injects BOTH
- * `connection` and `connection.authentication`, the two services its
- * `admit(request)` bridge reads. The row's own `inject` list stays unchanged
- * (the service stays optional), and a cohort whose connection has no
- * authentication sub-service never activates this scope, so the reader keeps
- * returning whatever a bare lookup finds.
- * @param ctx - the plugin context.
- * @returns a reader of the captured service, undefined before it activates.
- */
 export function captureConnection(ctx: Context): () => HostConnectionService | undefined {
   let captured: HostConnectionService | undefined
   const inject = (ctx as { inject?: (names: readonly string[], callback: (scoped: Context) => unknown) => unknown }).inject

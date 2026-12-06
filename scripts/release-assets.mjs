@@ -34,11 +34,6 @@ export function packageFiles(cwd) {
   return walkFamilyPackages(cwd).map(({ pkgPath }) => pkgPath)
 }
 
-/**
- * Pack one published package from the registry into outDir and return the
- * resulting tarball path. `run` mirrors execFileSync and is injectable for
- * tests.
- */
 export function packOne(name, version, outDir, run = (file, args, options) => execFileSync(file, args, options)) {
   const stdout = run('npm', ['pack', name + '@' + version, '--pack-destination', outDir, '--json'], { encoding: 'utf8' })
   const filename = JSON.parse(stdout)[0]?.filename
@@ -112,7 +107,6 @@ function main() {
     packages.push(pkg)
   }
   // Version parity above covers every family package; only publishable
-  // packages can ever be packed back from the registry.
   const publishable = publishablePackages(packages)
   waitForPublished(publishable, version)
   const packed = []

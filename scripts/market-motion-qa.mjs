@@ -33,14 +33,12 @@ const page = await ctx.newPage()
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 
-// 统计 RAF 是否真的在跑：注入计数器，观测两秒内新增帧数。
 const rafProbe = () => `(() => {
   window.__frames = 0
   const orig = window.requestAnimationFrame.bind(window)
   window.requestAnimationFrame = (cb) => orig((t) => { window.__frames++; return cb(t) })
 })()`
 
-// 1) 首次访问（无本地偏好）：应关闭、按钮显示关闭、无动画帧。
 await page.addInitScript(rafProbe())
 await page.goto(base, { waitUntil: 'load' })
 await page.waitForTimeout(1500)
@@ -55,7 +53,6 @@ const first = await page.evaluate(() => ({
 }))
 await page.screenshot({ path: path.join(SHOTS, '01-default-off.png') })
 
-// 2) 打开动效：应运行、写入 localStorage=1、按钮文案变为开启。
 await page.evaluate(() => { window.__frames = 0 })
 await page.click('#motion')
 await page.waitForTimeout(1500)
@@ -69,7 +66,6 @@ const on = await page.evaluate(() => ({
 }))
 await page.screenshot({ path: path.join(SHOTS, '02-enabled.png') })
 
-// 3) 刷新：应仍然开启（持久化生效）。
 await page.reload({ waitUntil: 'load' })
 await page.waitForTimeout(1200)
 const afterReload = await page.evaluate(() => ({
@@ -78,7 +74,6 @@ const afterReload = await page.evaluate(() => ({
   label: document.querySelector('#motion').textContent.trim(),
 }))
 
-// 4) 关闭并刷新：应保持关闭，且画布不可见（真正的关闭，不是留最后一帧）。
 await page.click('#motion')
 await page.waitForTimeout(800)
 await page.evaluate(() => { window.__frames = 0 })

@@ -1,19 +1,9 @@
 /** @vitest-environment jsdom */
 
-/**
- * Turnstile client contract: the request id a challenge is filed under, and
- * the challenge frame lifecycle (a failed or timed-out challenge must remove
- * its hidden iframe, so repeated challenges never accumulate frames).
- *
- * The two request-id cases were a second file (tests/turnstile.spec.ts) for the
- * same module; they live here with the lifecycle cases so one module has one
- * test file.
- */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { marketTurnstileToken, resetMarketTurnstile, turnstileRequestId } from './turnstile.ts'
 
-/** Flush the microtask that starts the chained challenge. */
 function tick(): Promise<void> {
   return Promise.resolve()
 }

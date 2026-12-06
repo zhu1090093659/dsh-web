@@ -1,7 +1,3 @@
-/**
- * Owns the wire-contract gate: what the Host accepts from a browser body and
- * what it must refuse, plus the frozen route list.
- */
 import { describe, expect, it } from 'vitest'
 import {
   AGENTS_PERMISSIONS,

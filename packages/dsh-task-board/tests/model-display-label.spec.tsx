@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The display form of a model row in every place the board offers one: the
- * model name, then the provider that publishes it.
- *
- * Two providers may publish one model name, and they are two different routes
- * — so a picker that showed only the name offered two identical rows, and the
- * operator could not tell which route a card would pin. Every picker and every
- * collapsed summary reads the label from the one shared formatter, so they
- * cannot drift apart.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,13 +19,11 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** A roster where two providers publish one model name, plus a bare row. */
 const MODELS: ExecutionModelOption[] = [
   { id: 'alpha/shared', name: 'Shared', provider: 'alpha', reasoning: { supported: true, efforts: ['low', 'high'] } },
   { id: 'beta/shared', name: 'Shared', provider: 'beta', reasoning: { supported: false } },
 ]
 
-/** The select of one labelled execution field (the label wraps its control). */
 function fieldControl(container: HTMLElement, label: string): HTMLSelectElement {
   const field = [...container.querySelectorAll('label')]
     .find(node => node.querySelector('span')?.textContent === label)
@@ -44,12 +32,10 @@ function fieldControl(container: HTMLElement, label: string): HTMLSelectElement 
   return select
 }
 
-/** The option labels of one select, in render order. */
 function optionLabels(select: HTMLSelectElement): string[] {
   return [...select.options].map(option => option.textContent ?? '')
 }
 
-/** The option values of one select, in render order. */
 function optionValues(select: HTMLSelectElement): string[] {
   return [...select.options].map(option => option.value)
 }
@@ -62,7 +48,6 @@ function setSelect(element: HTMLSelectElement, value: string): void {
   })
 }
 
-/** Render the new-task modal over a roster, the way the board opens it. */
 function renderModal(models: ExecutionModelOption[]): HTMLElement {
   const snapshot: ControllerSnapshot = {
     tasks: [],
@@ -89,7 +74,6 @@ function renderModal(models: ExecutionModelOption[]): HTMLElement {
   return container
 }
 
-/** Render the detail editor of one card, the way the board opens it. */
 async function renderDetail(taskRecord: TaskRecord, models: ExecutionModelOption[]): Promise<HTMLElement> {
   const snapshot: ControllerSnapshot = {
     tasks: [taskRecord],
@@ -127,7 +111,6 @@ async function renderDetail(taskRecord: TaskRecord, models: ExecutionModelOption
   return container
 }
 
-/** A task record for the detail editor. */
 function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return { ...createTask({ title: 'Task A', description: 'desc', prompt: 'do it' }, 0, 't1'), ...overrides }
 }

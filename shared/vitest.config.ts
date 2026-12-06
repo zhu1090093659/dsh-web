@@ -1,8 +1,7 @@
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
-  // npm SDK packages reference sourcemaps that are not published (files
-  // exclude *.map); do not attempt to load them during transform.
+  // Published SDK sourcemaps are absent, so ignore every sourcemap reference during transform.
   server: {
     sourcemapIgnoreList: () => true,
   },
@@ -11,8 +10,7 @@ export default defineConfig({
     pool: 'forks',
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],
-    // @deepseek-ai SDK packages ship browser bundles (CSS imports included);
-    // keep them vite-transformed instead of node-externalized.
+    // SDK browser bundles include CSS imports and must stay Vite-transformed.
     server: {
       deps: {
         inline: [/@deepseek-ai\//],

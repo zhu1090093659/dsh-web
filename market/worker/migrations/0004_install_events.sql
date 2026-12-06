@@ -1,7 +1,5 @@
--- dsh-market: one-shot Workshop install events and per-asset cumulative counts.
--- The event id is a deterministic hash of (kind, asset_id, device_hash, install_id),
--- so retrying the same install collapses while an uninstall followed by a fresh
--- install of the same asset on the same device counts again (fresh install_id).
+-- Workshop installs dedupe on (kind, asset_id, device_hash, install_id); a fresh
+-- install_id counts again.
 CREATE TABLE IF NOT EXISTS install_events (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,

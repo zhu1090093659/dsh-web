@@ -95,10 +95,10 @@ describe('SSH managed keys tab (#2069)', () => {
     const container = await renderKeys(api, confirm)
     await act(async () => { button(container, '编辑').click() })
     // When save is attempted, cancelled, and then confirmed
+    // When save is attempted, cancelled, and then confirmed
     await act(async () => { button(container, '保存').click() })
     expect(vi.mocked(api.updateKey)).not.toHaveBeenCalled()
     await act(async () => { button(container, '保存').click() })
-    // Then the warning names every host and only the confirmed attempt writes
     expect(confirm.mock.calls[0]![0]).toContain('web-01, db-01')
     expect(vi.mocked(api.updateKey)).toHaveBeenCalledOnce()
   })

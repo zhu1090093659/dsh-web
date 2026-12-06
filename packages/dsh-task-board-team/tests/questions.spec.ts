@@ -1,12 +1,3 @@
-/**
- * Question routing: what this provider claims on the Host's question waterfall,
- * how a team answer reaches the waiting session, and how the three terminal
- * states end it.
- *
- * The claim is driven through the same installer the host entry uses, against a
- * seat that records every subscription, so "tool permission approvals are never
- * claimed" is a fact about the wiring rather than a comment about it.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { QuestionAnswer, QuestionRequestShape } from '../src/core/question-report.ts'
 import { CLAIMED_EVENTS, installTeamWaterfall, NEVER_CLAIMED_EVENTS, type WaterfallSeat } from '../src/host/waterfall.ts'
@@ -25,7 +16,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Claim and start one issue, then return the card and the session it opened. */
 async function claimedSession(current: Harness): Promise<{ taskId: string; sessionId: string }> {
   current.hub.addIssue({ assigneeAgentId: 'agent_1' })
   await current.service().sweep()
@@ -37,7 +27,6 @@ async function claimedSession(current: Harness): Promise<{ taskId: string; sessi
   return { taskId: task.id, sessionId }
 }
 
-/** One ask_user_question shaped request addressed at one session. */
 function ask(sessionId: string, signal?: AbortSignal): QuestionRequestShape {
   return {
     questions: [{
@@ -51,7 +40,6 @@ function ask(sessionId: string, signal?: AbortSignal): QuestionRequestShape {
   }
 }
 
-/** The next answerer: it records that it was consulted and answers "no". */
 function nextAnswerer(): { next: () => Promise<QuestionAnswer>; calls: () => number } {
   let calls = 0
   return {
@@ -78,7 +66,6 @@ describe('question routing', () => {
     harness.hub.answer(questionId, { selected: ['yes'], custom: 'go ahead' })
 
     // Then the hub question carries the asker's options as objects, and the
-    // session is settled with exactly the team's selection and custom text
     const answer = await pending
     expect(answer).toEqual({ answers: [{ id: 'q1', selected: ['yes'], custom: 'go ahead' }] })
     expect(answerer.calls()).toBe(0)
@@ -122,7 +109,6 @@ describe('question routing', () => {
     expect(harness.hub.questions.get(questionId)?.status).toBe('pending')
     expect(answerer.calls()).toBe(0)
 
-    // And a late answer still settles the session
     harness.hub.answer(questionId, { selected: ['yes'] })
     expect(await pending).toEqual({ answers: [{ id: 'q1', selected: ['yes'] }] })
   })

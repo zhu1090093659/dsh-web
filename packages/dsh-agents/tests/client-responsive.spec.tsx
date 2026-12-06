@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Narrow-viewport contract of the agents page.
- *
- * The user drives this GUI from a phone through remote-web-ui, so a 360px wide
- * center column may not scroll sideways. These cases read the shipped
- * stylesheet and mount the one component that carries free text, so the
- * reasoning behind the rule - a zero min-width chain, min() grids, wrapping and
- * a line clamp - is pinned next to the rule itself.
- */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -18,11 +9,6 @@ import { mount, unmountAll } from './render.tsx'
 import { memberOf } from './agents-fixtures.ts'
 import css from '../src/client/agents.module.css'
 
-/**
- * Locate the shipped stylesheet from either runner shape: the package's own
- * config starts in the package directory, the monorepo runner does not. Both
- * are covered by walking up from the working directory.
- */
 function sheetPath(): string {
   const relative = '/src/client/agents.module.css'
   const candidates: string[] = [process.cwd() + '/packages/dsh-agents' + relative]
@@ -39,10 +25,6 @@ function sheetPath(): string {
 
 const sheet = readFileSync(sheetPath(), 'utf8')
 
-/**
- * The declarations of one class rule, or '' when the rule is absent.
- * @param selector - the exact class selector, including the leading dot.
- */
 function rule(selector: string): string {
   const start = sheet.indexOf(selector + ' {')
   if (start < 0) return ''
@@ -51,11 +33,6 @@ function rule(selector: string): string {
   return open < 0 || close < 0 ? '' : sheet.slice(open + 1, close)
 }
 
-/**
- * Every class selector whose rule forbids its text from wrapping, in source
- * order. The list is the whole allowance: a clipped value owes its full text to
- * an accessible name, so a new entry here is a review item, not a detail.
- */
 function clippedSelectors(): string[] {
   const found: string[] = []
   for (const match of sheet.matchAll(/\.([A-Za-z][\w-]*)\s*\{([^}]*)\}/g)) {
@@ -64,7 +41,6 @@ function clippedSelectors(): string[] {
   return found
 }
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)

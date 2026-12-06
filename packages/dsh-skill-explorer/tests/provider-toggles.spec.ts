@@ -1,9 +1,3 @@
-/**
- * The panel's provider-skill switch store (#1854): where it lives, what a
- * toggle writes, that repeating one is idempotent, that the state survives a
- * restart, and that a damaged document degrades instead of taking the panel
- * down.
- */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,14 +12,12 @@ import {
 
 const HOMES: string[] = []
 
-/** One scratch DSH home per case, removed after the case. */
 function tempHome(): string {
   const home = mkdtempSync(join(tmpdir(), 'skill-explorer-toggles-'))
   HOMES.push(home)
   return home
 }
 
-/** Write a store document as an earlier run (or a hand edit) would leave it. */
 function seedStore(home: string, raw: string): void {
   const file = providerToggleFile(home)
   mkdirSync(join(home, 'dsh-skill-explorer'), { recursive: true })
@@ -47,7 +39,6 @@ describe('the provider-skill switch store (#1854)', () => {
 
     // Then exactly that identity is recorded
     expect(doc).toEqual({ version: 1, disabled: [identity] })
-    // And it is on disk, not only in the response, so a restart keeps it
     expect(JSON.parse(readFileSync(providerToggleFile(home), 'utf8'))).toEqual({ version: 1, disabled: [identity] })
     expect(await readProviderToggles(home)).toEqual({ version: 1, disabled: [identity] })
   })
@@ -133,8 +124,6 @@ describe('the provider-skill switch store (#1854)', () => {
 
   it('user whose store lists a record no row could match sees it dropped', async () => {
     // Given a hand-edited document mixing a valid record with a duplicate, a
-    // name the official skill grammar rejects, and a record missing the
-    // provider field this writer always emits
     const raw = JSON.stringify({
       version: 1,
       disabled: [

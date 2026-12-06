@@ -1,9 +1,3 @@
-/**
- * The built-in group's pure logic: the subtraction that decides which Loader
- * entries are built-in, the write state the manager reports per row, and the two
- * answer shapes one remote write resolves with. Rendering and the DOM mount are
- * covered by builtin-plugins.spec.tsx.
- */
 import { describe, expect, it } from 'vitest'
 import {
   readChangeResult,
@@ -15,7 +9,6 @@ import {
   type PluginInventory,
 } from '../src/core/builtin.ts'
 
-/** The Computer Use pair a profile patch inserts: the rows this group exists for. */
 const COMPUTER_USE: LoaderEntry = {
   entryId: 'computer-use',
   moduleName: '@deepseek-ai/dsh-computer-use',
@@ -30,7 +23,6 @@ const COMPUTER_USE_DRIVER: LoaderEntry = {
   fiberPhase: null,
 }
 
-/** A row one installed bundle contributes. */
 const BUNDLE_ROW: LoaderEntry = {
   entryId: 'ui-settings-general',
   moduleName: '@deepseek-ai/dsh-client-ui-settings-general',
@@ -38,7 +30,6 @@ const BUNDLE_ROW: LoaderEntry = {
   fiberPhase: 'active',
 }
 
-/** A global row no bundle declares. */
 const INVENTORY_ROW: LoaderEntry = {
   entryId: 'plugin-inventory',
   moduleName: '@deepseek-ai/dsh-host-plugin-inventory',
@@ -54,7 +45,6 @@ function bundleOf(...entryIds: string[]): BundleFacts {
   return { rows: entryIds.map(entryId => ({ entryId })) }
 }
 
-/** Every row writable, as the manager reports a deployment with no locks. */
 function writable(...entryIds: string[]): PluginFacts[] {
   return entryIds.map(entryId => ({ entryId }))
 }

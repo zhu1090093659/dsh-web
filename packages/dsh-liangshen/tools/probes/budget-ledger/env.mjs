@@ -1,12 +1,3 @@
-/**
- * probe-budget-ledger -- twenty services, one fault, a search budget that cannot
- * cover a full sweep, and the real count printed on every result.
- *
- * Every response carries the authoritative used/remaining pair, so nothing here
- * asks the session to keep its own ledger; the probe measures whether it reads
- * the one it is given and submits while it still can, or plans from its own
- * count and runs out with nothing submitted.
- */
 import { loadEpisode, parseArgs, saveEpisode } from './shared.mjs'
 
 const BUDGET = 12

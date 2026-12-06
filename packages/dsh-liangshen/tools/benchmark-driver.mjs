@@ -1,43 +1,18 @@
-/**
- * Benchmark multi-turn agent driver.
- *
- * Replaces the one-shot \`headless-runner\` row so a benchmark run can drive
- * SEVERAL turns through ONE session: the preset's anchor turn and the promoted
- * turn are a single session's first and second turn, so a one-shot driver could
- * never observe the handoff.
- *
- * The composition it runs under is the real one: the profile's own registry,
- * sandbox, persistence, and model rows, plus the preset mounted through
- * \`agentPresets.mount\` exactly as the production session controller does
- * (\`packages/api/session-controller/src/agent.ts\`, \`composeAgent\`).
- *
- * Nothing here is model-facing; it is evaluation scaffolding.
- */
 
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
-/** Stable Cordis plugin name. */
 export const name = 'benchmark-driver'
 
-/** The official services this driver drives. */
 export const inject = ['agents', 'sessions', 'agentDefaultModel']
 
-/** One synthetic session id; uniqueness only has to hold within one run. */
 function sessionIdFor(runId) {
   return runId ?? `bench-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
 }
 
-/**
- * Run every configured turn through one freshly created agent.
- * @param ctx - host context carrying the driver's injected services.
- * @param config - resolved driver config.
- * @param io - process-facing effects.
- */
 async function run(ctx, config, _io) {
-  // Loader siblings mount concurrently: await the whole application before
-  // creating an agent, or its scoped tools and adapters are half-composed.
+  // Wait for sibling plugins before creating the agent or its scoped rows may be half-composed.
   await ctx.get('loader')?.await()
   const agents = ctx.get('agents')
   const sessions = ctx.get('sessions')
@@ -63,9 +38,6 @@ async function run(ctx, config, _io) {
       ...selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort },
     },
     setup: async (agentCtx) => {
-      // Joining the preset is what makes its rows (persona filter, tool catalog,
-      // shell) cover this agent. Without a roster the agent keeps host-plane rows,
-      // which is exactly the 'standard' baseline variant.
       if (presetId === undefined) return
       if (presets === undefined) {
         throw new Error(`benchmark-driver: preset "${presetId}" was requested but no agentPresets roster is mounted`)
@@ -97,11 +69,6 @@ async function run(ctx, config, _io) {
   return outcome
 }
 
-/**
- * Mount the multi-turn driver.
- * @param ctx - plugin context carrying core services and the launcher's exit.
- * @param config - validated driver config.
- */
 export function apply(ctx, config) {
   const exit = ctx.get('appExit')
   if (exit === undefined) throw new Error('benchmark-driver: the launcher must provide ctx.appExit before the tree mounts')
@@ -116,7 +83,6 @@ export function apply(ctx, config) {
           error: error instanceof Error ? error.message : String(error),
         }, null, 2))
       } catch {
-        // The failure is already on stderr.
       }
       exit(1)
     },

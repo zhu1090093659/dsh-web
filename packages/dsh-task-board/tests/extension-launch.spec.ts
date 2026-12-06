@@ -1,14 +1,3 @@
-/**
- * The optional launch seam of the external provider contract: a provider is
- * asked once per run — before a session exists and before an execution record is
- * written — whether the run is its own.
- *
- * Everything runs through the real registry, the real ledger and the real Host
- * service over a scripted gateway, so what is asserted is the board's own
- * behaviour: the prompt it really queues, the session it really creates, the
- * record it really writes, and what it writes instead when a provider takes the
- * run over.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,18 +36,12 @@ afterEach(() => {
 
 type GatewayRequest = { namespace: string; method: string; args: Record<string, unknown> }
 
-/** One message the board queued into a session. */
 interface DeliveredPrompt {
   sessionId: string
   text: string
   mode: string
 }
 
-/**
- * The gateway a launch needs: the preset registry, the session roster, session
- * creation, renames and prompts. It records every create and every prompt, so a
- * test can read which session the board asked for and what it said.
- */
 function scriptedGateway(script: { roster?: Array<{ sessionId: string; running: boolean }> } = {}) {
   const prompts: DeliveredPrompt[] = []
   const creates: Array<{ workspaceId?: string; agentPreset?: string }> = []
@@ -86,11 +69,6 @@ function scriptedGateway(script: { roster?: Array<{ sessionId: string; running: 
   return { gateway: { invoke } as unknown as TypertGateway, prompts, creates }
 }
 
-/**
- * Drain the fire-and-forget launch chain. The chain is gateway promises and the
- * admission queue only, so flushing the microtask queue is deterministic and
- * needs no timer.
- */
 async function flushLaunchChain(): Promise<void> {
   for (let turn = 0; turn < 80; turn += 1) await Promise.resolve()
 }
@@ -111,11 +89,6 @@ function makeBoard(
   })
 }
 
-/**
- * The board's own logging seat. Injecting it instead of watching the process
- * console is how a test reads what the registry reported, in the registry's own
- * words.
- */
 function recordingLogger(): { logger: TaskBoardExtensionLogger; warnings: string[]; errors: string[] } {
   const warnings: string[] = []
   const errors: string[] = []
@@ -129,7 +102,6 @@ function recordingLogger(): { logger: TaskBoardExtensionLogger; warnings: string
   }
 }
 
-/** Admit one provider and capture the capability face it receives. */
 function admit(
   host: TaskBoardHostService,
   extension: TaskBoardExtension,
@@ -152,16 +124,12 @@ function admit(
   }
 }
 
-/** The tag every seeded card carries, so a prompt's tag section is exercised too. */
 const TAG: TaskTag = { name: 'line', promptPrefix: 'Focus on the parser.' }
 
-/** The tag section of a seeded card's prompt. */
 const TAG_SECTION = '标签提示（任务看板标签，每次执行前注入）：\n- [line] Focus on the parser.'
 
-/** The prompt a seeded card gets when nothing is injected ahead of its tag section. */
 const UNTOUCHED_PROMPT = TAG_SECTION + '\n\ndo the work'
 
-/** Create one card through the board's own create action. */
 function seedCard(host: TaskBoardHostService, id = 'card'): TaskRecord {
   host.apply('seed-create-' + id, {
     kind: 'create',
@@ -171,7 +139,6 @@ function seedCard(host: TaskBoardHostService, id = 'card'): TaskRecord {
   return host.ledger.getTask(id) as TaskRecord
 }
 
-/** Make one card already executed and settled, so a rerun has something to redo. */
 function seedSettled(host: TaskBoardHostService, id = 'card'): void {
   const task = seedCard(host, id)
   host.ledger.saveTaskRecord(startExecution(task, NOW, 'exec-' + id).task)
@@ -179,7 +146,6 @@ function seedSettled(host: TaskBoardHostService, id = 'card'): void {
   host.ledger.settle(id, 'exec-' + id, 'succeeded')
 }
 
-/** Record every launch a handler is asked about, and answer with its decision. */
 function recordingHandler(
   decide: (task: TaskRecord, context: TaskBoardLaunchContext) => TaskBoardLaunchDecision | undefined,
 ): { handler: TaskBoardLaunchHandler; seen: Array<{ taskId: string; trigger: TaskBoardLaunchTrigger }> } {
@@ -193,10 +159,6 @@ function recordingHandler(
   }
 }
 
-/**
- * One task's latest execution with the ids this board mints per run removed:
- * everything left is what the launch wrote.
- */
 function recordOf(host: TaskBoardHostService, taskId: string): Record<string, unknown> {
   const latest = host.ledger.getTask(taskId)?.executions.at(-1)
   if (latest === undefined) return {}
@@ -206,7 +168,6 @@ function recordOf(host: TaskBoardHostService, taskId: string): Record<string, un
   return record
 }
 
-/** A board with one provider whose handler records every launch it is asked about. */
 function boardWithHandler(
   decide: (task: TaskRecord, context: TaskBoardLaunchContext) => TaskBoardLaunchDecision | undefined = () => undefined,
   boardOptions: { extensionLogger?: TaskBoardExtensionLogger } = {},
@@ -233,8 +194,6 @@ describe('a launch nobody intercepts', () => {
     await flushLaunchChain()
 
     // Then the session asked for, the prompt queued and the run recorded are
-    // exactly what a board without the seam produces: the tag section, then the
-    // card body, and nothing injected in front of either
     expect(creates).toEqual([{ workspaceId: 'workspace-fixture' }])
     expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     expect(recordOf(host, 'card')).toEqual({ sessionId: 'session-1', startedAt: NOW, initiatedBy: 'session-operator', promptSnapshot: 'do the work', titleSnapshot: 'Card' })
@@ -247,7 +206,6 @@ describe('a launch nobody intercepts', () => {
 describe('a launch a provider keeps local', () => {
   it('operator sees the handler preamble open the prompt and the rest of it unchanged', async () => {
     // Given a provider that keeps the run in the board's own session and states
-    // its context in a preamble typed with surrounding whitespace
     const { host, prompts, creates } = boardWithHandler(() => ({
       kind: 'local',
       promptPreamble: '  Run this card against the lab host.  ',
@@ -259,7 +217,6 @@ describe('a launch a provider keeps local', () => {
     await flushLaunchChain()
 
     // Then the board's own session launched it, and the prompt is the trimmed
-    // preamble followed by exactly the text an unintercepted run produces
     expect(creates).toHaveLength(1)
     expect(prompts).toEqual([{
       sessionId: 'session-1',
@@ -282,7 +239,6 @@ describe('a local launch with nothing to say', () => {
     await flushLaunchChain()
 
     // Then the prompt is exactly the one an unintercepted run produces: no
-    // separator, no empty section
     expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     host.dispose()
   })
@@ -301,7 +257,6 @@ describe('a launch a provider takes over', () => {
     await flushLaunchChain()
 
     // Then the board created no session, queued no prompt and wrote no
-    // execution: it only parked each card in the running column
     expect(creates).toEqual([])
     expect(prompts).toEqual([])
     expect(host.ledger.getTask('card')?.status).toBe('running')
@@ -309,7 +264,6 @@ describe('a launch a provider takes over', () => {
     expect(host.ledger.getTask('other')?.status).toBe('running')
     expect(host.ledger.getTask('other')?.executions).toEqual([])
 
-    // When the provider records what its own runs reached
     host.apply('settle-card', {
       kind: 'record-external-outcome',
       taskId: 'card',
@@ -324,8 +278,6 @@ describe('a launch a provider takes over', () => {
       summary: 'the build broke',
     })
 
-    // Then each card left the running column with one record naming who did the
-    // work outside this Host
     const done = host.ledger.getTask('card') as TaskRecord
     expect(done.status).toBe('done')
     expect(done.executions.at(-1)).toMatchObject({
@@ -411,7 +363,6 @@ describe('the trigger a launch handler receives', () => {
     await flushLaunchChain()
 
     // Then the launch named the tool rather than a person, and carried the
-    // caller's session as the run's origin
     expect(recorded.seen).toEqual([{ taskId: 'card', trigger: 'tool' }])
     expect(recordOf(host, 'card')).toMatchObject({ initiatedBy: 'session-agent' })
     host.dispose()
@@ -432,7 +383,6 @@ describe('a provider whose handler fails', () => {
     await flushLaunchChain()
 
     // Then the launch proceeded exactly as an unintercepted one, and the
-    // provider's failure was recorded instead of swallowed
     expect(creates).toHaveLength(1)
     expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     expect(log.errors).toEqual([
@@ -443,7 +393,6 @@ describe('a provider whose handler fails', () => {
 
   it('operator sees a throwing handler leave the next provider free to decide the launch', async () => {
     // Given a provider whose handler throws, registered ahead of one that keeps
-    // the run local with its own preamble
     const log = recordingLogger()
     const { gateway } = scriptedGateway()
     const host = makeBoard(gateway, { extensionLogger: log.logger })

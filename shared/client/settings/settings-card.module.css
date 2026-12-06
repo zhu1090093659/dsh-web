@@ -1,12 +1,6 @@
-/* Plugin settings card chrome + staged form fields.
- * Aligned with the official ui-settings-plugins PluginCard / fields CSS:
- * same semantic tokens, radius, typography and states so family cards read
- * as siblings of the built-in Shell / Agent loop / Web search cards. */
+/* Token, radius, typography, and state choices mirror the official settings cards. */
 
 .card {
-  /* The card's local scale: every literal below reads one of these, and the
-     nested density overrides the same seven on the same element, so one rule
-     set serves both densities. */
   --settings-card-radius: 12px;
   --settings-card-header-pad: 16px;
   --settings-card-header-gap: 13px;
@@ -30,8 +24,6 @@
   border-color: var(--dsw-alias-label-dimmed);
 }
 
-/* Nested density: a topic card inside another card's body. It overrides the
-   local scale only, so the first-level card and this one stay one rule set. */
 .cardNested {
   --settings-card-radius: 10px;
   --settings-card-header-pad: 10px 12px;
@@ -41,7 +33,7 @@
   --settings-card-body-inset: 12px;
 }
 
-/* One line: the header already carries the full sentence on its title. */
+/* The nested header title carries the full sentence, so the visible description stays on one line. */
 .cardNested .description {
   white-space: nowrap;
   overflow: hidden;
@@ -51,9 +43,7 @@
 .header {
   appearance: none;
   width: 100%;
-  /* The suite does not force a global border-box, so width:100% + padding
-     would stretch the row 32px past the card and push the trailing chevron
-     (last flex item) outside the card border. */
+  /* The suite does not set a global border-box; width plus padding would push the chevron outside the card. */
   box-sizing: border-box;
   font: inherit;
   color: inherit;
@@ -91,8 +81,6 @@
   display: flex;
 }
 
-/* Optional leading plugin mark: a quiet tile that takes the ink color on
-   hover and while the card is open, so the whole row reads as one control. */
 .mark {
   flex: none;
   display: grid;
@@ -118,17 +106,12 @@
 }
 
 .description {
-  /* Secondary, not tertiary: skins whose tertiary token is tuned for large
-     print leave 12-13px hint text below readable contrast (orca-link #778399
-     on cream measures ~3.4:1). The 18px leading matches the reference
-     settings-page description rhythm. */
+  /* Secondary text stays readable in skins whose tertiary token is tuned for large print (~3.4:1 on cream). */
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
 }
 
-/* Header trailing control (an immediate toggle): a flex item that keeps its
-   natural width while the title block takes the remaining space. */
 .headerAction {
   flex: none;
   display: inline-flex;
@@ -151,10 +134,7 @@
   transform: rotate(180deg);
 }
 
-/* Body disclosure. One transition pair drives both legs: the wrapper
-   animates 0fr -> 1fr and back, the body is its only item and shrinks into the
-   collapsed track. Only the moving states clip, so a settled card never cuts
-   off a field's popup. */
+/* One 0fr-to-1fr transition drives both disclosure legs; only moving states clip, so settled popups are not cut off. */
 .disclosure {
   display: grid;
   grid-template-rows: 0fr;
@@ -178,8 +158,7 @@
   min-height: 0;
 }
 
-/* The body is the query container its rows answer to: the card's own width,
-   not the viewport's, decides whether a control still fits beside its text. */
+/* Rows respond to the card width, not the viewport. */
 .body {
   container: settings-card / inline-size;
   border-top: 1px solid var(--dsw-alias-border-l2);
@@ -201,12 +180,8 @@
   line-height: 1.5;
 }
 
-/* The refused write, under the rows it belongs to; the control itself has
-   already gone back to the stored value. */
 .failed {
-  /* The suite's error alias is state-error-primary; a label-error token does
-     not exist, so the var() would resolve to nothing and the message would
-     inherit the ink color, losing the failure signal. */
+  /* No label-error token exists; the state-error fallback preserves the failure signal. */
   color: var(--dsw-alias-state-error-primary, #b42318);
   margin: 8px 0 4px;
   font-size: 12px;
@@ -214,17 +189,12 @@
   overflow-wrap: anywhere;
 }
 
-/* One settings row: the label and its hint on the left, the control on the
-   right across both lines, 16px above and below, a hairline between two rows.
-   The markup keeps label, control, hint in reading order and the grid places
-   the control, so a field built outside this file (a plugin's own preset
-   picker) lands in the same row by using the same classes. */
+/*
+ * Reading order stays label, control, hint while the grid places the control, so external fields can reuse the row classes.
+ */
 .field {
   display: grid;
-  /* The control track is capped at half the row: an auto track sizes to its
-     widest content, and a three-option segment carrying a long label (a
-     localized "inherit from the deployment") then leaves the text column a few
-     characters wide. Capped, the segment wraps its options instead. */
+  /* Capping the control track lets long localized segments wrap instead of collapsing the text column. */
   grid-template-columns: minmax(0, 1fr) fit-content(50%);
   grid-template-areas:
     "head control"
@@ -308,11 +278,10 @@
   outline-offset: 2px;
 }
 
-/* Segmented controls (SegmentGroup.tsx): a 2px-inset track the options sit in,
-   and one raised box that marks the pressed option. The track is the ink at low
-   alpha over whatever panel holds it: a layer token resolves to the panel's own
-   fill under the dark theme and under skins, which hides the groove. The track
-   wraps instead of clipping, so localized labels stay complete in a narrow card. */
+/*
+ * The track uses low-alpha ink because layer tokens resolve to the panel fill under dark themes and skins.
+ * It wraps so localized labels remain complete in narrow cards.
+ */
 .segmentGroup {
   position: relative;
   display: inline-flex;
@@ -346,9 +315,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The raised box marking the pressed option: the highlight once the group has
-   measured it, the option's own background for the frame before. Dark lifts
-   by white alpha: a layer fill there resolves to the track's own grey. */
+/* White alpha lifts the highlight under dark themes where a layer fill resolves to the track itself. */
 .segmentGroup:not([data-pill]) > .segment[data-active],
 .segmentGroup[data-pill]::before {
   background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-3));
@@ -365,9 +332,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The sliding highlight: one box at the pressed option's measured place that
-   glides to the next one. The glide keeps playing under reduced motion: a
-   quarter-second move of one small box is how the control reads. */
+/* Reduced motion keeps this short glide because it communicates which option became active. */
 .segmentGroup[data-pill]::before {
   content: "";
   position: absolute;
@@ -383,7 +348,6 @@
     height 240ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-/* The options paint above the highlight, the group's first painted box. */
 .segmentGroup > * {
   position: relative;
   z-index: 1;
@@ -446,9 +410,6 @@
   border-color: var(--dsw-alias-state-error-primary, #b42318);
 }
 
-/* Beside its text a field keeps a width that reads a value at a glance and
-   leaves the hint its room; text fields and pickers share it, so a column of
-   rows lines their left edges up. */
 .field > :is(.input, .inputInvalid, .select, .selectWrap, .rangeAnchor) {
   box-sizing: border-box;
   width: 220px;
@@ -459,10 +420,7 @@
   width: 100%;
 }
 
-/* A narrow card hands the control the line under the text, where it starts at
-   the row's left edge, rather than crushing the hint into a few characters a
-   line; a text field or a picker then takes the row's whole width. This block
-   follows the widths above so it outranks them. */
+/* This block follows the desktop widths so the narrow-card override outranks them. */
 @container settings-card (max-width: 440px) {
   .field {
     grid-template-columns: minmax(0, 1fr);
@@ -546,10 +504,7 @@
   pointer-events: none;
 }
 
-/* Coarse adjustment (RangeBubble.tsx): a popover with one slider over the
-   field's whole range, hung off the precise control. Hidden through
-   visibility, so a closed bubble takes no pointer and no tab stop; the delay on
-   visibility lets the fade finish before it goes. */
+/* Visibility removes pointer and tab access while closed; its delay lets the fade finish first. */
 .rangeAnchor {
   position: relative;
   display: inline-flex;
@@ -588,8 +543,6 @@
   transition: opacity 0.12s ease, transform 0.12s ease, visibility 0s;
 }
 
-/* The slider: a thin groove filled up to the thumb in the brand color, and a
-   round thumb that grows a little while it is held. */
 .rangeSlider {
   appearance: none;
   display: block;
@@ -668,7 +621,7 @@
 }
 
 .selectOption {
-  /* 弹层是 max-height 受限的 flex 列：选项必须保持自然行高，超出交给弹层滚动 */
+  /* Options keep their natural height inside the scrollable flex popover. */
   flex-shrink: 0;
   border-radius: 6px;
   padding: 6px 10px;
@@ -706,10 +659,7 @@
   line-height: 18px;
 }
 
-/* Immediate boolean toggle: a 36x20 capsule with a 16px thumb. The on state
-   fills with the primary-action pair rather than a fixed state color, so it
-   stays legible in every theme; disabled dims through opacity instead of a
-   second palette. */
+/* Primary-action colors keep the on state legible across themes; disabled uses opacity instead of another palette. */
 .toggle {
   appearance: none;
   display: inline-flex;
@@ -729,8 +679,7 @@
   width: 36px;
   height: 20px;
   border-radius: 999px;
-  /* Off must still read as a rail: border-l2 is an alpha hairline color and
-     leaves the track nearly invisible on a card surface. */
+  /* An alpha hairline leaves the off rail nearly invisible on card surfaces. */
   background: var(--dsw-alias-label-dimmed);
   transition: background-color 0.18s ease;
 }
@@ -759,10 +708,7 @@
   background: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-3));
 }
 
-/* Pressed, the thumb travels across with a double bounce — past its end, back,
-   settled — while the track's colour changes on its own clock. Only a switch
-   the reader has pressed is armed (data-moved): a thumb drawn by a page
-   opening stands where it is. */
+/* data-moved arms the bounce only after a local press, so external updates draw the thumb at rest. */
 .toggle[data-moved][aria-checked='true'] .toggleThumb {
   animation: toggle-on 0.35s cubic-bezier(0.34, 1.45, 0.64, 1) both;
 }
@@ -812,8 +758,7 @@
     animation: none;
   }
 
-  /* Reduced motion drops the height travel but keeps the fade, so a closing
-     body still leaves through the leg its own state started. */
+  /* Reduced motion drops height travel but keeps the fade for the closing state. */
   .disclosure {
     transition-property: opacity;
   }

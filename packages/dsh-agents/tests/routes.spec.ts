@@ -1,7 +1,3 @@
-/**
- * Owns the HTTP surface: exactly the six contract routes, the loopback/browser
- * fence, and JSON refusals that carry a stable code and no stack trace.
- */
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

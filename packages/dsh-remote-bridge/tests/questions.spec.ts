@@ -3,12 +3,10 @@ import { QUESTION_CLAIM_GRACE_MS } from '../src/core/hub.ts'
 import { ControllableStream, requestFrame, answerOf, makeBareHub, makeConnection, makeHub, RecordingTransport, settle, type FakeGateway } from './support/harness.ts'
 import type { QuestionAnswer, UserQuestionRequestLike } from '../src/core/questions.ts'
 
-/** The host's own foreground deadline, in the shape `askTimed` raises it. */
 function hostTimeout(): Error & { code: string } {
   return Object.assign(new Error('ask_user_question timed out before the user answered'), { code: 'ASK_TIMED_OUT' })
 }
 
-/** One pending question as the host's waterfall carries it. */
 function hostRequest(overrides: Partial<UserQuestionRequestLike> = {}): UserQuestionRequestLike {
   return {
     agent: { id: 's-1' },
@@ -27,30 +25,17 @@ function hostRequest(overrides: Partial<UserQuestionRequestLike> = {}): UserQues
   }
 }
 
-/** The answer a phone sends for {@link hostRequest}'s single question. */
 const ANSWER: QuestionAnswer = { answers: [{ id: 'q-1', selected: ['Alpha'] }] }
 
-/**
- * The host's own answerer with its panel open and nobody having touched it: in the
- * desktop client this settles when a human clicks. Pending is the honest model,
- * and it is what lets the phone and the desktop race each other.
- */
+/** Pending models the desktop panel before a click, so phone and desktop can race. */
 const desktopWaiting = (): Promise<QuestionAnswer> => new Promise<QuestionAnswer>(() => {})
 
-/**
- * The same answerer with the click the suite decides on.
- *
- * `calls` is how many times the panel was offered the question — the claim is
- * supposed to hand it over exactly once — and `answer` is the click that settles
- * it, whether that lands before or long after the phone's own answer.
- */
 interface DesktopCard {
   readonly next: () => Promise<QuestionAnswer>
   readonly calls: () => number
   readonly answer: (value: QuestionAnswer) => void
 }
 
-/** Build one {@link DesktopCard}: a chain that answers only when the suite clicks. */
 function desktopCard(): DesktopCard {
   let clicks = 0
   let settle: (value: QuestionAnswer) => void = () => undefined
@@ -65,18 +50,13 @@ function desktopCard(): DesktopCard {
   }
 }
 
-/** Declare the question capability on one connection. */
 async function declareQuestions(connection: { handleText(text: string): Promise<void> }, id = 1): Promise<void> {
   await connection.handleText(requestFrame(id, 'hello', { proto: 1, cap: ['questions.v1'] }))
 }
 
 /**
- * Route one hub's wait subscriptions to a stream the suite drives.
- *
- * The stream takes the request's cancellation signal exactly as the host does, so
- * aborting the subscription is observable as an ended stream.
- * @param gateway - the hub's gateway double.
- * @param stream - the stream the suite pushes wait frames into.
+ * The stream adopts the request signal exactly as the host does, making abort
+ * observable as stream end.
  */
 function followWaitStream(gateway: FakeGateway, stream: ControllableStream): void {
   gateway.follow = (call) => (
@@ -84,7 +64,6 @@ function followWaitStream(gateway: FakeGateway, stream: ControllableStream): voi
   )
 }
 
-/** @returns the payload of every `question.request` frame the carrier took. */
 function questionPayloads(transport: RecordingTransport): Record<string, unknown>[] {
   return transport.ofType('ev')
     .filter(frame => frame.m === 'question.request')
@@ -117,8 +96,6 @@ describe('user question bridge', () => {
     await declareQuestions(harness.connection)
     // When the host asks
     const pending = harness.hub.question(hostRequest(), desktopWaiting)
-    // The publication waits for the host's own wait subscription, which this
-    // host answers with no frame: the payload is the one from before that channel.
     await settle()
     // Then the event carries the frozen payload, and the host's ask is still open
     expect(questionPayloads(harness.transport)).toEqual([
@@ -140,18 +117,15 @@ describe('user question bridge', () => {
     ])
     expect(harness.questions.size).toBe(1)
     expect(harness.questions.stateOf('c-1')).toBe('open')
-    // When the user answers it, the host's own ask is settled with that batch
     await harness.connection.handleText(requestFrame(2, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { ok: true } })
     expect(await pending).toEqual(ANSWER)
     expect(harness.questions.size).toBe(0)
-    // And nothing was sent to the host's Remote surface: the open question IS the ask
     expect(harness.gateway.invocations).toEqual([])
   })
 
   it('operator the panel answers first and the phone is told the question is over', async () => {
     // Given a paired phone that announced the channel, and the panel that was
-    // offered the same question the instant the claim existed
     const harness = makeHub()
     await declareQuestions(harness.connection)
     const desktop = desktopCard()
@@ -164,10 +138,7 @@ describe('user question bridge', () => {
     desktop.answer(fromPanel)
     // Then that answer is the one the host is answered with
     expect(await pending).toEqual(fromPanel)
-    // And the phone's card is over
     expect(questionPayloads(harness.transport).map(payload => payload.state)).toEqual(['open', 'settled'])
-    // And the claim is released, so nothing lists it and a tap that arrives late
-    // is refused instead of being forwarded a second time
     expect(harness.questions.size).toBe(0)
     expect(harness.questions.listed()).toEqual([])
     await harness.connection.handleText(requestFrame(2, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
@@ -176,7 +147,6 @@ describe('user question bridge', () => {
 
   it('user the panel chain refusing is not a verdict and the phone still answers', async () => {
     // Given a paired phone and a host whose own answerer chain refuses outright,
-    // which is what a host with no panel on the wire raises
     const harness = makeHub()
     await declareQuestions(harness.connection)
     let calls = 0
@@ -186,13 +156,11 @@ describe('user question bridge', () => {
     })
     await settle()
     // Then the claim is untouched: nothing was announced as over and the phone's
-    // card is still the one that decides
     expect(calls).toBe(1)
     expect(harness.questions.stateOf('c-1')).toBe('open')
     expect(questionPayloads(harness.transport).map(payload => payload.state)).toEqual(['open'])
     // When the phone answers it
     await harness.connection.handleText(requestFrame(4, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
-    // Then the host receives the phone's answer rather than the chain's refusal
     expect(await pending).toEqual(ANSWER)
     expect(harness.questions.size).toBe(0)
   })
@@ -209,13 +177,10 @@ describe('user question bridge', () => {
     controller.abort(timeout)
     // Then the host's own reason crosses back into its ask unchanged
     await expect(pending).rejects.toBe(timeout)
-    // And the phone is told the question is still answerable, but no longer foreground
     expect(questionPayloads(harness.transport).map(payload => payload.state)).toEqual(['open', 'continued'])
     expect(harness.questions.stateOf('c-1')).toBe('continued')
-    // When the user answers the continued question
     harness.gateway.handler = async () => true
     await harness.connection.handleText(requestFrame(3, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
-    // Then it travelled through the host's Remote answer, exactly as the descriptor declares
     expect(answerOf(harness, 3)).toEqual({ ok: true, r: { ok: true } })
     expect(harness.gateway.lastArgs('userQuestions', 'answer')).toEqual({
       agentId: 's-1',
@@ -304,7 +269,6 @@ describe('user question bridge', () => {
     // Then the claim is not handed to whoever names it
     expect(answerOf(harness, 6).e?.code).toBe('question-unknown')
     expect(harness.questions.size).toBe(1)
-    // And the real session can still answer it
     await harness.connection.handleText(requestFrame(7, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
   })
@@ -347,7 +311,6 @@ describe('user question bridge', () => {
     const replayed = questionPayloads(harness.transport).slice(before)
     expect(replayed.map(payload => payload.callId)).toEqual(['c-1'])
     expect(replayed[0]?.state).toBe('open')
-    // And the host is still waiting, not answered by the replay
     await harness.connection.handleText(requestFrame(10, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
     expect(harness.questions.size).toBe(0)
@@ -368,7 +331,6 @@ describe('user question bridge', () => {
     expect(harness.questions.size).toBe(0)
     expect(delegated).toBe(1)
     expect(outcome).toEqual({ answers: [] })
-    // And the method it does not know is still an unknown method, as before
     await harness.connection.handleText(requestFrame(12, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(answerOf(harness, 12).e).toEqual({ code: 'unknown-method', msg: 'unknown method question.answer' })
     expect(harness.gateway.invocations).toEqual([])
@@ -389,7 +351,6 @@ describe('user question bridge', () => {
     // Then exactly the declaring phone was shown the question
     expect(questionPayloads(declared)).toHaveLength(1)
     expect(legacy.ofType('ev')).toEqual([])
-    // And that phone's answer settled it
     await declaring.handleText(requestFrame(2, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
   })
@@ -420,20 +381,15 @@ describe('user question bridge', () => {
     // Then the ask crosses back verbatim and nothing stays answerable
     await expect(pending).rejects.toBe(cancelled)
     expect(harness.questions.size).toBe(0)
-    // And no card was published: the host ended the ask before its first wait frame,
-    // so a card reaching the phone is one the bridge could no longer retract
     expect(questionPayloads(harness.transport)).toEqual([])
   })
 
   it('operator loses the last phone and the claimed question is delegated when the window ends', async () => {
+    // Fake only timeouts so the real heartbeat cannot ping the detached phone.
     // Given a claimed question on a hub whose only phone is about to go away
-    // Only the timeout pair is faked: the heartbeat interval stays real, so the
-    // minute of claim time below never pings a phone that is not there.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const harness = makeHub()
     await declareQuestions(harness.connection)
-    // The panel holds the same card and nobody has clicked it: this case is about
-    // the hand-back, not about which surface answers first.
     const desktop = desktopCard()
     const pending = harness.hub.question(hostRequest(), desktop.next)
     await settle()
@@ -441,7 +397,6 @@ describe('user question bridge', () => {
     harness.hub.detach(harness.connection)
     await vi.advanceTimersByTimeAsync(QUESTION_CLAIM_GRACE_MS)
     // Then the question went back to that panel rather than being refused or left
-    // hanging, and its answer is the one the agent receives
     expect(harness.questions.size).toBe(0)
     expect(harness.logs).toContain('1 user question(s) released: no paired device is connected')
     desktop.answer({ answers: [] })
@@ -450,7 +405,6 @@ describe('user question bridge', () => {
 
   it('user answers a blocking ask and the phone was given a bridge-minted call id', async () => {
     // Given a blocking ask — the ask_user_question schema without a timeout, which
-    // carries no wait and therefore no host call id at all
     const harness = makeHub({ questionIds: () => 'minted-1' })
     await declareQuestions(harness.connection)
     // When the host asks
@@ -462,11 +416,9 @@ describe('user question bridge', () => {
     expect(payload?.expiresAt).toBeUndefined()
     expect((payload!.questions as unknown[]).length).toBe(1)
     expect(harness.questions.stateOf('bridge:minted-1')).toBe('open')
-    // When the user answers with that handle, the host's own ask is settled with it
     await harness.connection.handleText(requestFrame(20, 'question.answer', { sessionId: 's-1', callId: 'bridge:minted-1', answers: ANSWER.answers }))
     expect(answerOf(harness, 20)).toEqual({ ok: true, r: { ok: true } })
     expect(await pending).toEqual(ANSWER)
-    // And a blocking question never needs the host's late-answer path
     expect(harness.gateway.invocations).toEqual([])
     expect(harness.questions.size).toBe(0)
   })
@@ -509,9 +461,7 @@ describe('user question bridge', () => {
     // Then only the blocking ask settled, and the timed one is still open on its own id
     expect(await blocking).toEqual(ANSWER)
     expect(harness.questions.stateOf('c-1')).toBe('open')
-    // When the host call id is answered
     await harness.connection.handleText(requestFrame(23, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
-    // Then only the timed ask settled
     expect(await timed).toEqual(ANSWER)
     expect(harness.questions.size).toBe(0)
   })
@@ -535,13 +485,11 @@ describe('user question bridge', () => {
 
   it('user the phone answers first and the panel answer that arrives afterwards is ignored', async () => {
     // Given a paired phone that announced the channel, and the panel holding the
-    // same question
     const harness = makeHub()
     await declareQuestions(harness.connection)
     const desktop = desktopCard()
     const pending = harness.hub.question(hostRequest(), desktop.next)
     await settle()
-    // The panel was offered the question the instant the claim existed
     expect(desktop.calls()).toBe(1)
     // When the phone answers it, and the panel's click lands afterwards
     await harness.connection.handleText(requestFrame(2, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
@@ -551,7 +499,6 @@ describe('user question bridge', () => {
     desktop.answer({ answers: [{ id: 'q-1', selected: ['Beta'] }] })
     await settle()
     // Then the phone's answer is the one the host received: the late panel answer
-    // settled nothing a second time and announced no second card
     expect(questionPayloads(harness.transport)).toHaveLength(cards)
     expect(questionPayloads(harness.transport).map(payload => payload.state)).toEqual(['open'])
   })
@@ -580,16 +527,13 @@ describe('user question bridge', () => {
     waitStream.push({ remainingMs: 4000 })
     await settle()
     // Then the subscription spoke for the bridge's own peer, carried exactly the
-    // declared arguments, and could be cancelled through the request's signal
     const waitCall = harness.gateway.streamRequests[0]
     expect(waitCall?.args).toEqual({ agentId: 's-1', callId: 'c-1' })
     expect(waitCall?.peer).toBe(harness.ownerPeer)
     expect(waitCall?.signal).toBeInstanceOf(AbortSignal)
-    // And the one card the phone received carries the host's absolute deadline
     const payloads = questionPayloads(harness.transport)
     expect(payloads).toHaveLength(1)
     expect(payloads[0]).toMatchObject({ sessionId: 's-1', callId: 'c-1', state: 'open', expiresAt: 1_004_000 })
-    // And the question is answerable exactly as before
     await harness.connection.handleText(requestFrame(30, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
     expect(harness.questions.size).toBe(0)
@@ -613,7 +557,6 @@ describe('user question bridge', () => {
       state: 'open',
       payload: { sessionId: 's-1', callId: 'bridge:minted-5', state: 'open', questions: expect.any(Array) },
     }])
-    // And it stays answerable with the minted handle
     await harness.connection.handleText(requestFrame(31, 'question.answer', { sessionId: 's-1', callId: 'bridge:minted-5', answers: ANSWER.answers }))
     expect(answerOf(harness, 31)).toEqual({ ok: true, r: { ok: true } })
     expect(await pending).toEqual(ANSWER)
@@ -635,7 +578,6 @@ describe('user question bridge', () => {
     expect(await pending).toEqual(ANSWER)
     // Then the subscription was cancelled with the claim
     expect(waitStream.aborted).toBe(true)
-    // And a frame that arrives afterwards reaches no phone, because nobody reads it
     waitStream.push({ remainingMs: 100 })
     await settle()
     expect(questionPayloads(harness.transport)).toHaveLength(before)
@@ -656,12 +598,10 @@ describe('user question bridge', () => {
     harness.hub.dispose()
     desktop.answer(ANSWER)
     expect(await pending).toEqual(ANSWER)
-    // The phone is already gone, so nothing can carry the settled notice to it
     const afterWithdraw = questionPayloads(harness.transport)
     expect(afterWithdraw.map(payload => payload.state)).toEqual(['open'])
     // Then the subscription stopped with the claim
     expect(waitStream.aborted).toBe(true)
-    // And no later frame is published to anyone
     waitStream.push({ remainingMs: 200 })
     await settle()
     expect(questionPayloads(harness.transport)).toHaveLength(afterWithdraw.length)
@@ -684,14 +624,12 @@ describe('user question bridge', () => {
     await settle()
     // Then the card the phone already holds is left untouched
     expect(questionPayloads(harness.transport)).toHaveLength(1)
-    // And a frame after the interval updates the card the phone already holds
     clock = 1_001_500
     waitStream.push({ remainingMs: 2000 })
     await settle()
     const payloads = questionPayloads(harness.transport)
     expect(payloads).toHaveLength(2)
     expect(payloads[1]).toMatchObject({ sessionId: 's-1', callId: 'c-1', state: 'open', expiresAt: 1_003_500 })
-    // And the claim is still the one the phone answers
     await harness.connection.handleText(requestFrame(33, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
   })
@@ -731,7 +669,6 @@ describe('user question bridge', () => {
     const payload = questionPayloads(harness.transport)[0]
     expect(payload).toMatchObject({ state: 'open' })
     expect(payload).not.toHaveProperty('expiresAt')
-    // And the phone can still answer it
     await harness.connection.handleText(requestFrame(35, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
     expect(harness.questions.size).toBe(0)
@@ -757,7 +694,6 @@ describe('user question bridge', () => {
     await vi.advanceTimersByTimeAsync(4000)
     // Then the bridge released the host's wait, whose own timer only resumes once nobody holds it
     expect(waitStream.aborted).toBe(true)
-    // And the host's own ASK_TIMED_OUT still turns the claim continued, as it did before
     controller.abort(timeout)
     await expect(pending).rejects.toBe(timeout)
     expect(harness.questions.stateOf('c-1')).toBe('continued')
@@ -781,7 +717,6 @@ describe('user question bridge', () => {
     const replayed = questionPayloads(harness.transport).slice(before)
     expect(replayed).toHaveLength(1)
     expect(replayed[0]).toMatchObject({ sessionId: 's-1', callId: 'c-1', state: 'open', expiresAt: 1_004_000 })
-    // And the host is still waiting, not answered by the replay
     await harness.connection.handleText(requestFrame(36, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
   })
@@ -800,17 +735,13 @@ describe('user question bridge', () => {
     controller.abort(cancelled)
     // Then its reason crosses back unchanged
     await expect(pending).rejects.toBe(cancelled)
-    // And no card reached the phone, because a claim nobody can retract is worse
-    // than no card at all
     expect(questionPayloads(harness.transport)).toEqual([])
-    // And the subscription went with the claim
     expect(waitStream.aborted).toBe(true)
     expect(harness.questions.size).toBe(0)
   })
 
   it('operator the bridge releases the wait itself and that release is not logged as a failure', async () => {
     // Given a wait subscription whose reads fail once cancelled, which is what the
-    // gateway's own cancellable stream reports for an aborted Remote call
     const harness = makeHub({ questionNow: () => 1_000_000 })
     await declareQuestions(harness.connection)
     harness.gateway.follow = (call) => {
@@ -836,17 +767,10 @@ describe('user question bridge', () => {
   })
 })
 
-/** Declare the question channel AND the list capability on one connection. */
 async function declareQuestionList(connection: { handleText(text: string): Promise<void> }, id = 1): Promise<void> {
   await connection.handleText(requestFrame(id, 'hello', { proto: 1, cap: ['questions.v1', 'questions.list.v1'] }))
 }
 
-/**
- * Route one hub's wait subscriptions to a stream per call, so a suite can drive
- * each question's deadline on its own.
- * @param gateway - the hub's gateway double.
- * @returns the streams, in the order the subscriptions opened.
- */
 function followWaitStreams(gateway: FakeGateway): ControllableStream[] {
   const streams: ControllableStream[] = []
   gateway.follow = (call) => {
@@ -863,7 +787,6 @@ describe('held question list', () => {
 
   it('user of a phone that reconnects reads back every question the bridge still holds', async () => {
     // Given a bridge holding one open question with a published deadline and one
-    // whose foreground wait the host already ended
     const harness = makeHub({ questionNow: () => 1_000_000 })
     await declareQuestionList(harness.connection)
     const waits = followWaitStreams(harness.gateway)
@@ -880,14 +803,11 @@ describe('held question list', () => {
     // When that phone asks what is still held
     await harness.connection.handleText(requestFrame(40, 'question.list', {}))
     // Then the answer is the whole set, marked complete, keyed the way the phone
-    // keys its own cards
     const answer = answerOf(harness, 40).r as { questions: Array<Record<string, unknown>>; complete: boolean }
     expect(answer.complete).toBe(true)
     expect(answer.questions.map(row => row.key)).toEqual(['s-1/c-1', 's-1/c-2'])
     expect(answer.questions.map(row => row.sessionId)).toEqual(['s-1', 's-1'])
     expect(answer.questions.map(row => row.state)).toEqual(['open', 'continued'])
-    // And each row repeats the question.request payload verbatim — the card the
-    // phone was handed and the row it reads back are one shape, deadline included
     expect(answer.questions[0]?.payload).toEqual(questionPayloads(harness.transport)[0])
     expect(answer.questions[0]?.payload).toMatchObject({ callId: 'c-1', state: 'open', expiresAt: 1_004_000 })
     expect(answer.questions[1]?.payload).toMatchObject({ callId: 'c-2', state: 'continued' })
@@ -903,7 +823,6 @@ describe('held question list', () => {
     await settle()
     expect(harness.questions.size).toBe(1)
     // When that phone goes away and the window kept for it runs out, which
-    // delegates the question to the next answerer
     harness.hub.detach(harness.connection)
     await vi.advanceTimersByTimeAsync(QUESTION_CLAIM_GRACE_MS)
     expect(harness.questions.size).toBe(0)
@@ -917,7 +836,6 @@ describe('held question list', () => {
 
   it('user of a client that never declared the list capability is told the method does not exist', async () => {
     // Given a paired phone that declared the question channel only, as every
-    // client written before the list existed does
     const harness = makeHub()
     await declareQuestions(harness.connection)
     harness.hub.question(hostRequest(), desktopWaiting)
@@ -927,7 +845,6 @@ describe('held question list', () => {
     // Then the method is not part of its protocol and no claim registry was read
     expect(answerOf(harness, 41).e).toEqual({ code: 'unknown-method', msg: 'unknown method question.list' })
     expect(harness.gateway.invocations).toEqual([])
-    // And the one card it does receive is the payload it always received
     expect(questionPayloads(harness.transport)).toEqual([
       {
         sessionId: 's-1',
@@ -960,13 +877,11 @@ describe('held question list', () => {
     await harness.connection.handleText(requestFrame(50, 'question.list', {}))
     await harness.connection.handleText(requestFrame(51, 'question.list', {}))
     // Then the question is still held, still open, and nothing was published,
-    // asked of the host or re-subscribed
     expect(harness.questions.size).toBe(1)
     expect(harness.questions.stateOf('c-1')).toBe('open')
     expect(questionPayloads(harness.transport)).toHaveLength(cards)
     expect(harness.gateway.invocations).toHaveLength(calls)
     expect(harness.gateway.streamRequests).toHaveLength(streams)
-    // And it is still answerable afterwards
     await harness.connection.handleText(requestFrame(52, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
     expect(await pending).toEqual(ANSWER)
   })

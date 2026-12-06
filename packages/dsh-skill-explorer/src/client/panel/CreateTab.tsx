@@ -1,26 +1,11 @@
-/**
- * Create tab: the new-skill form (user, shared agents or project root).
- *
- * The host's create route needs the workspace the panel is showing, which the
- * list payload carries. The inactive tab unmounts, so a user who opens this
- * tab first has no cwd: the first submit resolves it with one list call and
- * reuses it afterwards.
- *
- * A row's "duplicate as template" action leaves a draft in the controller and
- * opens this tab; the draft is read once at mount (the tab remounts on every
- * visit, so a later duplicate hands the next visit a fresh one) and dropped
- * from the controller once the skill is created or the draft is dismissed.
- */
 import { useState, type FormEvent } from 'react'
 import { SkillApi } from '../api.ts'
 import { tt } from '../panel-helpers.ts'
 import type { PanelController, SkillDraft } from './controller.ts'
 import css from './panel.module.css'
 
-/** Create-form feedback line. */
 type Feedback = { text: string; kind: 'ok' | 'error' }
 
-/** The create tab body. */
 export function CreateTab({ api, controller }: { api: SkillApi; controller: PanelController }): React.JSX.Element {
   const [template, setTemplate] = useState<SkillDraft | undefined>(() => controller.getSnapshot().template)
   const [root, setRoot] = useState<'user' | 'agents' | 'project'>('user')
@@ -32,7 +17,6 @@ export function CreateTab({ api, controller }: { api: SkillApi; controller: Pane
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | undefined>(undefined)
 
-  /** Blank the form and drop the pending draft, so the next visit starts fresh. */
   const reset = (): void => {
     setName('')
     setDescription('')

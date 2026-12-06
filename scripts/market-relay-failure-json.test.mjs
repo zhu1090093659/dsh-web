@@ -68,7 +68,6 @@ function fakeDb({ registration, readError = false, modeError = false, rateCount 
 
 const phone = (init) => new Request('https://' + ID + '.dsh-market.com/api/pair/status', init)
 
-/** Swap the upstream for the duration of one body. */
 async function withUpstream(replacement, body) {
   const realFetch = globalThis.fetch
   globalThis.fetch = replacement
@@ -98,7 +97,6 @@ test('relay failures answer one frozen code, status and retryable stamp each', a
   for (const code of Object.keys(STATUSES)) {
     assert.equal(RELAY_FAILURE_STATUS[code], STATUSES[code], code + ' keeps its frozen status')
   }
-  // And no code in the table promises a status outside the 4xx/5xx range
   for (const [code, status] of Object.entries(RELAY_FAILURE_STATUS)) {
     assert.ok(Number.isInteger(status) && status >= 400 && status < 600, code + ' answers an error status')
   }
@@ -249,7 +247,6 @@ test('an upstream that throws answers the frozen offline code instead of an exce
   assert.equal(body.ok, false)
   assert.equal(body.code, 'instance-offline')
 
-  // And the operator keeps the underlying reason
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /proxy-upstream-error/)
   assert.match(warnings[0], /ENOTFOUND/)

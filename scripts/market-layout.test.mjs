@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url'
 const DIST = fileURLToPath(new URL('../market/dist', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-/** Skin sources live in their own repository; the lockfile pins the commit. */
 const SKINS_SOURCE = path.join(REPO_ROOT, '.market-inputs', 'skins')
 const SKINS_REPO = 'https://github.com/zhu1090093659/dsh-skins/tree/main/skins'
 
@@ -49,7 +48,6 @@ test('skins.json 契约与资产存在性', () => {
       const expected = skinJson.sourceUrl ?? `${SKINS_REPO}/${item.id}`
       assert.equal(item.repo, expected, 'skin repo must mirror the catalog source: ' + item.id)
       // Only a skin without an upstream sourceUrl of its own points at the
-      // catalog path; one that declares a sourceUrl legitimately points there.
       if (!skinJson.sourceUrl) {
         assert.ok(item.repo.startsWith(SKINS_REPO), 'skin repo must point at the catalog repository: ' + item.id)
       }
@@ -70,8 +68,6 @@ test('pets.json 契约与资产存在性', () => {
     assert.ok(item.id && item.displayName, 'pet fields: ' + item.id)
     assert.equal(typeof item.rank, 'number', 'pet rank: ' + item.id)
     // frames2d pets (directory frame sequences, e.g. miku) ship no
-    // spritesheet: the card rides the previews and the installer downloads
-    // the whole files list.
     if (item.renderer === 'frames2d') {
       assert.ok(Array.isArray(item.files) && item.files.length > 0, 'frames2d pet files: ' + item.id)
       assert.ok(Array.isArray(item.previews) && item.previews.length > 0, 'frames2d pet previews: ' + item.id)
@@ -92,8 +88,6 @@ test('plugins.json 契约', () => {
     assert.ok(item.id && item.name, 'plugin fields: ' + item.id)
     assert.equal(typeof item.rank, 'number', 'plugin rank: ' + item.id)
     assert.ok(typeof item.category === 'string' && item.category, 'plugin category: ' + item.id)
-    // Second-level classification: every categorized plugin carries a
-    // subcategory; the 'other' bucket (uncategorized) keeps none.
     if (item.category === 'other') {
       assert.equal(item.subcategory, undefined, 'other plugins have no subcategory: ' + item.id)
     } else {
@@ -113,7 +107,6 @@ test('presets.json 契约', () => {
     assert.equal(typeof item.rank, 'number', 'preset rank: ' + item.id)
     assert.ok(Array.isArray(item.files) && item.files.length > 0, 'preset files: ' + item.id)
     assert.ok(item.files.includes('agent.cordis.yml'), 'preset composition must ship: ' + item.id)
-    // Category drives the workshop/site filter pills; omitted entries land in 'other'.
     assert.ok(typeof item.category === 'string' && item.category, 'preset category: ' + item.id)
     assert.ok(!ids.has(item.id), 'duplicate preset id: ' + item.id)
     ids.add(item.id)

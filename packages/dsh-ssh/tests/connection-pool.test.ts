@@ -1,13 +1,3 @@
-/**
- * Unit tests for the connection-pool connectClient / connectChain failure
- * paths, driving a mocked ssh2 Client so no real SSH server is needed.
- *
- * Two regressions for issue #224:
- *   - connectClient uses a persistent 'error' listener (not a one-shot
- *     once-listener), destroys the failed client, and ignores a second
- *     'error' emission after the promise has settled.
- *   - connectChain ends every hop and the failed target client is destroyed.
- */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -25,7 +15,6 @@ import {
 import type { SshHostEntry } from '../src/protocol.ts'
 import type { HostStore } from '../src/store.ts'
 
-/** Controllable state shared between the tests and the mocked Client class. */
 const sshMock = vi.hoisted(() => {
   interface RecordedClient {
     emit: (event: string, ...args: unknown[]) => boolean
@@ -100,7 +89,6 @@ vi.mock('ssh2', () => {
   return { Client: MockClient }
 })
 
-/** A minimal pool engine whose store lookups are controlled per test. */
 function fakeStore(entries: SshHostEntry[]): HostStore {
   return {
     list: () => entries,
@@ -123,7 +111,6 @@ function passwordEntry(alias: string, overrides: Partial<SshHostEntry> = {}): Ss
   } as SshHostEntry
 }
 
-/** The minimal pool engine shape connectChain consumes. */
 function poolEngine(store: HostStore): unknown {
   return {
     store,
@@ -136,7 +123,6 @@ function poolEngine(store: HostStore): unknown {
   }
 }
 
-/** Distinctive engine options used to verify timeouts reach the ssh2 config. */
 function defaultOpts(): Record<string, number> {
   return {
     idleTimeoutMs: 123_456,
@@ -175,7 +161,6 @@ describe('connectClient', () => {
     const instance = sshMock.instances[0]
     expect(instance).toBeDefined()
     expect(instance.destroyCalls).toBe(1)
-    // A second 'error' after settlement must be a no-op: no throw, no repeat destroy.
     expect(() => instance.emit('error', new Error('Connection lost before handshake'))).not.toThrow()
     expect(instance.destroyCalls).toBe(1)
   })
@@ -271,6 +256,7 @@ describe('connectClient', () => {
 
   it('operator sees a rejection when the server closes cleanly after handshake without an error event', async () => {
     // Given a client that completes key exchange and then closes with no error event
+    // Given a client that completes key exchange and then closes with no error event
     sshMock.behaviors.push((client) => {
       client.emit('handshake')
       client.emit('close')
@@ -278,7 +264,6 @@ describe('connectClient', () => {
     const config = buildConnectConfig(passwordEntry('clean-close'), undefined, defaultOpts() as never)
 
     // When connectClient awaits the connection
-    // Then it rejects instead of hanging forever and destroys the client once
     await expect(connectClient(config)).rejects.toThrow(/closed before ready/)
     expect(sshMock.instances[0]!.destroyCalls).toBe(1)
   })
@@ -310,7 +295,7 @@ describe('buildConnectConfig agent auth', () => {
     const previous = process.env.SSH_AUTH_SOCK
     delete process.env.SSH_AUTH_SOCK
     const previousPlatform = process.platform
-    // Force the non-Windows branch (the native named pipe is the Windows fallback).
+    // Force the non-Windows branch; the native named pipe is the Windows fallback.
     Object.defineProperty(process, 'platform', { value: 'linux' })
     try {
       const entry = passwordEntry('agent-none', { auth: { kind: 'agent' } })
@@ -323,7 +308,6 @@ describe('buildConnectConfig agent auth', () => {
 
   it('member leaving the agent path empty on Windows connects through the native OpenSSH pipe (#1910)', () => {
     // Given a Windows machine with no SSH_AUTH_SOCK and an agent-auth host
-    // that left the agent path empty (the form's "auto-detect" choice)
     const previous = process.env.SSH_AUTH_SOCK
     delete process.env.SSH_AUTH_SOCK
     const previousPlatform = process.platform
@@ -335,7 +319,6 @@ describe('buildConnectConfig agent auth', () => {
       const config = buildConnectConfig(entry, undefined, defaultOpts() as never)
 
       // Then it dials the pipe the native ssh-agent service listens on, not
-      // PuTTY's "pageant" protocol name
       expect(config.agent).toBe(WINDOWS_AGENT_PIPE)
       expect(config.agent).toBe('\\\\.\\pipe\\openssh-ssh-agent')
       expect(config.agent).not.toBe('pageant')
@@ -367,7 +350,6 @@ describe('buildConnectConfig agent auth', () => {
 })
 
 describe('buildConnectConfig agent forwarding', () => {
-  /** Distinctive endpoint so a resolution that ignored the environment is visible. */
   const FORWARD_SOCK = '/tmp/dsh-ssh-forward-agent.sock'
 
   it('member enabling forwarding on a password host gets a forwarding config with a concrete agent', () => {
@@ -381,7 +363,6 @@ describe('buildConnectConfig agent forwarding', () => {
       const config = buildConnectConfig(entry, undefined, defaultOpts() as never)
 
       // Then the connection forwards the local agent and still authenticates
-      // with the stored password
       expect(config.agentForward).toBe(true)
       expect(config.agent).toBe(FORWARD_SOCK)
       expect(config.password).toBe('secret')
@@ -412,7 +393,6 @@ describe('buildConnectConfig agent forwarding', () => {
 
   it('member enabling forwarding on an agent-auth host reuses the configured agent path', () => {
     // Given an agent-auth host pinned to an explicit endpoint, forwarding on,
-    // and a different endpoint in the environment
     const previous = process.env.SSH_AUTH_SOCK
     process.env.SSH_AUTH_SOCK = FORWARD_SOCK
     try {
@@ -438,7 +418,7 @@ describe('buildConnectConfig agent forwarding', () => {
     const previous = process.env.SSH_AUTH_SOCK
     delete process.env.SSH_AUTH_SOCK
     const previousPlatform = process.platform
-    // Force the non-Windows branch (Pageant is the Windows fallback).
+    // Force the non-Windows branch; Pageant is the Windows fallback.
     Object.defineProperty(process, 'platform', { value: 'linux' })
     try {
       const entry = passwordEntry('forward-none', { forwardAgent: true })
@@ -447,7 +427,6 @@ describe('buildConnectConfig agent forwarding', () => {
       const build = (): unknown => buildConnectConfig(entry, undefined, defaultOpts() as never)
 
       // Then the engine names the missing endpoint and the way out, instead of
-      // letting ssh2's raw "You must set a valid agent path" surface
       expect(build).toThrow(/agent forwarding is enabled for this host/)
       expect(build).toThrow(/SSH_AUTH_SOCK/)
       expect(build).not.toThrow(/You must set a valid agent path/)
@@ -469,7 +448,6 @@ describe('connectChain', () => {
     const hop = passwordEntry('hop', { proxyJump: [] })
     const target = passwordEntry('target', { proxyJump: ['hop'] })
     const store = fakeStore([hop, target])
-    // First client (hop) connects and forwards; second client (target) fails.
     sshMock.behaviors.push((client) => { client.emit('ready') })
     sshMock.behaviors.push((client) => { client.emit('error', new Error('Connection lost before handshake')) })
 
@@ -488,9 +466,7 @@ describe('connectChain', () => {
     expect(targetInstance).toBeDefined()
     expect(hopInstance.forwardOutCalls).toBe(1)
     expect(hopInstance.endCalls).toBe(1)
-    // The failed target is destroyed (connectClient does it on failure).
     expect(targetInstance.destroyCalls).toBe(1)
-    // EngineOptions timeouts flow into every hop and target config.
     expect(hopInstance.connectConfig?.readyTimeout).toBe(1)
     expect(hopInstance.connectConfig?.keepaliveInterval).toBe(1)
     expect(targetInstance.connectConfig?.readyTimeout).toBe(1)
@@ -502,7 +478,6 @@ describe('connectChain', () => {
     const hopB = passwordEntry('b', { proxyJump: [] })
     const target = passwordEntry('target', { proxyJump: ['a', 'b'] })
     const store = fakeStore([hopA, hopB, target])
-    // Hop A connects and forwards; hop B fails its handshake.
     sshMock.behaviors.push((client) => { client.emit('ready') })
     sshMock.behaviors.push((client) => { client.emit('error', new Error('Connection lost before handshake')) })
 
@@ -520,9 +495,7 @@ describe('connectChain', () => {
     expect(hopAInstance).toBeDefined()
     expect(hopBInstance).toBeDefined()
     expect(hopAInstance.forwardOutCalls).toBe(1)
-    // The already-connected hop A must be closed so no middle-hop leaks.
     expect(hopAInstance.endCalls).toBe(1)
-    // The failed hop B is destroyed by connectClient on its own failure.
     expect(hopBInstance.destroyCalls).toBe(1)
   })
 
@@ -552,7 +525,6 @@ describe('connectChain', () => {
     expect(hopConfig?.['host']).toBe('bastion.example.com')
     expect(hopConfig?.['port']).toBe(2222)
     expect(hopConfig?.['username']).toBe('ops')
-    // An ad-hoc hop carries no auth of its own; it reuses the target's.
     expect(hopConfig?.['password']).toBe('secret')
   })
 
@@ -579,7 +551,6 @@ describe('connectChain', () => {
       await connectChain(engine as never, target)
 
       // Then the ad-hoc hop carries no forwarding (it was never configured as
-      // a Host), while the target session does forward
       const hopConfig = sshMock.instances[0]?.connectConfig as Record<string, unknown> | undefined
       const targetConfig = sshMock.instances[1]?.connectConfig as Record<string, unknown> | undefined
       expect(hopConfig?.['agentForward']).toBeUndefined()
@@ -724,11 +695,11 @@ describe('pool lifecycle and acquire cancellation', () => {
     const targetClient = sshMock.instances[1]!
 
     // When the hop closes first, then the target closes
+    // When the hop closes first, then the target closes
     hopClient.emit('close')
     expect(record.broken).toBe(true)
     targetClient.emit('close')
 
-    // Then the target close also ends the hop client instead of leaving it dangling
     expect(hopClient.endCalls).toBe(1)
   })
 })

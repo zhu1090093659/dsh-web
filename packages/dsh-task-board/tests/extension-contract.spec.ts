@@ -1,10 +1,3 @@
-/**
- * The task board's external provider extension contract, exercised through the
- * real registry and the real Host service: registration, version negotiation,
- * the board x extension enable gate, tool registration/disposal, event
- * isolation, the hoisted content/running gates, payload bounds, and action
- * routing.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -46,13 +39,11 @@ function fakeGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/** A board with a throwaway home directory. */
 function makeBoard(): TaskBoardHostService {
   const host = new TaskBoardHostService(fakeGateway())
   return host
 }
 
-/** A tool registry double that records registrations and honors disposers. */
 class FakeToolRegistry implements TaskBoardExtensionToolRegistry {
   names: string[] = []
   register(definition: ToolDefinition): () => void {
@@ -61,7 +52,6 @@ class FakeToolRegistry implements TaskBoardExtensionToolRegistry {
   }
 }
 
-/** Admit one extension and capture the capability face it receives. */
 function admit(host: TaskBoardHostService, extension: TaskBoardExtension): { face: () => TaskBoardExtensionHost, release: () => void } {
   let captured: TaskBoardExtensionHost | undefined
   const previousStart = extension.start
@@ -85,11 +75,6 @@ function makeTaskInput(title: string): { title: string, description: string, pro
   return { title, description: '', prompt: 'p' }
 }
 
-/**
- * Drain the fire-and-forget launch chain. The chain is gateway promises and the
- * admission queue only, so flushing the microtask queue is deterministic and
- * needs no timer.
- */
 async function flushLaunchChain(): Promise<void> {
   for (let turn = 0; turn < 80; turn += 1) await Promise.resolve()
 }
@@ -134,7 +119,6 @@ describe('extension registry contract', () => {
     host.apply('c1', { kind: 'create', id: 't1', input: makeTaskInput('T1') })
 
     // Then the refusal names the version mismatch and the board still serves
-    // cards and still admits a correctly versioned provider
     expect(error).toBeInstanceOf(TaskBoardExtensionError)
     expect((error as TaskBoardExtensionError).code).toBe('api-version-mismatch')
     expect(host.snapshot().tasks).toHaveLength(1)
@@ -158,7 +142,7 @@ describe('extension registry contract', () => {
     expect(starts).toBe(1)
 
     // When the extension switch turns off, then the board switch turns off and
-    // back on with the extension switch on
+    // When the extension switch turns off, then the board switch turns off and
     extensionEnabled = false
     host.setConfiguration(true, false)
     const afterExtensionOff = host.extensions.isActive('gated')
@@ -168,7 +152,6 @@ describe('extension registry contract', () => {
     const whileBoardOff = host.extensions.isActive('gated')
     host.setConfiguration(true, false)
 
-    // Then each gate alone keeps the provider stopped, and both on restarts it
     expect(afterExtensionOff).toBe(false)
     expect(stopsAfterExtensionOff).toBe(1)
     expect(whileBoardOff).toBe(false)
@@ -198,7 +181,6 @@ describe('extension registry contract', () => {
     const afterRestore = [...tools.names]
 
     // Then the provider tool leaves the registry while off and returns once on,
-    // without duplicating
     expect(whileOn).toEqual(['fake_tool'])
     expect(whileOff).toEqual([])
     expect(afterRestore).toEqual(['fake_tool'])
@@ -223,7 +205,6 @@ describe('extension registry contract', () => {
     expect(() => host.apply('m1', { kind: 'move', taskId: 't1', status: 'done' })).not.toThrow()
 
     // Then the throwing listener did not break the action and the healthy
-    // listener still observed the change
     expect(host.ledger.getTask('t1')?.status).toBe('done')
     expect(healthy).toBe(1)
     host.dispose()
@@ -280,7 +261,6 @@ describe('extension registry contract', () => {
     host.apply('c1', { kind: 'create', id: 't1', input: makeTaskInput('T1') })
 
     // When the provider writes a function-valued payload, an oversized payload,
-    // and creates a card with a bigint payload
     const refusedWrite = (() => {
       try {
         face().integration.write('t1', { bad: () => {} })
@@ -307,7 +287,6 @@ describe('extension registry contract', () => {
     })()
 
     // Then every refused payload is a diagnosable invalid-payload error and
-    // nothing entered the stored container
     expect((refusedWrite as TaskBoardExtensionError).code).toBe('invalid-payload')
     expect((refusedOversize as TaskBoardExtensionError).code).toBe('invalid-payload')
     expect((refusedCreate as TaskBoardExtensionError).code).toBe('invalid-payload')
@@ -326,7 +305,7 @@ describe('extension registry contract', () => {
     })
 
     // When a known action is dispatched, then an unknown extension id, then
-    // another known action
+    // When a known action is dispatched, then an unknown extension id, then
     const applied = await host.apply('x1', { kind: 'extension-action', extensionId: 'router', action: 'ping', taskId: 't1' })
     let unknownError: unknown
     try {
@@ -336,8 +315,6 @@ describe('extension registry contract', () => {
     }
     const second = await host.apply('x3', { kind: 'extension-action', extensionId: 'router', action: 'other' })
 
-    // Then the known actions reach the provider with the routed shape, the
-    // unknown id is refused by name, and each response is the board snapshot
     expect(applied.tasks).toEqual([])
     expect(second.tasks).toEqual([])
     expect(String(unknownError)).toContain('no extension "missing" is registered')
@@ -347,7 +324,6 @@ describe('extension registry contract', () => {
 
   it('operator creating a card with execution targets reads them back from the board', () => {
     // Given a provider creating a card for an agent that runs at its own
-    // composition
     const host = makeBoard()
     const { face } = admit(host, { id: 'mirror', apiVersion: TASK_BOARD_API_VERSION })
 
@@ -360,7 +336,6 @@ describe('extension registry contract', () => {
     })
 
     // Then the stored card carries exactly those targets, readable through the
-    // same face and present in the board snapshot
     const stored = face().tasks.get(created.id)
     expect([stored?.mode, stored?.model, stored?.reasoningEffort]).toEqual(['reviewer', 'provider/model-a', 'high'])
     expect(host.snapshot().tasks.find(task => task.id === created.id)?.mode).toBe('reviewer')
@@ -396,7 +371,6 @@ describe('extension registry contract', () => {
     })
 
     // Then the board's own target normalization drops all three instead of
-    // storing empty strings
     const stored = face().tasks.get(created.id)
     expect([stored?.mode, stored?.model, stored?.reasoningEffort]).toEqual([undefined, undefined, undefined])
     host.dispose()
@@ -404,7 +378,6 @@ describe('extension registry contract', () => {
 
   it('operator creating a card with an unknown preset sees the run refused, not the create', async () => {
     // Given a provider pinning a preset this deployment does not register, on a
-    // board that serves a workspace
     const host = new TaskBoardHostService(fakeGateway(), { workspaceRegistry: fixtureWorkspaces() })
     const { face } = admit(host, { id: 'mirror', apiVersion: TASK_BOARD_API_VERSION })
     const created = face().tasks.create({ ...makeTaskInput('Pinned'), mode: 'not-a-preset' })
@@ -414,7 +387,6 @@ describe('extension registry contract', () => {
     await flushLaunchChain()
 
     // Then the create stored the pin as given and the board's own launch gate
-    // failed the run closed with its own reason
     const task = host.ledger.getTask(created.id)
     expect(task?.mode).toBe('not-a-preset')
     expect(task?.status).toBe('failed')

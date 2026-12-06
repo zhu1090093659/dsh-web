@@ -195,7 +195,6 @@ const SHELL_METADATA_LOCALES = ['en', 'ru', 'zh']
  */
 const SHELL_TITLE_LOCALES = ['en', 'zh']
 
-/** Longest Chinese note the inventory can render on one line under a row title. */
 const SHELL_NOTE_MAX_HAN = 20
 
 /**
@@ -470,7 +469,6 @@ function collectShellSubpaths(tombstones = []) {
   return [...new Set(tombstones)].sort()
 }
 
-/** Directories directly under a path (non-recursive, sorted). */
 function listSubdirs(dir) {
   if (!existsSync(dir)) return []
   return readdirSync(dir)
@@ -515,7 +513,6 @@ function parseManifest(ymlPath, errors) {
     }
     if (!(section in manifest)) {
       // Unknown section header (or preamble): drop its entries instead of
-      // letting them fall into whichever known section was parsed last.
       // Manifest ordering must not matter.
       continue
     }
@@ -640,7 +637,6 @@ export function parsePatchBlocks(patchPath, errors) {
       continue
     }
     // An indented "- id:" line closes the current insert block when the
-    // previous insert row is complete; a top-level bare row is always a patch.
     if (idIndent === 0) inInsert = false
     const block = { kind: inInsert ? 'insert' : 'patch', id: idMatch[2], name: '', extraLines: [], configLines: [] }
     const subIndent = idIndent + 2
@@ -654,7 +650,6 @@ export function parsePatchBlocks(patchPath, errors) {
         j++
       }
     }
-    // Rows of both kinds may carry keys besides name/config — a patch row's
     // scalar overrides (`disabled: true`), or an insert row's own row options
     // (`disabled: !!js process.platform !== 'win32'`, the platform guard a
     // host-only child ships). They are preserved verbatim, subtree included:
@@ -810,14 +805,11 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
         if (seen.has(id)) errors.push(`${rel}: duplicate aggregate row id after namespacing: ${id} (${row.name})`)
         seen.add(id)
         lines.push(`    - id: ${id}`)
-        // Every family row mounts its child's REAL package name. That is what
         // puts the child's browser half on the page: the official client module
         // scanner only mounts a client face on the loader entry whose name equals
-        // the package, so a subpath-spelled row left the browser half to this
         // package's own ./client bundle - one copy of every family UI inside a
         // single 2.9 MB bundle that had to download in full before any family
         // surface could render (issue #1901, remote/high-RTT forwarders). A real
-        // row also makes the row's own switch honest: the loader's `disabled` now
         // decides the family, where it used to gate only a shell whose client half
         // was then re-gated in the browser. The row id stays web-ui-* so profile
         // overrides written before this change keep applying.
@@ -837,12 +829,8 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
       patchedIds.add(row.id)
       lines.push('', `${sourceHeader} (patch row ${row.id})`)
       lines.push(`- id: ${row.id}`)
-      // A bare patch names no package: it retunes a row the harness or another
-      // bundle mounts (`- id: ui-settings-plugins` + `disabled: true`), which is
       // the shape parsePatchBlocks documents and the only reason `name:` is
-      // optional here. Spelling the absent name as `name: ''` injected an empty
       // specifier into the loader entry. The scalar overrides are emitted after
-      // the config block, exactly as the insert branch above does, or the patch
       // would carry its id and lose the very key that makes it a patch.
       if (row.name !== '') lines.push(`  name: '${row.name}'`)
       pushConfig(lines, row.configLines ?? [], 2)
@@ -850,7 +838,6 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
     }
   }
   // Own-row config overrides: emitted after every insert so a later patch
-  // targets an earlier inserted row (the boot layer indexes inserts as they
   // are added). The id must reference one of this aggregate's own rows.
   for (const patch of ownPatches) {
     if (typeof patch.id !== 'string' || !patch.id) {
@@ -873,9 +860,6 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
   }
   // Declared familyIds overrides must name a row this aggregate really mounts
   // and must stay inside the aggregate's own id space: a key that matches no
-  // row is dead config, and a value outside web-ui-* could collide with the
-  // child package's own standalone row, which is the very collision the
-  // namespacing exists to prevent.
   for (const [childId, familyId] of Object.entries(familyIds)) {
     if (!/^web-ui-[a-z0-9-]+$/.test(familyId)) {
       errors.push(`${rel}: familyIds entry "${childId}" must name a web-ui-* aggregate row id: ${familyId}`)
@@ -886,9 +870,7 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
       errors.push(`${rel}: familyIds entry "${childId}" does not match any insert row of this aggregate`)
     }
   }
-  // Own rows that ship disabled by default (opt-in rows): trailing bare
   // overrides emitted after every insert, so the row never mounts until the
-  // user enables it in the plugin manager (a user-layer disabled:false
   // override wins over this bundle default). The id must reference one of
   // this aggregate's own inserted rows.
   const inactiveTargets = []
@@ -916,8 +898,6 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
     }
   }
   // Foreign rows this aggregate supersedes. The id is written verbatim (it
-  // belongs to another bundle's layer), and the override is emitted last so it
-  // wins over the layer that inserted the row.
   const retiredTargets = []
   for (const rawId of retireRows) {
     if (typeof rawId !== 'string' || !rawId) {
@@ -943,12 +923,9 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
     }
   }
   // External rows: npm packages outside this repo. Plain plugins mount like
-  // any child; external bundles expand their own patch rows here so their
   // importable plugin rows land in the composed tree (bundle-only packages
-  // cannot be imported by the loader themselves). A row may declare
   // `"inactive": true` (for example better-session, which would otherwise
   // swap the session persistence backend on upgrade): bundle patch rows are
-  // omitted entirely and every emitted insert row gets a trailing
   // `disabled: true` override, so the bits stay installed while nothing
   // mounts until the user opts in.
   for (const row of externalRows) {
@@ -979,12 +956,7 @@ export function renderPatch(blocks, externalRows, ownPatches, inactiveRows, reti
       lines.push('', `# external bundle: ${expanded.name}`)
       for (const patchRow of expanded.rows) {
         if (patchRow.kind === 'patch') {
-          // An inactive external contributes NO patch rows: they retune other
           // entries (for example better-session's own "disable stock jsonl"
-          // harness row), and re-patching those ids with `disabled: true`
-          // would flip the TARGET off too — bare rows merge into the entry
-          // they name, they are not self-inert. Skipping leaves the upstream
-          // row exactly as other sources tuned it.
           if (row.inactive === true) continue
           if (patchedIds.has(patchRow.id)) {
             lines.push('', `# from external bundle ${expanded.name} (patch row ${patchRow.id}; overrides earlier source patch)`)
@@ -1213,7 +1185,6 @@ if (invokedDirectly) {
       resolvedDeps,
       pkgJson,
       // Only the shell aggregate generates the retirement registry: it is the
-      // package whose shell module performs the no-op skip.
       retiredPluginsModule: ownName === AGGREGATE_SHELL_PACKAGE ? renderRetiredPlugins(retiredPlugins) : undefined,
       retiredPluginCount: retiredPlugins.length,
       shellMetadata: shellMetadataFiles(pkgDir, shellSubpaths, shellNotes),
@@ -1246,10 +1217,8 @@ if (invokedDirectly) {
       for (const [, filePath, content] of [...metadataFiles, ...retiredFile]) {
         if (!existsSync(filePath) || readFileSync(filePath, 'utf8') !== content) diffs.push(relative(REPO_ROOT, filePath))
       }
-      // Symmetry with write mode: pruneShellMetadata deletes shell-metadata
       // entries the manifest no longer owns, so check mode has to report them as
       // drift — otherwise a family that lost its row keeps its directory (and
-      // its exports) forever and `--check` stays green.
       const strays = strayShellMetadata(resolvePath(REPO_ROOT, r.rel), r.shellSubpaths)
       if (diffs.length || strays.length) {
         for (const d of diffs) console.log(`[aggregate] check: ${d} differs from generated content`)

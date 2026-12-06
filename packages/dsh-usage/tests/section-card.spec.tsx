@@ -1,12 +1,6 @@
 /** @vitest-environment jsdom */
 
-/**
- * The section card's configured-provider filter: the balance card and the
- * plans tab render only providers with a resolved credential
- * (credential !== 'none'); unconfigured catalog routes never render, stale
- * unconfigured error lines neither, and the balance card distinguishes
- * "nothing configured" from "configured but no balance endpoint".
- */
+
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -22,12 +16,12 @@ afterEach(() => {
   document.documentElement.lang = ''
 })
 
-/** A wire provider row with view defaults; callers override the credential. */
+
 function provider(row: Partial<ProviderSnapshotView> & Pick<ProviderSnapshotView, 'provider'>): ProviderSnapshotView {
   return { displayName: row.provider, credential: 'none', supported: true, ...row }
 }
 
-/** A minimal overview document: no ledger usage, one current route. */
+
 function overview(providers: ProviderSnapshotView[]): UsageOverviewView {
   return {
     updatedAt: 1_700_000_000_000,
@@ -41,25 +35,19 @@ function overview(providers: ProviderSnapshotView[]): UsageOverviewView {
   }
 }
 
-/** Stable-reference store fake (a fresh object per getSnapshot would loop useSyncExternalStore). */
+
 function fakeStore(state: UsageUiState): UsageStoreInstance {
   return { subscribe: () => () => {}, getSnapshot: () => state } as unknown as UsageStoreInstance
 }
 
 const settings = fakeForm().form
 
-/** The settings card the section reads, over one form; the plugin body builds the same. */
+
 function cardOf(form: ConfigForm<UsageSettings>): UsageSettingsCardFace {
   return new UsageSettingsCardController(form).inject()
 }
 
-/**
- * Form fake over one effective section: each written field is recorded and the
- * mutation is answered by the caller's policy, so a test drives the section's
- * controls exactly the way the shared form contract answers them (`true`
- * accepted and folded into the section, `false` refused). `publish` stands in
- * for a Host answer that replaces the effective section.
- */
+
 function fakeForm(policy: {
   value?: UsageSettings
   writable?: boolean
@@ -92,7 +80,7 @@ function fakeForm(policy: {
       return true
     },
   }
-  // An accepted write lands in the user layer, which is where the card reads it back.
+
   const fold = (patch: UsageSettings): void => {
     held = snapshot({ ...held.value, ...patch }, { ...(held.user as UsageSettings | undefined), ...patch })
     for (const listener of [...listeners]) listener()
@@ -107,7 +95,7 @@ function fakeForm(policy: {
   }
 }
 
-/** The day route double: answers the date it is asked for, zeroed by default. */
+
 function dayStub(day: Partial<UsageDayView> = {}): (date: string) => Promise<UsageDayView> {
   return async (date: string) => ({ date, totals: emptyTotals(), providers: [], ...day })
 }
@@ -123,7 +111,7 @@ function cardProps(snapshot: UsageOverviewView, loadDay: (date: string) => Promi
   } as unknown as ComponentProps<typeof UsageSectionCard>
 }
 
-/** One configured balance provider, one configured plan provider, two unconfigured rows. */
+
 const mixed = [
   provider({ provider: 'deepseek', displayName: 'DeepSeek', credential: 'env', balanceSupported: true, balance: { currency: 'CNY', totalBalance: '42.00', updatedAt: 1 } }),
   provider({ provider: 'kimi-coding', displayName: 'Kimi For Coding', credential: 'api-key', planSupported: true, plan: { windows: [{ key: '5h', percent: 12.5 }], updatedAt: 1 } }),
@@ -134,12 +122,12 @@ const mixed = [
 describe('UsageSectionCard configured-provider filter', () => {
   it('user sees only configured providers in the balance card', () => {
     // Given a balance-capable provider with a credential, a plan-only provider,
-    // and two catalog rows without one
+
     // When the balance card renders
     render(<UsageSectionCard {...cardProps(overview(mixed))} />)
     // Then one row renders per configured provider (the balance-capable one and
-    // the credential-bearing plan-only one), and no unconfigured route or stale
-    // error line reaches the card
+
+
     expect(document.querySelectorAll('[data-dsh-part="provider-row"]')).toHaveLength(2)
     expect(screen.getByText('¥42.00').textContent).toBe('¥42.00')
     expect(screen.queryByText('ZenMux')).toBeNull()
@@ -186,7 +174,7 @@ describe('UsageSectionCard configured-provider filter', () => {
     // When the balance card renders
     // Then the balance card reports nothing configured rather than an empty table
     expect(screen.getAllByText('还没有配置提供方')).toHaveLength(1)
-    // And the plans tab reports the same for plan providers
+
     fireEvent.click(screen.getByRole('tab', { name: '个人套餐' }))
     expect(screen.getAllByText('没有配置套餐类提供方，例如 Kimi、GLM、OpenCode Go、MiniMax、Codex 订阅。')).toHaveLength(1)
   })
@@ -205,7 +193,7 @@ describe('Token 银行 tab', () => {
 
   it('user gets the voucher minted from the whole-ledger rows with save offered and no share without canShare', () => {
     // Given a whole-ledger aggregate of 1,234,567 tokens on one official row and
-    // 999,999 tokens on a coding-subscription row, which now mints too
+
     const snapshot = overview([])
     snapshot.usage.all = {
       from: '2025-12-01',
@@ -220,23 +208,23 @@ describe('Token 银行 tab', () => {
     // When the user opens the Token 银行 tab
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
     // Then the voucher mints 2 whale yuan from both providers at the 1,000,000:1
-    // exchange rate and reports the merged calls beside the priced spend
+
     expect(screen.getByText('累计铸造 2 鲸元（2.23M tokens）').textContent).toBe('累计铸造 2 鲸元（2.23M tokens）')
     expect(screen.getByText('消费估算：约 ¥3.50').textContent).toBe('消费估算：约 ¥3.50')
     expect(screen.getByText('17 次调用').textContent).toBe('17 次调用')
     expect(screen.getByText('统计窗口 2025-12-01 ~ 2026-01-01').textContent).toBe('统计窗口 2025-12-01 ~ 2026-01-01')
-    // And save is offered while share stays hidden without navigator.canShare
+
     expect(screen.getByRole('button', { name: '保存图片' }).textContent).toBe('保存图片')
     expect(screen.queryByRole('button', { name: '分享' })).toBeNull()
   })
 
-  // Every provider mints, so a profile whose largest route is a relay gateway
-  // (the #1831 MiMo report) mints from it; the spend line still excludes it.
+
+
   it('user gets a non-official route minted beside the official family while the spend line stays the official estimate', () => {
     // Given a whole-ledger aggregate holding a relay route and one official
-    // route; the relay row also carries a non-zero cost, which a host with no
-    // price book for it never stamps and the bank must still refuse to fold
-    // into the spend line
+
+
+
     const snapshot = overview([])
     snapshot.usage.all = {
       from: '2026-01-01',
@@ -253,7 +241,7 @@ describe('Token 银行 tab', () => {
     // Then its tokens and calls mint with the official ones
     expect(screen.getByText('累计铸造 4 鲸元（3.5M tokens）').textContent).toBe('累计铸造 4 鲸元（3.5M tokens）')
     expect(screen.getByText('10 次调用').textContent).toBe('10 次调用')
-    // And the spend line stays the official family's fold-time estimate
+
     expect(screen.getByText('消费估算：约 ¥0.10').textContent).toBe('消费估算：约 ¥0.10')
     expect(screen.queryByText(/¥10\.09/)).toBeNull()
   })
@@ -313,7 +301,7 @@ describe('day pickers', () => {
     expect(screen.getByText('4.24k').textContent).toBe('4.24k')
     expect(screen.getByText('4.25k · 3 次调用').textContent).toBe('4.25k · 3 次调用')
     expect(screen.queryByText('今日用量')).toBeNull()
-    // And switching back to today is served by the live overview, with no second fetch
+
     await act(async () => {
       fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-02' } })
     })
@@ -339,7 +327,7 @@ describe('day pickers', () => {
     })
     render(<UsageSectionCard {...cardProps(snapshot, loadDay)} />)
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-    // The whole retained ledger is the default window
+
     expect(screen.getByText('统计窗口 2025-12-01 ~ 2026-01-02').textContent).toBe('统计窗口 2025-12-01 ~ 2026-01-02')
     expect(screen.getByText('累计铸造 5 鲸元（5M tokens）').textContent).toBe('累计铸造 5 鲸元（5M tokens）')
     // When the user picks one day
@@ -347,7 +335,7 @@ describe('day pickers', () => {
       fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-01' } })
     })
     // Then the note mints that day alone, and the cumulative balance watch drops
-    // off the spend line because it never described a single day
+
     expect(screen.getByText('统计窗口 2026-01-01 ~ 2026-01-01').textContent).toBe('统计窗口 2026-01-01 ~ 2026-01-01')
     expect(screen.getByText('累计铸造 1 鲸元（1M tokens）').textContent).toBe('累计铸造 1 鲸元（1M tokens）')
     expect(screen.getByText('消费估算：约 ¥1.25').textContent).toBe('消费估算：约 ¥1.25')
@@ -394,11 +382,7 @@ describe('day pickers', () => {
   })
 })
 
-/**
- * #1500: disabling the plugin deregisters the host routes, so the page must
- * stop polling, say why, and keep the switch reachable — the earlier
- * panel-wide error return left no way back from the UI.
- */
+
 describe('UsageSectionCard disabled and failed states', () => {
   it('stops polling and keeps the header switch while the plugin is disabled', () => {
     const poll = vi.fn()
@@ -429,20 +413,16 @@ describe('UsageSectionCard disabled and failed states', () => {
   })
 })
 
-/**
- * The shared form contract answers each write with a boolean: `false` is a
- * refusal or a skipped write (the value never reached the Host document), and a
- * dead transport rejects. Neither may read as a successful save.
- */
+
 describe('UsageSectionCard settings writes', () => {
   it('surfaces a Host-refused write as a failed save', async () => {
     const live = fakeForm({ value: { enabled: true }, answer: () => false })
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
-    // The switch starts from the form's effective value and writes the flip.
+
     fireEvent.click(screen.getByRole('switch', { name: '使用统计' }))
     await waitFor(() => { expect(screen.getByText(/没有保存成功/)).toBeTruthy() })
     expect(live.writes).toEqual([['enabled', false]])
-    // The refused flip springs back, so the switch still reads on
+
     expect(screen.getByRole('switch', { name: '使用统计' }).getAttribute('aria-checked')).toBe('true')
   })
 
@@ -496,12 +476,7 @@ describe('UsageSectionCard settings writes', () => {
   })
 })
 
-/**
- * The peak line the usage tab shows for the official DeepSeek family: the same
- * red/green marker the sidebar foot card carries, with the priced sentence in
- * the line itself. Instants are fixed so the assertions never depend on when
- * the suite runs.
- */
+
 describe('peak marker', () => {
   afterEach(() => {
     vi.useRealTimers()

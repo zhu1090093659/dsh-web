@@ -105,13 +105,11 @@ function findWorkspacePackage(root, name) {
   return null
 }
 
-/** Read a tarball's embedded package name (family-dir manual mode). */
 function readTgzName(tgz) {
   const raw = execFileSync('tar', [...TAR_LOCAL, '-xzf', tgz, '-O', 'package/package.json'], { stdio: 'pipe' }).toString()
   return JSON.parse(raw).name
 }
 
-/** Extract a tarball into a fresh staging directory. */
 function extractTarball(tgz) {
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-tgz-extract-'))
   execFileSync('tar', [...TAR_LOCAL, '-xzf', tgz, '-C', staging], { stdio: 'pipe' })
@@ -132,7 +130,6 @@ function repackTarball(tgz, staging) {
 async function rewriteManifestDeps(pkgPath, opts, state, prefix) {
   const log = opts.log ?? (() => {})
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-  // A nested family tarball without dependencies has nothing to rewrite;
   // only the aggregate entry enforces a dependency table.
   if (!pkg.dependencies) return []
   const report = []
@@ -140,11 +137,9 @@ async function rewriteManifestDeps(pkgPath, opts, state, prefix) {
 
   if (opts.familyDir) {
     for (const name of familyNames) {
-      // The override directory covers the family packages this repository
       // builds. A family-scoped dependency that is not a workspace package is
       // consumed from npm (an extracted satellite), so it keeps resolving from
       // the registry; a workspace package the directory does not cover is
-      // still a loud failure.
       if (!familyDirTgz(name, opts, state)) {
         if (findWorkspacePackage(opts.root, name)) {
           throw new Error('缺少本地 tarball：' + name)
@@ -220,14 +215,12 @@ async function ensurePackedTgz(name, version, opts, state) {
   if (cached) return cached
   if (state.inProgress.has(key)) {
     // Cyclic family edge: the path was assigned on first pack, before
-    // patching started; the caller can reference it directly.
     return state.pendingPath.get(key)
   }
   const dir = findWorkspacePackage(opts.root, name)
   if (!dir) throw new Error('npm 未发布且仓库内找不到 workspace 包：' + name)
   // A private workspace package can never be published: the auto-mode
   // publish-window pack must not mask it, or the aggregate ships a
-  // registry dependency that fails every consumer install.
   let manifest
   try {
     manifest = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))

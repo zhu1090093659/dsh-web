@@ -1,11 +1,3 @@
-/**
- * What a card's SSH payload means, and what the chip on its card says.
- *
- * The reader, the phase derivation and the form's draft round-trip are the parts
- * the badge and the detail section are built on, so they are pinned here without
- * a DOM: an untargeted card has no view at all, every phase maps to its own
- * chip, and a hostile payload costs one field rather than the card's account.
- */
 import { describe, expect, it } from 'vitest'
 import {
   draftOf,
@@ -21,7 +13,6 @@ import {
 import type { SshTarget } from '../src/core/target.ts'
 import type { TaskRecord } from '../src/core/task-record.ts'
 
-/** A card carrying whatever integrations the case needs. */
 function card(integrations?: Record<string, unknown>): TaskRecord {
   return {
     id: 'task-1',
@@ -36,7 +27,6 @@ function card(integrations?: Record<string, unknown>): TaskRecord {
   }
 }
 
-/** A pinned direct-mode target on one host. */
 const TARGET: SshTarget = {
   mode: 'direct',
   host: 'devbox',
@@ -44,12 +34,10 @@ const TARGET: SshTarget = {
   workspace: { kind: 'in-place', path: '/srv/app' },
 }
 
-/** A payload version 1 carrying the pieces a case needs. */
 function payload(parts: Record<string, unknown>): Record<string, unknown> {
   return { version: 1, updatedAt: 10, history: [], ...parts }
 }
 
-/** One run record at a phase. */
 function run(runId: string, phase: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { runId, phase, startedAt: 5, ...extra }
 }
@@ -111,7 +99,6 @@ describe('run phase on the card and in the section', () => {
     const views = cases.map(entry => sshCardView(card({ ssh: payload({ target: TARGET, ...entry.parts }) })))
 
     // Then the phase is the run's, the run id travels with it, and only the two
-    // in-flight phases count as active
     expect(views.map(view => view.phase)).toEqual(cases.map(entry => entry.phase))
     expect(views.map(view => view.runId)).toEqual(cases.map(() => 'r1'))
     expect(views.map(view => isSshRunActive(view.phase))).toEqual([true, true, false, false, false, false])

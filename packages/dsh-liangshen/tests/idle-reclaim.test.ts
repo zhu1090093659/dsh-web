@@ -1,11 +1,6 @@
 /**
- * Deferred idle reclaim (issue #2066): the fold expires a namespace idle for N
- * steps but applies the expiry only at an activation touch or a compaction/end
- * boundary — moments the request's prompt prefix changes anyway. These tests
- * pin the cache contract (the applied active set moves only at activation and
- * compaction events, never at an ordinary use or a step boundary), the
- * mark/use semantics, the activation projection's report, and the wiring that
- * keeps catalog, activation tool and working context on one fact.
+ * Idle expiry applies only at activation or compaction boundaries so reclaim
+ * never adds a prompt-prefix cache rebuild.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -22,22 +17,18 @@ import { applyPresetOverrides } from '../src/composition.ts'
 
 const PATTERNS = DEFAULT_PAGED_TOOL_PATTERNS
 
-/** One step boundary, the durable counter the expiry predicate reads. */
 function step() {
   return { type: 'step/start', data: { turn: 1, step: 1 } }
 }
 function steps(n: number) {
   return Array.from({ length: n }, () => step())
 }
-/** A successful top-level activation. */
 function activate(namespace: string, callId = `act-${namespace}`) {
   return { type: 'tool/call', data: { callId, name: 'tool_activate', arguments: JSON.stringify({ namespace }) } }
 }
-/** A successful top-level call into a paged family. */
 function use(toolName: string, callId = `use-${toolName}`) {
   return { type: 'tool/call', data: { callId, name: toolName, arguments: '{}' } }
 }
-/** The ptc shape of an activation, the only shape a real activation takes under the shipped presentation. */
 function activateDispatch(namespace: string) {
   return { type: 'tool/ptc-dispatch', data: { name: 'tool_activate', arguments: { namespace }, isError: false } }
 }
@@ -160,12 +151,6 @@ describe('deferred idle reclaim fold', () => {
 })
 
 describe('zero extra prefix rebuilds', () => {
-  /**
-   * Positions where the applied active SET (membership, not LRU order) changes.
-   * The failed-call index is folded from the WHOLE log: a production sync runs
-   * after the call's result lands, so a prefix never sees an activation whose
-   * failure the session already recorded.
-   */
   function changePositions(log: any[], idle: number): number[] {
     const errored = new Set<string>()
     for (const event of log) {
@@ -181,7 +166,6 @@ describe('zero extra prefix rebuilds', () => {
     return positions
   }
 
-  /** The only events allowed to move the applied set: successful activations and compaction boundaries. */
   function allowedPositions(log: any[]): Set<number> {
     const errored = new Set<string>()
     for (const event of log) {
@@ -196,7 +180,6 @@ describe('zero extra prefix rebuilds', () => {
     return allowed
   }
 
-  /** A deterministic pseudo-random log: no wall clock, no Math.random. */
   function generatedLog(seed: number, length: number): any[] {
     let state = seed
     const rand = () => { state = (state * 1664525 + 1013904223) % 4294967296; return state / 4294967296 }
@@ -230,8 +213,6 @@ describe('zero extra prefix rebuilds', () => {
       const allowed = allowedPositions(log)
       // When the applied set is folded prefix by prefix under reclaim and under the default
       // Then every membership change sits at an allowed event in BOTH modes:
-      // reclaim adds no change position the shipped replay does not already have,
-      // except compaction boundaries whose history rewrite already cold-starts the cache
       for (const position of changePositions(log, 3)) {
         expect(allowed.has(position), `reclaim change at ${position}`).toBe(true)
       }

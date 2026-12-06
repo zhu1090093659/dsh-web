@@ -1,12 +1,6 @@
 /**
- * Dead-link lifecycle for local port-forward tunnels (#1839): a tunnel whose
- * SSH connection is gone must refuse the next local connection and take
- * itself out of the registry instead of letting an exception escape the net
- * connection handler, where it would terminate the host process.
- *
- * The fake client below reproduces ssh2's behaviour on a dead link: it throws
- * `Not connected` out of `forwardOut` synchronously rather than reporting
- * through the callback, and it emits `close` when the transport goes away.
+ * The fake client reproduces ssh2 on a dead link: forwardOut throws
+ * `Not connected` synchronously, and transport close emits `close`.
  */
 
 import { connect, Socket } from 'node:net'
@@ -20,32 +14,28 @@ import type { HostStore } from '../src/store.ts'
 
 const ALIAS = 'db-host'
 
-/** How the fake client answers a channel request. */
+
 type LinkMode =
-  /** Channel opens; bytes reach the remote side. */
+
   | 'healthy'
   /** ssh2 1.17 behaviour on a dead link: forwardOut throws synchronously. */
   | 'throw'
   /** The remote service refuses the channel: the callback reports an error. */
   | 'refused'
 
-/**
- * Stand-in for one ssh2 Client. It is an EventEmitter because the tunnel
- * module listens for the link's 'close', and it records the bytes a local
- * connection forwards so a test can observe the remote side without a server.
- */
+/** EventEmitter client that records forwarded bytes and observes link close without a server. */
 class FakeClient extends EventEmitter {
-  /** Channel requests that reached forwardOut. */
+
   readonly channelRequests: Array<{ remoteHost: string; remotePort: number }> = []
-  /** Payloads written by local connections into an opened channel. */
+
   readonly forwarded: string[] = []
-  /** Channels this client was asked to end. */
+
   ended = 0
-  /** Opened remote channels whose close() was called. */
+
   closedChannels = 0
-  /** Switchable, so one tunnel can be seen refusing and then forwarding. */
+
   mode: LinkMode
-  /** Optional deferred forwardOut callbacks for simulating socket close before channel open. */
+  /** Defer forwardOut callbacks to simulate a socket closing before channel open. */
   deferChannelCallback = false
   pendingChannelCallbacks: Array<() => void> = []
   private readonly waiting: Array<(payload: string) => void> = []
@@ -77,7 +67,7 @@ class FakeClient extends EventEmitter {
     this.ended += 1
   }
 
-  /** A channel that swallows everything written to it and reports it here. */
+
   private remoteChannel(): Duplex {
     const channel = new Duplex({
       read() { /* the remote side never speaks in this fixture */ },
@@ -102,7 +92,7 @@ class FakeClient extends EventEmitter {
     return channel
   }
 
-  /** Resolve with the next payload a local connection forwards. */
+
   nextForwarded(): Promise<string> {
     const pending = this.forwarded.shift()
     if (pending !== undefined) return Promise.resolve(pending)
@@ -110,11 +100,7 @@ class FakeClient extends EventEmitter {
   }
 }
 
-/**
- * The tunnel registry with a hook on registration, the only deterministic way
- * to act in the window between the listener binding and startTunnel writing
- * the tunnel into the registry.
- */
+/** Registration hook reaches the only deterministic window between listener bind and registry write. */
 class HookedTunnels extends Map<string, TunnelRecord> {
   constructor(private readonly onRegister: () => void) {
     super()
@@ -126,7 +112,7 @@ class HookedTunnels extends Map<string, TunnelRecord> {
   }
 }
 
-/** A TunnelEngine with one pre-pooled fake link, so no SSH handshake runs. */
+
 function tunnelEngine(client: FakeClient, onRegister?: () => void): { engine: TunnelEngine; record: PoolRecord } {
   const record: PoolRecord = { client: client as unknown as Client, hops: [], idleAt: 0, pinned: false, broken: false, inFlight: 0 }
   const engine: TunnelEngine = {
@@ -140,7 +126,7 @@ function tunnelEngine(client: FakeClient, onRegister?: () => void): { engine: Tu
   return { engine, record }
 }
 
-/** Connect to a local tunnel port and report how that connection ended. */
+
 function probeLocalPort(port: number, payload?: string): Promise<{ received: string; settled: 'closed' | 'refused' }> {
   return new Promise((resolve) => {
     const socket = connect(port, '127.0.0.1')
@@ -153,7 +139,7 @@ function probeLocalPort(port: number, payload?: string): Promise<{ received: str
       resolve({ received, settled: outcome })
     }
     socket.on('connect', () => {
-      // A listener that is gone answers with ECONNREFUSED instead.
+      // A removed listener refuses the next probe with ECONNREFUSED.
       if (payload !== undefined) socket.write(payload)
     })
     socket.on('data', (chunk: Buffer) => { received += chunk.toString('utf8') })
@@ -166,24 +152,30 @@ function probeLocalPort(port: number, payload?: string): Promise<{ received: str
 
 describe('tunnel dead link', () => {
   it('operator: a connection to a tunnel whose link throws Not connected is dropped and the tunnel retires', async () => {
+
+
+
+
     // Given a tunnel whose pooled link reports the dead connection by throwing
     // out of forwardOut, When the operator connects to the local port, Then the
-    // connection carries no traffic, the tunnel leaves the registry, and the
-    // host process is never interrupted.
+    // out of forwardOut, When the operator connects to the local port, Then the
     const client = new FakeClient('throw')
     const { engine } = tunnelEngine(client)
     const tunnel = await startTunnel(engine, ALIAS, { remotePort: 5432 })
 
     expect(await probeLocalPort(tunnel.localPort, 'select 1')).toEqual({ received: '', settled: 'closed' })
     expect(listTunnels(engine)).toHaveLength(0)
-    // The listener is gone, so the next probe cannot even connect.
+
     expect(await probeLocalPort(tunnel.localPort)).toEqual({ received: '', settled: 'refused' })
   })
 
   it('operator: a link already marked broken at connect time never opens a channel', async () => {
+
+
+
     // Given a tunnel whose link died between the record lookup and the local
     // connection, When the operator connects, Then the tunnel is refused and
-    // torn down without asking the dead connection for a channel.
+    // connection, When the operator connects, Then the tunnel is refused and
     const client = new FakeClient('healthy')
     const { engine, record } = tunnelEngine(client)
     const tunnel = await startTunnel(engine, ALIAS, { remotePort: 5432 })
@@ -195,9 +187,12 @@ describe('tunnel dead link', () => {
   })
 
   it('operator: a tunnel retires by itself when its SSH link closes', async () => {
+
+
+
     // Given a forwarding tunnel, When the SSH transport closes, Then the
-    // tunnel leaves the registry, releases the pinned connection, and stops
-    // accepting local connections.
+    // Given a forwarding tunnel, When the SSH transport closes, Then the
+    // Given a forwarding tunnel, When the SSH transport closes, Then the
     const client = new FakeClient('healthy')
     const { engine } = tunnelEngine(client)
     const tunnel = await startTunnel(engine, ALIAS, { remotePort: 5432 })
@@ -211,9 +206,12 @@ describe('tunnel dead link', () => {
   })
 
   it('operator: sibling tunnels sharing one connection all retire when that link closes', async () => {
+
+
+
+    // Given two tunnels multiplexing over one pooled connection, When the
     // Given two tunnels multiplexing over one pooled connection, When the
     // link closes, Then both tunnels retire and the connection is released
-    // exactly once, by the last tunnel standing.
     const client = new FakeClient('healthy')
     const { engine } = tunnelEngine(client)
     await startTunnel(engine, ALIAS, { remotePort: 5432 })
@@ -227,9 +225,12 @@ describe('tunnel dead link', () => {
   })
 
   it('operator: a refused remote channel drops one connection and leaves the tunnel forwarding', async () => {
+
+
+
+    // Given a live link whose remote service refuses the channel, When the
     // Given a live link whose remote service refuses the channel, When the
     // operator connects, Then that one connection is dropped, the tunnel stays
-    // in the registry, and the next connection forwards again.
     const client = new FakeClient('refused')
     const { engine } = tunnelEngine(client)
     const tunnel = await startTunnel(engine, ALIAS, { remotePort: 5432 })
@@ -247,9 +248,12 @@ describe('tunnel dead link', () => {
   })
 
   it('operator: a link that dies while the listener binds reports a failed start', async () => {
+
+
+
     // Given a link that dies in the window between binding the local listener
     // and registering the tunnel, When the operator starts the tunnel, Then the
-    // start reports the failure and no tunnel is left behind.
+    // and registering the tunnel, When the operator starts the tunnel, Then the
     const client = new FakeClient('healthy')
     const { engine, record } = tunnelEngine(client, () => { record.broken = true })
 
@@ -262,9 +266,12 @@ describe('tunnel dead link', () => {
   })
 
   it('operator: a healthy tunnel keeps forwarding and a manual stop leaves no link hook behind', async () => {
+
+
+
     // Given a live link, When the operator forwards through the tunnel and then
-    // stops it, Then the payload reaches the remote side, the pinned connection
-    // is released, and the retired tunnel no longer watches the shared link.
+    // Given a live link, When the operator forwards through the tunnel and then
+    // Given a live link, When the operator forwards through the tunnel and then
     const client = new FakeClient('healthy')
     const { engine } = tunnelEngine(client)
     const tunnel = await startTunnel(engine, ALIAS, { remotePort: 5432 })
@@ -278,17 +285,19 @@ describe('tunnel dead link', () => {
     expect(stopTunnel(engine, tunnel.id)).toBe(true)
     expect(listTunnels(engine)).toHaveLength(0)
     expect(engine.pool.has(ALIAS)).toBe(false)
-    // The pooled client outlives its tunnels, so a stopped tunnel must not
-    // keep a listener on it.
+
+
     expect(client.listenerCount('close')).toBe(0)
   })
 
   it('operator: closes remote forwardOut channel if the local socket destroyed before callback arrived', async () => {
+
     // Given a healthy tunnel whose forwardOut callback resolves after the local socket disconnects
     const client = new FakeClient('healthy')
     client.deferChannelCallback = true
     const { engine } = tunnelEngine(client)
     const tunnel = await startTunnel(engine, ALIAS, { remotePort: 5432 })
+
 
     // When a local client connects, triggers forwardOut, and the server socket finishes closing before deliver
     const socket = connect(tunnel.localPort, '127.0.0.1')
@@ -310,12 +319,14 @@ describe('tunnel dead link', () => {
     await serverSocketClosed
     for (const deliver of client.pendingChannelCallbacks.splice(0)) deliver()
 
+
     // Then the delivered remote channel is closed immediately instead of leaking
     expect(client.closedChannels).toBe(1)
     expect(stopTunnel(engine, tunnel.id)).toBe(true)
   })
 
   it('operator: a local socket error before the channel opens only closes that connection', async () => {
+
     // Given a local connection with a pending SSH channel request
     const client = new FakeClient('healthy')
     client.deferChannelCallback = true
@@ -327,11 +338,13 @@ describe('tunnel dead link', () => {
       listener.emit('connection', socket)
       expect(client.pendingChannelCallbacks).toHaveLength(1)
 
+
       // When the accepted socket errors before the channel is delivered
       const error = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
       expect(() => { socket.emit('error', error) }).not.toThrow()
       expect(socket.destroyed).toBe(true)
       for (const deliver of client.pendingChannelCallbacks.splice(0)) deliver()
+
 
       // Then the late channel is closed and the tunnel remains available
       expect(client.closedChannels).toBe(1)
@@ -343,6 +356,7 @@ describe('tunnel dead link', () => {
   })
 
   it('operator: stopping a tunnel while in-flight work shares the pooled link unpins without ending it', async () => {
+
     // Given a healthy tunnel whose pooled record currently serves in-flight exec/SFTP work
     const client = new FakeClient('healthy')
     const { engine, record } = tunnelEngine(client)
@@ -350,8 +364,10 @@ describe('tunnel dead link', () => {
     expect(record.pinned).toBe(true)
     record.inFlight = 1
 
+
     // When the operator stops the tunnel
     expect(stopTunnel(engine, tunnel.id)).toBe(true)
+
 
     // Then the tunnel leaves the registry and unpins the connection without killing active work
     expect(listTunnels(engine)).toHaveLength(0)

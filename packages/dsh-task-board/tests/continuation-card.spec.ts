@@ -1,8 +1,3 @@
-/**
- * Continuation-card data plane (issue #4): the first full vertical slice
- * action -> protocol gate -> controller -> Host ledger -> snapshot read-back,
- * plus the board filter over frozen snapshot text.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -131,7 +126,6 @@ describe('continuation card: vertical action -> controller -> ledger -> snapshot
     })
     expect(created?.freeze).toMatchObject({ goal: '目标文本', progress: '进度文本', next: '下一步文本', redacted: true, frozenAt: NOW })
 
-    // Disk read-back: a fresh ledger over the same directory keeps the freeze.
     ledger.dispose()
     const reopened = new HostTaskLedger(root, () => NOW)
     const persisted = reopened.state().tasks.find(task => task.title === '续接卡片')
@@ -167,7 +161,6 @@ describe('continuation card: vertical action -> controller -> ledger -> snapshot
     })
     const id = created?.id
     if (id === undefined) return
-    // Settle the task so it becomes archivable.
     ledger.applyRequest(uuid(), { kind: 'run', taskId: id })
     ledger.settle(id, ledger.state().tasks[0]!.executions[0]!.id, 'failed')
     await new Promise(resolve => { setTimeout(resolve, 0) })
@@ -193,7 +186,6 @@ describe('board filter covers frozen snapshot text', () => {
 describe('board filter and provider identifiers', () => {
   it('user searching a provider identifier finds the card with or without its leading hash', () => {
     // Given a card whose local text says nothing about the identifier it
-    // carries, which lives only in an opaque provider payload leaf
     const task = createTask({ title: 'Local title', description: 'Local desc', prompt: 'p' }, NOW, 'gf-1')
     const withPayload: TaskRecord = {
       ...task,
@@ -237,8 +229,7 @@ describe('continuation card: import keeps the freeze snapshot', () => {
     expect(parsed.action.tasks[0]?.executions[0]).toMatchObject({ promptSnapshot: 'opening prompt', titleSnapshot: 'opening title' })
   })
 
-  // 对抗场景 b（提权）：import 不是人工确认动作，伪造的确认戳必须被剥除，
-  // 高于会话默认权限的绑定导入后重新武装 confirm-permission 门。
+  // 导入不是人工确认动作；伪造的确认戳必须剥离，并重新武装高权限确认门。
   it('strips an imported permissionConfirmedAt stamp so the confirmation gate re-arms', () => {
     const parsed = envelope({
       kind: 'import', sourceId: 'browser-evil',
@@ -257,5 +248,5 @@ describe('continuation card: import keeps the freeze snapshot', () => {
   })
 })
 
-// Keep the API prefix import honest (the action protocol stays the only production mutation path).
+// The action protocol remains the only production mutation path.
 expect(TASK_BOARD_API_PREFIX).toBe('/api/task-board')

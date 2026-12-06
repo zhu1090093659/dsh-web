@@ -1,21 +1,3 @@
-/**
- * check-dispatcher-rules -- does the block this preset ships still match the
- * lineage it was extracted from?
- *
- * The block is maintained here, so nothing forces it to move when the origin
- * package moves. This script is the signal: it reads the installed origin
- * package's dispatch preset, normalizes both texts, and reports the sentences
- * that differ. It never edits anything and it never guesses: when the package
- * is absent, or its layout is not the one this script knows, it says so and
- * exits without failing, because absence is not evidence of drift.
- *
- * Exit codes
- *   0  no drift, or nothing to compare against
- *   3  drift found
- *   4  the package is absent (only with --strict)
- *
- * Usage: node tools/check-dispatcher-rules.mjs [--strict] [--verbose]
- */
 import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -25,7 +7,6 @@ import { DISPATCHER_RULES, DISPATCHER_RULES_PROVENANCE } from '../presets/liangs
 const require = createRequire(import.meta.url)
 const ORIGIN = DISPATCHER_RULES_PROVENANCE.package
 
-/** The installed origin package's root, or undefined when it is not installed. */
 export function originRoot() {
   try {
     return dirname(require.resolve(ORIGIN + '/package.json'))
@@ -34,7 +15,6 @@ export function originRoot() {
   }
 }
 
-/** Find the dispatch preset file by content rather than by an assumed path. */
 export function originPresetFile(root) {
   const queue = [root]
   let seen = 0
@@ -66,7 +46,6 @@ export function originPresetFile(root) {
   return undefined
 }
 
-/** Natural sentences of a rule text, normalized for comparison. */
 export function sentences(text) {
   return String(text)
     .replace(/\r/g, '')
@@ -75,7 +54,6 @@ export function sentences(text) {
     .filter((part) => part.length > 12)
 }
 
-/** A rough overlap score: how much of one sentence survives inside the other. */
 function sameSentence(left, right) {
   const key = (value) => value.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
   const a = key(left)
@@ -87,7 +65,6 @@ function sameSentence(left, right) {
   return longer.includes(shorter)
 }
 
-/** Report the origin sentences this block does not carry, and the reverse. */
 export function compare(originText, localText = DISPATCHER_RULES) {
   const origin = sentences(originText)
   const local = sentences(localText)

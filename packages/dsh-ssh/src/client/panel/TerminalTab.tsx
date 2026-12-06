@@ -1,20 +1,7 @@
 /**
- * Terminal tab: ONE xterm.js view over the host's WebSocket terminal route,
- * with a tab strip over host-side PTY sessions.
- *
- * Session ownership stays on the Host (\`src/engine/terminal-sessions.ts\`): a
- * view that is not showing a session detaches its socket, and the host keeps
- * the shell alive plus a bounded scrollback that a reattach replays. That is
- * what lets the panel hold several tabs while this component keeps a single
- * xterm instance: switching a tab rebinds the one terminal instead of stacking
- * terminals, and every tab's alias, host session id, status and pending
- * keyboard-interactive challenge lives in the panel controller because the
- * layout unmounts this page whenever another panel is selected.
- *
- * A tab that has NOT reported its session id yet cannot be detached (there is
- * no id to reattach with), so switching away or unmounting hands the socket to
- * the controller, which applies "detach" or "close" the moment the id arrives.
- * That is the orphan-free rule: no host PTY is ever left without an owner.
+ * Keep one xterm over Host-owned PTY sessions. A hidden tab detaches, a shown
+ * tab reattaches by session id, and a still-connecting socket is adopted so
+ * no Host PTY is left without an owner.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Terminal, type IDisposable } from '@xterm/xterm'
@@ -26,27 +13,24 @@ import { XTERM_CSS } from './xterm.css.ts'
 import { errorMessage, resolveTerminalFontFamily, tt, type TerminalFontSource } from './helpers.ts'
 import css from './panel.module.css'
 
-/** Terminal tab props. */
+
 export interface TerminalTabProps {
   api: SshApi
-  /** The panel controller that owns the tabs and their host session ids. */
+
   controller: PanelController
-  /** Alias preselected by a "connect" action from the hosts tab. */
+
   presetAlias?: string
-  /**
-   * Live terminal-font setting source (issue #577). Absent in tests and
-   * legacy mounts: the font then comes from the CSS custom-property chain.
-   */
+  /** Absent in tests and legacy mounts, leaving the CSS font chain in effect. */
   terminalFont?: TerminalFontSource
 }
 
-/** The socket currently bound to the single terminal view. */
+
 interface BoundLink {
   tabId: string
   connection: TerminalConnection
 }
 
-/** Injected-once guard for the xterm stylesheet (one tag per page load). */
+
 let xtermCssInjected = false
 
 function ensureXtermCss(): void {
@@ -59,43 +43,29 @@ function ensureXtermCss(): void {
   document.head.appendChild(style)
 }
 
-/** No-op source stand-in so the hook order stays stable without the prop. */
+/** Keep hook order stable when no font source is provided. */
 const NO_FONT_SOURCE: TerminalFontSource = {
   get: () => undefined,
   subscribe: () => () => undefined,
 }
 
-/**
- * The state word a tab shows in the strip, or undefined when it is simply up.
- * A pending challenge wins over the lifecycle word: it is the one state the
- * user has to act on.
- * @param tab - the tab record.
- * @returns the short label, or undefined for a connected tab.
- */
+/** A pending challenge takes precedence over the lifecycle label. */
 function tabStateLabel(tab: TerminalTabRecord): string | undefined {
   if (tab.authPrompt !== undefined) return tt('terminal.authPending')
   if (tab.status === 'connecting') return tt('terminal.connecting')
   if (tab.status === 'exited') return tt('terminal.tabExited')
-  // A close that never reached the host keeps a live session, so it is not an
-  // `error` tab; it still has to be visible without making that tab current.
+  // An undelivered close leaves a live session, so show it without treating the tab as failed.
   if (tab.closeError !== undefined) return tt('terminal.tabError')
   if (tab.status === 'error') return tt('terminal.tabError')
   return undefined
 }
 
-/**
- * Whether the visible challenge form may answer on the bound socket: the form
- * and the socket must belong to the same tab. Both are read at submit time, and
- * the window between a tab switch's commit and the effect that rebinds the
- * socket is exactly when they can disagree.
- * @param linkTabId - the tab the bound socket belongs to.
- * @param formTabId - the tab whose challenge form is on screen.
- */
+/** The challenge form may answer only the socket bound to the same tab. */
 export function challengeBelongsToLink(linkTabId: string | undefined, formTabId: string | undefined): boolean {
   return linkTabId !== undefined && linkTabId === formTabId
 }
 
-/** The terminal view with its tab strip. */
+
 export function TerminalTab({ api, controller, presetAlias, terminalFont }: TerminalTabProps) {
   const { terminalTabs, activeTerminalTabId, draftAlias } = useSyncExternalStore(
     useCallback(listener => controller.subscribe(listener), [controller]),
@@ -108,11 +78,11 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
   const fitRef = useRef<FitAddon | null>(null)
   const linkRef = useRef<BoundLink | null>(null)
   const dataSubRef = useRef<IDisposable | null>(null)
-  /** Tab whose screen the terminal currently holds. */
+  /** Tab whose screen the single terminal currently holds. */
   const renderedRef = useRef<string | undefined>(undefined)
-  /** Last geometry pushed to the active socket to skip duplicate resizes. */
+  /** Last geometry sent on the active socket, used to skip duplicate resizes. */
   const lastSentSizeRef = useRef<{ connection: TerminalConnection; cols: number; rows: number } | null>(null)
-  /** Tabs with a background close in flight, so one click cannot open two. */
+  /** Tabs with a background close in flight; prevents duplicate close sockets. */
   const closingRef = useRef<Set<string>>(new Set())
   const fontSource = terminalFont ?? NO_FONT_SOURCE
   const fontOverride = useSyncExternalStore(fontSource.subscribe, fontSource.get)
@@ -120,9 +90,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
 
   useEffect(() => { ensureXtermCss() }, [])
 
-  // Live re-apply a terminal-font change (issue #577): xterm re-measures
-  // and repaints on the options write; a refit keeps cols/rows aligned with
-  // the new metrics and the remote PTY learns the new size.
+  // Refit after a font change so xterm metrics, the viewport, and the remote PTY size stay aligned.
   useEffect(() => {
     const term = termRef.current
     if (term === null) return
@@ -137,7 +105,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     }
   }, [fontOverride])
 
-  // Fetch the host list on tab activation.
+
   useEffect(() => {
     let disposed = false
     void (async () => {
@@ -151,18 +119,13 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     return () => { disposed = true }
   }, [api])
 
-  // A hosts-tab connect action preselects its alias in the toolbar.
+
   useEffect(() => {
     if (presetAlias === undefined || presetAlias === '') return
     controller.setDraftAlias(presetAlias)
   }, [presetAlias, controller])
 
-  // Keep the terminal fitted to its container. A window resize is only one
-  // trigger: the status banner appearing after connect, panel resizes, and
-  // sidebar toggles all change the container without a window resize, so the
-  // container itself is observed (otherwise the viewport keeps the pre-banner
-  // height and the last line is clipped below the fold). ResizeObserver may
-  // be absent (jsdom tests); the window listener then remains the only path.
+  // Observe the container because banners, panel resizes, and sidebar toggles change it without a window resize; keep the window listener for environments without ResizeObserver.
   useEffect(() => {
     const sync = (): void => {
       const term = termRef.current
@@ -190,7 +153,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     }
   }, [])
 
-  /** Build the one xterm instance and its input subscription, once. */
+
   const ensureTerm = (): { term: Terminal; fit: FitAddon } | undefined => {
     const openTerm = termRef.current
     const openFit = fitRef.current
@@ -210,13 +173,12 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     fit.fit()
     termRef.current = term
     fitRef.current = fit
-    // One input subscription for the terminal, routed to whichever tab is
-    // bound: rebinding a tab must not stack listeners on the xterm.
+    // Keep one input subscription and route through the current link so rebinding cannot stack xterm listeners.
     dataSubRef.current = term.onData(data => { linkRef.current?.connection.send(data) })
     return { term, fit }
   }
 
-  /** Dispose the xterm and its subscription (no tabs left, or unmount). */
+
   const disposeTerm = (): void => {
     dataSubRef.current?.dispose()
     dataSubRef.current = null
@@ -226,7 +188,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     renderedRef.current = undefined
   }
 
-  /** Release the bound socket: detach it, or adopt it while it connects. */
+  /** Detach the bound socket, or adopt it until the Host reports a session id. */
   const releaseLink = (): void => {
     const link = linkRef.current
     linkRef.current = null
@@ -238,48 +200,32 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     connection.onAuthPrompt = undefined
     const tab = controller.terminalTab(link.tabId)
     if (tab === undefined) {
-      // The tab was closed while this socket was already releasing: nothing can
-      // reattach to it, so the session has to end rather than be detached into
-      // an ownerless PTY.
+      // A closed tab cannot reattach, so end its still-connecting session instead of leaving an ownerless PTY.
       controller.adoptTerminalLink(link.tabId, connection, 'close')
       return
     }
     if (tab.status === 'connecting') {
-      // No session id yet, so a detach frame would end nothing: the host would
-      // keep connecting into a session nobody can attach to. Hand it to the
-      // controller, which detaches (or closes) the moment the id arrives.
+      // Without a session id the socket cannot detach; the controller applies the intent once ready.
       controller.adoptTerminalLink(link.tabId, connection, 'detach')
       return
     }
     connection.detach()
   }
 
-  /**
-   * Whether the single terminal still shows another tab. A terminal that was
-   * just created (or disposed) holds nothing, so it needs no clear; every other
-   * rebind must start from a blank screen or the previous tab's output and
-   * cursor stay on it.
-   * @param tabId - the tab about to be bound.
-   */
+  /** Clear on every rebind except the terminal's first or post-dispose bind. */
   const needsScreenClear = (tabId: string): boolean => {
     const rendered = renderedRef.current
     return rendered !== undefined && rendered !== tabId
   }
 
-  /**
-   * Draw a retained screen the host cannot replay (adopted output, or a tab
-   * whose session is gone) and mark the terminal as this tab's.
-   * @param term - the single terminal.
-   * @param tabId - the tab that owns the text.
-   * @param retained - the text to draw; empty leaves a blank screen.
-   */
+  /** Draw output the Host cannot replay and mark the terminal as this tab's screen. */
   const drawRetained = (term: Terminal, tabId: string, retained: string): void => {
     if (needsScreenClear(tabId)) term.reset()
     if (retained !== '') term.write(retained)
     renderedRef.current = tabId
   }
 
-  /** Bind one connection's frames onto the single terminal. */
+
   const bindConnection = (tab: TerminalTabRecord, connection: TerminalConnection): void => {
     const view = ensureTerm()
     if (view === undefined) return
@@ -295,9 +241,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
       controller.appendTerminalOutput(tab.id, data)
     }
     connection.onAuthPrompt = (name, instructions, prompts) => {
-      // The challenge and the answer being typed live on the tab record: a
-      // prompt for another tab must not touch the field on screen, and two
-      // challenges must never share one draft.
+      // Keep each challenge and draft on its tab so background prompts never touch the visible form.
       controller.setTerminalAuthPrompt(tab.id, { name, instructions, prompts })
     }
     connection.onExit = (_code, error) => {
@@ -310,29 +254,26 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
       connection.onExit = undefined
       view.term.options.disableStdin = true
       if (!wasBound) return
-      // The tab keeps its screen and its place; only the dead id is dropped.
+      // Preserve the tab and its screen; drop only the dead session id.
       controller.exitTerminalTab(tab.id, error)
     }
   }
 
-  /** Bind the tab the controller says is current, without opening a second PTY. */
+  /** Bind the current tab without opening a second PTY. */
   const bindTab = (tab: TerminalTabRecord): void => {
     const view = ensureTerm()
     if (view === undefined) return
     if (tab.status === 'connecting' || (tab.status === 'connected' && tab.sessionId !== undefined)) {
       const adopted = controller.reclaimTerminalLink(tab.id)
       if (adopted !== undefined) {
-        // The socket kept reporting while the tab was in the background, so its
-        // retained screen holds that window; draw it before the live frames
-        // resume rather than showing a gap.
+        // Draw output captured while the tab was hidden before live frames resume.
         drawRetained(view.term, tab.id, controller.readTerminalOutput(tab.id))
         bindConnection(tab, adopted)
         return
       }
     }
     if (tab.status === 'connecting') {
-      // A tab that opens a socket starts from a blank screen: without this the
-      // previous tab's output stays on the one terminal until the host speaks.
+      // Start a newly connecting tab blank so the previous tab's output cannot linger.
       drawRetained(view.term, tab.id, '')
       controller.clearTerminalOutput(tab.id)
       bindConnection(tab, api.openTerminal(tab.alias, view.term.cols, view.term.rows))
@@ -340,9 +281,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     }
     if (tab.status === 'connected' && tab.sessionId !== undefined) {
       const sessionId = tab.sessionId
-      // Always clear retained output before attaching: the host replays its
-      // full scrollback on attach, including after a panel remount where the
-      // local xterm starts fresh (renderedRef.current === undefined).
+      // Clear retained output before attach because the Host replays its full scrollback.
       controller.clearTerminalOutput(tab.id)
       if (needsScreenClear(tab.id)) {
         view.term.reset()
@@ -351,14 +290,13 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
       bindConnection(tab, api.attachTerminal(sessionId, view.term.cols, view.term.rows))
       return
     }
-    // exited / error: no live session to attach to. The tab keeps the screen it
-    // last showed instead of an empty terminal under a placeholder.
+    // An exited or failed tab keeps its last screen instead of an empty placeholder.
     view.term.options.disableStdin = true
     if (renderedRef.current === tab.id) return
     drawRetained(view.term, tab.id, controller.readTerminalOutput(tab.id))
   }
 
-  // Bind the shown tab, releasing whatever the previous one held.
+
   useEffect(() => {
     const bound = linkRef.current
     if (bound !== null && bound.tabId === activeTerminalTabId) return
@@ -375,16 +313,14 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTerminalTabId, activeTab?.status, activeTab?.sessionId])
 
-  // Unmount cleanup: the host keeps every shell alive, so returning to this
-  // panel reattaches by session id and replays the scrollback. A connection
-  // that has not reported its id yet is adopted rather than dropped.
+  // On unmount, reattachable sessions detach while still-connecting sockets are adopted until ready.
   useEffect(() => () => {
     releaseLink()
     disposeTerm()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  /** Open a tab on the toolbar's host (the "+"/Connect control). */
+
   const connect = (): void => {
     const target = draftAlias
     if (target === '') return
@@ -392,10 +328,8 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
   }
 
   /**
-   * Close one tab. The shown one ends its session over its own socket; a
-   * background tab is ended through one short-lived attach, and a close that
-   * cannot be delivered keeps the tab instead of pretending it is gone.
-   * @param tabId - the tab to close.
+   * End the shown tab over its socket and a background tab through one temporary
+   * attach. Keep the tab when close delivery cannot be proven.
    */
   const closeTab = (tabId: string): void => {
     const tab = controller.terminalTab(tabId)
@@ -414,9 +348,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
       return
     }
     if (tab.status === 'connected' && tab.sessionId !== undefined) {
-      // One attempt at a time: a second click while the attach is in flight
-      // would open another socket for the same session and could report the
-      // later outcome over the earlier one.
+      // Allow one close attempt so a second click cannot open a competing socket for the same session.
       if (closingRef.current.has(tabId)) return
       closingRef.current.add(tabId)
       const sessionId = tab.sessionId
@@ -427,9 +359,7 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
             controller.closeTerminalTab(tabId)
             return
           }
-          // Not delivered: the session may still be running, so the tab stays
-          // with its session id. Recovery is the same control (retry) or the
-          // tab in front, whose own socket can end the shell for certain.
+          // An undelivered close may leave the session alive, so keep the tab and session id for retry.
           controller.markTerminalCloseFailed(tabId, 'undelivered')
         } finally {
           closingRef.current.delete(tabId)
@@ -445,12 +375,10 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     const link = linkRef.current
     const tab = activeTab
     if (link === null || tab === undefined || tab.authPrompt === undefined) return
-    // The form and the socket must agree on the tab. A submit that arrives in
-    // the window between a tab switch and the rebind would otherwise carry this
-    // tab's answers onto the previous tab's connection.
+    // Reject a submit during the switch-to-rebind window so answers cannot reach the previous tab's socket.
     if (!challengeBelongsToLink(link.tabId, tab.id)) return
-    // The answers belong to the tab that shows the form: another tab's draft
-    // can never be submitted here.
+
+
     link.connection.sendAuthResponse(tab.authAnswers ?? [])
     controller.clearTerminalAuthPrompt(tab.id)
   }

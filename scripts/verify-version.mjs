@@ -58,7 +58,6 @@ for (const file of files) {
 // what a git or link install reports, and its aggregate dependency must be the
 // release-line caret whose base is the tag version; a spec that keeps resolving
 // an aggregate older than the shipped patch mounts rows the installed aggregate
-// cannot export (issue #1442).
 try {
   const rootManifest = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8'))
   const rootMismatches = [rootVersionMismatch(rootManifest, version), rootAggregatePinMismatch(rootManifest, version)]

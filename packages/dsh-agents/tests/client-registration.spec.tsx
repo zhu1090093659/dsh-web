@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Registration contract of the agents sub-plugin.
- *
- * The page is an official center-column panel: one row in the sidebar shell's
- * global panel list and one keyed `main` occupant. These cases drive the real
- * registration over a capture context, so a regression that hand-draws a
- * sidebar row, reuses another package's panel id, or freezes the row label at
- * module scope fails here.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply, inject } from '../src/client/index.ts'
 import { AGENTS_PANEL_ID, AgentsPanelIcon, registerAgentsPanel } from '../src/client/panel.tsx'
@@ -17,14 +8,12 @@ import type { LocaleRegistrar } from '../src/client/locales.ts'
 import { createAgentsTransport } from '../src/client/host-api.ts'
 import { mount, unmountAll } from './render.tsx'
 
-/** What one registration call landed in the capture context. */
 interface Capture {
   injected: string[]
   registrations: Array<{ options: Record<string, unknown>; component: unknown }>
   released: number
 }
 
-/** A client context whose slot service records instead of rendering. */
 function captureContext(): { ctx: { slots: unknown }; capture: Capture } {
   const capture: Capture = { injected: [], registrations: [], released: 0 }
   return {
@@ -46,7 +35,6 @@ function captureContext(): { ctx: { slots: unknown }; capture: Capture } {
 
 const transport = createAgentsTransport()
 
-/** The capability store one registration hands the page: no faces yet. */
 function faces() {
   return createSessionFaces()
 }
@@ -139,20 +127,16 @@ describe('agents entry services', () => {
       ...ctx,
       get locale(): never { throw new Error('cannot get locale without inject') },
       effect(execute: () => () => void): () => void { return execute() },
-      // The capability bridges go through cordis' own inject; this fake serves
-      // neither face, so the page keeps its initial snapshot.
       inject(): undefined { return undefined },
     }
     // When the plugin applies
     // Then the absent seat degrades instead of failing boot...
     expect(() => { apply(withoutLocale as never) }).not.toThrow()
-    // ...and the panel seats plus optional session-island activity icon are still registered
     expect(capture.injected).toEqual(['sidebar.panellist', 'main', 'conversation.session.panel.activity.icon'])
     expect(capture.released).toBe(0)
   })
 })
 
-/** The {placeholder} names one value carries, sorted so two dictionaries compare. */
 function placeholdersOf(value: string): string[] {
   return (value.match(/\{[a-z]+\}/gu) ?? []).sort()
 }

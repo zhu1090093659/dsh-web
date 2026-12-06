@@ -26,7 +26,6 @@ describe('market category and subcategory label coverage', () => {
       expect(Object.keys(en), 'en locale key ' + String(key)).toContain(key)
       expect(Object.keys(zh), 'zh locale key ' + String(key)).toContain(key)
     }
-    // A preset entry may omit category; the manifest then says 'other'.
     expect(Object.keys(en), 'en locale key for the preset other bucket').toContain(PRESET_CATEGORY_LABEL_KEY.other)
     expect(Object.keys(zh), 'zh locale key for the preset other bucket').toContain(PRESET_CATEGORY_LABEL_KEY.other)
   })

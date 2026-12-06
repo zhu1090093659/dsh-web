@@ -1,8 +1,3 @@
-/**
- * Persisted list-view preferences (#1881): the skills tab's facets and its
- * per-group collapse decisions survive a panel remount and a refresh, and a
- * damaged stored document degrades instead of breaking the tab.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_EXPANDED_LEVELS,
@@ -16,7 +11,6 @@ import {
   type StorageLike,
 } from '../src/client/panel-prefs.ts'
 
-/** A storage that refuses writes, the way a full quota or private mode does. */
 function refusingStorage(): StorageLike {
   return {
     getItem: () => null,
@@ -24,7 +18,6 @@ function refusingStorage(): StorageLike {
   }
 }
 
-/** A storage that refuses even to be read. */
 function unreadableStorage(): StorageLike {
   return {
     getItem: () => { throw new Error('storage disabled') },
@@ -52,11 +45,9 @@ describe('list view preferences: defaults', () => {
     for (const key of DEFAULT_EXPANDED_LEVELS) {
       expect(isGroupExpanded(key, prefs.collapsed)).toBe(true)
     }
-    // And the machine-level sources stay folded so a wide catalog is not painted at once
     expect(isGroupExpanded('bundled', prefs.collapsed)).toBe(false)
     expect(isGroupExpanded('runtime', prefs.collapsed)).toBe(false)
     expect(isGroupExpanded('custom', prefs.collapsed)).toBe(false)
-    // A source group this build has never heard of also starts folded
     expect(isGroupExpanded('other:mystery-plugin', prefs.collapsed)).toBe(false)
   })
 })
@@ -94,7 +85,6 @@ describe('list view preferences: damaged documents', () => {
 
   it('user whose stored document holds one bad field keeps the rest of the view', () => {
     // Given a document where the status and one mark are unreadable, but the
-    // source and a collapse decision are fine
     localStorage.setItem(LIST_VIEW_STORAGE_KEY, JSON.stringify({
       levels: ['user-dsh', 7, '', 'user-dsh'],
       status: 'bogus',
@@ -107,7 +97,6 @@ describe('list view preferences: damaged documents', () => {
     expect(prefs.levels).toEqual(['user-dsh'])
     expect(prefs.marks).toEqual(['linked'])
     expect(prefs.collapsed).toEqual({ runtime: true })
-    // And the unreadable status falls back to showing both
     expect(prefs.status).toBe('all')
   })
 
@@ -139,7 +128,6 @@ describe('list view preferences: unavailable storage', () => {
     const stored = saveListPrefs(refusing, { levels: ['user-dsh'], status: 'all', marks: [], collapsed: {} })
     const read = loadListPrefs(unreadable)
     // Then neither throws: the write reports that nothing persisted and the
-    // read hands back the defaults
     expect(stored).toBe(false)
     expect(read).toEqual(defaultListPrefs())
   })
@@ -162,7 +150,6 @@ describe('list view preferences: group collapse decisions', () => {
     // Then the group is folded and the decision is stored explicitly
     expect(isGroupExpanded('user-dsh', after)).toBe(false)
     expect(after['user-dsh']).toBe(true)
-    // And toggling again opens it rather than stacking a second decision
     const reopened = toggleGroupCollapsed('user-dsh', after)
     expect(isGroupExpanded('user-dsh', reopened)).toBe(true)
   })

@@ -1,23 +1,12 @@
-/**
- * The fork channel: the host's `session/fork` forwarded behind one capability,
- * the fork point a caller may name, and the announcement that puts the method in
- * a client's protocol at all.
- * @module tests/session-fork
- */
 
 import { describe, expect, it } from 'vitest'
 import { CAP_AGENTS, CAP_SESSION_FORK, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** The host's own answer to a fork: one new session id, nothing else. */
 function forked(): Record<string, unknown> {
   return { sessionId: 'session-forked' }
 }
 
-/**
- * Hold the connection until the bridge has answered one request.
- * @returns the harness so a suite can read what crossed.
- */
 async function forkingConnection(options: { readonly cap?: readonly string[]; readonly paired?: boolean } = {}): Promise<ConnectionHarness> {
   const harness = makeConnection({ paired: options.paired ?? true })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...(options.cap ?? [CAP_SESSION_FORK])] }))
@@ -33,7 +22,6 @@ describe('session.fork', () => {
     await harness.connection.handleText(requestFrame(2, 'session.fork', { sessionId: 'session-source', atSeq: 41 }))
     // Then the fork point crossed as the endpoint's single request argument, unrenamed
     expect(harness.gateway.lastArgs('session', 'fork')).toEqual({ request: { sessionId: 'session-source', atSeq: 41 } })
-    // And the answer is the host's own body: one key, the new session id
     const answer = answerOf(harness, 2)
     expect(answer.ok).toBe(true)
     expect(answer.r).toEqual({ sessionId: 'session-forked' })
@@ -42,8 +30,8 @@ describe('session.fork', () => {
 
   it('operator who names no fork point leaves atSeq off the host request entirely', async () => {
     // Given a host whose newest finished turn is the fork point when none is named
+    // Given a host whose newest finished turn is the fork point when none is named
     const harness = await forkingConnection()
-    // When the phone forks without an atSeq
     await harness.connection.handleText(requestFrame(2, 'session.fork', { sessionId: 'session-source' }))
     // Then the host request carries sessionId alone: an absent fork point was not invented here
     const args = harness.gateway.lastArgs('session', 'fork') as { request: Record<string, unknown> }
@@ -55,7 +43,6 @@ describe('session.fork', () => {
     // Given a host that would answer any fork it was sent
     const harness = await forkingConnection()
     // When the phone names a cut no event log could have — zero, a negative, a
-    // fraction, a string, null, an object
     const cuts: unknown[] = [0, -3, 1.5, '41', null, { seq: 41 }]
     for (const [index, atSeq] of cuts.entries()) {
       await harness.connection.handleText(requestFrame(10 + index, 'session.fork', { sessionId: 'session-source', atSeq }))
@@ -123,7 +110,6 @@ describe('session.fork.v1', () => {
     await harness.connection.handleText(requestFrame(2, 'session.fork', { sessionId: 'session-source' }))
     // Then the method does not exist for this client, exactly as before the channel
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'unknown-method', msg: 'unknown method session.fork' } })
-    // And no fork was asked of the host on its behalf
     expect(harness.gateway.countOf('session', 'fork')).toBe(0)
   })
 
@@ -153,7 +139,6 @@ describe('session.fork.v1', () => {
     // When the handshake is answered
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, client: 'ios/0.1' }))
     // Then the announcement carries the minor and lists this channel; a channel that
-    // shipped after it appends behind it, so its position is not what is asserted
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     expect(hello.minor).toBe(22)
     expect(hello.capabilities).toEqual([...SERVED_CAPABILITIES])

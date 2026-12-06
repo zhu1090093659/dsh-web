@@ -1,19 +1,4 @@
-/**
- * rc.6 compatibility allowlist for the settings bridge.
- *
- * rc.6 host-apiproxy never reads settings.yaml for a namespace allowlist: its
- * WEB_SETTINGS_NAMESPACES set is hard-coded. Users configure
- * web_settings_namespaces expecting the configuration page to honor it, so
- * this package reads that key itself (host side) and maps the entries — which
- * users spell as package names like dsh-client-ui-task-board — onto the real
- * settings namespaces the plugins register (task-board and friends). When the
- * key is absent, a built-in family fallback list keeps every family plugin's
- * configuration form visible out of the box. The final allowlist is always
- * intersected with the namespaces actually registered in the host settings
- * seam, so an unknown entry can never surface a form or accept a write.
- */
 
-/** Settings namespaces the dsh-web family plugins register. */
 export const FAMILY_NAMESPACES = [
   'dsh-ssh',
   'task-board',
@@ -96,7 +81,6 @@ export function resolveNamespaceEntries(entry: string): string[] {
   return bare === undefined ? [] : resolveDirectNamespaceEntries(bare)
 }
 
-/** The last path segment of an scoped npm name (`@scope/pkg` and `@scope/bundle/sub`). */
 function bareIdentity(entry: string): string | undefined {
   const key = entry.trim()
   if (!key.startsWith('@')) return undefined
@@ -105,7 +89,6 @@ function bareIdentity(entry: string): string | undefined {
   return key.slice(slash + 1)
 }
 
-/** Resolve one allowlist entry spelled exactly as the alias table or the family list spells it. */
 function resolveDirectNamespaceEntries(entry: string): string[] {
   const key = entry.trim()
   if (key === '') return []
@@ -120,12 +103,6 @@ function resolveDirectNamespaceEntries(entry: string): string[] {
   return []
 }
 
-/**
- * Resolve one user-configured allowlist entry to a settings namespace.
- * @param entry - raw entry from the user's allowlist.
- * @returns the settings namespace, or undefined when the entry names nothing
- *   configurable (unknown name, or a package without a settings namespace).
- */
 export function resolveNamespaceEntry(entry: string): string | undefined {
   return resolveNamespaceEntries(entry)[0]
 }
@@ -151,7 +128,6 @@ export function composeAllowlist(userEntries: readonly string[], registered: rea
   return [...resolved].filter(ns => registeredSet.has(ns)).sort()
 }
 
-/** Strip one YAML scalar's quoting (single or double quotes). */
 function stripQuotes(value: string): string {
   const trimmed = value.trim()
   if (trimmed.length >= 2 && (trimmed[0] === "'" || trimmed[0] === '"') && trimmed[trimmed.length - 1] === trimmed[0]) {
@@ -160,12 +136,10 @@ function stripQuotes(value: string): string {
   return trimmed
 }
 
-/** Trim one YAML list or map item down to its entry name. */
 function entryOfItem(item: string): string | undefined {
   let value = item.trim()
   if (value.startsWith('- ')) value = value.slice(2).trim()
   if (value === '') return undefined
-  // Map item inside a list ("- key: value") or a bare map key: take the key.
   const colon = value.indexOf(':')
   if (colon >= 0) value = value.slice(0, colon).trim()
   const name = stripQuotes(value)

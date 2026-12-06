@@ -1,9 +1,3 @@
-/**
- * CliGateway mutation-path acceptance tests (B5-B8 + spec fencing): temp
- * profiles plus a scripted fake CLI. The fake stands in for the official
- * dsh plugin CLI — it mutates the temp profile exactly as the real CLI
- * would (dependencies + node_modules manifests) and reports exit codes.
- */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -33,7 +27,6 @@ type SpawnBehavior = (args: string[]) => { code: number; output?: string }
 
 const BACKTICK = String.fromCharCode(96)
 
-/** A scripted CLI double; records every argv and settles via close. */
 function fakeSpawn(behavior: SpawnBehavior, calls: string[][]) {
   return (_binary: string, args: string[], _env: unknown): FakeChild => {
     calls.push([...args])
@@ -47,7 +40,6 @@ function fakeSpawn(behavior: SpawnBehavior, calls: string[][]) {
   }
 }
 
-/** A temp profile; deps maps package name to its optional bundle patch text. */
 function makeProfile(
   deps: Record<string, { patch?: string; version?: string; bundle?: boolean }>,
   options: { bundles?: string[] } = {},
@@ -81,7 +73,6 @@ function readManifest(profileDir: string): { dependencies: Record<string, string
   return JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as never
 }
 
-/** Write one installed package's own files: its manifest and optional bundle patch. */
 function writePackageFiles(profileDir: string, name: string, dep: { patch?: string; version?: string; bundle?: boolean }): void {
   const moduleDir = join(profileDir, 'node_modules', ...name.split('/'))
   mkdirSync(moduleDir, { recursive: true })
@@ -93,7 +84,6 @@ function writePackageFiles(profileDir: string, name: string, dep: { patch?: stri
   if (dep.patch !== undefined) writeFileSync(join(moduleDir, 'cordis.patch.yml'), dep.patch)
 }
 
-/** Simulate the official CLI's successful add: package files, dependency line, bundles row. */
 function installPackage(profileDir: string, name: string, dep: { patch?: string; version?: string; bundle?: boolean }): void {
   writePackageFiles(profileDir, name, dep)
   const manifest = readManifest(profileDir)
@@ -101,14 +91,7 @@ function installPackage(profileDir: string, name: string, dep: { patch?: string;
   writePackageJson(profileDir, { ...manifest.dependencies, [name]: '1.0.0' }, [...manifest.dsh.profile.bundles, name])
 }
 
-/**
- * Simulate the CLI's add when pnpm's build-script gate ends the run: the
- * dependency line lands in the profile manifest, and the reconcile that appends
- * the `dsh.profile.bundles` row never runs. Measured 2026-10-31 on DSH
- * 0.2.1-rc.5 with its bundled pnpm 11.9.0: `dsh plugin --profile web add` for a
- * 51-package aggregate exits 1 on ERR_PNPM_IGNORED_BUILDS with the dependency
- * written and the bundles row absent.
- */
+// pnpm can write the dependency and still exit on ignored build scripts before bundle reconciliation.
 function installPackageWithoutBundle(profileDir: string, name: string, dep: { patch?: string; version?: string; bundle?: boolean }): void {
   writePackageFiles(profileDir, name, dep)
   const manifest = readManifest(profileDir)
@@ -116,7 +99,6 @@ function installPackageWithoutBundle(profileDir: string, name: string, dep: { pa
   writePackageJson(profileDir, { ...manifest.dependencies, [name]: '1.0.0' }, manifest.dsh.profile.bundles)
 }
 
-/** Simulate the official CLI's remove: drop the dependency line. */
 function removePackage(profileDir: string, name: string): void {
   const manifest = readManifest(profileDir)
   delete manifest.dependencies[name]
@@ -124,12 +106,6 @@ function removePackage(profileDir: string, name: string): void {
   writePackageJson(profileDir, manifest.dependencies, manifest.dsh.profile.bundles)
 }
 
-/**
- * Mirror the official CLI's bundle reconciliation: after any mutation the
- * bundles array becomes exactly the set of dependencies that declare
- * `dsh.bundle` — including packages the composition already mounts through a
- * patch row (the duplicate-mount hazard the safeguard strips back out).
- */
 function reconcileBundles(profileDir: string): void {
   const manifest = readManifest(profileDir)
   const declaring = Object.keys(manifest.dependencies).filter(name => {
@@ -184,7 +160,6 @@ describe('unsafeSpecReason', () => {
 describe('nativeManagerRestartRequired', () => {
   it('operator: reads the landed-but-unloaded verdict as a restart fact, not a failure', () => {
     // Given the verdicts the official manager resolves with: an in-place apply,
-    // an apply only a restart loads, a folded refusal, and a cancellation
     const applied = { stage: 'install', target: 'dsh-memoir@1.1.0', changed: true, application: 'applied' }
     const needsRestart = { stage: 'remove', target: 'dsh-memoir', changed: true, application: 'restart-required' }
     const refused = {
@@ -200,7 +175,6 @@ describe('nativeManagerRestartRequired', () => {
     const facts = [applied, needsRestart, refused, cancelled].map(verdict => nativeManagerRestartRequired(verdict))
 
     // Then only restart-required carries it, and it is not a failure: the
-    // version landed, so reporting it as an error would undo an applied update
     expect(facts).toEqual([false, true, false, false])
     expect(nativeManagerRestartRequired(undefined)).toBe(false)
     expect(nativeManagerFailure(needsRestart)).toBeUndefined()
@@ -351,7 +325,6 @@ describe('CliGateway legacy aggregate migration', () => {
 describe('CliGateway legacy aggregate migration rollback', () => {
   it('operator: is told the rollback did not finish when taking the new aggregate back out fails', async () => {
     // Given a migration whose boot preflight fails after it installed the new
-    // aggregate, on a profile whose rollback cannot remove that aggregate again
     const legacy = LEGACY_AGGREGATE
     const current = CURRENT_AGGREGATE
     const { facts, dir } = makeProfile({ [legacy]: { version: '0.3.2', bundle: true } }, { bundles: [legacy] })
@@ -375,13 +348,10 @@ describe('CliGateway legacy aggregate migration rollback', () => {
     const job = await settle(gateway, gateway.migrate(legacy, current, '0.3.3', `${current}@0.3.3`).jobId)
 
     // Then the report says the rollback did not finish and names the command
-    // that clears it, instead of claiming a rollback that never happened
     expect(job.phase).toBe('error')
     expect(job.error).toContain('回滚未完成')
     expect(job.error).toContain(`dsh plugin --profile web remove ${current}`)
     expect(job.error).not.toContain('已回滚到旧包')
-    // ... and the legacy package was not re-added on top of the new one: the
-    // profile keeps one aggregate, never both declaring the same row ids
     expect(calls.some(args => args[3] === 'add' && args[4]?.startsWith(legacy))).toBe(false)
     const manifest = readManifest(facts.profileDir)
     expect(manifest.dependencies[legacy]).toBeUndefined()
@@ -513,7 +483,6 @@ describe('CliGateway mutation queue (B7)', () => {
     expect(addCalls).toEqual(['conc-a', 'conc-b'])
   })
 })
-/** An aggregate that mounts an external plugin through a patch row, not the bundles layer. */
 const AGGREGATE_PATCH = [
   '- insert:',
   '    - id: web-ui-task-board',
@@ -526,9 +495,6 @@ const AGGREGATE_PATCH = [
 
 describe('CliGateway duplicate-mount safeguard (B9)', () => {
   it('strips a reconciliation-added bundles entry for an already row-mounted package', async () => {
-    // The aggregate mounts the external plugin via a patch row while the
-    // package also sits in dependencies (not in bundles); any CLI mutation
-    // re-adds it to bundles and the next boot double-mounts.
     const { facts, dir } = makeProfile({
       '@linxin666/dsh-web-all': { bundle: true, patch: AGGREGATE_PATCH },
       'dsh-better-sidebar': { bundle: true },
@@ -548,14 +514,10 @@ describe('CliGateway duplicate-mount safeguard (B9)', () => {
     expect(job.phase).toBe('done')
     expect(job.plugin?.id).toBe('dsh-memoir')
     const manifest = readManifest(facts.profileDir)
-    // The duplicate-mount entry is stripped; everything else is untouched.
     expect(manifest.dsh.profile.bundles).toEqual(['@linxin666/dsh-web-all', 'dsh-memoir'])
     expect(manifest.dependencies['dsh-better-sidebar']).toBe('1.0.0')
-    // One notice per stripped entry, in the conflict-row shape.
     expect(job.notices).toEqual([{ id: 'dsh-better-sidebar', name: 'dsh-better-sidebar', from: 'enabled', to: 'uninstalled' }])
-    // The strip never lands in the conflict ledger (the layer state round-trips).
     expect((job.conflicts ?? []).some(change => change.id === 'dsh-better-sidebar')).toBe(false)
-    // The manifest write went through the safe path (backup + tmp + rename).
     expect(existsSync(join(facts.profileDir, 'package.json.bak-plugin-manager'))).toBe(true)
   })
 
@@ -574,7 +536,6 @@ describe('CliGateway duplicate-mount safeguard (B9)', () => {
     const { jobId } = gateway.install('dsh-memoir')
     const job = await settle(gateway, jobId)
     expect(job.phase).toBe('done')
-    // The bundles entry is how a not-yet-mounted bundle loads: it stays.
     expect(readManifest(facts.profileDir).dsh.profile.bundles).toEqual(['dsh-memoir'])
     expect(job.notices).toBeUndefined()
   })
@@ -620,7 +581,6 @@ describe('CliGateway duplicate-mount safeguard (B9)', () => {
     const job = await settle(gateway, jobId)
     expect(job.phase).toBe('done')
     const manifest = readManifest(facts.profileDir)
-    // Reconciliation re-added dsh-better-sidebar; the safeguard stripped it again.
     expect(manifest.dsh.profile.bundles).toEqual(['@linxin666/dsh-web-all'])
     expect(manifest.dependencies['dsh-better-sidebar']).toBe('1.0.0')
     expect(manifest.dependencies['dsh-memoir']).toBeUndefined()
@@ -646,7 +606,6 @@ describe('CliGateway update verification', () => {
 
     expect(job.phase).toBe('done')
     expect(job.plugin).toMatchObject({ id: 'dsh-memoir', version: '1.1.0' })
-    // An update is in-place: it must not create a second dependency entry.
     expect(Object.keys(readManifest(facts.profileDir).dependencies)).toEqual(['dsh-memoir'])
     expect(calls[0]).toEqual(['plugin', '--profile', 'web', 'add', 'dsh-memoir@1.1.0'])
   })
@@ -666,12 +625,6 @@ describe('CliGateway update verification', () => {
   })
 })
 
-/**
- * One POST as the browser half sends it: a JSON body on a request that
- * satisfies the loopback fence (socket address, Host header, POST).
- * @param body - the JSON body to send.
- * @returns the request a route handler reads.
- */
 function postJson(body: unknown): IncomingMessage {
   const stream = Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage
   stream.socket = { remoteAddress: '127.0.0.1' } as IncomingMessage['socket']
@@ -680,7 +633,6 @@ function postJson(body: unknown): IncomingMessage {
   return stream
 }
 
-/** The status and the decoded body one route answered with. */
 function routeResponse(): { res: ServerResponse; status: () => number; body: () => unknown } {
   let code = 200
   let text = ''
@@ -691,7 +643,6 @@ function routeResponse(): { res: ServerResponse; status: () => number; body: () 
   }
 }
 
-/** The update route of one gateway, wired the way the host mounts it. */
 function updateRoute(facts: ProfileFacts, gateway: CliGateway, latest: string) {
   return makeGatewayRoutes({
     facts,
@@ -704,7 +655,6 @@ function updateRoute(facts: ProfileFacts, gateway: CliGateway, latest: string) {
 describe('CliGateway update retry after a failed boot preflight', () => {
   it('operator: has the failed preflight recorded as an unsettled update at the version it installed', async () => {
     // Given a plugin at 1.0.0 and an update to 1.1.0 whose boot preflight fails
-    // without naming the plugin
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     const gateway = gatewayFor(facts, (args) => {
@@ -718,8 +668,6 @@ describe('CliGateway update retry after a failed boot preflight', () => {
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then the version landed while the run failed, and the record answers for
-    // that plugin at that version alone — the fact the route needs to tell this
-    // state from a plugin that is genuinely up to date
     expect(job.phase).toBe('error')
     expect(job.plugin?.version).toBe('1.1.0')
     expect(gateway.lastUpdateFailed('dsh-memoir', '1.1.0')).toBe(true)
@@ -749,15 +697,13 @@ describe('CliGateway update retry after a failed boot preflight', () => {
     const settled = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then nothing says the plugin's update failed any more, so the next update
-    // click is answered as "already at latest" instead of installing again
     expect(settled.phase).toBe('done')
     expect(gateway.lastUpdateFailed('dsh-memoir', '1.1.0')).toBe(false)
   })
 
   it('operator: gets the retry through the update route, reinstall and preflight included', async () => {
     // Given an update that wrote the target version and then failed the boot
-    // preflight without implicating the plugin, which leaves the profile at the
-    // target version with the update unsettled
+    // Given an update that wrote the target version and then failed the boot
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     let preflightFails = true
@@ -780,8 +726,6 @@ describe('CliGateway update retry after a failed boot preflight', () => {
     const captured = routeResponse()
     await handler(postJson({ id: 'dsh-memoir' }), captured.res)
 
-    // Then the retry starts a real reinstall instead of the dead-end 409, and it
-    // settles at the target version on a preflight that now passes
     expect(captured.status()).toBe(200)
     const retried = await settle(gateway, (captured.body() as { jobId: string }).jobId)
     expect(retried.phase).toBe('done')
@@ -791,8 +735,6 @@ describe('CliGateway update retry after a failed boot preflight', () => {
       ['plugin', '--profile', 'web', 'add', 'dsh-memoir@1.1.0'],
     ])
 
-    // ... and once it has settled, the same click is refused again: a plugin that
-    // really is at the latest version is never reinstalled a second time
     const again = routeResponse()
     await handler(postJson({ id: 'dsh-memoir' }), again.res)
     expect(again.status()).toBe(409)
@@ -801,11 +743,6 @@ describe('CliGateway update retry after a failed boot preflight', () => {
   })
 })
 
-/**
- * pnpm 11's skipped-build-script exit, captured from the real CLI on 2026-10-31
- * (`dsh plugin --profile web add cpu-features`): the dependency is written to the
- * profile and the command still exits 1.
- */
 const IGNORED_BUILDS_OUTPUT = [
   'dependencies:',
   '+ cpu-features ^0.0.10',
@@ -819,24 +756,16 @@ const IGNORED_BUILDS_OUTPUT = [
   'dsh: plugin command failed; diagnostics: /tmp/profiles/web/.plugin-manager/logs/operation-EXAMPLE/pnpm.log',
 ].join('\n')
 
-/** The aggregate package the half mount was measured on (51 dependencies, 3 native builds). */
 const AGGREGATE = '@linxin666/dsh-web-all'
 
-/** A refusal pnpm reports for a run it did not carry out. */
 const RELEASE_AGE_OUTPUT = [
   '[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] cpu-features@0.0.10 is not older than 7 days on the registry',
 ].join('\n')
 
-/** Whether one fake CLI call was the read-only composition probe. */
 function isDumpConfig(args: string[]): boolean {
   return args[0] === '--profile' && args[2] === '--dump-config'
 }
 
-/**
- * The exit the CLI reports when the build-script gate fails a run it already
- * carried out. The profile mutation is the caller's, so each test says whether
- * the change landed.
- */
 function ignoredBuildsExit(): { code: number; output: string } {
   return { code: 1, output: IGNORED_BUILDS_OUTPUT }
 }
@@ -861,7 +790,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
     const job = await settle(gateway, jobId)
 
     // Then the landed install is done, carrying pnpm's own words, and the
-    // post-check chain ran to its last gate (the composition preflight).
     expect(job.phase).toBe('done')
     expect(job.plugin).toMatchObject({ id: 'cpu-features', version: '0.0.10' })
     expect(job.warnings).toEqual([IGNORED_BUILDS_OUTPUT])
@@ -977,7 +905,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
     const job = await settle(gateway, jobId)
 
     // Then B6 decides against the package that did land: it is rolled back and
-    // the preflight is never reached.
     expect(job.phase).toBe('error')
     expect(job.error).toContain('不可解析')
     expect(calls.some(args => args[3] === 'remove' && args[4] === 'broken-pkg')).toBe(true)
@@ -1037,7 +964,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 
   it('operator: completes a migration whose install step exited non-zero after landing', async () => {
     // Given a legacy aggregate whose replacement install pnpm fails after
-    // writing it
     const legacy = '@linxin666/dsh-web-ui-all'
     const current = '@linxin666/dsh-web-all'
     const { facts, dir } = makeProfile(
@@ -1072,7 +998,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 
   it('operator: keeps a tolerated install whose bundle row never landed a failure', async () => {
     // Given an install pnpm fails on the build-script gate after the CLI wrote
-    // the dependency but before its reconcile appended the bundles row
     const { facts, dir } = makeProfile({})
     tempDirs.push(dir)
     const calls: string[][] = []
@@ -1090,8 +1015,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
     const job = await settle(gateway, jobId)
 
     // Then the half mount is the verdict, not the dependency line: nothing is
-    // reported as installed, pnpm's own words survive, and the composition
-    // preflight is never reached
     expect(job.phase).toBe('error')
     expect(job.error).toContain('半挂载')
     expect(job.error).toContain(AGGREGATE)
@@ -1103,7 +1026,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 
   it('operator: completes a tolerated install of a bundle-declaring package the profile selected', async () => {
     // Given an install pnpm fails on the build-script gate whose packages
-    // landed and whose bundles row the CLI's reconcile appended
     const { facts, dir } = makeProfile({})
     tempDirs.push(dir)
     const calls: string[][] = []
@@ -1130,7 +1052,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 
   it('operator: fails a tolerated update that dropped a selection the profile had', async () => {
     // Given a selected bundle-declaring plugin whose replacement lands the new
-    // version while the bundles row disappears with the run
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0', bundle: true } })
     tempDirs.push(dir)
     const calls: string[][] = []
@@ -1150,7 +1071,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
     const job = await settle(gateway, jobId)
 
     // Then the lost selection fails the job before any preflight reports a
-    // version that nothing mounts
     expect(job.phase).toBe('error')
     expect(job.error).toContain('半挂载')
     expect(job.error).toContain('dsh-memoir')
@@ -1160,7 +1080,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 
   it('operator: completes a tolerated update of a bundle-declaring package the profile never selected', async () => {
     // Given a plugin the profile mounts through a patch row instead of the
-    // bundles layer, so its name was never in dsh.profile.bundles
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0', bundle: true } }, { bundles: [] })
     tempDirs.push(dir)
     const calls: string[][] = []
@@ -1187,7 +1106,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 
   it('operator: rolls back a migration whose install step wrote no bundle row', async () => {
     // Given a legacy aggregate whose replacement lands as a dependency while
-    // the bundles row its reconcile appends never arrives
     const legacy = '@linxin666/dsh-web-ui-all'
     const { facts, dir } = makeProfile({ [legacy]: { version: '0.3.2', bundle: true } }, { bundles: [legacy] })
     tempDirs.push(dir)
@@ -1214,7 +1132,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
     const job = await settle(gateway, jobId)
 
     // Then the half mount fails the migration, the legacy aggregate is put
-    // back, and no composition probe reports the missing mount as healthy
     expect(job.phase).toBe('error')
     expect(job.error).toContain('半挂载')
     expect(job.error).toContain(AGGREGATE)
@@ -1227,12 +1144,10 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
 })
 
 describe('CliGateway operations on an application-owned profile', () => {
-  /** A profile fact set the packaged Desktop launcher produces. */
   function desktopFacts(facts: ProfileFacts): ProfileFacts {
     return { ...facts, profileName: 'desktop', desktop: true }
   }
 
-  /** A gateway whose official in-process manager is scripted. */
   function nativeGatewayFor(
     facts: ProfileFacts,
     behavior: () => void,
@@ -1249,23 +1164,10 @@ describe('CliGateway operations on an application-owned profile', () => {
     })
   }
 
-  /**
-   * One official `updateBundle` answer for a run that replaced a bundle.
-   *
-   * The official manager owns the replacement itself since 0.2.2-rc.1, so this
-   * is the whole shape our gateway reads: which phase ended the run, that
-   * phase's own verdict, and the reinstallation when the target did not land.
-   */
   function updateLanded(from: string, to: string, application = 'applied'): Record<string, unknown> {
     return { from, to, step: 'install', result: { stage: 'install', target: `${to}`, changed: true, application } }
   }
 
-  /**
-   * A gateway whose official manager answers one scripted `updateBundle`
-   * sequence. The `installBundle` and `removeBundle` members it also carries
-   * throw on purpose: an update must be one official call, and a test that
-   * reaches for the old two-phase path fails instead of passing quietly.
-   */
   function updateGatewayFor(
     facts: ProfileFacts,
     script: (name: string, version: string, requestId: string | undefined) => unknown | Promise<unknown>,
@@ -1289,24 +1191,14 @@ describe('CliGateway operations on an application-owned profile', () => {
     })
   }
 
-  /**
-   * Mirror what the official manager does inside `updateBundle`: it removes the
-   * installed version (which also drops the bundle from the layer order) and
-   * installs the target, which appends that bundle at the end of
-   * `dsh.profile.bundles`.
-   */
   function managerReplaces(profileDir: string, name: string, version: string): void {
     removePackage(profileDir, name)
     installPackage(profileDir, name, { version, bundle: true })
     const manifest = readManifest(profileDir)
-    // The reinstall appends the bundle behind every bundle that followed it, so
-    // drop any entry the fake install left first: this is the order drift the
-    // gateway has to correct.
     const bundles = [...manifest.dsh.profile.bundles.filter(bundle => bundle !== name), name]
     writePackageJson(profileDir, { ...manifest.dependencies, [name]: version }, bundles)
   }
 
-  /** The verdict a real refused pnpm run carries (ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION). */
   const pnpmRefusal = {
     stage: 'install',
     target: 'dsh-better-sidebar@0.24.1',
@@ -1352,13 +1244,11 @@ describe('CliGateway operations on an application-owned profile', () => {
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then exactly one official update ran, under the job's own request id, and
-    // the resulting row is verified from the profile the host reads
     expect(calls).toHaveLength(1)
     expect(calls[0]?.slice(0, 3)).toEqual(['update', 'dsh-memoir', '1.1.0'])
     expect(calls[0]?.[3]).toMatch(/^job-/)
     expect(job.phase).toBe('done')
     expect(job.plugin).toMatchObject({ id: 'dsh-memoir', version: '1.1.0' })
-    // An update this process serves needs no restart, so no such fact is claimed
     expect(job.restartRequired).toBeUndefined()
   })
 
@@ -1388,7 +1278,6 @@ describe('CliGateway operations on an application-owned profile', () => {
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then the job reports the refusal, its pnpm diagnostic, and the phase that
-    // ended the run, never claiming the manager succeeded with nothing moved
     expect(job.phase).toBe('error')
     expect(job.error).toContain('官方插件管理器更新失败')
     expect(job.error).toContain('安装新版本时失败')
@@ -1412,7 +1301,6 @@ describe('CliGateway operations on an application-owned profile', () => {
 
   it('operator: is told the version the manager put back when the target could not land', async () => {
     // Given the official manager failed the install phase and restored the
-    // version it removed
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     const gateway = updateGatewayFor(desktopFacts(facts), () => ({
@@ -1461,7 +1349,6 @@ describe('CliGateway operations on an application-owned profile', () => {
 
   it('operator: sees an update that landed but needs a restart named, not failed', async () => {
     // Given the manager applied the target while the replaced rows already left
-    // the running process (issue #1905)
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     const gateway = updateGatewayFor(desktopFacts(facts), (name, version) => {
@@ -1473,14 +1360,12 @@ describe('CliGateway operations on an application-owned profile', () => {
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then the version landed, the job is done, and the fact that only a restart
-    // loads it rides the job instead of an error that would roll it back
     expect(job.phase).toBe('done')
     expect(job.plugin).toMatchObject({ id: 'dsh-memoir', version: '1.1.0' })
     expect(job.error).toBeUndefined()
     expect(job.restartRequired).toEqual(['dsh-memoir'])
   })
 
-  /** The verdict a removal the official guard refuses with a still-running row carries. */
   const bundleInUseRefusal = {
     stage: 'remove',
     target: 'dsh-memoir',
@@ -1491,7 +1376,6 @@ describe('CliGateway operations on an application-owned profile', () => {
 
   it('operator: retries the removal once against the state the guard left, so the update lands', async () => {
     // Given a manager whose first call is refused because the bundle's rows still
-    // run, and whose second call sees the state that guard's own reload left
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     const calls: string[][] = []
@@ -1514,7 +1398,6 @@ describe('CliGateway operations on an application-owned profile', () => {
 
   it('operator: is told to restart, and keeps the plugin selected, when the rows really are still loaded', async () => {
     // Given a manager that refuses the removal both times and deselected the
-    // bundle on the way (the official guard deselects before it judges)
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     const calls: string[][] = []
@@ -1532,7 +1415,6 @@ describe('CliGateway operations on an application-owned profile', () => {
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then the person is told to restart, the plugin is still installed, and the
-    // selection the guard dropped was put back
     expect(job.phase).toBe('error')
     expect(job.error).toContain('移除已安装版本时被拒')
     expect(job.error).toContain('重启 DSH 后再执行本次更新即可')
@@ -1584,8 +1466,6 @@ describe('CliGateway operations on an application-owned profile', () => {
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then the bundle is back where it was: that array is the layer order the
-    // loader applies patches in, so moving it would change which rows override
-    // which
     expect(job.phase).toBe('done')
     expect(readManifest(facts.profileDir).dsh.profile.bundles).toEqual(['dsh-first', 'dsh-memoir', 'dsh-last'])
   })
@@ -1678,7 +1558,6 @@ describe('CliGateway operations on an application-owned profile', () => {
     const job = await settle(gateway, jobId)
 
     // Then the official manager performed it, the CLI was never spawned, and
-    // the resulting row is verified from the profile the host reads
     expect(calls).toEqual([['install', 'dsh-free-search']])
     expect(job.phase).toBe('done')
     expect(job.plugin).toMatchObject({ id: 'dsh-free-search', version: '1.0.0' })
@@ -1787,7 +1666,6 @@ describe('CliGateway operations on an application-owned profile', () => {
   })
 })
 describe('CliGateway finished-job retention', () => {
-  /** Fill the finished-job ring with `count` settled jobs of one repeated spec. */
   async function fillRing(gateway: CliGateway, count: number): Promise<void> {
     for (let index = 0; index < count; index += 1) {
       const { jobId } = gateway.install('dsh-retention')
@@ -1803,8 +1681,6 @@ describe('CliGateway finished-job retention', () => {
       return { code: 0 }
     }, [])
     await fillRing(gateway, 101)
-    // The first settled job is evicted as the 101st finishes; the ring keeps
-    // job-2..job-101 and reads the evicted id as not-found.
     expect(gateway.status('job-1')).toBeUndefined()
     expect(gateway.status('job-2')).toMatchObject({ id: 'job-2', phase: 'error' })
     expect(gateway.status('job-101')).toMatchObject({ id: 'job-101', phase: 'error' })
@@ -1818,8 +1694,6 @@ describe('CliGateway finished-job retention', () => {
       return { code: 0 }
     }, [])
     await fillRing(gateway, 101)
-    // Hold the mutation queue so two jobs are in flight while the ring is
-    // already full: they must stay queryable while running.
     let release!: () => void
     const blocker = new Promise<void>(resolve => { release = resolve })
     const direct = gateway.withMutationLock(() => blocker)
@@ -1833,8 +1707,6 @@ describe('CliGateway finished-job retention', () => {
     const queuedJob = await settle(gateway, queued.jobId)
     expect(holdJob.phase).toBe('done')
     expect(queuedJob.phase).toBe('done')
-    // The two new finished jobs evict the two oldest finished ones; the jobs
-    // that were in flight settle and stay queryable themselves.
     expect(gateway.status('job-1')).toBeUndefined()
     expect(gateway.status('job-2')).toBeUndefined()
     expect(gateway.status('job-3')).toBeUndefined()
@@ -1844,11 +1716,6 @@ describe('CliGateway finished-job retention', () => {
   })
 })
 
-/**
- * A 0.4.6 user layer: an override the plugin manager owns for a row the
- * aggregate has retired, an override for a row that still exists, and a
- * config row this manager never writes (its id survives only in the file).
- */
 const USER_LAYER = [
   '# user overrides written by the plugin manager',
   '- id: web-ui-model-capabilities',
@@ -1864,7 +1731,6 @@ const USER_LAYER = [
   '',
 ].join('\n')
 
-/** The same layer after the retired row's override is pruned. */
 const PRUNED_LAYER = [
   '# user overrides written by the plugin manager',
   '- id: web-ui-pet',
@@ -1877,12 +1743,6 @@ const PRUNED_LAYER = [
   '',
 ].join('\n')
 
-/**
- * The profile composition an updated 0.4.7 profile resolves to, in the CLI's
- * own `--dump-config` shape: one block per layer, composed entries as
- * column-0 `- id:` items. The retired row is gone; the pet row and the
- * manager's own dependency are still there.
- */
 const COMPOSED_DUMP = [
   '# == dsh-memoir',
   '- id: dsh-memoir',
@@ -1894,11 +1754,6 @@ const COMPOSED_DUMP = [
   '',
 ].join('\n')
 
-/**
- * The mnemon bundle profile (issue #2091): its insert carries a `group: true`
- * entry whose `config` list holds the real child entries, one of them the
- * `mnemon-strategy-auto-capture` row a user disables through a bare override.
- */
 const MNEMON_BUNDLE_LAYER = [
   '- insert:',
   '    - id: mnemon-bundle',
@@ -1912,11 +1767,6 @@ const MNEMON_BUNDLE_LAYER = [
   '',
 ].join('\n')
 
-/**
- * The user layer the issue reports: a bare `disabled: false` override for the
- * group's nested child, beside a bare override for a row that is genuinely
- * retired (no layer and no composition declares it).
- */
 const MNEMON_USER_LAYER = [
   '- id: mnemon-strategy-auto-capture',
   '  name: "@dsh/mnemon-strategy-auto-capture"',
@@ -1927,7 +1777,6 @@ const MNEMON_USER_LAYER = [
   '',
 ].join('\n')
 
-/** The user layer after only the genuinely retired override is pruned. */
 const MNEMON_PRUNED_LAYER = [
   '- id: mnemon-strategy-auto-capture',
   '  name: "@dsh/mnemon-strategy-auto-capture"',
@@ -1935,11 +1784,6 @@ const MNEMON_PRUNED_LAYER = [
   '',
 ].join('\n')
 
-/**
- * The composition of the updated profile in the CLI's dump shape: the group
- * entry with its nested children indented under `config`, plus the update
- * target. Neither layer lists `retired-mnemon-row`.
- */
 const MNEMON_COMPOSED_DUMP = [
   '# == dsh-mnemon',
   '- id: mnemon-bundle',
@@ -1957,7 +1801,6 @@ const MNEMON_COMPOSED_DUMP = [
 ].join('\n')
 
 describe('CliGateway orphan row-override pruning', () => {
-  /** A gateway whose fake CLI installs the update and composes a dump. */
   function updateGateway(
     facts: ProfileFacts,
     dump: () => { code: number; output?: string },
@@ -1972,9 +1815,6 @@ describe('CliGateway orphan row-override pruning', () => {
 
   it('operator: keeps the group-nested override when the bundle layer is the only place it survives', async () => {
     // Given a profile whose bundle declares the group entry, and a composition
-    // probe that reported the group only as an id with no children (the window
-    // the bundle declarations exist to widen) — the child id thus lives only
-    // in the bundle layer, not in the dump
     const { facts, dir } = makeProfile({
       'dsh-memoir': { version: '1.0.0' },
       'dsh-mnemon': { version: '1.0.0', bundle: true, patch: MNEMON_BUNDLE_LAYER },
@@ -1998,7 +1838,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const job = await settle(gateway, jobId)
 
     // Then the child's override survives because the bundle layer still
-    // declares it, and the truly retired override is pruned
     expect(job.phase).toBe('done')
     expect(composedEntryIdsOf(childlessDump)?.has('mnemon-strategy-auto-capture')).toBe(false)
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(MNEMON_PRUNED_LAYER)
@@ -2006,9 +1845,6 @@ describe('CliGateway orphan row-override pruning', () => {
 
   it('operator: keeps an override for a child nested under a group entry and prunes only the retired one', async () => {
     // Given a profile whose bundle declares a group entry with nested children
-    // (the dsh-mnemon case), a user layer carrying a bare override for one of
-    // those nested children beside one for a genuinely retired row, and a
-    // composition that lists the group's children in its dump
     const { facts, dir } = makeProfile({
       'dsh-memoir': { version: '1.0.0' },
       'dsh-mnemon': { version: '1.0.0', bundle: true, patch: MNEMON_BUNDLE_LAYER },
@@ -2022,8 +1858,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const job = await settle(gateway, jobId)
 
     // Then the nested child's override survives (its id is a live composed
-    // entry), only the retired override is pruned, and the pre-prune text is
-    // the backup
     expect(job.phase).toBe('done')
     const pruned = readFileSync(facts.patchPath, 'utf8')
     expect(pruned).toContain('mnemon-strategy-auto-capture')
@@ -2034,7 +1868,6 @@ describe('CliGateway orphan row-override pruning', () => {
 
   it('operator: drops the retired row override after an update and backs the file up first', async () => {
     // Given a profile carrying an override for a row the target composition
-    // no longer declares, plus valid and unowned rows beside it
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     writeFileSync(facts.patchPath, USER_LAYER)
@@ -2045,7 +1878,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const job = await settle(gateway, jobId)
 
     // Then the update lands, the orphan entry is gone, every other byte of the
-    // layer is untouched, and the pre-prune file survives as the backup
     expect(job.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(PRUNED_LAYER)
     expect(readFileSync(`${facts.patchPath}.bak-plugin-manager`, 'utf8')).toBe(USER_LAYER)
@@ -2064,7 +1896,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const second = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then nothing was written: the layer is unchanged and the backup still
-    // holds the pre-prune text, so no second backup was taken
     expect(second.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(PRUNED_LAYER)
     expect(readFileSync(`${facts.patchPath}.bak-plugin-manager`, 'utf8')).toBe(USER_LAYER)
@@ -2088,7 +1919,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const job = await settle(gateway, jobId)
 
     // Then the layer is byte-identical and no backup was taken, exactly as
-    // before this guard existed
     expect(job.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(layer)
     expect(existsSync(`${facts.patchPath}.bak-plugin-manager`)).toBe(false)
@@ -2096,7 +1926,6 @@ describe('CliGateway orphan row-override pruning', () => {
 
   it('operator: fails the update when the pruned layer cannot be written, leaving the backup', async () => {
     // Given a profile whose layer cannot be rewritten (a directory occupies
-    // the temporary path the atomic write needs)
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     writeFileSync(facts.patchPath, USER_LAYER)
@@ -2108,7 +1937,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const job = await settle(gateway, jobId)
 
     // Then the failure is reported like every other post-mutation write in the
-    // transaction, the layer is untouched, and the backup is recoverable
     expect(job.phase).toBe('error')
     expect(job.error).toContain('失效行覆盖清理写回失败')
     expect(job.error).toContain('.bak-plugin-manager')
@@ -2139,7 +1967,6 @@ describe('CliGateway orphan row-override pruning', () => {
     const job = await settle(gateway, jobId)
 
     // Then no entry is guessed at: the update lands and the layer keeps every
-    // override, pruned or not, because nothing could tell which ids exist
     expect(job.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(USER_LAYER)
     expect(existsSync(`${facts.patchPath}.bak-plugin-manager`)).toBe(false)
@@ -2147,7 +1974,6 @@ describe('CliGateway orphan row-override pruning', () => {
 
   it('operator: prunes the retired override during a legacy aggregate migration', async () => {
     // Given a legacy aggregate profile carrying an override for a row the
-    // current aggregate no longer declares
     const legacy = '@linxin666/dsh-web-ui-all'
     const current = '@linxin666/dsh-web-all'
     const { facts, dir } = makeProfile({ [legacy]: { version: '0.3.2', bundle: true } }, { bundles: [legacy] })
@@ -2171,7 +1997,6 @@ describe('CliGateway orphan row-override pruning', () => {
 
   it('operator: also prunes an application-owned profile after its manager update', async () => {
     // Given a desktop-owned profile updated through the official manager, with
-    // the CLI available for the read-only composition only
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     writeFileSync(facts.patchPath, USER_LAYER)
@@ -2201,12 +2026,6 @@ describe('CliGateway orphan row-override pruning', () => {
   })
 })
 
-/**
- * The bundle layer of the aggregate family as the desktop profile carries it:
- * a row that mounts the remote-web-ui plugin with nothing but `plugin`, so
- * `autoTunnel` falls back to its `false` default, and a row the user turns on
- * through a bare override.
- */
 const AGGREGATE_LAYER = [
   '- insert:',
   '    - id: web-ui-remote-web-ui',
@@ -2218,7 +2037,6 @@ const AGGREGATE_LAYER = [
   '',
 ].join('\n')
 
-/** The desktop user layer: the quick-tunnel switches beside a bare override. */
 const DESKTOP_USER_LAYER = [
   '# --- remote-web-ui: quick tunnel + relay for the paired phone ---',
   '- id: web-ui-remote-web-ui',
@@ -2232,11 +2050,6 @@ const DESKTOP_USER_LAYER = [
   '',
 ].join('\n')
 
-/**
- * The composition a host reports while the aggregate is being replaced: the
- * bundle's own rows are missing because its package is momentarily gone, which
- * is exactly the state the prune used to read as "these rows were retired".
- */
 const STALE_DUMP = [
   '# == dsh-memoir',
   '- id: dsh-memoir',
@@ -2245,7 +2058,6 @@ const STALE_DUMP = [
 ].join('\n')
 
 describe('CliGateway orphan pruning keeps overrides of rows that still exist', () => {
-  /** A gateway whose fake CLI installs `target` and reports `dump` as the composition. */
   function updateGateway(
     facts: ProfileFacts,
     target: { name: string; version: string; patch?: string },
@@ -2260,8 +2072,6 @@ describe('CliGateway orphan pruning keeps overrides of rows that still exist', (
 
   it('operator: keeps the desktop quick-tunnel override when the composition lost the bundle rows', async () => {
     // Given a desktop-style profile whose aggregate bundle declares the
-    // remote-web-ui and schedule rows, a user layer overriding both, and a
-    // composition probe taken while that bundle was being replaced
     const { facts, dir } = makeProfile({ '@linxin666/dsh-web-all': { version: '0.4.6', bundle: true, patch: AGGREGATE_LAYER } })
     tempDirs.push(dir)
     writeFileSync(facts.patchPath, DESKTOP_USER_LAYER)
@@ -2272,8 +2082,6 @@ describe('CliGateway orphan pruning keeps overrides of rows that still exist', (
     const job = await settle(gateway, jobId)
 
     // Then the merged result is still the user's layer: both rows the bundle
-    // layer declares survive byte for byte, so autoTunnel stays true, and
-    // nothing was pruned so no backup was taken
     expect(job.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(DESKTOP_USER_LAYER)
     expect(existsSync(`${facts.patchPath}.bak-plugin-manager`)).toBe(false)
@@ -2281,7 +2089,6 @@ describe('CliGateway orphan pruning keeps overrides of rows that still exist', (
 
   it('operator: prunes nothing while a declared bundle layer cannot be read', async () => {
     // Given a profile whose manifest still lists a bundle whose package is not
-    // installed right now, beside an override the composition really lost
     const { facts, dir } = makeProfile({
       'dsh-memoir': { version: '1.0.0' },
       'dsh-mid-upgrade': { version: '1.0.0', bundle: true, patch: AGGREGATE_LAYER },
@@ -2296,19 +2103,12 @@ describe('CliGateway orphan pruning keeps overrides of rows that still exist', (
     const job = await settle(gateway, jobId)
 
     // Then the layer is left exactly as it was: the missing package is one this
-    // profile depends on, so its directory is unfinished work rather than an
-    // installation-provided bundle, and an unreadable layer proves nothing about
-    // which ids still exist — the guard writes nothing
     expect(job.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(USER_LAYER)
     expect(existsSync(`${facts.patchPath}.bak-plugin-manager`)).toBe(false)
   })
 })
 
-/**
- * The layer of the profile's one installed bundle: the row id the user layer
- * overrides, carried under the package that really mounts it.
- */
 const INSTALLED_BUNDLE_LAYER = [
   '- insert:',
   '    - id: web-ui-pet',
@@ -2316,10 +2116,6 @@ const INSTALLED_BUNDLE_LAYER = [
   '',
 ].join('\n')
 
-/**
- * A user layer naming that row by the package it used to be mounted from,
- * beside an override the target composition no longer carries at all.
- */
 const STALE_NAME_LAYER = [
   '# user overrides written by the plugin manager',
   '- id: web-ui-pet',
@@ -2331,7 +2127,6 @@ const STALE_NAME_LAYER = [
   '',
 ].join('\n')
 
-/** The same layer with the row pointed at the live package; the orphan stays. */
 const REPAIRED_NAME_LAYER = [
   '# user overrides written by the plugin manager',
   '- id: web-ui-pet',
@@ -2343,20 +2138,11 @@ const REPAIRED_NAME_LAYER = [
   '',
 ].join('\n')
 
-/**
- * A marker seeded into the backup between two runs: a write replaces the
- * backup with the current layer, so a surviving marker proves the run wrote
- * nothing at all.
- */
 const BACKUP_SENTINEL = '# sentinel: no write may replace this file\n'
 
 describe('CliGateway row-name repair on the update path', () => {
   it('operator: repairs a stale row name while a declared bundle is not installed, and prunes nothing', async () => {
     // Given a CLI-created profile whose bundle list names an official bundle
-    // that is not installed under node_modules (the shape `dsh plugin` writes,
-    // where `@deepseek-ai/dsh-base` resolves from the host installation), one
-    // installed bundle declaring the row id, and a user layer naming that row
-    // by the package it used to be mounted from, beside an orphan override
     const { facts, dir } = makeProfile(
       { 'dsh-memoir': { version: '1.0.0', bundle: true, patch: INSTALLED_BUNDLE_LAYER } },
       { bundles: ['dsh-memoir', '@deepseek-ai/dsh-base'] },
@@ -2374,10 +2160,6 @@ describe('CliGateway row-name repair on the update path', () => {
     const job = await settle(gateway, jobId)
 
     // Then the row names the live package and every other byte of the layer is
-    // untouched, the pre-repair text survives as the single backup, and the
-    // orphan override is still there: no readable copy of that bundle exists
-    // here — the fake CLI points at no installation carrying it — so the live
-    // ids stay unknown and nothing may be deleted
     expect(job.phase).toBe('done')
     const repaired = readFileSync(facts.patchPath, 'utf8')
     expect(repaired).toBe(REPAIRED_NAME_LAYER)
@@ -2385,22 +2167,15 @@ describe('CliGateway row-name repair on the update path', () => {
     expect(readFileSync(`${facts.patchPath}.bak-plugin-manager`, 'utf8')).toBe(STALE_NAME_LAYER)
     expect(existsSync(`${facts.patchPath}.tmp`)).toBe(false)
 
-    // When the same update runs again over the repaired profile
     writeFileSync(`${facts.patchPath}.bak-plugin-manager`, BACKUP_SENTINEL)
     const second = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
-    // Then the run is a no-op: no duplicated row, no rewrite, and no new
-    // backup, because the sentinel a write would have replaced is still there
     expect(second.phase).toBe('done')
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(REPAIRED_NAME_LAYER)
     expect(readFileSync(`${facts.patchPath}.bak-plugin-manager`, 'utf8')).toBe(BACKUP_SENTINEL)
   })
 })
 
-/**
- * The bundle layer of `@deepseek-ai/dsh-base` as a real installation carries
- * it: the host's own plugin-manager row, which no profile ever declares.
- */
 const INSTALLATION_BASE_LAYER = [
   '- insert:',
   '    - id: plugin-manager',
@@ -2408,7 +2183,6 @@ const INSTALLATION_BASE_LAYER = [
   '',
 ].join('\n')
 
-/** The bundle layer of `@deepseek-ai/dsh-web-app`: the schedule panel's row. */
 const INSTALLATION_APP_LAYER = [
   '- insert:',
   '    - id: ui-schedule',
@@ -2416,14 +2190,6 @@ const INSTALLATION_APP_LAYER = [
   '',
 ].join('\n')
 
-/**
- * A layer left behind by the update that retired the aggregate's
- * `web-ui-update` row: its override still points at an id the current
- * composition and every current bundle layer dropped, beside overrides of rows
- * that still exist — one the composition lists, one only the installation's own
- * base layer declares, one the profile's installed bundle lists — and a config
- * row this manager never writes.
- */
 const CLI_PROFILE_LAYER = [
   '# user overrides written by the plugin manager',
   '- id: web-ui-update',
@@ -2445,11 +2211,6 @@ const CLI_PROFILE_LAYER = [
   '',
 ].join('\n')
 
-/**
- * The composition a CLI-created profile reports: the installation's web-app
- * layer and the profile's installed bundle, with the base layer's row missing —
- * the partial probe the bundle declarations exist to widen.
- */
 const CLI_PROFILE_DUMP = [
   '# == @deepseek-ai/dsh-web-app',
   '- id: ui-schedule',
@@ -2460,10 +2221,6 @@ const CLI_PROFILE_DUMP = [
   '',
 ].join('\n')
 
-/**
- * The layer a profile-installed copy of `@deepseek-ai/dsh-web-app` declares:
- * the quick-tunnel row beside the schedule row the installation also carries.
- */
 const PROFILE_COPY_LAYER = [
   '- insert:',
   '    - id: web-ui-remote-web-ui',
@@ -2473,11 +2230,6 @@ const PROFILE_COPY_LAYER = [
   '',
 ].join('\n')
 
-/**
- * Overrides of both rows the profile's own copy declares, taken while that
- * copy is being replaced: the composition reports neither, which is the window
- * 0.4.7 read as a retirement.
- */
 const REPLACEMENT_WINDOW_LAYER = [
   '- id: web-ui-remote-web-ui',
   "  name: '@linxin666/dsh-web-all/remote-web-ui'",
@@ -2488,14 +2240,6 @@ const REPLACEMENT_WINDOW_LAYER = [
   '',
 ].join('\n')
 
-/**
- * A stand-in for the DSH installation a CLI-created profile mounts its official
- * bundles from: the CLI entry at `<root>/lib/bin.js` and one package per
- * bundle beside it, the npm-global layout {@link findDshBinary} resolves.
- * @param root - the installation root to create.
- * @param bundles - bundle package name -> the patch text it declares rows in.
- * @returns the CLI entry path.
- */
 function fakeInstallation(root: string, bundles: Record<string, string>): string {
   const cli = join(root, 'lib', 'bin.js')
   mkdirSync(dirname(cli), { recursive: true })
@@ -2513,7 +2257,6 @@ function fakeInstallation(root: string, bundles: Record<string, string>): string
   return cli
 }
 
-/** A gateway whose fake CLI is the given path, so the installation it walks is the test's own. */
 function gatewayAt(facts: ProfileFacts, binary: string, behavior: SpawnBehavior): CliGateway {
   return new CliGateway(facts, {} as NodeJS.ProcessEnv, {
     spawnImpl: fakeSpawn(behavior, []) as never,
@@ -2524,9 +2267,6 @@ function gatewayAt(facts: ProfileFacts, binary: string, behavior: SpawnBehavior)
 describe('CliGateway orphan pruning on profiles whose bundles are not all installed', () => {
   it('operator: prunes a retired row override on a CLI-created profile and backs the layer up', async () => {
     // Given a CLI-created profile — the installation's own bundles listed in
-    // dsh.profile.bundles while the plugin the update targets is the only one
-    // really installed — whose layer still carries the override the retired
-    // web-ui-update row left behind, beside overrides of rows that still exist
     const { facts, dir } = makeProfile(
       { 'dsh-memoir': { version: '1.0.0' } },
       { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-memoir'] },
@@ -2547,16 +2287,12 @@ describe('CliGateway orphan pruning on profiles whose bundles are not all instal
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then the retired row's override is gone, the layer was written, and the
-    // pre-prune text survives as the single backup
     expect(job.phase).toBe('done')
     const pruned = readFileSync(facts.patchPath, 'utf8')
     expect(pruned).not.toContain('web-ui-update')
     expect(readFileSync(`${facts.patchPath}.bak-plugin-manager`, 'utf8')).toBe(CLI_PROFILE_LAYER)
     expect(existsSync(`${facts.patchPath}.tmp`)).toBe(false)
 
-    // ... and no override of a row that still exists was lost: the installed
-    // bundle's composed row, the installation's web-app row the probe lists,
-    // the installation's base row the probe does not, and the unowned config row
     expect(pruned).toContain('- id: dsh-memoir')
     expect(pruned).toContain('- id: ui-schedule')
     expect(pruned).toContain('- id: plugin-manager')
@@ -2566,10 +2302,6 @@ describe('CliGateway orphan pruning on profiles whose bundles are not all instal
 
   it('operator: keeps every override while a profile-installed bundle is momentarily unreadable', async () => {
     // Given a profile that installs @deepseek-ai/dsh-web-app itself, whose
-    // package directory is gone right now (the replace window), a layer
-    // overriding both rows that copy declares, and a composition probe taken
-    // while those rows were missing — while the installation, for its part,
-    // does carry a package of that same name
     const { facts, dir } = makeProfile(
       {
         'dsh-memoir': { version: '1.0.0' },
@@ -2591,9 +2323,6 @@ describe('CliGateway orphan pruning on profiles whose bundles are not all instal
     const job = await settle(gateway, gateway.update('dsh-memoir', '1.1.0').jobId)
 
     // Then nothing is pruned: the missing directory belongs to a package this
-    // profile installs itself, so its rows are unknown rather than retired —
-    // the installation's same-named package is not the copy this profile
-    // mounts, and reading it would have dropped web-ui-remote-web-ui
     expect(job.phase).toBe('done')
     expect(existsSync(join(dir, 'dsh', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'package.json'))).toBe(true)
     expect(readFileSync(facts.patchPath, 'utf8')).toBe(REPLACEMENT_WINDOW_LAYER)
@@ -2624,13 +2353,11 @@ describe('CliGateway batch updates', () => {
     const job = await settle(gateway, jobId)
 
     // Then the run is one job, the first row landed, the second row carries
-    // pnpm's own reason, and the batch is done rather than failed
     expect(job.phase).toBe('done')
     expect(job.current).toBeUndefined()
     expect(job.results?.map(row => row.phase)).toEqual(['done', 'error'])
     expect(job.results?.[0]).toMatchObject({ id: 'dsh-memoir', landed: '1.1.0' })
     expect(job.results?.[1]?.error).toContain('ERR_PNPM_NO_MATCHING_VERSION')
-    // The refused row did not stop the run: both were asked for, in order
     expect(calls.filter(call => call[3] === 'add')).toEqual([
       ['plugin', '--profile', 'web', 'add', 'dsh-memoir@1.1.0'],
       ['plugin', '--profile', 'web', 'add', 'dsh-weather@1.1.0'],

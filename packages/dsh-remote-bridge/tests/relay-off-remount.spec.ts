@@ -1,12 +1,6 @@
 /**
- * relay 从开改关的真实路径：插件行会被重新挂载，所以「关掉」不是一次运行时切换，
- * 而是「旧的卸载 + 新的挂载」两段。
- *
- * 旧 effect 的卸载按设计不释放（那行是手机的收藏地址），新 effect 在 relay=false 下
- * 又不建租约半区，于是释放只可能发生在挂载这一条路径上。下面几条走的是真实的挂载路
- * 径：真的把插件挂上去、真的起闸门、真的让租约半区去申领一次租约（控制面用假的
- * fetch 顶替，绝不联网）。等待一律等确定信号——假控制面把「某条路径的请求已到达 n
- * 次」暴露成 promise，用例里没有一处睡时长。
+ * Disabling relay remounts the row: the old effect deliberately keeps the phone
+ * bookmark, so only the new mount can release the lease.
  */
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -24,44 +18,31 @@ import { apply, ROSTER_PATH } from '../src/index.ts'
 import { loadRelayIdentity, relayIdentityFile } from '../src/host/relay-registry.ts'
 import { settle } from './support/harness.ts'
 
-/** 一条插件真的发出去的控制面请求。 */
 interface ControlCall {
   readonly url: string
   readonly method: string
 }
 
-/** 一次挂载留在假宿主上的全部东西。 */
 interface MountedHost {
   readonly disposers: (() => void)[]
   readonly routes: WebRoute[]
 }
 
-/** 本文件里每次挂载都回报的 webServer 端口。 */
 const WEB_PORT = 41000
 
-/** 一份 JSON 回应。 */
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/**
- * 假控制面：逐条记录请求，并把「以某条路径结尾的请求已到达 n 次」暴露成确定信号，
- * 于是用例等的是被测代码真的发出了那条请求，而不是一段时间。
- */
 class FakeControlPlane {
-  /** 收到的请求，旧的在前。 */
   readonly calls: ControlCall[] = []
-  /** 请求到达时要兑现的等待者。 */
   private readonly listeners = new Set<() => void>()
-  /** 一条请求的应答；默认一份成功回应。 */
   private answer: (call: ControlCall) => Promise<Response> | Response = () => jsonResponse({ ok: true })
 
-  /** 换一份应答：非 2xx 与传输层失败都在这里表达。 */
   respondWith(answer: (call: ControlCall) => Promise<Response> | Response): void {
     this.answer = answer
   }
 
-  /** 把全局 fetch 换成这个假控制面。 */
   stub(): void {
     vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
       const url = typeof input === 'string'
@@ -77,16 +58,10 @@ class FakeControlPlane {
     })
   }
 
-  /** 以这条路径结尾的请求条数。 */
   countOf(path: string): number {
     return this.calls.filter(call => call.url.endsWith(path)).length
   }
 
-  /**
-   * 等到以这条路径结尾的请求到达 count 次。
-   * @param path - 控制面路径后缀。
-   * @param count - 需要的次数（从 1 起）。
-   */
   async until(path: string, count = 1): Promise<void> {
     while (this.countOf(path) < count) {
       await new Promise<void>((resolve) => { this.listeners.add(resolve) })
@@ -94,12 +69,6 @@ class FakeControlPlane {
   }
 }
 
-/**
- * 按 loader 的方式挂载插件：同一个 apply、同一份行配置，假宿主只带宿主真的注入的那几个
- * 服务。
- * @param config - 这次挂载的行配置。
- * @returns 宿主；它的 disposers 就是各个 effect 的拆卸函数。
- */
 function mountPlugin(config: Record<string, unknown>): MountedHost {
   const disposers: (() => void)[] = []
   const routes: WebRoute[] = []
@@ -125,7 +94,6 @@ function mountPlugin(config: Record<string, unknown>): MountedHost {
   return { disposers, routes }
 }
 
-/** 在指定 DSH_HOME 下写入一台已配对设备。 */
 async function seedPairedDevice(home: string): Promise<void> {
   const roster = new DeviceRoster({ file: join(home, ROSTER_PATH) })
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
@@ -133,7 +101,6 @@ async function seedPairedDevice(home: string): Promise<void> {
   await roster.enroll(spki)
 }
 
-/** 模拟本机打开配对面板，请求一次 /remote-bridge/pair/token。 */
 function requestLocalPairToken(host: MountedHost): void {
   const route = host.routes.find(candidate => candidate.path === PAIR_TOKEN_PATH)
   if (route === undefined) throw new Error('pair token route not registered')
@@ -149,12 +116,10 @@ function requestLocalPairToken(host: MountedHost): void {
   route.handler(req, res)
 }
 
-/** 按 profile 重载的方式拆掉一次挂载：最新的 effect 先拆。 */
 function unmount(host: MountedHost): void {
   for (const dispose of host.disposers.splice(0).reverse()) dispose()
 }
 
-/** 日志里提到上一次挂载留下的 relay 半区的那几行。 */
 function previousRelayLines(spy: { mock: { calls: unknown[][] } }): string[] {
   return spy.mock.calls
     .map(args => String(args[0]))
@@ -166,14 +131,12 @@ describe('relay 关掉的真实路径', () => {
   let plane: FakeControlPlane
 
   beforeEach(async () => {
-    // The relay identity file lives under DSH_HOME; point it at a temp directory so
-    // the suite never reads or writes the identity of this machine's installation.
+    // Isolate DSH_HOME so the suite cannot read or write the installed relay identity.
     home = await mkdtemp(join(tmpdir(), 'dsh-remote-bridge-relay-off-'))
     process.env.DSH_HOME = home
     plane = new FakeControlPlane()
     plane.stub()
-    // A bridged lease carries no tunnel and no bridge grant, so nothing spawns a
-    // connector for it: the claim stays a pure control-plane exchange.
+    // A bridge lease starts no connector, so the claim stays a control-plane exchange.
     plane.respondWith(call => (call.url.endsWith('/api/relay/claim')
       ? jsonResponse({ mode: 'bridge', hostname: 'abcdefghijklmnop.dsh-market.com' })
       : jsonResponse({ ok: true })))
@@ -195,7 +158,6 @@ describe('relay 关掉的真实路径', () => {
     // When the operator opens the pairing panel on this machine (requests a bootstrap token)
     requestLocalPairToken(host)
     await plane.until('/api/relay/claim')
-    // Then the lease is claimed on demand and the identity file is minted
     expect(plane.countOf('/api/relay/claim')).toBe(1)
     expect(existsSync(relayIdentityFile('web', home))).toBe(true)
     unmount(host)
@@ -214,18 +176,14 @@ describe('relay 关掉的真实路径', () => {
     // Then the unmount itself releases nothing: that row is the phone's bookmark
     expect(plane.countOf('/api/relay/release')).toBe(0)
     expect(plane.countOf('/api/relay/unregister')).toBe(0)
-    // When the row is mounted again with the relay off
     const withoutRelay = mountPlugin({ relay: false, autoTunnel: false, profile: 'web' })
-    // Then the release goes out on this mount, right after the registration is withdrawn
     await plane.until('/api/relay/release')
     await settle()
     expect(plane.countOf('/api/relay/release')).toBe(1)
     expect(plane.countOf('/api/relay/unregister')).toBe(1)
-    // In that order: withdraw the row first, then free the lease
     expect(plane.calls.map(call => call.url.split('/').pop())).toEqual(['claim', 'unregister', 'release'])
     expect(plane.calls[1]?.method).toBe('POST')
     expect(plane.calls[2]?.method).toBe('POST')
-    // And that mount built no relay half of its own: it claimed nothing
     expect(plane.countOf('/api/relay/claim')).toBe(1)
     unmount(withoutRelay)
   })
@@ -242,7 +200,6 @@ describe('relay 关掉的真实路径', () => {
     expect(plane.countOf('/api/relay/release')).toBe(0)
     expect(plane.countOf('/api/relay/register')).toBe(0)
     expect(plane.countOf('/api/relay/claim')).toBe(0)
-    // And the identity path is still absent: a mount never mints an identity to release
     expect(existsSync(identityFile)).toBe(false)
     expect(existsSync(join(home, 'remote-web-ui-registry'))).toBe(false)
     unmount(host)
@@ -261,8 +218,6 @@ describe('relay 关掉的真实路径', () => {
       await settle()
       expect(plane.countOf('/api/relay/unregister')).toBe(1)
       expect(plane.countOf('/api/relay/release')).toBe(1)
-      // And a non-2xx reply is not a transport failure: the status code is never read, so
-      // this path records no line at all (the one-line log belongs to a rejected fetch)
       expect(previousRelayLines(logged)).toEqual([])
       unmount(host)
     } finally {
@@ -283,7 +238,6 @@ describe('relay 关掉的真实路径', () => {
       await settle()
       expect(plane.countOf('/api/relay/unregister')).toBe(1)
       expect(plane.countOf('/api/relay/release')).toBe(1)
-      // And each failure is stated exactly once, carrying its own reason
       const lines = previousRelayLines(logged)
       expect(lines).toHaveLength(2)
       expect(lines[0]).toContain('could not be withdrawn')

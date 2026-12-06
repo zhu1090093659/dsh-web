@@ -74,13 +74,11 @@ class BridgeSocket {
     this.dispatch('close', { code, reason })
   }
 
-  /** The control frames this side received, parsed. */
   controls() {
     return this.inbox.filter((frame) => typeof frame === 'string').map((frame) => JSON.parse(frame))
   }
 }
 
-/** The two ends of one socket pair, built the way the platform global is. */
 function bridgeSocketPair() {
   const first = new BridgeSocket()
   const second = new BridgeSocket()
@@ -105,9 +103,7 @@ const { RELAY_FAILURE_MESSAGE } = await import('../market/worker/src/relay-failu
 const ID = 'abcd1234abcd1234'
 const HOST = ID + '.dsh-market.com'
 const ATTACH_PATH = '/__relay_bridge/connector'
-/** One connector chunk, in bytes: the window is counted in these. */
 const CHUNK = 64 * 1024
-/** Exactly the number of chunks that fills the window to HIGH. */
 const TO_HIGH = Math.ceil(BRIDGE_STREAM_HIGH / CHUNK)
 /** Exactly the number of chunks a paused stream still accepts. */
 const TO_CAP = Math.ceil(BRIDGE_STREAM_PAUSED_CAP / CHUNK)
@@ -166,14 +162,12 @@ function phoneUpgrade(path) {
   return new Request('https://' + HOST + path, { headers: { host: HOST, upgrade: 'websocket' } })
 }
 
-/** Attach one connector socket and hand back the connector's own end. */
 async function attach(object) {
   const response = await object.fetch(attachRequest())
   assert.equal(response.status, 101)
   return response.webSocket
 }
 
-/** A fresh object with one attached connector. */
 async function bridged() {
   const object = new RelayBridge({ id: { toString: () => ID } })
   const connector = await attach(object)
@@ -381,7 +375,6 @@ test('a re-attaching connector fails the old streams as connector-replaced', asy
     })
     const failed = log.records().find((record) => record.relay === 'bridge-failed')
     assert.equal(failed.reason, 'connector-replaced')
-    // The new socket is untouched and answers the next request
     assert.equal(second.closed, null)
     assert.equal(connector.closed.code, 1000)
     assert.equal(connector.closed.reason, 'replaced')

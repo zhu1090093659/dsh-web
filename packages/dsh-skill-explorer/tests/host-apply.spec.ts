@@ -1,14 +1,9 @@
-/**
- * Host apply tests: enabled=false registers nothing; enabled registers the
- * route family and disposes cleanly.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { apply } from '../src/index.ts'
 
-/** The mountOnce registry key (mirrors shared/host/mount-once.ts) — reset between applies so each case starts fresh. */
 const MOUNTED = Symbol.for('dsh-web.mounted-plugins')
 
 function resetMountOnce(): void {
@@ -17,7 +12,6 @@ function resetMountOnce(): void {
 
 beforeEach(resetMountOnce)
 
-/** Fake cordis ctx capturing route registrations. */
 function fakeCtx() {
   const state = { routes: [] as Array<{ path?: string }>, effects: [] as string[] }
   return {
@@ -77,7 +71,6 @@ describe('skill-explorer host apply', () => {
 describe('skill-explorer host apply: provider-row custom roots (#1801)', () => {
   it('operator sees the live skill-filesystem row customSkillDirs reach the list route', async () => {
     // Given a host whose loader carries a skill-filesystem row with a custom
-    // root, and a skill file inside that root
     const tmp = mkdtempSync(join(tmpdir(), 'skill-explorer-apply-'))
     const customRoot = join(tmp, 'custom-root')
     const file = join(customRoot, 'apply-skill', 'SKILL.md')
@@ -124,4 +117,3 @@ describe('skill-explorer host apply: provider-row custom roots (#1801)', () => {
     }
   })
 })
-

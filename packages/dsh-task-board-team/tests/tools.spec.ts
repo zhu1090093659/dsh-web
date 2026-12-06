@@ -1,10 +1,3 @@
-/**
- * The comment tool and the extension's action surface.
- *
- * \`team_comment\` is the agent's half of the collaboration surface, and the
- * actions are what the settings block drives over the board's same-origin
- * channel. Both are exercised against a live provider over the fake hub.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildTeamTools } from '../src/host/tools.ts'
 import { TEAM_EXTENSION_ID, readTaskIssueLink } from '../src/core/identity.ts'
@@ -22,7 +15,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Claim one issue so a card and its hub agent exist. */
 async function claimedCard(current: Harness): Promise<string> {
   current.hub.addIssue({ assigneeAgentId: 'agent_1' })
   await current.service().sweep()
@@ -30,7 +22,6 @@ async function claimedCard(current: Harness): Promise<string> {
   return current.tasks()[0].id
 }
 
-/** Run one tool definition the way the registry would. */
 async function callTool(harnessValue: Harness, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const [tool] = buildTeamTools(harnessValue.service())
   const result = await tool.execute(args, {
@@ -75,10 +66,10 @@ describe('team_comment', () => {
     const taskId = await claimedCard(harness)
 
     // When the agent sends an empty body, then an oversized one
+    // When the agent sends an empty body, then an oversized one
     const blank = await callTool(harness, { taskId, text: '   ' })
     const oversized = await callTool(harness, { taskId, text: 'x'.repeat(40_000) })
 
-    // Then both are refused locally, with no hub round trip
     expect(blank.code).toBe('text-required')
     expect(oversized.code).toBe('text-too-long')
     expect(harness.hub.comments).toHaveLength(0)

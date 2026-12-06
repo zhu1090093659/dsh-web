@@ -1,7 +1,4 @@
 {
-  // Self-contained compiler settings: types resolve from the @deepseek-ai/*
-  // npm SDK packages declared in devDependencies (official NPM SDK), never
-  // from a DSH source checkout.
   "compilerOptions": {
     "target": "ES2024",
     "module": "ESNext",

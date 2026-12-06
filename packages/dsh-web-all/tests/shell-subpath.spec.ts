@@ -1,27 +1,3 @@
-/**
- * Family subpath display-name contract. The generated patch rows mount the
- * aggregate's per-family subpath exports (`@linxin666/dsh-web-all/<family>`)
- * so the official plugin inventory renders one distinct "web-all/<family>"
- * title per row instead of a wall of identical "web-all" cards, while the
- * row config keeps naming the real plugin package (`config.plugin`, the
- * fault-isolation contract). Two structural invariants make the display
- * names safe, and both are regression-gated here against the BUILT artifact:
- *
- * 1. Every subpath export resolves to the shared shell re-export
- *    (lib/shells/shell.js), which re-exports the main face's apply — one
- *    degraded ledger instance for the main face and every family row.
- * 2. The scanner marker manifest (lib/shells/package.json) sits beside the
- *    re-export and stops the client module scanner's nearest-package walk
- *    before it reaches the package root: the marker carries no dsh.client,
- *    so the family rows never become a second client-module source for a
- *    package that already owns one (a hard "multiple active Loader sources"
- *    reconcile error), and "type": "module" keeps Node from parsing the
- *    re-export as CJS (format detection also stops at the nearest manifest).
- * 3. DSH 0.2.1 reads display metadata from exported resources instead of a
- *    subpath package.json: each family subpath therefore also exports its icon
- *    and locale metadata files, whose meta.description is the one-line purpose
- *    text the inventory renders under the row title.
- */
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,7 +7,6 @@ const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 interface PatchRow { id: string; name: string; plugin?: string }
 
-/** Parse the generated patch's 4-space insert rows (id + name + optional config.plugin). */
 function parsePatchRows(text: string): PatchRow[] {
   const rows: PatchRow[] = []
   const lines = text.split('\n')
@@ -50,7 +25,6 @@ function parsePatchRows(text: string): PatchRow[] {
   return rows
 }
 
-/** First package.json walking up from a file — the scanner's nearestPackage walk. */
 function nearestPackage(startFile: string): { dir: string; manifest: Record<string, unknown> } {
   let dir = dirname(startFile)
   for (;;) {
@@ -76,25 +50,17 @@ describe('family rows and their subpath tombstones', () => {
   const familyRows = rows.filter(row => row.id !== 'web-ui-compat')
 
   it('every family row mounts the real package name and carries no shell config', () => {
-    // Issue #1901: a row names its plugin package directly, which is what
-    // makes the loader serve that package's own browser half. The shell
-    // wrapper (subpath name + config.plugin) is gone from every family row.
     expect(familyRows.length).toBeGreaterThan(10)
     for (const row of familyRows) {
       expect(row.name.startsWith(`${manifest.name}/`), `row ${row.id} still mounts a shell subpath`).toBe(false)
       expect(row.plugin, `row ${row.id} still carries config.plugin`).toBeUndefined()
     }
-    // The self row keeps the bare package name (it owns the client face).
     expect(rows.find(row => row.id === 'web-ui-compat')?.name).toBe(manifest.name)
-    // Spot-check two rows against their real packages.
     expect(rows.find(row => row.id === 'web-ui-usage')?.name).toBe('@linxin666/dsh-usage')
     expect(rows.find(row => row.id === 'web-ui-task-board')?.name).toBe('@linxin666/dsh-client-ui-task-board')
   })
 
   it('every former family subpath stays exported so a pre-#1901 profile still boots', () => {
-    // A profile written before this change records
-    // `@linxin666/dsh-web-all/<family>` as the row NAME; dropping the export
-    // would turn that boot into ERR_PACKAGE_PATH_NOT_EXPORTED.
     const formerSubpaths = [
       'settings', 'plugin-manager', 'market', 'task-board', 'task-board-github',
       'git-graph', 'remote-web-ui', 'update', 'ssh', 'liangshen',
@@ -144,37 +110,26 @@ describe('family rows and their subpath tombstones', () => {
         const target = `./shell-metadata/${sub}/locale/${locale}.json`
         expect(manifest.exports[`./${sub}/locale/${locale}.json`]).toBe(target)
         const metadata = JSON.parse(readFileSync(join(PACKAGE_DIR, 'shell-metadata', sub, 'locale', `${locale}.json`), 'utf8')) as { meta?: { title?: string; description?: string } }
-        // The row label is the family's own localized title, never the
-        // `web-all/<family>` specifier shape.
         const title = metadata.meta?.title ?? ''
         expect(title, `${sub} ${locale} title must be a real label`).not.toBe('')
         expect(title, `${sub} ${locale} title must not be the web-all/<family> placeholder`).not.toMatch(/^web-all\//)
         titles[locale] = title
         const description = metadata.meta?.description ?? ''
-        // Real copy, not a placeholder: present, already trimmed, and never a
-        // restatement of the row title it sits under.
         expect(description).not.toBe('')
         expect(description).toBe(description.trim())
         expect(description).not.toBe(metadata.meta?.title)
         descriptions[locale] = description
       }
-      // The Chinese note must stay on one line under the title
       const han = [...descriptions.zh].filter(char => /\p{Script=Han}/u.test(char)).length
       expect(han).toBeGreaterThan(0)
       expect(han).toBeLessThanOrEqual(20)
       expect(descriptions.zh).not.toBe(descriptions.en)
-      // The label is translated rather than the English string again; ru has no
-      // title of its own and reuses en.
       expect(titles.zh).not.toBe(titles.en)
       expect(titles.ru).toBe(titles.en)
     }
   })
 
   it('removed family subpaths are gone from the exports map, so a stale profile row fails at import time', () => {
-    // The accepted cost of removing a family outright: no compatibility shell
-    // and no display resources are kept, so a profile row still naming one of
-    // these specifiers fails at import instead of soft-failing through the
-    // shell. Any of these keys coming back has to be a re-adoption decision.
     for (const family of ['desktop-launcher', 'dsh-perf', 'describe-image', 'doctor', 'model-capabilities']) {
       expect(manifest.exports['./' + family], family + ' must not keep a subpath export').toBeUndefined()
       expect(manifest.exports['./' + family + '/icon'], family + ' must not keep an icon export').toBeUndefined()
@@ -193,18 +148,14 @@ describe('family rows and their subpath tombstones', () => {
 
   it('the scanner marker stops the nearest-package walk beside the re-export', () => {
     expect(existsSync(join(PACKAGE_DIR, 'lib/shells/shell.js'))).toBe(true)
-    // Marker manifest: built copy matches the source of truth.
     const markerSource = JSON.parse(readFileSync(join(PACKAGE_DIR, 'src/shells/package.json'), 'utf8')) as Record<string, unknown>
     const marker = nearestPackage(join(PACKAGE_DIR, 'lib/shells/shell.js'))
     expect(marker.manifest).toEqual(markerSource)
     expect(typeof marker.manifest.name).toBe('string')
     expect(marker.manifest.type).toBe('module')
     expect(marker.manifest.dsh).toBeUndefined()
-    // The main face walk still reaches the package root and its client face.
     const root = nearestPackage(join(PACKAGE_DIR, 'lib/index.js'))
     expect(root.manifest.name).toBe(manifest.name)
-    // The walk must return the manifest as it is declared on disk, client face
-    // included — not merely "some object with a dsh key".
     const declared = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8')) as { dsh?: unknown }
     expect(root.manifest.dsh).toEqual(declared.dsh)
   })

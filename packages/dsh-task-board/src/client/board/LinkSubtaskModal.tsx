@@ -1,9 +1,3 @@
-/**
- * Link-subtask modal: attach an existing on-board root task under the open
- * task. The candidate list mirrors the Host lineage gate (checkParentLink), so
- * a link the Host would refuse is not offered in the first place; the Host
- * still re-checks the action at submit time.
- */
 import { useMemo, useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import { DEFAULT_SUBTASK_DEPTH, buildLineageIndex, checkParentLink } from '../../core/subtask.ts'
@@ -13,31 +7,19 @@ import css from '../board.module.css'
 import { useDialog, type OverlayPhase } from './overlay.tsx'
 import { STATUS_KEY } from './status-key.ts'
 
-/** Link-subtask overlay props. */
 export interface LinkSubtaskModalProps {
   controller: BoardController
-  /** The task the picked card becomes a subtask of. */
   parent: TaskRecord
   onClose: () => void
-  /** Which leg of the enter/exit motion pair the surface is on. */
   phase?: OverlayPhase
 }
 
-/** Link-subtask overlay. */
 export function LinkSubtaskModal({ controller, parent, onClose, phase = 'open' }: LinkSubtaskModalProps) {
   const dialog = useDialog<HTMLDivElement>(onClose, phase)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const snapshot = controller.getSnapshot()
   const limit = snapshot.host?.maxSubtaskDepth ?? DEFAULT_SUBTASK_DEPTH
-  // Only root, on-board tasks can move under another parent; the lineage gate
-  // decides the rest (depth, cycle, archived parent).
-  //
-  // The gate is run once per candidate task, so it is given ONE lineage index
-  // for the whole pass: without it every call rebuilds the id/child maps and
-  // rescans the ledger, turning a render into quadratic work. The derivation
-  // also runs on every controller notification (the SSE heartbeat included),
-  // so it is memoized on the inputs it actually reads.
   const tasks = snapshot.tasks
   const candidates = useMemo(() => {
     const lineage = buildLineageIndex(tasks)

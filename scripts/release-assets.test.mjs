@@ -64,7 +64,6 @@ test('waitForPublished: polls until every package version is readable', () => {
   const attempts = []
   const fakeView = (name) => {
     attempts.push(name)
-    // aionui-panel stays unreadable for two rounds, like a slow propagation.
     if (name.includes('aionui') && attempts.filter(n => n === name).length < 3) {
       throw new Error('not found')
     }

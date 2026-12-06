@@ -1,9 +1,3 @@
-/**
- * tool_activate and the paging helpers: namespace derivation, wire partition,
- * LRU replay from the durable event stream, and the tool's own validation and
- * eviction reporting. The activation state must rebuild from session events
- * alone — resume, reload, and compaction recovery depend on it.
- */
 
 import { describe, expect, it } from 'vitest'
 
@@ -19,7 +13,6 @@ import {
 } from '../presets/liangshen/paging.mjs'
 import { apply, name } from '../presets/liangshen/tool-activate.mjs'
 
-/** A successful tool call/result pair in the durable log. */
 function call(callId: string, toolName: string, args: unknown) {
   return [
     { type: 'tool/call', data: { callId, name: toolName, arguments: JSON.stringify(args) } },
@@ -38,7 +31,6 @@ function erroredActivation(namespace: string, callId: string) {
   ]
 }
 
-/** One activation dispatched from inside a program, the way ptc records it. */
 function dispatch(namespace: string, subCallId: string, isError = false) {
   return [{
     type: 'tool/ptc-dispatch',
@@ -54,11 +46,6 @@ function dispatch(namespace: string, subCallId: string, isError = false) {
   }]
 }
 
-/**
- * One ordinary tool call dispatched from inside a program, the way ptc records
- * it: under the default presentation a top-level `tool/call` is always
- * `run_code`, so this is the only shape a real tool call takes.
- */
 function toolDispatch(toolName: string, subCallId: string, isError = false) {
   return [{
     type: 'tool/ptc-dispatch',
@@ -92,21 +79,15 @@ describe('paging helpers', () => {
     // Given the shipped plugin patterns and the tool names they claim
     // When each name is resolved against its own pattern
     // Then the family is the pattern's head with one trailing "_" dropped, so one
-    //      plugin's whole family shares one namespace
     expect(patternNamespace('task_board_create', 'task_board_*')).toBe('task_board')
     expect(patternNamespace('task_board_list', 'task_board_*')).toBe('task_board')
     expect(patternNamespace('browser_navigate', 'browser_*')).toBe('browser')
     expect(patternNamespace('team_comment', 'team_*')).toBe('team')
     expect(patternNamespace('ui_present', 'ui_*')).toBe('ui')
     expect(patternNamespace('ssh_exec', 'ssh_*')).toBe('ssh')
-    // "squad*" carries no separator of its own, so it covers both spellings.
     expect(patternNamespace('squads_create', 'squad*')).toBe('squad')
     expect(patternNamespace('squad_member_add', 'squad*')).toBe('squad')
-    // The MCP derivation is untouched: a "__"-headed pattern still reads the
-    // server segment out of the tool name.
     expect(patternNamespace('mcp__github__create_issue', 'mcp__*')).toBe('github')
-    // A name the head does not claim, one that leaves no family name at all, and
-    // a bare head with no remainder all stay resident.
     expect(patternNamespace('bash', 'browser_*')).toBeUndefined()
     expect(patternNamespace('_x', '_*')).toBeUndefined()
     expect(patternNamespace('browser_', 'browser_*')).toBeUndefined()
@@ -147,8 +128,6 @@ describe('paging helpers', () => {
     expect(() => validatePagedToolPatterns('p', [''])).toThrow(/non-empty/)
     expect(() => validatePagedToolPatterns('p', ['mcp__'])).toThrow(/trailing/)
     expect(() => validatePagedToolPatterns('p', ['m*p__*'])).toThrow(/trailing/)
-    // A head-less "*" is refused instead of accepted and inert: the family is
-    // read from the pattern's head, so a bare wildcard would page nothing.
     expect(() => validatePagedToolPatterns('p', ['*'])).toThrow(/trailing/)
     expect(() => validatePagedToolPatterns('p', [' *'])).toThrow(/trailing/)
   })
@@ -156,7 +135,7 @@ describe('paging helpers', () => {
   it('operator gets the wire partitioned into resident tools and inactive namespaces', () => {
     // Given a wire carrying resident tools and namespaced ones
     // When the wire is partitioned with nothing activated, then with github activated
-    // Then resident tools stay reachable while namespaced ones page under their namespace
+    // When the wire is partitioned with nothing activated, then with github activated
     const wire = [
       { name: 'bash' },
       { name: 'mcp__github__create_issue' },
@@ -176,7 +155,7 @@ describe('paging helpers', () => {
   it('operator gets one plugin family paged under a single namespace, however its tools are spelled', () => {
     // Given a wire carrying both squad spellings beside another plugin family and a builtin
     // When the wire is partitioned with nothing activated, then with squad activated
-    // Then both spellings page under the one "squad" namespace and the builtin never moves
+    // When the wire is partitioned with nothing activated, then with squad activated
     const wire = [
       { name: 'bash' },
       { name: 'squads_create' },
@@ -198,7 +177,6 @@ describe('paging helpers', () => {
       ...activation('github', 'c1'),
       ...activation('codegraph', 'c2'),
       ...activation('ssh', 'c3'),
-      // The fourth activation evicts the least recently used (github).
       ...activation('docker', 'c4'),
     ]
     const { active, evicted } = replayActivations(events, DEFAULT_MAX_ACTIVE_NAMESPACES, ['mcp__*'])
@@ -241,7 +219,6 @@ describe('paging helpers', () => {
     // Given three active families and a use of the OLDEST one through a ptc dispatch
     // When the log is replayed and a fourth family is activated
     // Then the used family survives and the untouched one is evicted, so the LRU
-    //      is not activation order
     const events = [
       ...activation('task_board', 'c1'),
       ...activation('squad', 'c2'),
@@ -275,7 +252,6 @@ describe('paging helpers', () => {
       ...activation('github', 'c1'),
       ...activation('codegraph', 'c2'),
       ...activation('ssh', 'c3'),
-      // Using a github tool refreshes github, so the next activation evicts codegraph.
       ...call('c4', 'mcp__github__list_prs', {}),
       ...activation('docker', 'c5'),
     ]
@@ -294,8 +270,6 @@ describe('paging helpers', () => {
   })
 
   it('reads an activation dispatched from inside a program, which is the only shape ptc records', () => {
-    // Under the collapsed wire the model reaches tool_activate from inside
-    // run_code, so the session carries tool/ptc-dispatch and no tool/call.
     const events = [
       ...dispatch('github', 'call_root:ptc:1'),
       ...dispatch('codegraph', 'call_root:ptc:2'),
@@ -334,7 +308,6 @@ describe('liangshen-tool-activate', () => {
     { name: 'mcp__codegraph__explore', description: 'Explore.' },
   ]
 
-  /** One scope whose paged families are plugin tools rather than MCP servers. */
   const PLUGIN_SCHEMAS = [
     { name: 'bash', description: 'shell' },
     { name: 'squads_create', description: 'Create a squad.' },
@@ -374,10 +347,8 @@ describe('liangshen-tool-activate', () => {
   })
 
   it('declares the activation call concurrency-safe so it can overlap', () => {
-    // The host scheduler classifies a call through `isConcurrencySafe`: only an
-    // exact true joins a parallel group, everything else forms a barrier. The
-    // handler only reads the event stream and reports, so it must not serialize
-    // against independent read-only siblings.
+    // Only an exact `true` joins a parallel group; this read-only handler must
+    // not serialize independent calls.
     const m = makeCtx()
     apply(m.ctx, {})
     const tool = m.registered[0]
@@ -394,9 +365,7 @@ describe('liangshen-tool-activate', () => {
     expect(schema.required).toEqual(['namespace'])
     expect(Object.keys(schema.properties)).toEqual(['namespace'])
     expect(schema.additionalProperties).toBe(false)
-    // The parameter NAME is frozen: old sessions' tool/call events replay
-    // through it. The description names both derivation shapes, so the model
-    // can reach an MCP server and a plugin family the same way.
+    // The parameter name is part of replayed session events and cannot change.
     const namespace = schema.properties.namespace as { description: string }
     expect(namespace.description).toContain('mcp__codegraph__*')
     expect(namespace.description).toContain('task_board_*')
@@ -434,7 +403,8 @@ describe('liangshen-tool-activate', () => {
   })
 
   it('does not mistake its own in-flight call for a prior activation', async () => {
-    // The harness appends the tool/call event before executing: the log already
+    // The harness logs the call before execution, so this event must be excluded
+    // from the already-active check.
     // carries THIS call. The tool must exclude it when testing "already active".
     const m = makeCtx([
       { type: 'tool/call', data: { callId: 'self-1', name: 'tool_activate', arguments: '{"namespace":"github"}' } },

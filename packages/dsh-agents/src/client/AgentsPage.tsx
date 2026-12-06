@@ -1,18 +1,3 @@
-/**
- * The agents page: one load state, one poll loop, and the squad/member actions
- * that write through the transport.
- *
- * M1 refreshes by polling GET state every {@link AGENTS_POLL_INTERVAL_MS} while
- * the page is mounted, plus the manual refresh control in the header; the loop
- * stops and its in-flight read is aborted on unmount. A poll that fails after a
- * good read keeps the last snapshot on screen and reports the failure as a
- * banner, so a flaky phone link never blanks the list.
- *
- * The whole-squad action launches a Lead, and the live team of that Lead is read
- * through `team-source.ts`, which reads the Host's own `subagentCatalog`
- * projection out of the shared session store. A deployment without that store
- * reports the live team as unavailable instead of polling for it.
- */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { failureOf } from './host-api.ts'
@@ -29,42 +14,31 @@ import type { SquadTeamSnapshot, SquadTeamSource } from './team-source.ts'
 import type { AgentsStateView, AgentsWorkspaceOption, MemberDefinition, MemberDraft, TeamDefinition, TeamDraft } from '../protocol.ts'
 import css from './agents.module.css'
 
-/** Refresh cadence while the page is mounted. M1 polls; there is no stream. */
 export const AGENTS_POLL_INTERVAL_MS = 5000
 
-/** What the page has read so far. */
 type Load =
   | { phase: 'loading' }
   | { phase: 'error'; failure: AgentsFailure; message: string }
   | { phase: 'ready'; state: AgentsStateView; stale?: { failure: AgentsFailure; message: string } }
 
-/** The open edit form, if any. */
 type Form =
   | { kind: 'team'; team: TeamDefinition | undefined }
   | { kind: 'member'; teamId: string; member: MemberDefinition | undefined }
 
 export interface AgentsPageProps {
   transport: AgentsTransport
-  /** Switch the GUI to an existing member session; absent when the deployment has none. */
   openSession?: (sessionId: string) => void
-  /** Where the live team of a squad run is read from; absent when this context serves none. */
   teamSource?: SquadTeamSource
 }
 
-/** The preset list a Host reports, or none: a Host that reports nothing offers no list. */
 function presetsOf(state: AgentsStateView): readonly string[] {
   return Array.isArray(state.presets) ? state.presets : []
 }
 
-/** The workspaces a Host offers as a squad pin; none leaves only the bind-none row, since binding none runs in the Host default session directory. */
 function workspacesOf(state: AgentsStateView): readonly AgentsWorkspaceOption[] {
   return Array.isArray(state.workspaces) ? state.workspaces : []
 }
 
-/**
- * Render the whole agents page.
- * @param props - the transport, the optional session opener and the live-team source.
- */
 export function AgentsPage({ transport, openSession, teamSource }: AgentsPageProps): ReactNode {
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>(undefined)
@@ -83,7 +57,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
       setLoad({ phase: 'ready', state })
     } catch (error) {
       if (!mounted.current) return
-      // A read this page cancelled (unmount) says nothing about the Host.
+      // A cancelled read says nothing about the Host.
       if (signal !== undefined && signal.aborted) return
       const described = failureOf(error)
       setLoad(previous => previous.phase === 'ready'
@@ -122,7 +96,6 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
     })
   }, [teamSource, leadSessionId])
 
-  /** Run one write, report its failure at page level, and re-read on success. */
   const perform = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true)
     setPageError(undefined)
@@ -156,13 +129,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
     })()
   }
 
-  /**
-   * Launch the whole squad. The Lead preset is a property of the squad on the
-   * wire, so a changed choice is saved onto the definition first: the run the
-   * user sees is the run they configured. A failed save stops the launch, and
-   * every failure class the Host can answer with lands in the panel's own live
-   * region as copy.
-   */
+  /** Save a changed Lead preset before launching so the run matches the configured squad. */
   const runSquad = (team: TeamDefinition, request: SquadRunRequest): void => {
     void (async () => {
       setBusy(true)
@@ -205,9 +172,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
 
   const body = ((): ReactNode => {
     if (form !== undefined && form.kind === 'team') {
-      // The squad form's pickers and its description button read the last good
-      // read, exactly like the member form's catalog: a failed poll keeps the
-      // previous snapshot, so nothing turns into a text box mid-typing.
+      // Pickers keep the last good snapshot so a failed poll cannot change the form mid-edit.
       const catalog = load.phase === 'ready' ? load.state : undefined
       return (
         <TeamForm
@@ -222,9 +187,6 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
       )
     }
     if (form !== undefined && form.kind === 'member') {
-      // The pickers read the catalog of the last good read: a failed poll keeps
-      // the previous snapshot on screen, so the form keeps offering exactly what
-      // this Host last published.
       const catalog = load.phase === 'ready' ? load.state : undefined
       return (
         <MemberForm

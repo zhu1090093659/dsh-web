@@ -1,29 +1,13 @@
-/**
- * The workspace channel: the host registry's own synchronous projection behind
- * `workspace.v1`, the two global session sets it publishes beside it, and the
- * refusal that says a host composes no registry at all.
- * @module tests/workspace-list
- */
 
 import { describe, expect, it } from 'vitest'
 import { CAP_SESSION_ADMIN, CAP_WORKSPACE, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { SessionMeta, type WorkspaceFace, type WorkspacesFace } from '../src/core/session-meta.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** The registry a suite drives directly: three members, no persistence behind them. */
 interface RegistryDouble extends WorkspacesFace {
-  /** Every session set the bridge read, in order, so a suite can prove it read nothing. */
   readonly reads: readonly string[]
 }
 
-/**
- * Build one workspace registry over fixed content.
- *
- * A structural double rather than a patched service: the production code takes
- * this face per call, which is exactly the seam the suite drives.
- * @param options - the rows and the two session sets the registry answers with.
- * @returns the registry, plus the log of every read it served.
- */
 function registryDouble(options: {
   readonly rows?: readonly WorkspaceFace[]
   readonly archived?: readonly string[]
@@ -48,17 +32,10 @@ function registryDouble(options: {
   }
 }
 
-/** One workspace row as the host's entity carries it. */
 function workspace(id: string, path: string, title: string, extra: Record<string, unknown> = {}): WorkspaceFace {
   return { id, path, title, createdAt: '2026-10-01T08:00:00.000Z', updatedAt: '2026-10-02T09:30:00.000Z', ...extra }
 }
 
-/**
- * Connect a paired client that declared one set of capabilities.
- * @param registry - the host registry this connection reads, or undefined for a host without one.
- * @param cap - the capabilities the client declares.
- * @returns the harness, after its handshake was answered.
- */
 async function listingConnection(registry: WorkspacesFace | undefined, cap: readonly string[] = [CAP_WORKSPACE]): Promise<ConnectionHarness> {
   const sessionMeta = new SessionMeta(() => ({ workspaces: registry }), () => Date.now(), () => {})
   const harness = makeConnection({ paired: true, sessionMeta })
@@ -82,7 +59,6 @@ describe('workspace.list', () => {
     // When the operator lists the host's workspaces
     await harness.connection.handleText(requestFrame(2, 'workspace.list'))
     // Then the answer is the registry's own order — not sorted by id, not by title —
-    // with each row's five fields and the two complete session sets beside them
     expect(answerOf(harness, 2).r).toEqual({
       workspaces: [
         { id: 'ws-b', path: '/Users/zcl/code/dsh-web', title: 'dsh-web', createdAt: '2026-10-01T08:00:00.000Z', updatedAt: '2026-10-02T09:30:00.000Z' },
@@ -128,7 +104,6 @@ describe('workspace.list', () => {
     // When the operator lists the host's workspaces
     await harness.connection.handleText(requestFrame(2, 'workspace.list'))
     // Then the row carries the five published fields and no session account: the
-    // roster already carries every session's cwd, so that array would only grow the frame
     const row = (answerOf(harness, 2).r as { workspaces: Record<string, unknown>[] }).workspaces[0]
     expect(Object.keys(row ?? {})).toEqual(['id', 'path', 'title', 'createdAt', 'updatedAt'])
   })
@@ -179,7 +154,6 @@ describe('workspace.v1', () => {
     await harness.connection.handleText(requestFrame(2, 'workspace.list'))
     // Then the method does not exist for this client, exactly as before the channel
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'unknown-method', msg: 'unknown method workspace.list' } })
-    // And the host registry was asked nothing on its behalf
     expect(registry.reads).toEqual([])
   })
 

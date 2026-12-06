@@ -15,9 +15,7 @@ export default defineConfig({
 				exportName: "RelayBridge",
 			}),
 		},
-		// The wrangler "migrations" array is the same Durable Object class ledger,
-		// declared here as the class's export lifecycle: RelayBridge keeps its
-		// SQLite storage. No data migration is involved in this translation.
+		// RelayBridge keeps its SQLite storage; no data migration is involved.
 		exports: {
 			RelayBridge: exports.durableObject({ storage: "sqlite" }),
 		},

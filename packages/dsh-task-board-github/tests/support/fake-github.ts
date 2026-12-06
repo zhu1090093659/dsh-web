@@ -1,25 +1,13 @@
-/**
- * In-process GitHub REST stand-in covering exactly the endpoints the provider
- * calls: issue listing and lookup, label add/remove, branch lookup, PR creation
- * and lookup, and issue state patching. The provider's HTTP surface is its out
- * boundary, so replacing it is what keeps these cases free of a live network
- * without replacing the provider itself.
- *
- * @module tests/support/fake-github
- */
 import type { GitHubIssuePayload, GitHubPullRequestPayload } from '../../src/core/types.ts'
 
-/** A JSON response with the GitHub content type. */
 export function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/** The label names carried by an issue payload. */
 export function nameOf(labels: GitHubIssuePayload['labels']): string[] {
   return labels.map(label => (typeof label === 'string' ? label : label.name))
 }
 
-/** One open issue fixture carrying the given labels, body and assignees. */
 export function issueFixture(number: number, labels: string[], body = '', assignees: string[] = []): GitHubIssuePayload {
   return {
     number,
@@ -33,19 +21,14 @@ export function issueFixture(number: number, labels: string[], body = '', assign
   }
 }
 
-/** One in-process GitHub remote. */
 export class FakeGitHubBackend {
   issues: GitHubIssuePayload[] = []
   pulls: GitHubPullRequestPayload[] = []
   branches: string[] = []
-  /** Login the stand-in answers `GET /user` with. */
   login = 'tester'
   networkFailure = false
-  /** How many HTTP calls reached the stand-in. */
   requests = 0
-  /** How many of those were the `GET /user` identity read. */
   userReads = 0
-  /** Comment bodies posted through the stand-in, in arrival order. */
   comments: Array<{ issueNumber: number, body: string }> = []
 
   fetch: typeof fetch = async (input, init) => {
@@ -128,12 +111,10 @@ export class FakeGitHubBackend {
     return new Response('Unhandled endpoint', { status: 500 })
   }
 
-  /** The label names currently on one issue. */
   labelsOf(issueNumber: number): string[] {
     return nameOf(this.issues.find(candidate => candidate.number === issueNumber)?.labels ?? [])
   }
 
-  /** The state of one issue. */
   stateOf(issueNumber: number): string {
     return this.issues.find(candidate => candidate.number === issueNumber)?.state ?? 'unknown'
   }

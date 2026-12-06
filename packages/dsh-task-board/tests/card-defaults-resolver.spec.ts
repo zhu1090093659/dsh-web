@@ -1,20 +1,8 @@
-/**
- * New-card defaults resolution: the one order every creator obeys — the
- * caller's own pick, then the value carried over from the card it is created
- * from, then the board's configured defaults — and the two bindings that ride
- * along with it (a parent's permission never travels, a reasoning level never
- * crosses to a model it was not chosen for).
- *
- * The rules live in one pure function both halves compile, so these cases are
- * the whole contract of what a new card starts from.
- */
 import { describe, expect, it } from 'vitest'
 import { resolveCardTargets, type CardDefaults, type CardTargetSource } from '../src/core/card-defaults.ts'
 
-/** One card's execution targets, as the resolver reads them. */
 type SourceTargets = CardTargetSource['task']
 
-/** The four configured defaults a deployment may set. */
 const CONFIGURED: CardDefaults = {
   mode: 'preset-team',
   permission: 'workspace-write',
@@ -22,7 +10,6 @@ const CONFIGURED: CardDefaults = {
   reasoningEffort: 'high',
 }
 
-/** A source card pinning all four targets. */
 const PINNED: SourceTargets = {
   mode: 'preset-source',
   permission: 'danger-full-access',
@@ -93,7 +80,6 @@ describe('new-card default targets', () => {
     const seed = resolveCardTargets(undefined, source('parent', PINNED))
 
     // Then the parent's preset, model and level travel, and its binding does not:
-    // the permission is resolved along the ancestor chain at launch instead
     expect(seed).toEqual({ mode: 'preset-source', permission: '', model: 'acme/source', reasoningEffort: 'low' })
   })
 
@@ -153,7 +139,6 @@ describe('new-card default targets', () => {
 
   it('member keeping an explicitly picked level with no model keeps that level as the caller chose it', () => {
     // Given a caller that sends a level without pinning a model for it (the card
-    // form cannot produce this, the board's own create path can)
     // When the targets resolve on a configured board
     const seed = resolveCardTargets(CONFIGURED, undefined, { reasoningEffort: 'medium' })
 

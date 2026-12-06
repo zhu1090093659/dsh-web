@@ -15,9 +15,7 @@ function refusalOf(text: string): { id: number; code: string } {
 }
 
 /**
- * One request frame whose UTF-8 length is exactly `bytes`.
- * `x` is ASCII and carries no JSON escape, so a run of it replaces the empty
- * text of the template one byte per character.
+ * ASCII x has no JSON escape, so one byte per character builds an exact-size frame.
  */
 function frameOfSize(bytes: number): string {
   const template = JSON.stringify({ t: 'req', id: 9, m: 'session.prompt', p: { text: '' } })
@@ -25,9 +23,8 @@ function frameOfSize(bytes: number): string {
 }
 
 /**
- * A frame of exactly `bytes` UTF-8 bytes carrying text nothing can make smaller.
- * The characters are drawn from a fixed xorshift sequence, so the fixture is the
- * same on every machine while still being the worst case for a compressor.
+ * A fixed xorshift sequence makes the incompressible fixture deterministic on
+ * every machine.
  */
 function noisyFrame(bytes: number): string {
   const head = '{"t":"res","id":1,"ok":true,"r":{"turns":[{"text":"'

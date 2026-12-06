@@ -1,13 +1,9 @@
-/**
- * dsh-usage locale dictionaries (zh/en). The zh dictionary is the key source;
- * `en` mirrors its full key set (packages/AGENTS.md bilingual discipline).
- * @module @linxin666/dsh-usage/client/locales
- */
 
-/** Dictionary namespace this package registers. */
+
+
 export const NS = 'dsh-web-ui-usage'
 
-/** Chinese copy. */
+
 export const zh = {
   'usage.title': '使用统计',
   'usage.tab.usage': '用量',
@@ -92,7 +88,7 @@ export const zh = {
   'settings.invalidNumber': '填一个数字，留空用默认值。',
 }
 
-/** English mirror; every zh key present. */
+
 export const en: Record<UsageKey, string> = {
   'usage.title': 'Usage Statistics',
   'usage.tab.usage': 'Usage',
@@ -183,24 +179,20 @@ const PROVIDER_NAME_KEYS: Readonly<Record<string, UsageKey>> = {
   'openai-codex': 'usage.provider.openai-codex.name',
 }
 
-/**
- * Active dictionary, picked by the document language at call time. The
- * section resolves its copy the same tiny way the pet's DOM-injected surface
- * does (the settings section has no framework locale seat of its own).
- */
+
 export function dictionary(): Record<UsageKey, string> {
-  // Chinese keeps the Chinese table; every other UI language falls back to English.
+
   const lang = (typeof document !== 'undefined' && document.documentElement.lang !== '' ? document.documentElement.lang : 'zh').toLowerCase()
   return lang.startsWith('zh') ? zh : en
 }
 
-/** Resolve a provider's display name through the active dictionary when it has a key. */
+
 export function providerDisplayName(providerId: string, fallback: string): string {
   const key = PROVIDER_NAME_KEYS[providerId]
   return key === undefined ? fallback : t(key)
 }
 
-/** Translate a key with optional `{name}` template params; missing keys degrade to the key. */
+
 export function t(key: string, params?: Record<string, unknown>): string {
   let text: string = (dictionary() as Record<string, string>)[key] ?? key
   if (params !== undefined) {
@@ -213,7 +205,7 @@ export function t(key: string, params?: Record<string, unknown>): string {
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
-    /** dsh-usage UI copy. */
+
     'dsh-web-ui-usage': UsageKey
   }
 }

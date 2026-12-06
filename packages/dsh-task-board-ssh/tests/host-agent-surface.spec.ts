@@ -1,12 +1,3 @@
-/**
- * The agent-facing surface: one call creates a card with its target after the
- * target was checked, one call runs it and waits, and what comes back is a
- * handle, a uniform status and a filtered log instead of raw plumbing.
- *
- * The host is this machine's own `sh` inside a scratch home (`createLocalSsh`),
- * so the preflight, the launcher and the log pipeline are the shipped shell, not
- * a model of it.
- */
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,17 +17,14 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** A scratch directory removed when the spec ends. */
 function scratch(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
   return dir
 }
 
-/** The agent override that runs a prompt as a script, because no account is logged in here. */
 const SCRIPTED_AGENT = { agentCommands: { dsh: { command: 'sh {prompt_file}' } } }
 
-/** One mounted provider on a real board and this machine's shell. */
 function setup(): { mounted: Mounted; board: BoardHarness; work: string } {
   const work = scratch('dsh-surface-work-')
   const ssh = createLocalSsh({ home: scratch('dsh-surface-home-') })
@@ -52,7 +40,6 @@ function setup(): { mounted: Mounted; board: BoardHarness; work: string } {
   return { mounted, board, work }
 }
 
-/** How many cards the board holds. */
 function cardCount(board: BoardHarness): number {
   return board.board.snapshot().tasks.length
 }
@@ -118,17 +105,14 @@ describe.skipIf(noPosixHost)('creating a card with its target', () => {
   })
 
   it.skipIf(process.getuid?.() === 0)('operator naming a directory the ssh user cannot write is refused with permission-required', async () => {
-    // Given a directory that exists but is read-only for this user
     const { mounted, board, work } = setup()
     const locked = join(work, 'locked')
     mkdirSync(locked)
     chmodSync(locked, 0o555)
     cleanups.unshift(() => { chmodSync(locked, 0o755) })
 
-    // When the card is created inside it
     const reply = await create(mounted, { title: 't', prompt: 'p', host: 'build-box', agent: 'dsh', workspacePath: locked })
 
-    // Then the refusal names the permission, not the path
     expect(reply.code).toBe('permission-required')
     expect(cardCount(board)).toBe(0)
   })
@@ -174,7 +158,6 @@ describe.skipIf(noPosixHost)('running a card through one call', () => {
     const status = reply.status as Record<string, unknown>
     expect(status).toMatchObject({ phase: 'succeeded', settled: true, result: 'succeeded', summary: 'the work is done', exitCode: 0, remoteSessionId: 'sess-1', error: null })
 
-    // And the board execution carries the same id, the summary, and no error text
     const execution = executionsOf(board.task(String(reply.taskId)))[0]
     expect(execution?.id).toBe(reply.executionId)
     expect(execution?.summary?.text).toBe('the work is done')
@@ -191,11 +174,11 @@ describe.skipIf(noPosixHost)('running a card through one call', () => {
     const taskId = String(created.taskId)
 
     // When it is read while running, then again after it settles
+    // When it is read while running, then again after it settles
     const running = await runTool(mounted, 'task_board_ssh', { action: 'status', taskId, activity: false })
     writeFileSync(flag, '')
     const settled = await runTool(mounted, 'task_board_ssh', { action: 'status', taskId, wait: true, timeoutMs: 20_000, activity: false })
 
-    // Then both carry every key, phase never goes missing, and only the verdict differs
     const keys = ['phase', 'exitCode', 'result', 'summary', 'durationMs', 'remoteSessionId', 'lastActivityAt', 'error']
     for (const key of keys) {
       expect(running).toHaveProperty(key)
@@ -241,7 +224,6 @@ describe.skipIf(noPosixHost)('running a card through one call', () => {
 })
 
 describe('the filtered log', () => {
-  /** Run one log command against a scratch file and parse its answer. */
   function readLog(lines: string[], query: Parameters<typeof logCommand>[0] extends infer Q ? Omit<Q & object, 'file'> : never) {
     const dir = scratch('dsh-surface-log-')
     const file = join(dir, 'stdout.log')

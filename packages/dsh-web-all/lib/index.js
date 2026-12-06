@@ -887,7 +887,6 @@ defineMethod("transform", [
 //#endregion
 //#region src/state.ts
 const KEY = Symbol.for("dsh-web-all.shell-state");
-/** The process-wide shared shell state (one instance across module copies). */
 function shellState() {
 	const registry = globalThis;
 	return registry[KEY] ??= {
@@ -896,20 +895,11 @@ function shellState() {
 		healthRoutes: { count: 0 }
 	};
 }
-/**
-* Compress a thrown value into the one line a UI can render: the first
-* non-empty line of the message, bounded. The full stack stays in `message`
-* for the log and for tooling that wants it.
-* @param error - the caught value.
-* @param maxLength - bound on the returned string.
-* @returns one line naming the failure, never empty.
-*/
 function failureReason(error, maxLength = 500) {
 	const line = ((error instanceof Error ? error.message : String(error)).split("\n", 1)[0] ?? "").trim();
 	const reason = line === "" ? "unknown failure" : line;
 	return reason.length <= maxLength ? reason : reason.slice(0, maxLength - 3) + "...";
 }
-/** Record (or refresh) one plugin's degraded state. Errors are logged here once. */
 function recordDegraded(plugin, stage, error) {
 	const message = error instanceof Error ? error.stack ?? error.message : String(error);
 	console.error(`[dsh-web-all] plugin degraded (${stage}): ${plugin}\n${message}`);
@@ -921,7 +911,6 @@ function recordDegraded(plugin, stage, error) {
 		at: (/* @__PURE__ */ new Date()).toISOString()
 	});
 }
-/** Snapshot of all currently degraded plugins. */
 function listDegraded() {
 	return [...shellState().degraded.values()];
 }
@@ -966,19 +955,6 @@ function makeDegradedRoute() {
 		}
 	};
 }
-/**
-* Hold the health route (degraded) for this shell entry's lifetime. Every
-* shell entry calls this — including the config-less self row — so the route
-* stays up even when every family row is disabled.
-*
-* The shell applies with inject=[] (it must activate before anything else),
-* which means it usually runs BEFORE the web app provides webServer. A direct
-* read at apply time therefore misses the service and the routes would never
-* register — registration instead rides a nested inject fiber that starts
-* when webServer appears and disposes with this entry. Hosts without
-* webServer (some minimal profiles) simply never start the fiber: no routes,
-* no error.
-*/
 function holdHealthRoutes(ctx) {
 	ctx.inject(["webServer"], (scoped) => {
 		const webServer = scoped.webServer;
@@ -1005,32 +981,21 @@ function holdHealthRoutes(ctx) {
 		}, "dsh-web-all: health routes");
 	});
 }
-/** Whether one row config is a mapping (the shape every real row has). */
 function isRowConfig(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-/**
-* Read the live row config. The schema is root-volatile, so the Loader hands a
-* stable reference it commits a new config into without remounting the entry —
-* every read goes through it instead of capturing the value at activation.
-* @param config - the row config as handed to {@link apply}.
-* @returns the plain row config, or undefined when this entry has none.
-*/
 function liveRowConfig(config) {
 	if (config === void 0) return void 0;
 	const read = config.get;
 	return typeof read === "function" ? read.call(config) : config;
 }
-/** The config the real plugin receives: every row key but the shell's own. */
 function familyConfigOf(row) {
 	const { plugin: _spec, ...family } = row;
 	return Object.keys(family).length === 0 ? void 0 : family;
 }
-/** Whether two family configs carry the same values (row configs are JSON data). */
 function sameFamilyConfig(a, b) {
 	return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
-/** Render one config value for a degraded-log message without ever throwing. */
 function describeConfig(value) {
 	try {
 		return JSON.stringify(value ?? null);
@@ -1038,26 +1003,11 @@ function describeConfig(value) {
 		return "[unrepresentable]";
 	}
 }
-/** Config shapes that must mount quietly: absent (self row) or a bare-row override. */
 function isOverrideShape(config) {
 	if (config === void 0) return true;
 	if (!isRowConfig(config)) return false;
 	return Object.keys(config).length === 0 || !("plugin" in config);
 }
-/**
-* Known retired family plugins: stale rows from older user profiles mount as
-* silent no-ops so upgrading the aggregate package never breaks the host boot.
-*
-* The list is generated from the aggregate.yml `retiredPlugins` section
-* (src/retired-plugins.generated.ts) and is therefore the single source for
-* this behavior: adding a retired family edits the manifest and reruns
-* `node scripts/aggregate.mjs`. It used to be a hand-written literal here,
-* and it drifted — the 2026-09-23 removal of dsh-doctor and
-* dsh-tool-describe-image never added its two package names, so their leftover
-* profile rows fell through to the import below and recorded a normal
-* retirement as a degraded plugin. The semantics are unchanged: a row naming a
-* retired plugin mounts empty and records nothing.
-*/
 const RETIRED_PLUGINS = new Set(RETIRED_PLUGINS$1);
 /**
 * Whether a lifecycle transition belongs to the fiber one row mounted.
@@ -1098,38 +1048,13 @@ function watchable(fiber) {
 	const candidate = fiber;
 	return candidate !== null && typeof candidate?.await === "function" ? candidate : void 0;
 }
-/**
-* Record a family plugin's start failure, at whichever point it lands.
-*
-* Called on every lifecycle transition of a nested fiber — including the one
-* that fails a plugin whose body only ran once its injected services appeared.
-* A healthy fiber has no startup error, so `await()` resolves and this is a
-* no-op; a fiber that has not finished waiting for its services resolves too,
-* so a row that is merely deferred is never reported as broken.
-* @param spec - the real plugin package name the row named.
-* @param fiber - the nested fiber to settle and inspect.
-*/
 function recordDeferredStartFailure(spec, fiber) {
 	fiber.await().catch((error) => recordDegraded(spec, "start", error));
 }
-/**
-* Apply one shell entry: mount the configured real plugin behind an isolation
-* boundary, and re-mount it whenever the row config changes.
-*
-* The entry's schema is root-volatile (see {@link Config}), so a settings edit
-* never remounts this entry: the Loader commits the new config into the
-* reference handed here and emits `loader/volatile-update`. The shell applies
-* that itself by mounting the family plugin again with the committed config,
-* which is also what keeps a hand-edited `plugin` (or any other key) honest.
-* @param ctx - the shell entry's context.
-* @param config - the row config: the plugin specifier plus the real plugin's own fields.
-*/
 async function apply$1(ctx, config) {
 	holdHealthRoutes(ctx);
 	let mounted;
-	/** Serializes config syncs: an update may land while a mount is still running. */
 	let tail = Promise.resolve();
-	/** Mount the real plugin the current row config names, replacing any previous mount. */
 	const sync = async () => {
 		const raw = liveRowConfig(config);
 		const row = isRowConfig(raw) ? raw : void 0;
@@ -1158,10 +1083,7 @@ async function apply$1(ctx, config) {
 		}
 		let mod;
 		try {
-			mod = await import(
-				/* @vite-ignore */
-				spec
-);
+			mod = await import(spec);
 		} catch (error) {
 			recordDegraded(spec, "import", error);
 			return;
@@ -1202,9 +1124,7 @@ async function apply$1(ctx, config) {
 }
 //#endregion
 //#region src/index.ts
-/** Required services: none — the shell must activate before anything else. */
 const inject = [];
-/** Host plugin body: mount the configured real plugin behind the shell boundary. */
 function apply(ctx, config) {
 	return apply$1(ctx, config);
 }

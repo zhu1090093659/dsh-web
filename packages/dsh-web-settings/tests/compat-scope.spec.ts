@@ -1,14 +1,9 @@
 /** @vitest-environment jsdom */
 
 /**
- * Compatibility form state machine: the native shared form (`ctx.configForms`)
- * becomes authoritative once the bridge resolves the profile entry id that
- * owns the namespace; the loopback bridge controller answers while no entry id
- * is known (or no shared forms service is served); writes route to the active
- * transport; and a page with no fetch keeps the unavailable behavior.
- *
  * test-standards-allow: settings transport unit tests over synthetic wire fixtures
  */
+
 
 import { describe, expect, it, vi } from 'vitest'
 import type { ConfigForm, ConfigFormSnapshot, ConfigForms } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -17,13 +12,11 @@ import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from '../src/protocol.ts'
 
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
-/** One namespace row the fake shared mirror reports. */
 interface FakeMirrorRow {
   ns: string
   secrets?: { path: string[]; set: boolean }[]
 }
 
-/** A manual native form: a snapshot store plus recorded writes. */
 function fakeForm<T>(initial: ConfigFormSnapshot<T>) {
   const store = createSnapshotStore<ConfigFormSnapshot<T>>(initial)
   const sets: Array<[string, unknown]> = []
@@ -44,11 +37,6 @@ function fakeForm<T>(initial: ConfigFormSnapshot<T>) {
   }
 }
 
-/**
- * A fake shared forms service: `get` answers the one fake form and records the
- * entry id it was asked for; `describe` serves the mirror rows the landed
- * checks and the entry-id promotion read.
- */
 function fakeConfigForms<T>(form: ConfigForm<T>, rows: FakeMirrorRow[]) {
   const requests: string[] = []
   const store = createSnapshotStore({
@@ -81,17 +69,14 @@ function fakeConfigForms<T>(form: ConfigForm<T>, rows: FakeMirrorRow[]) {
   return { service: service as unknown as ConfigForms, requests }
 }
 
-/** A bridge describe payload for one namespace. */
 function bridgeView(ns: string, value: unknown, revision: number, entryId?: string) {
   return { ns, schema: {}, value, revision, ...entryId === undefined ? {} : { entryId } }
 }
 
-/** The describe result the fake host bridge answers. */
 function describeResult(namespaces: ReturnType<typeof bridgeView>[]) {
   return { ok: true, value: { namespaces, writable: true } }
 }
 
-/** A fetch stub serving the bridge route pair (the spy counts calls). */
 function fakeFetch(handler: (url: string, init: RequestInit) => Promise<unknown> | unknown) {
   const spy = vi.fn(handler)
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -119,12 +104,10 @@ describe('createCompatScope transport', () => {
     const scope = createCompatScope<{ enabled: boolean }>({ namespace: 'task-board', configForms: service, fetchFn })
     await vi.waitFor(() => { expect(requests).toEqual(['web-ui-task-board']) })
     expect(handler).toHaveBeenCalled()
-    // The native form is the transport; the bridge only resolved the entry id.
     await vi.waitFor(() => { expect(scope.getSnapshot().value).toEqual({ enabled: false }) })
     expect(scope.getSnapshot().status).toBe('ready')
     expect(scope.getSnapshot().revision).toBe(9)
     expect(scope.entryId()).toBe('web-ui-task-board')
-    // One describe read resolved the id: the view is never re-read for data.
     expect(handler).toHaveBeenCalledTimes(1)
   })
 
@@ -136,14 +119,10 @@ describe('createCompatScope transport', () => {
     expect(requests).toEqual(['web-ui-task-board'])
     expect(scope.getSnapshot().status).toBe('ready')
     expect(scope.getSnapshot().value).toEqual({ enabled: true })
-    // No bridge read is needed once the entry id is known.
     expect(handler).not.toHaveBeenCalled()
   })
 
   it('promotes a sub-namespace of a multi-namespace row onto that row entry id (#1755)', async () => {
-    // The skin center binds ONE row whose Config nests several sub-namespaces.
-    // A card addressing a sibling sub-namespace must land on the same entry id,
-    // or its writes are refused as settings-not-exposed.
     const native = fakeForm<{ enabled: boolean }>(ready({ enabled: true }))
     const { service, requests } = fakeConfigForms(native.form, [{ ns: 'web-ui-skin-center' }])
     const { fetchFn } = fakeFetch(async () => describeResult([
@@ -169,8 +148,6 @@ describe('createCompatScope transport', () => {
   })
 
   it('keeps the bridge controller when the mirror lacks the resolved entry id', async () => {
-    // The native form would only report the namespace unavailable, so the
-    // bridge stays the transport.
     const native = fakeForm<{ enabled: boolean }>(ready({ enabled: false }))
     const { service, requests } = fakeConfigForms(native.form, [{ ns: 'web-ui-someone-else' }])
     const { fetchFn } = fakeFetch(async () => describeResult([bridgeView('task-board', { enabled: true }, 3, 'web-ui-task-board')]))
@@ -264,7 +241,6 @@ describe('createCompatScope transport', () => {
   })
 })
 
-/** A batch-capable bridge view: user layer plus redacted-secret markers. */
 function batchView(ns: string, value: unknown, revision: number, extra: { user?: Record<string, unknown>; secrets?: { path: string[]; set: boolean }[] } = {}) {
   return {
     ns,
@@ -278,7 +254,6 @@ function batchView(ns: string, value: unknown, revision: number, extra: { user?:
 
 type BatchReader = (writes: { field: string; op: 'set' | 'unset'; value?: unknown }[]) => Promise<{ ok: boolean; code?: string; message?: string; fields: { field: string; landed: boolean }[] }>
 
-/** Read the compatibility batch surface of one scope. */
 function batchOf(scope: unknown): BatchReader | undefined {
   return (scope as { mutateBatch?: BatchReader }).mutateBatch
 }
@@ -301,7 +276,6 @@ describe('createCompatScope batch mutate', () => {
       { field: 'baseURL', op: 'set', value: 'https://a/v1' },
       { field: 'model', op: 'set', value: 'm' },
     ])
-    // One atomic mutate carrying every op, fenced on the form's revision.
     expect(native.mutations).toEqual([[
       { op: 'set', path: ['baseURL'], value: 'https://a/v1' },
       { op: 'set', path: ['model'], value: 'm' },
@@ -377,8 +351,6 @@ describe('createCompatScope batch mutate', () => {
       if (url === WEB_UI_SETTINGS_BRIDGE_PREFIX + '/describe') {
         return describeResult([batchView('describe-image', { baseURL: 'https://a/v1' }, 3, { user: { baseURL: 'https://a/v1' } })])
       }
-      // The apiKey secret is redacted from the user layer, but its set marker
-      // is reported in the view.
       return { ok: true, value: batchView('describe-image', { baseURL: 'https://a/v1' }, 4, { user: { baseURL: 'https://a/v1' }, secrets: [{ path: ['apiKey'], set: true }] }) }
     })
     const scope = createCompatScope<{ baseURL: string; apiKey: string }>({ namespace: 'describe-image', fetchFn })

@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The member form's two pickers: the model routes and the reasoning levels the
- * Host publishes, the inherit row that clears a pin, and the stored value the
- * live catalog no longer lists — which stays selectable and labelled, because a
- * saved pin must never vanish from the field that owns it.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
 import { t } from '../src/client/locales.ts'
@@ -14,38 +8,31 @@ import type { AgentsModelOption, AgentsStateView, MemberDraft, TeamDefinition } 
 
 afterEach(() => { unmountAll() })
 
-/** A catalog a Host might publish: one labelled route and one it never described. */
 const MODELS: readonly AgentsModelOption[] = [
   { provider: 'deepseek', model: 'deepseek-v4', label: 'DeepSeek V4', efforts: ['low', 'high'] },
   { provider: 'anthropic', model: 'sonnet' },
 ]
 
-/** The deployment-wide levels the same Host publishes. */
 const EFFORTS = ['low', 'high', 'max']
 
-/** The state a Host publishes when its model catalog is readable. */
 function catalogState(teams: TeamDefinition[], models: readonly AgentsModelOption[] = MODELS, efforts: readonly string[] = EFFORTS): AgentsStateView {
   return { ...stateOf(teams), models, efforts }
 }
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
   return found
 }
 
-/** Open the single squad of a one-squad page. */
 function openSquad(container: HTMLElement): void {
   click(must(container, '[aria-label="' + t('list.open', { name: 'Squad one' }) + '"]'))
 }
 
-/** The options of one select, as the value/label pairs the user reads. */
 function optionsOf(select: HTMLSelectElement): Array<{ value: string; label: string }> {
   return [...select.options].map(option => ({ value: option.value, label: option.textContent ?? '' }))
 }
 
-/** The one option carrying a value, failing loudly when the select does not offer it. */
 function optionOf(select: HTMLSelectElement, value: string): HTMLOptionElement {
   const found = [...select.options].find(option => option.value === value)
   if (found === undefined) throw new Error('no option with value ' + value)

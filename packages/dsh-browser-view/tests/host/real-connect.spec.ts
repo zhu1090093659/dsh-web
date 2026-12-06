@@ -1,12 +1,6 @@
 /**
- * The real-browser attach path: opening the socket is bounded by its own
- * deadline, while every command keeps the ordinary CDP budget.
- *
- * The endpoint is the local scripted DevTools server, so the factory really
- * fetches `/json/version`, really connects, and really discovers targets. The
- * one injected seam is the connect call: it records what a real-browser attach
- * asks for and then hands the request to the production transport, so the
- * command deadline below is measured on the very client the attach created.
+ * The endpoint is a real scripted DevTools server; only connect is wrapped to
+ * record the attach options while still using the production transport.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +19,6 @@ afterEach(async () => {
   for (const endpoint of endpoints.splice(0)) await endpoint.close()
 })
 
-/** The options the service hands its session factories. */
 function sessionOptions(httpUrl: string): OpenSessionOptions {
   return {
     mode: 'cdp',
@@ -76,7 +69,7 @@ describe('real-browser connection budgets', () => {
     await rejection
     vi.useRealTimers()
 
-    // Detaching closes the socket only: the browser and its pages are never asked to close
+    // Detaching closes the socket only: the browser and its pages are never asked to close.
     await session.dispose()
     expect(endpoint.received.some(frame => frame.method === 'Browser.close' || frame.method === 'Target.closeTarget')).toBe(false)
   })

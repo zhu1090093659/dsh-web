@@ -1,29 +1,9 @@
 /**
- * Deployed-asset attestation for the deploy lane.
- *
- * The lane that deploys `market/dist` has to prove that the version it just
- * published serves every path its manifests advertise, with the committed byte
- * count. Measuring that over the public origin fails for part of every run: the
- * zone's own policy on a cloud IP range answers those requests with 403, which
- * says nothing about the asset — the same paths answer 200 with the committed
- * byte lengths from other networks, and the refusal survives every retry inside
- * the run (2026-09-23: the same 150 of 3075 paths, six runs).
- *
- * This route moves the measurement inside Cloudflare: the caller posts the paths
- * it wants measured and gets back what the deployed version's asset layer serves
- * for each one. The measurement is the part that stays inside, not the call: a
- * caller met by the zone's policy on its own vantage never reaches this route,
- * which is why the lane reports such a refusal as the edge's answer rather than
- * as a verdict about the assets (2026-09-24: the first attested run from a
- * runner was challenged, `cf-mitigated: challenge`). It is a read-only
- * measurement of already-public assets, gated on a shared secret because one
- * call makes up to ATTEST_MAX_PATHS internal asset fetches and an open route
- * would be an amplification vector. Nothing here is part of the client-facing
- * API surface, so the route stays out of the API catalog and the OpenAPI
- * description.
- *
- * Fail closed: without the configured secret the route answers 503 rather than
- * serving measurements to anyone.
+ * Deployed-asset attestation for the deploy lane: measure advertised paths from
+ * inside Cloudflare, where the zone's policy on runner IPs cannot refuse the
+ * request. Read-only and shared-secret gated because one call fans out to
+ * ATTEST_MAX_PATHS internal fetches; unconfigured means 503. Outside the public
+ * API surface.
  */
 import { readJsonCapped } from './body.js'
 
@@ -47,7 +27,6 @@ function secretMatches(configured, presented) {
   return diff === 0
 }
 
-/** Whether a requested path is one this route may measure. */
 export function attestablePath(path) {
   return typeof path === 'string' && ATTEST_PATH_RE.test(path) && !path.includes('..')
 }
@@ -57,10 +36,7 @@ async function drain(response) {
   await response.arrayBuffer().catch(() => {})
 }
 
-/**
- * Count a streamed body without buffering it, for the response that carries no
- * length header at all.
- */
+/** Count a streamed body when the response carries no length header. */
 async function countBody(response) {
   if (response.body === null || typeof response.body[Symbol.asyncIterator] !== 'function') return null
   let total = 0
@@ -73,16 +49,9 @@ async function countBody(response) {
 }
 
 /**
- * What the deployed asset layer serves for one path: the total byte length, or
- * the status that refused it.
- *
- * The binding is the only reader here, because the deployed version's own asset
- * layer is what the answer is about: a public URL fetched from inside this
- * worker routes back into this worker, and what comes back is the site's own
- * response rather than the asset. When the response reports no length — the
- * binding answers the range probe with no `content-range` at all — the body is
- * counted as it streams, so the measurement costs the transfer the verification
- * run needs and never invents a number.
+ * Read one path through the deployed asset layer. The binding is the only
+ * reader: a public URL would route back into this worker. Without a length
+ * header the body is counted as it streams.
  */
 async function measureAsset(env, base, path) {
   const url = new URL(path, base)
@@ -114,7 +83,6 @@ async function measureAsset(env, base, path) {
   return { path, error: 'not measurable (binding returned no body)' }
 }
 
-/** Measure every requested path with bounded concurrency, preserving order. */
 async function measureAssets(env, base, paths) {
   const sizes = Array(paths.length)
   let next = 0
@@ -129,10 +97,6 @@ async function measureAssets(env, base, paths) {
   return sizes
 }
 
-/**
- * Answer one attestation request: the byte length the deployed version serves
- * for each posted path, in the order it was asked for.
- */
 export async function handleAssetAttest(request, env, json) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method-not-allowed' }, 405)
   if (!env.ASSET_ATTEST_SECRET) return json({ ok: false, error: 'attest-not-configured' }, 503)

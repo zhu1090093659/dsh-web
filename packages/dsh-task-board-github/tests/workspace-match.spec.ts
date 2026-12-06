@@ -1,9 +1,3 @@
-/**
- * The repository-to-workspace inference, exercised as a pure rule.
- *
- * The interesting cases are the misses: this rule may only ever leave a card
- * on the board's existing inheritance behavior, never move one somewhere new.
- */
 import { describe, expect, it } from 'vitest'
 import { comparableName, directoryName, workspaceIdForRepository } from '../src/core/workspace-match.ts'
 

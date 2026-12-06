@@ -1,16 +1,4 @@
-/**
- * The team provider assembled as one task-board extension.
- *
- * Everything team-specific lives behind this factory: the board admits it
- * through the cordis `taskBoard` service, hands it the capability face, and
- * never learns what the provider does with it. The factory imports no board
- * internals — only the same-shape contract in `../core/contract.ts` — and it
- * probes the two optional capabilities instead of assuming them, so a board
- * revision without follow-up or rework loses those deliveries and reports the
- * loss rather than failing to mount.
- *
- * @module dsh-task-board-team/host/extension
- */
+/** Assemble the provider behind the board contract and probe optional follow-up and rework capabilities before use. */
 import {
   TASK_BOARD_API_VERSION,
   probeTaskBoardCapabilities,
@@ -32,25 +20,19 @@ import type { HubClient } from './hub-client.ts'
 export { TEAM_EXTENSION_ID }
 
 export interface TeamExtensionOptions {
-  /** Hub REST client. */
   hub: HubClient
-  /** Live settings of this mount. */
   settings: () => TeamRuntimeSettings
-  /** Resolve the bound members out of the dsh-agents ledger. */
   resolveAgents: () => Promise<{ agents: BoundAgent[]; problems: string[] }>
-  /** Open the team channel. */
   connect: (sinceSeq: number, handlers: SocketHandlers) => Promise<SocketLike | undefined>
-  /** Ask the board to run a card; absent means this Host cannot start executions. */
+  /** Absent means this Host cannot start executions. */
   requestRun?: (taskId: string) => void
-  /** Configuration surface the settings section drives through these actions. */
   setup?: TeamSetup
-  /** Non-secret configuration the settings section renders, read at publish time. */
+  /** Non-secret configuration published for the settings card. */
   configuration?: () => Record<string, unknown>
-  /** Called with the live service on start and with undefined on stop. */
+  /** Receives the live service on start and undefined on stop. */
   onService?: (service: TeamSyncService | undefined) => void
-  /** Volatile master switch, read at use time. Absent means enabled. */
+  /** Absent means enabled; read at use time. */
   enabled?: () => boolean
-  /** Whether the deployment exposes the board's action seat (the run capability). */
   actionSeat?: () => boolean
   timers?: HostTimerFace
   now?: () => number
@@ -58,16 +40,10 @@ export interface TeamExtensionOptions {
   log?: (message: string, detail?: unknown) => void
 }
 
-/** One identifier per run action the board's applier expects. */
 function requestId(): string {
   return 'team-' + Math.random().toString(36).slice(2) + '-' + Date.now().toString(36)
 }
 
-/**
- * Build the team provider extension.
- * @param options - deployment configuration for the integration.
- * @returns the extension the board registers.
- */
 export function createTeamExtension(options: TeamExtensionOptions): TaskBoardExtension {
   let service: TeamSyncService | undefined
   let capabilities: TaskBoardCapabilities = { followUp: false, rework: false, run: false }
@@ -79,9 +55,6 @@ export function createTeamExtension(options: TeamExtensionOptions): TaskBoardExt
 
   const start = (host: TaskBoardExtensionHost): void => {
     capabilities = probeTaskBoardCapabilities(host, options.actionSeat?.() === true)
-    // The settings section renders the configured hub, team and agent bindings,
-    // and those are not execution state: they ride the same published summary so
-    // the browser reads one document instead of opening a second surface.
     const publishing: TaskBoardExtensionHost = options.configuration === undefined
       ? host
       : {
@@ -110,7 +83,7 @@ export function createTeamExtension(options: TeamExtensionOptions): TaskBoardExt
       try {
         disposers.push(host.registerTool(tool))
       } catch (error) {
-        // A missing tool registry costs the comment tool, not the provider.
+        // A missing tool registry removes team_comment without unmounting the provider.
         log('team_comment could not register', error)
       }
     }
@@ -129,7 +102,7 @@ export function createTeamExtension(options: TeamExtensionOptions): TaskBoardExt
     start,
     stop() {
       for (const dispose of disposers.splice(0)) {
-        try { dispose() } catch { /* best-effort */ }
+        try { dispose() } catch { /* One failed disposer must not block provider shutdown. */ }
       }
       options.onService?.(undefined)
       service?.stop()

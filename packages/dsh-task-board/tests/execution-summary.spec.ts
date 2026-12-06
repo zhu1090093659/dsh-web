@@ -1,13 +1,3 @@
-/**
- * Execution summaries: what a settled run leaves behind.
- *
- * A successful execution used to record only a verdict, so a parent card could
- * see that a subtask succeeded without seeing what it produced. These cases pin
- * the reader (last assistant prose of this run, bounded, absent when there is
- * none), the persisted shape (old documents decode, hand-edited ones degrade the
- * field and not the run), and the settlement paths (plain, cascade fold, and the
- * board snapshot the phone reads).
- */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,17 +24,14 @@ function tempRoot(): string {
   return root
 }
 
-/** One session event in the shape both hosts read. */
 function event(type: string, seq: number, time: number, data: unknown) {
   return { type, seq, time, data }
 }
 
-/** One assistant message carrying a single text block. */
 function said(text: string) {
   return { message: { content: [{ type: 'text', text }] } }
 }
 
-/** A gateway that must never be called: these cases settle through the ledger. */
 function silentGateway(): TypertGateway {
   return {
     invoke: async () => { throw new Error('unexpected gateway call') },
@@ -54,6 +41,7 @@ function silentGateway(): TypertGateway {
 
 describe('reading what a run left behind', () => {
   it('operator gets the last assistant message of the run with the seq it came from', () => {
+    // Given a turn that spoke, called a tool, then spoke again before it ended
     // Given a turn that spoke, called a tool, then spoke again before it ended
     const events = [
       event('assistant/message', 4, 2_000, said('starting on the ledger')),
@@ -65,7 +53,6 @@ describe('reading what a run left behind', () => {
     // When the board reads what this execution leaves behind
     const summary = executionSummaryOf(events, 1_000)
 
-    // Then the closing message is the summary, cited by its event seq
     expect(summary).toEqual({ text: 'summary field recorded', seq: 6 })
   })
 
@@ -114,7 +101,6 @@ describe('reading what a run left behind', () => {
     // Then prose survives trimmed, an overlong text is bounded, and unusable ones are dropped
     expect(normalizeExecutionSummary({ text: '  shipped  ', seq: 12 })).toEqual({ text: 'shipped', seq: 12 })
     expect(normalizeExecutionSummary({ text: '   ', seq: 12 })).toBeUndefined()
-    // An external conclusion was never read out of a session, so it has no seq.
     expect(normalizeExecutionSummary({ text: 'shipped' })).toEqual({ text: 'shipped' })
     expect(normalizeExecutionSummary({ text: 'shipped', seq: 'x' })).toBeUndefined()
     expect(normalizeExecutionSummary('shipped')).toBeUndefined()
@@ -123,7 +109,6 @@ describe('reading what a run left behind', () => {
 })
 
 describe('persisting what a run left behind', () => {
-  /** One task row carrying a settled execution with the given summary value. */
   function rowWithSummary(summary: unknown): TaskRecord {
     const opened = startExecution(createTask({ title: 'A', description: 'd', prompt: 'p' }, NOW, 'task-a'), NOW, 'execution-1')
     return {
@@ -157,7 +142,6 @@ describe('persisting what a run left behind', () => {
     const [task] = parseLedger(document)
 
     // Then the row decodes and the run carries no summary (an undefined field,
-    // which the persisted JSON omits entirely)
     expect(task.title).toBe('A')
     expect(task.executions).toHaveLength(1)
     expect(task.executions[0].summary).toBeUndefined()
@@ -207,8 +191,6 @@ describe('settling with what a run left behind', () => {
 
   it('operator sees a historical run group keep the parent own summary when the tree settles', () => {
     // Given a stored run group whose parent turn settled with its closing text
-    // while its member is still open: a group the Host opened before it stopped
-    // spreading one run across a subtree
     const dir = tempRoot()
     writeFileSync(join(dir, 'ledger-v2.json'), JSON.stringify({
       schemaVersion: TASK_BOARD_SCHEMA_VERSION,

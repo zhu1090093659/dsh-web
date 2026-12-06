@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Tab body under jsdom: the placeholder states, frame rendering, the error
- * branch, the locale switch, the toolbar (address display, connection marker,
- * refresh), the controlled browser's tab chips, the page title it publishes for
- * its own chip, and the socket lifetime.
- *
- * The body is mounted the way the right sidebar mounts it - directly, with no
- * title bar and no back control of its own, filling the height it is given.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { BrowserViewPanel } from '../../src/client/panel.tsx'
 import { createLiveTitleStore } from '../../src/client/live-title.ts'
@@ -18,14 +9,12 @@ import { actOn, render, type RenderedTree } from './render.tsx'
 import { translate } from './translate.ts'
 import { createFakeSockets, type FakeSocketFixture } from './fake-socket.ts'
 
-/** One tab as the host publishes it. */
 const stateWithTab: BrowserPanelState = {
   tabs: [{ id: 'tab-1', url: 'https://example.test/checkout', title: 'Checkout', loading: false }],
   activeTabId: 'tab-1',
   running: true,
 }
 
-/** Two tabs, the first one active. */
 const stateWithTwoTabs: BrowserPanelState = {
   tabs: [
     { id: 'tab-1', url: 'https://example.test/a', title: 'First', loading: false },
@@ -35,14 +24,10 @@ const stateWithTwoTabs: BrowserPanelState = {
   running: true,
 }
 
-/** Mounted tree shared by one case. */
 let tree: RenderedTree | null = null
-/** Fake transport fixture shared by one case. */
 let sockets: FakeSocketFixture
-/** Title channel shared by one case, standing in for the plugin's own. */
 let channel: ReturnType<typeof createLiveTitleStore>
 
-/** Mount the body the way the sidebar does: as tab content, with no chrome of its own. */
 function mountPanel(dictionary: Record<string, string> = zh): RenderedTree {
   sockets = createFakeSockets()
   channel = createLiveTitleStore()
@@ -58,7 +43,6 @@ function mountPanel(dictionary: Record<string, string> = zh): RenderedTree {
   return mounted
 }
 
-/** Query one toolbar control by its accessible name. */
 function toolbarButton(mounted: RenderedTree, label: string): HTMLButtonElement | null {
   return mounted.container.querySelector(`[data-dsh-part="toolbar"] button[aria-label="${label}"]`)
 }

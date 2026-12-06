@@ -1,12 +1,4 @@
 // @vitest-environment node
-/**
- * Host-half activation contract under the 0.1.7 settings model: the plugin's own
- * Config schema is what the Host serves as this profile entry's settings page,
- * the effective settings are the values handed to `apply`, and a settings write
- * reaches a running row as a `loader/volatile-update` on its own fiber — which
- * must re-arm the runtime from the committed values without a remount.
- * @module tests/plugin-config.spec
- */
 
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +8,6 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { Config, apply } from '../src/index.ts'
 import { DEFAULT_AUTO_CONFIG, readArchiveConfig, resolveAutoConfig, type SessionArchiveConfigFields } from '../src/core/config.ts'
 
-/** The auto-maintenance defaults the shipped settings page documents. */
 const DOCUMENTED_DEFAULTS = {
   enabled: true,
   autoArchiveEnabled: false,
@@ -27,7 +18,6 @@ const DOCUMENTED_DEFAULTS = {
   checkIntervalMin: 60,
 }
 
-/** The route paths one enabled plugin instance serves. */
 const ROUTE_PATHS = [
   '/api/dsh-session-archive/inventory',
   '/api/dsh-session-archive/preview',
@@ -38,7 +28,6 @@ const ROUTE_PATHS = [
   '/api/dsh-session-archive/auto/run',
 ]
 
-/** One volatile field as the 0.1.7 loader commits it into a running fiber. */
 function volatileField<T>(value: T): { get(): T; set(next: T): void } {
   let current = value
   return {
@@ -48,15 +37,11 @@ function volatileField<T>(value: T): { get(): T; set(next: T): void } {
 }
 
 interface HostMount {
-  /** Routes the host webserver currently holds for this plugin. */
   routes: WebRoute[]
-  /** Commit a volatile config change into the running activation, as the loader does. */
   commitVolatile(paths?: readonly (readonly string[])[]): void
-  /** Dispose the activation, releasing its routes, timer and services. */
   dispose(): void
 }
 
-/** Mount the host half against a capture-only ctx (no real webserver, no real DSH home). */
 function mountHost(config: SessionArchiveConfigFields): HostMount {
   const routes: WebRoute[] = []
   const disposers: Array<() => void> = []
@@ -96,10 +81,6 @@ function routePaths(mount: HostMount): string[] {
   return mount.routes.map((route) => route.path)
 }
 
-/**
- * The serialized Config schema the Host's settings surface reads: one form per
- * profile entry, generated from the fields the schema declares volatile.
- */
 function formFields(): Record<string, { meta?: { volatile?: boolean } } | undefined> {
   const json = Config.toJSON() as unknown as {
     uid: number
@@ -114,8 +95,6 @@ function formFields(): Record<string, { meta?: { volatile?: boolean } } | undefi
 let previousHome: string | undefined
 
 beforeEach(() => {
-  // The plugin resolves $DSH_HOME when it builds its service; keep every test
-  // off the user's real DSH home.
   previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-session-archive-plugin-'))
 })
@@ -153,7 +132,6 @@ describe('host activation settings', () => {
     // Then the whole management surface is gone
     expect(routePaths(mount)).toEqual([])
 
-    // And switching it back on restores the surface from the same row
     enabled.set(true)
     mount.commitVolatile([['enabled']])
     expect(routePaths(mount)).toEqual(ROUTE_PATHS)
@@ -200,7 +178,6 @@ describe('recordManualArchive setting', () => {
     // Then the switch is off while unwritten and follows the committed value
     expect(before.recordManualArchive).toBe(false)
     expect(after.recordManualArchive).toBe(true)
-    // And the write leaves every other automation field at its default
     expect(after).toEqual({ ...DEFAULT_AUTO_CONFIG, recordManualArchive: true })
   })
 })

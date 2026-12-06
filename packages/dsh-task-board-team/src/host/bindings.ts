@@ -1,31 +1,15 @@
 /**
- * Which local agents this Host registers with the hub.
- *
- * dsh-agents owns the member definitions and writes them to
- * `$DSH_HOME/dsh-agents/ledger.json`; it serves no cordis service for them, so
- * this module reads that ledger file directly, read-only and tolerantly. A
- * missing file, an unreadable one, or a document from another revision leaves
- * the binding list empty and reports why — the Host keeps running, it simply
- * claims nothing, which is the safe direction for a machine that would
- * otherwise execute somebody else's work.
- *
- * The binding itself is a member id: the name, preset and workspace always come
- * from the member definition, never from the browser, so a settings edit can
- * point at a member but cannot invent one.
- *
- * @module dsh-task-board-team/host/bindings
+ * Read dsh-agents' ledger directly and fail closed: invalid data yields no bindings, so this Host claims no work.
+ * Bindings select member ids; execution settings always come from the ledger, never the browser.
  */
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-/** The plugin directory dsh-agents keeps under the DSH home. */
 export const AGENTS_HOME_DIRECTORY = 'dsh-agents'
 
-/** The ledger file dsh-agents writes its teams and members into. */
 export const AGENTS_LEDGER_FILE = 'ledger.json'
 
-/** One member definition, as the agents ledger stores it. */
 export interface AgentsMemberDefinition {
   id: string
   teamId: string
@@ -37,7 +21,6 @@ export interface AgentsMemberDefinition {
   brief?: string
 }
 
-/** One team in the agents ledger. */
 export interface AgentsTeamDefinition {
   id: string
   name: string
@@ -45,47 +28,27 @@ export interface AgentsTeamDefinition {
   members: AgentsMemberDefinition[]
 }
 
-/** What this module reads out of the agents ledger. */
 export interface AgentsLedgerView {
   teams: AgentsTeamDefinition[]
-  /** Why the ledger could not be read, when it could not. */
   problem?: string
 }
 
-/** One member this Host binds as a team Agent. */
 export interface BoundAgent {
-  /** dsh-agents member id. */
   memberId: string
-  /** Team the member belongs to. */
   teamId: string
-  /** Team name, for the operator. */
   teamName: string
-  /** Name the hub resolves mentions by. */
   name: string
-  /** Agent preset the member definition pins. */
   preset?: string
-  /** Model the member definition pins. */
   model?: string
-  /** Reasoning effort the member definition pins for that model. */
   reasoningEffort?: string
-  /** Workspace the member's team pins, so the mirror card runs where the member does. */
   workspaceId?: string
 }
 
-/** One configured binding, as the settings entry stores it. */
 export interface TeamAgentBinding {
-  /** dsh-agents member id to bind. */
   memberId: string
-  /** Name the hub resolves mentions by; empty falls back to the member's own name. */
   name?: string
 }
 
-/**
- * Resolve the DSH home directory the way every other plugin does.
- * @param env - process environment.
- * @param home - platform home fallback (test seam).
- * @returns the absolute DSH home path.
- */
 export function resolveDshHome(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   const raw = env.DSH_HOME
   if (raw !== undefined && raw.trim() !== '') {
@@ -96,25 +59,11 @@ export function resolveDshHome(env: NodeJS.ProcessEnv = process.env, home: strin
   return join(home, '.dsh')
 }
 
-/**
- * Resolve the path of the agents ledger file.
- * @param env - process environment.
- * @param home - platform home fallback (test seam).
- * @returns the absolute ledger path.
- */
 export function agentsLedgerPath(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   return join(resolveDshHome(env, home), AGENTS_HOME_DIRECTORY, AGENTS_LEDGER_FILE)
 }
 
-/**
- * Read the agents ledger as a member-definition view.
- *
- * Anything unexpected reads as an empty binding list with a reason instead of an
- * exception: this Host has to keep working when dsh-agents is not installed, and
- * a half-written ledger must never turn into a claim of somebody else's work.
- * @param read - file reader seam, defaulting to the filesystem.
- * @returns the teams it found, plus why it found none when that is the case.
- */
+/** Invalid or missing ledgers yield no teams plus a reason instead of throwing. */
 export async function readAgentsLedger(
   file: string,
   read: (path: string) => Promise<string> = async path => await readFile(path, 'utf8'),
@@ -168,16 +117,7 @@ export async function readAgentsLedger(
     : { teams }
 }
 
-/**
- * Project configured bindings onto the member definitions they name.
- *
- * A binding whose member no longer exists is reported and skipped: the hub keeps
- * the agent record it already has, and this Host simply stops claiming for it,
- * which is what an operator unpublishing a member means.
- * @param bindings - the configured member ids.
- * @param view - the members read out of the agents ledger.
- * @returns the resolved agents and one problem line per unusable binding.
- */
+/** Skip bindings whose member disappeared; the hub keeps its existing agent record. */
 export function resolveBindings(
   bindings: readonly TeamAgentBinding[],
   view: AgentsLedgerView,

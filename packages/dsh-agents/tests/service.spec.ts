@@ -1,8 +1,3 @@
-/**
- * Owns the squad service: definition CRUD over one ledger, the served ordering,
- * and every run path that must fail closed before a session exists plus every
- * one that must leave a run record behind.
- */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,7 +31,6 @@ function gateway(overrides: Partial<MemberRunGateway> = {}): MemberRunGateway {
   }
 }
 
-/** One fake host workspace registry: the face the service resolves per call. */
 interface FakeRegistry {
   list(): readonly Workspace[]
 }
@@ -77,7 +71,6 @@ async function asyncCodeOf(action: () => Promise<unknown>): Promise<string> {
   throw new Error('the service did not refuse')
 }
 
-/** A team whose one member can run: workspace pinned, preset served. */
 function seedRunnable(instance: AgentsHostService): { teamId: string; memberId: string } {
   const created = instance.saveTeam({ name: 'Squad', workspaceId: 'ws-1' })
   const withMember = instance.saveMember(created.id, { name: '寻冬', preset: 'xundong', permission: 'read-only', model: 'deepseek/deepseek-chat', reasoningEffort: 'high', brief: '你是寻冬。' })
@@ -372,7 +365,6 @@ describe('the preset list the state view reports', () => {
 })
 
 describe('the model catalog the state view reports', () => {
-  /** A reply shaped like the `models/catalog` this Host serves. */
   const catalogReply = {
     groups: [{ id: 'deepseek', models: [{ id: 'deepseek-v4', name: 'DeepSeek V4', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }] }],
   }
@@ -471,11 +463,9 @@ describe('workspaces and description drafts this Host can offer', () => {
     const team = instance.saveTeam({ name: 'Squad', workspaceId: 'ws-1' })
     const member = instance.saveMember(team.id, { name: 'M' }).members[0]
 
-    // Before it activates there is no picker to offer and the pin cannot be validated.
     expect('workspaces' in await instance.stateView()).toBe(false)
     expect(await asyncCodeOf(() => instance.run({ teamId: team.id, memberId: member.id }))).toBe('workspace-unavailable')
 
-    // Once it activates, the same instance serves the picker and launches the pinned session.
     current = { list: () => [{ id: 'ws-1', title: 'repo' } as unknown as Workspace] }
     expect(await instance.stateView()).toMatchObject({ workspaces: [{ id: 'ws-1', title: 'repo' }] })
     const run = await instance.run({ teamId: team.id, memberId: member.id })

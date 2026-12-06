@@ -1,12 +1,7 @@
 /**
- * The SSH operations panel shell: a header with a close control, a six-tab
- * bar, and the active tab's content.
- *
- * The active tab and the terminal tabs live in the controller, not in
- * component state: the layout mounts this page only while the panel is
- * selected, so local state would reset the tab on every panel switch and lose
- * the ids the terminal tab needs to reattach its host-side sessions. Inactive
- * tabs unmount, so each tab fetches its own data on activation.
+ * Keep tab and terminal-session state in the controller: the layout unmounts
+ * inactive panel pages, so component state would lose the ids needed to
+ * reattach Host sessions.
  */
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SshApi } from '../api.ts'
@@ -21,19 +16,19 @@ import { TunnelsTab } from './TunnelsTab.tsx'
 import type { RenderDirectoryDialog } from './directory-dialog.ts'
 import css from './panel.module.css'
 
-/** Panel shell props. */
+
 export interface SshPanelProps {
-  /** The panel state owner (open/close/toggle, active tab, terminal session). */
+
   controller: PanelController
-  /** The SSH API client every tab operates through. */
+
   api: SshApi
-  /** Live terminal-font setting source handed to the terminal tab (issue #577). */
+
   terminalFont?: TerminalFontSource
-  /** Optional shell `directory.browser.dialog` factory renderer for remote folder picks. */
+
   renderDirectoryDialog?: RenderDirectoryDialog
 }
 
-/** The tab bar definition (labels resolved at render time). */
+/** Resolve labels at render time so the tab bar follows locale changes. */
 const TABS: ReadonlyArray<{ id: SshTab; label: () => string }> = [
   { id: 'hosts', label: () => tt('tab.hosts') },
   { id: 'keys', label: () => tt('tab.keys') },
@@ -43,7 +38,7 @@ const TABS: ReadonlyArray<{ id: SshTab; label: () => string }> = [
   { id: 'cluster', label: () => tt('tab.cluster') },
 ]
 
-/** The tabbed SSH panel. */
+
 export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog }: SshPanelProps) {
   const { panelOpen, activeTab } = useSyncExternalStore(
     useCallback(listener => controller.subscribe(listener), [controller]),

@@ -1,12 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The member actions: 点播 (start the member's own session), 打开会话, and the
- * member form that writes through the same frozen contract.
- *
- * Every failure the run flow can meet is driven here through the injected
- * transport, so the card's honesty about a refused run (unknown preset, no
- * workspace, missing route) is a rendered sentence, not a promise.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
 import { AgentsApiError } from '../src/client/host-api.ts'
@@ -17,14 +9,12 @@ import type { MemberDraft } from '../src/protocol.ts'
 
 afterEach(() => { unmountAll() })
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
   return found
 }
 
-/** Open the single squad of a one-squad page. */
 function openSquad(container: HTMLElement): void {
   click(must(container, '[aria-label="' + t('list.open', { name: 'Squad one' }) + '"]'))
 }
@@ -94,7 +84,6 @@ describe('agents member actions', () => {
     // is visible...
     expect(must(view.container, '[data-dsh-part="member-card"]').textContent).toContain(t('member.status.running'))
     const action = buttonByText(view.container, t('member.openSession'))
-    // ...and the action is disabled and says WHY it cannot open anything
     expect(action.disabled).toBe(true)
     expect(action.getAttribute('title')).toBe(t('member.openSessionUnavailable'))
   })

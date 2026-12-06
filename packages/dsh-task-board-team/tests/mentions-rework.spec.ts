@@ -1,12 +1,3 @@
-/**
- * Mentions and rework: the two deliveries that push work INTO a card.
- *
- * A comment that mentions an agent becomes a follow-up message in that card's
- * session, and a review rejection becomes a re-run of the same session — but only
- * after the hub granted a fresh attempt. Both capabilities are optional in the
- * provider contract, so both specs also prove the visible degradation a board
- * without them produces: nothing is silently dropped.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readTaskIssueLink } from '../src/core/identity.ts'
 import { flush, makeHarness, type Harness } from './support/harness.ts'
@@ -23,7 +14,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Claim and start one issue, then return the card id. */
 async function claimedCard(current: Harness): Promise<string> {
   current.hub.addIssue({ assigneeAgentId: 'agent_1' })
   await current.service().sweep()
@@ -31,11 +21,7 @@ async function claimedCard(current: Harness): Promise<string> {
   return current.tasks()[0].id
 }
 
-/**
- * Reject the review on the hub, the way `POST /review/reject` does: the issue
- * returns to the bound Host for rework (`team-hub/PROTOCOL.md` section 8), which
- * is the only status a rework claim may be granted from.
- */
+/** Reject through the hub status transition that permits a rework claim. */
 function rejectOnHub(current: Harness, instructions: string): void {
   const issue = current.hub.issues.get('issue_1')
   if (issue === undefined) throw new Error('the fake hub lost the issue')
@@ -43,11 +29,7 @@ function rejectOnHub(current: Harness, instructions: string): void {
   issue.reworkInstructions = instructions
 }
 
-/**
- * Let one settle-and-write-back pass happen for a card: the execution settles in
- * the ledger AND the board's own fanout tells the provider, which is what clears
- * the hub's lease and lets a rework claim succeed.
- */
+/** Settle through the board fanout so the provider clears the hub lease before rework. */
 async function settleOnce(
   current: Harness,
   taskId: string,
@@ -140,17 +122,12 @@ describe('rework', () => {
     await flush()
 
     // Then the claim was fresh, because a rework is a new attempt and the hub
-    // mints its id (protocol amendment A4 point 5): the finished attempt's
-    // credentials are not presented again
     const claims = harness.hub.calls.filter(call => call.path.endsWith('/claim'))
     const presented = claims[claims.length - 1]?.body as { execution_attempt_id?: string } | undefined
     expect(presented?.execution_attempt_id).toBeUndefined()
-    // And the card carried the attempt the hub minted for it: the write-back of
-    // the reworked run names that attempt, never the finished one
     const settles = harness.hub.calls.filter(call => call.path.endsWith('/settle'))
     const settled = settles[settles.length - 1]?.body as { execution_attempt_id?: string } | undefined
     expect(settled?.execution_attempt_id).toBe('attempt_2')
-    // And the card re-ran in its own session with the reviewer's instructions
     const executions = harness.tasks()[0].executions
     expect(executions).toHaveLength(2)
     expect(executions[executions.length - 1].rework?.instructions).toBe('add the missing test')
@@ -166,7 +143,6 @@ describe('rework', () => {
     const claimsBefore = harness.hub.calls.filter(call => call.path.endsWith('/claim')).length
 
     // When the sweep's own claim is still in flight and the rejection event asks
-    // for the same issue (the two signals the hub sends back to back)
     harness.hub.holdNextClaim()
     const swept = harness.service().sweep()
     await flush()
@@ -179,7 +155,6 @@ describe('rework', () => {
     await flush()
 
     // Then the in-flight claim was the only one, and the path that found it is
-    // not reported as a failure anywhere the operator can see
     expect(harness.hub.calls.filter(call => call.path.endsWith('/claim'))).toHaveLength(claimsBefore + 1)
     expect(harness.tasks()).toHaveLength(1)
     expect(harness.tasks()[0].executions).toHaveLength(2)
@@ -205,7 +180,6 @@ describe('rework', () => {
     expect(harness.tasks()[0].executions).toHaveLength(1)
     expect(String(harness.service().summary().cards[taskId]?.lastError)).toContain('INVALID_STATE_TRANSITION')
 
-    // And the same gate holds for an issue the hub parked in todo
     issue.status = 'todo'
     harness.hub.push('issue.rework', { issue_id: 'issue_1', instructions: 'add the missing test', reviewer_member_id: 'mem_reviewer' })
     await flush()
@@ -215,7 +189,6 @@ describe('rework', () => {
 
   it('operator sees a pending rework applied when a sweep claims the card instead of the event', async () => {
     // Given an issue whose review was rejected while this Host was offline, and a
-    // card that already executed once
     harness = makeHarness()
     const taskId = await claimedCard(harness)
     await settleOnce(harness, taskId)

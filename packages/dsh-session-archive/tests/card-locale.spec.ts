@@ -14,26 +14,12 @@ import { ArchiveController } from '../src/client/archive-controller.ts'
 import { en, setRuntimeTranslate, t, zh } from '../src/client/locales.ts'
 import type { SessionArchiveConfig } from '../src/core/config.ts'
 
-/**
- * The ru copy the language pack registers for this namespace, copied from
- * packages/dsh-i18n/src/client/ru/session-archive.ts (the pack itself is a
- * separate package, so its dictionary is fixture data here rather than an
- * import). Only the keys these tests read are listed; every other key resolves
- * through the fallback chain, exactly as the SDK resolves it.
- */
 const RU: Record<string, string> = {
   'arch.title': 'Менеджер архива сессий',
   'arch.results.count': 'Всего сессий: {n}',
   'arch.auto.title': 'Автоматическое обслуживание',
 }
 
-/**
- * The lookup the host locale service performs for the active language: its
- * dictionary, then the fallback chain it declares (ru -> en), then the key.
- * @param key - dictionary key.
- * @param params - template values interpolated into the resolved string.
- * @returns the resolved copy.
- */
 function packLookup(key: string, params?: Record<string, unknown>): string {
   const text = RU[key] ?? (en as Record<string, string>)[key] ?? key
   let out = text
@@ -43,7 +29,6 @@ function packLookup(key: string, params?: Record<string, unknown>): string {
   return out
 }
 
-/** Ready config form; the panel binds subscribe/getSnapshot before subscribing. */
 class ReadyConfigForm implements ConfigForm<SessionArchiveConfig> {
   private readonly snapshot: ConfigFormSnapshot<SessionArchiveConfig>
 
@@ -72,7 +57,6 @@ class ReadyConfigForm implements ConfigForm<SessionArchiveConfig> {
   }
 }
 
-/** The capture-only ctx every mount below shares; the locale seat is added per test. */
 function baseCtx(): Record<string, unknown> {
   const configForm = new ReadyConfigForm({})
   return {
@@ -89,10 +73,6 @@ function baseCtx(): Record<string, unknown> {
   }
 }
 
-/**
- * Mount the browser half against a locale service serving this namespace.
- * @returns nothing; the copy seat is read back through `t`.
- */
 function mountWithLocale(): void {
   const ctx = {
     ...baseCtx(),
@@ -101,10 +81,6 @@ function mountWithLocale(): void {
   apply(ctx as never)
 }
 
-/**
- * Mount the browser half against a composition where the locale service seat
- * cannot be answered, the way an absent plugin leaves it.
- */
 function mountWithoutLocale(): void {
   const ctx = Object.defineProperty(baseCtx(), 'locale', {
     get(): never {

@@ -1,10 +1,3 @@
-/**
- * Apply guard tests: the task-board client bundle must mount exactly once per
- * page lifetime, even when the module factory runs more than once (duplicated
- * client injection). The full apply() is not exercised here because it wires
- * DOM mounting, React portals, and the runtime context; the guard itself is
- * the unit under test, and apply() early-returns on a losing claim.
- */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { claimTaskboardApply, releaseTaskboardApply } from '../src/client/apply-guard.ts'
 
@@ -24,8 +17,6 @@ describe('claimTaskboardApply', () => {
   })
 
   it('keeps rejecting across independent module instances', () => {
-    // Simulates two factory runs: each run is a separate module instance,
-    // but they share one globalThis flag.
     expect(claimTaskboardApply()).toBe(true)
     expect(claimTaskboardApply()).toBe(false)
     expect(globalThis.__dshTaskboardApplied).toBe(true)

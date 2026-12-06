@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { CardForm, booleanField, choiceField, numberField, secretField, textField } from '../client/settings/settings-form.ts'
-// The shared vitest env has no runtime: stub the snapshot-store factory so
-// bind() works in tests.
+// The shared test environment has no client-store runtime, so bind() uses this minimal factory.
 vi.mock('@deepseek-ai/dsh-client-store', () => {
   const createSnapshotStore = (initial: unknown) => {
     let value = initial
@@ -16,13 +15,8 @@ vi.mock('@deepseek-ai/dsh-client-store', () => {
 })
 
 /**
- * Minimal in-memory form backing a CardForm test. It models the REAL 0.1.7
- * config-form contract, not the form's assumptions: mutate takes ordered path
- * ops and ANSWERS whether the Host accepted them — a refused mutation applies
- * nothing, recovers with a fresh Host view, and resolves `false` (it does not
- * reject); an accepted mutation folds the new view into the snapshot before
- * the promise resolves and answers `true`; role('secret') fields are redacted
- * from every view layer and tracked in a sidecar the snapshot never exposes.
+ * In-memory form double that follows the Host contract: refusal applies nothing and resolves false; acceptance publishes the folded view before resolving true.
+ * Secret fields stay in a sidecar and never appear in snapshots.
  */
 class FakeForm<T extends Record<string, unknown>> implements ConfigForm<T> {
   value: T
@@ -31,16 +25,11 @@ class FakeForm<T extends Record<string, unknown>> implements ConfigForm<T> {
   writable = true
   status: 'ready' | 'loading' = 'ready'
   revision = 1
-  /** Fields the Host declares secret (role('secret')) and strips from every view. */
   redacted = new Set<string>()
-  /** The sidecar the redacted fields are tracked in; never exposed on the snapshot. */
+  /** Secret values withheld from every snapshot. */
   heldSecrets = new Set<string>()
-  /** Whether the Host validator refuses the next mutation. */
   refuseMutate = false
-  /**
-   * Whether the next accepted mutation is answered `true` while storing
-   * nothing: the case only the read-back judgment can catch.
-   */
+  /** Answers true without storing, so only read-back can detect the missed write. */
   dropWrites = false
   private listeners = new Set<() => void>()
   set = vi.fn(async (field: string, value: unknown) => this.write([{ op: 'set', path: [field], value }]))
@@ -50,7 +39,6 @@ class FakeForm<T extends Record<string, unknown>> implements ConfigForm<T> {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  /** Notify subscribers after a snapshot change, the way a real form does. */
   notify(): void {
     for (const listener of this.listeners) listener()
   }
@@ -68,21 +56,14 @@ class FakeForm<T extends Record<string, unknown>> implements ConfigForm<T> {
     this.value = value
     this.base = value
   }
-  /** Re-project the section after a direct user-layer edit, the way a real form re-derives. */
   settle(): void {
     this.reflect()
   }
   /**
-   * Run one mutation under the real contract. A refusal applies nothing,
-   * recovers with a fresh (unchanged) view, and answers `false`. An accepted
-   * mutation updates the raw user layer — redacted fields land in the sidecar,
-   * never a view — bumps the revision only when the raw section changed, and
-   * publishes the folded view before answering `true`.
-   * @returns whether the Host accepted the mutation.
+   * Applies ordered path operations under the Host contract, keeping redacted values in the sidecar and publishing before resolving true.
    */
   private async write(ops: ReadonlyArray<{ op: string; path: Array<string | number>; value?: unknown }>): Promise<boolean> {
     if (this.refuseMutate) {
-      // Recovery reload: the Host view is re-read and republished unchanged.
       this.reflect()
       this.notify()
       return false
@@ -107,7 +88,6 @@ class FakeForm<T extends Record<string, unknown>> implements ConfigForm<T> {
     this.notify()
     return true
   }
-  /** Apply the stored value over the base, the way a real form projects its section. */
   private reflect(): void {
     this.value = { ...this.base, ...this.user }
   }
@@ -196,8 +176,6 @@ describe('CardForm', () => {
     const form = new CardForm(scope, fields())
     const actions = form.actions()
     actions.edit('name', 'new')
-    // A deferred mutation keeps the save in flight so we can stage a second
-    // edit mid-save.
     let release: (() => void) | undefined
     const gate = new Promise<void>(resolve => { release = resolve })
     const originalMutate = scope.mutate.getMockImplementation()
@@ -220,8 +198,6 @@ describe('CardForm', () => {
     const form = new CardForm(scope, fields())
     const actions = form.actions()
     actions.edit('name', 'new')
-    // A deferred mutation keeps the save in flight so we can re-edit the same
-    // field mid-save.
     let release: (() => void) | undefined
     const gate = new Promise<void>(resolve => { release = resolve })
     const originalMutate = scope.mutate.getMockImplementation()
@@ -233,8 +209,6 @@ describe('CardForm', () => {
     actions.edit('name', 'newer')
     release!()
     await saving
-    // The newer draft survives: only the entry this save started from is
-    // cleared, not a draft the user staged while the write was in flight.
     expect(form.field('name')).toMatchObject({ text: 'newer', invalid: false })
     expect(form.shell().dirty).toBe(true)
     await form.save()
@@ -243,24 +217,18 @@ describe('CardForm', () => {
 
   it('reports failure and keeps drafts when the mutation answers false', async () => {
     const scope = new FakeForm<Record<string, unknown>>({ name: 'old' })
-    // The config-form refusal: the Host applies nothing, the form recovers
-    // with a fresh view, and the mutation answers false — it never rejects.
     scope.refuseMutate = true
     const form = new CardForm(scope, fields())
     form.actions().edit('name', 'new')
     await form.save()
     expect(scope.mutate).toHaveBeenCalledTimes(1)
     expect(form.shell()).toMatchObject({ failed: true, dirty: true, saving: false })
-    // A refusal answer carries no server reason: the card shows its generic
-    // failure copy, not a rejection message.
     expect(form.shell().failedReason).toBeUndefined()
     expect(form.field('name')).toMatchObject({ text: 'new' })
   })
 
   it('reports failure when an accepted mutation stored nothing (read-back judgment)', async () => {
     const scope = new FakeForm<Record<string, unknown>>({ name: 'old' })
-    // The Host answers `true` while holding nothing: only the read-back of the
-    // settled snapshot can catch this.
     scope.dropWrites = true
     const form = new CardForm(scope, fields())
     form.actions().edit('name', 'new')
@@ -272,7 +240,6 @@ describe('CardForm', () => {
 
   it('reports failure with the rejection message when the transport rejects', async () => {
     const scope = new FakeForm<Record<string, unknown>>({ name: 'old' })
-    // A transport failure (a dead bridge connection) still rejects.
     scope.mutate.mockRejectedValue(new Error('settings-rejected'))
     const form = new CardForm(scope, fields())
     form.actions().edit('name', 'new')
@@ -311,7 +278,6 @@ describe('CardForm', () => {
       { op: 'unset', path: ['size'] },
     ])
     expect(form.shell()).toMatchObject({ failed: false, dirty: false })
-    // The cleared override re-inherits the composition base.
     expect(form.field('size')).toMatchObject({ text: '32', overridden: false })
   })
 
@@ -342,7 +308,6 @@ describe('CardForm', () => {
     const form = new CardForm(scope, fields())
     const store = form.bind(() => form.field('name').text)
     expect(store.getSnapshot()).toBe('before')
-    // Idempotent: a second dispose keeps the first teardown's guarantees.
     form.dispose()
     form.dispose()
     scope.user.name = 'after'
@@ -374,16 +339,12 @@ describe('CardForm atomic save', () => {
 
   it('keeps every draft staged when the mutation answers false', async () => {
     const scope = new FakeForm<Record<string, unknown>>({ name: 'old', url: 'old-url' })
-    // The Host refusal: nothing applies, the form recovers, and the mutation
-    // answers false.
     scope.refuseMutate = true
     const form = new CardForm(scope, batchFields())
     const actions = form.actions()
     actions.edit('name', 'new')
     actions.edit('url', 'new-url')
     await form.save()
-    // The mutation answered false: the save must report failure and keep every
-    // draft staged.
     expect(scope.mutate).toHaveBeenCalledTimes(1)
     expect(form.shell()).toMatchObject({ failed: true, dirty: true, saving: false })
     expect(form.shell().failedReason).toBeUndefined()
@@ -399,7 +360,6 @@ describe('CardForm atomic save', () => {
     actions.edit('name', 'new')
     actions.edit('url', 'new-url')
     await form.save()
-    // The mutation is atomic: nothing landed, so every draft stays staged.
     expect(form.shell()).toMatchObject({ failed: true, dirty: true })
     expect(form.shell().failedReason).toBe('rejected by the host validator')
     expect(form.field('url')).toMatchObject({ text: 'new-url' })
@@ -407,9 +367,6 @@ describe('CardForm atomic save', () => {
 
   it('treats a redacted secret set as landed when the mutation settles', async () => {
     const scope = new FakeForm<Record<string, unknown>>({ model: 'm' })
-    // The Host redacts role('secret') fields: the key never appears in any
-    // view layer, so the save cannot compare it back and judges the set by
-    // the mutation settling.
     scope.redacted.add('apiKey')
     const form = new CardForm(scope, [textField('model'), secretField('apiKey')])
     form.actions().edit('apiKey', 'sk-secret')

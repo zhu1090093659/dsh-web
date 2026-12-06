@@ -1,18 +1,9 @@
-/**
- * Dialog surfaces for the session-archive section: the physical-delete
- * confirmation (with family cascade accounting and a strong second
- * confirmation for large deletes), the live batch progress, and the
- * session preview. All dialogs are keyboard-accessible (Esc closes, focus
- * moves in on open and back on close) and render with role=dialog.
- * @module @linxin666/dsh-session-archive/client/dialogs
- */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ConfirmDeleteState, BatchProgress } from './archive-store.ts'
 import { t } from './locales.ts'
 import styles from './archive.module.css'
 
-/** Human-readable byte size. */
 export function formatBytes(bytes: number | undefined): string {
   if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -39,11 +30,9 @@ interface ModalProps {
   onClose: () => void
   children: ReactNode
   danger?: boolean
-  /** Extra width for content-heavy surfaces (session preview). */
   wide?: boolean
 }
 
-/** Shared modal shell: focus on open, Esc to close, restore focus after. */
 export function Modal({ title, onClose, children, danger, wide }: ModalProps): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -80,7 +69,6 @@ export function Modal({ title, onClose, children, danger, wide }: ModalProps): R
   )
 }
 
-/** Delete confirmation with full cascade accounting. */
 export function DeleteConfirmDialog(props: {
   state: ConfirmDeleteState
   onConfirm: () => void
@@ -127,7 +115,6 @@ export function DeleteConfirmDialog(props: {
   )
 }
 
-/** Live batch progress with per-session skip/fail reasons. */
 export function BatchDialog(props: {
   batch: BatchProgress
   onClose: () => void
@@ -194,7 +181,6 @@ export function BatchDialog(props: {
   )
 }
 
-/** Session preview: basic info + a tolerant conversation excerpt. */
 export function PreviewDialog(props: {
   preview: { id: string; status: 'loading' | 'ready' | 'error'; data?: { title?: string; createdAt?: number; cwd?: string; sizeBytes?: number; messageCount: number; excerpt: readonly { role: string; text: string }[] }; error?: string }
   onClose: () => void

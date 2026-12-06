@@ -1,7 +1,3 @@
-/**
- * Freeze-snapshot parser + redaction/taint security gate specs.
- * Pure-function tests only: no session, network, or filesystem access.
- */
 import { describe, expect, it } from 'vitest'
 import { FREEZE_FIELD_BYTE_LIMIT, parseFreezeRequest } from '../src/core/freeze-snapshot.ts'
 
@@ -176,7 +172,6 @@ describe('size gate: 8 KiB per field', () => {
   })
 
   it('accepts a field exactly at the byte limit', () => {
-    // 'a' is 1 byte; build goal to exactly the limit in bytes.
     const goal = 'a'.repeat(FREEZE_FIELD_BYTE_LIMIT)
     const result = parseFreezeRequest(freeze(goal, 'p', 'n'))
     expect(result.ok).toBe(true)

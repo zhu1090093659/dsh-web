@@ -1,8 +1,3 @@
-/**
- * A fake external provider that consumes every capability of the extension
- * contract, end to end. Nothing here is provider-specific: the point is that
- * the board serves an arbitrary provider through the contract alone.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -51,7 +46,6 @@ interface FakeProvider {
   tools: string[]
 }
 
-/** Admit a provider that consumes every capability the contract offers. */
 function admitFakeProvider(host: TaskBoardHostService, id = 'fake'): FakeProvider {
   let captured: TaskBoardExtensionHost | undefined
   const state: Omit<FakeProvider, 'face'> = { statusChanges: [], settlements: [], deletions: [], tools: [] }
@@ -82,7 +76,6 @@ describe('fake external provider against the task board contract', () => {
     host.apply('c0', { kind: 'create', id: 'plain', input: { title: 'Plain', description: '', prompt: '' } })
 
     // When it creates one hidden card and one visible backlog card, each with
-    // its own payload
     const hidden = provider.face.tasks.create(
       { title: 'Hidden', description: 'd', prompt: 'p' },
       { payload: { marker: 'alpha', nested: { depth: 2 } }, hidden: true },
@@ -93,7 +86,6 @@ describe('fake external provider against the task board contract', () => {
     )
 
     // Then the payload rides the opaque container, the board keeps the hidden
-    // flag, and the provider's own identity index finds exactly its cards
     expect(hidden.hidden).toBe(true)
     expect(visible.status).toBe('backlog')
     expect(visible.integrations?.fake).toEqual({ marker: 'beta' })
@@ -115,7 +107,6 @@ describe('fake external provider against the task board contract', () => {
     provider.face.integration.write(task.id, { b: 2, keep: undefined })
 
     // Then the merge keeps the untouched key, drops the cleared one, and a card
-    // the provider does not own reads as absent
     expect(provider.face.integration.read(task.id)).toEqual({ a: 1, b: 2 })
     host.apply('c0', { kind: 'create', id: 'plain', input: { title: 'P', description: '', prompt: '' } })
     expect(provider.face.integration.read('plain')).toBeUndefined()
@@ -129,10 +120,10 @@ describe('fake external provider against the task board contract', () => {
     const task = provider.face.tasks.create({ title: 'Before', description: 'd', prompt: 'old' })
 
     // When the provider patches its content and then moves it to done
+    // When the provider patches its content and then moves it to done
     provider.face.tasks.patchContent(task.id, { title: 'After', prompt: 'new' })
     provider.face.tasks.setStatus(task.id, 'done')
 
-    // Then the board recorded both the content edit and the column change
     expect(provider.face.tasks.get(task.id)?.title).toBe('After')
     expect(provider.face.tasks.get(task.id)?.prompt).toBe('new')
     expect(provider.face.tasks.get(task.id)?.status).toBe('done')
@@ -154,7 +145,6 @@ describe('fake external provider against the task board contract', () => {
     admitFakeProvider(host)
 
     // Then its published summary is in the board snapshot and its tool is
-    // registered under the provider-owned name
     expect(host.snapshot().extensions?.fake).toEqual({ provider: 'fake', version: 1, note: 'opaque' })
     expect(tools).toEqual(['fake_tool'])
     host.dispose()
@@ -199,7 +189,6 @@ describe('fake external provider against the task board contract', () => {
     })
 
     // Then nothing of the provider runs: it is not active, its start() never
-    // ran, its tool never registered and it published nothing
     expect(host.extensions.isActive('self-disabled')).toBe(false)
     expect(started).toEqual([])
     expect(tools).toEqual([])

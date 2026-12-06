@@ -1,10 +1,4 @@
 // @vitest-environment node
-/**
- * The sessions-root directory index cache: reuse inside its window, a fresh
- * scan once the window lapses, and explicit invalidation after the owner
- * removes session storage. The walk is the dominant cost of an inventory
- * pass, and one user action triggers several passes.
- */
 import { describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,7 +8,6 @@ import { indexSessionDirs } from '../src/host/session-files.ts'
 import { buildInventory } from '../src/host/inventory.ts'
 import { createFakeHost } from './fixtures.ts'
 
-/** A sessions root with one project dir holding the named session dirs. */
 function makeRoot(ids: readonly string[]): string {
   const home = mkdtempSync(join(tmpdir(), 'dsh-dir-index-cache-'))
   const project = join(home, 'sessions', '--demo--')

@@ -7,21 +7,11 @@ import { AutoSettingsPanel } from '../src/client/AutoSettings.tsx'
 import { ArchiveController } from '../src/client/archive-controller.ts'
 import type { SessionArchiveConfig } from '../src/core/config.ts'
 
-/** Failure copy the panel shows when the Host does not take a settings write. */
 const SAVE_FAILED = 'Save failed: the Host did not accept the setting; please retry'
 
-/**
- * The official ConfigForm controller exposes subscribe/getSnapshot as
- * prototype methods (they read `this.store`), so React's bare-function
- * invocation of useSyncExternalStore callbacks crashes on them unless the panel
- * binds first. This fake reproduces that shape on purpose and answers writes
- * with the boolean the 0.1.7 contract returns.
- */
 class PrototypeMethodForm implements ConfigForm<SessionArchiveConfig> {
   private snapshot: ConfigFormSnapshot<SessionArchiveConfig>
-  /** Writes the panel asked for, in order. */
   readonly writes: Array<{ field: string; value: unknown }> = []
-  /** Answer the Host gives the next write; false models a refusal or a skipped write. */
   accepted = true
 
   constructor(value: Partial<SessionArchiveConfig>) {
@@ -57,7 +47,6 @@ class PrototypeMethodForm implements ConfigForm<SessionArchiveConfig> {
   }
 }
 
-/** Render the panel against one form, with the document language the copy reads pinned. */
 function panelFor(form: PrototypeMethodForm): ReturnType<typeof render> {
   document.documentElement.lang = 'en'
   const controller = new ArchiveController({ sessions: undefined })
@@ -121,7 +110,6 @@ describe('AutoSettingsPanel backfill switch', () => {
 
     // Then the write goes through the same form channel as the other booleans, for this field only
     await waitFor(() => { expect(form.writes).toEqual([{ field: 'recordManualArchive', value: true }]) })
-    // And the panel shows no failure note, so the switch does not look saved-then-reverted
     expect(container.querySelector('[data-dsh-part="settings-save-failed"]')).toBeNull()
   })
 })

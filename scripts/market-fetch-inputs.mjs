@@ -54,7 +54,6 @@ function isSubmodulePath(value) {
   return SUBMODULE_PATH_RE.test(value) && !value.split('/').some(segment => segment === '.' || segment === '..')
 }
 
-/** Records the commit currently unpacked beside the content directory. */
 export const STAMP_SUFFIX = '.sha'
 
 /** Cache directory for the unpacked content sources. */
@@ -92,12 +91,10 @@ export function loadLockfile(root = REPO_ROOT) {
   return parsed
 }
 
-/** Path of the stamp recording which commit is unpacked for one input. */
 export function stampPath(cache, target) {
   return join(cache, `${target}${STAMP_SUFFIX}`)
 }
 
-/** The commit currently unpacked for one input, or null. */
 export function readStamp(cache, target) {
   try {
     return readFileSync(stampPath(cache, target), 'utf8').trim()
@@ -146,7 +143,6 @@ export function githubSlug(url) {
   return `${match[1]}/${match[2]}`
 }
 
-/** Run git in a directory and return its trimmed stdout. */
 function git(args, cwd) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (result.error !== undefined && result.error !== null) {
@@ -250,7 +246,6 @@ export function planInputs(lock, cache, { sources, only } = {}) {
   return plan
 }
 
-/** Tarball URL for a repository commit (no history, no unrelated blobs). */
 export function tarballUrl(repo, sha) {
   return `https://codeload.github.com/${repo}/tar.gz/${sha}`
 }
@@ -296,7 +291,6 @@ export async function fetchInput(input, cache) {
   }
 }
 
-/** Fetch every planned input that is not already materialized. */
 export async function fetchAll(plan, cache, { force = false, log = console } = {}) {
   const fetched = []
   for (const input of plan) {

@@ -2,59 +2,31 @@ packages:
   - 'shared'
   - 'packages/*'
 
-# SDK peers 不自动安装，运行时由 DSH profile 树解析
-# （原 true 只为聚合包发布时解析 peers，现已不需要）。
+# SDK peers are supplied by the DSH profile tree at runtime.
 autoInstallPeers: false
 
-# 根包作为可安装 bundle（dsh.bundle）依赖聚合包；仓库内开发时把该 range
-# 链接到 workspace 工程（版本同源），profile 里的 git 安装仍走 npm registry。
+# Link the root bundle's aggregate dependency to the workspace during development; profile installs still resolve the published range.
 linkWorkspacePackages: true
 
-# pnpm 11 会在执行任何 run 脚本前做一次依赖自检，必要时以 headless install
-# 改写 node_modules；而本仓根 node_modules/@deepseek-ai 是指向宿主 DSH 安装树的
-# 软链（宿主目录 root 所有，pnpm 无法改写），该自检必然 EACCES，连
-# pnpm run deps:install 都起不来。安装入口固定为 deps:install，故关掉自检。
+# pnpm's pre-run self-check cannot rewrite the host-owned node_modules/@deepseek-ai symlink.
 verifyDepsBeforeRun: false
 
-# 宿主 DSH 跑的是 0.2.3-alpha.4 队列；这 3 个包是纯客户端构建输入，宿主不安装它们，
-# 只能从 registry 取。把整条 workspace 固定到与宿主同队列的 0.2.3-alpha.4，否则 slot
-# 注册表会一半一个版本一半另一个版本，pnpm -r typecheck 报 slot 名不满足约束。
-# 清单仍写 ^0.2.3-alpha.4，override 只负责让解析结果统一。
+# Keep these client-only build inputs on the host cohort; mixed cohorts break slot type constraints.
 overrides:
   '@deepseek-ai/dsh-client-store': '0.2.3-alpha.4'
   '@deepseek-ai/dsh-client-ui-primitives': '0.2.3-alpha.4'
   '@deepseek-ai/dsh-client-ui-slots': '0.2.3-alpha.4'
 
 allowBuilds:
-  # The cloudflared postinstall downloads the platform binary (the auto-tunnel
-  # feature ships its own tunnel client — users install nothing).
+  # The postinstall downloads the platform binary used by auto-tunnel.
   cloudflared: true
   cpu-features: true
   esbuild: true
   node-pty: true
   ssh2: true
 
-# Upstream packaging defect (reported at 0.1.5-alpha.2, re-verified against the
-# 0.2.2-rc.2 tarballs on 2026-10-24): published SDK packages import
-# runtime dependencies their published manifests never declare, so vitest/node
-# resolution fails for workspace consumers. Restore them at the versions the
-# source pins; the host web bundle supplies its own copies at runtime. Reported
-# as upstream packaging defects; no installed file is patched.
-#
-# @deepseek-ai/dsh-sandbox is a different case: dsh-tools@0.1.6-alpha.1 declares
-# it as a required peer AND imports it at module top level (it did neither at
-# 0.1.5-rc.1), so the root devDependencies carry it as a host face instead of a
-# packageExtensions patch.
-#
-# @deepseek-ai/dsh-error is the same shape at 0.2.2-rc.2: the HarnessError base
-# class moved out of dsh-llm into its own package, which dsh-llm now imports at
-# module top level and declares as a required peer. Without it in the tree the
-# import fails at runtime and the base class degrades to `any` for every
-# consumer, so the root devDependencies carry it as a host face.
-#
-# @deepseek-ai/dsh-launch-environment is the same shape at 0.2.3-alpha.3:
-# dsh-credentials@0.2.3-alpha.3 declares it as a required peer and imports it
-# at module top level, so the root devDependencies carry it as a host face.
+# Published SDK manifests omit runtime imports used by their emitted code.
+# Restore those dependencies here; the host supplies its own copies at runtime.
 packageExtensions:
   '@deepseek-ai/dsh-client-store@0.2.3-alpha.4':
     dependencies:
@@ -64,10 +36,7 @@ packageExtensions:
     dependencies:
       anser: '^2.3.5'
       clsx: '^2.0.0'
-      # New at 0.1.6-alpha.1: the emitted lib/index.js imports `diff` for its
-      # DiffBlock renderer, and the published manifest still declares no
-      # runtime dependencies at all. Version read from the official host
-      # install (`@deepseek-ai/dsh@0.1.6-alpha.1` -> diff 9.0.0).
+      # Emitted code imports diff; the published manifest omits it.
       diff: '^9.0.0'
       katex: '^0.18.7'
       shiki: '^4.4.3'
@@ -85,23 +54,13 @@ packageExtensions:
       micromark-util-sanitize-uri: '^2.0.1'
       micromark-util-symbol: '^2.0.1'
       micromark-util-types: '^2.0.2'
-      # New at 0.1.7-alpha.1: the emitted lib/index.js imports
-      # `@deepseek-ai/dsh-util-workspace-path` for its workspace-relative path
-      # rendering, and the published manifest still declares no dependencies at
-      # all (peer `@deepseek-ai/cordis` only). Version read from the cohort's own
-      # publish; it is an exact pin in the official source devDependencies.
+      # Emitted code imports this workspace-path helper; the published manifest omits it.
       '@deepseek-ai/dsh-util-workspace-path': '0.2.3-alpha.4'
-      # The emitted lib/index.js also imports `@deepseek-ai/dsh-util-code-language`,
-      # which the published manifest likewise omits. The package's cohort pin is
-      # the exact target version.
+      # Emitted code imports this code-language helper; the published manifest omits it.
       '@deepseek-ai/dsh-util-code-language': '0.2.3-alpha.4'
-      # New at 0.2.3-alpha.1: emitted lib/index.js imports `@deepseek-ai/dsh-util-file-drag`.
+      # Emitted code imports this file-drag helper; the published manifest omits it.
       '@deepseek-ai/dsh-util-file-drag': '0.2.3-alpha.4'
-      # New at 0.1.6-alpha.2: the emitted lib/index.js imports `simple-icons`
-      # for the markdown link glyphs, and the published manifest still declares
-      # no runtime dependencies at all. Version is the exact pin the official
-      # source resolves (packages/client/ui-primitives devDependencies ->
-      # simple-icons 16.31.0).
+      # Emitted code imports simple-icons for markdown link glyphs; the published manifest omits it.
       simple-icons: '16.31.0'
 
 minimumReleaseAgeExclude:
@@ -174,15 +133,9 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-workspace@0.2.3-alpha.4'
   - '@deepseek-ai/schemastery@3.19.0'
   - '@deepseek-ai/schemastery@3.20.0-alpha.3'
-  # The aggregate bundle mounts @mlgbnb/dsh-archive-manager at exactly 1.0.7;
-  # pnpm 11's minimum-release-age guard must not reject the fresh version.
-  # Scoped to that exact version so later upstream publishes get no cooldown bypass.
+  # The aggregate pins this exact version; later publishes keep the cooldown guard.
   - '@mlgbnb/dsh-archive-manager@1.0.7'
-  # The satellite repositories publish the family's X.Y.Z just before this
-  # repository does, and this repository consumes each version as soon as the
-  # pin moves, so every pinned satellite version has to bypass the
-  # minimum-release-age guard. Scoped to the exact version, so a later
-  # satellite publish gets no cooldown bypass.
+  # Satellite pins move immediately after publication; bypass only these exact versions.
   - '@linxin666/dsh-client-ui-community-plugins@0.4.23'
   - '@linxin666/dsh-client-ui-skin-center@0.4.23'
   - '@linxin666/dsh-pet@0.4.23'

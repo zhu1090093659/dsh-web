@@ -1,10 +1,6 @@
 /**
- * Host config store: one JSON file (`$DSH_HOME/dsh-ssh.json`, defaulting
- * to `~/.dsh`) holding every
- * SSH host entry, written atomically (tmp + rename). Also parses the user's
- * standard `~/.ssh/config` for one-shot import. Secrets (passwords,
- * passphrases) live in this user-owned file in plaintext — same trust model
- * as ssh-skill's annotated ssh-config comments; document it, never log it.
+ * Atomically persist host entries in `$DSH_HOME/dsh-ssh.json`. Passwords and
+ * passphrases remain plaintext in this owner-only file; never log them.
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -15,15 +11,15 @@ import { dshHome } from './dsh-home.ts'
 import type { HostPayload, ImportResult, ImportSkipBlock, ImportSkipReason, SshHostEntry, SshHostSummary, SshKeyEntry, SshKeyPayload, SshKeySummary, SshPanelHostSummary } from './protocol.ts'
 import { readSshConfigBlocks } from './ssh-config.ts'
 
-/** File format version. */
+
 const FORMAT_VERSION = 1
 
-/** Store file location: $DSH_HOME/dsh-ssh.json (defaults to ~/.dsh). */
+
 export function storePath(): string {
   return join(dshHome(), 'dsh-ssh.json')
 }
 
-/** The user's standard OpenSSH config path. */
+
 export function sshConfigPath(): string {
   return join(homedir(), '.ssh', 'config')
 }
@@ -31,11 +27,11 @@ export function sshConfigPath(): string {
 interface StoreFile {
   version: number
   hosts: SshHostEntry[]
-  /** Incremental managed-key collection; absent in every pre-feature store. */
+  /** Managed keys; absent from every pre-feature store. */
   keys?: SshKeyEntry[]
 }
 
-/** Validate an auth block shape; returns an error message or undefined. */
+
 function validateAuth(auth: unknown): string | undefined {
   if (typeof auth !== 'object' || auth === null) return 'auth must be an object'
   const a = auth as Record<string, unknown>
@@ -53,7 +49,7 @@ function validateAuth(auth: unknown): string | undefined {
   return undefined
 }
 
-/** Validate the wire shape of a host payload; returns a message or undefined. */
+
 export function validateHostPayload(payload: unknown): string | undefined {
   if (typeof payload !== 'object' || payload === null) return 'body must be a JSON object'
   const p = payload as Record<string, unknown>
@@ -72,9 +68,7 @@ export function validateHostPayload(payload: unknown): string | undefined {
   if (p.proxyCommand !== undefined && typeof p.proxyCommand !== 'string') {
     return 'proxyCommand must be a string when provided'
   }
-  // OpenSSH resolves ProxyCommand and ProxyJump by "whichever appears first in
-  // the config"; a stored entry has no order, so the combination is rejected
-  // instead of silently picking one transport.
+  // Stored entries have no option order, so reject ProxyCommand plus ProxyJump instead of silently choosing one.
   const proxyCommand = typeof p.proxyCommand === 'string' ? normalizeProxyCommand(p.proxyCommand) : undefined
   const proxyJump = Array.isArray(p.proxyJump) ? p.proxyJump as string[] : []
   if (proxyCommand !== undefined && proxyJump.length > 0) {
@@ -89,7 +83,7 @@ export function validateHostPayload(payload: unknown): string | undefined {
   return undefined
 }
 
-/** Validate a full creation payload and build its normalized entry. */
+
 function buildValidatedHostEntry(payload: HostPayload, now: number): SshHostEntry {
   const alias = payload.alias?.trim()
   if (!alias) throw new Error('alias is required')
@@ -116,42 +110,41 @@ function buildValidatedHostEntry(payload: HostPayload, now: number): SshHostEntr
     environment: payload.environment?.trim() || undefined,
     tags: [...(payload.tags ?? [])].map(tag => tag.trim()).filter(tag => tag !== ''),
     location: payload.location?.trim() || undefined,
-    // Stored only when enabled, so a store file written without agent
-    // forwarding stays byte-identical to the pre-feature format.
+    // Persist forwarding only when enabled so legacy store bytes remain unchanged.
     forwardAgent: payload.forwardAgent === true ? true : undefined,
     createdAt: now,
     updatedAt: now,
   }
 }
 
-/** Alias grammar: letters/digits plus dots, hyphens, underscores (IP/domain aliases included). */
+/** Alias grammar accepts IP and domain-style identifiers. */
 const ALIAS_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
 
-/** Validate an alias for creation. */
+
 export function validateAlias(alias: string): string | undefined {
   if (!ALIAS_RE.test(alias)) return 'alias must be letters, digits, dots, hyphens or underscores'
   return undefined
 }
 
-/**
- * The host store. Pure file I/O — no cordis dependency, unit-testable.
- */
+
+
+
 export class HostStore {
-  /** The JSON file path. */
+
   readonly path: string
-  /** Optional override of the ~/.ssh/config path (tests). */
+
   private readonly sshConfigOverride: string | undefined
 
-  /**
-   * @param path - store file path (defaults to the standard location).
-   * @param sshConfigOverride - ssh config path override (tests only).
-   */
+
+
+
+
   constructor(path?: string, sshConfigOverride?: string) {
     this.path = resolve(path ?? storePath())
     this.sshConfigOverride = sshConfigOverride
   }
 
-  /** Load host entries, optionally filtered by the panel's search text. */
+
   list(query?: string): SshHostEntry[] {
     const file = this.load()
     const needle = query?.trim().toLowerCase()
@@ -162,12 +155,12 @@ export class HostStore {
       || entry.tags.some(tag => tag.toLowerCase().includes(needle)))
   }
 
-  /** Find one entry by alias. */
+
   find(alias: string): SshHostEntry | undefined {
     return this.load().hosts.find(entry => entry.alias === alias)
   }
 
-  /** Secret-free projection for the browser and agent surfaces. */
+  /** Secret-free projection for browser and agent surfaces. */
   summarize(entry: SshHostEntry): SshHostSummary {
     let keyReady = true
     if (entry.auth.kind === 'key') {
@@ -186,21 +179,19 @@ export class HostStore {
       keyReady,
       proxyJump: [...entry.proxyJump],
       ...(entry.proxyCommand !== undefined ? { proxyCommand: entry.proxyCommand } : {}),
-      // Optional fields are spread conditionally: the tool bridge rejects
-      // undefined-valued properties as non-lossless JSON.
+      // Omit absent optional fields because the tool bridge rejects undefined-valued JSON.
       ...(entry.description !== undefined ? { description: entry.description } : {}),
       ...(entry.environment !== undefined ? { environment: entry.environment } : {}),
       tags: [...entry.tags],
       ...(entry.location !== undefined ? { location: entry.location } : {}),
-      // Always a definite boolean, unlike the conditional optional fields:
-      // the tool bridge rejects undefined-valued JSON properties.
+      // Keep this boolean definite because the tool bridge rejects undefined-valued JSON.
       forwardAgent: entry.forwardAgent === true,
       createdAt: entry.createdAt,
       updatedAt: entry.updatedAt,
     }
   }
 
-  /** Browser-only projection that can match a stored path to a managed key. */
+  /** Browser-only projection exposing the stored key path for managed-key matching. */
   summarizePanel(entry: SshHostEntry): SshPanelHostSummary {
     return {
       ...this.summarize(entry),
@@ -210,7 +201,7 @@ export class HostStore {
     }
   }
 
-  /** Create one entry. Throws on alias collision or invalid payload. */
+
   create(payload: HostPayload): SshHostEntry {
     const entry = buildValidatedHostEntry(payload, Date.now())
     const file = this.load()
@@ -226,14 +217,13 @@ export class HostStore {
     return entry
   }
 
-  /** Update the fields present in `patch`; unknown aliases throw. */
+
   update(alias: string, patch: Partial<HostPayload>): SshHostEntry {
     const file = this.load()
     const index = file.hosts.findIndex(candidate => candidate.alias === alias)
     if (index < 0) throw new Error(`alias '${alias}' not found`)
     const entry = file.hosts[index]!
-    // Validate every present field before constructing the updated entry so a
-    // failed patch never partially mutates cached store state.
+    // Validate the whole patch before constructing the entry so a rejection cannot partially mutate cache or disk.
     if (patch.host !== undefined && (typeof patch.host !== 'string' || patch.host.trim() === '')) {
       throw new Error('host is required')
     }
@@ -252,8 +242,7 @@ export class HostStore {
     if (patch.forwardAgent !== undefined && typeof patch.forwardAgent !== 'boolean') {
       throw new Error('forwardAgent must be a boolean')
     }
-    // The mutual exclusion is checked on the MERGED view: a patch that only
-    // adds one transport must not slip past a stored value of the other.
+    // Check transport exclusivity on the merged entry so a patch cannot add one beside a stored value of the other.
     const mergedProxyCommand = patch.proxyCommand !== undefined
       ? normalizeProxyCommand(patch.proxyCommand)
       : entry.proxyCommand
@@ -280,8 +269,7 @@ export class HostStore {
     let nextAuth = entry.auth
     if (patch.auth !== undefined) {
       const auth = patch.auth
-      // A changed key path with no passphrase means the new key has none;
-      // only keep the old passphrase when the key path is unchanged.
+      // A changed key path cannot inherit the old key's passphrase.
       const keyChanged = auth.kind === 'key'
         && auth.keyPath !== undefined
         && expandHome(auth.keyPath.trim()) !== entry.auth.keyPath
@@ -312,7 +300,7 @@ export class HostStore {
         ? [...patch.tags].map(tag => tag.trim()).filter(tag => tag !== '')
         : entry.tags,
       location: patch.location !== undefined ? patch.location.trim() || undefined : entry.location,
-      // PATCH semantics: an omitted key keeps the stored value, false clears it.
+      // Omitted forwarding preserves the stored value; false clears it.
       forwardAgent: patch.forwardAgent !== undefined
         ? (patch.forwardAgent === true ? true : undefined)
         : entry.forwardAgent,
@@ -327,7 +315,7 @@ export class HostStore {
     return nextEntry
   }
 
-  /** Remove one entry. */
+
   delete(alias: string): void {
     const file = this.load()
     const index = file.hosts.findIndex(candidate => candidate.alias === alias)
@@ -340,7 +328,7 @@ export class HostStore {
     this.save(nextFile)
   }
 
-  /** List managed keys with file-existence and host-reference metadata. */
+
   listKeys(): SshKeySummary[] {
     const file = this.load()
     const keys = file.keys ?? []
@@ -349,7 +337,7 @@ export class HostStore {
     return keys.map(key => this.summarizeKey(key, file, usedByPath))
   }
 
-  /** Create one managed key reference without reading its contents. */
+  /** Register a managed key path without reading its contents. */
   createKey(payload: SshKeyPayload): SshKeySummary {
     const name = requiredKeyName(payload.name)
     const path = requiredKeyPath(payload.path)
@@ -373,7 +361,7 @@ export class HostStore {
     return this.summarizeKey(entry, nextFile)
   }
 
-  /** Update a managed key; omitted fields and a blank passphrase keep old values. */
+  /** Omitted fields and a blank passphrase preserve stored values. */
   updateKey(id: string, patch: SshKeyPayload): SshKeySummary {
     const file = this.load()
     const keys = file.keys ?? []
@@ -405,7 +393,7 @@ export class HostStore {
     return this.summarizeKey(nextEntry, nextFile)
   }
 
-  /** Delete only the managed reference; stored host auth.keyPath values stay untouched. */
+  /** Delete only the managed reference; host auth.keyPath values remain untouched. */
   deleteKey(id: string): void {
     const file = this.load()
     const keys = file.keys ?? []
@@ -419,7 +407,7 @@ export class HostStore {
     this.save(nextFile)
   }
 
-  /** Resolve a transient managedKeyId into the host's existing keyPath/passphrase shape. */
+  /** Resolve a transient managed-key selection into the host's keyPath and passphrase shape. */
   resolveManagedKey<T extends HostPayload | Partial<HostPayload>>(payload: T): T {
     if (payload.managedKeyId === undefined) return payload
     if (typeof payload.managedKeyId !== 'string' || payload.managedKeyId === '') throw new Error('managedKeyId must be a non-empty string')
@@ -433,7 +421,7 @@ export class HostStore {
         ...payload.auth,
         kind: 'key',
         keyPath: key.path,
-        // An explicit empty value clears an old host passphrase when the managed key has none.
+        // An explicit empty passphrase clears stale host credentials when the selected managed key has none.
         passphrase: key.passphrase ?? '',
       },
     } as T
@@ -460,13 +448,9 @@ export class HostStore {
   }
 
   /**
-   * Import hosts from `~/.ssh/config`: Host blocks with a single non-wildcard
-   * pattern become entries (a missing HostName falls back to the pattern
-   * itself; key auth via IdentityFile; jump hosts via ProxyJump; ProxyCommand
-   * kept verbatim). `Include` files are expanded, and `Match` blocks,
-   * wildcard patterns, and aliases that already exist are skipped with a
-   * reason instead of silently disappearing.
-   * @returns import statistics.
+   * Import single-pattern Host blocks, expanding Include and preserving
+   * ProxyCommand. Skip Match, wildcard, invalid, and existing aliases with a
+   * reason; a missing HostName falls back to the pattern.
    */
   importFromSshConfig(): ImportResult {
     const configPath = this.sshConfigOverride ?? sshConfigPath()
@@ -493,8 +477,7 @@ export class HostStore {
         skip(pattern, 'existing')
         continue
       }
-      // A block without HostName is a usable OpenSSH entry: the Host pattern
-      // itself is the hostname.
+      // OpenSSH uses the Host pattern as the hostname when HostName is absent.
       const hostName = block.props.hostname !== undefined && block.props.hostname !== ''
         ? block.props.hostname
         : pattern
@@ -530,7 +513,7 @@ export class HostStore {
         existingAliases.add(entry.alias)
         addedEntries.push(entry)
       } catch {
-        // Unusable entry (bad alias grammar, conflicting transports, ...).
+
         skip(pattern, 'invalid')
       }
     }
@@ -545,11 +528,7 @@ export class HostStore {
     return { parsed: blocks.length, added: addedEntries.length, skipped: skippedBlocks.length, skippedBlocks }
   }
 
-  /**
-   * Last parsed store keyed by file identity. list/find ride every acquire
-   * and GUI refresh; re-reading and re-parsing the whole file each call is
-   * wasted work when the file has not changed. Any save invalidates.
-   */
+  /** Cache parsed store data by file identity; every save invalidates it. */
   private cache: { mtimeMs: number; size: number; file: StoreFile } | undefined
 
   private load(): StoreFile {
@@ -571,9 +550,7 @@ export class HostStore {
       this.cache = { mtimeMs: stats.mtimeMs, size: stats.size, file: parsed }
       return parsed
     } catch {
-      // A corrupt store must not brick the plugin — and must not be silently
-      // overwritten by the next save: rename it aside for manual recovery
-      // (the plugin then starts from an empty list).
+      // Preserve a corrupt store for recovery instead of overwriting it with an empty list.
       this.cache = undefined
       try {
         renameSync(this.path, `${this.path}.corrupt-${Date.now()}`)
@@ -586,8 +563,7 @@ export class HostStore {
     const dir = dirname(this.path)
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 })
     const tmp = `${this.path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`
-    // Secrets live in this file: keep it readable by the owner only. The
-    // tmp file carries the 0600 mode through the rename.
+    // Keep secrets owner-only, including through the atomic rename.
     try {
       writeFileSync(tmp, JSON.stringify(file, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
       renameSync(tmp, this.path)
@@ -599,7 +575,7 @@ export class HostStore {
   }
 }
 
-/** Group aliases by expanded private-key path in a single pass. */
+
 function buildUsedByPathMap(hosts: readonly SshHostEntry[]): Map<string, string[]> {
   const usedByPath = new Map<string, string[]>()
   for (const host of hosts) {
@@ -612,7 +588,7 @@ function buildUsedByPathMap(hosts: readonly SshHostEntry[]): Map<string, string[
   return usedByPath
 }
 
-/** Normalize an agent endpoint for storage: trim, expand `~`, and resolve the SSH_AUTH_SOCK token. */
+/** Trim an agent path, expand `~`, and resolve the SSH_AUTH_SOCK token. */
 export function normalizeAgentPath(agentPath: string | undefined): string | undefined {
   const trimmed = agentPath?.trim()
   if (trimmed === undefined || trimmed === '') return undefined
@@ -623,10 +599,7 @@ export function normalizeAgentPath(agentPath: string | undefined): string | unde
   return expandHome(trimmed)
 }
 
-/**
- * Normalize a ProxyCommand for storage: trim, and treat an empty value or
- * OpenSSH's `none` keyword as "no proxy command" (an explicit clear).
- */
+/** Trim ProxyCommand and treat empty or OpenSSH `none` as an explicit clear. */
 export function normalizeProxyCommand(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim()
   if (trimmed === undefined || trimmed === '') return undefined
@@ -635,10 +608,8 @@ export function normalizeProxyCommand(raw: string | undefined): string | undefin
 }
 
 /**
- * Read an ssh_config `ForwardAgent` value into the stored boolean flag. Only
- * an explicit yes/true/on enables forwarding; an absent value, no/false/off,
- * and anything unrecognized leave it off instead of failing the import — an
- * unknown keyword must never cost the user the whole Host block.
+ * Enable forwarding only for explicit yes/true/on. Unknown values leave it
+ * off without discarding the Host block.
  */
 export function parseForwardAgentValue(raw: string | undefined): boolean {
   const value = raw?.trim().toLowerCase()
@@ -657,7 +628,7 @@ function requiredKeyPath(value: string | undefined): string {
   return path
 }
 
-/** Expand a leading `~` in a filesystem path. */
+
 export function expandHome(path: string): string {
   if (path === '~') return homedir()
   if (path.startsWith('~/')) return join(homedir(), path.slice(2))

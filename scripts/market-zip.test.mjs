@@ -12,7 +12,6 @@ import { createHash } from 'node:crypto'
 
 import { zipStore, zipSkinArchive, MAX_SERVED_ASSET_BYTES } from './lib/market-zip.cjs'
 
-// --- Minimal ZIP parser for structural verification ---
 
 function parseLFH(buf, offset) {
   assert.equal(buf.readUInt32LE(offset), 0x04034b50, 'LFH signature')
@@ -71,7 +70,6 @@ function parseEOCD(buf) {
   throw new Error('EOCD not found')
 }
 
-// --- Tests ---
 
 test('market download keeps an empty archive byte-stable', () => {
   // Given no skin files, when serialized, then emit the fixed empty ZIP.
@@ -131,11 +129,9 @@ test('Local File Headers have correct field offsets and values', () => {
     assert.equal(lfh.fileNameLength, Buffer.byteLength(file.name), `${file.name}: name length`)
     assert.equal(lfh.extraFieldLength, 0, `${file.name}: no extra field`)
     assert.equal(lfh.flags & 0x0800, 0x0800, `${file.name}: UTF-8 flag`)
-    // Verify file name
     const nameStart = offset + 30
     const nameStr = zip.subarray(nameStart, nameStart + lfh.fileNameLength).toString('utf8')
     assert.equal(nameStr, file.name, `${file.name}: name matches`)
-    // Verify data content
     const dataStart = nameStart + lfh.fileNameLength
     const dataSlice = zip.subarray(dataStart, dataStart + lfh.compressedSize)
     assert.deepEqual(dataSlice, file.data, `${file.name}: data intact`)
@@ -162,7 +158,6 @@ test('Central Directory entries have correct field offsets and values', () => {
     assert.equal(cde.versionMadeBy, 0x0314, `${file.name}: UNIX 2.0`)
     // External attrs: POSIX file mode rw-r--r-- (0o100644 << 16) | DOS archive (0x20)
     assert.equal(cde.externalAttrs, ((0o100644 << 16) | 0x20) >>> 0, `${file.name}: POSIX attrs`)
-    // Verify file name
     const nameStart = cdOffset + 46
     const nameStr = zip.subarray(nameStart, nameStart + cde.fileNameLength).toString('utf8')
     assert.equal(nameStr, file.name, `${file.name}: name matches`)
@@ -174,7 +169,6 @@ test('Central Directory entries have correct field offsets and values', () => {
 test('DOS timestamps are legal (1980-01-01)', () => {
   const zip = zipStore(testFiles)
   const lfh = parseLFH(zip, 0)
-  // dosDate 0x0021 = (0 << 9) | (1 << 5) | 1 = 1980-01-01
   assert.equal(lfh.modDate, 0x0021, 'LFH DOS date is 1980-01-01')
   assert.equal(lfh.modTime, 0x0000, 'LFH DOS time is 00:00:00')
   const eocd = parseEOCD(zip)
@@ -192,7 +186,6 @@ test('roundtrip: extracted data matches original input', () => {
     const cde = parseCDE(zip, cdOffset)
     const nameStart = cdOffset + 46
     const name = zip.subarray(nameStart, nameStart + cde.fileNameLength).toString('utf8')
-    // Read data from LFH
     const lfh = parseLFH(zip, cde.localHeaderOffset)
     const dataStart = cde.localHeaderOffset + 30 + lfh.fileNameLength + lfh.extraFieldLength
     const data = zip.subarray(dataStart, dataStart + lfh.uncompressedSize)

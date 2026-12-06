@@ -1,12 +1,6 @@
 /**
- * 中继控制面端点与稳定子域名的配置化：relayControlUrl 与 relayPublicSuffix。
- *
- * 两条性质在这里固定下来。什么都不配时，四个端点 URL、稳定主机名与今天逐字一致，
- * 缺省值只来自 relay-control.ts / relay-registry.ts 里的常量；配成自建会合点时，
- * claim / release / register / unregister 与主机名一起按派生规则搬家。
- *
- * 全部按行为断言：真实的 RelayConnectorPair / RelayRegistrar / announcer 配一个记账
- * 的假控制面（stub 全局 fetch，绝不联网），等的是「那条请求真的到了」这个确定信号。
+ * Unconfigured hosts must keep the frozen control-plane URLs and stable
+ * hostname.
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -26,51 +20,32 @@ import {
   type RelayIdentity,
 } from '../src/host/relay-registry.ts'
 
-/** 一处空的进程环境。 */
 const NO_ENV: NodeJS.ProcessEnv = {}
 
-/** 本 profile 的 relay 身份（每条路径都只读它）。 */
 const IDENTITY: RelayIdentity = { id: 'abcd1234abcd1234', secret: 'A'.repeat(43) }
 
-/** 自建会合点的控制面基址，与缺省的那个不同。 */
 const SELF_HOSTED_BASE = 'https://relay.chatwithai.icu/v1/relay'
 
-/** 自建会合点的稳定子域名后缀。 */
 const SELF_HOSTED_SUFFIX = '.relay.chatwithai.icu'
 
-/** 快速隧道这一次运行报出的 URL。 */
 const TUNNEL = 'https://warm-river-42.trycloudflare.com'
 
-/** 一次挂载回报的 webServer 端口（假宿主只报数，不监听）。 */
 const WEB_PORT = 41000
 
-/** 一条控制面请求的要点。 */
 interface ControlCall {
   readonly url: string
   readonly method: string
 }
 
-/** 一个记账的假控制面。 */
 interface FakeControlPlane {
-  /** 收到的请求，旧的在前。 */
   readonly calls: ControlCall[]
-  /** 等到这条 URL 的请求到达 count 次。 */
   until(url: string, count?: number): Promise<void>
 }
 
-/** 一份 JSON 回应。 */
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
-/**
- * 把全局 fetch 换成一个记账的假控制面，绝不联网。
- *
- * 申领一律答一条 bridge 租约：它既没有隧道也没有桥授权，于是这条路径上不会真的起
- * 任何连接器，剩下的只有控制面请求本身。请求到达就兑现等待者，所以用例等的是
- * 「那条请求真的发出去了」，不是一段时间。
- * @returns 假控制面自己，带着它收到的请求与等待器。
- */
 function stubControlPlane(): FakeControlPlane {
   const calls: ControlCall[] = []
   const listeners = new Set<() => void>()
@@ -97,22 +72,14 @@ function stubControlPlane(): FakeControlPlane {
   }
 }
 
-/** 让排队的微任务与立即任务先跑完。 */
 function flush(): Promise<void> {
   return new Promise<void>((resolve) => { setImmediate(resolve) })
 }
 
-/** 一次挂载留在假宿主上的全部东西。 */
 interface MountedHost {
   readonly disposers: (() => void)[]
 }
 
-/**
- * 按 loader 的方式挂载插件：同一个 apply、同一份行配置，假宿主只带宿主真的注入的
- * 那几个服务。
- * @param config - 这次挂载的行配置。
- * @returns 宿主；它的 disposers 就是各个 effect 的拆卸函数。
- */
 function mountPlugin(config: Record<string, unknown>): MountedHost {
   const disposers: (() => void)[] = []
   const ctx = {
@@ -134,15 +101,10 @@ function mountPlugin(config: Record<string, unknown>): MountedHost {
   return { disposers }
 }
 
-/** 按 profile 重载的方式拆掉一次挂载：最新的 effect 先拆。 */
 function unmount(host: MountedHost): void {
   for (const dispose of host.disposers.splice(0).reverse()) dispose()
 }
 
-/**
- * 写下一台已配对设备。租约按需申领：只有名册里已经有设备的宿主才会在挂载时申领。
- * @param home - 这次的 DSH_HOME。
- */
 async function writePairedDevice(home: string): Promise<void> {
   const file = join(home, ROSTER_PATH)
   await mkdir(dirname(file), { recursive: true })
@@ -171,7 +133,6 @@ describe('什么都不配时控制面地址与今天逐字一致', () => {
     // Then the two new fields are the constants themselves, not a second copy in index.ts
     expect(config.relayControlUrl).toBe(RELAY_CONTROL_URL)
     expect(config.relayPublicSuffix).toBe(RELAY_BASE_SUFFIX)
-    // And they are byte for byte the values this package has always dialled
     expect(config.relayControlUrl).toBe('https://dsh-market.com/api/relay')
     expect(config.relayPublicSuffix).toBe('.dsh-market.com')
   })
@@ -184,7 +145,6 @@ describe('什么都不配时控制面地址与今天逐字一致', () => {
     expect(relayControlEndpointOf('release')).toBe('https://dsh-market.com/api/relay/release')
     expect(relayControlEndpointOf('register')).toBe('https://dsh-market.com/api/relay/register')
     expect(relayControlEndpointOf('unregister')).toBe('https://dsh-market.com/api/relay/unregister')
-    // And the four exported constants are those four URLs, so the base is their one home
     expect([RELAY_CLAIM_URL, RELAY_RELEASE_URL, RELAY_REGISTER_URL, RELAY_UNREGISTER_URL]).toEqual([
       'https://dsh-market.com/api/relay/claim',
       'https://dsh-market.com/api/relay/release',
@@ -200,7 +160,6 @@ describe('什么都不配时控制面地址与今天逐字一致', () => {
     // Then both fall back to the shipped constants instead of an empty base
     expect(config.relayControlUrl).toBe(RELAY_CONTROL_URL)
     expect(config.relayPublicSuffix).toBe(RELAY_BASE_SUFFIX)
-    // And the claim URL is still a whole URL, not a bare path
     expect(relayControlEndpointOf('claim', config.relayControlUrl)).toBe('https://dsh-market.com/api/relay/claim')
   })
 
@@ -217,14 +176,13 @@ describe('什么都不配时控制面地址与今天逐字一致', () => {
     const plane = stubControlPlane()
     const pair = new RelayConnectorPair({ ...IDENTITY })
     // When it claims one lease and then releases it
+    // When it claims one lease and then releases it
     const claim = await pair.start({ port: 3080 })
     await pair.release()
-    // Then both requests land on today's two URLs, with today's methods
     expect(plane.calls).toEqual([
       { url: 'https://dsh-market.com/api/relay/claim', method: 'PUT' },
       { url: 'https://dsh-market.com/api/relay/release', method: 'POST' },
     ])
-    // And the claim really landed as one lease
     expect(claim?.mode).toBe('bridge')
     pair.dispose()
   })
@@ -234,11 +192,11 @@ describe('什么都不配时控制面地址与今天逐字一致', () => {
     const plane = stubControlPlane()
     const announcer = createRelayAnnouncer({ identity: () => ({ ...IDENTITY }) })
     // When a quick tunnel reports its URL and the relay is then turned off
+    // When a quick tunnel reports its URL and the relay is then turned off
     announcer.sync({ relay: true, mode: 'quick', url: TUNNEL })
     await flush()
     announcer.sync({ relay: false, mode: 'quick', url: TUNNEL })
     await flush()
-    // Then the registration row is written on today's URL and withdrawn on today's
     expect(plane.calls).toEqual([
       { url: 'https://dsh-market.com/api/relay/register', method: 'PUT' },
       { url: 'https://dsh-market.com/api/relay/unregister', method: 'POST' },
@@ -249,7 +207,6 @@ describe('什么都不配时控制面地址与今天逐字一致', () => {
 })
 
 describe('配成自建会合点后地址随配置搬家', () => {
-  /** 一份指向自建控制面的行配置。 */
   const selfHosted = resolveBridgeConfig({
     relayControlUrl: SELF_HOSTED_BASE,
     relayPublicSuffix: SELF_HOSTED_SUFFIX,
@@ -271,7 +228,6 @@ describe('配成自建会合点后地址随配置搬家', () => {
     expect(relayControlEndpointOf('release', selfHosted.relayControlUrl)).toBe('https://relay.chatwithai.icu/v1/relay/release')
     expect(relayControlEndpointOf('register', selfHosted.relayControlUrl)).toBe('https://relay.chatwithai.icu/v1/relay/register')
     expect(relayControlEndpointOf('unregister', selfHosted.relayControlUrl)).toBe('https://relay.chatwithai.icu/v1/relay/unregister')
-    // And a base written with a trailing slash does not double the separator
     expect(relayControlEndpointOf('claim', SELF_HOSTED_BASE + '/')).toBe('https://relay.chatwithai.icu/v1/relay/claim')
   })
 
@@ -325,8 +281,7 @@ describe('挂载路径把配置一路传到底', () => {
   let home: string
 
   beforeEach(async () => {
-    // The relay identity file lives under DSH_HOME: point it at a temp directory so the
-    // suite never reads or writes this machine's own installation.
+    // Isolate DSH_HOME so the suite cannot read or write the installed relay identity.
     home = await mkdtemp(join(tmpdir(), 'dsh-remote-bridge-control-'))
     process.env.DSH_HOME = home
   })
@@ -338,8 +293,6 @@ describe('挂载路径把配置一路传到底', () => {
 
   it('operator: relay 打开时租约申领打到配置的控制面', async () => {
     // Given a row pointing at a self-hosted control plane, a host already paired with a
-    // device (leases are claimed on demand, so an unpaired host claims nothing), and a
-    // recording control plane
     await writePairedDevice(home)
     const plane = stubControlPlane()
     // When the plugin mounts with that row

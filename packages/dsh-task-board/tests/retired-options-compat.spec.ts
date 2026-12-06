@@ -1,14 +1,4 @@
-/**
- * Retired execution options in an existing ledger.
- *
- * A v7 document written before the options were removed may still carry
- * `goalRun` / `skipVerification` on a card and a `verification` block on an
- * execution. Such a row must load with every other field intact — never be
- * rejected — and the retired fields must be dropped rather than carried into
- * the next commit, so no removed option survives a load and no new value is
- * ever written for one. A card that asked for them then runs one plain turn:
- * no `/goal` command is dispatched and `session/projections` is never read.
- */
+// Retired ledger fields must load without rejection, then be dropped instead of persisted again.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,11 +23,6 @@ function tempRoot(): string {
   return root
 }
 
-/**
- * The v7 ledger document an older build leaves behind: one card that opted into
- * both retired options, with a settled execution carrying an acceptance block,
- * and every other field a card can hold.
- */
 function legacyDocument(): Record<string, unknown> {
   return {
     schemaVersion: TASK_BOARD_SCHEMA_VERSION,
@@ -104,14 +89,12 @@ function readDocument(dir: string): Record<string, unknown> {
 
 type GatewayRequest = { namespace: string; method: string; args: Record<string, unknown>; signal?: AbortSignal }
 
-/** A gateway that answers the one launch path and records every method it saw. */
 function launchGateway(): { gateway: TypertGateway; methods: string[] } {
   const methods: string[] = []
   const invoke = vi.fn(async (request: GatewayRequest) => {
     methods.push(request.namespace + '/' + request.method)
     if (request.namespace === 'agentPresets' && request.method === 'list') return { presets: [{ id: 'preset-a' }] }
     if (request.namespace !== 'session') throw new Error('unexpected namespace ' + request.namespace)
-    // The card opted into session reuse, so the launch reads the roster first.
     if (request.method === 'list') return { items: [] }
     if (request.method === 'create') return { sessionId: 'session-new' }
     if (request.method === 'rename') return { title: 'Legacy card', seq: 1 }
@@ -151,15 +134,12 @@ describe('a ledger carrying the retired execution options', () => {
     })
     expect(execution).toMatchObject({ id: 'old-run', sessionId: 'session-old', result: 'succeeded', summary: { text: 'the earlier run finished', seq: 12 } })
 
-    // And the retired fields are gone as KEYS, not merely blanked
     expect('goalRun' in task).toBe(false)
     expect('skipVerification' in task).toBe(false)
     expect('verification' in execution).toBe(false)
 
-    // When the Host commits anything at all
     ledger.applyRequest('move-legacy', { kind: 'move', taskId: 'legacy', status: 'backlog' })
 
-    // Then the persisted document is still v7 and carries no retired field back
     const onDisk = readDocument(dir)
     expect(onDisk.schemaVersion).toBe(TASK_BOARD_SCHEMA_VERSION)
     const stored = (onDisk.tasks as Record<string, unknown>[])[0]
@@ -197,8 +177,6 @@ describe('a ledger carrying the retired execution options', () => {
       expect(ledger.getTask('legacy')?.executions.at(-1)?.sessionId).toBe('session-new')
     })
 
-    // And it ran one plain turn: the only command is the pinned permission, the
-    // goal phase was never read, and the execution records no acceptance block
     expect(dispatched).toEqual(['/permission read-only'])
     expect(methods).not.toContain('session/projections')
     expect(methods.filter(method => method === 'session/prompt')).toHaveLength(1)

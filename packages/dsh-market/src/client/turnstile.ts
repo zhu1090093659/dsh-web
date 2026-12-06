@@ -1,4 +1,3 @@
-/** Turnstile token relay hosted on the market origin. */
 
 const MARKET_ORIGIN = 'https://dsh-market.com'
 const CHALLENGE_URL = MARKET_ORIGIN + '/api/turnstile/challenge'
@@ -8,7 +7,6 @@ let frame: HTMLIFrameElement | null = null
 let ready: Promise<HTMLIFrameElement> | null = null
 let chain: Promise<void> = Promise.resolve()
 
-/** Create a UUID v4 even when randomUUID is unavailable on an HTTP LAN origin. */
 export function turnstileRequestId(source: Pick<Crypto, 'getRandomValues'> & Partial<Pick<Crypto, 'randomUUID'>> = crypto): string {
   if (typeof source.randomUUID === 'function') return source.randomUUID()
   const bytes = source.getRandomValues(new Uint8Array(16))
@@ -66,9 +64,7 @@ async function requestOne(action: string): Promise<string> {
   })
 }
 
-/** Turnstile action for Workshop likes. */
 export const TURNSTILE_ACTION_LIKE = 'market-like'
-/** Turnstile action for Workshop install events. */
 export const TURNSTILE_ACTION_INSTALL = 'market-install'
 
 /** Serialize challenges because one invisible widget can execute only once at a time. */

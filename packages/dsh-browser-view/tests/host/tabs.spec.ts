@@ -1,16 +1,9 @@
-/**
- * Tab instrumentation tests: the console ring, the network table, and the
- * screencast handshake. All of it runs over the fake transport, so no browser
- * is involved and every assertion is about what the host recorded.
- */
-
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_JPEG_QUALITY, DEFAULT_VIEWPORT, EVENT_RING_SIZE } from '../../src/core/protocol.ts'
 import { planScreenshot } from '../../src/core/screenshot.ts'
 import { TabManager, pushBounded, type ScreencastFrame } from '../../src/core/tabs.ts'
 import { FakeTransport } from '../helpers/fake-cdp.ts'
 
-/** One manager with a freshly created tab. */
 async function openManager(options: { clock?: () => number } = {}) {
   const transport = new FakeTransport()
   transport.responses.set('Target.createTarget', { targetId: 'tab-1' })

@@ -146,7 +146,6 @@ describe('task-board alpha.4 slot integrations', () => {
     const findBrowse = () => [...view.host.querySelectorAll('button')].find(btn => /Browse|浏览/.test(btn.textContent ?? ''))
     expect(findBrowse()).toBeUndefined()
 
-    // When rendering with directory.browser.dialog and clicking Browse
     const listDirectory = vi.fn(async () => ({ path: '/srv', crumbs: [], entries: [], truncated: false }))
     const renderFactorySlot = vi.fn((name: string, props: Record<string, unknown>) => {
       expect(name).toBe('directory.browser.dialog')

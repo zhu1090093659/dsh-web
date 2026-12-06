@@ -1,44 +1,20 @@
 /**
- * One-shot model analysis of a GitHub issue, for the card's execution prompt.
- *
- * The analysis is a SECTION of the prompt, never the whole prompt: the
- * repository workflow stays templated and the issue body is always appended
- * verbatim (see ../core/prompt.ts). The model therefore only answers four
- * structured fields — goal, steps, acceptance criteria, and whether a code
- * change is needed — which the template renders under an explicit
- * "model-generated, unreviewed" banner.
- *
- * The issue text reaches the model as delimited data inside the user message,
- * and the reply is untrusted: code fences are stripped, the first JSON object
- * wins, and every field is re-bounded by the same normalizer a stored payload
- * goes through. An unusable reply is a typed failure, not an empty analysis.
- *
- * The call dispatches through the registration-bound `prepareCall` path the
- * official agent loop uses, falling back to the public `llm.stream` only for
- * a runtime that exposes no `prepareCall` (the public method is a mutable
- * instance property a provider plugin may legitimately replace).
- *
- * @module dsh-task-board-github/host/analysis
+ * Treat issue text and model replies as untrusted data; prefer the registration-bound call path and bound every field.
  */
 import { createUserMessage, type GenerateOptions, type LlmRuntime, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { normalizeIssueAnalysis, type IssueAnalysis, type IssuePromptSource } from '../core/prompt.ts'
 
-/** How long one analysis may take before the provider gives up on the model. */
 export const ISSUE_ANALYSIS_TIMEOUT_MS = 90_000
 
-/** Largest issue body (characters) one analysis sends; longer bodies are cut. */
 export const ISSUE_ANALYSIS_MAX_BODY = 16_000
 
-/** A qualified model route. */
 export interface AnalysisRoute {
   provider: string
   model: string
 }
 
-/** Typed analysis failures; the message is what the card shows. */
 export type IssueAnalysisFailureCode = 'no-model' | 'model-error' | 'parse-failed' | 'timeout' | 'aborted'
 
-/** One analysis failure with a stable code. */
 export class IssueAnalysisError extends Error {
   constructor(readonly code: IssueAnalysisFailureCode, message: string) {
     super(message)
@@ -46,7 +22,6 @@ export class IssueAnalysisError extends Error {
   }
 }
 
-/** Writes one analysis of one issue. */
 export interface IssueAnalyzer {
   analyze(source: IssuePromptSource, route: AnalysisRoute, signal?: AbortSignal): Promise<IssueAnalysis>
 }
@@ -66,7 +41,6 @@ const SYSTEM_PROMPT = [
   'Write every string in the language the issue is written in.',
 ].join('\n')
 
-/** Split a qualified `provider/model` route. */
 export function splitModelRoute(qualified: string | undefined): AnalysisRoute | undefined {
   const raw = qualified?.trim() ?? ''
   const slash = raw.indexOf('/')
@@ -76,14 +50,12 @@ export function splitModelRoute(qualified: string | undefined): AnalysisRoute | 
   return provider === '' || model === '' ? undefined : { provider, model }
 }
 
-/** The user message: issue facts as delimited data. */
 export function analysisUserText(source: IssuePromptSource): string {
   const body = source.body.trim()
   const clipped = body.length <= ISSUE_ANALYSIS_MAX_BODY
     ? body
     : body.slice(0, ISSUE_ANALYSIS_MAX_BODY) + '\n[truncated]'
-  // The closing tag inside issue text is defused so the data block cannot be
-  // ended early by the text it carries.
+    // Defuse the closing tag so issue text cannot end its data block early.
   const safe = (text: string): string => text.replaceAll('</issue>', '</ issue>')
   return [
     `Repository: ${source.owner}/${source.repository}`,
@@ -97,12 +69,6 @@ export function analysisUserText(source: IssuePromptSource): string {
   ].join('\n')
 }
 
-/**
- * Read an analysis out of a model reply. Fences and surrounding prose are
- * tolerated; anything unusable returns undefined.
- * @param reply - raw model text.
- * @returns the bounded analysis, or undefined.
- */
 export function extractAnalysisReply(reply: string): IssueAnalysis | undefined {
   const withoutFences = reply.replace(/```[a-zA-Z]*\s*/g, '')
   const start = withoutFences.indexOf('{')
@@ -115,10 +81,8 @@ export function extractAnalysisReply(reply: string): IssueAnalysis | undefined {
   }
 }
 
-/** The runtime shape this dispatch looks for beyond the public interface. */
 type PreparedRuntime = LlmRuntime & { prepareCall?: LlmRuntime['prepareCall'] }
 
-/** Open one stream on the registration-bound path, or the public one as a fallback. */
 async function openStream(
   llm: LlmRuntime,
   route: AnalysisRoute,
@@ -132,13 +96,7 @@ async function openStream(
   return prepared.stream({ ...prepared.config, ...request })
 }
 
-/**
- * Build the analyzer over the host's optional `llm` service, resolved per call
- * so a model service that activates later is still found.
- * @param resolveLlm - lazy lookup of the llm service.
- * @param timeoutMs - per-call budget.
- * @returns the analyzer.
- */
+/** Resolve the optional model service per call so a later activation is still discovered. */
 export function createLlmIssueAnalyzer(
   resolveLlm: () => LlmRuntime | undefined,
   timeoutMs: number = ISSUE_ANALYSIS_TIMEOUT_MS,

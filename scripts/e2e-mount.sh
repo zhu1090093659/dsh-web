@@ -55,7 +55,6 @@ die()  { printf '\033[31m[e2e-mount]\033[0m %s\n' "$*" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || die "未找到 node（DSH 运行需要 Node.js >= 20）"
 command -v pnpm >/dev/null 2>&1 || die "未找到 pnpm（dsh plugin 转发给 pnpm）"
 
-# dsh CLI 解析：PATH 上的 dsh 优先，否则 npx 拉官方包
 if ! command -v "$DSH_CMD" >/dev/null 2>&1; then
   if command -v npx >/dev/null 2>&1; then
     say "PATH 上无 ${DSH_CMD}，回退 npx -y --package @deepseek-ai/dsh"
@@ -67,7 +66,6 @@ fi
 
 [ -f "$WEB_UI_ALL_DIR/package.json" ] || die "聚合包目录不存在：$WEB_UI_ALL_DIR"
 
-# scratch home（每次全新，绝不触碰真实 ~/.dsh）
 OWNED_SCRATCH=""
 if [ -n "${DSH_HOME_BASE:-}" ]; then
   # 调用方给根目录时先挡住真实 home：该值下面会被当作 scratch 使用与清理。
@@ -109,16 +107,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 步骤 1：打包聚合包（workspace:* 被 pnpm pack 改写为真实版本号）
 say "打包聚合包：pnpm pack（${WEB_UI_ALL_DIR}）..."
 TARBALL="$(cd "$WEB_UI_ALL_DIR" && pnpm pack --silent 2>/dev/null | tail -1)"
 TARBALL="$(cd "$WEB_UI_ALL_DIR" && pwd)/$TARBALL"
 [ -f "$TARBALL" ] || die "pnpm pack 未产出 tarball（${WEB_UI_ALL_DIR}）"
 say "tarball: $TARBALL"
 
-# 步骤 1b：解析聚合包 tarball 依赖（scripts/e2e-mount-rewrite）。auto 模式
-# 只把 npm 上尚未发布的 @linxin666/* 依赖改写为仓库 workspace 打包的 file:
-# tarball（发布窗口治理）；FAMILY_TGZS_DIR 为手工全覆盖，优先级高于 auto 模式。
 if [ -n "$FAMILY_TGZS_DIR" ]; then
   [ -d "$FAMILY_TGZS_DIR" ] || die "FAMILY_TGZS_DIR 不存在：$FAMILY_TGZS_DIR"
 fi
@@ -175,12 +169,10 @@ minimumReleaseAgeExclude:
   - '@linxin666/*'
 EOF
 
-# 步骤 3：官方 CLI 安装 tarball + bundle 协调（真实挂载路径）
 TARBALL_URL="$(node -e 'const { pathToFileURL } = require("node:url"); console.log(pathToFileURL(process.argv[1]).href)' "$TARBALL")"
 say "执行 dsh plugin --profile web add $TARBALL_URL ..."
 $DSH_CMD plugin --profile web add "$TARBALL_URL"
 
-# 步骤 4：校验挂载生效（dsh.profile.bundles 含聚合包）
 if ! node -e '
   const fs = require("fs");
   const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -193,7 +185,6 @@ if ! node -e '
 fi
 say "挂载已注册：dsh.profile.bundles 包含 @linxin666/dsh-web-all"
 
-# 步骤 5：启动 dsh web（--port 0 = OS 分配；keyless 可起）
 say "启动 dsh web（port=${PORT}）..."
 $DSH_CMD web --port "$PORT" > "$WEB_LOG" 2>&1 &
 SERVER_PID=$!
@@ -217,7 +208,6 @@ done
 [ -n "$URL" ] || { echo "=== 150s 内未等到 dsh web 就绪，日志尾部 ===" >&2; tail -40 "$WEB_LOG" >&2 || true; exit 1; }
 say "dsh web 就绪：${URL}（pid ${SERVER_PID}）"
 
-# 步骤 6：运行无头渲染 lane
 say "运行 Playwright 无头渲染 lane..."
 DSH_E2E_URL="$URL" DSH_E2E_WORKSPACE="$WORKSPACE_DIR" \
   pnpm exec playwright test

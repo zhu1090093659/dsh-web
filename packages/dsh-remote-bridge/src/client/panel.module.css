@@ -1,15 +1,5 @@
-/* Protocol v1 pairing panel: the sidebar-foot seat plus the QR modal card.
-   Colour comes only from the theme's semantic aliases. Geometry, spacing and
-   type resolve through the scale below, so no element carries a one-off literal
-   (KFL R4 centralizes the value; A3 keeps one spacing rhythm; H5 holds the view
-   to three type sizes: 15 title / 13 body / 12 status). */
 
-/* ── One geometry scale for the seat and the card ──
-
-   Four spacing tiers, one type tier per hierarchy level, the symbol's fixed
-   module, and the two hit areas. The rule below repeats the selector for each
-   root that needs the scale: the seat and the card are siblings in different
-   trees, so custom properties cannot be inherited from one shared ancestor. */
+/* Repeat the scale on both roots because the seat and card are siblings in different trees. */
 .panel,
 .trigger,
 .dialog {
@@ -31,15 +21,12 @@
   --pair-width: 460px;
   --pair-faded: 0.35;
   --pair-focus-offset: 2px;
-  /* The live status row's whole box: one text line, its gap and the bar. The
-     expired sentence occupies the same box, so the flip moves nothing. */
+  /* Give countdown and expiry states one box so the transition moves nothing. */
   --pair-status: calc(var(--pair-state-line) + var(--pair-space-1) + var(--pair-bar));
-  /* The address line's reserved box: the located line and the missing-address
-     warning each fill it, so neither the hint nor the action row below moves. */
+  /* Reserve one box for both address states so the hint and actions do not move. */
   --pair-address: calc(var(--pair-text-line) * 2);
 }
 
-/* ── Sidebar foot seat ── */
 
 .trigger {
   position: relative;
@@ -55,15 +42,11 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
-  /* Rail stack: the trigger leads the seat, which is where a centered 36px
-     column reads best. The wide seat places it on the trailing edge instead —
-     see the wide rule below. */
   order: -1;
   transition: background-color var(--ds-transition-duration) ease, color var(--ds-transition-duration) ease;
 }
 
-/* The 36px visual keeps its size; the negative inset grows the pointer and
-   touch target to var(--pair-hit) without touching the seat's geometry (I3). */
+/* Grow only the hit target so the seat geometry stays unchanged. */
 .trigger::after {
   content: '';
   position: absolute;
@@ -80,50 +63,26 @@
   background: var(--dsw-alias-interactive-bg-active);
 }
 
-/* The seat is the one control this package still draws itself (see icons.tsx for
-   the QR exception): the official Button has no circular seat variant, and the
-   seat's geometry belongs to the shell's footer row. Its states therefore read
-   the very slots the library's ghost variant reads — hover, active and the
-   family's declared focus ring — so the two never diverge in behaviour. */
+/* The official Button has no circular seat variant, so this control mirrors its state tokens. */
 .trigger:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: var(--pair-focus-offset);
 }
 
-/* Wide seat: the shell lays `sidebar.footer.action` out as a left-aligned row, so
-   a position in flow alone leaves this trigger at the row's leading edge. Ordering
-   it last and handing it the free space in front puts it on the trailing edge,
-   beside the seat's other occupants rather than ahead of them. Both halves are
-   needed: order alone would only place it next to the previous occupant. The
-   margin is scoped to the wide layout because the rail stacks the seat into a
-   centered column, where an auto inline margin would pull the icon off that
-   column's axis. */
+/* Order and auto margin together place the trigger at the wide seat's trailing edge without affecting rail layout. */
 .trigger[data-wide='wide'] {
   order: 1;
   margin-inline-start: auto;
 }
 
-/* ── Rail seat geometry (official-shell compatibility) ──
-
-   The shell renders `sidebar.footer.action` as a centered horizontal row, so
-   this trigger is the third occupant of a seat the 56px rail cannot widen. In
-   rail mode stack the seat vertically, keeping every occupant in the 36px
-   column the shell uses elsewhere. The selector carries no class names (they
-   stay global under CSS Modules) and matches only a seat that actually holds
-   this trigger. The gap keeps a fallback literal because this rule targets the
-   seat element itself, which is outside this plugin's token scope. */
+/* Stack the rail seat in its 36px column; the selector stays global because CSS Modules scope class names. */
 [class*='footerActions']:has([data-dsh-plugin='remote-bridge'][data-wide='rail']) {
   flex-direction: column;
   align-items: center;
   gap: var(--pair-space-1, 4px);
 }
 
-/* ── The headless card the official Modal renders ──
-
-   The library owns the overlay, the mask, the radius, the elevation and the
-   card's own fade-in; this class only sizes the card for the 184px symbol and
-   pads it. Both declarations repeat the class so they win over the library's
-   own .dialog rule whichever order the two stylesheets are injected in. */
+/* Repeat the class to win over the library dialog rule regardless of stylesheet order. */
 .dialog.dialog {
   width: min(var(--pair-width), 100%);
   max-height: 100%;
@@ -131,7 +90,6 @@
   overflow: auto;
 }
 
-/* ── Panel ── */
 
 .panel {
   display: flex;
@@ -143,45 +101,23 @@
   color: var(--dsw-alias-label-primary);
   font-size: var(--pair-text-size);
   line-height: var(--pair-text-line);
-  /* The leave leg's second shape: a fade that needs no keyframe name. It is
-     what the reduced-motion path runs, and what a browser that cannot report
-     the dialog's keyframe name falls back to. */
+  /* This fade is the fallback when the scoped dialog keyframe name is unavailable. */
   transition: opacity var(--ds-transition-duration) var(--ds-ease-in-out);
 }
 
-/* ── Leave leg (M1/M2) ──
-
-   The library animates the card in with its own opacity-only `modalEnter` and
-   returns null the instant `open` goes false, so the exit is this plugin's: the
-   panel stays mounted and plays that same keyframe backwards — same name, same
-   duration, same curve, direction reversed — which is the enter path read in the
-   opposite direction. `--pair-exit-name` carries that name because the bundler
-   scopes the library's keyframes, so the name cannot be written here; PairPanel
-   reads it off the mounted dialog when closing starts and clears it on reopen.
-   With no name the declaration resolves to `none` and the card falls back to the
-   transition on .panel, which is also what reduced motion runs.
-
-   Known limitation, recorded rather than hidden: the mask's own fade-in belongs
-   to the library's .mask::after and its name is scoped the same way, so the
-   overlay behind this reverse fade cannot be reversed and clears with the node.
-   Reusing a scoped keyframe from outside the library's stylesheet is not
-   possible, and duplicating the mask to animate it would fork the primitive. */
+/* Reuse the library's scoped enter keyframe in reverse; the mask cannot be reversed without forking the primitive. */
 .panel[data-closing] {
   opacity: 0;
   animation: var(--pair-exit-name, none) var(--ds-transition-duration) var(--ds-ease-in-out) reverse both;
 }
 
-/* Reduced motion (M5): the library drops its own animation, so the leave leg
-   keeps the lifecycle with one short opacity fade instead of no motion at all.
-   No travel, no size change, no focus move: the layout is identical to the
-   settled state while the fade runs, and the dialog stays mounted until it ends. */
+/* Reduced motion keeps a short opacity fade with no layout or focus movement. */
 @media (prefers-reduced-motion: reduce) {
   .panel[data-closing] {
     animation: none;
   }
 }
 
-/* ── Header ── */
 
 .header {
   display: flex;
@@ -208,8 +144,7 @@
   line-height: var(--pair-text-line);
 }
 
-/* Official ghost/sm control: the library owns hover, focus and disabled, and
-   the negative inset below restores the 44px target around its 28px box (I3). */
+/* The negative inset restores the 44px target around the library's 28px control. */
 .close {
   position: relative;
   flex: none;
@@ -225,7 +160,6 @@
   border-radius: 50%;
 }
 
-/* ── Body ── */
 
 .body {
   display: flex;
@@ -233,11 +167,7 @@
   gap: var(--pair-space-2);
 }
 
-/* ── QR card ──
-
-   The symbol's box is a fixed module, so the card the read leaves behind and
-   the card the code arrives in are the same height (A4), and the status row's
-   height is fixed too: the countdown and the expiry sentence share one box. */
+/* Fixed symbol and status heights keep every code state the same size. */
 .qrCard {
   display: flex;
   flex-direction: column;
@@ -249,9 +179,7 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-/* No background of its own: QRCodeSVG paints its full-size white quiet zone
-   itself, so the symbol keeps scanner contrast in either theme and this box
-   adds no literal colour. */
+/* QRCodeSVG paints its own white quiet zone to preserve scanner contrast. */
 .qrSlot {
   display: flex;
   align-items: center;
@@ -260,8 +188,7 @@
   height: var(--pair-qr);
 }
 
-/* An expired code stops looking scannable without moving or resizing: the
-   symbol keeps its box and only loses contrast. */
+/* Expiry changes contrast only so the symbol neither moves nor resizes. */
 .qrSlot[data-expired] {
   opacity: var(--pair-faded);
 }
@@ -310,7 +237,6 @@
   transition: width var(--ds-transition-duration) linear;
 }
 
-/* ── Supporting group under the card ── */
 
 .address {
   display: flex;
@@ -322,9 +248,7 @@
   line-height: var(--pair-text-line);
 }
 
-/* The warn state slot is the shell's own text colour for a warning line; there
-   is no label-warning alias in the theme, and inventing one here would put a
-   literal hue outside the declared palette. */
+/* The theme has no warning-label alias; reuse the shell warning text color instead of adding a literal hue. */
 .address[data-tone='warning'] {
   color: var(--dsw-alias-state-warn-primary);
 }
@@ -336,19 +260,7 @@
   line-height: var(--pair-text-line);
 }
 
-/* ── Beta community invite ──
-
-   The body's closing line in every state, and the card's only outbound
-   destination while the app is in testing. It sits in the supporting tier the
-   subtitle already uses and borrows its type from the same token, so the view
-   keeps three sizes; the hue is the secondary label slot rather than the
-   tertiary hint slot above it, because this line is the one interactive string
-   on the card and the tertiary slot does not clear the text contrast floor on
-   the light surface. Underlining it is deliberate: the affordance must not be
-   carried by colour alone, and the whole sentence is the target, so the
-   element is sized to its text instead of filling the row (A6 keeps no empty
-   stretch of card clickable). Hover and focus return the two slots the seat
-   trigger already uses, so one family of states reads the same everywhere. */
+/* Use the secondary label color and underline so the only interactive line clears contrast without relying on color alone. */
 .invite {
   align-self: flex-start;
   margin: 0;
@@ -368,7 +280,6 @@
   outline-offset: var(--pair-focus-offset);
 }
 
-/* ── Refusals ── */
 
 .notice {
   display: flex;
@@ -404,7 +315,6 @@
   line-height: var(--pair-text-line);
 }
 
-/* ── Action row ── */
 
 .actions {
   display: flex;
@@ -413,9 +323,7 @@
   gap: var(--pair-space-2);
 }
 
-/* The copy control's three labels share one grid cell, so the button keeps one
-   width and the row keeps its gaps while the label changes (A4/M3). Only the
-   active label is exposed to assistive technology. */
+/* Stack all labels in one grid cell so label changes preserve button width. */
 .labels {
   display: grid;
 }
@@ -428,11 +336,7 @@
   visibility: hidden;
 }
 
-/* The copy outcome as a live region. The label swap above confirms the result
-   on screen, but a control's name is spoken when focus lands on it, so the
-   change itself can pass unheard; this region says it instead. It takes no part
-   in the row: out of flow, no box, clipped away, with no type, colour or length
-   of its own, so the action row keeps the geometry it had. */
+/* Announce the copy result separately because a focused control's changing name may go unheard. */
 .announce {
   position: absolute;
   width: 0;
@@ -443,7 +347,6 @@
   clip-path: inset(0);
 }
 
-/* ── Official Remote Connection settings extension card ── */
 
 .extensionCard {
   display: flex;

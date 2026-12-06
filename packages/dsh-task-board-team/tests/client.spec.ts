@@ -1,11 +1,3 @@
-/**
- * The browser half: dictionaries, the published-summary store and the seat
- * registration lifecycle.
- *
- * The seats are driven through a fake slot registry and a fake board client face
- * because that is exactly the boundary the provider is written against; nothing
- * here reaches the network, and no module is patched.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { TaskBoardClientFace, TaskBoardClientMirror, TaskBoardExtensionActionRequest } from '../src/core/contract.ts'
 import { zh, en, setRuntimeTranslate } from '../src/client/locales.ts'
@@ -22,7 +14,6 @@ import { installTeamClientHalf } from '../src/client/team/extension.ts'
 import { apply } from '../src/client/index.ts'
 import type { TaskRecord } from '../src/core/task-record.ts'
 
-/** The one card these specs render. */
 const CARD: TaskRecord = {
   id: 'card-1',
   title: 'Mirror',
@@ -46,7 +37,6 @@ const CARD: TaskRecord = {
   },
 }
 
-/** One published summary the fake board serves. */
 function publishedPayload(): Record<string, unknown> {
   return {
     connection: { state: 'online', hostId: 'host_1', reconnects: 0 },
@@ -129,9 +119,9 @@ describe('published summary', () => {
   it('member sees a non-summary payload ignored', () => {
     // Given a payload that is not a summary at all
     // When it is read and then cleared
+    // When it is read and then cleared
     acceptPublishedSummaries({ 'task-board-team': 'not a summary' })
 
-    // Then the store stays empty instead of rendering nonsense
     expect(getSummary()).toBeUndefined()
   })
 
@@ -159,7 +149,6 @@ describe('published summary', () => {
 })
 
 describe('seat registration', () => {
-  /** A minimal slot registry and cordis-like client context. */
   function makeClient(mirror: { enabled: boolean; extensions: Record<string, unknown> }): {
     ctx: unknown
     registered: string[]
@@ -247,7 +236,6 @@ describe('seat registration', () => {
     })
 
     // Then only the configuration block is registered, because it is where the
-    // switch is turned back on
     expect(client.registered).toEqual(['task-board.settings.section'])
   })
 
@@ -270,11 +258,7 @@ describe('seat registration', () => {
 })
 
 describe('boot tolerance', () => {
-  /**
-   * A shell context with the inject contract the Web UI enforces: a service read
-   * the plugin never declared throws, and `ctx.get` is the only way to probe it.
-   * @returns the context and the seat names it registered.
-   */
+  /** Model the shell's inject contract: undeclared property reads throw, while ctx.get probes safely. */
   function makeInjectStrictClient(): { ctx: unknown; registered: string[] } {
     const registered: string[] = []
     const slots = {
@@ -315,8 +299,6 @@ describe('boot tolerance', () => {
     // When the entry applies and the board never publishes its service
     // Then applying does not throw, so the web shell can finish its boot
     expect(() => apply(client.ctx as never)).not.toThrow()
-    // And the one seat that needs no board service is registered through the
-    // probed registry instead of a property read the shell would reject
     expect(client.registered).toEqual(['task-board.settings.section'])
   })
 })

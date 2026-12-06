@@ -1,8 +1,3 @@
-/**
- * How a card's attachments reach its execution: the image parts of the prompt,
- * the readable paths of its files, and the preflight that refuses a route
- * which cannot read an image at all.
- */
 import { mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,10 +18,7 @@ type GatewayRequest = {
 const NOW = new Date(2026, 7, 16, 10, 0, 30).getTime()
 const roots: string[] = []
 
-/**
- * A readable file on this host: the execution only injects a path the agent
- * can actually open, so the fixture is a real file.
- */
+// The fixture must be a real file because execution only injects paths the agent can open.
 function readableFile(name: string): string {
   const root = mkdtempSync(join(tmpdir(), 'dsh-task-board-attachment-'))
   roots.push(root)
@@ -42,16 +34,10 @@ afterEach(() => {
   }
 })
 
-/** One prompt the runner queued, with its content parts. */
 interface PromptCall {
   content: Array<Record<string, unknown>>
 }
 
-/**
- * An attachment storage whose objects are already known: one image and one
- * file. The file path is what the execution injects, so the fake can withhold
- * it to model a deployment that serves no host-file-backed objects.
- */
 function fakeStore(options: { filePath?: string | undefined; maxImagesPerMessage?: number; maxMessageImageBytes?: number } = {}) {
   const imageBytes = new Uint8Array([1, 2, 3])
   const fileBytes = new Uint8Array([4, 5, 6])
@@ -94,7 +80,6 @@ function fakeStore(options: { filePath?: string | undefined; maxImagesPerMessage
   return { store, imageBytes, fileBytes }
 }
 
-/** The image attachment of the fake storage. */
 function imageAttachment(overrides: Partial<TaskAttachment> = {}): TaskAttachment {
   return {
     kind: 'image',
@@ -109,7 +94,6 @@ function imageAttachment(overrides: Partial<TaskAttachment> = {}): TaskAttachmen
   }
 }
 
-/** The file attachment of the fake storage. */
 function fileAttachment(): TaskAttachment {
   return {
     kind: 'file',
@@ -121,7 +105,6 @@ function fileAttachment(): TaskAttachment {
   }
 }
 
-/** A card that carries the given attachments. */
 function cardWith(attachments: TaskAttachment[], extra: Partial<TaskRecord> = {}): TaskRecord {
   return {
     ...createTask({ title: 'Run me', description: '', prompt: 'do the work' }, NOW, 'task-a'),
@@ -131,7 +114,6 @@ function cardWith(attachments: TaskAttachment[], extra: Partial<TaskRecord> = {}
   }
 }
 
-/** A gateway that records the prompts the runner queues. */
 function recordingGateway(options: { modelSelection?: { provider: string; model: string } } = {}) {
   const prompts: PromptCall[] = []
   const gateway = {
@@ -155,7 +137,6 @@ function recordingGateway(options: { modelSelection?: { provider: string; model:
   return { gateway, prompts }
 }
 
-/** The workspace registry the runner resolves a pinned workspace against. */
 function workspaceRegistry() {
   return { list: vi.fn(() => [{ id: 'workspace-a' } as unknown as Workspace]) }
 }
@@ -192,7 +173,6 @@ describe('the attachments of an execution', () => {
     const text = String(prompts[0].content[0].text)
     expect(text).toContain(path)
     expect(text).toContain('notes.txt')
-    // And the section is not folded into the handover preamble
     expect(text).not.toContain('交接包引用')
   })
 

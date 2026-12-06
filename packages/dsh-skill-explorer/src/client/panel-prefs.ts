@@ -17,15 +17,8 @@
 
 import type { SkillMark, SkillStatus } from './skill-filter.ts'
 
-/** The localStorage key holding the whole preference document. */
 export const LIST_VIEW_STORAGE_KEY = 'dsh-skill-explorer:list-view:v1'
 
-/**
- * Source groups opened on first use. These are the roots the user is actively
- * working with (project and user skills); the global and machine-level
- * sources — system bundled, custom directories, runtime registrations — start
- * collapsed so a wide catalog does not paint every row at once.
- */
 export const DEFAULT_EXPANDED_LEVELS: readonly string[] = [
   'project-dsh',
   'project-agents',
@@ -33,40 +26,30 @@ export const DEFAULT_EXPANDED_LEVELS: readonly string[] = [
   'user-agents',
 ]
 
-/** Per-group collapse decisions: true while a group is collapsed. */
 export type CollapseState = Readonly<Record<string, boolean>>
 
-/** The persisted list-view preferences. */
 export interface ListViewPrefs {
-  /** Source group keys the user narrowed to; empty means every group. */
   levels: string[]
-  /** Enabled/disabled facet. */
   status: SkillStatus
-  /** Marks the user narrowed to; empty means every row. */
   marks: SkillMark[]
-  /** Per-group collapse decisions, keyed by source group key. */
   collapsed: CollapseState
 }
 
-/** The storage surface this module needs (localStorage satisfies it). */
 export interface StorageLike {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
 }
 
-/** Bounds on the persisted document, so a hostile or buggy write stays small. */
 const MAX_LIST_ENTRIES = 64
 const MAX_STORAGE_BYTES = 8 * 1024
 
 const STATUSES: readonly SkillStatus[] = ['all', 'enabled', 'disabled']
 const MARKS: readonly SkillMark[] = ['linked', 'provider-file', 'no-file']
 
-/** The preferences a browser with no stored document uses. */
 export function defaultListPrefs(): ListViewPrefs {
   return { levels: [], status: 'all', marks: [], collapsed: {} }
 }
 
-/** Read a bounded string array, dropping anything that is not a string. */
 function stringList(value: unknown, allowed?: readonly string[]): string[] {
   if (!Array.isArray(value)) return []
   const out: string[] = []
@@ -80,7 +63,6 @@ function stringList(value: unknown, allowed?: readonly string[]): string[] {
   return out
 }
 
-/** Read the collapse map, keeping boolean decisions only. */
 function collapseMap(value: unknown): CollapseState {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   const out: Record<string, boolean> = {}
@@ -148,24 +130,11 @@ export function saveListPrefs(storage: StorageLike | undefined, prefs: ListViewP
   }
 }
 
-/**
- * Whether a source group is open, given the user's recorded decisions.
- * @param key - the group's source key.
- * @param collapsed - recorded per-group decisions.
- * @returns whether the group's rows are visible.
- */
 export function isGroupExpanded(key: string, collapsed: CollapseState): boolean {
   const recorded = collapsed[key]
   return recorded === undefined ? DEFAULT_EXPANDED_LEVELS.includes(key) : !recorded
 }
 
-/**
- * Flip one group's collapse decision, recording it explicitly so the choice
- * survives a remount and later default changes cannot silently reopen it.
- * @param key - the group's source key.
- * @param collapsed - current recorded decisions.
- * @returns a new decision map with this group flipped.
- */
 export function toggleGroupCollapsed(key: string, collapsed: CollapseState): CollapseState {
   return { ...collapsed, [key]: isGroupExpanded(key, collapsed) }
 }

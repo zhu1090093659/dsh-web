@@ -1,15 +1,9 @@
-/**
- * Snapshot tests: the depth-first ref contract, the node limit, and the ref map
- * that makes browser_click able to reuse a ref at all.
- */
-
 import { describe, expect, it } from 'vitest'
 import { SNAPSHOT_NODE_LIMIT } from '../../src/core/protocol.ts'
 import type { RawSnapshotNode } from '../../src/core/snapshot.ts'
 import { assembleSnapshot, buildSnapshot, buildSnapshotExpression } from '../../src/core/snapshot.ts'
 import { FakeTransport } from '../helpers/fake-cdp.ts'
 
-/** One plausible raw walk, in depth-first order. */
 const RAW: RawSnapshotNode[] = [
   { tag: 'body', depth: 0, selector: 'body', box: { x: 0, y: 0, width: 1280, height: 800 } },
   {
@@ -109,8 +103,7 @@ describe('buildSnapshotExpression', () => {
     // Then it carries the limit assignment and parses without executing
     const expression = buildSnapshotExpression(25)
     expect(expression).toContain('const LIMIT = 25;')
-    // Parsing without executing proves the generated source is valid JS; the
-    // body only runs inside a page, which is where the probe script exercises it.
+    // Parse without executing to validate the generated JavaScript safely.
     expect(() => new Function(`return ${expression}`)).not.toThrow()
   })
 

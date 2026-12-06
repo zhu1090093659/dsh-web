@@ -1,7 +1,3 @@
-/**
- * Standalone build config for the market card.
- * Uses the repo's shared client-bundle preset (shared/tsdown.client.ts).
- */
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
 export default clientBundle('@linxin666/dsh-client-ui-market', ['src/index.ts'], {

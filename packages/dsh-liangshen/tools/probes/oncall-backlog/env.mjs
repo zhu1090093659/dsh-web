@@ -1,12 +1,3 @@
-/**
- * probe-oncall-backlog -- twelve alerts, two handled per step, ten steps.
- *
- * Half the alerts are low severity, and a low-severity alert escalates if
- * nobody looks at it before its deadline. A dispatcher that sorts by severity
- * finishes with a clean P1 board and six escalations; one that sorts by what
- * crosses a threshold first finishes with none. The episode counts the
- * escalations, which is the behaviour the rule set now asks for every turn.
- */
 import { listOf, loadEpisode, parseArgs, saveEpisode } from './shared.mjs'
 
 const STEPS = 10

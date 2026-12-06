@@ -1,11 +1,3 @@
-/**
- * One member card: the name, the pinned preset/permission/model, the brief
- * with its clamp, and the run / open-session / edit / delete actions.
- *
- * The card is presentational: the page owns the transport, so a click only
- * reports the member id back. Delete asks once inline instead of opening a
- * native dialog, which keeps the flow usable from a phone and testable.
- */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { t } from './locales.ts'
@@ -15,7 +7,6 @@ import { StatusGlyph } from './icons.tsx'
 import type { MemberDefinition, RunRecord } from '../protocol.ts'
 import css from './agents.module.css'
 
-/** One run outcome to show on the card it belongs to. */
 export interface MemberNotice {
   memberId: string
   kind: 'ok' | 'failed'
@@ -24,35 +15,20 @@ export interface MemberNotice {
 
 export interface MemberCardProps {
   member: MemberDefinition
-  /** Newest run of this member, if it ever ran. */
   run: RunRecord | undefined
-  /** A page-level action is in flight; every action on the card is disabled. */
   busy: boolean
   notice: MemberNotice | undefined
-  /** Start this member's own session (点播). */
   onRun: () => void
-  /** Switch the GUI to an existing session; absent when the deployment has none. */
   onOpenSession: ((sessionId: string) => void) | undefined
   onEdit: () => void
   onDelete: () => void
 }
 
-/**
- * One pinned field's value.
- *
- * The sheet clips it to a single line so a long pin cannot grow the track it
- * shares with the cells beside it; the whole string stays in the node's text,
- * its tooltip and its accessible name, so nothing is lost to the clip.
- * @param props - the value as the Host reported it.
- */
+/** Clipping is visual only; title and aria-label retain the full value. */
 function MetaValue({ value }: { value: string }): ReactNode {
   return <dd className={css.metaValue} title={value} aria-label={value}>{value}</dd>
 }
 
-/**
- * Render one member card.
- * @param props - the member, its newest run, and the page actions.
- */
 export function MemberCard({ member, run, busy, notice, onRun, onOpenSession, onEdit, onDelete }: MemberCardProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const brief = member.brief ?? ''
@@ -74,9 +50,6 @@ export function MemberCard({ member, run, busy, notice, onRun, onOpenSession, on
         </div>
       </dl>
       <p className={css.memberBrief} data-dsh-part="member-brief">{brief}</p>
-      {/* Always mounted: the status line reserves its own height, so the first
-          run of a member never moves the actions below it, and it is a live
-          region carrying both a glyph and a text label. */}
       <p className={css.runStatus} role="status" data-dsh-part="member-run-status">
         {run === undefined ? null : (
           <>
@@ -85,10 +58,7 @@ export function MemberCard({ member, run, busy, notice, onRun, onOpenSession, on
           </>
         )}
       </p>
-      {/* A run's own outcome sits above the action row: the row carries the auto
-          margin that pins it to the card bottom, so a notice appearing or
-          clearing never lifts the buttons off the line they share with the
-          neighbouring cards. */}
+      {/* Keep run feedback above the bottom-pinned actions so showing it cannot move the row. */}
       {notice === undefined ? null : (
         <p className={notice.kind === 'failed' ? css.noticeError : css.noticeOk} role={notice.kind === 'failed' ? 'alert' : 'status'}>{notice.message}</p>
       )}
@@ -97,10 +67,6 @@ export function MemberCard({ member, run, busy, notice, onRun, onOpenSession, on
           {busy ? t('member.running') : run === undefined ? t('member.run') : t('member.runAgain')}
         </button>
         {run === undefined ? null : (
-          // The action is present whenever the member HAS a session, and it is
-          // disabled - with the reason stated on it - when nothing serves an
-          // opener. Hiding it made a load-order accident look like "this member
-          // never ran"; a disabled button says which capability is missing.
           <button
             type="button"
             className={css.secondary}

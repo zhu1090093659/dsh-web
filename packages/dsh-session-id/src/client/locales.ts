@@ -1,10 +1,5 @@
-/**
- * Locale dictionaries for the session-id plugin. `zh` is the key-set source of
- * truth; `en` keeps a full key-for-key mirror (packages/AGENTS.md bilingual
- * rules). Registered through ctx.locale.register(NS, { zh, en }).
- */
+/** zh is the key source; en mirrors it exactly. */
 
-/** Simplified Chinese dictionary (key-set source of truth). */
 export const zh = {
   'entry.label': '会话 ID',
   'panel.title': '会话 ID',
@@ -24,10 +19,8 @@ export const zh = {
   'panel.time.days': '{n} 天前',
 }
 
-/** The session-id namespace key union. */
 export type SessionIdKey = keyof typeof zh
 
-/** English dictionary, key-for-key complete against zh. */
 export const en: Record<SessionIdKey, string> = {
   'entry.label': 'Session ID',
   'panel.title': 'Session IDs',

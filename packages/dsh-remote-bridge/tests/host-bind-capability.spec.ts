@@ -1,16 +1,10 @@
 /**
- * The bind capability probe (issue #1893). The managed LAN-bind block used to
- * pin `host: '0.0.0.0'`; since @deepseek-ai/dsh-host-webserver 0.2.1-rc.2 the
- * webserver Config schema rejects that literal, so the block is refused at
- * config validation and every later `dsh web` start fails. The probe asks the
- * installed schema instead of inferring from a version or a source string, and
- * every path it cannot read answers "no wildcard": a host this plugin cannot
- * interrogate must never make the block pin a literal that refuses to boot.
+ * Probe the installed schema: an unreadable host must answer "no wildcard" so
+ * the managed block cannot pin a value that prevents the next boot.
  */
 import { describe, expect, it } from 'vitest'
 import { bindAccepted, bindUrlHostOf, configSchemaOf, isLoopbackBind, isWildcardLiteral, probeWildcardBindSupport, wildcardBindSupported } from '../src/host/host-bind-capability.ts'
 
-/** A schema factory that accepts anything, counting its calls. */
 function acceptingSchema(): { factory: (value: unknown) => unknown; calls: number[] } {
   const calls: number[] = []
   return {
@@ -22,7 +16,6 @@ function acceptingSchema(): { factory: (value: unknown) => unknown; calls: numbe
   }
 }
 
-/** A schema factory that refuses a value, the way the webserver Config does. */
 function refusingSchema(): { factory: (value: unknown) => unknown; calls: number[] } {
   const calls: number[] = []
   return {
@@ -61,7 +54,6 @@ describe('probeWildcardBindSupport', () => {
 describe('configSchemaOf', () => {
   it('operator: the schema is found on any module shape the package publishes', () => {
     // Given the shapes the package may hand over: a named class export, a
-    // default export of the class, and a default export that is a namespace
     const Config = acceptingSchema().factory
     const WebServer = Object.assign(function WebServer() {}, { Config })
     // When the schema is looked up
@@ -73,7 +65,6 @@ describe('configSchemaOf', () => {
 
   it('operator: a module without a callable schema is unusable', () => {
     // Given a module that carries no Config, a non-callable Config, and a
-    // cyclic default chain
     // When the schema is looked up
     // Then no factory is returned, so the probe answers "no wildcard"
     expect(configSchemaOf({})).toBeUndefined()
@@ -90,7 +81,6 @@ describe('wildcardBindSupported', () => {
     // Given a schema that accepts the wildcard
     // When the capability is asked twice
     // Then the schema validated the probe value only once, which is what makes
-    // a per-process answer cheap enough to read on the boot path
     const schema = acceptingSchema()
     expect(wildcardBindSupported(schema.factory)).toBe(true)
     expect(wildcardBindSupported(schema.factory)).toBe(true)
@@ -109,21 +99,14 @@ describe('wildcardBindSupported', () => {
 
   it('operator: the installed webserver package decides by default', () => {
     // Given the package installed beside this one (0.2.1-rc.2 rejects the
-    // wildcard) and no injection
     // When the capability is asked with no argument
     // Then it answers from that package's own schema rather than assuming
     const installed = wildcardBindSupported()
     expect(typeof installed).toBe('boolean')
-    // The same answer on a second ask, memoized over the installed schema.
     expect(wildcardBindSupported()).toBe(installed)
   })
 })
 
-/**
- * A schema factory that classifies hosts the way the installed webserver does:
- * a concrete IPv4 literal that is not the wildcard is accepted, everything else
- * (a DNS name, a bare hostname, the wildcard, an empty value) is refused.
- */
 function literalOnlySchema(): { factory: (value: unknown) => unknown; calls: string[] } {
   const calls: string[] = []
   return {
@@ -153,7 +136,6 @@ describe('bindAccepted', () => {
     // Given the values an operator may pass to --host that are not literals
     // When each is validated
     // Then none is accepted, so the planner drops the flag instead of writing
-    // a block the next start refuses (issue #1893)
     const schema = literalOnlySchema()
     expect(bindAccepted('localhost', schema.factory)).toBe(false)
     expect(bindAccepted('example.com', schema.factory)).toBe(false)
@@ -173,7 +155,6 @@ describe('bindAccepted', () => {
 
   it('operator: an unusable schema shape answers false instead of throwing', () => {
     // Given the shapes a failed module read leaves behind (a non-callable
-    // value, and a factory that throws on every input)
     // When a literal is validated against them
     // Then the answer is false and nothing escapes the probe
     const notAFunction = 'not a function' as unknown as (value: unknown) => unknown
@@ -199,13 +180,10 @@ describe('bindAccepted', () => {
     // Given a permissive schema beside the installed package's own
     // When the same hostname is validated through each
     // Then the answer follows the schema that was asked, so the test seam
-    // never leaks into the boot path's answer
     const permissive = acceptingSchema()
     expect(bindAccepted('example.com', permissive.factory)).toBe(true)
     const installed = bindAccepted('127.0.0.1')
     expect(typeof installed).toBe('boolean')
-    // A literal is what the installed schema binds on every version this
-    // plugin supports, so the boot path's own answer is true.
     expect(installed).toBe(true)
   })
 })
@@ -215,7 +193,6 @@ describe('isWildcardLiteral', () => {
     // Given the literals a CLI --host or a managed block may carry
     // When each is classified
     // Then only the unspecified-address forms count, so a concrete address is
-    // never mistaken for the wildcard that must not be echoed back
     expect(isWildcardLiteral('0.0.0.0')).toBe(true)
     expect(isWildcardLiteral('::')).toBe(true)
     expect(isWildcardLiteral('::ffff:0.0.0.0')).toBe(true)
@@ -230,7 +207,6 @@ describe('isLoopbackBind', () => {
     // Given the loopback literals, the localhost token and an absent bind
     // When each is classified
     // Then all of them are machine-local, so the LAN advertising path is
-    // skipped for them
     expect(isLoopbackBind('127.0.0.1')).toBe(true)
     expect(isLoopbackBind('127.0.0.2')).toBe(true)
     expect(isLoopbackBind('::1')).toBe(true)

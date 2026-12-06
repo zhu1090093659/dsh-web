@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+
 /**
  * sync-shared — mirror shared/client/settings and shared/host (the
  * family-shared modules) into the consuming plugin packages.
@@ -15,7 +16,6 @@
  *   node scripts/sync-shared.mjs             # rewrite every consumer copy
  *   node scripts/sync-shared.mjs --check     # fail when any copy drifts
  */
-
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,23 +26,13 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..')
  * The sync manifest: every shared-module copy this repo carries. Sources
  * live exactly once under shared/; consumers import the committed copy.
  */
-// Consumers of the settings card trio: one list, three derivations below.
 // dsh-web-settings consumes the trio too: the family-wide telemetry switch is a
-// page-level setting, so it renders through the same card chrome (a static
 // header plus a trailing switch) instead of a section of its own.
 const SETTINGS_CONSUMERS = ['dsh-web-settings', 'dsh-task-board', 'dsh-task-board-github', 'dsh-task-board-team', 'dsh-task-board-ssh', 'dsh-market', 'dsh-liangshen', 'dsh-agents', 'dsh-usage', 'dsh-browser-view']
 const SETTINGS_CARD_CONSUMERS = [...SETTINGS_CONSUMERS]
 // Consumers of the entry-bound form fallback: every package whose card binds a
-// family settings namespace through the shared forms service. It is a superset
 // of the card trio — dsh-session-archive carries its own card but binds the
-// same way.
-// dsh-web-settings is deliberately absent: it renders the card chrome around a
 // local browser preference and binds no Host namespace, so it needs no entry-
-// bound form transport. dsh-task-board-team is the second absence, for the same
-// reason one level down: its settings card is the provider section inside the
-// board's own card, and its fields are written through the board's action
-// channel rather than a family settings namespace — it takes the card chrome
-// and the field rows, not the entry-bound transport.
 const SETTINGS_ENTRY_FORM_CONSUMERS = [
   ...SETTINGS_CONSUMERS.filter(pkg => pkg !== 'dsh-web-settings' && pkg !== 'dsh-task-board-team'),
   'dsh-session-archive',
@@ -65,9 +55,6 @@ const MANIFEST = [
     targets: SETTINGS_CARD_CONSUMERS.map(pkg => `packages/${pkg}/src/client/settings-card.module.css`),
   },
   {
-    // The segmented control with the sliding highlight: the card fields'
-    // small choices render through it, and so does the Web Extensions TAB
-    // strip in dsh-web-settings.
     file: 'SegmentGroup.tsx',
     source: 'shared/client/settings/SegmentGroup.tsx',
     targets: SETTINGS_CARD_CONSUMERS.map(pkg => `packages/${pkg}/src/client/SegmentGroup.tsx`),
@@ -79,7 +66,6 @@ const MANIFEST = [
     targets: SETTINGS_CARD_CONSUMERS.map(pkg => `packages/${pkg}/src/client/RangeBubble.tsx`),
   },
   {
-    // One settings page's seat in either the Web Extensions parent or the
     // legacy first-level settings navigation. The service owns keyed mounting;
     // this helper only reconciles the standalone fallback.
     file: 'web-extension-page.ts',
@@ -90,10 +76,7 @@ const MANIFEST = [
     ],
   },
   {
-    // Family plugin-card seat: one card component, dispatched into whichever
     // plugin-card seat the running host declares (the family group's list seat
-    // or the official keyed one), with the refusal logged rather than swallowed
-    // (issue #1589).
     file: 'plugin-card-seat.ts',
     source: 'shared/client/settings/plugin-card-seat.ts',
     targets: [
@@ -108,8 +91,6 @@ const MANIFEST = [
     // form is bound to the profile entry id the Host actually serves, and
     // rebound when the shared describe mirror answers with a different one of
     // this package's rows. A one-shot guess left the card on an entry the Host
-    // does not serve, so every save was rejected (issue: the LiangShen card
-    // reported "the deployment did not accept these values" for every edit).
     file: 'settings-entry-form.ts',
     source: 'shared/client/settings/settings-entry-form.ts',
     targets: SETTINGS_ENTRY_FORM_CONSUMERS.map(pkg => `packages/${pkg}/src/client/settings-entry-form.ts`),
@@ -132,7 +113,6 @@ const MANIFEST = [
   },
   {
     // Tool-surface conventions: the prompt-section order band, the
-    // visibility-gated guidance provider, and the per-agent scoped install
     // lifecycle shared by every package that registers model-facing tools.
     file: 'tool-surface.ts',
     source: 'shared/host/tool-surface.ts',
@@ -178,7 +158,6 @@ const MANIFEST = [
   },
   {
     // Main-view Session derivation: the Client Session Controller dropped its
-    // global `current` selection at 0.1.6-alpha.2 in favour of per-source
     // ownership counts, so every plugin that needs "the session the main view
     // shows" shares this one derivation instead of guessing at a replacement.
     file: 'main-session.ts',
@@ -223,7 +202,6 @@ const MANIFEST = [
   {
     // The shared setup carries the browser-module loader and the storage
     // repair Node 25 needs (see its header); a consumer of the shared vitest
-    // config runs this copy through setupFiles.
     file: 'vitest.setup.ts',
     source: 'shared/vitest.setup.ts',
     targets: [
@@ -233,22 +211,17 @@ const MANIFEST = [
     ],
   },
   {
-    // Page-wide body mutation hub: exactly one document.body childList
-    // observer shared by every family consumer (sidebar entries, center
     // panels, the aggregate shell shims), instead of one per plugin.
     file: 'body-mutations.ts',
     source: 'shared/client/body-mutations.ts',
     targets: [
       'packages/dsh-web-all/src/client/body-mutations.ts',
       'packages/dsh-usage/src/client/body-mutations.ts',
-      // The plugin-manager toolbar is injected beside the official Plugins
-      // page's "Installed" heading (the page declares no seat there), so it
       // re-seats itself with the same page-wide invalidation hub the sidebar
       // foot card uses instead of paying for a second body observer.
       'packages/dsh-plugin-manager/src/client/body-mutations.ts',
       // The task board hides the official automation-tasks sidebar row while
       // it is on, and the shell owns that row: it may mount or replace it at
-      // any time, so the guard re-applies its write through the same hub
       // instead of paying for a second body observer.
       'packages/dsh-task-board/src/client/body-mutations.ts',
     ],
@@ -256,7 +229,6 @@ const MANIFEST = [
   {
     // Child-process output capture: byte accumulation with a single decode so
     // a Windows console's code page (CP936/GBK) never becomes replacement
-    // characters, and a character split across two `data` reads is restored.
     file: 'console-output.ts',
     source: 'shared/host/console-output.ts',
     targets: [
@@ -265,12 +237,7 @@ const MANIFEST = [
   },
   {
     // Leaving the caller's async context: a Host mutation inside
-    // `hmr.runExclusive` that writes an HMR-watched file (cordis.patch.yml)
-    // makes the watcher's refresh re-enter the transaction and be refused with
-    // "HMR transactions cannot be nested". A bare deferral does not detach -
     // see the module header - so the remote-web-ui LAN-bind write and the
-    // plugin-manager set-enabled write schedule through this one resource
-    // (#1751, #1754, #1816).
     file: 'detached-work.ts',
     source: 'shared/host/detached-work.ts',
     targets: [
@@ -279,7 +246,6 @@ const MANIFEST = [
   },
 ]
 
-/** One source-to-consumer copy step. */
 export function copyEntries(root = REPO_ROOT) {
   return MANIFEST.flatMap(entry => entry.targets.map(target => ({
     source: join(root, entry.source),
@@ -295,7 +261,6 @@ export function headerFor(file, sourceRel = `shared/client/settings/${file}`) {
   return file.endsWith('.css') ? `/* ${body} */` : `// ${body}`
 }
 
-/** Render a consumer copy from its shared source. */
 export function renderCopy(sourceText, file, sourceRel) {
   return `${headerFor(file, sourceRel)}
 ${sourceText}`
@@ -308,7 +273,6 @@ export function stripHeader(rendered, file, sourceRel) {
   return rendered.slice(header.length + 1)
 }
 
-/** Apply every copy step. Returns the number of rewritten files. */
 export async function applySync(root = REPO_ROOT) {
   let written = 0
   for (const { source, target, file, sourceRel } of copyEntries(root)) {
@@ -321,7 +285,6 @@ export async function applySync(root = REPO_ROOT) {
   return written
 }
 
-/** Compare every copy against its source. Returns the drifted entries. */
 export async function checkSync(root = REPO_ROOT) {
   const drift = []
   for (const { source, target, file, sourceRel } of copyEntries(root)) {

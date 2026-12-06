@@ -1,26 +1,12 @@
 /**
- * The Claude Code adapter.
- *
- * Flags come from this machine's `claude --help` (2.1.319): `-p`/`--print`
- * runs one task without the TUI, `--output-format stream-json` with
- * `--verbose` writes one JSON object per line, `--dangerously-skip-permissions`
- * is the bypass flag, and `--resume <id>` continues a session. The session id
- * arrives twice — on the `system/init` event and on the closing `result` — and
- * the summary is the `result` event's `result` field.
- *
- * @module dsh-task-board-ssh/core/adapters/claude
+ * Claude Code 2.1.319 emits NDJSON for `--print --output-format stream-json --verbose`;
+ * the session id appears on `system/init` and `result`, and the summary is `result.result`.
  */
 import { shellJoin } from '../shell.ts'
 import { readJsonLines, readString, type SshAgentCommand, type SshAgentOutput, type SshAgentRunInput } from './types.ts'
 
-/** Program named on the remote host. */
 export const CLAUDE_PROGRAM = 'claude'
 
-/**
- * Build the Claude Code command line for one run.
- * @param input - run facts.
- * @returns the quoted command line, reading the prompt from stdin.
- */
 export function claudeAgentCommand(input: SshAgentRunInput): SshAgentCommand {
   const argv = [
     CLAUDE_PROGRAM,
@@ -34,11 +20,6 @@ export function claudeAgentCommand(input: SshAgentRunInput): SshAgentCommand {
   return { command: shellJoin(argv), stdinFile: input.promptFile }
 }
 
-/**
- * Read the session id and the final summary out of a Claude Code stream.
- * @param output - captured stdout of one run.
- * @returns whatever the stream reported.
- */
 export function readClaudeOutput(output: string): SshAgentOutput {
   const result: SshAgentOutput = {}
   for (const event of readJsonLines(output)) {

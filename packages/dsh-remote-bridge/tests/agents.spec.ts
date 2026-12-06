@@ -1,38 +1,29 @@
-/**
- * The agent channel: the host's Agent-preset roster and session creation from a
- * preset, both forwarded rather than interpreted, and the capability that puts
- * them in a client's protocol at all.
- * @module tests/agents
- */
 
 import { describe, expect, it } from 'vitest'
 import { CAP_AGENTS } from '../src/core/protocol.ts'
 import { answerOf, makeConnection, requestFrame } from './support/harness.ts'
 
-/** A preset roster shaped the way the host registry publishes one. */
 function roster(): Record<string, unknown> {
   return {
     presets: [
       { id: 'liangshen', label: 'Liangshen', description: 'a generalist', isDefault: true, plugins: ['dsh-liangshen'] },
       { id: 'coder', label: 'Coder', description: '', isDefault: false, plugins: [] },
     ],
-    // A key this bridge has no name for, which is exactly why it must survive.
+    // Unknown roster keys must cross unchanged.
     defaultId: 'liangshen',
   }
 }
 
-/** A creation request whose shape this bridge has never been taught. */
 function creation(): Record<string, unknown> {
   return {
     agentPreset: 'liangshen',
     cwd: '/Users/zcl/code/x',
     model: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
-    // A field no version of this bridge documents: dropped would mean rewritten.
+    // Unknown request fields must cross unchanged.
     permission: { mode: 'workspace-write', preset: 'standard' },
   }
 }
 
-/** One paired connection that declared the agent channel, and the host it speaks to. */
 async function declaringConnection() {
   const harness = makeConnection({ paired: true })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [CAP_AGENTS] }))
@@ -91,7 +82,6 @@ describe('session.create', () => {
     await harness.connection.handleText(requestFrame(2, 'session.create', request))
     // Then the request crossed as the endpoint's single named argument, unrenamed and undefaulted
     expect(harness.gateway.lastArgs('session', 'create')).toEqual({ request })
-    // And the answer is the host's own body
     expect(JSON.stringify(answerOf(harness, 2).r)).toBe(JSON.stringify(answered))
   })
 
@@ -136,7 +126,6 @@ describe('the agent channel as one capability', () => {
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     expect(hello.minor).toBe(22)
     expect(hello.capabilities).toContain(CAP_AGENTS)
-    // And greeting alone asked the host for nothing
     expect(harness.gateway.invocations).toEqual([])
   })
 
@@ -150,7 +139,6 @@ describe('the agent channel as one capability', () => {
     // Then both are unknown to it, exactly as they were before this channel existed
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'unknown-method', msg: 'unknown method presets.list' } })
     expect(answerOf(harness, 3)).toEqual({ ok: false, e: { code: 'unknown-method', msg: 'unknown method session.create' } })
-    // And no request was made on its behalf
     expect(harness.gateway.invocations).toEqual([])
   })
 

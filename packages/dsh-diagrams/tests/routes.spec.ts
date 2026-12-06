@@ -6,12 +6,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { makeRoutes } from '../src/routes.ts'
 import { RUNTIME_ROUTE } from '../src/core/contract.ts'
 
-/** Host context double: no pairing service, a recording logger. */
 function fakeCtx() {
   return { get: () => undefined, logger: { warn: vi.fn() } }
 }
 
-/** Response double capturing status, headers and body. */
 function fakeRes() {
   const headers: Record<string, string> = {}
   const res = {
@@ -24,7 +22,6 @@ function fakeRes() {
   return res
 }
 
-/** Request double shaped like a loopback browser request. */
 function request(method: string, remoteAddress = '127.0.0.1'): IncomingMessage {
   return {
     method,
@@ -40,7 +37,6 @@ describe('mermaid vendor route', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
-  /** Stage a stand-in runtime bundle and return its path. */
   function stagedAsset(): string {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-diagrams-'))
     dirs.push(dir)

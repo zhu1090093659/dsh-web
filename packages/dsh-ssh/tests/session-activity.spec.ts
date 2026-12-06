@@ -60,7 +60,7 @@ describe('dsh-ssh session island activity source', () => {
       expect(obs.getSnapshot()).toBe(active)
       expect(onChange).toHaveBeenCalled()
 
-      // When the terminal fails and tunnels clear
+
       controller.failTerminalTab(tabId, 'closed')
       controller.setActiveTunnels([])
       expect(obs.getSnapshot()).toEqual([])

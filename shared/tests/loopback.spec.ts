@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { IncomingMessage } from 'node:http'
 import { isLoopbackAddress, isLoopbackHostname, isLoopbackRequest, isProxiedRequest } from '../host/loopback.ts'
 
-/** Minimal IncomingMessage stand-in: a socket address, a Host header, and optional extra headers. */
 function fakeRequest(
   remoteAddress: string | undefined,
   host: string | undefined,
@@ -68,12 +67,6 @@ describe('isLoopbackRequest', () => {
   })
 })
 
-/**
- * A reverse proxy rewrites the Host to its own upstream literal and connects
- * over loopback, so both halves of the fence describe the proxy rather than the
- * client (Cloudflare Tunnel, frp, nginx). The forwarding header is what
- * separates such a request from a real desktop one (issue #1906).
- */
 describe('isLoopbackRequest behind a reverse proxy', () => {
   it('keeps a direct desktop request loopback when no forwarding header is present', () => {
     const request = fakeRequest('127.0.0.1', '127.0.0.1:3080')
@@ -111,8 +104,7 @@ describe('isProxiedRequest', () => {
   })
 
   it('does not treat a transport-only marker as a forwarding header', () => {
-    // x-forwarded-proto names the edge transport a tunnel terminates; it is not
-    // a client-forwarding header, so it does not decide the classification.
+    // x-forwarded-proto describes edge transport, not a client-forwarding hop.
     expect(isProxiedRequest(fakeRequest('127.0.0.1', '127.0.0.1:3080', { 'x-forwarded-proto': 'https' }))).toBe(false)
   })
 })

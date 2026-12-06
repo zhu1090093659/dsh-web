@@ -1,28 +1,15 @@
-/**
- * Edit tab: the in-place editor for one skill.
- *
- * The list carries metadata only, so the host re-reads the file before the form
- * is shown and writes it back on save; the name and the location are fixed, and
- * the enabled state keeps its own control on the row.
- */
 import { useEffect, useState, type FormEvent } from 'react'
 import { SkillApi, type SkillEntry } from '../api.ts'
 import { tt } from '../panel-helpers.ts'
 import css from './panel.module.css'
 
-/** Edit tab props. */
 export interface EditTabProps {
-  /** The skill center API client. */
   api: SkillApi
-  /** The skill whose file this form rewrites. */
   skill: SkillEntry
-  /** Called after a successful save: the list refetches on the way back. */
   onDone: () => void
-  /** Called when the user leaves without saving. */
   onCancel: () => void
 }
 
-/** The edit tab body. */
 export function EditTab({ api, skill, onDone, onCancel }: EditTabProps): React.JSX.Element {
   const skillPath = skill.path ?? ''
   const [description, setDescription] = useState('')

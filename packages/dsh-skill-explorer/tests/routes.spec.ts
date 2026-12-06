@@ -1,8 +1,3 @@
-/**
- * Route-layer tests: the trust fence (loopback + live pairing), list/create/
- * set-enabled/delete dispatch (fake IncomingMessage + ServerResponse, temp
- * skill roots).
- */
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -25,7 +20,6 @@ writeFileSync(PROJECT_SKILL, '---\nname: poc-first\ndescription: 快速 POC\n---
 writeFileSync(USER_SKILL, '---\nname: user-tool\ndescription: 用户级技能\n---\n', 'utf8')
 
 // Symlink support is environment-dependent (Windows needs Developer Mode,
-// some sandboxed Linux runners disallow it) — probe once and skip linked cases.
 let CAN_SYMLINK = false
 try {
   mkdirSync(join(TMP, 'probe', 'target'), { recursive: true })
@@ -54,7 +48,6 @@ const emptyCtx = {} as never
 const routes = makeRoutes(emptyCtx, deps)
 const find = (path: string) => routes.find((route) => route.path === path)
 
-/** One fake IncomingMessage: loopback socket + Host by default. */
 function request(url: string, method = 'GET', options: { remoteAddress?: string; host?: string; cookie?: string; body?: unknown } = {}): IncomingMessage {
   const req = {
     url,
@@ -72,7 +65,6 @@ function request(url: string, method = 'GET', options: { remoteAddress?: string;
   return req as unknown as IncomingMessage
 }
 
-/** One fake ServerResponse capturing status/body. */
 function response(): { res: ServerResponse; status: () => number; body: () => string } {
   const state = { status: 0, body: '' }
   const res = {
@@ -82,7 +74,6 @@ function response(): { res: ServerResponse; status: () => number; body: () => st
   return { res, status: () => state.status, body: () => state.body }
 }
 
-/** Isolated project/user pair with the same skill name for stale identity tests. */
 function staleIdentityFixture(): {
   root: string
   projectFile: string
@@ -361,7 +352,6 @@ describe('create', () => {
 
   it('operator cannot create a skill under a name the panel grammar and the registry once disagreed on', async () => {
     // Given names the panel's former grammar accepted and the official
-    // registry rejects (trailing, doubled and single-trailing hyphens)
     for (const name of ['bad-', 'bad--name', 'a-']) {
       const { res, status } = response()
       // When the operator tries to create a skill under that name
@@ -439,7 +429,6 @@ describe('delete', () => {
   })
 })
 
-/** Isolated user-root skill for the read/update routes. */
 function editFixture(name = 'edit-target'): {
   root: string
   file: string
@@ -540,7 +529,6 @@ describe('update', () => {
       expect(written).toContain("description: '新描述'")
       expect(written).toContain("whenToUse: '新场景'")
       expect(written).toContain('# 新正文')
-      // The edit form does not expose the switch: a disabled skill stays disabled.
       expect(written).toContain('disable-model-invocation: true')
       expect(existsSync(join(fixture.root, 'home', 'skills', 'edit-target', 'SKILL.md'))).toBe(true)
     } finally {
@@ -626,7 +614,6 @@ describe('update', () => {
 })
 
 describe('custom provider row roots (#1801)', () => {
-  /** Isolated host whose skill-filesystem row owns a custom root. */
   function customRowFixture(): {
     root: string
     file: string
@@ -637,8 +624,6 @@ describe('custom provider row roots (#1801)', () => {
     const file = join(customRoot, 'demo-alpha', 'SKILL.md')
     mkdirSync(join(customRoot, 'demo-alpha'), { recursive: true })
     writeFileSync(file, '---\nname: demo-alpha\ndescription: 自定义目录技能\n---\n# 正文\n', 'utf8')
-    // The roots arrive through the resolver, exactly as the host reads them
-    // off the live skill-filesystem loader row.
     const isolatedRoutes = makeRoutes(emptyCtx, {
       ...deps,
       dshHome: join(root, 'home'),
@@ -724,10 +709,6 @@ describe('custom provider row roots (#1801)', () => {
 describe('write-route workspace resolution (#1801)', () => {
   it('operator toggling a project skill from the served workspace is not misread as a stale path', async () => {
     // Given an active session workspace and a DIFFERENT directory that happens
-    // to be the process cwd, each carrying a same-name project skill. The old
-    // write routes resolved DEFAULT_CWD() alone, so they scanned the process
-    // cwd's copy, saw a path mismatch, and answered 409 for a skill the list
-    // route had just served.
     const root = mkdtempSync(join(tmpdir(), 'skill-explorer-cwd-'))
     const sessionProject = join(root, 'session-project')
     const foreignCwd = join(root, 'foreign-cwd')
@@ -740,8 +721,6 @@ describe('write-route workspace resolution (#1801)', () => {
     }
     const realCwd = process.cwd()
     try {
-      // Force the process cwd onto the foreign project, so the two routes can
-      // only agree if the write route honours the active session workspace.
       process.chdir(foreignCwd)
       const isolatedRoutes = makeRoutes(emptyCtx, {
         ...deps,
@@ -758,14 +737,12 @@ describe('write-route workspace resolution (#1801)', () => {
         .find((s: { name: string }) => s.name === 'proj-skill')
       expect(listed.path).toBe(sessionFile)
 
-      // And the row's switch posts exactly the path the panel displayed
       const { res, status } = response()
       await isolatedRoutes.find(r => r.path === ROUTES.setEnabled)!.handler(request(ROUTES.setEnabled, 'POST', {
         body: { name: 'proj-skill', path: listed.path, enabled: false },
       }), res)
 
       // Then it lands on the served skill rather than a 409/404, and the
-      // foreign same-name copy is untouched
       expect(status()).toBe(200)
       expect(readFileSync(sessionFile, 'utf8')).toContain('disable-model-invocation: true')
       expect(readFileSync(foreignFile, 'utf8')).not.toContain('disable-model-invocation')
@@ -786,7 +763,6 @@ describe('sessions degradation', () => {
     const { res, status, body } = response()
     await brokenRoutes.find((route) => route.path === ROUTES.list)!.handler(request(ROUTES.list, 'GET'), res)
     expect(status()).toBe(200)
-    // The filesystem scan still works; project skills fall back to the process cwd.
     expect(JSON.parse(body()).complete).toBe(true)
   })
 })
@@ -801,13 +777,11 @@ describe('registry degradation', () => {
     expect(status()).toBe(200)
     const payload = JSON.parse(body())
     expect(payload.complete).toBe(false)
-    // Filesystem entries still present.
     const names = payload.groups.flatMap((g: { skills: Array<{ name: string }> }) => g.skills.map((s) => s.name))
     expect(names).toContain('poc-first')
   })
 })
 
-/** One set-enabled request with a raw (possibly malformed) body, plus its destroy spy. */
 function rawSetEnabledRequest(rawBody: string): { req: IncomingMessage; destroy: ReturnType<typeof vi.fn> } {
   const destroy = vi.fn()
   const req = {
@@ -823,7 +797,6 @@ function rawSetEnabledRequest(rawBody: string): { req: IncomingMessage; destroy:
   return { req, destroy }
 }
 
-/** One ServerResponse capturing status and headers as well as the body. */
 function responseWithHeaders(): { res: ServerResponse; status: () => number; headers: () => Record<string, unknown>; body: () => string } {
   const state = { status: 0, headers: {} as Record<string, unknown>, body: '' }
   const res = {
@@ -908,12 +881,6 @@ describe('set-enabled json body failure contract (128 KiB object-only reader)', 
 })
 
 describe('plugin-provided skill switch (#1854)', () => {
-  /**
-   * Isolated host whose registry contributes one plugin-provided skill — a
-   * provider reports a real instruction file the panel's scan cannot resolve —
-   * while a scanned project skill keeps its own writable path, so the two
-   * switches can be told apart.
-   */
   function providerFixture(): {
     root: string
     home: string
@@ -955,7 +922,6 @@ describe('plugin-provided skill switch (#1854)', () => {
     }
   }
 
-  /** Post one switch request through a route set. */
   async function switchSkill(
     routes: ReturnType<typeof makeRoutes>,
     body: Record<string, unknown>,
@@ -968,7 +934,6 @@ describe('plugin-provided skill switch (#1854)', () => {
     return { status: captured.status(), payload: JSON.parse(captured.body()) }
   }
 
-  /** Serve the panel's list request and return one row of it. */
   async function listedRow(routes: ReturnType<typeof makeRoutes>, name: string) {
     const captured = response()
     await routes.find(route => route.path === ROUTES.list)!.handler(request(ROUTES.list, 'GET'), captured.res)
@@ -992,13 +957,11 @@ describe('plugin-provided skill switch (#1854)', () => {
       // Then the route confirms the stored state
       expect(switched.status).toBe(200)
       expect(switched.payload).toEqual({ ok: true, name: 'computer-use', provider: 'orca', disabled: true })
-      // And the next list shows the row as switched off, still pathless
       const row = await listedRow(routes, 'computer-use')
       expect(row.modelInvocable).toBe(false)
       expect(row.userInvocable).toBe(true)
       expect(row.fileState).toBe('provider-file')
       expect(row.path).toBeUndefined()
-      // And the scanned skill keeps its own switch untouched
       const scanned = await listedRow(routes, 'scanned-skill')
       expect(scanned.modelInvocable).toBe(true)
       expect(scanned.path).toBe(join(fixture.root, 'project', '.dsh', 'skills', 'scanned-skill', 'SKILL.md'))
@@ -1063,7 +1026,6 @@ describe('plugin-provided skill switch (#1854)', () => {
 
   it('user switching off a skill the panel does not list as plugin-provided is refused', async () => {
     // Given two identities the panel never showed as plugin-provided: a name no
-    // registry reports, and a scanned skill that has its own writable path
     const fixture = providerFixture()
     try {
       const routes = fixture.mount()
@@ -1076,9 +1038,7 @@ describe('plugin-provided skill switch (#1854)', () => {
       expect(unknown.status).toBe(404)
       expect(scanned.status).toBe(404)
       expect(scanned.payload.error).toContain('scanned-skill')
-      // And the store is never created by a refused request
       expect(existsSync(providerToggleFile(fixture.home))).toBe(false)
-      // And the scanned row still reads as invocable
       expect((await listedRow(routes, 'scanned-skill')).modelInvocable).toBe(true)
     } finally {
       rmSync(fixture.root, { recursive: true, force: true })
@@ -1105,7 +1065,6 @@ describe('plugin-provided skill switch (#1854)', () => {
 
   it('user posting a malformed switch request gets 400 and writes nothing', async () => {
     // Given requests missing the state, carrying an ungrammatical name, and
-    // carrying a provider id no provider could have
     const fixture = providerFixture()
     try {
       const routes = fixture.mount()
@@ -1127,7 +1086,6 @@ describe('plugin-provided skill switch (#1854)', () => {
 })
 
 describe('import (#1881)', () => {
-  /** Isolated route family with its own user and project roots. */
   function importFixture(): {
     root: string
     home: string
@@ -1154,7 +1112,6 @@ describe('import (#1881)', () => {
     }
   }
 
-  /** Post one import body and capture the answer. */
   async function postImport(
     mounted: ReturnType<typeof makeRoutes>,
     body: unknown,
@@ -1166,7 +1123,6 @@ describe('import (#1881)', () => {
     return { status: captured.status(), payload: answer === '' ? {} : JSON.parse(answer) }
   }
 
-  /** A source directory holding one skill folder. */
   function sourceDir(root: string, name: string, skillName: string): string {
     const source = join(root, `source-${name}`)
     mkdirSync(join(source, name), { recursive: true })
@@ -1327,7 +1283,6 @@ describe('import (#1881)', () => {
 
   it('operator posting a malformed import request gets 400 and writes nothing', async () => {
     // Given requests missing the body, the root, the workspace, the source, or
-    // carrying an unimplemented source kind
     const fixture = importFixture()
     try {
       const mounted = fixture.mount()
@@ -1384,7 +1339,6 @@ describe('import (#1881)', () => {
 })
 
 describe('slash-menu catalog invalidation (#2041)', () => {
-  /** Mount routes with a spying host context covering ctx.get('skills'), ctx.emit, and session.append. */
   function catalogSpyFixture(options: { providerSkillName?: string; providerDir?: string } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'skill-explorer-invalidate-'))
     const home = join(root, 'home')

@@ -1,14 +1,5 @@
 #!/usr/bin/env node
-/**
- * Desktop measurement card for the relay-bridge probe.
- *
- * Same caliber as the phone's log lines: dial is the WebSocket open, hello is one
- * request round trip, and the request median is taken over real protocol calls.
- * Also reads the connector's own streaming endpoint to check that a chunked
- * response really arrives chunk by chunk through the Durable Object.
- *
- * Usage: node probe.mjs wss://<name>.1090093659.workers.dev
- */
+/** Measures relay dial latency, one request round trip, median protocol latency and chunked streaming. */
 
 const SAMPLE_COUNT = Number(process.env.PROBE_N ?? '5');
 const CALL_TIMEOUT_MS = 60000;

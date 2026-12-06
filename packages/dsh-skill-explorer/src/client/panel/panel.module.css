@@ -17,7 +17,6 @@
  * so there is no injected entry row to style either.
  */
 
-/* --- panel frame -------------------------------------------------------------- */
 
 .view {
   height: 100%;
@@ -54,7 +53,6 @@
   white-space: nowrap;
 }
 
-/* --- tab bar ------------------------------------------------------------------ */
 
 .tabBar {
   display: flex;
@@ -94,7 +92,6 @@
   overflow: hidden;
 }
 
-/* Fixed toolbar with an internally scrolling list. */
 .fillBody {
   display: flex;
   flex-direction: column;
@@ -104,7 +101,6 @@
   overflow: hidden;
 }
 
-/* Scrollable tab body (the create form). */
 .tabBody {
   display: flex;
   flex-direction: column;
@@ -114,7 +110,6 @@
   overflow-y: auto;
 }
 
-/* --- controls ----------------------------------------------------------------- */
 
 .toolbar {
   display: flex;
@@ -163,11 +158,7 @@
   cursor: pointer;
 }
 
-/* --- list facets -------------------------------------------------------------- */
 
-/* The facet panel under the toolbar: compact chips, one row per axis. It is
-   collapsed by default so the list keeps its breathing room; the toolbar
-   toggle shows how many facets are narrowing it. */
 .facetBar {
   display: flex;
   flex-direction: column;
@@ -212,8 +203,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* A selected facet reads as a scoped filter, not as a primary action, so it
-   accents with the business token instead of a filled primary surface. */
 .facetChip[data-active] {
   color: var(--dsw-alias-state-business-primary);
   border-color: var(--dsw-alias-state-business-primary);
@@ -229,7 +218,6 @@
   color: var(--dsw-alias-state-business-primary);
 }
 
-/* A toolbar control holding a non-default state (the open facet panel). */
 .ghostButton[data-active] {
   color: var(--dsw-alias-state-business-primary);
   border-color: var(--dsw-alias-state-business-primary);
@@ -255,7 +243,6 @@
   cursor: default;
 }
 
-/* Cancel/save row of the editors (create and edit forms). */
 .formActions {
   display: flex;
   align-items: center;
@@ -334,11 +321,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* --- skill list --------------------------------------------------------------- */
 
-/* The family's list treatment (dsh-ssh hosts table): one bordered board whose
-   rows are transparent and hairline-separated, so the list area keeps the
-   panel's own surface instead of stacking a filled card per row. */
 .list {
   display: flex;
   flex-direction: column;
@@ -357,8 +340,6 @@
   gap: 6px;
 }
 
-/* The whole source-group header is the collapse control, so the target is the
-   full row width rather than a few characters of title text. */
 .groupToggle {
   display: flex;
   align-items: center;
@@ -379,8 +360,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* Drawn rather than a glyph: it inherits the theme's label color and needs no
-   font coverage for a triangle. Collapsed points right, expanded points down. */
 .groupCaret {
   width: 6px;
   height: 6px;
@@ -570,7 +549,6 @@
   word-break: break-all;
 }
 
-/* --- create form -------------------------------------------------------------- */
 
 .form {
   display: flex;
@@ -591,7 +569,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* Radio group of the import form (source kind). */
 .fieldGroup {
   display: flex;
   flex-direction: column;
@@ -608,7 +585,6 @@
   flex-wrap: wrap;
 }
 
-/* --- import report ------------------------------------------------------------ */
 
 .outcomeList {
   display: flex;
@@ -644,7 +620,6 @@
   color: var(--dsw-alias-state-warn-primary);
 }
 
-/* Action inside a banner (the create tab's pending-template line). */
 .bannerAction {
   margin-left: 8px;
 }

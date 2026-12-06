@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+
 /**
  * deploy-market — deploy the dsh-market.com Worker static site and apply D1
  * migrations.
@@ -32,7 +33,6 @@
  * Usage:
  *   node scripts/deploy-market --cf "npx cf@latest"  # custom cf cmd
  */
-
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
@@ -44,13 +44,11 @@ const WORKER_NAME = 'dsh-market'
 /** cf takes the D1 database ID here, not the database name or the binding name. */
 const D1_DATABASE_ID = '95f4e8ae-444a-46d0-98be-c367a9dbe6e8'
 
-/** Runs per cf invocation: the first attempt plus at most three retries. */
 const MAX_ATTEMPTS = 4
 
 /** Pause before retry N+1 in milliseconds, so index 0 is the pause after attempt 1. */
 const RETRY_BACKOFF_MS = [5000, 20000, 60000]
 
-/** Lines of child output kept for classification and for the failure evidence. */
 const TAIL_LINES = 200
 
 function opt(name, fallback) {
@@ -84,27 +82,18 @@ const TRANSIENT_SIGNATURES = [
   // /accounts/.../workers/scripts/dsh-market/secrets"). That line carries the
   // status in no other shape - no "HTTP 5xx" and no "Status code:" marker - so
   // the branch above misses it; this one anchors on cf's separator instead,
-  // which keeps a size or a count that merely reads "500" out of the match.
-  // The status text comes from a fixed table, so a code that table does not map
   // (520-527 and friends) renders with an empty text and no trim - "522  · HTTP
   // /accounts/.../d1/..." - which the second alternative covers; 522 is the code
-  // this repository has an incident on record for.
   { reason: 'http-5xx', re: /\b5\d{2}\s+[A-Za-z][A-Za-z ]*\s+·\s+HTTP\b|\b5\d{2}\s+·\s*HTTP\b/ },
   // A response body the CLI cannot parse as JSON. The matched phrase is
-  // wrangler's wording for that condition, kept for the historical incident;
   // cf reports the same condition as a non-json body and prints the status it
-  // came with, which an earlier entry matches.
   { reason: 'malformed-api-response', re: /malformed response from the API/i },
   { reason: 'socket-error', re: /\b(?:ECONNRESET|ETIMEDOUT|EPIPE)\b|socket hang up/i },
-  // The same condition in Node's own network-layer wording, which is what cf
-  // prints today: undici rejects a connection it could not complete with a
   // TypeError whose message is exactly "fetch failed", and cf's error box
-  // prints that message alone — the cause naming the syscall (ECONNRESET,
   // ENOTFOUND, UND_ERR_*) reaches the log only when cf runs with DEBUG. A
   // node-fetch based client prints the identical failure as "FetchError:
   // request to <url> failed, reason: ...". Neither token appears in a config,
   // auth, content or migration failure, so this stays a network-layer match
-  // beside the wrangler socket wording above.
   { reason: 'socket-error', re: /\bfetch failed\b|\bFetchError\b/i },
 ]
 
@@ -204,7 +193,6 @@ function spawnAttempt(cmd, args, env, opts) {
       tail.chunk(text + '\n')
       if (capture) captured.push(text + '\n')
       else process.stderr.write(text + '\n')
-      // No exit status: reported as "exit null" exactly as the previous
       // spawnSync-based runner did, and never retried.
       settle(null)
     })
@@ -225,8 +213,6 @@ async function runWithRetries(runAttempt, options) {
   let last = null
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const result = await runAttempt(attempt)
-    // The whole captured output rides back on success, not just the tail: the
-    // binding check parses it (`secretNames()` reads `output`), and the tail is a
     // bounded evidence buffer that cannot stand in for it. The failure paths below
     // deliberately keep only the tail -- nothing parses a failed run, and the bound
     // is what keeps a whole deploy log out of memory.
@@ -281,8 +267,6 @@ const cf = (args, env, opts) => sh(cmdExec, [...cmdArgs, ...args], env, opts)
 const secretDirs = new Set()
 
 // fail() ends the process with process.exit, which skips every pending finally
-// block, so the exit hook is what keeps a failed upload from leaving the value
-// on disk; the finally in withSecretFile covers the ordinary paths.
 process.on('exit', () => {
   for (const dir of secretDirs) fs.rmSync(dir, { recursive: true, force: true })
 })
@@ -359,7 +343,6 @@ async function secretNamesSettled(name) {
 // secret silently disables likes/installs. Refresh the binding when the
 // deploy environment carries it, then verify the worker actually has it —
 // a missing secret must fail the deploy loudly, not ship an ungated (old
-// code) or write-dead (new code) production API.
 async function ensureTurnstileSecret() {
   // Trim before putting: a repo secret pasted with a trailing newline once
   // shipped a value siteverify rejected (invalid-input-secret) and took the
@@ -379,7 +362,6 @@ async function ensureTurnstileSecret() {
 // calls POST /api/asset-attest, which answers 503 without its secret binding,
 // so a deploy that loses the binding leaves the post-deploy verification unable
 // to measure anything. Refresh it when the deploy environment carries it, then
-// verify the binding is there.
 async function ensureAttestSecret() {
   const secret = (process.env.MARKET_ATTEST_SECRET || '').trim()
   if (secret) {
@@ -393,7 +375,6 @@ async function ensureAttestSecret() {
 
 // Probe siteverify with the just-put binding value and a dummy response token.
 // A correctly paired secret answers invalid-input-response; invalid-input-secret
-// means the binding does not match the widget and every like/install would 403.
 function assertTurnstilePairing(secret) {
   if (!secret) return
   const probe = spawnSync('curl', [

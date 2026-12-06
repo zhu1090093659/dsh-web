@@ -3,18 +3,14 @@ import { createRemoteBridgeFace, RemoteBridgeRegistry } from '../src/core/extens
 import { CAP_AGENTS, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { answerOf, makeBareHub, makeConnection, makeHub, RecordingTransport, requestFrame } from './support/harness.ts'
 
-/** Capability the demo tables in this suite require. */
 const DEMO_CAP = 'demo.v1'
 
-/** Capability the board plugin requires, the surface this seam was built for. */
 const BOARD_CAP = 'board.v1'
 
-/** Greet the bridge so the connection records the capabilities it declares. */
 async function greet(connection: { handleText(text: string): Promise<void> }, id: number, cap: readonly string[]): Promise<void> {
   await connection.handleText(requestFrame(id, 'hello', { proto: 1, cap: [...cap] }))
 }
 
-/** The capability list one greeting was answered with. */
 function capabilitiesOfAnswer(harness: Parameters<typeof answerOf>[0], id: number): string[] {
   return (answerOf(harness, id).r as { capabilities: string[] }).capabilities
 }
@@ -140,13 +136,13 @@ describe('extension methods over a connection', () => {
 
   it('user calls a method after the plugin withdrew it and is refused as unknown', async () => {
     // Given a method that was registered and then withdrawn
+    // Given a method that was registered and then withdrawn
     const harness = makeConnection({ paired: true })
     const dispose = harness.extensions.registerMethods({ capability: DEMO_CAP, methods: { 'demo.echo': () => ({ ok: true }) } })
     await greet(harness.connection, 1, [DEMO_CAP])
     dispose()
     // When the client calls it
     await harness.connection.handleText(requestFrame(2, 'demo.echo'))
-    // Then the method is gone from the protocol again
     expect(answerOf(harness, 2).e?.code).toBe('unknown-method')
   })
 
@@ -218,7 +214,6 @@ describe('extension methods over a connection', () => {
 })
 
 describe('the seam event fan-out', () => {
-  /** Attach one connection to the hub and greet it. */
   async function attach(hub: ReturnType<typeof makeBareHub>, paired: boolean, cap: readonly string[]): Promise<RecordingTransport> {
     const transport = new RecordingTransport()
     const connection = hub.hub.attach(transport, paired ? { deviceId: 'dev_fanout' } : undefined)
@@ -285,7 +280,6 @@ describe('the capability registry the bridge reads', () => {
     registry.registerMethods({ capability: 'alpha.v1', methods: { 'alpha.list': () => ({ ok: true }) } })
     // When the registry is read
     // Then the names are deduplicated and ascending, so mounting order cannot
-    // reach the wire
     expect(registry.capabilities()).toEqual(['alpha.v1', 'zulu.v1'])
   })
 
@@ -298,9 +292,7 @@ describe('the capability registry the bridge reads', () => {
     // Then the capability is still there, because a registered method requires it
     first()
     expect(registry.capabilities()).toEqual([BOARD_CAP])
-    // When the last one is withdrawn too
     second()
-    // Then the name is gone with it
     expect(registry.capabilities()).toEqual([])
   })
 
@@ -321,7 +313,6 @@ describe('the capabilities a hello advertises', () => {
     // When a client greets it
     await greet(harness.connection, 1, [])
     // Then the answer is the protocol's own list, unchanged: an empty registry
-    // adds nothing and reorders nothing
     expect(capabilitiesOfAnswer(harness, 1)).toEqual([...SERVED_CAPABILITIES])
   })
 
@@ -332,10 +323,8 @@ describe('the capabilities a hello advertises', () => {
     // When a client greets the bridge
     await greet(harness.connection, 1, [])
     // Then the capability the plugin requires is announced, so a client can tell
-    // this host serves the board from one that does not
     const capabilities = capabilitiesOfAnswer(harness, 1)
     expect(capabilities).toContain(BOARD_CAP)
-    // And the protocol's own names are still there, in their own order, in front
     expect(capabilities.slice(0, SERVED_CAPABILITIES.length)).toEqual([...SERVED_CAPABILITIES])
   })
 
@@ -349,7 +338,6 @@ describe('the capabilities a hello advertises', () => {
     dispose()
     await greet(harness.connection, 2, [])
     // Then the name is withdrawn with it, because the list is computed on every
-    // greeting rather than frozen when the bridge was built
     expect(capabilitiesOfAnswer(harness, 2)).toEqual([...SERVED_CAPABILITIES])
   })
 
@@ -367,13 +355,11 @@ describe('the capabilities a hello advertises', () => {
 
   it('user greets a connection the hub attached and reads the capability the plugin registered first', async () => {
     // Given a hub whose registry already holds a plugin table, and a connection
-    // the hub itself built
     const hub = makeHub()
     hub.extensions.registerMethods({ capability: BOARD_CAP, methods: { 'board.snapshot': () => ({ ok: true }) } })
     // When that connection greets the bridge
     await greet(hub.connection, 1, [])
     // Then the registry reached the greeting through the hub's own injection,
-    // which is the only path a real bridge takes
     expect(capabilitiesOfAnswer(hub, 1)).toContain(BOARD_CAP)
   })
 

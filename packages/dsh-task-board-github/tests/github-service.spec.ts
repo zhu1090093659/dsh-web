@@ -1,10 +1,3 @@
-/**
- * The provider's synchronization loop, driven against an in-process GitHub
- * stand-in and the contract-level fake board. Each case drives the real
- * GitHubSyncService and then reads the board (or the fake remote) back, so the
- * assertions are about what an operator ends up with rather than about internal
- * calls.
- */
 import { describe, expect, it } from 'vitest'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
 import type { HostTimerFace } from '../src/core/timers.ts'
@@ -15,10 +8,8 @@ import { GitHubSyncService } from '../src/host/service.ts'
 import { FakeBoard, recordingTimers, withExecution } from './support/fake-board.ts'
 import { FakeGitHubBackend, issueFixture, json } from './support/fake-github.ts'
 
-/** The repository every case configures. */
 const REPO: GitHubRepoConfig = { owner: 'deepseek-ai', repository: 'dsh', inclusionLabel: 'dsh' }
 
-/** Admit a stub provider and hand back the capability face the board gives it. */
 function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   let face: TaskBoardExtensionHost | undefined
   const stub: TaskBoardExtension = { id: 'github', apiVersion: 1, start: host => { face = host } }
@@ -27,7 +18,6 @@ function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   return face
 }
 
-/** One service wired to the fake board, a GitHub stand-in and a fixed clock. */
 function makeService(
   board: FakeBoard,
   backend: FakeGitHubBackend,
@@ -45,7 +35,6 @@ function makeService(
   })
 }
 
-/** Every card the fake board currently holds, in insertion order. */
 function cards(board: FakeBoard): TaskRecord[] {
   return [...board.records.values()]
 }
@@ -67,13 +56,10 @@ describe('GitHub sync service', () => {
     const task = cards(board)[0]!
     expect(readTaskGitHubMetadata(task)?.issueNumber).toBe(10)
     expect(readTaskGitHubMetadata(task)?.remoteLabels).toEqual(['dsh', 'bug'])
-    // And its GitHub labels never leak into the native tag list
     expect(task.tags).toBeUndefined()
 
-    // When the same repository is synchronized again
     const second = await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then the same card is reconciled rather than duplicated
     expect(second.synced).toBe(1)
     expect(cards(board)).toHaveLength(1)
     expect(cards(board)[0]?.id).toBe(task.id)
@@ -81,8 +67,6 @@ describe('GitHub sync service', () => {
 
   it('operator assigning an issue to the authenticated account imports it with no inclusion label', async () => {
     // Given a repository that also includes the account's assigned issues, a
-    // remote that answers who this credential is, and two issues of which only
-    // one is assigned to that account
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
     backend.login = 'zhu1090093659'
@@ -121,7 +105,6 @@ describe('GitHub sync service', () => {
 
   it('operator restarting the extension re-adopts the cards the board already holds', async () => {
     // Given a board already carrying a synchronized card (an earlier session,
-    // or a legacy ledger import) and a brand-new service
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
     backend.issues = [issueFixture(10, ['dsh', 'bug'])]
@@ -172,11 +155,9 @@ describe('GitHub sync service', () => {
     expect(deactivated?.executions).toHaveLength(1)
     expect(deactivated?.executions[0]?.result).toBe('succeeded')
 
-    // When the label is added back and the repository is synchronized again
     backend.issues[0]!.labels = ['dsh', 'some-other-label']
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then the same card is restored with its history intact
     const restored = board.records.get(task.id)
     expect(readTaskGitHubMetadata(restored)?.deactivated).toBeUndefined()
     expect(restored?.executions).toHaveLength(1)
@@ -193,8 +174,6 @@ describe('GitHub sync service', () => {
     const recorded = task.prompt
     expect(recorded).toContain('Initial Prompt Content')
 
-    // And the card has started executing, which is what the board's content
-    // gate freezes it on
     board.seed(withExecution(task, { id: 'exec-50', startedAt: 150 }))
 
     // When the remote title and body are edited on GitHub
@@ -204,7 +183,6 @@ describe('GitHub sync service', () => {
     await service.syncRepository('deepseek-ai', 'dsh')
 
     // Then the board refused the content patch: the recorded prompt and title
-    // are unchanged while the remote snapshot is recorded as metadata only
     const stored = board.records.get(task.id)!
     expect(stored.prompt).toBe(recorded)
     expect(stored.prompt).not.toContain('Changed Remote Body')
@@ -232,10 +210,8 @@ describe('GitHub sync service', () => {
     expect(running).toContain('priority:p0')
     expect(running).toContain('team:core')
 
-    // When the card settles as done
     await service.writeBackTaskStatus(task.id, 'done')
 
-    // Then the old state label is replaced and the repository labels are still untouched
     const done = backend.labelsOf(77)
     expect(done).toContain('dsh:state:done')
     expect(done).not.toContain('dsh:state:running')
@@ -276,11 +252,8 @@ describe('GitHub sync service', () => {
       .rejects.toThrow('branch "non-existent-branch" does not exist on remote')
     expect(backend.pulls).toHaveLength(0)
 
-    // When a PR is requested for the existing branch as a draft
     const pull = await service.createPullRequest(task.id, { headBranch: 'feature-88', draft: true })
 
-    // Then the PR is created as a draft, recorded on the card, and the remote
-    // issue picks up the PR phase label
     expect(pull.number).toBe(1)
     expect(pull.draft).toBe(true)
     expect(backend.labelsOf(88)).toContain('dsh:phase:pr')
@@ -307,7 +280,6 @@ describe('GitHub sync service', () => {
     await service.syncRepository('deepseek-ai', 'dsh')
 
     // Then the card records the merged PR, drops the PR phase label, gains the
-    // done state label, and the issue is closed
     const settled = board.records.get(task.id)!
     expect(readTaskGitHubMetadata(settled)?.pullRequest?.state).toBe('merged')
     const labels = backend.labelsOf(90)
@@ -342,6 +314,7 @@ describe('GitHub sync service', () => {
 
   it('operator deleting a synchronized card sees the next sync re-import it as a fresh card', async () => {
     // Given a synchronized card the operator then deletes
+    // Given a synchronized card the operator then deletes
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
     backend.issues = [issueFixture(120, ['dsh'])]
@@ -355,7 +328,6 @@ describe('GitHub sync service', () => {
     // When the repository is synchronized again
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then the issue comes back as a new card instead of addressing the dead one
     expect(cards(board)).toHaveLength(1)
     expect(cards(board)[0]?.id).not.toBe(deleted.id)
     expect(readTaskGitHubMetadata(cards(board)[0])?.issueNumber).toBe(120)
@@ -372,11 +344,10 @@ describe('GitHub sync service', () => {
     })
 
     // When polling starts and then stops
+    // When polling starts and then stops
     service.start()
-    // Then the timer carries the configured interval, not the 5 s runtime heartbeat
     expect(recorder.armed).toEqual([{ kind: 'interval', delay: 60_000 }])
     service.stop()
-    // And stopping releases the timer
     expect(recorder.cancelledCount()).toBe(1)
   })
 
@@ -391,7 +362,6 @@ describe('GitHub sync service', () => {
     const summary = service.snapshotSummary()
 
     // Then it reports that a credential exists and which repositories are
-    // configured, and the token value appears nowhere in it
     expect(summary.hasCredential).toBe(true)
     expect(summary.repositories).toHaveLength(1)
     expect(summary.repositories[0]?.owner).toBe('deepseek-ai')
@@ -428,7 +398,6 @@ describe('GitHub sync service', () => {
     await service.syncAll()
 
     // Then nothing is pinned: an unmatched repository keeps the board's own
-    // inheritance rules instead of being sent to a lookalike project
     const card = cards(board).find(candidate => readTaskGitHubMetadata(candidate)?.issueNumber === 81)
     expect(card?.workspaceId).toBeUndefined()
   })

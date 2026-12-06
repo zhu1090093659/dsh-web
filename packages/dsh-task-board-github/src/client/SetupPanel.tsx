@@ -1,17 +1,3 @@
-/**
- * The GitHub integration block of the settings card: the credential, the
- * synchronized repositories, and a live connection test.
- *
- * This panel is what makes the integration configurable without editing a
- * profile patch: a token is pasted once and stored host-side in the harness
- * credential store, repositories are added by typing `owner/repo` (a pasted
- * GitHub URL or an SSH remote work too), and the connection test reports the
- * authenticated account and each repository's reachability before anything is
- * trusted. Every write goes through the setup API, so the same edits a person
- * makes here are the ones a model makes through the setup tools.
- *
- * @module dsh-task-board-github/client/SetupPanel
- */
 import { useCallback, useEffect, useId, useState } from 'react'
 import {
   GITHUB_PROXY_MODES,
@@ -29,19 +15,14 @@ import type { GitHubSetupApi } from './setup-api.ts'
 import type { TaskBoardGithubKey } from './locales.ts'
 import css from './github.module.css'
 
-/** The panel's copy reader. */
 export type SetupPanelTranslate = (key: TaskBoardGithubKey, params?: Record<string, string>) => string
 
 export interface GitHubSetupPanelProps {
-  /** Locale reader of this extension's catalog. */
   t: SetupPanelTranslate
-  /** Same-origin setup API. */
   api: GitHubSetupApi
-  /** Whether the surrounding card is writable; a read-only page disables every control. */
   disabled?: boolean
 }
 
-/** Render the integration block. */
 export function GitHubSetupPanel({ t, api, disabled = false }: GitHubSetupPanelProps) {
   const mirror = useGitHubSummary()
   const [status, setStatus] = useState<GitHubSetupSummary | undefined>()
@@ -60,14 +41,11 @@ export function GitHubSetupPanel({ t, api, disabled = false }: GitHubSetupPanelP
   const [testError, setTestError] = useState<string | undefined>()
   const [testing, setTesting] = useState(false)
   const [repositoriesOpen, setRepositoriesOpen] = useState(false)
-  // The proxy block keeps its own draft: the select writes immediately, while
-  // the URL box is committed on blur or Enter so a half-typed address is never
-  // stored and never remounts the provider between keystrokes.
+    // Keep the URL draft local until blur or Enter so partial input is never stored or remounts the provider.
   const [proxyMode, setProxyMode] = useState<GitHubProxyMode>('auto')
   const [proxyUrlDraft, setProxyUrlDraft] = useState('')
   const [proxyError, setProxyError] = useState<string | undefined>()
   const [proxyBusy, setProxyBusy] = useState(false)
-  // Points aria-controls at the disclosure region below.
   const repositoriesRegionId = useId()
 
   const load = useCallback(async (): Promise<void> => {
@@ -91,8 +69,7 @@ export function GitHubSetupPanel({ t, api, disabled = false }: GitHubSetupPanelP
     setRepositoryError(undefined)
     try {
       setRepositories(await api.writeRepositories(next))
-      // Clear the draft only once the Host accepted it, so a refused write
-      // leaves the user's typing in place to correct.
+            // Clear the draft only after the Host accepts it so a refused write remains editable.
       if (clearDraft) {
         setNewRepository('')
         setNewLabel('')
@@ -202,15 +179,11 @@ export function GitHubSetupPanel({ t, api, disabled = false }: GitHubSetupPanelP
     envName: 'GITHUB_TOKEN',
   }
   const controlsDisabled = disabled || credentialBusy
-  // The disclosure heading carries the fact the toggle is about (how many
-  // repositories are behind it), so the accessible name has to include it
-  // rather than replace it with the bare action.
+    // Include the repository count in the toggle's accessible name without replacing its visible action.
   const repositoriesHeading = repositories.length === 0
     ? t('setup.repositoriesEmpty')
     : t('setup.repositoriesCount', { count: String(repositories.length) })
-  // What the Host says a request would actually dial, which is the only way a
-  // user can tell that `auto` found the machine's system proxy. Absent means
-  // nothing resolved: say which mode produced that instead of leaving a blank.
+    // Report the resolved proxy when available; otherwise name the mode that produced no proxy.
   const detected = status?.proxy
   const proxyLine = detected?.effective !== undefined
     ? t('setup.proxyDetected', { url: detected.effective, source: proxySourceLabel(t, detected.source) })
@@ -373,8 +346,6 @@ export function GitHubSetupPanel({ t, api, disabled = false }: GitHubSetupPanelP
         {repositories.map(repository => {
           const fullName = repository.owner + '/' + repository.repository
           const assignee = repository.assignee
-          // The chip reads as a handle (@me, @octocat); the full "assignee"
-          // wording stays available as the chip's title.
           const assigneeHandle = assignee !== undefined && assignee !== ''
             ? (assignee.startsWith('@') ? assignee : '@' + assignee)
             : undefined
@@ -477,19 +448,16 @@ export function GitHubSetupPanel({ t, api, disabled = false }: GitHubSetupPanelP
   )
 }
 
-/** Read one failure the way the API phrased it. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** One proxy mode, as the select labels it. */
 function proxyModeLabel(t: SetupPanelTranslate, mode: GitHubProxyMode): string {
   if (mode === 'custom') return t('setup.proxyModeCustom')
   if (mode === 'direct') return t('setup.proxyModeDirect')
   return t('setup.proxyModeAuto')
 }
 
-/** Where a resolved proxy came from, as the detected line names it. */
 function proxySourceLabel(t: SetupPanelTranslate, source: GitHubProxySource | undefined): string {
   if (source === 'env') return t('setup.proxySourceEnv')
   if (source === 'system') return t('setup.proxySourceSystem')

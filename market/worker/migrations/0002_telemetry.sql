@@ -1,6 +1,4 @@
--- dsh-market: anonymous usage telemetry (site pageviews + plugin heartbeats).
--- One row per (visitor hash, kind, subject, UTC day); id is derived from
--- those fields so replays collapse via INSERT OR IGNORE.
+-- One row per visitor hash, kind, subject and UTC day; the id is deterministic so replays collapse.
 CREATE TABLE IF NOT EXISTS telemetry_events (
   id TEXT PRIMARY KEY,
   day TEXT NOT NULL,

@@ -1,8 +1,3 @@
-/**
- * The relay-registry client: per-profile identity minting/persistence, the
- * stable origin shape, and the registrar loop (announce with fresh-claim
- * semantics, backoff retry, invalid-params re-claim, unregister).
- */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -33,10 +28,8 @@ function tempHome(): string {
   return home
 }
 
-/** Deterministic random: 0x41 bytes, so ids are '4141…' and secrets repeat 'A'. */
 const deterministicRandom = (size: number): Buffer => Buffer.alloc(size, 0x41)
 
-/** Collect the states a registrar reports. */
 function stateCollector(): { states: RelayState[]; push: (state: RelayState) => void } {
   const states: RelayState[] = []
   return { states, push: (state) => { states.push(state) } }
@@ -48,7 +41,6 @@ function identityOf(fresh?: boolean): RelayIdentity {
 
 interface FetchLog { url: string; body: Record<string, unknown> }
 
-/** A fetch seam responding from a scripted status list; logs every body. */
 function scriptedFetch(responses: Array<{ status: number; error?: string }>): { fetchFn: typeof fetch; log: FetchLog[] } {
   const log: FetchLog[] = []
   const queue = [...responses]
@@ -64,7 +56,6 @@ function scriptedFetch(responses: Array<{ status: number; error?: string }>): { 
   return { fetchFn, log }
 }
 
-/** A timer seam: no real timers; retries fire only when the test flushes. */
 function manualTimers(): { timerFn: (fn: () => void, ms: number) => NodeJS.Timeout; flush: () => void; delays: number[] } {
   const pending: Array<{ fn: () => void }> = []
   const delays: number[] = []
@@ -186,10 +177,8 @@ describe('RelayRegistrar', () => {
     const timers = manualTimers()
     const registrar = new RelayRegistrar(identityOf(true), push, { fetchFn, timerFn: timers.timerFn })
     await registrar.announce('https://tunnel.trycloudflare.com')
-    // The registry lost the row: the next refresh (no new_secret) is rejected.
     await registrar.announce('https://tunnel.trycloudflare.com')
     expect(states.at(-1)).toEqual({ state: 'failed', error: 'invalid-params' })
-    // The scheduled retry re-claims with new_secret and recovers.
     timers.flush()
     await vi.waitFor(() => { expect(log).toHaveLength(3) })
     expect(log[2].body.new_secret).toBe(log[2].body.secret)

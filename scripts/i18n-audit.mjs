@@ -67,11 +67,9 @@ const PACKAGES = [
   { pkg: 'dsh-web-settings', files: [{ file: 'src/client/locales.ts', shape: 'zh-en' }] },
 ]
 
-/** Package that carries the third-language (ru) dictionaries centrally. */
 const I18N_PACKAGE = 'dsh-i18n'
 const RU_INDEX = 'src/client/ru/index.ts'
 
-/** Han, CJK punctuation and fullwidth forms — the glyph sets user copy leaks, comments aside. */
 const CJK_RE = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/
 /** SDK locale dictionaries interpolate {name} placeholders. */
 const PLACEHOLDER_RE = /\{([A-Za-z0-9_.-]+)\}/g
@@ -87,7 +85,6 @@ const PLACEHOLDER_RE = /\{([A-Za-z0-9_.-]+)\}/g
 export function stripComments(source) {
   const out = source.split('')
   const comments = []
-  // Stack of states: 'code' base plus open strings/templates. Template
   // interpolation pushes a code frame so `}` returns to template state.
   const stack = []
   let i = 0
@@ -135,7 +132,6 @@ export function stripComments(source) {
       continue
     }
     if (state === 'interp') {
-      // Inside ${...}: nested braces counted so the closing one returns to template.
       if (ch === '{') { push('brace'); i += 1; continue }
       if (ch === '}') {
         stack.pop()
@@ -157,7 +153,6 @@ export function stripComments(source) {
       i += 1
       continue
     }
-    // code state
     if (ch === '/' && next === '/') { push('line-comment'); comments.push({ start: i, end: -1 }); out[i] = ' '; out[i + 1] = ' '; i += 2; continue }
     if (ch === '/' && next === '*') { push('block-comment'); comments.push({ start: i, end: -1 }); out[i] = ' '; out[i + 1] = ' '; i += 2; continue }
     if (ch === "'" || ch === '"') { push(ch); i += 1; continue }
@@ -195,17 +190,11 @@ export function scanCjk(source) {
   return { hits, fileExempt: false, allowedLines }
 }
 
-/** Offset of the first non-whitespace, non-comment-stripped character. */
 function firstCodeOffset(stripped) {
   const m = /\S/.exec(stripped)
   return m === null ? stripped.length : m.index
 }
 
-/**
- * Placeholder names inside one dictionary value.
- * @param {string} text - dictionary value.
- * @returns {string[]} sorted placeholder names.
- */
 export function placeholdersOf(text) {
   return [...new Set([...text.matchAll(PLACEHOLDER_RE)].map((m) => m[1]))].sort()
 }
@@ -256,9 +245,6 @@ export function placeholderMismatchErrors(pkg, ns, issues, other) {
     `[${pkg}] ns "${ns}" key "${key}": placeholder mismatch zh vs ${other} (zh-only: ${onlyA.join(', ') || 'none'}; ${other}-only: ${onlyB.join(', ') || 'none'})`)
 }
 
-/* ------------------------------------------------------------------ *
- * Loading dictionary modules (real TS, through type stripping)
- * ------------------------------------------------------------------ */
 
 /** One-shot self re-exec when the running node cannot import TS directly. */
 function needsTypeStripReexec(error) {
@@ -305,7 +291,6 @@ export function deriveNamespace(entrySource, constTable) {
   return literal?.[1]
 }
 
-/** Pull the const-string table (`export const NS = 'x'`) out of a dictionary module. */
 function constStrings(mod) {
   const table = {}
   for (const [key, value] of Object.entries(mod)) {
@@ -325,7 +310,6 @@ function dictionaryOf(mod, shape) {
   return { zh: mod.dictionaries.zh, en: mod.dictionaries.en }
 }
 
-/** Load every audited package: merged zh/en dictionaries plus derived ns. */
 async function loadPackages() {
   const loaded = []
   for (const entry of PACKAGES) {
@@ -341,9 +325,7 @@ async function loadPackages() {
       Object.assign(en, dict.en)
     }
     const entrySource = readFileSync(join(pkgDir, 'src/client/index.ts'), 'utf8')
-    // The registration itself may sit in a helper the entry calls: dsh-agents
     // wraps `locale.register` in registerAgentLocales() inside its dictionary
-    // module, so the entry names no namespace. Reading the dictionary sources as
     // a fallback keeps that factoring legitimate instead of forcing every package
     // to call `ctx.locale.register` from its entry.
     const dictionarySources = entry.files
@@ -356,7 +338,6 @@ async function loadPackages() {
   return loaded
 }
 
-/** Load the central ru dictionaries (ns -> dict). A missing index means "no ru yet": every ns reports uncovered. */
 async function loadRuDictionaries() {
   const path = join(PACKAGES_DIR, I18N_PACKAGE, RU_INDEX)
   let mod
@@ -374,9 +355,6 @@ async function loadRuDictionaries() {
   return ru
 }
 
-/* ------------------------------------------------------------------ *
- * File walking
- * ------------------------------------------------------------------ */
 
 const CLIENT_EXTS = new Set(['.ts', '.tsx'])
 
@@ -384,7 +362,6 @@ function isDictionaryFile(relFile) {
   if (/locales\.tsx?$/.test(relFile) || /-locales\.tsx?$/.test(relFile)) return true
   // The dsh-i18n ru files are dictionaries too: their keys legitimately carry
   // zh text (some namespaces key entries by their zh label), and their values
-  // are Russian. Value-level CJK is checked separately in checkMode.
   if (relFile.startsWith(join('packages', I18N_PACKAGE, 'src/client/ru/'))) return true
   return false
 }
@@ -443,9 +420,6 @@ function extOf(name) {
   return dot === -1 ? '' : name.slice(dot)
 }
 
-/* ------------------------------------------------------------------ *
- * Modes
- * ------------------------------------------------------------------ */
 
 function checkMode(packages, ruDictionaries) {
   const errors = []
@@ -594,8 +568,6 @@ async function main() {
 }
 
 // When run directly — including after the type-stripping re-exec, where the
-// flag sits at argv[1] and this script at argv[2]. Both sides go through
-// realpath: macOS /tmp-style symlinks make argv[1] and import.meta.url differ.
 const real = (p) => realpathSync(p)
 const invokedDirectly = process.argv.slice(1, 3).some((arg) => {
   try { return real(fileURLToPath(pathToFileURL(arg).href)) === real(SCRIPT_PATH) } catch { return false }

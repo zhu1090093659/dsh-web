@@ -1,8 +1,3 @@
-/**
- * Controller tests: orchestration — persistence, view state, navigation
- * awareness, and the Host run loop (run action → confirmed running state →
- * settled frame).
- */
 import { describe, expect, it, vi } from 'vitest'
 import { BoardController, type ControllerDeps, type TaskBoardTransport } from '../src/core/controller.ts'
 import { InMemoryTaskStore } from '../src/core/store.ts'
@@ -13,10 +8,8 @@ const NOW = 1_700_000_000_000
 let nextId = 0
 const uuid = (): string => { nextId += 1; return `id-${nextId}` }
 
-/** Flush pending microtasks (async controller paths). */
 const flush = (): Promise<void> => new Promise(resolve => { setTimeout(resolve, 0) })
 
-/** Controllable sessions face (selection + open). */
 class FakeSessions {
   opened: string | undefined = undefined
   openCalls: string[] = []
@@ -36,7 +29,6 @@ class FakeSessions {
   }
 }
 
-/** Host-like snapshot builder for transport fakes. */
 function snapshot(revision: number, tasks: TaskRecord[] = [], ledgerId = 'ledger-a'): TaskBoardSnapshot {
   return {
     schemaVersion: 7,
@@ -138,9 +130,6 @@ describe('BoardController lifecycle', () => {
   it('reloadFromStore replaces the in-memory ledger from the persisted store, silently', () => {
     const { controller, store } = makeController()
     controller.createTask({ title: 'a', description: '', prompt: '' })
-    // A sibling tab deletes the task behind this controller's back (the
-    // persisted store is rewritten); the scheduler-facing reload must pick
-    // the freshest truth up without re-rendering UI subscribers.
     store.save([])
     let notified = 0
     controller.subscribe(() => { notified += 1 })
@@ -178,7 +167,6 @@ describe('task mutations', () => {
     controller.start()
     const task = controller.createTask({ title: 'x', description: '', prompt: '' })!
     expect(task.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
-    // crypto.randomUUID is available under node, so the result is provider-agnostic.
     expect(task.id).not.toMatch(/^t-/)
   })
 
@@ -225,11 +213,9 @@ describe('view state', () => {
     // When the user opens and closes the board
     controller.openBoard()
     controller.closeBoard()
-    // Re-opening is not a second selection request for the already-open board
     controller.openBoard()
 
     // Then the layout was asked for the board panel, then the conversation,
-    // then the board again
     expect(selections).toEqual(['task-board', null, 'task-board'])
   })
 
@@ -278,8 +264,6 @@ describe('view state', () => {
     sessions.setCurrent('s-1')
     controller.openBoard()
     expect(controller.getSnapshot().boardOpen).toBe(true)
-    // The Host runner selecting a fresh execution session is session-list
-    // churn, not user navigation: the board must stay open.
     sessions.setCurrent('s-2')
     expect(controller.getSnapshot().boardOpen).toBe(true)
   })
@@ -288,13 +272,10 @@ describe('view state', () => {
     const { controller, sessions } = makeController()
     sessions.setCurrent('s-1')
     controller.openBoard()
-    // Transient undefined blip (e.g. list refresh / subagent chain reload) must not close the board
     sessions.setCurrent(undefined)
     expect(controller.getSnapshot().boardOpen).toBe(true)
-    // Resolving back to the current session stays open
     sessions.setCurrent('s-1')
     expect(controller.getSnapshot().boardOpen).toBe(true)
-    // Any further selection change is churn as well, not user navigation
     sessions.setCurrent('s-2')
     expect(controller.getSnapshot().boardOpen).toBe(true)
   })
@@ -304,10 +285,8 @@ describe('view state', () => {
     sessions.setCurrent(undefined)
     controller.openBoard()
     expect(controller.getSnapshot().boardOpen).toBe(true)
-    // First session selection is churn, not navigation: stay open
     sessions.setCurrent('s-1')
     expect(controller.getSnapshot().boardOpen).toBe(true)
-    // And so is any later selection change
     sessions.setCurrent('s-2')
     expect(controller.getSnapshot().boardOpen).toBe(true)
   })
@@ -316,7 +295,6 @@ describe('view state', () => {
     const { controller, sessions } = makeController()
     sessions.setCurrent('s-1')
     controller.openBoard()
-    // A notification with an unchanged selection must not close the board.
     for (const fn of [...(sessions as unknown as { listeners: Set<() => void> }).listeners]) fn()
     expect(controller.getSnapshot().boardOpen).toBe(true)
   })
@@ -362,7 +340,6 @@ describe('run loop', () => {
     expect(await controller.runTask('task-a')).toBe(true)
     expect(actions).toEqual([{ kind: 'run', taskId: 'task-a' }])
     expect(controller.getSnapshot().tasks[0].status).toBe('running')
-    // A second run while the task is already running is ignored locally.
     expect(await controller.runTask('task-a')).toBe(false)
     expect(actions).toHaveLength(1)
     controller.dispose()
@@ -414,7 +391,6 @@ describe('run loop', () => {
     await controller.runTask('task-a')
     expect(controller.getSnapshot().tasks[0].status).toBe('running')
 
-    // The Host settles the execution and broadcasts the frame.
     remote = snapshot(3, [done])
     onEvent?.({ revision: 3, scheduler: { timeZone: 'UTC', ledgerId: 'ledger-a' }, power: snapshot(3).power })
     await flush()
@@ -568,10 +544,8 @@ describe('legacy parent links', () => {
     expect(applied).toBe(true)
     expect(controller.getSnapshot().tasks.find(entry => entry.id === 'free')?.parentId).toBe('root')
 
-    // When the user detaches it again
     await controller.setParent('free', null)
 
-    // Then the task is a root once more
     expect(controller.getSnapshot().tasks.find(entry => entry.id === 'free')?.parentId).toBeUndefined()
   })
 
@@ -594,14 +568,12 @@ describe('legacy parent links', () => {
   })
 })
 
-/** Store that can simulate a sibling tab writing the ledger. */
 class ExternalAwareStore extends InMemoryTaskStore {
   listeners = new Set<() => void>()
   subscribeExternal(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  /** Simulate another tab persisting a new ledger document. */
   writeFromElsewhere(tasks: readonly TaskRecord[]): void {
     this.save(tasks)
     for (const listener of [...this.listeners]) listener()
@@ -626,8 +598,6 @@ describe('external (cross-tab) ledger changes', () => {
     const { controller, store } = makeWithExternalStore()
     const task = controller.createTask({ title: 'x', description: '', prompt: '' })!
     expect(controller.getSnapshot().tasks.map(t => t.id)).toEqual([task.id])
-    // Another tab deletes the task and persists; this tab must drop it too,
-    // so its scheduler can never fire (or write back) the deleted task.
     store.writeFromElsewhere([])
     expect(controller.getSnapshot().tasks).toHaveLength(0)
     expect(store.load()).toEqual([])

@@ -1,15 +1,3 @@
-/**
- * The protocol v1 pairing panel: the QR symbol, the countdown with its expiry
- * state, the line that says which kind of address the code carries, and the two
- * actions that keep a fresh code on screen.
- *
- * The shell is the official headless `Modal` and every action is the official
- * `Button`, so the overlay, the mask, the card, the focus trap, the Escape
- * command and the interaction states belong to the library. This file owns the
- * information order and the state presentation only: every state and action
- * arrives through props, and the clock is a prop, so the expiry flip is
- * deterministic instead of read from `Date.now()` here.
- */
 import { memo, useLayoutEffect, useRef } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
@@ -23,31 +11,12 @@ import {
 } from './semantic.ts'
 import css from './panel.module.css'
 
-/** The custom property carrying the dialog's own enter keyframe name. */
 const EXIT_NAME_VAR = '--pair-exit-name'
 
-/**
- * Where a reader of the beta build can reach the people running it. The URL is
- * code, not copy: the dictionaries carry the sentence, this constant carries the
- * destination, so a translation cannot retarget the link and a check can assert
- * the real one.
- */
 export const COMMUNITY_INVITE_URL = 'https://discord.gg/JdKTTdpUH'
 
-/** What the panel is currently showing. */
 export type PairPanelState =
-  /** A read is in flight. */
   | { kind: 'reading' }
-  /**
-   * A live one-shot secret. `pairingUrl`, when the host could name its own
-   * public origin, is what the QR encodes: a `{token, url}` document the iOS
-   * client parses into both halves of its configuration, so one scan sets the
-   * address AND the token. With no origin the QR carries the bare token and the
-   * panel says the address has to be set on the phone by hand. `originSource`
-   * and the literal itself decide which of the two located lines renders: a
-   * public origin is stated as a kind and never printed, while a LAN literal is
-   * named because it answers only inside the network this page is already on.
-   */
   | {
     kind: 'ready'
     token: string
@@ -57,59 +26,35 @@ export type PairPanelState =
     originSource: PairOriginSource | null
     pairingUrl: string | null
   }
-  /** 403 from the loopback gate: this page is not open on the machine itself. */
   | { kind: 'forbidden' }
-  /** The host route answered with an unexpected status or shape. */
   | { kind: 'failed'; status: number }
-  /** The request never reached the host. */
   | { kind: 'unreachable' }
 
-/** How the last copy attempt went. */
 export type PairCopyState = 'idle' | 'copied' | 'failed'
 
 export interface PairPanelProps {
   t: PropsLocale<'remote-bridge'>['t']
   state: PairPanelState
-  /** The current wall clock; the entry supplies it from a one-second ticker. */
   now: number
-  /** This page's own `host:port`, named in the origin warning. */
   host: string
   copy: PairCopyState
-  /** Whether the modal is mounted at all (the entry keeps it for the leave leg). */
   showing: boolean
-  /** Whether the leave leg is running; the card stays mounted until it ends. */
   closing: boolean
-  /** The panel element's id, so the seat trigger can name what it expands. */
   id: string
   onClose(): void
-  /** The leave leg reported completion: the entry may unmount the modal now. */
   onExited(): void
   onRefresh(): void
   onCopy(payload: string): void
 }
 
-/**
- * The QR symbol, memoized on the secret: the countdown re-renders the panel
- * every second, and qrcode.react rebuilds the whole module path on each render.
- * The encoded value is the host's own `pairingUrl` verbatim when there is one —
- * a `{token, url}` document whose `url` names THIS instance's public relay, so
- * the phone adopts an origin that actually reaches this host. The bare-token
- * fallback means the phone keeps whatever origin it already has.
- */
 const PairQrCode = memo(function PairQrCode({ value, label }: { value: string; label: string }) {
   return <QRCodeSVG value={value} size={184} level="M" marginSize={1} aria-label={label} />
 })
 
-/** The one string the panel hands out: what the symbol encodes, what copy copies. */
 function payloadOf(state: PairPanelState): string {
   return state.kind === 'ready' ? (state.pairingUrl ?? state.token) : ''
 }
 
-/**
- * Render the pairing panel.
- * @param props - locale seat, view state, clock, page host and actions.
- * @returns the panel element tree.
- */
 export function PairPanel({
   t, state, now, host, copy, showing, closing, id, onClose, onExited, onRefresh, onCopy,
 }: PairPanelProps) {
@@ -121,23 +66,12 @@ export function PairPanel({
   const windowMs = ready ? Math.max(1, state.expiresAt - state.issuedAt) : 1
   const percent = Math.min(100, Math.max(0, Math.round((remainingMs / windowMs) * 100)))
   const payload = payloadOf(state)
-  // Only a live code can be handed out. An expired one is still on screen, so
-  // its button stays put and reports that it is switched off.
   const canCopy = !expired && payload !== ''
-  // A refusal the host raised is retried; a live or expired code is minted again.
   const primaryLabel = state.kind === 'failed' || state.kind === 'unreachable' ? t('action.retry') : t('pair.refresh')
   const located = ready && state.pairingUrl !== null
-  // A located origin answers only inside this network when the host said so or
-  // the literal itself is a private one; anything else counts as public, because
-  // the one thing this line must never do is print a hostname the host did not
-  // vouch for.
+  // Never print a hostname the host did not classify as public.
   const onLan = located && isLanOrigin(state.origin, state.originSource)
 
-  // The library owns the enter animation and the bundler scopes its keyframe
-  // name, so the leave leg cannot name it in CSS. Read the mounted dialog's own
-  // animation at the moment closing starts and hand it to the card: the exit
-  // then plays that exact keyframe backwards (M2, same path reversed). Clearing
-  // it on reopen is what lets the same card come back to full opacity.
   useLayoutEffect(() => {
     const element = panel.current
     if (element === null) return

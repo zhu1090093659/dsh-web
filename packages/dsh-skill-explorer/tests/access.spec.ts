@@ -1,7 +1,3 @@
-/**
- * Skill-center trust fence: loopback always passes; a live paired-device cookie
- * is an additional allow path when the remote-web-ui service is present.
- */
 import type { IncomingMessage } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import { isSkillExplorerAllowed } from '../src/access.ts'
@@ -131,7 +127,6 @@ describe('isSkillExplorerAllowed', () => {
 
   it('operator keeps the loopback fence when the connection bridge throws', () => {
     // Given a peer-auth host connection whose admit(request) cannot answer from
-    // this fiber (post-#8266 reads connection.authentication without an inject)
     const ctx = {
       get: (name: string) => (name === 'connection'
         ? { admit: () => { throw new Error('cannot get property "connection.authentication" without inject') } }
@@ -147,7 +142,6 @@ describe('isSkillExplorerAllowed', () => {
     const loopbackAllowed = isSkillExplorerAllowed(ctx as never, request())
 
     // Then the bridge failure is neither an admission nor a handler error: the
-    // remote request stays refused and the direct loopback request stays admitted
     expect(remoteAllowed).toBe(false)
     expect(loopbackAllowed).toBe(true)
   })

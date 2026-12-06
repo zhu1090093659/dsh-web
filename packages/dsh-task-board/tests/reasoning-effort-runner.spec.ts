@@ -1,14 +1,3 @@
-/**
- * The request data one card's execution effort produces.
- *
- * Every case launches through the real `HostExecutionRunner` against a
- * contract-checked gateway fake (the 0.1.2-alpha.2 wire layout: `session/*`
- * carries its request under `request`, `agentPresets/list` declares no
- * parameter, and `session/selectModel` requires `provider` + `model` with an
- * optional `reasoningEffort`). Payloads are captured and asserted AFTER the
- * launch resolves, so a swallowed in-flight failure can never make a case pass
- * vacuously.
- */
 import { describe, expect, it } from 'vitest'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import type { ModelCatalogView } from '../src/core/model-catalog.ts'
@@ -22,7 +11,6 @@ interface GatewayRequest {
   signal?: AbortSignal
 }
 
-/** The wire-argument layout asserted by the real gateway's assertExactArguments. */
 const wireArgsKeys: Record<string, Record<string, readonly string[]>> = {
   agentPresets: { list: [] },
   session: {
@@ -45,7 +33,6 @@ function assertWireArgs(request: GatewayRequest): void {
   }
 }
 
-/** One catalog: a plain chat model, a reasoner with two efforts, and a second provider. */
 const catalog: ModelCatalogView = {
   default: { provider: 'deepseek', model: 'deepseek-chat' },
   groups: [
@@ -67,12 +54,6 @@ interface Harness {
   projections: () => number
 }
 
-/**
- * A runner wired to a gateway fake that answers exactly the calls one launch
- * makes. `projections` is either the recorded model-selection reply or the
- * string 'unreadable', which makes the read fail. `rejectSelectModel` makes the
- * model-selection call itself fail, the way a gateway refuses a route.
- */
 function harness(modelSelection: unknown = null, options: { rejectSelectModel?: boolean } = {}): Harness {
   const selectModel: Array<Record<string, unknown>> = []
   const prompt: Array<Record<string, unknown>> = []
@@ -110,7 +91,6 @@ function harness(modelSelection: unknown = null, options: { rejectSelectModel?: 
   }
 }
 
-/** One card with the given execution targets. */
 function card(targets: Partial<TaskRecord> = {}): TaskRecord {
   return { ...createTask({ title: 'Card', description: '', prompt: 'do work' }, 1, 'task-a'), ...targets }
 }
@@ -242,7 +222,6 @@ describe('a session refusing the model selection', () => {
     const launch = live.runner.launch(card({ model: 'deepseek/deepseek-reasoner', reasoningEffort: 'high' }), { catalog })
 
     // Then the run fails before the prompt: an effort the catalog confirmed is
-    // a contract, so the user must not silently get the model default instead
     await expect(launch).rejects.toThrow('refused the route')
     expect(live.selectModel).toEqual([{ sessionId: 'session-new', provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }])
     expect(live.prompt).toEqual([])
@@ -256,7 +235,6 @@ describe('a session refusing the model selection', () => {
     await live.runner.launch(card({ model: 'deepseek/deepseek-reasoner' }), { catalog })
 
     // Then the model switch is still attempted and reported only as a warning:
-    // the task was asked to run, and no effort promise is broken by running it
     expect(live.selectModel).toEqual([{ sessionId: 'session-new', provider: 'deepseek', model: 'deepseek-reasoner' }])
     expect(live.prompt).toHaveLength(1)
   })

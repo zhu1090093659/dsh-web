@@ -1,21 +1,9 @@
-/**
- * Local styles of the task-board settings card.
- *
- * The card's chrome belongs to the shared family slice
- * (`settings-card.module.css`, generated); this file owns only the nested
- * disclosure list and the power facts, on theme tokens instead of inline
- * literals.
- */
 
-/* One spacing step for this card's own blocks: the topic list and the power
-   facts under it read the same value instead of each hard-coding one. */
 .nestedCards,
 .power {
   --task-board-settings-gap: 8px;
 }
 
-/* Live power facts plus the battery caveat, below the topic cards: quiet
-   small print that follows the disclosures instead of competing with them. */
 .power {
   display: flex;
   flex-direction: column;
@@ -23,8 +11,6 @@
   margin-top: calc(var(--task-board-settings-gap) * 2);
 }
 
-/* The facts themselves: a two-column label/value grid whose labels form one
-   quiet column, so the four values start on one left edge. */
 .powerFacts {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -45,8 +31,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* The battery caveat: secondary ink at the small size the 12-13px roles use,
-   so it does not compete with the topic cards above it. */
 .powerLine {
   margin: 0;
   font-size: 12px;
@@ -61,10 +45,6 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-/* The nested disclosure cards of this card: the board and its runtime
-   behavior, and the sections a provider extension
-   contributes. The gap keeps the stacked card
-   borders apart; an empty list draws nothing. */
 .nestedCards {
   display: flex;
   flex-direction: column;

@@ -1,16 +1,3 @@
-/**
- * Session replacement after the transport closed: the next call drops the dead
- * session the way a settings change does and opens exactly one replacement —
- * never two at once, never with the dead session's bindings, pinned selection
- * or watched tab still attached, and never as a switch of browser mode.
- *
- * Both modes share that lifecycle because both wedge the same way: the
- * real-browser session is detached and reconnected, the isolated one has its
- * dead Chromium stopped and a fresh one launched. Everything above the scripted
- * transport (session lifecycle, bindings, broadcast, disposal order) is the
- * production code path.
- */
-
 import { describe, expect, it } from 'vitest'
 import { TabManager } from '../../src/core/tabs.ts'
 import type { BrowserViewEvent } from '../../src/core/protocol.ts'
@@ -23,7 +10,6 @@ import {
 } from '../../src/host/service.ts'
 import { FakeTransport } from '../helpers/fake-cdp.ts'
 
-/** One page the next opened session discovers. */
 interface PageTarget {
   targetId: string
   type: string
@@ -31,36 +17,24 @@ interface PageTarget {
   title: string
 }
 
-/** One session the fake factory opened. */
 interface OpenedSession {
   transport: FakeTransport
   disposed: boolean
-  /**
-   * Set when the session's dispose ran in isolated mode, where that dispose is
-   * what terminates the Chromium this session launched.
-   */
   launchedChromiumStopped: boolean
 }
 
-/** What browser source the harness should model. */
 interface HarnessOptions {
-  /** Source the service resolves. @default 'cdp' */
   mode?: BrowserMode
 }
 
 interface Harness {
   service: BrowserViewService
-  /** The mode every factory call asked for, in order. */
   attempts: BrowserMode[]
-  /** The sessions that were opened successfully, in order. */
   sessions: OpenedSession[]
-  /** Make the next factory call fail with this error. */
   failNext(error: Error): void
-  /** Pages the next opened session adopts during discovery. */
   adoptNext(targets: PageTarget[]): void
 }
 
-/** A service whose factory talks to a scripted transport per session. */
 function harness(harnessOptions: HarnessOptions = {}): Harness {
   const mode: BrowserMode = harnessOptions.mode ?? 'cdp'
   const isolated = mode === 'isolated'
@@ -69,16 +43,14 @@ function harness(harnessOptions: HarnessOptions = {}): Harness {
   let failure: Error | undefined
   let pendingTargets: PageTarget[] = []
   const service = new BrowserViewService({
-    // The scripted factory never dials this endpoint; the port only has to be
-    // a valid loopback configuration.
+    // The scripted factory never dials; the endpoint only has to be valid loopback configuration.
     resolveConfig: () => (isolated ? { mode: 'isolated' } : { mode: 'cdp', cdpEndpoint: 'http://127.0.0.1:9222' }),
     openSession: async (options: OpenSessionOptions): Promise<BrowserSession> => {
       attempts.push(options.mode)
       const rejected = failure
       failure = undefined
       if (rejected !== undefined) throw rejected
-      // Tab ids carry the session number, so a test can tell one session's tab
-      // from another's even though each scripted transport counts from one.
+      // Session-numbered tab ids distinguish transports that each count from one.
       const index = sessions.length + 1
       let created = 0
       const transport = new FakeTransport()
@@ -87,8 +59,6 @@ function harness(harnessOptions: HarnessOptions = {}): Harness {
       transport.responses.set('Target.getTargets', { targetInfos: pendingTargets })
       transport.responses.set('Page.captureScreenshot', { data: 'JPEG-BYTES' })
       transport.onSend = call => {
-        // A created tab navigates to about:blank and waits for its load; the
-        // scripted browser settles it at once instead of after the grace period.
         if (call.method === 'Page.navigate') {
           if (typeof call.params.url === 'string') {
             transport.emit('Page.frameNavigated', { frame: { url: call.params.url } }, call.sessionId)
@@ -101,8 +71,7 @@ function harness(harnessOptions: HarnessOptions = {}): Harness {
         transport,
         jpegQuality: options.jpegQuality,
         viewport: options.viewport,
-        // The isolated session pins its own viewport and owns its tabs; the real
-        // one adopts existing pages and never overrides a real viewport.
+        // Isolated sessions pin viewports and own tabs; real sessions adopt pages unchanged.
         pinViewport: isolated,
         discoverTargets: !isolated,
         onFrame: options.onFrame,
@@ -133,7 +102,6 @@ function harness(harnessOptions: HarnessOptions = {}): Harness {
   }
 }
 
-/** A sink that records every event it is handed. */
 function recordingSink(): { sink: BrowserViewSink; events: BrowserViewEvent[] } {
   const events: BrowserViewEvent[] = []
   return { events, sink: { send: event => { events.push(event) }, close: () => undefined } }

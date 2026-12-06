@@ -489,7 +489,6 @@ test('telemetry heartbeat expands items into one idempotent row each', async () 
   assert.equal(batch[2].sql.includes('telemetry_visitors'), true)
   assert.equal(batch[2].args[0], 'hb')
   assert.equal(batch[2].args[1], batch[0].args[3], 'the upsert carries the same salted visitor hash')
-  // Same-day replay (same channel) collapses to identical ids; a channel
   // flip is a deliberate re-count, so replays must echo the channel.
   await postEvent({ DB: db }, {
     kind: 'heartbeat',
@@ -549,7 +548,6 @@ test('the cron prunes raw heartbeats on the short window while keeping pv on the
     'a heartbeat day is pruned only once its rollup marker exists, which is what keeps a rebuild from reading an empty day')
   assert.equal(prune.some((stmt) => stmt.sql.includes('DELETE FROM telemetry_rollup_daily')), true,
     'the rollup cleanup is the same batch')
-  // And nothing prunes the events one statement at a time
   assert.equal(db.runs.some((entry) => entry.sql.includes('DELETE FROM telemetry_events')), false)
 })
 test('telemetry summary returns aggregates without pruning old events', async () => {
@@ -819,7 +817,6 @@ test('cron refreshes badge, rolls up the finished days, pre-warms two windows, a
   const db = telemetryDb({
     first: (sql) => sql.includes('telemetry_visitors') ? { users: 7 } : null,
     // Every retention day but the oldest is already rolled up, so the tick
-    // owes exactly one backfill day on top of today and yesterday.
     all: (sql) => sql.includes('telemetry_rollup_days')
       ? { results: Array.from({ length: ROLLUP_HISTORY_DAYS - 1 }, (_, i) => ({ day: utcDayBack(i) })) }
       : { results: [] },
@@ -1040,7 +1037,6 @@ function manifestAssets(itemsByKind) {
     async fetch(request) {
       const pathname = request instanceof URL ? request.pathname : new URL(typeof request === 'string' ? request : request.url).pathname
       const kind = pathname.replace('/manifest/', '').replace('.json', '')
-      // Call sites name kinds in the singular (skin/pet/plugin/preset); the
       // served manifest files are plural.
       const items = itemsByKind[kind] || itemsByKind[kind.replace(/s$/, '')] || []
       return new Response(JSON.stringify({ items }), { headers: { 'content-type': 'application/json' } })
@@ -1239,7 +1235,6 @@ test('worker attests only the asset space and only a bounded path list', async (
   }
   assert.deepEqual(requested, [])
 
-  // And a GET is not an attestation call either.
   const get = await worker.fetch(new Request('https://dsh-market.com/api/asset-attest', {
     headers: { 'x-dsh-market-attest': 'shared-secret' },
   }), { ASSET_ATTEST_SECRET: 'shared-secret', ASSETS: assets }, context())

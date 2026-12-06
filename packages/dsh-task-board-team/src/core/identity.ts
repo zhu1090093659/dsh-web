@@ -1,56 +1,26 @@
-/**
- * This extension's own payload on a mirror card.
- *
- * The board stores the payload opaquely and never interprets it, so the shape is
- * this provider's private contract with itself: it is what makes claiming,
- * lease renewal, settlement and rework idempotent across a reconnect, because
- * the attempt credentials the hub wants back are exactly what the card already
- * carries. Everything is optional on read: a payload written by an older
- * revision of this extension must degrade instead of throwing.
- *
- * @module dsh-task-board-team/core/identity
- */
+/** Private mirror-card payload; optional reads preserve reconnect idempotency across extension revisions. */
 import type { HubIssueStatus } from './hub-protocol.ts'
 import type { TaskBoardExtensionPayload } from './contract.ts'
 import type { SettleRequestBody } from './settlement.ts'
 import type { TaskRecord } from './task-record.ts'
 
-/** Extension id: also the key of this provider's integration payload. */
+/** Extension id and key of its integration payload. */
 export const TEAM_EXTENSION_ID = 'task-board-team'
 
-/** One mirror card's linkage back to its hub issue. */
 export interface TeamIssueLink {
-  /** Hub issue id the card mirrors. */
   issueId: string
-  /** Human-facing issue number, when the hub reported one. */
   issueNumber?: number
-  /** Execution attempt the hub granted on the last successful claim. */
   attemptId?: string
-  /** Lease token that attempt holds; the credential a renew or a re-claim needs. */
   leaseToken?: string
-  /** Lease expiry the hub last reported (ms epoch). */
   leaseExpiresAt?: number
-  /** Hub agent record this member is bound as. */
   agentId?: string
-  /** dsh-agents member id the binding came from. */
   agentMemberId?: string
-  /** Agent preset the member definition pins, recorded for the operator. */
   preset?: string
-  /** Last collaboration status the hub reported for this issue. */
   hubStatus?: HubIssueStatus
-  /** Human assignee display name, when the hub named one. */
   assignee?: string
-  /** Human reviewer display name, when the hub named one. */
   reviewer?: string
-  /** Last provider-side failure worth keeping on the card. */
   lastError?: string
-  /**
-   * A settlement the hub has not accepted yet.
-   *
-   * Recorded before the write-back is sent: a hub that refuses it (a lapsed
-   * attempt answers 412) must not lose what the run produced, so the next sweep
-   * or reconnect retries this same body and the hub's own gates still decide.
-   */
+  /** Record before write-back so a refused settlement can be retried without losing the result. */
   pendingSettle?: SettleRequestBody
 }
 
@@ -62,11 +32,6 @@ function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-/**
- * Read one linkage out of an opaque payload.
- * @param payload - the stored payload, or undefined.
- * @returns the linkage, or undefined when the payload carries no issue id.
- */
 export function readTeamIssueLink(payload: TaskBoardExtensionPayload | undefined): TeamIssueLink | undefined {
   if (payload === undefined) return undefined
   const issueId = text(payload.issueId)
@@ -99,11 +64,6 @@ export function readTeamIssueLink(payload: TaskBoardExtensionPayload | undefined
   return link
 }
 
-/**
- * Read one recorded settlement out of an opaque payload.
- * @param value - the stored member, or undefined.
- * @returns the body to retry, or undefined when it carries no usable outcome.
- */
 function readPendingSettle(value: unknown): SettleRequestBody | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const row = value as Record<string, unknown>
@@ -122,21 +82,11 @@ function readPendingSettle(value: unknown): SettleRequestBody | undefined {
   return pending
 }
 
-/**
- * Read the linkage off one card.
- * @param task - the card to read.
- * @returns its linkage, or undefined when it does not mirror an issue.
- */
 export function readTaskIssueLink(task: TaskRecord): TeamIssueLink | undefined {
   return readTeamIssueLink(task.integrations?.[TEAM_EXTENSION_ID] as TaskBoardExtensionPayload | undefined)
 }
 
-/**
- * Project a linkage back onto a payload, dropping undefined members so a merge
- * never stores a key whose value is absent.
- * @param link - the linkage to store.
- * @returns the payload the board keeps under this extension's id.
- */
+/** Omit undefined members so a merge cannot persist absent keys. */
 export function toPayload(link: TeamIssueLink): TaskBoardExtensionPayload {
   const payload: TaskBoardExtensionPayload = { issueId: link.issueId }
   if (link.issueNumber !== undefined) payload.issueNumber = link.issueNumber
@@ -154,12 +104,6 @@ export function toPayload(link: TeamIssueLink): TaskBoardExtensionPayload {
   return payload
 }
 
-/**
- * Find the card that already mirrors one issue.
- * @param linked - every card this extension linked.
- * @param issueId - the issue to look for.
- * @returns the linked task, or undefined when the issue has no card yet.
- */
 export function findLinkedTask(
   linked: readonly { task: TaskRecord; payload: TaskBoardExtensionPayload }[],
   issueId: string,
@@ -171,16 +115,7 @@ export function findLinkedTask(
   return undefined
 }
 
-/**
- * Find the card whose execution owns one session.
- *
- * Questions and mentions arrive addressed by SESSION, and the only session a
- * team question may be routed for is one a mirror card opened — that is what
- * keeps this provider out of every other conversation on the machine.
- * @param linked - every card this extension linked.
- * @param sessionId - the session that asked, or that will receive the message.
- * @returns the linked task, or undefined when this session is not a team card's.
- */
+/** Only sessions opened by a mirror card may receive team questions or mentions. */
 export function findTaskBySession(
   linked: readonly { task: TaskRecord; payload: TaskBoardExtensionPayload }[],
   sessionId: string,

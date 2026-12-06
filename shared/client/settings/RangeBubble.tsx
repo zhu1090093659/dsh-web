@@ -1,55 +1,29 @@
 /**
- * Coarse adjustment for a bounded number: resting the pointer on the control
- * (or moving focus into it) raises a small bubble holding a slider across the
- * field's whole range, so a large change is one drag instead of many presses
- * or a retyped value. The control itself stays the precise entry.
- *
- * The bubble belongs to the anchor's subtree, so moving from the control onto
- * the bubble never counts as leaving. It opens after a short rest and closes a
- * moment after the pointer and focus have both gone, so crossing the control
- * on the way elsewhere does not flash it. While a drag is in progress the
- * bubble stays put even if the pointer strays off it.
- *
- * Dragging reports each value through `onInput`, so the field shows it live;
- * releasing the thumb, or a key press on it, reports `onCommit` once. The
- * bubble opens on the side of the control that has room inside the nearest
- * scrolling ancestor, so a row near the top of a settings page does not hang
- * its bubble under the page edge.
+ * Adds coarse range adjustment while the anchor remains the precise input.
+ * The bubble stays inside the anchor subtree, survives an active drag, and positions within the nearest vertical scroller.
+ * onInput reports live values; onCommit reports only release or a key press.
  */
 
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import css from './settings-card.module.css'
 
-/** Rest on the control before the bubble opens. */
 const OPEN_DELAY_MS = 220
-/** Grace after pointer and focus have left before the bubble closes. */
 const CLOSE_DELAY_MS = 200
-/** Room the bubble needs between the control and the scroller's edge. */
 const BUBBLE_ROOM_PX = 64
 
-/** Props of {@link RangeBubble}. */
 export interface RangeBubbleProps {
-  /** Lowest value the slider reaches. */
   min: number
-  /** Highest value the slider reaches. */
   max: number
-  /** Slider granularity. */
   step: number
-  /** Current value; a value outside the range parks the thumb at the nearer end. */
+  /** Values outside the range park the thumb at the nearer end. */
   value: number
-  /** Accessible name of the slider. */
   label: string
-  /** Disables the bubble along with the control. */
   disabled?: boolean
-  /** Each value while the thumb moves. */
   onInput: (value: number) => void
-  /** The value the thumb was released on, once per drag or key press. */
   onCommit: (value: number) => void
-  /** The precise control the bubble hangs off. */
   children: ReactNode
 }
 
-/** The nearest ancestor that scrolls vertically, or the viewport's root. */
 function scroller(node: HTMLElement): HTMLElement {
   for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
     const overflow = getComputedStyle(parent).overflowY
@@ -58,11 +32,6 @@ function scroller(node: HTMLElement): HTMLElement {
   return node.ownerDocument.documentElement
 }
 
-/**
- * Render the control with its coarse-adjustment bubble.
- * @param props - the range, the value and the two report callbacks.
- * @returns the anchor holding the control and the bubble.
- */
 export function RangeBubble(props: RangeBubbleProps): ReactNode {
   const { min, max, step, disabled = false } = props
   const [open, setOpen] = useState(false)

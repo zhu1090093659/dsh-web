@@ -108,7 +108,6 @@ describe('win_bash remote execution environment forwarding', () => {
       expect(capturedArgvs).toEqual([['/usr/bin/env', 'bash', '-c', 'uname -s']])
       expect(capturedSandboxes[0]).toMatchObject({ mode: 'workspace-write', workspaceRoot: '/srv/app' })
 
-      // And a local call under workspace-write still refuses fail-closed as before
       await expect(tool.execute(
         { command: 'echo hi' },
         {

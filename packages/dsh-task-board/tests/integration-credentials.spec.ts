@@ -1,13 +1,4 @@
-/**
- * The board's outbound projection: a provider's integration credential never
- * leaves the Host.
- *
- * The ledger keeps the payload verbatim — a provider reads it back through its
- * in-process capability face, and a Host-side consumer reads the ledger itself —
- * while every read path that crosses the wire (the HTTP state and action
- * answers and the remote bridge's board.snapshot, all built from
- * TaskBoardHostService's snapshot) serializes the projected copy.
- */
+// Integration credentials stay Host-side; every wire projection must redact them.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,12 +31,10 @@ function fakeGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/** A board over a throwaway home directory. */
 function makeBoard(): TaskBoardHostService {
   return new TaskBoardHostService(fakeGateway())
 }
 
-/** Admit one provider and hand back a getter for the capability face it received. */
 function admitProvider(host: TaskBoardHostService): () => TaskBoardExtensionHost {
   let captured: TaskBoardExtensionHost | undefined
   const extension: TaskBoardExtension = {
@@ -60,7 +49,6 @@ function admitProvider(host: TaskBoardHostService): () => TaskBoardExtensionHost
   }
 }
 
-/** The non-credential half of a team integration entry, kept byte for byte. */
 const TEAM_PAYLOAD = {
   issueId: 'I_kwDOAbCdEf',
   issueNumber: 1758,
@@ -68,10 +56,8 @@ const TEAM_PAYLOAD = {
   agentId: 'agent-lease-holder',
 }
 
-/** A live mirror-card lease credential, the field this projection exists for. */
 const LEASE_TOKEN = 'lease-token-1'
 
-/** Every integration key the outbound projection removes, spelled as written. */
 const CREDENTIAL_FIELDS = ['leaseToken', 'lease_token', 'token', 'Secret', 'APIKEY', 'credential', 'password']
 
 function cardInput(title: string, extra: Partial<NewTaskInput> = {}): NewTaskInput {
@@ -81,7 +67,6 @@ function cardInput(title: string, extra: Partial<NewTaskInput> = {}): NewTaskInp
 describe('outbound integration projection', () => {
   it('operator reads a card with its credentials stripped while the identifiers the provider renders stay', () => {
     // Given a card whose team integration carries a live lease credential beside
-    // its issue identity, plus every other spelling a credential hides under
     const host = makeBoard()
     host.apply('c1', {
       kind: 'create',
@@ -107,13 +92,11 @@ describe('outbound integration projection', () => {
     const card = snapshot.tasks.find(task => task.id === 't1')
 
     // Then the provider-visible half survives untouched and no stored
-    // credential value appears anywhere in the serialized snapshot
     expect(card?.integrations).toEqual({ team: TEAM_PAYLOAD })
     const stored = host.ledger.getTask('t1')?.integrations?.team ?? {}
     const wire = JSON.stringify(snapshot)
     const leaked = CREDENTIAL_FIELDS.filter(field => wire.includes(String(stored[field])))
     expect(leaked).toEqual([])
-    // And the ledger still holds every field the provider wrote
     expect(stored).toMatchObject({ leaseToken: LEASE_TOKEN })
     expect(Object.keys(stored)).toEqual(expect.arrayContaining(CREDENTIAL_FIELDS))
     host.dispose()
@@ -121,7 +104,6 @@ describe('outbound integration projection', () => {
 
   it('operator reads nested and repeated payloads with credentials removed at every depth', () => {
     // Given a provider entry that buries its credential in a nested object and in
-    // two records of a list
     const host = makeBoard()
     host.apply('c1', {
       kind: 'create',
@@ -179,7 +161,6 @@ describe('outbound integration projection', () => {
     // Then the answer carries the projected card and no credential anywhere
     expect(answer.tasks.find(task => task.id === 't1')?.integrations).toEqual({ team: TEAM_PAYLOAD })
     expect(JSON.stringify(answer)).not.toContain(LEASE_TOKEN)
-    // And the provider's own in-process read is the raw payload it wrote
     expect(face().integration.read('t1')).toEqual({ ...TEAM_PAYLOAD, leaseToken: LEASE_TOKEN })
     host.dispose()
   })

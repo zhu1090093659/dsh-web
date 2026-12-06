@@ -1,12 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Create-task dialog regions (UX): the form groups its configuration into
- * collapsible regions instead of one long scrolling column, every collapsed
- * region keeps a one-line summary of the values it holds, a region holding a
- * blocking error is forced open, and the agent-preset picker offers the
- * deployment's four built-in presets plus any user preset with an inherit
- * default that names the preset a run actually lands on.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,7 +19,6 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** The deployment roster: the four built-in rows carry no display name. */
 const PRESETS: ExecutionPresetOption[] = [
   { id: 'standard', isDefault: true },
   { id: 'ptc', isDefault: false },
@@ -76,7 +67,6 @@ function renderModal(initialTask?: TaskRecord): HTMLElement {
   return container
 }
 
-/** The region header button carrying one localized title. */
 function regionHeader(container: HTMLElement, title: string): HTMLButtonElement {
   const header = [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="form-section"] > button')]
     .find(button => (button.textContent ?? '').startsWith(title))
@@ -84,7 +74,6 @@ function regionHeader(container: HTMLElement, title: string): HTMLButtonElement 
   return header
 }
 
-/** The agent-preset picker: the select that carries the built-in optgroup. */
 function agentPresetSelect(container: HTMLElement): HTMLSelectElement {
   openFormSection(container, t('new.section.execution'))
   const select = [...container.querySelectorAll<HTMLSelectElement>('select')]
@@ -103,7 +92,6 @@ describe('create-task dialog regions', () => {
     expect(regionHeader(container, t('new.section.content')).getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector<HTMLInputElement>(`[placeholder="${t('new.titlePlaceholder')}"]`)?.value).toBe('')
 
-    // And every configuration region starts collapsed without rendering its fields
     for (const title of [
       t('new.section.labels'),
       t('new.section.execution'),
@@ -137,9 +125,7 @@ describe('create-task dialog regions', () => {
     const container = renderModal()
 
     // Then each collapsed header summarizes the values it holds: session
-    // reuse is off by default, so the run region reports nothing set
     expect(regionHeader(container, t('new.section.run')).textContent).toContain(t('new.summary.none'))
-    // And the execution summary names the preset a run without a pin lands on
     expect(regionHeader(container, t('new.section.execution')).textContent)
       .toContain(t('preset.builtin.standard'))
     expect(regionHeader(container, t('new.section.labels')).textContent).toContain(t('new.summary.none'))
@@ -153,11 +139,9 @@ describe('create-task dialog regions', () => {
     const select = agentPresetSelect(container)
 
     // Then it defaults to the inherit choice that names the deployment default
-    // preset
     expect(select.options[0]!.value).toBe('')
     expect(select.options[0]!.textContent).toBe(t('exec.mode.inheritWith', { preset: t('preset.builtin.standard') }))
 
-    // And the built-in rows carry their localized names, the user preset its own
     const builtinGroup = [...select.querySelectorAll('optgroup')].find(group => group.label === t('exec.mode.builtinGroup'))!
     expect([...builtinGroup.querySelectorAll('option')].map(option => option.textContent)).toEqual([
       `${t('preset.builtin.standard')}${t('exec.mode.defaultSuffix')}`,
@@ -187,7 +171,6 @@ describe('create-task dialog regions', () => {
     })
 
     // Then the dialog renders the zone picker labelled for the user and the
-    // selected zone is the one the create call will carry
     expect(zoneSelect.value).toBe('Asia/Shanghai')
     expect(container.textContent).toContain(t('detail.schedule.timeZone'))
   })
@@ -238,7 +221,6 @@ describe('create-task dialog action hierarchy and disclosure wiring', () => {
 
     // When the user looks for the control that commits the form
     const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')
-    // The commit is operable and announces the dialog's own submit copy
     expect(submit?.textContent).toBe(t('new.submit'))
     expect(submit?.disabled).toBe(false)
     const submitClass = submit?.className ?? ''
@@ -247,7 +229,6 @@ describe('create-task dialog action hierarchy and disclosure wiring', () => {
     // Then exactly one control wears the filled primary style
     expect(filled).toEqual([submit])
 
-    // And the dismiss beside it is a secondary control
     const cancel = buttons.find(button => button.textContent === t('new.cancel'))
     expect(cancel?.className).not.toBe(submitClass)
   })
@@ -259,16 +240,13 @@ describe('create-task dialog action hierarchy and disclosure wiring', () => {
     const controls = header.getAttribute('aria-controls')
 
     // Then the row declares its state, names its own body, and keeps the
-    // collapsed line readable in full
     expect(header.getAttribute('aria-expanded')).toBe('false')
-    // The row is the one claimant of that body id, declared before the body mounts
     expect([...container.querySelectorAll('[aria-controls]')].filter(node => node.getAttribute('aria-controls') === controls)).toEqual([header])
     expect(header.getAttribute('title')).toBe(t('new.summary.none'))
 
     // When the user expands it
     act(() => { header.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
-    // Then the body it names is the one that rendered, on this region's open leg
     expect(header.getAttribute('aria-expanded')).toBe('true')
     const body = document.getElementById(controls ?? '')
     expect(body?.parentElement).toBe(header.closest('[data-dsh-part="form-section"]'))
@@ -277,7 +255,6 @@ describe('create-task dialog action hierarchy and disclosure wiring', () => {
 })
 
 describe('create-task dialog region motion', () => {
-  /** A region header the user has already expanded, plus the id of its body. */
   function openRegion(container: HTMLElement, title: string): { header: HTMLButtonElement; panelId: string } {
     const header = openFormSection(container, title)
     return { header, panelId: header.getAttribute('aria-controls') ?? '' }
@@ -295,15 +272,12 @@ describe('create-task dialog region motion', () => {
       act(() => { header.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
       // Then the row already reports closed while the body stays mounted on
-      // the exit leg of the pair the panel's fold rides
       expect(header.getAttribute('aria-expanded')).toBe('false')
       expect(document.getElementById(panelId)?.getAttribute('data-state')).toBe('closing')
 
-      // And it is still mounted one tick before the close duration ends...
       act(() => { vi.advanceTimersByTime(OVERLAY_EXIT_MS - 1) })
       expect(document.getElementById(panelId)?.getAttribute('data-state')).toBe('closing')
 
-      // ...and gone once it has
       act(() => { vi.advanceTimersByTime(2) })
       expect(document.getElementById(panelId)).toBeNull()
     } finally {
@@ -325,7 +299,6 @@ describe('create-task dialog region motion', () => {
       act(() => { header.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 
       // Then the body never left and it is back on the open leg, past the
-      // point where the cancelled exit would have unmounted it
       expect(header.getAttribute('aria-expanded')).toBe('true')
       expect(document.getElementById(panelId)?.getAttribute('data-state')).toBe('open')
       act(() => { vi.advanceTimersByTime(OVERLAY_EXIT_MS * 2) })

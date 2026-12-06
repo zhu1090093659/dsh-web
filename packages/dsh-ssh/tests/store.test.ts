@@ -1,6 +1,6 @@
-/**
- * HostStore unit tests: CRUD, validation, ssh-config import. No network.
- */
+
+
+
 
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -14,8 +14,7 @@ const dirs: string[] = []
 function makeStoreIn(sshConfig?: string): { store: HostStore; dir: string; configPath: string } {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-ssh-store-'))
   dirs.push(dir)
-  // Always pin the config path into the sandbox so the real ~/.ssh/config is
-  // never touched, even when no fixture is provided (missing-file case).
+  // Pin the ssh config path into the sandbox so tests never touch the real user config.
   const configPath = join(dir, 'config')
   if (sshConfig !== undefined) writeFileSync(configPath, sshConfig, 'utf8')
   return { store: new HostStore(join(dir, 'hosts.json'), configPath), dir, configPath }
@@ -45,7 +44,7 @@ describe('validation', () => {
   it('accepts a valid alias', () => {
     expect(validateAlias('web-01')).toBeUndefined()
     expect(validateAlias('a')).toBeUndefined()
-    // IP / domain / uppercase aliases are accepted (imported from ~/.ssh/config)
+
     expect(validateAlias('192.168.40.90')).toBeUndefined()
     expect(validateAlias('Web_01')).toBeUndefined()
     expect(validateAlias('c2.hpcmaster.com')).toBeUndefined()
@@ -60,7 +59,7 @@ describe('validation', () => {
   it('rejects malformed payloads', () => {
     expect(validateHostPayload({})).toBeDefined()
     expect(validateHostPayload({ host: 'h', user: 'u', auth: { kind: 'key' } })).toContain('keyPath')
-    // A missing/empty password is accepted (filled later in the GUI after import)
+
     expect(validateHostPayload({ host: 'h', user: 'u', auth: { kind: 'password' } })).toBeUndefined()
     expect(validateHostPayload({ host: 'h', user: 'u', auth: { kind: 'password', password: 123 } })).toContain('password')
     expect(validateHostPayload({ host: 'h', user: 'u', auth: { kind: 'agent', agentPath: 123 } })).toContain('agentPath')
@@ -152,11 +151,11 @@ describe('CRUD', () => {
   it('serves repeated reads consistently and notices external rewrites', () => {
     const store = makeStore()
     store.create(basePayload)
-    // Cached reads stay consistent.
+
     expect(store.list()).toHaveLength(1)
     expect(store.list()).toHaveLength(1)
-    // An external rewrite (another dsh process editing the same file) must
-    // not be hidden by the cache.
+
+
     const onDisk = JSON.parse(readFileSync(store.path, 'utf8')) as { hosts: Array<{ alias: string; host: string }> }
     onDisk.hosts[0]!.host = '10.9.8.7'
     writeFileSync(store.path, JSON.stringify(onDisk, null, 2) + '\n')
@@ -204,7 +203,7 @@ describe('import from ssh config', () => {
     expect(store.find('prod-web-01')?.auth.kind).toBe('key')
     expect(store.find('prod-web-01')?.proxyJump).toEqual(['bastion'])
     expect(store.find('dev-db')?.auth.kind).toBe('key')
-    // No HostName: OpenSSH uses the Host pattern itself as the hostname.
+
     expect(store.find('nohost')?.host).toBe('nohost')
     expect(store.find('nohost')?.user).toBe('root')
   })
@@ -214,7 +213,7 @@ describe('import from ssh config', () => {
     store.importFromSshConfig()
     const again = store.importFromSshConfig()
     expect(again.added).toBe(0)
-    // 1 wildcard block + 3 aliases that already exist.
+
     expect(again.skipped).toBe(4)
     expect(again.skippedBlocks).toContainEqual({ name: 'prod-web-01', reason: 'existing' })
     expect(again.skippedBlocks).toContainEqual({ name: '*.cluster', reason: 'wildcard' })
@@ -270,9 +269,7 @@ describe('import from ssh config', () => {
       '    HostName 10.4.4.4',
       '    User deploy',
     ].join('\n'), 'utf8')
-    // A relative nested Include resolves against the imported config's
-    // directory (OpenSSH: ~/.ssh); the trailing Include back into the top file
-    // is the cycle case and must stay a no-op.
+    // Resolve nested relative Includes from the root config directory; the back-reference is the cycle guard.
     writeFileSync(join(dir, 'nested.conf'), [
       'Host from-nested',
       '    HostName 10.5.5.5',
@@ -341,13 +338,16 @@ describe('import from ssh config', () => {
 
 describe('agent forwarding', () => {
   it('member enabling forwarding on a host round-trips it through find and summarize', () => {
+
     // Given a store with a password host that opts into agent forwarding
     const store = makeStore()
     store.create({ ...basePayload, alias: 'forwarded', forwardAgent: true })
 
+
     // When the entry is read back and projected for the browser and the agent
     const stored = store.find('forwarded')
     const summary = store.summarize(stored!)
+
 
     // Then the flag survives storage and is projected as a definite boolean
     expect(stored?.forwardAgent).toBe(true)
@@ -355,30 +355,36 @@ describe('agent forwarding', () => {
   })
 
   it('member leaving forwarding off sees the flag absent on disk yet projected as false', () => {
+
     // Given a host created without the forwarding opt-in
     const store = makeStore()
     store.create(basePayload)
     store.create({ ...basePayload, alias: 'explicit-off', forwardAgent: false })
 
+
     // When the persisted file and the summary are inspected
     const persisted = JSON.parse(readFileSync(store.path, 'utf8')) as { hosts: Array<Record<string, unknown>> }
     const summary = store.summarize(store.find('web-01')!)
 
+
+
     // Then the key is omitted on disk (the pre-feature format stays identical)
-    // and only expressed as false in the projection
     expect('forwardAgent' in (persisted.hosts[0] ?? {})).toBe(false)
     expect('forwardAgent' in (persisted.hosts[1] ?? {})).toBe(false)
     expect(summary.forwardAgent).toBe(false)
   })
 
   it('member sending a non-boolean forwarding value is rejected by create and update', () => {
+
     // Given a store holding one host
     const store = makeStore()
     store.create(basePayload)
 
+
     // When a payload carries a non-boolean forwardAgent
     const created = store.create.bind(store, { ...basePayload, alias: 'wrong-type', forwardAgent: 'yes' as unknown as boolean })
     const updated = store.update.bind(store, 'web-01', { forwardAgent: 1 as unknown as boolean })
+
 
     // Then both write paths refuse it with the documented message
     expect(created).toThrow('forwardAgent must be a boolean')
@@ -387,21 +393,25 @@ describe('agent forwarding', () => {
   })
 
   it('admin toggling forwarding off clears it while an omitted key keeps the stored value', () => {
+
     // Given a host with forwarding enabled
     const store = makeStore()
     store.create({ ...basePayload, forwardAgent: true })
 
+
+    // When a patch leaves the key out, then a later patch sets it to false
     // When a patch leaves the key out, then a later patch sets it to false
     const kept = store.update('web-01', { description: 'touched' })
     const cleared = store.update('web-01', { forwardAgent: false })
 
-    // Then the omission preserves the opt-in and the explicit false removes it
+
     expect(kept.forwardAgent).toBe(true)
     expect(cleared.forwardAgent).toBeUndefined()
     expect(store.summarize(store.find('web-01')!).forwardAgent).toBe(false)
   })
 
   it('operator importing ssh_config maps yes, true and on to on and everything else to off', () => {
+
     // Given an ssh_config mixing recognized and unrecognized ForwardAgent values
     const store = makeStore([
       'Host fa-yes',
@@ -428,11 +438,13 @@ describe('agent forwarding', () => {
       '    ForwardAgent sometimes',
     ].join('\n'))
 
+
     // When the import runs
     const result = store.importFromSshConfig()
 
+
+
     // Then only the affirmative spellings enable forwarding, and the
-    // unrecognized value costs nothing: the block is still imported
     expect(result.added).toBe(6)
     expect(store.find('fa-yes')?.forwardAgent).toBe(true)
     expect(store.find('fa-true')?.forwardAgent).toBe(true)
@@ -459,7 +471,7 @@ describe('file safety', () => {
     writeFileSync(storePath, '{not json!!', 'utf8')
     const store = new HostStore(storePath, join(dir, 'config'))
     expect(store.list()).toHaveLength(0)
-    // The damaged bytes must survive the next mutation.
+
     store.create(basePayload)
     const backups = readdirSync(dir).filter(name => name.startsWith('hosts.json.corrupt-'))
     expect(backups).toHaveLength(1)
@@ -486,10 +498,10 @@ describe('partial updates', () => {
     store.create({ ...basePayload, alias: 'proxy-host', proxyCommand: '  corp-vpn proxy %h %p  ' })
     expect(store.find('proxy-host')?.proxyCommand).toBe('corp-vpn proxy %h %p')
     expect(store.summarize(store.find('proxy-host')!).proxyCommand).toBe('corp-vpn proxy %h %p')
-    // An empty value (and OpenSSH's `none`) is an explicit clear.
+
     expect(store.update('proxy-host', { proxyCommand: '' }).proxyCommand).toBeUndefined()
     store.update('proxy-host', { proxyCommand: 'nc %h %p' })
-    // Adding the other transport later must fail on the merged view, not slip in.
+
     expect(() => store.update('proxy-host', { proxyJump: ['bastion'] })).toThrow(/cannot be combined/)
     expect(store.find('proxy-host')?.proxyCommand).toBe('nc %h %p')
     expect(store.find('proxy-host')?.proxyJump).toEqual([])
@@ -508,8 +520,8 @@ describe('partial updates', () => {
   it('accepts updating a password-auth entry with an empty password (filled later)', () => {
     const store = makeStore()
     store.create(basePayload)
-    // Mirrors create/import: an empty/omitted password is a to-be-filled
-    // credential, not a validation error (kept in sync with validateHostPayload).
+
+
     const updated = store.update('web-01', { auth: { kind: 'password', password: '' } })
     expect(updated.auth.kind).toBe('password')
     expect(updated.auth.password).toBe('')
@@ -518,16 +530,19 @@ describe('partial updates', () => {
   })
 
   it('member switching a key host to agent auth without an agent path stores the new kind (#1910)', () => {
+
     // Given a stored key-auth host (what an imported host with IdentityFile is)
     const store = makeStore()
     store.create({ ...basePayload, auth: { kind: 'key', keyPath: '~/keys/id_ed25519' } })
 
+
+
     // When the host form submits agent auth with no agent path, which is the
-    // documented auto-detect value it now always sends
     const switched = store.update('web-01', { auth: { kind: 'agent' } })
 
+
+
     // Then the stored kind really changes, and no agent path is pinned so the
-    // engine resolves the platform default at connect time
     expect(switched.auth.kind).toBe('agent')
     expect(switched.auth.agentPath).toBeUndefined()
     expect(store.find('web-01')?.auth.kind).toBe('agent')
@@ -559,9 +574,11 @@ describe('partial updates', () => {
   })
 
   it('operator leaves cached host entry untouched when a multi-field update fails validation', () => {
+
     // Given an existing cached host entry
     const store = makeStore()
     store.create(basePayload)
+
 
     // When a partial update mixes valid field changes with an invalid auth block
     expect(() => store.update('web-01', {
@@ -569,6 +586,7 @@ describe('partial updates', () => {
       port: 2222,
       auth: { kind: 'key', keyPath: '' },
     })).toThrow(/keyPath/)
+
 
     // Then neither memory cache nor disk retains partial mutations from the rejected update
     const current = store.find('web-01')
@@ -578,6 +596,7 @@ describe('partial updates', () => {
   })
 
   it('operator sees keyReady=false in summarize when a key entry lacks keyPath', () => {
+
     // Given a legacy or hand-edited store entry with key auth and empty keyPath
     const store = makeStore()
     store.create({ ...basePayload, auth: { kind: 'key', keyPath: '~/keys/id_ed25519' } })
@@ -585,8 +604,10 @@ describe('partial updates', () => {
     raw.hosts[0]!.auth.keyPath = ''
     writeFileSync(store.path, JSON.stringify(raw))
 
+
     // When the store summarizes the entry
     const summary = store.summarize(store.find('web-01')!)
+
 
     // Then keyReady is false instead of misreporting a missing key as ready
     expect(summary.keyReady).toBe(false)

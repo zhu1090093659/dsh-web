@@ -1,19 +1,11 @@
-/**
- * Loopback-only discovery of an external Chrome DevTools endpoint.
- * @module @linxin666/dsh-client-ui-browser-view/host/cdp-endpoint
- */
-
 import { isLoopbackHostname } from './loopback.ts'
 
-/** Normalized external CDP HTTP endpoint. */
 export interface CdpEndpoint {
-  /** Origin with no path, credentials, query, or fragment. */
+  /** Origin stripped of path, credentials, query, and fragment. */
   baseUrl: string
-  /** The discovery document that publishes the browser WebSocket. */
   versionUrl: string
 }
 
-/** Browser discovery facts needed to open a CDP connection. */
 export interface CdpVersion {
   webSocketDebuggerUrl: string
   browser?: string
@@ -25,7 +17,7 @@ function assertLoopbackUrl(url: URL, protocols: readonly string[], label: string
   if (url.username !== '' || url.password !== '') throw new Error(`${label} must not contain credentials`)
 }
 
-/** Parse and normalize the configured HTTP endpoint, failing closed. */
+/** Normalize the configured endpoint and fail closed on unsafe input. */
 export function parseCdpEndpoint(raw: string): CdpEndpoint {
   let url: URL
   try {
@@ -41,7 +33,7 @@ export function parseCdpEndpoint(raw: string): CdpEndpoint {
   return { baseUrl: url.origin, versionUrl: new URL('/json/version', url.origin).toString() }
 }
 
-/** Validate the WebSocket published by the local discovery document. */
+/** Accept only a loopback WebSocket published by local discovery. */
 export function parseCdpWebSocketUrl(raw: string): string {
   let url: URL
   try {
@@ -54,7 +46,6 @@ export function parseCdpWebSocketUrl(raw: string): string {
   return url.toString()
 }
 
-/** Fetch and validate the external browser's discovery document. */
 export async function fetchCdpVersion(
   endpoint: CdpEndpoint,
   options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
@@ -79,7 +70,7 @@ export async function fetchCdpVersion(
   }
 }
 
-/** Add the real-browser startup constraints to any external connection error. */
+/** Explain that real-browser mode never falls back to isolated mode. */
 export function realBrowserConnectionError(endpoint: CdpEndpoint, error: unknown): Error {
   const reason = error instanceof Error ? error.message : String(error)
   return new Error(

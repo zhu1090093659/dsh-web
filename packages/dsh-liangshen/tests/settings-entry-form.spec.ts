@@ -1,24 +1,10 @@
 /** @vitest-environment jsdom */
 
-/**
- * The shared entry-bound settings form: which profile entry id the fallback
- * binds, and when it rebinds.
- *
- * Under the 0.1.7 settings model a form is addressed by PROFILE ENTRY ID, while
- * a family card knows only its namespace. The describe mirror that names the
- * served row answers asynchronously, so a one-shot guess is wrong for some
- * deployment: binding the bare namespace fails every save on an aggregate
- * install ("No configurable plugin entry"), and binding the aggregate row id
- * fails a standalone one. This module starts on the most likely row and
- * re-resolves when the mirror answers.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { createServedEntryForm } from '../src/client/settings-entry-form.ts'
 
-/** The row ids the aggregate install serves for one package, most likely first. */
 const ENTRY_IDS = ['web-ui-example', 'ui-example', 'example'] as const
 
-/** One fake form the service hands out; its snapshot reports the entry it serves. */
 function fakeForm(entryId: string) {
   const listeners = new Set<() => void>()
   return {
@@ -41,10 +27,6 @@ function fakeForm(entryId: string) {
   }
 }
 
-/**
- * A shared forms service double over a mutable mirror answer.
- * @param rows - the namespace rows the mirror reports; undefined models an unanswered mirror.
- */
 function service(rows?: string[]) {
   const requests: string[] = []
   const mirrorListeners = new Set<() => void>()
@@ -71,7 +53,6 @@ function service(rows?: string[]) {
   return {
     forms,
     requests,
-    /** Publish a new mirror answer the way the shared mirror does on a document update. */
     answer: (next: string[]) => {
       state.rows = next
       for (const listener of [...mirrorListeners]) listener()

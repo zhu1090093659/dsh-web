@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Reasoning-effort picker: the model catalog publishes which effort levels a
- * model route actually accepts, so both execution-target editors offer that
- * real list next to the model field, default to "leave it to the model/Host",
- * and never carry an effort the picked model cannot honor.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -26,13 +20,11 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** A roster carrying one reasoning model, one that declares none, and one with no levels. */
 const MODELS: ExecutionModelOption[] = [
   { id: 'acme/reasoner', name: 'Reasoner', provider: 'acme', reasoning: { supported: true, efforts: ['low', 'high'] } },
   { id: 'acme/plain', name: 'Plain', provider: 'acme', reasoning: { supported: false } },
 ]
 
-/** Find the control of one labelled execution field (the label wraps its control). */
 function fieldControl<T extends HTMLElement>(container: HTMLElement, label: string, tag: string): T | undefined {
   const field = [...container.querySelectorAll('label')]
     .find(node => node.querySelector('span')?.textContent === label)
@@ -44,7 +36,6 @@ function setSelect(element: HTMLSelectElement, value: string): void {
   element.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
-/** A task record for the detail editor. */
 function task(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return { ...createTask({ title: 'Task A', description: 'desc', prompt: 'do it' }, 0, 't1'), ...overrides }
 }
@@ -139,7 +130,6 @@ describe('reasoning effort in the new-task dialog', () => {
     const model = fieldControl<HTMLSelectElement>(container, t('new.model'), 'select')!
     act(() => { setSelect(model, 'acme/reasoner') })
 
-    // Then the picker offers the declared levels plus the inherit default
     expect(effort.disabled).toBe(false)
     expect([...effort.options].map(option => option.value)).toEqual(['', 'low', 'high'])
     expect(effort.value).toBe('')
@@ -255,7 +245,6 @@ describe('reasoning effort in the task detail editor', () => {
     await act(async () => { setSelect(fieldControl<HTMLSelectElement>(container, t('exec.reasoning'), 'select')!, '') })
 
     // Then the clear travels as an empty value, which survives JSON (an
-    // undefined key would be dropped by the transport and never arrive)
     expect(updateTask).toHaveBeenCalledWith('t1', { reasoningEffort: '' })
   })
 
@@ -280,7 +269,6 @@ describe('reasoning effort in the task detail editor', () => {
     await act(async () => { setSelect(fieldControl<HTMLSelectElement>(container, t('new.model'), 'select')!, '') })
 
     // Then the clear is sent as blank text, which survives the JSON transport,
-    // and the effort goes with the model it was bound to
     expect(updateTask).toHaveBeenCalledWith('t1', { model: '', reasoningEffort: '' })
   })
 
@@ -299,7 +287,6 @@ describe('reasoning effort in the task detail editor', () => {
 
   it('operator on a card whose known model dropped the stored level sees it, but cannot pick it back', async () => {
     // Given a card pinned to a model that still declares levels, one that the
-    // catalog no longer lists among them
     const updateTask = vi.fn(async () => true)
     // When the operator opens its detail view
     const container = await renderDetail(task({ model: 'acme/reasoner', reasoningEffort: 'medium' }), updateTask)
@@ -310,17 +297,14 @@ describe('reasoning effort in the task detail editor', () => {
     expect(effort.value).toBe('medium')
     expect(container.textContent).toContain(t('exec.reasoning.hint.inherit'))
 
-    // And that removed level is still shown, marked as unknown and read-only
     const removed = [...effort.options].find(option => option.value === 'medium')!
     expect(removed.textContent).toBe(`medium${t('exec.reasoning.unknown')}`)
     expect(removed.disabled).toBe(true)
 
-    // And every level the catalog really declares stays selectable
     const declared = [...effort.options].filter(option => option.value !== '' && option.value !== 'medium')
     expect(declared.map(option => option.value)).toEqual(['low', 'high'])
     expect(declared.some(option => option.disabled)).toBe(false)
 
-    // And merely opening the card writes nothing: the stored value is not cleared
     expect(updateTask).not.toHaveBeenCalled()
   })
 
@@ -335,10 +319,8 @@ describe('reasoning effort in the task detail editor', () => {
     // Then it travels as the stored protocol writes it
     expect(updateTask).toHaveBeenCalledWith('t1', { reasoningEffort: 'low' })
 
-    // When the operator then returns the effort to the default
     await act(async () => { setSelect(fieldControl<HTMLSelectElement>(container, t('exec.reasoning'), 'select')!, '') })
 
-    // Then the clear travels as blank text, the value that survives JSON
     expect(updateTask).toHaveBeenLastCalledWith('t1', { reasoningEffort: '' })
   })
 

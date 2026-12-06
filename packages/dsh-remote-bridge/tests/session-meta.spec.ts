@@ -36,10 +36,10 @@ describe('process-local session metadata', () => {
     const titles = titlesDouble({ 's-1': 'Plan the trip' })
     const meta = new SessionMeta(() => titles.faces, () => 1_000, () => {})
     // When the operator peeks and then resolves
+    // When the operator peeks and then resolves
     const cold = meta.cachedTitle('s-1')
     const resolved = meta.title('s-1')
     const warm = meta.cachedTitle('s-1')
-    // Then the peek answers nothing until a lookup has happened, and the lookup is the only read
     expect(cold).toBeUndefined()
     expect(resolved).toBe('Plan the trip')
     expect(warm).toBe('Plan the trip')
@@ -105,9 +105,9 @@ describe('process-local session metadata', () => {
     }
     const meta = new SessionMeta(() => faces, () => 1_000, message => { logs.push(message) })
     // When the operator asks for the failing session and then a healthy one
+    // When the operator asks for the failing session and then a healthy one
     const failed = meta.title('s-bad')
     const healthy = meta.title('s-good')
-    // Then the failure became an empty title, the next read still answered, and the reason was logged
     expect([failed, healthy]).toEqual(['', 'Fine'])
     expect(logs).toEqual(['the title of session "s-bad" could not be read: the title service is unavailable'])
   })

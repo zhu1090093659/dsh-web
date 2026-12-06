@@ -1,16 +1,4 @@
-/**
- * Host connection authentication bridge (issue #1930).
- *
- * A deployment whose GUI is served through a reverse proxy or ingress (DSH
- * started with `--trusted-host`) reaches the API through the Host's
- * `connection` service: that service runs the Host/Origin fence and verifies
- * the authority-bound signed `dsh-auth-*` browser session. The board used to
- * fence every route on the loopback socket alone, so a proxy request from a
- * gateway address was refused with 403 even though the rest of the GUI loaded.
- * These checks pin the bridge: the connection verdict admits a request ahead of
- * the loopback fence, and the pre-existing fence remains the fallback when the
- * service is absent, mounts late, or declines the request.
- */
+// The connection verdict admits proxy traffic before the loopback fallback fence, which remains mandatory.
 import { createServer, request, type IncomingMessage } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import {
@@ -33,13 +21,10 @@ const snapshot: TaskBoardSnapshot = {
   },
 }
 
-/** The trusted authority the operator reached through the proxy. */
 const PROXY_HOST = 'dsh.example.internal'
 
-/** The address a container or gateway peer presents to the Host socket. */
 const GATEWAY_ADDRESS = '192.168.1.120'
 
-/** A browser request as the proxy presents it upstream, credentials included. */
 const PROXY_BROWSER = {
   host: PROXY_HOST,
   origin: `https://${PROXY_HOST}`,
@@ -47,25 +32,17 @@ const PROXY_BROWSER = {
   cookie: 'dsh-auth-ZHNoLmV4YW1wbGUuaW50ZXJuYWw=v1.body.signature',
 }
 
-/** A board action body the route accepts once its fence admits the request. */
 const CREATE_BODY = JSON.stringify({
   requestId: 'request-1930',
   action: { kind: 'create', id: 'task-1930', input: { title: 'Proxy task', description: '', prompt: '' } },
 })
 
-/** One board bound to a real loopback listener, closed by the caller. */
 interface BoardUnderTest {
   base: string
   applied: () => number
   close: () => Promise<void>
 }
 
-/**
- * Serve the task-board routes on a loopback listener.
- * @param access - the route access the fence resolves.
- * @param remoteAddress - the socket address the handler reports, overriding the real loopback peer to model a gateway.
- * @returns the board URL, its applied-action count, and its teardown.
- */
 async function startBoard(access: TaskBoardRouteAccess, remoteAddress?: string): Promise<BoardUnderTest> {
   let applied = 0
   const service = {
@@ -98,13 +75,6 @@ async function startBoard(access: TaskBoardRouteAccess, remoteAddress?: string):
   }
 }
 
-/**
- * Send one request and read the status the route answered with.
- * @param url - the route URL.
- * @param headers - request headers, including the upstream Host the proxy presents.
- * @param body - JSON body for a POST; omitted for a GET.
- * @returns the HTTP status.
- */
 async function send(url: string, headers: Record<string, string>, body?: string): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const outgoing = request(url, { method: body === undefined ? 'GET' : 'POST', headers }, response => {
@@ -116,12 +86,6 @@ async function send(url: string, headers: Record<string, string>, body?: string)
   })
 }
 
-/**
- * The Host connection trust face, answering one fixed verdict.
- * @param rejection - undefined to admit, 401/403 to decline.
- * @param seen - receives the headers of every request the service judged.
- * @returns the trust face the route bridge consumes.
- */
 function connectionAnswering(rejection: 401 | 403 | undefined, seen: Array<IncomingMessage['headers']> = []): TaskBoardConnectionTrust {
   return {
     admit: (candidate) => {
@@ -165,14 +129,12 @@ describe('task-board connection authentication bridge', () => {
     } finally {
       await unauthenticated.close()
     }
-    // And when the same action arrives with a session the service accepts
     const authenticated = await startBoard({ connection: () => connectionAnswering(undefined) }, GATEWAY_ADDRESS)
     try {
       const status = await send(`${authenticated.base}/api/task-board/action`, {
         ...PROXY_BROWSER,
         'content-type': 'application/json',
       }, CREATE_BODY)
-      // Then the action reaches the Host ledger exactly once
       expect(status).toBe(200)
       expect(authenticated.applied()).toBe(1)
     } finally {
@@ -215,10 +177,10 @@ describe('task-board connection authentication bridge', () => {
     }, GATEWAY_ADDRESS)
     try {
       // When the proxy request arrives before the service mounts, then after
+      // When the proxy request arrives before the service mounts, then after
       const early = await send(`${board.base}/api/task-board/state`, PROXY_BROWSER)
       mounted = true
       const late = await send(`${board.base}/api/task-board/state`, PROXY_BROWSER)
-      // Then the fence asks again per request and follows the newly mounted service
       expect(early).toBe(403)
       expect(late).toBe(200)
     } finally {
@@ -282,7 +244,6 @@ describe('connection trust resolution', () => {
 
   it('operator whose connection bridge throws keeps the loopback fence instead of failing the route', async () => {
     // Given a host whose connection service is mounted but cannot answer from this
-    // fiber (post-#8266 admit() reads connection.authentication without an inject)
     const broken: TaskBoardConnectionTrust = {
       admit: () => {
         throw new Error('cannot get property "connection.authentication" without inject')
@@ -293,9 +254,7 @@ describe('connection trust resolution', () => {
       // When the browser reaches the board directly over loopback
       const direct = await send(`${board.base}/api/task-board/state`, { 'sec-fetch-site': 'same-origin' })
       // Then the bridge failure is not an admission decision: the pre-existing
-      // loopback fence still answers, and the route never escapes as a 400
       expect(direct).toBe(200)
-      // And it is not an admission either: a foreign proxy authority stays refused
       const proxied = await send(`${board.base}/api/task-board/state`, PROXY_BROWSER)
       expect(proxied).toBe(403)
     } finally {

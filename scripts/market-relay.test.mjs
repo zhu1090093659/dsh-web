@@ -214,7 +214,6 @@ test('relay proxy adds immutable caching to hashed build assets only', async () 
     assert.equal(chunk.headers.get('cache-control'), 'public, max-age=31536000, immutable')
 
     // Everything else keeps whatever the origin sent — a year-long cache on an
-    // unhashed name, an API reply or a document would be wrong.
     const barePaths = ['/assets/favicon.svg', '/assets/manifest.webmanifest', '/api/pair/status', '/']
     const untouched = await Promise.all(barePaths.map((path) =>
       proxy(db, path, { method: 'GET', headers: { host: RELAY_HOST } })))
@@ -247,7 +246,6 @@ test('relay proxy serves a bilingual offline page only to a browser navigation',
   const html = await response.text()
   assert.match(html, /远程实例当前离线/)
   assert.match(html, /currently offline/)
-  // A device asks for data, not a document: the same dead id answers the frozen
   // failure body instead (see scripts/market-relay-failure-json.test.mjs).
   const data = await proxy(db, '/some/deep/path')
   assert.equal(data.status, 503)

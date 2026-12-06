@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createOutputCapture, decodeConsoleBytes } from '../src/host/console-output.ts'
 
-/**
- * cp936 bytes for 'pnpm' 不是内部或外部命令，… (the cmd.exe command-not-found
- * stderr a zh-CN console writes); the same fixture update.spec.ts pins.
- */
+// cp936 bytes model the zh-CN cmd.exe command-not-found output.
 const GBK_MESSAGE = Buffer.from([
   0x27, 0x70, 0x6e, 0x70, 0x6d, 0x27, 0x20, 0xb2, 0xbb, 0xca, 0xc7, 0xc4, 0xda, 0xb2, 0xbf,
   0xbb, 0xf2, 0xcd, 0xe2, 0xb2, 0xbf, 0xc3, 0xfc, 0xc1, 0xee, 0xa3, 0xac, 0xd2, 0xb2, 0xb2,
@@ -12,7 +9,6 @@ const GBK_MESSAGE = Buffer.from([
   0xbb, 0xf2, 0xc5, 0xfa, 0xb4, 0xa6, 0xc0, 0xed, 0xce, 0xc4, 0xbc, 0xfe, 0xa1, 0xa3, 0x0d, 0x0a,
 ])
 
-/** Count U+FFFD in a decoded string. */
 function replacements(text: string): number {
   return [...text].filter(character => character === '\uFFFD').length
 }
@@ -47,8 +43,6 @@ describe('createOutputCapture (issue #1600)', () => {
   })
 
   it('accumulates per chunk so a per-chunk decode no longer loses characters', () => {
-    // One character split across two reads: per-chunk decoding yields two
-    // replacement characters, the accumulator yields the character itself.
     const character = Buffer.from('不是', 'utf16le')
     const gbk = Buffer.from([0xb2, 0xbb, 0xca, 0xc7])
     const perChunk = Buffer.from(gbk.subarray(0, 3)).toString('utf8') + Buffer.from(gbk.subarray(3)).toString('utf8')

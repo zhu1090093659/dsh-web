@@ -1,12 +1,3 @@
-/**
- * The board's own launch path for a card's reasoning effort: the value goes
- * through the strict action gate and the ledger, and the Host hands it to the
- * execution session together with the model — using the SAME catalog snapshot
- * that freezes the acceptance contract, so one read decides both.
- *
- * The gateway is a contract fake (it answers exactly the calls one launch
- * makes) and the ledger is the real one in a scratch directory.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,7 +23,6 @@ afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** A catalog declaring two efforts for the reasoner and none for the plain model. */
 const catalog: ModelCatalogView = {
   default: { provider: 'deepseek', model: 'deepseek-chat' },
   groups: [{
@@ -47,13 +37,10 @@ const catalog: ModelCatalogView = {
 interface Harness {
   service: TaskBoardHostService
   selectModel: Array<Record<string, unknown>>
-  /** Prompts actually queued into a session; a run that failed before prompting leaves this empty. */
   prompt: Array<Record<string, unknown>>
-  /** Drain the fire-and-forget launch chain (gateway promises only). */
   settle: () => Promise<void>
 }
 
-/** A live board whose launch calls are recorded; `rejectSelectModel` refuses the model route. */
 function harness(options: { catalog?: ModelCatalogView; rejectSelectModel?: boolean } = {}): Harness {
   const selectModel: Array<Record<string, unknown>> = []
   const prompt: Array<Record<string, unknown>> = []
@@ -95,7 +82,6 @@ function harness(options: { catalog?: ModelCatalogView; rejectSelectModel?: bool
   }
 }
 
-/** One card created through the strict action gate the browser posts to. */
 function seedCard(live: Harness, id: string, input: Record<string, unknown>): void {
   live.service.apply('seed-' + id, { kind: 'create', id, input: { title: id, description: '', prompt: 'do work', ...input } })
 }
@@ -167,7 +153,6 @@ describe('reasoning effort on a board-launched execution', () => {
     await live.settle()
 
     // Then the attempt is recorded as a visible failure with the refusal reason,
-    // and no prompt was ever queued into a session running at the wrong level
     const execution = live.service.snapshot().tasks[0]?.executions[0]
     expect(live.selectModel).toEqual([{ sessionId: 'session-1', provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }])
     expect(live.prompt).toEqual([])

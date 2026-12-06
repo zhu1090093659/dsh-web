@@ -1,23 +1,3 @@
-/**
- * The squad's primary action: launch one whole squad as a Lead session.
- *
- * The goal travels in an optional field and rides the wire's `goal`; the Lead
- * preset is a property of the SQUAD on the wire (`TeamDefinition.leadPreset`,
- * read by `POST /squad/run`), so a choice made here is applied by the page
- * before the run - the panel itself only reports what the user asked for.
- *
- * The panel offers the preset list only when the Host reports one
- * (`AgentsStateView.presets`); with no reported list it states the squad's
- * current Lead preset instead of inventing options. Both readings sit in the
- * same labelled row, so a deployment that starts reporting presets moves
- * nothing around them.
- *
- * The success sentence names the Lead session it started; the entry point into
- * that session is the Lead's row in the live roster and in the history below, so
- * the action row never grows a conditional second control that could reflow the
- * panel. The feedback line is a live region that is always mounted with its
- * height reserved, so starting a run never shifts what follows it.
- */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { t } from './locales.ts'
@@ -25,15 +5,11 @@ import { SQUAD_GOAL_MAX_LENGTH } from '../protocol.ts'
 import type { TeamDefinition } from '../protocol.ts'
 import css from './agents.module.css'
 
-/** What the page is asked to run. */
 export interface SquadRunRequest {
-  /** The goal text, absent when the field was left empty. */
   goal: string | undefined
-  /** The Lead preset to apply to the squad before running; absent means "use what the squad pins". */
   leadPreset: string | undefined
 }
 
-/** The outcome of one squad-run attempt, shown beside the button. */
 export interface SquadNotice {
   kind: 'ok' | 'failed'
   message: string
@@ -41,17 +17,12 @@ export interface SquadNotice {
 
 export interface SquadRunPanelProps {
   team: TeamDefinition
-  /** Preset ids the Host reports; empty when it reports none. */
   presets: readonly string[]
   busy: boolean
   notice: SquadNotice | undefined
   onRun: (request: SquadRunRequest) => void
 }
 
-/**
- * Render the squad-run control.
- * @param props - the squad, the reported presets and the page actions.
- */
 export function SquadRunPanel({ team, presets, busy, notice, onRun }: SquadRunPanelProps): ReactNode {
   const [goal, setGoal] = useState('')
   const [leadPreset, setLeadPreset] = useState(team.leadPreset ?? '')

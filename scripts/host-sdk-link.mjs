@@ -79,10 +79,6 @@ export const CLIENT_BUILD_ONLY_PACKAGES = new Set([
   'dsh-client-ui-dockkit',
 ])
 
-/**
- * @param {string} name - package directory name under `@deepseek-ai/`
- * @returns {boolean}
- */
 export function isClientBuildOnlyPackage(name) {
   return CLIENT_BUILD_ONLY_PACKAGES.has(name)
 }
@@ -148,10 +144,6 @@ export function resolveHostSdk() {
   return null
 }
 
-/**
- * @param {string} path
- * @returns {'missing'|'symlink'|'dir'|'file'}
- */
 function entryKind(path) {
   try {
     const stats = lstatSync(path)

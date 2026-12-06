@@ -1,15 +1,8 @@
-/**
- * Service tests: laziness, per-session tab binding, the broadcast fan-out, the
- * panel commands, and the shutdown order. The browser itself is the fake
- * session from tests/helpers/fake-browser.ts.
- */
-
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_JPEG_QUALITY, type BrowserViewEvent } from '../../src/core/protocol.ts'
 import type { BrowserViewSink } from '../../src/host/service.ts'
 import { createFakeBrowser } from '../helpers/fake-browser.ts'
 
-/** A sink that records every event it is handed. */
 function recordingSink(): { sink: BrowserViewSink; events: BrowserViewEvent[]; closed: () => boolean } {
   const events: BrowserViewEvent[] = []
   let closed = false
@@ -257,8 +250,7 @@ describe('agent tab priority', () => {
 
     const navigated = await browser.service.navigate('session-agent', 'https://agent.test/')
 
-    // Tab creation navigates to about:blank, so the pages that really moved are
-    // the non-blank navigations, reported as their tab's CDP session.
+    // Ignore the initial about:blank navigation when identifying pages that moved.
     const moved = browser.transport.callsOf('Page.navigate')
       .filter(call => call.params.url !== 'about:blank')
       .map(call => `${call.sessionId}:${String(call.params.url)}`)
@@ -284,8 +276,7 @@ describe('agent tab priority', () => {
     const moved = browser.transport.callsOf('Page.navigate')
       .filter(call => call.params.url !== 'about:blank')
       .map(call => `${call.sessionId}:${String(call.params.url)}`)
-    // The newcomer drives a session of its own: the watched page is never the
-    // tab that received this navigation.
+    // The newcomer acts in its own session, never on the watched page.
     expect(moved).toEqual(['session-2:https://new.test/'])
     expect(navigated.tab.id).not.toBe(owned.id)
     expect(tabs.map(tab => tab.id)).toEqual([owned.id, navigated.tab.id])

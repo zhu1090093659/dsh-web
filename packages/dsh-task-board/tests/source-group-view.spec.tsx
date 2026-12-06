@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-/** Repository/source grouping across the real board columns and archive. */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -96,7 +95,6 @@ describe('TaskBoard source grouping', () => {
     expect(sourceLabels(container.querySelector('section[data-status="done"]')!)).toEqual(['Alpha/Repo'])
     expect(sourceLabels(container.querySelector('section[data-status="failed"]')!)).toEqual(['zeta/repo'])
 
-    // And archive uses the same grouping while remaining expanded by default
     const archive = render([task('archived-a', 'done', 'Alpha/Repo', { archivedAt: NOW })], true)
     const archivedColumn = archive.querySelector('section[data-status="archived"]')!
     expect(sourceLabels(archivedColumn)).toEqual(['Alpha/Repo'])
@@ -125,7 +123,6 @@ describe('TaskBoard source grouping', () => {
     expect(cards()).toHaveLength(2)
     expect(JSON.parse(globalThis.localStorage.getItem(SOURCE_GROUP_FOLDS_KEY) ?? '{}')).toMatchObject({ 'done:fake:alpha/repo': false })
 
-    // When searching for Beta, its folded source reveals the match automatically
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!
     act(() => {
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set

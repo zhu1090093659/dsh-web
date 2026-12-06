@@ -1,17 +1,3 @@
-/**
- * The provider's master switch, against the board's own gate.
- *
- * The board gates a provider on its own master switch AND the provider's
- * `enabled()` (its registry's documented rule); this extension's own gate is
- * that it never admits itself while off. The fake board mirrors the board's
- * rule and the board's own suite proves that rule against the real registry —
- * together these cases pin what an operator gets: no polling, no write-back, no
- * tools, no seats, and no data lost.
- *
- * The wiring itself — what happens when the board's service is published after
- * this extension activates, and how a switch flip reaches the registration —
- * is driven on a real cordis registry in `extension-injection.spec.ts`.
- */
 import { describe, expect, it } from 'vitest'
 import type { TaskBoardExtension } from '../src/core/contract.ts'
 import type { GitHubRepoConfig } from '../src/core/types.ts'
@@ -22,7 +8,6 @@ import { FakeGitHubBackend, issueFixture } from './support/fake-github.ts'
 
 const REPO: GitHubRepoConfig = { owner: 'deepseek-ai', repository: 'dsh', inclusionLabel: 'dsh' }
 
-/** Build a provider bound to a live switch the test can flip. */
 function provider(options: {
   enabled: () => boolean
   backend: FakeGitHubBackend
@@ -64,7 +49,6 @@ describe('GitHub extension master switch', () => {
     board.admit(extension)
 
     // Then nothing about the provider is running: no poll timer, no tool, no
-    // published summary, no HTTP, and the switch reads off to the board
     expect(board.isActive('github')).toBe(false)
     expect(recorder.armed).toEqual([])
     expect(board.toolNames).toEqual([])
@@ -72,7 +56,6 @@ describe('GitHub extension master switch', () => {
     expect(backend.requests).toBe(0)
     expect(extension.enabled?.()).toBe(false)
 
-    // And the data already on the board is untouched
     expect(board.records.get(stored.id)?.integrations).toEqual(stored.integrations)
   })
 
@@ -94,7 +77,6 @@ describe('GitHub extension master switch', () => {
     board.reconcile()
 
     // Then polling is released, the tools are unregistered, the published
-    // summary clears, and a later status change no longer reaches GitHub
     expect(recorder.cancelledCount()).toBe(1)
     expect(board.toolNames).toEqual([])
     expect(board.published).toEqual({})

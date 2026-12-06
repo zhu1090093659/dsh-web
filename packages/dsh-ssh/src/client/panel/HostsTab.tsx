@@ -1,8 +1,8 @@
-/**
- * Hosts tab: the host table with search (debounced through listHosts),
- * add/edit/delete/test actions, ~/.ssh/config import, and a connect action
- * that hands the alias to the terminal tab via onConnect.
- */
+
+
+
+
+
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { SshApi } from '../api.ts'
 import type { ImportSkipBlock, ImportSkipReason, SshPanelHostSummary, TestResult } from '../../protocol.ts'
@@ -11,20 +11,20 @@ import { errorMessage, tt } from './helpers.ts'
 import { HostFormDialog } from './HostFormDialog.tsx'
 import css from './panel.module.css'
 
-/** Hosts tab props. */
+
 export interface HostsTabProps {
   api: SshApi
-  /** Connect the given alias in the terminal tab. */
+
   onConnect: (alias: string) => void
 }
 
-/** The host-form dialog invocation. */
+
 type DialogState = { mode: 'create' } | { mode: 'edit'; host: SshPanelHostSummary }
 
-/** Skipped-block rows rendered before the "and N more" summary. */
+
 const IMPORT_SKIP_LIMIT = 8
 
-/** Locale key per import skip reason (no dynamic key concatenation). */
+/** Keep skip reasons statically typed as locale keys. */
 const IMPORT_REASON_KEY: Record<ImportSkipReason, SshKey> = {
   wildcard: 'import.reason.wildcard',
   existing: 'import.reason.existing',
@@ -32,21 +32,19 @@ const IMPORT_REASON_KEY: Record<ImportSkipReason, SshKey> = {
   invalid: 'import.reason.invalid',
 }
 
-/** Host list grouping modes (#379). */
+
 export type HostGroupBy = 'none' | 'environment' | 'tags'
 
-/** One collapsible group section of the grouped host list. */
+
 export interface HostGroup {
-  /** Group key: the environment name, one tag, or '' for the ungrouped bucket. */
+  /** Environment name, one tag, or the empty ungrouped bucket. */
   key: string
   hosts: SshPanelHostSummary[]
 }
 
 /**
- * Bucket hosts into collapsible groups (#379). Grouping by tags places a
- * multi-tag host in every one of its tag groups (folder view); hosts without
- * the grouping key land in the '' bucket, which always sorts last. Groups
- * sort alphabetically; host order inside a group follows the API listing.
+ * A multi-tag host appears in every tag group. Groups sort alphabetically, the
+ * empty bucket sorts last, and host order within a group follows the API.
  */
 export function groupHosts(hosts: SshPanelHostSummary[], groupBy: HostGroupBy): HostGroup[] {
   if (groupBy === 'none') return [{ key: '', hosts }]
@@ -70,7 +68,7 @@ export function groupHosts(hosts: SshPanelHostSummary[], groupBy: HostGroupBy): 
     .map(([key, group]) => ({ key, hosts: group }))
 }
 
-/** The hosts table plus its toolbar and dialogs. */
+
 export function HostsTab({ api, onConnect }: HostsTabProps) {
   const [hosts, setHosts] = useState<SshPanelHostSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -79,19 +77,14 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({})
   const [importing, setImporting] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  /** Blocks the last import skipped, with the reason each one was left out. */
+
   const [importSkips, setImportSkips] = useState<ImportSkipBlock[]>([])
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [groupBy, setGroupBy] = useState<HostGroupBy>('none')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [testingGroup, setTestingGroup] = useState<string | null>(null)
   const seqRef = useRef(0)
-  // Unmount guard for the async load below: the seq check only orders
-  // overlapping loads, it does not stop a late resolution/rejection landing
-  // after the tab unmounted — a setState there races the test-environment
-  // teardown (window is not defined; observed as a main-CI flake). The
-  // sibling tabs (terminal / transfer / tunnels) already guard with a
-  // disposed flag.
+  // A late load settlement must not set state after unmount; the sequence check only orders overlapping loads.
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -111,7 +104,7 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
     }
   }, [api])
 
-  // Initial load fires once right away; later search edits debounce through the API.
+
   const loadedApiRef = useRef<SshApi | null>(null)
   useEffect(() => {
     const query = search.trim()
@@ -132,9 +125,7 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
     void load(query === '' ? undefined : query)
   }
 
-  // Every async setState path guards with mountedRef, not just load(): a
-  // promise settling after unmount would setState against the torn-down
-  // environment (window is not defined, main-CI flake).
+  // Guard every async state path: a promise may settle after the tab unmounts.
   const runTest = async (alias: string): Promise<void> => {
     if (!mountedRef.current) return
     setTestingAliases(prev => {
@@ -173,7 +164,7 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
     }
   }
 
-  // Group-header batch action (#379): test every host in the group.
+
   const testGroup = async (group: HostGroup): Promise<void> => {
     if (!mountedRef.current) return
     setTestingGroup(group.key)

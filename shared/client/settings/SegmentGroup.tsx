@@ -1,42 +1,21 @@
 /**
- * The family's segmented control: a quiet track whose options share one
- * highlight that slides to the pressed option, instead of each option fading
- * its own background out and the next one in. The settings fields' small
- * choices and the Web Extensions TAB strip both render through it, so the two
- * read as one control.
- *
- * The caller builds the option buttons and marks the pressed one with
- * `data-active`; the group measures that button after every render and writes
- * its box as four custom properties, and the stylesheet draws the highlight
- * there (`.segmentGroup[data-pill]::before`). Attribute and first placement
- * land in the same task, so the highlight appears in place and only later
- * changes slide. A ResizeObserver re-measures when the group or an option
- * changes size: a longer locale, a font arriving, a container growing, a
- * strip wrapping onto a second line.
+ * Shares one measured highlight across the option buttons.
+ * Placement and data-pill land in the same task so the initial highlight does not slide.
+ * ResizeObserver keeps it aligned across locale, font, and layout changes.
  */
 
 import { Children, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode } from 'react'
 import css from './settings-card.module.css'
 
-/** The attribute marking a group whose highlight has been placed. */
 const PILL_ATTR = 'data-pill'
-/** The pressed option, relative to the group. */
 const ACTIVE_SELECTOR = ':scope > [data-active]'
 const PILL_PROPERTIES = ['--segment-pill-x', '--segment-pill-y', '--segment-pill-w', '--segment-pill-h'] as const
 
-/** Props of {@link SegmentGroup}: the track's own attributes and the option buttons. */
 export interface SegmentGroupProps extends HTMLAttributes<HTMLDivElement> {
-  /** The option buttons; the pressed one carries `data-active`. */
   children: ReactNode
 }
 
-/**
- * Write the highlight's box from the pressed option's box, or take the
- * highlight off when nothing is pressed or the group has no layout yet.
- * The two boxes are read in viewport pixels and turned back into the group's
- * own CSS pixels, so a dialog that opens through a scale transform still
- * lands the highlight on its option.
- */
+/** Converts viewport boxes to group pixels so scaled dialogs still align the highlight. */
 function placePill(group: HTMLElement): void {
   const item = group.querySelector<HTMLElement>(ACTIVE_SELECTOR)
   const box = group.getBoundingClientRect()
@@ -59,18 +38,11 @@ function placePill(group: HTMLElement): void {
   if (!group.hasAttribute(PILL_ATTR)) group.setAttribute(PILL_ATTR, '')
 }
 
-/**
- * Render a segmented track around the caller's option buttons.
- * @param props - the track's attributes (role, accessible name, key handler) and its options.
- * @returns the track.
- */
 export function SegmentGroup(props: SegmentGroupProps): ReactNode {
   const { children, className, ...rest } = props
   const group = useRef<HTMLDivElement | null>(null)
   const count = Children.count(children)
 
-  // Placed before the frame is painted, after every render: a press moves the
-  // pressed mark and the highlight follows it in the same frame.
   useLayoutEffect(() => {
     if (group.current !== null) placePill(group.current)
   })

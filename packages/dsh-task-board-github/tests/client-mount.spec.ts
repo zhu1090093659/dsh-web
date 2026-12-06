@@ -1,25 +1,10 @@
-/**
- * Browser half of the GitHub provider extension: the dictionaries it registers,
- * the rendering seats it installs while the board runs, and the configuration
- * section it contributes into the board's own settings card. The configuration
- * section must outlive the extension's own switch — it is where that switch
- * lives, so a section gated by the switch could never turn it back on.
- */
 import { describe, expect, it } from 'vitest'
 import { apply, NS } from '../src/client/index.ts'
 
-/** The board's settings seat, restated (this package may not import the board). */
 const SETTINGS_SECTION = 'task-board.settings.section'
-/** The board's task-detail seat. */
 const DETAIL_SECTION = 'task-board.detail.section'
-/** The board's card-decoration seat. */
 const CARD_DECORATION = 'task-board.card.decoration'
 
-/**
- * Settings-form double that applies the batched writes the section submits, so
- * the staged form's read-back judgment settles on the same values the Host
- * would hold.
- */
 function form(initial: Record<string, unknown>) {
   const user: Record<string, unknown> = { ...initial }
   const ops: Array<{ op: 'set' | 'unset'; path: string[]; value?: unknown }> = []
@@ -47,17 +32,10 @@ function form(initial: Record<string, unknown>) {
   return { scope, ops }
 }
 
-/**
- * Browser context double over the services the browser half reads: the slot
- * registry, the locale catalog, the family settings binder, and the board's
- * client face. `inject` runs the dependency callback the way cordis does once
- * the board serves its service, so the seats register into the recorded list.
- */
 function context(options: { enabled?: boolean; declarationFace?: boolean; groupingFace?: boolean } = {}) {
   const registrations: Array<Record<string, unknown>> = []
   const grouping: unknown[] = []
   const dictionaries: string[] = []
-  /** Seat keys the section subscribed to through the declaration-tracking face. */
   const followedSeats: string[] = []
   const { scope } = form({ enabled: options.enabled !== false })
   const face = {
@@ -79,10 +57,7 @@ function context(options: { enabled?: boolean; declarationFace?: boolean; groupi
     },
   }
   if (options.declarationFace !== false) {
-    // The seat's declaration lifecycle: the renderer's face runs the callback
-    // once the seat is declared and re-runs it whenever the declaration
-    // changes, which is what keeps the section alive across the board card
-    // moving between plugin-card seats.
+        // Re-run registration whenever the board re-declares its settings seat.
     slots.inject = (key: string, callback: () => () => void) => {
       followedSeats.push(key)
       const dispose = callback()
@@ -129,10 +104,8 @@ describe('task-board GitHub extension browser half', () => {
     apply(harness.ctx as never)
 
     // Then the configuration section is registered into the BOARD's own card seat,
-    // under this extension's id and its own locale namespace
     const section = harness.registrations.find(entry => entry.name === SETTINGS_SECTION)
     expect(section).toMatchObject({ name: SETTINGS_SECTION, id: 'github', locale: NS })
-    // And both dictionaries of that namespace were registered for the page
     expect(harness.dictionaries).toEqual(['task-board-github:zh,en'])
   })
 
@@ -144,7 +117,6 @@ describe('task-board GitHub extension browser half', () => {
     apply(harness.ctx as never)
 
     // Then the section followed the seat's declaration instead of registering once:
-    // a one-shot entry is released the moment the board card re-declares the seat
     expect(harness.followedSeats).toEqual([SETTINGS_SECTION])
     expect(harness.registrations.map(entry => entry.name)).toContain(SETTINGS_SECTION)
   })
@@ -170,7 +142,6 @@ describe('task-board GitHub extension browser half', () => {
 
     // Then the configuration section is still registered ...
     expect(harness.registrations.map(entry => entry.name)).toContain(SETTINGS_SECTION)
-    // ... while the board's rendering seats are gone, because the extension is not running
     expect(harness.registrations.map(entry => entry.name)).not.toContain(DETAIL_SECTION)
     expect(harness.registrations.map(entry => entry.name)).not.toContain(CARD_DECORATION)
   })

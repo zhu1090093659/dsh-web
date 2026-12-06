@@ -25,11 +25,7 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
-/**
- * The start time of a live process exactly as the legacy `ps -o lstart=`
- * probe recorded it: whole-second resolution. Used to simulate locks written
- * by the pre-ms-probe implementation during a rolling upgrade.
- */
+// Legacy locks record whole-second process start times from the pre-millisecond probe.
 function secondGranularStartMs(pid: number): number | undefined {
   if (process.platform === 'win32') return undefined
   try {
@@ -42,16 +38,7 @@ function secondGranularStartMs(pid: number): number | undefined {
   }
 }
 
-/**
- * Leave a child of this process behind that has exited but was never waited
- * on, so it occupies the PID table as a zombie (`process.kill(pid, 0)` then
- * reports it alive). The zombie has to be our own child: an orphan adopted by
- * PID 1 is reaped whenever init next runs, which lost the kill(0) probe the
- * race intermittently on CI, whereas only this process's event loop can reap
- * a child, and every caller stays synchronous from the spawn to its
- * assertions. Returns undefined where the state probe is unavailable or the
- * child was reaped after all, so callers skip rather than flake.
- */
+// Only this process can reap its child, keeping the zombie stable for the synchronous liveness probe.
 function spawnZombie(): number | undefined {
   if (process.platform !== 'linux') return undefined
   try {
@@ -111,11 +98,9 @@ describe('HostTaskLedger', () => {
     expect(ledger.maxSubtaskDepth).toBe(3)
     expect(notified).toBe(1)
 
-    // When the same limit is committed again and an out-of-range value follows
     ledger.setMaxSubtaskDepth(3)
     ledger.setMaxSubtaskDepth(99)
 
-    // Then the repeat is a no-op and the out-of-range value lands clamped
     expect(ledger.maxSubtaskDepth).toBe(3)
     expect(notified).toBe(1)
     ledger.setMaxSubtaskDepth(0)
@@ -147,8 +132,6 @@ describe('HostTaskLedger', () => {
     const second = ledger.state().tasks
 
     // Then each read owns its collection while the card objects are the
-    // ledger's own records: a read hands out a container a caller cannot use to
-    // rewrite the board, and it no longer rebuilds the whole document to do it
     expect(second).not.toBe(first)
     expect(second[0]).toBe(first[0])
   })
@@ -195,19 +178,14 @@ describe('HostTaskLedger', () => {
   it('opens one due execution and rolls a running task without queuing another', () => {
     const root = tempRoot()
     const ledger = new HostTaskLedger(root, () => NOW)
-    // A cron occurrence lands on a wall-clock minute boundary, so the fixture
-    // arms the rule at the boundary the engine itself would choose.
     const firstDue = nextRunAtMs('* * * * *', NOW)!
     const due = withSchedule(task('scheduled'), {
       enabled: true, cron: '* * * * *', nextRunAt: firstDue, lastTriggeredAt: undefined,
     }, NOW)
     ledger.applyRequest('import', { kind: 'import', sourceId: 'source', tasks: [due] })
-    // openScheduled answers with the cascade run list: one entry for a plain
     // task, an empty list when nothing may run.
     const opened = ledger.openScheduled('scheduled', firstDue)
     expect(opened).toHaveLength(1)
-    // The first run is still open, so the next occurrence is skipped rather
-    // than queued: no second execution, and the rule rolls one minute forward.
     expect(ledger.openScheduled('scheduled', firstDue + 60_000)).toEqual([])
     const current = ledger.state().tasks[0]
     expect(current.executions).toHaveLength(1)
@@ -245,9 +223,6 @@ describe('HostTaskLedger', () => {
         archivedSchedule,
       ],
     })
-    // A launch whose session has not resolved yet is what the runtime view has
-    // to project; a stored session-less execution no longer survives import,
-    // because boot cancels any open execution that never got a session.
     ledger.applyRequest('create-awaiting', {
       kind: 'create',
       id: 'awaiting-session',
@@ -276,9 +251,6 @@ describe('HostTaskLedger', () => {
         startedAt: NOW,
         teamMember: false,
       }],
-      // One session id per open execution: the launch that has not resolved a
-      // session yet contributes none, and the settled 2,000-row history is not
-      // walked into the projection.
       openSessionIds: ['session-open'],
       needsSessionState: true,
     })
@@ -310,8 +282,6 @@ describe('HostTaskLedger', () => {
     expect(idle.openSessionIds).toEqual([])
     expect(idle.needsSessionState).toBe(false)
 
-    // And a card parked in the running column without a tracked execution asks
-    // for it again: its verdict may arrive from a settle this process never saw
     ledger.applyRequest('park', { kind: 'move', taskId: 'idle', status: 'running' })
     expect(ledger.runtimeView().needsSessionState).toBe(true)
     ledger.dispose()
@@ -373,8 +343,6 @@ describe('HostTaskLedger', () => {
     expect(loaded.executions).toHaveLength(EXECUTION_HISTORY_LIMIT)
     expect(loaded.executions[0].id).toBe('old-10')
     expect(loaded.executions.at(-1)?.id).toBe('old-29')
-    // The initial commit persists the trimmed view, so the read and write
-    // paths agree on the retention limit.
     const onDisk = JSON.parse(readFileSync(join(root, 'ledger-v2.json'), 'utf8')) as { tasks: { executions: unknown[] }[] }
     expect(onDisk.tasks[0].executions).toHaveLength(EXECUTION_HISTORY_LIMIT)
     ledger.dispose()
@@ -393,7 +361,6 @@ describe('HostTaskLedger', () => {
   it('takes over a stale legacy lock whose pid was reused by a newer process', () => {
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
-    // Legacy lock from a crashed owner: no recorded start time, old mtime.
     writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'stale-owner' }), { encoding: 'utf8' })
     const past = Date.now() - 60 * 60 * 1000
     utimesSync(lockFile, past / 1000, past / 1000)
@@ -414,8 +381,7 @@ describe('HostTaskLedger', () => {
   it('fails closed with a recovery hint when a fresh legacy lock cannot be disproved', () => {
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
-    // A legacy lock with a fresh mtime cannot be proven stale by ordering,
-    // so the ledger must refuse to start and explain how to recover.
+    // A fresh legacy lock cannot be proven stale, so startup must fail closed with recovery guidance.
     writeFileSync(lockFile, JSON.stringify({ pid: process.pid }), { encoding: 'utf8' })
     let message = ''
     try {
@@ -431,9 +397,6 @@ describe('HostTaskLedger', () => {
   it('takes over a legacy lock whose recorded pid is dead (power-loss leftover)', () => {
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
-    // Issue #886: an unclean shutdown (power loss) leaves a lock whose pid
-    // is no longer alive after the next boot. The dead pid must not block
-    // startup: the lock is stale by liveness alone.
     const dead = spawnSync(process.execPath, ['-e', ''], { timeout: 5000 })
     expect(dead.pid).toBeDefined()
     writeFileSync(lockFile, JSON.stringify({ pid: dead.pid, token: 'power-loss-owner' }), { encoding: 'utf8' })
@@ -445,9 +408,7 @@ describe('HostTaskLedger', () => {
   it('names the lock file and a recovery hint when the lock is unreadable', () => {
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
-    // A power-loss mid-write can leave a truncated lock. The same event
-    // killed the writer, so the next start must fail closed but explain
-    // exactly how to recover instead of a bare "unreadable" error.
+    // A truncated lock must fail closed and explain recovery because power loss also killed its writer.
     writeFileSync(lockFile, '{not-json', { encoding: 'utf8' })
     let message = ''
     try {
@@ -463,10 +424,6 @@ describe('HostTaskLedger', () => {
   it('reclaims a truncated lock left by an unclean shutdown (issue #1528)', () => {
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
-    // The reported Host found a 0-byte lock whose mtime was two days old: the
-    // owner died between creating the file and writing its record. Nothing can
-    // still be writing a lock that old, so the next start reclaims it instead
-    // of leaving the Host half unmounted until someone deletes it by hand.
     writeFileSync(lockFile, '', { encoding: 'utf8' })
     const past = NOW - 2 * 24 * 60 * 60 * 1000
     utimesSync(lockFile, past / 1000, past / 1000)
@@ -479,10 +436,7 @@ describe('HostTaskLedger', () => {
     const zombie = spawnZombie()
     if (zombie === undefined) return // environment reaps orphans; cannot exercise
     const root = tempRoot()
-    // Record the zombie's REAL (legacy second-granularity) start time, so the
-    // identity comparison alone would look like a live owner. Only the
-    // zombie-state check (processIsAlive === false) lets this lock be taken
-    // over — the test fails without it.
+    // The zombie keeps a legacy start time, so only the zombie-state check may release its lock.
     const startedAt = secondGranularStartMs(zombie)
     if (startedAt === undefined) return // cannot simulate the legacy record
     writeFileSync(join(root, 'ledger-v2.lock'), JSON.stringify({ pid: zombie, token: 'zombie-owner', startedAt }), 'utf8')
@@ -493,12 +447,7 @@ describe('HostTaskLedger', () => {
 
   it('fails closed on a live owner whose lock records a second-granularity (legacy ps) start time', () => {
     const root = tempRoot()
-    // A live old-version owner wrote its own start time through `ps -o
-    // lstart=` (whole-second resolution). The new ms-precise /proc probe
-    // reports the same process with a sub-second remainder; strict equality
-    // would read that as PID reuse, unlink the live owner's lock and start a
-    // second ledger writer during a rolling upgrade. The bounded legacy
-    // tolerance must keep this owner protected (fail closed).
+    // Legacy whole-second start times need bounded tolerance to avoid taking over a live rolling-upgrade owner.
     const startedAt = secondGranularStartMs(process.pid)
     if (startedAt === undefined) return // ps unavailable — cannot exercise
     const lockFile = join(root, 'ledger-v2.lock')
@@ -510,37 +459,26 @@ describe('HostTaskLedger', () => {
       message = (error as Error).message
     }
     expect(message).toContain('already owned by process')
-    // The tolerance classifies the owner as confirmed (sub-second probe
-    // difference), so no misleading "PID was reused — remove the lock"
-    // recovery hint is appended.
     expect(message).not.toContain('remove')
   })
 
-  /**
-   * A live PID whose start time cannot be read at all: the protected-process /
-   * WMI-timeout case of issue #2061. Injected so the branch runs on every
-   * platform without a real PowerShell round trip.
-   */
+  // Injecting an unreadable start time exercises the protected-process and timeout branch on every platform.
   const unprobeableOwner = { isAlive: () => true, startTimeMs: () => undefined }
 
   it('operator gets a mounted board over a hard-kill lock whose reused PID cannot be identified (issue #2061)', () => {
     // Given: a hard-kill leftover whose PID was reused by a process no probe can
-    // identify, and whose heartbeat is two hours cold.
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
     const record = JSON.stringify({ pid: 4242, token: 'hard-kill-owner', startedAt: NOW - 7_200_000, probe: 'exact' })
     writeFileSync(lockFile, record, 'utf8')
     const past = NOW - 2 * 60 * 60 * 1000
     utimesSync(lockFile, past / 1000, past / 1000)
-    // The warning sink is a constructor seam, so the notice is collected
-    // without patching the global console.
     const notices: string[] = []
     // When: the next Host start acquires the ledger.
     const ledger = new HostTaskLedger(root, () => NOW, { processProbe: unprobeableOwner, warn: message => { notices.push(message) } })
     expect(ledger.state().scheduler.ledgerId).toBeDefined()
     ledger.dispose()
     // Then: the board mounted, the previous record survives as an orphan file,
-    // and exactly one warning names the pid it took over from.
     const orphans = readdirSync(root).filter(name => name.startsWith('ledger-v2.lock.orphan-'))
     expect(orphans).toHaveLength(1)
     expect(readFileSync(join(root, orphans[0]!), 'utf8')).toBe(record)
@@ -551,7 +489,6 @@ describe('HostTaskLedger', () => {
 
   it('operator is refused a fresh lock whose live owner cannot be identified', () => {
     // Given: a lock whose heartbeat is five seconds old and whose live owner's
-    // identity cannot be probed. An unreadable identity is not proof of a leftover.
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
     writeFileSync(lockFile, JSON.stringify({ pid: 4242, token: 'live-owner', startedAt: NOW - 5_000, probe: 'exact' }), 'utf8')
@@ -565,7 +502,6 @@ describe('HostTaskLedger', () => {
 
   it('operator never loses the ledger to a second start while a confirmed live owner holds it', () => {
     // Given: a live owner whose recorded identity the probe confirms, on a lock
-    // whose heartbeat looks two hours cold.
     const root = tempRoot()
     const lockFile = join(root, 'ledger-v2.lock')
     const startedAt = NOW - 7_200_000
@@ -581,7 +517,6 @@ describe('HostTaskLedger', () => {
       message = (error as Error).message
     }
     // Then: the confirmed owner keeps the lock, with no orphan and no misleading
-    // "remove it by hand" hint.
     expect(message).toContain('already owned by process 4242')
     expect(message).not.toContain('remove')
     expect(readdirSync(root).filter(name => name.startsWith('ledger-v2.lock.orphan-'))).toHaveLength(0)
@@ -589,7 +524,6 @@ describe('HostTaskLedger', () => {
 
   it('operator keeps a live owner protected through the renewed lock heartbeat', () => {
     // Given: a mounted ledger whose owner identity cannot be probed, so the
-    // heartbeat is the only evidence a later start can read.
     vi.useFakeTimers()
     try {
       const root = tempRoot()
@@ -600,7 +534,6 @@ describe('HostTaskLedger', () => {
       clock = NOW + 30_000
       vi.advanceTimersByTime(30_000)
       // Then: the beat moved the mtime, the second start reads a fresh heartbeat
-      // and is refused, and dispose leaves no timer behind.
       expect(Math.abs(statSync(lockFile).mtimeMs - clock)).toBeLessThanOrEqual(1)
       expect(() => new HostTaskLedger(root, () => clock + 1_000, { processProbe: unprobeableOwner })).toThrow('already owned')
       ledger.dispose()
@@ -620,8 +553,8 @@ describe('HostTaskLedger', () => {
     const marker = NOW - 60_000
     utimesSync(lockFile, marker / 1000, marker / 1000)
     // When: the old owner's heartbeat fires and it then disposes.
+    // When: the old owner's heartbeat fires and it then disposes.
     ledger.renewLock()
-    // Then: it neither refreshed nor removed a lock that is not its own.
     expect(Math.abs(statSync(lockFile).mtimeMs - marker)).toBeLessThanOrEqual(1)
     ledger.dispose()
     expect(existsSync(lockFile)).toBe(true)
@@ -713,7 +646,6 @@ describe('HostTaskLedger', () => {
     expect(task.executions[0].initiatedBy).toBe('codex')
     expect(task.executions[0].sessionId).toBeUndefined()
     expect(task.executions[0].endedAt).toBe(NOW)
-    // The conclusion is a summary; the error field is reserved for failures.
     expect(task.executions[0].summary).toEqual({ text: 'fixed the parser, tests green' })
     expect(task.executions[0].error).toBeUndefined()
   })
@@ -736,7 +668,6 @@ describe('HostTaskLedger', () => {
       retryHint: 'read the log tail, then run again',
     })
 
-    // Then the record keeps the id and start, and the failure text stays on error
     const execution = ledger.state().tasks[0].executions[0]
     expect(execution.id).toBe('exec-from-launch')
     expect(execution.startedAt).toBe(NOW - 5_000)
@@ -907,13 +838,10 @@ describe('HostTaskLedger', () => {
     expect(() => ledger.applyRequest('update-running', { kind: 'update', taskId: 'task-a', patch: { prompt: 'live' } })).toThrow('task has already been executed')
 
     ledger.settle('task-a', executionId, 'failed', 'boom')
-    // Settled history no longer freezes the card: the run above carries its
-    // own prompt/title snapshot, so editing only shapes the next run.
     const reopened = ledger.applyRequest('update-done', { kind: 'update', taskId: 'task-a', patch: { title: 'C' } })
     expect(reopened.state.tasks[0].title).toBe('C')
     expect(reopened.state.tasks[0].executions[0].promptSnapshot).toBe('p2')
 
-    // Execution targets keep editing on the same surface as content.
     const targets = ledger.applyRequest('update-targets', { kind: 'update', taskId: 'task-a', patch: { workspaceId: 'ws-1', mode: 'anchored', permission: 'read-only' } })
     expect(targets.state.tasks[0]).toMatchObject({
       title: 'C', description: 'd2', prompt: 'p2',
@@ -951,8 +879,7 @@ describe('HostTaskLedger', () => {
     const ledger = new HostTaskLedger(root, () => NOW)
     ledger.setScheduler({ lastTickAt: NOW + 30_000 })
     ledger.applyRequest('create', { kind: 'create', id: 'task-a', input: { title: 'A', description: '', prompt: '' } })
-    // Full commit persists lastTickAt; a sidecar left over from an earlier
-    // crash must not roll it back, and a newer sidecar must win.
+    // A stale crash sidecar must not roll back lastTickAt; a newer sidecar wins.
     writeFileSync(join(root, 'scheduler-v2.json'), JSON.stringify({ lastTickAt: NOW - 5_000 }), 'utf8')
     ledger.dispose()
     const older = new HostTaskLedger(root, () => NOW + 31_000)
@@ -1004,7 +931,6 @@ describe('ledger schema v4 migration', () => {
     const root = tempRoot()
     const scheduled = withSchedule(
       { ...task('legacy-scheduled'), permission: 'workspace-write', workspaceId: 'ws-1', mode: 'mode-a' },
-      // Disabled so the startup schedule repair does not recompute it; the
       // assertion then proves the migration itself preserved every field.
       { enabled: false, cron: '*/5 * * * *', nextRunAt: NOW + 120_000, lastTriggeredAt: NOW - 60_000 },
       NOW,
@@ -1035,9 +961,7 @@ describe('ledger schema v4 migration', () => {
     expect(migratedScheduled.permission).toBe('workspace-write')
     expect(migratedScheduled.workspaceId).toBe('ws-1')
     expect(migratedScheduled.mode).toBe('mode-a')
-    // v4 stamps the Host zone onto a pre-v4 rule so the trigger instant it
-    // already committed stops following the process TZ. The instant itself is
-    // untouched, because the stored nextRunAt already encodes the old zone.
+    // The v4 migration stamps the Host zone without moving an instant already encoded in nextRunAt.
     expect(migratedScheduled.schedule).toEqual({ enabled: false, mode: 'cron', cron: '*/5 * * * *', timeZone: expect.any(String), nextRunAt: NOW + 120_000, lastTriggeredAt: NOW - 60_000, runCount: 0 })
     const migratedSettled = state.tasks.find(entry => entry.id === 'legacy-settled')!
     expect(migratedSettled.archivedAt).toBe(NOW - 10)
@@ -1045,7 +969,6 @@ describe('ledger schema v4 migration', () => {
     expect(migratedSettled.executions[1]).toEqual({ id: 'exec-2', sessionId: 'session-2', startedAt: NOW - 300, endedAt: NOW - 200, result: 'failed', error: 'boom' })
     expect(state.scheduler.ledgerId).toBe('ledger-legacy')
     expect(state.scheduler.lastTickAt).toBe(NOW - 1_000)
-    // The migration is written back immediately as the current generation, keeping every field.
     const onDisk = JSON.parse(readFileSync(join(root, 'ledger-v2.json'), 'utf8'))
     expect(onDisk.schemaVersion).toBe(7)
     expect(onDisk.revision).toBe(41)
@@ -1058,7 +981,6 @@ describe('ledger schema v4 migration', () => {
 
   it('operator upgrading a v3 rule that stored no zone gets the Host zone stamped on it', () => {
     // Given a v3 document whose enabled rule committed a future target while
-    // the Host zone was whatever the process reported
     // When the document is loaded and migrated
     const root = tempRoot()
     const committed = NOW + 120_000
@@ -1073,12 +995,10 @@ describe('ledger schema v4 migration', () => {
     })
     writeFileSync(join(root, 'ledger-v2.json'), v3Document, 'utf8')
 
-    // When it is loaded
     const ledger = new HostTaskLedger(root, () => NOW + 2_000)
     const migrated = ledger.state().tasks[0].schedule!
 
     // Then the rule carries the Host zone so it stops following a later TZ
-    // change, and the instant it had already committed is untouched.
     expect(migrated.timeZone).toBe(resolveHostTimeZone())
     expect(migrated.nextRunAt).toBe(committed)
     expect(migrated.cron).toBe('0 9 * * *')
@@ -1102,10 +1022,8 @@ describe('ledger schema v4 migration', () => {
     })
     writeFileSync(join(root, 'ledger-v2.json'), v3Document, 'utf8')
 
-    // When it is loaded
     const ledger = new HostTaskLedger(root, () => NOW + 2_000)
 
-    // Then the stored zone wins over the Host zone
     expect(ledger.state().tasks[0].schedule!.timeZone).toBe('Europe/London')
     ledger.dispose()
   })
@@ -1138,7 +1056,6 @@ describe('ledger schema v4 migration', () => {
     })
     writeFileSync(join(root, 'ledger-v2.json'), v2Document, 'utf8')
     expect(() => new HostTaskLedger(root, () => NOW)).toThrow(/migration/)
-    // No silent zeroing: the original file is untouched and nothing is quarantined.
     expect(readFileSync(join(root, 'ledger-v2.json'), 'utf8')).toBe(v2Document)
     expect(readdirSync(root).filter(name => name.startsWith('ledger-v2.json.corrupt-'))).toEqual([])
   })
@@ -1176,7 +1093,6 @@ describe('ledger schema v4 migration', () => {
   })
 })
 describe('win32StartTimeMs', () => {
-  /** Records every script the fallback chain runs and answers per script. */
   function recordingProbe(answers: (script: string) => string | undefined): { probe: PowerShellProbe; scripts: string[] } {
     const scripts: string[] = []
     return {
@@ -1190,7 +1106,6 @@ describe('win32StartTimeMs', () => {
 
   it('operator gets the lock identity from Win32_Process when Get-Process reads nothing', () => {
     // Given issue #1629: an unprivileged caller gets no StartTime for a protected
-    // process (System, svchost), so the direct probe prints nothing
     const { probe, scripts } = recordingProbe(script => script.includes('Win32_Process') ? '1789782344683' : '')
 
     // When the Win32 start time is probed
@@ -1243,14 +1158,6 @@ describe('win32StartTimeMs', () => {
   })
 })
 
-/**
- * Lock-refusal text contract (issue #1730).
- *
- * The refusal message is not only a log line: the degraded-ledger reason the
- * task board renders carries it, and the panel unpacks the owning pid out of
- * it. Its shape must therefore keep naming the owner, so the panel can say
- * which process to close instead of advising a restart that cannot win a lock.
- */
 describe('task-board ledger lock refusal text', () => {
   it('operator is told which live process owns the ledger', () => {
     // Given a ledger directory whose lock a live owner already holds
@@ -1286,13 +1193,10 @@ describe('HostTaskLedger label management', () => {
     expect(ledger.state().tasks.map(entry => entry.tags?.map(tag => tag.name))).toEqual([['release'], ['release']])
     expect(ledger.state().revision).toBe(before + 1)
 
-    // And renaming a label no card carries is refused
     expect(() => ledger.applyRequest('label-rename-ghost', { kind: 'rename-tag', from: 'ghost', to: 'x' })).toThrow('label not found')
 
-    // When the operator deletes the label
     ledger.applyRequest('label-delete', { kind: 'delete-tag', name: 'release' })
 
-    // Then no card carries a label any more
     expect(ledger.state().tasks.map(entry => entry.tags)).toEqual([undefined, undefined])
   })
 })

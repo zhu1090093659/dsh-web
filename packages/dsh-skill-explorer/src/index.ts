@@ -18,41 +18,30 @@ import { makeRoutes, ROUTES } from './routes.ts'
 import { customSkillDirsFromLoader, normalizeSkillRoots, type CollectOptions, type LoaderEntryLike } from './collect.ts'
 import { mountOnce } from './mount-once.ts'
 
-/** Stable cordis plugin name. */
 export const name = 'skill-explorer'
 
-/** Services required before the skill center routes can mount. */
 export const inject = ['webServer', 'skills', 'sessions']
 
-/** Route paths (re-exported for the client contract check). */
 export { ROUTES }
 
-/** Skill center services (skills/sessions come from harness services not typed on Context). */
 interface SkillContext {
   webServer: Context['webServer']
   skills: CollectOptions['registry']
   sessions: unknown
 }
 
-/** Session list surface used to resolve active workspaces. */
 interface SessionList {
   list?: () => Array<{ header?: { cwd?: string } }>
 }
 
-/** Loader surface used to read the live skill provider rows. */
 interface LoaderSurface {
   entries?: () => Iterable<LoaderEntryLike>
 }
 
-/** Plugin config. */
 export interface Config {
-  /** Master switch for the plugin (routes). */
   enabled?: boolean
-  /** Extra custom skill root directories. */
   customSkillDirs?: string[]
-  /** User dsh config root override (defaults to $DSH_HOME or ~/.dsh). */
   dshHome?: string
-  /** User agents config root override (defaults to $DSH_AGENTS_HOME or ~/.agents). */
   agentsHome?: string
 }
 
@@ -86,8 +75,6 @@ function applyImpl(ctx: Context, config?: Config): void {
     const own = Array.isArray(config?.customSkillDirs) ? config.customSkillDirs : []
     let fromRows: string[] = []
     try {
-      // Non-strict read: the loader is present in every real composition but
-      // is not a declared dependency of this plugin, so a shell without one
       // must degrade to the plugin's own config instead of failing the mount.
       const loader = (ctx as unknown as { get(name: string, strict?: boolean): unknown }).get('loader', false) as LoaderSurface | undefined
       if (typeof loader?.entries === 'function') fromRows = customSkillDirsFromLoader(loader.entries())
@@ -97,7 +84,6 @@ function applyImpl(ctx: Context, config?: Config): void {
     return normalizeSkillRoots([...own, ...fromRows])
   }
 
-  /** Active session workspace cwds (degraded to [] when the registry is unavailable). */
   const activeSessionCwds = (): string[] => {
     try {
       const sessions = skillCtx.sessions as SessionList | undefined
@@ -111,9 +97,6 @@ function applyImpl(ctx: Context, config?: Config): void {
     }
   }
 
-  // The peer-auth connection bridge reads `connection.authentication` through
-  // the calling context, so it is captured in a scope that injects it; a
-  // deployment that serves no such service keeps the bare lookup.
   const connection = captureConnection(ctx)
   const routes = makeRoutes(ctx, {
     dshHome,
@@ -133,10 +116,4 @@ function applyImpl(ctx: Context, config?: Config): void {
   }, 'skill-explorer: routes')
 }
 
-/**
- * Single-instance guard shared by the plugin family: the aggregate bundle
- * (dsh-web-all) and a standalone install of this package can coexist in
- * one profile, so the second host apply must be a no-op instead of
- * re-registering the same routes and failing the boot.
- */
 export const apply = mountOnce('@linxin666/dsh-client-ui-skill-explorer', applyImpl)

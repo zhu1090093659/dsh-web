@@ -1,12 +1,7 @@
 /**
- * Host-side terminal sessions for the web terminal.
- *
- * The PTY shell is owned here, not by the browser view: a view can detach
- * (panel switch, page unmount, a dropped socket) and reattach by session id
- * without tearing the remote shell down, which is what makes the terminal
- * survival property the old DOM takeover used to provide. A session with no
- * attached socket is reaped after an idle window, and an exited one is kept
- * for a short grace window so a reattaching view still sees the final screen.
+ * The Host owns PTY sessions across view detach and reattach. Reap detached
+ * sessions after an idle window and retain exited ones briefly so a returning
+ * view can replay the final screen.
  */
 import { randomBytes } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
@@ -15,67 +10,67 @@ import type { KeyboardInteractiveHandler } from './connection-pool.ts'
 import type { ShellSession } from './pty.ts'
 import type { TerminalServerFrame } from '../protocol.ts'
 
-/** Pause the shell when an attached socket's send buffer exceeds this… */
+/** Pause the shell above this attached-socket buffer size. */
 const BACKPRESSURE_HIGH_WATER = 1024 * 1024
 
-/** …and resume once every attached socket drains below this. */
+/** Resume only after every attached socket drains below this size. */
 const BACKPRESSURE_LOW_WATER = 512 * 1024
 
-/** Scrollback retained for a reattaching view (bytes of UTF-8 output). */
+
 const DEFAULT_MAX_BUFFER_BYTES = 256 * 1024
 
-/** A detached session is reaped after this long. */
+
 const DEFAULT_IDLE_MS = 10 * 60 * 1000
 
-/** An exited session is kept this long for a reattaching view. */
+
 const DEFAULT_EXIT_GRACE_MS = 60 * 1000
 
-/** Clamp a terminal column/row dimension to an integer >= `min`. */
+
 function clampDimension(value: unknown, min: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.max(min, Math.trunc(value))
 }
 
-/** One live terminal session and the sockets currently watching it. */
+
 interface HostedTerminal {
   id: string
   alias: string
   shell?: ShellSession
   sockets: Set<WebSocket>
   decoder: StringDecoder
-  /** Bounded scrollback ring replayed to an attaching socket. */
+  /** Bounded scrollback replayed to an attaching socket. */
   buffer: string[]
   bufferChunkBytes: number[]
   bufferHead: number
   bufferBytes: number
   paused: boolean
-  /** Cached drain callback reused across backed-up sends without per-frame allocation. */
+  /** Reused drain callback avoids allocating one for every backed-up frame. */
   onDrain?: () => void
   exited: boolean
   exit?: { code: number | null; error?: string }
-  /** Pending keyboard-interactive challenge, whoever attached when it arrived. */
+  /** Pending challenge retained for whichever socket is attached. */
   pendingAuthFinish?: (responses: string[]) => void
   reapTimer?: ReturnType<typeof setTimeout>
 }
 
-/** What the registry needs from the engine (swappable in tests). */
+
 export interface TerminalSessionDeps {
-  /** Open one PTY shell for the alias (engine.openShell). */
+
   openShell(alias: string, size: { cols: number; rows: number }, onKeyboardInteractive?: KeyboardInteractiveHandler): Promise<ShellSession>
-  /** @returns the current time (defaults to Date.now). */
+
   now?: () => number
-  /** Bounded scrollback per session. */
+
   maxBufferBytes?: number
-  /** Idle window before a detached session is reaped. */
+
   idleMs?: number
-  /** Grace window an exited session is kept for reattaching views. */
+
   exitGraceMs?: number
 }
 
-/**
- * The host's terminal session table: open one session per connect, attach any
- * number of sockets, and keep the shell alive across detach.
- */
+
+
+
+
 export class TerminalSessionRegistry {
   private readonly sessions = new Map<string, HostedTerminal>()
   private readonly deps: TerminalSessionDeps
@@ -90,7 +85,7 @@ export class TerminalSessionRegistry {
     this.exitGraceMs = deps.exitGraceMs ?? DEFAULT_EXIT_GRACE_MS
   }
 
-  /** Open a new session for the alias and attach the requesting socket to it. */
+
   async open(ws: WebSocket, alias: string, size: { cols: number; rows: number }): Promise<void> {
     const session: HostedTerminal = {
       id: randomBytes(9).toString('hex'),
@@ -112,7 +107,7 @@ export class TerminalSessionRegistry {
     try {
       const shell = await this.deps.openShell(alias, size, this.keyboardInteractive(session))
       if (!this.sessions.has(session.id)) {
-        // The session was ended (or the host torn down) while it connected.
+        // The session may end or the Host may tear down while the shell is still connecting.
         shell.close()
         return
       }
@@ -129,10 +124,7 @@ export class TerminalSessionRegistry {
     }
   }
 
-  /**
-   * Attach a socket to an existing session, replaying its scrollback first.
-   * @returns false when the session is unknown (expired or already reaped).
-   */
+  /** Attach and replay scrollback; return false for an expired or reaped session. */
   attach(ws: WebSocket, sessionId: string, size: { cols: number; rows: number }): boolean {
     const session = this.sessions.get(sessionId)
     if (session === undefined) return false
@@ -144,7 +136,7 @@ export class TerminalSessionRegistry {
     this.sendPayload(session, ws, JSON.stringify({ type: 'ready', alias: session.alias, sessionId: session.id }))
     if (session.exited) {
       this.sendPayload(session, ws, JSON.stringify({ type: 'exit', code: session.exit?.code ?? null, error: session.exit?.error }))
-      // Re-arm the grace window: this socket now holds the exited session open.
+      // Re-arm the exit grace window while an attached socket holds the record open.
       this.scheduleReap(session, this.exitGraceMs)
     } else {
       session.shell?.resize(clampDimension(size.cols, 2, 80), clampDimension(size.rows, 1, 24))
@@ -153,18 +145,18 @@ export class TerminalSessionRegistry {
     return true
   }
 
-  /** End every session (host teardown, plugin dispose). */
+
   dispose(): void {
     for (const session of [...this.sessions.values()]) this.end(session)
     this.sessions.clear()
   }
 
-  /** Number of live sessions (introspection for tests and diagnostics). */
+
   size(): number {
     return this.sessions.size
   }
 
-  /** Wire one socket's frames and lifecycle onto a session. */
+
   private bind(ws: WebSocket, session: HostedTerminal): void {
     session.sockets.add(ws)
     ws.on('message', (data) => {
@@ -196,14 +188,12 @@ export class TerminalSessionRegistry {
     ws.on('error', () => { this.detach(ws) })
   }
 
-  /** Remove a socket from its session, keeping the shell alive. */
+  /** Remove one socket while keeping the Host shell alive. */
   private detach(ws: WebSocket): void {
     for (const session of this.sessions.values()) {
       if (!session.sockets.delete(ws)) continue
       if (session.sockets.size === 0) {
-        // Nobody is watching: give the view a window to come back before the
-        // remote shell is torn down (or, for an exited one, before its final
-        // screen is dropped).
+        // With no viewers, allow reattach before reaping a live shell or dropping an exited screen.
         this.scheduleReap(session, session.exited ? this.exitGraceMs : this.idleMs)
       }
       if (session.paused) this.applyBackpressure(session)
@@ -211,7 +201,7 @@ export class TerminalSessionRegistry {
     }
   }
 
-  /** End the session and close every socket still attached to it. */
+
   private end(session: HostedTerminal): void {
     this.clearReap(session)
     this.sessions.delete(session.id)
@@ -227,7 +217,7 @@ export class TerminalSessionRegistry {
     try { session.shell?.close() } catch { /* channel gone */ }
   }
 
-  /** Mark a session exited and keep it briefly so a reattaching view sees it. */
+  /** Mark the session exited and retain it briefly for reattach. */
   private finish(session: HostedTerminal, code: number | null, error?: string): void {
     if (session.exited) return
     const tail = session.decoder.end()
@@ -235,9 +225,7 @@ export class TerminalSessionRegistry {
     session.exited = true
     session.exit = { code, error }
     this.send(session, { type: 'exit', code, error })
-    // The view has its exit frame; close the sockets so neither the browser
-    // nor the host holds a dead transport open. The session record itself
-    // survives the grace window, so a reattach still replays the final screen.
+    // Close dead transports after sending exit, but retain the record so reattach can replay its screen.
     for (const ws of [...session.sockets]) {
       session.sockets.delete(ws)
       try { ws.close(1000) } catch { /* already closed */ }
@@ -245,7 +233,7 @@ export class TerminalSessionRegistry {
     this.scheduleReap(session, this.exitGraceMs)
   }
 
-  /** Keep at most `maxBytes` from the tail of `data` on a valid UTF-8 boundary. */
+  /** Keep at most maxBytes from the tail without splitting UTF-8 characters. */
   private trimTailToUtf8Bytes(data: string, maxBytes: number): { text: string; bytes: number } {
     if (maxBytes <= 0) return { text: '', bytes: 0 }
     const buf = Buffer.from(data, 'utf8')
@@ -256,7 +244,7 @@ export class TerminalSessionRegistry {
     return { text: tail.toString('utf8'), bytes: tail.byteLength }
   }
 
-  /** Append output to the O(1) replay ring, trimmed to the byte cap. */
+  /** Append to the constant-time replay ring while enforcing the byte cap. */
   private pushOutput(session: HostedTerminal, data: string): void {
     const chunkBytes = Buffer.byteLength(data, 'utf8')
     if (chunkBytes > this.maxBufferBytes) {
@@ -282,7 +270,7 @@ export class TerminalSessionRegistry {
     this.send(session, { type: 'output', data })
   }
 
-  /** Broadcast one frame to every attached socket, honoring backpressure. */
+
   private send(session: HostedTerminal, frame: TerminalServerFrame): void {
     const payload = JSON.stringify(frame)
     for (const ws of session.sockets) this.sendPayload(session, ws, payload)
@@ -292,8 +280,7 @@ export class TerminalSessionRegistry {
   private sendPayload(session: HostedTerminal, ws: WebSocket, payload: string): void {
     if (ws.readyState !== WebSocket.OPEN) return
     try {
-      // Attach the drain callback only when buffered output is near/above the
-      // low-water mark so uncontested frames incur zero callback overhead.
+      // Attach a drain callback only near backpressure so uncontested frames allocate nothing.
       if ((session.paused || ws.bufferedAmount + payload.length > BACKPRESSURE_LOW_WATER) && session.onDrain !== undefined) {
         ws.send(payload, session.onDrain)
       } else {
@@ -302,7 +289,7 @@ export class TerminalSessionRegistry {
     } catch { /* socket raced away */ }
   }
 
-  /** Pause while any attached socket is backed up; resume once all drained. */
+
   private applyBackpressure(session: HostedTerminal): void {
     const shell = session.shell
     if (shell === undefined || session.exited) return
@@ -321,7 +308,7 @@ export class TerminalSessionRegistry {
     }
   }
 
-  /** Answer a keyboard-interactive challenge through whoever is attached. */
+  /** Route a keyboard-interactive challenge through an attached socket. */
   private keyboardInteractive(session: HostedTerminal): KeyboardInteractiveHandler {
     return (name, instructions, _lang, prompts, finish) => {
       session.pendingAuthFinish = finish

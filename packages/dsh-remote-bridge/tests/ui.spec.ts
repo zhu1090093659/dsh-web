@@ -6,29 +6,16 @@ import { UI_HTML_MAX_BYTES, UI_PAYLOAD_MAX_BYTES } from '../src/core/ui.ts'
 import { createUiPresentTool } from '../src/host/ui-tools.ts'
 import { answerOf, makeBareHub, makeHub, RecordingTransport, requestFrame, settle } from './support/harness.ts'
 
-/** One whole self-contained document, the shape §35.2 requires of `html`. */
 const PAGE = '<!doctype html><html><body><button id="go">Alpha</button></body></html>'
 
-/** The host ToolCallId every presentation in this suite runs under. */
 const CALL_ID = 'tc-1'
-/** The session whose agent presented it. */
 const SESSION_ID = 's-1'
-/** The card identity the client knows it by (`"<sessionId>/<callId>"`, §35.4). */
 const KEY = SESSION_ID + '/' + CALL_ID
 
-/** Declare the card channel on one connection, the way a phone greets. */
 async function declareUi(connection: { handleText(text: string): Promise<void> }, id = 1, cap = ['ui.v1', 'ui.list.v1']): Promise<void> {
   await connection.handleText(requestFrame(id, 'hello', { proto: 1, cap }))
 }
 
-/**
- * One tool call's execution context, as the registry hands it to `execute`.
- *
- * Only the three fields this tool reads are modelled: the call id the host
- * assigned that call (`ToolExecutionInput.callId: ToolCallId`), the calling agent
- * (whose id IS the session id) and the caller's cancellation signal.
- * @param signal - the agent's own lifetime for the call.
- */
 function execOf(signal?: AbortSignal): never {
   return {
     callId: CALL_ID,
@@ -37,12 +24,10 @@ function execOf(signal?: AbortSignal): never {
   } as never
 }
 
-/** The `ui_present` definition over one hub, exactly as the plugin mounts it. */
 function toolOf(harness: { hub: BridgeHub }): ToolDefinition {
   return createUiPresentTool({ present: async (card, signal) => await harness.hub.present(card, signal) })
 }
 
-/** One presentation's canonical result, as the tool declared it. */
 interface PresentValue {
   readonly ok: boolean
   readonly key?: string
@@ -52,32 +37,20 @@ interface PresentValue {
   readonly reason?: string
 }
 
-/**
- * One tool call's canonical result.
- *
- * `ToolDefinition.execute` answers `unknown` because a registry validates it
- * against the declared schema, so the suite narrows it once here instead of at
- * every assertion.
- * @param pending - the call that is still waiting, or already settled.
- * @returns the canonical value.
- */
 async function valueOf(pending: Promise<unknown>): Promise<PresentValue> {
   return await pending as PresentValue
 }
 
-/** @returns the payload of every `ui.request` frame the carrier took. */
 function uiRequestPayloads(transport: RecordingTransport): Record<string, unknown>[] {
   return transport.ofType('ev')
     .filter(frame => frame.m === 'ui.request')
     .map(frame => frame.p as Record<string, unknown>)
 }
 
-/** Run one `ui.event` on a connection. */
 async function act(connection: { handleText(text: string): Promise<void> }, id: number, event: Record<string, unknown>, callId = CALL_ID): Promise<void> {
   await connection.handleText(requestFrame(id, 'ui.event', { sessionId: SESSION_ID, callId, event }))
 }
 
-/** Run one `ui.list` on a connection. */
 async function listCards(connection: { handleText(text: string): Promise<void> }, id: number): Promise<void> {
   await connection.handleText(requestFrame(id, 'ui.list', {}))
 }
@@ -102,7 +75,7 @@ describe('interactive reply bridge', () => {
     // Then the greeting announces both names after every existing one, and the minor counts it
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     expect(hello.minor).toBe(MINOR)
-    // hello 的应答里新增两项能力名（§35.1）：既有项位置不动，两个新名字追加在末尾。
+    // New card capabilities append after the frozen set so existing clients keep their ordering.
     expect(hello.capabilities.slice(-3)).toEqual(['ui.v1', 'ui.list.v1', 'session.attachment.path.v1'])
   })
 
@@ -125,10 +98,8 @@ describe('interactive reply bridge', () => {
       height: 420,
     })
     expect(payload?.expiresAt).toBeUndefined()
-    // And the card is held under that same id
     expect(harness.ui.size).toBe(1)
     expect(harness.ui.stateOf(CALL_ID)).toBe('open')
-    // When the operator acts, the call ends rather than leaving the agent waiting
     await act(harness.connection, 2, { type: 'submit' })
     expect((await valueOf(pending)).ok).toBe(true)
   })
@@ -145,7 +116,6 @@ describe('interactive reply bridge', () => {
     // Then the client is acknowledged and the event is that call's own result
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { ok: true } })
     expect(await pending).toEqual({ ok: true, key: KEY, delivered: 1, type: 'submit', payload: { choice: 'alpha' } })
-    // And the card is announced over: open first, settled after (§35.3)
     expect(uiRequestPayloads(harness.transport).map(entry => entry.state)).toEqual(['open', 'settled'])
     expect(harness.ui.size).toBe(0)
     expect(harness.ui.stateOf(CALL_ID)).toBe('settled')
@@ -225,7 +195,6 @@ describe('interactive reply bridge', () => {
     // Then the frame is refused and the card is untouched
     expect(answerOf(harness, 2).e?.code).toBe('invalid-args')
     expect(harness.ui.size).toBe(1)
-    // And an action within the cap still settles it
     await act(harness.connection, 3, { type: 'submit' })
     expect((await valueOf(pending)).ok).toBe(true)
   })
@@ -244,13 +213,10 @@ describe('interactive reply bridge', () => {
       cards: [{ key: KEY, sessionId: SESSION_ID, state: 'open', payload: opened }],
       complete: true,
     })
-    // And the read claimed nothing: the card still settles through its own event
     expect(harness.ui.size).toBe(1)
     await act(harness.connection, 3, { type: 'submit' })
     expect((await valueOf(pending)).ok).toBe(true)
-    // When it asks again after the card ended
     await listCards(harness.connection, 4)
-    // Then a settled card is not a row: the list's definition is "still held"
     expect(answerOf(harness, 4).r).toEqual({ cards: [], complete: true })
   })
 
@@ -268,11 +234,9 @@ describe('interactive reply bridge', () => {
     const value = await pending
     // Then the frame names the host's own ToolCallId, never an id this bridge minted
     expect(opened?.callId).toBe(CALL_ID)
-    // And the result body is one sentence rather than the page
     expect(tool.output.render(args as never, value as never)).toEqual([
       { type: 'text', text: 'presented to 1 paired client(s); settled by the operator with "choose"' },
     ])
-    // And the presentation payload rides meta, under the same key spelling
     const meta = tool.output.presentationMeta?.(args as never, value as never) as { ui: Record<string, unknown> }
     expect(meta).toEqual({
       ui: { key: KEY, title: 'Deck', html: PAGE, height: 420, state: 'settled' },
@@ -297,7 +261,6 @@ describe('interactive reply bridge', () => {
     expect(value).toEqual({ ok: false, reason: 'timeout', key: KEY, delivered: 1 })
     expect(harness.ui.size).toBe(0)
     expect(harness.logs).toContain('1 presented page(s) released: the grace window ended')
-    // And the card that did reach the wire still carries its presentation payload
     expect(tool.output.presentationMeta?.(args as never, value as never)).toEqual({
       ui: { key: KEY, title: 'Deck', html: PAGE, state: 'settled' },
     })
@@ -317,7 +280,6 @@ describe('interactive reply bridge', () => {
     // Then it is handed the live card, byte for byte, without a second claim
     expect(uiRequestPayloads(transport)).toEqual([first])
     expect(harness.ui.size).toBe(1)
-    // And its action settles the one call that presented it
     await act(second, 2, { type: 'submit' })
     expect(await pending).toEqual({ ok: true, key: KEY, delivered: 1, type: 'submit' })
   })
@@ -337,7 +299,6 @@ describe('interactive reply bridge', () => {
     await vi.advanceTimersByTimeAsync(QUESTION_CLAIM_GRACE_MS)
     // Then the card is still held: the window was cancelled, not shortened (§11.5, §35.5)
     expect(harness.ui.size).toBe(1)
-    // And the phone that came back is the one that settles it
     await act(back, 2, { type: 'run' })
     expect(await pending).toEqual({ ok: true, key: KEY, delivered: 1, type: 'run' })
   })
@@ -354,7 +315,6 @@ describe('interactive reply bridge', () => {
     // Then the call ends as a refusal, never as a decision the operator did not make
     expect(await pending).toEqual({ ok: false, reason: 'cancelled', key: KEY, delivered: 1 })
     expect(harness.ui.size).toBe(0)
-    // And the phone is told its card is over
     expect(uiRequestPayloads(harness.transport).map(entry => entry.state)).toEqual(['open', 'settled'])
   })
 })

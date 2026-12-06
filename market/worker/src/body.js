@@ -6,11 +6,7 @@
  * so the cap limits parse/CPU, not isolate buffering).
  */
 
-/**
- * Read and parse a JSON body no larger than maxBytes.
- * Returns { ok: true, value } or { ok: false, error } where error is
- * 'payload-too-large' (413) or 'invalid-json' (400).
- */
+/** Parse a JSON body within maxBytes; failure is 'payload-too-large' or 'invalid-json'. */
 export async function readJsonCapped(request, maxBytes) {
   const declared = Number(request.headers.get('content-length') || '')
   if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, error: 'payload-too-large' }

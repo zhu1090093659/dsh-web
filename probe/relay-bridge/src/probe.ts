@@ -1,17 +1,7 @@
 /**
- * Non-production probe: a Durable Object meeting point behind a stateless Worker.
- *
- * The Worker stays at the door. It validates the connector ticket, then hands the
- * request to the object named by `PROBE_INSTANCE` and never looks inside again.
- * The object holds one connector socket (the plugin side) and pipes every other
- * request -- plain HTTP, request and response bodies, WebSocket upgrades -- to it.
- *
- * Frame contract, one socket, multiplexed by stream id:
- *   control frames are JSON text  {t, id, ...}
- *   payload frames are binary     [kind:u8][streamId:u32be][payload]
- *   kinds: 1 HTTP body chunk, 2 WebSocket binary, 3 WebSocket text (UTF-8)
- *
- * This file is the whole Worker. It is a measurement instrument, not a design.
+ * Non-production relay probe. A stateless Worker validates the connector ticket and delegates to one Durable Object,
+ * which multiplexes every stream over one connector socket. Control frames are JSON text; payload frames are
+ * `[kind:u8][streamId:u32be][payload]` with kinds 1/2/3 for HTTP, WebSocket binary and WebSocket text.
  */
 
 interface Env {
@@ -24,8 +14,7 @@ const HTTP_BODY = 1;
 const WS_BINARY = 2;
 const WS_TEXT = 3;
 
-/** Response headers a streaming Response may not carry, or that the connector's
- * own transport already spoke. */
+/** Headers a streaming Response cannot carry or the connector transport already owns. */
 const DROPPED_RESPONSE_HEADERS = new Set([
   "connection",
   "keep-alive",
@@ -39,9 +28,7 @@ const NO_STORE = {
   "cache-control": "no-store",
 };
 
-/** How long a downstream request waits for the connector's response head. */
 const HEAD_TIMEOUT_MS = 60_000;
-/** How long a downstream WebSocket waits for the connector to accept it. */
 const WS_OPEN_TIMEOUT_MS = 15_000;
 
 function encodeChunk(kind: number, id: number, payload: Uint8Array): Uint8Array {
@@ -52,11 +39,7 @@ function encodeChunk(kind: number, id: number, payload: Uint8Array): Uint8Array 
   return bytes;
 }
 
-/**
- * A binary WebSocket message arrives as an ArrayBuffer at the edge, as a view in
- * some runtimes, and as a Blob in the local one; the Blob case is why every
- * reader is async.
- */
+/** Edge runtimes deliver binary messages as ArrayBuffer, view or Blob, so reads stay async. */
 async function readIncoming(data: unknown): Promise<string | Uint8Array | null> {
   if (typeof data === "string") return data;
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
@@ -69,11 +52,7 @@ function decodeChunk(bytes: Uint8Array): { kind: number; id: number; payload: Ui
   return { kind: bytes[0], id: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1), payload: bytes.subarray(5) };
 }
 
-/**
- * One serial queue per socket. A Blob read is async, and handing a byte stream
- * to its consumer out of order corrupts it, so frames are chained rather than
- * fired concurrently.
- */
+/** Serialize frames per socket so async Blob reads cannot reorder a byte stream. */
 class SerialQueue {
   private tail: Promise<void> = Promise.resolve();
 
@@ -84,8 +63,7 @@ class SerialQueue {
   }
 }
 
-/** Length-checked, accumulation-free comparison: a ticket probe must not leak its
- * answer through timing. */
+/** Compare without early exit so ticket checks do not leak the answer through timing. */
 function ticketMatches(presented: string, expected: string): boolean {
   if (expected === "" || presented.length !== expected.length) return false;
   let diff = 0;
@@ -128,11 +106,7 @@ export class RelayBridge {
     return await this.bridgeHttp(request);
   }
 
-  /**
-   * Attach the one connector socket. The ticket was already checked by the
-   * Worker; spending it here is what makes it one-time -- a replay after this
-   * point is refused even if the same string leaks.
-   */
+  /** Consume the Worker-validated ticket here so a leaked value cannot be replayed. */
   private async acceptConnector(): Promise<Response> {
     const spent = await this.state.storage.get<boolean>("ticketSpent");
     if (spent === true) {
@@ -150,7 +124,6 @@ export class RelayBridge {
       try {
         previous.close(1000, "replaced");
       } catch {
-        // A socket the runtime already dropped is the expected case on reconnect.
       }
     }
     server.addEventListener("message", (event) => {
@@ -207,7 +180,7 @@ export class RelayBridge {
       this.http.delete(id);
       return new Response(`connector failed: ${result.message}`, { status: 502, headers: NO_STORE });
     }
-    // 204 and 304 may not carry a body at all, so no stream, no controller.
+    // 204 and 304 cannot carry a body.
     if (result.status === 204 || result.status === 304) {
       this.http.delete(id);
       return new Response(null, { status: result.status, statusText: result.statusText });
@@ -228,7 +201,6 @@ export class RelayBridge {
     });
   }
 
-  /** Request body chunks become frames as they arrive, so an upload streams too. */
   private async pumpRequestBody(body: ReadableStream<Uint8Array>, connector: WebSocket, id: number): Promise<void> {
     const reader = body.getReader();
     try {
@@ -291,7 +263,6 @@ export class RelayBridge {
       try {
         connector.send(JSON.stringify({ t: "close", id, reason: "downstream-closed" }));
       } catch {
-        // The connector is gone; the object is about to fail everything anyway.
       }
     });
     return new Response(null, { status: 101, webSocket: client });
@@ -349,7 +320,6 @@ export class RelayBridge {
           try {
             entry.controller.close();
           } catch {
-            // Already closed by a cancel from the other side.
           }
         }
         return;
@@ -379,7 +349,6 @@ export class RelayBridge {
         try {
           peer.socket.close(typeof frame.code === "number" ? frame.code : 1000, String(frame.reason ?? ""));
         } catch {
-          // The phone side already went away.
         }
         return;
       }
@@ -390,7 +359,6 @@ export class RelayBridge {
           try {
             peer.socket.close(1000, String(frame.reason ?? "connector-cancelled"));
           } catch {
-            // Same as above.
           }
           return;
         }
@@ -402,7 +370,6 @@ export class RelayBridge {
     }
   }
 
-  /** A connector that goes away leaves no half-open streams behind. */
   private failAll(reason: string): void {
     console.log(JSON.stringify({ probe: "fail-all", reason, http: this.http.size, ws: this.sockets.size }));
     for (const [id, entry] of this.http) {
@@ -415,7 +382,6 @@ export class RelayBridge {
       try {
         peer.socket.close(1011, reason);
       } catch {
-        // Nothing left to close it with.
       }
     }
     for (const [id, verdict] of this.verdicts) {

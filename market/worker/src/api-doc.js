@@ -1,13 +1,6 @@
-/**
- * Human-readable API documentation page. Served at GET /api-docs.html and
- * linked from the API catalog as service-doc.
- *
- * The endpoint table is rendered from API_ROUTES (api-surface.js), the single
- * description authority for this API; a new route is described there, not here.
- */
+/** Human-readable API docs page, rendered from API_ROUTES. */
 import { API_ROUTES } from './api-surface.js'
 
-/** One table row per described route, in table order. */
 const rows = API_ROUTES
   .map(route => `<tr><td>${route.method}</td><td><code>${route.path}</code></td><td>${route.doc}</td><td>${route.status}</td></tr>`)
   .join('\n')

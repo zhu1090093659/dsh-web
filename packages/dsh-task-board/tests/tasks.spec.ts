@@ -1,6 +1,3 @@
-/**
- * Pure task-domain tests: creation, status transitions, execution settlement.
- */
 import { describe, expect, it } from 'vitest'
 import {
   canMoveManually, canMoveTask, createTask, EXECUTION_HISTORY_LIMIT, executionLabel, retainRecentExecutions,
@@ -83,14 +80,12 @@ describe('status transitions', () => {
     expect(canMoveManually('done', 'failed')).toBe(true)
     expect(canMoveManually('todo', 'running')).toBe(true)
     expect(canMoveManually('running', 'done')).toBe(true)
-    // The column the card already shows is not a move
     expect(canMoveManually('running', 'running')).toBe(false)
     expect(canMoveManually('todo', 'todo')).toBe(false)
   })
 
   it('operator cannot move an executing or archived card, and can move one parked in running', () => {
     // Given a card with an open execution, a card parked in running by hand,
-    // and an archived card
     const executing: TaskRecord = {
       ...sampleTask(),
       status: 'running',
@@ -187,7 +182,6 @@ describe('settleExecution', () => {
     const { task } = startExecution(sampleTask(), NOW, 'exec-1')
     expect(settleExecution(task, 'nope', 'succeeded', NOW + 1, undefined)).toBe(task)
     const settled = settleExecution(task, 'exec-1', 'succeeded', NOW + 1, undefined)
-    // Second settle with the same id does not overwrite the outcome.
     const again = settleExecution(settled, 'exec-1', 'failed', NOW + 2, 'late')
     expect(again.executions[0].result).toBe('succeeded')
     expect(again.executions[0].endedAt).toBe(NOW + 1)

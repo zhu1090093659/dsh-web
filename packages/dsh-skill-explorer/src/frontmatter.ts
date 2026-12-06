@@ -1,15 +1,7 @@
-/**
- * SKILL.md frontmatter lightweight parsing and rewriting (zero dependency).
- *
- * Ported from the local plugin family's shared implementation; the official
- * dsh-skill-filesystem provider parses frontmatter with its own stack, so
- * this module keeps a stable export surface for unit tests to lock behavior.
- */
 
 import { randomBytes } from 'node:crypto'
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 
-/** Parse a YAML boolean (true/false/yes/no/on/off/1/0, case-insensitive); undefined when not boolean. */
 export function parseYamlBool(value: unknown): boolean | undefined {
   const text = String(value).toLowerCase()
   if (['true', 'yes', 'on', '1'].includes(text)) return true
@@ -17,7 +9,6 @@ export function parseYamlBool(value: unknown): boolean | undefined {
   return undefined
 }
 
-/** Strip single or double quotes around a scalar value. */
 function unquote(value: string): string {
   if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
     return value.slice(1, -1)
@@ -25,7 +16,6 @@ function unquote(value: string): string {
   return value
 }
 
-/** Parsed frontmatter fields consumed by the skill center. */
 export interface Frontmatter {
   name?: string
   description?: string
@@ -36,14 +26,6 @@ export interface Frontmatter {
   userInvocable?: boolean
 }
 
-/**
- * Parse scalar fields from the leading frontmatter block (lightweight, zero
- * dependency). Supports name/description/whenToUse (including | / > block
- * scalars), the input nested block (hint / recordInput) and the
- * disable-model-invocation / user-invocable booleans.
- * @param content - raw SKILL.md content.
- * @returns parsed fields (empty object when no frontmatter).
- */
 export function parseFrontmatter(content: string): Frontmatter {
   const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)
   if (match === null) return {}
@@ -54,7 +36,6 @@ export function parseFrontmatter(content: string): Frontmatter {
     if (kv === null) continue
     const key = kv[1]
     const rest = kv[2].trim()
-    // Nested block: indented sub-items under "input:" (hint / recordInput).
     if (key === 'input' && rest === '') {
       const nested: { hint?: string; recordInput?: boolean } = {}
       for (let j = i + 1; j < lines.length; j += 1) {
@@ -74,8 +55,6 @@ export function parseFrontmatter(content: string): Frontmatter {
       continue
     }
     if (rest === '') continue
-    // Block scalar (| / > with fold/keep modifiers): collect indented
-    // continuation lines and fold them into one line.
     if (/^[|>][-+]?$/.test(rest)) {
       const collected: string[] = []
       for (let j = i + 1; j < lines.length; j += 1) {
@@ -99,11 +78,6 @@ export function parseFrontmatter(content: string): Frontmatter {
   return out
 }
 
-/**
- * The body after the leading frontmatter block, verbatim.
- * @param content - raw SKILL.md content.
- * @returns the content after the closing fence (the whole input when absent).
- */
 export function stripFrontmatter(content: string): string {
   const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(content)
   return match === null ? content : content.slice(match[0].length)
@@ -145,7 +119,6 @@ export function setFrontmatterField(file: string, field: string, value: boolean)
     try {
       unlinkSync(tmp)
     } catch {
-      // ignore
     }
     throw error
   }

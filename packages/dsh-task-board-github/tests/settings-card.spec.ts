@@ -1,16 +1,7 @@
-/**
- * The GitHub provider settings card: the master switch it renders and the write
- * its save produces. This stage's card is the switch plus the stage notice.
- */
 import { describe, expect, it } from 'vitest'
 import { GithubSettingsCardController } from '../src/client/GithubSettingsCard.tsx'
 import type { GitHubSetupApi } from '../src/client/setup-api.ts'
 
-/**
- * The setup API the card's integration block talks to. These cases are about
- * the staged switches, so the block's own surface stays inert: nothing here is
- * reached while a switch is edited and saved.
- */
 const idleProxy = { mode: 'auto' as const, url: '' }
 const idleSetupApi: GitHubSetupApi = {
   status: async () => ({ credential: { configured: false, writable: false, envName: 'GITHUB_TOKEN' }, repositories: [], running: false, settingsWritable: false, proxy: idleProxy }),
@@ -22,11 +13,6 @@ const idleSetupApi: GitHubSetupApi = {
   setProxy: async () => ({ credential: { configured: false, writable: true, envName: 'GITHUB_TOKEN' }, repositories: [], running: false, settingsWritable: true, proxy: idleProxy }),
 }
 
-/**
- * Settings-form double that applies the batched writes the card submits, so
- * the staged form's read-back judgment settles on the same values the Host
- * would hold.
- */
 function form(initial: Record<string, unknown>) {
   const user: Record<string, unknown> = { ...initial }
   const ops: Array<{ op: 'set' | 'unset'; path: string[]; value?: unknown }> = []
@@ -82,7 +68,6 @@ describe('GitHub provider settings card', () => {
     await (face.save() as unknown as Promise<void>)
 
     // Then the Host receives one boolean write for the announcement field,
-    // which is the switch the system-prompt section follows
     expect(ops).toEqual([{ op: 'set', path: ['announceToAgent'], value: true }])
     expect(face.hooks.githubSettingsCard.getSnapshot().announceToAgent).toEqual({ text: 'true', overridden: true, invalid: false })
     controller.dispose()

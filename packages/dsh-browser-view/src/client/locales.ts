@@ -1,21 +1,3 @@
-/**
- * Locale dictionaries for the browser-view plugin. `zh` is the key-set source
- * of truth; `en` keeps a full key-for-key mirror (packages/AGENTS.md bilingual
- * rules). Registered through ctx.locale.register(NS, { zh, en }); the components
- * read every string through the injected `t` seat, so no copy is hardcoded in
- * JSX.
- *
- * The page-title keys are gone with the page header: a right-sidebar tab is
- * named by the shell's chip, and the chip's text comes from the tab type and
- * the published page title instead ('panel.title' / 'panel.close' had no
- * reader left once the "back to the conversation" control was removed).
- *
- * 'panel.tabs.empty' went with the always-drawn tab strip: the controlled
- * browser's chips now appear only when it holds more than one page, so there is
- * no empty strip left to caption.
- */
-
-/** Simplified Chinese dictionary (key-set source of truth). */
 export const zh = {
   'tab.title': '浏览器视图',
   'guide.description': '看 agent 正在操作的网页',
@@ -63,10 +45,8 @@ export const zh = {
   'settings.saveFailed': '保存失败',
 }
 
-/** The browser-view namespace key union. */
 export type BrowserViewKey = keyof typeof zh
 
-/** English dictionary, key-for-key complete against zh. */
 export const en: Record<BrowserViewKey, string> = {
   'tab.title': 'Browser view',
   'guide.description': 'Watch the page the agent is driving',

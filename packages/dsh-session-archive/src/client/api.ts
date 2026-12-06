@@ -1,7 +1,3 @@
-/**
- * Same-origin HTTP client for the dsh-session-archive host routes.
- * @module @linxin666/dsh-session-archive/client/api
- */
 
 import type {
   ArchiveSessionRow,
@@ -13,7 +9,6 @@ import type {
 } from '../core/types.ts'
 
 const DEFAULT_TIMEOUT_MS = 30_000
-/** Batch deletes of thousands of sessions can take a while server-side. */
 const BATCH_TIMEOUT_MS = 300_000
 
 export class ArchiveApiError extends Error {
@@ -57,8 +52,6 @@ function post(ids: string[], extra: Record<string, unknown>): RequestInit {
 }
 
 export function createArchiveApi(): ArchiveApi {
-  // DOCUMENT-RELATIVE (issue #1707): resolved against the served
-  // `<base href="./">` so a sub-path deployment reaches the host route.
   const prefix = 'api/dsh-session-archive'
   return {
     inventory: () => request(`${prefix}/inventory`, undefined, DEFAULT_TIMEOUT_MS),
@@ -79,5 +72,4 @@ export function createArchiveApi(): ArchiveApi {
   }
 }
 
-/** Client-side type re-exports for component props. */
 export type { ArchiveSessionRow }

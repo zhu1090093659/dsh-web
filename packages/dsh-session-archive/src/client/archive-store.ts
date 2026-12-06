@@ -1,9 +1,3 @@
-/**
- * Browser-side store for the session-archive section: inventory, filters,
- * selection (as an id array — store drafts are plain data), batch progress,
- * preview lifecycle, and the delete-confirmation state.
- * @module @linxin666/dsh-session-archive/client/archive-store
- */
 
 import { defineStore } from '@deepseek-ai/dsh-client-store'
 import type { EngineStoreHandle, EngineStoreInstance } from '@deepseek-ai/dsh-client-store'
@@ -36,14 +30,11 @@ export interface PreviewState {
 }
 
 export interface ConfirmDeleteState {
-  /** Direct ids the user confirmed. */
   ids: string[]
-  /** Plan computed from the current client-side inventory snapshot. */
   total: number
   descendants: number
   skippedProtected: number
   totalBytes: number
-  /** Extra confirmation checkbox required (select-all or large deletes). */
   strong: boolean
 }
 
@@ -54,7 +45,6 @@ export interface ArchiveUiState {
   filter: FilterState
   sortKey: SortKey
   sortDir: SortDir
-  /** Current page (0-based) over the filtered rows; PAGE_SIZE rows per page. */
   page: number
   selection: string[]
   batch: BatchProgress | null
@@ -104,10 +94,6 @@ export function createArchiveStore(): EngineStoreHandle<ArchiveUiState, ArchiveU
         draft.inventory = inventory
         draft.status = 'ready'
         draft.error = null
-        // Drop selected ids whose rows no longer exist (deleted in a batch or
-        // removed elsewhere) so the counter reflects what is selectable.
-        // Selection across FILTER changes is preserved; this only prunes ids
-        // the inventory no longer knows.
         if (draft.selection.length > 0) {
           const alive = new Set(inventory.rows.map((row) => row.id))
           const pruned = draft.selection.filter((id) => alive.has(id))
@@ -151,8 +137,6 @@ export function createArchiveStore(): EngineStoreHandle<ArchiveUiState, ArchiveU
       },
       batchChunk: (draft, results, freedBytes) => {
         if (draft.batch === undefined || draft.batch === null) return
-        // The server repeats the protected skips the client already resolved
-        // locally; keep one entry per session id.
         const known = new Set(draft.batch.results.map((entry) => entry.id))
         const fresh = results.filter((entry) => !known.has(entry.id))
         draft.batch.results.push(...fresh)
@@ -184,7 +168,6 @@ export function createArchiveStore(): EngineStoreHandle<ArchiveUiState, ArchiveU
 
 export type ArchiveStoreInstance = EngineStoreInstance<ArchiveUiState, ArchiveUiActions>
 
-/** Row lookup helper for controllers and dialogs. */
 export function rowMap(rows: readonly ArchiveSessionRow[]): Map<string, ArchiveSessionRow> {
   return new Map(rows.map((row) => [row.id, row]))
 }

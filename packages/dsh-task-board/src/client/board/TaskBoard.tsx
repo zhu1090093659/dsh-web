@@ -1,8 +1,3 @@
-/**
- * Board view: the multi-column kanban that replaces the middle column while
- * active. Cards open the task detail (never execute directly); the header
- * offers filter, new-task, and a back-to-chat escape.
- */
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { selectedTaskOf, type BoardController, type ComposeTaskDraft } from '../../core/controller.ts'
 import { COLUMNS, MANUAL_STATUSES, canMoveTask, collectKnownTags, hasOpenExecution, tagTone, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
@@ -18,14 +13,8 @@ import { TaskCard } from './TaskCard.tsx'
 import { TaskDetail } from './TaskDetail.tsx'
 import { groupTasksBySource, isSourceGroupFolded, readSourceGroupFolds, sourceGroupFoldKey, writeSourceGroupFolds, type SourceGroupView } from './source-group.ts'
 
-/** Sentinel option value of the project row's "register a new project" entry. */
 export const NEW_PROJECT_VALUE = '__dsh_new_project__'
 
-/**
- * Collect every string leaf of an opaque extension payload. The board does not
- * interpret provider data, but a provider's identifiers and labels should stay
- * searchable from the board's own filter, so the leaf strings join the haystack.
- */
 function collectSearchLeaves(value: unknown, out: string[]): void {
   if (typeof value === 'string') {
     out.push(value)
@@ -44,14 +33,6 @@ function collectSearchLeaves(value: unknown, out: string[]): void {
   }
 }
 
-/**
- * Case-insensitive title/description/tag/freeze-snapshot/provider-payload match.
- *
- * A leading `#` is dropped from the needle. Providers render their own
- * identifiers with that prefix (`#1758`) and the board attaches no meaning to
- * it: stripping it keeps the identifier searchable exactly as it is written on
- * screen, without the board learning any provider's vocabulary.
- */
 export function matchesFilter(task: TaskRecord, filter: string): boolean {
   const query = filter.trim().toLowerCase()
   if (query === '') return true
@@ -66,24 +47,12 @@ export function matchesFilter(task: TaskRecord, filter: string): boolean {
   return haystacks.some(text => text.toLowerCase().includes(needle))
 }
 
-/**
- * Whether a task carries every selected label (issue #1521). Multi-select is
- * conjunctive: adding a label narrows the board instead of widening it, which
- * is the only reading that keeps "工作" selected from dragging unrelated cards
- * back in when a second label is added.
- */
 export function matchesTagFilter(task: TaskRecord, selected: readonly string[]): boolean {
   if (selected.length === 0) return true
   const names = new Set((task.tags ?? []).map(tag => tag.name))
   return selected.every(name => names.has(name))
 }
 
-/**
- * Memoized per-card adapter: with a stable `onOpen` from the board and an
- * immutable task record (only the changed card gets a new object ref), a card
- * re-renders only when its own task changes — not when a sibling card status,
- * the filter, or the selection moves.
- */
 const MemoTaskCard = memo(function MemoTaskCard({ task, pending, timeZone, onOpen, onOpenSession, compact, subtaskCount, isSubtask, subtasksDone, subtasksRunning, subtasksFailed }: {
   task: TaskRecord
   pending: boolean
@@ -115,16 +84,12 @@ const MemoTaskCard = memo(function MemoTaskCard({ task, pending, timeZone, onOpe
   )
 })
 
-/** Settled columns whose cards group by recency and fold the oldest group. */
 const GROUPED_COLUMNS: ReadonlySet<TaskStatus> = new Set(['done', 'failed'])
 
-/** Cards a grouped column renders before the oldest group folds. */
 export const COLUMN_FOLD_THRESHOLD = 30
 
-/** Column key of the archive view in the fold-open set. */
 const ARCHIVE_COLUMN = 'archived'
 
-/** Props accepted by the optional `directory.browser.dialog` slot factory wrapper. */
 export interface ProjectDirectoryDialogProps {
   readonly open: boolean
   readonly busy: boolean
@@ -132,10 +97,8 @@ export interface ProjectDirectoryDialogProps {
   readonly onClose: () => void
 }
 
-/** Board component; subscribes to the controller snapshot. */
 export function TaskBoard({ controller, renderDirectoryDialog }: {
   controller: BoardController
-  /** Optional shell `directory.browser.dialog` factory renderer for choosing a project folder. */
   renderDirectoryDialog?: (props: ProjectDirectoryDialogProps) => ReactNode
 }) {
   const [snapshot, setSnapshot] = useState(controller.getSnapshot())
@@ -145,24 +108,14 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
   )
   const [filter, setFilter] = useState('')
   const [tagFilter, setTagFilter] = useState<string[]>([])
-  // Subtask cards are real board cards, but a tree with dozens of children
-  // turns a column into a wall: the board starts from the parent cards only and
-  // the header switch reveals the flat view. A text or label filter re-enables
-  // them automatically, so searching a subtask title still finds it.
   const [hideSubtasks, setHideSubtasks] = useState(true)
-  // Density is a per-column browser preference: the long settled column starts
-  // compact, and each column header toggles its own density.
   const [compactColumns, setCompactColumns] = useState<TaskStatus[]>(() => readCompactColumns(globalThis.localStorage))
-  // Source-group fold overrides persist per browser; done starts folded.
   const [sourceFolds, setSourceFolds] = useState(() => readSourceGroupFolds(globalThis.localStorage))
-  // Grouped columns whose folded "earlier" group the user expanded this visit.
   const [unfolded, setUnfolded] = useState<string[]>([])
   const [showNew, setShowNew] = useState(false)
   const [newTaskDraft, setNewTaskDraft] = useState<ComposeTaskDraft | undefined>(undefined)
   const [newTaskDraftSeq, setNewTaskDraftSeq] = useState(0)
   const [showTagManager, setShowTagManager] = useState(false)
-  // Project partition (#1536): '' means "all projects". A selected project
-  // narrows the board and becomes the new-task form's default workspace.
   const [projectId, setProjectId] = useState('')
   const [showNewProject, setShowNewProject] = useState(false)
   const [browseProjectOpen, setBrowseProjectOpen] = useState(false)
@@ -178,38 +131,24 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
   }, [controller, snapshot])
   const selected = selectedTaskOf(snapshot)
   const archiveView = snapshot.archiveView
-  // Overlay lifecycle: both the detail view and the create dialog keep the
-  // last thing they showed while their exit leg runs, so closing one is the
-  // return trip of opening it instead of a node disappearing from under the
-  // pointer. The detail view's task is remembered so the surface still has its
-  // content to animate out after the selection is cleared.
   const detailPresence = usePresence(selected !== undefined)
   const lastDetail = useRef<TaskRecord | undefined>(undefined)
   useEffect(() => { if (selected !== undefined) lastDetail.current = selected }, [selected])
   const detailTask = selected ?? lastDetail.current
   const newTaskPresence = usePresence(showNew)
   const tagManagerPresence = usePresence(showTagManager)
-  // Every label in use across the ledger (board and archive alike), so the
-  // filter never loses an option just because its task was archived.
   const knownTags = collectKnownTags(snapshot.tasks)
-  // The family of cards this view owns: the board columns, or the archive. A
-  // provider-hidden card (board hidden flag, or any registered visibility
-  // predicate rejecting it) never appears here.
   const onBoard = snapshot.tasks.filter(task => {
     if (task.hidden === true) return false
     if (!(snapshot.visibility ?? []).every(predicate => predicate(task))) return false
     return archiveView ? task.archivedAt !== undefined : task.archivedAt === undefined
   })
-  // Direct subtask count and state roll-up per task, for the card badge: a
-  // hidden tree still has to report how many children run, fail, or finish.
   const subtaskCounts = new Map<string, number>()
   const subtaskRollup = new Map<string, { done: number; running: number; failed: number }>()
   for (const task of onBoard) {
     if (task.parentId === undefined) continue
     subtaskCounts.set(task.parentId, (subtaskCounts.get(task.parentId) ?? 0) + 1)
     const rollup = subtaskRollup.get(task.parentId) ?? { done: 0, running: 0, failed: 0 }
-    // "Running" in the badge means the runner is executing that subtask; a
-    // subtask parked in the running column by hand is not executing anything.
     if (hasOpenExecution(task)) rollup.running += 1
     else if (task.status === 'done') rollup.done += 1
     else if (task.status === 'failed') rollup.failed += 1
@@ -274,10 +213,6 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
       subtasksFailed={subtaskRollup.get(task.id)?.failed ?? 0}
     />
   )
-  /**
-   * Recency groups nested inside one source group. The fold key includes the
-   * source, so expanding one repository's earlier cards opens no other group's.
-   */
   const renderRecencyGroups = (foldScope: string, tasks: TaskRecord[], compact: boolean, archived: boolean) => {
     const buckets = groupByRecency(tasks, task => cardTimeline(task, archived).at, now, timeZone)
     const foldable = !searchActive && tasks.length > COLUMN_FOLD_THRESHOLD && buckets.length > 1
@@ -309,7 +244,6 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
     })
   }
 
-  /** Every column and the archive first split by provider-owned source. */
   const renderSourceGroups = (view: SourceGroupView, tasks: TaskRecord[], compact: boolean, archived: boolean) => {
     const recency = archived || GROUPED_COLUMNS.has(view as TaskStatus)
     return groupTasksBySource(tasks, snapshot.grouping ?? []).map(bucket => {
@@ -563,8 +497,6 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
         ) : (
           COLUMNS.map(column => {
             const tasks = visible.filter(task => task.status === column.status)
-            // Every manually reachable column accepts a drop; `running`
-            // never does, because only the runner opens an execution.
             const isManualDropTarget = MANUAL_STATUSES.includes(column.status)
             const compact = compactColumns.includes(column.status)
             return (

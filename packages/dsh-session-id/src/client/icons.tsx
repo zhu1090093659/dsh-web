@@ -1,10 +1,5 @@
-/**
- * Inline SVG icons for the session-id plugin (16px stroke style matching the
- * shell's nav icons; sized via className where a smaller variant is needed).
- */
 import type { SVGProps } from 'react'
 
-/** Shared svg attrs for the 16px stroke icon family. */
 function iconProps(props: SVGProps<SVGSVGElement>): SVGProps<SVGSVGElement> {
   return {
     width: 16,
@@ -20,7 +15,6 @@ function iconProps(props: SVGProps<SVGSVGElement>): SVGProps<SVGSVGElement> {
   }
 }
 
-/** An ID-card / identifier glyph for the seat trigger and panel title. */
 export function SessionIdIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...iconProps(props)}>
@@ -30,7 +24,6 @@ export function SessionIdIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
-/** Copy glyph. */
 export function CopyIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...iconProps(props)}>
@@ -40,7 +33,6 @@ export function CopyIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
-/** Check glyph for the transient copied state. */
 export function CheckIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...iconProps(props)}>
@@ -49,7 +41,6 @@ export function CheckIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
-/** Close glyph for the panel header. */
 export function CloseIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg {...iconProps(props)}>

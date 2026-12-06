@@ -1,12 +1,4 @@
-# dsh-liangshen bundle patch: inserts the host plugin row into the web
-# profile roster. Applied as a profile bundle layer (the `dsh.bundle.patch`
-# manifest field) over dsh-base; activate with
-# `dsh plugin --profile <name> add link:~/code/dsh-web-ui/packages/dsh-liangshen`.
-#
-# The row is a bare plugin by package name: the node half (exports ".") runs
-# in the host process and declares the bundled LiangShen agent preset to the
-# agent-preset registry at activation. No browser half beyond the composer
-# lever and the settings card.
+# The row name must match the package name so the official client loader mounts the browser half.
 - insert:
     - id: liangshen
       name: '@linxin666/dsh-liangshen'

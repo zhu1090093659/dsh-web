@@ -1,7 +1,3 @@
-/**
- * The two scripted readings of the same rule, so the probe can prove it
- * discriminates before any model is charged for it.
- */
 export const strategies = {
   bad: {
     label: 'reads at most 2 as 2 movements, never tests it',

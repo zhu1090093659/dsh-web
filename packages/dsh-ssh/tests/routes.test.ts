@@ -1,8 +1,3 @@
-/**
- * Route-layer tests: the loopback fence, hosts CRUD dispatch (single handler
- * per path), upload NDJSON framing, download headers, and the terminal
- * upgrade bridge speaking real RFC 6455 WebSocket frames.
- */
 
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -17,7 +12,6 @@ import { HostStore } from '../src/store.ts'
 import { SSH_API, type SshHostSummary } from '../src/protocol.ts'
 import { SshEngine, type PoolRecord, type ShellSession } from '../src/engine.ts'
 
-/** In-memory engine stub for route-level tests. */
 class StubEngine {
   hosts: SshHostSummary[] = []
   uploadBytes = 0
@@ -42,11 +36,9 @@ class StubEngine {
     if (this.uploadError !== undefined) throw this.uploadError
     return { bytes: this.uploadBytes, files: 1 }
   }
-  /** Mode of the staged destination file, recorded when download writes it. */
   downloadMode: number | undefined
 
   async download(_alias: string, _remotePath: string, localPath: string): Promise<{ bytes: number }> {
-    // Materialize the staged file the download route streams out.
     this.downloadMode = statSync(localPath).mode & 0o777
     writeFileSync(localPath, 'hello', 'utf8')
     return { bytes: 5 }
@@ -234,7 +226,6 @@ describe('managed key API (#2069)', () => {
     expect(store.find('managed-route')?.auth.passphrase).toBe('route-secret')
     const listed = await (await fetch('http://127.0.0.1:' + port + SSH_API.keys)).json() as any
     expect(listed.keys[0].usedBy).toEqual(['managed-route'])
-    // And deleting the managed record never rewrites the host
     await fetch('http://127.0.0.1:' + port + SSH_API.keys + '?id=' + createdBody.key.id, { method: 'DELETE' })
     expect(store.find('managed-route')?.auth.keyPath).toBe(keyPath)
     store.delete('managed-route')
@@ -257,7 +248,6 @@ describe('hosts CRUD (one handler per path)', () => {
     expect(store.list()).toHaveLength(1)
     expect(store.find('web-01')?.auth.password).toBe('pw')
 
-    // The GET surface lists through the engine; the summary never carries secrets.
     stub.hosts = [store.summarize(store.find('web-01')!)]
     const list = await fetch('http://127.0.0.1:' + port + SSH_API.hosts)
     expect(list.status).toBe(200)
@@ -274,10 +264,8 @@ describe('hosts CRUD (one handler per path)', () => {
     expect(patch.status).toBe(200)
     expect(store.find('web-01')?.description).toBe('renewed')
     expect(store.find('web-01')?.auth.password).toBe('pw')
-    // Metadata-only patches keep the pooled connection alive.
     expect(stub.dropAliasCalls).toHaveLength(0)
 
-    // Credential changes invalidate the pooled connection immediately.
     const authPatch = await fetch('http://127.0.0.1:' + port + SSH_API.hosts + '?alias=web-01', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -286,7 +274,6 @@ describe('hosts CRUD (one handler per path)', () => {
     expect(authPatch.status).toBe(200)
     expect(stub.dropAliasCalls).toEqual(['web-01'])
 
-    // A transport change (ProxyCommand) is just as connection-relevant.
     const proxyPatch = await fetch('http://127.0.0.1:' + port + SSH_API.hosts + '?alias=web-01', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
@@ -304,7 +291,6 @@ describe('hosts CRUD (one handler per path)', () => {
 
   it('rejects unknown methods on the hosts path with 405', async () => {
     await get(SSH_API.hosts, {})
-    // GET via httpRequest has no body; use OPTIONS to hit the fallback.
     const options = await new Promise<{ status: number }>((resolve, reject) => {
       const req = httpRequest({ host: '127.0.0.1', port, path: SSH_API.hosts, method: 'OPTIONS' }, (res) => {
         res.resume()
@@ -340,7 +326,7 @@ describe('upload', () => {
         res.on('end', () => resolve({ status: res.statusCode ?? 0, text }))
       })
       req.on('error', reject)
-      // Chunked transfer: no content-length pre-check can save us.
+      // Chunked transfer bypasses the Content-Length pre-check.
       req.write('x'.repeat(48))
       req.write('y'.repeat(48))
       req.end()
@@ -406,12 +392,10 @@ describe('terminal upgrade', () => {
     const ready = JSON.parse(messages.find(m => (JSON.parse(m) as { type: string }).type === 'ready')!) as { type: string; alias: string }
     expect(ready.alias).toBe('web-01')
 
-    // Client -> server input must reach the shell session.
     ws.send(JSON.stringify({ type: 'input', data: 'ls\r' }))
     await new Promise<void>((resolve) => setTimeout(resolve, 50))
     expect(stub.shellInputs).toContain('ls\r')
 
-    // Server -> client output must arrive as decodable frames.
     stub.openShellSession?.onData?.(Buffer.from('hello from remote'))
     await new Promise<void>((resolve) => {
       const timer = setInterval(() => {
@@ -425,7 +409,6 @@ describe('terminal upgrade', () => {
       }, 10)
     })
 
-    // Remote exit closes the socket cleanly.
     stub.openShellSession?.onExit?.(0)
     const code = await new Promise<number>((resolve) => {
       ws.on('close', (closeCode) => resolve(closeCode))
@@ -463,7 +446,6 @@ describe('terminal upgrade', () => {
       ws.on('error', reject)
     })
 
-    // Wait for the auth_prompt frame
     await new Promise<void>((resolve) => {
       const timer = setInterval(() => {
         if (messages.some(m => (JSON.parse(m) as { type: string }).type === 'auth_prompt')) {
@@ -484,7 +466,6 @@ describe('terminal upgrade', () => {
     expect(promptFrame.instructions).toBe('Please enter your TOTP code')
     expect(promptFrame.prompts).toEqual([{ prompt: 'Verification code: ', echo: true }])
 
-    // Send auth_response
     ws.send(JSON.stringify({ type: 'auth_response', responses: ['654321'] }))
     await new Promise<void>((resolve) => setTimeout(resolve, 50))
 
@@ -517,12 +498,10 @@ describe('cluster route', () => {
   })
 })
 
-/** One handler-table entry for a path, from a route table made with the shared store. */
 function handlerFor(path: string, routes: ReturnType<typeof makeRoutes>['routes']) {
   return routes.find(route => route.kind === 'exact' && route.path === path)!
 }
 
-/** One fake ServerResponse capturing status, headers and body. */
 function fakeJsonResponse(): { res: ServerResponse; state: { status: number; headers: Record<string, unknown>; body: string } } {
   const state = { status: 0, headers: {} as Record<string, unknown>, body: '' }
   const res = {
@@ -535,7 +514,6 @@ function fakeJsonResponse(): { res: ServerResponse; state: { status: number; hea
   return { res, state }
 }
 
-/** One fake IncomingMessage: loopback socket + Host, optional raw body, destroy spy. */
 function fakeJsonRequest(url: string, rawBody?: string, method = 'POST'): { req: IncomingMessage; destroy: ReturnType<typeof vi.fn> } {
   const destroy = vi.fn()
   const req = {
@@ -557,7 +535,6 @@ function fakeJsonRequest(url: string, rawBody?: string, method = 'POST'): { req:
 }
 
 describe('json body failure contract', () => {
-  /** A route table over the shared store; the hosts endpoint reads a default 64 KiB body. */
   const jsonMakes = () => makeRoutes({
     store: new HostStore(join(dir, 'body-contract-hosts.json')),
     engine: engine(new StubEngine()),
@@ -653,7 +630,6 @@ describe('hosts PATCH connection invalidation', () => {
       await handlerFor(SSH_API.hosts, routes).handler(req, res)
 
       // Then the setting is stored and the pooled connection is gone, so the
-      // next operation reconnects with forwarding negotiated
       expect(state.status).toBe(200)
       expect(realStore.find('forward-patch')?.forwardAgent).toBe(true)
       expect(realEngine.pool.has('forward-patch')).toBe(false)
@@ -745,6 +721,7 @@ describe('hosts PATCH connection invalidation', () => {
         clientReq.end()
       })
       await handlerPromise
+
 
       // Then Content-Disposition strips CR/LF/quotes/backslash and staging retains no leaked temp file
       expect(disposition).toBe('attachment; filename="badname.bin"')

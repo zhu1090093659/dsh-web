@@ -1,16 +1,7 @@
 #!/usr/bin/env node
 /**
- * Local connector for the relay-bridge probe: a minimal cloudflared stand-in.
- *
- * It dials the probe Worker over WSS, and for every stream the Durable Object
- * asks for it speaks the upstream protocol to the host in `PROBE_UPSTREAM` --
- * plain HTTP, or a real WebSocket for the phone's `/ios/v1`.
- *
- * The one deviation from a tunnel is `/_probe/stream`: the connector answers it
- * itself with timed chunks, because the only streaming route the DSH host serves
- * to a relay client is a WebSocket and the HTTP path needs its own read.
- *
- * Frame contract mirrors src/probe.ts.
+ * Minimal cloudflared stand-in for the relay probe. It forwards HTTP and WebSocket streams to
+ * `PROBE_UPSTREAM`; `/_probe/stream` is synthetic because the host exposes no relay-compatible HTTP stream.
  */
 
 import http from 'node:http';
@@ -29,7 +20,6 @@ if (WORKER_URL === '' || TICKET === '') {
 }
 
 const upstream = new URL(UPSTREAM);
-/** The host sees the origin hostname, exactly as cloudflared sets it by default. */
 const UPSTREAM_HOST = upstream.host;
 
 const HTTP_BODY = 1;
@@ -59,8 +49,6 @@ const HOP_BY_HOP = new Set([
 const log = (event, fields = {}) => {
   process.stdout.write(JSON.stringify({ at: new Date().toISOString(), event, ...fields }) + '\n');
 };
-
-// --- frame codec ------------------------------------------------------------
 
 function encodeChunk(kind, id, payload) {
   const body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
@@ -106,7 +94,6 @@ function encodeWsFrame(opcode, payload) {
   return out;
 }
 
-/** A WebSocket frame reader for the connector's own client side. */
 function createFrameParser(onFrame) {
   let buffer = Buffer.alloc(0);
   let continuation = null;
@@ -161,8 +148,6 @@ function createFrameParser(onFrame) {
   };
 }
 
-// --- connector -------------------------------------------------------------
-
 const requests = new Map();
 const peers = new Map();
 
@@ -187,14 +172,7 @@ function toNodeHeaders(pairs) {
   return headers;
 }
 
-/**
- * The Host the client presented. It is carried through unchanged, never rewritten
- * to the loopback name: the host's local control plane (`/remote-bridge/pair/token`,
- * `/api/pair/*`) is gated on socket address AND loopback Host, so a connector
- * that rewrites Host publishes that control plane on the public origin. The
- * production relay fails that gate for the same reason -- it rewrites Host to the
- * tunnel hostname.
- */
+/** Preserve the presented Host: local control routes require both a loopback socket and a loopback Host. */
 function presentedHost(raw) {
   if (!Array.isArray(raw)) return UPSTREAM_HOST;
   for (const entry of raw) {
@@ -233,7 +211,6 @@ function startHttp(id, method, path, raw) {
   requests.set(id, req);
 }
 
-/** The probe's own streaming read: five chunks, one every 120 ms by default. */
 function serveStreamProbe(id) {
   send(JSON.stringify({ t: 'res', id, status: 200, statusText: 'OK', headers: [['content-type', 'text/plain; charset=utf-8'], ['cache-control', 'no-store']] }));
   let sent = 0;
@@ -282,7 +259,6 @@ async function openSocket(id, path, raw) {
           text.copy(payload, 2);
           socket.write(encodeWsFrame(0x8, payload));
         } catch {
-          // The socket is already gone.
         }
         socket.destroy();
       },

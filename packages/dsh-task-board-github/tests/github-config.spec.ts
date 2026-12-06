@@ -1,12 +1,3 @@
-/**
- * The GitHub fields of this extension's own Config schema.
- *
- * Every field is volatile — that marker is what puts a field on the Host's
- * settings page and lets the settings card, the setup tools and the profile
- * patch write it — so these cases read values the way the plugin does, through
- * {@link resolveProviderSettings}, and pin the defaults a patch inherits plus
- * the fact that the nested repository object validates one entry at a time.
- */
 import { describe, expect, it } from 'vitest'
 import { Config, DEFAULT_TOKEN_ENV, resolveProviderSettings } from '../src/index.ts'
 
@@ -17,7 +8,6 @@ describe('GitHub extension repository configuration schema', () => {
 
     // When the repository fields are read
     // Then the integration is inert and looks for the conventional variable,
-    // so an unconfigured deployment behaves exactly as before the feature
     expect(resolved.repositories).toEqual([])
     expect(resolved.tokenEnv).toBe(DEFAULT_TOKEN_ENV)
   })
@@ -28,7 +18,6 @@ describe('GitHub extension repository configuration schema', () => {
 
     // When the resolved entry is read
     // Then the inclusion label, managed prefix, state labels, PR policy and
-    // auto-PR switch all carry their documented defaults
     const repositories = resolved.repositories
     expect(repositories).toHaveLength(1)
     expect(repositories[0]).toMatchObject({

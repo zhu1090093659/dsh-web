@@ -7,14 +7,10 @@ import { emptyTotals, type UsageDayView, type UsageOverviewView } from '../src/c
 import type { UsageService } from '../src/host/usage-service.ts'
 import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsageRefreshRoute, USAGE_API_PREFIX } from '../src/host/routes.ts'
 
-/** Host context double: no remote-web-ui pairing service, so the fence is loopback-only. */
+
 const HOST_CTX = { get: () => undefined } as never
 
-/**
- * Route-surface tests: the loopback fence, the POST-only refresh method
- * gate, and the JSON response contract. The service is a stub — the
- * service-level behaviors live in usage-service.spec.ts.
- */
+
 
 const OVERVIEW: UsageOverviewView = {
   updatedAt: 1,
@@ -152,8 +148,8 @@ describe('usage routes', () => {
       writeHead: (code: number) => { state.status = code },
       end: (chunk?: string) => { state.body = chunk ?? '' },
     }
-    // remote-web-ui exposes ctx.remoteWebUiPairing; a paired cookie passes the
-    // shared fence, an unpaired LAN request is still refused.
+
+
     const paired = { get: (name: string, _strict?: boolean) => (name === 'remoteWebUiPairing' ? { isPairedDevice: () => true } : undefined) } as never
     const request = { method: 'GET', socket: { remoteAddress: '192.168.1.9' }, headers: { host: '192.168.1.9:3080' } }
     void makeUsageOverviewRoute(paired, stubService()).handler(request as never, res as never)

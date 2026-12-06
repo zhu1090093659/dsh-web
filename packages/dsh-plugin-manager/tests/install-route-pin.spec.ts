@@ -8,14 +8,7 @@ import { makeGatewayRoutes, type RegistryVersionManifest } from '../src/host/rou
 import { CliGateway } from '../src/host/gateway.ts'
 import type { ProfileFacts } from '../src/host/profile.ts'
 
-/**
- * An unversioned install spec must be pinned to the registry's current latest
- * before it reaches the installer. pnpm 11 silently skips releases younger
- * than `minimumReleaseAge` (24 h by default), so a bare name resolves one
- * release behind with no error (#1759).
- *
- * test-standards-allow: route unit tests over a synthetic profile and registry
- */
+/** test-standards-allow: route unit tests over a synthetic profile and registry */
 
 function profileFacts(): { facts: ProfileFacts; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-install-route-'))
@@ -68,7 +61,6 @@ describe('gateway install route', () => {
     const { handler, install } = installHandler(async () => ({ version: '0.4.4' }))
     const captured = response()
 
-    // When the operator installs a bare scoped package name
     await handler(request({ spec: '@linxin666/dsh-web-all' }), captured.res)
 
     // Then the installer receives the exact version, not the bare name

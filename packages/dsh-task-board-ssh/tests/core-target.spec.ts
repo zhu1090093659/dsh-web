@@ -1,12 +1,6 @@
-/**
- * The pinned execution target and the run record are parsed from untrusted
- * input, so every spec here is about what is refused and how the refusal names
- * the field a person has to fix.
- */
 import { describe, expect, it } from 'vitest'
 import { isTerminalRunPhase, parseSshRunRecord, parseSshTarget } from '../src/core/target.ts'
 
-/** A minimal valid target the cases start from. */
 const inPlaceTarget = {
   mode: 'direct',
   host: 'build-box',
@@ -201,7 +195,6 @@ describe('run record parsing', () => {
 })
 
 describe('git source option injection', () => {
-  /** One direct target whose git source is the given URL and base. */
   function gitTarget(url: unknown, base?: unknown) {
     return {
       mode: 'direct',
@@ -211,7 +204,6 @@ describe('git source option injection', () => {
     }
   }
 
-  /** The one reason a value was refused. */
   function refusedAt(target: unknown): { path: string, message: string }[] {
     const parsed = parseSshTarget(target)
     return parsed.ok ? [] : [...parsed.errors]

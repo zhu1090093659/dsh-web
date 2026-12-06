@@ -99,13 +99,8 @@ describe('task-board HTTP routes', () => {
 
   it('operator sees the Desktop shell forward accepted through its browser-auth cookie', async () => {
     // Given the official DSH Desktop shell, which serves the panel from
-    // dsh-app://app/ and re-issues its requests to this Host itself: origin
-    // and sec-fetch-site are deleted on the way, and the authority-bound
-    // browser-auth cookie the shell redeemed from the Host's launch URL is
-    // attached instead.
     const shellCookie = { cookie: 'dsh-auth-cG9ydA=v1.body.signature' }
     // When the panel reads its state and submits an action through that
-    // forward,
     const state = await requestStatus(`${base}/api/task-board/state`, shellCookie)
     const action = await fetch(`${base}/api/task-board/action`, {
       method: 'POST',
@@ -113,8 +108,6 @@ describe('task-board HTTP routes', () => {
       body: JSON.stringify({ requestId: 'request-desktop', action: { kind: 'create', id: 'task-a', input: { title: 'A', description: '', prompt: '' } } }),
     })
     // Then both reach the board, while the credential stays a signal and not an
-    // authority: an explicit cross-site marker loses, and a marker-less request
-    // without the credential stays refused.
     expect(state).toBe(200)
     expect(action.status).toBe(200)
     expect(await requestStatus(`${base}/api/task-board/state`, { ...shellCookie, 'sec-fetch-site': 'cross-site' })).toBe(403)
@@ -313,15 +306,8 @@ describe('task-board parse route (#1540)', () => {
 })
 
 
-/**
- * A pushed frame is the panel's normal way of learning that the Host moved, and
- * it is only useful if it arrives. These cases pin the two ways a stream stops
- * being useful while neither end closes it: a write that fails, and an error
- * event on the response. Either must release the connection so the browser's
- * EventSource reports an error — that error is the panel's cue to read state.
- */
+// A failed write or response error must close the stream so EventSource triggers a state reread.
 describe('task-board event stream health', () => {
-  /** One stream response: records every write and never closes on its own. */
   class FakeStreamResponse {
     readonly written: string[] = []
     readonly listeners = new Map<string, Array<(argument?: unknown) => void>>()
@@ -348,7 +334,6 @@ describe('task-board event stream health', () => {
     destroy(): void { this.destroyed = true }
   }
 
-  /** The request half of one stream: a direct browser on this machine. */
   class FakeStreamRequest {
     readonly method = 'GET'
     readonly headers = { 'sec-fetch-site': 'same-origin', host: '127.0.0.1:63500' }
@@ -392,7 +377,6 @@ describe('task-board event stream health', () => {
     // Then the connection is destroyed and released rather than kept silently,
     expect(response.destroyed).toBe(true)
     expect(unsubscribe).toHaveBeenCalledTimes(1)
-    // and the heartbeat stops writing into it.
     const writes = response.written.length
     vi.advanceTimersByTime(HEARTBEAT_MS * 3)
     expect(response.written).toHaveLength(writes)

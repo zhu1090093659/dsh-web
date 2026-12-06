@@ -4,33 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
-/**
- * Host apply wiring: config coercion, route registration gated on `enabled`,
- * the mountOnce single-instance guard, and the Host's row-reload path.
- *
- * Under the 0.1.7 settings model the plugin's own Config schema IS its
- * settings document, and every field is volatile: the Host serves a form only
- * for an entry that declares at least one volatile field, and a write is
- * committed into the running activation's references (announced as
- * `loader/volatile-update`) instead of remounting the row. Both edges are
- * covered here — the schema markers, and the in-place re-arm that keeps the
- * probe cycle, its ledger and its routes alive across a settings save.
- * The UsageService runs against a temp DSH_HOME with no provider services.
- *
- * The plugin module is re-imported per case because the runtime keeps one
- * process-wide chain serializing a successor's first load behind the
- * predecessor's final ledger flush.
- */
+
 
 type UsagePlugin = typeof import('../src/index.ts')
 
-/** Fresh plugin module instance for one case. */
+
 async function loadPlugin(): Promise<UsagePlugin> {
   vi.resetModules()
   return import('../src/index.ts')
 }
 
-/** One volatile field as the 0.1.7 loader commits it into a running fiber. */
+
 function volatileField<T>(value: T): { get(): T; set(next: T): void } {
   let current = value
   return {
@@ -39,7 +23,7 @@ function volatileField<T>(value: T): { get(): T; set(next: T): void } {
   }
 }
 
-/** Fiber disposers collected from the fake ctx; run after each case to reset mountOnce. */
+
 const disposers: Array<() => void> = []
 
 function makeCtx() {
@@ -72,17 +56,17 @@ function makeCtx() {
     ctx: ctx as never,
     registered,
     listeners: () => sessionListenerCount,
-    /** Commit a volatile config change into the running activation, as the loader does. */
+
     commitVolatile: (paths: readonly (readonly string[])[] = [['enabled']]) => { volatileListener?.(paths) },
   }
 }
 
-/** Dispose every fiber the fake contexts collected, the way a row reload tears the old one down. */
+
 function disposeAll(): void {
   while (disposers.length > 0) disposers.pop()!()
 }
 
-/** Let the serialized start land. */
+
 function settle(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 20))
 }
@@ -140,8 +124,8 @@ describe('resolveConfig', () => {
     const dict = (Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }).dict
     // When every declared field is inspected
     // Then each is volatile, which is exactly what the Host requires
-    // (`SettingsForms.describe` skips an entry with no volatile field, and a write to a
-    // non-volatile path is refused), so no documented setting can be unservable or unwritable
+
+
     const fields = ['enabled', 'pollIntervalSec', 'retainDays']
     for (const field of fields) {
       expect(dict[field]?.meta?.volatile, field).toBe(true)
@@ -179,8 +163,8 @@ describe('host apply', () => {
     apply(first.ctx, {})
     expect(first.registered.size).toBe(3)
 
-    // The settings write reloads the profile row: the old fiber goes down and
-    // the fresh activation carries the saved config.
+
+
     disposeAll()
     expect(first.registered.size).toBe(0)
 
@@ -193,7 +177,7 @@ describe('host apply', () => {
     disposeAll()
     const enabled = makeCtx()
     apply(enabled.ctx, { enabled: true })
-    // The successor serializes behind the predecessor's final ledger flush.
+
     expect(enabled.registered.size).toBe(0)
     await settle()
     expect([...enabled.registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/refresh'])
@@ -209,8 +193,8 @@ describe('host apply', () => {
     const second = makeCtx()
     apply(second.ctx, {})
     expect(second.registered.size).toBe(0)
-    // A row torn down before the predecessor's flush settled must leave no
-    // live service behind.
+
+
     disposeAll()
     await settle()
     expect(second.registered.size).toBe(0)
@@ -223,8 +207,8 @@ describe('host apply', () => {
     apply(first.ctx, {})
     disposeAll()
 
-    // A reload landing inside the predecessor's flush window, torn down before
-    // it starts, must not drop the pending write from the chain.
+
+
     const skipped = makeCtx()
     apply(skipped.ctx, {})
     disposeAll()
@@ -278,7 +262,7 @@ describe('live settings write (volatile path)', () => {
     enabled.set(true)
     commitVolatile()
     // Then every usage route comes back on the same activation, after the stopped
-    // instance's final ledger flush has been serialized behind
+
     await settle()
     expect([...registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/refresh'])
   })
@@ -293,7 +277,7 @@ describe('live settings write (volatile path)', () => {
     pollIntervalSec.set(300)
     commitVolatile([['pollIntervalSec']])
     // Then the routes stay registered: the edit reached the running instance
-    // instead of remounting it, so the ledger and the probe cycle survive
+
     expect(registered.size).toBe(3)
   })
 
@@ -307,7 +291,7 @@ describe('live settings write (volatile path)', () => {
     pollIntervalSec.set(300)
     commitVolatile([['pollIntervalSec']])
     // Then re-reading the settings follows the live reference rather than the
-    // value the row was activated with
+
     expect(resolveConfig({ pollIntervalSec }).pollIntervalSec).toBe(300)
   })
 })

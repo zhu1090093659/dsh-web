@@ -1,14 +1,6 @@
 /** @vitest-environment jsdom */
 
-/**
- * Sidebar foot card mounting: the container seats in the shell foot area
- * directly above the Settings row (keeping Settings the terminal row),
- * self-heals through the shared body-mutation hub when the shell re-renders
- * around it, stays single under duplicate mounts, and opens the usage section
- * through the shell's settings store with a DOM replay as the fallback.
- * The React body is covered by foot-card.spec.tsx; here only DOM placement
- * and the settings-navigation paths are under test.
- */
+// sidebar.footer.action sits above Settings and cannot host a block, so this container is seated directly above Settings and re-seated when shell mutations displace it.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -20,10 +12,10 @@ import type { UsageFootCardProps } from '../src/client/UsageFootCard.tsx'
 import type { UsageSettings } from '../src/client/UsageSectionCard.tsx'
 import type { UsageStoreInstance, UsageUiState } from '../src/client/usage-store.ts'
 
-/** The section id the apply body registers and the store must select. */
+
 const SECTION_ID = 'dsh-usage'
 
-/** The section's nav label in the shell's zh locale. */
+
 const SECTION_LABEL = '使用统计'
 
 afterEach(() => {
@@ -31,7 +23,7 @@ afterEach(() => {
   document.documentElement.lang = ''
 })
 
-/** A minimal shell: the sidebar column with its foot area (actions above the Settings seat). */
+
 function shell(): { column: HTMLElement; foot: HTMLElement; settingsArea: HTMLElement } {
   const column = document.createElement('div')
   column.setAttribute('data-pane', 'sidebar')
@@ -47,7 +39,7 @@ function shell(): { column: HTMLElement; foot: HTMLElement; settingsArea: HTMLEl
   return { column, foot, settingsArea }
 }
 
-/** Mount props over a loading store; the React body is not under test here. */
+
 function mountProps(extra: Partial<UsageFootCardProps> = {}): UsageFootCardProps {
   const state: UsageUiState = { snapshot: null, status: 'loading', error: null }
   const store = { subscribe: () => () => {}, getSnapshot: () => state } as unknown as UsageStoreInstance
@@ -69,7 +61,7 @@ function mountProps(extra: Partial<UsageFootCardProps> = {}): UsageFootCardProps
   return { store, poll: () => {}, onOpen: () => {}, settings, ...extra }
 }
 
-/** A settings nav panel carrying one clickable row per label, mounted by a launcher. */
+
 function panel(labels: string[]): HTMLElement {
   const dialog = document.createElement('div')
   dialog.setAttribute('role', 'dialog')
@@ -85,7 +77,7 @@ function panel(labels: string[]): HTMLElement {
   return dialog
 }
 
-/** The shell's own gear: a dialog trigger that mounts the panel on click. */
+
 function gearTrigger(labels: string[]): { button: HTMLButtonElement; clicks: () => number } {
   let clicks = 0
   const button = document.createElement('button')
@@ -98,10 +90,7 @@ function gearTrigger(labels: string[]): { button: HTMLButtonElement; clicks: () 
   return { button, clicks: () => clicks }
 }
 
-/**
- * The account row: a menu launcher occupying settings.launcher. Its first item
- * is Settings, which mounts the panel — the shape the reported bug landed in.
- */
+
 function accountRow(labels: string[]): {
   button: HTMLButtonElement
   clicks: () => number
@@ -131,7 +120,7 @@ function accountRow(labels: string[]): {
   return { button, clicks: () => clicks, itemClicks: () => itemClicks }
 }
 
-/** The shell settings store handle recording every section it is asked to open. */
+
 function shellStore(): { store: SettingsShellStore; opened: string[] } {
   const opened: string[] = []
   return {
@@ -306,7 +295,7 @@ describe('openUsageSettings navigation replay', () => {
         .find((row) => row.textContent?.includes(SECTION_LABEL))
       expect(usageRow?.dataset.clicked).toBe('true')
     })
-    // And the foreign row stays untouched
+
     const general = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] nav button')]
       .find((row) => row.textContent === 'General')
     expect(general?.dataset.clicked).toBeUndefined()

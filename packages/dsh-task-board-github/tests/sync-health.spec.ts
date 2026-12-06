@@ -1,11 +1,3 @@
-/**
- * Why a background sync that stops is now visible, and why it cannot wedge.
- *
- * These are the cases that were indistinguishable before: a configured,
- * credentialed, enabled integration that had silently synced nothing for hours
- * looked exactly like a healthy one, and a single request that never returned
- * killed every later poll on this host and on every restart of it.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitHubApiClient, GitHubTimeoutError } from '../src/host/client.ts'
 import { GitHubSyncService } from '../src/host/service.ts'
@@ -13,7 +5,6 @@ import { FakeBoard } from './support/fake-board.ts'
 import { FakeGitHubBackend, issueFixture } from './support/fake-github.ts'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
 
-/** Admit a stub provider and hand back the capability face the board gives it. */
 function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   let face: TaskBoardExtensionHost | undefined
   const stub: TaskBoardExtension = { id: 'github', apiVersion: 1, start: host => { face = host } }
@@ -60,7 +51,6 @@ describe('background sync health', () => {
     await service.syncAll()
 
     // Then: the failure is retained where an operator can read it, and no
-    // clean timestamp is claimed for a pass that reached nothing
     const health = service.syncHealth()
     expect(health.lastSyncAt).toBeUndefined()
     expect(health.lastErrors.length).toBeGreaterThan(0)
@@ -68,6 +58,7 @@ describe('background sync health', () => {
   })
 
   it('operator whose last clean pass is old is told the sync is stale', async () => {
+    // Given: one clean pass at t=100, then a clock far past three intervals
     // Given: one clean pass at t=100, then a clock far past three intervals
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
@@ -84,8 +75,6 @@ describe('background sync health', () => {
     // When: four poll intervals pass with no further clean pass
     now = 100 + 300_000 * 4
 
-    // Then: health names the instant it went stale, instead of only a number
-    // the operator has to compare against a remembered interval
     const health = service.syncHealth()
     expect([health.staleSince, health.staleAfterMs]).toEqual([100, 900_000])
   })
@@ -102,8 +91,7 @@ describe('background sync health', () => {
       repositories: [REPO],
       now: () => now,
     })
-    // The guard is held by a pass that resolves never; only the timestamp
-    // distinguishes it from a pass genuinely in flight.
+        // Only the timestamp distinguishes a wedged pass from one genuinely in flight.
     const wedged = service.syncAll()
     void wedged.catch(() => {})
     now = 100 + 300_000
@@ -112,7 +100,6 @@ describe('background sync health', () => {
     const next = await service.syncAll()
 
     // Then: it runs instead of returning at the first line, and a wedged
-    // earlier pass cannot stop polling for the life of the process
     expect(next.synced).toBe(1)
     void wedged
   })
@@ -141,14 +128,12 @@ describe('background sync health', () => {
 describe('credential timing', () => {
   it('operator whose store is not up yet at activation still syncs on the next pass', async () => {
     // Given: a credential store that answers nothing on the first read — the
-    // start-order race — and the real token afterwards
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
     backend.issues = [issueFixture(1, ['dsh'])]
     let reads = 0
     const service = new GitHubSyncService({
       host: faceOf(board),
-      // No ambient token: the only credential is the one the seam hands over.
       client: new GitHubApiClient({ token: undefined, env: {} , fetch: backend.fetch }),
       repositories: [REPO],
       now: () => 100,
@@ -159,12 +144,10 @@ describe('credential timing', () => {
     })
 
     // When: the first pass runs before the store is serving, and the second
-    // after it is
     const first = await service.syncAll()
     const second = await service.syncAll()
 
     // Then: the first reports the missing credential once rather than once per
-    // repository, and the second authenticates on its own
     expect([first.synced, first.errors.length]).toEqual([0, 1])
     expect(second.synced).toBe(1)
     expect(service.syncHealth().lastSyncAt).toBe(100)
@@ -209,8 +192,6 @@ describe('request ceiling', () => {
     await vi.advanceTimersByTimeAsync(30)
     const outcome = await attempt
 
-    // Then: it fails with a timeout the caller can tell from an API refusal,
-    // instead of leaving the await pending and the poll locked behind it
     expect(outcome).toBeInstanceOf(GitHubTimeoutError)
   })
 
@@ -226,12 +207,9 @@ describe('request ceiling', () => {
     await vi.advanceTimersByTimeAsync(30)
     const settled = await attempt
 
-    // And only then does the endpoint answer
     release(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }))
     await Promise.resolve()
 
-    // Then: the ceiling decided, not the endpoint: the late answer changes
-    // nothing, which is what keeps a pass from waiting on a dead socket
     expect(settled).toBe('rejected')
   })
 })

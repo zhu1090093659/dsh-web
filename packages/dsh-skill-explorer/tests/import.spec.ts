@@ -25,7 +25,6 @@ import {
 import { buildZip } from './zip-builder.ts'
 
 // The whole fixture tree, removed in afterAll. It is a directory this test
-// created with mkdtempSync: no links, no user data, and nothing outside it —
 // the recursive remove is scoped to exactly that freshly created path.
 const TMP = mkdtempSync(join(tmpdir(), 'skill-explorer-import-'))
 
@@ -45,7 +44,6 @@ function write(path: string, content: string): void {
 }
 
 // Symlink support is environment-dependent (Windows needs Developer Mode, some
-// sandboxed runners disallow it) — probe once, as the route spec does.
 let CAN_SYMLINK = false
 try {
   const target = dir('symlink-probe/target')
@@ -55,17 +53,14 @@ try {
   CAN_SYMLINK = false
 }
 
-/** The SKILL.md text of a well-formed skill. */
 function skillFile(name: string, description = 'demo skill'): string {
   return `---\nname: ${name}\ndescription: ${description}\n---\n# body\n`
 }
 
-/** A collected entry, as the list route would serve it. */
 function existingSkill(name: string, level: string): SkillEntry {
   return { name, description: 'existing', level, fileState: 'virtual', modelInvocable: true, userInvocable: true }
 }
 
-/** A validated candidate whose only interesting part is its name. */
 function candidate(name: string, content = skillFile(name)): ImportCandidate {
   return { name, content, origin: `${name}/SKILL.md` }
 }
@@ -171,7 +166,6 @@ describe('Skill import: directory scanning', () => {
     // When the import scans it
     // Then the failure says the source is not a directory
     await expect(candidatesFromDirectory(source)).rejects.toThrow(/not a directory/u)
-    // And a path that does not exist fails the same way rather than silently
     await expect(candidatesFromDirectory(join(TMP, 'missing'))).rejects.toThrow(/not a readable directory/u)
   })
 
@@ -321,7 +315,6 @@ describe('Skill import: write pass', () => {
     // When it is imported
     const report = await importSkills({ baseDir, targetLevel: 'user-dsh', source: { kind: 'archive', data: archive }, existing: [] })
     // Then the report follows the archive order and the bad file did not stop
-    // the good ones
     expect(report.outcomes.map(outcome => outcome.origin)).toEqual([
       'alpha-skill/SKILL.md',
       'broken/SKILL.md',

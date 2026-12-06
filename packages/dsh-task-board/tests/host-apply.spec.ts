@@ -1,15 +1,3 @@
-/**
- * Host-half activation contract under the 0.1.7 settings model: the effective
- * settings are the config the Host hands the row — the plugin's own Config
- * schema IS the settings page the Host serves for this profile entry — and a
- * write to a volatile field reaches the running row as a `loader/volatile-update`
- * on its own fiber, which must re-arm the board from the committed values
- * without a remount.
- *
- * The activation runs for real (host service, ledger under a temporary
- * DSH_HOME, routes over a real loopback HTTP server): no collaborator is
- * doubled, so what these tests observe is what a browser would.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -19,36 +7,23 @@ import type { TypertGateway } from '@deepseek-ai/dsh-api-gateway'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { Config, apply, resolveExecutionAgent, resolveHostDefaultPermission, resolveSessionController } from '../src/index.ts'
 
-/** The write protocol a volatile reference shares across cosmokit copies. */
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
-/** The board's fields the browser settings card edits. */
 type CardField = 'enabled' | 'announceToAgent' | 'preventIdleSleep' | 'maxSubtaskDepth'
 
-/** One action envelope the board's HTTP surface accepts. */
 interface ActionEnvelope {
   requestId: string
   action: Record<string, unknown>
 }
 
-/** One mounted activation under test. */
 interface MountedBoard {
-  /** Names of the announcement sections the activation currently holds. */
   sections(): string[]
-  /** Commit one volatile config field into the running activation, the way the Loader does. */
   commit(field: CardField, value: boolean | number): void
-  /** POST one action envelope to the mounted HTTP surface. */
   action(envelope: ActionEnvelope): Promise<{ status: number; body: { error?: string; revision?: number } }>
-  /** GET the host snapshot the browser mirrors. */
   state(): Promise<{ status: number; body: { maxSubtaskDepth?: number; sessionDefaultPermission?: string } }>
-  /** Tear the activation and its HTTP surface down. */
   dispose(): Promise<void>
 }
 
-/**
- * A session-list gateway double: the board's poll reads the roster through it,
- * and an empty roster is the deployment shape these tests need.
- */
 function emptyRosterGateway(): TypertGateway {
   return {
     invoke: async () => ({ items: [] }),
@@ -56,16 +31,6 @@ function emptyRosterGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/**
- * Mount the board's host half into a capture-only context and serve its routes
- * over loopback HTTP.
- * @param config - the parsed row config the Host hands the activation.
- * @param options - the deployment's own permission-preset service: the preset a
- *   new session starts at. A function is read per call, which is how a Settings
- *   change made while the board runs reaches it; omitted means the deployment
- *   serves no permission catalog at all.
- * @returns the mounted activation's observation surface.
- */
 async function mountBoard(
   config: ReturnType<typeof Config>,
   options: { hostDefaultPreset?: string | (() => string | undefined) } = {},
@@ -157,7 +122,6 @@ async function mountBoard(
   }
 }
 
-/** One create action the board accepts while it is switched on. */
 function createAction(requestId: string): ActionEnvelope {
   return {
     requestId,
@@ -170,7 +134,6 @@ let previousHome: string | undefined
 let scratchHome: string | undefined
 
 beforeEach(() => {
-  // The activation builds a disk-backed ledger: keep every test off the user's real DSH home.
   previousHome = process.env.DSH_HOME
   scratchHome = mkdtempSync(join(tmpdir(), 'dsh-task-board-apply-'))
   process.env.DSH_HOME = scratchHome
@@ -180,8 +143,7 @@ afterEach(async () => {
   for (const board of mounted.splice(0)) await board.dispose()
   if (previousHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = previousHome
-  // Only the scratch home this suite created is disposable: deleting whatever
-  // DSH_HOME holds after the restore above would erase an ambient real home.
+  // Only the scratch home created here is disposable; deleting an ambient DSH_HOME would erase user data.
   if (scratchHome !== undefined) rmSync(scratchHome, { recursive: true, force: true })
   scratchHome = undefined
 })
@@ -265,10 +227,6 @@ describe('host activation settings', () => {
     expect((await board.state()).body.maxSubtaskDepth).toBe(1)
   })})
 
-/**
- * One create action for a card that pins its own permission, which the
- * confirmation gate judges against the deployment's baseline.
- */
 function highPermissionAction(requestId: string, permission: string): ActionEnvelope {
   return {
     requestId,
@@ -276,7 +234,6 @@ function highPermissionAction(requestId: string, permission: string): ActionEnve
   }
 }
 
-/** One run action for a card created by {@link highPermissionAction}. */
 function runAction(requestId: string, taskId: string): ActionEnvelope {
   return { requestId, action: { kind: 'run', taskId } }
 }

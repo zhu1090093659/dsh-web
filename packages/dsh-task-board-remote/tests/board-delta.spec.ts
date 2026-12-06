@@ -1,26 +1,19 @@
 import { describe, expect, it } from 'vitest'
-// The delta rule set — base, token, cap, "smaller than a reset" — lives once, in
-// the bridge (protocol v1 §15), and this row borrows it per connection. The
-// suite drives the real engine rather than a second implementation of it: a
-// double here would only assert the double. The sibling suite
-// `packages/dsh-remote-bridge/tests/delta.spec.ts` owns the rule itself.
+// Exercise the bridge's real delta engine; a local double would only test itself.
 import { RemoteBridgeDeltas } from '../../dsh-remote-bridge/src/core/delta.ts'
 import { createBoardMethods } from '../src/core/methods.ts'
 import { BOARD_DELTA_MAX_ROWS, CAP_DELTA, METHOD_BOARD_SNAPSHOT } from '../src/protocol.ts'
 import type { BoardCall, BoardMethodResult } from '../src/core/seam.ts'
 import { FakeBoard } from './support/doubles.ts'
 
-/** One task as the host writes it. */
 function task(id: string, title = 'Plan the trip'): Record<string, unknown> {
   return { id, title, column: 'todo' }
 }
 
-/** The same card after a move, for a suite scripting a board change. */
 function moved(id: string): Record<string, unknown> {
   return { ...task(id), column: 'doing' }
 }
 
-/** One board answer, as the wire carried it. */
 interface SnapshotAnswer {
   readonly ok: boolean
   readonly r?: {
@@ -34,26 +27,21 @@ interface SnapshotAnswer {
   }
 }
 
-/** The three handlers over one board accessor. */
 function methodsOf(board: () => FakeBoard | undefined) {
   return createBoardMethods({ board })
 }
 
-/** A call from a connection that declared `delta.v1`, over its own windows. */
 function deltaCall(deltas: RemoteBridgeDeltas = new RemoteBridgeDeltas()): BoardCall {
   return { connectionId: 'c1', declares: capability => capability === CAP_DELTA, deltas }
 }
 
-/** A call from a connection that declared nothing. */
 const PLAIN_CALL: BoardCall = { connectionId: 'c1', declares: () => false }
 
-/** Ask one board for its snapshot under one call. */
 async function read(board: () => FakeBoard | undefined, call: BoardCall, since?: string): Promise<SnapshotAnswer> {
   const answer = await methodsOf(board)[METHOD_BOARD_SNAPSHOT](since === undefined ? {} : { since }, call) as BoardMethodResult
   return answer.ok ? { ok: true, r: answer.r as SnapshotAnswer['r'] } : { ok: false }
 }
 
-/** @returns the ids one answer names as changed, or as the whole board. */
 function idsOf(answer: SnapshotAnswer): string[] {
   const rows = answer.r?.mode === 'reset' ? answer.r.tasks ?? [] : answer.r?.changed ?? []
   return rows.map(row => row.id)

@@ -47,6 +47,5 @@ async function shoot(width, height, out, center, opts = {}) {
   console.log('wrote', path.relative(root, out))
 }
 
-// GitHub social preview: exactly 1280x640 and under 1 MB, so JPEG at 1x.
 await shoot(1280, 640, path.join(root, 'docs/dsh-web-social.jpg'), 'social', { scale: 1, jpeg: true })
 await browser.close()

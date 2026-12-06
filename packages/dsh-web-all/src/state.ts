@@ -13,17 +13,13 @@
 import type { DegradedRecord } from './degraded.ts'
 
 export interface ShellSharedState {
-  /** Active family rows: real plugin package names in insertion order. */
   activeRows: Set<string>
-  /** Degraded family plugins keyed by real plugin package name. */
   degraded: Map<string, DegradedRecord>
-  /** Health-route registration, refcounted across ALL shell entries. */
   healthRoutes: { count: number; unregister?: () => void }
 }
 
 const KEY = Symbol.for('dsh-web-all.shell-state')
 
-/** The process-wide shared shell state (one instance across module copies). */
 export function shellState(): ShellSharedState {
   const registry = globalThis as unknown as Record<symbol, ShellSharedState | undefined>
   return (registry[KEY] ??= {

@@ -1,13 +1,3 @@
-/**
- * A direct card: taken over before a session exists, started on the host, polled
- * to its verdict, and picked back up when the local host restarts mid-run.
- *
- * The first two cases drive the SHIPPED launcher: the `dshSsh` fake hands every
- * command to this machine's own `sh` inside a scratch home, so the script really
- * installs, detaches, writes its pid and exit files and produces the log the
- * adapter parses. The rest model the launcher's grammar in memory, so time and
- * reconnection are exact.
- */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,32 +17,23 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** A scratch directory removed when the spec ends. */
 function scratch(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
   return dir
 }
 
-/** The SSH payload the board stored for one card. */
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])
   return parsed.ok ? parsed.value : undefined
 }
 
-/** The target every card in this file pins. */
 function directTarget(path: string) {
   return { mode: 'direct', host: 'build-box', agent: { kind: 'dsh' }, workspace: { kind: 'in-place', path } }
 }
 
-/** The agent override that runs a prompt as a script, because no account is logged in here. */
 const SCRIPTED_AGENT = { agentCommands: { dsh: { command: 'sh {prompt_file}' } } }
 
-/**
- * Mount the provider and pin one card to a direct target.
- * @param options - the board, the ssh face, the working directory and the prompt.
- * @returns the mount and the card id.
- */
 async function pinCard(options: {
   board: BoardHarness
   ssh: LocalSsh['service'] | ScriptedSsh['service']
@@ -85,7 +66,6 @@ async function pinCard(options: {
 describe.skipIf(noPosixHost)('a direct card', () => {
   it('operator running a pinned card gets a run on the host, no local session and the adapter summary', async () => {
     // Given a stand-in remote home, a pinned direct card, and a card prompt that
-    // really prints the event stream the dsh adapter parses
     const home = scratch('dsh-ssh-home-')
     const work = scratch('dsh-ssh-work-')
     const ssh = createLocalSsh({ home })
@@ -109,14 +89,12 @@ describe.skipIf(noPosixHost)('a direct card', () => {
     const runId = payloadOf(board, taskId)?.activeRun?.runId ?? ''
     expect(payloadOf(board, taskId)?.activeRun?.phase).toBe('running')
 
-    // When the detached agent really finishes on the host
     await vi.waitFor(() => { expect(existsSync(join(stateDirForHome(home), 'runs', runId, 'exit'))).toBe(true) })
     await vi.waitFor(async () => {
       await mounted.tick()
       expect(board.task(taskId)?.status).toBe('done')
     })
 
-    // Then the card closed with one external record carrying the adapter's summary
     const executions = executionsOf(board.task(taskId))
     expect(executions).toHaveLength(1)
     expect(executions[0]?.external).toBe(true)
@@ -131,13 +109,12 @@ describe.skipIf(noPosixHost)('a direct card', () => {
 
   it('operator whose placement outlasts one poll tick keeps the run instead of reading it as lost', async () => {
     // Given a card whose remote directory cannot exist yet: the workspace the
-    // run works in is still being prepared on this side
     const home = scratch('dsh-ssh-home-')
     const work = scratch('dsh-ssh-work-')
     const ssh = createLocalSsh({ home })
     const board = createBoard({ sessions: false })
     cleanups.push(() => { board.dispose() })
-    let release: () => void = () => { /* replaced below */ }
+    let release: () => void = () => {  }
     const preparing = new Promise<void>(resolve => { release = resolve })
     const mounted = mountEngine({
       board,
@@ -167,8 +144,7 @@ describe.skipIf(noPosixHost)('a direct card', () => {
     await vi.waitFor(() => { expect(payloadOf(board, taskId)?.activeRun?.phase).toBe('running') })
     await mounted.tick()
     await vi.waitFor(() => { expect(ssh.calls.some(call => call.verb === 'status')).toBe(true) })
-    // The launcher answered "no such run" for a directory the start has not
-    // written yet; give that answer every chance to be acted on
+    // The start may not have written its directory yet, so allow the no-such-run poll to be handled.
     await mounted.tick()
 
     // Then the card is still the run in flight, and nothing was recorded
@@ -176,7 +152,6 @@ describe.skipIf(noPosixHost)('a direct card', () => {
     expect(payloadOf(board, taskId)?.activeRun?.phase).toBe('running')
     expect(board.task(taskId)?.status).toBe('running')
 
-    // When the placement finishes and the run reaches a verdict of its own
     release()
     await vi.waitFor(() => { expect(ssh.calls.some(call => call.verb === 'start')).toBe(true) })
     await vi.waitFor(async () => {
@@ -184,7 +159,6 @@ describe.skipIf(noPosixHost)('a direct card', () => {
       expect(board.task(taskId)?.status).toBe('done')
     })
 
-    // Then exactly one outcome was recorded, and it is the run's own
     expect(payloadOf(board, taskId)?.history.map(run => run.phase)).toEqual(['succeeded'])
     expect(executionsOf(board.task(taskId))).toHaveLength(1)
   })
@@ -209,8 +183,6 @@ describe.skipIf(noPosixHost)('a direct card', () => {
     const startCommand = ssh.calls.find(call => call.verb === 'start')?.command ?? ''
     const runId = payloadOf(board, taskId)?.activeRun?.runId ?? ''
     const pidPath = join(stateDirForHome(home), 'runs', runId, 'pid')
-    // The run is under way: the child wrote its pid and keeps working until this
-    // spec creates the flag below.
     await vi.waitFor(() => {
       expect(payloadOf(board, taskId)?.activeRun?.phase).toBe('running')
       expect(existsSync(pidPath)).toBe(true)
@@ -227,7 +199,6 @@ describe.skipIf(noPosixHost)('a direct card', () => {
     expect(Number(readFileSync(pidPath, 'utf8').trim())).toBe(pid)
     expect(() => { process.kill(pid, 0) }).not.toThrow()
 
-    // When the run is let go and polled to its verdict
     await ssh.run("printf '%s' 'go' > '" + release + "'")
     await vi.waitFor(() => { expect(existsSync(join(stateDirForHome(home), 'runs', runId, 'exit'))).toBe(true) })
     await vi.waitFor(async () => {
@@ -235,7 +206,6 @@ describe.skipIf(noPosixHost)('a direct card', () => {
       expect(board.task(taskId)?.status).toBe('done')
     })
 
-    // Then exactly one verdict was written for the one run
     expect(executionsOf(board.task(taskId))).toHaveLength(1)
   })
 
@@ -256,11 +226,9 @@ describe.skipIf(noPosixHost)('a direct card', () => {
     expect(ssh.runs.get(runId)?.startCommands).toBe(2)
     expect(ssh.runs.get(runId)?.processes).toBe(1)
 
-    // When that one run finishes and is polled
     ssh.finish(runId, { output: dshOutput({ sessionId: 'sess-1', text: 'done' }) })
     await mounted.tick()
 
-    // Then the card closed once
     expect(board.task(taskId)?.status).toBe('done')
     expect(executionsOf(board.task(taskId))).toHaveLength(1)
   })
@@ -302,7 +270,6 @@ describe('a git workspace run', () => {
     })
 
     // Then the strategy was asked to place the run and to collect it, and the
-    // branch it produced is on the card's record
     expect(workspaces.recorder.prepared).toEqual([runId])
     expect(workspaces.recorder.collected).toEqual([runId])
     expect(payloadOf(board, taskId)?.history[0]?.branch).toBe('dsh-task/run-1')
@@ -357,6 +324,7 @@ describe('the card surface', () => {
 describe('a host that restarts mid-run', () => {
   it('operator restarting the local host records a finished remote run once and keeps polling a live one', async () => {
     // Given two running cards when the local host goes away
+    // Given two running cards when the local host goes away
     const ssh = createScriptedSsh()
     const board = createBoard({ sessions: false })
     cleanups.push(() => { board.dispose() })
@@ -375,7 +343,6 @@ describe('a host that restarts mid-run', () => {
     const liveRun = payloadOf(board, live)?.activeRun?.runId ?? ''
     first.release()
 
-    // When the host comes back after one of them finished and the other did not
     ssh.finish(finishedRun, { output: dshOutput({ sessionId: 'sess-done', text: 'closed while the host was down' }) })
     const second = mountEngine({ board, ssh: ssh.service, workspaces: workspaces.resolver, now: () => NOW })
     cleanups.push(() => { second.release() })
@@ -392,14 +359,12 @@ describe('a host that restarts mid-run', () => {
     expect(executions[0]?.initiatedBy).toBe('ssh:' + finishedRun)
     expect(board.task(live)?.status).toBe('running')
 
-    // When the live one finishes later
     ssh.finish(liveRun, { output: dshOutput({ sessionId: 'sess-live', text: 'finally done' }) })
     await vi.waitFor(async () => {
       await second.tick()
       expect(board.task(live)?.status).toBe('done')
     })
 
-    // Then it was polled to its own verdict, and the finished one was not recorded twice
     expect(executionsOf(board.task(live))).toHaveLength(1)
     expect(executionsOf(board.task(finished))).toHaveLength(1)
   })

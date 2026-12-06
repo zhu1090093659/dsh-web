@@ -32,7 +32,6 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const HOST_CORE = /^@deepseek-ai\/dsh($|[-/])/
 
 test('no family package pulls a host core package in as a runtime dependency', () => {
-  // optionalDependencies is installed by the plugin manager just like
   // dependencies, so it is the same defect wearing a different key.
   const RUNTIME_SECTIONS = ['dependencies', 'optionalDependencies']
   const offenders = []

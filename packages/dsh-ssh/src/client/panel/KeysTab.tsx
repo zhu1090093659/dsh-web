@@ -1,4 +1,4 @@
-/** Managed local private-key references: CRUD without reading key contents. */
+/** Register local key paths without reading or copying private-key contents. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { SshKeyPayload, SshKeySummary } from '../../protocol.ts'
@@ -7,7 +7,6 @@ import css from './panel.module.css'
 
 interface KeysTabProps {
   api: SshApi
-  /** Confirmation seam for host-reference warnings; defaults to window.confirm. */
   confirmAction?: (message: string) => boolean
 }
 

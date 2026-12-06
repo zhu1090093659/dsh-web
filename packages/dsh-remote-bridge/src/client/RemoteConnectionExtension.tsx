@@ -1,13 +1,3 @@
-/**
- * Official `settings.remoteConnection.extensions` extension card for protocol
- * v1 (iOS App) pairing.
- *
- * Renders beneath the official Remote Connection settings panel so operators
- * discover mobile-app pairing alongside official browser remote access, while
- * reusing the same loopback-only pair-token modal (`PairPanel`) and existing
- * localized copy.
- * @module @linxin666/dsh-remote-bridge/client/RemoteConnectionExtension
- */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-remote-connection/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -28,9 +18,7 @@ export type RemoteConnectionExtensionCardProps =
   & Partial<PropsRuntime<'settings.remoteConnection.extensions'>>
   & PropsLocale<'remote-bridge'>
   & {
-    /** Reads a fresh one-shot token from this package's own Host route. */
     read: () => Promise<PairTokenOutcome>
-    /** Puts the token on the OS clipboard; false means the write was refused. */
     copy: (text: string) => Promise<boolean>
   }
 
@@ -52,9 +40,6 @@ function panelStateOf(outcome: PairTokenOutcome, issuedAt: number): PairPanelSta
   }
 }
 
-/**
- * Extension card registered into `settings.remoteConnection.extensions`.
- */
 export function RemoteConnectionExtension({ read, copy, t }: RemoteConnectionExtensionCardProps) {
   const [presence, setPresence] = useState<Presence>('closed')
   const [state, setState] = useState<PairPanelState>({ kind: 'reading' })

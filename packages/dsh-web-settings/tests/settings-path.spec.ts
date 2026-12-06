@@ -1,11 +1,7 @@
 /**
- * Settings document resolution: the DSH home fallback, the renamed import the
- * new settings surface leaves behind, the Host-reported document path (the
- * profile patch on 0.1.7, which is not a settings document), and the profile
- * entry reader the bridge maps namespaces through.
- *
  * test-standards-allow: path-resolution unit tests over temporary directories
  */
+
 import { describe, expect, it } from 'vitest'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,8 +53,6 @@ describe('settings document candidates', () => {
   })
 
   it('admits the Host-reported document only when it is a settings document', () => {
-    // 0.1.7 reports the PROFILE PATCH through documentPath: it is not a
-    // settings.yaml and must not be parsed as one.
     const patch = join(home, '.dsh', 'profiles', 'default', 'cordis.patch.yml')
     expect(isSettingsDocumentPath(patch)).toBe(false)
     expect(settingsYamlCandidatePaths(patch, env, home)).toEqual([imported, legacy])

@@ -61,7 +61,6 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       expect(factDef?.environment).toBe('independent')
       expect(localDef?.environment).toBeUndefined()
 
-      // And preparing under a nested remote PTC parent admits both meta-tools while refusing an undeclared tool
       const pipeline = new ToolExecutionPipeline(root, { get: name => root.tools.get(name) })
       const parent = { token: Symbol('outer-run-code') as ToolExecutionToken, environment: REMOTE_TARGET }
       const signal = new AbortController().signal
@@ -138,7 +137,6 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       expect(onPreStep).toBeTypeOf('function')
       expect(onAssemble).toBeTypeOf('function')
 
-      // Prime baseline assembly so pre-step only emits newly touched subdirectory instructions
       await onAssemble!(
         {},
         { agent },
@@ -161,7 +159,6 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       // Then no local nested AGENTS.md message is appended for the remote path
       expect(JSON.stringify(remoteStep.messages ?? [])).not.toContain('NESTED RULE')
 
-      // When a local read call touches the same subpath (environment undefined)
       onResult!(
         {
           name: 'read',
@@ -173,7 +170,6 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       )
       const localStep = await onPreStep!({ agent }, async () => ({ kind: 'enter', messages: [] })) as { messages?: Array<{ content?: unknown }> }
 
-      // Then the local nested AGENTS.md rule IS discovered
       expect(JSON.stringify(localStep.messages ?? [])).toContain('NESTED RULE')
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -276,7 +272,6 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       expect(remoteSerialized).not.toContain('MOVE RULE')
       expect(remoteSerialized).not.toContain('FAKE HUNK RULE')
 
-      // When the same apply_patch runs locally
       onResult(
         {
           name: 'apply_patch',
@@ -288,7 +283,6 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       )
       const localStep = await onPreStep({ agent }, async () => ({ kind: 'enter', messages: [] })) as { messages?: unknown[] }
 
-      // Then all real target directory rules are injected while hunk-body pseudo headers are ignored
       const localSerialized = JSON.stringify(localStep.messages ?? [])
       expect(localSerialized).toContain('ADD RULE')
       expect(localSerialized).toContain('UPDATE RULE')

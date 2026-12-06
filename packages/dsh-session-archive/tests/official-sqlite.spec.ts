@@ -107,7 +107,6 @@ describe('official SQLite session persistence compatibility', () => {
     expect(marked).toBe(true)
     expect(unmarked).toBe(false)
 
-    // And a legacy v1 SQLite database (`traces.trace_uuid`) remains recognized too
     const v1Home = makeHome()
     const v1DbPath = createOfficialSqliteDb(v1Home, ['legacy-sql-1'], 1)
     expect(isOfficialSessionSqlite(v1DbPath)).toBe(true)
@@ -146,7 +145,6 @@ describe('official SQLite session persistence compatibility', () => {
       expect(existsSync(sqlLockDir)).toBe(true)
       expect(host.registry.archivedSessionIds).toContain('session-sql-1')
       expect(host.registry.workspaces[0]?.sessionIds).toContain('session-sql-1')
-      // And the legacy JSONL session is deleted normally
       expect(legacyResult).toMatchObject({ id: 'session-legacy-2', status: 'ok' })
       expect(existsSync(legacyDir)).toBe(false)
       expect(host.registry.archivedSessionIds).not.toContain('session-legacy-2')

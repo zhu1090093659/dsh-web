@@ -1,15 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Host form payload tests (#1910).
- *
- * Editing a host whose auth is switched to SSH Agent with the agent path left
- * empty used to drop the whole `auth` block: the form treated the non-secret
- * `agentPath` as a credential, the PATCH carried no `auth` field, and the
- * store's `patch.auth !== undefined` guard turned the save into a silent
- * no-op that kept the previous auth kind. The form now submits agent auth
- * unconditionally, while password and key still preserve the stored
- * credential when their secret field is left empty.
- */
 
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -55,14 +44,12 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/** Find a labelled form field by its visible label text. */
 function fieldOf(container: HTMLElement, label: string): HTMLElement {
   const field = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))
   if (field === undefined) throw new Error('field not found: ' + label)
   return field
 }
 
-/** Write a value into a controlled input the way a real keystroke does. */
 async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
@@ -71,7 +58,6 @@ async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
   })
 }
 
-/** Tick a radio by its visible label text. */
 async function chooseAuth(container: HTMLElement, label: string): Promise<void> {
   const radio = [...container.querySelectorAll('label')]
     .filter(el => el.textContent?.trim() === label)
@@ -107,7 +93,6 @@ describe('HostFormDialog editing auth (#1910)', () => {
     await act(async () => { saveButtonOf(container).click() })
 
     // Then the PATCH still carries an auth block, so the store switches the
-    // host instead of treating the save as "no change"
     const updateHost = vi.mocked(api.updateHost)
     expect(updateHost.mock.calls.length).toBe(1)
     const payload = updateHost.mock.calls[0]![1]
@@ -220,7 +205,6 @@ describe('HostFormDialog editing auth (#1910)', () => {
     const hint = container.textContent ?? ''
 
     // Then the copy says an empty agent path is auto-detect, not "keep the
-    // stored authentication" — the wording that hid the defect from users
     expect(hint).toContain('Agent 路径留空是合法的自动检测')
     expect(hint).not.toContain('密钥/密码/Agent 留空')
   })

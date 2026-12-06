@@ -22,34 +22,26 @@ import { StandingWatchers } from '../src/host/watchers.ts'
 import { TURN_END_QUIET_MAX_ENV, turnEndQuietMaxWait } from '../src/index.ts'
 import { ControllableStream, FakeGateway, FakeJobRegistry, makeConnection, requestFrame, settle } from './support/harness.ts'
 
-/** The instant every suite starts its clock at. */
 const CLOCK_START = 1_700_000_000_000
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** One assistant-stream chunk frame. */
 function chunk(index: number, body: unknown): unknown {
   return { type: 'assistant-stream', frame: { type: 'chunk', attemptId: 'a-1', revision: 1, index, time: 10 + index, chunk: body } }
 }
 
-/** One durable user message, in the shape its `source` decides the actor from. */
 function userMessage(id: string, source: Record<string, unknown>, text = 'child settled'): unknown {
   return record('user/message', 13, 300, { id, turn: 1, content: [{ type: 'text', text }], source })
 }
 
-/** The baseline frame every follow stream opens with. */
 const BASELINE = { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] }
 
-/** The one phone a notification is addressed to. */
 const PHONE: PushAddress = { deviceToken: 'aabbccdd', environment: 'sandbox', bundle: 'dev.dsh.Whale' }
 
-/** The one card a suite pushes to. */
 const CARD: LiveActivityAddress = { activityId: 'act-1', token: 'ff00aa', sessionId: 's-1', environment: 'sandbox', bundle: 'dev.dsh.Whale' }
 
-/** What both push paths actually delivered, in order. */
 interface Sinks {
   readonly cards: LiveActivityNotification[]
   readonly notices: PushNotification[]
@@ -57,7 +49,6 @@ interface Sinks {
   readonly push: PushNotifier
 }
 
-/** Both channels over one clock, recording what they sent. */
 function sinksAt(clock: { now: number }): Sinks {
   const cards: LiveActivityNotification[] = []
   const notices: PushNotification[] = []
@@ -82,29 +73,23 @@ function sinksAt(clock: { now: number }): Sinks {
 }
 
 /**
- * Install the one timer kind these suites move.
- *
- * Only the timeout pair is faked: `Date.now()` keeps running where the connection
- * reads it, and every gate in these suites is handed the same clock the timers are
- * advanced by, so a wait is a fact about the suite rather than about wall time.
+ * Fake only timeouts; Date.now() stays real, and every gate shares the timer
+ * clock so waits are deterministic suite facts.
  */
 function useSuiteClock(): { readonly clock: { now: number } } {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   return { clock: { now: CLOCK_START } }
 }
 
-/** Move the suite clock and the fake timers by the same span. */
 function advance(clock: { now: number }, ms: number): void {
   clock.now += ms
   vi.advanceTimersByTime(ms)
 }
 
-/** One `session/list` row in the shape the probe reads it. */
 function sessionRow(sessionId: string, running: boolean, parentSessionId?: string): Record<string, unknown> {
   return { sessionId, running, ...(parentSessionId === undefined ? {} : { parentSessionId }) }
 }
 
-/** Point one gateway at a fixed session-list answer. */
 function listOf(gateway: FakeGateway, rows: readonly Record<string, unknown>[]): void {
   gateway.handler = async (call) => (call.method === 'list' ? { items: rows } : { accepted: true })
 }
@@ -128,22 +113,18 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
     expect(gate.held).toBe(1)
-    // And the first question to the host still finds work in progress
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
-    // When the host answers quiet at the next question
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then one notification and one card end went out for that turn
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.st).toBe('turn-end')
     expect(sink.notices[0]?.s).toBe('s-1')
     expect(sink.cards).toHaveLength(1)
     expect(sink.cards[0]?.aps.event).toBe('end')
     expect(sink.cards[0]?.aps['content-state']).toMatchObject({ phase: 'ended' })
-    // And one line says how long it waited
     expect(lines).toContain('turn-end quiet session=s-1 waited=10000ms event=turn-end')
     expect(gate.held).toBe(0)
     gate.dispose()
@@ -160,7 +141,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.notices).toHaveLength(0)
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // And the abnormal reason decides both surfaces
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.st).toBe('turn-error')
     expect(sink.cards).toHaveLength(1)
@@ -194,10 +174,8 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(lines.filter(line => line.includes('still waiting'))).toHaveLength(1)
     expect(lines).toContain('turn-end still waiting session=s-1 waited=600000ms busy=job-live(job-9), nothing announced')
     expect(gate.held).toBe(1)
-    // When a minute more passes with the family still busy
     advance(clock, 60_000)
     await settle()
-    // Then the turn end is still held and still unannounced, and the line was written once
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
     expect(gate.held).toBe(1)
@@ -232,8 +210,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(lines.some(line => line.includes('still waiting'))).toBe(false)
     advance(clock, 500)
     await settle()
-    // Then the line is written at the configured point rather than the constant, and the
-    // turn end is still held: the knob moves a log line, never a send
     expect(lines.some(line => line.includes('still waiting'))).toBe(true)
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
@@ -262,7 +238,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     // Then the held turn end is gone, and the line says why
     expect(gate.held).toBe(0)
     expect(lines).toContain('turn-end dropped session=s-1 reason=new-turn')
-    // And nothing is announced even long after the budget would have run out
     advance(clock, TURN_END_QUIET_REPORT_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
@@ -298,11 +273,9 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     await settle()
     // Then it is delivered: the thirty-second window was booked at the real send, not at the registration
     expect(sink.notices).toHaveLength(2)
-    // When a third turn ends inside that window
     gate.noteTurnEnd('s-1', 'completed')
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then the window drops it, exactly as it drops any notification sent too soon
     expect(sink.notices).toHaveLength(2)
     gate.dispose()
   })
@@ -346,7 +319,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(vi.getTimerCount()).toBe(2)
     // When the bridge unloads
     gate.dispose()
-    // Then no timer is left and nothing is announced afterwards
     expect(vi.getTimerCount()).toBe(0)
     expect(gate.held).toBe(0)
     advance(clock, TURN_END_QUIET_REPORT_MS)
@@ -364,19 +336,13 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     listOf(gateway, [sessionRow('s-1', false), sessionRow('s-2', true, 's-1'), sessionRow('s-3', false, 's-2')])
     // Then the root is not quiet while the work under it is still going
     expect(await probe('s-1')).toEqual({ quiet: false, busy: 'descendant-running(s-2)' })
-    // And a grandchild is not quiet either: the family is the root's, so a leaf waits
-    // for the running member above it instead of announcing its own turn end
     expect(await probe('s-3')).toEqual({ quiet: false, busy: 'ancestor-running(s-2)' })
     expect(await probe('s-2')).toEqual({ quiet: false, busy: 'session-running' })
-    // And a session in another tree is not made to wait for that work
     listOf(gateway, [sessionRow('s-1', false), sessionRow('s-2', true, 's-1'), sessionRow('s-9', false)])
     expect(await probe('s-9')).toEqual({ quiet: true })
     // When the host's own chain loops back on itself
     listOf(gateway, [sessionRow('s-4', false, 's-5'), sessionRow('s-5', false, 's-4'), sessionRow('s-6', true, 's-6')])
-    // Then the walk stops instead of following it
     expect(await probe('s-4')).toEqual({ quiet: true })
-    // And a looping chain stops at the repeat rather than climbing for ever, which
-    // leaves the two sessions in one family — what the chain itself claims
     listOf(gateway, [sessionRow('s-4', false, 's-5'), sessionRow('s-5', true, 's-4')])
     expect(await probe('s-4')).toEqual({ quiet: false, busy: 'descendant-running(s-5)' })
     jobs.dispose()
@@ -394,15 +360,12 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     const stranger: JobViewLike = { id: 'job-2', kind: 'bash', label: 'elsewhere', owner: 'x-9', status: 'running', startedAt: 1 }
     registry.set([stopping, unowned, stranger])
     // Then the root waits for it, a job no session owns is not its work, and a job
-    // another family owns is not either
     expect(await probe('s-1')).toEqual({ quiet: false, busy: 'job-live(job-1)' })
     // When the host's own projection says that job finished
     registry.set([{ ...stopping, status: 'succeeded', finishedAt: 2 }, unowned, stranger])
     expect(await probe('s-1')).toEqual({ quiet: true })
-    // When the session's own agent is the one running
     listOf(gateway, [sessionRow('s-1', true)])
     expect(await probe('s-1')).toEqual({ quiet: false, busy: 'session-running' })
-    // And a host that composes no job registry holds no job this bridge can name
     const bare = new JobRoster({ faces: () => ({}), log: () => undefined })
     const bareProbe = sessionQuietProbe({ gateway, peer: createOwnerPeer(new Context()), jobs: bare })
     listOf(gateway, [sessionRow('s-1', false)])
@@ -434,14 +397,11 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     // Then the increment reached the phone and no announcement went out
     expect(harness.transport.ofType('ev').filter(frame => frame.m === 'session.delta')).toHaveLength(1)
     expect(sink.notices).toHaveLength(0)
-    // And the next question still finds it working
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
-    // When the host answers quiet at the question after that
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then one notification and one card end went out for that turn
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.st).toBe('turn-end')
     expect(sink.cards).toHaveLength(1)
@@ -477,7 +437,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     // Then the held turn end is dropped and the line says why
     expect(gate.held).toBe(0)
     expect(lines).toContain('turn-end dropped session=s-1 reason=new-turn')
-    // And no announcement is made for the turn the user already left behind
     advance(clock, TURN_END_QUIET_REPORT_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
@@ -510,7 +469,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     await settle()
     // Then the held end survives, because a settled child is not a new turn
     expect(gate.held).toBe(1)
-    // And it is announced once the session is quiet
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(sink.notices).toHaveLength(1)
@@ -585,7 +543,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     await settle()
     // Then the held end survives the notice
     expect(gate.held).toBe(1)
-    // And both surfaces report it once the session is quiet
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(sink.notices).toHaveLength(1)
@@ -622,7 +579,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     // Then the held end is dropped, and the line says why
     expect(gate.held).toBe(0)
     expect(lines).toContain('turn-end dropped session=s-1 reason=new-turn')
-    // And nothing is announced for the turn the user already left behind
     advance(clock, TURN_END_QUIET_REPORT_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
@@ -653,23 +609,19 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
     expect(gate.held).toBe(1)
-    // When only the grandchild is still going
     listOf(gateway, [sessionRow('s-1', false), sessionRow('s-2', false, 's-1'), sessionRow('s-3', true, 's-2')])
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
     expect(gate.held).toBe(1)
-    // When the whole family is idle
     listOf(gateway, [sessionRow('s-1', false), sessionRow('s-2', false, 's-1'), sessionRow('s-3', false, 's-2')])
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then one notification and one card end went out, for the session whose turn ended
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.st).toBe('turn-end')
     expect(sink.notices[0]?.s).toBe('s-1')
     expect(sink.cards).toHaveLength(1)
     expect(gate.held).toBe(0)
-    // And a further wait says nothing more about that turn
     advance(clock, TURN_END_QUIET_INTERVAL_MS * 10)
     await settle()
     expect(sink.notices).toHaveLength(1)
@@ -702,11 +654,9 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     // Then the family's work holds it back, and a job no session owns never does
     expect(sink.notices).toHaveLength(0)
     expect(gate.held).toBe(1)
-    // When the host's own projection says that job finished
     registry.set([{ ...build, status: 'succeeded', finishedAt: 2 }, unowned])
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then the turn end is announced
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.s).toBe('s-1')
     expect(gate.held).toBe(0)
@@ -736,7 +686,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
     expect(lines).toContain('turn-end dropped session=s-child reason=subagent-not-prompted')
-    // And nothing arrives for it later either
     advance(clock, TURN_END_QUIET_REPORT_MS)
     await settle()
     expect(sink.notices).toHaveLength(0)
@@ -758,7 +707,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     // When the phone prompts that session over the wire
     await harness.connection.handleText(requestFrame(7, 'session.prompt', { sessionId: 's-child', text: 'keep going', requestId: 'r-1' }))
     expect(harness.gateway.lastArgs('session', 'prompt')).toMatchObject({ request: { sessionId: 's-child' } })
-    // And its turn ends while the host says the family is quiet
     gate.noteTurnEnd('s-child', 'completed')
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
@@ -766,7 +714,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.st).toBe('turn-end')
     expect(sink.notices[0]?.s).toBe('s-child')
-    // And the card path ends a card only for the session it names, which is another one
     expect(sink.cards).toHaveLength(0)
     expect(gate.held).toBe(0)
     gate.dispose()
@@ -798,11 +745,9 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.cards).toHaveLength(0)
     expect(gate.held).toBe(1)
     expect(lines).toContain('turn-end quiet check failed session=s-1: gateway closed')
-    // When the host does answer at the next question
     readable = true
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then the turn end is announced
     expect(sink.notices).toHaveLength(1)
     expect(sink.cards).toHaveLength(1)
     expect(gate.held).toBe(0)
@@ -827,8 +772,7 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     })
     // When the turn ends and a minute passes with no answer at all
     gate.noteTurnEnd('s-1', 'completed')
-    // The clock is stepped rather than jumped: a question leaves on a microtask, and a
-    // real clock lets that microtask run between two timers, so only stepping models it
+    // Step the clock so the question microtask runs between timer advances, as it does in real time.
     for (let elapsed = 0; elapsed < 60_000; elapsed += TURN_END_QUIET_INTERVAL_MS) {
       advance(clock, TURN_END_QUIET_INTERVAL_MS)
       await settle()
@@ -837,9 +781,7 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.notices).toHaveLength(0)
     expect(sink.cards).toHaveLength(0)
     expect(gate.held).toBe(1)
-    // And the bound gave that question up in one line instead of waiting for ever
     expect(lines).toContain(`turn-end quiet check unreadable session=s-1 after=${TURN_END_QUIET_PROBE_TIMEOUT_MS}ms`)
-    // And the entry asked again on its interval rather than stopping at that question
     expect(asked.length).toBeGreaterThan(1)
     gate.dispose()
   })
@@ -871,10 +813,8 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(gate.held).toBe(1)
     expect(sink.notices).toHaveLength(0)
     expect(lines.some(line => line.includes('unreadable'))).toBe(true)
-    // When the next question finds the family quiet
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then exactly one notification goes out, for the session whose turn ended
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.s).toBe('s-1')
     expect(sink.cards).toHaveLength(1)
@@ -908,7 +848,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(asked).toHaveLength(2)
-    // When the abandoned question finally comes back with a quiet answer
     release?.({ quiet: true })
     await settle()
     // Then it announces nothing and asks nothing: its generation is no longer current
@@ -916,7 +855,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     expect(sink.cards).toHaveLength(0)
     expect(asked).toHaveLength(2)
     expect(gate.held).toBe(1)
-    // And the entry keeps its own cadence from the question really in flight
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(asked).toHaveLength(3)
@@ -987,14 +925,12 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     await settle()
     expect(sink.notices).toHaveLength(0)
     expect(gate.held).toBe(0)
-    // And the two most recent are still remembered
     gate.noteTurnEnd('s-b', 'completed')
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.s).toBe('s-b')
     gate.dispose()
-    // When a deployment asks for more than the bridge allows, the ceiling still holds
     const capped = sinksAt(clock)
     const ceiling = new TurnEndQuietGate({
       push: capped.push,
@@ -1007,7 +943,6 @@ describe('turn-end quiet gate: one answer to "is this session still working"', (
     ceiling.noteTurnEnd('p-1', 'completed')
     advance(clock, TURN_END_QUIET_INTERVAL_MS)
     await settle()
-    // Then the first of those was evicted rather than kept, so nothing is announced for it
     expect(capped.notices).toHaveLength(0)
     expect(ceiling.held).toBe(0)
     ceiling.dispose()

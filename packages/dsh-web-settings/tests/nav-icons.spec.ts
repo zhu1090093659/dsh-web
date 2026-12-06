@@ -1,4 +1,3 @@
-/** Third-party sections make first-level nav positions unstable. */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 

@@ -28,7 +28,6 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const ROOT = join(dirname(SCRIPT_PATH), '..')
 
-/** Pictographic ranges: extended-B faces and objects, symbols and dingbats, arrows, flags. */
 export const EMOJI_RANGES = [
   [0x1f000, 0x1faff],
   [0x2600, 0x27bf],
@@ -50,7 +49,6 @@ const SKIP_DIRS = new Set([
   'gui-test-screenshots',
 ])
 
-/** Vendored subtrees. */
 const SKIP_PREFIXES = ['market/shell/']
 
 /** Generated or third-party file names. */
@@ -94,7 +92,6 @@ export function isSkippedPath(relPath) {
   return dot > 0 && SKIP_SUFFIXES.has(name.slice(dot).toLowerCase())
 }
 
-/** Every banned code point in one text, with its 1-based line and column. */
 export function scanText(text) {
   const found = []
   let line = 1
@@ -148,12 +145,10 @@ export function dropIgnoredPaths(files) {
   return files.filter((file) => !drop.has(file))
 }
 
-/** Every scanned file, repository-relative and sorted. */
 export function collectFiles() {
   return dropIgnoredPaths(walk(ROOT, []).sort())
 }
 
-/** All violations across the tree. */
 export function auditTree(files, readSource) {
   const violations = []
   let scanned = 0

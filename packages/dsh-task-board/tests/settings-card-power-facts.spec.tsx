@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The card's power block as an operator reads it: the live host facts are four
- * label/value rows of one description list, fed by the host's event frames, and
- * the battery caveat stays a paragraph of its own instead of running into them.
- */
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { TaskBoardPowerSnapshot } from '../src/protocol.ts'
@@ -20,7 +15,6 @@ import {
 beforeEach(setupCardEnvironment)
 afterEach(teardownCardEnvironment)
 
-/** The power facts list, read as label/value rows in document order. */
 function powerRows(container: HTMLElement): Array<[string, string]> {
   const list = container.querySelector('dl')
   if (list === null) throw new Error('the power facts list did not render')
@@ -29,7 +23,6 @@ function powerRows(container: HTMLElement): Array<[string, string]> {
   return terms.map((term, index) => [term, values[index] ?? ''])
 }
 
-/** One host frame carrying a power snapshot, as the event channel delivers it. */
 function powerFrame(overrides: Partial<TaskBoardPowerSnapshot> = {}): { power: TaskBoardPowerSnapshot } {
   return {
     power: {
@@ -52,8 +45,6 @@ describe('task-board settings card power facts', () => {
 
     // When the operator reads the power block
     // Then the four terms label four values and each value still holds the
-    // card's fallback for a host that has not spoken yet, so the block reads as
-    // labelled facts instead of one run-on sentence
     expect(powerRows(container)).toEqual([
       [zh['settings.powerPlatform'], zh['settings.powerUnknown']],
       [zh['settings.powerPhase'], zh['settings.powerUnknown']],
@@ -72,7 +63,6 @@ describe('task-board settings card power facts', () => {
     act(() => { header(container, zh['settings.title']).click() })
 
     // Then the rows hold the platform, phase, running session count and armed
-    // schedule count that frame carried, in that order
     expect(powerRows(container)).toEqual([
       [zh['settings.powerPlatform'], 'darwin'],
       [zh['settings.powerPhase'], 'active'],
@@ -80,7 +70,6 @@ describe('task-board settings card power facts', () => {
       [zh['settings.powerSchedules'], '1'],
     ])
 
-    // ...and the battery caveat is still its own paragraph beside the list
     const caveat = [...container.querySelectorAll('p')].find(node => node.textContent === zh['settings.powerBoundary'])
     expect(caveat).toBeInstanceOf(HTMLParagraphElement)
     expect(caveat?.closest('dl')).toBeNull()

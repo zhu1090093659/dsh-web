@@ -1,10 +1,3 @@
-// 领卡执行污点包裹与来源审计（issue #6）：
-// 1) run/rerun 的发起方 sessionId 入账本（ExecutionRecord.initiatedBy）；
-// 2) 冻结卡片开跑时捕获 freeze 来源（frozenAt/frozenBy）供追溯；
-// 3) create/update 的发起方织入 freeze.frozenBy（来源会话）；
-// 4) 协议 envelope 接受有界 initiator；
-// 5) store 归一化往返新字段；
-// 6) controller 把当前会话作为 run 的发起方传给 transport。
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -1,16 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The two optional session faces of issue #2018: the workspace opener and the
- * shared session catalog.
- *
- * Both are provided by OTHER official client plugins, so their arrival is a
- * load-order question, not a wiring question. These cases mount the real bridge
- * on a real cordis tree - the deployment starts with no provider, a sibling
- * fiber publishes one later, and unloading that fiber withdraws it again - and
- * then drive the panel over the same store to prove the page follows those
- * changes without a remount. A one-shot probe in `apply` cannot pass either
- * case: it would read `undefined` once and keep it for the life of the process.
- */
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -23,14 +11,12 @@ import { subagentCatalogOf, fakeTransport, memberOf, runOf, sessionListOf, state
 
 afterEach(() => { unmountAll() })
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
   return found
 }
 
-/** Open the single squad of a one-squad page. */
 function openSquad(container: HTMLElement): void {
   click(must(container, '[aria-label="' + t('list.open', { name: 'Squad one' }) + '"]'))
 }
@@ -74,13 +60,11 @@ describe('session faces on a real cordis tree', () => {
     // Then the opener switches to the exact session id it is handed...
     store.getSnapshot().openSession?.('session-7')
     expect(opened).toEqual(['session-7'])
-    // ...the live team is read from the published projection, with no request...
     const snapshots: SquadTeamSnapshot[] = []
     const stopWatch = store.getSnapshot().teamSource.watch('lead-1', snapshot => { snapshots.push(snapshot) })
     expect(snapshots.at(-1)).toMatchObject({ state: 'ready', rows: [{ id: 'teammate-1', label: 'Reviewer' }] })
     const liveSource = store.getSnapshot().teamSource
     stopWatch()
-    // ...and every change was announced exactly once
     expect(versions.length).toBe(2)
     expect(versions[1]).toBeGreaterThan(versions[0])
 
@@ -90,8 +74,6 @@ describe('session faces on a real cordis tree', () => {
     await vi.waitFor(() => {
       expect(store.getSnapshot().teamSource).not.toBe(liveSource)
     })
-    // The withdrawn source answers "no catalog" instead of keeping a dead one:
-    // a kind check cannot tell those apart, an answer can.
     const afterWithdrawal: SquadTeamSnapshot[] = []
     store.getSnapshot().teamSource.watch('lead-1', snapshot => { afterWithdrawal.push(snapshot) })
     expect(afterWithdrawal).toEqual([{ state: 'unavailable' }])

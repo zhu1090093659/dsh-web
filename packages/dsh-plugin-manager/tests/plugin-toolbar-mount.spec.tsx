@@ -1,13 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * Mounting the update toolbar beside the official Plugins page's "Installed"
- * heading: where the container lands, that duplicate mounts stay inert, that a
- * re-render which replaces the heading re-seats it, that a language switch
- * reaches the mounted copy, and that the plugin unmounting removes it. The
- * React body is covered by plugin-list-toolbar.spec.tsx; here only DOM
- * placement and re-rendering are under test.
- */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountPluginListToolbar, TOOLBAR_MOUNT_SELECTOR, toolbarSeat, type PluginToolbarMountOptions } from '../src/client/plugin-toolbar-mount.tsx'
@@ -16,14 +8,12 @@ import type { PluginListToolbarProps } from '../src/client/PluginListToolbar.tsx
 
 afterEach(() => { document.body.innerHTML = '' })
 
-/** English translate stub. */
 const t: PluginListToolbarProps['t'] = (key, params) => {
   const text = (en as Record<string, string>)[key as PluginManagerKey] ?? String(key)
   if (params === undefined) return text
   return text.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match))
 }
 
-/** The official Plugins page's list view: the "Installed" group and its heading. */
 function pluginPage(): { page: HTMLElement; group: HTMLElement; head: HTMLElement } {
   const page = document.createElement('section')
   page.setAttribute('data-plugin-panel', '')
@@ -43,16 +33,11 @@ function pluginPage(): { page: HTMLElement; group: HTMLElement; head: HTMLElemen
   return { page, group, head }
 }
 
-/**
- * A batch result. This file never clicks the update action, so only the resolved
- * shape matters here; the React body is covered by plugin-list-toolbar.spec.tsx.
- */
 const updateAll: PluginListToolbarProps['updateAll'] = async ids => ({
   applied: ids.map(id => ({ id, phase: 'done', landed: '1.0.0' }) as const),
   failed: [],
 })
 
-/** Mount options over an inert face; the React body is not under test here. */
 function options(extra: Partial<PluginToolbarMountOptions> = {}): PluginToolbarMountOptions {
   return {
     props: () => ({
@@ -67,7 +52,6 @@ function options(extra: Partial<PluginToolbarMountOptions> = {}): PluginToolbarM
   }
 }
 
-/** The mounted container's rendered toolbar, once React has flushed. */
 async function mountedToolbar(): Promise<Element | null> {
   await vi.waitFor(() => {
     expect(document.querySelector('[data-update-toolbar]')?.getAttribute('data-dsh-plugin')).toBe('plugin-manager')

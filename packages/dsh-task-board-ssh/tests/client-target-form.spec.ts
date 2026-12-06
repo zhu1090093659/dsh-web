@@ -1,14 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The target form: which fields a mode and a workspace kind actually ask for,
- * and what happens to input the frozen parser refuses.
- *
- * The form is the only place a card's target is written, so the cases follow a
- * reader through it: an empty card on a published host list, the two workspace
- * mechanisms underneath, a custom agent's templates, and the refusals that stop
- * a submit before anything leaves the page.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
@@ -18,13 +9,11 @@ import type { SshTarget } from '../src/core/target.ts'
 
 afterEach(cleanup)
 
-/** The hosts a provider publishes for the picker. */
 const HOSTS = [
   { alias: 'devbox', host: '10.0.0.5', user: 'zcl', port: 22 },
   { alias: 'build', host: 'build.lan', user: 'ci', port: 2222 },
 ]
 
-/** Render the form the way the detail section does. */
 function mount(options: { initial?: ReturnType<typeof draftOf>, onCancel?: () => void } = {}) {
   const onSubmit = vi.fn<(target: SshTarget) => void>()
   const view = render(createElement(SshTargetForm, {
@@ -45,7 +34,6 @@ describe('the fields a target asks for', () => {
 
     // When the form renders
     // Then the picker carries the published aliases and the in-place defaults
-    // ask for a remote path only
     expect((screen.getByLabelText('直接执行') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('本地代理') as HTMLInputElement).checked).toBe(false)
     const host = screen.getByLabelText('主机') as HTMLSelectElement
@@ -68,10 +56,8 @@ describe('the fields a target asks for', () => {
     expect((screen.getByLabelText('起始分支') as HTMLInputElement).value).toBe('')
     expect(screen.queryByLabelText('本机工作区')).toBeNull()
 
-    // When the source is this machine's workspace instead
     fireEvent.click(screen.getByLabelText('本机仓库'))
 
-    // Then the address fields are gone and the workspace id is asked for
     expect(screen.queryByLabelText('仓库地址')).toBeNull()
     expect(screen.queryByLabelText('起始分支')).toBeNull()
     expect((screen.getByLabelText('本机工作区') as HTMLInputElement).value).toBe('')
@@ -213,7 +199,6 @@ describe('keyboard and accessible names', () => {
     // Then each of them is a real control carrying its own name
     for (const name of names) expect((screen.getByLabelText(name) as HTMLElement).tagName).toMatch(/^(INPUT|SELECT)$/)
 
-    // And the two mode options share one radio group, so arrows move between them
     const direct = screen.getByLabelText('直接执行') as HTMLInputElement
     const proxy = screen.getByLabelText('本地代理') as HTMLInputElement
     expect(direct.name).toBe(proxy.name)

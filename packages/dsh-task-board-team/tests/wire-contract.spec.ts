@@ -1,13 +1,3 @@
-/**
- * The wire contract and the collaboration fields the browser renders.
- *
- * Two things are checked here. First, comment authors read as names instead of
- * ids (S5). Second, the frozen samples under `team-hub/contract/` are the
- * authority for the request and response shapes this provider speaks: the fake
- * hub validates every Host call against them in both directions and at every
- * depth, and the assertions below name what the samples have to contain, so a
- * checkout that lost them fails the suite instead of validating nothing.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compareRequest, compareResponse, loadContractSamples } from './support/contract.ts'
 import { flush, makeHarness, type Harness } from './support/harness.ts'
@@ -24,7 +14,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Claim and start one issue, then return the card id. */
 async function claimedCard(current: Harness): Promise<string> {
   current.hub.addIssue({ assigneeAgentId: 'agent_1' })
   await current.service().sweep()
@@ -105,7 +94,6 @@ describe('frozen wire samples', () => {
     const sample = loadContractSamples().samples.find(entry => entry.interface === 'comments.list')
     expect(sample?.file).toBe('comments-list.json')
 
-    // Given a claimed issue the bound agent commented on
     harness = makeHarness()
     const taskId = await claimedCard(harness)
     await harness.service().postComment({ taskId, text: 'Starting the run, will report back.' })

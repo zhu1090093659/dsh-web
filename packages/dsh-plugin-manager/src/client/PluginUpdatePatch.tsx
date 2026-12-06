@@ -1,23 +1,3 @@
-/**
- * The check-for-updates patch contributed to the official Plugins page.
- *
- * This package used to own a "Plugin manager" tab inside the Plugins settings
- * section (`settings.plugins.tab`). Installing, uninstalling, enabling and
- * disabling moved to the official plugin manager page long ago, and the tab's
- * remaining half (read-only inventory, install-conflict ledger, boot-failure
- * repair conversation, safe-mode banner) is UI no official page renders. It is
- * gone; the one capability the official page still lacks is comparing an
- * installed plugin against its registry source.
- *
- * So this package now contributes exactly that, into the seat the official
- * Plugins page declares for contributed sections (`plugins.detail.section`,
- * a root-scope list rendered on every bundle / row / official-plugin page with
- * the page's `subject`). The official page owns the page chrome; this entry
- * renders one compact block, only on an installed bundle's page, drawing only
- * a plain button and its own section so it carries no dependency on the
- * official primitives bundle.
- * @module @linxin666/dsh-client-ui-plugin-manager/client
- */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { InstallProgressItem, PluginUpdateItem, PluginUpdateResult } from '../core/protocol.ts'
@@ -26,7 +6,6 @@ import { displayMinimumVersion } from '../core/version.ts'
 import { forgetIgnoredUpdate, loadIgnoredUpdates, rememberIgnoredUpdate, saveIgnoredUpdates } from './ignored-updates.ts'
 import css from './plugin-manager.module.css'
 
-/** Official `ui-plugin-manager` 0.2.3-alpha.2+ native Versions section selector. */
 export const NATIVE_VERSIONS_SELECTOR = '[data-plugin-versions]'
 
 function hasNativeVersionsSection(): boolean {
@@ -38,21 +17,15 @@ function ignoredForPackage(packageName: string | undefined): IgnoredPluginUpdate
   return loadIgnoredUpdates().filter(entry => entry.id === packageName)
 }
 
-/**
- * The custom property carrying the determinate fraction (0 to 1). The bar is a
- * full-width element the stylesheet scales along its own axis, so a progress
- * tick repaints one compositor property instead of re-laying-out the row.
- */
+// Progress uses one compositor-scaled custom property instead of relayout.
 const PROGRESS_VARIABLE = '--plugin-manager-progress'
 
-/** One loader row of a bundle, as the official page's subject carries it. */
 export interface PluginPageRowRef {
   rowId: string
   moduleName: string
   enabled: boolean
 }
 
-/** One bundle, as the official page's subject carries it. */
 export interface PluginPageBundleRef {
   name: string
   version?: string
@@ -61,11 +34,6 @@ export interface PluginPageBundleRef {
   rows: readonly PluginPageRowRef[]
 }
 
-/**
- * The subject the official Plugins page renders a contributed section with:
- * its bundle page, its row page, or an official plugin's page. This package
- * only speaks to the bundle case.
- */
 export type PluginPageSubject =
   | { kind: 'bundle'; pkg: PluginPageBundleRef }
   | { kind: 'row'; pkg: PluginPageBundleRef; row: PluginPageRowRef }
@@ -73,13 +41,7 @@ export type PluginPageSubject =
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
-    /**
-     * One section contributed under a Plugins page's own content. Declared at
-     * runtime by the official plugin-manager page's `main` registration; the
-     * type is re-declared here, identically, so this package can register into
-     * it without importing the page (the same way family plugins re-declare
-     * `plugins.bundle.config`).
-     */
+    // The official page declares this slot at runtime; re-declare it here to avoid a value import.
     'plugins.detail.section': {
       kind: 'list'
       scope: 'root'
@@ -88,29 +50,19 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-/** Registration-side wire face the patch consumes. */
 export interface PluginUpdatePatchInjected {
-  /** Whether this browser has loopback authority to use the host routes. */
   isLoopback: boolean
-  /** Compare every installed plugin against the version its source serves. */
   checkUpdates: () => Promise<PluginUpdateItem[]>
-  /**
-   * Re-install one plugin from its recorded source. Resolves with what landed:
-   * the row at the new version, plus the bundles only a restart loads. A landed
-   * update that needs a restart is not a failure and must not be reported as one.
-   */
+  // A landed update that needs a restart is still a successful update.
   update: (id: string) => Promise<PluginUpdateResult>
-  /** Read the current install/update progress. */
   status: () => Promise<InstallProgressItem>
 }
 
-/** Full component props assembled by the Plugins page's section renderer. */
 export type PluginUpdatePatchProps =
   PropsRuntime<'plugins.detail.section'>
   & PropsLocale<'settings.pluginManager'>
   & InjectFace<PluginUpdatePatchInjected>
 
-/** Error text for a caught request or lifecycle failure. */
 function messageOf(error: unknown): string {
   if (error instanceof AggregateError) {
     const details = error.errors.map(messageOf).join('; ')
@@ -119,73 +71,38 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Localized label for one install phase, with percent when the download has one. */
 function progressLabel(progress: InstallProgressItem, t: PluginUpdatePatchProps['t']): string {
   if (progress.stage === 'write') return t('writing')
   return progress.percent === undefined ? t('downloading') : t('downloadingPercent', { percent: String(progress.percent) })
 }
 
-/**
- * What the host's compatibility verdict amounts to for one update row.
- *
- * `compatible === false` on its own does not mean "this DSH is too old": the
- * host leaves `hostVersion` off a blocked row whenever it could not read its
- * own runtime version (issue #1819) and whenever it could not evaluate the
- * declared range at all — an empty declaration, a range node-semver rejects, a
- * host string that is not one version (issue #1899). Only a row that carries a
- * host version was actually compared against that version, so only that row
- * may send the user to upgrade DSH.
- *
- * The verdict is derived here once and shared by both surfaces that render it
- * (this section and the list-level toolbar) so the two cannot drift apart:
- * that drift is what left the "cannot verify" case telling users to upgrade a
- * DSH the host never checked.
- */
+// Only a blocked row with hostVersion was compared; an absent hostVersion means unverified.
 export type DshGate = 'open' | 'below-minimum' | 'unverified'
 
-/**
- * Read the gate state out of one wire row.
- * @param item - the update row, or undefined when no check has answered yet.
- * @returns `open` when nothing blocks the update, otherwise the reason it is
- * held back: `below-minimum` only when the host compared a version it read,
- * `unverified` when it could not make that comparison.
- */
 export function dshGateOf(item: Pick<PluginUpdateItem, 'compatible' | 'hostVersion'> | undefined): DshGate {
   if (item?.compatible !== false) return 'open'
   return item.hostVersion === undefined ? 'unverified' : 'below-minimum'
 }
 
-/**
- * The update block on one official Plugins page: one check action, the verdict
- * for this page's bundle, and the update action it unlocks. The check is
- * explicit rather than automatic because one check reads every installed
- * plugin's registry manifest; a page visit must not fan that out.
- */
+// Checking is explicit because one check reads every installed registry manifest.
 export function PluginUpdatePatch(props: PluginUpdatePatchProps) {
   const { t, subject, isLoopback, checkUpdates, update, status } = props
 
   const [checked, setChecked] = useState(false)
   const [found, setFound] = useState<PluginUpdateItem | undefined>(undefined)
-  /** Whether the exact offer in found is currently ignored. */
   const [ignored, setIgnored] = useState(false)
   const [busy, setBusy] = useState<'check' | 'update' | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [progress, setProgress] = useState<InstallProgressItem>({ kind: 'idle', stage: 'fetch' })
   const [dirty, setDirty] = useState(false)
-  /** Version the update landed on when this process cannot load it without a restart. */
   const [restartRequired, setRestartRequired] = useState<string | undefined>(undefined)
-  /** Synchronous in-flight mirror of `busy`: the render guard alone lets a click and an Enter land in the same frame and double-fire. */
+  // A synchronous guard prevents same-frame double activation.
   const busyRef = useRef(false)
 
   const name = subject.kind === 'bundle' ? subject.pkg.name : undefined
   const installed = subject.kind === 'bundle' && subject.pkg.installed
 
-  // Official ui-plugin-manager (0.2.3-alpha.2+) renders its own
-  // `<section data-plugin-versions>` with version checks, compatibility gate,
-  // update dialog and rollback on registry bundle pages. When that native
-  // section is already on screen, defer to it so the detail page does not
-  // display two parallel update sections; only surface a compact restore strip
-  // when this bundle has locally ignored update versions.
+  // Defer to the official Versions section; keep only the restore strip for local ignores.
   const [nativeVersions, setNativeVersions] = useState<boolean>(hasNativeVersionsSection)
   const [storedIgnored, setStoredIgnored] = useState<IgnoredPluginUpdate[]>(() => ignoredForPackage(name))
 
@@ -202,7 +119,6 @@ export function PluginUpdatePatch(props: PluginUpdatePatchProps) {
     return () => { observer.disconnect() }
   }, [name])
 
-  /** Poll update progress while an update is in flight. */
   useEffect(() => {
     if (busy !== 'update') {
       setProgress({ kind: 'idle', stage: 'fetch' })
@@ -217,7 +133,7 @@ export function PluginUpdatePatch(props: PluginUpdatePatchProps) {
             setProgress(snapshot)
             tick(400)
           }
-        }).catch(() => { /* polling fails silently; the update itself owns the error row */ })
+        }).catch(() => { /* Polling owns no error row; the update request reports the failure. */ })
       }, delay)
     }
     tick(100)
@@ -298,8 +214,7 @@ export function PluginUpdatePatch(props: PluginUpdatePatchProps) {
       setFound(undefined)
       setChecked(false)
       setDirty(true)
-      // A version that landed but is not loaded is stated as such: the update
-      // succeeded, and the plugin's rows are not running until DSH restarts.
+      // A landed version not yet loaded is a restart fact, not an update failure.
       setRestartRequired(result.restartRequired.length > 0 ? result.plugin.version : undefined)
     }).catch(reason => {
       setError(t('failed', { reason: messageOf(reason) }))
@@ -321,10 +236,7 @@ export function PluginUpdatePatch(props: PluginUpdatePatchProps) {
   const requiresDsh = found?.requiresDsh
   const gate = dshGateOf(found)
   const blocked = gate !== 'open'
-  // A requirement the host could not verify has two causes — the running DSH
-  // version could not be read, or the declared range could not be evaluated —
-  // and neither is "your DSH is too old". The copy therefore names no cause and
-  // sends nobody to upgrade DSH; see `dshGateOf`.
+  // An unverified requirement must not be described as a host-version shortfall.
 
   return (
     <section className={css.section} data-update-patch aria-busy={busy !== undefined}>

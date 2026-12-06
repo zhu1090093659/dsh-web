@@ -20,13 +20,10 @@ test('sends --force-local on Windows only to a tar that accepts it', () => {
   assert.deepEqual(tarLocalArgs({ platform: 'win32', accepts: () => true }), ['--force-local'])
   // bsdtar answers `Option --force-local is not supported`; the flag must not
   // reach it, and its absence is correct because bsdtar reads drive-letter
-  // paths as local without the flag
   assert.deepEqual(tarLocalArgs({ platform: 'win32', accepts: () => false }), [])
 })
 
 test('the resolved flag is one the tar in PATH really takes', () => {
-  // The branches above are injected; this is the real binary on this machine,
-  // which is the case the injected branches cannot prove.
   for (const args of [TAR_LOCAL]) {
     assert.ok(args.length <= 1 && (args.length === 0 || args[0] === '--force-local'))
     execFileSync('tar', [...args, '--version'], { stdio: 'ignore' })

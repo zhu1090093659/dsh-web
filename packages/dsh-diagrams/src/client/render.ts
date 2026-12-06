@@ -1,46 +1,24 @@
-/**
- * Shared mermaid renderer with LRU memoization and single-init theme tracking.
- *
- * Both the official `conversation.chat.markdown.fence` slot layer and the
- * document-preview DOM fallback render through this cache so theme switches
- * and re-mounts reuse sanitized SVG without re-parsing identical sources.
- * @module @linxin666/dsh-client-ui-diagrams/client/render
- */
-
 import { RUNTIME_ROUTE } from '../core/contract.ts'
 import { loadRuntime, type MermaidRuntime } from './runtime.ts'
 import { sanitizeSvg } from './sanitize.ts'
 
-/** How many rendered diagrams one renderer keeps for reuse (oldest evicted first). */
 const CACHE_LIMIT = 32
 
-/** Monotonic id source: mermaid keys its `<svg>` by the id it is handed. */
+// Mermaid keys its SVG by the supplied id, so ids must remain unique.
 let renderSeq = 0
 
-/** Options for rendering one mermaid diagram source. */
 export interface RenderMermaidOptions {
-  /** Same-origin route serving the vendored runtime bundle. */
   runtimeUrl?: string
-  /** Runtime loader override (tests inject fakes). */
   load?: (url: string) => Promise<MermaidRuntime>
-  /** Already-loaded runtime handle, skipping the loader when provided. */
   runtime?: MermaidRuntime
 }
 
-/** Stateful mermaid renderer instance (shared in production, isolated in tests). */
 export interface MermaidRenderer {
-  /** Read a previously rendered, sanitized SVG from the LRU cache, if present. */
   getCached(source: string, theme: string): string | undefined
-  /** Initialize the runtime once per `(runtime, theme)` pair. */
   ensureInitialized(runtime: MermaidRuntime, theme: string): void
-  /** Render and sanitize one mermaid source for the requested theme. */
   render(source: string, theme: string, options?: RenderMermaidOptions): Promise<string>
 }
 
-/**
- * Create a mermaid renderer owning its own LRU cache and initialization state.
- * @returns An isolated renderer instance.
- */
 export function createMermaidRenderer(): MermaidRenderer {
   const painted = new Map<string, string>()
   let initialized: { runtime: MermaidRuntime; theme: string } | undefined
@@ -62,11 +40,9 @@ export function createMermaidRenderer(): MermaidRenderer {
       startOnLoad: false,
       theme,
       securityLevel: 'strict',
-      // Mermaid otherwise leaves its error diagram under body when render throws;
-      // callers own the failure UI and fall back to the source block.
+      // Mermaid otherwise appends its own error diagram to <body> when rendering throws.
       suppressErrorRendering: true,
-      // Labels must be SVG text: mermaid's HTML labels live in <foreignObject>,
-      // which the sanitizer strips, so an HTML label renders as an empty box.
+      // HTML labels use <foreignObject>, which sanitizing removes and leaves an empty box.
       htmlLabels: false,
       fontFamily: 'inherit',
     })
@@ -94,5 +70,4 @@ export function createMermaidRenderer(): MermaidRenderer {
   return { getCached, ensureInitialized, render }
 }
 
-/** Default page-wide renderer shared by the fence slot layer. */
 export const sharedMermaidRenderer: MermaidRenderer = createMermaidRenderer()

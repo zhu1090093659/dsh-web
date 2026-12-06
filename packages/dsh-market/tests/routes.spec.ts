@@ -1,10 +1,3 @@
-/**
- * Market install gateway body contract. The loopback-gated POST endpoints
- * parse the client body with the shared lenient reader (16 KiB cap): an empty
- * body keeps the legacy {} pipeline (id validator answers 400 invalid-id),
- * invalid JSON also lands on {} and is rejected by the id validator, and an
- * over-limit body destroys the connection instead of answering JSON.
- */
 
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -19,7 +12,6 @@ let dir: string
 let server: Server
 let port: number
 
-/** Manifest+file fetch stub mirroring the installer unit-test mock. */
 function mockFetch(): typeof fetch {
   const manifest = {
     skins: {

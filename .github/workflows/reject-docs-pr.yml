@@ -9,7 +9,7 @@ permissions:
   issues: write
   pull-requests: write
 
-# 临时开放期开关（2026-10-27 起）：'true' 暂停关闭外部 PR；改回 'false' 即恢复原门禁。
+# true keeps external PRs open; false restores automatic closure.
 env:
   ACCEPT_EXTERNAL_PRS: 'true'
 
@@ -28,7 +28,6 @@ jobs:
             const title = (pr.title || '').trim();
             const body = pr.body || '';
 
-            // 文档类型判定：标题以 docs: / docs( 开头，或 PR 描述勾选了「仅文档」。
             const isDocsTitle = /^docs\b/i.test(title) || /^docs\s*\(/i.test(title);
             const isDocsBoxed = /^-\s*\[[xX]\]\s*仅文档\s*$/m.test(body);
             if (!isDocsTitle && !isDocsBoxed) {
@@ -36,14 +35,12 @@ jobs:
               return;
             }
 
-            // 仓库所有者维护文档 / 发布说明的 PR 不受此规则限制；
-            // contributors 工作流（github-actions[bot]）的贡献者名单同步同样豁免。
+            // Repository-owner and contributor-sync bot PRs are exempt.
             const isRepoOwner = pr.user.login === context.repo.owner || pr.user.login === 'github-actions[bot]';
             if (isRepoOwner) {
               console.log(`PR #${pr.number}: authored by repo owner or bot, keeping open.`);
               return;
             }
-            // 拥有写权限的协作者（维护者）同样不受此限制，可直接提交任意改动。
             let hasWriteAccess = false;
             try {
               const perms = await github.rest.repos.getCollaboratorPermissionLevel({
@@ -53,7 +50,7 @@ jobs:
               });
               hasWriteAccess = ['admin', 'write', 'maintain'].includes(perms.data.permission);
             } catch (error) {
-              // 权限查询失败时保持打开（fail-open），避免误关维护者 / 协作者的 PR。
+              // Fail open so a permission lookup outage cannot close a maintainer PR.
               hasWriteAccess = true;
               core.warning('collaborator permission lookup failed, keeping PR open: ' + String((error && error.message) || error));
             }
@@ -62,8 +59,6 @@ jobs:
               return;
             }
 
-            // 临时开放期：'true' 时不关闭纯文档 PR；恢复原门禁把 ACCEPT_EXTERNAL_PRS
-            // 改回 'false' 即可，下方关闭逻辑保持原样。
             if ((process.env.ACCEPT_EXTERNAL_PRS || '').toLowerCase() === 'true') {
               console.log(`PR #${pr.number}: temporary open window, skipping documentation-only closure.`);
               return;

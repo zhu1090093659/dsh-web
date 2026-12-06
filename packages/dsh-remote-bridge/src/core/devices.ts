@@ -1,169 +1,73 @@
-/**
- * The paired-device roster: `$DSH_HOME/remote-bridge/devices.json`.
- *
- * What is stored is deliberately not a credential. Each row keeps the device's
- * public key, its fingerprint, and the SHA-256 of the bearer token it was
- * issued — never the token itself, so a leaked roster file grants nothing. The
- * directory is 0700 and the file 0600, written through a temporary file plus
- * rename, and a file that cannot be parsed is moved aside instead of being
- * silently treated as an empty roster (which would quietly un-pair every phone
- * and then overwrite the evidence on the next write).
- * @module dsh-remote-bridge/core/devices
- */
+// Persist only public keys, fingerprints and token hashes; keep the roster private and quarantine unreadable files instead of silently unpairing devices.
 
 import { randomBytes } from 'node:crypto'
 import { chmod, mkdir, open, readFile, rename } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { base64UrlEncode, constantTimeEqualText, fingerprintOfSpki, isP256Spki, randomBase64Url, tokenHash } from './crypto.ts'
 
-/** Entropy of one device bearer token. */
 export const DEVICE_TOKEN_BYTES = 32
-/** Entropy of one device id. */
 export const DEVICE_ID_BYTES = 12
-/**
- * On-disk schema version of the roster file.
- *
- * 1 carried the six identity fields only; 2 adds the optional `push` block per
- * row (§28); 3 adds the optional `relayToken` inside that block, the credential the
- * hosted relay signs a delivery for instead of a local Apple key; 4 adds the
- * optional `relay` block beside it, the tier grant the phone handed over and when
- * this bridge received it. Every step is additive, so an older file reads as-is:
- * no row loses a field, every paired phone stays paired, and the file is rewritten
- * as the current version the next time anything is written. The reader therefore
- * accepts any version whose row table validates rather than quarantining a file it
- * merely does not recognise — a downgrade must never un-pair every phone.
- */
+// Accept any version with a valid row table so a downgrade cannot unpair every device.
 export const ROSTER_VERSION = 4
 
-/** The APNs environments a device may register for. */
 export type PushEnvironment = 'sandbox' | 'production'
 
-/** One Live Activity push token, with the session the card belongs to. */
 export interface PushLiveActivityToken {
   readonly activityId: string
   readonly token: string
-  /**
-   * The session this card belongs to (§29.9).
-   *
-   * A card is about one session, and a token without this field cannot be
-   * addressed at all: this bridge has nothing to put on it. Absent is therefore
-   * "never pushed to", not "pushed to with whatever is at hand" — the other
-   * reading would put one session's state on another session's lock screen.
-   */
+  // A missing session id means never push this card; guessing would expose one session on another session's lock screen.
   readonly sessionId?: string
 }
 
-/**
- * What one device registered so this bridge can notify it.
- *
- * Stored beside the device's identity in the same row: it is a fact about that
- * device, so it disappears with the row when the device is revoked and it never
- * becomes a second identity. Nothing here is a secret of the bridge's — an APNs
- * token is the phone's, and holding it grants nothing without the signing key,
- * which never touches this file.
- */
 export interface PushRegistration {
-  /** APNs device token, as the hex string the system handed the app. */
   readonly deviceToken: string
   readonly environment: PushEnvironment
-  /** The app's bundle id, used verbatim as `apns-topic`. */
   readonly bundle: string
   readonly locale?: string
   readonly liveActivityTokens?: readonly PushLiveActivityToken[]
-  /**
-   * The bearer the hosted relay accepts for this device's fingerprint.
-   *
-   * The App obtains it from the account service, scoped to `(userId, fingerprint)`
-   * and valid for 90 days, and hands it to this bridge through `push.register`. It
-   * is what lets a machine with no Apple signing key still deliver §28's events: the
-   * relay signs them with the key that never leaves the service. Absent is a phone
-   * whose only route is this machine's own key, which is the pre-relay behaviour.
-   */
+  // The relay token authorizes delivery for this device fingerprint when the host has no local APNs key.
   readonly relayToken?: string
   readonly registeredAt: number
 }
 
-/**
- * One device's relay tier grant (schema 4).
- *
- * The App obtains it from the account service and hands it over through
- * `relay.grant`. This bridge never mints, parses or reissues it: it keeps the text
- * and presents it in its next claim to the second meeting point, which decides the
- * entitlement out of band and answers the host with a lease or a refusal. Nothing
- * about the account crosses the wire back — the host learns "admitted" or "not",
- * never who the phone is.
- *
- * It is a fact about the phone that gave it, so it lives in that phone's row and
- * disappears with the row when the phone is revoked; it never becomes a second
- * identity of the bridge's own.
- */
+// Store the opaque grant with its device row; the bridge forwards it without learning the account identity.
 export interface RelayGrant {
-  /** The grant text, exactly as the account service issued it. */
   readonly grant: string
-  /** When this bridge received it, in epoch seconds. */
   readonly receivedAt: number
 }
 
-/** One device a notification can be addressed to. */
 export interface PushTargetView {
   readonly deviceId: string
   readonly push: PushRegistration
 }
 
-/** One paired device as the bridge keeps it. */
 export interface DeviceRecord {
   readonly deviceId: string
-  /** base64url SPKI of the device's P-256 key. */
   readonly pubKey: string
-  /** SHA-256 hex of the SPKI DER: the human-comparable identity of the device. */
   readonly fingerprint: string
   readonly createdAt: number
   readonly lastSeenAt: number
-  /**
-   * The device's APNs registration, absent until it calls `push.register`.
-   * A row without it is a paired phone that asks for no notification, which is
-   * every phone that predates the channel.
-   */
   readonly push?: PushRegistration
-  /**
-   * The device's relay tier grant, absent until it calls `relay.grant`.
-   *
-   * A row without it is a phone whose host may still claim the second meeting
-   * point — a bridged lease needs no grant at the market edge — it just cannot be
-   * admitted to a tier that requires one.
-   */
   readonly relay?: RelayGrant
 }
 
-/** A roster row plus the one field that never leaves the file. */
 interface StoredDevice extends DeviceRecord {
   readonly tokenHash: string
 }
 
-/** What one successful enrollment hands back to the caller exactly once. */
 export interface EnrollmentResult {
   readonly deviceId: string
-  /** The bearer token: returned to the enrolling connection and never persisted again. */
+  // Return the bearer token once; persistence keeps only its hash.
   readonly deviceToken: string
 }
 
 export interface DeviceRosterOptions {
-  /** Absolute path of the roster file. */
   readonly file: string
   readonly now?: () => number
   readonly log?: (message: string) => void
 }
 
-/**
- * Read one row's `push` block.
- *
- * A malformed block is dropped rather than quarantining the file: the roster is
- * every paired phone, and one unreadable push token is not a reason to un-pair
- * them all. The row keeps its identity and simply asks for no notification.
- * @param value - the raw `push` field of a row.
- * @param log - where a dropped block is reported.
- * @returns the registration, or undefined when there is none to read.
- */
+// Drop a malformed push block without invalidating the device's pairing.
 function pushOf(value: unknown, log: (message: string) => void): PushRegistration | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'object' || value === null) {
@@ -185,10 +89,7 @@ function pushOf(value: unknown, log: (message: string) => void): PushRegistratio
       return typeof token.activityId === 'string' && token.activityId !== ''
         && typeof token.token === 'string' && token.token !== ''
     }).map((entry): PushLiveActivityToken => {
-      // A session id this reader cannot trust is dropped rather than repaired: the
-      // entry keeps its token and simply names no session, which is the state this
-      // bridge never pushes to. One unreadable card is not a reason to un-pair a
-      // phone, the same way one unreadable push block is not.
+      // Drop an unreadable card session id without invalidating the device pairing.
       const raw = (entry as unknown as Record<string, unknown>).sessionId
       return {
         activityId: entry.activityId,
@@ -208,18 +109,7 @@ function pushOf(value: unknown, log: (message: string) => void): PushRegistratio
   }
 }
 
-/**
- * Read one row's `relay` block.
- *
- * Dropped rather than quarantined for the reason `pushOf` is: one unreadable grant
- * is not a reason to un-pair every phone, and the row keeps its identity and simply
- * carries no admission. The two fields are the whole block — a grant text and the
- * epoch second it arrived in — so anything else on that object is discarded instead
- * of being handed on to a claim body.
- * @param value - the raw `relay` field of a row.
- * @param log - where a dropped block is reported.
- * @returns the grant, or undefined when there is none to read.
- */
+// Drop a malformed relay grant without invalidating the device's pairing.
 function relayOf(value: unknown, log: (message: string) => void): RelayGrant | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'object' || value === null) {
@@ -246,15 +136,6 @@ function isStoredDevice(value: unknown): value is StoredDevice {
     && typeof row.lastSeenAt === 'number'
 }
 
-/**
- * Which of several rows for one phone is the one that survives.
- *
- * The most recently seen row wins and a tie is settled by the later
- * `createdAt`: a pairing refreshes `lastSeenAt` on the row that is actually on
- * the wire, so that is the row holding the credential in use.
- * @param rows - rows that share one fingerprint.
- * @returns the row to keep, or undefined when there is none.
- */
 function survivorOf(rows: readonly StoredDevice[]): StoredDevice | undefined {
   let survivor: StoredDevice | undefined
   for (const row of rows) {
@@ -264,17 +145,7 @@ function survivorOf(rows: readonly StoredDevice[]): StoredDevice | undefined {
   return survivor
 }
 
-/**
- * The persisted, revocable device roster.
- *
- * Revocation is a file edit: protocol v1 has no revoke method, so an operator
- * removes the row (or deletes the file) and restarts. The in-memory copy is
- * loaded once per process.
- *
- * One phone is one row. Pairing again replaces the credential on the row the
- * phone already has instead of adding a second one, and a table that still
- * carries duplicates is compacted when it is read.
- */
+// Revocation is a roster-file edit; pairing again rotates the credential on the existing device row.
 export class DeviceRoster {
   readonly #file: string
   readonly #now: () => number
@@ -289,32 +160,19 @@ export class DeviceRoster {
     this.#log = options.log ?? (() => undefined)
   }
 
-  /**
-   * Read the roster once. A missing file is an empty roster; an unreadable or
-   * malformed one is moved aside and reported, never silently zeroed.
-   * @returns when the in-memory roster reflects the file.
-   */
+  // Quarantine an unreadable roster so the next write cannot erase the failure evidence.
   load(): Promise<void> {
     this.#loaded ??= this.#read()
     return this.#loaded
   }
 
-  /** @returns every paired device, without the token hash. */
   devices(): readonly DeviceRecord[] {
     return [...this.#devices.values()].map(({ tokenHash: _ignored, ...record }) => record)
   }
 
-  /**
-   * Resolve a bearer token to its device.
-   * @returns the device, or undefined when the token is unknown.
-   */
   authenticate(token: string): DeviceRecord | undefined {
     if (token === '') return undefined
-    // The frozen design asks for a fixed-length comparison on the token path. A
-    // Map lookup would compare the stored hash with the map's own early-exit
-    // equality, so every row is compared instead — including after a match, so
-    // the number of rows examined does not depend on which one matched. The
-    // roster is a handful of phones, so the scan costs nothing.
+    // Compare every stored hash in constant time so the scan does not reveal which row matched.
     const presented = tokenHash(token)
     let matched: StoredDevice | undefined
     for (const row of this.#devices.values()) {
@@ -325,18 +183,11 @@ export class DeviceRoster {
     return record
   }
 
-  /**
-   * Admit one device for a public key it has already proven possession of.
-   * @param pubKey - base64url SPKI of the device's P-256 key.
-   * @returns the enrollment, or undefined when the key is not an acceptable P-256 SPKI.
-   */
   async enroll(pubKey: string): Promise<EnrollmentResult | undefined> {
     if (!isP256Spki(pubKey)) return undefined
     const fingerprint = fingerprintOfSpki(pubKey)
     if (fingerprint === undefined) return undefined
-    // Pairing again is a new credential for a phone that is already here, not a
-    // second phone: the same public key is the same fingerprint, so the rows it
-    // already owns are settled first, the newest one kept and the rest dropped.
+    // Re-pairing rotates the credential for the same public key instead of creating a second device.
     const sameDevice = [...this.#devices.values()].filter(row => row.fingerprint === fingerprint)
     for (const row of sameDevice) this.#devices.delete(row.tokenHash)
     const survivor = survivorOf(sameDevice)
@@ -349,16 +200,16 @@ export class DeviceRoster {
       await this.#persist()
       return { deviceId, deviceToken: token }
     }
-    // The row keeps its id, its creation time and its registration; only the
-    // credential moves. The old map key went with the old token, so the token
-    // this phone was issued before the pairing no longer authenticates it.
+
+
+
     const { tokenHash: _retired, ...kept } = survivor
     this.#devices.set(hash, { ...kept, lastSeenAt: now, tokenHash: hash })
     await this.#persist()
     return { deviceId: kept.deviceId, deviceToken: token }
   }
 
-  /** Record that a device just reconnected; the file is refreshed at most once per call. */
+
   async touch(deviceId: string): Promise<void> {
     let touched: StoredDevice | undefined
     for (const row of this.#devices.values()) {
@@ -370,17 +221,17 @@ export class DeviceRoster {
     if (touched !== undefined) await this.#persist()
   }
 
-  /**
-   * Record this device's APNs registration, replacing any it had.
-   *
-   * Registering twice is what a token rotation looks like from here, so this is
-   * a plain overwrite rather than a merge: the newest complete registration is
-   * the only one worth sending to, and a half-merged pair of rows would send to
-   * a token the phone already retired.
-   * @param deviceId - the device that just registered.
-   * @param registration - what it registered.
-   * @returns false when no such device is paired.
-   */
+  // Replace the registration wholesale so token rotation cannot leave a retired token reachable.
+
+
+
+
+
+
+
+
+
+
   async registerPush(deviceId: string, registration: PushRegistration): Promise<boolean> {
     for (const [hash, row] of this.#devices) {
       if (row.deviceId !== deviceId) continue
@@ -391,21 +242,21 @@ export class DeviceRoster {
     return false
   }
 
-  /**
-   * Record the relay grant one device just handed over (schema 4).
-   *
-   * A grant the phone resends replaces the one on the row: the account service
-   * reissues them periodically, and the newest text is the one the second meeting
-   * point will verify against the current plan. Nothing else on the row moves, so a
-   * grant that arrives between two reconnects cannot disturb a push registration.
-   * @param deviceId - the device that sent `relay.grant`.
-   * @param grant - the grant text as the account service issued it.
-   * @returns false when no such device is paired.
-   */
+
+
+
+
+
+
+
+
+
+
+
   async setRelayGrant(deviceId: string, grant: string): Promise<boolean> {
-    // Epoch seconds, not milliseconds: the block crosses to the phone as the
-    // protocol's own timestamps do, and a reader comparing it with a claim time
-    // would otherwise disagree by three orders of magnitude.
+    // Store epoch seconds to match the protocol's other timestamps.
+
+
     const receivedAt = Math.floor(this.#now() / 1000)
     for (const [hash, row] of this.#devices) {
       if (row.deviceId !== deviceId) continue
@@ -416,17 +267,17 @@ export class DeviceRoster {
     return false
   }
 
-  /**
-   * @returns the relay grant this bridge claims with, or undefined when no row
-   * holds one.
-   *
-   * The newest one wins, because one host holds one lease at the second meeting
-   * point and the phone that most recently handed a grant over is the one whose
-   * subscription is being claimed. A pairing with several phones of mixed tiers is
-   * then the accepted asymmetry the design names: the host is admitted while at
-   * least one paired phone holds a tier that is, and the free-tier phone simply
-   * keeps using the market edge.
-   */
+
+
+
+
+
+
+
+
+
+
+
   relayGrant(): RelayGrant | undefined {
     let newest: RelayGrant | undefined
     for (const row of this.#devices.values()) {
@@ -437,18 +288,18 @@ export class DeviceRoster {
     return newest
   }
 
-  /**
-   * Forget one Live Activity token the phone no longer holds.
-   *
-   * APNs answers 410 (or 400 `BadDeviceToken`) for the token of a card the app
-   * already ended, and such a token never works again: the next card arrives as a
-   * new activity with a new token through `push.register`, which is a complete
-   * replacement of this set. Dropping it here is therefore the whole recovery —
-   * retrying would only repeat the same refusal (§29 token lifecycle).
-   * @param activityId - the card the token belonged to.
-   * @param token - the token APNs refused.
-   * @returns whether any row changed.
-   */
+  // APNs permanently rejects an ended card's token; drop it instead of retrying.
+
+
+
+
+
+
+
+
+
+
+
   async removeLiveActivityToken(activityId: string, token: string): Promise<boolean> {
     for (const [hash, row] of this.#devices) {
       const registration = row.push
@@ -464,25 +315,25 @@ export class DeviceRoster {
     return false
   }
 
-  /**
-   * Forget one device's notification registration for a token APNs will never
-   * accept again.
-   *
-   * A dead alert token is the whole app install's refusal: the phone was restored,
-   * reinstalled, or the token belongs to another environment or bundle, so the
-   * Live Activity tokens that same install registered are dead by the same fact
-   * and go with it. The next `push.register` — which a live app performs on launch
-   * — writes a complete new block. The device itself stays paired: revoking a
-   * phone is a roster edit, never something a push refusal may do.
-   * @param deviceToken - the token APNs refused.
-   * @returns whether any row changed.
-   */
+  // A rejected install token invalidates its Live Activity tokens, but a push failure must not revoke the pairing.
+
+
+
+
+
+
+
+
+
+
+
+
   async removePush(deviceToken: string): Promise<boolean> {
     for (const [hash, row] of this.#devices) {
       const registration = row.push
       if (registration === undefined || registration.deviceToken !== deviceToken) continue
-      // Only the push block goes: a dead APNs token says nothing about the relay
-      // grant the same phone handed over, which rides its own block on this row.
+      // Keep the relay grant when retiring a dead APNs registration.
+
       const { push: _dropped, ...rest } = row
       this.#devices.set(hash, rest)
       await this.#persist()
@@ -491,7 +342,7 @@ export class DeviceRoster {
     return false
   }
 
-  /** @returns every paired device that registered for notifications. */
+
   pushTargets(): readonly PushTargetView[] {
     const targets: PushTargetView[] = []
     for (const row of this.#devices.values()) {
@@ -501,30 +352,30 @@ export class DeviceRoster {
     return targets
   }
 
-  /**
-   * @returns every paired device that holds a relay token.
-   *
-   * The relay path's own reachability question: a row that registered an APNs
-   * token before the relay existed is a phone this machine cannot notify without a
-   * local key, so counting {@link pushTargets} there would claim a delivery that
-   * has no route at all.
-   */
+  // Relay delivery requires a relay token; an APNs token alone has no route through the relay.
+
+
+
+
+
+
+
   relayTargets(): readonly PushTargetView[] {
     return this.pushTargets().filter(({ push }) => push.relayToken !== undefined)
   }
 
-  /**
-   * Collapse what earlier enrollments left behind, in memory.
-   *
-   * Two rules, both saying one phone is one row. Rows are collapsed to one per
-   * fingerprint first, because a table written before `enroll` reused a row
-   * carries a row per pairing. Then an APNs token is kept on the row that
-   * registered it last: a token belongs to the app install, so every other row
-   * holding it is the same phone and would be a second delivery of the same
-   * event. A row that loses its registration keeps its identity and simply asks
-   * for no notification, exactly as {@link removePush} leaves it.
-   * @returns how many rows and registrations this pass retired.
-   */
+  // Collapse duplicate fingerprints and duplicate APNs tokens so one phone cannot receive duplicate events.
+
+
+
+
+
+
+
+
+
+
+
   #compact(): { readonly rows: number; readonly registrations: number } {
     const phones = new Map<string, StoredDevice[]>()
     for (const row of this.#devices.values()) {
@@ -542,10 +393,10 @@ export class DeviceRoster {
         this.#devices.delete(row.tokenHash)
         rows += 1
       }
-      // A survivor that never registered takes the newest registration one of
-      // its dropped rows carried: same phone, same install, same tokens. The
-      // relay grant follows the same rule for the same reason — collapsing rows
-      // must not withdraw an admission the phone already handed over.
+      // Preserve the newest registration and grant when collapsing rows for one phone.
+
+
+
       let newest: PushRegistration | undefined
       let newestGrant: RelayGrant | undefined
       for (const row of held) {
@@ -582,11 +433,11 @@ export class DeviceRoster {
     return { rows, registrations }
   }
 
-  /**
-   * Drop one row's registration and keep its identity.
-   * @param hash - the map key of the row holding it.
-   * @returns whether the row carried a registration to drop.
-   */
+
+
+
+
+
   #retirePush(hash: string): boolean {
     const row = this.#devices.get(hash)
     if (row === undefined || row.push === undefined) return false
@@ -618,16 +469,16 @@ export class DeviceRoster {
     }
     const declared = (parsed as { version?: unknown }).version
     if (typeof declared === 'number' && declared !== ROSTER_VERSION) {
-      // Not an error and not a quarantine: the row table above already validated,
-      // so an older file is read as the roster it is and written back as the
-      // current schema on the next write.
+      // A validated older row table remains readable and is rewritten at the current schema on the next write.
+
+
       this.#log(`device roster ${this.#file} is schema ${declared}; reading it as ${ROSTER_VERSION}`)
     }
     for (const row of rows) {
-      // The raw block is re-read per row instead of trusted from the guard, so a
-      // row that carries an unreadable token keeps its identity and loses only
-      // its notification. The relay grant takes the same route: a block this
-      // reader cannot trust costs the row its admission, never its pairing.
+      // Re-read optional blocks so an unreadable notification or grant never costs the row its pairing.
+
+
+
       const { push: raw, relay: rawRelay, ...rest } = row as StoredDevice & {
         readonly push?: unknown
         readonly relay?: unknown
@@ -647,7 +498,7 @@ export class DeviceRoster {
     await this.#persist()
   }
 
-  /** Move a corrupt roster aside so the failure survives and the next write cannot erase it. */
+  // Move a corrupt roster aside so the next write cannot erase the failure evidence.
   async #quarantine(reason: string): Promise<void> {
     const target = `${this.#file}.corrupt-${this.#now()}`
     try {
@@ -658,12 +509,12 @@ export class DeviceRoster {
     }
   }
 
-  /**
-   * Write the roster atomically: same directory, 0600 from creation, flushed
-   * before the rename so a crash cannot leave a truncated file in place.
-   * Writes are serialized per roster so concurrent token retirement cannot race
-   * the replacement (Windows rejects overlapping renames).
-   */
+  // Serialize atomic 0600 writes because Windows rejects overlapping renames.
+
+
+
+
+
   async #persist(): Promise<void> {
     const pending = this.#writeQueue.then(() => this.#write())
     this.#writeQueue = pending.catch(() => undefined)
@@ -683,8 +534,8 @@ export class DeviceRoster {
       await handle.close()
     }
     await rename(temporary, this.#file)
-    // The mode is set at creation; the explicit chmod also covers a rename over
-    // a pre-existing file with wider permissions.
+    // chmod also covers a rename over a pre-existing file with wider permissions.
+
     await chmod(this.#file, 0o600)
   }
 }

@@ -1,11 +1,5 @@
 /**
- * The row itself: what it needs before it registers anything, and what a switch
- * takes away again.
- *
- * The first case drives a REAL cordis registry — the plugin is mounted as its own
- * fiber and the two services it injects arrive one at a time, late — because that
- * is the only way to prove a deployment without them keeps starting and gains the
- * provider the moment both are there.
+ * A real Cordis registry proves late service arrival mounts the provider without breaking boot.
  */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,25 +18,16 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** Let cordis fiber transitions settle. */
 async function settle(turns = 24): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()
 }
 
-/** What one mount of the provider left behind, as the fake board saw it. */
 interface MountRecord {
-  /** Extensions the board admitted, in order. */
   admitted: TaskBoardExtension[]
-  /** Tool names the provider registered and has not released. */
   tools: string[]
-  /** How many times a provider was released. */
   released: number
 }
 
-/**
- * A board service face that admits providers and records what they register.
- * @returns the face and its record.
- */
 function fakeBoardFace(): { face: Record<string, unknown>; record: MountRecord } {
   const record: MountRecord = { admitted: [], tools: [], released: 0 }
   const face = {
@@ -85,7 +70,6 @@ function fakeBoardFace(): { face: Record<string, unknown>; record: MountRecord }
   return { face, record }
 }
 
-/** A settings surface a spec can write to. */
 function fakeSettingsFace(): { face: Record<string, unknown>; writes: unknown[] } {
   const writes: unknown[] = []
   return {
@@ -116,34 +100,27 @@ describe('the extension row', () => {
     root.provide('taskBoard', board.face as never)
     await settle()
 
-    // Then the row still registers nothing: it needs both
     expect(board.record.admitted).toEqual([])
     expect(board.record.tools).toEqual([])
 
-    // When the second appears
     const sshProvision = root.plugin((scoped: Context) => { scoped.provide('dshSsh', ssh.service as never) })
     cleanups.push(() => { void sshProvision.dispose() })
     await settle()
 
-    // Then the provider is admitted and its four tools are there
     expect(board.record.admitted).toHaveLength(1)
     expect(board.record.tools).toEqual([...SSH_TOOL_NAMES])
 
-    // When that service is withdrawn
     await sshProvision.dispose()
     await settle()
 
-    // Then the provider released everything it held
     expect(board.record.released).toBe(1)
     expect(board.record.tools).toEqual([])
 
-    // When it comes back
     const next = createScriptedSsh()
     const back = root.plugin((scoped: Context) => { scoped.provide('dshSsh', next.service as never) })
     cleanups.push(() => { void back.dispose() })
     await settle()
 
-    // Then the provider was admitted again against the new face
     expect(board.record.admitted).toHaveLength(2)
     expect(board.record.tools).toEqual([...SSH_TOOL_NAMES])
   })
@@ -168,16 +145,13 @@ describe('the extension row', () => {
     expect(refused.code).toBe('settings-unavailable')
     expect(board.record.tools).toEqual([...SSH_TOOL_NAMES])
 
-    // When the surface appears
     const settings = fakeSettingsFace()
     root.provide('settings', settings.face as never)
     await settle()
     const saved = await admitted?.handleAction?.({ extensionId: 'ssh', action: 'setup-save', payload: { perHostCap: 3 } }) as { ok: boolean }
 
-    // Then the same write lands, through the one write path
     expect(saved.ok).toBe(true)
     expect(settings.writes).toEqual([{ ns: 'ui-task-board-ssh', ops: [{ op: 'set', path: ['perHostCap'], value: 3 }] }])
-    /** The writer is the only thing that reaches the surface. */
     expect(new SshSettingsWriter(() => undefined).available()).toBe(false)
   })
 })
@@ -185,7 +159,6 @@ describe('the extension row', () => {
 describe('the four tools', () => {
   it('operator switching the extension off loses its tools, its interception and its polling, and switching it back rebuilds them', async () => {
     // Given a host serving both services, mounted as its own fiber, and a switch
-    // that is on
     const root = new Context()
     const board = fakeBoardFace()
     const ssh = createScriptedSsh()
@@ -200,24 +173,19 @@ describe('the four tools', () => {
     expect([...board.record.tools].sort()).toEqual([...SSH_TOOL_NAMES].sort())
 
     // When the operator switches this extension off — one volatile settings
-    // write, and nothing else
     config.enabled = false
     fiber.ctx.emit('loader/volatile-update', [[]])
     await settle()
 
     // Then the provider was released with everything it registered: its four
-    // tools, its launch handler and its engine (which takes the poll timer with
-    // it, so no host is asked about any run again)
     expect(board.record.released).toBe(1)
     expect(board.record.tools).toEqual([])
     expect(ssh.calls).toEqual([])
 
-    // When it is switched back on
     config.enabled = true
     fiber.ctx.emit('loader/volatile-update', [[]])
     await settle()
 
-    // Then the provider is admitted again and its four tools are back
     expect(board.record.admitted).toHaveLength(2)
     expect([...board.record.tools].sort()).toEqual([...SSH_TOOL_NAMES].sort())
   })
@@ -268,10 +236,8 @@ describe('the four tools', () => {
     // Then the tools are released with it
     expect([...registry.names]).toEqual([])
 
-    // When the board comes back
     board.board.setConfiguration(true, false)
 
-    // Then the tools are registered again
     expect([...registry.names].sort()).toEqual([...SSH_TOOL_NAMES].sort())
   })
 
@@ -295,7 +261,6 @@ describe('the four tools', () => {
     for (const secret of ['hunter2-secret', 'keypassphrase-secret', 'bastion-secret', 'id_ed25519']) {
       expect(text).not.toContain(secret)
     }
-    // And the summary the board publishes carries none of them either
     expect(JSON.stringify(mounted.published())).not.toContain('hunter2-secret')
   })
 

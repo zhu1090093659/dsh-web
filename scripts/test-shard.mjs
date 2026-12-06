@@ -47,7 +47,6 @@ export const PACKAGE_WEIGHTS = Object.freeze({
   'packages/dsh-i18n': 2,
 })
 
-/** Weight of a package missing from PACKAGE_WEIGHTS: the table's median. */
 export const DEFAULT_WEIGHT_SECONDS = 5
 
 /**
@@ -61,7 +60,6 @@ const DEFAULT_CONCURRENCY = 2
 
 const DEFAULT_SHARD_TOTAL = 4
 
-/** How much of a failed package's captured output is echoed (the tail carries the failure). */
 const FAILED_OUTPUT_TAIL_LINES = 200
 
 const USAGE = 'usage: node scripts/test-shard.mjs <shard> <total> [--dry-run] [--concurrency <n>]'

@@ -1,10 +1,3 @@
-/**
- * Edit-task modal: title + description + the prompt the next execution will
- * send, pre-filled from the task. Shown only for tasks that have never
- * started executing (the detail view gates on canEditTaskContent); the Host
- * still re-checks at submit, so a task that started running while the modal
- * was open fails closed and the error surfaces here.
- */
 import { useState } from 'react'
 import type { BoardController } from '../../core/controller.ts'
 import { collectKnownTags, type TaskRecord, type TaskTag } from '../../core/tasks.ts'
@@ -15,14 +8,11 @@ import { dedupeAttachments, type TaskAttachment } from '../../core/attachment.ts
 import type { OverlayPhase } from './overlay.tsx'
 import css from '../board.module.css'
 
-/** Edit-task form overlay. */
 export function EditTaskModal({ controller, task, onClose, phase }: { controller: BoardController; task: TaskRecord; onClose: () => void; phase?: OverlayPhase }) {
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description)
   const [prompt, setPrompt] = useState(task.prompt)
   const [tags, setTags] = useState<TaskTag[]>(task.tags ?? [])
-  // The card's attachments: the stored ones the user kept, plus the files
-  // staged locally. A staged file is uploaded when the card is SAVED.
   const [attachments, setAttachments] = useState<AttachmentSelection>({
     persisted: task.attachments ?? [],
     staged: [],
@@ -37,14 +27,7 @@ export function EditTaskModal({ controller, task, onClose, phase }: { controller
       return
     }
     setPending(true)
-    // The Host confirms the mutation (and its fail-closed checks); only a
-    // confirmed save closes the modal.
-    // Labels ride the same patch as the content fields. A task that never
-    // carried one is not sent a clearing null: the wire stays minimal, and the
-    // no-tags path keeps producing exactly the patch it produced before.
     const tagList = cleanTags(tags)
-    // The staged files are uploaded when the card is saved, never when they
-    // are picked: an abandoned edit leaves no stored object behind.
     const uploaded: TaskAttachment[] = []
     for (const staged of attachments.staged) {
       setAttachments(current => markStaged(current, staged.id, { pending: true, error: undefined }))
@@ -73,8 +56,6 @@ export function EditTaskModal({ controller, task, onClose, phase }: { controller
       description,
       prompt,
       ...(tagList.length > 0 ? { tags: tagList } : (task.tags === undefined ? {} : { tags: null })),
-      // An array REPLACES the stored set; an explicit null clears it. A card
-      // whose set did not change sends nothing at all.
       ...(unchanged
         ? {}
         : (carried.length > 0 ? { attachments: carried } : { attachments: null })),
@@ -124,9 +105,6 @@ export function EditTaskModal({ controller, task, onClose, phase }: { controller
   )
 }
 
-/**
- * Mark one staged attachment row: the upload state and the failure reason.
- */
 function markStaged(
   selection: AttachmentSelection,
   id: string,
@@ -138,7 +116,6 @@ function markStaged(
   }
 }
 
-/** Edit-tags modal: edit labels only, shown for tasks after first execution. */
 export function EditTagsModal({ controller, task, onClose, phase }: { controller: BoardController; task: TaskRecord; onClose: () => void; phase?: OverlayPhase }) {
   const [tags, setTags] = useState<TaskTag[]>(task.tags ?? [])
   const [error, setError] = useState<string | undefined>(undefined)

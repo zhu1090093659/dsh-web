@@ -1,6 +1,4 @@
-/* dsh-usage settings section: quiet cards on the host surface tokens, no
-   framework style imports. Neutral grays follow the GUI text color so the
-   section reads on light and dark themes alike. */
+
 
 .section {
   container-name: usage-section;
@@ -62,16 +60,14 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 45%, transparent);
 }
 
-/* The page card (PluginSettingsCard) sits in a bare list, as on the sibling
-   Web Extensions pages. */
+
 .sectionList {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* The statistics tabs ride the family's segmented track
-   (settings-card.module.css), spread across the card. */
+
 .tabs {
   display: flex;
   align-self: stretch;
@@ -83,8 +79,7 @@
   text-align: center;
 }
 
-/* The display rows close the card body under a quiet heading, above the
-   hairline the rows draw between themselves. */
+
 .settingsGroup {
   display: flex;
   flex-direction: column;
@@ -115,8 +110,7 @@
   opacity: 0.6;
 }
 
-/* Day picker: a label plus the native select, sized to the card and
-   inheriting the section's currentColor chrome. */
+
 .dayPicker {
   display: flex;
   align-items: center;
@@ -144,15 +138,7 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 45%, transparent);
 }
 
-/* A native select paints its option list itself: it does NOT inherit the
-   control's background, so an unset option background falls back to the
-   browser's own (light) list surface while the option text still inherits the
-   section's light text color — light text on a light list, unreadable on a
-   dark skin. The day picker therefore gives its option list one explicit
-   surface/label pair, read from the tokens the
-   platform and the skins ship (a skin that omits the surface token falls back
-   to the platform's, a host with no theme layer to Canvas). Text and
-   background always travel together, per theme half. */
+
 .daySelect option {
   background-color: var(--dsw-alias-bg-multi-select, Canvas);
   color: var(--dsw-alias-label-primary, CanvasText);
@@ -189,8 +175,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* A long per-day figure (tokens · calls · cost) drops to its own line in a
-     narrow panel instead of running into the provider name. */
+
   flex-wrap: wrap;
   gap: 12px;
   padding: 6px 0;
@@ -231,8 +216,7 @@
   flex: none;
 }
 
-/* 近 30 天提供方/模型条形图：provider 行主导（条宽按窗口内最大 provider
-   归一），模型子行缩进细条（行内归一）。 */
+
 .chart {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -344,7 +328,7 @@
   opacity: 0.6;
 }
 
-/* Token 银行：票面 canvas 按容器宽度缩放；按钮行沿用 ghost 按钮样式。 */
+
 .voucherPreview canvas {
   display: block;
   width: 100%;
@@ -422,20 +406,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------------------------------------------------------------------------
-   Sidebar foot card: the compact usage glance the mount seats as the shell
-   foot area's last child, directly below the Settings row. The chrome is an
-   outer div; the content is one transparent main button (the whole card opens
-   the usage settings section) with a sibling corner chevron toggling the
-   collapsed strip — sibling buttons, since nesting buttons is invalid HTML.
-   Quiet card on the same currentColor mixes as the section cards; hidden in
-   the 56px rail (the frame carries data-sidebar-collapsed).
-   --------------------------------------------------------------------------- */
 
-/* Seated above the Settings row as a native sidebar row: the shell's row
-   radius and hover fill, with none of the card chrome that made it read as a
-   pill pasted onto the foot. Only the expanded body keeps a faint surface to
-   hold its four lines together; the collapsed strip is a plain 36px row. */
+
+
 .footCard {
   position: relative;
   box-sizing: border-box;
@@ -538,7 +511,7 @@
   flex: none;
 }
 
-/* The headline value leaves room for the corner toggle. */
+
 .footValue {
   margin-right: 18px;
   font-size: 15px;
@@ -562,7 +535,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Collapsed strip: tighter chrome, one horizontal line, room for the toggle. */
+
 .footCardCollapsed .footMain {
   min-height: 36px;
   padding: 7px 8px;
@@ -609,11 +582,7 @@
   display: none;
 }
 
-/* ---------------------------------------------------------------------------
-   DeepSeek pricing clock: red while the peak window bills double, green while
-   off-peak bills half. The period word rides with the dot, so colour is never
-   the only signal, and the priced sentence lives in the title attribute.
-   --------------------------------------------------------------------------- */
+
 
 .peakBadge,
 .peakLine {
@@ -651,8 +620,7 @@
   background: currentColor;
 }
 
-/* Expanded foot card: its own line at full opacity (the meta line below is
-   dimmed) so the red/green reads on every skin. */
+
 .footPeak {
   display: flex;
   align-items: center;

@@ -1,26 +1,17 @@
-/**
- * Session island activity source for `dsh-ssh`.
- *
- * Reports live SSH terminal connections (`connecting` / `connected`) and active
- * local port-forward tunnels (`connecting` / `forwarding`) held by
- * {@link PanelController} to the official `sessionActivities` service, with a
- * matching 16px glyph registered into `conversation.session.panel.activity.icon`.
- * Reads solely from the controller store so observing a Session triggers zero
- * background polling.
- */
+/** Report controller-held terminal and tunnel activity without background polling. */
 import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { TunnelInfo } from '../protocol.ts'
 import type { PanelController, TerminalTabRecord } from './panel/controller.ts'
 import { tt } from './panel/helpers.ts'
 
-/** Stable source id shared with `conversation.session.panel.activity.icon`. */
+/** Stable id shared by the activity source and its island icon. */
 export const SSH_ACTIVITY_ID = 'dsh-ssh'
 
-/** Official `SessionActivityStatus` subset reported to `sessionActivities`. */
+
 export type SshActivityStatus = 'queued' | 'running' | 'stopping' | 'done' | 'failed' | 'inactive'
 
-/** One reported activity unit matching `@deepseek-ai/dsh-client-ui-session-panel`. */
+
 export interface SshSessionActivity {
   readonly id: string
   readonly status: SshActivityStatus
@@ -54,9 +45,9 @@ function sameActivities(
     && left.every((item, index) => item.id === right[index]?.id && item.status === right[index]?.status)
 }
 
-/**
- * Derive active SSH connection activities from live terminal tabs and tunnels.
- */
+
+
+
 export function sshActivitiesFrom(
   tabs: readonly TerminalTabRecord[],
   tunnels: readonly TunnelInfo[],
@@ -75,7 +66,7 @@ export function sshActivitiesFrom(
   return activities.length === 0 ? EMPTY_ACTIVITIES : activities
 }
 
-/** 16px SSH terminal glyph rendered in the Session island header toggle. */
+
 export function SshActivityIcon(): ReactNode {
   return createElement(
     'svg',
@@ -96,10 +87,7 @@ export function SshActivityIcon(): ReactNode {
   )
 }
 
-/**
- * Register the optional `sessionActivities` source and matching island icon.
- * Returns a disposer releasing both registrations.
- */
+/** Register the optional activity source and icon; the disposer releases both. */
 export function registerSshSessionActivity(
   ctx: ClientContext,
   controller: Pick<PanelController, 'getSnapshot' | 'getActiveTunnels' | 'subscribe'>,

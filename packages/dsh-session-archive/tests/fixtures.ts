@@ -1,9 +1,3 @@
-/**
- * Shared fixture for host-side tests: a fake DSH home (sessions dirs,
- * projcache) plus duck-typed faces for the session feed, workspace registry
- * (with real durable-state semantics), and the live session store.
- * @module tests/fixtures.ts
- */
 
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -39,7 +33,6 @@ export interface FakeHost {
   feedItems: FeedItem[]
   liveIds: string[]
   persistedIds: string[]
-  /** Sessions whose `inspect` should fail (unreadable preview). */
   brokenIds: string[]
   registry: {
     state: FakeRegistryState
@@ -116,8 +109,6 @@ export function createFakeHost(options: {
       if (!known(id)) throw new Error(`WorkspaceUnknownSessionError: ${id}`)
       if (!state.archivedSessionIds.includes(id)) state.archivedSessionIds = [...state.archivedSessionIds, id]
     },
-    // The 0.1.6 cohort added this public verb; it is idempotent for an id that
-    // is not archived, exactly like the host implementation.
     async unarchiveSession(id: string): Promise<void> {
       state.archivedSessionIds = state.archivedSessionIds.filter((entry) => entry !== id)
     },
@@ -147,7 +138,6 @@ export function createFakeHost(options: {
   return host
 }
 
-/** Write a projcache index file with the given session entries. */
 export function writeProjcache(home: string, sessions: Record<string, { title?: string; createdAt?: number; cwd?: string }>): void {
   const payload = {
     unit: { name: 'session_projcache', version: 3 },
@@ -169,7 +159,6 @@ export function writeProjcache(home: string, sessions: Record<string, { title?: 
   writeFileSync(join(home, 'storages', 'session_projcache.json'), JSON.stringify(payload))
 }
 
-/** Write one per-session projection-cache file (version 4 record shape). */
 export function writeProjcacheSessionFile(home: string, id: string, entry: { title?: string; createdAt?: number; cwd?: string }): void {
   const dir = join(home, 'storages', 'session_projcache', 'sessions')
   mkdirSync(dir, { recursive: true })
@@ -186,9 +175,6 @@ export function writeProjcacheSessionFile(home: string, id: string, entry: { tit
   writeFileSync(join(dir, `${id}.json`), JSON.stringify(payload))
 }
 
-/** The fake host context the ArchiveService reads through ctx.get(...) and
- * direct property access (`ctx.workspaceRegistry`). Service faces are stable
- * objects, so callers can monkey-patch methods between get() calls. */
 export function fakeContext(host: FakeHost): unknown {
   const sessionController = {
     async list() {

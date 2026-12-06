@@ -4,7 +4,6 @@ import { isLoopbackAddress, isLoopbackHost, loopbackDenialOf } from '../src/core
 import { PairingService } from '../src/core/pairing.ts'
 import { makePairTokenHandler, makePairTokenRoute } from '../src/host/routes.ts'
 
-/** A response that records what the handler wrote. */
 class RecordingResponse {
   status = 0
   headers: Record<string, unknown> = {}
@@ -25,7 +24,6 @@ class RecordingResponse {
   }
 }
 
-/** A request whose socket address and Host header the test chooses. */
 function fakeRequest(options: { remoteAddress?: string; host?: string; method?: string }): IncomingMessage {
   return {
     socket: { remoteAddress: options.remoteAddress },
@@ -35,10 +33,8 @@ function fakeRequest(options: { remoteAddress?: string; host?: string; method?: 
 }
 
 /**
- * Call the handler once and report what it wrote.
- *
- * The origin seam defaults to "this machine knows nothing", so the assertions
- * never depend on the environment or the live face of the machine running the suite.
+ * The origin seam defaults to "unknown" so assertions do not depend on the
+ * suite machine.
  */
 function callHandler(
   request: IncomingMessage,
@@ -80,7 +76,6 @@ describe('bootstrap token endpoint', () => {
       pairingUrl: string
     }
     // Then the phone-facing code names that origin and carries the same token,
-    // while the machine-local link keeps its loopback Host
     expect(response.status).toBe(200)
     expect(body.origin).toBe('wss://abc123.dsh-market.com')
     expect(body.originSource).toBe('realtime')
@@ -161,7 +156,6 @@ describe('bootstrap token endpoint', () => {
   })
 })
 
-/** A loopback request naming this machine, the only shape the route admits. */
 function loopbackRequest(): IncomingMessage {
   return {
     socket: { remoteAddress: '127.0.0.1' },
@@ -190,7 +184,6 @@ describe('the token response carries the address the route now reads', () => {
     expect(asked).toBe(1)
     expect(body.origin).toBe('https://edge.example.com')
     expect(body.originSource).toBe('realtime')
-    // And the one-scan link is built on it, with the socket scheme the dial needs
     expect(body.pairingUrl).toBe('wss://edge.example.com/ios/v1?token=' + body.token)
   })
 
@@ -204,8 +197,6 @@ describe('the token response carries the address the route now reads', () => {
     })(loopbackRequest(), response.asServerResponse())
     // When the loopback request is answered
     // Then the link a phone dials names the same host the same answer reported,
-    // with the socket scheme instead of the origin's own plain-HTTP one, so a LAN
-    // origin still hands the client something it can open a socket to
     const body = JSON.parse(response.body) as { token: string; url: string; origin: string; originSource: string; pairingUrl: string }
     expect(body.origin).toBe('http://192.168.1.5:3080')
     expect(body.pairingUrl).toBe('ws://192.168.1.5:3080/ios/v1?token=' + body.token)
@@ -227,7 +218,6 @@ describe('the line the route writes to the host log', () => {
     // When the handler answers
     const body = JSON.parse(response.body) as { token: string; pairingUrl?: string }
     // Then the machine-local link is logged, the durable public hostname is not,
-    // and the phone-facing link is never written a second time
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('pair a device with ws://127.0.0.1:3000/ios/v1?token=')
     expect(lines[0]).toContain('(phone: public)')
@@ -254,7 +244,6 @@ describe('the line the route writes to the host log', () => {
 
   it('operator pastes the log of a host whose configured base is a private address', () => {
     // Given a configured base the host called public while the address itself is
-    // a private literal
     const lines: string[] = []
     const response = new RecordingResponse()
     makePairTokenHandler({
@@ -264,7 +253,6 @@ describe('the line the route writes to the host log', () => {
     })(loopbackRequest(), response.asServerResponse())
     // When the handler answers
     // Then the log names the same kind the panel states for that configuration,
-    // and still no address
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('(phone: lan)')
     expect(lines[0]).not.toContain('192.168.1.5')
@@ -282,7 +270,6 @@ describe('the line the route writes to the host log', () => {
     // When the handler answers
     const body = JSON.parse(response.body) as { token: string }
     // Then the log is the machine-local link and nothing else: no suffix means no
-    // address was located, and the phone-facing link was never written
     expect(lines).toHaveLength(1)
     expect(lines[0]).toBe('pair a device with ws://127.0.0.1:3000/ios/v1?token=' + body.token)
     expect(lines[0]).not.toContain('(phone:')
@@ -298,6 +285,7 @@ describe('the line the route writes to the host log', () => {
     // When checking the route's declared webServer auth policy
     const auth = (route as { readonly auth?: string }).auth
 
+    // The route is anonymous to the host because it enforces its own loopback-and-Host fence.
     // Then the route opts into anonymous access because it enforces its own loopback-and-Host fence
     expect(auth).toBe('anonymous')
   })

@@ -1,9 +1,3 @@
-/**
- * Unit tests for the extracted engine modules (connection-pool, pty, sftp,
- * tunnel, cluster), exercised through mock/stand-in engine objects so no
- * real SSH server is needed here. The full end-to-end behaviour stays
- * covered by tests/engine.test.ts against the embedded ssh2 server.
- */
 
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,7 +23,6 @@ function fakeRecord(client: Client, overrides: Partial<PoolRecord> = {}): PoolRe
   return { client, hops: [], idleAt: 0, pinned: false, broken: false, inFlight: 0, ...overrides }
 }
 
-/** A bare PoolEngine whose store.list() is controlled by the caller. */
 function fakeEngine(entries: unknown[] = []): PoolEngine {
   return {
     store: { list: () => entries, find: () => undefined } as unknown as HostStore,
@@ -39,7 +32,6 @@ function fakeEngine(entries: unknown[] = []): PoolEngine {
   }
 }
 
-/** PoolEngine widened to the tunnel registry surface. */
 function fakeTunnelEngine(entries: unknown[] = []): TunnelEngine {
   return {
     ...fakeEngine(entries),
@@ -54,7 +46,6 @@ describe('connection-pool', () => {
     appendOutput(target, Buffer.from('hello'), 3)
     expect(target.text).toBe('hel…[output truncated]')
     expect(target.truncated).toBe(true)
-    // Already truncated: a later chunk is ignored.
     appendOutput(target, Buffer.from('world'), 3)
     expect(target.text).toBe('hel…[output truncated]')
   })
@@ -103,7 +94,6 @@ describe('connection-pool', () => {
     expect(target.end).toHaveBeenCalledTimes(1)
     expect(hop.end).toHaveBeenCalledTimes(1)
     expect(engine.pool.has('a')).toBe(false)
-    // A stale record that is no longer the current one must not touch it.
     const fresh = fakeClient()
     engine.pool.set('b', fakeRecord(fresh.client))
     const ghost = fakeRecord(fresh.client)

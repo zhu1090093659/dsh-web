@@ -1,8 +1,3 @@
-/**
- * Controller archive behavior: every non-running task can be archived,
- * restore brings them back, the archive view toggles, and leaving the view
- * with an archived selection closes the selection.
- */
 import { describe, expect, it } from 'vitest'
 import { BoardController, type ControllerDeps } from '../src/core/controller.ts'
 import { InMemoryTaskStore } from '../src/core/store.ts'
@@ -47,8 +42,6 @@ describe('BoardController archive', () => {
     const { controller, store } = makeController([done, failed, todo, running])
     expect(controller.archiveTask('done')).toBe(true)
     expect(controller.archiveTask('failed')).toBe(true)
-    // A scheduled task returns to todo after every run, so the duplicate flow
-    // must be able to archive it (issue #1447).
     expect(controller.archiveTask('todo')).toBe(true)
     expect(controller.archiveTask('running')).toBe(false)
     const persisted = store.load()

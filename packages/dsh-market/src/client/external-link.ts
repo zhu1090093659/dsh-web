@@ -1,37 +1,16 @@
-/**
- * External-link opener for the Workshop card, with the official right-sidebar
- * browser as the first seat.
- *
- * alpha.2 registers a `browser` tab type in the right sidebar and the official
- * chat routes an external link there through `sidebarRight.openTab`, falling
- * back to a new browser tab when the type is absent. The store card's market,
- * preview and repository links use the same probe, read through the structural
- * slices below so this package needs no sidebar SDK dependency (the browser
- * half may only type-import official packages).
- *
- * @module @linxin666/dsh-client-ui-market/client/external-link
- */
 
-/** The tab kind the official sidebar browser registers. */
 export const BROWSER_TAB_KIND = 'browser'
 
-/** Structural slice of the right sidebar's tab-type registry. */
 export interface TabTypeRegistry {
-  /** The registration for one tab kind, or undefined when unclaimed. */
   get(kind: string): unknown
 }
 
-/** Structural slice of the right sidebar navigation face. */
 export interface SidebarRightSeat {
-  /** Open one registered tab kind in the right sidebar. */
   openTab(kind: string, options: { params: { url: string } }): void
 }
 
-/** The client-context slice the opener reads. */
 export interface ExternalLinkContext {
-  /** Service lookup; a context that refuses it is treated as "no sidebar". */
   get?(name: string): unknown
-  /** Right-sidebar navigation, absent on shells without it. */
   sidebarRight?: SidebarRightSeat
 }
 
@@ -55,7 +34,6 @@ export function createExternalLinkOpener(
     try {
       registry = ctx.get?.('sidebarRightTabs') as TabTypeRegistry | undefined
     } catch {
-      // A context that refuses the lookup: treat the sidebar as absent.
       registry = undefined
     }
     let declared = false

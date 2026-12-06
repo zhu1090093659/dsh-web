@@ -1,7 +1,3 @@
-/**
- * Constrained-layout guard: the board must preserve readable columns and let
- * the board scroll horizontally instead of compressing cards into slivers.
- */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -90,7 +86,6 @@ describe('task form regions (create/edit dialogs)', () => {
 
 
 describe('task detail panel layout and type hierarchy', () => {
-  /** The detail view's own stylesheet region (layout, rows, badges, footer). */
   const detailRegion = css.slice(
     css.indexOf('/* --- detail ---'),
     css.indexOf('/* --- constrained board containers ---'),
@@ -111,7 +106,6 @@ describe('task detail panel layout and type hierarchy', () => {
 
     // When the viewport is too narrow to carry two tracks
     // Then the grid collapses to one column and the panel keeps one rhythm of
-    // 8px multiples on both tracks
     expect(phone).toMatch(/\.detailColumns \{[^}]*grid-template-columns: minmax\(0, 1fr\)/s)
     expect(phone).toMatch(/\.detailColumn \{[^}]*gap: 16px/s)
     expect(detailRegion).toMatch(/\.detailColumn \{[^}]*gap: 16px/s)
@@ -124,7 +118,6 @@ describe('task detail panel layout and type hierarchy', () => {
 
     // When the panel paints its labels and body copy
     // Then none of them is 11px, and the view stays inside the three-step
-    // budget of 15 title / 13 body / 12 meta
     expect(sizes).not.toContain('11px')
     expect(new Set(sizes)).toEqual(new Set(['12px', '13px', '15px']))
   })
@@ -138,7 +131,6 @@ describe('task detail panel layout and type hierarchy', () => {
 
     // When each outcome paints its badge
     // Then every outcome paints a surface of its own instead of mixing a filled
-    // running badge with unfilled settled ones
     for (const rules of [base, succeeded, failed, cancelled]) {
       expect(rules).toContain('background: var(--dsw-alias-')
       expect(rules).not.toContain('background: transparent')
@@ -152,7 +144,6 @@ describe('task detail panel layout and type hierarchy', () => {
     // Given the detail region the redesign owns
     // When a skin or a light/dark switch resolves the panel
     // Then no literal colour is written, so every theme keeps working by
-    // construction
     expect(detailRegion).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(detailRegion).not.toMatch(/\b(rgba?|hsla?|oklch|lab)\(/)
   })
@@ -163,13 +154,10 @@ describe('task detail panel layout and type hierarchy', () => {
     // Then both legs exist on the same travel...
     expect(detailRegion).toMatch(/\.executionExtra,[\s\S]{0,200}?animation: dshTbRowsIn var\(--dsh-tb-motion-enter\)/s)
     expect(detailRegion).toMatch(/\.executionExtra\[data-execution-fold='closing'\],[\s\S]{0,240}?animation: dshTbRowsOut var\(--dsh-tb-motion-close\)/s)
-    // The panel's own folds (advanced settings, schedule, history) ride the
-    // same pair instead of a third disclosure style
     expect(detailRegion).toMatch(/\.detailBody \.formSectionBody \{[^}]*animation: dshTbRowsIn/s)
     expect(detailRegion).toMatch(/\.detailBody \.formSectionBody\[data-state='closing'\] \{[^}]*animation: dshTbRowsOut/s)
     expect(detailRegion).toMatch(/@keyframes dshTbRowsIn \{\s*from \{ opacity: 0; transform: translateY\(-6px\); \}\s*to \{ opacity: 1; transform: translateY\(0\); \}/)
     expect(detailRegion).toMatch(/@keyframes dshTbRowsOut \{\s*from \{ opacity: 1; transform: translateY\(0\); \}\s*to \{ opacity: 0; transform: translateY\(-6px\); \}/)
-    // ...and the reduced-motion path keeps the fade while dropping the travel
     const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
     expect(reduced).toMatch(/\.executionExtra,[\s\S]{0,160}?animation: dshTbFadeIn/s)
     expect(reduced).toMatch(/\.executionExtra\[data-execution-fold='closing'\],[\s\S]{0,220}?animation: dshTbFadeOut/s)
@@ -177,12 +165,10 @@ describe('task detail panel layout and type hierarchy', () => {
 })
 
 describe('task board columns and cards share the panel visual contract', () => {
-  /** One rule body of the stylesheet, by exact selector. */
   const block = (selector: string): string => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return css.match(new RegExp('(?:^|\\n)' + escaped + '\\s*\\{([^}]*)\\}', 'm'))?.[1] ?? ''
   }
-  /** The board frame through the cards: the surface this phase owns. */
   const surface = css.slice(css.indexOf('/* --- board frame ---'), css.indexOf('/* --- buttons ---'))
 
   it('user reading a column or a card never meets an 11px label, because the surface has three sizes', () => {
@@ -194,7 +180,6 @@ describe('task board columns and cards share the panel visual contract', () => {
     expect(sizes).not.toContain('11px')
     expect(new Set(sizes)).toEqual(new Set(['12px', '13px', '15px']))
 
-    // The label chips are painted from their own section of the stylesheet.
     for (const selector of ['.cardTag', '.tagFilterLabel', '.tagChip']) {
       expect(block(selector), selector).toContain('font-size: 12px')
     }
@@ -207,12 +192,9 @@ describe('task board columns and cards share the panel visual contract', () => {
 
     // When both lay out inside one column
     // Then each inset reads the column's rail token instead of a pixel value,
-    // and the header keeps one height with and without the density switch
     expect(header).toContain('padding: 8px var(--dsh-tb-rail)')
     expect(header).toContain('min-height: calc(var(--dsh-tb-card-row) + 18px)')
     expect(cards).toContain('padding: 2px var(--dsh-tb-rail) 10px')
-    // The rail is declared once on the board root, so the columns, the filter
-    // row and the panel's label list all resolve the same value
     expect(block('.board')).toContain('--dsh-tb-rail: 12px')
     expect(block('.cardGroupHeader')).toContain('padding: 4px 0 0')
   })
@@ -224,13 +206,11 @@ describe('task board columns and cards share the panel visual contract', () => {
 
     // When a card paints its stripe, title row, excerpt, meta line, labels and actions
     // Then the stripe owns the first track and one placement rule puts every
-    // child on the second, so no element can drift off the rail
     expect(card).toContain('grid-template-columns: var(--dsh-tb-card-stripe) minmax(0, 1fr)')
     expect(card).toContain('column-gap: var(--dsh-tb-card-inset)')
     expect(card).toContain('align-content: start')
     expect(stripe).toContain('width: var(--dsh-tb-card-stripe)')
     expect(block('.card > :not(.cardOpen)')).toContain('grid-column: 2')
-    // Compact density changes the rhythm only; the track geometry stays.
     expect(block('.card[data-compact]')).not.toMatch(/(?:^|\s)gap:/)
   })
 
@@ -248,7 +228,6 @@ describe('task board columns and cards share the panel visual contract', () => {
 
     // When each state paints
     // Then only paint properties change: a state rule never re-declares a box
-    // size, a padding, a gap or a type size
     for (const selector of stateRules) {
       const rules = block(selector)
       expect(rules, selector).not.toBe('')
@@ -269,11 +248,8 @@ describe('task board columns and cards share the panel visual contract', () => {
     expect(block('.cardSession')).toContain('height: var(--dsh-tb-card-row)')
     expect(block('.cardSpinnerSlot')).toContain('width: var(--dsh-tb-card-row)')
     expect(block('.cardSpinnerSlot')).toContain('height: var(--dsh-tb-card-row)')
-    // The stamp keeps its width while it ticks.
     expect(block('.cardTime')).toContain('font-variant-numeric: tabular-nums')
-    // An empty label list paints no row at all.
     expect(block('.cardTags:empty')).toContain('display: none')
-    // Compact density keeps its own tighter row rhythm.
     expect(block('.card[data-compact]')).toContain('row-gap: 2px')
   })
 
@@ -286,7 +262,6 @@ describe('task board columns and cards share the panel visual contract', () => {
 
     // When each outcome paints
     // Then every outcome paints a surface of its own, read from the same state
-    // slots the detail panel's execution badge uses
     for (const rules of [base, succeeded, failed, cancelled]) {
       expect(rules).toContain('background: var(--dsw-alias-')
       expect(rules).not.toContain('background: transparent')
@@ -300,7 +275,6 @@ describe('task board columns and cards share the panel visual contract', () => {
     expect(block(".cardSubtask[data-tone='failed']")).toContain('var(--dsw-alias-state-error-secondary)')
     expect(block(".cardSubtask[data-tone='running']")).toContain('var(--dsw-alias-state-warn-secondary)')
     expect(block(".cardSubtask[data-tone='done']")).toContain('var(--dsw-alias-state-success-secondary)')
-    // The card surface itself writes no literal colour.
     expect(surface).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
   })
 
@@ -321,7 +295,6 @@ describe('task board columns and cards share the panel visual contract', () => {
 })
 
 describe('task detail panel fold rhythm and summary track', () => {
-  /** One rule body of the stylesheet, by exact selector. */
   const block = (selector: string): string => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return css.match(new RegExp('(?:^|\\n)' + escaped + '\\s*\\{([^}]*)\\}', 'm'))?.[1] ?? ''
@@ -342,7 +315,6 @@ describe('task detail panel fold rhythm and summary track', () => {
     expect(groupGap).toBeLessThanOrEqual(12)
     expect(rowBox + groupGap).toBeLessThanOrEqual(44)
 
-    // And the blocks around the group keep the panel's 16..20px section rhythm
     expect(sectionGap).toBeGreaterThanOrEqual(16)
     expect(sectionGap).toBeLessThanOrEqual(20)
   })
@@ -358,7 +330,6 @@ describe('task detail panel fold rhythm and summary track', () => {
     expect(target).toContain('width: var(--dsh-tb-hit-size)')
     expect(target).toContain('height: var(--dsh-tb-hit-size)')
 
-    // And a target that overflows the row is not clipped away by the section
     expect(block('.detailBody .formSection')).toContain('overflow: visible')
   })
 
@@ -374,15 +345,12 @@ describe('task detail panel fold rhythm and summary track', () => {
     expect(summary).toContain('flex: 0 1 auto')
     expect(summary).toContain('min-width: 0')
 
-    // And the summary's auto margin is what holds every row's line on one track
     expect(summary).toContain('margin-left: auto')
 
-    // And what does not fit ellipsizes inside the row, never at the panel edge
     expect(title).toContain('text-overflow: ellipsis')
     expect(block('.formSectionSummary')).toContain('text-overflow: ellipsis')
     expect(block('.formSectionSummary')).toContain('white-space: nowrap')
 
-    // The row is border-box, so 100% width plus its padding cannot spill out
     expect(block('.detailBody .formSectionHeader')).toContain('box-sizing: border-box')
   })
 
@@ -396,12 +364,10 @@ describe('task detail panel fold rhythm and summary track', () => {
 })
 
 describe('task form dialogs speak the panel fold contract on one type scale', () => {
-  /** One rule body of the stylesheet, by exact selector. */
   const block = (selector: string): string => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     return css.match(new RegExp('(?:^|\\n)' + escaped + '\\s*\\{([^}]*)\\}', 'm'))?.[1] ?? ''
   }
-  /** The dialog region of the stylesheet: the shell and every field in it. */
   const dialogRegion = css.slice(css.indexOf('/* --- modals ---'), css.indexOf('/* --- detail ---'))
 
   it('user reading any task dialog stays inside 16 title / 13 body / 12 meta', () => {
@@ -412,8 +378,6 @@ describe('task form dialogs speak the panel fold contract on one type scale', ()
     // Then no size falls outside the three-step budget
     expect(new Set(sizes)).toEqual(new Set(['12px', '13px', '16px']))
 
-    // The hint line shares the budget although its rule lives with the label
-    // chips it is painted from.
     expect(block('.fieldHint')).toContain('font-size: 12px')
   })
 
@@ -437,8 +401,6 @@ describe('task form dialogs speak the panel fold contract on one type scale', ()
     expect(header).toContain('min-height: 28px')
     expect(header).toContain('box-sizing: border-box')
 
-    // And the label shrinks and ellipsizes while the summary rides the one
-    // right-hand track, so a long preview never takes the row
     expect(title).toContain('flex: 0 1 auto')
     expect(title).toContain('min-width: 0')
     expect(title).toContain('text-overflow: ellipsis')
@@ -446,7 +408,6 @@ describe('task form dialogs speak the panel fold contract on one type scale', ()
     expect(summary).toContain('margin-left: auto')
     expect(summary).toContain('text-overflow: ellipsis')
 
-    // And the chevron and the open state stay the panel's own rules
     expect(block('.formSectionChevron')).toContain('border-left: 5px solid')
     expect(css).toMatch(/\.formSection\[data-open='true'\] \.formSectionChevron\s*\{[^}]*transform: rotate\(90deg\)/s)
   })
@@ -462,8 +423,6 @@ describe('task form dialogs speak the panel fold contract on one type scale', ()
     expect(target).toContain('width: var(--dsh-tb-hit-size)')
     expect(target).toContain('height: var(--dsh-tb-hit-size)')
 
-    // And a target that overflows the row is not clipped away by the section,
-    // which hands the header the section's inner radius instead
     expect(block('.formSection')).toContain('overflow: visible')
     expect(block('.formSectionHeader')).toContain('border-radius: 9px')
   })
@@ -481,23 +440,16 @@ describe('task form dialogs speak the panel fold contract on one type scale', ()
 })
 
 describe('task markdown renderer speaks one three-step scale', () => {
-  /** The renderer's own stylesheet: the detail panel's description and prompt body. */
   const markdownCss = readFileSync(new URL('../src/client/board/task-markdown.module.css', import.meta.url), 'utf8')
 
-  /** Every rule body of the renderer stylesheet under one exact selector. */
   const rules = (selector: string): string[] => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const pattern = new RegExp('(?:^|\\n)' + escaped + '\\s*\\{([^}]*)\\}', 'gm')
     return [...markdownCss.matchAll(pattern)].map(match => match[1])
   }
-  /**
-   * One rule body by exact selector. The first match is the one that carries
-   * the property the caller reads, because a selector can also be the last
-   * entry of a shared list (h6 closes the heading list).
-   */
+  // The first matching selector owns the property because a selector may also close a shared list.
   const block = (selector: string, property = 'font-size'): string =>
     rules(selector).find(body => body.includes(property + ':')) ?? rules(selector)[0] ?? ''
-  /** One declaration of a rule body, or undefined when the rule leaves it to a shared block. */
   const declaration = (body: string, property: string): string | undefined =>
     body.match(new RegExp('(?:^|[\\s;])' + property + ':\\s*([^;]+);'))?.[1]?.trim()
 
@@ -509,7 +461,6 @@ describe('task markdown renderer speaks one three-step scale', () => {
     // Then the scale is the panel's own three steps: 16 headline, 13 body, 12 meta
     expect(new Set(sizes)).toEqual(new Set(['12px', '13px', '16px']))
 
-    // And the retired sizes are gone from the file rather than left behind
     for (const retired of ['11px', '12.5px', '14px', '15px']) {
       expect(markdownCss, retired).not.toMatch(new RegExp('font-size:\\s*' + retired.replace('.', '\\.')))
     }
@@ -526,15 +477,11 @@ describe('task markdown renderer speaks one three-step scale', () => {
     // When every depth paints
     // Then the two top levels are the 16px step...
     expect(headings.slice(0, 2).map(size)).toEqual(['16px', '16px'])
-    // ...and h3-h6 stay on the body's own 13px instead of opening a new step
     expect(headings.slice(2).map(size)).toEqual(['13px', '13px', '13px', '13px'])
     expect(size(block('.markdownRoot'))).toBe('13px')
 
-    // And the levels the ladder used to separate by size split by weight...
     expect(headings.map(weight)).toEqual(['700', '600', '600', '600', '500', '500'])
     expect(shared).toContain('color: var(--dsw-alias-label-primary)')
-    // ...and the deep levels take the secondary and tertiary label roles, so
-    // nothing below h3 needs a fourth size to read as deeper
     expect(colour(headings[2])).toBeUndefined()
     expect(colour(headings[3])).toBe('var(--dsw-alias-label-secondary)')
     expect(colour(headings[4])).toBe('var(--dsw-alias-label-secondary)')
@@ -543,19 +490,16 @@ describe('task markdown renderer speaks one three-step scale', () => {
 })
 
 describe('task dialog folds ride the panel fold motion pair', () => {
-  /** The detail region, where the one disclosure pair is declared. */
   const detailRegion = css.slice(
     css.indexOf('/* --- detail ---'),
     css.indexOf('/* --- constrained board containers ---'),
   )
 
-  /** The rule body of one selector inside a slice that carries an animation. */
   const animatedRule = (source: string, selector: string): string => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const pattern = new RegExp('(?:^|\\n)[ \\t]*' + escaped + '\\s*\\{([^}]*)\\}', 'gm')
     return [...source.matchAll(pattern)].map(match => match[1]).find(body => body.includes('animation:')) ?? ''
   }
-  /** The animation shorthand one rule declares. */
   const animationOf = (body: string): string => body.match(/animation:\s*([^;]+);/)?.[1]?.trim() ?? ''
 
   it('user folding a dialog region gets the panel pair instead of a third disclosure style', () => {
@@ -569,11 +513,9 @@ describe('task dialog folds ride the panel fold motion pair', () => {
     // Then the entry legs are one animation on one travel and one duration token
     expect(animationOf(panelIn)).toBe('dshTbRowsIn var(--dsh-tb-motion-enter) var(--dsh-tb-ease) both')
     expect(animationOf(dialogIn)).toBe(animationOf(panelIn))
-    // And the exit legs are the reverse of that same pair
     expect(animationOf(panelOut)).toBe('dshTbRowsOut var(--dsh-tb-motion-close) var(--dsh-tb-ease) both')
     expect(animationOf(dialogOut)).toBe(animationOf(panelOut))
 
-    // And the pair stays the one keyframe pair the stylesheet declares
     expect(css.match(/@keyframes dshTbRowsIn \{/g)).toHaveLength(1)
     expect(css.match(/@keyframes dshTbRowsOut \{/g)).toHaveLength(1)
     expect(css).toMatch(/@keyframes dshTbRowsIn \{\s*from \{ opacity: 0; transform: translateY\(-6px\); \}/)
@@ -594,8 +536,6 @@ describe('task dialog folds ride the panel fold motion pair', () => {
     expect(animationOf(dialogIn)).toBe(animationOf(panelIn))
     expect(animationOf(panelOut)).toBe('dshTbFadeOut var(--dsh-tb-motion-close) linear both')
     expect(animationOf(dialogOut)).toBe(animationOf(panelOut))
-    // ...and the dialog's exit leg still runs on the close duration the
-    // presence timer waits on, since only the travel was dropped
     expect(animationOf(dialogOut)).toContain('var(--dsh-tb-motion-close)')
     expect(css).toMatch(/--dsh-tb-motion-close:\s*140ms/)
     expect(animationOf(dialogOut)).not.toContain('translateY')

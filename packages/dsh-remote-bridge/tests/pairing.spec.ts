@@ -8,7 +8,6 @@ import { DeviceRoster, type PushRegistration } from '../src/core/devices.ts'
 import { PairingService } from '../src/core/pairing.ts'
 import { answerOf, makeConnection, requestFrame } from './support/harness.ts'
 
-/** A real P-256 key pair, in the SPKI form a client would send. */
 function p256(): { spki: string; key: KeyObject } {
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
   return {
@@ -17,7 +16,6 @@ function p256(): { spki: string; key: KeyObject } {
   }
 }
 
-/** One real ES256 signature over the given bytes. */
 function es256(key: KeyObject, message: Buffer): string {
   return base64UrlEncode(cryptoSign('sha256', message, { key, dsaEncoding: 'ieee-p1363' }))
 }
@@ -150,7 +148,6 @@ describe('pairing: bootstrap tokens, nonces and the device roster', () => {
 
   it('operator pairs the same phone a second time and it keeps the row it already had', async () => {
     // Given a phone that paired once at a clock this suite owns, and registered
-    // for notifications
     let now = 1_700_000_000_000
     const file = await rosterFile()
     const roster = new DeviceRoster({ file, now: () => now })
@@ -169,17 +166,13 @@ describe('pairing: bootstrap tokens, nonces and the device roster', () => {
     const second = await roster.enroll(key.spki)
     if (second === undefined) throw new Error('the second enrollment was refused')
     // Then one row is still the whole phone: same id, same creation time, its
-    // registration untouched, and the newest sighting
     expect(roster.devices()).toHaveLength(1)
     expect(second.deviceId).toBe(first.deviceId)
     expect(roster.devices()[0]?.createdAt).toBe(1_700_000_000_000)
     expect(roster.devices()[0]?.lastSeenAt).toBe(now)
     expect(roster.pushTargets()).toEqual([{ deviceId: first.deviceId, push: registration }])
-    // And only the credential moved: the token from before the pairing no longer
-    // authenticates the device, the one it was just issued does
     expect(roster.authenticate(first.deviceToken)).toBeUndefined()
     expect(roster.authenticate(second.deviceToken)?.deviceId).toBe(first.deviceId)
-    // And a fresh process reads that same single row back out of the file
     const reloaded = new DeviceRoster({ file })
     await reloaded.load()
     expect(reloaded.devices().map(row => row.deviceId)).toEqual([first.deviceId])
@@ -195,13 +188,10 @@ describe('pairing: bootstrap tokens, nonces and the device roster', () => {
     const entries = await readdir(dirname(file))
     // Then the temporary file was renamed away
     expect(entries).toEqual(['devices.json'])
-    // POSIX privacy bits: on win32 stat.mode cannot observe them (Node maps
-    // chmod onto the read-only attribute alone), so the 0600/0700 assertion
-    // only runs where permission bits exist.
+    // Permission-bit assertions run only where stat.mode exposes POSIX bits.
     if (process.platform !== 'win32') {
       const fileMode = (await stat(file)).mode & 0o777
       const directoryMode = (await stat(dirname(file))).mode & 0o777
-      // Then the file is 0600 inside a 0700 directory
       expect(fileMode).toBe(0o600)
       expect(directoryMode).toBe(0o700)
     }
@@ -290,7 +280,6 @@ describe('pairing: bootstrap tokens, nonces and the device roster', () => {
     expect(answerOf(harness, 2).ok).toBe(false)
     expect(answerOf(harness, 2).e?.code).toBe('internal')
     expect(harness.logs.some(line => line.includes('EACCES'))).toBe(true)
-    // And the connection is still usable afterwards
     await harness.connection.handleText(requestFrame(3, 'hello', { proto: 1 }))
     expect(answerOf(harness, 3).ok).toBe(true)
   })

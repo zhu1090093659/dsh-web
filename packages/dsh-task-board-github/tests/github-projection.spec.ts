@@ -1,16 +1,3 @@
-/**
- * Pure projection and lifecycle mapping for the GitHub provider.
- *
- * These cases pin the two contracts the integration exists to keep honest:
- * only DSH-owned labels are ever written back to GitHub, and a stored provider
- * payload that no longer matches the provider's shape is treated as absent
- * rather than crashing the provider.
- *
- * Content immutability is no longer decided here: reconciliation always
- * proposes the remote content, and the board's own gate refuses the patch on a
- * card that has started executing. That half is covered by the sync-service
- * cases, which drive the gate for real.
- */
 import { describe, expect, it } from 'vitest'
 import {
   computeLabelWriteBack,
@@ -39,7 +26,6 @@ const sampleConfig: ResolvedGitHubRepoConfig = resolveRepoConfig({
   prPhaseLabel: 'dsh:phase:pr',
 })
 
-/** One remote issue payload carrying the given labels and body. */
 function remoteIssue(overrides: Partial<GitHubIssuePayload> = {}): GitHubIssuePayload {
   return {
     number: 101,
@@ -56,7 +42,6 @@ function remoteIssue(overrides: Partial<GitHubIssuePayload> = {}): GitHubIssuePa
 describe('GitHub issue inclusion', () => {
   it('operator includes an issue by its label or by assignment, and only those two channels', () => {
     // Given a repository configured for both channels, with the assignee
-    // already resolved to a concrete login
     const config = resolveRepoConfig({ owner: 'deepseek-ai', repository: 'dsh', inclusionLabel: 'dsh', assignee: 'zhu1090093659' })
 
     // When each shape of issue is tested
@@ -74,10 +59,8 @@ describe('GitHub issue inclusion', () => {
 
     // When an unassigned issue and an issue assigned to someone else are tested
     // Then the unassigned one is in, and the other person\'s assignment is
-    // still not ours to take
     expect(isIssueIncluded(remoteIssue({ labels: ['bug'], assignees: [] }), config)).toBe(true)
     expect(isIssueIncluded(remoteIssue({ labels: ['bug'], assignees: [{ login: 'someone-else' }] }), config)).toBe(false)
-    // And the other two channels keep working alongside it
     expect(isIssueIncluded(remoteIssue({ labels: ['dsh'] }), config)).toBe(true)
     expect(isIssueIncluded(remoteIssue({ labels: [], assignees: [{ login: 'Zhu1090093659' }] }), config)).toBe(true)
   })
@@ -128,7 +111,6 @@ describe('GitHub projection and label management', () => {
     // Given a repository whose managed prefix, state labels and PR phase label are configured
     // When each label is classified for DSH ownership
     // Then the managed ones are owned, and the inclusion label is not, so write-back
-    // never removes the very label that selects the issue
     expect(isDshManagedLabel('dsh:state:todo', sampleConfig)).toBe(true)
     expect(isDshManagedLabel('dsh:state:done', sampleConfig)).toBe(true)
     expect(isDshManagedLabel('dsh:phase:pr', sampleConfig)).toBe(true)
@@ -166,7 +148,6 @@ describe('GitHub projection and label management', () => {
     expect(withPr.labelsToAdd).toContain('dsh:state:running')
     expect(withPr.labelsToAdd).toContain('dsh:phase:pr')
 
-    // When the PR settles, the phase label and the stale state label are removed
     const prActiveLabels = ['bug', 'dsh', 'dsh:state:running', 'dsh:phase:pr']
     const prSettled = computeLabelWriteBack(prActiveLabels, 'done', false, sampleConfig)
     expect(prSettled.labelsToRemove).toContain('dsh:state:running')
@@ -204,8 +185,6 @@ describe('GitHub projection and label management', () => {
     expect(task.id).toBe('task-uuid')
     expect(task.title).toBe('Fix issue 42')
     expect(task.description).toBe('Detailed description of fix')
-    // And its execution prompt is the template: the issue reference, the
-    // workflow, and the body verbatim inside the provenance wrap
     expect(task.prompt).toContain('GitHub issue deepseek-ai/dsh#42')
     expect(task.prompt).toContain('task_board_github_comment')
     expect(task.prompt).toContain('ISSUE 原文 开始')
@@ -237,7 +216,6 @@ describe('GitHub projection and label management', () => {
     const task = materializeTaskFromIssue(issue, 'task-many-labels', 100, sampleConfig)
 
     // Then every remote label is retained as provider metadata, and none of them
-    // leaked into the native tag list (which is what carries promptPrefix)
     expect(readTaskGitHubMetadata(task)?.remoteLabels).toHaveLength(12)
     expect(task.tags).toBeUndefined()
   })
@@ -255,7 +233,6 @@ describe('GitHub projection and label management', () => {
     )
 
     // Then the proposal carries the remote content, and the board's own gate
-    // decides whether a frozen card keeps its recorded values
     expect(reconciled.title).toBe('New Remote Title')
     expect(reconciled.description).toBe('New Remote Body')
     expect(reconciled.prompt).toContain('GitHub issue deepseek-ai/dsh#101')
@@ -276,7 +253,6 @@ describe('GitHub projection and label management', () => {
     expect(readTaskGitHubMetadata(deactivated)?.deactivated).toBe(true)
     expect(deactivated.id).toBe('task-1')
 
-    // And when the label is added back, the same card is restored
     const restored = reconcileIssueWithTask(deactivated, remoteIssue({ labels: ['bug', 'dsh'] }), 30, sampleConfig)
     expect(readTaskGitHubMetadata(restored)?.deactivated).toBeUndefined()
     expect(restored.id).toBe('task-1')

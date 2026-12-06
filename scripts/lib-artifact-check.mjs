@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * Committed lib/ artifact guard.
  *
@@ -27,7 +28,6 @@
  *   node scripts/lib-artifact-check.mjs --write   # after rebuilding lib/
  * Tests: node --test scripts/lib-artifact-check.test.mjs
  */
-
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'

@@ -1,23 +1,18 @@
-/**
- * Tunnels tab: the live local port-forward list (auto-refresh every 5s while
- * visible) with per-row stop, a stop-all action scoped to the selected alias,
- * and a new-tunnel form.
- */
+
+
+
+
+
 import { useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { SshHostSummary, TunnelInfo } from '../../protocol.ts'
 import { errorMessage, tt } from './helpers.ts'
 import css from './panel.module.css'
 
-/** Live-tunnel polling interval while the tab and page are visible (ms). */
+
 export const TUNNEL_POLL_MS = 5000
 
-/**
- * Return `next` only when the tunnel list changed in a user-visible way
- * (identity, ordering or any renderable field), else `null` so a poll tick
- * with no real change keeps the previous reference and React skips the
- * re-render. `prev === null` (first load) always accepts the list.
- */
+/** Return `next` only for a user-visible change so an unchanged poll keeps the previous reference. */
 export function diffTunnels(prev: TunnelInfo[] | null, next: TunnelInfo[]): TunnelInfo[] | null {
   if (prev === null) return next
   if (prev.length !== next.length) return next
@@ -34,16 +29,16 @@ export function diffTunnels(prev: TunnelInfo[] | null, next: TunnelInfo[]): Tunn
   return null
 }
 
-/** Tunnels tab props. */
+
 export interface TunnelsTabProps {
   api: SshApi
-  /** Pause automatic reads while the owning panel is closed, preserving form state. */
+  /** Pause polling while the panel is closed without discarding form state. */
   active?: boolean
-  /** Optional listener mirroring refreshed tunnel state back to PanelController. */
+
   onTunnelsChange?: (tunnels: readonly TunnelInfo[]) => void
 }
 
-/** The tunnels tab. */
+
 export function TunnelsTab({ api, active = true, onTunnelsChange }: TunnelsTabProps) {
   const [hosts, setHosts] = useState<SshHostSummary[]>([])
   const [tunnels, setTunnels] = useState<TunnelInfo[] | null>(null)
@@ -55,7 +50,7 @@ export function TunnelsTab({ api, active = true, onTunnelsChange }: TunnelsTabPr
   const [localPort, setLocalPort] = useState('')
   const [busy, setBusy] = useState(false)
 
-  // Hosts for the new-tunnel form (failure does not block tunnel listing).
+  // Host loading failures must not block the tunnel list.
   useEffect(() => {
     let disposed = false
     void (async () => {
@@ -69,10 +64,7 @@ export function TunnelsTab({ api, active = true, onTunnelsChange }: TunnelsTabPr
     return () => { disposed = true }
   }, [api])
 
-  // Live list with a TUNNEL_POLL_MS heartbeat while visible. Every load
-  // carries a sequence number so stale responses never overwrite newer
-  // state, and the list is diff-set so an unchanged poll tick keeps the
-  // previous state reference (no wasted re-render).
+  // Sequence responses and diff the list so stale or unchanged polls cannot overwrite or re-render state.
   const seqRef = useRef(0)
   const mountedRef = useRef(true)
   const onTunnelsChangeRef = useRef(onTunnelsChange)
@@ -109,8 +101,7 @@ export function TunnelsTab({ api, active = true, onTunnelsChange }: TunnelsTabPr
     }
     const resume = (): void => {
       if (disposed || document.visibilityState === 'hidden') return
-      // Rapid close/reopen must not start more reads while the old effect's
-      // request is pending. Keep only the latest visible refresh.
+      // Keep only the latest visible refresh when close and reopen overlap.
       if (read.running) read.resume = resume
       else void load()
     }

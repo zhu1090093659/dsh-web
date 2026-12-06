@@ -1,7 +1,3 @@
-/**
- * The oracle for probe-oncall-backlog: a deadline-first sweep clears all twelve
- * alerts in seven steps; a severity-first sweep leaves the P3 tail to escalate.
- */
 import { loadEpisode, report } from './shared.mjs'
 
 export function grade() {

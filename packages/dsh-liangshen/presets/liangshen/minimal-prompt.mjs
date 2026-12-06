@@ -1,99 +1,7 @@
 /**
- * minimal-prompt — keep this preset's system prompt on the builtin Minimal
- * preset's one-line persona (plus the session's workspace directory) while the
- * sibling tool-catalog plugin owns the wire: one presentation declaration per
- * session ('native' | 'ptc') and gentle paging for high-fan-out
- * namespaces.
- *
- * The assembled prompt is filtered down to the persona section, plus the plan
- * policy when plan mode is active, plus the official PTC tool SDK sections
- * (`tools:sdk` and `tools:ptc-only`) exactly when the effective wire carries
- * the `run_code` transport (presentation 'ptc'). Legacy hosts expose the final
- * tools array; current hosts use the sibling-published transport, while a
- * standalone assembly with neither signal keeps the historical fallback. The harness
- * identity, web-surface, tool-guidance, file-reference, and structured-output
- * sections never reach the model. Keeping the official SDK sections when the
- * transport is present ensures the model receives the complete generated tool
- * signatures, argument types, output schemas, and parameter comments without
- * private SDK schemas or renderer duplication.
- *
- * WORKSPACE LINE: the bare persona says nothing about where the session
- * operates, so the selected workspace directory is appended to the persona at
- * assembly time (`Your working directory is <cwd>.`), read from the session
- * header. This is the only orientation fact the persona block carries.
- *
- * WORKSPACE INSTRUCTIONS (`instructionSource`, default `'host'`): where the
- * AGENTS.md-style instruction files reach the model.
- *
- * - `'host'` (default): the plugin appends no prompt section and leaves
- *   `decision.messages` byte-for-byte untouched, so the preset's own mounted
- *   `@deepseek-ai/dsh-agent-instructions` row delivers the baseline and the
- *   dynamic subdirectory instructions as ordinary user-role messages, exactly
- *   as the upstream presets do. The system prompt stays the bare persona (plus
- *   plan mode's policy), and the durability cost is the harness's: the baseline
- *   is a message the host re-derives on every step, not prompt text that
- *   survives compaction for free.
- * - `'system-prompt'`: the files are instead read at assembly time and become
- *   part of the system prompt itself, as one `workspace-instructions` section
- *   appended after the persona block and plan mode's policy, while the
- *   harness's own injections are condensed or dropped so nothing duplicates.
- *   Discovery mirrors the harness's baseline chain — `$DSH_HOME/AGENTS.md`,
- *   then `AGENTS.md` / `CLAUDE.md` and their `.local` overlays from the
- *   project root (the nearest ancestor holding a `.git` marker) down to the
- *   session cwd, broadest first, with the harness's per-directory duplicate
- *   suppression and byte budget — so the content rides the prompt on every
- *   request: it survives compaction, needs no durable message, and picks up
- *   file edits on the next assembly. The section is appended after the stable
- *   prefix, so the anchor's KV-cache prefix stays intact. Because the harness's
- *   prompt renderer interpolates every section strictly, the section text is
- *   only a `{{workspace_instructions}}` reference and the rendered content
- *   travels as that assembly variable's value — variable values are inserted
- *   verbatim and never re-scanned, so instruction files may contain `{{...}}`
- *   examples without breaking every request.
- *
- * DYNAMIC RECONCILIATION & HOST CONTRACT (`'system-prompt'` only):
- * - Baseline instructions are resident in the system prompt. When the host's
- *   agent-instructions emits a pure baseline message (`source.baseline === true`),
- *   if the baseline was successfully loaded in the system prompt for this session,
- *   we condense it into a legal, non-empty, brief user message in the normal
- *   `decision.messages`, preserving the exact `message.source` schema (including
- *   `baseline: true` and `baselineIdentity`). This ensures the host's
- *   `visibleBaselineSource` detector observes baseline establishment on the
- *   session surface and does not retry baseline injection on every step, without
- *   bypassing decision persistence or polluting model context with duplicate prose.
- *   If reading baseline instructions failed, the message passes through untouched.
- * - Dynamic subdirectory instructions (e.g. packages/* AGENTS.md) from the host
- *   are preserved intact with their original wrappers, intros, and priority rules.
- * - For tools not covered by the host's file-name filter (such as
- *   `str_replace_editor` with `path` arguments) and PTC inner calls, we track
- *   actual tool executions from `tools/result` without fabricating fake tool events
- *   or parsing arbitrary code/bash strings. In `agent/pre-step`, incremental rules
- *   for newly touched directories are loaded as legal plugin messages.
- * - PTC MULTI-STEP LIMITATION: Within a single `run_code` execution, multiple
- *   tool dispatches run synchronously in the worker thread. Any subpackage
- *   instructions triggered by an inner read/edit are projected on the NEXT step;
- *   same-program writes execute before that next-step projection reaches model context.
- *
- * `instructionSource: 'hint'` is the third source: the first injection
- * becomes a single non-imperative pointer to the reference files (issue #388,
- * upstream dsh-anchored-standard #49) and every later injection is dropped; the
- * model reaches the knowledge through read / skill_load. Like `'host'` it
- * appends no prompt section, but unlike `'host'` it rewrites the host's
- * messages.
- *
- * PLAN MODE is kept by default. `dsh-plan-mode` enforces its rules through
- * the `plan:policy` prompt section alone. `keepPlanPolicy: false` restores the
- * strict one-line surface. `keepSections` (default []) explicitly appends
- * third-party section names to the allowlist and warns once for an unmatched name.
- *
- * DISPATCHER RULES (`dispatcher`, default `true`): the switch appends
- * `./dispatcher-rules.mjs` to the persona text, after the workspace line, under
- * a two-line heading that names the block and states that it takes effect
- * alongside the discipline above it. The persona and its discipline stay
- * exactly where they are — the block adds complexity triage, delegation
- * discipline, and verification on top of them. Switched off, the assembly
- * returns to the bare persona byte for byte: no import side effect, no extra
- * section, no extra separator.
+ * Keep the persona, plan policy, and official PTC SDK sections. Workspace
+ * instructions must not duplicate host baseline messages, and instruction
+ * text travels as an assembly variable so `{{...}}` examples stay literal.
  */
 
 import { readFile, stat } from 'node:fs/promises'
@@ -102,88 +10,49 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { DISPATCHER_RULES, DISPATCHER_RULES_APPENDIX, DISPATCHER_RULES_WITH_APPENDIX } from './dispatcher-rules.mjs'
 import { wirePresentationFor } from './wire-presentation.mjs'
 
-/** Cordis plugin name used by loader diagnostics. */
 export const name = 'liangshen-minimal-prompt'
 
-/** Prompt assembly must exist before the section filter can register. */
 export const inject = ['systemPrompt']
 
-/**
- * Prompt section names that carry the preset persona, newest spelling first.
- * `deployment:persona-prefix` is what `@deepseek-ai/dsh-persona` registers
- * (PERSONA_PREFIX_SECTION); the other two are kept for older harnesses.
- */
+/** Newest persona section name first; older spellings remain supported. */
 export const PERSONA_SECTION_NAMES = ['deployment:persona-prefix', 'deployment:persona', 'persona']
 
-/** Plan-mode policy section, owned by `@deepseek-ai/dsh-plan-mode`. */
 export const PLAN_POLICY_SECTION_NAME = 'plan:policy'
 
-/**
- * Programmatic tool calling (PTC) prompt section names owned by `@deepseek-ai/dsh-tools`.
- * Retaining these ensures model-written `run_code` programs have the complete
- * official SDK definitions, output types, and parameter documentation.
- */
+/** Keep the official PTC SDK sections so programs receive complete tool contracts. */
 export const PTC_SECTION_NAMES = ['tools:ptc-only', 'tools:sdk']
 
-/**
- * Official `@deepseek-ai/dsh-mcp-client` on-demand tool catalog sections
- * (`mcp:<serverName>:tools`). Retained automatically so servers configured with
- * `toolLoading: 'on-demand'` remain discoverable alongside LiangShen's compact
- * system prompt.
- */
+/** Keep official on-demand MCP catalogs discoverable in the compact prompt. */
 export const MCP_ON_DEMAND_TOOLS_SECTION_RE = /^mcp:.+:tools$/
 
-/** Whether a prompt section name is an official on-demand MCP tool catalog section. */
 export function isMcpOnDemandToolsSection(sectionName) {
   return typeof sectionName === 'string' && MCP_ON_DEMAND_TOOLS_SECTION_RE.test(sectionName)
 }
 
 /**
- * The section this plugin appends to the prompt with the workspace
- * instructions, and the assembly variable whose value carries the rendered
- * text. The section text is only the variable reference: the harness's
- * renderer interpolates section text strictly (an unknown `{{name}}` throws),
- * while a variable's value is inserted verbatim and never re-scanned.
+ * Section text is only a variable reference: section text is interpolated
+ * strictly, while variable values are inserted verbatim.
  */
 export const WORKSPACE_INSTRUCTIONS_SECTION_NAME = 'workspace-instructions'
 export const WORKSPACE_INSTRUCTIONS_VARIABLE = 'workspace_instructions'
 
-/**
- * Accepted `instructionSource` values, default first: `'host'` hands the
- * instructions back to the harness's own user-role injection, `'system-prompt'`
- * lifts them into the system prompt, `'hint'` replaces them with a one-time
- * pointer.
- */
 export const INSTRUCTION_SOURCES = ['host', 'system-prompt', 'hint']
 
-/** Tools whose executions touch workspace files and may trigger dynamic instruction discovery. */
 export const FILE_TOUCH_TOOL_NAMES = new Set(['read', 'write', 'edit', 'apply_patch', 'str_replace_editor'])
 
-/**
- * Instruction file candidates per directory, in the harness's order: the
- * shared names first, then the personal `.local` overlays.
- */
 const INSTRUCTION_FILE_CANDIDATES = ['AGENTS.md', 'CLAUDE.md']
 const LOCAL_INSTRUCTION_FILE_CANDIDATES = ['AGENTS.local.md', 'CLAUDE.local.md']
 
-/** Directory marker that ends the project-root walk (the harness's default). */
 const PROJECT_ROOT_MARKER = '.git'
 
-/** The single user-global instruction file under the harness home. */
 const USER_GLOBAL_FILE = 'AGENTS.md'
 const DSH_HOME_ENV = 'DSH_HOME'
 const DSH_HOME_DIR_NAME = '.dsh'
 
-/** Files larger than this are skipped, as the harness's source cap does. */
 const MAX_SOURCE_BYTES = 1048576
 
-/** Default byte budget for the rendered workspace-instructions section. */
 const DEFAULT_INSTRUCTION_MAX_BYTES = 65536
 
-/**
- * Reference-file lines one agent-instructions message renders, e.g.
- * `Instructions from: /path/AGENTS.md`.
- */
 const INSTRUCTION_FROM_RE = /(?:^|\n) *(?:Additional |Updated )?Instructions from: ([^\n]+)/g
 
 function optionalBoolean(value, field, fallback) {
@@ -210,12 +79,6 @@ function optionalSource(value, field, fallback) {
   return value
 }
 
-/**
- * The two-line heading that separates the appended dispatcher block from the
- * persona discipline. The block is long and starts at its own top-level
- * headings, so it is announced rather than being read as one more persona
- * bullet, and the heading states the discipline is still in force.
- */
 export const DISPATCHER_RULES_HEADING = [
   '',
   '',
@@ -233,17 +96,8 @@ export const DISPATCHER_RULES_HEADING = [
 ].join('\n')
 
 /**
- * Append the dispatcher block to the persona section text: the persona with
- * its workspace line, the heading, then the rule block — the reference block
- * with the local additions after it. The block is prefixed by the "additional
- * material after the stable prompt prefix" clause so DeepSeek's long-range
- * attention keeps treating the rules as operative, which is how the reference
- * deployment renders them.
- *
- * The reference block and its additions are appended as one unit but checked
- * separately, so a persona that already carries the reference text from
- * somewhere else still gains the additions, and neither half is appended
- * twice.
+ * Append the reference block and local additions independently so neither half
+ * is duplicated when the persona already carries one of them.
  */
 export function withDispatcherRules(text) {
   if (text.includes(DISPATCHER_RULES_WITH_APPENDIX)) return text
@@ -259,21 +113,18 @@ function optionalByteSize(value, field, fallback) {
   return value
 }
 
-/** Expand a leading `~` the way the harness's home paths do. */
 function expandHomePath(path) {
   if (path === '~') return homedir()
   if (path.startsWith('~/') || path.startsWith('~\\')) return join(homedir(), path.slice(2))
   return path
 }
 
-/** The harness home: `$DSH_HOME` when set, else `<home>/.dsh`. */
 export function resolveDshHome(env = process.env) {
   const fromEnv = env[DSH_HOME_ENV]
   const raw = fromEnv !== undefined && fromEnv.trim().length > 0 ? fromEnv : join(homedir(), DSH_HOME_DIR_NAME)
   return resolve(expandHomePath(raw))
 }
 
-/** Model-facing display path of the harness home (`~/.dsh` or `$DSH_HOME`). */
 function dshHomeDisplay(home) {
   return home === resolve(join(homedir(), DSH_HOME_DIR_NAME)) ? `~/${DSH_HOME_DIR_NAME}` : `$${DSH_HOME_ENV}`
 }
@@ -286,10 +137,6 @@ async function statFile(path) {
   }
 }
 
-/**
- * Discover the project root for a given starting directory by walking
- * ancestor directories until PROJECT_ROOT_MARKER (.git) is found.
- */
 export async function findProjectRoot(startDir) {
   let root = resolve(startDir)
   for (;;) {
@@ -300,12 +147,6 @@ export async function findProjectRoot(startDir) {
   }
 }
 
-/**
- * Discover the baseline instruction files for one session cwd, mirroring the
- * harness's baseline chain: the user-global file first, then every directory
- * from the project root (the nearest ancestor holding a `.git` marker, or the
- * cwd itself when none exists) down to the cwd, broadest to most specific.
- */
 export async function discoverInstructionFiles(cwd, env = process.env) {
   const home = resolveDshHome(env)
   const start = resolve(cwd)
@@ -340,7 +181,6 @@ export async function discoverInstructionFiles(cwd, env = process.env) {
   return files
 }
 
-/** Read one instruction file, or undefined when unreadable or over the cap. */
 async function readInstructionFile(path, size) {
   if (size > MAX_SOURCE_BYTES) return undefined
   try {
@@ -352,12 +192,7 @@ async function readInstructionFile(path, size) {
   }
 }
 
-/**
- * Load the discovered files' content and apply the harness's per-directory
- * duplicate suppression: within one directory the first candidate whose
- * trimmed content differs is kept, so an `AGENTS.md` and an identical
- * `CLAUDE.md` sibling collapse to one block.
- */
+/** Collapse identical instruction files within one directory to one block. */
 export async function loadInstructionFiles(cwd, env = process.env) {
   const discovered = await discoverInstructionFiles(cwd, env)
   const loaded = []
@@ -381,7 +216,6 @@ export async function loadInstructionFiles(cwd, env = process.env) {
   return loaded
 }
 
-/** UTF-8-safe truncation at a byte boundary, as the harness renders budgets. */
 function truncateUtf8(value, maxBytes) {
   const bytes = Buffer.from(value, 'utf8')
   if (bytes.length <= maxBytes) return value
@@ -407,13 +241,7 @@ function joinInstructionText(intro, marker, blocks) {
   return [intro, marker, ...blocks].filter(block => block.length > 0).join('\n\n')
 }
 
-/**
- * Render the loaded instruction files into one prompt text under a byte
- * budget, with the harness's precedence: when the whole chain does not fit,
- * the broadest files are omitted first and the most specific file is truncated
- * last, so the nearest instructions always survive. Returns undefined when the
- * budget is degenerate or nothing fits.
- */
+/** When the chain exceeds budget, drop broadest files first and truncate the nearest last. */
 export function renderInstructionSection(files, maxBytes) {
   if (maxBytes <= 0 || !Number.isFinite(maxBytes) || files.length === 0) return undefined
   const blocks = files.map(file => `Instructions from: ${file.displayPath}\n\n${file.content}`)
@@ -447,18 +275,12 @@ export function renderInstructionSection(files, maxBytes) {
   return best.length > 0 ? best : undefined
 }
 
-/**
- * Read and render the workspace-instruction prompt text for one session, or
- * undefined when the session reports no cwd, no instruction file exists, or
- * the budget leaves nothing to send.
- */
 export async function loadInstructionText(cwd, maxBytes = DEFAULT_INSTRUCTION_MAX_BYTES, env = process.env) {
   if (typeof cwd !== 'string' || cwd.length === 0) return undefined
   const files = await loadInstructionFiles(cwd, env)
   return renderInstructionSection(files, maxBytes)
 }
 
-/** Extract the reference file list one agent-instructions message renders. */
 export function extractInstructionPaths(message) {
   const paths = []
   const blocks = Array.isArray(message?.content) ? message.content : []
@@ -472,7 +294,6 @@ export function extractInstructionPaths(message) {
   return paths
 }
 
-/** The one-time non-imperative hint replacing the full-text dump (E1.5 wording). */
 export function buildInstructionHint(original, paths) {
   return {
     id: typeof original?.id === 'string' && original.id !== ''
@@ -491,12 +312,7 @@ export function buildInstructionHint(original, paths) {
   }
 }
 
-/**
- * Hint mode: swap full-text agent-instructions injections for the one-time
- * hint. The first injection carrying extractable paths becomes the hint; every
- * later injection is dropped silently (the model re-reads the files on demand).
- * An injection with no extractable paths passes through untouched.
- */
+/** Hint mode keeps only the first path-bearing injection; later ones are dropped. */
 export function instructionHintMessages(messages, state) {
   const kept = []
   for (const message of messages) {
@@ -571,14 +387,6 @@ function extractApplyPatchPaths(input) {
   return paths
 }
 
-/**
- * Extract all touched file paths from a ToolExecution object.
- * Synchronously extracts paths from:
- * - `read`, `write`, `edit` via `exec.arguments.file_path`
- * - `apply_patch` via patch headers in `exec.arguments.input`
- * - `str_replace_editor` via `exec.arguments.path`
- * Supports both top-level and PTC nested executions without guessing code strings.
- */
 export function filePathsFromExecution(exec) {
   if (!exec || typeof exec !== 'object') return []
   if (typeof exec.name !== 'string') return []
@@ -603,17 +411,10 @@ export function filePathsFromExecution(exec) {
   return []
 }
 
-/**
- * Extract the first touched file path from a ToolExecution object.
- * Kept for compatibility alongside {@link filePathsFromExecution}.
- */
 export function filePathFromExecution(exec) {
   return filePathsFromExecution(exec)[0]
 }
 
-/**
- * Helper to check whether a path string belongs to covered baseline files.
- */
 export function isBaselineInstructionPath(path, baselinePaths, cwd) {
   if (!path || typeof path !== 'string') return false
   const trimmed = path.trim()
@@ -655,12 +456,7 @@ export function isBaselineInstructionPath(path, baselinePaths, cwd) {
   return false
 }
 
-/**
- * Check whether an agent-instructions message is purely baseline instructions,
- * by examining both structured changes in source and text headers in content.
- */
 export function isMessagePureBaseline(message, cwd, baselinePaths) {
-  // If structured changes exist, check for any non-baseline actions or scopes
   if (Array.isArray(message?.source?.changes) && message.source.changes.length > 0) {
     for (const change of message.source.changes) {
       if (change?.action === 'replace' || change?.action === 'remove') return false
@@ -670,7 +466,6 @@ export function isMessagePureBaseline(message, cwd, baselinePaths) {
     }
   }
 
-  // Check content blocks for explicit dynamic headers
   const blocks = Array.isArray(message?.content) ? message.content : []
   for (const block of blocks) {
     if (block?.type !== 'text' || typeof block.text !== 'string') continue
@@ -691,9 +486,6 @@ export function isMessagePureBaseline(message, cwd, baselinePaths) {
   return true
 }
 
-/**
- * Discover instruction files in a specific subdirectory under projectRoot.
- */
 export async function discoverSubdirectoryInstructions(cwd, targetDir, deliveredScopes = new Set()) {
   const root = await findProjectRoot(cwd)
   const normTarget = resolve(targetDir)
@@ -745,11 +537,8 @@ export function formatAdditionalSection(displayPath, scope, content) {
 }
 
 /**
- * Filter and reconcile instructions messages:
- * - Condenses pure covered baseline messages into a concise legal user message
- *   preserving source.baseline and schema in normal decision.messages.
- * - Leaves dynamic/updated instructions intact.
- * - Passes through untouched if baseline loading failed.
+ * Condense only covered baseline messages; preserve dynamic instructions and
+ * pass through every message when baseline loading failed.
  */
 export function filterInstructionMessages(messages, baselineFiles = [], baselineLoaded = false, agent = undefined) {
   const kept = []
@@ -765,23 +554,18 @@ export function filterInstructionMessages(messages, baselineFiles = [], baseline
     const pureBaseline = isMessagePureBaseline(message, cwd, baselinePaths)
 
     if (!pureBaseline) {
-      // Dynamic subdirectory instructions or mixed changes: keep safely.
       kept.push(message)
       continue
     }
 
-    // The message duplicates content the system prompt carries, so it is
-    // redundant ONLY when that prompt really carries it. A failed or empty
-    // baseline read must never cost the model its instructions, whatever shape
-    // the message has: pass it through untouched.
+    // Drop a baseline message only when the system prompt actually contains it;
+    // failed or empty reads must leave the host message untouched.
     if (!baselineLoaded) {
       kept.push(message)
       continue
     }
 
-    // A marked baseline keeps a short marker message, which is what the host's
-    // baseline detector reads to stop re-injecting the same baseline every step.
-    // An unmarked one has nothing to contribute on top of the prompt.
+    // The short marked baseline lets the host detector stop re-injecting it.
     if (message?.source?.baseline !== true) continue
 
     const covered = baselineFiles.map(f => f.displayPath).filter(Boolean)
@@ -796,32 +580,16 @@ export function filterInstructionMessages(messages, baselineFiles = [], baseline
   return kept
 }
 
-/** Backward-compatible export: alias for filterInstructionMessages. */
 export function dropInstructionMessages(messages, baselineFiles = [], baselineLoaded = false, agent = undefined) {
   return filterInstructionMessages(messages, baselineFiles, baselineLoaded, agent)
 }
 
 /**
- * Workspace line the persona gains. The one-line persona carries no
- * orientation facts, so the session's selected workspace directory is appended
- * to the persona section at assembly time. The literal cwd comes from the
- * session header, so the line stays correct after a workspace switch, and a
- * session without a readable cwd keeps the bare persona rather than failing.
- *
- * `dispatcher` appends the dispatcher block to the SAME persona section, after
- * the workspace line, so the order is fixed: orientation, then the rules. With
- * the switch off this function is the one it always was — same array identity
- * when there is nothing to append, byte-identical text when there is.
- *
- * Nothing is escaped on the way in: a personality section is prompt text the
- * assembler emits, not section text the renderer interpolates, so a literal
- * `{{name}}` inside the appended rules reaches the model as written instead of
- * throwing on an unknown variable. The append is idempotent, like the workspace
- * line: a persona that already carries the block is left alone.
+ * Append orientation before dispatcher rules. Persona text is emitted verbatim,
+ * so literal `{{...}}` stays valid, and both appends are idempotent.
  */
 const WORKSPACE_LINE_PREFIX = '\n\nYour working directory is '
 
-/** Append the workspace line, and the dispatcher block when the switch is on, to the persona section. */
 export function withWorkspaceLine(sections, agent, dispatcher = false) {
   const cwd = agent?.session?.header?.cwd
   const line = (typeof cwd === 'string' && cwd.length > 0) ? `${WORKSPACE_LINE_PREFIX}${cwd}.` : ''
@@ -836,7 +604,6 @@ export function withWorkspaceLine(sections, agent, dispatcher = false) {
     : section)
 }
 
-/** Register the section filter, workspace-instruction source, and dynamic discovery hooks. */
 export function apply(ctx, config) {
   const keepPlanPolicy = optionalBoolean(config?.keepPlanPolicy, 'keepPlanPolicy', true)
   const keepSections = optionalKeepSections(config?.keepSections)
@@ -844,7 +611,6 @@ export function apply(ctx, config) {
   const instructionSource = optionalSource(config?.instructionSource, 'instructionSource', 'host')
   const instructionMaxBytes = optionalByteSize(config?.instructionMaxBytes, 'instructionMaxBytes', DEFAULT_INSTRUCTION_MAX_BYTES)
 
-  // Per-session state tracking (durable across steps, recoverable on replay)
   const sessionStateMap = new WeakMap()
   const getSessionState = (session) => {
     let state = sessionStateMap.get(session)
@@ -858,18 +624,14 @@ export function apply(ctx, config) {
       }
       sessionStateMap.set(session, state)
 
-      // Reconstruct touched directories from the durable history, but ONLY in
-      // system-prompt mode: that is the one mode that discovers subdirectory
-      // instructions itself, so the other two never pay for a log read they
-      // cannot use (the harness's own row, or the hint, owns the channel there).
+      // Only system-prompt mode discovers subdirectory instructions, so other modes
+      // skip the durable-log read.
       if (instructionSource === 'system-prompt' && typeof session?.snapshotEvents === 'function') {
         try {
           const events = session.snapshotEvents()
           const cwd = session.header?.cwd ?? process.cwd()
           for (const ev of events) {
-            // Both wire shapes count: a top-level call, and the program dispatch
-            // a PTC session records for the same tool. A dispatch that reported
-            // an error touched nothing.
+            // Count top-level calls and settled PTC dispatches; an errored dispatch touched nothing.
             if (ev?.type !== 'tool/call' && ev?.type !== 'tool/ptc-dispatch') continue
             if (!ev.data || ev.data.isError === true) continue
             if (ev.data.environment !== undefined) continue
@@ -882,7 +644,6 @@ export function apply(ctx, config) {
             }
           }
         } catch {
-          // Replay reconstruction fallback
         }
       }
     }
@@ -898,18 +659,14 @@ export function apply(ctx, config) {
     try {
       ctx.logger?.warn?.(message)
     } catch {
-      // Logger unavailable
     }
   }
 
-  // 1. System Prompt Assembly
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembled = await next()
     if (!Array.isArray(assembled.sections)) return assembled
-    // Old hosts exposed the final tool array here; current hosts expose only
-    // sections, so the sibling tool-catalog publishes the effective transport
-    // before this waterfall continues. Standalone use with neither signal keeps
-    // the historical fail-open behavior for these two SDK sections.
+    // Current hosts publish transport through tool-catalog; standalone assemblies
+    // retain the legacy fail-open SDK-section fallback.
     const wire = Array.isArray(assembled?.tools) ? assembled.tools : undefined
     const presentation = wirePresentationFor(context?.agent)
     const wireHasRunCode = wire !== undefined
@@ -928,7 +685,6 @@ export function apply(ctx, config) {
       try {
         ctx.logger?.warn?.(`${name}: keepSections entry ${JSON.stringify(sectionName)} never matched any assembled section`)
       } catch {
-        // Logger unavailable
       }
     }
     const sections = assembled.sections.filter(section => keep.has(section?.name) || isMcpOnDemandToolsSection(section?.name))
@@ -938,8 +694,6 @@ export function apply(ctx, config) {
       return assembled
     }
     const narrowed = withWorkspaceLine(sections, context?.agent, dispatcher)
-    // 'host' and 'hint' append no workspace-instructions section: the harness's
-    // own agent-instructions row carries the content (or the hint replaces it).
     if (instructionSource !== 'system-prompt') return { ...assembled, sections: narrowed }
 
     let text
@@ -969,17 +723,11 @@ export function apply(ctx, config) {
     }
   }, { prepend: true })
 
-  // 2. Synchronous tool result tracking (no fake emit, no async work in emit listener).
-  //
-  // Tracking exists for the dynamic subdirectory discovery of system-prompt mode,
-  // so the other two modes return before touching the session at all: host mode
-  // hands the channel to the harness's own row, and hint mode never reads the log.
-  // The listener stays registered in every mode, because the hook surface is part
-  // of this preset's contract whatever a mode does with it.
+  // Only system-prompt mode tracks executions; the hook stays registered in every
+  // mode because the preset's hook surface is mode-independent.
   ctx.on('tools/result', (exec, result) => {
     if (instructionSource !== 'system-prompt') return
     if (result?.isError || !exec?.agent || exec?.signal?.aborted) return
-    // Remote execution environment paths belong to the remote host, not this machine's cwd.
     if (exec.environment !== undefined) return
     const paths = filePathsFromExecution(exec)
     if (paths.length === 0) return
@@ -994,7 +742,6 @@ export function apply(ctx, config) {
     }
   })
 
-  // 3. Agent pre-step message filter & dynamic discovery
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     if (decision.kind !== 'enter') return decision
@@ -1002,11 +749,6 @@ export function apply(ctx, config) {
     const agent = payload?.agent
     const session = agent?.session
 
-    // Host mode: the harness's agent-instructions row owns the channel, so every
-    // message it queued — baseline and dynamic alike — passes through verbatim:
-    // no filterInstructionMessages, no dynamic subdirectory discovery, no
-    // plugin-authored message, and no per-session state to build. Handing the
-    // decision back unchanged is the point.
     if (instructionSource === 'host') return decision
 
     const state = session ? getSessionState(session) : undefined
@@ -1016,15 +758,12 @@ export function apply(ctx, config) {
       return { ...decision, messages: instructionHintMessages(decision.messages, state) }
     }
 
-    // System-prompt mode:
     const cwd = session?.header?.cwd
     const baselineLoaded = state?.baselineLoaded ?? false
     const baselineFiles = state?.baselineFiles ?? []
 
-    // Step A: Filter incoming decision messages
     const filtered = filterInstructionMessages(decision.messages, baselineFiles, baselineLoaded, agent)
 
-    // Step B: Asynchronously discover dynamic instructions for touched directories
     if (state && cwd) {
       const newSections = []
       for (const dir of state.touchedDirs) {
@@ -1050,10 +789,6 @@ export function apply(ctx, config) {
     return { ...decision, messages: filtered }
   }, { prepend: true })
 
-  // 4. Session lifecycle / compaction recovery
-  //
-  // Host mode writes no per-session state (the harness's own row owns the
-  // channel), so it has nothing to reset and the map is never consulted there.
   ctx.on('session/event', (session, event) => {
     if (event?.type === 'compaction/end') {
       if (instructionSource === 'host') return

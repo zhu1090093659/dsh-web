@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * "Create and run" in the new-task modal (issue #1621): the task is created
- * through the Host and started in the same gesture; a refused start leaves the
- * created task in place and opens it instead of reporting a failed creation.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -25,7 +20,6 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** The Host-confirmed task; the modal only reads its id back. */
 const created = { id: 'task-new' } as TaskRecord
 
 function renderModal(options: { started?: boolean } = {}): {
@@ -42,9 +36,6 @@ function renderModal(options: { started?: boolean } = {}): {
     selectedTaskId: undefined,
     executionOptions: { workspaces: [], presets: [], models: [] },
     pendingTaskIds: [],
-    // The host zone matches the runtime's own,
-    // so the schedule plan is read in the same zone the production client
-    // resolves.
     host: {
       revision: 1,
       scheduler: { timeZone: resolveHostTimeZone() },
@@ -70,7 +61,6 @@ function renderModal(options: { started?: boolean } = {}): {
   return { container, createTaskConfirmed, runTask, openTask, onClose }
 }
 
-/** The new-task dialog's session-reuse checkbox (unchecked by default). */
 function reuseCheckbox(container: HTMLElement): HTMLInputElement {
   openFormSection(container, t('new.section.run'))
   const label = [...container.querySelectorAll('label')].find(node => node.textContent?.includes(t('exec.reuseSession')))
@@ -78,7 +68,6 @@ function reuseCheckbox(container: HTMLElement): HTMLInputElement {
   return label.querySelector('input') as HTMLInputElement
 }
 
-/** The run-mode region's header button, which carries its collapsed summary. */
 function runSectionHeader(container: HTMLElement): HTMLButtonElement {
   const header = [...container.querySelectorAll<HTMLButtonElement>('[data-dsh-part="form-section"] > button')]
     .find(button => (button.textContent ?? '').startsWith(t('new.section.run')))
@@ -86,7 +75,6 @@ function runSectionHeader(container: HTMLElement): HTMLButtonElement {
   return header
 }
 
-/** Collapse the run-mode region again so its header renders the summary. */
 function collapseRunSection(container: HTMLElement): void {
   act(() => { runSectionHeader(container).dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 }
@@ -116,7 +104,6 @@ describe('new-task "create and run" (#1621)', () => {
 
   it('user whose start is refused lands on the created task', async () => {
     // Given a start that needs confirmation first, so the run is refused while
-    // the creation itself already succeeded
     const { container, runTask, openTask, onClose } = renderModal({ started: false })
 
     // When the user submits the "create and run" action
@@ -184,7 +171,6 @@ describe('new-task "create and run" (#1621)', () => {
   })
 })
 
-/** Write a value into a controlled field the way a user would. */
 function setFieldValue(element: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
   setter?.call(element, value)
@@ -192,7 +178,6 @@ function setFieldValue(element: HTMLInputElement, value: string): void {
   element.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
-/** Expand the schedule region and switch scheduled runs on. */
 function enableSchedule(container: HTMLElement): void {
   openFormSection(container, t('new.section.schedule'))
   const toggle = [...container.querySelectorAll('label')]
@@ -235,7 +220,6 @@ describe('new-task schedule plan (#1851)', () => {
     enableSchedule(container)
 
     // When the user keeps the recurring plan, sets an expression, and types a
-    // custom run limit
     const cronInput = container.querySelector<HTMLInputElement>('input[aria-label="' + t('detail.schedule.cron') + '"]')!
     act(() => { setFieldValue(cronInput, '* * * * *') })
     const capSelect = labeledSelect(container, t('detail.schedule.maxRuns'))

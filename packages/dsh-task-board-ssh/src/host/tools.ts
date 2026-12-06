@@ -1,19 +1,6 @@
 /**
- * The model-visible tools this extension contributes: `task_board_ssh` (one
- * surface: create, bind, read, run, status, log, followup) and the three older
- * tools, kept as a compatibility layer over the same engine calls.
- *
- * They live with the provider — the board's own agent-tools module never learns
- * SSH vocabulary — and they register through the extension capability face, so
- * they follow the same board-enabled x extension-enabled gate as every other
- * provider surface: switching either off withdraws all three.
- *
- * What a tool returns is a projection, never a host entry: an alias, an address,
- * a port and a user are what a card needs to name its host, and a credential is
- * not part of this surface at all (the `dshSsh` face carries none, and the
- * projection here would drop one that appeared anyway).
- *
- * @module dsh-task-board-ssh/host/tools
+ * The unified tool and its compatibility aliases share engine calls and the board x
+ * extension gate. Tool results project hosts field by field and never expose credentials.
  */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -22,42 +9,34 @@ import { SSH_AGENT_KINDS, parseSshTarget, type SshExecutionMode, type SshTarget 
 import type { SshRunEngine } from './engine.ts'
 import { SSH_PREFLIGHT_CODES } from './inspect.ts'
 
-/** Tool names, in registration order; the first is the one surface, the rest are the compatibility layer. */
+/**
+ * Registration order: unified tool first, compatibility aliases after it.
+ */
 export const SSH_TOOL_NAMES = ['task_board_ssh', 'task_board_ssh_target', 'task_board_ssh_status', 'task_board_ssh_follow_up'] as const
 
-/** One tool name. */
 export type SshToolName = (typeof SSH_TOOL_NAMES)[number]
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-/** Model-facing JSON rendering shared by the three tools. */
 function renderJson(_args: unknown, value: unknown): ContentBlock[] {
   return [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }]
 }
 
-/** Mark an already JSON-safe projection as the tool's canonical value. */
 function json(value: unknown): Json {
   return value as Json
 }
 
-/** A domain refusal the model is expected to read and act on. */
 function refused(code: string, message: string): Json {
   return json({ ok: false, code, message })
 }
 
-/** The message of anything thrown by a caller below. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 /**
- * Project one host as a tool may report it.
- *
- * Written field by field on purpose: a deployment's host summary may grow a
- * member tomorrow, and the model-facing surface must not grow it too by
- * accident.
- * @param host - the secret-free host the `dshSsh` face reports.
- * @returns the projection.
+ * Explicit fields keep future host-summary members and credentials out of the
+ * model-facing projection.
  */
 function hostView(host: DshSshHost): Record<string, unknown> {
   return {
@@ -75,28 +54,20 @@ function hostView(host: DshSshHost): Record<string, unknown> {
   }
 }
 
-/** Every host this deployment can pin a card to, in the same projection. */
 function hostViews(engine: SshRunEngine): Record<string, unknown>[] {
   return engine.hosts().slice(0, 50).map(hostView)
 }
 
-/** Read one string parameter, or undefined when it is absent or blank. */
 function text(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed === '' ? undefined : trimmed
 }
 
-/** Read one number parameter, or undefined when it is absent or unusable. */
 function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : undefined
 }
 
-/**
- * Assemble a target out of the flat parameters a tool call carries.
- * @param args - the tool arguments.
- * @returns the candidate target, still to be validated by the parser.
- */
 function targetFromArgs(args: Record<string, unknown>): unknown {
   const host = text(args.host) ?? ''
   const mode = args.mode === undefined ? 'direct' : args.mode
@@ -132,14 +103,12 @@ function targetFromArgs(args: Record<string, unknown>): unknown {
   }
 }
 
-/** What the error codes of this surface mean, shared by every tool description. */
 const CODE_HELP = 'Stable refusal codes: host-unreachable (alias unknown to dsh-ssh or the host did not answer: fix the alias or the dsh-ssh credentials), agent-missing (the agent name is not one of dsh/claude/codex/custom, or its program is not on the host PATH), path-missing (an in-place directory does not exist; it is never created), permission-required (the directory exists but the ssh user cannot write it, or a human must confirm in the board UI), run-active (the card already has a run in flight: wait for it or cancel it), invalid-target (the other target fields are malformed; issues says which).'
 
-/** The target parameters every binding entry shares. */
 const TARGET_PARAMETERS = {
   host: { type: 'string', description: 'dsh-ssh host alias the card addresses (read the available aliases with action "read").' },
   mode: { type: 'string', enum: ['direct', 'proxy'], description: 'direct (default): a headless agent runs on the host, no local session, best for self-contained jobs; proxy: a local session drives the host through ssh_* tools, best when the work needs local context or tools.' },
-  // Deliberately not an enum: a bad name must reach the handler and come back as the stable agent-missing code, not as a schema error.
+  // A non-enum agent name reaches the handler so it returns the stable agent-missing code.
   agent: { type: 'string', description: `Agent CLI the remote run starts: ${SSH_AGENT_KINDS.join(', ')} (default dsh; custom needs agentCommand). Its program must exist on the host; any other name is refused with agent-missing.` },
   workspaceKind: { type: 'string', enum: ['in-place', 'git'], description: 'in-place (default): work directly inside the existing remote directory workspacePath, nothing is copied or cleaned up; git: a per-run worktree on its own branch dsh-task/<runId>, from repositoryUrl or the local repository workspaceId.' },
   workspacePath: { type: 'string', description: 'Absolute remote directory of an in-place target. It must exist and be writable.' },
@@ -151,15 +120,13 @@ const TARGET_PARAMETERS = {
   preflight: { type: 'boolean', description: 'Check the host, the agent program and the directory before binding (default true).' },
 } as const
 
-/** Read a boolean argument; undefined when absent. */
 function flag(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined
 }
 
 /**
- * Parse the flat target arguments, mapping parser issues onto the stable codes
- * the caller can act on: a bad host alias or agent name is a host/agent refusal,
- * anything else stays `invalid-target`.
+ * Parser issues map to stable host, agent or invalid-target codes so the model can act
+ * on the refusal.
  */
 function parseTarget(args: Record<string, unknown>): { ok: true; target: SshTarget } | { ok: false; reply: Json } {
   const parsed = parseSshTarget(targetFromArgs(args))
@@ -175,14 +142,12 @@ function parseTarget(args: Record<string, unknown>): { ok: true; target: SshTarg
   return { ok: false, reply: json({ ok: false, code: 'invalid-target', message: 'the target is malformed; issues lists each field.', issues }) }
 }
 
-/** Run the preflight and answer its refusal as a tool reply, or undefined when the target is usable. */
 async function preflightReply(engine: SshRunEngine, target: SshTarget, args: Record<string, unknown>): Promise<Json | undefined> {
   if (flag(args.preflight) === false) return undefined
   const failure = await engine.preflight(target)
   return failure === undefined ? undefined : json({ ok: false, code: failure.code, message: failure.message, hint: failure.hint })
 }
 
-/** Bind a target to an existing card, after parsing and preflight. */
 async function bindResult(engine: SshRunEngine, taskId: string, args: Record<string, unknown>): Promise<Json> {
   const parsed = parseTarget(args)
   if (!parsed.ok) return parsed.reply
@@ -193,7 +158,6 @@ async function bindResult(engine: SshRunEngine, taskId: string, args: Record<str
   return json({ ok: true, target: parsed.target, preflight: flag(args.preflight) === false ? 'skipped' : 'passed', hosts: hostViews(engine) })
 }
 
-/** One run in the uniform shape, optionally blocking until it settles. */
 async function statusResult(engine: SshRunEngine, taskId: string, args: Record<string, unknown>): Promise<Json> {
   const wait = args.wait === true
   const waited = wait ? await engine.waitStatus(taskId, count(args.timeoutMs)) : undefined
@@ -209,7 +173,6 @@ async function statusResult(engine: SshRunEngine, taskId: string, args: Record<s
   })
 }
 
-/** One filtered page of the log, with its cost stated first. */
 async function logResult(engine: SshRunEngine, taskId: string, args: Record<string, unknown>): Promise<Json> {
   const runId = text(args.runId)
   const tail = count(args.tail)
@@ -237,7 +200,6 @@ async function logResult(engine: SshRunEngine, taskId: string, args: Record<stri
   })
 }
 
-/** Queue one instruction for the card's remote session. */
 async function followUpResult(engine: SshRunEngine, args: Record<string, unknown>): Promise<Json> {
   const taskId = text(args.taskId)
   const rawText = typeof args.text === 'string' ? args.text : ''
@@ -267,7 +229,6 @@ async function followUpResult(engine: SshRunEngine, args: Record<string, unknown
   }
 }
 
-/** The run handle plus, when asked, the settled status: what one `run` answers. */
 async function runResult(engine: SshRunEngine, taskId: string, args: Record<string, unknown>): Promise<Json> {
   const reply = await engine.runCard(taskId)
   if (!reply.ok) return refused(reply.code, reply.error)
@@ -276,7 +237,6 @@ async function runResult(engine: SshRunEngine, taskId: string, args: Record<stri
   return json({ ok: true, taskId, ...handle, ...(status === undefined ? {} : { status }) })
 }
 
-/** The one surface: every action an agent needs against a remote card. */
 function buildUnifiedTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh',
@@ -349,7 +309,6 @@ function buildUnifiedTool(engine: SshRunEngine): ToolDefinition {
   })
 }
 
-/** The target tool (compatibility): read or pin where one card runs. */
 function buildTargetTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh_target',
@@ -375,7 +334,6 @@ function buildTargetTool(engine: SshRunEngine): ToolDefinition {
   })
 }
 
-/** The status tool (compatibility): one card's remote run, and optionally a page of its log. */
 function buildStatusTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh_status',
@@ -421,7 +379,6 @@ function buildStatusTool(engine: SshRunEngine): ToolDefinition {
   })
 }
 
-/** The follow-up tool (compatibility): one more instruction for the card's remote session. */
 function buildFollowUpTool(engine: SshRunEngine): ToolDefinition {
   return defineTool({
     name: 'task_board_ssh_follow_up',
@@ -439,15 +396,9 @@ function buildFollowUpTool(engine: SshRunEngine): ToolDefinition {
   })
 }
 
-/**
- * Build every tool this extension registers.
- * @param engine - the live run engine behind them.
- * @returns the tool definitions, in registration order.
- */
 export function buildSshTools(engine: SshRunEngine): ToolDefinition[] {
   return [buildUnifiedTool(engine), buildTargetTool(engine), buildStatusTool(engine), buildFollowUpTool(engine)]
 }
 
-/** Re-exported for the specs: the modes a target may pin and the stable preflight codes. */
 export type { SshExecutionMode }
 export { SSH_PREFLIGHT_CODES }

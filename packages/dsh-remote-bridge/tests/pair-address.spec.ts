@@ -1,9 +1,3 @@
-/**
- * The kind of address a located origin is, tested once because two halves read
- * it: the panel states it to the operator and the Host log names it beside the
- * machine-local link. The suite pins both directions — the literals a host can
- * hand back, and the public names built to look like one.
- */
 import { describe, expect, it } from 'vitest'
 import { isLanOrigin, type PairOriginSource } from '../src/core/pair-address.ts'
 
@@ -49,7 +43,6 @@ describe('the kind of address a located origin is', () => {
     ]
     // When each one is classified
     // Then none of them is local: the pattern is anchored to the whole hostname,
-    // so a name that merely starts like one stays public and is never printed
     for (const origin of impostors) {
       expect([origin, isLanOrigin(origin, 'env')]).toEqual([origin, false])
     }

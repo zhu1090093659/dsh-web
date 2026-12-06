@@ -1,15 +1,4 @@
-/**
- * GitHub provider surfaces: the sections rendered into the board's child
- * seats, plus the summary block the extension's own settings card mounts.
- *
- * These components are the provider's browser half: they receive the board's
- * seat owner props ({ task, dispatch }) and talk back only through `dispatch`,
- * never through a board internal or an HTTP surface of their own. The
- * repository/credential summary arrives through the board mirror (see
- * ./summary.ts) rather than through a seat.
- *
- * @module dsh-task-board-github/client/github/sections
- */
+/** Provider seats receive only owner props and communicate through the board dispatch channel. */
 import { useState } from 'react'
 import {
   type TaskBoardDetailSectionProps,
@@ -23,7 +12,6 @@ import type { GitHubSummary } from './summary.ts'
 import { GitHubPromptPanel } from './prompt-panel.tsx'
 import css from '../github.module.css'
 
-/** Report a dispatch failure the way the action channel phrased it. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -178,7 +166,6 @@ function LinkPrModal({ dispatch, task, onClose }: {
   )
 }
 
-/** The repository/credential summary block the extension's settings card renders. */
 export function GitHubSummaryBlock({ summary }: { summary: GitHubSummary | undefined }) {
   if (summary === undefined) {
     return <p className={css.detailMeta} style={{ margin: '4px 0' }}>{t('summary.notRunning')}</p>
@@ -213,7 +200,6 @@ export function GitHubSummaryBlock({ summary }: { summary: GitHubSummary | undef
   )
 }
 
-/** The task-detail seat: the issue, its labels and its pull request. */
 export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionProps) {
   const metadata = readTaskGitHubMetadata(task)
   const [refreshing, setRefreshing] = useState(false)
@@ -324,7 +310,7 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
   )
 }
 
-/** Only an http(s) issue URL becomes a link; anything else stays plain text. */
+// Only http(s) issue URLs become links; other schemes remain plain text.
 function safeIssueHref(value: string): string | undefined {
   try {
     const url = new URL(value)
@@ -334,12 +320,6 @@ function safeIssueHref(value: string): string | undefined {
   }
 }
 
-/**
- * The card-decoration seat: a compact issue reference on linked cards. It
- * renders as an inline chip in the card's meta row and links to the issue in a
- * new tab; the board ignores clicks that land on a link, so following the
- * issue never also opens the task detail.
- */
 export function GitHubCardDecoration({ task }: { task: TaskRecord }) {
   const metadata = readTaskGitHubMetadata(task)
   if (metadata === undefined) return null

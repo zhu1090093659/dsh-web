@@ -1,13 +1,3 @@
-/**
- * Auth top-up tests: the single launch-token retry a loopback navigation to
- * DSH's own authentication page gets, the four situations where it must stay
- * out of the way, and the failure path that must never reach the caller.
- *
- * The page is scripted through the fake transport exactly like
- * tests/helpers/fake-browser.ts does, with two additions: the document text a
- * request results in, and whether the navigation carried the launch token.
- */
-
 import { describe, expect, it } from 'vitest'
 import { resolveAuthenticatedUrl, type AuthenticatedUrlContext } from '../../src/index.ts'
 import { isAdmissionRejectionText, isHostRootUrl, isSameLoopbackOrigin } from '../../src/host/auth.ts'
@@ -15,49 +5,34 @@ import { BrowserViewService, type BrowserSession } from '../../src/host/service.
 import { TabManager } from '../../src/core/tabs.ts'
 import { FakeTransport, type RecordedCall } from '../helpers/fake-cdp.ts'
 
-/** Body text of the page `dsh web` serves without the launch token or cookie. */
 const AUTH_PAGE_TEXT = 'dsh web authentication required; reopen the URL printed by dsh web.'
 
-/** Body of the bare refusal a post-#8266 Host answers when route admission denies the request. */
 const ADMISSION_REJECTION_TEXT = 'unauthorized'
 
-/** Visible text of the remote-connection sign-in page the Host serves at its root. */
 const LOGIN_PAGE_TEXT = 'Connect to this Host\nUse one of the methods below to sign in.\nEnter a login token or link\nContinue'
 
-/** The page one navigation request results in. */
 interface ScriptedPage {
   url: string
   title: string
   text: string
-  /** Whether the document has the remote-connection sign-in structure. */
   loginPage?: boolean
 }
 
-/** How the fake GUI answers a navigation. */
 interface AuthBrowserOptions {
-  /** The document a request for `url` results in. */
   resolve: (url: string) => ScriptedPage
-  /** The top-up seam; omit it to model a host that mounts no connection service. */
+  /** Omit to model a Host without the connection service. */
   mintTicket?: (url: string) => string
-  /** The host's own listener origin; omit it to model a host that has not bound. */
+  /** Omit to model a Host that has not bound its listener. */
   hostOrigin?: string
 }
 
-/** What a test needs from the scripted GUI. */
 interface AuthBrowser {
   service: BrowserViewService
   transport: FakeTransport
-  /** URLs the top-up asked the connection service to ticket, in order. */
   tickets: () => string[]
-  /** URLs handed to `Page.navigate`, in order. */
   navigations: () => string[]
 }
 
-/**
- * Build a service over a scripted GUI page.
- * @param options - how the page answers and whether the token seam exists.
- * @returns the service plus its observation hooks.
- */
 function createAuthBrowser(options: AuthBrowserOptions): AuthBrowser {
   const transport = new FakeTransport()
   const tickets: string[] = []
@@ -74,8 +49,6 @@ function createAuthBrowser(options: AuthBrowserOptions): AuthBrowser {
     return { result: { value: JSON.stringify({ url: page.url, title: page.title }) } }
   })
   transport.onSend = (call: RecordedCall) => {
-    // A navigation settles immediately in the fake so no test waits on the
-    // tab manager's load grace period.
     if (call.method !== 'Page.navigate') return
     page = options.resolve(String(call.params.url))
     transport.emit('Page.loadEventFired', {}, call.sessionId)
@@ -104,15 +77,12 @@ function createAuthBrowser(options: AuthBrowserOptions): AuthBrowser {
     service,
     transport,
     tickets: () => tickets,
-    // Opening a tab navigates it to about:blank first, which is not a request
-    // any of these tests makes.
     navigations: () => transport.callsOf('Page.navigate')
       .map(call => String(call.params.url))
       .filter(url => url !== 'about:blank'),
   }
 }
 
-/** The launch-token URL DSH's connection service would mint for `url`. */
 function withTicket(url: string): string {
   const ticketed = new URL(url)
   ticketed.searchParams.set('token', 'process-token')

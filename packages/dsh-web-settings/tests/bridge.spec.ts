@@ -1,10 +1,4 @@
 /**
- * Bridge handler behavior: allowlist-gated describe, allowlist-gated mutate,
- * revision conflicts, the official-shaped refusal envelopes the client
- * controller understands, and the profile-entry-id mapping the new settings
- * surface needs (its descriptors are keyed by entry id, the family plugins
- * bind by settings namespace).
- *
  * test-standards-allow: bridge handler and route unit tests over synthetic settings surfaces
  */
 
@@ -16,7 +10,6 @@ import { isTrustedBridgeRequest, makeBridgeHandlers, makeBridgeRoutes, WEB_UI_SE
 import type { BridgeProfileEntry } from '../src/bridge.ts'
 import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from '../src/protocol.ts'
 
-/** One fake settings registration the fake surface serves, keyed by profile entry id. */
 interface FakeRegistration {
   value: Record<string, unknown>
   user?: Record<string, unknown>
@@ -24,24 +17,18 @@ interface FakeRegistration {
   revision: number
 }
 
-/** One fake profile row: the shape the Host config editor reports. */
 interface FakeRow {
-  /** Profile entry id (the settings namespace of the new surface). */
   id: string
-  /** Package the row loads, as the profile patch spells it. */
   name?: string
-  /** Client package an aggregate row carries. */
   plugin?: string
 }
 
-/** The rows a family aggregate install produces (one per mounted subplugin). */
 const AGGREGATE_ROWS: FakeRow[] = [
   { id: 'web-ui-task-board', name: '@linxin666/dsh-web-all/task-board', plugin: '@linxin666/dsh-client-ui-task-board' },
   { id: 'web-ui-skin-center', name: '@linxin666/dsh-web-all/skin-center', plugin: '@linxin666/dsh-client-ui-skin-center' },
   { id: 'web-ui-pet', name: '@linxin666/dsh-web-all/pet', plugin: '@linxin666/dsh-client-ui-pet' },
 ]
 
-/** Project fake rows onto the shape the bridge reads. */
 function rows(entries: FakeRow[]): BridgeProfileEntry[] {
   return entries.map(row => ({
     options: {
@@ -52,7 +39,6 @@ function rows(entries: FakeRow[]): BridgeProfileEntry[] {
   }))
 }
 
-/** A minimal in-memory settings surface shaped like the official SettingsForms service. */
 function fakeSettings(registrations: Record<string, FakeRegistration>) {
   let nextFailure: Error | undefined
   const writes: Array<{ ns: string; ops: unknown[]; expectedRevision?: number }> = []
@@ -89,7 +75,6 @@ function fakeSettings(registrations: Record<string, FakeRegistration>) {
   return { seam, writes }
 }
 
-/** Build the bridge deps for one fake surface and profile roster. */
 function deps(seam: unknown, entries: FakeRow[] | undefined, readSettingsYaml: () => string = () => '') {
   return {
     settings: seam as SettingsForms,
@@ -105,7 +90,6 @@ const userYaml = (): string => [
   '  - dsh-web',
 ].join('\n')
 
-/** Minimal request facts consumed by the bridge trust fence. */
 function request(options: {
   address?: string
   host?: string
@@ -217,7 +201,6 @@ describe('bridge describe', () => {
     const result = await handlers.describe()
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    // dsh-web owns no namespace and must be ignored.
     expect(result.value.namespaces.map(view => [view.ns, view.entryId])).toEqual([
       ['skin-background', 'web-ui-skin-center'],
       ['task-board', 'web-ui-task-board'],
@@ -234,9 +217,6 @@ describe('bridge describe', () => {
   })
 
   it('serves a namespace already keyed by its family name without an entry id', async () => {
-    // A Host whose descriptors are still keyed by the family namespace
-    // (no profile entry id to resolve): the namespace stays served, and the
-    // client keeps the bridge transport.
     const { seam } = fakeSettings({ 'task-board': { value: { enabled: true }, revision: 1 } })
     for (const entries of [undefined, [] as FakeRow[]]) {
       const handlers = makeBridgeHandlers(deps(seam, entries))
@@ -250,12 +230,6 @@ describe('bridge describe', () => {
   })
 
   it('serves every sub-namespace one entry declares, not only the first (#1755)', async () => {
-    // The skin center registers ONE profile row whose Config nests three
-    // sub-namespaces. The Host serves one descriptor for that row, keyed by the
-    // entry id, so the family cards addressing 'skin-wallpaper' and
-    // 'skin-custom-theme' must resolve through the same entry id — otherwise
-    // the allowlist could never intersect them in and every write to them was
-    // refused as settings-not-exposed.
     const { seam } = fakeSettings({
       'web-ui-skin-center': {
         value: {
@@ -293,7 +267,6 @@ describe('bridge describe', () => {
       ops: [{ op: 'set', path: ['skin-wallpaper', 'enabled'], value: false }],
       expectedRevision: 2,
     })
-    // The Host knows only the entry id; the bridge owns the namespace prefix.
     expect(writes).toEqual([{
       ns: 'web-ui-skin-center',
       ops: [{ op: 'set', path: ['skin-wallpaper', 'enabled'], value: false }],
@@ -340,7 +313,6 @@ describe('bridge mutate', () => {
       ops: [{ op: 'set', path: ['enabled'], value: false }],
       expectedRevision: 4,
     })
-    // The Host writes by entry id, never by the family namespace.
     expect(writes).toEqual([{ ns: 'web-ui-task-board', ops: [{ op: 'set', path: ['enabled'], value: false }], expectedRevision: 4 }])
     expect(result.ok).toBe(true)
     if (!result.ok) return
@@ -384,7 +356,6 @@ describe('bridge mutate', () => {
   })
 })
 
-/** One fake IncomingMessage: loopback socket + Host, optional raw body. */
 function fakeRouteRequest(rawBody?: string): { req: IncomingMessage; destroy: ReturnType<typeof vi.fn> } {
   const destroy = vi.fn()
   const req = {
@@ -405,7 +376,6 @@ function fakeRouteRequest(rawBody?: string): { req: IncomingMessage; destroy: Re
   return { req, destroy }
 }
 
-/** One fake ServerResponse capturing status/headers/body. */
 function fakeRouteResponse(): { res: ServerResponse; state: { status: number; headers: Record<string, unknown>; body: string } } {
   const state = { status: 0, headers: {} as Record<string, unknown>, body: '' }
   const res = {
@@ -418,7 +388,6 @@ function fakeRouteResponse(): { res: ServerResponse; state: { status: number; he
   return { res, state }
 }
 
-/** The /mutate route of a bridge table over a surface that always accepts writes. */
 function mutateRoute() {
   const routes = makeBridgeRoutes({
     settings: { describe: () => [], writable: true, mutate: async () => {} } as unknown as SettingsForms,

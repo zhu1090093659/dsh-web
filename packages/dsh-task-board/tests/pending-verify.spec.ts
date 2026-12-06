@@ -1,14 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PENDING_VERIFICATION_MS, startPendingVerification } from '../src/client/pending-verify.ts'
 
-/**
- * The mirror's own verification of work in flight. The board learns that the
- * Host moved from a pushed frame, and the browser cannot tell a quiet stream
- * from one that stopped delivering; these cases pin the bound that turns that
- * silence into a state read, and the gate that keeps an idle board silent.
- */
+// A quiet stream may have stopped delivering, so pending work needs a bounded authoritative reread.
 describe('pending verification', () => {
-  /** One mirror stand-in: a pending flag plus the notify set it drives. */
   function mirror(initial: boolean): {
     readonly listeners: Set<() => void>
     reads: number
@@ -44,7 +38,6 @@ describe('pending verification', () => {
     vi.advanceTimersByTime(1)
     // Then the snapshot is read without any frame arriving,
     expect(face.reads).toBe(1)
-    // and the read settles it, so the loop disarms itself.
     face.pending = false
     face.notify()
     vi.advanceTimersByTime(PENDING_VERIFICATION_MS * 5)

@@ -50,8 +50,6 @@ test('dual-publish skips after the two-release transition window', () => {
 })
 
 test('the legacy dual-publish window stays closed by release policy', () => {
-  // Reopening requires a deliberate change here plus a repaired registry-
-  // shape handling in legacyDualPublishedCount; see the constant's doc.
   assert.equal(LEGACY_DUAL_PUBLISH_WINDOW_OPEN, false)
 })
 

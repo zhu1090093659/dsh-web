@@ -1,24 +1,7 @@
 /**
- * The eleven agent tools over the browser service.
- *
- * Shape of a result. Every tool but `browser_screenshot` returns structured
- * JSON, rendered as one pretty-printed text block: the model reads fields, not
- * prose, and the GUI can present the same value later. `browser_screenshot`
- * returns a real image part — an `ImageBlock` carrying a durable attachment
- * reference — because a screenshot smuggled in as base64 text is not an image to
- * any model that can see one.
- *
- * The screenshot path therefore needs the host's attachment service: the bytes
- * are committed through it, and the block only carries the reference. The
- * dependency is injected ({@link BrowserToolDeps.saveImage}) rather than read
- * from the context here, so these tools stay testable without a host.
- *
- * Why the descriptions are long: a model that does not know a `ref` expires
- * with its observation will happily click a stale one and report success. The
- * snapshot-first rule is the single most important sentence in this file, so it
- * appears in both tools that depend on it.
- *
- * @module @linxin666/dsh-client-ui-browser-view/host/tools
+ * Screenshots must be durable image blocks backed by the Host attachment
+ * service; base64 text is not an image. Snapshot refs expire with their
+ * observation, so dependent tool descriptions repeat that contract.
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -27,65 +10,47 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ScreenshotRequest } from '../core/screenshot.ts'
 import type { BrowserViewService } from './service.ts'
 
-/** A durable image reference as the attachment service returns it. */
 export interface DurableImageRef {
-  /** Attachment id, unique within the host's attachment store. */
   attachmentId: string
-  /** Media type of the stored image. */
   mediaType: string
-  /** Stored byte length. */
   bytes: number
-  /** Stored pixel width. */
   width: number
-  /** Stored pixel height. */
   height: number
-  /** Display name, when the store keeps one. */
   name?: string
 }
 
-/** File extension matching one screenshot media type. */
 function extensionOf(mediaType: string): 'png' | 'jpg' {
   return mediaType === 'image/png' ? 'png' : 'jpg'
 }
 
-/** What the tools need from the host. */
 export interface BrowserToolDeps {
-  /** The browser service every tool drives. */
   service: BrowserViewService
   /**
-   * Commit one screenshot (PNG or JPEG) to the host's durable attachment store.
-   *
-   * Absent when the composing host mounts no attachment service; the screenshot
-   * tool then refuses with an explanation instead of returning text pretending
-   * to be an image.
+   * Absence means the Host mounts no attachment service; screenshot must fail
+   * instead of returning text that pretends to be an image.
    */
   saveImage?: (input: { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg'; name?: string }) => Promise<DurableImageRef>
 }
 
-/** One text block. */
 function text(value: string): ContentBlock[] {
   return [{ type: 'text', text: value }]
 }
 
-/** Structured JSON rendered as the model-facing text block. */
 function renderJson(value: unknown): ContentBlock[] {
   return text(JSON.stringify(value, null, 2))
 }
 
-/** Read the calling agent's session id without depending on the agent type. */
 function sessionIdOf(exec: ToolRunContext): string | undefined {
   const agent = exec.agent as { session?: { id?: unknown } } | undefined
   const id = agent?.session?.id
   return typeof id === 'string' ? id : undefined
 }
 
-/** Shared tab selector parameter. */
 const TAB_ID_PARAM = {
   type: 'string',
   description: 'Tab id from browser_tabs or a previous result. Omit to use the tab this session already uses.',
 } as const
 
-/** Shared element-target parameters. */
 const TARGET_PARAMS = {
   ref: {
     type: 'integer',
@@ -96,17 +61,14 @@ const TARGET_PARAMS = {
   y: { type: 'number', description: 'Viewport y in CSS pixels; pair it with x instead of ref or selector.' },
 } as const
 
-/** The tab reference every result carries. */
 const TAB_FIELDS = {
   tabId: { type: 'string', required: true, description: 'Tab the result came from.' },
 } as const
 
-/** The action trace line every mutating tool returns. */
 const SUMMARY_FIELD = {
   summary: { type: 'string', required: true, description: 'One-line description of what happened, also shown in the panel.' },
 } as const
 
-/** One snapshot node, mirroring the wire contract. */
 const SNAPSHOT_NODE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -132,7 +94,6 @@ const SNAPSHOT_NODE_SCHEMA = {
   },
 } as const
 
-/** Directory listing entry shape shared by `browser_tabs`. */
 const TAB_VIEW_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -146,11 +107,6 @@ const TAB_VIEW_SCHEMA = {
   },
 } as const
 
-/**
- * Build every browser tool against one service.
- * @param deps - the service plus the optional attachment sink.
- * @returns the tool definitions, in registration order.
- */
 export function createBrowserTools(deps: BrowserToolDeps): ToolDefinition[] {
   const { service } = deps
 
@@ -417,10 +373,7 @@ ${value.image.mediaType} screenshot, ${value.image.width}x${value.image.height} 
 url: ${value.url}
 title: ${value.title}
 </content>`
-        // The attachment service owns the bytes; the block only carries the
-        // durable reference, which is precisely what an ImageBlock is. The cast
-        // exists because the reference id is branded in the SDK's own module,
-        // which this package does not depend on.
+        // The attachment service owns the bytes; the SDK-branded reference id requires this structural cast.
         const block = { type: 'image', attachment: value.image } as unknown as ContentBlock
         return [...text(envelope), block]
       },
@@ -430,8 +383,6 @@ title: ${value.title}
       if (saveImage === undefined) {
         throw new Error('browser_screenshot needs the host attachment service to store the image; this host mounts none')
       }
-      // Only the keys the caller actually gave: an absent format or scale lets
-      // the service apply its own default, which is where "clip implies 2x" lives.
       const request: ScreenshotRequest = {}
       if (args.format !== undefined) request.format = args.format
       if (args.clip !== undefined) request.clip = args.clip
@@ -605,7 +556,6 @@ title: ${value.title}
   return [navigate, click, type, press, scroll, snapshot, screenshot, consoleTool, networkTool, tabs, close]
 }
 
-/** Names of every tool this plugin registers, in registration order. */
 export const BROWSER_TOOL_NAMES = [
   'browser_navigate',
   'browser_click',

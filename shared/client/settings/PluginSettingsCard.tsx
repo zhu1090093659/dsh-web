@@ -1,16 +1,6 @@
 /**
- * Family-shared chrome for plugin settings cards: a disclosure header naming
- * the plugin and what its settings govern, the controls inside, and the line
- * that reports a refused write. A pick is written the moment it is made and a
- * typed value after a pause, so the card has no save button and nothing waits
- * on the reader. Renders nothing while the namespace is unavailable — a
- * deployment that does not compose the owning plugin should show no trace of
- * it. Inlined into each consumer's client bundle; mirrors the official
- * ui-plugin-config PluginCard in a self-contained slice.
- *
- * Every field inside the body is one settings row: the label and its hint on
- * the left, the control on the right, a hairline between two rows; a narrow
- * card stacks the control under the text (settings-card.module.css).
+ * Shared settings-card chrome that writes picks immediately and typed values after a pause.
+ * It renders nothing while the namespace is unavailable so an uncomposed plugin leaves no UI.
  */
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -19,7 +9,6 @@ import { RangeBubble } from './RangeBubble.tsx'
 import { SegmentGroup } from './SegmentGroup.tsx'
 import css from './settings-card.module.css'
 
-/** Copy keys the card chrome itself reads; every consumer locale carries this shared vocabulary. */
 export const CARD_COPY_KEYS = [
   'settings.collapse',
   'settings.expand',
@@ -28,130 +17,53 @@ export const CARD_COPY_KEYS = [
   'settings.saveFailed',
 ] as const
 
-/**
- * What a text field inside a card reaches without its plugin wiring it: write
- * the pending draft now (Enter, leaving the field) or put it back (Escape).
- * Picks need neither; they are written the moment they are made.
- */
 const CardApply = createContext<{ commit(): void, revert(): void } | null>(null)
 
-/** Copy key the card chrome itself reads. */
 export type CardCopyKey = (typeof CARD_COPY_KEYS)[number]
 
-/** Key domain for the plugin's own copy (inferred per consumer). */
 export type SettingsCardKey<TKey extends string = string> = TKey | CardCopyKey
 
-/** Card chrome shared by every plugin settings card. */
 export interface PluginSettingsCardProps<TKey extends string = string> {
-  /** Locale reader for this card's copy. */
   t: (key: SettingsCardKey<TKey>, params?: Record<string, string | number>) => string
-  /** Locale key of the plugin's name. */
   titleKey: TKey
-  /** Locale key of the line describing what this plugin's settings govern. */
   descriptionKey: TKey
-  /** Optional rich header description rendered instead of the plain t(descriptionKey) text (the plain text stays as the tooltip). */
   descriptionNode?: ReactNode
-  /**
-   * Locale key of the full sentence behind a shortened description: when
-   * present, the header's native `title` takes this text while the visible
-   * line keeps `descriptionKey`/`descriptionNode`, so a compact card can
-   * compress the sentence without keeping a second visible copy of it.
-   * Defaults to the description key.
-   */
+  /** Locale key for the full sentence behind a shortened visible description; defaults to descriptionKey. */
   descriptionTitleKey?: TKey
-  /**
-   * Optional leading mark identifying the plugin. A card without one keeps the
-   * plain official header shape, so the chrome stays a readable sibling of the
-   * built-in PluginCard wherever a family plugin lands in the official bundle
-   * seat.
-   */
   icon?: ReactNode
-  /** The card's form state: availability, writability, and how the last write went. */
   state: CardShell
-  /** Write every pending draft now: a text field's Enter or blur. */
   onSave: () => void
-  /** Drop every pending draft: a text field's Escape. */
   onDiscard: () => void
-  /**
-   * Id applied to the card's title element, so a header control (an immediate
-   * toggle in `headerAction`) can name itself through `aria-labelledby`
-   * instead of repeating the title as a string.
-   */
+  /** Title element id used by headerAction for aria-labelledby. */
   titleId?: string
-  /**
-   * Render the header only, with no body region. A card whose whole setting is
-   * the header control (a switch whose explanation is the description) has no
-   * controls to lay out below it, and an empty body would draw a divider line
-   * with nothing under it.
-   */
+  /** Omits the body region so a header-only card draws no empty divider. */
   headerOnly?: boolean
-  /**
-   * Render the controls expanded on arrival (still collapsible). Defaults to
-   * true: promoted first-level sections show their settings immediately.
-   */
+  /** Defaults to true so promoted sections open on arrival. */
   defaultOpen?: boolean
-  /**
-   * Render without the collapse affordance: a static header and an always
-   * visible body. Used by first-level settings sections whose nav entry
-   * already provides the selection.
-   */
   alwaysOpen?: boolean
-  /**
-   * Hide the line under the body that reports a refused write: a card whose
-   * body applies its own changes (an embedded external settings section)
-   * reports its own failures.
-   */
   hideFooter?: boolean
-  /**
-   * Optional control rendered at the header's trailing edge, before the
-   * chevron. A card whose setting is one immediate flip (it
-   * applies outside the card's form) puts its ToggleSwitch here, so the control
-   * is reachable without opening the card and matches a plugin card's shape.
-   */
+  /** Trailing header control for a setting applied outside the card form. */
   headerAction?: ReactNode
-  /**
-   * Render children even when the settings namespace is not exposed by the
-   * host. The 'not exposed' notice still explains the card above them; a card
-   * that wants the rows alone hides it through `hideNotExposedNotice`.
-   */
+  /** Keeps rows visible when the namespace is unserved; the notice remains unless hidden. */
   renderChildrenWhenNotExposed?: boolean
-  /** Hide the 'not exposed' notice, whichever branch renders the card body. */
   hideNotExposedNotice?: boolean
-  /**
-   * Compact chrome for a topic card rendered inside another card's body: a
-   * smaller title, a tighter header and body inset, and a one-line description
-   * whose full text stays on the header's own title. Defaults to the
-   * first-level chrome, which is unchanged.
-   */
   density?: 'nested'
-  /** The plugin's controls. */
   children: ReactNode
 }
 
-/** Length of the body's disclosure motion; it matches `--settings-card-motion` on the card root. */
+/** Matches --settings-card-motion on the card root. */
 const BODY_MOTION_MS = 180
 
-/**
- * Lifecycle of one card body. `collapsed` is the mounted-but-closed frame the
- * enter leg starts from, `entering` and `closing` are the two moving legs, and
- * `shown` is the settled open body, which releases its clipping box.
- */
 type BodyPhase = 'hidden' | 'collapsed' | 'entering' | 'shown' | 'closing'
 
-/**
- * Render one plugin settings card.
- * @param props - the plugin's copy keys, its form state, and its controls.
- * @returns the card, or nothing while the namespace is still loading.
- */
 export function PluginSettingsCard<TKey extends string = string>(props: PluginSettingsCardProps<TKey>) {
   const [open, setOpen] = useState(props.defaultOpen ?? true)
   const { state, alwaysOpen } = props
   const expanded = alwaysOpen === true || open
   const [bodyPhase, setBodyPhase] = useState<BodyPhase>(expanded ? 'shown' : 'hidden')
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  // Enter and leave run the same pair: a body that should open is mounted
-  // closed for one frame so its transition has a state to leave, and a closing
-  // one stays mounted until its leg has run.
+  // Mount an opening body closed for one frame so its transition has a state to leave.
+  // Keep a closing body mounted until its transition ends.
   useLayoutEffect(() => {
     if (expanded) {
       if (bodyPhase === 'hidden') setBodyPhase('collapsed')
@@ -178,7 +90,6 @@ export function PluginSettingsCard<TKey extends string = string>(props: PluginSe
   const descriptionTitle = props.descriptionTitleKey === undefined ? description : props.t(props.descriptionTitleKey)
   const baseClass = expanded ? `${css.cardOpen} ${css.card}` : css.card
   const cardClass = props.density === 'nested' ? `${baseClass} ${css.cardNested}` : baseClass
-  /** The body region both legs share; a hidden phase renders nothing at all. */
   const bodyRegion = (content: ReactNode) => bodyPhase === 'hidden'
     ? null
     : (
@@ -186,8 +97,6 @@ export function PluginSettingsCard<TKey extends string = string>(props: PluginSe
         <div className={css.body}>{content}</div>
       </div>
     )
-  // With alwaysOpen the nav entry already provides the selection, so the
-  // header is a static title row instead of a disclosure button.
   const header = alwaysOpen === true
     ? (
       <div className={css.headerStatic}>
@@ -228,11 +137,7 @@ export function PluginSettingsCard<TKey extends string = string>(props: PluginSe
         </svg>
       </button>
     )
-  // The namespace exists but the Host does not serve it to this client (the
-  // official settings allowlist omits third-party namespaces): show a card
-  // that explains the gap instead of vanishing, so a missing card never
-  // reads as a missing plugin. A card that keeps its rows anyway keeps the
-  // same explanation above them, unless it hides the notice outright.
+  // Explain an unserved namespace so a missing card is not mistaken for a missing plugin.
   const notExposedNotice = state.exposed || props.hideNotExposedNotice === true
     ? null
     : <p className={css.notExposed} role="status">{props.t('settings.notExposed')}</p>
@@ -244,8 +149,6 @@ export function PluginSettingsCard<TKey extends string = string>(props: PluginSe
       </li>
     )
   }
-  // A header-only card has no body region at all: the divider would otherwise
-  // sit above an empty box.
   const bodyVisible = props.headerOnly !== true
   return (
     <li className={cardClass}>
@@ -272,60 +175,37 @@ export function PluginSettingsCard<TKey extends string = string>(props: PluginSe
   )
 }
 
-/** Props every field control needs regardless of its value type. */
 export interface FieldProps {
-  /** Stable id associating the label with its control. */
   id: string
-  /** Visible label. */
   label: string
-  /** One-line explanation rendered under the control. */
   hint: string
-  /**
-   * Full sentence behind the visible hint, exposed as the paragraph's native
-   * `title` so a card can shorten the line without losing the text. Omitted:
-   * the paragraph carries no title attribute at all.
-   */
+  /** Full hint text exposed as the paragraph title when the visible hint is shortened. */
   hintTitle?: string
-  /** Draft text this control renders. */
   text: string
-  /** True when the field holds a user-layer entry over the inherited value. */
+  /** True when the effective value comes from the user layer. */
   overridden: boolean
-  /** True when the draft is not a value this field accepts. */
   invalid: boolean
-  /** Copy for the overridden badge. */
   overriddenLabel: string
-  /** Copy for the reset control. */
   resetLabel: string
-  /** Copy shown in place of the hint while the draft is invalid. */
   invalidLabel: string
-  /** Disables every control (read-only document, or an unavailable namespace). */
   disabled: boolean
-  /** Take new draft text; the card writes it as the field's entry rule says. */
   onEdit: (text: string) => void
-  /** Clear the field at once so it re-inherits the composition layer. */
+  /** Clears the field so it re-inherits the composition layer. */
   onReset: () => void
 }
 
 /**
- * A typed value field. Its draft is written after a pause in typing, at once on
- * Enter or when focus leaves, and Escape puts the stored value back. `numeric`
- * only hints the keypad: which drafts a field accepts is decided by its spec.
- * A field given a `range` also offers the coarse slider bubble: dragging fills
- * the draft live and releasing writes it.
+ * Writes typed text after a pause, on Enter, or on blur; Escape restores the stored value.
+ * `numeric` changes only the keypad; the field spec still validates every draft.
  */
 export function ValueField(props: FieldProps & {
-  /** Hints a numeric keypad without narrowing what the control accepts. */
   numeric?: boolean
-  /** Placeholder shown while the draft is empty. */
   placeholder?: string
-  /** Bounds of a numeric field, for the coarse slider; the spec still judges every draft. */
+  /** Slider bounds for coarse adjustment; the field spec still validates drafts. */
   range?: { min: number, max: number, step: number }
 }) {
   const apply = useContext(CardApply)
-  // Enter and Escape settle the draft themselves and then leave the field, so
-  // the blur they cause is that same settlement reaching the field's edge, not
-  // a second write. Without this an Escape reported a discard and then a save,
-  // which reads to a consumer as a write still waiting to happen.
+  // Enter and Escape settle the draft before blur, so the resulting blur must not write again.
   const settledByKey = useRef(false)
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (apply === null || (event.key !== 'Enter' && event.key !== 'Escape')) return
@@ -406,7 +286,7 @@ export function ValueField(props: FieldProps & {
 }
 
 const NON_SKIN_BODY_MARKERS = new Set(['dshSkinCenter', 'dshSidebarCollapsed'])
-// 检测使用使用皮肤，用了皮肤退回原生select样式，防止样式冲突。默认外观下使用优化后的select样式。
+// Active skins style native select elements, so fall back to avoid selector conflicts.
 function isSkinActive(): boolean {
   const datasetList = Object.keys(document.body.dataset)
   const isActive = datasetList.some(key => key.startsWith('dsh') && !NON_SKIN_BODY_MARKERS.has(key))
@@ -421,13 +301,8 @@ interface SelectOption {
 const SELECT_CLOSE_MS = 100
 
 /**
- * The shared dual-mode select control. While an appearance skin is active it
- * renders the legacy native `<select>` untouched, so element-level skin
- * selectors keep working; under the default appearance it renders a
- * self-drawn `role="listbox"` popup whose open/close is transition-animated.
- * Cards reach it through BooleanField/ChoiceField; editors outside a card
- * (the side-card prefs) bind it directly through onEdit.
- * 双模式下拉框：皮肤激活时用原生 select，默认外观用自绘动画弹层。
+ * Uses the native select under appearance skins so element-level selectors keep working.
+ * The default appearance renders an animated role="listbox" popup.
  */
 export function SelectField(props: {
   id: string
@@ -534,7 +409,6 @@ export function SelectField(props: {
     if (props.disabled && open) close()
   }, [props.disabled, open, close])
 
-  // 使用了皮肤则退回原生select样式防止样式冲突。
   if (isSkinActive()) {
     return (
       <select
@@ -609,13 +483,6 @@ export function SelectField(props: {
   )
 }
 
-/**
- * A visible segmented group for a small set of mutually exclusive values.
- * Every option stays on screen, so inherit/on/off and short enum fields take
- * one click without opening a popup. The pressed option carries the group's
- * sliding highlight and `aria-pressed`; the group takes the field label as its
- * accessible name.
- */
 export function SegmentField(props: {
   id: string
   label: string
@@ -655,18 +522,13 @@ export function SegmentField(props: {
   )
 }
 
-/** How a small single-choice field presents its options. */
 export type FieldPresentation = 'select' | 'segment'
 
-/** A boolean field: 继承 / 开 / 关. */
 export function BooleanField(props: FieldProps & {
-  /** Copy for the inherit option. */
   inheritLabel: string
-  /** Copy for the on option. */
   onLabel: string
-  /** Copy for the off option. */
   offLabel: string
-  /** Defaults to the visible segments: the three answers always fit on one row. */
+  /** Defaults to segments because all three labels fit on one row. */
   presentation?: FieldPresentation
 }) {
   const segmented = props.presentation !== 'select'
@@ -727,16 +589,10 @@ export function BooleanField(props: FieldProps & {
   )
 }
 
-/** An enumerated field, selecting or segmenting its small choice set. */
 export function ChoiceField(props: FieldProps & {
-  /** Copy for the inherit option (draft text is the empty string). */
   inheritLabel: string
-  /** Choices rendered in order; `value` is the draft/stored text. */
   choices: ReadonlyArray<{ value: string; label: string }>
-  /**
-   * Visible segmented options for a short fixed set; defaults to the compact
-   * select, which also suits a list whose length follows the deployment.
-   */
+  /** Defaults to select because deployment-defined choice lists may outgrow a segment row. */
   presentation?: FieldPresentation
 }) {
   const segmented = props.presentation === 'segment'
@@ -793,26 +649,14 @@ export function ChoiceField(props: FieldProps & {
 }
 
 /**
- * A boolean toggle drawn as a switch track, for a setting that is only on or
- * off and applies on flip. It is a real button with
- * `role="switch"` and `aria-checked`, so keyboard and assistive activation
- * arrive as a click and the state is announced instead of inferred from a
- * checkbox tick.
- *
- * The thumb bounces across only once the reader has pressed this switch: the
- * press writes the mark that arms the bounce, so a page opening, a TAB
- * switching back or a value arriving from elsewhere draws every thumb at rest.
+ * Uses a real button with role="switch" so keyboard and assistive activation announce state.
+ * The thumb animates only after a local press, not when external values or tab restoration redraw it.
  */
 export function ToggleSwitch(props: {
-  /** Id of the element naming the switch (the card's title). */
   labelledBy?: string
-  /** Accessible name when no element labels it. */
   ariaLabel?: string
-  /** Current state. */
   checked: boolean
-  /** Disables the switch while a write is in flight or the Host refuses writes. */
   disabled?: boolean
-  /** Called with the requested next state. */
   onChange: (next: boolean) => void
 }) {
   const [moved, setMoved] = useState(false)

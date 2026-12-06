@@ -168,7 +168,6 @@ test('auto mode: default packWorkspace packs and patches unpublished deps', asyn
   })
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
   assert.match(pkg.dependencies['@linxin666/dsh-b'], /^file:.*dsh-b.*\.tgz$/)
-  // The packed tarball is a real tar and survives the in-place patch.
   assert.equal(JSON.parse(execFileSync('tar', [...TAR_LOCAL, '-xzf', pkg.dependencies['@linxin666/dsh-b'].slice(5), '-O', 'package/package.json'], { stdio: 'pipe' }).toString()).name, '@linxin666/dsh-b')
 })
 
@@ -241,7 +240,6 @@ test('family-dir mode: a family package outside this workspace stays on the regi
   const tmp = makeTmp()
   const root = path.join(tmp, 'repo')
   makeWorkspace(root)
-  // The extracted satellites are family-scoped but not built here, so the
   // override cannot cover them and they must keep resolving from npm.
   const familyDir = path.join(tmp, 'family')
   fs.mkdirSync(familyDir, { recursive: true })
@@ -266,7 +264,6 @@ test('auto mode: nested unpublished family deps rewrite inside the packed tarbal
   const root = path.join(tmp, 'repo')
   makeWorkspace(root)
   // dsh-b depends on the unpublished skin-x: the nested edge must be
-  // rewritten inside the packed dsh-b tarball (dsh-skins -> skin-center).
   writePkg(path.join(root, 'packages', 'dsh-b'), {
     name: '@linxin666/dsh-b',
     version: '0.2.0',
@@ -293,7 +290,6 @@ test('auto mode: nested unpublished family deps rewrite inside the packed tarbal
   const fileX = pkg.dependencies['@linxin666/dsh-skin-x'].slice(5)
   // The nested dep resolves to the same patched skin-x tarball the aggregate uses.
   assert.equal(readTgzPkg(fileB).dependencies['@linxin666/dsh-skin-x'], 'file:' + fileX)
-  // skin-x is packed exactly once and shared by both edges.
   assert.equal(packed.length, 3)
 })
 

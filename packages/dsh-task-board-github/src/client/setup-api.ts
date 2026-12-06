@@ -1,15 +1,5 @@
 /**
- * Browser half of the setup API: the same-origin routes the Host serves for
- * configuration reads and writes.
- *
- * The settings card talks to the Host through this module instead of writing
- * the settings namespace itself, which is what keeps one write path: the card,
- * the host routes and the agent tools all reach ./host/setup.ts, so a value
- * typed in the card and a value written by a model produce the same stored
- * configuration. No response here carries a credential value — only whether
- * one is configured, where it came from and whether it is writable.
- *
- * @module dsh-task-board-github/client/setup-api
+ * Keep one configuration write path and never expose credential values in responses.
  */
 import {
   GITHUB_PROXY_MODES,
@@ -22,39 +12,21 @@ import {
 } from '../core/setup.ts'
 import type { GitHubRepoConfig } from '../core/types.ts'
 
-/** Hard ceiling for one setup call; a stalled host must not pile up requests. */
 const SETUP_FETCH_TIMEOUT_MS = 15_000
 
-/**
- * The same route prefix in the form the browser should resolve: document
- * relative, so a GUI served from a sub-path reaches the Host under that same
- * entry directory.
- */
+/** Resolve routes relative to the document so a GUI served under a sub-path reaches the same Host entry. */
 const SETUP_PATH_PREFIX = GITHUB_SETUP_API_PREFIX.slice(1)
 
-/** The setup API as the card uses it. */
 export interface GitHubSetupApi {
-  /** Credential facts, configured repositories and mount state. */
   status(): Promise<GitHubSetupSummary>
-  /** Live connection test against GitHub. */
   test(target?: { owner?: string; repository?: string }): Promise<GitHubConnectionReport>
-  /** Store one token in the harness credential store. */
   setCredential(token: string): Promise<GitHubSetupSummary>
-  /** Remove the stored token. */
   clearCredential(): Promise<GitHubSetupSummary>
-  /** Read the configured repository list. */
   listRepositories(): Promise<GitHubRepoConfig[]>
-  /** Replace the configured repository list. */
   writeRepositories(repositories: readonly GitHubRepoConfig[]): Promise<GitHubRepoConfig[]>
-  /** Store the proxy mode and custom URL. */
   setProxy(settings: GitHubProxySettings): Promise<GitHubSetupSummary>
 }
 
-/**
- * Build the setup API client.
- * @param fetchImpl - fetch implementation (a test seam).
- * @returns the client.
- */
 export function createGitHubSetupApi(fetchImpl: typeof fetch = fetch): GitHubSetupApi {
   const call = async (path: string, init: RequestInit = {}): Promise<Record<string, unknown>> => {
     const response = await fetchImpl(SETUP_PATH_PREFIX + path, {
@@ -75,7 +47,6 @@ export function createGitHubSetupApi(fetchImpl: typeof fetch = fetch): GitHubSet
     return body
   }
 
-  /** Parse the host's sync-health block, dropping it when absent or malformed. */
   const asHealth = (value: unknown): GitHubSetupSummary['health'] => {
     if (typeof value !== 'object' || value === null) return undefined
     const row = value as Record<string, unknown>
@@ -91,13 +62,7 @@ export function createGitHubSetupApi(fetchImpl: typeof fetch = fetch): GitHubSet
     }
   }
 
-  /**
-   * Parse the host's proxy block, falling back to the schema default.
-   *
-   * The fallback has to be `auto`: a host that predates this field proxies
-   * exactly as `auto` describes it, so the card must render the mode that
-   * matches what is actually happening rather than a `direct` it invented.
-   */
+    /** Fall back to `auto`, which matches hosts that predate the proxy field. */
   const asProxy = (value: unknown): GitHubProxyStatus => {
     const row = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
     const mode = GITHUB_PROXY_MODES.includes(row.mode as GitHubProxyMode) ? row.mode as GitHubProxyMode : 'auto'

@@ -1,11 +1,4 @@
-/**
- * Agent tool surface: every task_board_* tool drives the real Host ledger, so
- * these tests run the real service (temporary ledger directory, a gateway
- * double for session creation) and assert the same gates the board UI honors.
- *
- * The tool set is deliberately unable to lift the permission confirmation gate;
- * that absence is pinned here as behaviour, not as a naming convention.
- */
+// The tool surface must not expose permission confirmation; only the UI may approve elevated bindings.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,11 +17,7 @@ import type { TaskPermission } from '../src/core/tasks.ts'
 const roots: string[] = []
 const NOW = 1_700_000_000_000
 
-/**
- * The activation tests mount the real Host service, which resolves its ledger
- * from DSH_HOME. That must never be the developer's live home: point it at a
- * scratch directory for the whole file and restore the ambient value after.
- */
+// The real Host service resolves its ledger from DSH_HOME, so this suite must isolate and restore it.
 let previousHome: string | undefined
 let scratchHome: string | undefined
 
@@ -46,15 +35,11 @@ afterEach(() => {
   else process.env.DSH_HOME = previousHome
 })
 
-/** A gateway double answering the session calls one execution launch makes. */
 function gateway(): TypertGateway {
   let created = 0
   return {
     invoke: async (request: { namespace: string; method: string }) => {
-      // A card with unfinished subtasks runs under the dispatcher preset, so a
-      // runnable deployment serves it.
       if (request.namespace === 'agentPresets') return { presets: [{ id: 'liangshen' }] }
-      // The activation tests start the real service, which polls the roster.
       if (request.method === 'list') return { items: [] }
       if (request.method === 'create') {
         created += 1
@@ -73,12 +58,9 @@ interface Harness {
   tools: ToolDefinition[]
 }
 
-/** A live board service with every tool bound to it. */
 function harness(options: { sessionDefaultPermission?: TaskPermission; maxSubtaskDepth?: number } = {}): Harness {
   const root = mkdtempSync(join(tmpdir(), 'dsh-task-board-tools-'))
   roots.push(root)
-  // The ledger owns the session default once it is injected: TaskBoardHostService
-  // only forwards that option into a ledger it constructs itself.
   const ledger = new HostTaskLedger(root, () => NOW, {
     ...(options.maxSubtaskDepth === undefined ? {} : { maxSubtaskDepth: options.maxSubtaskDepth }),
     ...(options.sessionDefaultPermission === undefined ? {} : { sessionDefaultPermission: options.sessionDefaultPermission }),
@@ -101,7 +83,6 @@ afterEach(() => {
   for (const activation of activations.splice(0)) activation.dispose()
 })
 
-/** Run one tool by name (defineTool validates the arguments first). */
 async function call(
   live: Harness,
   name: string,
@@ -113,7 +94,6 @@ async function call(
   return await tool.execute(args, exec as never) as Record<string, unknown>
 }
 
-/** The single task id a fresh board holds. */
 async function onlyTaskId(live: Harness): Promise<string> {
   const list = await call(live, 'task_board_list')
   const tasks = list.tasks as Array<{ id: string }>
@@ -150,7 +130,6 @@ describe('agent tool definitions', () => {
     // Then neither the surface nor the lifecycle action enum carries one
     expect(names).not.toContain('confirm')
     expect(actions).not.toContain('confirm')
-    // The manage tool also owns the manual escape hatch for a stuck running card
     expect(actions).toContain('settle')
   })
 
@@ -160,14 +139,12 @@ describe('agent tool definitions', () => {
     const update = live.tools.find(tool => tool.name === 'task_board_update')
     const permission = (update!.parameters as { properties?: Record<string, { oneOf?: Array<{ enum?: string[] }> }> }).properties?.permission
 
+    // Gemini rejects an empty enum member and fails every request carrying the tool list.
     // When the update tool's permission parameter is read
     // Then the clearing value is its own const branch, because an OpenAI-compatible
-    // gateway that forwards this schema to Gemini rejects an empty enum member and
-    // fails every request that carries the tool list (issue #1748)
     const members = permission?.oneOf?.flatMap(branch => branch.enum ?? []) ?? []
     expect(members).toEqual(['read-only', 'workspace-write', 'danger-full-access'])
     expect(members).not.toContain('')
-    // The clear value is still reachable, as its own exact branch
     expect(permission?.oneOf).toHaveLength(2)
   })
 })
@@ -224,10 +201,10 @@ describe('task_board_list and task_board_get', () => {
     const rootId = await onlyTaskId(live)
 
     // When the user reads that card and then an unknown id
+    // When the user reads that card and then an unknown id
     const detail = await call(live, 'task_board_get', { taskId: rootId })
     const missing = await call(live, 'task_board_get', { taskId: 'no-such-task' })
 
-    // Then the detail carries the prompt and the miss is a domain refusal
     expect((detail.task as { prompt: string }).prompt).toBe('do root')
     expect(missing.ok).toBe(false)
     expect(missing.code).toBe('task-not-found')
@@ -245,7 +222,6 @@ describe('task_board_create', () => {
     const created = await call(live, 'task_board_create', { title: 'child', parentId })
 
     // Then the subtask stores the parent model and effort plus the link, while
-    // the permission is left unset so it can only be inherited while attached
     const task = created.task as { parentId: string; permission?: string; model: string; reasoningEffort?: string }
     expect(created.ok).toBe(true)
     expect(task.parentId).toBe(parentId)
@@ -261,11 +237,11 @@ describe('task_board_create', () => {
     const taskId = (created.task as { id: string }).id
 
     // When the operator sets an effort, reads the card, then clears it
+    // When the operator sets an effort, reads the card, then clears it
     const pinned = await call(live, 'task_board_update', { taskId, reasoningEffort: 'high' })
     const read = await call(live, 'task_board_get', { taskId })
     const cleared = await call(live, 'task_board_update', { taskId, reasoningEffort: '' })
 
-    // Then every edit is reported back and the cleared card pins nothing
     expect(pinned.ok).toBe(true)
     expect((pinned.task as { reasoningEffort?: string }).reasoningEffort).toBe('high')
     expect((read.task as { reasoningEffort?: string }).reasoningEffort).toBe('high')
@@ -320,10 +296,10 @@ describe('task_board_set_parent', () => {
     const freeId = (list.tasks as Array<{ id: string; title: string }>).find(task => task.title === 'free')?.id as string
 
     // When the user links, then detaches
+    // When the user links, then detaches
     const linked = await call(live, 'task_board_set_parent', { taskId: freeId, parentId })
     const detached = await call(live, 'task_board_set_parent', { taskId: freeId, parentId: '' })
 
-    // Then the link appears and disappears
     expect((linked.task as { parentId?: string }).parentId).toBe(parentId)
     expect((detached.task as { parentId?: string }).parentId).toBeUndefined()
   })
@@ -342,7 +318,6 @@ describe('task_board_run', () => {
     const run = await call(live, 'task_board_run', { taskId: rootId })
 
     // Then only the root is reported as started, in a run group of its own, and
-    // the card keeps counting the subtasks its own session has to dispatch
     expect(run.ok).toBe(true)
     expect((run.started as unknown[]).length).toBe(1)
     const detail = await call(live, 'task_board_get', { taskId: rootId })
@@ -361,7 +336,6 @@ describe('task_board_run', () => {
 
     // When the user lists the running column
     // Then it holds exactly the card that was run, with a real session id, and
-    // the subtask is still waiting for that session to dispatch it
     await vi.waitFor(async () => {
       const running = await call(live, 'task_board_list', { status: 'running' })
       const tasks = running.tasks as Array<{ latestExecution?: { sessionId?: string } }>
@@ -374,7 +348,6 @@ describe('task_board_run', () => {
 
   it('user asking to run an unconfirmed elevated card is refused with confirmation-required', async () => {
     // Given a deployment whose session default is workspace-write, one card
-    // pinned at that level (allowed) and one above it (unconfirmed)
     const live = harness({ sessionDefaultPermission: 'workspace-write' })
     await call(live, 'task_board_create', { title: 'allowed', permission: 'workspace-write' })
     await call(live, 'task_board_create', { title: 'danger', permission: 'danger-full-access' })
@@ -431,10 +404,10 @@ describe('task_board_manage', () => {
     await call(live, 'task_board_create', { title: 'child', parentId: rootId })
 
     // When the user archives the parent and then lists the archive
+    // When the user archives the parent and then lists the archive
     await call(live, 'task_board_manage', { taskId: rootId, action: 'archive' })
     const archived = await call(live, 'task_board_list', { includeArchived: true })
 
-    // Then both cards carry the archive stamp and leave the columns
     const tasks = archived.tasks as Array<{ archivedAt?: number }>
     expect(tasks.every(task => task.archivedAt === NOW)).toBe(true)
     expect((await call(live, 'task_board_list')).total).toBe(0)
@@ -531,10 +504,10 @@ describe('task_board_manage', () => {
     const taskId = await onlyTaskId(live)
 
     // When the agent omits the caller, and then omits the verdict
+    // When the agent omits the caller, and then omits the verdict
     const noCaller = await call(live, 'task_board_manage', { taskId, action: 'record-external-outcome', result: 'succeeded' })
     const noVerdict = await call(live, 'task_board_manage', { taskId, action: 'record-external-outcome', initiatedBy: 'codex' })
 
-    // Then both are refused with the missing field named, and nothing was written
     expect(noCaller.ok).toBe(false)
     expect(noCaller.message).toContain('initiatedBy')
     expect(noVerdict.ok).toBe(false)
@@ -567,10 +540,10 @@ describe('task_board_schedule', () => {
     const taskId = await onlyTaskId(live)
 
     // When the user arms and then disarms a cron schedule
+    // When the user arms and then disarms a cron schedule
     const armed = await call(live, 'task_board_schedule', { taskId, enabled: true, cron: '0 9 * * *' })
     const disarmed = await call(live, 'task_board_schedule', { taskId, enabled: false })
 
-    // Then the rule carries its expression and next run, and then stops
     const schedule = armed.schedule as { enabled: boolean; cron: string; nextRunAt?: number }
     expect(schedule.enabled).toBe(true)
     expect(schedule.cron).toBe('0 9 * * *')
@@ -652,12 +625,12 @@ describe('task_board_schedule', () => {
     const taskId = await onlyTaskId(live)
 
     // When the model caps the rule and then clears the cap with 0
+    // When the model caps the rule and then clears the cap with 0
     const capped = await call(live, 'task_board_schedule', { taskId, enabled: true, cron: '* * * * *', maxRuns: 2 })
     expect((capped.schedule as { maxRuns?: number }).maxRuns).toBe(2)
     const cleared = await call(live, 'task_board_schedule', { taskId, maxRuns: 0 })
     expect((cleared.schedule as { maxRuns?: number }).maxRuns).toBeUndefined()
 
-    // And a one-shot in the past is refused instead of firing at once
     const past = await call(live, 'task_board_schedule', { taskId, mode: 'once', at: NOW - 1_000, enabled: true })
     expect(past.ok).toBe(false)
   })
@@ -728,7 +701,6 @@ describe('inherited permission bindings', () => {
     const task = detail.task as { parentId?: string; permission?: string; permissionConfirmedAt?: number }
 
     // Then the card is a root holding neither the binding nor the confirmation,
-    // so one confirmed parent cannot mint detached confirmed elevated cards
     expect(task.parentId).toBeUndefined()
     expect(task.permission).toBeUndefined()
     expect(task.permissionConfirmedAt).toBeUndefined()
@@ -740,8 +712,6 @@ describe('task registration rebinding', () => {
     // Given an activation served by one registry instance
     const live = activate(Config({ enabled: true }), true)
     activations.push(live)
-    // The board's own tools, plus whatever provider extensions the assembly
-    // contributed into the same registry.
     const registered = live.registered.length
     expect(live.registered).toEqual(expect.arrayContaining([...TASK_BOARD_TOOL_NAMES]))
     expect(registered).toBeGreaterThanOrEqual(TASK_BOARD_TOOL_NAMES.length)
@@ -775,7 +745,6 @@ describe('team runs are gone from the tool surface', () => {
 
     // When the whole surface is read
     // Then no tool offers the retired team opt-in, and the run tool states the
-    // single-session shape and the write-back instead
     for (const definition of live.tools) {
       expect(JSON.stringify(definition.parameters ?? {})).not.toContain('teamRun')
       expect(definition.description).not.toContain('Agent Team')
@@ -851,21 +820,16 @@ describe('board switched off', () => {
   })
 })
 
-/** The write protocol a volatile reference shares across cosmokit copies. */
+// Volatile references share this write protocol across cosmokit copies.
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
 interface Activation {
   registered: string[]
   commit: (field: 'enabled', value: boolean) => void
-  /** Mimic cordis replacing the injected service's provider fiber. */
   replaceRegistry: () => void
   dispose: () => void
 }
 
-/**
- * Activate the real plugin against a capture-only context that serves — or
- * withholds — the optional tool registry, and record the tool registrations.
- */
 function activate(config: ReturnType<typeof Config>, registry: boolean): Activation {
   const registered: string[] = []
   const disposers: Array<() => void> = []
@@ -894,7 +858,6 @@ function activate(config: ReturnType<typeof Config>, registry: boolean): Activat
     inject: (names: readonly string[], callback: () => unknown) => {
       if (!names.includes('tools')) return () => {}
       injectCallback = callback
-      // Cordis runs the callback once the injected service is available.
       callInject()
       return () => { injectDisposer?.(); injectDisposer = undefined }
     },
@@ -917,8 +880,6 @@ function activate(config: ReturnType<typeof Config>, registry: boolean): Activat
       volatileListener?.()
     },
     replaceRegistry: () => {
-      // Cordis unloads the provider's dependent fiber (its disposer runs) and
-      // then re-runs the callback against the replacement service instance.
       injectDisposer?.()
       injectDisposer = undefined
       registered.splice(0)
@@ -945,7 +906,6 @@ describe('tool registration lifecycle', () => {
     // When the operator switches the board off
     live.commit('enabled', false)
 
-    // Then no tool answers, and switching it on registers them again
     expect(live.registered).toHaveLength(0)
     live.commit('enabled', true)
     expect(live.registered).toHaveLength(registered)
@@ -977,7 +937,6 @@ describe('optional registry resolution', () => {
 
 
 describe('a card whose run a provider takes over', () => {
-  /** Register a provider that takes every run over and describes its cards. */
   function withProvider(live: Harness, options: { refuse?: boolean } = {}): void {
     live.host.registerExtension({
       id: 'remote-test',

@@ -1,15 +1,3 @@
-/**
- * The three methods of the board surface, over the host's capability face.
- *
- * Whatever a caller can trip on is decided by the host. This module checks only
- * the envelope of `board.apply` — an idempotency key and an action object — and
- * forwards the action verbatim; the host's own refusal text becomes
- * `board-refused` unchanged, so the phone shows what the board said instead of a
- * second rule invented here. No task field is read, which is why a card that
- * gains one needs no change in this file.
- * @module dsh-task-board-remote/core/methods
- */
-
 import {
   BOARD_DELTA_KEY,
   BOARD_DELTA_MAX_ROWS,
@@ -26,31 +14,18 @@ import {
 } from '../protocol.ts'
 import type { BoardCall, BoardFace, BoardMethodHandler, BoardMethodResult, BoardSnapshotFace, DeltaRowFace } from './seam.ts'
 
-/** One task as the delta window keys it; the rest of the record stays opaque. */
 interface BoardTaskRow extends DeltaRowFace {
   readonly [key: string]: unknown
 }
 
-/**
- * The board meta keys §12.3 publishes beside the acceptance options. Each is
- * forwarded only when the host set it, so "this deployment configures nothing"
- * stays distinguishable from a configured blank value.
- */
+// Forward only keys the host set so an absent option stays distinct from a blank value.
 const META_KEYS = ['sessionDefaultPermission', 'cardDefaults', 'maxSubtaskDepth'] as const
 
-/** Where the host face is read from for one call. */
 export interface BoardMethodsOptions {
-  /** The host face as it stands right now; undefined while the board is absent. */
   readonly board: () => BoardFace | undefined
 }
 
-/**
- * The applied requestIds this process replays, newest last.
- *
- * Promises are stored, not resolved answers, so two calls racing on one key
- * collapse into one action; an entry that answered `board-unavailable` is
- * forgotten, because nothing was applied and a retry has to be allowed to work.
- */
+// Store in-flight promises so concurrent retries share one host action.
 class ReplayLog {
   readonly #limit: number
   readonly #entries = new Map<string, Promise<BoardMethodResult>>()
@@ -73,13 +48,12 @@ class ReplayLog {
     }
   }
 
-  /** Drop the entry only when it is still this very attempt. */
+  // An unavailable attempt applied nothing, so its key must remain retryable.
   forget(key: string, answer: Promise<BoardMethodResult>): void {
     if (this.#entries.get(key) === answer) this.#entries.delete(key)
   }
 }
 
-/** @returns the message a caller can act on, from either an Error or a thrown value. */
 function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -88,7 +62,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** @returns the value of a non-empty string field, or undefined. */
 function textField(payload: Readonly<Record<string, unknown>>, key: string): string | undefined {
   const value = payload[key]
   return typeof value === 'string' && value !== '' ? value : undefined
@@ -102,13 +75,7 @@ function invalid(msg: string): BoardMethodResult {
   return { ok: false, code: CODE_INVALID_ARGS, msg }
 }
 
-/**
- * Wrap one response body, refusing a body that cannot cross the bridge.
- *
- * The bound is protocol v1's frame cap minus the envelope's room (§1, §12.6):
- * a response that would arrive as a dropped frame is a refusal the client can
- * retry against a smaller page, not a write nobody receives.
- */
+// Refuse oversized bodies before the bridge drops the response frame.
 function carried(r: unknown): BoardMethodResult {
   let bytes: number
   try {
@@ -122,11 +89,6 @@ function carried(r: unknown): BoardMethodResult {
   return { ok: true, r }
 }
 
-/**
- * Read one snapshot from the host.
- * @param board - the host face, already known to be present.
- * @returns the snapshot, or the refusal to answer with.
- */
 function readSnapshot(board: BoardFace): { readonly ok: true; readonly snapshot: BoardSnapshotFace } | { readonly ok: false; readonly result: BoardMethodResult } {
   let snapshot: unknown
   try {
@@ -140,39 +102,17 @@ function readSnapshot(board: BoardFace): { readonly ok: true; readonly snapshot:
   return { ok: true, snapshot: snapshot as BoardSnapshotFace }
 }
 
-/**
- * The opaque `since` token one request carried.
- *
- * Anything that is not a non-empty string names no base, so the answer is a
- * reset — the same answer an unknown token gets.
- */
 function sinceOf(payload: Readonly<Record<string, unknown>>): string | undefined {
   const value = payload.since
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-/**
- * @param rows - the host's task table.
- * @returns whether every row carries the id a delta is keyed by.
- *
- * A set that cannot be keyed is answered whole: inventing a key, or dropping the
- * row that lacks one, would send a delta a client cannot reconcile.
- */
+// An unkeyed row cannot be reconciled, so callers must send the whole board.
 function keyedById(rows: readonly unknown[]): rows is readonly BoardTaskRow[] {
   return rows.every(row => typeof row === 'object' && row !== null && typeof (row as { id?: unknown }).id === 'string')
 }
 
-/**
- * Answer one board read: the whole board, or the increment since a token (§15).
- *
- * The reset body keeps the host snapshot verbatim under `snapshot` — what every
- * client written before §15 already reads — and publishes the same two facts
- * `tasks` and `revision` beside it, so a delta-capable client parses one shape
- * across both modes while an older one parses the shape it always did.
- * @param board - the host face, or undefined when the board is not mounted.
- * @param payload - `{since?}`.
- * @param call - who is asking: its declared capabilities and its delta windows.
- */
+// Keep the legacy snapshot shape while adding delta fields that older clients ignore.
 function snapshotAnswer(board: BoardFace | undefined, payload: Readonly<Record<string, unknown>>, call: BoardCall): BoardMethodResult {
   if (board === undefined) return unavailable('the task board is not mounted on this host')
   const read = readSnapshot(board)
@@ -187,12 +127,7 @@ function snapshotAnswer(board: BoardFace | undefined, payload: Readonly<Record<s
     revision,
     ...(tasks === undefined ? {} : { tasks }),
   })
-  // Nothing to diff without a window seat, a declared capability, or a task
-  // table that can be keyed: the whole board is the answer, and no copy of it is
-  // retained because there is no base this answer could be continued from. A
-  // connection that already had a base — it declared the capability and then
-  // re-helloed without it — has that base dropped here rather than kept for a
-  // client that can no longer continue from it.
+  // Without delta support, drop any retained base and answer a reset.
   const deltas = call.deltas
   if (call.declares?.(CAP_DELTA) !== true || deltas === undefined) {
     deltas?.drop?.(BOARD_DELTA_KEY)
@@ -225,22 +160,12 @@ async function optionsAnswer(board: BoardFace | undefined): Promise<BoardMethodR
   return carried({ catalog: document.catalog, meta })
 }
 
-/**
- * Apply one action through the host's own gates.
- * @param board - the host face, already known to be present.
- * @param requestId - the idempotency key the client minted.
- * @param action - the action, forwarded verbatim.
- */
 async function applyOnce(board: BoardFace, requestId: string, action: Readonly<Record<string, unknown>>): Promise<BoardMethodResult> {
   let snapshot: unknown
   try {
-    // No initiator: the board documents that field as the id of the DSH session
-    // issuing the action, and a phone is not one. Passing a stand-in would put a
-    // non-session identity into the execution audit trail and into the workspace
-    // inheritance lookup, which reads the field as a session id.
+    // A phone is not a DSH session; a stand-in initiator would corrupt audit and workspace inheritance.
     snapshot = await board.apply(requestId, action)
   } catch (error) {
-    // The host refuses by throwing and its text is the whole diagnostic.
     return { ok: false, code: CODE_BOARD_REFUSED, msg: textOf(error) }
   }
   if (!isRecord(snapshot) || typeof snapshot.revision !== 'number') {
@@ -260,8 +185,7 @@ async function applyAnswer(
   const action = payload.action
   if (!isRecord(action)) return invalid('board.apply requires an action object')
   if (board === undefined) return unavailable('the task board is not mounted on this host')
-  // The key is scoped to the connection (§12.3): two phones may mint the same
-  // requestId, and neither may be answered with the other's result.
+  // Scope replay keys to the connection so two clients may mint the same request id.
   const key = `${call.connectionId}\u0000${requestId}`
   const replayed = replay.get(key)
   if (replayed !== undefined) return await replayed
@@ -272,11 +196,6 @@ async function applyAnswer(
   return answer
 }
 
-/**
- * Build the method table registered on the bridge.
- * @param options - where the host face is read from.
- * @returns the three handlers, keyed by their wire names.
- */
 export function createBoardMethods(options: BoardMethodsOptions): Readonly<Record<string, BoardMethodHandler>> {
   const replay = new ReplayLog(REPLAY_LIMIT)
   return {

@@ -92,7 +92,6 @@ function sigEqual(a, b) {
     && JSON.stringify(a.lists) === JSON.stringify(b.lists)
 }
 
-/** GitHub-ish heading slug for #anchor checks. */
 function slugify(heading) {
   return heading.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-')
 }
@@ -167,7 +166,6 @@ if (import.meta.main) {
     rows.push('ok    ' + p.rel)
   }
   
-  /* ---------- 3. Markdown links ---------- */
   const docFiles = ['AGENTS.md', 'packages/AGENTS.md', 'docs/AGENTS.md', 'CONTRIBUTING.md']
   for (const p of pairs) docFiles.push(relative(root, p.en), relative(root, p.zh))
   for (const name of readdirSync(resolve(root, 'docs'))) {
@@ -178,7 +176,6 @@ if (import.meta.main) {
     if (!existsSync(file)) { fail(relPath + ': checked file missing'); continue }
     const rawLines = readFileSync(file, 'utf8').split(/\r?\n/)
     const lines = []
-    // Strip fenced code blocks and inline code so example links inside them are
     // not treated as real references (e.g. the switcher samples in docs/i18n.md).
     let inFence = false
     for (const line of rawLines) {
@@ -207,7 +204,6 @@ if (import.meta.main) {
     }
   }
   
-  /* ---------- 5. No scaffold placeholders ---------- */
   for (const dir of packageDirs()) {
     const pkg = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'))
     if (pkg.description && /<edit me/i.test(pkg.description)) fail(relative(root, dir) + ': package.json description still contains a scaffold placeholder')

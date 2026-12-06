@@ -1,20 +1,5 @@
-/**
- * Task-board styles. Scoped by the plugin's own data attributes so nothing
- * leaks into the rest of the GUI; colors ride the dsh --dsw-* tokens so the
- * board follows the active theme (light/dark and skins).
- */
 
-/* --- native panel page ------------------------------------------------------- */
 
-/* The board is an official center-column panel: the layout mounts this element
-   as the selected keyed 'main' occupant, so the shell's own column already
-   owns position, sizing and the conversation underneath. Nothing here hides or
-   re-parents another plugin's surface — the previous DOM takeover (absolute
-   overlay over a hidden conversation subtree) is gone with it.
-
-   The container query context stays: the board's responsive rules measure the
-   PANEL rather than the viewport, so a narrow column or a resized window
-   narrows the board at the same threshold the shell uses for its columns. */
 [data-dsh-taskboard-view] {
   display: flex;
   flex-direction: column;
@@ -28,13 +13,9 @@
   background: var(--dsw-alias-bg-base);
 }
 
-/* --- board frame -------------------------------------------------------------- */
 
-/* Board geometry and motion tokens. Every single-line control on the board —
-   the header's buttons, its pickers, its search box, the form inputs — takes
-   its height, radius and spacing from this one place, so a control never
-   drifts off the header's shared track as its padding is tuned. Declared on
-   the board root, which also contains every overlay the board mounts. */
+/* --- board frame --- */
+
 .board {
   --dsh-tb-control-h: 30px;
   --dsh-tb-control-radius: 8px;
@@ -45,12 +26,6 @@
   --dsh-tb-motion-close: 140ms;
   --dsh-tb-ease: cubic-bezier(0.2, 0, 0, 1);
 
-  /* Card surface geometry. Every consumer below reads these in a grid or flex
-     track — the column rail, the card's stripe track, its content track and
-     each row's reserved slot height — so a card's alignment is a track
-     boundary rather than a per-element pixel nudge. Declared here because the
-     label filter row and the detail panel's label list are siblings of the
-     columns, not descendants of one. */
   --dsh-tb-rail: 12px;
   --dsh-tb-card-stripe: 3px;
   --dsh-tb-card-inset: 8px;
@@ -77,10 +52,6 @@
   flex: none;
 }
 
-/* The right-hand toolbar. Filters, view toggles and the create action ride one
-   row on the shared control height, pushed against the trailing edge by their
-   own container so the identity block (title + host meta) and the toolbar read
-   as two groups instead of one undifferentiated strip. */
 .boardTools {
   display: flex;
   align-items: center;
@@ -91,8 +62,6 @@
   margin-left: auto;
 }
 
-/* The board's own title sits on the same three-step scale as the detail panel
-   (15 title / 13 body / 12 meta); the column area below adds no fourth size. */
 .boardTitle {
   margin: 0;
   font-size: 15px;
@@ -125,7 +94,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* --- columns ------------------------------------------------------------------ */
 
 .columns {
   display: grid;
@@ -173,16 +141,11 @@
   overflow: hidden;
 }
 
-/* The header's content box starts on the column rail, exactly where the first
-   card's left edge starts; the status dot is the header's own leading marker,
-   the counterpart of a card's outcome stripe. */
 .columnHeader {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px var(--dsh-tb-rail);
-  /* One height with and without the density switch (the archive column has
-     none), so moving between columns never shifts the cards below. */
   min-height: calc(var(--dsh-tb-card-row) + 18px);
   flex: none;
 }
@@ -222,8 +185,6 @@
 .statusDot[data-status='done'] { background: var(--dsw-alias-state-success-primary); }
 .statusDot[data-status='failed'] { background: var(--dsw-alias-state-error-primary); }
 
-/* The inset is the same rail the header uses, so a card's left edge lines up
-   under the header's content box in every column. */
 .cards {
   display: flex;
   flex-direction: column;
@@ -234,7 +195,6 @@
   min-height: 0;
 }
 
-/* The empty state takes its inset from the column rail like everything else. */
 .columnEmpty {
   padding: 24px 0;
   text-align: center;
@@ -242,18 +202,7 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* --- cards -------------------------------------------------------------------- */
 
-/* The card is an article; the stretched .cardOpen button is its keyboard and
-   accessibility target. Content sits above the button (z-index 1) so the
-   badges keep their own tooltips, and the article's click handler opens the
-   detail for any click that is not a quick action.
-
-   The card is a two-track grid: the outcome stripe owns the first track and
-   every piece of content the second. One placement rule below puts all
-   children on the content track, so the title row, excerpt, meta line, labels
-   and quick actions share one rail instead of each one being nudged into
-   place. */
 .card {
   position: relative;
   display: grid;
@@ -274,7 +223,6 @@
   transition: box-shadow 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
-/* One placement rule for every in-flow child: the card's content track. */
 .card > :not(.cardOpen) {
   grid-column: 2;
   min-width: 0;
@@ -282,10 +230,6 @@
   z-index: 1;
 }
 
-/* State stripe: the latest execution's outcome, readable while scanning a
-   column without reading the run count. It is the same token that declares the
-   card grid's first track, so the stripe and the content rail cannot drift.
-   No tone (never ran, archived) paints nothing. */
 .card::before {
   content: '';
   position: absolute;
@@ -308,7 +252,6 @@
   transform: translateY(-1px);
 }
 
-/* Dense columns scroll fast; a lift per hovered row reads as jitter. */
 .card[data-compact]:hover {
   box-shadow: none;
   transform: none;
@@ -342,9 +285,6 @@
   min-width: 0;
 }
 
-/* Neutral filled slot on the meta tier: the type prefix is a label, not a
-   fourth type size, and its row-tall line box sits it on the title's first
-   line without a pixel offset. */
 .cardKind {
   flex: none;
   padding: 0 8px;
@@ -380,8 +320,6 @@
   -webkit-line-clamp: 1;
 }
 
-/* Provider decorations join the meta row as inline chips, never a full-width
-   row of their own; an empty decoration takes no space. */
 .cardDecoration {
   display: inline-flex;
   align-items: center;
@@ -403,11 +341,6 @@
   -webkit-box-orient: vertical;
 }
 
-/* The meta line holds values that all have to stay readable — the stamp, the
-   label/schedule/roll-up chips — so it wraps instead of squeezing the stamp
-   down to an unreadable stub on a narrow column, and the stamp keeps its full
-   width. It reserves one row slot, and every chip on it is exactly one slot
-   tall, so a state that swaps content in never re-measures the row. */
 .cardMeta {
   display: flex;
   align-items: center;
@@ -425,7 +358,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* Tabular figures keep a ticking stamp from re-measuring the row. */
   font-variant-numeric: tabular-nums;
 }
 
@@ -445,8 +377,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* The run line: one filled result badge beside the run count, both inside the
-   same fixed slot, so a settled run never re-measures the row it sits on. */
 .cardRun {
   display: inline-flex;
   align-items: center;
@@ -463,9 +393,6 @@
   text-underline-offset: 2px;
 }
 
-/* The detail panel's badge slot, on the card: the outcome's secondary surface
-   carries the outcome's primary colour as text, so running, succeeded, failed
-   and cancelled all read with one weight instead of a filled/unfilled mix. */
 .cardResult {
   flex: none;
   padding: 0 8px;
@@ -492,8 +419,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* The session mark keeps the row slot whether it is an action or an inert
-   stamp, so a card with a session and a card without one line up. */
 .cardSession {
   display: inline-flex;
   align-items: center;
@@ -504,9 +429,6 @@
   color: var(--dsw-alias-state-business-primary);
 }
 
-/* A quick action on a card: an 18px glyph box on the status rail whose pointer
-   target is the board's 44px minimum, expanded exactly like the header's icon
-   buttons, so the visible box never has to grow. */
 .cardAction {
   position: relative;
   padding: 0;
@@ -536,14 +458,12 @@
   outline-offset: 2px;
 }
 
-/* Recency groups inside a settled column. */
 .cardGroup {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-/* Group headers sit on the same rail as the cards they fold. */
 .cardGroupHeader {
   display: flex;
   align-items: center;
@@ -564,9 +484,6 @@
   font-size: 12px;
 }
 
-/* Provider-owned source groups wrap recency groups without adding a new
-   semantic part. Long owner/repository labels wrap instead of pushing the
-   count and disclosure beyond a narrow column. */
 .sourceGroup {
   gap: 8px;
 }
@@ -581,8 +498,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Per-column density switch in the column header: one row slot, 44px pointer
-   target from the same expansion the card's quick action uses. */
 .densityToggle {
   position: relative;
   display: inline-flex;
@@ -620,9 +535,6 @@
   outline-offset: 2px;
 }
 
-/* The status rail exists on every full card — idle, running, settled, archived,
-   folded into a group — with one reserved slot height. A run that starts adds a
-   label and a spinner inside that slot instead of growing the card. */
 .cardStatus {
   display: flex;
   align-items: center;
@@ -633,8 +545,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* The two zones of the rail: the state text and the result on the leading
-   side, then the reserved spinner box and the quick action. */
 .cardStatusText {
   display: flex;
   align-items: center;
@@ -665,8 +575,6 @@
   color: var(--dsw-alias-state-warn-primary);
 }
 
-/* Reserved spinner box: its size is the same whether or not a run is open, so
-   the trailing edge of the rail never moves. */
 .cardSpinnerSlot {
   display: inline-flex;
   align-items: center;
@@ -690,15 +598,9 @@
   to { transform: rotate(360deg); }
 }
 
-/* --- buttons ------------------------------------------------------------------ */
 
-/* One geometry, three roles. Every filled, outlined and icon control on the
-   board takes its height, radius and inner alignment from the board tokens, so
-   the header's buttons, the detail footer's actions and every modal footer sit
-   on one track, and a state change (selected, disabled, pending) can never
-   resize the control. Filled actions use the matched primary-action set
-   (button-primary-fill / button-primary-hover / label-primary-foreground) and
-   never a cross-family pair. */
+/* --- buttons --- */
+
 .primaryButton,
 .ghostButton,
 .dangerButton,
@@ -742,8 +644,6 @@
   border: 1px solid var(--dsw-alias-border-l2);
 }
 
-/* Selected view toggle. The outlined control keeps its box and only changes
-   role colour, so pressing a toggle cannot move the toolbar around it. */
 .ghostButton[data-active='true'] {
   color: var(--dsw-alias-label-primary-foreground);
   background: var(--dsw-alias-button-primary-fill);
@@ -781,8 +681,6 @@
   cursor: default;
 }
 
-/* Icon-only control: a 30px box on the control track whose pointer target is
-   expanded to the 44px minimum without changing what the eye sees. */
 .iconButton {
   position: relative;
   width: var(--dsh-tb-icon-size);
@@ -826,7 +724,6 @@
   text-decoration: underline;
 }
 
-/* --- modals ------------------------------------------------------------------- */
 
 /* Enter and exit are one motion pair: the backdrop fades while the surface
    rises from exactly the origin it returns to (8px down, 98% scale, centred).
@@ -834,6 +731,8 @@
    `data-state="closing"`, so the reverse leg always runs instead of the node
    vanishing; both legs keep the surface's dimensions, so nothing behind the
    overlay reflows. */
+/* --- modals --- */
+
 .modalBackdrop {
   position: fixed;
   inset: 0;
@@ -916,8 +815,6 @@
   margin-top: 4px;
 }
 
-/* Label manager (label cleanup): a titled overlay with one row per label in
-   use, each carrying its usage count and the two ledger-wide transitions. */
 .modalHeader {
   display: flex;
   align-items: center;
@@ -927,9 +824,6 @@
 .modalHeader > .modalTitle {
   flex: 1;
   min-width: 0;
-  /* A header can now carry a fixed-width control cluster (the label manager's
-     clear rule), so the title has to shrink honestly instead of overflowing onto
-     it — the longer localised titles are where this shows. */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -981,20 +875,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* --- label cleanup (bulk clear) ----------------------------------------------
- * Clearing acts on the whole ledger, not on the row above it, so the control sits
- * in the card's corner beside the title instead of trailing the list. Only the
- * cluster, the `?` and the field's width are new — the threshold field reuses the
- * labeled field contract the schedule rows carry (.scheduleZone is already a label
- * wrapping its text and its control) and both buttons reuse .ghostButton and
- * .helpButton, so the corner never grows a second control style. The rule itself
- * is not painted in the body: the `?` carries it as a bubble anchored under the
- * button, which keeps it inside the modal box this stylesheet clips at .modal, and
- * the same element is the button's aria-describedby target — one copy, shown on
- * pointer hover and on keyboard focus alike. The notice
- * stays plain supporting text in the body, not the error slot: "nothing matched"
- * is an answer, not a failure.
- * ----------------------------------------------------------------------------- */
 
 .tagCleanup {
   display: flex;
@@ -1007,8 +887,6 @@
   flex: none;
 }
 
-/* The rule's carrier: a round `?` sized to the control rail, so it aligns with the
-   threshold field and the commit beside it. */
 .helpButton {
   display: inline-flex;
   align-items: center;
@@ -1034,16 +912,12 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* Anchor for the bubble: the header's flex row sizes it like the button alone. */
 .helpTipWrap {
   position: relative;
   display: inline-flex;
   flex: none;
 }
 
-/* The rule itself, anchored under the `?` so it stays inside the modal box that
-   .modal clips. pre-line keeps the two sentences in their own paragraphs, and the
-   element doubles as the button's description. */
 .helpTip {
   position: absolute;
   top: calc(100% + 8px);
@@ -1051,10 +925,6 @@
   z-index: 4;
   box-sizing: border-box;
   width: max-content;
-  /* Anchored to the left edge of the `?` and opening rightwards: the `?` sits just
-     left of the clear control, so a right-anchored bubble would run past the modal's
-     left edge and be clipped by .modal's own overflow. 240px leaves room for the
-     narrowest shipped locale's control cluster while still staying inside the card. */
   max-width: 240px;
   padding: 10px 12px;
   background: var(--dsw-alias-bg-base);
@@ -1091,20 +961,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* --- form sections (create/edit dialog) --------------------------------------
- * The task form groups its configuration into collapsible regions so the
- * dialog fits without a scrollbar: only the content region starts open, and
- * every collapsed header carries a one-line summary of what it holds. The
- * body keeps an overflow fallback for tiny viewports. The chevron is drawn
- * with borders (no glyph), so no font or emoji can change it.
- *
- * The region is the SAME disclosure contract the card panel's folds use: the
- * same markup (data-open, aria-expanded/aria-controls, one summary track), a
- * 12px header row, a label that shrinks and ellipsizes before the summary
- * does, a summary held on the one right-hand track by its auto margin, and a
- * 44px pointer target expanded past the row. Only the spacing rhythm around
- * the regions is the dialog's own, at the dialog's control geometry.
- * ----------------------------------------------------------------------------- */
 
 .modalBody {
   display: flex;
@@ -1114,16 +970,10 @@
   overflow-y: auto;
 }
 
-/* Every direct child keeps its natural height: a column flex item shrinks by
-   default, and a shrunk region would clip its own fields behind its
-   `overflow: hidden` instead of letting the body scroll. */
 .modalBody > * {
   flex: none;
 }
 
-/* A row is shorter than its 44px target, so the section stops clipping and the
-   header carries the section's inner radius itself — which is what
-   `overflow: hidden` used to do. */
 .formSection {
   display: flex;
   flex-direction: column;
@@ -1132,7 +982,6 @@
   overflow: visible;
 }
 
-/* 28px row on the dialog's 30px control height (plus the section border). */
 .formSectionHeader {
   position: relative;
   box-sizing: border-box;
@@ -1162,8 +1011,6 @@
   border-radius: 9px 9px 0 0;
 }
 
-/* Pointer target: the board's 44px minimum, expanded past the row exactly like
-   the panel's fold row and the board's card actions. */
 .formSectionHeader::after {
   content: '';
   position: absolute;
@@ -1189,10 +1036,6 @@
   transform: rotate(90deg);
 }
 
-/* Title and summary both shrink, so a long summary never takes the row: the
-   label keeps its own width and the line that gives way is the one that
-   ellipsizes. The summary's auto margin is what puts every region's summary on
-   the dialog's one right-hand track. */
 .formSectionTitle {
   flex: 0 1 auto;
   min-width: 0;
@@ -1237,9 +1080,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* Single-line fields (and the multi-line ones, which only grow past the
-   minimum) share the control height, the control radius and the control
-   border, so an input never sits taller than the button beside it. */
 .input {
   box-sizing: border-box;
   min-height: var(--dsh-tb-control-h);
@@ -1282,24 +1122,8 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-/* --- detail -------------------------------------------------------------------
- * Two columns on a wide panel, one column under 1024px: the card's content
- * (description, prompt, labels, subtasks, freeze/handover) reads on the left and
- * what the board does with it (execution settings, schedule, history, status) on
- * the right. Both columns open on the same baseline, and every padding and gap
- * here is a multiple of 8 so the two tracks keep one rhythm.
- *
- * The view's whole type scale is three steps: 15 title, 13 body, 12 meta.
- * Hierarchy inside that scale comes from weight and the label colour role,
- * never from a fourth size.
- *
- * Scrolling contract: the body is the one scrollport and the action bar is its
- * following sibling in the same column, so the scroll ends at the bar's top
- * edge and no content can ever sit behind it — the bar is neither sticky nor
- * absolute. The drawer itself scrolls only when its own chrome no longer fits
- * (a viewport shorter than header + bar): clipping there would take the action
- * bar out of reach, which is the one thing a short viewport must not lose.
- * --------------------------------------------------------------------------- */
+/* --- detail --- */
+
 
 .detail {
   display: flex;
@@ -1385,10 +1209,6 @@
   min-width: 0;
 }
 
-/* The panel's folded regions read as one list. A group container — not a
-   per-row margin — owns the tighter spacing, so the 8px between two folds
-   cannot leak onto the sections above and below them: those keep the panel's
-   16px section rhythm because they are siblings of the group, not of a fold. */
 .detailFolds {
   display: flex;
   flex-direction: column;
@@ -1396,24 +1216,16 @@
   min-width: 0;
 }
 
-/* A provider seat is a section, not a fold row: it carries the panel's own
-   heading level and its 8px inner rhythm. It therefore keeps the 16px section
-   pitch (the group's 8px gap plus its own 8px) instead of the 8px that belongs
-   between two fold rows. */
 .detailSeat {
   display: block;
   min-width: 0;
   margin-block: 8px;
 }
 
-/* A page whose providers contribute nothing keeps the fold pitch untouched: an
-   empty wrapper is no box, so it neither spaces nor separates the rows. */
 .detailSeat:empty {
   display: none;
 }
 
-/* The two tracks only exist while the panel can carry them; below this the
-   reading order is the single column above. */
 @media (min-width: 1024px) {
   .detailColumns {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
@@ -1443,9 +1255,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The view's controls are shared with the board's form dialogs, where this
-   scale does not apply; inside the panel they read as body copy or as meta so
-   the three-step budget holds. */
 .detailBody .scheduleInput,
 .detailBody .schedulePreset,
 .detailBody .promptBlock {
@@ -1458,7 +1267,6 @@
   font-size: 12px;
 }
 
-/* --- scheduled runs ---------------------------------------------------------- */
 
 .scheduleToggle {
   display: flex;
@@ -1506,8 +1314,6 @@
   outline: none;
 }
 
-/* Zone row: the label and the picker share the cron row's geometry so the two
-   controls read as one editor. */
 .scheduleZone {
   display: flex;
   align-items: center;
@@ -1541,13 +1347,6 @@
   overflow-y: auto;
 }
 
-/* --- clamped long content (detail description / prompt) ---------------------
- * A long markdown body renders behind a fixed clamp with a fade into the
- * detail surface; the expand toggle exists only when the content really
- * overflows the clamp (measured at runtime), so short texts are untouched.
- * The clamp height is read back by ClampedMarkdown through getComputedStyle —
- * keep the pixel value here only.
- * --------------------------------------------------------------------------- */
 
 .clampBody {
   position: relative;
@@ -1573,13 +1372,6 @@
   align-self: flex-start;
 }
 
-/* --- execution history -------------------------------------------------------
- * One row per run, two lines each: identity on the head line (status, start and
- * end in one absolute format, the session jump) and the evidence the run
- * produced underneath. The newest five rows are always visible; the rest sit
- * behind one disclosure whose open and close legs are the same motion reversed
- * (see `dshTbRowsIn` / `dshTbRowsOut`).
- * --------------------------------------------------------------------------- */
 
 .executionLog {
   display: flex;
@@ -1630,9 +1422,6 @@
   min-width: 0;
 }
 
-/* One filled slot per outcome: the secondary state surface carries the state
-   colour as text, so running, succeeded, failed and cancelled read with the
-   same weight instead of mixing a filled and an unfilled badge. */
 .executionBadge {
   flex: none;
   padding: 1px 8px;
@@ -1673,8 +1462,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The session jump rides the row's head line, pushed to its trailing edge; its
-   pointer target is grown to the 44px minimum without moving the glyph. */
 .executionSession {
   position: relative;
   display: inline-flex;
@@ -1712,9 +1499,6 @@
   align-self: flex-start;
 }
 
-/* One disclosure chevron for every folded region of the panel: drawn from
-   borders so it never depends on a glyph font, and it turns by the same 120ms
-   motion the rest of the board uses. */
 .disclosureChevron {
   flex: none;
   width: 5px;
@@ -1729,7 +1513,6 @@
   transform: rotate(225deg);
 }
 
-/* --- free-text references (handover bundle) --------------------------------- */
 
 .referenceList {
   list-style: none;
@@ -1747,11 +1530,6 @@
   overflow-wrap: anywhere;
 }
 
-/* --- compact action menu (status moves, secondary card actions) ---------------
- * One trigger on the control track, the choices only while it is open. Escape
- * and an outside press close it and focus returns to the trigger; the panel
- * paints above the scrolling body, so the menu never clips against it.
- * --------------------------------------------------------------------------- */
 
 .menuRoot {
   position: relative;
@@ -1790,7 +1568,6 @@
   box-shadow: var(--dsw-shadow-lv2);
 }
 
-/* The header's menu hangs from the panel's trailing edge instead. */
 .detailHeader .menuPanel {
   left: auto;
   right: 0;
@@ -1821,11 +1598,6 @@
   cursor: default;
 }
 
-/* --- detail footer -----------------------------------------------------------
- * Exactly three controls on the normal track: edit (ghost), run (primary) and
- * delete (danger). The stamp separates the destructive control from the primary
- * action, so the two are never adjacent.
- * --------------------------------------------------------------------------- */
 
 .detailFooter {
   display: flex;
@@ -1851,11 +1623,7 @@
   text-align: end;
 }
 
-/* --- disclosure motion -------------------------------------------------------
- * The folded regions of the panel (the rest of the history) appear and leave as one reversed pair: the same 6px travel on the
- * same curve, only opposite in direction. `usePresence` keeps the node mounted
- * through the exit leg, so the close never snaps.
- * --------------------------------------------------------------------------- */
+/* Fold disclosure uses one reversed motion pair, and usePresence keeps the body mounted through exit. */
 
 .executionExtra,
 .detailBody .formSectionBody {
@@ -1922,17 +1690,7 @@
   }
 }
 
-/* --- folded regions of the panel ---------------------------------------------
- * The panel folds reuse the task form's own region contract (`.formSection`);
- * only the sizes and the spacing rhythm are the panel's, so the form dialogs
- * keep their own scale. Nothing here is a second disclosure style.
- * --------------------------------------------------------------------------- */
 
-/* A fold row is 30px tall and its pointer target is still the board's 44px
-   minimum, expanded past the row exactly like `.cardAction`. A target that
-   overflows the row cannot live inside a clipping section, so the section stops
-   clipping and the header carries the section's inner radius itself — which is
-   what `overflow: hidden` used to do. */
 .detailBody .formSection {
   min-width: 0;
   overflow: visible;
@@ -1962,10 +1720,6 @@
   transform: translate(-50%, -50%);
 }
 
-/* Title and summary both shrink, so a long summary never takes the row: the
-   label keeps its own width and the line that gives way is the one that
-   ellipsizes. The summary's auto margin is what puts every fold's summary on
-   the panel's one right-hand track, two glyphs or clipped alike. */
 .detailBody .formSectionTitle {
   flex: 0 1 auto;
   min-width: 0;
@@ -1984,7 +1738,8 @@
   gap: 8px;
 }
 
-/* --- constrained board containers ------------------------------------------ */
+
+/* --- constrained board containers --- */
 
 @container task-board-view (max-width: 768px) {
   .board {
@@ -1992,11 +1747,6 @@
     padding: 10px;
   }
 
-  /* The header stacks in source order: identity (back control + title), then the
-     host stamp on its own line, then the toolbar, which wraps inside itself —
-     the search takes a full line, the picker and the actions share the next. No
-     order overrides: the toolbar is one group now, and reordering its children
-     from outside the group is what would break this layout. */
   .boardHeader {
     align-items: center;
     flex-wrap: wrap;
@@ -2072,8 +1822,6 @@
   }
 }
 
-/* Viewport-specific mobile treatment: overlays occupy the dynamic viewport,
-   preserve notches/home indicators, and keep their action rows reachable. */
 @media (max-width: 768px) {
   [data-dsh-taskboard-view] {
     height: 100vh;
@@ -2152,7 +1900,6 @@
     min-width: 0;
   }
 
-  /* One reading column: the panel is narrower than the two tracks can carry. */
   .detailColumns {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
@@ -2199,16 +1946,6 @@
   }
 }
 
-/* Short viewports: at the panel's normal padding the header and the action bar
- * together take more than half of a 320px-tall surface, leaving the body a strip
- * a single row fits in — and under 240px they push the bar past the drawer's own
- * edge, where the drawer used to clip it. The chrome keeps its one 8px rhythm at
- * half the block padding, so a short viewport keeps a scrollport a block of
- * content fits in; below that the drawer's own scroll (.detail) takes over and
- * the bar still travels into reach. The safe-area insets survive because the
- * compact values are max()ed with them, exactly like the narrow-screen block
- * above.
- * --------------------------------------------------------------------------- */
 
 @media (max-height: 320px) {
   .detailHeader {
@@ -2224,26 +1961,15 @@
   }
 }
 
-/* On the same short surface the drawer keeps a mask margin instead of the 80px
- * one it reserves for a roomy window: at 320px that reservation alone spent a
- * quarter of the height the content needs, and below 212px it left less room
- * than the header and the bar take together. The narrow-screen block above
- * already gives the drawer the full height, so this ceiling is for the desktop
- * layout only. */
 @media (min-width: 769px) and (max-height: 320px) {
   .detail {
     max-height: calc(100vh - 16px);
   }
 }
 
-/* -----------------------------------------------------------------------------
- * Polish pass: complete interaction states (hover / active / focus-visible /
- * disabled), unified 120ms motion, and reduced-motion fallback.
- * Colors use the --dsw-alias-* design tokens, which adapt to light/dark/skins
- * automatically, so every rule below is dark-safe by construction.
- * --------------------------------------------------------------------------- */
 
-/* --- one themed focus-visible ring (approx 2px, 2px offset) --- */
+/* Polish pass */
+
 .primaryButton:focus-visible,
 .ghostButton:focus-visible,
 .dangerButton:focus-visible,
@@ -2261,7 +1987,6 @@
   outline-offset: 2px;
 }
 
-/* --- unified 120ms motion across the board's interactive controls --- */
 .primaryButton,
 .ghostButton,
 .dangerButton,
@@ -2279,7 +2004,6 @@
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, outline-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
-/* --- press (active) feedback --- */
 .card:active {
   box-shadow: var(--dsw-shadow-lv1);
   transform: translateY(0);
@@ -2293,8 +2017,6 @@
   transform: translateY(1px);
 }
 
-/* --- guarded hover for the remaining icon/link buttons (defensive: never
-       disabled today, but a disabled element must not react to hover) --- */
 .iconButton:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
@@ -2310,20 +2032,16 @@
   cursor: default;
 }
 
-/* --- search box focus (border tint + themed ring above) --- */
 .search:focus,
 .select:focus,
 .schedulePreset:focus {
   border-color: var(--dsw-alias-state-business-primary);
 }
 
-/* --- schedule toggle checkbox focus already covered by the shared ring;
-       keep the accent-color and size stable --- */
 .scheduleToggle input {
   margin: 0;
 }
 
-/* --- reduced motion: strip transitions, stop the decorative spinner --- */
 @media (prefers-reduced-motion: reduce) {
   .card,
   .primaryButton,
@@ -2367,13 +2085,6 @@
 
 }
 
-/* --- task tags (issue #1521) ---------------------------------------------------
- * A badge takes its tone from a fixed six-colour palette chosen by hashing the
- * name, so one label always paints the same way and nothing per-tag has to be
- * stored. The fill is translucent and the text keeps the theme's own primary
- * label colour, so badges stay readable on light, dark, and every skin without
- * depending on a token a skin may not define.
- * ----------------------------------------------------------------------------- */
 
 .cardTags {
   display: flex;
@@ -2381,7 +2092,6 @@
   gap: 4px;
 }
 
-/* An empty label list paints no row at all instead of a gap-sized sliver. */
 .cardTags:empty {
   display: none;
 }
@@ -2405,8 +2115,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  /* The board's own row rhythm spaces this row from the header and the
-     columns; a local margin would double it. */
   margin: 0;
   flex: none;
 }
@@ -2416,8 +2124,6 @@
   font-size: 12px;
 }
 
-/* A filter chip keeps its compact box and takes the 44px pointer target from
-   the same expansion the card's quick action uses. */
 .tagChip {
   position: relative;
   padding: 1px 9px;
@@ -2513,7 +2219,6 @@
   align-self: flex-start;
 }
 
-/* --- card attachments (#1979) ------------------------------------------------- */
 
 .attachmentDrop {
   display: flex;
@@ -2579,7 +2284,6 @@
   font-size: 12px;
 }
 
-/* --- project partition (#1536) ------------------------------------------------ */
 
 .projectFilter {
   display: flex;
@@ -2644,7 +2348,6 @@
   }
 }
 
-/* --- AI parse of pasted text (#1540) ------------------------------------------ */
 
 .aiParse {
   display: flex;
@@ -2672,15 +2375,7 @@
   flex: none;
 }
 
-/* --- subtask tree (parent link, cascade runs) ---------------------------------
- * A subtask is an ordinary card with a parent link; the badges below only mark
- * the lineage on the board, and the detail block lists the direct children
- * with their statuses.
- * ----------------------------------------------------------------------------- */
 
-/* Lineage badges reuse the card's filled badge slot: one row-tall pill, the
-   tone's secondary surface with the tone's primary colour as text. The border
-   is gone so the pill is exactly one row slot tall. */
 .cardSubtask {
   max-width: 100%;
   padding: 0 8px;
@@ -2768,4 +2463,3 @@
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
-

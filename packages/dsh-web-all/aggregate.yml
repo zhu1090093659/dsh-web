@@ -1,18 +1,3 @@
-# 聚合包清单：patchFrom 的包其 cordis.patch.yml insert 行会被汇总进本包 patch
-# deps 的包进 package.json dependencies（workspace:*）：children 作为 dependencies
-# 安装，DSH loader 从 profile 顶层解析 patch 行；严格（isolated）布局需在
-# profile 配 hoist（nodeLinker: hoisted 或 public-hoist-pattern，见根 README）
-# dsh-skins 的 patch 行只有 skin-center，汇总后展开为 web-ui-skin-center
-# 所有子插件行 id 统一加 web-ui- 命名空间（生成器剥掉子包 ui- 前缀后加 web-ui-），
-# 与独立包安装共存，不再触发 loader duplicate entry id
-# self: 聚合包自身也作为插件加载（compat shim 的 host/client 已并入本包，
-# 不再需要独立的 dsh-web-compat npm 包 —— npm 对新包名收费）
-# 顺序注意：ui-web-ui-settings 排在最前（self 之后），先声明
-# web-ui.plugin.item 子槽位，其余插件的设置卡再注入（slots.inject 声明感知，
-# 但更早的声明让设置组在任何卡片之前就位，避免观感上的注册顺序歧义）。
-# remote-web-ui 已整包删除（由官方 dsh-client-remote-connection 与 dsh-remote-bridge
-# 分别承接浏览器配对与隧道/中继栈），此前「远程通道排在 pet 之前，非 loopback 页面
-# 先装好配对门控」的顺序约束随之失效。
 patchFrom:
   - ../dsh-web-settings
   - ../dsh-plugin-manager
@@ -26,24 +11,7 @@ patchFrom:
   # 必须排在 `../dsh-task-board` 之后：它向看板的提供方席位与能力面登记，装载顺序
   # 反了只是多等一次服务，但两份清单保持「提供方紧跟看板」的同一读法。
   - ../dsh-task-board-team
-  # dsh-agents 紧跟在看板这一对之后：它也是「定义 + 真实会话执行」的家族面，用户在同
-  # 一处找它们。这只是阅读上的归类，没有装载顺序依赖——它只用官方服务（宿主半区
-  # systemPrompt / typertGateway / webServer，浏览器半区 locale / renderer / sidebar /
-  # slots），自己的侧栏行与主区页面经 slots.inject 声明（行 order 30），不占任何家族
-  # 行的席位，因此前后挪动不会改变谁先就位。
   - ../dsh-agents
-  # dsh-git-graph 已彻底移除（包目录删除）：Git 变更视图由官方 workspace-changes 插件
-  # 承接，聚合不再挂载它的行、也不再依赖它；子路径导出按 tombstones 段留作退役空壳。
-  # dsh-update 已整包移除（2026-11-06）：聚合此前就退役了它的自更新行，包目录与发布线一并
-  # 删除，侧栏 footer action 席位上不再有任何家族行；`update` 子路径与 retiredPlugins
-  # 登记保留，老 profile 的旧行名照旧静默解析。
-  # dsh-remote-bridge 是家族仅剩的远程面（原生手机端的协议
-  # v1 通道），但 inject 只要官方的 typertGateway / webServer
-  # （浏览器半区 inject 官方的 locale / renderer / sidebar），不依赖任何家族行的席位
-  # 或服务，位置只承担阅读归类。
-  # 行 id 派生为 web-ui-remote-bridge、行 name 就是真实包名
-  # （#1901 之后家族行直挂真实包），与官方行名册和独立安装行 id（remote-bridge）
-  # 都不相交，因此不需要 familyIds 覆盖。
   - ../dsh-remote-bridge
   # dsh-task-board-remote 紧跟远程桥：它的宿主半区把看板的 board.v1 能力面绑到桥的
   # remoteBridge 扩展缝上，还要拿到看板插件（dsh-task-board）的 taskBoard 服务。
@@ -54,30 +22,14 @@ patchFrom:
   # familyIds 覆盖。
   - ../dsh-task-board-remote
   - ../dsh-ssh
-  # dsh-task-board-ssh 是看板的第三个外部提供方（把钉住主机的卡片送到远端执行），
-  # 同时依赖看板的提供方席位与 dsh-ssh 的 dshSsh 服务，因此排在两者之后：
-  # 行自身会等这两个服务，先挂载只是少一次等待，不是硬依赖。
-  # 行 id 派生为 web-ui-task-board-ssh、行 name 就是真实包名，与官方行名册和
-  # 独立安装行 id（ui-task-board-ssh）都不相交，因此不需要 familyIds 覆盖。
   - ../dsh-task-board-ssh
   - ../dsh-liangshen
   - ../dsh-skill-explorer
   - ../dsh-usage
   - ../dsh-session-archive
-  # dsh-message-edit 已彻底移除（包目录删除，消息编辑并重发不再提供）：聚合不再挂载它
-  # 的行、也不再依赖它；它没有 tombstones 子路径与 shell-metadata 展示资源，因此不留
-  # 退役空壳，老 profile 里残留的行名在 import 阶段硬报错。
-  # dsh-win-bash 是 host-only 包（无 src/client/）：win_bash 的可用性只跟随平台与随包
-  # 载荷，与是否启用梁神预设无关，注册在 apply 内同步完成。
   - ../dsh-win-bash
-  # dsh-i18n 语言包无宿主行为、无时序依赖，放列表末尾：注册 ru 语言与全部
-  # 家族插件命名空间的 ru 字典（见 packages/dsh-i18n）。
   - ../dsh-i18n
-  # dsh-diagrams 同样是纯页面侧增强：它不占席位、不注册服务，只观察官方 markdown
-  # 渲染出的 mermaid 围栏并原地出图，顺序上与任何家族行无依赖。
   - ../dsh-diagrams
-  # dsh-browser-view 排在最末：它自己不提供任何家族席位，只往 shell.overlay 与
-  # 会话头动作列表追加两个可叠加条目，因此与任何已加载插件的顺序都无依赖。
   - ../dsh-browser-view
 self:
   - web-ui-compat
@@ -85,19 +37,12 @@ deps:
   - ../dsh-plugin-manager
   - ../dsh-market
   - ../dsh-task-board
-  # 排在 ../dsh-task-board 之后：扩展依赖看板的提供方契约，deps 顺序与
-  # patchFrom 顺序保持一致便于对照。
   - ../dsh-task-board-github
-  # 与 patchFrom 同序：看板的第二个提供方（团队协作）紧跟 github 提供方。
   - ../dsh-task-board-team
-  # 与 patchFrom 同序：dsh-agents 的行紧跟看板这一对之后（理由见上）。
   - ../dsh-agents
-  # 与 patchFrom 同序：桥的行紧跟在家族序列之后，两份清单可逐行对照。
   - ../dsh-remote-bridge
-  # 与 patchFrom 同序：看板的远程能力面行紧跟在桥之后（它绑桥的扩展缝）。
   - ../dsh-task-board-remote
   - ../dsh-ssh
-  # 与 patchFrom 同序：看板的远端执行提供方行紧跟 dsh-ssh 之后（它要这两个服务）。
   - ../dsh-task-board-ssh
   - ../dsh-liangshen
   - ../dsh-skill-explorer
@@ -109,52 +54,11 @@ deps:
   - ../dsh-diagrams
   - ../dsh-browser-view
 
-# 独立仓库卫星（npm 外部行）：皮肤中心、宠物、社区插件索引迁出本单一仓库后由各自
-# 仓库独立发版，这里只按 registry 版本内置。行 id 与 patchFrom 时期逐字一致
-# （web-ui-* 命名空间不变），老 profile 无需迁移；patchFrom 行整体先于外部行渲染。
-# 依赖版本由 packages/dsh-web-all/package.json 手写并随生成器保留。
-# 代价：外部行不带聚合包的 fault-isolation shell，且客户端不再内联进本包 lib
-# （改由卫星自带的 loader entry 挂载）。
-# preset-center 排在 patchFrom 行之后：创意工坊卡片（本仓 dsh-market 行）先声明
-# dsh-workshop.panel 子槽位，预设面板再注册进该槽位（见 dsh-presets 仓）。
-# 家族行 id 覆盖（#1794）：子包独立安装行 id 与聚合家族行 id 解耦。
-# dsh-plugin-manager 的独立行必须避开官方 @deepseek-ai/dsh-web-app 的
-# ui-plugin-manager（loader 同 id 后来者胜且不报错，官方插件页行被静默丢弃，
-# 侧栏「插件」入口随之消失）；派生规则会把新的独立行 id 一并改名，从而移动
-# 已发布的聚合行 id 与家族子路径导出。覆盖把两者拆开：独立行改名，聚合行
-# web-ui-plugin-manager 与子路径 plugin-manager 逐字不变，老 profile 无需迁移。
-# 值必须在本聚合的 web-ui-* id 空间内，且必须指向本聚合真实挂载的行。
-# dsh-win-bash：子包的行 id 带包前缀（dsh-win-bash，自身 AGENTS.md 钉死），
-# 直接派生会得到 web-ui-dsh-win-bash 与子路径 dsh-win-bash，而家族子路径统一
-# 是不带 dsh- 前缀的短名（ssh / usage / liangshen）。覆盖后聚合行与子路径取
-# 短名 win-bash，且从第一版就锁定，省掉日后迁移。
 familyIds:
-  # dsh-agents：子包的行 id 带包前缀（dsh-agents，子包自己的 cordis.patch.yml 钉死，
-  # 独立安装要占自己的全局 id），派生规则会得到 web-ui-dsh-agents；家族行 id 统一用
-  # 不带 dsh- 前缀的短名，这里从第一版就锁成 web-ui-agents，省掉日后迁移（与
-  # win-bash 同理）。该家族是 #1901 之后新增的行，没有 tombstones 子路径需要跟着它。
   dsh-agents: web-ui-agents
   dsh-win-bash: web-ui-win-bash
   ui-plugin-manager-update-check: web-ui-plugin-manager
 
-# 家族行标题与备注（shellNotes）：官方插件页里每条家族行的标题，以及标题下方那条灰色说明。
-# 单行 JSON flow mapping：id 是家族子路径（web-all/<sub> 的 <sub>），嵌套的 title.zh / title.en
-# 是该行的行标题（zh 面向中文界面，英文产品名照抄产品名），zh / en / ru 是标题下方的灰色用途说明。
-# 生成器把 title 写成 shell-metadata/<sub>/locale/<lang>.json 的 meta.title、把说明写成
-# meta.description——同一条官方通道（宿主 readPluginMeta 读 <specifier>/locale/<lang>.json）；
-# patch 行不承载任何展示文本，所以不要往 cordis.patch.yml 手写标题或说明。
-# 三个语言文件都写：en 用 title.en、zh 用 title.zh，ru 没有单独标题时回落 title.en。
-# title.zh 不得与 title.en 相同；缺 title、title 不是对象、zh 或 en 为空、zh 与 en 同串都会让
-# 生成器报错（fail closed）——展示位没有兜底文案。
-# 说明的 ru 随本聚合挂载的 dsh-i18n 语言包生效：宿主枚举整个 locale 目录，语言文件存在即被读取，
-# 无需固定语言集。
-# zh 说明每条不超过 20 个汉字：说明行在标题下只占一行，超长会折行；不要复述包名。
-# 覆盖全集：本聚合导出的每个家族子路径（含 tombstones 空壳与 retiredPlugins 登记）都必须有一条，
-# 缺行、未知 id 或重复 id 都会让生成器报错（fail closed）。已迁出的四个卫星家族沿用各自的产品
-# 描述，老 profile 仍会挂载这些空壳行。
-# 彻底移除的家族不在本段：它们不保留任何空壳子路径与 shell-metadata 展示资源，老 profile 里
-# 残留的 @linxin666/dsh-web-all/<family> 行名会直接 ERR_PACKAGE_PATH_NOT_EXPORTED（硬报错），
-# 不再是静默 no-op。
 shellNotes:
   - {"id":"git-graph","title":{"zh":"Git 图谱","en":"Git graph"},"zh":"查看提交图谱与分支历史","en":"Browse the Git commit graph and branch history.","ru":"Просмотр графа коммитов и истории веток."}
   - {"id":"liangshen","title":{"zh":"梁神模式","en":"LiangShen mode"},"zh":"新会话首页的梁神模式开关","en":"The Liangshen mode switch on the new-session home.","ru":"Переключатель режима «Ляншэнь» на главной новой сессии."}
@@ -180,71 +84,21 @@ rows:
   - {"id": "preset-center", "name": "@linxin666/dsh-client-ui-preset-center"}
   - {"id": "skin-center", "name": "@linxin666/dsh-client-ui-skin-center"}
 
-# 外部 npm 插件段：alpha 分支（2026-09-17 决策）不内置 dsh-better-sidebar。
-# 该插件 0.19.1 的全部 @deepseek-ai/dsh-* peer 声明为 ^0.1.5-rc.1，按 semver
-# 不覆盖本分支的 0.2.2-rc.1 cohort（预发布版本只匹配同 [major,minor,patch]
-# 元的区间），因此 alpha 实验环境不再挂载这个右侧面板插件：聚合包不依赖它、
-# profile 里也不出现它的行。需要右侧面板时按需安装
-# （dsh plugin --profile <name> add dsh-better-sidebar@latest）。
-# dev 分支保持内置 0.19.1，alpha 每次从 dev rebase 后需重新移除本段。
-# 历史沿革（dev 侧仍适用）：2026-08-30 曾因 alpha.2 移除
-# `@deepseek-ai/dsh-client-runtime` 面把本行与 dsh-archive-manager 一并排除；
-# 2026-08-31 以 0.18.0-alpha.0 回归（inject 改用 dsh-client-modules）；
-# 2026-09-04 随 rc.1 cohort 升至 0.18.0 正式版；2026-09-10 升至 0.19.0
-# （inject 含 optional 的 dsh-client-ui-sidebar-right 面）；2026-09-11 升至
-# 0.19.1。
-# @mlgbnb/dsh-archive-manager 仍然排除：其 latest 1.0.7 仍 import 已移除面。
-# 出厂默认关闭的可选行（2026-09-09 产品决策）：工具/探索类家族插件对新装用户
-# 不加载（设置入口也不出现），在 设置 → 插件 → 插件管理 的聚合子行里逐个开启；
-# 开启即写入用户层 disabled:false 覆盖（优先于本默认），停用回写 disabled:true。
-# 锁定的核心行（compat/settings/plugin-manager）不可列入本清单。
-# liangshen 不列入本清单（2026-10-10 决策）：梁神模式是新会话首页的常驻模式开关，
-# 默认启动才让新装用户看到它；理由与取舍见 Agent Note
-# .agents/notes/implemented/architecture/2026-10-10-liangshen-row-enabled-by-default.md。
 inactive:
   - web-ui-ssh
   - web-ui-skill-explorer
-# 归档设置入口（2026-10-27 共存决策）：dsh-session-archive 以自己的 section id
-# dsh-session-archive 与 order 25 注册，紧邻官方 archived-sessions 入口而不占用它。
-# 设置外壳对每条注册各渲染一个导航项、不合并同 id 的 section，并按「同一 id + 同一
-# priority（缺省 0）」拒绝重复注册，order 只决定排序；占用官方 id 会与任何同样注册该
-# id 的归档插件相撞，选什么 order 都避不开（一条注册抛错，或一条入口静默消失）。
-# 自有 id 让多个归档插件各有一条入口，单插件安装仍只有一条。
-# >=0.2.1-rc.2 的官方 dsh-web-app 不再挂载 ui-settings-unarchive-sessions 行，所以
-# 这里没有 retire 目标：对不存在的行写 disabled 覆盖只会让 loader 每次启动都报
-# "patch: entry ... not found"。加回 retire 目标前必须先在当前 cohort 上用
-# dsh --profile <name> --dump-config 确认该外部行存在。
-# 兼容退役子插件导出：避免老用户 profile 残留旧条目时 Node.js 抛出 ERR_PACKAGE_PATH_NOT_EXPORTED
-# 口径：列在本段的家族都仍保留空壳子路径（含 retiredPlugins 里登记的退役家族，壳据此静默 no-op）。
-# 彻底移除的家族不进本段：子路径导出与展示资源一并消失，老 profile 残留行名在 import 阶段硬报错。
 tombstones:
-  # 迁出为独立仓库的家族子路径：行已改为 npm 外部行（直挂真实包名），但旧 profile
-  # 里记录的行名仍是 @linxin666/dsh-web-all/<family>。保留这些 shell 子路径导出
-  # 让那些 profile 仍可 import，不抛 ERR_PACKAGE_PATH_NOT_EXPORTED。
   - pet
   - preset-center
   - skin-center
   - community-plugins
-  # issue #1901：仓库内家族行改为直挂真实包名（加载器据此下发各自的浏览器半区，
-  # 不再由本包 compat 客户端内联整份副本）。旧 profile 记录的行名仍是这些 shell
-  # 子路径，必须继续可解析，否则那条老行会让整组 boot 抛
-  # ERR_PACKAGE_PATH_NOT_EXPORTED。tombstones 只保留 shell 导出，不再产出条目。
   - settings
   - plugin-manager
   - market
   - task-board
   - task-board-github
-  # git-graph 已彻底移除（包目录删除；npm 包仍在 registry 上，供单独安装它的老用户
-  # 继续使用）：聚合不再挂载它的行、也不再依赖它，但子路径导出必须留着，否则老
-  # profile 里记录的行名在 import 阶段硬报错。壳按 retiredPlugins 的登记把它当
-  # 静默 no-op，不 import、不记 degraded。
   - git-graph
-  # remote-web-ui 已整包删除（npm 历史包仍在 registry 上）：聚合不再挂载它的行、也不再
-  # 依赖它，但子路径导出必须留着，否则老 profile 里记录的行名在 import 阶段硬报错。
-  # 壳按 retiredPlugins 的登记把它当静默 no-op，不 import、不记 degraded。
   - remote-web-ui
-  # update 同样已整包删除：它与 remote-web-ui、git-graph 走同一条
-  # tombstones + retiredPlugins 路径，老 profile 的子路径行名照旧可解析。
   - update
   - ssh
   - liangshen
@@ -253,19 +107,6 @@ tombstones:
   - session-archive
   - win-bash
 
-# 退役插件登记（retiredPlugins）：每个已退役家族的真实包名，单行 JSON flow mapping（与
-# rows: / shellNotes: 同风格）。这是唯一事实源：生成器把它写进
-# packages/dsh-web-all/src/retired-plugins.generated.ts（RETIRED_FAMILIES / RETIRED_PLUGINS），
-# 壳 src/shell.ts 由生成模块派生，不再手写包名清单。
-# 语义：老 profile 里残留的家族行，其 name 仍是子路径 @linxin666/dsh-web-all/<family>（靠
-# tombstones 段保证仍可解析），壳从该行的 config.plugin 读到已退役的真实包名后按静默 no-op
-# 处理（不 import、不记 degraded），一次正常退役不会在健康面板里变成「插件坏了」。
-# 约束（生成器 fail closed）：family 必须已在 tombstones 段里（子路径导出要为老 profile 保留），
-# 且不得同时出现在 deps 里（退役插件不能又是本包依赖）。新增退役家族时两段一起改。
-# 彻底移除的家族不进本段：壳与子路径导出都已消失，老 profile 的残留行名在 import 阶段就硬报错，
-# 不经过这里的静默 no-op，所以无需（也无法）登记。
-# 当前登记三个家族：remote-web-ui、update 与 git-graph 均已整包删除，聚合保留其
-# tombstone 子路径与这里的静默 no-op 登记，老 profile 的家族行不会被当成损坏插件。
 retiredPlugins:
   - {"family": "remote-web-ui", "plugin": "@linxin666/dsh-remote-web-ui"}
   - {"family": "update", "plugin": "@linxin666/dsh-update"}

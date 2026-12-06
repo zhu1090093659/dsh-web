@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import { claimBlock, findMermaidBlocks, finishedContainers, hideSourceBlock, restoreBlock } from '../../src/client/blocks.ts'
 import { DATA_CLAIMED, DATA_SOURCE, DATA_STATE, DIAGRAM_CLASS } from '../../src/core/contract.ts'
 
-/** One renderer-shaped fenced code block: language banner plus a source pre. */
 function codeBlock(language: string, source: string): HTMLDivElement {
   const block = document.createElement('div')
   block.className = 'md-code-block'
@@ -12,7 +11,6 @@ function codeBlock(language: string, source: string): HTMLDivElement {
   return block
 }
 
-/** The 0.2.2-rc.3 renderer shape: a `_language_` span in a card banner, no infostring. */
 function languageCodeBlock(label: string, source: string): HTMLDivElement {
   const block = document.createElement('div')
   block.className = 'md-code-block _card_7gxqk_107'

@@ -1,8 +1,8 @@
-/**
- * SFTP transfers: upload (file or recursive tree), single-file download, and
- * remote directory listing. Every channel is opened once per operation and
- * released exactly once so sshd's MaxSessions cap is never exhausted.
- */
+
+
+
+
+
 
 import { existsSync, lstatSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, posix, relative, resolve as resolvePath } from 'node:path'
@@ -10,15 +10,13 @@ import { Client, type SFTPWrapper } from 'ssh2'
 import type { RemoteDirEntry, TransferProgress } from '../protocol.ts'
 import { withClient, type PoolEngine } from './connection-pool.ts'
 
-/** Walk a local directory, collecting relative paths of every file. */
+
 export function walkLocalDir(root: string): string[] {
   const files: string[] = []
   const visit = (dir: string): void => {
     for (const name of readdirSync(dir)) {
       const full = join(dir, name)
-      // lstat, not stat: a symlink must never be followed — a link cycle
-      // (ln -s . self) recurses forever under stat, and a link to a file
-      // would silently upload the target's bytes.
+      // lstat prevents symlink cycles and never uploads a link target's bytes.
       const stat = lstatSync(full)
       if (stat.isSymbolicLink()) continue
       if (stat.isDirectory()) visit(full)
@@ -29,7 +27,7 @@ export function walkLocalDir(root: string): string[] {
   return files
 }
 
-/** Upload one local file (or directory tree) to a remote path. */
+
 export async function upload(
   engine: PoolEngine,
   alias: string,
@@ -38,8 +36,7 @@ export async function upload(
   recursive: boolean,
   onProgress?: (progress: TransferProgress) => void,
 ): Promise<{ bytes: number; files: number }> {
-  // Remote paths must be absolute: the mkdir chain and fastPut must agree
-  // on one resolution (relative paths previously created dirs at the root).
+  // Require an absolute remote path so mkdir and transfer resolve the same location.
   if (!remotePath.startsWith('/')) {
     throw new Error('remotePath must be an absolute path (got \'' + remotePath + '\')')
   }
@@ -61,7 +58,7 @@ export async function upload(
     const baseRemote = remotePath.replace(/\/$/, '')
     for (const rel of files) {
       const src = rel === '' ? local : join(local, rel)
-      // Remote paths always use forward slashes; normalize any OS separators.
+
       const remoteRel = rel.split(/[\\/]/).join('/')
       const dst = rel === '' ? remotePath : baseRemote + '/' + remoteRel
       if (rel !== '') await ensureRemoteDir(sftp, posix.dirname(dst), ensuredDirs)
@@ -72,7 +69,7 @@ export async function upload(
   }))
 }
 
-/** Download one remote file to a local path. */
+
 export async function download(
   engine: PoolEngine,
   alias: string,
@@ -94,7 +91,7 @@ export async function download(
   }))
 }
 
-/** List a remote directory (file browser). */
+
 export async function ls(engine: PoolEngine, alias: string, path: string): Promise<RemoteDirEntry[]> {
   return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
     return await new Promise((resolve, reject) => {
@@ -116,12 +113,7 @@ export async function ls(engine: PoolEngine, alias: string, path: string): Promi
   }))
 }
 
-/**
- * Open one SFTP channel, run the operation, and release the channel exactly
- * once when the operation settles (success or error). ssh2 keeps each
- * subsystem channel open until end(); without this, every transfer leaks a
- * channel until sshd's MaxSessions cap makes all later opens fail.
- */
+/** Release each SFTP channel exactly once so transfers cannot exhaust sshd's MaxSessions cap. */
 async function withSftp<T>(client: Client, run: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
   const sftp = await sftpChannel(client)
   let ended = false
@@ -130,8 +122,7 @@ async function withSftp<T>(client: Client, run: (sftp: SFTPWrapper) => Promise<T
     ended = true
     try { sftp.end() } catch { /* channel already closed */ }
   }
-  // The channel can also close underneath us (peer reset, timeout); the
-  // guard makes the finally below a no-op instead of ending it twice.
+  // A peer may close the channel first; make the later finally cleanup a no-op.
   sftp.once('close', endOnce)
   try {
     return await run(sftp)
@@ -173,15 +164,14 @@ function mkdirRemote(sftp: SFTPWrapper, path: string): Promise<void> {
   })
 }
 
-/** Create a remote directory chain (with a 1-RTT stat fast path and prefix cache). */
+/** Create a remote directory chain with a stat fast path and an ensured-prefix cache. */
 export async function ensureRemoteDir(sftp: SFTPWrapper, remote: string, ensuredDirs?: Set<string>): Promise<void> {
   const normalized = normalizeRemoteDir(remote)
   if (normalized === '/' || ensuredDirs?.has(normalized) === true) return
   const segments = normalized.slice(1).split('/').filter(segment => segment !== '')
   if (segments.length === 0) return
 
-  // Fast path: a single stat on a multi-segment path avoids N sequential RTTs
-  // when the target directory already exists.
+  // One stat avoids sequential round trips when a multi-segment directory already exists.
   if (segments.length > 1 && await statRemote(sftp, normalized)) {
     recordEnsuredPrefixes(segments, segments.length - 1, ensuredDirs)
     return
@@ -204,11 +194,10 @@ export async function ensureRemoteDir(sftp: SFTPWrapper, remote: string, ensured
   }
 }
 
-/** One fastPut/fastGet transfer with throttled progress (the two directions share everything but the verb). */
+
 export function fastTransfer(sftp: SFTPWrapper, kind: 'put' | 'get', src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<void> {
   return new Promise((resolve, reject) => {
-    // Progress frames name the destination on upload, the source on download;
-    // the final size comes from the local side of the transfer.
+    // Name the transfer destination on upload and source on download; take final size from the local side.
     const file = kind === 'put' ? dst : src
     const finalSize = (): number => statSync(kind === 'put' ? src : dst).size
     let last = 0
@@ -220,8 +209,7 @@ export function fastTransfer(sftp: SFTPWrapper, kind: 'put' | 'get', src: string
     }
     const step = (transferred: number, _chunk: number, total: number): void => {
       const now = Date.now()
-      // Throttle: high-speed links fire one callback per chunk; the UI only
-      // needs ~10 frames per second.
+      // Throttle high-speed progress callbacks to roughly ten UI frames per second.
       if (now - lastEmit < 100 && transferred < total) return
       lastEmit = now
       const windowSec = (now - prevEmit) / 1000

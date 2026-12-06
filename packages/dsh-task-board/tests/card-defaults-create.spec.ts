@@ -1,14 +1,3 @@
-/**
- * The create path's opt-in to the board's new-card defaults: the create action
- * gains the boolean `applyCardDefaults`, and only a create that carries it
- * fills the targets its caller omitted. The extension provider's own create and
- * the legacy import never carry it, so they keep storing exactly what they pass.
- *
- * These cases drive the real ledger and the strict action gate over a scratch
- * directory, and read the defaults through the live reader the settings card
- * commits into, so what they observe is the shipped behavior rather than a
- * re-implementation of it.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,21 +20,18 @@ function tempRoot(): string {
   return root
 }
 
-/** Monotonic request ids: the ledger deduplicates by request id. */
 let requestSeq = 0
 function nextRequestId(kind: string): string {
   requestSeq += 1
   return kind + '-' + String(requestSeq)
 }
 
-/** The one card with `id`, or a failure when the board does not hold it. */
 function cardOf(state: LedgerState, id: string): TaskRecord {
   const task = state.tasks.find(candidate => candidate.id === id)
   if (task === undefined) throw new Error('no card ' + id)
   return task
 }
 
-/** The four execution targets of one card, as a card read them back. */
 function targetsOf(task: TaskRecord): Record<string, unknown> {
   return {
     mode: task.mode,
@@ -55,7 +41,6 @@ function targetsOf(task: TaskRecord): Record<string, unknown> {
   }
 }
 
-/** Create one card through the strict gate, exactly as a caller does. */
 function createCard(ledger: HostTaskLedger, id: string, input: Partial<NewTaskInput> = {}): LedgerState {
   const parsed = parseActionEnvelope({
     requestId: nextRequestId('create'),
@@ -94,7 +79,6 @@ describe('the applyCardDefaults gate', () => {
   })
 })
 
-/** The create input the gate accepted, or undefined when it refused the envelope. */
 function createActionInput(input: Record<string, unknown>): unknown {
   const parsed = parseActionEnvelope({ requestId: nextRequestId('create'), action: { kind: 'create', id: 'task-gate', input } })
   return parsed === undefined ? undefined : (parsed.action as { input: unknown }).input
@@ -173,7 +157,6 @@ describe('the create path with the opt-in', () => {
     })
 
     // Then the caller's own values survive and, because it picked a model of
-    // its own, no configured level is borrowed onto that model either
     expect(targetsOf(cardOf(state, 'mine'))).toEqual({
       mode: 'preset-mine',
       permission: 'read-only',
@@ -193,7 +176,6 @@ describe('the create path with the opt-in', () => {
     const second = createCard(ledger, 'second', { applyCardDefaults: true })
 
     // Then the first card kept the value it was created with and the second one
-    // adopted the edit: the defaults are read at creation, never frozen
     expect(cardOf(first, 'first').mode).toBe('preset-one')
     expect(cardOf(second, 'second').mode).toBe('preset-two')
   })
@@ -212,7 +194,6 @@ describe('the create path with the opt-in', () => {
     const state = createCard(ledger, 'child', { parentId: 'root', applyCardDefaults: true })
 
     // Then it takes the configured default instead of the parent's binding, and
-    // that default is still unconfirmed
     expect(targetsOf(cardOf(state, 'child'))).toEqual({
       mode: 'preset-team',
       permission: 'workspace-write',

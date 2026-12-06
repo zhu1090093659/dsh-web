@@ -9,13 +9,11 @@ window.__ModuleLoader__.load({
 		let react_jsx_runtime = require("react/jsx-runtime");
 		let _deepseek_ai_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 		//#region src/client/turnstile.ts
-		/** Turnstile token relay hosted on the market origin. */
 		const MARKET_ORIGIN$1 = "https://dsh-market.com";
 		const CHALLENGE_URL = "https://dsh-market.com/api/turnstile/challenge";
 		const TIMEOUT_MS = 1e4;
 		let ready = null;
 		let chain = Promise.resolve();
-		/** Create a UUID v4 even when randomUUID is unavailable on an HTTP LAN origin. */
 		function turnstileRequestId(source = crypto) {
 			if (typeof source.randomUUID === "function") return source.randomUUID();
 			const bytes = source.getRandomValues(/* @__PURE__ */ new Uint8Array(16));
@@ -73,7 +71,6 @@ window.__ModuleLoader__.load({
 				}, MARKET_ORIGIN$1);
 			});
 		}
-		/** Turnstile action for Workshop likes. */
 		const TURNSTILE_ACTION_LIKE = "market-like";
 		/** Serialize challenges because one invisible widget can execute only once at a time. */
 		function marketTurnstileToken(action = TURNSTILE_ACTION_LIKE) {
@@ -140,44 +137,18 @@ window.__ModuleLoader__.load({
 		//#endregion
 		//#region src/client/RangeBubble.tsx
 		/**
-		* Coarse adjustment for a bounded number: resting the pointer on the control
-		* (or moving focus into it) raises a small bubble holding a slider across the
-		* field's whole range, so a large change is one drag instead of many presses
-		* or a retyped value. The control itself stays the precise entry.
-		*
-		* The bubble belongs to the anchor's subtree, so moving from the control onto
-		* the bubble never counts as leaving. It opens after a short rest and closes a
-		* moment after the pointer and focus have both gone, so crossing the control
-		* on the way elsewhere does not flash it. While a drag is in progress the
-		* bubble stays put even if the pointer strays off it.
-		*
-		* Dragging reports each value through `onInput`, so the field shows it live;
-		* releasing the thumb, or a key press on it, reports `onCommit` once. The
-		* bubble opens on the side of the control that has room inside the nearest
-		* scrolling ancestor, so a row near the top of a settings page does not hang
-		* its bubble under the page edge.
+		* Adds coarse range adjustment while the anchor remains the precise input.
+		* The bubble stays inside the anchor subtree, survives an active drag, and positions within the nearest vertical scroller.
+		* onInput reports live values; onCommit reports only release or a key press.
 		*/
 		//#endregion
 		//#region src/client/SegmentGroup.tsx
 		/**
-		* The family's segmented control: a quiet track whose options share one
-		* highlight that slides to the pressed option, instead of each option fading
-		* its own background out and the next one in. The settings fields' small
-		* choices and the Web Extensions TAB strip both render through it, so the two
-		* read as one control.
-		*
-		* The caller builds the option buttons and marks the pressed one with
-		* `data-active`; the group measures that button after every render and writes
-		* its box as four custom properties, and the stylesheet draws the highlight
-		* there (`.segmentGroup[data-pill]::before`). Attribute and first placement
-		* land in the same task, so the highlight appears in place and only later
-		* changes slide. A ResizeObserver re-measures when the group or an option
-		* changes size: a longer locale, a font arriving, a container growing, a
-		* strip wrapping onto a second line.
+		* Shares one measured highlight across the option buttons.
+		* Placement and data-pill land in the same task so the initial highlight does not slide.
+		* ResizeObserver keeps it aligned across locale, font, and layout changes.
 		*/
-		/** The attribute marking a group whose highlight has been placed. */
 		const PILL_ATTR = "data-pill";
-		/** The pressed option, relative to the group. */
 		const ACTIVE_SELECTOR = ":scope > [data-active]";
 		const PILL_PROPERTIES = [
 			"--segment-pill-x",
@@ -185,13 +156,7 @@ window.__ModuleLoader__.load({
 			"--segment-pill-w",
 			"--segment-pill-h"
 		];
-		/**
-		* Write the highlight's box from the pressed option's box, or take the
-		* highlight off when nothing is pressed or the group has no layout yet.
-		* The two boxes are read in viewport pixels and turned back into the group's
-		* own CSS pixels, so a dialog that opens through a scale transform still
-		* lands the highlight on its option.
-		*/
+		/** Converts viewport boxes to group pixels so scaled dialogs still align the highlight. */
 		function placePill(group) {
 			const item = group.querySelector(ACTIVE_SELECTOR);
 			const box = group.getBoundingClientRect();
@@ -212,11 +177,6 @@ window.__ModuleLoader__.load({
 			});
 			if (!group.hasAttribute(PILL_ATTR)) group.setAttribute(PILL_ATTR, "");
 		}
-		/**
-		* Render a segmented track around the caller's option buttons.
-		* @param props - the track's attributes (role, accessible name, key handler) and its options.
-		* @returns the track.
-		*/
 		function SegmentGroup(props) {
 			const { children, className, ...rest } = props;
 			const group = (0, react.useRef)(null);
@@ -246,32 +206,12 @@ window.__ModuleLoader__.load({
 		//#endregion
 		//#region src/client/PluginSettingsCard.tsx
 		/**
-		* Family-shared chrome for plugin settings cards: a disclosure header naming
-		* the plugin and what its settings govern, the controls inside, and the line
-		* that reports a refused write. A pick is written the moment it is made and a
-		* typed value after a pause, so the card has no save button and nothing waits
-		* on the reader. Renders nothing while the namespace is unavailable — a
-		* deployment that does not compose the owning plugin should show no trace of
-		* it. Inlined into each consumer's client bundle; mirrors the official
-		* ui-plugin-config PluginCard in a self-contained slice.
-		*
-		* Every field inside the body is one settings row: the label and its hint on
-		* the left, the control on the right, a hairline between two rows; a narrow
-		* card stacks the control under the text (settings-card.module.css).
-		*/
-		/**
-		* What a text field inside a card reaches without its plugin wiring it: write
-		* the pending draft now (Enter, leaving the field) or put it back (Escape).
-		* Picks need neither; they are written the moment they are made.
+		* Shared settings-card chrome that writes picks immediately and typed values after a pause.
+		* It renders nothing while the namespace is unavailable so an uncomposed plugin leaves no UI.
 		*/
 		const CardApply = (0, react.createContext)(null);
-		/** Length of the body's disclosure motion; it matches `--settings-card-motion` on the card root. */
+		/** Matches --settings-card-motion on the card root. */
 		const BODY_MOTION_MS = 180;
-		/**
-		* Render one plugin settings card.
-		* @param props - the plugin's copy keys, its form state, and its controls.
-		* @returns the card, or nothing while the namespace is still loading.
-		*/
 		function PluginSettingsCard(props) {
 			const [open, setOpen] = (0, react.useState)(props.defaultOpen ?? true);
 			const { state, alwaysOpen } = props;
@@ -306,7 +246,6 @@ window.__ModuleLoader__.load({
 			const descriptionTitle = props.descriptionTitleKey === void 0 ? description : props.t(props.descriptionTitleKey);
 			const baseClass = expanded ? `${settings_card_module_css_default.cardOpen} ${settings_card_module_css_default.card}` : settings_card_module_css_default.card;
 			const cardClass = props.density === "nested" ? `${baseClass} ${settings_card_module_css_default.cardNested}` : baseClass;
-			/** The body region both legs share; a hidden phase renders nothing at all. */
 			const bodyRegion = (content) => bodyPhase === "hidden" ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 				className: settings_card_module_css_default.disclosure,
 				"data-state": bodyPhase,
@@ -421,15 +360,8 @@ window.__ModuleLoader__.load({
 			});
 		}
 		/**
-		* A boolean toggle drawn as a switch track, for a setting that is only on or
-		* off and applies on flip. It is a real button with
-		* `role="switch"` and `aria-checked`, so keyboard and assistive activation
-		* arrive as a click and the state is announced instead of inferred from a
-		* checkbox tick.
-		*
-		* The thumb bounces across only once the reader has pressed this switch: the
-		* press writes the mark that arms the bounce, so a page opening, a TAB
-		* switching back or a value arriving from elsewhere draws every thumb at rest.
+		* Uses a real button with role="switch" so keyboard and assistive activation announce state.
+		* The thumb animates only after a local press, not when external values or tab restoration redraw it.
 		*/
 		function ToggleSwitch(props) {
 			const [moved, setMoved] = (0, react.useState)(false);
@@ -452,7 +384,6 @@ window.__ModuleLoader__.load({
 				})
 			});
 		}
-		/** A boolean field, edited through true/false draft text. */
 		function booleanField(field) {
 			return {
 				field,
@@ -473,31 +404,21 @@ window.__ModuleLoader__.load({
 			};
 		}
 		/**
-		* Applies one card's edits to one settings namespace as the reader makes them.
-		*
-		* The Host is the only authority on whether a value was accepted — its
-		* validators own the constraints no schema can express — so the outcome is
-		* read back from the section rather than predicted here. A write that did not
-		* land puts each pick back to the stored value, the way a switch that could not
-		* flip springs back, and keeps typed text so the reader can correct it instead
-		* of retyping.
+		* Applies staged edits and treats the Host as the authority on acceptance.
+		* A failed write restores picks and clears to stored values while keeping typed drafts editable.
 		*/
 		var CardForm = class {
 			scope;
 			specs;
 			staged = /* @__PURE__ */ new Map();
 			listeners = /* @__PURE__ */ new Set();
-			/** The form subscription installed in the constructor; released by dispose(). */
 			disposeForm;
 			disposed = false;
-			/** The pending write of typed text, waiting for typing to pause. */
 			typePause;
 			saving = false;
-			/** A save asked for while one was in flight; it runs once the first settles (#1754). */
 			saveQueued = false;
 			failed = false;
 			failedReason;
-			/** @param scope - the bound configuration form for this card's namespace. */
 			constructor(scope, specs) {
 				this.scope = scope;
 				this.specs = new Map(specs.map((spec) => [spec.field, spec]));
@@ -505,10 +426,7 @@ window.__ModuleLoader__.load({
 					this.publish();
 				});
 			}
-			/**
-			* Release the form subscription and every bound store listener. The card
-			* must call this on teardown; later calls are no-ops.
-			*/
+			/** Releases the form subscription and store listeners; later calls are no-ops. */
 			dispose() {
 				if (this.disposed) return;
 				this.disposed = true;
@@ -516,7 +434,6 @@ window.__ModuleLoader__.load({
 				this.disposeForm();
 				this.listeners.clear();
 			}
-			/** Publish a projection of this form, rebuilt whenever the form or a draft changes. */
 			bind(project) {
 				const store = (0, _deepseek_ai_dsh_client_store.createSnapshotStore)(project());
 				this.listeners.add(() => {
@@ -524,7 +441,6 @@ window.__ModuleLoader__.load({
 				});
 				return store;
 			}
-			/** Read the card-level state: what the Host serves, and what is still waiting to be written. */
 			shell() {
 				const snapshot = this.scope.getSnapshot();
 				const plan = this.plan();
@@ -539,7 +455,6 @@ window.__ModuleLoader__.load({
 					...this.failedReason === void 0 ? {} : { failedReason: this.failedReason }
 				};
 			}
-			/** Read one field's state from the effective section and its staged draft. */
 			field(field) {
 				const spec = this.specOf(field);
 				const staged = this.staged.get(field);
@@ -555,7 +470,6 @@ window.__ModuleLoader__.load({
 					invalid: write === void 0
 				};
 			}
-			/** The actions the card's slot registration injects. */
 			actions() {
 				return {
 					edit: (field, text) => {
@@ -583,17 +497,7 @@ window.__ModuleLoader__.load({
 					}
 				};
 			}
-			/**
-			* Run one write, and re-run it once if another was asked for while this one
-			* was still in flight.
-			*
-			* A write is a Host round trip that also drives the profile reconcile, and
-			* the Host runs it inside one exclusive transaction. Answering an edit that
-			* arrives mid-flight by returning immediately dropped it with no explanation
-			* (#1754). Serializing instead means an edit made while another write is
-			* still settling is written against the settled state.
-			* @returns settlement after the mutation and the read-back.
-			*/
+			/** Serializes Host transactions; an edit requested mid-flight runs once against the settled state. */
 			async requestSave() {
 				if (this.saving) {
 					this.saveQueued = true;
@@ -605,21 +509,10 @@ window.__ModuleLoader__.load({
 				await this.requestSave();
 			}
 			/**
-			* Write every valid draft in one atomic form mutation, then re-seed from
-			* what the Host accepted. A draft the field does not accept stays on screen,
-			* unwritten, without holding the others back.
-			*
-			* The batch rides one mutate, so cross-field validate hooks (baseURL+model)
-			* judge it as a unit: the Host either applies every write or refuses the
-			* batch. The form contract answers a refusal or a skipped write with `false`
-			* (it recovers with a fresh Host view instead of throwing), so the outcome is
-			* judged twice: the answer itself, and then the settled snapshot read back
-			* one planned write at a time. One missed write fails the whole batch. A
-			* transport that rejects instead (the dsh-web bridge controller on a dead
-			* connection) reports through the same failure path with its rejection
-			* message. A batch that did not land puts its picks and clears back to the
-			* stored value and keeps its typed text, so the reader can correct it.
-			* @returns settlement after the mutation and the read-back.
+			* Applies valid drafts in one atomic mutation, then judges both the contract answer and settled read-back.
+			* Invalid drafts stay visible without blocking valid writes.
+			* A false answer may mean refusal or skip; a rejecting transport carries its message.
+			* One missed write fails the batch, restores picks and clears, and keeps typed drafts.
 			*/
 			async save() {
 				const valid = this.plan().filter((item) => item.judge !== void 0);
@@ -656,11 +549,7 @@ window.__ModuleLoader__.load({
 				this.publish();
 			}
 			/**
-			* Every staged edit a write would carry. An entry whose draft is not a value
-			* its field accepts carries no write: the form is still dirty, and the draft
-			* stays on screen rather than being dropped. A staged edit that matches the
-			* effective section is not a write at all.
-			* @returns the planned writes, in the order the fields were staged.
+			* Invalid drafts stay visible without a write; edits matching the effective section produce no write.
 			*/
 			plan() {
 				const plan = [];
@@ -707,25 +596,13 @@ window.__ModuleLoader__.load({
 				}
 				return plan;
 			}
-			/**
-			* Read-back judgment for a planned set: the user layer must hold the
-			* intended value once the mutation has settled.
-			*/
 			landedSet(field, value) {
 				if (this.specOf(field).secret) return true;
 				return jsonValuesEqual(this.userLayer()?.[field], value);
 			}
-			/**
-			* Read-back judgment for a planned unset: the field must be gone from the
-			* user layer once the mutation has settled.
-			*/
 			landedUnset(field) {
 				return !this.stored(field);
 			}
-			/**
-			* Take one edit and schedule its write: a pick or a clear is written now,
-			* typed text once typing has rested for TYPE_PAUSE_MS.
-			*/
 			stage(field, edit) {
 				this.staged.set(field, edit);
 				this.failed = false;
@@ -740,7 +617,6 @@ window.__ModuleLoader__.load({
 					this.applyNow();
 				}, 600);
 			}
-			/** Write every pending draft now, taking the place of a waiting pause. */
 			applyNow() {
 				clearTimeout(this.typePause);
 				this.typePause = void 0;
@@ -772,7 +648,6 @@ window.__ModuleLoader__.load({
 				for (const listener of this.listeners) listener();
 			}
 		};
-		/** Structural equality for JSON settings values (primitives, arrays, plain objects). */
 		function jsonValuesEqual(left, right) {
 			if (Object.is(left, right)) return true;
 			if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
@@ -794,7 +669,6 @@ window.__ModuleLoader__.load({
 			version: 0
 		};
 		const listeners$1 = /* @__PURE__ */ new Set();
-		/** Replace the held face and notify subscribers. */
 		function setFace(face) {
 			snapshot$1 = {
 				face,
@@ -802,11 +676,9 @@ window.__ModuleLoader__.load({
 			};
 			for (const listener of listeners$1) listener();
 		}
-		/** Current bridge snapshot (cached reference, safe for useSyncExternalStore). */
 		function getPluginManagerSnapshot() {
 			return snapshot$1;
 		}
-		/** Subscribe to face changes; returns the unsubscribe function. */
 		function subscribePluginManager(listener) {
 			listeners$1.add(listener);
 			return () => {
@@ -839,11 +711,9 @@ window.__ModuleLoader__.load({
 		* store convention, so `^1.0.0`-style specs stay rejected.
 		*/
 		const NPM_SPEC = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[0-9A-Za-z][0-9A-Za-z._-]*)?$/;
-		/** The command to install a plugin entry (npm package when published, else its repository URL). */
 		function installCommand(entry) {
 			return `dsh plugin --profile web add ${entry.npm ?? entry.repo ?? entry.id}`;
 		}
-		/** The spec handed to the pluginManager service. */
 		function installSpec(entry) {
 			return entry.npm ?? entry.repo ?? entry.id;
 		}
@@ -858,7 +728,6 @@ window.__ModuleLoader__.load({
 			if (spec.startsWith("https://")) return isHttpsGitUrl(spec);
 			return NPM_SPEC.test(spec);
 		}
-		/** Whether a spec is a well-formed https:// URL with a host. */
 		function isHttpsGitUrl(spec) {
 			if (!/^https:\/\/[A-Za-z0-9]/.test(spec)) return false;
 			if (/[\s\u0000-\u001F\u007F]/.test(spec)) return false;
@@ -869,16 +738,13 @@ window.__ModuleLoader__.load({
 				return false;
 			}
 		}
-		/** Strips an npm scope prefix (e.g. '@scope/pkg' -> 'pkg'). */
 		function unscoped(name) {
 			return name.replace(/^@[^/]+\//, "");
 		}
-		/** Strips version/tag suffix from an npm spec (e.g. 'pkg@1.2.3' -> 'pkg', '@scope/pkg@1.2.3' -> '@scope/pkg'). */
 		function stripVersion(spec) {
 			const atIdx = spec.lastIndexOf("@");
 			return atIdx > 0 ? spec.slice(0, atIdx) : spec;
 		}
-		/** Normalizes a git URL or spec to a canonical owner/repo path. */
 		function normalizeRepo(spec) {
 			let s = spec.trim().toLowerCase();
 			const hashIdx = s.indexOf("#");
@@ -886,7 +752,6 @@ window.__ModuleLoader__.load({
 			s = s.replace(/^(?:git\+)?https?:\/\/(?:www\.)?github\.com\//, "").replace(/^github:/, "").replace(/^git@github\.com:/, "").replace(/\.git$/, "").replace(/\/+$/, "");
 			return s;
 		}
-		/** Whether an installed plugin row corresponds to a market plugin entry. */
 		function isRowMatch(entry, item) {
 			if (item.id === entry.id || item.name === entry.id) return true;
 			if (entry.npm) {
@@ -913,7 +778,6 @@ window.__ModuleLoader__.load({
 			}
 			return false;
 		}
-		/** Find the installed row for an entry (null when not installed or no snapshot). */
 		function entryInstalled(entry, installed) {
 			return installed.find((item) => isRowMatch(entry, item)) ?? null;
 		}
@@ -938,7 +802,6 @@ window.__ModuleLoader__.load({
 			version: 0
 		};
 		const listeners = /* @__PURE__ */ new Set();
-		/** Merge one face change into the snapshot and notify subscribers. */
 		function patchFaces(patch) {
 			snapshot = {
 				manager: patch.manager === void 0 ? snapshot.manager : patch.manager,
@@ -947,11 +810,9 @@ window.__ModuleLoader__.load({
 			};
 			for (const listener of listeners) listener();
 		}
-		/** Current native-faces snapshot (cached reference, safe for useSyncExternalStore). */
 		function getNativePluginFaces() {
 			return snapshot;
 		}
-		/** Subscribe to face changes; returns the unsubscribe function. */
 		function subscribeNativePluginFaces(listener) {
 			listeners.add(listener);
 			return () => {
@@ -1003,17 +864,14 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/filter.ts
-		/** Keep items whose category matches; 'all' keeps everything. */
 		function byCategory(items, cat) {
 			if (cat === "all") return [...items];
 			return items.filter((it) => (it.category ?? "other") === cat);
 		}
-		/** Keep items whose subcategory matches; 'all' keeps everything. */
 		function bySubcategory(items, subcat) {
 			if (subcat === "all") return [...items];
 			return items.filter((it) => it.subcategory === subcat);
 		}
-		/** Present categories with counts (missing category counts as 'other'). */
 		function categoryCounts(items) {
 			const counts = /* @__PURE__ */ new Map();
 			for (const it of items) {
@@ -1049,7 +907,6 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/categories.ts
-		/** Canonical category → subcategory mapping (scripts/community-index mirrors this). */
 		const SUBCATEGORY_IDS = {
 			ui: [
 				"terminal",
@@ -1084,14 +941,11 @@ window.__ModuleLoader__.load({
 				"net"
 			]
 		};
-		/** Preset category → second-level ids; a category with no list renders one row. */
 		const PRESET_SUBCATEGORY_IDS = { roleplay: [] };
-		/** Locale-key lookup for preset category ids (shares the plugin category keys). */
 		const PRESET_CATEGORY_LABEL_KEY = {
 			roleplay: "category.roleplay",
 			other: "category.other"
 		};
-		/** Locale-key lookup for category ids (including the manifest default 'other'). */
 		const CATEGORY_LABEL_KEY = {
 			ui: "category.ui",
 			agent: "category.agent",
@@ -1102,7 +956,6 @@ window.__ModuleLoader__.load({
 			utility: "category.utility",
 			other: "category.other"
 		};
-		/** Locale-key lookup for subcategory ids. */
 		const SUBCATEGORY_LABEL_KEY = {
 			terminal: "subcategory.terminal",
 			chat: "subcategory.chat",
@@ -1176,22 +1029,10 @@ window.__ModuleLoader__.load({
 		};
 		//#endregion
 		//#region src/client/MarketCard.tsx
-		/**
-		* The market card: a first-level settings section that browses
-		* dsh-market.com (skins / pets / community plugins), ranks entries by
-		* device-backed likes, and offers one-click install — assets land in the
-		* DSH home directories through the host gateway, while plugins go through the
-		* official in-process plugin manager's remote face when the host publishes it
-		* (the same call the official Plugins page makes), fall back to the family
-		* pluginManager service otherwise, and hand management of an installed plugin
-		* over to the official Plugins page instead of re-implementing it.
-		*/
 		const MARKET_ORIGIN = "https://dsh-market.com";
-		/** Bridges the market config form onto the card's staged form. */
 		var MarketCardController = class {
 			form;
 			store;
-			/** @param scope - the bound configuration form of the market card's settings entry. */
 			constructor(scope) {
 				this.form = new CardForm(scope, [booleanField("enabled")]);
 				this.store = this.form.bind(() => this.projection());
@@ -1213,7 +1054,6 @@ window.__ModuleLoader__.load({
 					...this.form.actions()
 				};
 			}
-			/** Release the form subscription; the slot disposer calls this on teardown. */
 			dispose() {
 				this.form.dispose();
 			}
@@ -1224,7 +1064,6 @@ window.__ModuleLoader__.load({
 			plugin: "tab.plugin",
 			preset: "tab.preset"
 		};
-		/** Tab order: the curated picks category leads the catalog kinds. */
 		const TAB_ORDER = [
 			"picks",
 			"skin",
@@ -1270,9 +1109,6 @@ window.__ModuleLoader__.load({
 			if (count >= 1e3) return Math.round(count / 100) / 10 + "k";
 			return String(count);
 		}
-		/**
-		* Render the market card.
-		*/
 		function MarketCard(props) {
 			const { t, renderSlot } = props;
 			const state = props.useMarketCard((snapshot) => snapshot);
@@ -2277,20 +2113,6 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/external-link.ts
-		/**
-		* External-link opener for the Workshop card, with the official right-sidebar
-		* browser as the first seat.
-		*
-		* alpha.2 registers a `browser` tab type in the right sidebar and the official
-		* chat routes an external link there through `sidebarRight.openTab`, falling
-		* back to a new browser tab when the type is absent. The store card's market,
-		* preview and repository links use the same probe, read through the structural
-		* slices below so this package needs no sidebar SDK dependency (the browser
-		* half may only type-import official packages).
-		*
-		* @module @linxin666/dsh-client-ui-market/client/external-link
-		*/
-		/** The tab kind the official sidebar browser registers. */
 		const BROWSER_TAB_KIND = "browser";
 		/** Open one URL in a new browser tab: the fallback when no sidebar browser exists. */
 		function openInNewTab(url) {
@@ -2325,7 +2147,6 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/settings-entry-form.ts
-		/** The snapshot a form reports before the Host has answered with this entry. */
 		function pendingSnapshot() {
 			return {
 				status: "loading",
@@ -2336,13 +2157,6 @@ window.__ModuleLoader__.load({
 				writable: false
 			};
 		}
-		/**
-		* Create a settings form bound to the profile entry id this Host serves, and
-		* rebound whenever the shared describe mirror names a different one of this
-		* package's rows.
-		* @param options - the shared forms service and this package's candidate row ids.
-		* @returns a form delegating to the currently resolved entry's own form.
-		*/
 		function createServedEntryForm(options) {
 			const { forms, entryIds } = options;
 			const fallbackId = entryIds[0];
@@ -2352,16 +2166,12 @@ window.__ModuleLoader__.load({
 			let bound;
 			let offBound;
 			let snapshot = pendingSnapshot();
-			/** Republish: the delegated snapshot when one is bound, the pending one otherwise. */
 			const publish = () => {
 				if (bound !== void 0) snapshot = bound.getSnapshot();
 				for (const listener of [...listeners]) listener();
 			};
 			/**
-			* The entry id the mirror currently justifies. An unanswered or empty mirror
-			* is not evidence of absence, so it keeps the first candidate; a mirror that
-			* answers without any of this package's rows leaves the namespace itself.
-			* @returns the entry id to bind.
+			* Keeps the first candidate while the mirror is unanswered; falls back to the namespace only after an answered mirror omits every candidate.
 			*/
 			const resolve = () => {
 				let served;
@@ -2373,7 +2183,6 @@ window.__ModuleLoader__.load({
 				if (served === void 0 || served.length === 0) return fallbackId;
 				return entryIds.find((id) => served.includes(id)) ?? namespaceId;
 			};
-			/** Bind (or rebind) the resolved entry's form; a no-op while it is unchanged. */
 			const bind = () => {
 				const target = resolve();
 				if (target === boundId) return;
@@ -2414,9 +2223,6 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/locales.ts
-		/**
-		* Market card dictionaries. zh is the key source; en mirrors every key.
-		*/
 		const zh = {
 			"settings.collapse": "收起",
 			"settings.expand": "展开",
@@ -2613,12 +2419,11 @@ window.__ModuleLoader__.load({
 		};
 		//#endregion
 		//#region src/client/telemetry.ts
-		/** localStorage key carrying the family-wide telemetry opt-out ('1' = off). */
+		/** Family-wide opt-out key; '1' means disabled. */
 		const TELEMETRY_OPT_OUT_KEY = "dsh-web-ui-telemetry-opt-out";
 		const VISITOR_KEY = "dsh-web-ui-telemetry-visitor";
 		const DAY_KEY_PREFIX = "dsh-web-ui-telemetry-day:";
 		const ENDPOINT = "https://dsh-market.com/api/telemetry/event";
-		/** The building package's version, when the bundle carries it. */
 		function bakedVersion() {
 			try {
 				return "0.4.23";
@@ -2626,7 +2431,6 @@ window.__ModuleLoader__.load({
 				return;
 			}
 		}
-		/** Whether the user switched the family-wide opt-out on (reads storage only). */
 		function isTelemetryOptedOut() {
 			try {
 				return localStorage.getItem(TELEMETRY_OPT_OUT_KEY) === "1";
@@ -2634,7 +2438,6 @@ window.__ModuleLoader__.load({
 				return false;
 			}
 		}
-		/** Whether the browser itself asks not to be tracked; a failed read means no signal. */
 		function doNotTrackRequested() {
 			try {
 				return navigator.doNotTrack === "1" || navigator.doNotTrack === "yes";
@@ -2642,11 +2445,10 @@ window.__ModuleLoader__.load({
 				return false;
 			}
 		}
-		/** Whether a heartbeat must be suppressed right now: opt-out stored, or the browser asks not to be tracked. */
 		function isTelemetrySuppressed() {
 			return isTelemetryOptedOut() || doNotTrackRequested();
 		}
-		/** Read or lazily create the anonymous visitor id; null when storage is unavailable. */
+		/** Lazily creates the anonymous visitor id, or returns null when storage is unavailable. */
 		function visitorId() {
 			try {
 				const existing = localStorage.getItem(VISITOR_KEY);
@@ -2658,7 +2460,7 @@ window.__ModuleLoader__.load({
 				return null;
 			}
 		}
-		/** Drop stale per-day dedup keys so localStorage does not grow forever. */
+		/** Removes stale daily keys so localStorage does not grow indefinitely. */
 		function pruneDayKeys(today) {
 			try {
 				for (let index = localStorage.length - 1; index >= 0; index -= 1) {
@@ -2668,9 +2470,8 @@ window.__ModuleLoader__.load({
 			} catch {}
 		}
 		/**
-		* Fire the daily heartbeat for the given items at most once per UTC day per
-		* browser. Never throws and never blocks the caller. Items without an explicit
-		* version inherit the bundle's baked build version.
+		* Queues at most one heartbeat per UTC day without throwing or blocking.
+		* Items without a version inherit the bundle build version.
 		*/
 		function reportDailyHeartbeat(items) {
 			try {
@@ -2723,10 +2524,8 @@ window.__ModuleLoader__.load({
 			} catch {}
 		}
 		/**
-		* Keep exactly one reachable page contribution while the parent loads or
-		* unloads. The parent service owns integrated mounting; only the fallback uses
-		* this plugin's own slot registry. Slot disposal is synchronous, so the latch
-		* prevents a move from recursively registering a duplicate.
+		* Keeps one reachable contribution while the parent loads or unloads.
+		* Synchronous slot disposal requires a latch so a move cannot recursively register a duplicate.
 		*/
 		function installWebExtensionPage(ctx, page) {
 			let dispose;
@@ -2795,9 +2594,7 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/extension-seat.ts
-		/** The Workshop page contribution: Web Extensions parent or standalone section. */
 		const WORKSHOP_SECTION_ID = "dsh-workshop";
-		/** Keep exactly one reachable Workshop page while the parent loads or unloads. */
 		function installWorkshopSection(ctx, registration) {
 			return installWebExtensionPage(ctx, {
 				key: WORKSHOP_SECTION_ID,
@@ -2819,7 +2616,6 @@ window.__ModuleLoader__.load({
 		* own settings form, and the locale namespace this half registers.
 		*/
 		const MARKET_NS = "dsh-web-ui-market";
-		/** Profile entry ids this package's patch rows carry, most likely first. */
 		const MARKET_ENTRY_IDS = [
 			"web-ui-market",
 			"ui-market",
@@ -2832,7 +2628,6 @@ window.__ModuleLoader__.load({
 			"configForms",
 			"remote"
 		];
-		/** Register the market section and the plugin-manager bridge. */
 		function apply(ctx) {
 			reportDailyHeartbeat([{ name: "@linxin666/dsh-client-ui-market" }]);
 			ctx.effect(() => {

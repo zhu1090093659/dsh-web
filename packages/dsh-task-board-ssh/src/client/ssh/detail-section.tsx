@@ -1,16 +1,5 @@
 /**
- * The task-detail seat: what this card runs on, where it is, and what it said.
- *
- * The section is built out of three facts the card already holds and one
- * channel it reads: the ledger payload carries the pinned target and the run
- * records, the published summary carries the host list and the log increments,
- * and every write leaves through the board's `dispatch` — the section owns no
- * HTTP surface and no board internal.
- *
- * An untargeted card shows the form and nothing else: there is no run state to
- * report and no log to read, so showing either would be decoration.
- *
- * @module dsh-task-board-ssh/client/ssh/detail-section
+ * The section reads card payloads and the published summary, and shows run state or logs only for targeted cards.
  */
 import { useEffect, useRef, useState } from 'react'
 import { SSH_EXTENSION_ID } from '../../core/action.ts'
@@ -25,32 +14,22 @@ import { getLastBoardError, useHostHalfStatus, usePublishedSummary } from './sum
 import { SshTargetForm } from './target-form.tsx'
 import css from '../ssh.module.css'
 
-/** Short plugin name the semantic attributes carry. */
 const PLUGIN_ATTR = 'task-board-ssh'
 
-/** Upper bound for auto-paging settled remote logs into the detail viewer, in bytes. */
 const AUTO_PAGE_MAX_BYTES = 512 * 1024
 
-/** Copy key naming one run phase; the pill and the badge read the same table. */
 function phaseKey(phase: ReturnType<typeof sshCardView>['phase']): TaskBoardSshKey {
   return `run.${phase}`
 }
 
-/** Display name of one agent CLI. */
 function agentLabel(kind: SshAgentKind): string {
   return t(`detail.agent.${kind}`)
 }
 
-/** One sentence from whatever was thrown, for the section's error line. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * Render the SSH provider's task-detail section.
- * @param props - the card and the board's action channel.
- * @returns the section in the shape the card's payload asks for.
- */
 export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
   const view = sshCardView(task)
   const summary = usePublishedSummary()
@@ -74,8 +53,7 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
   const active = !isProxy && isSshRunActive(view.phase)
   const pending = summary?.logs?.[task.id]
 
-  // Reset per-card ephemeral state whenever the reused TaskDetail panel
-  // switches to another card, preventing cross-card form/draft/error bleed.
+  // Reset panel-local form, draft and error state when the reused detail panel switches cards.
   useEffect(() => {
     setEditing(false)
     setSaving(false)
@@ -86,14 +64,12 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
     setError(undefined)
   }, [task.id])
 
-  // Close target edit form automatically if a run becomes active or archived.
+  // Close the target editor when a run becomes active or the card is archived.
   useEffect(() => {
     if (active || archived) setEditing(false)
   }, [active, archived])
 
-  // One write path for every control: the board's action channel, with a
-  // refusal (a thrown channel error or a refused commit) surfacing as a line
-  // the reader can act on instead of a silent no-op.
+  // Every control writes through board dispatch and surfaces refusals instead of failing silently.
   const send = async (request: TaskBoardExtensionActionRequest): Promise<boolean> => {
     setError(undefined)
     try {
@@ -109,9 +85,7 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
     }
   }
 
-  // Opening the panel replays the run's log from its first byte: the buffer is
-  // this panel's, and the provider re-reads the remote file from zero on this
-  // request. A different run (or a different card) starts a different log.
+  // Opening a panel replays its run from byte zero; a different run or card starts a different buffer.
   useEffect(() => {
     const current = buffer.current
     if (current === undefined) return
@@ -128,9 +102,8 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
     }).catch(() => {})
   }, [task.id, view.runId, targeted, isProxy])
 
-  // The provider publishes log increments; ignore stale pre-replay frames with
-  // a non-zero offset until the byte-0 replay lands, and auto-page remaining
-  // windows of settled >8 KiB logs via `refresh({ runId, offset })`.
+  // Ignore stale non-zero frames until the byte-zero replay lands, then page remaining
+  // settled log windows by offset.
   useEffect(() => {
     const current = buffer.current
     if (current === undefined || pending === undefined || isProxy) return
@@ -157,8 +130,7 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
     }
   }, [pending, isProxy, active, task.id, view.runId, dispatch])
 
-  // Clear local optimistic queued chip when the run is no longer active or the
-  // ledger itself now owns the pending state.
+  // Clear the optimistic queued chip once the run is inactive or the ledger owns the instruction.
   useEffect(() => {
     if (!active || view.pending !== undefined) setQueuedLocal(false)
   }, [active, view.pending])
@@ -198,9 +170,7 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
     if (active) setQueuedLocal(true)
   }
 
-  // A deployment that ships dsh-ssh disabled never mounts this provider's host
-  // half, so no summary can ever arrive and every control below would write into
-  // a surface nothing serves. The section says what to enable instead.
+  // Without a mounted host half no summary can arrive, so controls must not write into an unserved surface.
   if (hostHalf === 'unmounted') {
     return (
       <section className={css.section} data-dsh-plugin={PLUGIN_ATTR} data-dsh-part="unmounted">
@@ -231,12 +201,9 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
   const parts = targetSummaryParts(target)
   const lastRun = view.lastRun
   const canEditTarget = !active && !archived
-  // Only offer follow-ups on direct cards that are active or have already run
-  // (sending a follow-up on a never-run idle card would overwrite the card's
-  // initial prompt on first launch).
+  // Follow-ups are offered only for direct cards that are active or have run, so an idle
+  // card's initial prompt is not overwritten on first launch.
   const canFollowUp = !isProxy && !archived && (active || lastRun !== undefined)
-  // What the run left behind in the workspace it came back from; the provider
-  // publishes a count only when there was something to report.
   const untracked = summary?.runs?.find(run => run.taskId === task.id)?.untrackedFiles ?? 0
   return (
     <section className={css.section} data-dsh-plugin={PLUGIN_ATTR} data-dsh-part="run">

@@ -1,6 +1,3 @@
-/**
- * collectSkills: filesystem scanning + registry merge + grouping tests.
- */
 import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,9 +18,7 @@ function write(path: string, content: string): void {
 write(join(PROJ, '.git', 'keep'), '')
 write(join(PROJ, '.dsh', 'skills', 'poc-first', 'SKILL.md'), '---\nname: poc-first\ndescription: 快速 POC 与先找简单方案的工作方式。\n---\n# 正文\n')
 // A file with no frontmatter: the official provider discards it, so the panel
-// must not list it (regression input kept deliberately).
 write(join(PROJ, '.dsh', 'skills', 'no-frontmatter', 'SKILL.md'), '# 无 frontmatter 的技能\n\n正文。\n')
-// A file whose frontmatter name violates the official grammar (trailing hyphen).
 write(join(PROJ, '.dsh', 'skills', 'bad-name', 'SKILL.md'), '---\nname: bad-\ndescription: 非法技能名\n---\n')
 write(join(PROJ, '.agents', 'skills', 'agent-proj', 'SKILL.md'), '---\nname: agent-proj\ndescription: 项目 agents 技能\n---\n')
 write(join(HOME, 'skills', 'user-tool', 'SKILL.md'), '---\nname: user-tool\ndescription: 用户级技能\n---\n')
@@ -32,7 +27,6 @@ write(join(CUSTOM, 'my-custom', 'SKILL.md'), '---\nname: my-custom\ndescription:
 
 // Symlink support is environment-dependent: Windows needs Developer Mode and
 // some sandboxed Linux runners disallow symlinks, so probe once and skip the
-// linked-skill cases when creation fails instead of failing the suite.
 const LINK_PROBE = join(TMP, 'link-probe')
 let CAN_SYMLINK = false
 try {
@@ -63,9 +57,6 @@ const REGISTRY_SKILLS: RegistrySkill[] = [
     whenToUse: '桌面应用交互',
     provider: 'orca',
     source: 'bundled',
-    // The official registry reports the provider's real instruction file in
-    // SkillSummary.path (#1842). resourceBase names the resource directory, not
-    // the file, so it is deliberately NOT what the panel classifies on.
     path: join(TMP, 'bundled', 'computer-use', 'SKILL.md'),
     resourceBase: { kind: 'directory', path: join(TMP, 'bundled', 'computer-use') },
     invocation: { modelInvocable: true, userInvocable: false },
@@ -109,7 +100,6 @@ describe('collectSkills', () => {
     expect(byName['poc-first'].level).toBe('project-dsh')
     expect(byName['poc-first'].whenToUse).toBe('注册表的 whenToUse')
     expect(byName['poc-first'].path).toBe(join(PROJ, '.dsh', 'skills', 'poc-first', 'SKILL.md'))
-    // The panel shows exactly the skills the model receives: a file the
     // official provider discards (no frontmatter, invalid name) is absent.
     expect(byName['no-frontmatter']).toBeUndefined()
     expect(byName['bad-name']).toBeUndefined()
@@ -171,8 +161,6 @@ describe('invocation policy resolution (#1204)', () => {
 
   function writeInvocationFixtures(): void {
     write(join(INVOCATION_PROJ, '.git', 'keep'), '')
-    // Declares neither user-invocable nor disable-model-invocation: the
-    // official rule is "omitted means allowed".
     write(
       join(INVOCATION_PROJ, '.dsh', 'skills', 'plain', 'SKILL.md'),
       '---\nname: plain\ndescription: no invocation fields\n---\n# body\n',
@@ -201,7 +189,6 @@ describe('invocation policy resolution (#1204)', () => {
 
   it('operator sees a skill stay invocable when its frontmatter omits both invocation fields', async () => {
     // Given a skill file declaring only name and description, and a registry
-    // that contributes nothing
     writeInvocationFixtures()
     // When the skill center collects the roots
     const byName = await collectWith([])
@@ -226,7 +213,6 @@ describe('invocation policy resolution (#1204)', () => {
 
   it('operator sees registry entries without a policy leave the parsed frontmatter untouched', async () => {
     // Given scanned skills plus registry candidates that carry no invocation
-    // policy at all (the official registry accepts an undefined policy)
     writeInvocationFixtures()
     // When the skill center merges the registry over the scan
     const byName = await collectWith([
@@ -323,7 +309,6 @@ describe('cross-root precedence', () => {
     const byName = Object.fromEntries(skills.map((s) => [s.name, s]))
     expect(byName['computer-use'].path).toBeUndefined()
     expect(byName['embedded-hello'].path).toBeUndefined()
-    // Filesystem entries keep their scanned path even when the registry merges metadata.
     expect(byName['poc-first'].path).toBe(join(PROJ, '.dsh', 'skills', 'poc-first', 'SKILL.md'))
   })
 })
@@ -344,7 +329,6 @@ describe('provider file vs virtual classification (#1842)', () => {
 
   it('operator sees a provider-supplied file classified apart from a virtual registration', async () => {
     // Given a bundled entry whose provider reports a real instruction file and
-    // a runtime entry that reports none
     const byName = await collect()
 
     // When the panel classifies them
@@ -370,14 +354,12 @@ describe('provider file vs virtual classification (#1842)', () => {
 
     // When the panel serves them
     // Then neither carries a path, so the write routes cannot be addressed at
-    // all — the classification is display-only and never widens that trust
     expect(byName['computer-use'].path).toBeUndefined()
     expect(byName['embedded-hello'].path).toBeUndefined()
   })
 
   it('operator sees a provider resource directory alone not misread as a file', async () => {
     // Given a registration that reports only a resourceBase directory (the
-    // official shape names relative resources, not an instruction file)
     const { skills } = await collectSkills({
       cwd: PROJ,
       projectRoots: [PROJ],
@@ -447,19 +429,15 @@ describe('panel switches for plugin-provided skills (#1854)', () => {
 
     // When the collection is served
     // Then the row reads as switched off, exactly like a skill whose own
-    // frontmatter disables model invocation, and it keeps its own classification
     expect(byName['computer-use'].modelInvocable).toBe(false)
     expect(byName['computer-use'].fileState).toBe('provider-file')
-    // And the provider's own user-invocable policy is untouched
     expect(byName['computer-use'].userInvocable).toBe(false)
-    // Meanwhile the rows with no record stay invocable
     expect(byName['embedded-hello'].modelInvocable).toBe(true)
     expect(byName['poc-first'].modelInvocable).toBe(true)
   })
 
   it('operator sees a store record never reach a skill that has its own file', async () => {
     // Given a store record naming a scanned skill (whose own switch rewrites
-    // the SKILL.md frontmatter instead)
     const byName = await collectWithStore([{ name: 'user-tool', provider: 'filesystem' }])
 
     // When the collection is served
@@ -502,7 +480,6 @@ describe('panel switches for plugin-provided skills (#1854)', () => {
 describe('official acceptance and precedence (aligned with dsh-skill)', () => {
   it('operator sees a file the official provider discards left out of the panel', async () => {
     // Given project roots holding one valid skill, one file without
-    // frontmatter, and one whose frontmatter omits the description
     const tmp = mkdtempSync(join(tmpdir(), 'skill-explorer-accept-'))
     const proj = join(tmp, 'proj')
     write(join(proj, '.git', 'keep'), '')
@@ -540,7 +517,6 @@ describe('official acceptance and precedence (aligned with dsh-skill)', () => {
 
   it('operator sees a runtime registration outrank a scanned user skill of the same name', async () => {
     // Given a user skill and a same-name runtime candidate the official
-    // registry ranks higher (runtime 250 < user-agents 500)
     const tmp = mkdtempSync(join(tmpdir(), 'skill-explorer-rank-'))
     const proj = join(tmp, 'proj')
     const agents = join(tmp, 'agents')
@@ -569,7 +545,6 @@ describe('official acceptance and precedence (aligned with dsh-skill)', () => {
 
   it('operator still sees a scanned project skill outrank a same-name bundled candidate', async () => {
     // Given a project skill and a same-name bundled candidate the official
-    // registry ranks lower (project-dsh 100 < bundled 600)
     const tmp = mkdtempSync(join(tmpdir(), 'skill-explorer-rank2-'))
     const proj = join(tmp, 'proj')
     write(join(proj, '.git', 'keep'), '')
@@ -603,10 +578,6 @@ describe('official acceptance and precedence (aligned with dsh-skill)', () => {
     const home = join(tmp, 'home')
     write(join(proj, '.git', 'keep'), '')
     write(join(home, 'skills', 'real-skill', 'SKILL.md'), '---\nname: real-skill\ndescription: 真实技能\n---\n')
-    // The reserved entry is a directory literally named .system under the user
-    // root, holding its own SKILL.md at that level — the shape the official
-    // provider's skipSystem guards. Nesting it any deeper would make the case
-    // pass vacuously, because neither reader descends two levels.
     write(join(home, 'skills', '.system', 'SKILL.md'), '---\nname: internal-skill\ndescription: 内部记录\n---\n')
     // When the skill center collects the roots
     const { skills } = await collectSkills({
@@ -637,11 +608,9 @@ describe('linked skill roots (symlink directories/files)', () => {
   it('discovers skills behind symlinked directories and symlinked .md files', async () => {
     if (!CAN_SYMLINK) return
     const tmp = mkdtempSync(join(tmpdir(), 'skill-explorer-link-'))
-    // A real shared skill directory, linked into the user skills root.
     const shared = join(tmp, 'shared', 'linked-skill')
     mkdirSync(shared, { recursive: true })
     writeFileSync(join(shared, 'SKILL.md'), '---\nname: linked-skill\ndescription: 通过符号链接挂进来的技能\n---\n', 'utf8')
-    // A real shared .md file, linked individually.
     const sharedFile = join(tmp, 'shared', 'linked-file.md')
     mkdirSync(join(tmp, 'shared'), { recursive: true })
     writeFileSync(sharedFile, '---\nname: linked-file\ndescription: 单文件符号链接技能\n---\n', 'utf8')
@@ -661,7 +630,6 @@ describe('linked skill roots (symlink directories/files)', () => {
       expect(byName['linked-file'].level).toBe('user-dsh')
       expect(byName['linked-file'].path).toBe(join(userSkills, 'linked-file.md'))
       expect(byName['linked-file'].linked).toBe(true)
-      // Non-linked skills stay unflagged (deletable).
       expect(byName['poc-first'].linked).not.toBe(true)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
@@ -725,7 +693,6 @@ describe('writeSkillFile', () => {
 describe('custom skill roots from the live skill-filesystem row (#1801)', () => {
   it('operator sees the provider row customSkillDirs scanned with an editable path', async () => {
     // Given custom roots declared on the skill-filesystem loader row (the
-    // official documented placement) and NOT on this plugin's own config
     const rowRoot = join(TMP, 'row-custom')
     write(join(rowRoot, 'row-alpha', 'SKILL.md'), '---\nname: row-alpha\ndescription: 行配置的技能\n---\n')
     write(join(rowRoot, 'row-beta', 'SKILL.md'), '---\nname: row-beta\ndescription: 另一个行配置技能\n---\n')
@@ -748,7 +715,6 @@ describe('custom skill roots from the live skill-filesystem row (#1801)', () => 
     })
 
     // Then both row-declared skills are listed in the custom group WITH the
-    // path the write routes need, so the row controls are not dead
     const byName = Object.fromEntries(skills.map((s) => [s.name, s]))
     expect(byName['row-alpha'].level).toBe('custom')
     expect(byName['row-alpha'].path).toBe(join(rowRoot, 'row-alpha', 'SKILL.md'))
@@ -796,7 +762,6 @@ describe('custom skill roots from the live skill-filesystem row (#1801)', () => 
 
   it('operator sees the resolved fiber config contribute a root the raw config cannot express', () => {
     // Given a row whose customSkillDirs arrives only through the resolved
-    // fiber config (the loader interpolates a !!js expression there)
     const resolvedRoot = join(TMP, 'resolved-custom')
     const entries = [
       {

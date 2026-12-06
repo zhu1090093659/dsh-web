@@ -1,7 +1,3 @@
-/**
- * List filtering rules (#1423): the search box and the workspace picker are
- * pure functions over the host payload, so they are tested without a DOM.
- */
 import { describe, expect, it } from 'vitest'
 import { matchRank, selectGroups } from '../src/client/skill-filter.ts'
 import type { GroupPayload, SkillEntry } from '../src/client/api.ts'

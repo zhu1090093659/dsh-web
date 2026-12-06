@@ -1,11 +1,3 @@
-/**
- * The setup routes: who may reach them, what each method does, and how a bad
- * body is answered.
- *
- * The fence is the part that matters most — these routes write a GitHub token —
- * so the cases below drive real request objects with a non-loopback address and
- * with browser cross-site markers, and assert the refusal.
- */
 import { describe, expect, it } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { GitHubCredentialStatus, GitHubSetupSummary } from '../src/core/setup.ts'
@@ -17,7 +9,6 @@ const credential: GitHubCredentialStatus = { configured: false, writable: true, 
 const proxy: GitHubSetupSummary['proxy'] = { mode: 'auto', url: '' }
 const summary: GitHubSetupSummary = { credential, repositories: [], running: true, settingsWritable: true, proxy }
 
-/** A setup surface double recording every operation the routes reach. */
 function recordingSetup() {
   const calls: string[] = []
   const setup: GitHubSetup = {
@@ -37,7 +28,6 @@ function recordingSetup() {
   return { setup, calls }
 }
 
-/** One request double; defaults are a loopback GET from the local GUI. */
 function request(overrides: { method?: string; address?: string; host?: string; fetchSite?: string; origin?: string; body?: unknown } = {}): IncomingMessage {
   const payload = overrides.body === undefined ? undefined : Buffer.from(JSON.stringify(overrides.body))
   return {
@@ -53,7 +43,6 @@ function request(overrides: { method?: string; address?: string; host?: string; 
   } as unknown as IncomingMessage
 }
 
-/** One response double capturing status and JSON body. */
 function response() {
   const state = { status: 0, payload: '' }
   return {
@@ -66,7 +55,6 @@ function response() {
   }
 }
 
-/** Run one route by path suffix. */
 async function call(routes: ReturnType<typeof makeGitHubSetupRoutes>, suffix: string, req: IncomingMessage) {
   const route = routes.find(candidate => candidate.path.endsWith(suffix))
   if (route === undefined) throw new Error('route ' + suffix + ' is not registered')
@@ -84,7 +72,6 @@ describe('GitHub setup route addressing', () => {
     const paths = routes.map(route => route.path)
 
     // Then every path is absolute: the webserver matches the raw request path,
-    // so a prefix without its leading slash answers nothing.
     expect(paths).toEqual([
       '/api/task-board-github/status',
       '/api/task-board-github/test',
@@ -199,10 +186,10 @@ describe('GitHub setup routes', () => {
     const routes = makeGitHubSetupRoutes(setup)
 
     // When a POST without a token and then a DELETE arrive
+    // When a POST without a token and then a DELETE arrive
     const missing = await call(routes, '/credential', request({ method: 'POST', body: {} }))
     const cleared = await call(routes, '/credential', request({ method: 'DELETE' }))
 
-    // Then the first is a bad request and the second cleared the credential
     expect(missing.state.status).toBe(400)
     expect(cleared.state.status).toBe(200)
     expect(calls).toEqual(['clearCredential'])

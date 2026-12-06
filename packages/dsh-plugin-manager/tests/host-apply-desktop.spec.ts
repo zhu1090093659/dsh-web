@@ -6,23 +6,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { apply } from '../src/index.ts'
 
-/**
- * The packaged Desktop launcher boots the running profile through
- * `runProfile()` with neither a `--profile` flag nor a DSH_PROFILE variable,
- * so the host half used to throw "cannot determine the boot profile" and
- * return BEFORE registering a single gateway route. Every
- * `/api/plugin-manager/*` request then answered 404 while the family row
- * stayed listed as active (the browser half reported "gateway
- * api/plugin-manager/check-updates failed: HTTP 404").
- *
- * These cases drive the real `apply()` with a context that provides the
- * webServer seam, and assert the registered route table - the observable host
- * behaviour the browser half depends on. Three launcher shapes are covered:
- * the `profileContext` service the current runtime publishes; a runtime that
- * publishes NO service but whose argv carries the profile directory the host
- * passes its own profile loader; and a host that names a profile through
- * neither.
- */
 const ROUTES = [
   '/api/plugin-manager/check-updates',
   '/api/plugin-manager/failures',
@@ -37,13 +20,6 @@ const ROUTES = [
   '/api/plugin-manager/updates',
 ]
 
-/**
- * The packaged Desktop argv for one profile directory. Electron under
- * ELECTRON_RUN_AS_NODE strips exec switches, so `--expose-internals` never
- * reaches `process.argv`; the profile directory is the positional argument
- * the launcher passes the desktop host alongside the dsh install.
- * @param profileDir - the profile directory the launcher boots.
- */
 function desktopArgv(profileDir: string): string[] {
   return [
     '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
@@ -56,39 +32,24 @@ function desktopArgv(profileDir: string): string[] {
   ]
 }
 
-/** An ordinary CLI argv that names no profile and no desktop launcher. */
 const PLAIN_ARGV = ['/usr/local/bin/node', '/usr/local/lib/node_modules/@deepseek-ai/dsh/lib/bin.js']
 
-/** The published profileContext the packaged Desktop host provides. */
 function publishedContext(profileDir: string): Record<string, string> {
   return { name: 'desktop', dir: profileDir, patchPath: join(profileDir, 'cordis.patch.yml') }
 }
 
-/** One case's launcher shape. */
 interface Case {
-  /** Whether the host publishes the launched profile service. */
   publish: boolean
-  /** Whether argv is the packaged Desktop launcher carrying the profile dir. */
   desktopArgv: boolean
-  /** Whether the resolved profile directory holds a package.json. */
   realizeProfile: boolean
 }
 
-/**
- * Run the real host half against a temp DSH_HOME with the given launcher
- * shape and report the route table it registered. The snapshot is taken before
- * teardown, because disposing the fiber retracts the routes.
- * @param shape - the launcher facts this case provides.
- * @returns the registered route paths, sorted.
- */
 async function applyOn(shape: Case): Promise<string[]> {
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-launch-'))
   const profileDir = join(home, 'profiles', 'desktop')
   const registered = new Map<string, WebRoute>()
   const disposers: Array<() => void> = []
-  // Every variable the persisted-selection fallback reads is saved and
-  // neutralized: the case must not inherit a desktop selection from the
-  // machine running the suite, and it must restore exactly what it found.
+  // Neutralize persisted Desktop selection so the case cannot inherit machine state.
   const saved = {
     argv: process.argv,
     profile: process.env.DSH_PROFILE,
@@ -158,7 +119,6 @@ describe('plugin-manager host half on the packaged Desktop launcher', () => {
 
   it('operator: registers every gateway route from the argv fact when no service is published', async () => {
     // Given a runtime that publishes NO profileContext, whose Desktop argv
-    // carries the profile directory the launcher booted
     // When the host half applies
     // Then the routes are still registered, so an older runtime is not a 404
     const routes = await applyOn({ publish: false, desktopArgv: true, realizeProfile: true })

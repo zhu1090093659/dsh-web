@@ -1,7 +1,3 @@
-/**
- * ssh_config reader units: Include expansion order, Match handling, and the
- * block shape the store maps onto a HostPayload.
- */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +7,6 @@ import { readSshConfigBlocks } from '../src/ssh-config.ts'
 
 const dirs: string[] = []
 
-/** Write a fixture tree and return the path of its top-level config file. */
 function fixture(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-ssh-config-'))
   dirs.push(dir)

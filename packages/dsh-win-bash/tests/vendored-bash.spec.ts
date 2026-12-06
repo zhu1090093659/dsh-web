@@ -1,9 +1,3 @@
-/**
- * The vendored payload starting for real on this machine: the acceptance
- * evidence for "a real bash, not a shim". Skipped on hosts that cannot run a
- * Windows PE, so a POSIX reviewer's suite stays green without pretending the
- * payload was exercised there.
- */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,19 +7,12 @@ import { bashPath, binDir } from '../src/runtime.ts'
 
 const RUNNABLE = process.platform === 'win32' && process.arch === 'x64'
 
-/** One settled run of the vendored shell. */
 interface RunOutput {
   stdout: string
   stderr: string
   code: number | null
 }
 
-/**
- * Run one command in a freshly spawned vendored bash.
- * @param command - the bash command to run.
- * @param cwd - the child's working directory (the MSYS root resolution anchor).
- * @returns the settled output.
- */
 function runBash(command: string, cwd: string): Promise<RunOutput> {
   return new Promise((resolve, reject) => {
     const temp = join(tmpdir(), 'dsh-win-bash-smoke-' + Math.random().toString(36).slice(2, 8))
@@ -67,7 +54,6 @@ describe.skipIf(!RUNNABLE)('the vendored bash on a real host', () => {
     // When it prints the MSYS root its own installation resolved to,
     const result = await runBash('cd /usr/bin && pwd -W', process.cwd())
     // Then the root is the package's own payload directory, which is what
-    // makes every userland command resolve inside the vendored tree.
     expect(result.code).toBe(0)
     expect(result.stdout.trim().toLowerCase()).toBe(binDir().replace(/\\/g, '/').toLowerCase())
   })
@@ -99,7 +85,6 @@ describe.skipIf(!RUNNABLE)('the vendored bash on a real host', () => {
     // When it runs,
     const result = await runBash('x=7; for i in 1 2 3; do x=$((x+i)); done; echo "x=$x"', process.cwd())
     // Then arithmetic and loops behaved as bash, which a POSIX sh shim would
-    // not guarantee in the same way.
     expect(result.stdout.trim()).toBe('x=13')
   })
 })

@@ -4,7 +4,6 @@ import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-ma
 import { BROWSER_VIEW_PLUGIN } from './semantic.ts'
 import css from './config.module.css'
 
-/** Configuration-seat keys for standalone and aggregate bundle rows. */
 export const BROWSER_VIEW_CONFIG_KEYS = [
   '@linxin666/dsh-client-ui-browser-view#ui-browser-view',
   '@linxin666/dsh-client-ui-browser-view#web-ui-browser-view',
@@ -16,7 +15,6 @@ interface BrowserConfigValues {
   idleCloseDays?: unknown
 }
 
-/** The row configuration form backed by the Host's volatile settings namespace. */
 export function BrowserViewConfig({ t, view, form }: PropsLocale<'browser-view'> & PluginConfigViewProps) {
   const values = form?.state.value as BrowserConfigValues | undefined
   const enabled = values?.realBrowserEnabled === true

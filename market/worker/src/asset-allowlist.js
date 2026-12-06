@@ -1,15 +1,8 @@
 /**
- * Manifest-derived asset allowlist for the anonymous write endpoints.
- *
- * /api/like and /api/install key D1 rows by client-asserted (kind, asset_id);
- * without a membership check any scripted 64-char id mints rows and pollutes
- * the public stats. The served manifests are the source of truth for which
- * assets exist — the same pattern handleNpmDownloads uses for its package
- * allowlist (npm-badge.js).
- *
- * Availability rule: if the manifest cannot be read (asset-serving outage in
- * the worker's own ASSETS binding — not attacker-inducible), writes are
- * allowed rather than breaking likes/installs service-wide.
+ * Manifest-derived allowlist for anonymous writes: client-asserted asset ids
+ * must name a served asset or scripted ids pollute the public stats. If the
+ * ASSETS binding is unreadable, writes stay available rather than breaking
+ * likes and installs service-wide.
  */
 
 const MANIFEST_BY_KIND = {
@@ -21,11 +14,7 @@ const MANIFEST_BY_KIND = {
 
 const TTL_MS = 5 * 60 * 1000
 
-/**
- * Per-isolate cache: { at, ids, source } with ids as "kind\nid" members.
- * Keyed to the ASSETS binding identity so a swapped binding (tests, binding
- * replacement) never reads a stale membership set.
- */
+/** Per-isolate cache keyed to the ASSETS binding identity, so a swapped binding never reuses a stale set. */
 let cache = { at: 0, ids: null, source: null }
 
 async function loadIds(env) {
@@ -45,10 +34,6 @@ async function loadIds(env) {
   return ids
 }
 
-/**
- * Whether (kind, assetId) names a published asset. Returns true when the
- * manifests are unreadable (availability rule above).
- */
 export async function isKnownAsset(env, kind, assetId) {
   if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') return true
   const ids = await loadIds(env)

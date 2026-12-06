@@ -1,11 +1,6 @@
 /**
- * `relay.tier.v1` on the wire: what a default host answers, what a host with a
- * second meeting point answers, and where the grant a phone hands over lands.
- *
- * The default host is the half of this file that matters most. Its greeting, its
- * capability list and its refusal of `relay.grant` have to be exactly what they
- * were before this channel existed, because every host that configures nothing is
- * a host whose phones would otherwise read a name and start sending a frame.
+ * A default host must keep its greeting, capabilities, and relay.grant refusal
+ * unchanged so existing phones never see the optional channel.
  */
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,14 +16,10 @@ const SUFFIX = '.relay.chatwithai.icu'
 const ORIGIN = 'wss://' + ID + SUFFIX
 const GRANT = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.grant-body.signature'
 
-/** The device id the harness's paired connection proves. */
 const DEVICE_ID = 'dev_harness'
-/** The millisecond clock the roster stores its epoch seconds from. */
 const NOW_MS = 1_700_000_000_000
-/** …which is this epoch second, the value a row must carry. */
 const NOW_S = 1_700_000_000
 
-/** One roster row in the shape the file carries. */
 function rowOf(index = 0): Record<string, unknown> {
   return {
     deviceId: DEVICE_ID,
@@ -40,30 +31,22 @@ function rowOf(index = 0): Record<string, unknown> {
   }
 }
 
-/** A temporary roster path under a fresh directory. */
 async function rosterFile(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-remote-bridge-tier-'))
   return join(directory, 'remote-bridge', 'devices.json')
 }
 
-/** Write one roster file, creating the directory it lives in. */
 async function writeRoster(file: string, body: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(body), 'utf8')
 }
 
-/** A roster loaded from one file, on a fixed clock. */
 async function loadedRoster(file: string): Promise<DeviceRoster> {
   const roster = new DeviceRoster({ file, now: () => NOW_MS })
   await roster.load()
   return roster
 }
 
-/**
- * The second meeting point a suite hands the bridge.
- * @param origin - what the host announces right now; undefined models a host with no lease.
- * @returns the face, plus the count of times it was asked to re-claim.
- */
 function faceOf(origin: () => string | undefined): RelayTierFace & { readonly reclaims: number[] } {
   const reclaims: number[] = []
   const face = {
@@ -80,7 +63,6 @@ describe('the greeting of a host with one meeting point', () => {
     // When the client greets
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1 }))
     // Then the answer is the frozen body, key for key: no relay announcement, and
-    // the capability list is the served one and nothing else
     expect(answerOf(harness, 1).r).toEqual({
       proto: 1,
       minor: MINOR,
@@ -102,7 +84,6 @@ describe('the greeting of a host with one meeting point', () => {
     await unpaired.connection.handleText(requestFrame(2, 'relay.grant', { grant: GRANT }))
     await paired.connection.handleText(requestFrame(3, 'relay.grant', { grant: GRANT }))
     // Then both are told what they were told before the channel existed, whether
-    // or not they carry a device token
     expect(answerOf(unpaired, 2).e?.code).toBe('unknown-method')
     expect(answerOf(paired, 3).e?.code).toBe('unknown-method')
   })
@@ -129,7 +110,6 @@ describe('the greeting of a host with a second meeting point', () => {
     // When the client greets
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1 }))
     // Then no origin is announced — an address nobody serves is worse than none —
-    // while the name still tells the phone the frame exists
     const hello = answerOf(harness, 1).r as { capabilities: string[]; relay?: unknown }
     expect('relay' in hello).toBe(false)
     expect(hello.capabilities).toContain(CAP_RELAY_TIER)
@@ -139,7 +119,6 @@ describe('the greeting of a host with a second meeting point', () => {
 describe('handing a grant over on a paired connection', () => {
   it('user sends its grant and the device row records it with the second it arrived', async () => {
     // Given a paired connection over a real roster file, and a host with a second
-    // meeting point
     const file = await rosterFile()
     await writeRoster(file, { version: ROSTER_VERSION, devices: [rowOf()] })
     const roster = await loadedRoster(file)
@@ -148,7 +127,6 @@ describe('handing a grant over on a paired connection', () => {
     // When the phone hands the grant over
     await harness.connection.handleText(requestFrame(2, 'relay.grant', { grant: GRANT }))
     // Then the frame is acknowledged, the row carries the text and the epoch second,
-    // and the host was asked to claim the second meeting point again
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { ok: true } })
     const written = JSON.parse(await readFile(file, 'utf8')) as { version: number; devices: { relay?: unknown }[] }
     expect(written.version).toBe(ROSTER_VERSION)
@@ -182,7 +160,6 @@ describe('handing a grant over on a paired connection', () => {
     // When the frame carries something the account service would never issue
     await harness.connection.handleText(requestFrame(2, 'relay.grant', { grant: 7 }))
     // Then it is refused as bad arguments, the row stays as it was, and no claim
-    // was asked for on its behalf
     expect(answerOf(harness, 2).e?.code).toBe('invalid-args')
     expect(roster.relayGrant()).toBeUndefined()
     expect(face.reclaims).toEqual([])
@@ -202,17 +179,14 @@ describe('the roster a grant arrives in', () => {
     })
     // When it is read
     const roster = await loadedRoster(file)
+    // Reading an older roster schema must not rewrite the file.
     // Then both phones are there with every field they had, and the file itself was
-    // left alone: reading an older schema writes nothing
     expect(roster.devices()).toHaveLength(2)
     expect(roster.pushTargets()).toHaveLength(1)
     const untouched = JSON.parse(await readFile(file, 'utf8')) as { version: number }
     expect(untouched.version).toBe(3)
-    // When the next write happens (a phone hands a grant over)
     const harness = makeConnection({ paired: true, roster, relay: faceOf(() => undefined) })
     await harness.connection.handleText(requestFrame(2, 'relay.grant', { grant: GRANT }))
-    // Then the file is version 4, the old fields are all still there, and the grant
-    // rides on the row that proved itself
     const written = JSON.parse(await readFile(file, 'utf8')) as {
       version: number
       devices: { deviceId: string; push?: Record<string, unknown>; relay?: unknown }[]
@@ -238,7 +212,6 @@ describe('the roster a grant arrives in', () => {
     // When the roster is read
     const roster = await loadedRoster(file)
     // Then the newest grant is the one a claim carries: one host holds one second
-    // lease, and the phone that just handed a grant over is the one being claimed for
     expect(roster.relayGrant()).toEqual({ grant: 'newer', receivedAt: NOW_S })
   })
 })

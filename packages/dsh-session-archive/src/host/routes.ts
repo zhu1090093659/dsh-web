@@ -1,10 +1,3 @@
-/**
- * HTTP routes for dsh-session-archive. Every route is loopback-fenced (the
- * plugin manages destructive local session data; tunnels and LAN clients get
- * 403), mutating routes additionally require POST, and the delete route
- * surfaces the host plan on confirmation mismatch.
- * @module @linxin666/dsh-session-archive/host/routes
- */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -17,7 +10,6 @@ import { canonicalSessionId } from './session-files.ts'
 
 export const ARCHIVE_API_PREFIX = '/api/dsh-session-archive'
 
-/** Batch bodies carry id arrays; 4 MiB covers ~50k ids with margin. */
 const BODY_MAX_BYTES = 4_000_000
 
 type RouteFence = (req: IncomingMessage, res: ServerResponse) => boolean
@@ -34,7 +26,6 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   try {
     return await readBoundedJson(req, BODY_MAX_BYTES)
   } catch {
-    // Empty or invalid bodies read as an empty object; id validation rejects.
     return {}
   }
 }

@@ -1,7 +1,3 @@
-/**
- * Install-spec helpers shared by the market card: one-line command copy and
- * the installed-row lookup for plugins.
- */
 
 import type { InstalledPluginItem } from './plugin-manager-bridge.ts'
 
@@ -19,12 +15,10 @@ export interface PluginEntryLike {
  */
 const NPM_SPEC = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[0-9A-Za-z][0-9A-Za-z._-]*)?$/
 
-/** The command to install a plugin entry (npm package when published, else its repository URL). */
 export function installCommand(entry: PluginEntryLike): string {
   return `dsh plugin --profile web add ${entry.npm ?? entry.repo ?? entry.id}`
 }
 
-/** The spec handed to the pluginManager service. */
 export function installSpec(entry: PluginEntryLike): string {
   return entry.npm ?? entry.repo ?? entry.id
 }
@@ -41,7 +35,6 @@ export function isInstallSpecValid(spec: string): boolean {
   return NPM_SPEC.test(spec)
 }
 
-/** Whether a spec is a well-formed https:// URL with a host. */
 function isHttpsGitUrl(spec: string): boolean {
   // The URL parser re-homes 'https:///path' onto host 'path'; require the
   // host to actually start right after the scheme.
@@ -56,18 +49,15 @@ function isHttpsGitUrl(spec: string): boolean {
   }
 }
 
-/** Strips an npm scope prefix (e.g. '@scope/pkg' -> 'pkg'). */
 function unscoped(name: string): string {
   return name.replace(/^@[^/]+\//, '')
 }
 
-/** Strips version/tag suffix from an npm spec (e.g. 'pkg@1.2.3' -> 'pkg', '@scope/pkg@1.2.3' -> '@scope/pkg'). */
 function stripVersion(spec: string): string {
   const atIdx = spec.lastIndexOf('@')
   return atIdx > 0 ? spec.slice(0, atIdx) : spec
 }
 
-/** Normalizes a git URL or spec to a canonical owner/repo path. */
 function normalizeRepo(spec: string): string {
   let s = spec.trim().toLowerCase()
   const hashIdx = s.indexOf('#')
@@ -80,9 +70,7 @@ function normalizeRepo(spec: string): string {
   return s
 }
 
-/** Whether an installed plugin row corresponds to a market plugin entry. */
 function isRowMatch(entry: PluginEntryLike, item: InstalledPluginItem): boolean {
-  // 1. Direct ID / name match
   if (item.id === entry.id || item.name === entry.id) return true
 
   // 2. Direct npm match (with or without version tags)
@@ -93,7 +81,6 @@ function isRowMatch(entry: PluginEntryLike, item: InstalledPluginItem): boolean 
     if (stripVersion(item.source.spec) === entryNpmBase) return true
   }
 
-  // 3. Unscoped match (e.g. '@omdsh-dev/dsh-annotation' matches 'dsh-annotation')
   const itemUnscoped = unscoped(item.id)
   const nameUnscoped = unscoped(item.name)
   if (itemUnscoped === entry.id || nameUnscoped === entry.id) return true
@@ -103,7 +90,6 @@ function isRowMatch(entry: PluginEntryLike, item: InstalledPluginItem): boolean 
     if (entryUnscoped === item.id || entryUnscoped === item.name) return true
   }
 
-  // 4. Git repository / spec match
   if (entry.repo) {
     const entryCanon = normalizeRepo(entry.repo)
     if (entryCanon) {
@@ -116,7 +102,6 @@ function isRowMatch(entry: PluginEntryLike, item: InstalledPluginItem): boolean 
   return false
 }
 
-/** Find the installed row for an entry (null when not installed or no snapshot). */
 export function entryInstalled(entry: PluginEntryLike, installed: readonly InstalledPluginItem[]): InstalledPluginItem | null {
   return installed.find((item) => isRowMatch(entry, item)) ?? null
 }

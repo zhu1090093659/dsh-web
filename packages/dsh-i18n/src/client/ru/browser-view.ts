@@ -1,12 +1,4 @@
-/**
- * Russian dictionary for the "browser-view" locale namespace.
- * Source package: packages/dsh-browser-view (its zh dictionary is the key source).
- * Maintained centrally by the dsh-i18n language pack; when a zh key is added
- * or changed upstream, mirror it here and run `pnpm i18n:check`.
- *
- * The panel is a right-sidebar tab: the shell names the chip, and a page title
- * published by the body replaces the default text once a page is open.
- */
+/** ru dictionary for browser-view; mirrors packages/dsh-browser-view. */
 
 export const ru: Record<string, string> = {
   'tab.title': 'Вид браузера',

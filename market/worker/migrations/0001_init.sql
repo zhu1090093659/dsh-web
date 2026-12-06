@@ -1,4 +1,3 @@
--- dsh-market: likes (per-device one vote) and aggregated counts.
 CREATE TABLE IF NOT EXISTS likes (
   kind TEXT NOT NULL,
   asset_id TEXT NOT NULL,

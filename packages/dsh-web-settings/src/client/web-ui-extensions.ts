@@ -1,8 +1,3 @@
-/**
- * Cross-plugin contract for the integrated Web Extensions settings section.
- * The service is the availability signal: satellite plugins seat their page in
- * web-ui.extension while it exists and keep their standalone section otherwise.
- */
 
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -14,25 +9,16 @@ interface SettingsShellStore {
   create(): { actions: { openSection(id: string): void } }
 }
 
-/** One settings page contributed to the Web Extensions parent. */
 export interface WebExtensionPage {
-  /** Stable TAB/seat key; also the standalone first-level entry id. */
   key: string
-  /** TAB position and standalone registration order. */
   order: number
-  /** Locale namespace supplying the page's copy. */
   locale: string
-  /** Localized TAB and standalone-section label. */
   label(): string
-  /** Business face rendered into the page component. */
   inject(): object
-  /** Page component. */
   component: unknown
-  /** Child slots the page declares (for example the Workshop's asset panels). */
   children?: Record<string, { kind: 'keyed' | 'list'; scope: 'root' }>
 }
 
-/** Public face consumed through ctx.get('webUiExtensions'). */
 export interface WebUiExtensionsFace {
   readonly sectionId: typeof WEB_EXTENSIONS_SECTION_ID
   label(): string
@@ -45,7 +31,6 @@ interface PageRecord {
   dispose?: () => void
 }
 
-/** Owns page registration, TAB selection and native settings navigation. */
 export class WebUiExtensions extends Service implements WebUiExtensionsFace {
   readonly sectionId = WEB_EXTENSIONS_SECTION_ID
   private selected = WEB_EXTENSIONS_SECTION_ID
@@ -95,7 +80,6 @@ export class WebUiExtensions extends Service implements WebUiExtensionsFace {
 
   private readonly pageListeners = new Set<() => void>()
 
-  /** Register one page; disposal is idempotent and removes it from the parent. */
   registerPage(page: WebExtensionPage): () => void {
     if (this.pages.has(page.key)) {
       throw new Error(`web-ui.extension already has an entry with key "${page.key}"`)
@@ -175,7 +159,6 @@ export class WebUiExtensions extends Service implements WebUiExtensionsFace {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Integrated Web Extensions settings parent provided by dsh-web-settings. */
     webUiExtensions: WebUiExtensions
   }
 }

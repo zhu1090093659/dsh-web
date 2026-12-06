@@ -1,15 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The whole-squad action of the agents page.
- *
- * A squad run posts the goal the operator typed to `POST /squad/run`, reports
- * the Lead session it started in a live region, and puts that Lead in the run
- * history with an entry point into it. Every refusal the Host can answer with
- * reaches the panel as a sentence: the three M1 families (unknown preset, no
- * workspace, route missing) and the M2 families a squad launch adds (a Lead the
- * Host could not create or prepare, a squad that vanished, a ledger it cannot
- * write). No machine code ever reaches the page.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
 import { createAgentsTransport } from '../src/client/host-api.ts'
@@ -21,37 +10,26 @@ import type { AgentsStateView, RunRecord } from '../src/protocol.ts'
 
 afterEach(() => { unmountAll() })
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
   return found
 }
 
-/** Open the single squad of a one-squad page. */
 function openSquad(container: HTMLElement): void {
   click(must(container, '[aria-label="' + t('list.open', { name: 'Squad one' }) + '"]'))
 }
 
-/** Type a goal into the run panel and press its primary action. */
 function runSquadWithGoal(container: HTMLElement, goal: string): void {
   const panel = must(container, '[data-dsh-part="squad-run"]')
   typeInto(must(panel, 'textarea') as HTMLTextAreaElement, goal)
   click(buttonByText(panel as HTMLElement, t('squad.run')))
 }
 
-/** The live region the run panel reports into. */
 function runStatus(container: ParentNode): Element {
   return must(container, '[data-dsh-part="squad-run-status"]')
 }
 
-/**
- * A real transport whose state read succeeds and whose squad run is refused.
- * The refusal is the frozen wire body, so the page meets the same classes a
- * real Host produces.
- * @param status - HTTP status of the refusal.
- * @param body - raw refusal body.
- */
 function hostRefusing(status: number, body: string): AgentsTransport {
   const state: AgentsStateView = stateOf([teamOf({ members: [memberOf()] })])
   const fetchImpl = (async (input: string) => (String(input).endsWith('dsh-agents/api/state')

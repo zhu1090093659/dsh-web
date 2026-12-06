@@ -1,9 +1,3 @@
-/**
- * Owns the whole-squad run as this package serves it: the Lead session composed
- * like a member session, the squad run record written before the Lead's first
- * message, the ledger gate that recognizes a squad-run session, and the
- * 'team:squad' context that tells the Lead who its members are.
- */
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -104,8 +98,6 @@ function service(options: { gateway?: MemberRunGateway; dir?: string } = {}): Ag
 }
 
 function seedTeam(instance: AgentsHostService, team: TeamDefinition = teamOf()): TeamDefinition {
-  // Created first, then completed with the editable fields: the ledger mints the
-  // id, so a spec cannot address a team before it exists.
   const created = instance.saveTeam({ name: team.name, workspaceId: team.workspaceId })
   const withLead = instance.saveTeam({
     id: created.id,
@@ -264,7 +256,6 @@ describe('M2 protocol additions stay backwards compatible', () => {
     expect(runs).toHaveLength(1)
     expect(runs[0]?.memberId).toBe('member-1')
     expect(runs[0]?.kind).toBeUndefined()
-    // A rewritten document keeps the M1 shape of an M1 run.
     instance.saveTeam({ name: 'Research squad' })
     const persisted = JSON.parse(readFileSync(join(dir, AGENTS_LEDGER_FILE), 'utf8')) as { runs: Array<Record<string, unknown>> }
     expect(persisted.runs[0]?.kind).toBeUndefined()

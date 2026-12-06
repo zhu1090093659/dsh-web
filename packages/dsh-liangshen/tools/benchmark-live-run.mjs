@@ -1,39 +1,6 @@
 /**
- * One bounded live benchmark run: a real DeepSeek session driven through the
- * profile's own composition, with the evaluated preset supplied as an ISOLATED
- * registry declaration.
- *
- * Isolation rules this script follows:
- * - The harness home stays the real one, so credentials, settings, and the model
- *   route resolve exactly as they do for a user session. Nothing is copied or read
- *   by this script.
- * - The evaluated preset is materialized into a temporary directory and declared
- *   to the run's own agent-preset registry from the variant patch, so an installed
- *   preset cannot shadow it and no installed preset is edited. (Presets stopped
- *   being discovered from a configured root at 0.1.7-alpha.1: a preset is an
- *   ordinary registry declaration now, so there is no roster `roots` config to
- *   aim at.)
- * - Session persistence is redirected into the run directory, so real session
- *   history is never appended to.
- *
- * The candidate matrix follows the LiangShen V4.1 Flash improvement plan,
- * minus the retired 'both' presentation arm (the SDK dropped the mode, so the
- * shipped default IS the ptc wire): B (current persona + shipped 'ptc'
- * presentation), P (candidate persona + shipped 'ptc' presentation), N
- * (candidate persona + native presentation throughout), and M (the official
- * bundle's Minimal preset as an external reference). Persona wording and tool
- * presentation vary independently, and a run records the baseline it ran
- * against so an aggregated report can attribute a difference to one factor.
- *
- * Usage:
- *   node tools/benchmark-live-run.mjs --variant B [--timeout 300000] [--keep]
- *   node tools/benchmark-live-run.mjs --tasks tools/tasks/liangshen-v41-flash.json --groups B,P,N,M --repeat 3 --max-sessions 60 --budget-cny 10 --prices tools/prices/deepseek-flash.json --out .benchmark-results
- *
- * Cost is CNY: DeepSeek bills in CNY, and the published row the route prices at
- * is quoted in CNY per million tokens (cache hit / cache miss / output) off-peak,
- * doubled while peaking. A run reads an explicit price book, so the budget gate
- * and the report's cost column share one source of truth instead of a conversion
- * factor living in a reader's head.
+ * Keep the real harness home and model route, isolate the evaluated preset in
+ * a temporary declaration, and redirect session persistence into the run.
  */
 
 import { execFileSync, spawn } from 'node:child_process'
@@ -49,15 +16,8 @@ const PACKAGE_ROOT = resolve(HERE, '..')
 const PRESET_SOURCE = join(PACKAGE_ROOT, 'presets', 'liangshen')
 const DRIVER = join(HERE, 'benchmark-driver.mjs').replace(/\\/g, '/')
 
-/** Fixed route every variant runs on, so the comparison isolates the preset. */
 export const FIXED_ROUTE = { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'max' }
 
-/**
- * Parse 'provider/model[/reasoning-effort]' into a route. The default stays
- * FIXED_ROUTE so an aggregated comparison reads one route per report; a probe
- * run may instead name the route the operator actually uses, which is the
- * only way its behaviour says anything about that operator's sessions.
- */
 export function parseRoute(spec) {
   const parts = String(spec).split('/')
   if (parts.length < 2 || parts[0] === '' || parts[1] === '') {
@@ -70,18 +30,11 @@ export function parseRoute(spec) {
   }
 }
 
-/** The two turns the protocol smoke check uses: an anchored exploration, then a promoted mutation. */
 export const DEFAULT_TURNS = [
   'List the files in the current directory with the shell, then reply DONE and stop.',
   'Create a file named hello.txt whose only content is OK, then reply DONE and stop.',
 ]
 
-/**
- * The candidate persona for groups P/N. It keeps the identity line and replaces
- * the shipped discipline: no ban on reasoning through concrete implementation, a
- * loop exits by changing method or using a tool instead of stopping, and PDCA is
- * expressed as inspect, smallest sufficient change, verify.
- */
 export const CANDIDATE_PERSONA = [
   'You are a helpful software engineer assistant.',
   '',
@@ -93,12 +46,6 @@ export const CANDIDATE_PERSONA = [
   'Finish when the requested outcome is verified; report remaining limitations.',
 ].join('\n')
 
-/**
- * Variant definitions: what changes in the evaluated preset copy. `persona` picks
- * the prompt wording, `presentation` the wire presentation (`null` keeps the
- * shipped default), and `official` selects the bundle's Minimal preset
- * untouched.
- */
 export const LIVE_VARIANTS = {
   B: {
     persona: 'current',
@@ -123,7 +70,6 @@ export const LIVE_VARIANTS = {
   },
 }
 
-/** Build the exact cmd.exe argument vector for a trusted .cmd shim. */
 function windowsCmdShimArgs(binary, args) {
   const unsafe = /[&|<>"'`%!\n\r\0]/
   if (/["%\n\r\0]/.test(binary) || args.some((arg) => unsafe.test(arg))) {
@@ -133,7 +79,6 @@ function windowsCmdShimArgs(binary, args) {
   return ['/d', '/s', '/c', commandLine]
 }
 
-/** Spawn one process, capturing output, with a hard timeout. */
 function spawnCaptured(command, args, options, timeoutMs) {
   return new Promise((resolveResult) => {
     const child = spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -157,25 +102,13 @@ function spawnCaptured(command, args, options, timeoutMs) {
   })
 }
 
-/**
- * The official Minimal preset's declaration file: the `dsh-web-app` bundle
- * patch that inserts the `@deepseek-ai/dsh-agent-preset` row for `minimal`.
- * Resolved from the harness install the run actually spawns, because the
- * benchmark drives whatever `dsh` this machine launched with credentials.
- * @returns the absolute path of the official patch file.
- * @throws when that harness cannot be located or ships no such preset.
- */
 export function officialMinimalPresetPatch() {
   const relative = join('@deepseek-ai', 'dsh-web-app', 'presets', 'minimal.patch.yml')
   const tried = []
   for (const shim of dshCommands()) {
     try {
-      // The `dsh` shim is the only handle on the harness install: resolve the
-      // CLI package beside it, then the bundle package inside that install.
-      // alpha.2 note: createRequire derives module paths from the literal
-      // filename without resolving symlinks, so from the PATH shim
-      // (/opt/homebrew/bin/dsh) the lookup walks bin/node_modules and never
-      // reaches the install tree; realpath first lands inside the package.
+      // Resolve the CLI shim to its real path first; createRequire does not follow
+      // the symlink and would search the wrong node_modules tree.
       const fromShim = createRequire(realpathSync(shim))
       const cliPackage = fromShim.resolve('@deepseek-ai/dsh/package.json')
       const patch = createRequire(cliPackage).resolve(relative)
@@ -188,12 +121,10 @@ export function officialMinimalPresetPatch() {
     + (tried.length === 0 ? ' (no dsh command on PATH)' : `; tried ${tried.join(' | ')}`))
 }
 
-/** Whether any `dsh` command is on PATH (the preset reference tests gate on it). */
 export function harnessInstallAvailable() {
   return dshCommands().length > 0
 }
 
-/** Every `dsh` command the platform's PATH lookup reports. */
 function dshCommands() {
   try {
     return execFileSync(process.platform === 'win32' ? 'where' : 'which', ['dsh'], { encoding: 'utf8' })
@@ -205,10 +136,6 @@ function dshCommands() {
   }
 }
 
-/**
- * Content hash of every file under one preset directory, so a run records the
- * exact evaluated source instead of a path that a later edit could change.
- */
 export function hashTree(dir) {
   const files = []
   const walk = (current) => {
@@ -230,10 +157,6 @@ export function hashTree(dir) {
   return hash.digest('hex')
 }
 
-/**
- * Replace the persona block scalar with candidate wording, matching only the
- * `prefix: |-` scalar and leaving every other composition row untouched.
- */
 export function replacePersonaPrefix(text, persona) {
   const lines = text.split('\n')
   const start = lines.findIndex((line) => /^\s*prefix: \|-\s*$/.test(line))
@@ -251,26 +174,15 @@ export function replacePersonaPrefix(text, persona) {
   return [...lines.slice(0, start + 1), ...replacement, ...lines.slice(blockEnd)].join('\n')
 }
 
-/**
- * Absolutize the relative module names of one composition.
- *
- * A declared preset's rows resolve a relative `name` against the DECLARING
- * loader's base, not against the directory the row list came from, so the
- * variant patch inlines the composition with every `./x.mjs` already resolved
- * to the materialized copy's file URL. The scan is block-scalar aware: the
- * persona prefix is prose, and a line inside it that happens to read
- * `name: ./something` is content, not a row.
- */
+/** Resolve row names against the declaring loader; block-scalar prose is not a row. */
 export function absolutizeModuleNames(text, baseDir) {
   const base = pathToFileURL(baseDir + sep).href
   const out = []
-  /** Indentation of the block scalar currently open, if any. */
   let blockScalarIndent
   for (const line of text.split('\n')) {
     const body = line.trim()
     if (blockScalarIndent !== undefined) {
-      // Content keeps the scalar open; blank lines belong to it too, and a line
-      // at or above the owning key's indentation closes it.
+      // Blank lines stay inside a block scalar; content at or above the key indentation closes it.
       if (body === '' || line.length - line.trimStart().length > blockScalarIndent) {
         out.push(line)
         continue
@@ -288,7 +200,6 @@ export function absolutizeModuleNames(text, baseDir) {
   return out.join('\n')
 }
 
-/** Indent one composition block so it can sit under a `plugins:` key. */
 export function inlineComposition(text, baseDir, indent) {
   const pad = ' '.repeat(indent)
   return absolutizeModuleNames(text, baseDir)
@@ -297,14 +208,6 @@ export function inlineComposition(text, baseDir, indent) {
     .join('\n')
 }
 
-/**
- * Copy the evaluated preset into the run directory and apply the variant's
- * configuration change.
- *
- * The non-official variants get the bundled preset tree with their persona and
- * presentation applied; the official reference gets the harness bundle's own
- * Minimal preset patch, copied so the run records the exact bytes it evaluated.
- */
 export function materializePreset(root, variantId, variant) {
   const target = join(root, variantId)
   if (variant.official === true) {
@@ -316,8 +219,7 @@ export function materializePreset(root, variantId, variant) {
   const composition = join(target, 'agent.cordis.yml')
   if (variant.presentation !== null && variant.presentation !== undefined) {
     const text = readFileSync(composition, 'utf8')
-    // Anchor on the config line: the composition also NAMES the presentation key
-    // inside its prose, and rewriting a comment would leave the real surface alone.
+    // Anchor on the config line; prose and comments also name the presentation key.
     const pattern = /^(\s*)presentation: '[^']*'/m
     if (!pattern.test(text)) throw new Error('benchmark: the preset composition carries no presentation line to vary')
     const replaced = text.replace(pattern, `$1presentation: '${variant.presentation}'`)
@@ -330,7 +232,6 @@ export function materializePreset(root, variantId, variant) {
   return target
 }
 
-/** Every session log under one root, newest last. */
 function sessionLogs(root) {
   const found = []
   const walk = (dir) => {
@@ -344,16 +245,11 @@ function sessionLogs(root) {
   return found.sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs)
 }
 
-/** A non-negative safe integer token count, or undefined for anything else. */
 function countOf(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
-/**
- * Provider-reported token totals across one session's attempts, reading the usage
- * chunks the harness records on assistant messages. One event contributes its
- * stream usage or its message usage, never both, so an attempt is not double-counted.
- */
+/** Count one event's stream usage or message usage, never both. */
 export function summarizeUsage(events) {
   const totals = {
     attempts: 0,
@@ -391,33 +287,15 @@ export function summarizeUsage(events) {
   return { ...totals, uncachedInputTokens: totals.inputTokens }
 }
 
-/**
- * The tool names that mutate a workspace. The first one in a session's call order
- * marks the moment the model stopped inspecting and started writing; how many
- * inspections precede it is the "did it verify before acting" guardrail.
- */
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'str_replace_editor', 'apply_patch'])
 
-/**
- * A provider transport failure recorded as a tool result: the workspace never
- * reached the destination, so the call is evidence about the network rather than
- * about the model's behaviour. Reading a fact the workspace cannot fetch must
- * stay distinguishable from a model that guessed instead of looking.
- */
+/** Keep transport failures distinct from model mistakes. */
 function isTransportFailure(event) {
   const code = event?.data?.error?.code
   return typeof code === 'string' && code.startsWith('WEB_')
 }
 
-/**
- * Read one session log into the evidence the comparison actually needs.
- *
- * The durable shapes this reads are the ones the harness writes:
- * `request/header` carries `data.header.{config,tools}` (the real route and the
- * exact wire surface of that request), `system/message` carries
- * `data.message.content[].text` (the assembled system prompt of that turn), and
- * `assistant/message` carries the provider usage chunks.
- */
+/** Read route, tools, system prompt, and usage from their durable event shapes. */
 export function summarizeSession(logPath) {
   const lines = readFileSync(logPath, 'utf8').split('\n').filter((line) => line.trim() !== '')
   const events = lines.map((line) => { try { return JSON.parse(line) } catch { return null } }).filter(Boolean)
@@ -458,9 +336,6 @@ export function summarizeSession(logPath) {
     }
   }
 
-  // Model-issued research calls, counted per call name so a run reports how much
-  // it verified rather than only what it produced, plus the plain "did it look
-  // before it wrote" guardrail we-need measured (30 -> 6 inspections).
   const researchCallsByName = {}
   for (const name of ['web_search', 'web_fetch']) {
     researchCallsByName[name] = toolCallsByName[name] ?? 0
@@ -487,8 +362,7 @@ export function summarizeSession(logPath) {
     toolCalls: events.filter((event) => event.type === 'tool/call').length,
     toolCallsByName,
     toolErrors: toolResults.filter((event) => event.data?.error !== undefined).length,
-    // Transport failures are a subset of tool errors: subtract them to get the
-    // failures the model itself caused.
+    // Transport failures are the subset of tool errors not caused by the model.
     modelToolErrors: toolResults.filter((event) => event.data?.error !== undefined && !isTransportFailure(event)).length,
     transportFailures,
     toolFailureCodes,
@@ -529,7 +403,6 @@ const EMPTY_EVIDENCE = {
   humanInterventions: 0,
 }
 
-/** One git fact for the baseline record, or null when git is unavailable. */
 function gitValue(args) {
   try {
     return execFileSync('git', args, { cwd: PACKAGE_ROOT, encoding: 'utf8' }).trim()
@@ -538,27 +411,12 @@ function gitValue(args) {
   }
 }
 
-/**
- * The version token in a command's output, or null. The `dsh` shim is a
- * Windows command script, so spawning it wraps the arguments in a second quoting
- * layer and cmd.exe answers with its own "is not recognized" text on stderr; a
- * bare "first non-empty line" would record that error text as the baseline's
- * harness version. Only a version triple is accepted, and only the triple is
- * returned, so a program prefix cannot make two identical installs compare
- * unequal in the report's baseline identity.
- */
+/** Accept only a version triple so cmd.exe quoting errors cannot become the baseline version. */
 export function versionLine(text) {
   const match = String(text ?? '').match(/\bv?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/)
   return match === null ? null : match[0]
 }
 
-/**
- * The version of the CLI package the `dsh` command on PATH belongs to. It is
- * the fallback that keeps a baseline honest on hosts where spawning the shim
- * cannot answer, and the same resolution walk `officialMinimalPresetPatch`
- * uses: realpath first, because createRequire derives module paths from the
- * literal filename and the PATH shim sits outside the install tree.
- */
 function shimPackageVersion() {
   for (const shim of dshCommands()) {
     try {
@@ -573,7 +431,6 @@ function shimPackageVersion() {
   return null
 }
 
-/** The installed CLI version, read without touching the running DSH service. */
 async function dshVersion() {
   const spec = process.platform === 'win32'
     ? { command: 'cmd.exe', args: windowsCmdShimArgs('dsh', ['--version']), windowsVerbatimArguments: true }
@@ -583,16 +440,10 @@ async function dshVersion() {
     const line = versionLine(result.stdout) ?? versionLine(result.stderr)
     if (line !== null) return line
   } catch {
-    // Fall through to the package the shim resolves to.
   }
   return shimPackageVersion()
 }
 
-/**
- * The reproducible environment a comparison is only valid within: repository
- * commit, shipped preset source, DSH version, route, platform, and the limits the
- * suite was allowed to spend.
- */
 export async function collectBaseline() {
   return {
     recordedAt: new Date().toISOString(),
@@ -606,7 +457,6 @@ export async function collectBaseline() {
   }
 }
 
-/** Load a task corpus file (`{ version, tasks: [...] }`). */
 export function loadTaskFile(path) {
   const parsed = JSON.parse(readFileSync(path, 'utf8'))
   if (!Array.isArray(parsed?.tasks) || parsed.tasks.length === 0) {
@@ -617,9 +467,6 @@ export function loadTaskFile(path) {
     if (typeof task?.id !== 'string' || !Array.isArray(task?.turns) || typeof task?.check !== 'string') {
       throw new Error(`benchmark: task ${JSON.stringify(task?.id)} needs an id, turns, and a check`)
     }
-    // A task seeds either inline files or a directory (and support files) that
-    // already lives in the repository: a behaviour probe is a small program,
-    // and inlining it into JSON would make it unreadable and unreviewable.
     if (task.from !== undefined) {
       const list = Array.isArray(task.from) ? task.from : [task.from]
       if (list.some((entry) => typeof entry !== 'string' || entry === '')) {
@@ -634,7 +481,6 @@ export function loadTaskFile(path) {
   return parsed
 }
 
-/** The task corpus revision a report is only valid within. */
 export function taskRevision(corpus) {
   if (corpus === undefined) return null
   return {
@@ -645,7 +491,6 @@ export function taskRevision(corpus) {
   }
 }
 
-/** Write a task's seed files into a fresh workspace. */
 function writeTaskFiles(workspace, files) {
   for (const [name, content] of Object.entries(files ?? {})) {
     const target = join(workspace, name)
@@ -654,11 +499,6 @@ function writeTaskFiles(workspace, files) {
   }
 }
 
-/**
- * Seed a task workspace: its inline files first, then every `from` path. A
- * directory is copied by its contents, a file by its name, so a probe's
- * simulator and the shared module it imports land side by side.
- */
 export function materializeTask(workspace, task) {
   writeTaskFiles(workspace, task.files)
   for (const source of task.__fromPaths ?? []) {
@@ -671,10 +511,6 @@ export function materializeTask(workspace, task) {
   }
 }
 
-/**
- * Read a probe's behavioural numbers: the same program shape as a check, but
- * it prints one JSON object and is allowed to fail while still reporting.
- */
 export async function evaluateMetrics(workspace, metrics, timeoutMs = 60000) {
   const result = await spawnCaptured(
     process.execPath,
@@ -696,10 +532,6 @@ export async function evaluateMetrics(workspace, metrics, timeoutMs = 60000) {
   }
 }
 
-/**
- * Run one task's acceptance check in the workspace. The check is a Node module
- * body, so a task never depends on a platform shell's quoting rules.
- */
 export async function evaluateCheck(workspace, check, timeoutMs = 120000) {
   const result = await spawnCaptured(
     process.execPath,
@@ -715,35 +547,25 @@ export async function evaluateCheck(workspace, check, timeoutMs = 120000) {
   }
 }
 
-/** Whether a value is a usable per-million price rate. */
 function isRate(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
-/** The key a price table is read by for one route. */
 export function routePriceKey(route) {
   return route.provider + '/' + route.model
 }
 
-/**
- * The route-keyed rate table a price book carries: either the book's `prices`
- * object, or the book itself when a caller passes a table directly.
- */
 export function resolvePriceTable(book) {
   if (book === null || book === undefined) return undefined
   return typeof book === 'object' && typeof book.prices === 'object' && book.prices !== null ? book.prices : book
 }
 
-/** The price entry a route resolves to, keyed "provider/model" or by bare model. */
 export function routePrices(prices, route) {
   if (prices === null || prices === undefined) return undefined
   return prices[routePriceKey(route)] ?? prices[route.model]
 }
 
-/**
- * Validate a price entry before a run spends anything. A missing or non-numeric
- * rate would otherwise silently price every run at zero and disable a budget stop.
- */
+/** Validate rates before spending; a zero price would silently disable the budget stop. */
 export function assertPriceEntry(entry, routeKey) {
   for (const key of ['input', 'output']) {
     if (!isRate(entry?.[key])) {
@@ -757,11 +579,6 @@ export function assertPriceEntry(entry, routeKey) {
   }
 }
 
-/**
- * Estimated cost, in the price book's own currency, for one run's usage under an
- * optional per-million rate table. Cache writes bill at the cache-miss rate when
- * the book names none, which is how the published DeepSeek rows read.
- */
 export function priceRun(usage, prices, route) {
   const entry = routePrices(prices, route)
   if (entry === undefined) return null
@@ -773,7 +590,6 @@ export function priceRun(usage, prices, route) {
     + cost(usage.cacheWriteTokens, entry.cacheWrite ?? entry.input)
 }
 
-/** Build the variant patch that redirects persistence and selects the isolated preset. */
 export function buildPatch({ variantId, variant, presetDir, runDir, turns, route = FIXED_ROUTE }) {
   const presetId = variant.official === true ? OFFICIAL_PRESET_ID : variantId
   const lines = [
@@ -846,24 +662,12 @@ export function buildPatch({ variantId, variant, presetDir, runDir, turns, route
   return lines.join('\n')
 }
 
-/**
- * The official Minimal preset's own id: the harness bundle declares it, so the
- * variant patch only selects it rather than declaring a second preset.
- */
 export const OFFICIAL_PRESET_ID = 'minimal'
 
-/**
- * The reference variant's overlay: the harness bundle's own Minimal preset
- * patch, copied into the run directory so the run records the exact bytes.
- */
 function officialPresetPatchPath(presetDir) {
   return join(presetDir, 'minimal.patch.yml')
 }
 
-/**
- * Run one variant through one turn list in an isolated preset root, optionally
- * seeded with a task corpus entry and graded by its acceptance check.
- */
 export async function runLiveCase(options) {
   const variantId = options.variant
   const variant = LIVE_VARIANTS[variantId]
@@ -886,8 +690,6 @@ export async function runLiveCase(options) {
     const patchPath = join(runDir, 'variant.patch.yml')
     writeFileSync(patchPath, patch, 'utf8')
 
-    // The reference variant evaluates the harness's own preset row, so its
-    // declaration rides a second overlay instead of the variant patch.
     const overlays = ['--patch', patchPath]
     if (variant.official === true) {
       overlays.push('--patch', officialPresetPatchPath(presetDir))
@@ -915,8 +717,7 @@ export async function runLiveCase(options) {
     const check = options.task === undefined
       ? undefined
       : await evaluateCheck(workspace, options.task.check, options.timeoutMs ?? 120000)
-    // The behavioural numbers ride beside the pass/fail verdict: a probe can
-    // pass on the score while the habit it exists to expose is still there.
+    // Keep behavioral metrics beside pass/fail because a probe can pass with the wrong habit.
     const behaviour = options.task?.metrics === undefined
       ? null
       : await evaluateMetrics(workspace, options.task.metrics)
@@ -949,18 +750,11 @@ export async function runLiveCase(options) {
   }
 }
 
-/** Backward-compatible single-run entry point used by the smoke invocation. */
 export async function runLiveVariant(options) {
   return runLiveCase(options)
 }
 
-/**
-/**
- * The ordered run plan: every group inside each task and repetition. A group-major
- * walk would let a session or cost limit exhaust the first groups and leave the
- * rest with zero sessions, so the plan keeps each task's arms together and lets a
- * truncated run still support a paired comparison.
- */
+/** Keep each task's variants adjacent so limits cannot starve later comparison arms. */
 export function suitePlan(groups, tasks, repeat) {
   const plan = []
   for (const task of tasks) {
@@ -971,10 +765,6 @@ export function suitePlan(groups, tasks, repeat) {
   return plan
 }
 
-/**
- * Run the staged matrix over a task corpus: every group, task, and repetition in
- * order, stopping at the session or cost limit instead of expanding on its own.
- */
 export async function runLiveSuite(options) {
   const outDir = options.outDir ?? '.benchmark-results'
   mkdirSync(outDir, { recursive: true })
@@ -989,8 +779,7 @@ export async function runLiveSuite(options) {
   const route = options.route ?? FIXED_ROUTE
   const routeKey = routePriceKey(route)
   const routePrice = routePrices(prices, route)
-  // A budget gate that cannot price a run would silently never trigger, which is
-  // exactly the unbounded spend the plan forbids; validate instead of pretending.
+  // An unpriced budget gate would never trigger; reject it instead of allowing unbounded spend.
   if (routePrice !== undefined) assertPriceEntry(routePrice, routeKey)
   if (Number.isFinite(budget) && routePrice === undefined) {
     throw new Error('benchmark: --budget-cny needs a price entry for ' + routeKey + '; pass --prices <file>')
@@ -1048,7 +837,6 @@ export async function runLiveSuite(options) {
     baseline,
     stopReason,
     sessions,
-    // Cost is recorded in the price book's currency; the book is CNY.
     estimatedCostCny: prices === null ? null : estimatedCostCny,
     runs,
   }
@@ -1069,8 +857,6 @@ if (isMain) {
   const timeoutMs = Number(read('--timeout', '300000'))
 
   const routeSpec = read('--route', undefined)
-  // Named apart from the per-run 'route' read further down, which is the route
-  // a run actually reported rather than the one it was asked for.
   const selectedRoute = routeSpec === undefined ? FIXED_ROUTE : parseRoute(routeSpec)
 
   if (args.includes('--tasks')) {

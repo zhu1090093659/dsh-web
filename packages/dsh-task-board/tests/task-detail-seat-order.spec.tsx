@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Where a provider's task-detail block reads inside the panel.
- *
- * A provider contributes one section into `task-board.detail.section` — the SSH
- * execution target, a GitHub issue block — and the board decides where that
- * section lands. The decision under test: it closes the execution-settings
- * block, because it answers the same question those pickers do (where and how
- * this card runs), and it therefore reads before the scheduled-runs fold and
- * the execution-history fold instead of trailing the card's content.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -28,7 +18,6 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/** One card with the fields the detail view reads. */
 function card(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     ...createTask({ title: 'Seat card', description: 'body', prompt: 'do the thing' }, 0, 'card-1'),
@@ -36,12 +25,10 @@ function card(overrides: Partial<TaskRecord> = {}): TaskRecord {
   }
 }
 
-/** One settled execution record, so the history fold has a summary to show. */
 function run(id: string, startedAt: number): ExecutionRecord {
   return { id, sessionId: `session-${id}`, startedAt, endedAt: startedAt + 1000, result: 'succeeded', error: undefined }
 }
 
-/** A controller whose snapshot is the one board state the test needs. */
 function controller(task: TaskRecord): BoardController {
   const state: ControllerSnapshot = {
     tasks: [task],
@@ -78,7 +65,6 @@ function controller(task: TaskRecord): BoardController {
   } as unknown as BoardController
 }
 
-/** One provider seat set whose detail sections are labelled, in registration order. */
 function seatsOf(...labels: readonly string[]): TaskBoardSeats {
   return {
     ...EMPTY_TASK_BOARD_SEATS,
@@ -95,7 +81,6 @@ function seatsOf(...labels: readonly string[]): TaskBoardSeats {
   }
 }
 
-/** Render the detail panel over one card, with or without provider seats. */
 function renderDetail(task: TaskRecord, seats?: TaskBoardSeats): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -108,16 +93,9 @@ function renderDetail(task: TaskRecord, seats?: TaskBoardSeats): HTMLElement {
   return container
 }
 
-/**
- * Every block label the detail body paints, in document order: the section
- * headings and the fold rows. A provider's own blocks are excluded, so the same
- * list answers "did moving the seat change anything for a page without one".
- */
 function blockOrder(container: HTMLElement): string[] {
   const body = container.querySelector('[role="dialog"] .' + css.detailBody) as HTMLElement
   const labels: string[] = []
-  // The section headings and the fold rows' titles are the whole reading
-  // skeleton; a fold row's summary is data, not structure, so it is skipped.
   for (const node of body.querySelectorAll('h4, [class*="formSectionTitle"]')) {
     if (node.closest('[data-seat]') !== null) continue
     labels.push((node.textContent ?? '').trim())
@@ -125,12 +103,10 @@ function blockOrder(container: HTMLElement): string[] {
   return labels
 }
 
-/** The execution column of the panel. */
 function rightColumn(container: HTMLElement): HTMLElement {
   return container.querySelector('[data-detail-column="execution"]') as HTMLElement
 }
 
-/** The seat renders before this other node, in document order. */
 function readsBefore(first: Node, second: Node): boolean {
   return (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
 }
@@ -149,7 +125,6 @@ describe('provider seat in the detail panel', () => {
     const history = [...container.querySelectorAll('button[aria-expanded]')].find(node => (node.textContent ?? '').startsWith(t('detail.execution'))) as HTMLElement
 
     // Then the seat sits in the execution column, after the settings block and
-    // before both folds, so the run stack reads settings, target, schedule, history
     expect(seat.textContent).toContain('执行目标')
     expect(rightColumn(container).contains(seat)).toBe(true)
     expect(container.querySelector('[data-detail-column="content"]')!.contains(seat)).toBe(false)
@@ -157,8 +132,6 @@ describe('provider seat in the detail panel', () => {
     expect(readsBefore(seat, schedule)).toBe(true)
     expect(readsBefore(seat, history)).toBe(true)
 
-    // And the folds keep their own group: the seat joins the stack without
-    // splitting the two folds away from the settings fold's group
     const group = schedule.parentElement?.parentElement
     expect(group).toBe(history.parentElement?.parentElement)
     expect(group?.parentElement).toBe(rightColumn(container))
@@ -190,7 +163,6 @@ describe('provider seat in the detail panel', () => {
 
     // When both panels paint their blocks
     // Then the provider adds its own block and changes nothing else: the section
-    // and fold order is identical either way, and the seat adds no other node
     expect(seated).toEqual(bare)
     expect(bare).toEqual([
       t('detail.description'),
@@ -203,7 +175,6 @@ describe('provider seat in the detail panel', () => {
       t('board.status'),
     ])
 
-    // And an empty seat contributes no readable node at all
     const container = renderDetail(task)
     const stack = container.querySelector('.' + css.detailSeat) as HTMLElement
     expect(stack.textContent).toBe('')

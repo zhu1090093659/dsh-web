@@ -1,10 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The shared telemetry heartbeat (synced copy of shared/client/telemetry.ts):
- * one beat per browser per UTC day, silent failure, day marked only after an
- * accepted send.
- */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -15,8 +10,6 @@ import {
 
 const ENDPOINT = 'https://dsh-market.com/api/telemetry/event'
 
-/** Minimal Storage double; Node's partial global localStorage leaks into
- * jsdom here, so every test installs its own deterministic instance. */
 function memoryStorage(): Storage {
   const map = new Map<string, string>()
   return {

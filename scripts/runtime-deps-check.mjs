@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * Runtime dependency guardrail (issue #70).
  *
@@ -23,7 +24,6 @@
  * Usage: node scripts/runtime-deps-check.mjs
  * Tests: node --test scripts/runtime-deps-check.test.mjs
  */
-
 import { existsSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -32,14 +32,6 @@ import { parse } from 'es-module-lexer/js'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-/**
- * Decode statically known module specifiers; computed imports remain unknown.
- * The lexer reports lexical/import errors, not full JavaScript validation.
- *
- * @param {string} source
- * @param {string} [name] artifact path for parse diagnostics
- * @returns {string[]} decoded specifiers; policy exemptions belong to the caller
- */
 export function importSpecifiers(source, name) {
   const [imports] = parse(source, name)
   return imports.filter(record => typeof record.n === 'string').map(record => record.n)
@@ -63,7 +55,6 @@ export function checkRuntimeImports(pkgJson, files) {
       if (specifier === '' || /^['".]/.test(specifier)) continue
       if (specifier.startsWith('node:')) continue
       if (specifier.startsWith('@deepseek-ai/')) continue
-      // Support subpath imports ('pkg/sub/path' or '@scope/pkg/sub').
       const depKey = specifier.startsWith('@')
         ? specifier.split('/').slice(0, 2).join('/')
         : specifier.split('/')[0]
@@ -74,12 +65,10 @@ export function checkRuntimeImports(pkgJson, files) {
   return violations
 }
 
-/** All git-tracked files under packages/, grouped by owning package root. */
 function trackedPackageFiles() {
   const files = execFileSync('git', ['ls-files', 'packages'], { encoding: 'utf8', cwd: ROOT })
     .split('\n')
     .filter(Boolean)
-  // A file belongs to the nearest ancestor directory carrying a tracked
   // package.json. Grouping by plain dirname() strands lib/ files in their
   // own package.json-less group and the gate then scans zero files.
   const tracked = new Set(files)

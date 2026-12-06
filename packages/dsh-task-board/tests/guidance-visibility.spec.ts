@@ -1,18 +1,9 @@
-/**
- * The task-board announcement is visibility-gated: the guidance names the
- * `task_board_*` tools, so it renders only while at least one of them is
- * reachable. This is the native convention
- * (`@deepseek-ai/dsh-tool-subagent` renders its section through the same
- * `tools.get(name, scope)` read), and it is what keeps a deployment that
- * serves no tool registry — or a scope whose tools were restricted away — from
- * carrying guidance for tools it cannot call.
- */
+// Guidance must stay hidden unless at least one advertised task_board tool is reachable in scope.
 import { describe, expect, it } from 'vitest'
 import { TASK_BOARD_TOOL_NAMES } from '../src/host/agent-tools.ts'
 import { visibleToolText } from '../src/tool-surface.ts'
 import { TASK_BOARD_GUIDANCE } from '../src/index.ts'
 
-/** A registry stub exposing exactly the given names. */
 function registryWith(names: readonly string[]) {
   const visible = new Set(names)
   return { get: (name: string) => (visible.has(name) ? { name } : undefined) }

@@ -1,14 +1,4 @@
-/**
- * Styles for the GitHub provider surfaces: the sections rendered into the
- * board's child seats and the integration block of the extension's own
- * settings card.
- *
- * The extension ships its own stylesheet: a provider bundle may not import the
- * board's CSS module, so the handful of board-family classes its sections use
- * (section shell, pills, modal, buttons) are carried here on the same design
- * tokens. The filled action button uses the primary-button trio rather than the
- * board's info fill, so it stays legible under both light and dark themes.
- */
+/* Provider seats cannot import the board stylesheet, so shared shells use the same tokens here. */
 
 .detailSection {
   display: flex;
@@ -59,9 +49,7 @@
   white-space: nowrap;
 }
 
-/* Card-decoration chip. It sits inside the board's inline meta row; the
-   inline-flex display and flex-start self-alignment keep it a chip even when a
-   board renders the seat inside a column flex container. */
+/* Keep the decoration chip aligned inside both row and column flex containers. */
 .cardSchedule {
   display: inline-flex;
   align-items: center;
@@ -311,12 +299,6 @@
   margin-top: 4px;
 }
 
-/* Integration block of the extension's settings card: the credential, the
-   synchronized repositories and the connection test, separated from the
-   switches above it. */
-/* Copy shown in place of the integration block while the extension's master
-   switch is off: what the block would do, and that turning the switch on brings
-   it back. */
 .sectionHint {
   margin: 4px 0;
   font-size: 12px;
@@ -368,9 +350,6 @@
   flex: 0 1 140px;
 }
 
-/* Repository disclosure: a deployment syncing several repositories makes the
-   list long, so its heading is the toggle and the rows render only while it is
-   open. The toggle carries the ghost-button surface on the same tokens. */
 .setupDisclosure {
   display: flex;
   align-items: center;
@@ -419,10 +398,6 @@
   margin-top: 2px;
 }
 
-/* One synchronized repository on a single line: the name takes the remaining
-   width and truncates with a title tooltip, while the chips and the remove
-   action never shrink, so a long label can no longer squeeze them into an
-   ellipsis. On a narrow column the chips wrap below the name as a group. */
 .setupRepositoryRow {
   display: flex;
   align-items: center;
@@ -452,9 +427,6 @@
   gap: 4px;
 }
 
-/* The unassigned channel is a chip-shaped toggle: the pressed state fills it
-   on the business accent, replacing the former separate button plus status
-   chip that repeated the same fact twice. */
 .setupUnassignedToggle {
   display: inline-flex;
   align-items: center;
@@ -486,7 +458,6 @@
   cursor: default;
 }
 
-/* Icon-only remove action; the accessible name carries the verb. */
 .setupRepositoryRemove {
   display: inline-flex;
   align-items: center;
@@ -558,8 +529,6 @@
   }
 }
 
-/* Execution-prompt panel of the task-detail seat: how the prompt was built,
-   the optional model analysis, and its controls. */
 .promptPanel {
   display: flex;
   flex-direction: column;

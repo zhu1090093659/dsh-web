@@ -1,12 +1,6 @@
-/**
- * The panel's token read: the one wire call the browser half makes, and every
- * way it can end. The transport is injected, so these suites drive the reader
- * against a fake response instead of patching the global fetch.
- */
 import { describe, expect, it } from 'vitest'
 import { PAIR_TOKEN_URL, readPairToken, type PairTokenFetch } from '../src/client/pair-token.ts'
 
-/** A transport that answers once with the given status and body. */
 function answering(status: number, body: unknown, _contentType = 'application/json'): PairTokenFetch {
   return async () => ({
     ok: status >= 200 && status < 300,
@@ -15,7 +9,6 @@ function answering(status: number, body: unknown, _contentType = 'application/js
   })
 }
 
-/** A transport that never answers. */
 const refusing: PairTokenFetch = async () => {
   throw new TypeError('fetch failed')
 }
@@ -50,7 +43,6 @@ describe('protocol v1 pairing code read', () => {
     // When the panel reads it
     const outcome = await readPairToken({ fetchImpl: transport })
     // Then both halves cross, so the panel can encode {token,url} instead of a bare code,
-    // together with the source that decides which located line renders
     expect(outcome).toEqual({
       kind: 'ok',
       token: 'Zm9vYmFy',
@@ -96,7 +88,6 @@ describe('protocol v1 pairing code read', () => {
     // When the panel reads it
     const outcome = await readPairToken({ fetchImpl: transport })
     // Then the address still crosses as an unknown source, which the panel renders
-    // as a public one instead of trusting a name it cannot read
     expect(outcome).toEqual({
       kind: 'ok',
       token: 'Zm9vYmFy',

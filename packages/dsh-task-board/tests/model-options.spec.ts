@@ -10,7 +10,6 @@ describe('task-board client inject', () => {
   })
 })
 
-/** One `models/catalog` reply in the official wire shape. */
 function catalog(...groups: Array<{ id: string; models: Array<Record<string, unknown>> }>): unknown {
   return {
     default: { provider: 'acme', model: 'fast' },
@@ -220,7 +219,6 @@ describe('execution model options read from the fallback discovery list', () => 
   })
 })
 
-/** Picker rows as the controller would hand them to the form. */
 const ROSTER: ExecutionModelOption[] = [
   { id: 'acme/reasoner', name: 'Reasoner', reasoning: { supported: true, efforts: ['low', 'high'] } },
   { id: 'acme/plain', name: 'Plain', reasoning: { supported: false } },

@@ -49,6 +49,7 @@ function insertRows(): InsertRow[] {
 }
 
 const packageJson = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8')) as {
+  version: string
   exports: Record<string, string>
   dependencies: Record<string, string>
 }
@@ -77,16 +78,19 @@ describe('satellite rows mount published npm packages', () => {
     }
   })
 
-  it('operator declares an explicit semver range rather than a workspace link', () => {
-    // Given the satellites now come from the registry,
+  it('operator pins each satellite to the aggregate release instead of a range', () => {
+    // Given the satellites now come from the registry and may raise their DSH
+    // floor in a later release,
     const declared = SATELLITES.map(s => [s.pkg, packageJson.dependencies[s.pkg]] as const)
-    // When the operator inspects the aggregate dependencies,
-    const ranges = declared.map(([, range]) => range)
-    // Then each satellite is pinned by a resolvable semver range.
-    expect(ranges.filter(range => typeof range === 'string')).toHaveLength(SATELLITES.length)
-    for (const range of ranges) {
-      expect(range).not.toBe('workspace:*')
-      expect(range).toMatch(/^\^?\d+\.\d+\.\d+/)
+    // When the operator installs the aggregate from the registry,
+    const pinned = declared.map(([, version]) => version)
+    // Then every satellite names the aggregate's exact version: a caret range
+    // would let npm resolve a newer satellite whose DSH floor this aggregate
+    // never declared (issue #2117).
+    expect(pinned.filter(version => typeof version === 'string')).toHaveLength(SATELLITES.length)
+    for (const version of pinned) {
+      expect(version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
+      expect(version).toBe(packageJson.version)
     }
   })
 

@@ -93,6 +93,20 @@ test('no aggregate deps entry resolves to a private workspace package', () => {
   }
 })
 
+test('aggregate external rows pin exact dependency versions', () => {
+  // Given an external row is installed from npm rather than the workspace,
+  const rows = flowEntriesOf('packages/dsh-web-all/aggregate.yml', 'rows')
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/dsh-web-all/package.json'), 'utf8'))
+  // When the operator installs the aggregate,
+  assert.ok(rows.length > 0, 'expected external rows in the aggregate manifest')
+  for (const row of rows) {
+    const spec = pkg.dependencies[row.name]
+    // Then every row names one release, never a range that can drift to a
+    // satellite with a higher DSH floor (issue #2117).
+    assert.match(spec, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'external row ' + row.name + ' must pin an exact version, found ' + spec)
+  }
+})
+
 test('web-ui-all leaves the unbundled dsh-better-sidebar out of the patch', () => {
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
   // aggregate neither mounts nor depends on it. Re-add the row in aggregate.yml

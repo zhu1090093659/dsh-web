@@ -174,11 +174,11 @@ pnpm install --lockfile-only --ignore-scripts     # 刷新锁文件里该依赖�
 pnpm-lock.yaml 不记录家族包的 version，无需为它们改动；家族包依赖用 workspace:*，发布时由 pnpm
 自动替换为实际版本，无需手工改依赖链。根别名是例外：它的聚合包依赖是基线随 tag 走的 caret 范围
 （`^X.Y.Z`，见 [root alias caret Note](../../notes/implemented/architecture/2026-09-29-root-alias-caret-aggregate-range.md)），
-基线搬动后锁文件的 specifier 要一起刷新。卫星包不是 workspace 包，它们的依赖范围与锁文件条目在第 2 节随对齐一起更新。
+基线搬动后锁文件的 specifier 要一起刷新。卫星包不是 workspace 包，它们的精确依赖与锁文件条目在第 2 节随对齐一起更新。
 
 ## 2. 卫星仓同版本发版（先于本仓）
 
-从下一版本起，四个卫星仓与本仓发布同一个 `X.Y.Z`，且**卫星先发、本仓后发**：聚合包把卫星作为 npm 外部行依赖（范围手写在 `packages/dsh-web-all/package.json`），本仓 CI 的 `pnpm install --frozen-lockfile` 只能解析 registry 上已存在的版本。卫星此前的 `0.3.25` 版本线不追溯，对齐从 `TARGET_VERSION` 一次性完成。
+从下一版本起，四个卫星仓与本仓发布同一个 `X.Y.Z`，且**卫星先发、本仓后发**：聚合包把卫星作为 npm 外部行依赖（精确版本手写在 `packages/dsh-web-all/package.json`），本仓 CI 的 `pnpm install --frozen-lockfile` 只能解析 registry 上已存在的版本。卫星此前的 `0.3.25` 版本线不追溯，对齐从 `TARGET_VERSION` 一次性完成。
 
 | 卫星仓 | npm 包 | 本仓检出 |
 | --- | --- | --- |
@@ -203,15 +203,17 @@ npm view <该仓包名>@X.Y.Z version
 四个卫星版本都能从 registry 解析之后，才回到本仓完成对齐，再进入第 3 节：
 
 ```sh
-# packages/dsh-web-all/package.json：卫星依赖范围改成 ^X.Y.Z（外部行版本手写并随生成器保留）
+# packages/dsh-web-all/package.json：卫星依赖改成精确的 X.Y.Z（外部行版本手写并随生成器保留）
 # pnpm-workspace.yaml 的 minimumReleaseAgeExclude：卫星条目改成 @X.Y.Z
 pnpm install                       # 刷新 pnpm-lock.yaml，锁文件解析已发布的卫星版本
-node scripts/aggregate.mjs --check # 外部行依赖范围与清单一致
+node scripts/aggregate.mjs --check # 外部行依赖必须是精确版本
 for d in satellites/dsh-skins satellites/dsh-pet satellites/dsh-community-plugins satellites/dsh-presets; do
   git -C "$d" fetch origin main
   git add "$d"                     # gitlink 移到该仓本次发布提交，市场内容与发行版本一致
 done
 ```
+
+卫星依赖必须写精确版本而不是 caret 范围：caret 会让旧聚合包在安装时解析到后来发布、提高了 DSH 下限的卫星版本，而聚合包自身的兼容声明没有跟着变（issue #2117）。
 
 失败处理：
 

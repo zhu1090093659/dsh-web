@@ -1404,7 +1404,7 @@ importers:
         specifier: workspace:*
         version: link:../dsh-browser-view
       '@linxin666/dsh-client-ui-community-plugins':
-        specifier: ^0.4.23
+        specifier: 0.4.23
         version: 0.4.23(react@19.3.1)
       '@linxin666/dsh-client-ui-diagrams':
         specifier: workspace:*
@@ -1416,13 +1416,13 @@ importers:
         specifier: workspace:*
         version: link:../dsh-plugin-manager
       '@linxin666/dsh-client-ui-preset-center':
-        specifier: ^0.4.23
+        specifier: 0.4.23
         version: 0.4.23(react@19.3.1)
       '@linxin666/dsh-client-ui-skill-explorer':
         specifier: workspace:*
         version: link:../dsh-skill-explorer
       '@linxin666/dsh-client-ui-skin-center':
-        specifier: ^0.4.23
+        specifier: 0.4.23
         version: 0.4.23(react@19.3.1)
       '@linxin666/dsh-client-ui-task-board':
         specifier: workspace:*
@@ -1446,7 +1446,7 @@ importers:
         specifier: workspace:*
         version: link:../dsh-liangshen
       '@linxin666/dsh-pet':
-        specifier: ^0.4.23
+        specifier: 0.4.23
         version: 0.4.23(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@linxin666/dsh-remote-bridge':
         specifier: workspace:*

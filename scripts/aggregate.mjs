@@ -1083,6 +1083,34 @@ function renderPackageJson(pkgPath, resolvedDeps, shellSubpaths) {
 }
 
 /**
+ * External rows are installed from npm, so their dependency must name one
+ * release rather than a range. A range admits a newer satellite build whose
+ * DSH floor may be higher than the aggregate's own floor, which makes an
+ * aggregate that installed fine yesterday refuse to install today (issue
+ * #2117). In-repo children are pinned by the workspace protocol instead.
+ */
+function validateExternalDependencies(pkgPath, rows, rel, errors) {
+  let pkg
+  try {
+    pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  } catch (e) {
+    errors.push(`${rel}: cannot read package.json for external row dependencies: ${e.message}`)
+    return
+  }
+  for (const row of rows) {
+    if (typeof row.name !== 'string' || row.name === '') continue
+    const declared = pkg.dependencies?.[row.name]
+    if (declared === undefined) {
+      errors.push(`${rel}: external row ${row.name} must declare an exact dependency in package.json`)
+      continue
+    }
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(declared)) {
+      errors.push(`${rel}: external row ${row.name} must pin an exact version in package.json, found "${declared}" (a range can resolve a newer satellite with a higher DSH floor, issue #2117)`)
+    }
+  }
+}
+
+/**
  * Validate the hand-written shells files the family subpath display names
  * depend on: the shared re-export module, and the scanner marker manifest —
  * a string "name" and "type": "module" (Node stops format detection at the
@@ -1171,6 +1199,7 @@ if (invokedDirectly) {
     const patch = renderPatch(blocks, manifest.rows, manifest.patches ?? [], manifest.inactive ?? [], manifest.retire ?? [], manifest.familyIds, errors, rel, pkgDir)
     const resolvedDeps = resolveEntries(pkgDir, manifest.deps, 'deps', errors)
     const retiredPlugins = resolveRetiredPlugins(manifest.retiredPlugins, manifest.tombstones, resolvedDeps, rel, errors)
+    validateExternalDependencies(join(pkgDir, 'package.json'), manifest.rows, rel, errors)
     const pkgJson = renderPackageJson(join(pkgDir, 'package.json'), resolvedDeps, shellSubpaths)
     let ownName
     try {

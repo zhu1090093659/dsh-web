@@ -21,13 +21,13 @@ Status: implemented
 
 包名保持不变，消费方仍解析同一批 specifier。
 
-聚合包改用 `rows:`（外部 npm 行）加显式 semver 范围挂载它们，不再走 `patchFrom`/`deps`；`packages/dsh-web-all/package.json` 手写这些依赖。行 id 与 `patchFrom` 时期逐字一致（`web-ui-pet`、`web-ui-skin-center`、`web-ui-community-plugins`、`web-ui-preset-center`），既有 profile 无需迁移。这些行原先挂载用的子路径导出（`./pet`、`./skin-center`、`./community-plugins`、`./preset-center`）以 `tombstones:` 保留在 exports 表里，因此记录了 `@linxin666/dsh-web-all/pet` 的 profile 仍可 import，而不会抛 `ERR_PACKAGE_PATH_NOT_EXPORTED`。
+聚合包改用 `rows:`（外部 npm 行）加精确版本挂载它们，不再走 `patchFrom`/`deps`；`packages/dsh-web-all/package.json` 手写这些依赖。行 id 与 `patchFrom` 时期逐字一致（`web-ui-pet`、`web-ui-skin-center`、`web-ui-community-plugins`、`web-ui-preset-center`），既有 profile 无需迁移。这些行原先挂载用的子路径导出（`./pet`、`./skin-center`、`./community-plugins`、`./preset-center`）以 `tombstones:` 保留在 exports 表里，因此记录了 `@linxin666/dsh-web-all/pet` 的 profile 仍可 import，而不会抛 `ERR_PACKAGE_PATH_NOT_EXPORTED`。
 
 ### 外部行用容错隔离换独立性
 
 外部行直接挂载真实包名：它没有 `config.plugin`，不被聚合包的 fault-isolation shell 包装，浏览器半区也不再内联进聚合包的 client bundle。壳存在的意义是让单个坏掉的家族插件拖不垮整个启动，这些外部行放弃了这一点。换回来的是：它们的浏览器半区由 loader 从各自的 loader entry 挂载，它们的源码改动不再强制重建 `dsh-web-all/lib`；新契约记录在 `packages/dsh-web-all/AGENTS.md`。
 
-`tests/satellite-rows.spec.ts` 固化让这次交换安全的那些不变量：行 id、直接挂载（无 `config.plugin`）、声明的 semver 范围、`scripts/aggregate.mjs` 解析外部行所依赖的 `./package.json` 导出、保留的兼容 tombstones、`remote-web-ui` 排在 `pet` 之前的顺序，以及四者均已不在 client-children 列表里。
+`tests/satellite-rows.spec.ts` 固化让这次交换安全的那些不变量：行 id、直接挂载（无 `config.plugin`）、与聚合包发布同号的精确版本、`scripts/aggregate.mjs` 解析外部行所依赖的 `./package.json` 导出、保留的兼容 tombstones、`remote-web-ui` 排在 `pet` 之前的顺序，以及四者均已不在 client-children 列表里。
 
 ### 市场内容按提交固定
 
@@ -39,7 +39,7 @@ Status: implemented
 
 ### 发布顺序
 
-卫星先发版，本仓才切换，因为聚合包把它们作为 npm 外部行挂载，而挂载冒烟断言的是 registry 路径。`@linxin666/dsh-web-all` 以 semver 范围依赖卫星包：`0.3.25` 携带移除已退役 `settingsScope` 注入的 0.1.7-rc.1 迁移，因此聚合包的挂载冒烟（`scripts/e2e-mount.sh`）在 registry 路径上是绿的，而它的 `FAMILY_TGZS_DIR` 覆盖目录只覆盖本仓构建的包。从下一个版本起它们还与本仓共用同一个版本号：每个卫星先打并发布自己的 `vX.Y.Z`，本仓再把聚合包的卫星依赖范围移到 `X.Y.Z` 并打 `vX.Y.Z`。对齐不追溯——在此之前发布的版本各自保留版本号。逐步流程归属 [dsh-web-release](../../../../.agents/skills/dsh-web-release/SKILL.md)，发布准备记录在 [docs/publish-prep.md](../../../../docs/publish-prep.md)。
+卫星先发版，本仓才切换，因为聚合包把它们作为 npm 外部行挂载，而挂载冒烟断言的是 registry 路径。`@linxin666/dsh-web-all` 以精确版本依赖卫星包：`0.3.25` 携带移除已退役 `settingsScope` 注入的 0.1.7-rc.1 迁移，因此聚合包的挂载冒烟（`scripts/e2e-mount.sh`）在 registry 路径上是绿的，而它的 `FAMILY_TGZS_DIR` 覆盖目录只覆盖本仓构建的包。从下一个版本起它们还与本仓共用同一个版本号：每个卫星先打并发布自己的 `vX.Y.Z`，本仓再把聚合包的卫星依赖钉到 `X.Y.Z` 并打 `vX.Y.Z`。钉的是精确版本而不是 caret 范围：范围会让某个版本的聚合包解析到后来提高了 DSH 下限的卫星版本，也就是 issue #2117。对齐不追溯——在此之前发布的版本各自保留版本号。逐步流程归属 [dsh-web-release](../../../../.agents/skills/dsh-web-release/SKILL.md)，发布准备记录在 [docs/publish-prep.md](../../../../docs/publish-prep.md)。
 
 ## 备选方案
 

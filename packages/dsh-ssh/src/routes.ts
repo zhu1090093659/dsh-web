@@ -98,7 +98,11 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         }
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (method === 'GET') {
-          writeJson(res, 200, { hosts: store.list(queryParam(url, 'query')).map(entry => store.summarizePanel(entry)) })
+          try {
+            writeJson(res, 200, { hosts: store.list(queryParam(url, 'query')).map(entry => store.summarizePanel(entry)) })
+          } catch (error) {
+            writeJson(res, 503, { error: error instanceof Error ? error.message : String(error) })
+          }
           return
         }
         if (method === 'POST') {
@@ -167,7 +171,11 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
           return
         }
         if (method === 'GET') {
-          writeJson(res, 200, { keys: store.listKeys() })
+          try {
+            writeJson(res, 200, { keys: store.listKeys() })
+          } catch (error) {
+            writeJson(res, 503, { error: error instanceof Error ? error.message : String(error) })
+          }
           return
         }
         const url = new URL(req.url ?? '/', 'http://localhost')

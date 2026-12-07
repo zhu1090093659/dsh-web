@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-- `$DSH_HOME/dsh-ssh.json` 的可选 `keys` 集合保存 `{ id, name, path, passphrase?, note?, createdAt, updatedAt }`；旧文件在首次创建密钥之前不含该字段。路径允许以 `~` 开头，展开后必须是绝对路径；存在性只读取文件元数据，绝不读取或复制密钥字节。
+- `$DSH_HOME/dsh-ssh.json` 的可选 `keys` 集合保存 `{ id, name, source, path?, privateKey?, passphrase?, note?, createdAt, updatedAt }`。密钥可以指向本机文件，也可以携带导入的 PEM / OpenSSH 正文；正文与口令由静态加密 vault 保存。旧文件在首次创建密钥之前不含该字段。路径允许以 `~` 开头，展开后必须是绝对路径；路径型密钥的存在性只读取文件元数据，绝不读取或复制密钥字节。
 - `/api/dsh-ssh/keys` 在与主机相同的宿主 connection 或 loopback 围栏后提供 CRUD。响应只有 hasPassphrase、存在性与引用主机别名，不含口令明文。主机 create/update 接受瞬态 managedKeyId，Host 在校验与持久化之前解析并剥离为既有 `auth.keyPath` / `passphrase` 形状。
 - 面板专用主机投影携带 keyPath 供匹配；agent 与 `dshSsh` 服务投影继续省略它。旧手填路径会自动在界面匹配受管密钥，但保存无关字段不会重新应用受管凭据；只有显式选择才发送 managedKeyId。
 - 密钥页签显示文件存在性与引用数。编辑或删除被引用记录时，确认框列出全部主机别名。这些操作只改变受管记录：主机认证与私钥文件保持不动，不再匹配的主机保留为自定义路径。
@@ -28,5 +28,5 @@ Status: implemented
 ## Consequences
 
 - 共用密钥可直接下拉选择，无需重复输入路径，既有自定义路径与主机记录继续有效。
-- 口令仍按包安全模型以明文保存在 owner-only 0600 配置文件中。
+- 口令与导入的密钥正文由系统钥匙串 vault 加密；本记录的引用语义仍然有效，存储保护归 [SSH 凭据静态加密](../architecture/2026-12-08-ssh-credential-encryption-at-rest.md) 所有。
 - 修改受管路径不会自动迁移旧主机；用户须在每台意图变更的主机中显式选择更新后的密钥。

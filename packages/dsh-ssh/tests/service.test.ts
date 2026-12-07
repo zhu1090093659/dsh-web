@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Config, apply } from '../src/index.ts'
+import { Config, createApply } from '../src/index.ts'
 import type { HostPayload } from '../src/protocol.ts'
 import { DSH_SSH_API_VERSION, DSH_SSH_SERVICE, type DshSshService } from '../src/service.ts'
 import { HostStore } from '../src/store.ts'
+import { createTestSecretVault, memorySecretKeyStore } from './helpers/secret-vault.ts'
 import { TEST_PASSWORD, TEST_USER, TestSshServer } from './helpers/ssh-server.ts'
 import { TestSshd } from './helpers/sshd.ts'
 
@@ -45,6 +46,8 @@ const teardowns: Array<() => unknown> = []
 const homes: string[] = []
 
 const originalDshHome = process.env.DSH_HOME
+const testSecretVault = createTestSecretVault(memorySecretKeyStore())
+const apply = createApply(() => new HostStore(undefined, undefined, testSecretVault))
 
 /** Track cleanup so a failed assertion still releases fibers, servers, and temp directories. */
 function track(teardown: () => unknown): void {
@@ -67,7 +70,7 @@ function useDshHome(): string {
 
 
 function seedHost(payload: HostPayload): void {
-  new HostStore().create(payload)
+  new HostStore(undefined, undefined, testSecretVault).create(payload)
 }
 
 
@@ -278,7 +281,7 @@ describe('dshSsh service', () => {
       location: 'dc-c',
     })
     // The store projection carries ProxyCommand, so the service face itself must strip it.
-    const store = new HostStore()
+    const store = new HostStore(undefined, undefined, testSecretVault)
     const stored = store.list().map(entry => store.summarize(entry))
     expect(stored.some(host => host.proxyCommand?.includes('bastion-token-secret') === true)).toBe(true)
     const { record } = await mountBoth(root, { tools: [] })

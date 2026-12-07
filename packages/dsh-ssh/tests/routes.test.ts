@@ -9,6 +9,7 @@ import { WebSocket } from 'ws'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { makeRoutes } from '../src/routes.ts'
 import { HostStore } from '../src/store.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
 import { SSH_API, type SshHostSummary } from '../src/protocol.ts'
 import { SshEngine, type PoolRecord, type ShellSession } from '../src/engine.ts'
 
@@ -100,7 +101,7 @@ function get(path: string, headers: Record<string, string> = {}): Promise<{ stat
 }
 
 beforeAll(async () => {
-  store = new HostStore(join(dir, 'hosts.json'))
+  store = new HostStore(join(dir, 'hosts.json'), undefined, createTestSecretVault())
   stub = new StubEngine()
   const { routes, upgrade } = makeRoutes({ store, engine: engine(stub), stagingDir: join(dir, 'staging'), maxUploadBytes: 64 })
   server = createServer((req, res) => {
@@ -159,7 +160,7 @@ describe('host connection trust', () => {
     // Given a forwarded request that the legacy loopback fence would reject
     const admit = vi.fn(() => ({ peer: { id: 'browser-1' } }))
     const made = makeRoutes({
-      store: new HostStore(join(dir, 'trusted-proxy-hosts.json')),
+      store: new HostStore(join(dir, 'trusted-proxy-hosts.json'), undefined, createTestSecretVault()),
       engine: engine(new StubEngine()),
       stagingDir: join(dir, 'trusted-proxy-staging'),
       connection: () => ({ admit }),
@@ -180,7 +181,7 @@ describe('host connection trust', () => {
   it('operator through an untrusted reverse proxy keeps the 403 refusal', async () => {
     // Given a forwarded request the Host connection service rejects
     const made = makeRoutes({
-      store: new HostStore(join(dir, 'untrusted-proxy-hosts.json')),
+      store: new HostStore(join(dir, 'untrusted-proxy-hosts.json'), undefined, createTestSecretVault()),
       engine: engine(new StubEngine()),
       stagingDir: join(dir, 'untrusted-proxy-staging'),
       connection: () => ({ admit: () => ({ rejection: 403 }) }),
@@ -536,7 +537,7 @@ function fakeJsonRequest(url: string, rawBody?: string, method = 'POST'): { req:
 
 describe('json body failure contract', () => {
   const jsonMakes = () => makeRoutes({
-    store: new HostStore(join(dir, 'body-contract-hosts.json')),
+    store: new HostStore(join(dir, 'body-contract-hosts.json'), undefined, createTestSecretVault()),
     engine: engine(new StubEngine()),
     stagingDir: join(dir, 'body-contract-staging'),
   }).routes
@@ -601,7 +602,7 @@ describe('json body failure contract', () => {
 describe('hosts PATCH connection invalidation', () => {
   it('operator patching agent forwarding drops the pooled connection for that alias', async () => {
     // Given a host with forwarding off and a live pooled connection for it
-    const realStore = new HostStore(join(dir, 'forward-patch-hosts.json'))
+    const realStore = new HostStore(join(dir, 'forward-patch-hosts.json'), undefined, createTestSecretVault())
     realStore.create({
       alias: 'forward-patch',
       host: '10.0.0.9',
@@ -641,7 +642,7 @@ describe('hosts PATCH connection invalidation', () => {
 
   it('operator patching only managedKeyId updates credentials and drops the pooled connection', async () => {
     // Given a host using key A, a second managed key B, and an active pooled connection
-    const realStore = new HostStore(join(dir, 'managed-key-patch-hosts.json'))
+    const realStore = new HostStore(join(dir, 'managed-key-patch-hosts.json'), undefined, createTestSecretVault())
     const keyAPath = join(dir, 'key-a')
     const keyBPath = join(dir, 'key-b')
     writeFileSync(keyAPath, 'key-a')
@@ -687,7 +688,7 @@ describe('hosts PATCH connection invalidation', () => {
   it('operator downloading a file with control chars in basename gets sanitized header and clean staging after abort', async () => {
     // Given an isolated download route serving a larger payload into a dedicated staging directory
     const localStaging = join(dir, 'download-abort-staging')
-    const localStore = new HostStore(join(dir, 'download-abort-hosts.json'))
+    const localStore = new HostStore(join(dir, 'download-abort-hosts.json'), undefined, createTestSecretVault())
     const largePayload = Buffer.alloc(512 * 1024, 0x61)
     const localStub = new StubEngine()
     localStub.download = async (_alias: string, _remotePath: string, localPath: string) => {

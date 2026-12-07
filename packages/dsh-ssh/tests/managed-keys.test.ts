@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HostStore } from '../src/store.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
 import type { HostPayload } from '../src/protocol.ts'
 
 const dirs: string[] = []
@@ -13,7 +14,7 @@ afterEach(() => {
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-ssh-managed-keys-'))
   dirs.push(dir)
-  const store = new HostStore(join(dir, 'dsh-ssh.json'), join(dir, 'ssh-config'))
+  const store = new HostStore(join(dir, 'dsh-ssh.json'), join(dir, 'ssh-config'), createTestSecretVault())
   const keyPath = join(dir, 'id_ed25519')
   writeFileSync(keyPath, 'fixture-not-a-private-key')
   return { dir, store, keyPath }

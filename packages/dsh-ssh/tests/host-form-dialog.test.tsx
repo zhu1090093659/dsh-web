@@ -142,7 +142,7 @@ describe('HostFormDialog editing auth (#1910)', () => {
     // Given a legacy host path equal to a managed key path
     const api = makeApi()
     vi.mocked(api.listKeys).mockResolvedValue([{
-      id: 'key-work', name: 'Work key', path: '/keys/work', hasPassphrase: true,
+      id: 'key-work', name: 'Work key', source: 'path', path: '/keys/work', hasPrivateKey: false, hasPassphrase: true,
       exists: true, usedBy: ['managed-1'], createdAt: 1, updatedAt: 1,
     }])
     const container = await renderEdit(makeHost('managed-1', { keyPath: '/keys/work' }), api)
@@ -160,7 +160,7 @@ describe('HostFormDialog editing auth (#1910)', () => {
     // Given a custom-path host and an available managed key
     const api = makeApi()
     vi.mocked(api.listKeys).mockResolvedValue([{
-      id: 'key-work', name: 'Work key', path: '/keys/work', hasPassphrase: true,
+      id: 'key-work', name: 'Work key', source: 'path', path: '/keys/work', hasPrivateKey: false, hasPassphrase: true,
       exists: true, usedBy: [], createdAt: 1, updatedAt: 1,
     }])
     const container = await renderEdit(makeHost('select-1', { keyPath: '/custom/id_rsa' }), api)
@@ -181,7 +181,7 @@ describe('HostFormDialog editing auth (#1910)', () => {
     // Given a stored custom path not present in the managed list
     const api = makeApi()
     vi.mocked(api.listKeys).mockResolvedValue([{
-      id: 'key-other', name: 'Other', path: '/keys/other', hasPassphrase: false,
+      id: 'key-other', name: 'Other', source: 'path', path: '/keys/other', hasPrivateKey: false, hasPassphrase: false,
       exists: false, usedBy: [], createdAt: 1, updatedAt: 1,
     }])
     const container = await renderEdit(makeHost('custom-1', { keyPath: '/custom/id_rsa' }), api)

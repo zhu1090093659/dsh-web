@@ -13,6 +13,7 @@ import type { Client } from 'ssh2'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SshEngine } from '../src/engine.ts'
 import { HostStore } from '../src/store.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
 import type { HostPayload } from '../src/protocol.ts'
 import { TEST_PASSWORD, TEST_USER, TestSshServer, onCommandStarted } from './helpers/ssh-server.ts'
 import { TestSshd } from './helpers/sshd.ts'
@@ -136,7 +137,7 @@ function seedPooledSftp(engine: SshEngine, alias: string, client: Client): void 
 
 beforeAll(async () => {
   server = await TestSshServer.start()
-  store = new HostStore(join(dir, 'hosts.json'))
+  store = new HostStore(join(dir, 'hosts.json'), undefined, createTestSecretVault())
   engine = new SshEngine(store, { idleTimeoutMs: 60_000, connectTimeoutMs: 5_000, defaultExecTimeoutMs: 5_000 })
 })
 

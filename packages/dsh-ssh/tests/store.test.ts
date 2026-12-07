@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HostStore, sshConfigPath, storePath, validateAlias, validateHostPayload } from '../src/store.ts'
 import type { HostPayload } from '../src/protocol.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
 
 const dirs: string[] = []
 
@@ -17,7 +18,7 @@ function makeStoreIn(sshConfig?: string): { store: HostStore; dir: string; confi
   // Pin the ssh config path into the sandbox so tests never touch the real user config.
   const configPath = join(dir, 'config')
   if (sshConfig !== undefined) writeFileSync(configPath, sshConfig, 'utf8')
-  return { store: new HostStore(join(dir, 'hosts.json'), configPath), dir, configPath }
+  return { store: new HostStore(join(dir, 'hosts.json'), configPath, createTestSecretVault()), dir, configPath }
 }
 
 function makeStore(sshConfig?: string): HostStore {
@@ -469,7 +470,7 @@ describe('file safety', () => {
     dirs.push(dir)
     const storePath = join(dir, 'hosts.json')
     writeFileSync(storePath, '{not json!!', 'utf8')
-    const store = new HostStore(storePath, join(dir, 'config'))
+    const store = new HostStore(storePath, join(dir, 'config'), createTestSecretVault())
     expect(store.list()).toHaveLength(0)
 
     store.create(basePayload)

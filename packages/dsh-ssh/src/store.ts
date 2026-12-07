@@ -1,7 +1,4 @@
-/**
- * Atomically persist host entries in `$DSH_HOME/dsh-ssh.json`. Passwords and
- * passphrases remain plaintext in this owner-only file; never log them.
- */
+/** Atomically persist host entries in `$DSH_HOME/dsh-ssh.json` with every secret encrypted by the system-keychain vault. */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -9,10 +6,12 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { dshHome } from './dsh-home.ts'
 import type { HostPayload, ImportResult, ImportSkipBlock, ImportSkipReason, SshHostEntry, SshHostSummary, SshKeyEntry, SshKeyPayload, SshKeySummary, SshPanelHostSummary } from './protocol.ts'
+import { isSecretEnvelope, KeyringSecretVault, type SecretEnvelope, type SecretVault } from './secret-vault.ts'
 import { readSshConfigBlocks } from './ssh-config.ts'
 
 
-const FORMAT_VERSION = 1
+const FORMAT_VERSION = 2
+const MAX_PRIVATE_KEY_BYTES = 48 * 1024
 
 
 export function storePath(): string {
@@ -31,13 +30,41 @@ interface StoreFile {
   keys?: SshKeyEntry[]
 }
 
+type StoredSecret = string | SecretEnvelope
+
+interface StoredHostEntry extends Omit<SshHostEntry, 'auth'> {
+  auth: Omit<SshHostEntry['auth'], 'password' | 'passphrase' | 'privateKey'> & {
+    password?: StoredSecret
+    passphrase?: StoredSecret
+    privateKey?: StoredSecret
+  }
+}
+
+interface StoredKeyEntry extends Omit<SshKeyEntry, 'source' | 'passphrase' | 'privateKey'> {
+  source?: SshKeyEntry['source']
+  passphrase?: StoredSecret
+  privateKey?: StoredSecret
+}
+
+interface StoredStoreFile {
+  version: number
+  hosts: StoredHostEntry[]
+  keys?: StoredKeyEntry[]
+}
+
 
 function validateAuth(auth: unknown): string | undefined {
   if (typeof auth !== 'object' || auth === null) return 'auth must be an object'
   const a = auth as Record<string, unknown>
   if (a.kind !== 'key' && a.kind !== 'password' && a.kind !== 'agent') return 'auth.kind must be key, password or agent'
   if (a.kind === 'key') {
-    if (typeof a.keyPath !== 'string' || a.keyPath.trim() === '') return 'auth.keyPath is required for key auth'
+    const hasPath = typeof a.keyPath === 'string' && a.keyPath.trim() !== ''
+    const hasPrivateKey = typeof a.privateKey === 'string' && a.privateKey.trim() !== ''
+    if (!hasPath && !hasPrivateKey) return 'auth.keyPath or auth.privateKey is required for key auth'
+    if (a.keyPath !== undefined && typeof a.keyPath !== 'string') return 'auth.keyPath must be a string when provided'
+    if (a.privateKey !== undefined && (typeof a.privateKey !== 'string' || privateKeyError(a.privateKey) !== undefined)) {
+      return 'auth.privateKey must be a PEM or OpenSSH private key under 48 KiB'
+    }
     if (a.passphrase !== undefined && typeof a.passphrase !== 'string') return 'auth.passphrase must be a string when provided'
   }
   if (a.kind === 'password' && a.password !== undefined && typeof a.password !== 'string') {
@@ -99,9 +126,11 @@ function buildValidatedHostEntry(payload: HostPayload, now: number): SshHostEntr
     user: payload.user.trim(),
     auth: {
       kind: payload.auth.kind,
-      keyPath: payload.auth.kind === 'key' ? expandHome(payload.auth.keyPath?.trim() ?? '') : undefined,
+      keyPath: payload.auth.kind === 'key' ? expandHome(payload.auth.keyPath?.trim() ?? '') || undefined : undefined,
       passphrase: payload.auth.kind === 'key' ? payload.auth.passphrase || undefined : undefined,
       password: payload.auth.kind === 'password' ? payload.auth.password : undefined,
+      privateKey: payload.auth.kind === 'key' ? normalizePrivateKey(payload.auth.privateKey) : undefined,
+      managedKeyId: payload.auth.kind === 'key' ? payload.auth.managedKeyId : undefined,
       agentPath: payload.auth.kind === 'agent' ? normalizeAgentPath(payload.auth.agentPath) : undefined,
     },
     proxyJump: [...(payload.proxyJump ?? [])],
@@ -135,13 +164,16 @@ export class HostStore {
 
   private readonly sshConfigOverride: string | undefined
 
+  private readonly vault: SecretVault
 
 
 
 
-  constructor(path?: string, sshConfigOverride?: string) {
+
+  constructor(path?: string, sshConfigOverride?: string, vault: SecretVault = new KeyringSecretVault()) {
     this.path = resolve(path ?? storePath())
     this.sshConfigOverride = sshConfigOverride
+    this.vault = vault
   }
 
 
@@ -155,6 +187,16 @@ export class HostStore {
       || entry.tags.some(tag => tag.toLowerCase().includes(needle)))
   }
 
+  /** Presence check that never decrypts, so plugin activation does not depend on keychain availability. */
+  hasStoredHosts(): boolean {
+    try {
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as { hosts?: unknown }
+      return Array.isArray(parsed.hosts) && parsed.hosts.length > 0
+    } catch {
+      return false
+    }
+  }
+
 
   find(alias: string): SshHostEntry | undefined {
     return this.load().hosts.find(entry => entry.alias === alias)
@@ -164,9 +206,10 @@ export class HostStore {
   summarize(entry: SshHostEntry): SshHostSummary {
     let keyReady = true
     if (entry.auth.kind === 'key') {
-      keyReady = entry.auth.keyPath !== undefined
-        && entry.auth.keyPath !== ''
-        && existsSync(expandHome(entry.auth.keyPath))
+      keyReady = entry.auth.privateKey !== undefined
+        || (entry.auth.keyPath !== undefined
+          && entry.auth.keyPath !== ''
+          && existsSync(expandHome(entry.auth.keyPath)))
     } else if (entry.auth.kind === 'agent') {
       keyReady = false
     }
@@ -197,6 +240,9 @@ export class HostStore {
       ...this.summarize(entry),
       ...(entry.auth.kind === 'key' && entry.auth.keyPath !== undefined && entry.auth.keyPath !== ''
         ? { keyPath: entry.auth.keyPath }
+        : {}),
+      ...(entry.auth.kind === 'key' && entry.auth.managedKeyId !== undefined
+        ? { managedKeyId: entry.auth.managedKeyId }
         : {}),
     }
   }
@@ -269,17 +315,20 @@ export class HostStore {
     let nextAuth = entry.auth
     if (patch.auth !== undefined) {
       const auth = patch.auth
-      // A changed key path cannot inherit the old key's passphrase.
+      const nextKeyPath = auth.kind === 'key' ? expandHome(auth.keyPath?.trim() ?? '') || undefined : undefined
+      const nextPrivateKey = auth.kind === 'key' ? normalizePrivateKey(auth.privateKey) : undefined
+      // Changed key material cannot inherit the old key's passphrase.
       const keyChanged = auth.kind === 'key'
-        && auth.keyPath !== undefined
-        && expandHome(auth.keyPath.trim()) !== entry.auth.keyPath
+        && (nextKeyPath !== entry.auth.keyPath || nextPrivateKey !== entry.auth.privateKey)
       nextAuth = {
         kind: auth.kind,
-        keyPath: auth.kind === 'key' ? expandHome(auth.keyPath?.trim() ?? '') : undefined,
+        keyPath: nextKeyPath,
         passphrase: auth.kind === 'key'
           ? (auth.passphrase !== undefined ? auth.passphrase || undefined : (keyChanged ? undefined : entry.auth.passphrase))
           : undefined,
         password: auth.kind === 'password' ? auth.password : undefined,
+        privateKey: nextPrivateKey,
+        managedKeyId: auth.kind === 'key' ? auth.managedKeyId : undefined,
         agentPath: auth.kind === 'agent'
           ? (auth.agentPath !== undefined ? normalizeAgentPath(auth.agentPath) : entry.auth.agentPath)
           : undefined,
@@ -332,21 +381,23 @@ export class HostStore {
   listKeys(): SshKeySummary[] {
     const file = this.load()
     const keys = file.keys ?? []
-    if (keys.length === 0) return []
-    const usedByPath = buildUsedByPathMap(file.hosts)
-    return keys.map(key => this.summarizeKey(key, file, usedByPath))
+    return keys.map(key => this.summarizeKey(key, file))
   }
 
-  /** Register a managed key path without reading its contents. */
+  /** Register a local key path or an imported private-key body. */
   createKey(payload: SshKeyPayload): SshKeySummary {
     const name = requiredKeyName(payload.name)
-    const path = requiredKeyPath(payload.path)
+    const source = payload.source ?? 'path'
+    if (source !== 'path' && source !== 'inline') throw new Error('key source must be path or inline')
     const file = this.load()
     const now = Date.now()
     const entry: SshKeyEntry = {
       id: randomUUID(),
       name,
-      path,
+      source,
+      ...(source === 'path'
+        ? { path: requiredKeyPath(payload.path) }
+        : { privateKey: requiredPrivateKey(payload.privateKey) }),
       passphrase: typeof payload.passphrase === 'string' && payload.passphrase !== '' ? payload.passphrase : undefined,
       note: typeof payload.note === 'string' ? payload.note.trim() || undefined : undefined,
       createdAt: now,
@@ -369,7 +420,16 @@ export class HostStore {
     if (index < 0) throw new Error(`managed key '${id}' not found`)
     const entry = keys[index]!
     const nextName = patch.name !== undefined ? requiredKeyName(patch.name) : entry.name
-    const nextPath = patch.path !== undefined ? requiredKeyPath(patch.path) : entry.path
+    const nextSource = patch.source ?? entry.source
+    if (nextSource !== 'path' && nextSource !== 'inline') throw new Error('key source must be path or inline')
+    const nextPath = nextSource === 'path'
+      ? (patch.path !== undefined ? requiredKeyPath(patch.path) : entry.source === 'path' ? entry.path : requiredKeyPath(undefined))
+      : undefined
+    const nextPrivateKey = nextSource === 'inline'
+      ? (patch.privateKey !== undefined
+        ? requiredPrivateKey(patch.privateKey)
+        : entry.source === 'inline' ? entry.privateKey : requiredPrivateKey(undefined))
+      : undefined
     const nextPassphrase = patch.passphrase !== undefined
       ? (patch.passphrase === null || patch.passphrase === '' ? undefined : patch.passphrase)
       : entry.passphrase
@@ -379,7 +439,9 @@ export class HostStore {
     const nextEntry: SshKeyEntry = {
       ...entry,
       name: nextName,
+      source: nextSource,
       path: nextPath,
+      privateKey: nextPrivateKey,
       passphrase: nextPassphrase,
       note: nextNote,
       updatedAt: Date.now(),
@@ -407,7 +469,7 @@ export class HostStore {
     this.save(nextFile)
   }
 
-  /** Resolve a transient managed-key selection into the host's keyPath and passphrase shape. */
+  /** Resolve a transient managed-key selection into the host's runtime key material. */
   resolveManagedKey<T extends HostPayload | Partial<HostPayload>>(payload: T): T {
     if (payload.managedKeyId === undefined) return payload
     if (typeof payload.managedKeyId !== 'string' || payload.managedKeyId === '') throw new Error('managedKeyId must be a non-empty string')
@@ -420,27 +482,30 @@ export class HostStore {
       auth: {
         ...payload.auth,
         kind: 'key',
-        keyPath: key.path,
+        keyPath: key.source === 'path' ? key.path : undefined,
+        privateKey: key.source === 'inline' ? key.privateKey : undefined,
+        managedKeyId: key.id,
         // An explicit empty passphrase clears stale host credentials when the selected managed key has none.
         passphrase: key.passphrase ?? '',
       },
     } as T
   }
 
-  private summarizeKey(key: SshKeyEntry, file: StoreFile, usedByPath?: Map<string, string[]>): SshKeySummary {
-    const resolvedPath = expandHome(key.path)
-    const usedBy = usedByPath !== undefined
-      ? [...(usedByPath.get(resolvedPath) ?? [])]
-      : file.hosts
-        .filter(host => host.auth.kind === 'key' && host.auth.keyPath !== undefined && host.auth.keyPath !== '' && expandHome(host.auth.keyPath) === resolvedPath)
-        .map(host => host.alias)
+  private summarizeKey(key: SshKeyEntry, file: StoreFile): SshKeySummary {
+    const resolvedPath = key.path === undefined ? undefined : expandHome(key.path)
+    const usedBy = file.hosts
+      .filter(host => host.auth.kind === 'key' && (host.auth.managedKeyId === key.id
+        || (resolvedPath !== undefined && host.auth.keyPath !== undefined && host.auth.keyPath !== '' && expandHome(host.auth.keyPath) === resolvedPath)))
+      .map(host => host.alias)
     return {
       id: key.id,
       name: key.name,
-      path: key.path,
+      source: key.source,
+      ...(key.path !== undefined ? { path: key.path } : {}),
+      hasPrivateKey: key.source === 'inline' && key.privateKey !== undefined,
       hasPassphrase: key.passphrase !== undefined && key.passphrase !== '',
       note: key.note,
-      exists: existsSync(resolvedPath),
+      exists: key.source === 'inline' ? key.privateKey !== undefined : resolvedPath !== undefined && existsSync(resolvedPath),
       usedBy,
       createdAt: key.createdAt,
       updatedAt: key.updatedAt,
@@ -542,13 +607,12 @@ export class HostStore {
     if (this.cache !== undefined && this.cache.mtimeMs === stats.mtimeMs && this.cache.size === stats.size) {
       return this.cache.file
     }
+    let parsed: StoredStoreFile
     try {
-      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoreFile
+      parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoredStoreFile
       if (typeof parsed !== 'object' || parsed === null || !Array.isArray(parsed.hosts)) {
         throw new Error('store file shape invalid')
       }
-      this.cache = { mtimeMs: stats.mtimeMs, size: stats.size, file: parsed }
-      return parsed
     } catch {
       // Preserve a corrupt store for recovery instead of overwriting it with an empty list.
       this.cache = undefined
@@ -557,9 +621,87 @@ export class HostStore {
       } catch { /* best effort */ }
       return { version: FORMAT_VERSION, hosts: [] }
     }
+    const hydrated = this.hydrate(parsed)
+    if (hydrated.legacy) {
+      // A failed migration must not silently keep serving plaintext credentials.
+      this.writeStored(this.dehydrate(hydrated.file))
+      this.cache = undefined
+      return hydrated.file
+    }
+    this.cache = { mtimeMs: stats.mtimeMs, size: stats.size, file: hydrated.file }
+    return hydrated.file
   }
 
   private save(file: StoreFile): void {
+    this.writeStored(this.dehydrate(file))
+  }
+
+  private hydrate(stored: StoredStoreFile): { file: StoreFile; legacy: boolean } {
+    const state = { legacy: false }
+    const hosts = stored.hosts.map(host => ({
+      ...host,
+      auth: {
+        ...host.auth,
+        password: this.readSecret(host.auth.password, `host:${host.alias}:password`, state),
+        passphrase: this.readSecret(host.auth.passphrase, `host:${host.alias}:passphrase`, state),
+        privateKey: this.readSecret(host.auth.privateKey, `host:${host.alias}:private-key`, state),
+      },
+    }))
+    const keys = stored.keys?.map(key => ({
+      ...key,
+      source: key.source ?? 'path',
+      passphrase: this.readSecret(key.passphrase, `key:${key.id}:passphrase`, state),
+      privateKey: this.readSecret(key.privateKey, `key:${key.id}:private-key`, state),
+    }))
+    return {
+      file: {
+        version: FORMAT_VERSION,
+        hosts,
+        ...(keys !== undefined ? { keys } : {}),
+      },
+      legacy: state.legacy,
+    }
+  }
+
+  private dehydrate(file: StoreFile): StoredStoreFile {
+    return {
+      version: FORMAT_VERSION,
+      hosts: file.hosts.map(host => ({
+        ...host,
+        auth: {
+          ...host.auth,
+          password: this.writeSecret(host.auth.password, `host:${host.alias}:password`),
+          passphrase: this.writeSecret(host.auth.passphrase, `host:${host.alias}:passphrase`),
+          privateKey: this.writeSecret(host.auth.privateKey, `host:${host.alias}:private-key`),
+        },
+      })),
+      ...(file.keys !== undefined
+        ? {
+            keys: file.keys.map(key => ({
+              ...key,
+              passphrase: this.writeSecret(key.passphrase, `key:${key.id}:passphrase`),
+              privateKey: this.writeSecret(key.privateKey, `key:${key.id}:private-key`),
+            })),
+          }
+        : {}),
+    }
+  }
+
+  private readSecret(value: StoredSecret | undefined, context: string, state: { legacy: boolean }): string | undefined {
+    if (value === undefined) return undefined
+    if (typeof value === 'string') {
+      state.legacy = true
+      return value
+    }
+    if (!isSecretEnvelope(value)) throw new Error('stored SSH secret envelope is invalid')
+    return this.vault.decrypt(value, context)
+  }
+
+  private writeSecret(value: string | undefined, context: string): SecretEnvelope | undefined {
+    return value === undefined ? undefined : this.vault.encrypt(value, context)
+  }
+
+  private writeStored(file: StoredStoreFile): void {
     const dir = dirname(this.path)
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 })
     const tmp = `${this.path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`
@@ -575,18 +717,6 @@ export class HostStore {
   }
 }
 
-
-function buildUsedByPathMap(hosts: readonly SshHostEntry[]): Map<string, string[]> {
-  const usedByPath = new Map<string, string[]>()
-  for (const host of hosts) {
-    if (host.auth.kind !== 'key' || !host.auth.keyPath) continue
-    const resolvedPath = expandHome(host.auth.keyPath)
-    const existing = usedByPath.get(resolvedPath)
-    if (existing === undefined) usedByPath.set(resolvedPath, [host.alias])
-    else existing.push(host.alias)
-  }
-  return usedByPath
-}
 
 /** Trim an agent path, expand `~`, and resolve the SSH_AUTH_SOCK token. */
 export function normalizeAgentPath(agentPath: string | undefined): string | undefined {
@@ -626,6 +756,26 @@ function requiredKeyPath(value: string | undefined): string {
   const path = expandHome(value.trim())
   if (!isAbsolute(path)) throw new Error('key path must be absolute')
   return path
+}
+
+function privateKeyError(value: string): string | undefined {
+  if (Buffer.byteLength(value, 'utf8') > MAX_PRIVATE_KEY_BYTES) return 'private key is too large'
+  if (!/-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/.test(value)) return 'private key must be PEM or OpenSSH encoded'
+  return undefined
+}
+
+function normalizePrivateKey(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  if (trimmed === undefined || trimmed === '') return undefined
+  const error = privateKeyError(trimmed)
+  if (error !== undefined) throw new Error(error)
+  return trimmed
+}
+
+function requiredPrivateKey(value: string | null | undefined): string {
+  const key = normalizePrivateKey(typeof value === 'string' ? value : undefined)
+  if (key === undefined) throw new Error('private key is required')
+  return key
 }
 
 

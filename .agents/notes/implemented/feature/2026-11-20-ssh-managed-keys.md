@@ -8,7 +8,7 @@ Users with many hosts sharing one private key had to retype the same local path 
 
 ## Decision
 
-- The optional `keys` collection in `$DSH_HOME/dsh-ssh.json` stores `{ id, name, path, passphrase?, note?, createdAt, updatedAt }`. Legacy files omit it until the first key is created. Paths are absolute after optional leading-`~` expansion; existence uses file metadata only and key bytes are never read or copied.
+- The optional `keys` collection in `$DSH_HOME/dsh-ssh.json` stores `{ id, name, source, path?, privateKey?, passphrase?, note?, createdAt, updatedAt }`. A key is either path-backed or carries an imported PEM / OpenSSH body; the encrypted-at-rest vault owns the body and passphrase storage. Legacy files omit the collection until the first key is created. Paths are absolute after optional leading-`~` expansion; for path-backed keys, existence uses file metadata only and key bytes are never read or copied.
 - `/api/dsh-ssh/keys` provides CRUD behind the same Host-connection-or-loopback fence as hosts. Responses contain `hasPassphrase`, existence and referencing host aliases, never passphrase text. Host create/update accepts a transient `managedKeyId`; the Host resolves and strips it into the existing `auth.keyPath` / `passphrase` shape before validation and persistence.
 - The browser-only panel host projection includes `keyPath` for matching. The agent and `dshSsh` service projections continue to omit it. A legacy hand-written path auto-selects its matching key visually, but saving an unrelated field does not reapply managed credentials; only an explicit selection sends `managedKeyId`.
 - The Keys tab lists existence and reference counts. Editing or deleting a referenced record confirms with every host alias. These operations change only the managed record: host authentication and private-key files stay untouched, and an unmatched host remains a custom-path entry.
@@ -28,5 +28,5 @@ Users with many hosts sharing one private key had to retype the same local path 
 ## Consequences
 
 - Shared keys are selectable without repeated path entry while existing custom paths and host records remain valid.
-- Passphrases remain plaintext in the owner-only 0600 store under the package security model.
+- Passphrases and imported key bodies are encrypted by the system-keychain vault; this note's reference semantics remain current, while [SSH credentials encrypted at rest](../architecture/2026-12-08-ssh-credential-encryption-at-rest.md) owns the storage protection.
 - Editing a managed path does not migrate old hosts automatically; users explicitly select the updated key in each host they intend to change.

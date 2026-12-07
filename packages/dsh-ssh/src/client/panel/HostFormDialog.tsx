@@ -1,6 +1,6 @@
 /**
- * Never prefill passwords or passphrases. The browser receives a key path only
- * for managed-key matching; passphrases resolve on the Host.
+ * Never prefill passwords, passphrases, or private keys. The browser receives
+ * only key metadata for managed-key matching; secret material resolves on the Host.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
@@ -52,7 +52,7 @@ function blankOf(editing: SshPanelHostSummary | null | undefined): FormState {
     user: editing?.user ?? '',
     authKind: editing?.auth ?? 'key',
     keyPath: editing?.keyPath ?? '',
-    managedKeyId: '',
+    managedKeyId: editing?.managedKeyId ?? '',
     passphrase: '',
     password: '',
     agentPath: '',
@@ -90,9 +90,10 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
       if (cancelled) return
       setKeys(list)
       setForm(previous => {
-        if (keySelectionTouched.current || previous.authKind !== 'key' || previous.managedKeyId !== '' || previous.keyPath === '') return previous
+        if (keySelectionTouched.current || previous.authKind !== 'key' || previous.managedKeyId !== '') return previous
+        if (previous.keyPath === '') return previous
         const match = list.find(key => key.path === previous.keyPath)
-        return match === undefined ? previous : { ...previous, managedKeyId: match.id, keyPath: match.path }
+        return match === undefined ? previous : { ...previous, managedKeyId: match.id, keyPath: match.path ?? previous.keyPath }
       })
     }, cause => {
       if (!cancelled) setKeysError(errorMessage(cause))
@@ -110,7 +111,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
     setForm(previous => ({
       ...previous,
       managedKeyId: selected?.id ?? '',
-      keyPath: selected?.path ?? previous.keyPath,
+      keyPath: selected?.path ?? '',
       passphrase: '',
     }))
   }
@@ -235,7 +236,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
                 onChange={event => { chooseManagedKey(event.target.value) }}
               >
                 <option value="">{tt('form.key.custom')}</option>
-                {(keys ?? []).map(key => <option key={key.id} value={key.id}>{key.name} — {key.path}</option>)}
+                {(keys ?? []).map(key => <option key={key.id} value={key.id}>{key.name} — {key.source === 'path' ? key.path : tt('keys.imported')}</option>)}
               </select>
               <span className={css.hint}>
                 {keysError !== null

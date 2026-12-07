@@ -22,6 +22,10 @@ export interface SshHostEntry {
     passphrase?: string
 
     password?: string
+    /** Imported private-key body; runtime-only and never persisted in plaintext. */
+    privateKey?: string
+    /** Managed record selected by the user; retained for panel matching after its material is copied. */
+    managedKeyId?: string
     /** Agent socket path, `pageant`, or undefined for SSH_AUTH_SOCK then the Windows OpenSSH pipe. */
     agentPath?: string
   }
@@ -73,14 +77,19 @@ export interface SshHostSummary {
 export interface SshPanelHostSummary extends SshHostSummary {
   /** Private-key path; never exposed through agent or service summaries. */
   keyPath?: string
+  /** Managed key selected for this host; never exposed through agent or service summaries. */
+  managedKeyId?: string
 }
 
 
 export interface SshKeyEntry {
   id: string
   name: string
-  /** Absolute local path; key contents are never copied or read. */
-  path: string
+  source: 'path' | 'inline'
+  /** Absolute local path for path-backed keys. */
+  path?: string
+  /** Imported private-key body; runtime-only and never persisted in plaintext. */
+  privateKey?: string
   passphrase?: string
   note?: string
   createdAt: number
@@ -91,7 +100,9 @@ export interface SshKeyEntry {
 export interface SshKeySummary {
   id: string
   name: string
-  path: string
+  source: 'path' | 'inline'
+  path?: string
+  hasPrivateKey: boolean
   hasPassphrase: boolean
   note?: string
   /** Whether the local path exists, checked with stat only. */
@@ -105,7 +116,10 @@ export interface SshKeySummary {
 /** Null passphrase explicitly clears it on update. */
 export interface SshKeyPayload {
   name?: string
+  source?: 'path' | 'inline'
   path?: string
+  /** Omission preserves an imported key while editing; null clears it. */
+  privateKey?: string | null
   passphrase?: string | null
   /** Empty string clears the note; omission preserves it. */
   note?: string

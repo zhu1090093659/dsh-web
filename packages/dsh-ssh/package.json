@@ -51,6 +51,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.20.0-alpha.3",
+    "@napi-rs/keyring": "2.1.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "ssh2": "^1.17.0",

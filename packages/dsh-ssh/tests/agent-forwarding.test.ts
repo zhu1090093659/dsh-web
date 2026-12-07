@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { SshEngine } from '../src/engine.ts'
 import { HostStore } from '../src/store.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
 import type { HostPayload } from '../src/protocol.ts'
 import { TEST_PASSWORD, TEST_USER, TestSshServer } from './helpers/ssh-server.ts'
 
@@ -30,7 +31,7 @@ function addHost(alias: string, overrides: Partial<HostPayload> = {}): void {
 
 beforeAll(async () => {
   server = await TestSshServer.start()
-  store = new HostStore(join(mkdtempSync(join(tmpdir(), 'dsh-ssh-agent-store-')), 'hosts.json'))
+  store = new HostStore(join(mkdtempSync(join(tmpdir(), 'dsh-ssh-agent-store-')), 'hosts.json'), undefined, createTestSecretVault())
   engine = new SshEngine(store, { idleTimeoutMs: 60_000, connectTimeoutMs: 5_000, defaultExecTimeoutMs: 5_000 })
   agentDir = mkdtempSync(join(tmpdir(), 'dsh-ssh-agent-endpoint-'))
   fakeAgentPath = join(agentDir, 'forward-agent.sock')

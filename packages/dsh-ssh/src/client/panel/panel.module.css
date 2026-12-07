@@ -609,6 +609,11 @@
   opacity: 0.55;
 }
 
+.textarea {
+  min-height: 180px;
+  font-family: var(--dsw-font-mono, monospace);
+}
+
 .formRow {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

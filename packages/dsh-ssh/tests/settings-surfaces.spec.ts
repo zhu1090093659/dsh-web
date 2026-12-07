@@ -10,7 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
-import { Config, apply } from '../src/index.ts'
+import { Config, createApply } from '../src/index.ts'
+import { HostStore } from '../src/store.ts'
+import { createTestSecretVault, memorySecretKeyStore } from './helpers/secret-vault.ts'
+
+const apply = createApply(() => new HostStore(undefined, undefined, createTestSecretVault(memorySecretKeyStore())))
 
 /** Symbol protocol the loader uses to commit volatile values; this test stands in for the loader. */
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')

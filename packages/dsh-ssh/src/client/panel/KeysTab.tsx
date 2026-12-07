@@ -1,4 +1,4 @@
-/** Register local key paths without reading or copying private-key contents. */
+/** Register local key paths or import private-key bodies without ever echoing stored key material. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { SshKeyPayload, SshKeySummary } from '../../protocol.ts'
@@ -21,7 +21,9 @@ function KeyFormDialog(props: {
 }) {
   const { api, editing, onClose, onSaved, confirmAction } = props
   const [name, setName] = useState(editing?.name ?? '')
+  const [source, setSource] = useState<'path' | 'inline'>(editing?.source ?? 'path')
   const [path, setPath] = useState(editing?.path ?? '')
+  const [privateKey, setPrivateKey] = useState('')
   const [passphrase, setPassphrase] = useState('')
   const [clearPassphrase, setClearPassphrase] = useState(false)
   const [note, setNote] = useState(editing?.note ?? '')
@@ -35,8 +37,12 @@ function KeyFormDialog(props: {
   }, [onClose])
 
   const save = async (): Promise<void> => {
-    if (name.trim() === '' || path.trim() === '') {
+    if (name.trim() === '' || (source === 'path' && path.trim() === '')) {
       setError(tt('keys.required'))
+      return
+    }
+    if (source === 'inline' && editing === undefined && privateKey.trim() === '') {
+      setError(tt('keys.privateKeyRequired'))
       return
     }
     if (editing !== undefined && editing.usedBy.length > 0) {
@@ -48,7 +54,9 @@ function KeyFormDialog(props: {
     }
     const payload: SshKeyPayload = {
       name: name.trim(),
-      path: path.trim(),
+      source,
+      ...(source === 'path' ? { path: path.trim() } : {}),
+      ...(source === 'inline' && privateKey !== '' ? { privateKey } : {}),
       note,
       ...(passphrase !== '' ? { passphrase }
         : editing !== undefined && clearPassphrase ? { passphrase: null }
@@ -74,11 +82,41 @@ function KeyFormDialog(props: {
           <span className={css.fieldLabel}>{tt('keys.name')}</span>
           <input className={css.input} value={name} onChange={event => { setName(event.target.value) }} />
         </label>
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.keyPath')}</span>
-          <input className={css.input} value={path} onChange={event => { setPath(event.target.value) }} />
-          <span className={css.hint}>{tt('keys.pathHint')}</span>
-        </label>
+        <div className={css.field}>
+          <span className={css.fieldLabel}>{tt('keys.source')}</span>
+          <div className={css.radioRow}>
+            <label className={css.radioLabel}>
+              <input type="radio" name="dsh-ssh-key-source" checked={source === 'path'} onChange={() => { setSource('path') }} />
+              {tt('keys.source.path')}
+            </label>
+            <label className={css.radioLabel}>
+              <input type="radio" name="dsh-ssh-key-source" checked={source === 'inline'} onChange={() => { setSource('inline') }} />
+              {tt('keys.source.inline')}
+            </label>
+          </div>
+        </div>
+        {source === 'path' ? (
+          <label className={css.field}>
+            <span className={css.fieldLabel}>{tt('form.keyPath')}</span>
+            <input className={css.input} value={path} onChange={event => { setPath(event.target.value) }} />
+            <span className={css.hint}>{tt('keys.pathHint')}</span>
+          </label>
+        ) : (
+          <label className={css.field}>
+            <span className={css.fieldLabel}>{tt('keys.privateKey')}</span>
+            <textarea className={`${css.input} ${css.textarea}`} value={privateKey} spellCheck={false} onChange={event => { setPrivateKey(event.target.value) }} />
+            <input
+              type="file"
+              accept=".pem,.key,.txt,text/plain"
+              onChange={event => {
+                const file = event.target.files?.[0]
+                if (file === undefined) return
+                void file.text().then(setPrivateKey, cause => { setError(errorMessage(cause)) })
+              }}
+            />
+            <span className={css.hint}>{editing?.hasPrivateKey === true ? tt('keys.privateKeyStoredHint') : tt('keys.privateKeyHint')}</span>
+          </label>
+        )}
         <label className={css.field}>
           <span className={css.fieldLabel}>{tt('form.passphrase')}</span>
           <input className={css.input} type="password" value={passphrase} disabled={clearPassphrase} onChange={event => { setPassphrase(event.target.value) }} />
@@ -155,7 +193,7 @@ export function KeysTab({ api, confirmAction }: KeysTabProps) {
           <table className={css.table}>
             <thead><tr>
               <th>{tt('keys.col.name')}</th>
-              <th>{tt('form.keyPath')}</th>
+              <th>{tt('keys.col.source')}</th>
               <th>{tt('keys.col.status')}</th>
               <th>{tt('keys.col.usedBy')}</th>
               <th>{tt('hosts.col.description')}</th>
@@ -164,8 +202,8 @@ export function KeysTab({ api, confirmAction }: KeysTabProps) {
             <tbody>{keys.map(key => (
               <tr key={key.id}>
                 <td>{key.name}</td>
-                <td className={css.mono}>{key.path}</td>
-                <td><span className={css.badge} data-status={key.exists ? 'ok' : 'fail'}>{key.exists ? tt('keys.exists') : tt('keys.missing')}</span></td>
+                <td className={css.mono}>{key.source === 'path' ? key.path : tt('keys.imported')}</td>
+                <td><span className={css.badge} data-status={key.exists ? 'ok' : 'fail'}>{key.source === 'inline' ? tt('keys.imported') : key.exists ? tt('keys.exists') : tt('keys.missing')}</span></td>
                 <td>{key.usedBy.length === 0 ? tt('keys.unused') : tt('keys.usedBy', { count: key.usedBy.length, hosts: key.usedBy.join(', ') })}</td>
                 <td className={css.cellMuted}>{key.note ?? ''}</td>
                 <td><div className={css.actions}>

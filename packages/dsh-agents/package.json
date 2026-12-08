@@ -42,7 +42,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsdown",
+    "build": "tsgo -p tsconfig.build.json && tsdown",
     "watch": "tsdown --watch",
     "typecheck": "tsgo --noEmit",
     "test": "vitest run",

@@ -22,7 +22,9 @@ export const BROWSER_VIEW_STATE_PATH = '/api/dsh-browser-view/state'
 
 export const PROTOCOL_MISMATCH_CLOSE_CODE = 1002
 
-const browserViewWss = new WebSocketServer({ noServer: true })
+const BROWSER_VIEW_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
+
+const browserViewWss = new WebSocketServer({ noServer: true, maxPayload: BROWSER_VIEW_MAX_PAYLOAD_BYTES })
 
 export function sendError(sink: BrowserViewSink, code: string, message: string): void {
   const event: BrowserViewEvent = { v: 1, kind: 'error', code, message }
@@ -136,9 +138,10 @@ export function makeRoutes(deps: BrowserViewRoutesDeps): { routes: WebRoute[]; u
         let first = true
         const detach = backend.attach(sink)
         accepted.on('message', (data: WebSocket.RawData) => {
+          const isFirst = first
+          first = false
           const raw = data.toString()
-          void handleClientFrame(backend, sink, raw, first).then((next) => {
-            first = false
+          void handleClientFrame(backend, sink, raw, isFirst).then((next) => {
             if (next === 'close') {
               try {
                 accepted.close(PROTOCOL_MISMATCH_CLOSE_CODE)

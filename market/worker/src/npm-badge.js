@@ -80,7 +80,7 @@ export function rangeWindows(today) {
   const end = Date.parse(today + 'T00:00:00Z')
   let start = Date.parse(FAMILY_EPOCH + 'T00:00:00Z')
   const windows = []
-  while (start < end) {
+  while (start <= end) {
     const stop = Math.min(start + (RANGE_WINDOW_DAYS - 1) * DAY, end)
     windows.push([new Date(start).toISOString().slice(0, 10), new Date(stop).toISOString().slice(0, 10)])
     start = stop + DAY
@@ -120,7 +120,9 @@ async function githubReleasesTotal(env) {
   const now = Date.now()
   if (now - githubCache.at < GITHUB_TTL_MS) return githubCache.total
   const token = env && typeof env.GITHUB_TOKEN === 'string' ? env.GITHUB_TOKEN : ''
-  const headers = token ? { authorization: 'Bearer ' + token } : undefined
+  const headers = token
+    ? { authorization: 'Bearer ' + token, 'user-agent': 'dsh-market-worker' }
+    : { 'user-agent': 'dsh-market-worker' }
   let sum = 0
   let ok = false
   for (let page = 1; page <= 10; page++) {

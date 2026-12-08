@@ -58,12 +58,40 @@ async function decodeGzipLayer(reader, first) {
   return { reader: decoded, first: await decoded.read() }
 }
 
-// Identity headers: drop encoding and compressed length, and add no-transform.
+function isBinaryOrGzipDownload(response) {
+  const contentType = (response.headers.get('content-type') ?? '').trim()
+  if (/^application\/(?:(?:x-)?gzip|octet-stream)(?:\s*;|$)/i.test(contentType)) return true
+  const disposition = (response.headers.get('content-disposition') ?? '').trim()
+  return /^attachment(?:\s*;|$)/i.test(disposition)
+}
+
+async function readAtLeastTwoBytes(reader, firstChunk) {
+  let bytes = firstChunk instanceof Uint8Array ? firstChunk : new Uint8Array(firstChunk)
+  while (bytes.byteLength < GZIP_MAGIC.length) {
+    if (bytes.byteLength === 1 && bytes[0] !== GZIP_MAGIC[0]) break
+    const next = await reader.read()
+    if (next.done) break
+    const chunk = next.value instanceof Uint8Array ? next.value : new Uint8Array(next.value)
+    if (chunk.byteLength === 0) continue
+    const merged = new Uint8Array(bytes.byteLength + chunk.byteLength)
+    merged.set(bytes, 0)
+    merged.set(chunk, bytes.byteLength)
+    bytes = merged
+  }
+  return bytes
+}
+
+// Identity headers: drop encoding and compressed length, and append no-transform without erasing origin directives.
 function identityHeaders(source) {
   const headers = new Headers(source.headers)
   headers.delete(ENCODING_HEADER)
   headers.delete(LENGTH_HEADER)
-  headers.set('cache-control', 'no-transform')
+  const existing = (headers.get('cache-control') ?? '').trim()
+  if (existing === '') {
+    headers.set('cache-control', 'no-transform')
+  } else if (!/(?:^|,)\s*no-transform(?:\s*,|$)/i.test(existing)) {
+    headers.set('cache-control', `${existing}, no-transform`)
+  }
   return headers
 }
 
@@ -75,6 +103,11 @@ export async function normalizeWireEncoding(response) {
   const declared = (response.headers.get(ENCODING_HEADER) ?? '').trim().toLowerCase()
   // A coding this hop cannot decode, and a list of them, travel as they arrived.
   if (!NO_CODING.has(declared) && declared !== GZIP_CODING) return response
+  const skipMagicSniff = isBinaryOrGzipDownload(response)
+  const maxLayers = declared === GZIP_CODING
+    ? (skipMagicSniff ? 1 : MAX_GZIP_LAYERS)
+    : (skipMagicSniff ? 0 : MAX_GZIP_LAYERS)
+  if (maxLayers === 0) return response
 
   let reader = response.body.getReader()
   let first
@@ -90,9 +123,19 @@ export async function normalizeWireEncoding(response) {
   }
   if (first.done) return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers })
 
-  let bytes = first.value
+  let bytes
+  try {
+    bytes = await readAtLeastTwoBytes(reader, first.value)
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    console.warn(JSON.stringify({ relay: 'encoding-read-failed', message: error instanceof Error ? error.message : String(error) }))
+    return new Response('relay: the instance stream failed before its first byte', {
+      status: 502,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    })
+  }
   let layers = 0
-  while (layers < MAX_GZIP_LAYERS && startsWithGzip(bytes)) {
+  while (layers < maxLayers && startsWithGzip(bytes)) {
     let opened
     try {
       opened = await decodeGzipLayer(reader, bytes)
@@ -111,7 +154,16 @@ export async function normalizeWireEncoding(response) {
     if (opened.first.done) {
       return new Response(null, { status: response.status, statusText: response.statusText, headers: identityHeaders(response) })
     }
-    bytes = opened.first.value
+    try {
+      bytes = layers < maxLayers ? await readAtLeastTwoBytes(reader, opened.first.value) : opened.first.value
+    } catch (error) {
+      await reader.cancel().catch(() => {})
+      console.warn(JSON.stringify({ relay: 'encoding-decode-failed', message: error instanceof Error ? error.message : String(error) }))
+      return new Response('relay: the instance answered a body this hop could not decode', {
+        status: 502,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
   }
 
   // Nothing was compressed. Every header travels exactly as the origin sent it.

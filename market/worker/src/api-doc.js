@@ -27,7 +27,9 @@ th { background: #f9fafb; }
 
 <h2>端点</h2>
 <table>
-<thead>${rows}
+<thead><tr><th>方法</th><th>路径</th><th>说明</th><th>状态</th></tr></thead>
+<tbody>
+${rows}
 </tbody>
 </table>
 

@@ -200,7 +200,7 @@ export class BrowserViewService implements BrowserViewBackend {
   private displayedTabId: string | null = null
   private selectionPinned = false
   private opening: Promise<BrowserSession> | undefined
-  private openingTab: Promise<BrowserTabView> | undefined
+  private readonly openingTabs = new Map<string, Promise<BrowserTabView>>()
   private lastError: string | undefined
   private generation = 0
   private disposed = false
@@ -451,9 +451,14 @@ export class BrowserViewService implements BrowserViewBackend {
         this.bindings.delete(sessionId)
       }
     }
-    // Concurrent first calls share one tab instead of racing Target.createTarget.
-    this.openingTab ??= this.createBoundTab(sessionId).finally(() => { this.openingTab = undefined })
-    return await this.openingTab
+    // Concurrent first calls for the same session share one tab instead of racing Target.createTarget.
+    const openingKey = sessionId ?? '__default__'
+    let pending = this.openingTabs.get(openingKey)
+    if (pending === undefined) {
+      pending = this.createBoundTab(sessionId).finally(() => { this.openingTabs.delete(openingKey) })
+      this.openingTabs.set(openingKey, pending)
+    }
+    return await pending
   }
 
   private async createBoundTab(sessionId: string | undefined): Promise<BrowserTabView> {
@@ -626,14 +631,16 @@ export class BrowserViewService implements BrowserViewBackend {
     const tab = await this.tabFor(sessionId, tabId)
     const tabs = await this.requireTabs()
     const entries = tabs.consoleEntries(tab.id)
-    return { tabId: tab.id, entries: entries.slice(Math.max(0, entries.length - limit)) }
+    const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 100
+    return { tabId: tab.id, entries: entries.slice(Math.max(0, entries.length - safeLimit)) }
   }
 
   async network(sessionId: string | undefined, limit = 100, tabId?: string): Promise<{ tabId: string; entries: BrowserNetworkEntry[] }> {
     const tab = await this.tabFor(sessionId, tabId)
     const tabs = await this.requireTabs()
     const entries = tabs.networkEntries(tab.id)
-    return { tabId: tab.id, entries: entries.slice(Math.max(0, entries.length - limit)) }
+    const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 100
+    return { tabId: tab.id, entries: entries.slice(Math.max(0, entries.length - safeLimit)) }
   }
 
   async listTabs(): Promise<{ tabs: BrowserTabView[]; activeTabId: string | null }> {

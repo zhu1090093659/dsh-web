@@ -109,6 +109,7 @@ async function readIncoming(data) {
 }
 
 function decodeChunk(bytes) {
+  if (bytes.byteLength < 5) return null
   return { kind: bytes[0], id: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1), payload: bytes.subarray(5) }
 }
 
@@ -310,9 +311,16 @@ export class RelayBridge {
         this.sendControl(connector, { t: 'close', id, reason: 'client-cancelled' })
       },
     }, STREAM_QUEUING)
-    const headers = new Headers(result.headers)
-    headers.set(RELAY_TRANSPORT_HEADER, 'bridge')
-    return new Response(stream, { status: result.status, statusText: result.statusText, headers })
+    try {
+      const headers = new Headers(result.headers)
+      headers.set(RELAY_TRANSPORT_HEADER, 'bridge')
+      return new Response(stream, { status: result.status, statusText: result.statusText, headers })
+    } catch {
+      this.http.delete(id)
+      this.clearStallWatch(entry)
+      this.sendControl(connector, { t: 'close', id, reason: 'invalid-response' })
+      return new Response('relay bridge: invalid upstream response', { status: 502, headers: NO_STORE })
+    }
   }
 
   async pumpRequestBody(body, connector, id) {
@@ -492,17 +500,19 @@ export class RelayBridge {
       this.onControl(connector, raw)
       return
     }
-    const { kind, id, payload } = decodeChunk(raw)
+    const decoded = decodeChunk(raw)
+    if (decoded === null) return
+    const { kind, id, payload } = decoded
     if (kind === HTTP_BODY) {
       const entry = this.http.get(id)
-      if (entry === undefined) return
+      if (entry === undefined || entry.connector !== connector) return
       entry.chunks += 1
       entry.bytes += payload.byteLength
       this.pushPayload(id, entry, payload)
       return
     }
     const peer = this.sockets.get(id)
-    if (peer === undefined) return
+    if (peer === undefined || peer.connector !== connector) return
     if (kind === WS_TEXT) peer.socket.send(new TextDecoder().decode(payload))
     else peer.socket.send(payload)
   }
@@ -515,14 +525,19 @@ export class RelayBridge {
       console.warn(JSON.stringify({ relay: 'unparsable-control', bytes: raw.length }))
       return
     }
+    if (frame === null || typeof frame !== 'object' || Array.isArray(frame)) {
+      console.warn(JSON.stringify({ relay: 'unparsable-control', bytes: raw.length }))
+      return
+    }
     const id = typeof frame.id === 'number' ? frame.id : -1
     switch (frame.t) {
       case 'res': {
         const entry = this.http.get(id)
-        if (entry === undefined) return
+        if (entry === undefined || entry.connector !== connector) return
+        const status = Number.isInteger(frame.status) && frame.status >= 200 && frame.status <= 599 ? frame.status : 502
         entry.head({
           ok: true,
-          status: typeof frame.status === 'number' ? frame.status : 502,
+          status,
           statusText: typeof frame.statusText === 'string' ? frame.statusText : '',
           headers: responseHeaders(frame.headers),
         })
@@ -530,7 +545,7 @@ export class RelayBridge {
       }
       case 'fin': {
         const entry = this.http.get(id)
-        if (entry === undefined) return
+        if (entry === undefined || entry.connector !== connector) return
         this.http.delete(id)
         this.clearStallWatch(entry)
         console.log(JSON.stringify({ relay: 'bridge-done', id, chunks: entry.chunks, bytes: entry.bytes, dropped: entry.dropped }))
@@ -546,28 +561,41 @@ export class RelayBridge {
       case 'fail': {
         const entry = this.http.get(id)
         if (entry !== undefined) {
+          if (entry.connector !== connector) return
           this.http.delete(id)
           this.clearStallWatch(entry)
           // The connector could not reach its upstream, so what the phone reads
           // is that the instance is offline -- and that it may retry, because
           // the same request works once the host is back.
           entry.head({ ok: false, code: 'instance-offline', message: String(frame.message ?? 'unknown') })
-          if (entry.controller !== null) entry.controller.error(new Error(String(frame.message ?? 'connector-failed')))
+          if (entry.controller !== null) {
+            try {
+              entry.controller.error(new Error(String(frame.message ?? 'connector-failed')))
+            } catch {
+              // Already closed or errored.
+            }
+          }
           return
         }
-        this.verdicts.get(id)?.resolve(false)
+        const verdict = this.verdicts.get(id)
+        if (verdict !== undefined && verdict.connector === connector) verdict.resolve(false)
         return
       }
-      case 'ws-accept':
-        this.verdicts.get(id)?.resolve(true)
+      case 'ws-accept': {
+        const verdict = this.verdicts.get(id)
+        if (verdict !== undefined && verdict.connector === connector) verdict.resolve(true)
         return
-      case 'ws-fail':
+      }
+      case 'ws-fail': {
+        const verdict = this.verdicts.get(id)
+        if (verdict === undefined || verdict.connector !== connector) return
         console.warn(JSON.stringify({ relay: 'bridge-ws-refused', id, message: String(frame.message ?? 'unknown') }))
-        this.verdicts.get(id)?.resolve(false)
+        verdict.resolve(false)
         return
+      }
       case 'ws-close': {
         const peer = this.sockets.get(id)
-        if (peer === undefined) return
+        if (peer === undefined || peer.connector !== connector) return
         this.sockets.delete(id)
         try {
           peer.socket.close(typeof frame.code === 'number' ? frame.code : 1000, String(frame.reason ?? ''))
@@ -579,6 +607,7 @@ export class RelayBridge {
       case 'close': {
         const peer = this.sockets.get(id)
         if (peer !== undefined) {
+          if (peer.connector !== connector) return
           this.sockets.delete(id)
           try {
             peer.socket.close(1000, String(frame.reason ?? 'connector-cancelled'))
@@ -588,8 +617,18 @@ export class RelayBridge {
           return
         }
         const entry = this.http.get(id)
-        if (entry !== undefined) this.clearStallWatch(entry)
+        if (entry === undefined || entry.connector !== connector) return
         this.http.delete(id)
+        this.clearStallWatch(entry)
+        const reason = String(frame.reason ?? 'connector-cancelled')
+        entry.head({ ok: false, code: 'instance-offline', message: reason })
+        if (entry.controller !== null) {
+          try {
+            entry.controller.error(new Error(reason))
+          } catch {
+            // Already closed or errored.
+          }
+        }
         return
       }
       default:

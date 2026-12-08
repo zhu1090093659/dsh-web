@@ -323,12 +323,19 @@ export class TabManager {
     const record = this.requireRecord(tabId)
     record.loading = true
     this.onTabsChanged?.()
-    const settled = waitForLoad(this.transport, record.sessionId)
-    await this.transport.send('Page.navigate', { url }, record.sessionId)
-    await settled
-    await this.refreshDocumentInfo(record)
-    this.onTabsChanged?.()
-    return this.view(record)
+    const load = waitForLoad(this.transport, record.sessionId)
+    try {
+      await this.transport.send('Page.navigate', { url }, record.sessionId)
+      await load.promise
+      await this.refreshDocumentInfo(record)
+      return this.view(record)
+    } catch (error) {
+      load.cancel()
+      record.loading = false
+      throw error
+    } finally {
+      this.onTabsChanged?.()
+    }
   }
 
   bindSession(tabId: string, sessionId: string | undefined): void {
@@ -360,13 +367,18 @@ export class TabManager {
     const record = this.requireRecord(tabId)
     if (record.screencastRunning) return
     record.screencastRunning = true
-    await this.transport.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: this.jpegQuality,
-      maxWidth: this.viewport.width,
-      maxHeight: this.viewport.height,
-      everyNthFrame: 1,
-    }, record.sessionId)
+    try {
+      await this.transport.send('Page.startScreencast', {
+        format: 'jpeg',
+        quality: this.jpegQuality,
+        maxWidth: this.viewport.width,
+        maxHeight: this.viewport.height,
+        everyNthFrame: 1,
+      }, record.sessionId)
+    } catch (error) {
+      record.screencastRunning = false
+      throw error
+    }
   }
 
   async stopScreencast(tabId: string): Promise<void> {
@@ -661,16 +673,22 @@ export class TabManager {
   }
 }
 
-function waitForLoad(transport: CdpTransport, sessionId: string): Promise<void> {
-  return new Promise<void>((resolve) => {
+function waitForLoad(transport: CdpTransport, sessionId: string): { promise: Promise<void>; cancel: () => void } {
+  let cancel = (): void => {}
+  const promise = new Promise<void>((resolve) => {
+    let settled = false
     const done = (): void => {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       unsubscribe()
       resolve()
     }
+    cancel = done
     const unsubscribe = transport.on('Page.loadEventFired', (_params, eventSession) => {
       if (eventSession === sessionId) done()
     })
     const timer = setTimeout(done, 10_000)
   })
+  return { promise, cancel }
 }

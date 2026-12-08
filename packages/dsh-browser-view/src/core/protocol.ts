@@ -12,8 +12,6 @@ export const DEFAULT_JPEG_QUALITY = 70
 
 export const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const
 
-export const IDLE_TAB_TTL_MS = 10 * 60_000
-
 export const SNAPSHOT_NODE_LIMIT = 4000
 
 export const EVENT_RING_SIZE = 500

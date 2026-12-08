@@ -1,7 +1,8 @@
 
 import { createHash } from 'node:crypto'
 import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, sep } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { withIdentityEncoding } from '../http.ts'
 
 export const MARKET_ORIGIN = 'https://dsh-market.com'
@@ -89,7 +90,7 @@ const SAFE_REL_RE = /^[A-Za-z0-9._][A-Za-z0-9._\-/]{0,199}$/
 export function isSafeRel(rel: string): boolean {
   if (typeof rel !== 'string' || !SAFE_REL_RE.test(rel)) return false
   if (rel.includes('..') || rel.includes('//') || rel.startsWith('/') || rel.endsWith('/')) return false
-  return true
+  return !rel.split('/').some((seg) => seg === '.' || seg === '')
 }
 
 export function assetBase(kind: MarketKind, id: string): string {
@@ -343,15 +344,42 @@ export async function installAsset(
   )
   try {
     mkdirSync(tmp, { recursive: true })
+    const hashList: string[] = Array.from({ length: plan.length }, () => '')
+    const createdDirs = new Set<string>()
+    const concurrency = Math.min(12, Math.max(1, plan.length))
+    let nextIndex = 0
+    let failed = false
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (failed) return
+        const index = nextIndex
+        nextIndex += 1
+        if (index >= plan.length) return
+        const entry = plan[index]!
+        try {
+          const res = await fetchAsset(entry.url, fetchImpl, 'download', entry.url, fetchTimeoutMs, retries, retryDelayMs)
+          const buf = await readBodyLimited(res, fileMaxBytes, 'download', entry.url, fetchTimeoutMs)
+          const segments = entry.rel.split('/')
+          const target = join(tmp, ...segments)
+          if (segments.length > 1) {
+            const dirPath = join(tmp, ...segments.slice(0, -1))
+            if (!createdDirs.has(dirPath)) {
+              await mkdir(dirPath, { recursive: true })
+              createdDirs.add(dirPath)
+            }
+          }
+          await writeFile(target, buf)
+          hashList[index] = createHash('sha256').update(buf).digest('hex')
+        } catch (err) {
+          failed = true
+          throw err
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: concurrency }, () => worker()))
     const hashes: Record<string, string> = {}
-    for (const entry of plan) {
-      const res = await fetchAsset(entry.url, fetchImpl, 'download', entry.url, fetchTimeoutMs, retries, retryDelayMs)
-      const buf = await readBodyLimited(res, fileMaxBytes, 'download', entry.url, fetchTimeoutMs)
-      const target = join(tmp, ...entry.rel.split('/'))
-      const guard = entry.rel.split('/').slice(0, -1).join(sep)
-      if (guard) mkdirSync(join(tmp, guard), { recursive: true })
-      writeFileSync(target, buf)
-      hashes[entry.rel] = createHash('sha256').update(buf).digest('hex')
+    for (let i = 0; i < plan.length; i += 1) {
+      hashes[plan[i]!.rel] = hashList[i]!
     }
     const provenance: InstallProvenance = {
       version: 1,
@@ -369,9 +397,8 @@ export async function installAsset(
     try {
       renameSync(tmp, dest)
     } catch {
-      // Brief fallback retry for Windows filesystem handle release
-      const start = Date.now()
-      while (Date.now() - start < 50) {  }
+      // Yield the event loop briefly for Windows handle release instead of busy-spinning.
+      await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
       renameSync(tmp, dest)
     }
   } catch (err) {

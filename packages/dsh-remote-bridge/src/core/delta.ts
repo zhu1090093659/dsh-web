@@ -33,7 +33,7 @@ export interface DeltaLimits {
 export class DeltaWindow<T extends DeltaRow> {
   readonly #maxRows: number
   readonly #secret = randomBytes(8).toString('hex')
-  readonly #sent = new Map<string, string>()
+  #sent = new Map<string, string>()
   #revision = 0
   #token: string | undefined
 
@@ -43,9 +43,10 @@ export class DeltaWindow<T extends DeltaRow> {
 
   answer(rows: readonly T[], since: string | undefined): DeltaAnswer<T> {
     const current = new Map<string, string>()
-    for (const row of rows) current.set(row.id, JSON.stringify(row))
-    // Do not retain oversized sets; answer a reset instead of pinning unbounded host state.
-    if (current.size > this.#maxRows) return this.#forget(rows)
+    for (const row of rows) {
+      if (!current.has(row.id) && current.size >= this.#maxRows) return this.#forget(rows)
+      current.set(row.id, JSON.stringify(row))
+    }
     // Accept only tokens issued by this window; any other base must reset.
     if (since === undefined || this.#token === undefined || since !== this.#token) {
       return this.#reset(rows, current)
@@ -55,14 +56,12 @@ export class DeltaWindow<T extends DeltaRow> {
     const removed: string[] = []
     for (const id of this.#sent.keys()) if (!current.has(id)) removed.push(id)
     if (changed.length > DELTA_CHANGED_RATIO * rows.length) return this.#reset(rows, current)
-    this.#sent.clear()
-    for (const [id, body] of current) this.#sent.set(id, body)
+    this.#sent = current
     return { mode: 'delta', token: this.#nextToken(), changed, removed }
   }
 
   #reset(rows: readonly T[], current: Map<string, string>): DeltaAnswer<T> {
-    this.#sent.clear()
-    for (const [id, body] of current) this.#sent.set(id, body)
+    this.#sent = current
     return { mode: 'reset', token: this.#nextToken(), rows }
   }
 

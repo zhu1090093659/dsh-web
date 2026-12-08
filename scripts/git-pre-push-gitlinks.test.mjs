@@ -6,9 +6,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const GUARD = join(import.meta.dirname, 'git-pre-push-gitlinks.sh')
@@ -69,8 +69,25 @@ function fixture({ push }) {
   return { root, inner, sha }
 }
 
+function resolveBash() {
+  if (process.platform === 'win32') {
+    const whereGit = spawnSync('where', ['git'], { encoding: 'utf8' })
+    const gitPath = (whereGit.stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean)
+    if (gitPath) {
+      const gitRoot = dirname(dirname(gitPath))
+      for (const rel of ['usr\\bin\\bash.exe', 'bin\\bash.exe']) {
+        const candidate = join(gitRoot, rel)
+        if (existsSync(candidate)) return candidate
+      }
+    }
+  }
+  return 'bash'
+}
+
+const BASH = resolveBash()
+
 function runGuard(cwd) {
-  return spawnSync('bash', [slashy(GUARD), 'origin', 'https://github.com/zhu1090093659/dsh-web.git'], { cwd: slashy(cwd), encoding: 'utf8' })
+  return spawnSync(BASH, [slashy(GUARD), 'origin', 'https://github.com/zhu1090093659/dsh-web.git'], { cwd: slashy(cwd), encoding: 'utf8' })
 }
 
 test('blocks a push whose gitlink pins a commit the satellite remote does not have', () => {

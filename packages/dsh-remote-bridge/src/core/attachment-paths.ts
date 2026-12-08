@@ -148,9 +148,10 @@ export async function readAttachment(facts: AttachmentFacts): Promise<Attachment
   } catch {
     return { ok: false, code: CODE_ATTACHMENT_NOT_FOUND, msg: 'no file at ' + path }
   }
-  // Base64 adds one third, so reject files that cannot fit the frame cap before reading them.
-  if (size >= MAX_FRAME_BYTES) {
-    return { ok: false, code: FRAME_TOO_LARGE, msg: path + ' is ' + String(size) + ' bytes, past the ' + String(MAX_FRAME_BYTES) + ' byte frame' }
+  // Base64 expands every 3 bytes into 4 characters, so reject files whose encoded payload exceeds the frame cap.
+  const encodedBytes = Math.ceil(size / 3) * 4
+  if (encodedBytes >= MAX_FRAME_BYTES) {
+    return { ok: false, code: FRAME_TOO_LARGE, msg: path + ' is ' + String(size) + ' bytes (encodes to ' + String(encodedBytes) + '), past the ' + String(MAX_FRAME_BYTES) + ' byte frame' }
   }
   let bytes: Buffer
   try {

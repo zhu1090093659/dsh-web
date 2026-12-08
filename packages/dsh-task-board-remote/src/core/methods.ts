@@ -75,11 +75,13 @@ function invalid(msg: string): BoardMethodResult {
   return { ok: false, code: CODE_INVALID_ARGS, msg }
 }
 
+const SHARED_UTF8_ENCODER = new TextEncoder()
+
 // Refuse oversized bodies before the bridge drops the response frame.
 function carried(r: unknown): BoardMethodResult {
   let bytes: number
   try {
-    bytes = new TextEncoder().encode(JSON.stringify(r)).length
+    bytes = SHARED_UTF8_ENCODER.encode(JSON.stringify(r)).length
   } catch {
     return unavailable('the task board answered a body that cannot be serialized')
   }
@@ -185,16 +187,43 @@ async function applyAnswer(
   const action = payload.action
   if (!isRecord(action)) return invalid('board.apply requires an action object')
   if (board === undefined) return unavailable('the task board is not mounted on this host')
-  // Scope replay keys to the connection so two clients may mint the same request id.
+  // Scope replay keys to the connection and bind to action fingerprint so reusing a requestId with a different action is rejected.
+  let fingerprint: string
+  try {
+    fingerprint = JSON.stringify(action)
+  } catch {
+    return invalid('board.apply action must be JSON-serializable')
+  }
   const key = `${call.connectionId}\u0000${requestId}`
+  const existingFp = replayFingerprints.get(replay)?.get(key)
   const replayed = replay.get(key)
-  if (replayed !== undefined) return await replayed
+  if (replayed !== undefined) {
+    if (existingFp !== undefined && existingFp !== fingerprint) {
+      return invalid('requestId was already used for a different action')
+    }
+    return await replayed
+  }
+  let fpMap = replayFingerprints.get(replay)
+  if (fpMap === undefined) {
+    fpMap = new Map()
+    replayFingerprints.set(replay, fpMap)
+  }
+  fpMap.set(key, fingerprint)
+  if (fpMap.size > REPLAY_LIMIT) {
+    const oldest = fpMap.keys().next()
+    if (!oldest.done) fpMap.delete(oldest.value)
+  }
   const attempt = applyOnce(board, requestId, action)
   replay.set(key, attempt)
   const answer = await attempt
-  if (answer.ok !== true && answer.code === CODE_BOARD_UNAVAILABLE) replay.forget(key, attempt)
+  if (answer.ok !== true && answer.code === CODE_BOARD_UNAVAILABLE) {
+    replay.forget(key, attempt)
+    fpMap.delete(key)
+  }
   return answer
 }
+
+const replayFingerprints = new WeakMap<ReplayLog, Map<string, string>>()
 
 export function createBoardMethods(options: BoardMethodsOptions): Readonly<Record<string, BoardMethodHandler>> {
   const replay = new ReplayLog(REPLAY_LIMIT)

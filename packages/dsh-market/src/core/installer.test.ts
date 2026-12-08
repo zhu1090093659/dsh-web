@@ -312,7 +312,7 @@ describe('installAsset limits', () => {
 
   it('aborts a streaming file that crosses the cap without content-length', async () => {
     const home = tmpHome()
-    const body = new ReadableStream({
+    const makeStream = () => new ReadableStream({
       start(controller) {
         controller.enqueue(new Uint8Array(1024))
         controller.enqueue(new Uint8Array(1024))
@@ -322,7 +322,7 @@ describe('installAsset limits', () => {
     const fetchImpl = (async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith('/manifest/skins.json')) return new Response(JSON.stringify(manifest), { status: 200 })
-      return new Response(body, { status: 200 })
+      return new Response(makeStream(), { status: 200 })
     }) as typeof fetch
     await expect(installAsset('skin', 'whale-song', { dshHome: home, fetchImpl, fileMaxBytes: 1024 }))
       .rejects.toMatchObject({ code: 'download', message: expect.stringMatching(/exceeds/) })

@@ -46,13 +46,8 @@ function copyCommittedTree(dir) {
     [join(ROOT, 'market', 'src'), join(dir, 'market', 'src')],
     [join(ROOT, 'market', 'editor-picks.json'), join(dir, 'market', 'editor-picks.json')],
     [join(ROOT, 'market', 'dist'), join(dir, 'market', 'dist')],
-    // own repositories; the fixture mirrors the layout market-build reads at
-    [join(INPUTS, 'skins'), join(dir, '.market-inputs', 'skins')],
-    [join(INPUTS, 'pet'), join(dir, '.market-inputs', 'pet')],
-    // The community index is read as a single JSON file (community.json), so the
-    // gate never walks this directory — and a package manager cache left in it by
+    // The community index is read as a single JSON file (community.json); drop any local node_modules.
     [join(INPUTS, 'community'), join(dir, '.market-inputs', 'community'), { filter: (src) => basename(src) !== 'node_modules' }],
-    [join(INPUTS, 'presets'), join(dir, '.market-inputs', 'presets')],
     // Published packages the aggregate depends on. market-build resolves them
     // through the dependency tree; the fixture has no node_modules, so the
     // in-repo fallback paths are populated instead and the package's own
@@ -62,6 +57,14 @@ function copyCommittedTree(dir) {
     // cap from it to reject catalog assets the installer could not install.
     [join(ROOT, 'packages', 'dsh-market', 'src', 'core', 'installer.ts'), join(dir, 'packages', 'dsh-market', 'src', 'core', 'installer.ts')],
   ]
+  // Read-only fetched asset caches (~35k files) are linked as directory junctions/symlinks
+  // instead of byte-copied into tmpdir; .market-inputs itself stays a real directory so cases
+  // can write sibling *.sha pin files without touching the repo cache.
+  mkdirSync(join(dir, '.market-inputs'), { recursive: true })
+  const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir'
+  for (const kind of ['skins', 'pet', 'presets']) {
+    symlinkSync(join(INPUTS, kind), join(dir, '.market-inputs', kind), dirLinkType)
+  }
   // Format 1 plugin-market-index.json generator inlines for each entry.
   for (const entry of readdirSync(join(ROOT, 'packages'))) {
     const pkgJson = join(ROOT, 'packages', entry, 'package.json')

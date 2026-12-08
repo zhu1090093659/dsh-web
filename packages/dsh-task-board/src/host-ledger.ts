@@ -334,6 +334,7 @@ export class HostTaskLedger {
   private readonly requestCache = new Map<string, CachedRequest>()
   private readonly lockToken = crypto.randomUUID()
   private lockFd: number | undefined
+  private lockLost = false
   private lockHeartbeat: ReturnType<typeof setInterval> | undefined
   private readonly processProbe: LockProcessProbe
   private readonly warn: (message: string) => void
@@ -523,8 +524,8 @@ export class HostTaskLedger {
     try {
       const owner = JSON.parse(readFileSync(this.lockFile, 'utf8')) as { token?: unknown }
       if (owner.token !== this.lockToken) {
-        // Another start took the ledger over. Stop beating for a lock that is
-        // not ours and say so once: an operator needs to know two hosts met.
+        // Another start took the ledger over. Refuse future writes and stop renewing so two hosts cannot split-brain.
+        this.lockLost = true
         this.warn(`[task-board] lost the ledger lock to another owner; this instance stops renewing ${this.lockFile}`)
         this.stopLockHeartbeat()
         return
@@ -1452,9 +1453,13 @@ export class HostTaskLedger {
   }
 
   private commit(bumpRevision = true): void {
+    if (this.lockLost) {
+      throw new Error(`refusing to write ${this.file}: ledger lock was lost to another owner`)
+    }
+    const prevRevision = this.document.revision
     if (bumpRevision) this.document.revision += 1
     mkdirSync(dirname(this.file), { recursive: true })
-    const tmp = `${this.file}.tmp-${process.pid}`
+    const tmp = `${this.file}.tmp-${process.pid}-${crypto.randomUUID().slice(0, 8)}`
     let fd: number | undefined
     try {
       fd = openSync(tmp, 'w', 0o600)
@@ -1471,6 +1476,7 @@ export class HostTaskLedger {
         // Windows does not permit fsync on a directory handle; rename remains atomic.
       }
     } catch (error) {
+      this.document.revision = prevRevision
       if (fd !== undefined) closeSync(fd)
       try { unlinkSync(tmp) } catch { /* best-effort temporary cleanup */ }
       throw error

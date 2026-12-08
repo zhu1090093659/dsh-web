@@ -171,6 +171,9 @@ export function stripComments(source) {
  * @returns {{ hits: { line: number, text: string }[], fileExempt: boolean, allowedLines: number[] }}
  */
 export function scanCjk(source) {
+  if (!CJK_RE.test(source) && !source.includes(ALLOW_MARKER)) {
+    return { hits: [], fileExempt: false, allowedLines: [] }
+  }
   const { code, comments } = stripComments(source)
   const lines = code.split('\n')
   const rawLines = source.split('\n')

@@ -121,7 +121,7 @@ export function checkParentLink(
   const parent = lineage === undefined ? tasks.find(task => task.id === parentId) : lineage.byId.get(parentId)
   if (parent === undefined) return { ok: false, reason: 'unknown-parent' }
   if (parent.archivedAt !== undefined) return { ok: false, reason: 'archived-parent' }
-  if (descendantTasks(tasks, childId, SUBTASK_DEPTH_MAX, lineage).some(task => task.id === parentId)) return { ok: false, reason: 'cycle' }
+  if (descendantTasks(tasks, childId, Math.max(SUBTASK_DEPTH_MAX, maxSubtaskDepth, tasks.length), lineage).some(task => task.id === parentId)) return { ok: false, reason: 'cycle' }
   const depth = taskDepth(tasks, parentId, lineage) + 1 + subtreeHeight(tasks, childId, new Set<string>(), lineage)
   if (depth > maxSubtaskDepth) return { ok: false, reason: 'depth-exceeded' }
   return { ok: true }

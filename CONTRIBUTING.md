@@ -201,6 +201,7 @@ dsh-market.com。预设启用后运行在 DSH 宿主进程内，PR 描述需说�
 | [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md) | Host SDK pin、运行中服务保护、Git 守卫与注释细则 | 涉及环境/Git/注释细则时 |
 | [docs/plugins.md](docs/plugins.md) | 新插件入桶规范与脚手架 | 新增或改造插件时 |
 | [docs/development.md](docs/development.md) | 完整命令表、测试纪律、覆盖率与 PBT | 需要开发与测试细节时 |
+| [docs/engineering-invariants.md](docs/engineering-invariants.md) | 性能、安全边界、并发锁、资源上限与 PBT 工程规范 | 编写/审查运行时代码与修复 bug 时 |
 | [docs/i18n.md](docs/i18n.md) | 双语文档配对契约与插件页展示元数据 | 改 README 或 locale 时 |
 
 ## 发布

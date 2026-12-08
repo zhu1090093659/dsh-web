@@ -25,6 +25,7 @@ DeepSeek Harness Web GUI 插件 monorepo；每个插件是独立的 Cordis bundl
 | 架构全景 / 槽位 / 数据目录 | [docs/architecture.md](docs/architecture.md) | — |
 | 市场站 / Workshop / 卫星仓 | [docs/market-and-satellites.md](docs/market-and-satellites.md) | [dsh-web-community-plugin-developer](.agents/skills/dsh-web-community-plugin-developer/SKILL.md) |
 | 日常命令 / 测试纪律 / 覆盖率 / PBT | [docs/development.md](docs/development.md) | — |
+| 性能 / 安全 / 并发 / 资源上限 / PBT 工程规范 | [docs/engineering-invariants.md](docs/engineering-invariants.md) | — |
 | Host SDK pin / 运行中服务 / Git 钩子 / 注释细则 | [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md) | — |
 | 编写文档 / README 双语三件套 | [docs/AGENTS.md](docs/AGENTS.md)、[docs/i18n.md](docs/i18n.md) | [dsh-web-documentation](.agents/skills/dsh-web-documentation/SKILL.md) |
 | 代码审查 | — | [dsh-web-code-review](.agents/skills/dsh-web-code-review/SKILL.md) |

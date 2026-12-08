@@ -132,6 +132,9 @@ jobs:
       - name: Build aggregate bundle for shell tests
         run: pnpm --filter @linxin666/dsh-web-all build
 
+      - name: Build market bundle read by shared tests
+        run: pnpm --filter @linxin666/dsh-client-ui-market build
+
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
         run: node scripts/test-shard.mjs ${{ matrix.shard }} 4
 

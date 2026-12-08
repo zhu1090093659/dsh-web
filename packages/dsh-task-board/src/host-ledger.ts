@@ -1158,7 +1158,13 @@ export class HostTaskLedger {
     const before = this.document.tasks
     const [participant] = cascadeTargets(before, root.id)
     if (participant === undefined || participant.archivedAt !== undefined) return { runs: [], committed: false }
-    if (hasOpenExecution(participant) || (!rerun && participant.status === 'running')) return { runs: [], committed: false }
+    if (hasOpenExecution(participant)) return { runs: [], committed: false }
+    // The launch gate can reserve and start an external run, so a card already in the
+    // running column must be refused here instead of being handed to that gate again.
+    if (!rerun && participant.status === 'running') {
+      if (progress !== undefined) return { runs: [], committed: false }
+      throw new Error(`run-active: task ${participant.id} is already running; wait for it to settle or cancel it before running again`)
+    }
     // Consult the gate before touching the document so an external hand-off needs no rollback.
     const decision: TaskBoardLaunchDecision | undefined = this.launchGate?.(participant, { trigger })
     if (decision?.kind === 'refuse') {

@@ -689,6 +689,26 @@ describe('HostTaskLedger', () => {
     expect(ledger.state().tasks[0].status).toBe('todo')
   })
 
+  it('operator starting a card an external provider is already running hears run-active without asking the gate again', () => {
+    // Given a provider that hands the first run off externally and counts its gate calls
+    const ledger = new HostTaskLedger(tempRoot(), () => NOW)
+    ledger.applyRequest('create', { kind: 'create', id: 'task-a', input: { title: 'A', description: '', prompt: '' } })
+    let gateCalls = 0
+    ledger.setLaunchGate(() => {
+      gateCalls += 1
+      return { kind: 'external' }
+    })
+    ledger.applyRequest('run-1', { kind: 'run', taskId: 'task-a' })
+    expect(ledger.state().tasks[0].status).toBe('running')
+    expect(gateCalls).toBe(1)
+
+    // When the same card is started again
+    // Then the stable refusal is reported without letting the gate reserve another run
+    expect(() => ledger.applyRequest('run-2', { kind: 'run', taskId: 'task-a' })).toThrow('run-active:')
+    expect(ledger.state().tasks[0].status).toBe('running')
+    expect(gateCalls).toBe(1)
+  })
+
   it('operator recording a failed external outcome lands in the failed column', () => {
     // Given a card an outside agent could not finish
     const ledger = new HostTaskLedger(tempRoot(), () => NOW)
@@ -1200,4 +1220,3 @@ describe('HostTaskLedger label management', () => {
     expect(ledger.state().tasks.map(entry => entry.tags)).toEqual([undefined, undefined])
   })
 })
-

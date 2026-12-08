@@ -429,6 +429,12 @@ async function main() {
     process.exit(2)
   }
 
+  const attestationSecret = options.mode === 'attest' ? attestSecret() : ''
+  if (options.mode === 'attest' && attestationSecret === '') {
+    console.error('[market-verify-assets] no attestation secret: set MARKET_ATTEST_SECRET (CI) or put ASSET_ATTEST_SECRET in market/worker/.dev.vars (local); the route refuses an unauthenticated call and nothing about the assets would be verified')
+    process.exit(2)
+  }
+
   let targets
   try {
     targets = collectTargets(DIST_DIR, options.kinds)
@@ -443,12 +449,7 @@ async function main() {
 
   let results
   if (options.mode === 'attest') {
-    const secret = attestSecret()
-    if (!secret) {
-      console.error('[market-verify-assets] no attestation secret: set MARKET_ATTEST_SECRET (CI) or put ASSET_ATTEST_SECRET in market/worker/.dev.vars (local); the route refuses an unauthenticated call and nothing about the assets would be verified')
-      process.exit(2)
-    }
-    const attested = await attestTargets(options.origin, targets, { secret, distDir: DIST_DIR })
+    const attested = await attestTargets(options.origin, targets, { secret: attestationSecret, distDir: DIST_DIR })
     if (attested.error !== undefined) {
       console.error(`[market-verify-assets] ${attested.error}`)
       process.exit(1)

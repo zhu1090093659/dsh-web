@@ -170,19 +170,7 @@ function normalizeHandover(value: unknown): TaskHandover | undefined {
   return { ...bundle, bundledAt }
 }
 
-export function parseLedger(raw: string | null): TaskRecord[] {
-  if (raw === null) return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch (error) {
-    console.error('[dsh-task-board] persisted task ledger is not valid JSON; starting empty', error)
-    return []
-  }
-  if (!Array.isArray(parsed)) {
-    console.error('[dsh-task-board] persisted task ledger is not an array; starting empty')
-    return []
-  }
+export function parseLedgerRows(parsed: readonly unknown[]): TaskRecord[] {
   const tasks: TaskRecord[] = []
   for (const row of parsed) {
     if (!isTaskRecordShape(row)) {
@@ -223,6 +211,22 @@ export function parseLedger(raw: string | null): TaskRecord[] {
     tasks.push(task)
   }
   return tasks
+}
+
+export function parseLedger(raw: string | null): TaskRecord[] {
+  if (raw === null) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    console.error('[dsh-task-board] persisted task ledger is not valid JSON; starting empty', error)
+    return []
+  }
+  if (!Array.isArray(parsed)) {
+    console.error('[dsh-task-board] persisted task ledger is not an array; starting empty')
+    return []
+  }
+  return parseLedgerRows(parsed)
 }
 
 export class LocalStorageTaskStore implements TaskStore {

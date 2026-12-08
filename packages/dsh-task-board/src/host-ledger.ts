@@ -4,7 +4,7 @@ import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readd
 import { dirname, join } from 'node:path'
 import { dshHome } from './dsh-home.ts'
 import { isValidCron, isValidTimeZone, nextRunAtMs, resolveHostTimeZone } from './core/schedule.ts'
-import { isTaskRecord, parseLedger } from './core/store.ts'
+import { isTaskRecord, parseLedgerRows } from './core/store.ts'
 import { DEFAULT_SPEND_BUDGET_TOKENS, spendCapMessage, spendCapReached } from './core/spend-budget.ts'
 import { usedTokensToday } from './host-spend.ts'
 import { canMoveManually, hasOpenExecution, retainRecentExecutions, scheduleExhausted, scheduleRunBudget, settleExecution, settledStatus, startExecution, withSchedule, withStatus, type ExecutionOutcome, type ExecutionRecord, type ExecutionRework, type ExecutionSummary, type ScheduleMode, type ScheduleStopReason, type TaskRecord } from './core/tasks.ts'
@@ -165,6 +165,17 @@ const CIM_PROBE_TIMEOUT_MS = 8000
 
 let ownStartTime: number | undefined
 let ownStartTimeResolved = false
+let cachedLinuxBootTimeSec: number | undefined
+
+function linuxBootTimeSec(): number | undefined {
+  if (cachedLinuxBootTimeSec !== undefined) return cachedLinuxBootTimeSec
+  const bootMatch = /^btime\s+(\d+)/m.exec(readFileSync('/proc/stat', 'utf8'))
+  if (bootMatch === null) return undefined
+  const btime = Number(bootMatch[1])
+  if (!Number.isFinite(btime)) return undefined
+  cachedLinuxBootTimeSec = btime
+  return btime
+}
 
 function linuxStartTimeMs(pid: number): number | undefined {
   try {
@@ -173,10 +184,8 @@ function linuxStartTimeMs(pid: number): number | undefined {
     if (end === -1) return undefined
     const ticks = Number(stat.slice(end + 2).split(' ')[19])
     if (!Number.isFinite(ticks)) return undefined
-    const bootMatch = /^btime\s+(\d+)/m.exec(readFileSync('/proc/stat', 'utf8'))
-    if (bootMatch === null) return undefined
-    const btime = Number(bootMatch[1])
-    if (!Number.isFinite(btime)) return undefined
+    const btime = linuxBootTimeSec()
+    if (btime === undefined) return undefined
     return btime * 1000 + (ticks * 1000) / 100
   } catch {
     return undefined
@@ -236,7 +245,12 @@ function processStartTimeMs(pid: number): number | undefined {
 function ownProcessStartTimeMs(): number | undefined {
   if (!ownStartTimeResolved) {
     ownStartTimeResolved = true
-    ownStartTime = processStartTimeMs(process.pid)
+    // On Linux /proc/self/stat is sub-millisecond and exact. On Windows/macOS avoid spawning
+    // powershell/ps (~800ms) on every host boot; Date.now() - uptime*1000 stays within ~50ms of OS
+    // process creation and is stamped as 'legacy' (2000ms tolerance) for cross-process probes.
+    ownStartTime = process.platform === 'linux'
+      ? linuxStartTimeMs(process.pid)
+      : Math.round(Date.now() - process.uptime() * 1000)
   }
   return ownStartTime
 }
@@ -279,20 +293,37 @@ function mergeTask(a: TaskRecord, b: TaskRecord): TaskRecord {
 
 export function repairParentLinks(tasks: readonly TaskRecord[]): TaskRecord[] {
   const byId = new Map(tasks.map(task => [task.id, task]))
+  // 0 = visiting, 1 = acyclic chain reaching root/missing, 2 = reaches cycle
+  const state = new Map<string, number>()
+  const reachesCycle = (startId: string): boolean => {
+    const cached = state.get(startId)
+    if (cached !== undefined) return cached === 2
+    const path: string[] = []
+    let cur: string | undefined = startId
+    let cyclic = false
+    while (cur !== undefined) {
+      const s = state.get(cur)
+      if (s !== undefined) {
+        cyclic = s === 0 || s === 2
+        break
+      }
+      state.set(cur, 0)
+      path.push(cur)
+      const node = byId.get(cur)
+      cur = node?.parentId
+    }
+    const mark = cyclic ? 2 : 1
+    for (const id of path) state.set(id, mark)
+    return cyclic
+  }
   return tasks.map(task => {
     if (task.parentId === undefined) return task
-    const seen = new Set<string>([task.id])
-    let current: TaskRecord | undefined = byId.get(task.parentId)
-    let depth = 0
-    while (current !== undefined) {
-      if (seen.has(current.id) || (depth === 0 && current.archivedAt !== undefined && task.archivedAt === undefined)) {
-        return { ...task, parentId: undefined }
-      }
-      seen.add(current.id)
-      depth += 1
-      current = current.parentId === undefined ? undefined : byId.get(current.parentId)
+    const parent = byId.get(task.parentId)
+    if (parent === undefined) return { ...task, parentId: undefined }
+    if (parent.archivedAt !== undefined && task.archivedAt === undefined) {
+      return { ...task, parentId: undefined }
     }
-    return depth === 0 ? { ...task, parentId: undefined } : task
+    return reachesCycle(task.id) ? { ...task, parentId: undefined } : task
   })
 }
 
@@ -303,7 +334,7 @@ function parseHostTasks(values: readonly unknown[]): TaskRecord[] {
     const raw = value as Record<string, unknown>
     if (typeof raw.id === 'string') rawById.set(raw.id, raw)
   }
-  return repairParentLinks(parseLedger(JSON.stringify(values))).map(task => {
+  return repairParentLinks(parseLedgerRows(values)).map(task => {
     const rawSchedule = rawById.get(task.id)?.schedule
     if (typeof rawSchedule !== 'object' || rawSchedule === null) return task
     const schedule = rawSchedule as Record<string, unknown>
@@ -916,6 +947,7 @@ export class HostTaskLedger {
       case 'delete': {
         const task = this.document.tasks.find(task => task.id === action.taskId)
         if (task === undefined) throw new Error('task not found')
+        // External runners cancel and clean up remote state on delete, so only open host executions block removal.
         if (hasOpenExecution(task)) throw new Error('running task cannot be deleted')
         if (this.document.tasks.some(item => item.parentId === action.taskId)) {
           throw new Error('task has subtasks; detach or delete them first')
@@ -1123,7 +1155,7 @@ export class HostTaskLedger {
     const before = this.document.tasks
     const [participant] = cascadeTargets(before, root.id)
     if (participant === undefined || participant.archivedAt !== undefined) return { runs: [], committed: false }
-    if (hasOpenExecution(participant)) return { runs: [], committed: false }
+    if (hasOpenExecution(participant) || (!rerun && participant.status === 'running')) return { runs: [], committed: false }
     // Consult the gate before touching the document so an external hand-off needs no rollback.
     const decision: TaskBoardLaunchDecision | undefined = this.launchGate?.(participant, { trigger })
     if (decision?.kind === 'refuse') {
@@ -1513,7 +1545,7 @@ export class HostTaskLedger {
         // write are compared strictly. Other POSIX probes (ps) stay
         // second-granularity, so their records are compared with the bounded
         // legacy tolerance.
-        const probe = process.platform === 'linux' || process.platform === 'win32' ? 'exact' : 'legacy'
+        const probe = process.platform === 'linux' ? 'exact' : 'legacy'
         writeFileSync(fd, JSON.stringify({ pid: process.pid, token: this.lockToken, startedAt, probe }), { encoding: 'utf8' })
         fsyncSync(fd)
         try { chmodSync(this.lockFile, 0o600) } catch { }

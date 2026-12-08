@@ -404,6 +404,14 @@ export function prepareRuntime(options: PrepareRuntimeOptions = {}): RuntimeRead
       continue
     }
 
+    // Invalidate memoized labels for newly created paths under published so the inherited label is freshly read.
+    for (const cached of [...labels.keys()]) {
+      if (cached === published || cached.startsWith(published + '\\') || cached.startsWith(published + '/')) {
+        labels.delete(cached)
+      }
+    }
+    labels.delete(bashIn(published))
+
     // The freshly inherited image label is decisive; never return a tree that turned Low.
     const after = cacheSafe(published, readLabel)
     if (after !== 'medium-or-higher') {
@@ -423,7 +431,7 @@ export function prepareRuntime(options: PrepareRuntimeOptions = {}): RuntimeRead
   const reasons = diagnoses.map(entry => entry.message).join('; ')
   const sawLow = diagnoses.some(entry => entry.low)
   const packagedLabel = readLabel(bashPath(packageRoot))
-  if (sawLow && packagedLabel === 'low-or-untrusted') {
+  if (sawLow && packagedLabel !== 'medium-or-higher') {
     return {
       code: 'unsafe-integrity',
       message: 'every runtime cache root is unsafe to spawn from and the packaged payload is not proven clean: '

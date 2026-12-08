@@ -29,8 +29,6 @@ const HANDSHAKE_TIMEOUT_MS = 15_000
 
 export const TIMEOUT_EXIT_CODE = 124
 
-export const TEMP_ENV_KEYS = ['TMPDIR', 'TMP', 'TEMP'] as const
-
 /** Names include the owning pid and randomness so startup can distinguish orphans from live shell directories. */
 export const SHELL_TEMP_PREFIX = 'dsh-win-bash-'
 
@@ -208,6 +206,7 @@ export interface RunBudget {
 class StreamTail {
   private buffer = ''
   private offset = 0
+  private bytes = 0
   private overflowed = false
   private spilled = false
   private spill: string | undefined
@@ -246,19 +245,31 @@ class StreamTail {
     return this.offset
   }
 
-  drain(handle: SubprocessHandle, watchBytes: number): void {
+  drain(handle: SubprocessHandle, watchBytes: number): { appended: boolean; prevLen: number; trimmed: boolean } {
     const reader = this.label === 'stdout' ? handle.collected.stdout : handle.collected.stderr
-    if (reader === undefined) return
+    if (reader === undefined) return { appended: false, prevLen: this.buffer.length, trimmed: false }
     const read = reader.readFrom(this.offset)
     this.offset = read.nextOffset
     if (read.lossy) this.overflowed = true
     if (read.spillPath !== undefined) this.spill = read.spillPath
-    if (read.text === '') return
+    if (read.text === '') return { appended: false, prevLen: this.buffer.length, trimmed: false }
+    const prevLen = this.buffer.length
     this.buffer += read.text
-    while (byteLength(this.buffer) > watchBytes) {
+    this.bytes += byteLength(read.text)
+    let trimmed = false
+    while (this.bytes > watchBytes && this.buffer.length > 0) {
       this.overflowed = true
-      this.buffer = this.buffer.slice(Math.ceil(this.buffer.length / 4))
+      trimmed = true
+      let cut = Math.ceil(this.buffer.length / 4)
+      if (cut < this.buffer.length) {
+        const hi = this.buffer.charCodeAt(cut - 1)
+        const lo = this.buffer.charCodeAt(cut)
+        if (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) cut += 1
+      }
+      this.bytes -= byteLength(this.buffer.slice(0, cut))
+      this.buffer = this.buffer.slice(cut)
     }
+    return { appended: true, prevLen, trimmed }
   }
 }
 
@@ -277,6 +288,7 @@ export function tailBytes(text: string, budget: number): { text: string, truncat
 /** Agent objects key shells so their own disposal hooks release the process. */
 export class ShellRegistry {
   private readonly shells = new Map<object, LiveShell>()
+  private readonly queues = new WeakMap<object, Promise<void>>()
 
   constructor(
     private readonly subprocess: SubprocessRuntime,
@@ -299,6 +311,20 @@ export class ShellRegistry {
     command: string,
     budget: RunBudget,
   ): Promise<ShellResult> {
+    const previous = this.queues.get(owner) ?? Promise.resolve()
+    const current = previous.then(() => this.runSerialized(owner, runtime, cwd, command, budget))
+    const settled = current.then(() => undefined, () => undefined)
+    this.queues.set(owner, settled)
+    return await current
+  }
+
+  private async runSerialized(
+    owner: object,
+    runtime: { bash: string, bin: string },
+    cwd: string,
+    command: string,
+    budget: RunBudget,
+  ): Promise<ShellResult> {
     const shell = await this.ensure(owner, runtime, cwd, budget.signal)
     const marker = markerFor(randomUUID())
     const stdout = new StreamTail('stdout', shell.cursor.stdout)
@@ -306,6 +332,7 @@ export class ShellRegistry {
     shell.handle.stdin?.write(buildFrame(command, marker))
     const deadline = this.now() + budget.timeoutMs
     let sawBegin = false
+    let sawEnd = false
     // Advance both offsets on every return so the next call cannot reparse this frame.
     const resume = (): void => {
       shell.cursor.stdout = stdout.consumed()
@@ -322,9 +349,13 @@ export class ShellRegistry {
           + 'so shell state changed before this call was aborted is gone.',
         )
       }
-      const frame = readFrame(shell, stdout, stderr, marker, sawBegin)
-      // Preserve end-marker recognition after the watch window drops the begin marker.
-      sawBegin ||= frame.text.includes(marker.begin)
+      const frame = readFrame(shell, stdout, stderr, marker, sawBegin, sawEnd)
+      // Preserve end-marker recognition after the watch window drops the begin marker, and across split exit-code lines.
+      sawEnd = frame.sawEnd
+      if (!sawBegin && frame.appended) {
+        const beginStart = frame.trimmed ? 0 : Math.max(0, frame.prevLen - marker.begin.length)
+        sawBegin = frame.text.indexOf(marker.begin, beginStart) !== -1
+      }
       if (frame.outcome !== undefined) {
         const result = complete(frame.outcome, stdout, stderr, budget)
         resume()
@@ -415,7 +446,13 @@ export class ShellRegistry {
     }
     void handle.done.then(markExited, () => { shell.exited = true })
     this.shells.set(owner, shell)
-    await this.handshake(shell, signal)
+    try {
+      await this.handshake(shell, signal)
+    } catch (error) {
+      if (this.shells.get(owner) === shell) this.shells.delete(owner)
+      await terminate(shell, 'startup handshake failed')
+      throw error
+    }
     return shell
   }
 
@@ -435,8 +472,8 @@ export class ShellRegistry {
       if (signal?.aborted === true) {
         throw new ShellUnavailableError('aborted', 'The win_bash call was aborted while the persistent shell was starting.')
       }
-      stdout.drain(shell.handle, 256 * 1024)
-      const outcome = parseFrame(stdout.text(), marker, true)
+      const drained = stdout.drain(shell.handle, 256 * 1024)
+      const outcome = drained.appended ? parseFrame(stdout.text(), marker, true) : undefined
       if (outcome !== undefined) {
         if (outcome.exitCode !== 0 || !/^\d+(\.\d+)?/.test(outcome.stdout)) {
           throw new ShellUnavailableError(
@@ -476,6 +513,10 @@ export class ShellRegistry {
 interface FrameRead {
   readonly outcome: FrameOutcome | undefined
   readonly text: string
+  readonly appended: boolean
+  readonly prevLen: number
+  readonly trimmed: boolean
+  readonly sawEnd: boolean
 }
 
 /** Drain and parse together so a completed frame cannot remain for the next call to consume. */
@@ -485,13 +526,31 @@ function readFrame(
   stderr: StreamTail,
   marker: FrameMarker,
   sawBegin: boolean,
+  prevSawEnd: boolean,
 ): FrameRead {
-  stdout.drain(shell.handle, FRAME_WATCH_BYTES)
+  const drained = stdout.drain(shell.handle, FRAME_WATCH_BYTES)
   stderr.drain(shell.handle, FRAME_WATCH_BYTES)
   const text = stdout.text()
+  let sawEnd = prevSawEnd
+  let outcome: FrameOutcome | undefined
+  if (drained.appended) {
+    if (drained.trimmed) {
+      sawEnd = text.includes(marker.end)
+    } else if (!sawEnd) {
+      const endStart = Math.max(0, drained.prevLen - marker.end.length)
+      sawEnd = text.indexOf(marker.end, endStart) !== -1
+    }
+    if (sawEnd) {
+      outcome = parseFrame(text, marker, sawBegin)
+    }
+  }
   return {
-    outcome: text.includes(marker.end) ? parseFrame(text, marker, sawBegin) : undefined,
+    outcome,
     text,
+    appended: drained.appended,
+    prevLen: drained.prevLen,
+    trimmed: drained.trimmed,
+    sawEnd,
   }
 }
 

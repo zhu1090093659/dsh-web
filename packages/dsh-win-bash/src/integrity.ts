@@ -69,17 +69,6 @@ export function readMandatoryLabel(target: string, env: NodeJS.ProcessEnv = proc
   }
 }
 
-/** A new path inherits the label of its nearest existing ancestor. */
-export function nearestExistingAncestor(path: string): string {
-  let current = resolve(path)
-  for (;;) {
-    if (existsSync(current)) return current
-    const parent = dirname(current)
-    if (parent === current) return current
-    current = parent
-  }
-}
-
 export const MAX_ANCESTOR_DEPTH = 32
 
 /** Inspect the full chain because an inheritable Low ACE on any ancestor can reach existing children later. */

@@ -11,7 +11,7 @@ import type { JobRegistryLike } from './background.ts'
 import { BACKGROUND_STDERR_BYTES, BACKGROUND_STDOUT_BYTES, startBackgroundJob } from './background.ts'
 import type { WinBashConfig } from './config.ts'
 import { createRemoteWinBashRunner } from './environment.ts'
-import { shellArgv, shellEnvironment, shellTempDir, type ShellRegistry } from './shell.ts'
+import { removeShellTempDir, shellArgv, shellEnvironment, shellTempDir, type ShellRegistry } from './shell.ts'
 
 export const WIN_BASH_TOOL = 'win_bash'
 
@@ -323,19 +323,25 @@ export function buildWinBashTool(
           )
         }
         const temp = shellTempDir()
-        const jobId = startBackgroundJob({
-          subprocess: ctx.subprocess,
-          jobs: registry,
-          owner: agent.id,
-          script: command,
-          argv: shellArgv(runtime),
-          cwd,
-          env: shellEnvironment(runtime, temp),
-          temp,
-          label: args.command,
-          stdoutBytes: BACKGROUND_STDOUT_BYTES,
-          stderrBytes: BACKGROUND_STDERR_BYTES,
-        })
+        let jobId: string
+        try {
+          jobId = startBackgroundJob({
+            subprocess: ctx.subprocess,
+            jobs: registry,
+            owner: agent.id,
+            script: command,
+            argv: shellArgv(runtime),
+            cwd,
+            env: shellEnvironment(runtime, temp),
+            temp,
+            label: args.command,
+            stdoutBytes: BACKGROUND_STDOUT_BYTES,
+            stderrBytes: BACKGROUND_STDERR_BYTES,
+          })
+        } catch (error) {
+          await removeShellTempDir(temp)
+          throw error
+        }
         return { stdout: '', stderr: '', exitCode: 0, jobId }
       }
 

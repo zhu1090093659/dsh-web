@@ -239,9 +239,9 @@ git push origin main               # 分支保护允许管理员直推；非管�
 git add <修复文件...>
 git commit -m "fix(...): <改动摘要>"
 
-# 双语 notes（v0.2.6 起强制，中文默认 + English 折叠）：先跑脚本出草稿（两视图条目相同，
-# 均为原始提交主题），再由维护者（AI）逐条翻译——默认视图译成中文、English 折叠视图
-# 译成英文，存 docs/release-notes/vX.Y.Z.md（管线优先用该文件）
+# 双语 notes（v0.2.6 起强制，中文默认 + English 折叠）：脚本只生成提交清单，
+# 不是发布说明；按 docs/AGENTS.md 的发布说明规范改写为读者可感知的一句话，
+# 再写入 docs/release-notes/vX.Y.Z.md（管线优先用该文件）
 node scripts/release-notes.mjs "vX.Y.Z" > /tmp/notes-draft.md
 # 维护者翻译后写入 docs/release-notes/vX.Y.Z.md；对已发布版本用
 #   gh release edit "vX.Y.Z" --notes-file docs/release-notes/vX.Y.Z.md 校正
@@ -266,7 +266,7 @@ git checkout dev && git merge main && git push origin dev
 1. actionlint + pnpm install（frozen lockfile，checkout 用 fetch-depth: 0 取全量历史）；
 2. 全量 gate：typecheck / build / test / test:scripts / aggregate --check，并按变更范围执行 `market:check`；`runtime-deps:check` 是发布前的运行时依赖安全门禁；
 3. **版本一致性校验**：运行 `node scripts/verify-version.mjs X.Y.Z`，由 `scripts/lib/family-packages.mjs` 遍历 `packages/` 的全部家族包并逐一比对 tag 版本；数量以脚本输出为准，不手抄固定数字。该校验只看本仓 `packages/`，卫星仓的同版本由第 2 节各仓自己的 tag 校验与第 5 节复核覆盖；
-4. **生成 release notes**：优先使用已提交的 `docs/release-notes/$TAG.md`（v0.2.6 起维护者在发版提交中附带中文默认 + English 折叠的双语版，管线直接采用）；文件缺失时兜底跑 `node scripts/release-notes.mjs $TAG` 生成双视图草稿（把上一 tag 以来的**全部**常规提交——含合并进来的分支提交，不能只走 --first-parent，v0.1.15 曾因此漏掉整条 perf/refactor 分支——分组为新功能 / 修复 / 其他改动并链接 issue，中文默认视图与 English 折叠视图条目相同、均为原始提交主题）。发布前执行，失败即中止，不触碰 npm；
+4. **生成 release notes**：只采用已提交的 `docs/release-notes/$TAG.md`。文件缺失时先运行 `node scripts/release-notes.mjs $TAG` 得到提交清单（包含上一 tag 以来的全部常规提交，**含合并进来的分支提交**，不能只走 `--first-parent`，v0.1.15 曾因此漏掉整条 perf/refactor 分支），但该清单不是发布说明；必须按 [docs/AGENTS.md](../../../docs/AGENTS.md) 的发布说明规范改写为固定分组、一句一条的用户可感知变化，并提交后才能继续发布。发布前执行，失败即中止，不触碰 npm；
 5. `pnpm -r publish --no-git-checks --access public`（NPM_TOKEN 写入 ~/.npmrc，拓扑序发布，workspace:* 自动转真实版本；private 包由 pnpm 自动跳过——若某 private 包被聚合依赖引用，先解除引用或改为公开，否则全家桶安装 404），随后 `node scripts/verify-registry.mjs <tag版本>` 断言每个家族包的该版本都能从 registry 解析：pnpm 的逐包成功行不是信任边界，registry 传播会滞后数分钟（v0.3.18 实测约 10 分钟）甚至静默丢版本，而挂载冒烟的 auto 改写会用 workspace tarball 掩盖缺失的家族依赖；断言失败即中止，不进入 legacy 双发与 GitHub Release；
 6. 仅当仍处于迁移双发窗口、目标包已从 registry 验证可读且旧包该版本尚未占用时，运行 `node scripts/publish-legacy-aggregate.mjs <tag版本>` 发布旧聚合包 `@linxin666/dsh-web-ui-all`；脚本必须有窗口计数 / 跳过已发布版本的保护。窗口结束后不得继续发布旧包，改为执行一次 `npm deprecate @linxin666/dsh-web-ui-all "迁移到 @linxin666/dsh-web-all；详见该版本 Release notes"` 并核对 deprecation 元数据；
 7. `gh release create --notes-file` 创建 GitHub Release（notes 即第 4 步生成的内容）；Release 只保留 GitHub 自动源码归档，不附 npm tarball（与官方 DSH 一致，v0.2.4 起约定）。
@@ -320,9 +320,9 @@ git ls-remote --tags origin | grep "vX.Y.Z"         # tag 已在远端
   仍可用（管理员绕过），但功能改动仍须先经 `dev`。
 - **Release 更新说明必须中英双语、视图分离**（v0.2.6 起强制，用户约定）：默认视图为中文，
   English 折叠视图为英文，不再逐条 `EN / 中文` 混排。双语 notes 作为
-  `docs/release-notes/vX.Y.Z.md` 随发版提交入库，管线优先使用；漏提交时脚本草稿兜底
-  （两视图均为原始提交主题），但发布后必须立即用 `gh release edit` 校正为
-  「中文默认 + English 折叠」双语，不得保留未翻译条目。notes 正文不得出现裸的
+  `docs/release-notes/vX.Y.Z.md` 随发版提交入库，发布时必须采用按 [docs/AGENTS.md](../../../docs/AGENTS.md)
+  规范改写的版本；`scripts/release-notes.mjs` 输出只是提交清单，不能直接发布。发布后发现
+  说明需要纠正时，只有当前明确授权才用 `gh release edit` 更新。notes 正文不得出现裸的
   `@org` token（如 `@deepseek-ai`）：GitHub 会渲染成 mention 并把该账号列进
   release 页的 Contributors 框（v0.3.14 事故）；脚本渲染路径已自动加反引号转义，
   维护者手写条目也必须用反引号包裹（release 页面同理，发布后抽查

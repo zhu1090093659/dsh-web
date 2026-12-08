@@ -84,5 +84,6 @@ pnpm aggregate:check    # 聚合包 cordis.patch.yml 与依赖一致性
 - **零 emoji**：代码、注释、文档、UI 文案、脚本与 commit message 全仓禁止 emoji。
 - **市场 API 信任边界**：客户端自报头不是信任边界；匿名点赞保持 Turnstile 门控与单次 D1 batch 写入。
 - **注释与文档**：默认不写注释（仅保留非显而易见原因/不变量/边界/工具指令，细则见 [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md)）；一个事实只有一个家；插件 README 必须保持中英 + `README.i18n.yaml` 三件套同步。
+- **更新日志面向读者**：发布说明按固定分组写用户能感知的变化，一句一条；提交前缀、包名标签、文件路径、内部产物和实现过程不进入正文，升级与回退单独说明，中英同结构（细则见 [docs/AGENTS.md](docs/AGENTS.md)）。
 - **协作者域边界**：改动涉及 Wallpaper Engine / 渲染器域（位于 `dsh-skins` 的 `src/client/wallpaper.ts`、`src/we-player-source.ts` 及其测试）时，通知协作者 Aa728848（EDDYCRAZY-CC）。
 - **发布授权**：仅当用户当前明确要求发版时才允许发布；CI 修复、凭据就绪与加载技能均不构成授权。

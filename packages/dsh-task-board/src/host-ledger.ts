@@ -1536,6 +1536,61 @@ export class HostTaskLedger {
     this.warn(`[task-board] reclaimed the ledger lock of process ${pid}: its identity could not be probed and its heartbeat is ${seconds} old${kept ? `; the record was kept as ${orphan}` : ''}`)
   }
 
+  /** Serializes stale-lock removal behind a short-lived .reclaim file and rechecks observed bytes/mtime so a concurrent winner's fresh lock is never unlinked. */
+  private reclaimStaleLock(
+    expected: { kind: 'raw'; raw: string } | { kind: 'unreadable'; mtimeMs: number },
+    onRemove?: () => void,
+  ): boolean {
+    const reclaimFile = `${this.lockFile}.reclaim`
+    let reclaimFd: number | undefined
+    for (let retry = 0; retry < 2; retry += 1) {
+      try {
+        reclaimFd = openSync(reclaimFile, 'wx', 0o600)
+        break
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+        const age = (() => {
+          try { return this.now() - statSync(reclaimFile).mtimeMs } catch { return Number.POSITIVE_INFINITY }
+        })()
+        if (age < UNREADABLE_LOCK_GRACE_MS) return false
+        try { unlinkSync(reclaimFile) } catch (unlinkErr) {
+          if ((unlinkErr as NodeJS.ErrnoException).code !== 'ENOENT') return false
+        }
+      }
+    }
+    if (reclaimFd === undefined) return false
+    try {
+      if (expected.kind === 'raw') {
+        let currentRaw: string
+        try {
+          currentRaw = readFileSync(this.lockFile, 'utf8')
+        } catch (readErr) {
+          return (readErr as NodeJS.ErrnoException).code === 'ENOENT'
+        }
+        if (currentRaw !== expected.raw) return false
+      } else {
+        let currentMtime: number
+        try {
+          currentMtime = statSync(this.lockFile).mtimeMs
+        } catch (statErr) {
+          return (statErr as NodeJS.ErrnoException).code === 'ENOENT'
+        }
+        if (currentMtime !== expected.mtimeMs) return false
+      }
+      if (onRemove !== undefined) {
+        onRemove()
+        return true
+      }
+      try { unlinkSync(this.lockFile) } catch (unlinkError) {
+        if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError
+      }
+      return true
+    } finally {
+      closeSync(reclaimFd)
+      try { unlinkSync(reclaimFile) } catch { /* best-effort reclaim lock cleanup */ }
+    }
+  }
+
   private acquireLock(): number {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -1553,11 +1608,13 @@ export class HostTaskLedger {
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
         if (code !== 'EEXIST') throw error
+        let rawLock: string | undefined
         let pid: number | undefined
         let ownerStartedAt: number | undefined
         let ownerExact = false
         try {
-          const owner = JSON.parse(readFileSync(this.lockFile, 'utf8')) as { pid?: unknown; startedAt?: unknown; probe?: unknown }
+          rawLock = readFileSync(this.lockFile, 'utf8')
+          const owner = JSON.parse(rawLock) as { pid?: unknown; startedAt?: unknown; probe?: unknown }
           if (typeof owner.pid === 'number') pid = owner.pid
           if (typeof owner.startedAt === 'number') ownerStartedAt = owner.startedAt
           ownerExact = owner.probe === 'exact'
@@ -1567,17 +1624,18 @@ export class HostTaskLedger {
 // mid-write); once it is older than the grace window nothing can be
 // writing it, so the leftover is reclaimed instead of blocking every
 // later start until someone deletes it by hand.
-          const age = (() => {
-            try { return this.now() - statSync(this.lockFile).mtimeMs } catch { return Number.POSITIVE_INFINITY }
-          })()
+          let unreadableMtime: number | undefined
+          try { unreadableMtime = statSync(this.lockFile).mtimeMs } catch { unreadableMtime = undefined }
+          const age = unreadableMtime === undefined ? Number.POSITIVE_INFINITY : this.now() - unreadableMtime
           if (age < UNREADABLE_LOCK_GRACE_MS) {
             throw new Error(`task-board ledger lock is unreadable: ${this.lockFile}; if this is a leftover from an unclean shutdown and no other DSH host is running, remove it manually and retry`)
           }
-          try { unlinkSync(this.lockFile) } catch (unlinkError) {
-            if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError
+          if (unreadableMtime !== undefined) {
+            this.reclaimStaleLock({ kind: 'unreadable', mtimeMs: unreadableMtime })
           }
           continue
         }
+        let quarantineAge: number | undefined
         if (pid !== undefined && this.processProbe.isAlive(pid)) {
           const actualStartedAt = pid === process.pid ? ownProcessStartTimeMs() : this.processProbe.startTimeMs(pid)
           // A reused PID is exposed when the live process identity no longer
@@ -1615,10 +1673,16 @@ export class HostTaskLedger {
               : `; if this PID was reused after a crash and no other DSH host is running, remove ${this.lockFile} manually and retry`
             throw new Error(`task-board ledger is already owned by process ${pid}${hint}`, { cause: error })
           }
-          if (staleHeartbeat && !staleReuse) this.quarantineOrphanLock(pid, lockAge)
+          if (staleHeartbeat && !staleReuse) quarantineAge = lockAge
         }
-        try { unlinkSync(this.lockFile) } catch (unlinkError) {
-          if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') throw unlinkError
+        const reclaimed = this.reclaimStaleLock(
+          { kind: 'raw', raw: rawLock },
+          quarantineAge !== undefined && pid !== undefined
+            ? () => this.quarantineOrphanLock(pid, quarantineAge)
+            : undefined,
+        )
+        if (!reclaimed) {
+          throw new Error(`task-board ledger lock could not be acquired: ${this.lockFile}`, { cause: error })
         }
       }
     }

@@ -89,7 +89,7 @@ dsh plugin --profile web add link:<dsh-web>/packages/dsh-web-all
 > 会出现「宿主已挂载但 UI 不显示」的现象。此时用 `node scripts/link-profile.mjs` 把仓库构建产物
 > 链接进 `~/.dsh/profiles/node_modules/@linxin666/`，即可让全部子包走本地代码。
 >
-> 卫星包（`satellites/*`）只有在自己的检出里执行过 `pnpm install` 之后才可链接：随仓库提交的 `lib/` 不证明依赖可解析，链接一个未安装的检出会让宿主启动报 `ERR_MODULE_NOT_FOUND`（dsh-skins 缺 `jpeg-js`，dsh-pet 缺 `clsx`）。脚本只链接可加载的检出，未安装时链接聚合包解析到的已安装副本，插件照常工作；在该卫星仓库执行 `pnpm install` 后重跑脚本即可让本地检出生效。
+> 卫星包（`satellites/*`）只有在自己的检出里执行过 `pnpm install` 与 `pnpm build` 之后才可链接：仅有 `lib/` 不证明依赖可解析，链接一个未安装的检出会让宿主启动报 `ERR_MODULE_NOT_FOUND`（`dsh-skins` 缺 `jpeg-js`，`dsh-pet` 缺 `clsx`）。脚本只链接可加载的检出，未安装时链接聚合包解析到的已安装副本，插件照常工作；在该卫星仓库安装并构建后重跑脚本即可让本地检出生效。
 
 ## 第三方插件准入原则
 
@@ -109,7 +109,7 @@ dsh plugin --profile web add link:<dsh-web>/packages/dsh-web-all
 
 1. 在 [dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins) 仓根目录的 `community.json` 追加条目：`id` / `name` / `nameEn` / `author` / `repo`（https:// 仓库 URL）必填，`description` / `descriptionEn` / `npm` 可选；`category`（一级分类）与 `subcategory`（二级分类）可选，合法枚举见该仓 `scripts/community-index.cjs` 的 `CATEGORIES` 与 `SUBCATEGORIES`，且 `subcategory` 只在 `category` 已填时被接受——分类与二级分类一同驱动创意工坊的两级筛选；
 2. 在该仓运行 `pnpm community:check` 校验数据（CI 门禁同款校验）；
-3. 运行 `node scripts/market-build` 重新生成 `market/dist` 清单（`manifest/plugins.json` 与 Format 1 官方插件市场索引 `manifest/plugin-market-index.json` 均由 `community.json` 派生）并提交生成物（`market:check` 校验一致）。
+3. 推送 `dsh-community-plugins` 仓并在本仓更新 submodule gitlink 后，可本地运行 `pnpm market:fetch && pnpm market:build && pnpm market:check` 验证派生的 `manifest/plugins.json` 与 Format 1 官方插件市场索引 `manifest/plugin-market-index.json`（`market/dist` 为 git-ignored 产物，由 CI 部署时确定性重建，无需提交）。
 
 索引只收录链接、不搬代码，条目版权归原作者，由维护者审核合并。
 

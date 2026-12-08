@@ -47,6 +47,7 @@
 ## 发布检查门禁
 
 ```sh
+pnpm build
 pnpm sync-shared:check
 pnpm typecheck
 pnpm lint
@@ -59,9 +60,9 @@ pnpm docs:check
 pnpm i18n:check
 pnpm emoji:check
 pnpm market:fetch
+pnpm market:build
 pnpm market:check
 pnpm libs:check
-pnpm build
 node scripts/verify-version.mjs 0.4.23
 ```
 

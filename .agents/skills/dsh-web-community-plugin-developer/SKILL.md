@@ -33,8 +33,8 @@ pnpm build
 - dsh-web 以已发布 npm 包 `@linxin666/dsh-client-ui-community-plugins` 消费社区插件索引；索引条目的改动是向 dsh-community-plugins 提 PR，不是向 dsh-web 提，`.github/workflows/reject-non-content-pr.yml` 会关闭投错仓库的 PR 并指向正确仓库。
 - 市场输入里的 community 内容，取自子模块 gitlink 记录的那个提交；`market-inputs.lock.json` 把 community 输入映射到 `satellites/dsh-community-plugins` 的仓库根（`.`）。
 - `pnpm market:fetch` 把 pinned 内容物化进 `.market-inputs/`：子模块工作树正好在 pinned 提交上就复制它，否则下载该提交的 tarball，所以从未初始化子模块的克隆行为一致。
-- `pnpm market:fetch --local` 从已初始化的子模块工作树物化它当前所在的提交，用来把你自己的改动送进市场构建；不在 pinned 提交上的检出在不加 `--local` 时会被忽略（运行时输出会说明）。这样构建出的 `market/dist` 来自未 pin 的内容，不得提交。
-- 开发循环：编辑 `satellites/dsh-community-plugins/community.json`，然后 `pnpm market:fetch --local` 与 `pnpm market:build`，从 `market/dist` 看市场产物；`pnpm market:check` 校验已提交的 `market/dist` 与 pinned 输入一致。
+- `pnpm market:fetch --local` 从已初始化的子模块工作树物化它当前所在的提交，用来把你自己的改动送进市场构建；不在 pinned 提交上的检出在不加 `--local` 时会被忽略（运行时输出会说明）。`market/dist` 为 git-ignored 确定性构建产物，不提交入库。
+- 开发循环：编辑 `satellites/dsh-community-plugins/community.json`，然后 `pnpm market:fetch --local` 与 `pnpm market:build`，从 `market/dist` 看市场产物；`pnpm market:check` 校验本地构建出的 `market/dist` 与 pinned 输入一致。
 
 ## 4. 验收清单
 
@@ -42,11 +42,11 @@ pnpm build
 - [ ] `community.json` 条目通过该仓库的 `scripts/community-index.cjs`
 - [ ] 在 dsh-community-plugins 里 `pnpm community:check`、`pnpm typecheck`、`pnpm test` 通过
 - [ ] PR 开在 dsh-community-plugins（不是 dsh-web），按该仓库 CONTRIBUTING.md 的要求附证据
-- [ ] 改动需要进市场时，`market/dist` 已用 pinned 内容重建并提交，`pnpm market:check` 通过；用 `--local` 构建的产物没有提交
+- [ ] 改动需要进市场时，`dsh-community-plugins` 提交已推送至远程，本仓 gitlink 已更新，`pnpm market:fetch && pnpm market:build && pnpm market:check` 通过（`market/dist` 不提交入库）
 
 ## 5. 常见坑
 
 - **把第三方插件代码提交进 dsh-web**：索引只登记元数据，实现留在贡献者仓库。
 - **把索引改动投到 dsh-web**：`reject-non-content-pr.yml` 会关闭该 PR 并指向 dsh-community-plugins。
 - **在 dsh-web 里找 `pnpm community:check`**：它是 dsh-community-plugins 的命令，`cd satellites/dsh-community-plugins` 之后才有。
-- **提交 `--local` 构建出的 `market/dist`**：它来自未 pin 的内容，`pnpm market:check` 会失败。
+- **用 `--local` 内容校验 `market:check`**：`--local` 来自未 pin 的工作树，正式上线前须先推送卫星仓并更新本仓 gitlink。

@@ -22,19 +22,30 @@ dsh-web 是 DeepSeek Harness Web 的插件 monorepo（皮肤以「皮肤」插�
 ## 日常循环
 
 ```sh
-pnpm run deps:install  # 安装依赖并把 node_modules/@deepseek-ai 对齐到本机 DSH 宿主树
-pnpm build             # 全仓构建
-pnpm dev:watch         # 监听重编浏览器产物（dsh web 宿主自动刷新 GUI）
-pnpm typecheck         # 全仓类型检查（原生编译器）
-pnpm lint              # 语法级 lint（Oxlint，不需要类型程序）
-pnpm test              # 全仓单测
-pnpm test:standards    # 测试纪律门禁（BDD 结构 / 确定性时间 / 断言质量）
-pnpm docs:check        # 文档一致性（链接 / README / i18n 配对）
-pnpm i18n:check        # 双语与第三语言俄语键集一致性及 CJK 泄漏审计
-pnpm emoji:check       # 手写源码无表情符号审计
-pnpm libs:check        # 校验已提交 lib/ 产物与源码指纹一致性
-pnpm coverage:check    # 覆盖率棘轮（Tier 2，各包按核数有界并发跑，上限二）
+pnpm run deps:install    # 安装依赖并把 node_modules/@deepseek-ai 对齐到本机 DSH 宿主树
+pnpm run host-sdk:check  # 校验 node_modules/@deepseek-ai 与宿主树（或干净 registry 队列）一致
+pnpm sync-shared         # 增量物化 137 份 git-ignored 的 shared 消费副本
+pnpm sync-shared:check   # 校验已物化的 shared 消费副本未漂移
+pnpm build               # 同步 shared 并全仓构建（tsgo + tsdown）
+pnpm dev:watch           # 监听重编浏览器产物（dsh web 宿主自动刷新 GUI）
+pnpm typecheck           # 全仓类型检查（原生编译器 tsgo）
+pnpm lint                # 语法级 lint（Oxlint，--deny-warnings）
+pnpm test                # 全仓单测（支持 pnpm -r --workspace-concurrency=4 test）
+pnpm test:scripts        # scripts/*.test.mjs（含 sync-shared、aggregate、market worker）
+pnpm test:standards      # 测试纪律门禁（BDD 结构 / 确定性时间 / 断言质量）
+pnpm test:mount          # 在隔离 DSH_HOME 下执行真实 dsh web + Playwright 挂载冒烟
+pnpm docs:check          # 文档一致性（链接 / 锚点 / README 双语三件套）
+pnpm i18n:check          # 双语与第三语言俄语键集一致性及 CJK 泄漏审计
+pnpm emoji:check         # 手写源码无表情符号审计
+pnpm runtime-deps:check  # 扫描磁盘全部 21 个已构建 lib/，禁止导入 devDependencies（需先 build）
+pnpm aggregate:check     # 校验 dsh-web-all 聚合 patch 与依赖未漂移
+pnpm libs:check          # 校验指纹记录（packages/*/lib/ 已 git-ignored）
+pnpm coverage:check      # 覆盖率棘轮（Tier 2，各包按核数有界并发跑，上限二）
+node scripts/dsh-plugin-new <name>  # 生成新插件包骨架
+node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机 DSH profile
 ```
+
+市场相关命令（`market:fetch`、`market:build`、`market:check`、`market:verify`、`deploy:market`）见 [market-and-satellites.md](market-and-satellites.md)；Host SDK pin 与运行中服务保护见 [git-and-runtime-ops.md](git-and-runtime-ops.md)。
 
 改动提交前至少跑 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:check && pnpm i18n:check`；涉及聚合包或市场时运行对应 `pnpm aggregate:check` / `pnpm market:check`；皮肤、宠物与社区插件索引的门禁在各自的独立仓运行；CI 会全量跑所有门禁。
 
@@ -52,7 +63,7 @@ pnpm coverage:check    # 覆盖率棘轮（Tier 2，各包按核数有界并发�
 
 测试环境里的 storage 由 `shared/vitest.setup.ts` 统一修好（Node 25/26 在全局定义了 `localStorage`，那个残桩会存活到 DOM 测试里，机理见该文件头部）；包自带的 vitest setup 必须接上它——用 `shared/vitest.config.ts`、import `shared/vitest.setup.ts`，或加进 `scripts/sync-shared.mjs` 的副本清单——否则该包在 Node 25/26 上跑的是降级路径，覆盖率随之偏低。
 
-失败路径审计是业务特性的交付要求，以下分支必须各有测试，或在交付说明中写明其不可达：并发与幂等（重复提交、竞态、锁过期）、资源耗尽（余额不足、缺货、限流）、基础设施故障（死锁重试、事务回滚、连接中断）、第三方故障（假实现返回 500、网关超时、熔断降级）、校验与安全（越权租户、签名篡改、非法状态流转）。
+失败路径审计是业务特性的交付要求，以下分支必须各有测试，或在交付说明中写明其不可达：并发与幂等（重复提交、竞态、锁过期）、资源耗尽（余额不足、缺货、限流）、基础设施故障（死锁重试、事务回滚、连接中断）、第三方故障（假实现返回 500、网关超时、熔断降级）、校验与安全（越权租户、签名篡改、非法状态流转）。涉及纯函数不变量、解析器、协议帧与安全边界时，复用零外部依赖的确定性属性测试引擎 `shared/testing/pbt.ts`（带固定 seed 与自动 shrinking）编写 `*-pbt.spec.ts` / `*-pbt.test.mjs`。
 
 ## 常见任务
 
@@ -80,9 +91,7 @@ deepseek-chat / deepseek-reasoner / gpt-3.5 直接拒绝）。缺失即 REJECT�
 
 ### 修改 shared 运行时模块
 
-shared/ 是 settings 卡片、轮询护栏、DSH_HOME 解析等跨包模块的唯一事实源；各包内的
-同名文件是 scripts/sync-shared.mjs 生成的同步副本。改 shared 源后运行
-node scripts/sync-shared.mjs 并把副本一并提交；pnpm test:scripts 的 drift 门禁防止副本漂移。
+`shared/` 是 settings 卡片、轮询护栏、`DSH_HOME` 解析等跨包模块的唯一事实源；各包内的同名文件是 `scripts/sync-shared.mjs` 增量物化的 git-ignored 同步副本（不提交入库）。修改 `shared/` 源后运行 `pnpm sync-shared` 刷新本地副本（`pnpm build` / `typecheck` / `test` 也会自动同步）；`pnpm sync-shared:check` 与 `pnpm test:scripts` 防止副本漂移。新增或删除 manifest 目标时，同步更新 `.gitignore` 与 `scripts/sync-shared.test.mjs` 的副本计数。
 
 ### 新增插件包
 
@@ -109,7 +118,7 @@ pnpm market:build                    # 刷新市场产物（market/dist）
 node scripts/skins-montage.mjs       # 重排根 README 皮肤一览图（docs/images/skins-montage.png）
 ```
 
-预览图随皮肤源码提交在 dsh-skins 仓，本仓随后提交该子模块的新钉版与 `market/dist`，`pnpm market:check` 校验两者一致。要在提交进 dsh-skins 之前先看市场效果，用 `pnpm market:fetch --local --force` 读子模块工作树；由未 pin 内容生成的 `market/dist` 不得提交。
+预览图随皮肤源码提交并推送到 `dsh-skins` 仓，本仓随后仅提交该子模块的新 gitlink（`market/dist` 为 git-ignored 确定性构建产物，不提交入库），`pnpm market:check` 校验本地构建结果与 pinned 输入一致。要在提交进 `dsh-skins` 之前先看市场效果，用 `pnpm market:fetch --local --force` 读子模块工作树。
 皮肤启用互斥由 dsh-skins 仓的 `dsh-skin use` 管理（客户端原子切换，不改
 cordis.patch.yml）；skin-center npm 包只随附 `blue-fantasy`，其余皮肤由用户经
 Workshop 按需安装到 `$DSH_HOME/skins/<id>/`。
@@ -135,6 +144,8 @@ release.yml：推送 vX.Y.Z tag 触发发布，tag 是版本唯一来源，
 ## 架构与跨包指引
 
 - 架构总览与全景图见 [architecture.md](architecture.md)；
+- 市场站、Workshop 与卫星仓工作流见 [market-and-satellites.md](market-and-satellites.md)；
+- Host SDK pin、运行中服务保护、Git 守卫与注释细则见 [git-and-runtime-ops.md](git-and-runtime-ops.md)；
 - 新插件脚手架与入桶流程见 [plugins.md](plugins.md)；
 - 匿名安装遥测机制见 [telemetry.md](telemetry.md)；
 - 双语文档配对契约见 [i18n.md](i18n.md)。

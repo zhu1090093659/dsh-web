@@ -36,7 +36,7 @@ dsh-web/
 ├── satellites/          # 4 个卫星仓库 git submodules（dsh-skins、dsh-pet、dsh-community-plugins、dsh-presets）
 ├── shared/              # 跨包事实源：构建预设、平台模块表、host 与 client 运行时模块
 ├── scripts/             # 仓库维护工具（aggregate、sync-shared、market-build、verify-docs 等）
-├── market/              # dsh-market.com：src 静态站源、shell 试穿壳、dist 提交产物、worker 边缘 API
+├── market/              # dsh-market.com：src 静态站源、shell 试穿壳、dist 确定性构建产物（git-ignored）、worker 边缘 API
 └── docs/                # 长期文档、发布说明与归档
 ```
 
@@ -99,7 +99,7 @@ flowchart TB
 
 ## 皮肤系统
 
-皮肤是纯资产目录：事实源在独立仓 [dsh-skins](https://github.com/zhu1090093659/dsh-skins) 的 `skins/`（66 个内置皮肤，本仓以 submodule `satellites/dsh-skins` 的 gitlink 固定要读的提交），npm 包 `files` 白名单只随发默认皮肤 blue-fantasy，其余由创意工坊按需安装到 `$DSH_HOME/skins/<id>/`（同 id 遮蔽内置）。skin-repo 双源发现并做 v2 manifest fail-closed 校验；样式经 `transformSkinCss` 安全管线强制作用域到 `html[data-dsh-skin]` 并按白名单过滤，该管线运行在宿主 fork 出的短生命周期 worker 进程里（每请求一个 worker，应答后等其退出才写回响应），宿主进程因此从不加载 lightningcss、不映射其原生 addon（dsh-skins issue #98）；启用互斥由 `dsh-skin use` 客户端原子切换管理，不改 `cordis.patch.yml`。插件输出语义属性（`data-dsh-plugin` / `data-dsh-part`）才承诺完整换肤覆盖，契约见 [semantic-attrs-v1.md](https://github.com/zhu1090093659/dsh-skins/blob/main/contracts/semantic-attrs-v1.md)。
+皮肤是纯资产目录：事实源在独立仓 [dsh-skins](https://github.com/zhu1090093659/dsh-skins) 的 `skins/`（66 个内置皮肤，本仓以 submodule `satellites/dsh-skins` 的 gitlink 固定要读的提交），npm 包 `files` 白名单只随发默认皮肤 blue-fantasy，其余由创意工坊按需安装到 `$DSH_HOME/skins/<id>/`（同 id 遮蔽内置）。skin-repo 双源发现并做 v2 manifest fail-closed 校验；样式经 `transformSkinCss` 安全管线强制作用域到 `html[data-dsh-skin]` 并按白名单过滤，该管线运行在宿主 fork 出的短生命周期 worker 进程里（应答后等其退出才写回响应），宿主进程因此从不加载 lightningcss、不映射其原生 addon（dsh-skins issue #98），并由 `serveStylesheet` 按 `mtime` 做 LRU 缓存加速热请求；启用互斥由 `dsh-skin use` 客户端原子切换管理，不改 `cordis.patch.yml`。插件输出语义属性（`data-dsh-plugin` / `data-dsh-part`）才承诺完整换肤覆盖，契约见 [semantic-attrs-v1.md](https://github.com/zhu1090093659/dsh-skins/blob/main/contracts/semantic-attrs-v1.md)。
 
 ```mermaid
 flowchart LR
@@ -112,7 +112,7 @@ flowchart LR
 
 ## 创意工坊与市场站
 
-市场内容的事实源随家族拆分分开：四个独立仓作为 git submodule 挂在 `satellites/`，各自的 gitlink 就是市场读到的提交，[market-inputs.lock.json](../market-inputs.lock.json) 记录哪个 submodule 承载哪份输入及其内容目录，[scripts/market-fetch-inputs.mjs](../scripts/market-fetch-inputs.mjs) 把该提交的内容目录物化到 `.market-inputs/`（submodule 检出停在该提交就地复制，否则按该提交下载 tarball，不需要历史，只取内容目录）；插件索引 `community.json` 与皮肤样式安全管线 `transformSkinCss` 从聚合包依赖树解析已发布包——管线取自该包的 `@linxin666/dsh-client-ui-skin-center/css-safety` 子路径（包根不再携带 lightningcss），较旧的已发布包回退到包根导出；预设取 dsh-presets 的 presets/、编辑推荐取 market/editor-picks.json（手工维护的皮肤 / 宠物 / 插件引用清单，构建时逐条校验可解析）。[scripts/market-build](../scripts/market-build) 派生 `market/dist`（`manifest/{skins,pets,plugins,presets,editor-picks,plugin-market-index}.json`、预览与试穿资产；其中 `plugin-market-index.json` 为 Format 1 官方 DSH 插件市场索引，由 `@deepseek-ai/dsh-plugin-market-index` 校验，汇集带内联图标的家族包与带版本号的社区插件；产物提交进仓，`market:check` 校验一致）。tryon 试穿壳来自 market/shell 的构建产物，拷入 `dist/tryon/`。部署经 [scripts/deploy-market](../scripts/deploy-market)：先拉取内容输入并 `market-build --check`，再用 cf 应用 D1 migrations 并部署 [Worker](../market/worker/cloudflare.config.ts)（ASSETS 绑定 dist、Turnstile secret 守卫）；push 到 dev 且触及市场相关路径时由 [deploy-market.yml](../.github/workflows/deploy-market.yml) 自动上架，整站资产校验按 manifest 用 [scripts/market-verify-assets.mjs](../scripts/market-verify-assets.mjs) 逐条核对部署版本能以其 ASSETS 绑定为每个路径提供与提交文件一致的字节数（`POST /api/asset-attest`，共享密钥门控，未配置或密钥不符时 fail closed），由维护者在策略允许的网络上按需执行，不在部署车道内。匿名点赞必须保持 Turnstile 门控并经单个 D1 batch 写入（信任边界见根 [AGENTS.md](../AGENTS.md)）。
+市场内容的事实源随家族拆分分开：四个独立仓作为 git submodule 挂在 `satellites/`，各自的 gitlink 就是市场读到的提交，[market-inputs.lock.json](../market-inputs.lock.json) 记录哪个 submodule 承载哪份输入及其内容目录，[scripts/market-fetch-inputs.mjs](../scripts/market-fetch-inputs.mjs) 把该提交的内容目录物化到 `.market-inputs/`（submodule 检出停在该提交就地复制，否则按该提交下载 tarball，不需要历史，只取内容目录）；插件索引 `community.json` 与皮肤样式安全管线 `transformSkinCss` 从聚合包依赖树解析已发布包——管线取自该包的 `@linxin666/dsh-client-ui-skin-center/css-safety` 子路径（包根不再携带 lightningcss），较旧的已发布包回退到包根导出；预设取 dsh-presets 的 presets/、编辑推荐取 market/editor-picks.json（手工维护的皮肤 / 宠物 / 插件引用清单，构建时逐条校验可解析）。[scripts/market-build](../scripts/market-build) 确定性派生 git-ignored 的 `market/dist`（`manifest/{skins,pets,plugins,presets,editor-picks,plugin-market-index}.json`、预览与试穿资产；其中 `plugin-market-index.json` 为 Format 1 官方 DSH 插件市场索引，由 `@deepseek-ai/dsh-plugin-market-index` 校验，汇集带内联图标的家族包与带版本号的社区插件；`market:check` 零拷贝校验与 pinned 输入一致）。tryon 试穿壳来自 `market/shell` 的构建产物，拷入 `dist/tryon/`。构建顺序与部署细则见 [market-and-satellites.md](market-and-satellites.md)：[deploy-market.yml](../.github/workflows/deploy-market.yml) 在部署前自动同步 shared、构建 `market/shell` 与 `market/dist`，再用 [scripts/deploy-market](../scripts/deploy-market) 校验、应用 D1 migrations 并部署 [Worker](../market/worker/cloudflare.config.ts)；整站资产核验经 [scripts/market-verify-assets.mjs](../scripts/market-verify-assets.mjs)（`POST /api/asset-attest`，共享密钥门控）按需执行。
 
 ```mermaid
 flowchart LR
@@ -142,7 +142,7 @@ flowchart LR
 
 ## 共享层与同步管线
 
-[shared/](../shared/tsdown.client.ts) 是跨包事实源：构建预设与平台模块表之外，`host/` 提供 dsh-home 解析、mount-once、http、loopback、pair-access、connection-trust、tool-surface 等宿主侧模块，`client/` 提供设置卡三件套、telemetry、main-session、body-mutations 等浏览器侧模块；只被一个包使用的模块归该包所有，不进 `shared/`。权威清单是 [scripts/sync-shared.mjs](../scripts/sync-shared.mjs) 的 manifest：它把副本生成进各消费包（带 generated 头，禁手改），`test:scripts` 的 drift 门禁防副本漂移。两个包（dsh-market、dsh-web-all）提交 `lib/` 构建产物，卫星仓各自在自己的 CI 里守同样的规则，指纹由 `libs:write` 记录、`libs:check` 把关。
+[shared/](../shared/tsdown.client.ts) 是跨包事实源：构建预设与平台模块表之外，`host/` 提供 `dsh-home` 解析、`mount-once`、`http`、`loopback`、`pair-access`、`connection-trust`、`tool-surface` 等宿主侧模块，`client/` 提供设置卡三件套、`telemetry`、`main-session`、`body-mutations` 等浏览器侧模块，`testing/pbt.ts` 提供零依赖确定性属性测试引擎；只被一个包使用的模块归该包所有，不进 `shared/`。权威清单是 [scripts/sync-shared.mjs](../scripts/sync-shared.mjs) 的 manifest：137 份消费副本与各包 `lib/` 构建产物均为 **git-ignored**，在 `pnpm build` / `typecheck` / `test` 前按需增量物化（带 generated 头，禁手改），`sync-shared:check` 与 `test:scripts` 防止副本漂移，`runtime-deps:check` 扫描磁盘全部 21 个已构建包的 `lib/` 产物。
 
 ```mermaid
 flowchart LR

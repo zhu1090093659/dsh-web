@@ -83,12 +83,9 @@ pnpm build
 pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:check && pnpm i18n:check && pnpm emoji:check   # 提交前必过
 ```
 
-四个卫星仓（`dsh-skins` / `dsh-pet` / `dsh-community-plugins` / `dsh-presets`）以 git submodule 挂在 `satellites/`，市场构建按各自的 gitlink 固定提交拉取内容。默认不需要检出：要就地改卫星仓内容时才 `git submodule update --init satellites/<仓名>`。该命令把工作树停在 gitlink 固定的提交上（detached HEAD），要提交改动先切到该仓的默认分支：`git -C satellites/<仓名> checkout main`。检出停在该固定提交时 `pnpm market:fetch` 直接复制该工作树；检出离开固定提交（切了分支，或提交了自己的改动）时，默认运行会明确提示并仍按固定提交构建，`pnpm market:fetch --local` 才读取该工作树——这样构建出的 `market/dist` 来自未固定内容，不得提交。
+四个卫星仓（`dsh-skins` / `dsh-pet` / `dsh-community-plugins` / `dsh-presets`）以 git submodule 挂在 `satellites/`，市场构建按各自的 gitlink 固定提交拉取内容。默认不需要检出：要就地改卫星仓内容时才 `git submodule update --init satellites/<仓名>`。该命令把工作树停在 gitlink 固定的提交上（detached HEAD），要提交改动先切到该仓的默认分支：`git -C satellites/<仓名> checkout main`。检出停在该固定提交时 `pnpm market:fetch` 直接复制该工作树；检出离开固定提交（切了分支，或提交了自己的改动）时，默认运行会明确提示并仍按固定提交构建，`pnpm market:fetch --local` 才读取该工作树（`market/dist` 为 git-ignored 确定性构建产物，不提交入库）。
 
-**卫星仓的改动必须在卫星仓提交。** `satellites/<仓名>` 是独立的 git 仓库，
-在本仓写下的文件改动不会被本仓的 `git add` 收走：只 `git add` 本仓会把它们的
-工作树留在 dirty 状态（`git status` 显示 `m satellites/<仓名>`），下次检出/清理
-就可能丢失。改完卫星仓（含随源码一起重新生成的 `lib/`）后：
+**卫星仓的改动必须在卫星仓提交。** `satellites/<仓名>` 是独立的 git 仓库，在本仓写下的文件改动不会被本仓的 `git add` 收走：只 `git add` 本仓会把它们的工作树留在 dirty 状态（`git status` 显示 `m satellites/<仓名>`），下次检出/清理就可能丢失。改完卫星仓源码与测试（`lib/` 产物 git-ignored，按需构建即可）后：
 
 1. 在卫星仓提交：`git -C satellites/<仓名> add -A && git -C satellites/<仓名> commit`；
 2. **把该提交推到卫星仓的远程**：`git -C satellites/<仓名> push origin main`；
@@ -105,12 +102,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:che
 
 **卫星仓的 `main` 受分支规则集保护**：只有仓库所有者与拥有 write 权限的协作者可以直接 push，其他贡献者必须对该仓的 `main` 开 PR，由该仓 CI 作业转绿后合入。规则集始终要求 PR、禁止强推与删除，且不要求人工审批；豁免名单与决策见 [卫星分支推送策略 Note](.agents/notes/implemented/process/2026-10-04-satellite-main-branch-push-policy.md)。
 
-**桌面宿主读到的是哪份卫星副本**：全家桶聚合包按 semver 声明这四个卫星包
-（当前为 `^0.4.22`，以 `packages/dsh-web-all/package.json` 为准），`pnpm run deps:install` 因此把聚合包 `node_modules/@linxin666` 下的符号链接指到
-pnpm store 的已发布 tarball。桌面宿主解析聚合 patch 行贡献的外部行时从聚合包自身的
-node_modules 出发——仅提交卫星仓并重启，GUI 加载的仍是发布版旧代码。在本地检出开发
-卫星内容后重跑 `node scripts/link-profile.mjs`：它会把这些 store 链接改指到本地卫星
-（仅当该卫星已构建 `lib/` 且版本满足声明的范围），随后重启 DSH 生效。
+**桌面宿主读到的是哪份卫星副本**：全家桶聚合包按精确版本号声明这四个卫星包（见 [docs/publish-prep.md](docs/publish-prep.md) 与 `packages/dsh-web-all/package.json`），`pnpm run deps:install` 因此把聚合包 `node_modules/@linxin666` 下的符号链接指到 pnpm store 的已发布 tarball。桌面宿主解析聚合 patch 行贡献的外部行时从聚合包自身的 `node_modules` 出发——仅提交卫星仓并重启，GUI 加载的仍是发布版旧代码。在本地检出开发卫星内容后重跑 `node scripts/link-profile.mjs`：它会把这些 store 链接改指到本地卫星（仅当该卫星已构建 `lib/` 且版本满足声明的范围），随后重启 DSH 生效。
 
 ## 提交规范
 
@@ -200,14 +192,16 @@ dsh-market.com。预设启用后运行在 DSH 宿主进程内，PR 描述需说�
 
 | 文件 | 内容 | 何时读 |
 | --- | --- | --- |
-| [AGENTS.md](AGENTS.md) | 布局、命令、全局约定、开发与贡献流程 | 每个会话 |
-| [packages/AGENTS.md](packages/AGENTS.md) | 包级规则：SDK 约束、bundle 形态、测试纪律 | 改 packages/ 前 |
+| [AGENTS.md](AGENTS.md) | 顶层定位、按需索引表、高频命令与不可违背红线 | 每个会话 |
+| [packages/AGENTS.md](packages/AGENTS.md) | 包级规则：SDK 约束、bundle 形态、测试纪律 | 改 `packages/` 前 |
 | [docs/AGENTS.md](docs/AGENTS.md) | 文档标准：结构分层、写作规则、i18n 配对 | 写文档前 |
-| 各包 `AGENTS.md` | 该包特有规则（如 dsh-ssh 安全模型） | 改对应包前 |
+| 各包 `AGENTS.md` | 该包特有规则（索引见根 [AGENTS.md](AGENTS.md)） | 改对应包前 |
 | [docs/architecture.md](docs/architecture.md) | 架构总览与运行时全景 | 了解整体架构时 |
+| [docs/market-and-satellites.md](docs/market-and-satellites.md) | 市场站构建顺序、Workshop 与 4 个卫星仓工作流 | 改市场或卫星仓时 |
+| [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md) | Host SDK pin、运行中服务保护、Git 守卫与注释细则 | 涉及环境/Git/注释细则时 |
 | [docs/plugins.md](docs/plugins.md) | 新插件入桶规范与脚手架 | 新增或改造插件时 |
-| [docs/development.md](docs/development.md) | 日常开发与发布流程 | 需要细节时 |
-| [docs/i18n.md](docs/i18n.md) | 双语文档配对契约 | 改 README 时 |
+| [docs/development.md](docs/development.md) | 完整命令表、测试纪律、覆盖率与 PBT | 需要开发与测试细节时 |
+| [docs/i18n.md](docs/i18n.md) | 双语文档配对契约与插件页展示元数据 | 改 README 或 locale 时 |
 
 ## 发布
 

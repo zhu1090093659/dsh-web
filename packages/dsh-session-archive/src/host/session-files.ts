@@ -1,7 +1,7 @@
 
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 
 export const OFFICIAL_SQLITE_SEGMENTS_DIR = '.segments'
@@ -44,8 +44,10 @@ function dirSize(path: string): number {
   }
   for (const entry of entries) {
     try {
-      const stat = statSync(join(path, entry))
-      if (stat.isDirectory()) total += dirSize(join(path, entry))
+      const entryPath = join(path, entry)
+      const stat = lstatSync(entryPath)
+      if (stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) total += dirSize(entryPath)
       else total += stat.size
     } catch {
       // A vanished entry contributes nothing.
@@ -250,7 +252,7 @@ export function deleteRdbSession(dbPath: string, id: string): boolean {
 export function removeSessionDir(dirPath: string, sessionsRoot: string): void {
   const rootReal = realpathSync(sessionsRoot)
   const real = realpathSync(dirPath)
-  if (!isInside(rootReal, real)) {
+  if (real === rootReal || !isInside(rootReal, real)) {
     throw new Error(`refusing to remove '${dirPath}': outside the sessions root`)
   }
   rmSync(real, { recursive: true, force: false })

@@ -67,9 +67,12 @@ const SKIP_SUFFIXES = new Set([
  * decodes to replacement characters silently, which would report pictographs
  * that no author wrote, so invalid bytes take the file out of scope.
  */
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+const FAST_EMOJI_RE = /\u200d|\ufe0f|[\u2600-\u27bf\u2b00-\u2bff\u{1f000}-\u{1faff}]/u
+
 export function decodeText(buffer) {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    return UTF8_DECODER.decode(buffer)
   } catch {
     return null
   }
@@ -77,8 +80,11 @@ export function decodeText(buffer) {
 
 /** True when a code point is banned by the rule. */
 export function isEmojiCodePoint(codePoint) {
-  if (EMOJI_SINGLES.has(codePoint)) return true
-  return EMOJI_RANGES.some(([lo, hi]) => codePoint >= lo && codePoint <= hi)
+  return codePoint === 0xfe0f
+    || codePoint === 0x200d
+    || (codePoint >= 0x1f000 && codePoint <= 0x1faff)
+    || (codePoint >= 0x2600 && codePoint <= 0x27bf)
+    || (codePoint >= 0x2b00 && codePoint <= 0x2bff)
 }
 
 /** True when a repository-relative path is out of scope. */
@@ -93,6 +99,7 @@ export function isSkippedPath(relPath) {
 }
 
 export function scanText(text) {
+  if (!FAST_EMOJI_RE.test(text)) return []
   const found = []
   let line = 1
   let column = 1
@@ -141,7 +148,7 @@ export function dropIgnoredPaths(files) {
   } catch {
     return files
   }
-  const drop = new Set(ignored.split('\n').filter(Boolean))
+  const drop = new Set(ignored.split(/\r?\n/).filter(Boolean))
   return files.filter((file) => !drop.has(file))
 }
 

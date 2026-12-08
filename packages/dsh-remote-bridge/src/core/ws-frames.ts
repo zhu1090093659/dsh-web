@@ -47,9 +47,12 @@ export function parseClientFrame(buffer: Buffer, maxBytes: number): FrameParseOu
   // No extension is negotiated, so reserved bits must be clear.
   if ((first & 0x70) !== 0) return fault(CLOSE_PROTOCOL_ERROR, 'reserved bits set')
   const opcode = first & 0x0f
+  const isControl = (opcode & 0x08) !== 0
+  if (isControl && !fin) return fault(CLOSE_PROTOCOL_ERROR, 'control frames must not be fragmented')
   const masked = (second & 0x80) !== 0
   if (!masked) return fault(CLOSE_PROTOCOL_ERROR, 'client frames must be masked')
   let length = second & 0x7f
+  if (isControl && length > 125) return fault(CLOSE_PROTOCOL_ERROR, 'control frame payload exceeds 125 bytes')
   let offset = 2
   if (length === 126) {
     if (buffer.length < offset + 2) return { status: 'incomplete' }
@@ -64,10 +67,24 @@ export function parseClientFrame(buffer: Buffer, maxBytes: number): FrameParseOu
   }
   if (length > maxBytes) return fault(CLOSE_TOO_LARGE, `frame payload exceeds ${maxBytes} bytes`)
   if (buffer.length < offset + 4 + length) return { status: 'incomplete' }
-  const mask = buffer.subarray(offset, offset + 4)
+  const m0 = buffer[offset] ?? 0
+  const m1 = buffer[offset + 1] ?? 0
+  const m2 = buffer[offset + 2] ?? 0
+  const m3 = buffer[offset + 3] ?? 0
   offset += 4
   const payload = Buffer.allocUnsafe(length)
-  for (let index = 0; index < length; index += 1) payload[index] = (buffer[offset + index] ?? 0) ^ (mask[index % 4] ?? 0)
+  let index = 0
+  const alignedEnd = length - 3
+  for (; index < alignedEnd; index += 4) {
+    const src = offset + index
+    payload[index] = buffer[src]! ^ m0
+    payload[index + 1] = buffer[src + 1]! ^ m1
+    payload[index + 2] = buffer[src + 2]! ^ m2
+    payload[index + 3] = buffer[src + 3]! ^ m3
+  }
+  if (index < length) payload[index] = buffer[offset + index]! ^ m0
+  if (index + 1 < length) payload[index + 1] = buffer[offset + index + 1]! ^ m1
+  if (index + 2 < length) payload[index + 2] = buffer[offset + index + 2]! ^ m2
   return { status: 'frame', frame: { fin, opcode, payload, consumed: offset + length } }
 }
 
@@ -108,8 +125,15 @@ export function encodeBinaryFrame(payload: Buffer): Buffer {
 }
 
 
+function truncateUtf8Bytes(raw: Buffer, maxBytes: number): Buffer {
+  if (raw.length <= maxBytes) return raw
+  let end = maxBytes
+  while (end > 0 && (raw[end]! & 0xc0) === 0x80) end -= 1
+  return raw.subarray(0, end)
+}
+
 export function encodeCloseFrame(code: number, reason: string): Buffer {
-  const text = Buffer.from(reason, 'utf8').subarray(0, 123)
+  const text = truncateUtf8Bytes(Buffer.from(reason, 'utf8'), 123)
   const payload = Buffer.alloc(2 + text.length)
   payload.writeUInt16BE(code, 0)
   text.copy(payload, 2)

@@ -371,10 +371,10 @@ export class HostTaskLedger {
     this.file = join(dir, 'ledger-v2.json')
     this.lockFile = join(dir, 'ledger-v2.lock')
     this.schedulerFile = join(dir, 'scheduler-v2.json')
-    this.cleanStaleTemporaryFiles(dir)
     this.lockFd = this.acquireLock()
     this.startLockHeartbeat()
     try {
+      this.cleanStaleTemporaryFiles(dir)
       this.document = this.load(dir)
       for (const request of this.document.recentRequests) {
         this.requestCache.set(request.requestId, { fingerprint: request.fingerprint })

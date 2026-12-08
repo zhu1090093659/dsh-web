@@ -928,27 +928,42 @@ function mountOnce(packageName, fn) {
 			const pending = { run: () => {
 				if (alive) mount(...args);
 			} };
+			queue.push(pending);
+			waiters.set(packageName, queue);
 			ctx?.effect?.(() => () => {
 				alive = false;
 				const index = queue.indexOf(pending);
 				if (index >= 0) queue.splice(index, 1);
 			});
-			queue.push(pending);
-			waiters.set(packageName, queue);
+			if (!alive) {
+				const index = queue.indexOf(pending);
+				if (index >= 0) queue.splice(index, 1);
+			}
 			return;
 		}
 		mounted.add(packageName);
-		ctx?.effect?.(() => () => {
+		let released = false;
+		const release = () => {
+			if (released) return;
+			released = true;
 			mounted.delete(packageName);
 			const waiters = mountWaiters();
 			const queue = waiters.get(packageName);
 			if (queue === void 0) return;
 			waiters.delete(packageName);
 			for (const waiter of queue.splice(0)) queueMicrotask(() => {
-				waiter.run();
+				try {
+					waiter.run();
+				} catch {}
 			});
-		});
-		return fn(...args);
+		};
+		try {
+			ctx?.effect?.(() => release);
+			return fn(...args);
+		} catch (error) {
+			release();
+			throw error;
+		}
 	};
 	return mount;
 }
@@ -995,7 +1010,16 @@ function isLoopbackHostname(hostname) {
 	return isIPv4Loopback(hostname);
 }
 function isProxiedRequest(request) {
-	return request.headers["cf-connecting-ip"] !== void 0 || request.headers["x-forwarded-for"] !== void 0;
+	return request.headers["cf-connecting-ip"] !== void 0 || request.headers["x-forwarded-for"] !== void 0 || request.headers["forwarded"] !== void 0 || request.headers["x-real-ip"] !== void 0 || request.headers["true-client-ip"] !== void 0;
+}
+function parseHostHeader(host) {
+	if (typeof host !== "string" || host.length === 0) return void 0;
+	if (/[\s@/\\?#]/.test(host)) return void 0;
+	try {
+		return new URL("http://" + host);
+	} catch {
+		return;
+	}
 }
 /**
 * Refuses forwarded requests because a proxy makes the socket and Host describe the proxy, not the client.
@@ -1003,14 +1027,8 @@ function isProxiedRequest(request) {
 function isLoopbackRequest(request) {
 	if (!isLoopbackAddress(request.socket.remoteAddress)) return false;
 	if (isProxiedRequest(request)) return false;
-	const host = request.headers.host;
-	if (typeof host !== "string") return false;
-	let hostUrl;
-	try {
-		hostUrl = new URL("http://" + host);
-	} catch {
-		return false;
-	}
+	const hostUrl = parseHostHeader(request.headers.host);
+	if (hostUrl === void 0) return false;
 	if (!isLoopbackHostname(hostUrl.hostname)) return false;
 	if (request.headers["sec-fetch-site"] === "cross-site") return false;
 	const origin = request.headers.origin;

@@ -180,14 +180,29 @@ export function readZipEntries(archive: Buffer): ArchiveEntry[] {
     if (dataEnd > archive.length) {
       throw new ImportRequestError(`corrupt zip archive: truncated data for ${rawName}`)
     }
+    const remainingBudget = IMPORT_LIMITS.totalBytes - totalBytes
+    if (uncompressedSize > remainingBudget) {
+      throw new ImportRequestError(`archive expands past the ${IMPORT_LIMITS.totalBytes} byte import limit`)
+    }
     const compressed = archive.subarray(dataStart, dataEnd)
     let data: Buffer
     if (method === 0) {
+      if (compressed.length > remainingBudget) {
+        throw new ImportRequestError(`archive expands past the ${IMPORT_LIMITS.totalBytes} byte import limit`)
+      }
       data = Buffer.from(compressed)
     } else {
+      const cap = Math.min(uncompressedSize, remainingBudget)
       try {
-        data = inflateRawSync(compressed)
-      } catch {
+        data = inflateRawSync(compressed, { maxOutputLength: cap })
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException | undefined)?.code === 'ERR_BUFFER_TOO_LARGE') {
+          throw new ImportRequestError(
+            uncompressedSize < remainingBudget
+              ? `corrupt zip archive: ${rawName} inflates past its declared size`
+              : `archive expands past the ${IMPORT_LIMITS.totalBytes} byte import limit`,
+          )
+        }
         throw new ImportRequestError(`corrupt zip archive: cannot inflate ${rawName}`)
       }
     }
@@ -239,7 +254,13 @@ export async function candidatesFromDirectory(dir: string): Promise<RawCandidate
     if (entry.isSymbolicLink()) continue
     if (entry.isDirectory()) {
       const file = join(dir, entry.name, 'SKILL.md')
-      if (!existsSync(file)) continue
+      let fileInfo
+      try {
+        fileInfo = await lstat(file)
+      } catch {
+        continue
+      }
+      if (!fileInfo.isFile() || fileInfo.isSymbolicLink()) continue
       candidates.push({ origin: file, content: await readFile(file, 'utf8') })
       continue
     }

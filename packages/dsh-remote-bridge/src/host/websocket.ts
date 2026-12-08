@@ -136,7 +136,8 @@ export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
 
 export class WebSocketCarrier implements BridgeTransport {
   readonly #socket: Duplex
-  #buffer: Buffer = Buffer.alloc(0)
+  #chunks: Buffer[] = []
+  #queuedBytes = 0
   #fragments: Buffer[] = []
   #fragmentOpcode = 0
   #fragmentBytes = 0
@@ -188,17 +189,68 @@ export class WebSocketCarrier implements BridgeTransport {
   }
 
 
+  #peekByte(index: number): number {
+    let remaining = index
+    for (const part of this.#chunks) {
+      if (remaining < part.length) return part[remaining]!
+      remaining -= part.length
+    }
+    return 0
+  }
+
+  #expectedFrameBytes(): number {
+    if (this.#queuedBytes < 2) return Number.POSITIVE_INFINITY
+    const first = this.#peekByte(0)
+    const second = this.#peekByte(1)
+    const opcode = first & 0x0f
+    // Trigger immediate fault parsing on RFC 6455 header violations before buffering the body.
+    if ((first & 0x70) !== 0 || (second & 0x80) === 0) return 2
+    if ((opcode & 0x08) !== 0 && ((first & 0x80) === 0 || (second & 0x7f) > 125)) return 2
+    const len7 = second & 0x7f
+    if (len7 < 126) return 6 + len7
+    if (len7 === 126) {
+      if (this.#queuedBytes < 4) return Number.POSITIVE_INFINITY
+      const len16 = (this.#peekByte(2) << 8) | this.#peekByte(3)
+      if (len16 > MAX_FRAME_BYTES) return 4
+      return 8 + len16
+    }
+    if (this.#queuedBytes < 10) return Number.POSITIVE_INFINITY
+    const hi = ((this.#peekByte(2) * 0x1000000) + ((this.#peekByte(3) << 16) | (this.#peekByte(4) << 8) | this.#peekByte(5)))
+    const lo = ((this.#peekByte(6) * 0x1000000) + ((this.#peekByte(7) << 16) | (this.#peekByte(8) << 8) | this.#peekByte(9)))
+    const len64 = hi * 0x100000000 + lo
+    if (len64 > MAX_FRAME_BYTES) return 10
+    return 14 + len64
+  }
+
   feed(chunk: Buffer): void {
-    if (this.#closed) return
-    this.#buffer = this.#buffer.length === 0 ? chunk : Buffer.concat([this.#buffer, chunk])
+    if (this.#closed || chunk.length === 0) return
+    this.#chunks.push(chunk)
+    this.#queuedBytes += chunk.length
     for (;;) {
-      const outcome = parseClientFrame(this.#buffer, MAX_FRAME_BYTES)
-      if (outcome.status === 'incomplete') return
+      const needed = this.#expectedFrameBytes()
+      if (this.#queuedBytes < needed) return
+      const merged = this.#chunks.length === 1 ? this.#chunks[0]! : Buffer.concat(this.#chunks, this.#queuedBytes)
+      const outcome = parseClientFrame(merged, MAX_FRAME_BYTES)
+      if (outcome.status === 'incomplete') {
+        this.#chunks = [merged]
+        return
+      }
       if (outcome.status === 'fault') {
+        this.#chunks = []
+        this.#queuedBytes = 0
         this.close(outcome.closeCode, outcome.reason)
         return
       }
-      this.#buffer = this.#buffer.subarray(outcome.frame.consumed)
+      const restLen = merged.length - outcome.frame.consumed
+      if (restLen === 0) {
+        this.#chunks = []
+        this.#queuedBytes = 0
+      } else {
+        const tail = merged.subarray(outcome.frame.consumed)
+        // Release oversized backing buffers once only a small trailing tail remains.
+        this.#chunks = [merged.byteLength > 65_536 && restLen * 4 < merged.byteLength ? Buffer.from(tail) : tail]
+        this.#queuedBytes = restLen
+      }
       if (!this.#accept(outcome.frame.fin, outcome.frame.opcode, outcome.frame.payload)) return
     }
   }

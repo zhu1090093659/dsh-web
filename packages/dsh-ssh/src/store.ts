@@ -77,11 +77,24 @@ function validateAuth(auth: unknown): string | undefined {
 }
 
 
+const UNSAFE_SHELL_PUNCT_RE = /[`$;|&<>()'"\\]/
+
+function hasUnsafeShellChar(value: string): boolean {
+  if (UNSAFE_SHELL_PUNCT_RE.test(value)) return true
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
 export function validateHostPayload(payload: unknown): string | undefined {
   if (typeof payload !== 'object' || payload === null) return 'body must be a JSON object'
   const p = payload as Record<string, unknown>
   if (typeof p.host !== 'string' || p.host.trim() === '') return 'host is required'
   if (typeof p.user !== 'string' || p.user.trim() === '') return 'user is required'
+  if (hasUnsafeShellChar(p.host.trim())) return 'host contains disallowed whitespace or shell characters'
+  if (hasUnsafeShellChar(p.user.trim())) return 'user contains disallowed whitespace or shell characters'
   if (p.auth !== undefined) {
     const authError = validateAuth(p.auth)
     if (authError !== undefined) return authError

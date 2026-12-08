@@ -13,16 +13,29 @@ export function isLoopbackAddress(remoteAddress: string | undefined): boolean {
 export function isLoopbackHost(host: string | undefined): boolean {
   if (host === undefined) return false
   const name = host.trim().toLowerCase()
-  if (name === '') return false
-  const bare = name.startsWith('[')
-    ? name.slice(0, name.indexOf(']') + 1)
-    : name.split(':')[0] ?? ''
-  return LOOPBACK_HOSTS.has(bare)
+  if (name === '' || /[\s@/\\?#]/.test(name)) return false
+  try {
+    const parsed = new URL('http://' + name)
+    return LOOPBACK_HOSTS.has(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+function hasForwardingHeader(headers: IncomingMessage['headers']): boolean {
+  return headers['x-forwarded-for'] !== undefined
+    || headers['cf-connecting-ip'] !== undefined
+    || headers['forwarded'] !== undefined
+    || headers['x-real-ip'] !== undefined
+    || headers['true-client-ip'] !== undefined
 }
 
 export function loopbackDenialOf(req: IncomingMessage): string | undefined {
   if (!isLoopbackAddress(req.socket.remoteAddress)) {
     return 'the request did not arrive from this machine'
+  }
+  if (hasForwardingHeader(req.headers)) {
+    return 'the request arrived through a forwarding proxy'
   }
   if (!isLoopbackHost(req.headers.host)) {
     return 'the request names a Host that is not this machine'

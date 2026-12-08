@@ -119,29 +119,21 @@ let sharedStamp = null
  * the snapshot a single stat walk — hashing 41k fixture files would cost more
  * than the sharing saves.
  */
-function stampOf(abs) {
-  const stat = lstatSync(abs)
+function stampOfStat(abs, stat) {
   if (stat.isSymbolicLink()) return 'symlink:' + readlinkSync(abs)
   if (stat.isDirectory()) return 'dir'
   return 'file:' + stat.size
 }
 
-/**
- * Every path under a tree, keyed relative to it: its identity stamp plus its
- * timestamp. Symlinks are leaves. Timestamps are recorded per path rather than
- * compared to one clock reading, because the copy that builds the fixture stamps
- * its last files with a sub-millisecond-precision mtime that a millisecond
- * `Date.now()` would read as newer.
- */
 function stampTree(root) {
   const out = new Map()
   const walk = (abs, base) => {
-    for (const name of readdirSync(abs).sort()) {
-      const p = join(abs, name)
-      const rel = base ? base + '/' + name : name
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      const p = join(abs, entry.name)
+      const rel = base ? base + '/' + entry.name : entry.name
       const stat = lstatSync(p)
       const isLink = stat.isSymbolicLink()
-      out.set(rel, { stamp: stampOf(p), mtimeMs: stat.mtimeMs })
+      out.set(rel, { stamp: stampOfStat(p, stat), mtimeMs: stat.mtimeMs })
       if (!isLink && stat.isDirectory()) walk(p, rel)
     }
   }
@@ -149,33 +141,36 @@ function stampTree(root) {
   return out
 }
 
-function assertSharedTreeIntact(scratch) {
-  const declared = new Set(scratch)
-  const seen = new Set()
+function assertSharedTreeIntact(scratch = []) {
+  const declared = new Set(scratch.map((rel) => rel.replaceAll('\\', '/')))
+  let seenCount = 0
+  const unexpected = []
   const drifted = []
   const walk = (abs, base) => {
-    for (const name of readdirSync(abs).sort()) {
-      const p = join(abs, name)
-      const rel = base ? base + '/' + name : name
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      const p = join(abs, entry.name)
+      const rel = base ? base + '/' + entry.name : entry.name
       const stat = lstatSync(p)
       const isLink = stat.isSymbolicLink()
-      seen.add(rel)
       const was = sharedStamp.get(rel)
-      if (!declared.has(rel)) {
-        if (was === undefined) drifted.push(rel + ' (unexpected)')
-        else if (stampOf(p) !== was.stamp) drifted.push(rel + ' (content)')
-        // A directory timestamp moves whenever a declared path inside it is
-        // restored (the full-build case moves market/dist aside and back), so
-        // only file writes are compared; a file added or removed is caught by
-        // the path-set assertions above.
-        else if (!isLink && !stat.isDirectory() && Math.abs(stat.mtimeMs - was.mtimeMs) > 1) drifted.push(rel + ' (written)')
+      if (was === undefined) {
+        unexpected.push(rel)
+      } else {
+        seenCount += 1
+        if (!declared.has(rel)) {
+          if (stampOfStat(p, stat) !== was.stamp) drifted.push(rel + ' (content)')
+          else if (!isLink && !stat.isDirectory() && Math.abs(stat.mtimeMs - was.mtimeMs) > 1) drifted.push(rel + ' (written)')
+        }
       }
       if (!isLink && stat.isDirectory()) walk(p, rel)
     }
   }
   walk(sharedDir, '')
-  assert.deepEqual([...seen].filter((rel) => !sharedStamp.has(rel)), [], 'a case left new paths in the shared fixture')
-  assert.deepEqual([...sharedStamp.keys()].filter((rel) => !seen.has(rel)), [], 'a case removed paths from the shared fixture')
+  assert.deepEqual(unexpected, [], 'a case left new paths in the shared fixture')
+  if (seenCount !== sharedStamp.size) {
+    const present = new Set(stampTree(sharedDir).keys())
+    assert.deepEqual([...sharedStamp.keys()].filter((rel) => !present.has(rel)), [], 'a case removed paths from the shared fixture')
+  }
   assert.deepEqual(drifted, [], 'a case modified the shared fixture outside its declared scratch paths')
 }
 

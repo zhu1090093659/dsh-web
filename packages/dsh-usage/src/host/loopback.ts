@@ -30,6 +30,19 @@ export function isLoopbackHostname(hostname: string): boolean {
 export function isProxiedRequest(request: IncomingMessage): boolean {
   return request.headers['cf-connecting-ip'] !== undefined
     || request.headers['x-forwarded-for'] !== undefined
+    || request.headers['forwarded'] !== undefined
+    || request.headers['x-real-ip'] !== undefined
+    || request.headers['true-client-ip'] !== undefined
+}
+
+function parseHostHeader(host: unknown): URL | undefined {
+  if (typeof host !== 'string' || host.length === 0) return undefined
+  if (/[\s@/\\?#]/.test(host)) return undefined
+  try {
+    return new URL('http://' + host)
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -38,14 +51,8 @@ export function isProxiedRequest(request: IncomingMessage): boolean {
 export function isLoopbackRequest(request: IncomingMessage): boolean {
   if (!isLoopbackAddress(request.socket.remoteAddress)) return false
   if (isProxiedRequest(request)) return false
-  const host = request.headers.host
-  if (typeof host !== 'string') return false
-  let hostUrl: URL
-  try {
-    hostUrl = new URL('http://' + host)
-  } catch {
-    return false
-  }
+  const hostUrl = parseHostHeader(request.headers.host)
+  if (hostUrl === undefined) return false
   if (!isLoopbackHostname(hostUrl.hostname)) return false
   if (request.headers['sec-fetch-site'] === 'cross-site') return false
   const origin = request.headers.origin
@@ -64,11 +71,6 @@ export function isLoopbackRequest(request: IncomingMessage): boolean {
 export function isForwardedLoopbackRequest(request: IncomingMessage): boolean {
   if (!isProxiedRequest(request)) return false
   if (!isLoopbackAddress(request.socket.remoteAddress)) return false
-  const host = request.headers.host
-  if (typeof host !== 'string') return false
-  try {
-    return isLoopbackHostname(new URL('http://' + host).hostname)
-  } catch {
-    return false
-  }
+  const hostUrl = parseHostHeader(request.headers.host)
+  return hostUrl !== undefined && isLoopbackHostname(hostUrl.hostname)
 }

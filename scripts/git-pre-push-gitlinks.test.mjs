@@ -82,7 +82,7 @@ test('blocks a push whose gitlink pins a commit the satellite remote does not ha
     assert.match(result.stderr, new RegExp(`${SUBMODULE} pins ${sha.slice(0, 9)}`))
     assert.match(result.stderr, /git -C satellites\/dsh-skins push origin main/)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })
   }
 })
 
@@ -93,7 +93,7 @@ test('allows a push whose gitlink pins a commit the satellite remote already has
     assert.equal(result.status, 0, result.stderr)
     assert.doesNotMatch(result.stderr, /BLOCKED/)
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })
   }
 })
 
@@ -105,6 +105,6 @@ test('stays silent outside a checkout with submodules', () => {
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stderr.trim(), '')
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 })
   }
 })

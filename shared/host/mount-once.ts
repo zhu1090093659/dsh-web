@@ -58,27 +58,48 @@ export function mountOnce<T extends (...args: any[]) => unknown>(packageName: st
         },
       }
       // A disposed waiting fiber must never replay into its dead context.
+      queue.push(pending)
+      waiters.set(packageName, queue)
       ctx?.effect?.(() => () => {
         alive = false
         const index = queue.indexOf(pending)
         if (index >= 0) queue.splice(index, 1)
       })
-      queue.push(pending)
-      waiters.set(packageName, queue)
+      if (!alive) {
+        const index = queue.indexOf(pending)
+        if (index >= 0) queue.splice(index, 1)
+      }
       return
     }
     mounted.add(packageName)
-    // ctx.effect uses the callback's return value as the fiber disposer.
-    ctx?.effect?.(() => () => {
+    let released = false
+    const release = (): void => {
+      if (released) return
+      released = true
       mounted.delete(packageName)
       const waiters = mountWaiters()
       const queue = waiters.get(packageName)
       if (queue === undefined) return
       waiters.delete(packageName)
       // Defer handover one microtask so the outgoing mount tears down before the next registers.
-      for (const waiter of queue.splice(0)) queueMicrotask(() => { waiter.run() })
-    })
-    return fn(...args)
+      for (const waiter of queue.splice(0)) {
+        queueMicrotask(() => {
+          try {
+            waiter.run()
+          } catch {
+            // Failed deferred mount already called release(); isolate so remaining waiters still run.
+          }
+        })
+      }
+    }
+    // ctx.effect uses the callback's return value as the fiber disposer.
+    try {
+      ctx?.effect?.(() => release)
+      return fn(...args)
+    } catch (error) {
+      release()
+      throw error
+    }
   }
   return mount as T
 }

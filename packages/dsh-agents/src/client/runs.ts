@@ -48,14 +48,29 @@ export function runStatusTone(run: RunRecord): StatusTone {
   return 'active'
 }
 
+const timeFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function timeFormatterFor(lang: string): Intl.DateTimeFormat {
+  let cached = timeFormatters.get(lang)
+  if (cached === undefined) {
+    cached = new Intl.DateTimeFormat(lang === '' ? undefined : lang, { dateStyle: 'short', timeStyle: 'short' })
+    if (timeFormatters.size >= 16) timeFormatters.clear()
+    timeFormatters.set(lang, cached)
+  }
+  return cached
+}
+
 export function runTimeIso(run: RunRecord): string {
-  return new Date(run.createdAt).toISOString()
+  if (!Number.isFinite(run.createdAt)) return ''
+  const date = new Date(run.createdAt)
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
 export function runTimeLabel(run: RunRecord): string {
+  if (!Number.isFinite(run.createdAt)) return ''
   const lang = typeof document === 'undefined' ? '' : document.documentElement.lang
   try {
-    return new Intl.DateTimeFormat(lang === '' ? undefined : lang, { dateStyle: 'short', timeStyle: 'short' }).format(run.createdAt)
+    return timeFormatterFor(lang).format(run.createdAt)
   } catch {
     return runTimeIso(run)
   }

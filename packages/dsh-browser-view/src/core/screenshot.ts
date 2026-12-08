@@ -105,6 +105,9 @@ export function planScreenshot(
   request: ScreenshotRequest,
   jpegQuality: number,
 ): ScreenshotPlan {
+  if (!Number.isFinite(viewport.width) || viewport.width < 1 || !Number.isFinite(viewport.height) || viewport.height < 1) {
+    throw new Error(`screenshot viewport must have positive finite dimensions; received ${viewport.width}x${viewport.height}`)
+  }
   const format: ScreenshotFormat = request.format ?? 'png'
   assertFormat(format)
 

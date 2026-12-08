@@ -118,24 +118,23 @@ export function parseRepositoryInput(input: string): ParsedRepository | undefine
   const url = /^(?:https?:\/\/)?(?:[^/@\s]+@)?(?:[^/:\s]+)(?::\d+)?\/(.+)$/.exec(text)
   const scp = /^(?:[^/@\s]+@)?[^/:\s]+:(.+)$/.exec(text)
   if (text.includes('://') || text.startsWith('//')) {
-    const rest = text.replace(/^[a-z+]+:\/\//i, '')
+    const rest = text.replace(/^(?:[a-z+]+:)?\/\//i, '')
     const slash = rest.indexOf('/')
     if (slash < 0) return undefined
-    path = rest.slice(slash + 1)
+    path = rest.slice(slash + 1).replace(/[?#].*$/, '')
     const parts = path.split('/').filter(part => part !== '')
     if (parts.length < 2) return undefined
     return check(parts[0]!, parts[1]!)
   }
   if (scp !== null) {
-    path = scp[1]!
+    path = scp[1]!.replace(/[?#].*$/, '')
     const parts = path.split('/').filter(part => part !== '')
     if (parts.length < 2) return undefined
     return check(parts[0]!, parts[1]!)
   }
-  if (url !== null && /^[^/\s]+\.[^/\s]+\//.test(text) && !text.startsWith('github.com/')) {
-    const parts = url[1]!.split('/').filter(part => part !== '')
-    if (parts.length < 2) return undefined
-    return check(parts[0]!, parts[1]!)
+  if (url !== null && /^[^/\s]+\.[^/\s]+\//.test(text)) {
+    const parts = url[1]!.replace(/[?#].*$/, '').split('/').filter(part => part !== '')
+    if (parts.length >= 2) return check(parts[0]!, parts[1]!)
   }
   const parts = text.split('/').filter(part => part !== '')
   if (parts.length !== 2) return undefined

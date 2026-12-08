@@ -98,8 +98,12 @@ interface FrameNavigatedParams {
 }
 
 export function pushBounded<T>(ring: T[], entry: T, limit: number): void {
+  if (!Number.isFinite(limit) || limit <= 0) {
+    ring.length = 0
+    return
+  }
   ring.push(entry)
-  const overflow = ring.length - limit
+  const overflow = ring.length - Math.floor(limit)
   if (overflow > 0) ring.splice(0, overflow)
 }
 

@@ -61,24 +61,6 @@ export function computeLabelWriteBack(
   return { labelsToAdd, labelsToRemove }
 }
 
-/** Preserve untouched label order and append added labels. */
-export function applyLabelWriteBack(
-  currentLabels: readonly string[],
-  targetStatus: TaskStatus,
-  prActive: boolean,
-  config: ResolvedGitHubRepoConfig,
-): string[] {
-  const { labelsToAdd, labelsToRemove } = computeLabelWriteBack(currentLabels, targetStatus, prActive, config)
-  const removeSet = new Set(labelsToRemove)
-  const result = currentLabels.filter(label => !removeSet.has(label))
-  for (const label of labelsToAdd) {
-    if (!result.includes(label)) {
-      result.push(label)
-    }
-  }
-  return result
-}
-
 /** Running remains host-local; a closed remote issue projects to done. */
 export function resolveStatusFromLabels(
   labels: readonly string[],

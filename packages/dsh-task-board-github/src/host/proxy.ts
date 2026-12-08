@@ -278,11 +278,47 @@ function proxyAuthorization(proxy: URL): string | undefined {
   return 'Basic ' + Buffer.from(user + ':' + pass).toString('base64')
 }
 
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const SENSITIVE_REDIRECT_HEADERS = new Set(['authorization', 'cookie', 'proxy-authorization'])
+
+export function isAllowedRedirect(from: URL, to: URL): boolean {
+  if (to.protocol !== 'http:' && to.protocol !== 'https:') return false
+  if (from.protocol === 'https:' && to.protocol === 'http:') return false
+  return true
+}
+
+export function sanitizeRedirectHeaders(
+  from: URL,
+  to: URL,
+  headers: Readonly<Record<string, string>>,
+): Record<string, string> {
+  if (from.origin === to.origin) return { ...headers }
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) continue
+    out[key] = value
+  }
+  return out
+}
+
 function collect(response: http.IncomingMessage): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
     const chunks: Buffer[] = []
-    response.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+    let totalBytes = 0
+    let failed = false
+    response.on('data', (chunk: Buffer) => {
+      if (failed) return
+      totalBytes += chunk.length
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        failed = true
+        response.destroy()
+        reject(new Error(`proxy response exceeded ${MAX_RESPONSE_BYTES} byte limit`))
+        return
+      }
+      chunks.push(chunk)
+    })
     response.on('end', () => {
+      if (failed) return
       const status = response.statusCode ?? 0
       const headers = new Headers()
       for (const [key, value] of Object.entries(response.headers)) {
@@ -290,11 +326,15 @@ function collect(response: http.IncomingMessage): Promise<Response> {
         if (Array.isArray(value)) for (const item of value) headers.append(key, item)
         else headers.set(key, String(value))
       }
-            // 204 and 304 forbid a response body.
+      // 204 and 304 forbid a response body.
       const body = status === 204 || status === 304 ? null : Buffer.concat(chunks)
       resolve(new Response(body, { status, headers }))
     })
-    response.on('error', reject)
+    response.on('error', (err) => {
+      if (failed) return
+      failed = true
+      reject(err)
+    })
   })
 }
 
@@ -302,10 +342,14 @@ function collect(response: http.IncomingMessage): Promise<Response> {
 export function createProxyFetch(proxyUrl: string): typeof fetch {
   const proxy = new URL(proxyUrl)
   const proxyPort = proxy.port === '' ? (proxy.protocol === 'https:' ? 443 : 80) : Number(proxy.port)
+  const proxyTransport = proxy.protocol === 'https:' ? https.request : http.request
   const authorization = proxyAuthorization(proxy)
 
   const send = async (targetUrl: string, request: TunnelRequest, signal: AbortSignal | null | undefined, redirects: number): Promise<Response> => {
     const target = new URL(targetUrl)
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      throw new Error(`unsupported protocol "${target.protocol}"`)
+    }
     const secure = target.protocol === 'https:'
     const port = target.port === '' ? (secure ? 443 : 80) : Number(target.port)
     const response = secure
@@ -313,9 +357,18 @@ export function createProxyFetch(proxyUrl: string): typeof fetch {
       : await absoluteForm(targetUrl, request, signal)
     const location = response.headers.get('location')
     if (location !== null && [301, 302, 303, 307, 308].includes(response.status) && redirects < MAX_REDIRECTS) {
-      const next = new URL(location, targetUrl).toString()
+      const nextUrl = new URL(location, targetUrl)
+      if (!isAllowedRedirect(target, nextUrl)) {
+        throw new Error(`refused redirect from ${target.protocol} to ${nextUrl.protocol}`)
+      }
       const method = response.status === 303 ? 'GET' : request.method
-      return await send(next, { ...request, method, path: new URL(next).pathname + new URL(next).search, body: method === request.method ? request.body : undefined }, signal, redirects + 1)
+      const nextHeaders = sanitizeRedirectHeaders(target, nextUrl, request.headers)
+      return await send(
+        nextUrl.toString(),
+        { ...request, method, headers: nextHeaders, path: nextUrl.pathname + nextUrl.search, body: method === request.method ? request.body : undefined },
+        signal,
+        redirects + 1,
+      )
     }
     return response
   }
@@ -325,7 +378,7 @@ export function createProxyFetch(proxyUrl: string): typeof fetch {
     return new Promise<Response>((resolve, reject) => {
       const headers = { ...request.headers }
       if (authorization !== undefined) headers['proxy-authorization'] = authorization
-      const req = http.request({
+      const req = proxyTransport({
         host: proxy.hostname,
         port: proxyPort,
         method: request.method,
@@ -350,39 +403,63 @@ export function createProxyFetch(proxyUrl: string): typeof fetch {
       const authority = host + ':' + String(port)
       const headers: Record<string, string> = { host: authority }
       if (authorization !== undefined) headers['proxy-authorization'] = authorization
-      const connect = http.request({
+      let settled = false
+      let secured: tls.TLSSocket | undefined
+      let outgoingReq: http.ClientRequest | undefined
+      const cleanup = (): void => {
+        if (signal !== null && signal !== undefined) signal.removeEventListener('abort', abort)
+      }
+      const succeed = (res: Response): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(res)
+      }
+      const fail = (error: unknown): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        outgoingReq?.destroy()
+        secured?.destroy()
+        connect.destroy()
+        reject(error)
+      }
+      const abort = (): void => { fail(new Error('the request was aborted')) }
+      const connect = proxyTransport({
         host: proxy.hostname,
         port: proxyPort,
         method: 'CONNECT',
         path: authority,
         headers,
       })
-      const fail = (error: unknown): void => { connect.destroy(); reject(error) }
-      const abort = (): void => { fail(new Error('the request was aborted')) }
       if (signal !== null && signal !== undefined) {
         if (signal.aborted) { abort(); return }
         signal.addEventListener('abort', abort, { once: true })
       }
       connect.on('error', fail)
       connect.on('connect', (response, socket) => {
-        if (response.statusCode !== 200) {
+        if (settled) {
           socket.destroy()
-          reject(new Error('the proxy refused the tunnel (' + String(response.statusCode ?? 0) + ')'))
           return
         }
-        const secured = tls.connect({ socket, servername: host, ALPNProtocols: ['http/1.1'] })
-        secured.on('error', reject)
-        const req = https.request({
+        if (response.statusCode !== 200) {
+          socket.destroy()
+          fail(new Error('the proxy refused the tunnel (' + String(response.statusCode ?? 0) + ')'))
+          return
+        }
+        secured = tls.connect({ socket, servername: host, ALPNProtocols: ['http/1.1'] })
+        secured.on('error', fail)
+        outgoingReq = https.request({
           host,
           port,
           path: request.path,
           method: request.method,
           headers: request.headers,
-          createConnection: () => secured,
-        }, outgoing => { collect(outgoing).then(resolve, reject) })
-        req.on('error', reject)
-        if (request.body !== undefined) req.write(request.body)
-        req.end()
+          createConnection: () => secured!,
+        }, outgoing => { collect(outgoing).then(succeed, fail) })
+        outgoingReq.on('error', fail)
+        if (request.body !== undefined) outgoingReq.write(request.body)
+        outgoingReq.end()
       })
       connect.end()
     })

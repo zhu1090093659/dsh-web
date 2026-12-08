@@ -382,6 +382,9 @@ function buildLinkPrTool(service: GitHubSyncService): ToolDefinition {
       if (readTaskGitHubMetadata(task) === undefined) {
         return refused('not-github-task', 'task is not linked to a GitHub issue')
       }
+      if (!Number.isInteger(args.pullRequestNumber) || args.pullRequestNumber < 1) {
+        return refused('invalid-pr-number', 'pullRequestNumber must be a positive integer')
+      }
       try {
         const pr = await service.linkPullRequest(args.taskId, args.pullRequestNumber)
         return json({ ok: true, pullRequest: pr })

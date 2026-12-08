@@ -371,7 +371,7 @@ export class GitHubSyncService {
     return readTaskGitHubMetadata(task)
   }
 
-  private findByGitHubIdentity(owner: string, repository: string, issueNumber: number): TaskRecord | undefined {
+  private findByGitHubIdentity(owner: string, repository: string, issueNumber: number, allowReindex = true): TaskRecord | undefined {
     const key = identityKey(owner, repository, issueNumber)
     const known = this.identityIndex.get(key)
     if (known !== undefined) {
@@ -379,7 +379,8 @@ export class GitHubSyncService {
       if (task !== undefined) return task
       this.identityIndex.delete(key)
     }
-        // A cache miss rebuilds once from the board rather than losing an identity it still holds.
+    if (!allowReindex) return undefined
+    // A cache miss rebuilds once from the board rather than losing an identity it still holds.
     this.reindex()
     const found = this.identityIndex.get(key)
     return found === undefined ? undefined : this.host.tasks.get(found)
@@ -483,7 +484,8 @@ export class GitHubSyncService {
     if (held !== undefined && now - held.since < this.pollIntervalMs()) {
       return { synced: 0, errors: [] }
     }
-    this.inFlight = { since: now }
+    const passToken = { since: now }
+    this.inFlight = passToken
     let totalSynced = 0
     const errors: string[] = []
 
@@ -496,7 +498,7 @@ export class GitHubSyncService {
         + ' and no GITHUB_TOKEN / GH_TOKEN is set in the environment)'
       this.lastSyncErrors = [message]
       this.consecutiveEmptySyncs += 1
-      this.inFlight = undefined
+      if (this.inFlight === passToken) this.inFlight = undefined
       return { synced: 0, errors: [message] }
     }
 
@@ -511,7 +513,7 @@ export class GitHubSyncService {
         }
       }
     } finally {
-      this.inFlight = undefined
+      if (this.inFlight === passToken) this.inFlight = undefined
     }
 
         // Record health even for an empty pass so a stalled poll remains visible.
@@ -576,10 +578,12 @@ export class GitHubSyncService {
     try {
       const issues = await this.client.listIssues(effective.owner, effective.repository)
       const activeIssueNumbers = new Set<number>()
+      // Rebuild identity index once per pass instead of once per unindexed issue (O(T + I) vs O(I * T)).
+      this.reindex()
 
       for (const issue of issues) {
         const hasInclusion = isIssueIncluded(issue, effective)
-        const existing = this.findByGitHubIdentity(effective.owner, effective.repository, issue.number)
+        const existing = this.findByGitHubIdentity(effective.owner, effective.repository, issue.number, false)
 
         if (hasInclusion) {
           activeIssueNumbers.add(issue.number)
@@ -712,10 +716,9 @@ export class GitHubSyncService {
     if (pullRequest === undefined) {
       throw new Error(`issue #${gh.issueNumber} has no linked pull request, so there is no merged work to close it with`)
     }
-        // Trust the remote pull-request state over a stale cached flag.
+    // Trust the live remote pull-request state over a stale cached flag.
     const live = await this.client.getPullRequest(config.owner, config.repository, pullRequest.number)
-    const merged = live.merged === true || pullRequest.state === 'merged'
-    if (!merged) {
+    if (live.merged !== true) {
       throw new Error(`pull request #${pullRequest.number} is not merged yet, so the issue stays open`)
     }
     await this.client.updateIssue(config.owner, config.repository, gh.issueNumber, { state: 'closed' })

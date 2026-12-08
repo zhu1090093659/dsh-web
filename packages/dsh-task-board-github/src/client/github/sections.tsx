@@ -228,16 +228,24 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
         <p className={css.formError}>{t('detail.deactivated')}</p>
       )}
       <div className={css.detailText} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <a
-          href={metadata.issueUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={css.linkButton}
-          data-dsh-part="github-link"
-          title={metadata.issueUrl}
-        >
-          {metadata.owner}/{metadata.repository} #{metadata.issueNumber}
-        </a>
+        {(() => {
+          const issueHref = safeIssueHref(metadata.issueUrl)
+          const label = `${metadata.owner}/${metadata.repository} #${metadata.issueNumber}`
+          return issueHref !== undefined ? (
+            <a
+              href={issueHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={css.linkButton}
+              data-dsh-part="github-link"
+              title={issueHref}
+            >
+              {label}
+            </a>
+          ) : (
+            <span className={css.linkButton} data-dsh-part="github-link">{label}</span>
+          )
+        })()}
         <span className={css.statusBadge} data-status={metadata.remoteState === 'closed' ? 'done' : 'todo'}>
           {t(`detail.state.${metadata.remoteState ?? 'open'}` as TaskBoardGithubKey)}
         </span>
@@ -256,9 +264,17 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
       {metadata.pullRequest !== undefined && (
         <div className={css.detailText} data-dsh-part="github-pr" style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span>{t('detail.pr')}:</span>
-          <a href={metadata.pullRequest.url} target="_blank" rel="noopener noreferrer" className={css.linkButton} title={metadata.pullRequest.url}>
-            {t('detail.prNumber', { number: String(metadata.pullRequest.number) })}
-          </a>
+          {(() => {
+            const prHref = safeIssueHref(metadata.pullRequest.url)
+            const prLabel = t('detail.prNumber', { number: String(metadata.pullRequest.number) })
+            return prHref !== undefined ? (
+              <a href={prHref} target="_blank" rel="noopener noreferrer" className={css.linkButton} title={prHref}>
+                {prLabel}
+              </a>
+            ) : (
+              <span className={css.linkButton}>{prLabel}</span>
+            )
+          })()}
           <span className={css.statusBadge} data-status={metadata.pullRequest.state === 'merged' ? 'done' : metadata.pullRequest.state === 'closed' ? 'failed' : 'running'}>
             {t(`detail.prState.${metadata.pullRequest.state}` as TaskBoardGithubKey)}
           </span>

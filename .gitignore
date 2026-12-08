@@ -35,6 +35,9 @@ REVIEW-PROMPT.md
 # 市场内容源（scripts/market-fetch-inputs.mjs 按 market-inputs.lock.json 拉取）
 .market-inputs/
 
+# 市场站生成产物（由 scripts/market-build 在本地与 deploy-market.yml 确定性构建，不入库）
+market/dist/
+
 # 挂载冒烟产物（scripts/e2e-mount.sh）
 *.tgz
 playwright-report/

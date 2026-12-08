@@ -17,7 +17,8 @@ const hasInputs = existsSync(join(INPUTS, 'skins'))
   && existsSync(join(INPUTS, 'pet'))
   && existsSync(join(INPUTS, 'community'))
   && existsSync(join(INPUTS, 'presets'))
-const SKIP_REASON = 'market inputs not fetched; run node scripts/market-fetch-inputs.mjs'
+  && existsSync(join(ROOT, 'market', 'dist', 'tryon'))
+const SKIP_REASON = 'market inputs or market/dist not built; run market:fetch and market:build first'
 
 /** Resolve a package the aggregate depends on, the way market-build does. */
 function resolveFamilyPackage(specifier) {

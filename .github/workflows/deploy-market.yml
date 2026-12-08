@@ -1,7 +1,6 @@
 name: Deploy Market
 
-# Deploy committed market/dist to dsh-market Workers on dev changes and apply D1 migrations idempotently.
-# Never rebuild here; market:check verifies the committed artifacts.
+# Build market/dist deterministically from pinned inputs and deploy to dsh-market Workers on dev changes.
 # Asset attestation cannot run from GitHub because the zone challenges runner requests.
 # Required secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, TURNSTILE_SECRET and MARKET_ATTEST_SECRET.
 
@@ -59,8 +58,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Build try-on shell
+        run: npm ci --prefix market/shell && npm run build --prefix market/shell
+
       - name: Fetch market content inputs
         run: node scripts/market-fetch-inputs.mjs
+
+      - name: Build market dist deterministically
+        run: node scripts/market-build
 
       - name: Market consistency
         run: pnpm market:check && pnpm test:scripts

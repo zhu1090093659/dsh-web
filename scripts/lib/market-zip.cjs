@@ -95,9 +95,17 @@ const MAX_SERVED_ASSET_BYTES = 25 * 1024 * 1024
  * under the per-file cap, so the skin still installs — it just ships without a
  * one-archive download.
  */
-function zipSkinArchive(entries, maxBytes = MAX_SERVED_ASSET_BYTES) {
-  const bytes = zipStore(entries)
-  return bytes.length > maxBytes ? null : bytes
+function zipStoreSize(entries) {
+  let total = 22
+  for (const { name, data } of entries) {
+    total += 76 + Buffer.byteLength(name, 'utf8') * 2 + data.length
+  }
+  return total
 }
 
-module.exports = { zipStore, zipSkinArchive, MAX_SERVED_ASSET_BYTES }
+function zipSkinArchive(entries, maxBytes = MAX_SERVED_ASSET_BYTES) {
+  if (zipStoreSize(entries) > maxBytes) return null
+  return zipStore(entries)
+}
+
+module.exports = { zipStore, zipStoreSize, zipSkinArchive, MAX_SERVED_ASSET_BYTES }

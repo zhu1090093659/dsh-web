@@ -256,6 +256,35 @@ async function download(url, dest) {
   await pipeline(Readable.fromWeb(res.body), createWriteStream(dest))
 }
 
+function isSafeManifestRel(value) {
+  return typeof value === 'string' && value !== '' && !value.startsWith('/') && !value.includes('\\')
+    && !value.split('/').some(segment => segment === '' || segment === '.' || segment === '..')
+}
+
+function materializeDeduplicatedLicenses(repoRoot, inputPath, destDir) {
+  const manifestPath = join(repoRoot, 'licenses', 'manifest.json')
+  if (!existsSync(manifestPath)) return
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  if (manifest === null || typeof manifest !== 'object') return
+  const prefix = `${inputPath.replace(/\/+$/, '')}/`
+  const cache = new Map()
+  for (const [targetRel, sourceRel] of Object.entries(manifest)) {
+    if (!isSafeManifestRel(targetRel) || !isSafeManifestRel(sourceRel)) continue
+    if (!targetRel.startsWith(prefix)) continue
+    const dest = join(destDir, targetRel.slice(prefix.length))
+    if (existsSync(dest)) continue
+    let bytes = cache.get(sourceRel)
+    if (bytes === undefined) {
+      const src = join(repoRoot, sourceRel)
+      if (!existsSync(src)) continue
+      bytes = readFileSync(src)
+      cache.set(sourceRel, bytes)
+    }
+    mkdirSync(dirname(dest), { recursive: true })
+    writeFileSync(dest, bytes)
+  }
+}
+
 /**
  * Materialize one input: copy the content directory out of a submodule working
  * tree that sits on the pinned commit, or download that commit as a tarball and
@@ -270,6 +299,10 @@ export async function fetchInput(input, cache) {
     if (input.worktree !== null) {
       rmSync(input.dir, { recursive: true, force: true })
       cpSync(input.worktree, input.dir, { recursive: true, filter: source => basename(source) !== '.git' })
+      const depth = input.path.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean).length
+      let repoRoot = input.worktree
+      for (let i = 0; i < depth; i += 1) repoRoot = dirname(repoRoot)
+      materializeDeduplicatedLicenses(repoRoot, input.path, input.dir)
     } else {
       await download(tarballUrl(input.repo, input.sha), tarball)
       const untar = spawnSync('tar', [...TAR_LOCAL, '-xzf', tarball, '-C', work], { stdio: 'inherit' })
@@ -277,13 +310,15 @@ export async function fetchInput(input, cache) {
       const repoName = input.repo.split('/').pop()
       const unpacked = readdirSync(work).find(entry => entry.startsWith(`${repoName}-`))
       if (unpacked === undefined) throw new Error(`unexpected tarball layout for ${input.repo}`)
-      const source = join(work, unpacked, input.path)
+      const unpackedRoot = join(work, unpacked)
+      const source = join(unpackedRoot, input.path)
       if (!existsSync(source)) {
         throw new Error(`${input.repo}@${input.sha.slice(0, 9)} has no "${input.path}" directory`)
       }
       rmSync(input.dir, { recursive: true, force: true })
       mkdirSync(dirname(input.dir), { recursive: true })
       renameSync(source, input.dir)
+      materializeDeduplicatedLicenses(unpackedRoot, input.path, input.dir)
     }
     writeFileSync(stampPath(cache, input.target), `${input.expected}\n`)
   } finally {

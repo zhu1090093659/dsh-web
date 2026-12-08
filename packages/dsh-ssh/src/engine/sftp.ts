@@ -76,18 +76,26 @@ export async function download(
   remotePath: string,
   localPath: string,
   onProgress?: (progress: TransferProgress) => void,
+  maxBytes?: number,
 ): Promise<{ bytes: number }> {
   return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
-    const stat = await new Promise<{ isDirectory: () => boolean }>((resolve, reject) => {
+    const stat = await new Promise<{ isDirectory: () => boolean; size?: number }>((resolve, reject) => {
       sftp.stat(remotePath, (error, stats) => error !== undefined ? reject(error) : resolve(stats))
     })
     if (stat.isDirectory()) {
       throw new Error('\'' + remotePath + '\' is a directory — directory download is not supported yet (download individual files)')
     }
+    if (maxBytes !== undefined && typeof stat.size === 'number' && stat.size > maxBytes) {
+      throw new Error(`remote file exceeds maximum download size (${stat.size} > ${maxBytes} bytes)`)
+    }
     const local = resolvePath(localPath)
     if (!existsSync(dirname(local))) mkdirSync(dirname(local), { recursive: true })
     await fastGet(sftp, remotePath, local, engine.opts.sftpConcurrency, onProgress)
-    return { bytes: statSync(local).size }
+    const bytes = statSync(local).size
+    if (maxBytes !== undefined && bytes > maxBytes) {
+      throw new Error(`downloaded file exceeds maximum download size (${bytes} > ${maxBytes} bytes)`)
+    }
+    return { bytes }
   }))
 }
 

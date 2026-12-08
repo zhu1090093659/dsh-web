@@ -1,6 +1,6 @@
 // Persist only public keys, fingerprints and token hashes; keep the roster private and quarantine unreadable files instead of silently unpairing devices.
 
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, open, readFile, rename } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { base64UrlEncode, constantTimeEqualText, fingerprintOfSpki, isP256Spki, randomBase64Url, tokenHash } from './crypto.ts'
@@ -9,6 +9,8 @@ export const DEVICE_TOKEN_BYTES = 32
 export const DEVICE_ID_BYTES = 12
 // Accept any version with a valid row table so a downgrade cannot unpair every device.
 export const ROSTER_VERSION = 4
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 
 export type PushEnvironment = 'sandbox' | 'production'
 
@@ -152,6 +154,7 @@ export class DeviceRoster {
   readonly #log: (message: string) => void
   readonly #devices = new Map<string, StoredDevice>()
   #loaded: Promise<void> | undefined
+  #hasPersisted = false
   #writeQueue: Promise<void> = Promise.resolve()
 
   constructor(options: DeviceRosterOptions) {
@@ -166,6 +169,14 @@ export class DeviceRoster {
     return this.#loaded
   }
 
+  async reload(): Promise<void> {
+    await this.#writeQueue
+    this.#devices.clear()
+    this.#hasPersisted = false
+    this.#loaded = this.#read()
+    return this.#loaded
+  }
+
   devices(): readonly DeviceRecord[] {
     return [...this.#devices.values()].map(({ tokenHash: _ignored, ...record }) => record)
   }
@@ -174,13 +185,29 @@ export class DeviceRoster {
     if (token === '') return undefined
     // Compare every stored hash in constant time so the scan does not reveal which row matched.
     const presented = tokenHash(token)
+    const presentedBuf = Buffer.from(presented, 'hex')
     let matched: StoredDevice | undefined
     for (const row of this.#devices.values()) {
-      if (constantTimeEqualText(row.tokenHash, presented)) matched = row
+      const equal = SHA256_HEX_RE.test(row.tokenHash)
+        ? timingSafeEqual(Buffer.from(row.tokenHash, 'hex'), presentedBuf)
+        : constantTimeEqualText(row.tokenHash, presented)
+      if (equal) matched = row
     }
     if (matched === undefined) return undefined
     const { tokenHash: _ignored, ...record } = matched
     return record
+  }
+
+  async revoke(deviceId: string): Promise<boolean> {
+    await this.#syncExternalRemovals()
+    let removed = false
+    for (const [hash, row] of this.#devices) {
+      if (row.deviceId !== deviceId) continue
+      this.#devices.delete(hash)
+      removed = true
+    }
+    if (removed) await this.#persist()
+    return removed
   }
 
   async enroll(pubKey: string): Promise<EnrollmentResult | undefined> {
@@ -211,6 +238,7 @@ export class DeviceRoster {
 
 
   async touch(deviceId: string): Promise<void> {
+    await this.#syncExternalRemovals()
     let touched: StoredDevice | undefined
     for (const row of this.#devices.values()) {
       if (row.deviceId !== deviceId) continue
@@ -233,6 +261,7 @@ export class DeviceRoster {
 
 
   async registerPush(deviceId: string, registration: PushRegistration): Promise<boolean> {
+    await this.#syncExternalRemovals()
     for (const [hash, row] of this.#devices) {
       if (row.deviceId !== deviceId) continue
       this.#devices.set(hash, { ...row, push: registration })
@@ -254,6 +283,7 @@ export class DeviceRoster {
 
 
   async setRelayGrant(deviceId: string, grant: string): Promise<boolean> {
+    await this.#syncExternalRemovals()
     // Store epoch seconds to match the protocol's other timestamps.
 
 
@@ -301,6 +331,7 @@ export class DeviceRoster {
 
 
   async removeLiveActivityToken(activityId: string, token: string): Promise<boolean> {
+    await this.#syncExternalRemovals()
     for (const [hash, row] of this.#devices) {
       const registration = row.push
       if (registration === undefined) continue
@@ -329,6 +360,7 @@ export class DeviceRoster {
 
 
   async removePush(deviceToken: string): Promise<boolean> {
+    await this.#syncExternalRemovals()
     for (const [hash, row] of this.#devices) {
       const registration = row.push
       if (registration === undefined || registration.deviceToken !== deviceToken) continue
@@ -491,6 +523,7 @@ export class DeviceRoster {
         ...(relay === undefined ? {} : { relay }),
       })
     }
+    this.#hasPersisted = true
     this.#log(`device roster ${this.#file}: ${rows.length} paired device(s)`)
     const compacted = this.#compact()
     if (compacted.rows === 0 && compacted.registrations === 0) return
@@ -515,6 +548,31 @@ export class DeviceRoster {
 
 
 
+  // Drop rows removed out-of-band from the roster file so touch/push updates cannot resurrect revoked devices.
+  async #syncExternalRemovals(): Promise<void> {
+    await this.#writeQueue
+    if (!this.#hasPersisted) return
+    let text: string
+    try {
+      text = await readFile(this.#file, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.#devices.clear()
+      return
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return
+    }
+    const rows = (parsed as { devices?: unknown } | null)?.devices
+    if (!Array.isArray(rows) || !rows.every(isStoredDevice)) return
+    const present = new Set(rows.map(row => row.deviceId))
+    for (const [hash, row] of this.#devices) {
+      if (!present.has(row.deviceId)) this.#devices.delete(hash)
+    }
+  }
+
   async #persist(): Promise<void> {
     const pending = this.#writeQueue.then(() => this.#write())
     this.#writeQueue = pending.catch(() => undefined)
@@ -534,6 +592,7 @@ export class DeviceRoster {
       await handle.close()
     }
     await rename(temporary, this.#file)
+    this.#hasPersisted = true
     // chmod also covers a rename over a pre-existing file with wider permissions.
 
     await chmod(this.#file, 0o600)

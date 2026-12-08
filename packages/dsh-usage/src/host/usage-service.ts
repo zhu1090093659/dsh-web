@@ -652,18 +652,19 @@ export class UsageService {
         const routes = this.listProviderRoutes()
         const seen = new Set<string>()
         const deepseekAccount = this.deepseekAccountService()
+        const probeTasks: Promise<void>[] = []
         for (const route of routes) {
-          // Stop probing when a cycle outlives the service.
-          if (this.disposed) return
           seen.add(route.id)
           if (route.id === 'deepseek-account' && deepseekAccount !== undefined) {
-            await this.probeDeepSeekAccount(route, deepseekAccount)
+            probeTasks.push(this.probeDeepSeekAccount(route, deepseekAccount))
             continue
           }
           const adapter = resolveRouteAdapter(route.id, this.routeBaseUrl(route.id))
           if (adapter === undefined || (adapter.balance === undefined && adapter.plan === undefined)) continue
-          await this.probeRoute(route, adapter)
+          probeTasks.push(this.probeRoute(route, adapter))
         }
+        await Promise.allSettled(probeTasks)
+        if (this.disposed) return
         for (const id of [...this.snapshots.keys()]) {
           if (!seen.has(id)) this.snapshots.delete(id)
         }
@@ -759,11 +760,10 @@ export class UsageService {
         return undefined
       }
     }
-    const balance = await runProbe('balance')
-
+    const [balance, plan] = await Promise.all([runProbe('balance'), runProbe('plan')])
+    if (this.disposed) return
     if (balance !== undefined) snapshot.balance = balance as BalanceView
     else if (previous?.balance !== undefined) snapshot.balance = previous.balance
-    const plan = await runProbe('plan')
     if (plan !== undefined) snapshot.plan = plan as PlanView
     else if (previous?.plan !== undefined) snapshot.plan = previous.plan
     this.snapshots.set(route.id, snapshot)

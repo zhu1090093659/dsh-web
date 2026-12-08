@@ -117,9 +117,13 @@ function jsonImageReference(content: unknown): string | undefined {
   return undefined
 }
 
-// Keep only host absolute paths because requests cannot name plugin namespaces or relative paths.
+// Keep only host absolute paths without traversal segments or control bytes.
 function remember(found: Map<string, AttachmentFacts>, facts: AttachmentFacts): void {
   if (!isAbsolute(facts.path)) return
+  for (let i = 0; i < facts.path.length; i += 1) {
+    if (facts.path.charCodeAt(i) < 0x20) return
+  }
+  if (facts.path.split(/[\\/]/).includes('..')) return
   const previous = found.get(facts.path)
   if (previous === undefined || (facts.mediaType !== undefined && previous.mediaType === undefined)) {
     found.set(facts.path, facts)

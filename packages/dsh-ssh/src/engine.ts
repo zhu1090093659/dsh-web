@@ -110,8 +110,8 @@ export class SshEngine {
   }
 
 
-  async download(alias: string, remotePath: string, localPath: string, onProgress?: (progress: TransferProgress) => void): Promise<{ bytes: number }> {
-    return download(this, alias, remotePath, localPath, onProgress)
+  async download(alias: string, remotePath: string, localPath: string, onProgress?: (progress: TransferProgress) => void, maxBytes?: number): Promise<{ bytes: number }> {
+    return download(this, alias, remotePath, localPath, onProgress, maxBytes)
   }
 
 

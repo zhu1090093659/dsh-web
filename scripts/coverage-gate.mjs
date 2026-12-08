@@ -221,10 +221,15 @@ export function coverPackage(pkg) {
   const outDir = join(tmpdir(), 'dsh-coverage', pkg.name)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
-  const bin = join(pkg.dir, 'node_modules', '.bin', 'vitest')
-  if (!existsSync(bin)) return Promise.resolve({ ok: false, error: 'vitest is not installed in ' + pkg.rel })
+  const vitestEntry = join(pkg.dir, 'node_modules', 'vitest', 'vitest.mjs')
+  const bin = join(pkg.dir, 'node_modules', '.bin', process.platform === 'win32' ? 'vitest.cmd' : 'vitest')
+  const useNodeEntry = existsSync(vitestEntry)
+  if (!useNodeEntry && !existsSync(bin)) return Promise.resolve({ ok: false, error: 'vitest is not installed in ' + pkg.rel })
+  const args = coverageArgs(outDir, sharedCopyExcludes(pkg.name))
   return new Promise((resolve) => {
-    const child = spawn(bin, coverageArgs(outDir, sharedCopyExcludes(pkg.name)), { cwd: pkg.dir, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = useNodeEntry
+      ? spawn(process.execPath, [vitestEntry, ...args], { cwd: pkg.dir, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(bin, args, { cwd: pkg.dir, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
     // them in arrival order would reorder a failure's evidence.
     const stdout = []
     const stderr = []

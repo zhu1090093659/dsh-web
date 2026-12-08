@@ -20,8 +20,9 @@ import { connectionAdmits, type HostConnectionReader } from './connection-trust.
 import { SSH_API, type HostPayload, type SshKeyPayload, type TerminalServerFrame } from './protocol.ts'
 import type { HostStore } from './store.ts'
 
-/** Upload bodies are staged to disk before SFTP. */
+/** Upload and download bodies are staged to disk around SFTP transfers. */
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024
+const MAX_DOWNLOAD_BYTES = MAX_UPLOAD_BYTES
 
 /** The webserver hands over a raw upgraded socket, so terminal upgrades require real RFC 6455 framing. */
 const terminalWss = new WebSocketServer({ noServer: true })
@@ -54,7 +55,9 @@ export interface SshRoutesDeps {
 
   stagingDir?: string
 
-maxUploadBytes?: number
+  maxUploadBytes?: number
+
+  maxDownloadBytes?: number
 }
 
 
@@ -65,7 +68,8 @@ maxUploadBytes?: number
 export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: WebUpgradeRoute; terminalSessions: TerminalSessionRegistry } {
   const { store, engine } = deps
   const staging = deps.stagingDir ?? join(tmpdir(), 'dsh-ssh-uploads')
-const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
+  const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
+  const maxDownloadBytes = deps.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES
   // Create the staging directory before the first upload and keep in-flight transfers owner-only.
   mkdirSync(staging, { recursive: true, mode: 0o700 })
 
@@ -473,9 +477,13 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         const tmp = join(staging, `download-${randomBytes(6).toString('hex')}`)
         try {
           mkdirSync(staging, { recursive: true, mode: 0o700 })
-          // Pre-create with 0600 because fastGet would otherwise apply umask-default permissions.
-          closeSync(openSync(tmp, 'w', 0o600))
-          const outcome = await engine.download(alias, remotePath, tmp)
+          // Exclusive 0600 pre-create prevents symlink clobber and avoids umask-default permissions from fastGet.
+          closeSync(openSync(tmp, 'wx', 0o600))
+          const outcome = await engine.download(alias, remotePath, tmp, undefined, maxDownloadBytes)
+          if (outcome.bytes > maxDownloadBytes) {
+            writeJson(res, 413, { error: `download exceeds maximum size (${maxDownloadBytes} bytes)` })
+            return
+          }
           if (req.destroyed || res.destroyed) return
           res.writeHead(200, {
             'content-type': 'application/octet-stream',

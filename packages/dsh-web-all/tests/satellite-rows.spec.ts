@@ -1,30 +1,3 @@
-/**
- * Independent-repository satellite rows.
- *
- * The skin center, pet, community-index and preset-center plugins live in
- * their own GitHub repositories and are consumed as published npm packages:
- * the aggregate mounts them through `rows:` (external rows) instead of
- * `patchFrom`/`deps`.
- * External rows mount the real package name directly and are never wrapped by
- * the fault-isolation shell, so this lane pins the invariants that make the
- * arrangement safe:
- *
- * 1. row ids stay byte-identical to the patchFrom era (`web-ui-<family>`), so
- *    existing profiles keep resolving;
- * 2. each satellite is resolvable from the aggregate and exports
- *    `./package.json` — the subpath `scripts/aggregate.mjs` resolves external
- *    rows through (without it the generator hard-fails);
- * 3. the retired `remote-web-ui` family leaves no row behind (the package keeps
- *    its own standalone install), and the family's remaining remote face
- *    (`remote-bridge`) still mounts ahead of the external satellite rows;
- * 4. the subpath exports the rows used to mount stay in the package exports as
- *    compat tombstones, so a profile that recorded
- *    `@linxin666/dsh-web-all/pet` still imports instead of throwing
- *    ERR_PACKAGE_PATH_NOT_EXPORTED;
- * 5. the declared ranges exclude every satellite build older than the 0.1.7-rc.1
- *    migration, because a profile upgrade keeps whatever version its lockfile
- *    already resolved.
- */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -34,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 
-/** Package name, aggregate row id and compat subpath of every extracted satellite. */
 const SATELLITES = [
   {
     pkg: '@linxin666/dsh-client-ui-community-plugins',
@@ -60,7 +32,6 @@ interface InsertRow {
   plugin?: string
 }
 
-/** Parse the generated patch's 4-space insert rows (id, name, optional config.plugin). */
 function insertRows(): InsertRow[] {
   const lines = readFileSync(join(PACKAGE_DIR, 'cordis.patch.yml'), 'utf8').split(/\r?\n/)
   const rows: InsertRow[] = []
@@ -78,6 +49,7 @@ function insertRows(): InsertRow[] {
 }
 
 const packageJson = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8')) as {
+  version: string
   exports: Record<string, string>
   dependencies: Record<string, string>
 }
@@ -106,16 +78,19 @@ describe('satellite rows mount published npm packages', () => {
     }
   })
 
-  it('operator declares an explicit semver range rather than a workspace link', () => {
-    // Given the satellites now come from the registry,
+  it('operator pins each satellite to the aggregate release instead of a range', () => {
+    // Given the satellites now come from the registry and may raise their DSH
+    // floor in a later release,
     const declared = SATELLITES.map(s => [s.pkg, packageJson.dependencies[s.pkg]] as const)
-    // When the operator inspects the aggregate dependencies,
-    const ranges = declared.map(([, range]) => range)
-    // Then each satellite is pinned by a resolvable semver range.
-    expect(ranges.filter(range => typeof range === 'string')).toHaveLength(SATELLITES.length)
-    for (const range of ranges) {
-      expect(range).not.toBe('workspace:*')
-      expect(range).toMatch(/^\^?\d+\.\d+\.\d+/)
+    // When the operator installs the aggregate from the registry,
+    const pinned = declared.map(([, version]) => version)
+    // Then every satellite names the aggregate's exact version: a caret range
+    // would let npm resolve a newer satellite whose DSH floor this aggregate
+    // never declared (issue #2117).
+    expect(pinned.filter(version => typeof version === 'string')).toHaveLength(SATELLITES.length)
+    for (const version of pinned) {
+      expect(version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
+      expect(version).toBe(packageJson.version)
     }
   })
 

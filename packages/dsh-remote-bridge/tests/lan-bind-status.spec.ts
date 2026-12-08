@@ -1,22 +1,10 @@
-/**
- * The LAN-bind status frame `GET /api/pair/lan-bind` serves (issue #1917).
- *
- * The frame used to describe a managed block the boot re-assert wrote into the
- * profile. It now describes the runtime LAN edge: the address the forwarder
- * listens on, why it is off, and what the removed legacy block was. These specs
- * hold the contract the card reads, including the two states the incident
- * needed and did not have - a failed bind that is reported instead of bricking,
- * and a forwarder that yields to an explicit `--host`.
- */
 import { describe, expect, it } from 'vitest'
 import { forwardPlanOf, type LanBindCapability } from '../src/host/lan-bind-plan.ts'
 import { IDLE_FORWARD_STATE, type LanForwardState } from '../src/host/lan-forward.ts'
 import { lanBindFrameOf, type LanBindFrameInput } from '../src/index.ts'
 
-/** No firewall manager on this platform, so the frame never probes the real OS. */
 const NO_FIREWALL = { ok: true, managed: false } as const
 
-/** The forwarder while it serves the LAN address. */
 const LISTENING_FORWARD: LanForwardState = {
   listening: true,
   address: '192.168.1.5',
@@ -25,7 +13,6 @@ const LISTENING_FORWARD: LanForwardState = {
   error: undefined,
 }
 
-/** The forwarder after a bind that could not be taken. */
 const FAILED_FORWARD: LanForwardState = {
   listening: false,
   address: '192.168.1.5',
@@ -34,12 +21,6 @@ const FAILED_FORWARD: LanForwardState = {
   error: 'EADDRINUSE: listen EADDRINUSE: address already in use 192.168.1.5:3080',
 }
 
-/**
- * The frame input one test pins, with the neutral defaults the other fields
- * would otherwise carry.
- * @param overrides - the fields this test pins.
- * @returns the input the frame is built from.
- */
 function inputOf(overrides: Partial<LanBindFrameInput>): LanBindFrameInput {
   return {
     profile: 'web',
@@ -62,7 +43,6 @@ describe('the LAN edge the frame plans', () => {
     // Given a host whose web server stays on loopback and two interfaces
     // When the status frame is built with the toggle on
     // Then the planned listen address is the first candidate, and it is never
-    // the wildcard (that would collide with the loopback listener)
     const frame = lanBindFrameOf(inputOf({ setting: true }), () => NO_FIREWALL)
     expect(frame).toMatchObject({
       profile: 'web',
@@ -77,7 +57,6 @@ describe('the LAN edge the frame plans', () => {
     // Given no advertisable IPv4 address
     // When the toggle is on
     // Then nothing is planned and lanBlocked says why, so the card explains the
-    // state instead of showing a dead toggle
     const frame = lanBindFrameOf(inputOf({ setting: true, candidates: [] }), () => NO_FIREWALL)
     expect(frame).toMatchObject({ desiredHost: null, supportedHosts: [], lanBlocked: true, lanUrls: [] })
   })
@@ -86,7 +65,6 @@ describe('the LAN edge the frame plans', () => {
     // Given the toggle on and a --host that binds the network itself
     // When the frame is built
     // Then nothing is planned here, the reason names the yield, and the state
-    // is not called blocked: LAN access comes from the host's own bind
     const frame = lanBindFrameOf(inputOf({
       setting: true,
       startupHost: '192.168.1.5',
@@ -114,7 +92,6 @@ describe('the frame reports the LAN edge itself', () => {
     // Given the forwarder serving the LAN address on the server's own port
     // When the frame is built
     // Then bindHost names that address (it is what a phone dials), the local
-    // loopback bind stays visible beside it, and the LAN URL points there
     const frame = lanBindFrameOf(inputOf({ setting: true, forward: LISTENING_FORWARD }), () => NO_FIREWALL)
     expect(frame).toMatchObject({
       bindHost: '192.168.1.5',
@@ -132,13 +109,10 @@ describe('the frame reports the LAN edge itself', () => {
     })
   })
 
-  // Issue #1917 (c) on the reporting side: a bind that could not be taken is a
-  // stated reason, never a crash and never a silent "on".
   it('operator: a failed bind is reported while loopback stays the advertised address', () => {
     // Given a forwarder whose bind failed (the address is gone, the port taken)
     // When the frame is built
     // Then the error text is on the frame, nothing LAN is advertised, the card
-    // still shows the loopback bind, and no restart is asked for
     const frame = lanBindFrameOf(inputOf({ setting: true, forward: FAILED_FORWARD }), () => NO_FIREWALL)
     expect(frame).toMatchObject({ bindHost: '127.0.0.1', lanUrls: [], pendingRestart: false })
     expect(frame.forward).toMatchObject({
@@ -152,15 +126,14 @@ describe('the frame reports the LAN edge itself', () => {
     // Given this process removed the block a previous version wrote
     // When the frame is built
     // Then the cleanup is stated, so the card can show it (the wording lands
-    // with the client/i18n follow-up) and no block host is claimed
     const frame = lanBindFrameOf(inputOf({ legacyBlockRemoved: true }), () => NO_FIREWALL)
     expect(frame).toMatchObject({ legacyBlockRemoved: true, blockHost: null })
   })
 
   it('operator: the firewall summary is read with LAN on only while the edge serves', () => {
     // Given a listening forwarder and then a failed bind
+    // Given a listening forwarder and then a failed bind
     // When the frame is built
-    // Then the summary is read with LAN on for the first and off for the second
     const seen: boolean[] = []
     const read = (_port: number, lanOn: boolean): typeof NO_FIREWALL => {
       seen.push(lanOn)
@@ -175,7 +148,6 @@ describe('the frame reports the LAN edge itself', () => {
     // Given a settled frame
     // When its fields are read back
     // Then every pre-existing name is still there and the new LAN-edge fields
-    // sit beside them
     const frame = lanBindFrameOf(inputOf({ setting: true, forward: LISTENING_FORWARD }), () => NO_FIREWALL)
     expect(Object.keys(frame).sort()).toEqual([
       'bindHost',
@@ -207,7 +179,6 @@ describe('the frame reports the LAN edge itself', () => {
   })
 })
 
-/** The candidates the plan helpers are read with in this file. */
 const CAPABILITY: LanBindCapability = { wildcardSupported: false, candidates: ['192.168.1.5', '10.0.0.3'] }
 
 describe('the frame and the planner agree', () => {
@@ -215,7 +186,6 @@ describe('the frame and the planner agree', () => {
     // Given the same facts the frame and the sync path read
     // When both compute the LAN edge
     // Then they name the same address, so the card never explains a listener
-    // the sync path would not have started
     const plan = forwardPlanOf(true, undefined, CAPABILITY)
     const frame = lanBindFrameOf(inputOf({ setting: true, candidates: CAPABILITY.candidates }), () => NO_FIREWALL)
     expect(frame.desiredHost).toBe(plan.host)

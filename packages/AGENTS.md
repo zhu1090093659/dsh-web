@@ -47,12 +47,7 @@
 - **共享构建预设**：所有 tsdown 包 import `shared/tsdown.client.ts`，禁止复制到
   包内；tsconfig 分层（solution + host/client 各自 program，参照
   `dsh-task-board`）。
-- **运行时共享模块**：settings 卡三件套、dsh-home、mount-once、http、loopback、
-  pair-access、connection-trust、body-mutations、console-output、detached-work、
-  telemetry、tool-surface 等家族共享模块的事实源在 `shared/`
-  （权威清单是 `scripts/sync-shared.mjs` 的 manifest），包内同名文件是生成的同步副本
-  （generated 头注释，禁止手改；改 shared 源后重跑同步，test:scripts 含 drift 门禁）。
-  只被一个包使用的模块归该包所有，不进 `shared/`。
+- **运行时共享模块**：settings 卡三件套、`dsh-home`、`mount-once`、`http`、`loopback`、`pair-access`、`connection-trust`、`body-mutations`、`telemetry`、`main-session`、`tool-surface` 等家族共享模块的事实源在 `shared/`（权威清单是 `scripts/sync-shared.mjs` 的 manifest）。包内同名同步副本与 `lib/` 构建产物均为 git-ignored，在 `pnpm build` / `typecheck` / `test` 前自动增量物化（带 generated 头注释，禁止手改；改 `shared/` 后运行 `pnpm sync-shared`，`test:scripts` 含 drift 门禁）。只被一个包使用的模块归该包所有，不进 `shared/`。
 - **浏览器 bundle 纯度门**：`@deepseek-ai/*` 的值导入仅允许
   [平台种子表](../shared/web-platform.ts)成员，其余只能 type-only 导入。
   跨插件协作走 cordis 服务
@@ -80,31 +75,19 @@
 - 每个包必须有 `vitest run` 可通过的测试（`pnpm test` 全仓门禁）。行为变化必须
   带测试；纯 UI 展示层的冒烟测试可放宽为轻量挂载断言。
 - `tests/` 放测试，测试文件不得依赖 DSH 源码 checkout 的 fixture。
-- 聚合载具包（dsh-web-all）可无单测，但聚合生成脚本必须有
-  `--check` 一致性门禁（`aggregate.mjs` 的 check 模式）。
-- 例外：dsh-aionui-panel（旧右侧面板）已彻底移除——包、聚合行、内嵌设置卡与文档
-  引用均已清理（可选社区插件 `dsh-better-sidebar` 按需单独安装；聊天区 mermaid 出图
-  现由 `dsh-diagrams` 提供）。
-- 例外：dsh-live-stats（实时令牌估算）已彻底移除——包、测试、门禁与文档引用
-  均已清理，不再支持。
-- 例外：dsh-desktop-launcher（桌面启动器）已彻底移除——包、聚合行、设置桥白名单、
-  远程通道本地面、ru 语言包与文档引用均已清理；桌面启动场景由官方 DeepSeek
-  Harness 桌面客户端承接。
-- 例外：dsh-model-capabilities（模型能力配置）已彻底移除——包、聚合行、ru 语言包
-  与文档引用均已清理；自定义模型的输入类型与推理档位由官方 Models 设置页编辑。
-- 例外：dsh-git-graph（Git 图谱）已彻底移除——包、聚合行、退役登记、ru 语言包、门禁
-  基线与文档引用均已清理；Git 变更视图由官方 workspace-changes 插件承接，聚合仍
-  保留 `git-graph` 子路径空壳与退役登记，老 profile 残留行名走静默 no-op。
-- 例外：dsh-update（自更新）已彻底移除——包、聚合行与文档引用均已清理；插件更新由官方
-  插件页版本检查与 `dsh-plugin-manager` 承接，聚合保留 `update` 子路径空壳与
-  `retiredPlugins` 静默 no-op。
-- 例外：dsh-remote-web-ui（旧远程 Web UI）已彻底移除——包、聚合行、ru 语言包与文档引用
-  均已清理；浏览器远程配对与审批由官方 `@deepseek-ai/dsh-client-remote-connection` 承接，
-  公网/局域网接入栈与协议 v1 由 `dsh-remote-bridge` 承接，聚合保留 `remote-web-ui`
-  子路径空壳与 `retiredPlugins` 静默 no-op。
-- 例外：dsh-message-edit（消息编辑并重发）已彻底移除——包、聚合行、i18n ru 字典、
-  覆盖面基线与文档引用均已清理；该能力不再提供（官方管线无对应能力）。它没有聚合
-  子路径空壳与展示资源，老 profile 残留行名在 import 阶段硬报错。
+- 聚合载具包（`dsh-web-all`）可无单测，但聚合生成脚本必须有 `--check` 一致性门禁（`aggregate.mjs --check`）。
+- 已退役移除包速查（均不再位于 `packages/`，不再承载测试与门禁）：
+
+| 已移除包 | 当前承接方 | 聚合 tombstone 兼容 |
+| --- | --- | --- |
+| `dsh-aionui-panel` | 社区插件 `dsh-better-sidebar`（按需安装）；mermaid 出图归 `dsh-diagrams` | 无 |
+| `dsh-live-stats` | 不再提供 | 无 |
+| `dsh-desktop-launcher` | 官方 DeepSeek Harness 桌面客户端 | 是（`desktop-launcher`） |
+| `dsh-model-capabilities` | 官方 Models 设置页 | 无 |
+| `dsh-git-graph` | 官方 `workspace-changes` 插件 | 是（`git-graph` 静默 no-op） |
+| `dsh-update` | 官方插件页版本检查与 `dsh-plugin-manager` | 是（`update` 静默 no-op） |
+| `dsh-remote-web-ui` | 官方 `@deepseek-ai/dsh-client-remote-connection` 与 `dsh-remote-bridge` | 是（`remote-web-ui` 静默 no-op） |
+| `dsh-message-edit` | 不再提供（老 profile 残留行在 import 阶段报错） | 无 |
 
 ## 语义属性约定（L2，issue #506）
 

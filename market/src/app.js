@@ -1,16 +1,7 @@
-// ====================================================================
-// 创意工坊 · market/src/app.js
-// 视觉层：液态噪波流体背景（WebGL，源自市场首版视觉语言）
-// 数据层：manifest/*.json（market-build 产物）+ /api/stats（投票计数）
-// 交互：点赞（每设备一票、可撤销）、热度/默认排序、顶部颁奖台、
-//       插件分类筛选、搜索、皮肤实时预览（preview.html 模拟器）。
-// ====================================================================
 (function () {
   'use strict'
 
-  // ---------- 背景特效层（WebGL，不可用时静默回退） ----------
-  // 背景动效开关的状态真源：localStorage（缺省即关闭）。市场应用层与 WebGL 层
-  // 读同一个键，刷新后不再被默认值覆盖回「开启」。
+  // Both layers read one localStorage key so a refresh cannot overwrite the persisted choice.
   var MOTION_KEY = 'dsh-market-motion'
   function readMotion() {
     try {
@@ -21,8 +12,7 @@
   function writeMotion(on) {
     try { window.localStorage.setItem(MOTION_KEY, on ? '1' : '0') } catch { }
   }
-  // 缺省关闭：全屏 WebGL 着色器常驻渲染是本页面最大的持续开销，而默认
-  // 呈现几乎不可辨（canvas 只有 .42 不透明度且被压暗压灰）。用户按需开启。
+  // Default off: the full-screen shader is the page's largest continuous cost and its default rendering is barely visible.
   var motionWanted = readMotion() === true
 
   var canvas = document.getElementById('bgCanvas')
@@ -35,7 +25,7 @@
   }
   if (gl) {
     var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-    // 系统偏好「减少动效」永远压过用户选择；否则跟随持久化的选择。
+    // Reduced-motion preference overrides the persisted choice.
     var bgEnabled = motionWanted && !reduceMotion
     var W = 0, H = 0, time = 0, last = 0, raf = 0, running = false, contextLost = false
     var scroll = { target: window.scrollY || 0, smooth: window.scrollY || 0 }
@@ -127,7 +117,7 @@
         canvas.height = Math.max(1, Math.round(H * renderDpr))
         gl.viewport(0, 0, canvas.width, canvas.height)
         gl.uniform2f(uRes, canvas.width, canvas.height)
-        // 系统「减少动效」时只保留一张静态帧，且只在动效确实开启时画。
+        // Reduced motion keeps one static frame, and only while motion is enabled.
         if (reduceMotion && bgEnabled) draw()
       }
       window.addEventListener('resize', resize)
@@ -190,11 +180,9 @@
         try { buildResources(); resize() } catch { contextLost = true; return }
         if (bgEnabled) { draw(); start() }
       })
-      // 这里只定尺寸、不画首帧：首帧由应用层 boot() 的 applyMotion() 决定，
-      // 缺省关闭时整个动画循环根本不启动。
+      // Size only; boot() decides whether the first frame and loop start.
       resize()
-      // 背景动效开关。关闭是真正的关闭：停 RAF、丢弃点击涟漪、让 canvas
-      // 退回 opacity 0（不留最后一帧当静态背景），重新开启才画第一帧。
+      // Disabling stops RAF and ripples and leaves no static frame behind.
       window.marketWave = {
         setEnabled: function (on) {
           bgEnabled = !!on
@@ -206,9 +194,6 @@
     }
   }
 
-  // ====================================================================
-  // 市场应用
-  // ====================================================================
   var KINDS = ['skin', 'pet', 'plugin', 'preset']
   var KIND_LABEL = { picks: '编辑推荐', all: '探索', skin: '皮肤', pet: '宠物', plugin: '插件', preset: '预设' }
   var LIST_LABEL = { picks: '编辑推荐', all: '发现更多', skin: '皮肤画廊', pet: '桌面伙伴', plugin: '扩展你的工具', preset: '找到你的 Agent' }
@@ -216,10 +201,10 @@
   var CAT_LABEL = {
     agent: 'Agent', ui: '界面', tools: '工具', knowledge: '知识',
     integration: '集成', security: '安全', utility: '实用', other: '其他',
-    // 预设分类（词表见 scripts/market-build 的 PRESET_CATEGORIES）。
+    // PRESET_CATEGORIES in scripts/market-build owns this vocabulary.
     roleplay: '角色扮演'
   }
-  // 二级分类（category → subcategory）：词表与合法集合见 community-index 的同名映射。
+  // The community-index mapping owns valid subcategories.
   var SUB_ORDER = {
     ui: ['terminal', 'chat', 'render', 'panel'],
     agent: ['preset'],
@@ -238,7 +223,6 @@
     access: '访问控制', policy: '审批策略', cleanup: '系统整理',
     stats: '统计', notify: '通知', net: '网络与传输',
   }
-  // 标签筛选只用带中文名的词条；皮肤 tag 与插件/预设分类共用同一行筛选。
   var TAG_LABEL = Object.assign({
     ocean: '海洋', whale: '鲸鱼', dark: '深色', light: '浅色', anime: '二次元',
     workflow: '工作流', coding: '编程', sprite2d: '像素伙伴', frames2d: '动态伙伴',
@@ -256,7 +240,7 @@
     motionOn: motionWanted,
     item: null,
     data: { skin: [], pet: [], plugin: [], preset: [] },
-    // 编辑推荐固定清单（{ kind, id } 引用），由 manifest/editor-picks.json 提供。
+    // manifest/editor-picks.json owns the fixed { kind, id } references.
     picks: [],
     votes: { skin: {}, pet: {}, plugin: {}, preset: {} },
     installs: { skin: {}, pet: {}, plugin: {}, preset: {} },
@@ -294,7 +278,7 @@
   }
   var myVotes = loadMyVotes()
 
-  // 我的收藏：仅存本机，不参与任何服务端统计。
+  // Favorites stay local and never enter server statistics.
   var SAVED_KEY = 'dsh-market-saved'
   var savedKeys = (function () {
     try {
@@ -352,7 +336,6 @@
     })
   }
 
-  // 编辑推荐：把固定引用解析成真实类别条目（保持清单顺序，丢弃重复 / 越界 / 解析不到的引用）。
   function pickEntries() {
     var out = [], seen = {}
     state.picks.forEach(function (pick) {
@@ -384,7 +367,7 @@
     tagsFor(entry).forEach(function (t) { parts.push(TAG_LABEL[t] || '') })
     return parts.filter(Boolean).join(' ').toLowerCase().indexOf(q) !== -1
   }
-  // baseEntries 只做「浏览上下文」过滤（分类 / 收藏 / 搜索），供标签计数使用。
+  // Tag counts use only the active category, favorite and search filters.
   function baseEntries() {
     var list = state.kind === 'all' ? allEntries() : entriesOf(state.kind)
     var q = state.query.toLowerCase()
@@ -410,7 +393,7 @@
   }
   function visibleEntries() {
     var list = baseEntries()
-    // 编辑推荐只固定展示清单本身：保持清单顺序，不做分类 / 标签筛选，也不参与排序。
+    // Editor picks keep manifest order and ignore filters and sorting.
     if (state.kind === 'picks') return list
     if (state.kind === 'plugin' || state.kind === 'preset') {
       if (state.cat !== 'all') list = list.filter(function (e) { return e.item.category === state.cat })
@@ -428,7 +411,6 @@
     return ''
   }
 
-  // ---------- 卡片 ----------
   function pictureButton(kind, item) {
     var media = el('button', 'picture')
     media.type = 'button'
@@ -459,7 +441,7 @@
   }
   function cardName(kind, item) {
     var text = item.name || item.displayName || ''
-    // 皮肤、插件与预设都可回链源码仓库；宠物没有独立仓库，渲染为纯文本。
+    // Pets have no source repository, so their source field stays plain text.
     var name
     if (kind !== 'pet' && item.repo) {
       name = el('a', 'mk-card-name', text)
@@ -500,7 +482,6 @@
     return card
   }
 
-  // ---------- 人气推荐陈列 ----------
   function featureCard(item, main) {
     var card = el('article', 'feature ' + (main ? 'main-feature' : 'small-feature'))
     card.appendChild(pictureButton('skin', item))
@@ -546,7 +527,6 @@
     box.appendChild(side)
   }
 
-  // ---------- 筛选 ----------
   function filterChip(label, selected, attr, value, sub) {
     var b = el('button', 'filter-chip' + (sub ? ' sub' : '') + (selected ? ' selected' : ''), label)
     b.type = 'button'
@@ -598,7 +578,6 @@
     })
   }
 
-  // ---------- 列表 ----------
   function renderEmpty() {
     var box = el('div', 'empty')
     box.appendChild(el('div', 'empty-symbol', '⌕'))
@@ -643,7 +622,6 @@
       tab.setAttribute('aria-pressed', String(on))
     })
     var sort = $('#sort')
-    // 编辑推荐的顺序由清单固定，排序下拉在该分区禁用。
     if (sort) { sort.value = state.sort; sort.disabled = state.kind === 'picks' }
     var saved = $('#savedFilter')
     if (saved) saved.setAttribute('aria-pressed', String(state.savedOnly))
@@ -657,7 +635,6 @@
     applyMotion()
   }
 
-  // ---------- 点赞 ----------
   var likeSeq = {}
   function resyncDetail() {
     var dlg = $('#detail')
@@ -711,7 +688,6 @@
     toast(idx === -1 ? '已加入我的收藏' : '已取消收藏')
   }
 
-  // ---------- 详情弹层 ----------
   function openDetail(kind, id) {
     var item = null
     state.data[kind].forEach(function (it) { if (it.id === id) item = it })
@@ -734,8 +710,7 @@
     info.appendChild(head)
 
     if (kind === 'skin') {
-      // 预览用 manifest 的完整截图（1440x900），contain 完整展示；
-      // 实时试穿独立在新标签页打开完整模拟器（视口足够大，不会裁剪）。
+      // Show the full manifest screenshot here; live try-on opens the full simulator in a new tab.
       var modes = el('div', 'mk-skin-modes')
       var skinImg = el('img', 'mk-skin-img')
       skinImg.alt = (item.name || item.displayName) + ' 皮肤预览'
@@ -833,8 +808,6 @@
       install2.appendChild(steps2)
       info.appendChild(install2)
     } else if (kind === 'preset') {
-      // Preset detail is text only, exactly like a community plugin: no
-      // artwork block, the author line opens the info column.
       var presetMeta = []
       presetMeta.push(CAT_LABEL[item.category] || item.category)
       if (item.author) presetMeta.push(item.author)
@@ -870,8 +843,6 @@
       install4.appendChild(steps4)
       info.appendChild(install4)
     } else {
-      // Plugin detail is text only: no artwork block, the classification and
-      // author line opens the info column.
       var metaParts = [CAT_LABEL[item.category] || item.category]
       if (item.subcategory) metaParts.push(SUB_LABEL[item.subcategory] || item.subcategory)
       if (item.author) metaParts.push(item.author)
@@ -974,10 +945,9 @@
     toastTimer = setTimeout(function () { t.classList.remove('show'); t.hidden = true }, 2200)
   }
 
-  // ---------- 背景动效开关 ----------
   var reduceQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
   if (reduceQuery && reduceQuery.matches) state.motionOn = false
-  // 动效实际是否在跑：系统「减少动效」压过用户的持久化选择。
+  // Reduced-motion preference overrides the persisted motion choice.
   function motionEffective() { return state.motionOn && !(reduceQuery && reduceQuery.matches) }
   function applyMotion() {
     var on = motionEffective()
@@ -997,7 +967,6 @@
       : (on ? '背景动效：开启' : '背景动效：关闭')
   }
 
-  // ---------- 事件绑定 ----------
   function resetView() {
     state.kind = 'all'
     state.query = ''
@@ -1061,7 +1030,6 @@
     $('#motion').addEventListener('click', function () {
       if (reduceQuery && reduceQuery.matches) return
       state.motionOn = !state.motionOn
-      // 选择持久化：刷新后回到这里的选择，不再被缺省值覆盖回开启。
       writeMotion(state.motionOn)
       applyMotion()
     })
@@ -1078,7 +1046,6 @@
     })
   }
 
-  // ---------- Turnstile (invisible) for public-site likes ----------
   var TURNSTILE_SITEKEY = '0x4AAAAAAEYeoSRJRjgCOiZI'
   var tsWidgetId = null
   var tsResolve = null
@@ -1142,7 +1109,6 @@
     return attempt
   }
 
-  // ---------- 右上角 GitHub 仓库按钮（仓库 + Star 数） ----------
   var GITHUB_REPO = 'zhu1090093659/dsh-web'
   function formatStars(n) {
     if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k'
@@ -1163,8 +1129,7 @@
       .catch(function () { host.textContent = '' })
   }
 
-  // ---------- 匿名访问统计（PV） ----------
-  // 仅上报随机访客 ID（localStorage 持久化）与当前路径，不含任何内容或身份信息。
+  // Analytics send only a random local visitor id and current path.
   var VID_KEY = 'dsh-market-vid'
   function visitorId() {
     try {
@@ -1176,7 +1141,7 @@
     } catch { return '' }
   }
   function sendPageview() {
-    // Automated browsers (headless QA, webdriver-driven crawlers) never count.
+    // Headless QA and webdriver crawlers never count.
     if (navigator.webdriver) return
     var vid = visitorId()
     if (!vid) return

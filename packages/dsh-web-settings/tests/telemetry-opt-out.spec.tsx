@@ -1,27 +1,16 @@
 /** @vitest-environment jsdom */
 
-/**
- * The family-wide telemetry switch in the Web Plugins settings section: it
- * reflects the stored preference, writes it back, and reports the browser's Do
- * Not Track state without pretending the switch caused it.
- *
- * The switch's value is the positive one (checked = the heartbeat runs, the
- * default), while the stored preference is the opt-out; the two are inverses,
- * so each case below pins both directions.
- */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { TelemetryToggle } from '../src/client/TelemetryToggle.tsx'
 import { en } from '../src/client/locales.ts'
 
-/** English translate stub, reading the published dictionary. */
 const t = (key: string): string => (en as Record<string, string>)[key] ?? key
 
 const OPT_OUT_KEY = 'dsh-web-ui-telemetry-opt-out'
 const DNT_NOTE = en['telemetry.dnt']
 
-/** Minimal Storage double; Node's partial global localStorage leaks into jsdom here. */
 function memoryStorage(): Storage {
   const map = new Map<string, string>()
   return {

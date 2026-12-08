@@ -1,7 +1,3 @@
-/**
- * The trusted attachment surface: the raw upload route, the image read route,
- * and the verification that runs before the ledger commits an attachment.
- */
 import { createServer, type Server } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTaskBoardRoutes } from '../src/host-routes.ts'
@@ -27,7 +23,6 @@ const snapshot: TaskBoardSnapshot = {
   },
 }
 
-/** One stored object of the fake attachment storage. */
 interface StoredObject {
   bytes: Uint8Array
   mediaType: string
@@ -36,10 +31,6 @@ interface StoredObject {
   name: string
 }
 
-/**
- * An in-memory attachment storage: it keeps the bytes it was given, computes
- * the reference the board records, and can be told to refuse an image.
- */
 function fakeStore(options: { refuseImages?: boolean } = {}) {
   const objects = new Map<string, StoredObject>()
   const files = new Map<string, { bytes: Uint8Array; name: string }>()
@@ -236,7 +227,6 @@ describe('the attachment routes', () => {
 
   it('operator uploading an image past the deployment limit is refused', async () => {
     // Given an upload request that carries more image bytes than the
-    // deployment's own image policy allows
     const response = await fetch(`${base}/api/task-board/attachments/upload?kind=image&name=big.png&mediaType=image/png`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream', 'sec-fetch-site': 'same-origin' },

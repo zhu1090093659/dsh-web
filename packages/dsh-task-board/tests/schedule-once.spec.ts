@@ -1,12 +1,3 @@
-/**
- * One-shot schedules and run budgets.
- *
- * The scheduler owns two invariants here: a rule's counter only moves when the
- * Host actually opened an execution, and a rule that reached its cap (or whose
- * single instant has fired) stops itself in the ledger — not through anything
- * the execution agent does. These tests drive the ledger directly with a fixed
- * clock, so no wall-clock wait is involved.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +20,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/** Create a one-shot card through the same action path the UI uses. */
 function createOnce(ledger: HostTaskLedger, id: string, at: number): void {
   ledger.applyRequest('create-' + id, {
     kind: 'create', id,
@@ -37,7 +27,6 @@ function createOnce(ledger: HostTaskLedger, id: string, at: number): void {
   })
 }
 
-/** Create a recurring card capped at `maxRuns`. */
 function createCapped(ledger: HostTaskLedger, id: string, maxRuns: number): void {
   ledger.applyRequest('create-' + id, {
     kind: 'create', id,
@@ -106,9 +95,9 @@ describe('schedule plan validation', () => {
       },
     }]
     // When the operator raises the cap and then lowers it below what ran
+    // When the operator raises the cap and then lowers it below what ran
     const recapped = applySetSchedule(live, 't', { maxRuns: 5 }, NOW, 'UTC')
     const lowered = applySetSchedule(live, 't', { maxRuns: 1 }, NOW, 'UTC')
-    // Then the counter survives the edit, and the lowered cap ends the rule
     expect(recapped.tasks[0].schedule?.runCount).toBe(1)
     expect(recapped.tasks[0].schedule?.maxRuns).toBe(5)
     expect(lowered.tasks[0].schedule?.enabled).toBe(false)
@@ -137,7 +126,6 @@ describe('one-shot schedules', () => {
     expect(rule.nextRunAt).toBeUndefined()
     expect(scheduleExhausted(rule)).toBe(true)
     expect(scheduleRunBudget(rule)).toBe(1)
-    // A stale timer (or a hand call) can never open a second run.
     expect(ledger.openScheduled('once', at + MINUTE)).toEqual([])
     expect(ledger.state().tasks.find(task => task.id === 'once')!.executions).toHaveLength(1)
     ledger.dispose()
@@ -211,7 +199,6 @@ describe('refunded launch failures', () => {
     expect(opened).toHaveLength(1)
 
     // When the launch failed before any session existed and the service refunds
-    // that occurrence
     ledger.refundScheduledOccurrence('capped', due)
 
     // Then the run is returned, the rule stays armed, and the skip is visible
@@ -220,8 +207,6 @@ describe('refunded launch failures', () => {
     expect(refunded.enabled).toBe(true)
     expect(refunded.skippedReason).toBe('launch-failed')
 
-    // And the refunded failure does not consume the budget: two real opens
-    // still fill the cap of two
     ledger.settle('capped', opened[0].execution.id, 'failed')
     const second = ledger.openScheduled('capped', refunded.nextRunAt!)
     ledger.settle('capped', second[0].execution.id, 'succeeded')
@@ -249,8 +234,6 @@ describe('refunded launch failures', () => {
     expect(restored.enabled).toBe(true)
     expect(restored.endedReason).toBeUndefined()
     expect(restored.endedAt).toBeUndefined()
-    // The refund was observed at the fire instant (due), so the next minute is
-    // the re-armed target.
     expect(restored.nextRunAt).toBe(due + MINUTE)
     expect(restored.skippedReason).toBe('launch-failed')
     ledger.dispose()
@@ -265,11 +248,9 @@ describe('refunded launch failures', () => {
     expect(ruleOf(ledger, 'once').endedReason).toBe('fired')
 
     // When that launch failed before any session existed and the occurrence is
-    // refunded
     ledger.refundScheduledOccurrence('once', at)
 
     // Then the plan stopped unspent, with the failure visible, and the past
-    // instant is not replayed
     const rule = ruleOf(ledger, 'once')
     expect(rule.runCount).toBe(0)
     expect(rule.enabled).toBe(false)

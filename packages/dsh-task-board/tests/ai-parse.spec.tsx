@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * "Parse pasted text" section of the new-task form (issue #1540): it appears
- * only where the deployment can parse, sends the pasted text plus the picked
- * model route to the Host, fills the three fields from the draft, and shows a
- * plain-language reason when the parse fails.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,7 +14,6 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => { root.unmount() })
   document.body.replaceChildren()
-  // The remembered parse model lives in localStorage; keep tests independent.
   window.localStorage.clear()
 })
 
@@ -55,7 +48,6 @@ function renderModal(options: { canParseTask?: boolean; parseTaskDraft?: unknown
   const root = createRoot(container)
   roots.push(root)
   act(() => { root.render(<NewTaskModal controller={controller} onClose={() => undefined} />) })
-  // The parse region starts collapsed; every test below drives its fields.
   if (options.canParseTask !== false) openFormSection(container, t('new.section.parse'))
   return { container, parseTaskDraft }
 }
@@ -99,8 +91,6 @@ describe('new-task AI parse section (#1540)', () => {
     const { container, parseTaskDraft } = renderModal()
     const section = container.querySelector('[data-dsh-part="ai-parse"]')
     expect(section).not.toBeNull()
-    // Issue #1621: with nothing remembered the picker starts on the Host
-    // default, not on the roster's first entry.
     expect(section!.querySelector('select')!.value).toBe('')
     chooseOption(section!.querySelector('select')!, 'deepseek/deepseek-chat')
     expect(parseButton(container).disabled).toBe(true)
@@ -120,7 +110,6 @@ describe('new-task AI parse section (#1540)', () => {
     typeInto(field(container, t('new.aiParsePlaceholder')), 'some note')
     await act(async () => { parseButton(container).dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     expect(container.querySelector('[data-dsh-part="ai-parse"]')!.textContent).toContain('没有可用的模型')
-    // A failed parse never overwrites what the user already typed.
     expect(field(container, t('new.titlePlaceholder'))).toHaveProperty('value', '')
   })
 
@@ -166,7 +155,6 @@ describe('new-task AI parse section (#1540)', () => {
     // Then it is remembered for the next modal
     expect(window.localStorage.getItem('dsh-task-board.parse-model')).toBe('deepseek/deepseek-chat')
 
-    // And clearing the picker forgets it
     chooseOption(select, '')
     expect(window.localStorage.getItem('dsh-task-board.parse-model')).toBe('')
   })
@@ -181,7 +169,6 @@ describe('new-task AI parse section (#1540)', () => {
       .find(button => button.textContent === t('new.aiParseRun'))
 
     // Then the parse action is a plain button that lives inside the parse
-    // region, and it wears the dialog's secondary style rather than the submit's
     expect(run?.getAttribute('type')).toBe('button')
     expect(run?.closest('[data-dsh-part="ai-parse"]')).toBe(container.querySelector('[data-dsh-part="ai-parse"]'))
     expect(run?.className).not.toBe(submit?.className)

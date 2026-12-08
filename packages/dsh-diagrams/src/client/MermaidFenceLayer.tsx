@@ -1,15 +1,3 @@
-/**
- * Official `conversation.chat.markdown.fence` hoc layer for `mermaid` fences.
- *
- * While a message is streaming, the layer returns the inner plain code block
- * untouched so half-written diagrams never trigger parse errors or layout
- * churn. Once settled, it loads the vendored runtime on demand, renders and
- * sanitizes the SVG for the current shell theme, and replaces the code block;
- * any parse, sanitizer, or runtime failure falls back to the untouched code
- * block.
- * @module @linxin666/dsh-client-ui-diagrams/client/MermaidFenceLayer
- */
-
 import { useEffect, useState, type ReactNode } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { HocShare, PropsRuntime, SlotMap } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -25,17 +13,13 @@ import { sharedMermaidRenderer, type MermaidRenderer } from './render.ts'
 import type { MermaidRuntime } from './runtime.ts'
 import { mermaidTheme, shellIsDark, watchTheme } from './theme.ts'
 
-/** Props delivered by the official fence slot plus optional test overrides. */
 export type MermaidFenceLayerProps =
   & Partial<PropsRuntime<'conversation.chat.markdown.fence'>>
   & Pick<PropsRuntime<'conversation.chat.markdown.fence'>, 'lang' | 'code' | 'streaming'>
   & HocShare<SlotMap['conversation.chat.markdown.fence']>
   & {
-    /** Same-origin vendor route override. */
     runtimeUrl?: string
-    /** Runtime loader override (tests inject fakes). */
     load?: (url: string) => Promise<MermaidRuntime>
-    /** Isolated renderer cache override (tests inject fresh instances). */
     renderer?: MermaidRenderer
   }
 
@@ -44,11 +28,6 @@ function initialTheme(): 'default' | 'dark' {
   return mermaidTheme(shellIsDark())
 }
 
-/**
- * Render settled `mermaid` markdown fences in the official chat flow as
- * sanitized SVG diagrams, falling back to `children` while streaming or on any
- * error.
- */
 export function MermaidFenceLayer({
   code,
   streaming,

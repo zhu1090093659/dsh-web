@@ -1,8 +1,3 @@
-/**
- * The settings-sync tunnel planner: mode precedence and target shaping.
- * quick (autoTunnel) wins over named (token + fixed base); named needs a
- * valid public base because the token does not carry the hostname.
- */
 import { describe, expect, it } from 'vitest'
 import { isHttpUrl, tunnelPlanOf } from '../src/host/tunnel-plan.ts'
 
@@ -31,10 +26,7 @@ describe('tunnelPlanOf', () => {
       targetUrl: 'http://127.0.0.1:3080',
       ignored: ['tunnelToken', 'publicBaseUrl'],
     })
-    // An empty public base is not reported as ignored. The property is read
-    // through `toMatchObject` because this package type-checks its tests and the
-    // planner's union has no `ignored` on the `off` variant; the array itself
-    // still has to match exactly.
+    // The off variant has no ignored field; toMatchObject keeps the typed assertion while the empty array is still matched exactly.
     expect(tunnelPlanOf({ autoTunnel: true, publicBaseUrl: '' }, 3081)).toMatchObject({ mode: 'quick', ignored: [] })
   })
 

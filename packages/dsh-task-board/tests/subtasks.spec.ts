@@ -1,8 +1,3 @@
-/**
- * Subtask lineage: the depth gate, the inheritance a subtask resolves at run
- * time, the subtree archive/restore/delete rules, and the one card a run opens
- * plus the outstanding descendants its own session dispatches.
- */
 import { describe, expect, it } from 'vitest'
 import { parseActionEnvelope } from '../src/protocol.ts'
 import {
@@ -144,8 +139,6 @@ describe('subtask target inheritance', () => {
     const overridden = applyCreateTask([parent], { title: 'b', description: '', prompt: 'p', parentId: 'root', model: 'other/model' }, NOW, 'b')
 
     // Then both copy the parent contract and the second keeps its own model,
-    // while the PERMISSION stays unresolvable-on-card: it is inherited live at
-    // launch, so detaching the subtask cannot leave a copied elevated binding
     expect(inherited.task).toMatchObject({ workspaceId: 'ws-1', mode: 'preset-1', model: 'p/m' })
     expect(inherited.task?.permission).toBeUndefined()
     expect(overridden.task).toMatchObject({ workspaceId: 'ws-1', model: 'other/model' })
@@ -165,13 +158,11 @@ describe('subtask target inheritance', () => {
     expect(child.permission).toBeUndefined()
     expect(child.permissionConfirmedAt).toBeUndefined()
 
-    // ...the launch resolves the attached parent's live binding and stamp...
     expect(resolveExecutionTargets(child, [parent, child])).toMatchObject({
       permission: 'danger-full-access',
       permissionConfirmedAt: NOW,
     })
 
-    // ...and the same card detached keeps nothing to run on
     const detached = applySetParent([parent, child], 'a', null, NOW, DEFAULT_SUBTASK_DEPTH)
     const rootless = (detached.tasks as TaskRecord[]).find(entry => entry.id === 'a') as TaskRecord
     expect(rootless.parentId).toBeUndefined()
@@ -203,7 +194,6 @@ describe('subtask target inheritance', () => {
     const inherited = applyCreateTask([parent], { title: 'a', description: '', prompt: 'p', parentId: 'root' }, NOW, 'a')
 
     // Then nothing is copied onto the card, the bundle references stay with the
-    // parent, and the launch still resolves the bundle's binding live
     expect(inherited.task?.permission).toBeUndefined()
     expect(inherited.task?.permissionConfirmedAt).toBeUndefined()
     expect(inherited.task?.handover).toBeUndefined()
@@ -364,7 +354,6 @@ describe('the run a card request opens', () => {
     const participants = cascadeTargets(tasks, 'root')
 
     // Then only the requested card is opened; its subtasks are dispatched from
-    // inside its own session
     expect(participants.map(entry => entry.id)).toEqual(['root'])
   })
 
@@ -408,7 +397,6 @@ describe('the run a card request opens', () => {
 
     // When the dispatch set is read
     // Then a finished card is left alone, an archived one cannot be dispatched,
-    // and the card's own column never decides it
     expect(outstandingDescendants(tasks, 'root', SUBTASK_DEPTH_MAX).map(entry => entry.id)).toEqual(['a', 'c'])
     expect(hasOutstandingDescendants(tasks, 'root', SUBTASK_DEPTH_MAX)).toBe(true)
     expect(outstandingDescendants([task('root'), task('done', { parentId: 'root', status: 'done' })], 'root', SUBTASK_DEPTH_MAX)).toEqual([])
@@ -424,10 +412,8 @@ describe('the run a card request opens', () => {
 
   it('operator reads the legacy-runtime refusal off the one tool generation that blocks dispatch', () => {
     // Given the tool a legacy Agent Teams runtime registers instead of the
-    // coordination tools this mode reuses
     // When the board's compatibility fingerprint and refusal sentence are read
     // Then the fingerprint is exactly that tool, and the sentence names both the
-    // forced preset and the fix, and recognizes itself
     expect(LEGACY_AGENT_TEAMS_TOOL).toBe('spawn_teammate')
     expect(LEGACY_AGENT_TEAMS_REASON).toContain(LIANGSHEN_PRESET_ID)
     expect(LEGACY_AGENT_TEAMS_REASON).toContain('legacy Agent Teams')
@@ -446,7 +432,6 @@ describe('the run a card request opens', () => {
 
     // When the dispatch set is read
     // Then the requested task always joins, and among the descendants only the
-    // finished one is left alone
     expect(joinsCascadeRun(requested, 'root')).toBe(true)
     expect(joinsCascadeRun(running, 'root')).toBe(true)
     expect(joinsCascadeRun(failed, 'root')).toBe(true)

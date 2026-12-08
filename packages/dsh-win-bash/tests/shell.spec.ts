@@ -1,15 +1,3 @@
-/**
- * The shell registry driving the vendored bash for real.
- *
- * This is the package's central behavioural claim — ONE process per session
- * whose state survives across calls — so it is exercised against the shipped
- * payload rather than a fake shell. The seams are real too: a minimal
- * SubprocessRuntime implementation over node's child_process stands in for the
- * host's provider, so the offset-based collected readers and the managed-range
- * teardown are the same calls the host makes.
- *
- * Skipped off Windows x64, where the payload cannot start.
- */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,30 +14,25 @@ import { binDir, bashPath } from '../src/runtime.ts'
 
 const RUNNABLE = process.platform === 'win32' && process.arch === 'x64'
 
-/** One collected stream with the reader semantics the seam documents. */
 class Collected {
   private text = ''
   private spilled: string | undefined
 
-  /** Append bytes and report the reader the handle exposes. */
   reader(): { readFrom(offset: number): { text: string, nextOffset: number, lossy: boolean } } {
     return {
       readFrom: (offset: number) => ({ text: this.text.slice(offset), nextOffset: this.text.length, lossy: false }),
     }
   }
 
-  /** Record a chunk. */
   push(chunk: string): void {
     this.text += chunk
   }
 
-  /** Spill path, when the provider created one (never here). */
   spillPath(): string | undefined {
     return this.spilled
   }
 }
 
-/** The minimal provider the registry needs: spawn, collected readers, terminate. */
 function provider(): SubprocessRuntime {
   let live: ChildProcess | undefined
   return {
@@ -96,13 +79,7 @@ function provider(): SubprocessRuntime {
 }
 
 /**
- * The private temp directories this process's shells currently own, by the name
- * each shell gives its own.
- *
- * The test reads the file system rather than the shell's own $TMP: MSYS rewrites
- * that variable into its POSIX form, while what the user's disk sees is the
- * Windows path named here.
- * @returns absolute paths of live directories created for this process.
+ * Read the Windows directory directly because MSYS rewrites $TMP into a POSIX path.
  */
 function ownTempDirs(): string[] {
   const stem = 'dsh-win-bash-' + process.pid.toString() + '-'
@@ -116,7 +93,6 @@ const BUDGET = { stdoutBytes: 64 * 1024, stderrBytes: 16 * 1024, timeoutMs: 30_0
 describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
   it('user running two commands gets the first command\'s directory and variables in the second', async () => {
     // Given one session's shell with a command that changes both its
-    // directory and an exported variable,
     const shells = new ShellRegistry(provider())
     const owner = {}
     const first = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(),
@@ -134,7 +110,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
 
   it('user running many commands gets each command\'s own exit code', async () => {
     // Given one shell running a command that succeeds, one that just fails,
-    // and one that succeeds again,
     const shells = new ShellRegistry(provider())
     const owner = {}
     const ok = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo one', BUDGET)
@@ -142,7 +117,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     const again = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo two', BUDGET)
     // When their statuses are compared,
     // Then each call reported its own and a failing command did not poison the
-    // shell for the next one.
     expect([ok.exitCode, bad.exitCode, again.exitCode]).toEqual([0, 1, 0])
     expect(ok.stdout.trim()).toBe('one')
     expect(again.stdout.trim()).toBe('two')
@@ -158,7 +132,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     // When the next call runs,
     const fresh = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo fresh', BUDGET)
     // Then the exiting command reported its own status and said the shell was
-    // gone, and the next call transparently started a new one.
     expect(exiting.exitCode).toBe(42)
     expect(exiting.stdout).toContain('before-exit')
     expect(exiting.stderr).toContain('starts a fresh shell')
@@ -175,7 +148,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     // When the next command runs on the same shell,
     const recovered = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo recovered', BUDGET)
     // Then the syntax error was reported by the FIRST call and the shell moved
-    // on, which is the whole reason the frame is a sourced heredoc.
     expect(broken.exitCode).not.toBe(0)
     expect(broken.stderr).toContain('unexpected EOF')
     expect(recovered.exitCode).toBe(0)
@@ -206,8 +178,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
       'i=0; while [ $i -lt 4000 ]; do echo "line-$i"; i=$((i+1)); done', tight)
     // When the result is read,
     // Then the call settled with the command's exit status, the retained
-    // output is the TAIL (a bounded reader keeps the end), and the cut is
-    // reported instead of hidden.
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain('line-3999')
     expect(result.stdout).not.toContain('line-0\n')
@@ -217,7 +187,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
 
   it('user running a command whose output overflows the watch window still gets its exit status', async () => {
     // Given a command printing far past the frame watch window (the parser
-    // loses the head of that stream), followed by a normal command,
     const shells = new ShellRegistry(provider())
     const owner = {}
     const flood = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(),
@@ -225,8 +194,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     const after = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo after-flood', BUDGET)
     // When the two calls settle,
     // Then the flooding call still reported a real status rather than hanging,
-    // and the next call parsed its own frame correctly - which only works if
-    // the end marker is honoured after the begin marker slid away.
     expect(flood.exitCode).toBe(0)
     expect(flood.stdout).toContain('flood-199999')
     expect(after.exitCode).toBe(0)
@@ -270,10 +237,8 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     const added = ownTempDirs().filter(dir => !before.includes(dir))
     expect(added).toHaveLength(1)
     // When a command ends the shell the way a user's 'exit' does, without any
-    // disposal path running,
     const exiting = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'exit 0', BUDGET)
     // Then the shell is gone AND the directory it owned is gone with it, so a
-    // session that exits and restarts many times leaves nothing behind.
     expect(exiting.exitCode).toBe(0)
     expect(existsSync(added[0] ?? '')).toBe(false)
   })
@@ -290,7 +255,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     // When that session is disposed, as an ended or archived session is,
     await shells.dispose(owner, 'the test disposed the session')
     // Then the shell's private directory and the payload in it are reclaimed
-    // with the process.
     expect(existsSync(added[0] ?? '')).toBe(false)
   })
 
@@ -303,7 +267,6 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
       "cd '" + target.replace(/\\/g, '/') + "' && pwd -W && ls fstab", BUDGET)
     // When the command runs,
     // Then it resolved inside the payload, so a Windows path with backslashes
-    // reached bash intact.
     expect(result.exitCode).toBe(0)
     expect(result.stdout.toLowerCase()).toContain('/etc')
     expect(result.stdout).toContain('fstab')

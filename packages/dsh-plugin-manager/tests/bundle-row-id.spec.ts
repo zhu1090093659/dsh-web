@@ -1,33 +1,4 @@
-/**
- * This package's own bundle row.
- *
- * Loader row ids live in ONE global id space: the loader keeps a single entry
- * per id, later wins, and a shared id produces no diagnostic (issue #1794).
- * This package therefore has two invariants to keep, and both are silent
- * failures when they break, so they are pinned here against the shipped files:
- *
- * 1. the row's `name` is exactly the package name. The official
- *    `@deepseek-ai/dsh-client-modules` mounts a package's browser half on the
- *    loader row whose specifier resolves to that package's own manifest, so the
- *    aggregate's subpath-shaped name (`@linxin666/dsh-web-all/plugin-manager`)
- *    would mount the host half only and leave the update-check section dead;
- * 2. the row's `id` is claimed by nobody else: not an official DSH bundle row
- *    (the roster below, snapshotted from the installed
- *    `@deepseek-ai/dsh-web-app` across the 0.2.3-alpha.2 cohort) and
- *    not another family package. Reusing the official `ui-plugin-manager` id
- *    dropped the official row, and because only the official client registers
- *    `sidebar.panellist`, the sidebar "Plugins" entry and the whole plugin
- *    management page disappeared without a log line.
- *
- * The official roster is a snapshot, not a live read: this repository builds
- * against published SDK packages and has no dependency on the Host's bundle
- * tree. Refresh it from the installed official patches, and only after checking
- * that no family row sits under an id DSH added:
- *
- * ```sh
- * rg -o 'id:\s*\S+' ~/.dsh/profiles/node_modules/@deepseek-ai/{dsh-base,dsh-web-app}/cordis.patch.yml | sort -u
- * ```
- */
+// Loader ids are global and later-wins: keep this row id unique and its name equal to the package name.
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,15 +10,8 @@ const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGES_DIR = resolve(PACKAGE_DIR, '..')
 const PACKAGE_NAME = '@linxin666/dsh-client-ui-plugin-manager'
 
-/** The text of this package's own bundle patch, as the loader reads it. */
 const bundlePatch = (): string => readFileSync(join(PACKAGE_DIR, 'cordis.patch.yml'), 'utf8')
 
-/**
- * Row ids claimed by every family package's bundle patch, keyed by the package
- * directory that claims them. The aggregate's generated rows are included: it
- * is the other writer in the same id space.
- * @returns package directory to claimed ids.
- */
 function familyClaimedIds(): Map<string, string[]> {
   const claimed = new Map<string, string[]>()
   for (const entry of readdirSync(PACKAGES_DIR, { withFileTypes: true })) {
@@ -56,23 +20,11 @@ function familyClaimedIds(): Map<string, string[]> {
     try {
       claimed.set(entry.name, claimedIdsOf(readFileSync(patch, 'utf8')))
     } catch {
-      // A package without a bundle patch claims nothing.
     }
   }
   return claimed
 }
 
-/**
- * Row ids the official DSH bundles already claim, snapshotted from the
- * installed `@deepseek-ai/dsh-base` and `@deepseek-ai/dsh-web-app` bundle
- * patches (0.2.3-alpha.4 cohort, both bundles: the
- * official id space is not only `ui-*` — `dsh-base` claims a bare
- * `plugin-manager`, which is why this package's own id could not simply drop
- * the prefix). A family row must stay out of this set: the loader cannot mount
- * two packages under one id and never says so. The plugin-management rows are
- * asserted present below so the snapshot cannot be emptied to make the check
- * pass.
- */
 const OFFICIAL_ROW_IDS: ReadonlySet<string> = new Set([
   'action-cards', 'agent', 'agent-default-model', 'agent-instructions', 'agent-loop',
   'agent-preset-registry', 'agent-team', 'api-remotes', 'approval', 'attachment-local',
@@ -131,7 +83,6 @@ describe('this package\'s bundle row', () => {
     // When the insert entries are read, one row mounts this package,
     expect(rows).toHaveLength(1)
     // Then under the exact package name, which is what the official client
-    // module host resolves a browser half by.
     expect(rows[0]?.name).toBe(PACKAGE_NAME)
   })
 
@@ -139,7 +90,6 @@ describe('this package\'s bundle row', () => {
     // Given the row id this package claims,
     const [id] = claimedIdsOf(bundlePatch())
     // When it is checked against the official bundle rows, whose owner is the
-    // only half registering the sidebar Plugins panel,
     expect(OFFICIAL_ROW_IDS.has(id ?? '')).toBe(false)
     expect(OFFICIAL_ROW_IDS.has('ui-plugin-manager')).toBe(true)
     expect(OFFICIAL_ROW_IDS.has('plugin-inventory')).toBe(true)
@@ -168,7 +118,6 @@ describe('this package\'s bundle row', () => {
     // When the operator maps profile entry ids back to mounted plugins,
     const [id] = claimedIdsOf(bundlePatch())
     // Then the two agree, so a mounted row is never ambiguous between two
-    // host halves sharing one cordis name.
     expect(exported).toBe(id)
   })
 })

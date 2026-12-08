@@ -1,10 +1,3 @@
-/**
- * Handover bundle + manual confirmation gate (issue #5): a continuation
- * card may carry a handover bundle (pinned triplet + doc/script
- * references); an effective permission above the session default is an
- * unconfirmed binding — manual run refuses, cron refuses to schedule, and
- * the confirm-permission action resolves it (adversarial scenario b).
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -123,11 +116,6 @@ function makeGateway(createSpy = vi.fn(async (_req?: unknown) => ({ sessionId: '
   return { gateway: { invoke } as unknown as TypertGateway, invoke, create: createSpy, prompt: promptSpy }
 }
 
-/**
- * A controllable Host timer face: the board arms one schedule timer at its next
- * cron target, so the cron specs fire that exact timer instead of advancing a
- * fixed heartbeat. Mirrors the helper in host-service.spec.ts.
- */
 function timerProbe() {
   let last: { callback: () => void; delay: number } | undefined
   return {
@@ -213,7 +201,6 @@ describe('handover bundle: runner override and prompt preamble', () => {
       execute: async (_sessionId, line) => { dispatched.push(line); return { kind: 'success', text: 'ok' } as const },
     })
     await runnerWithPermission.launch(task)
-    // One plain turn: the only command dispatched is the pinned permission.
     expect(dispatched).toEqual(['/permission danger-full-access'])
     expect(calls.create).toMatchObject({ workspaceId: 'ws-1', agentPreset: 'preset-a' })
     const text = (calls.prompt as { content: Array<{ text: string }> }).content[0].text
@@ -243,8 +230,6 @@ describe('confirmation gate: cron refuses unconfirmed cards', () => {
     service.start()
     now = new Date(2026, 7, 16, 10, 1, 0).getTime()
     await trigger()
-    // The unconfirmed card refuses the cron run and rolls its target forward
-    // instead of opening a session.
     expect(create).not.toHaveBeenCalled()
     expect(ledger.state().tasks[0].executions).toEqual([])
     expect(ledger.state().tasks[0].schedule?.nextRunAt).toBe(new Date(2026, 7, 16, 10, 2, 0).getTime())

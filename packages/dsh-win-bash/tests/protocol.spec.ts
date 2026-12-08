@@ -1,23 +1,6 @@
-/**
- * The win_bash frame protocol: the module that decides where one command's
- * output ends inside the shell's continuous byte stream. Every case here is a
- * shape the vendored shell was measured producing, not a guess.
- *
- * The fixtures are built by {@link stream}, which renders the EXACT bytes the
- * shipped frame makes bash write: the begin printf emits a newline, the
- * marker, and a newline; the command's own bytes follow; the end printf emits
- * a newline, the end marker, the status digits, and a newline.
- */
 import { describe, expect, it } from 'vitest'
 import { MARKER_PREFIX, buildFrame, hasEndMarker, markerFor, parseFrame, type FrameMarker } from '../src/protocol.ts'
 
-/**
- * The byte stream one framed command leaves on stdout.
- * @param marker - the call's markers.
- * @param output - exactly what the command printed, including its own trailing newline.
- * @param status - the command's exit status.
- * @returns the stream the parser must read.
- */
 function stream(marker: FrameMarker, output: string, status: number): string {
   return '\n' + marker.begin + '\n' + output + '\n' + marker.end + status.toString() + '\n'
 }
@@ -29,7 +12,6 @@ describe('frame markers', () => {
     const second = markerFor('99999999-8888-7777-6666-555555555555')
     // When their markers are compared,
     // Then each carries its own nonce and the shared prefix, so one call can
-    // never parse another call's output.
     expect(first.begin).toBe(MARKER_PREFIX + '11111111222233334444555555555555__BEGIN')
     expect(first.end).toBe(MARKER_PREFIX + '11111111222233334444555555555555__END')
     expect(first.begin).not.toBe(second.begin)
@@ -54,8 +36,6 @@ describe('frame rendering', () => {
     // When the frame is rendered,
     const frame = buildFrame(command, marker)
     // Then the command appears verbatim between the begin and end lines, and
-    // the heredoc delimiter is quoted so the shell expands nothing while
-    // reading it.
     expect(frame).toContain(". /dev/stdin <<'" + marker.end + "'")
     expect(frame).toContain(command)
     expect(frame.split('\n')).toContain(marker.end)
@@ -70,7 +50,6 @@ describe('frame rendering', () => {
     // When the frame is rendered,
     const frame = buildFrame(command, markerFor('nonce2'))
     // Then the inner heredoc survives intact: the outer delimiter is the
-    // per-call nonce, which the command cannot accidentally contain.
     expect(frame).toContain(command)
     expect(frame).not.toContain('nonce2E')
   })
@@ -83,7 +62,6 @@ describe('frame parsing', () => {
     // When the frame is parsed,
     const outcome = parseFrame(stream(marker, 'hello\nworld\n', 0), marker, true)
     // Then the command's bytes are recovered unchanged and the status comes
-    // from the digits after the end marker, not from the shell.
     expect(outcome?.stdout).toBe('hello\nworld\n')
     expect(outcome?.exitCode).toBe(0)
     expect(outcome?.lostPrefix).toBe(false)
@@ -116,7 +94,6 @@ describe('frame parsing', () => {
     // When the frame is parsed,
     const outcome = parseFrame(text, marker, true)
     // Then nothing is returned, so the caller keeps waiting rather than
-    // reporting a result that is missing the command's tail.
     expect(outcome).toBeUndefined()
     expect(hasEndMarker(text, marker)).toBe(false)
   })
@@ -139,7 +116,6 @@ describe('frame parsing', () => {
     const text = marker.end + '0\n'
     // When the frame is parsed,
     // Then no outcome is produced: a stray end marker cannot be mistaken for
-    // this call's completion.
     expect(parseFrame(text, marker, false)).toBeUndefined()
   })
 
@@ -167,7 +143,6 @@ describe('frame parsing', () => {
 
   it('operator reading output whose command printed the very end marker is protected by the nonce', () => {
     // Given a command that printed text shaped like an end marker, but with a
-    // nonce the shell never used for this call,
     const marker = markerFor('n11')
     const text = '\n' + marker.begin + '\nforged ' + MARKER_PREFIX + 'other__END0\n'
     // When the frame is parsed,
@@ -183,7 +158,6 @@ describe('frame parsing', () => {
     // When the frame is parsed,
     const outcome = parseFrame(text, marker, true)
     // Then the exit code is still recovered rather than the call hanging on a
-    // Windows newline the parser did not expect.
     expect(outcome?.exitCode).toBe(0)
     expect(outcome?.stdout).toBe('ok\n')
   })

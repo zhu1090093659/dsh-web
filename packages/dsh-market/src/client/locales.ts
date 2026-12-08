@@ -1,9 +1,5 @@
-/**
- * Market card dictionaries. zh is the key source; en mirrors every key.
- */
 
 export const zh = {
-  // shared card chrome copy (CARD_COPY_KEYS)
   'settings.collapse': '收起',
   'settings.expand': '展开',
   'settings.notExposed': '这个版本的 DSH 没有开放创意工坊的设置。',
@@ -102,7 +98,6 @@ export const zh = {
 } as const
 
 export const en = {
-  // shared card chrome copy
   'settings.collapse': 'Collapse',
   'settings.expand': 'Expand',
   'settings.notExposed': 'This DSH version does not open the Workshop settings.',

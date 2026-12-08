@@ -1,10 +1,3 @@
-/**
- * Run-launch admission. A board action opens one execution (one session
- * creation and its prompt), so the queue bounds how many of those are in
- * flight across concurrent runs. The measurement here is deterministic and
- * independent of wall-clock time: a gateway whose `session/create` blocks
- * until the test releases it, and the peak number of creations in flight.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,21 +29,11 @@ function root(): string {
   return value
 }
 
-/**
- * Let every promise in the launch chain advance. The chain is gateway promises
- * and ledger writes only, so draining the microtask queue is deterministic and
- * needs no timer.
- */
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 200; turn += 1) await Promise.resolve()
 }
 
-/**
- * A gateway that holds every `session/create` until the test releases it, so
- * "how many creations are in flight at once" is an exact count rather than a
- * race. `failCreateOn` makes one ordinal fail before it is held, for the
- * failure-isolation case.
- */
+// Holding session creation makes the in-flight count exact instead of timing-dependent.
 function createGate(failCreateOn?: (ordinal: number) => string | undefined) {
   let calls = 0
   let created = 0
@@ -90,7 +73,6 @@ function createGate(failCreateOn?: (ordinal: number) => string | undefined) {
 
 type Gate = ReturnType<typeof createGate>
 
-/** Release held creations until the Host has asked for all `total` sessions. */
 async function drain(gate: Gate, total: number): Promise<void> {
   for (let round = 0; round < total * 4 + 20; round += 1) {
     if (gate.calls >= total && gate.waiting === 0 && gate.inFlight === 0) break
@@ -102,7 +84,6 @@ async function drain(gate: Gate, total: number): Promise<void> {
   }
 }
 
-/** `count` independent root cards, seeded through the real create action. */
 function seedCards(ledger: HostTaskLedger, count: number): string[] {
   const ids: string[] = []
   for (let index = 0; index < count; index += 1) {
@@ -115,7 +96,6 @@ function seedCards(ledger: HostTaskLedger, count: number): string[] {
   return ids
 }
 
-/** Ask the board to run every card once; each request opens its own execution. */
 function runAll(service: TaskBoardHostService, ids: readonly string[]): void {
   for (const id of ids) service.apply('run-' + id, { kind: 'run', taskId: id })
 }
@@ -130,7 +110,6 @@ function serviceFor(ledger: HostTaskLedger, gate: Gate, width: () => number): Ta
   })
 }
 
-/** Every task whose latest execution reached a session. */
 function started(ledger: HostTaskLedger): number {
   return ledger.state().tasks.filter(task => task.executions.at(-1)?.sessionId !== undefined).length
 }
@@ -157,10 +136,8 @@ describe('run launch admission width', () => {
     expect(gate.waiting).toBe(DEFAULT_RUN_LAUNCH_WIDTH)
     expect(gate.calls).toBe(DEFAULT_RUN_LAUNCH_WIDTH)
 
-    // When the queue drains
     await drain(gate, 40)
 
-    // Then the bound held for the whole batch and every card reached a session
     expect(gate.peak).toBe(DEFAULT_RUN_LAUNCH_WIDTH)
     expect(gate.calls).toBe(40)
     expect(started(ledger)).toBe(40)
@@ -181,10 +158,8 @@ describe('run launch admission width', () => {
     expect(gate.peak).toBe(1)
     expect(gate.calls).toBe(1)
 
-    // When the queue drains
     await drain(gate, 8)
 
-    // Then no creation ever overlapped and every card entered the running column
     expect(gate.peak).toBe(1)
     expect(latest(ledger, 'card-0')?.sessionId).toBe('session-1')
     expect(started(ledger)).toBe(8)
@@ -203,7 +178,6 @@ describe('run launch admission width', () => {
     await settle()
 
     // Then the burst is the width, not the whole batch: a queue that is bypassed
-    // fires all forty and turns this red
     expect(gate.peak).toBe(RUN_LAUNCH_WIDTH_MAX)
     expect(gate.calls).toBe(RUN_LAUNCH_WIDTH_MAX)
 
@@ -225,14 +199,11 @@ describe('run launch admission width', () => {
     await settle()
 
     // Then every card after the refused one was still asked for and started,
-    // and only the refused one failed
     expect(gate.calls).toBe(4)
     expect(gate.created).toBe(3)
     expect(latest(ledger, 'card-1')?.result).toBe('failed')
     expect(latest(ledger, 'card-1')?.error).toContain('session create refused')
     expect(latest(ledger, 'card-1')?.sessionId).toBeUndefined()
-    // The refused card consumed no session, so the survivors are the sessions
-    // the gateway minted after it
     expect(latest(ledger, 'card-0')?.sessionId).toBe('session-1')
     expect(latest(ledger, 'card-2')?.sessionId).toBe('session-2')
     expect(latest(ledger, 'card-3')?.sessionId).toBe('session-3')
@@ -255,7 +226,6 @@ describe('run launch admission width', () => {
     service.setConfiguration(false, false)
 
     // Then the runs it already opened still start: the switch governs new work,
-    // and a queued run is work this board already opened
     await drain(gate, 4)
     expect(gate.peak).toBe(1)
     expect(started(ledger)).toBe(4)
@@ -281,18 +251,14 @@ describe('run launch admission width', () => {
 
     // Then nothing new was ever asked for after the stop...
     expect(gate.calls).toBe(1)
-    // ...and every run still waiting was settled out of the running column
     for (let index = 1; index < 6; index += 1) {
       const execution = latest(ledger, `card-${index}`)
       expect(execution?.result).toBe('cancelled')
       expect(execution?.error).toBe('host stopped before this execution started')
       expect(ledger.state().tasks.find(task => task.id === `card-${index}`)?.status).toBe('todo')
     }
-    // Nothing is left open except the one launch that was already in flight
     const open = ledger.state().tasks.flatMap(task => task.executions).filter(entry => entry.endedAt === undefined)
     expect(open).toHaveLength(1)
-    // The one launch that was already in flight follows the normal path: it
-    // reached its session, so its card stays running for the next Host to observe.
     expect(latest(ledger, 'card-0')?.sessionId).toBe('session-1')
     expect(ledger.state().tasks.find(task => task.id === 'card-0')?.status).toBe('running')
   }, 30_000)
@@ -337,12 +303,10 @@ describe('run launch admission width', () => {
     expect(ledger.state().tasks.find(task => task.id === 'sched')?.schedule?.runCount).toBe(1)
     expect(gate.calls).toBe(1)
 
-    // And the Host stops before the scheduled run ever started
     service.dispose()
     await settle()
 
     // Then the occurrence is refunded rather than silently spent, and the
-    // scheduled card is not left in the running column
     expect(ledger.state().tasks.find(task => task.id === 'sched')?.schedule?.runCount).toBe(0)
     expect(latest(ledger, 'sched')?.result).toBe('cancelled')
     expect(ledger.state().tasks.find(task => task.id === 'sched')?.status).toBe('todo')

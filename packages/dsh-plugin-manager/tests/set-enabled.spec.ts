@@ -8,7 +8,6 @@ import { makeGatewayRoutes } from '../src/host/routes.ts'
 import { CliGateway } from '../src/host/gateway.ts'
 import type { ProfileFacts } from '../src/host/profile.ts'
 
-/** One temp profile with a dsh-memoir-shaped dependency (bundle patch claims id=memoir). */
 function makeProfile(): { facts: ProfileFacts; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-set-enabled-'))
   const profileDir = join(dir, 'profiles', 'web')
@@ -30,7 +29,6 @@ function makeProfile(): { facts: ProfileFacts; dir: string } {
   return { facts, dir }
 }
 
-/** One aggregate package whose bundle contains the plugin manager escape hatch. */
 function makeAggregateProfile(): { facts: ProfileFacts; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-set-enabled-aggregate-'))
   const profileDir = join(dir, 'profiles', 'web')
@@ -65,7 +63,6 @@ function makeAggregateProfile(): { facts: ProfileFacts; dir: string } {
   return { facts, dir }
 }
 
-/** One aggregate package that ships an inactive-by-default family row (issue #1453). */
 function makeInactiveAggregateProfile(): { facts: ProfileFacts; dir: string } {
   const { facts, dir } = makeAggregateProfile()
   const moduleDir = join(facts.profileDir, 'node_modules', '@linxin666', 'dsh-web-all')
@@ -90,7 +87,6 @@ function makeInactiveAggregateProfile(): { facts: ProfileFacts; dir: string } {
   return { facts, dir }
 }
 
-/** One temp profile with several plain plugins for concurrent row mutations. */
 function makePlainProfile(ids: readonly string[]): { facts: ProfileFacts; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-set-enabled-concurrent-'))
   const profileDir = join(dir, 'profiles', 'web')
@@ -110,7 +106,6 @@ function makePlainProfile(ids: readonly string[]): { facts: ProfileFacts; dir: s
   return { facts, dir }
 }
 
-/** A loopback IncomingMessage carrying a JSON body. */
 function loopbackRequest(body: unknown): IncomingMessage {
   const stream = Readable.from([Buffer.from(JSON.stringify(body))]) as unknown as IncomingMessage
   stream.socket = { remoteAddress: '127.0.0.1' } as IncomingMessage['socket']
@@ -119,7 +114,6 @@ function loopbackRequest(body: unknown): IncomingMessage {
   return stream
 }
 
-/** A capture-everything ServerResponse. */
 function captureResponse(): { res: ServerResponse; body: () => string; status: () => number } {
   let status = 200
   let text = ''
@@ -130,21 +124,18 @@ function captureResponse(): { res: ServerResponse; body: () => string; status: (
   return { res, body: () => text, status: () => status }
 }
 
-/** The set-enabled route handler of a gateway route set. */
 function setEnabledHandler(facts: ProfileFacts) {
   const gateway = new CliGateway(facts)
   const routes = makeGatewayRoutes({ facts, gateway, cliAvailable: () => true })
   return routes.find(route => route.path === '/api/plugin-manager/set-enabled')!.handler
 }
 
-/** The list route handler of a gateway route set. */
 function listHandler(facts: ProfileFacts) {
   const gateway = new CliGateway(facts)
   const routes = makeGatewayRoutes({ facts, gateway, cliAvailable: () => true })
   return routes.find(route => route.path === '/api/plugin-manager/list')!.handler
 }
 
-/** One wire plugin row of the list response. */
 interface WireRow {
   id: string
   enabled: boolean
@@ -160,9 +151,6 @@ describe('set-enabled id space', () => {
   it('rejects a stale toggle after the plugin disappears without writing an orphan row', async () => {
     const { facts, dir } = makePlainProfile(['dsh-removed'])
     tempDirs.push(dir)
-    // The panel can still hold this row after another writer removes the
-    // dependency. A stale toggle must not manufacture a patch override for a
-    // plugin that the fresh profile manifest no longer contains.
     writeFileSync(facts.packageJsonPath, JSON.stringify({
       name: 'dsh-profile-web', private: true,
       dependencies: {},
@@ -208,8 +196,6 @@ describe('set-enabled id space', () => {
   it('writes the entry own name when it differs from the package name', async () => {
     const { facts, dir } = makeProfile()
     tempDirs.push(dir)
-    // The include patch semantics skip a bare row whose name mismatches the
-    // inserted entry's name, so the row must carry the entry name verbatim.
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(facts.profileDir, 'node_modules', 'dsh-memoir', 'cordis.patch.yml'), '- insert:\n    - id: memoir\n      name: memoir-display\n')
     const { res, status } = captureResponse()
@@ -222,10 +208,6 @@ describe('set-enabled id space', () => {
   })
 
   it('keeps the locked rows mounted when disabling an aggregate package', async () => {
-    // The manager tab and the family settings surface stay mounted, or the
-    // user would lose the page that can switch anything back on. The compat
-    // row is NOT locked any more (issue #1901): it carries only the optional
-    // compatibility patches, and every family row brings its own browser half.
     const { facts, dir } = makeAggregateProfile()
     tempDirs.push(dir)
     const { res, body, status } = captureResponse()
@@ -273,7 +255,6 @@ describe('set-enabled id space', () => {
     expect(patch).not.toContain('id: web-ui-compat')
     expect(patch).not.toContain('id: web-ui-plugin-manager')
     const parsed = JSON.parse(body()) as { plugin: { id: string; enabled: boolean; children?: Array<{ id: string; enabled: boolean; locked?: boolean }> } }
-    // The response row is the OWNING package, carrying the children states.
     expect(parsed.plugin.id).toBe('@linxin666/dsh-web-all')
     expect(parsed.plugin.enabled).toBe(false)
     expect(parsed.plugin.children?.find(child => child.id === 'web-ui-task-board')?.enabled).toBe(false)
@@ -337,8 +318,6 @@ describe('set-enabled id space', () => {
     const { facts, dir } = makeInactiveAggregateProfile()
     tempDirs.push(dir)
 
-    // Read side: the bundle's own disabled row must reach the listing, or the
-    // switch shows "enabled" for a family the loader never mounts.
     const listed = captureResponse()
     await listHandler(facts)(loopbackRequest({}), listed.res)
     const before = JSON.parse(listed.body()) as { plugins: WireRow[] }
@@ -347,8 +326,6 @@ describe('set-enabled id space', () => {
     expect(packageRow?.children?.find(child => child.id === 'web-ui-ssh')?.enabled).toBe(false)
     expect(packageRow?.children?.find(child => child.id === 'web-ui-task-board')?.enabled).toBe(true)
 
-    // Write side: enabling cannot just delete the user row, because the bundle
-    // layer would disable the family again at the next boot.
     const { res, body, status } = captureResponse()
     await setEnabledHandler(facts)(loopbackRequest({ id: 'web-ui-ssh', enabled: true }), res)
     expect(status()).toBe(200)

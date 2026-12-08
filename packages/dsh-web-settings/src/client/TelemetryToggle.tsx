@@ -1,16 +1,3 @@
-/**
- * The family-wide anonymous install telemetry switch: the General group's row
- * on the Web Plugins page, above the plugin cards.
- *
- * The control is a settings-section fragment, not a plugin root, so it carries
- * no data-dsh-plugin attribute. It is one settings row: the setting's name and
- * what it sends on the left, the switch on the right, which the title names.
- *
- * The switch is the positive value, checked meaning the heartbeat runs, which
- * is the default. The stored preference is the opt-out, so the switch and the
- * stored value are inverses. The browser's Do Not Track signal suppresses the
- * heartbeat independently; a note under the description says so while it does.
- */
 
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { WebUIPluginsKey } from './locales.ts'
@@ -22,13 +9,10 @@ import {
 import { ToggleSwitch } from './PluginSettingsCard.tsx'
 import css from './web-ui-settings.module.css'
 
-/** Props the settings section binds for the telemetry switch. */
 export type TelemetryToggleProps = {
-  /** Locale reader for the 'web-ui-plugins' namespace. */
   t: (key: WebUIPluginsKey) => string
 }
 
-/** Render the telemetry row: its title, what it sends, the switch, and the Do Not Track note. */
 export function TelemetryToggle(props: TelemetryToggleProps): ReactNode {
   const { t } = props
   const titleId = useId()

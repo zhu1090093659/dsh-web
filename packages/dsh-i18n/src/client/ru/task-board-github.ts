@@ -1,9 +1,4 @@
-/**
- * Russian dictionary for the "task-board-github" locale namespace.
- * Source package: packages/dsh-task-board-github (its zh dictionary is the key
- * source). Maintained centrally by the dsh-i18n language pack; when a zh key is
- * added or changed upstream, mirror it here and run `pnpm i18n:check`.
- */
+/** ru dictionary for task-board-github; mirrors packages/dsh-task-board-github. */
 
 export const ru: Record<string, string> = {
   'card.openIssue': 'Открыть {reference} на GitHub',

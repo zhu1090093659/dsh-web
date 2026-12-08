@@ -1,11 +1,6 @@
-/**
- * Lever styles: an arcade cabinet arm that reads as part of the composer tool
- * row, plus the jackpot burst it fires when LiangShen mode lands.
- *
- * Semantic hooks are the data attributes (`data-dsh-plugin` / `data-dsh-part` /
- * `data-state`), never these hashed class names, so skins can target the lever
- * without a build-time dependency. Every animation is disabled under
- * `prefers-reduced-motion`, where the burst degrades to a short fade.
+/*
+ * Skins target the semantic data attributes rather than hashed class names.
+ * Reduced-motion users get a short fade instead of the burst animation.
  */
 
 .lever {
@@ -48,7 +43,7 @@
   opacity: 0.55;
 }
 
-/* The cabinet slot the arm swings inside: dark, so the arm reads against it. */
+/* The dark track keeps the arm legible against the composer. */
 .track {
   position: relative;
   display: inline-flex;
@@ -64,7 +59,6 @@
     inset 0 6px 10px rgb(0 0 0 / 55%);
 }
 
-/* The base plate the arm pivots on. */
 .track::after {
   content: '';
   position: absolute;
@@ -135,8 +129,8 @@
 }
 
 /*
- * Inline error, kept in flow so it never floats over the composer: the full
- * host reason stays available through the title attribute when it is elided.
+ * Keep the error in flow so it cannot cover the composer; the title preserves
+ * the full host reason when the text is elided.
  */
 .error {
   max-width: 22ch;
@@ -150,7 +144,6 @@
   white-space: nowrap;
 }
 
-/* ── the jackpot ─────────────────────────────────────────────────────────── */
 
 .burst {
   position: fixed;
@@ -235,9 +228,8 @@
 }
 
 /*
- * Sparks pivot about their own centre: the `rotate` property puts each one on
- * its spoke, and the keyframes' translate then travels along that spoke, so
- * they read as speed lines leaving the centre rather than stray hairlines.
+ * `rotate` places each spark on its spoke before the keyframe translation
+ * moves it outward, so the burst reads as radial speed lines.
  */
 .spark {
   grid-area: 1 / 1;

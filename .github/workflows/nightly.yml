@@ -1,20 +1,10 @@
 name: Nightly
 
-# Tier 2 of the test strategy: the comprehensive lane that is deliberately too
-# expensive for every pull request. Pull-request CI already runs the full gate
-# set once; this lane adds what a single pass cannot see:
-#
-#   - coverage: the ratchet over every plugin package (pnpm coverage:check),
-#     which runs the whole suite under instrumentation;
-#   - flake: the full suite repeated three times, so a timing- or
-#     resource-dependent test fails here instead of in someone's pull request.
-#
-# Manual runs use workflow_dispatch.
+# Runs the coverage ratchet and three full-suite passes to catch flakes; too expensive for pull-request CI.
 
 on:
   schedule:
-    # 04:17 UTC daily. Off the hour so it does not queue behind the other
-    # scheduled workflows (contributors 03:30, stale assignment 03:30).
+    # Off the hour to avoid the other scheduled workflows.
     - cron: '17 4 * * *'
   workflow_dispatch:
 
@@ -32,7 +22,6 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      # Same elastic checkout as static-checks: 3-minute first attempt, one 5-minute retry.
       - name: Checkout
         id: checkout
         uses: actions/checkout@v5
@@ -55,19 +44,14 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
 
-      # --ignore-scripts matches ci.yml: the coverage run measures the checked
-      # out sources, and a fresh build is not needed to execute vitest.
+      # Match ci.yml; coverage executes the checked-out sources.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # ci.yml builds before it tests, and packages/dsh-web-all's suite loads
-      # the committed lib/ artifacts of the aggregate; build first so this lane
-      # exercises the same tree a pull request does.
+      # dsh-web-all tests load built aggregate artifacts.
       - name: Build
         run: pnpm build
 
-      # Reports go to a temp directory, so a red run prints the regressed
-      # metrics in the job summary instead of uploading artifacts.
       - name: Coverage ratchet
         run: pnpm coverage:check
 
@@ -77,7 +61,6 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      # Same elastic checkout as static-checks: 3-minute first attempt, one 5-minute retry.
       - name: Checkout
         id: checkout
         uses: actions/checkout@v5
@@ -103,13 +86,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Same build-before-test order as ci.yml (see the coverage job).
       - name: Build
         run: pnpm build
 
-      # Three plain runs of the whole monorepo suite. The loop fails on the
-      # first red run and names it, so the report distinguishes a consistently
-      # broken test from a flake.
       - name: Repeat the full suite
         run: |
           set -e

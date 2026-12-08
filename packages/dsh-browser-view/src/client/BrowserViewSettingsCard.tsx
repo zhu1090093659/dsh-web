@@ -1,8 +1,3 @@
-/**
- * The real-browser CDP settings card for the Web Extensions plugin list.
- * @module @linxin666/dsh-client-ui-browser-view/client/settings-card
- */
-
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -12,28 +7,24 @@ import { CardForm, booleanField, numberField, textField, type CardActions, type 
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { BrowserViewGuideGlyph } from './guide-icon.tsx'
 
-/** Fields shared with the host's real-browser schema. */
 export interface BrowserViewSettings {
   realBrowserEnabled?: boolean
   cdpEndpoint?: string
   idleCloseDays?: number
 }
 
-/** Card projection bound by the renderer. */
 export interface BrowserViewSettingsCardState extends CardShell {
   realBrowserEnabled: FieldState
   cdpEndpoint: FieldState
   idleCloseDays: FieldState
 }
 
-/** Registration-side snapshot and write actions. */
 export interface BrowserViewSettingsCardFace extends CardActions {
   hooks: {
     browserViewSettingsCard: SnapshotStore<BrowserViewSettingsCardState>
   }
 }
 
-/** Bind the existing browser-view namespace, never a second settings document. */
 export function bindBrowserViewSettingsForm(ctx: ClientContext): ConfigForm<BrowserViewSettings> {
   return createServedEntryForm<BrowserViewSettings>({
     forms: ctx.configForms,
@@ -42,7 +33,6 @@ export function bindBrowserViewSettingsForm(ctx: ClientContext): ConfigForm<Brow
 
 }
 
-/** Bridge the native volatile form onto the shared staged card form. */
 export class BrowserViewSettingsCardController {
   private readonly form: CardForm<BrowserViewSettings>
   private readonly store: SnapshotStore<BrowserViewSettingsCardState>
@@ -74,13 +64,11 @@ export class BrowserViewSettingsCardController {
   }
 }
 
-/** Props supplied by the Web Extensions plugin-item seat. */
 export type BrowserViewSettingsCardProps =
   PropsRuntime<'web-ui.plugin.item'>
   & PropsLocale<'browser-view'>
   & InjectFace<BrowserViewSettingsCardFace>
 
-/** Render the real-browser card with the same chrome and field semantics as its siblings. */
 export function BrowserViewSettingsCard(props: BrowserViewSettingsCardProps) {
   const { t } = props
   const state = props.useBrowserViewSettingsCard(snapshot => snapshot)

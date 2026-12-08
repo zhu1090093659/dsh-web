@@ -142,17 +142,12 @@ export async function remoteLength(url, fetchImpl = fetch, { attempts = 3, delay
         return { bytes: Number.isFinite(length) ? length : undefined }
       }
     } finally {
-      // Drain the single byte (or cancel) so the connection is released.
       await res.arrayBuffer().catch(() => {})
     }
     if (retry) await delay(attempt * 500)
   }
 }
 
-/**
- * Compare one served byte count with the committed file, so both the public and
- * the attestation path judge a path by the same rule.
- */
 export function compareServedBytes(distDir, target, bytes) {
   const localFile = join(distDir, target.path)
   if (bytes !== undefined && existsSync(localFile)) {
@@ -280,7 +275,6 @@ export async function attestTargets(origin, targets, { secret, distDir, windowSi
         refusal = { message: `request failed: ${error.message}`, verdict: false }
       }
       // The route's own verdict repeats on a second ask; what the edge answered
-      // in its place need not.
       if (refusal.verdict || attempt === attempts) break
       await delay(attempt * ATTEST_RETRY_MS)
     }
@@ -435,6 +429,12 @@ async function main() {
     process.exit(2)
   }
 
+  const attestationSecret = options.mode === 'attest' ? attestSecret() : ''
+  if (options.mode === 'attest' && attestationSecret === '') {
+    console.error('[market-verify-assets] no attestation secret: set MARKET_ATTEST_SECRET (CI) or put ASSET_ATTEST_SECRET in market/worker/.dev.vars (local); the route refuses an unauthenticated call and nothing about the assets would be verified')
+    process.exit(2)
+  }
+
   let targets
   try {
     targets = collectTargets(DIST_DIR, options.kinds)
@@ -449,12 +449,7 @@ async function main() {
 
   let results
   if (options.mode === 'attest') {
-    const secret = attestSecret()
-    if (!secret) {
-      console.error('[market-verify-assets] no attestation secret: set MARKET_ATTEST_SECRET (CI) or put ASSET_ATTEST_SECRET in market/worker/.dev.vars (local); the route refuses an unauthenticated call and nothing about the assets would be verified')
-      process.exit(2)
-    }
-    const attested = await attestTargets(options.origin, targets, { secret, distDir: DIST_DIR })
+    const attested = await attestTargets(options.origin, targets, { secret: attestationSecret, distDir: DIST_DIR })
     if (attested.error !== undefined) {
       console.error(`[market-verify-assets] ${attested.error}`)
       process.exit(1)
@@ -469,7 +464,6 @@ async function main() {
     })
   }
 
-  // A cloud IP range gets part of a burst answered with a transient status, so
   // the paths the burst failed are re-checked serially after the burst has
   // stopped. A verdict the origin repeats survives that pass and is reported.
   const retryable = options.mode === 'origin'

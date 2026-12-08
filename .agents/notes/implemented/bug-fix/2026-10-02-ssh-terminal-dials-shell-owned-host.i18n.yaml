@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-.agents/notes/implemented/bug-fix/2026-10-02-ssh-terminal-dials-shell-owned-host.md: a3fff6d2a93ad27a45ec1b80d9d82438eb3d484e
-.agents/notes/implemented/bug-fix/2026-10-02-ssh-terminal-dials-shell-owned-host.zh.md: 29809c4f6291cae8f73fbd91ee044beb36a45da5

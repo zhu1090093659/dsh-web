@@ -1,9 +1,3 @@
-/**
- * Route-level input fencing: install specs and remove ids carrying shell
- * metacharacters are rejected with 400 before any CLI job exists (the
- * acceptance criterion for the cmd.exe injection class: a metachar spec must
- * error, never report success).
- */
 import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'

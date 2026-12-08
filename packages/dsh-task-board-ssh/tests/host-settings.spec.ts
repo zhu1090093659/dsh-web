@@ -1,11 +1,3 @@
-/**
- * This extension's configuration: read live, written through one path.
- *
- * Every field is volatile, so a write is committed into the running fiber and the
- * next admission, run or tool call reads the new value. The write itself goes
- * through the Host's settings surface and nowhere else, which is what these cases
- * pin: one call, one revision, one set of volatile fields.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SettingsFace, SettingsPathOp } from '../src/host/settings.ts'
 import { NOW, createBoard } from './support/board.ts'
@@ -19,18 +11,12 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** One settings write the surface received. */
 interface SettingsWrite {
   ns: string
   ops: readonly SettingsPathOp[]
   revision?: number
 }
 
-/**
- * A settings surface that records what it is asked to store.
- * @param options - what the surface reports about itself.
- * @returns the face and the writes it received.
- */
 function recordingSettings(options: { writable?: boolean; entry?: string } = {}): { face: SettingsFace; writes: SettingsWrite[] } {
   const writes: SettingsWrite[] = []
   const entry = options.entry ?? 'ui-task-board-ssh'
@@ -44,11 +30,6 @@ function recordingSettings(options: { writable?: boolean; entry?: string } = {})
   }
 }
 
-/**
- * Mount the provider against one settings surface.
- * @param face - the surface this deployment serves.
- * @returns the mounted provider.
- */
 function mountWithSettings(face: SettingsFace) {
   const ssh = createScriptedSsh()
   const board = createBoard({ sessions: false })
@@ -92,7 +73,6 @@ describe('the configuration write path', () => {
     expect(write.ns).toBe('ui-task-board-ssh')
     expect(write.revision).toBe(7)
 
-    // And every value is a volatile field of this extension's schema, clamped
     expect(write.ops).toEqual([
       { op: 'set', path: ['enabled'], value: true },
       { op: 'set', path: ['defaultHost'], value: 'build-box' },
@@ -156,14 +136,12 @@ describe('the configuration write path', () => {
     expect(reply.writable).toBe(true)
     expect(reply.settings).toEqual({ host: '', agent: 'dsh', mode: 'direct', perHostCap: 2 })
 
-    // When it tries to save anyway
     const refused = await mounted.extension.handleAction?.({
       extensionId: 'ssh',
       action: 'setup-save',
       payload: { perHostCap: 3 },
     }) as { ok: boolean; code?: string }
 
-    // Then the refusal is the surface's own read-only answer
     expect(refused.ok).toBe(false)
     expect(refused.code).toBe('settings-readonly')
     expect(settings.writes).toEqual([])

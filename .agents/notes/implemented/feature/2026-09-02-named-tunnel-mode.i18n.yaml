@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-09-02-named-tunnel-mode.md: 26e31f633f2f93847212887b808fa1c4f260018b
-2026-09-02-named-tunnel-mode.zh.md: 5f2ebe67b005f9eb54ed87be5d7e75ab17538382

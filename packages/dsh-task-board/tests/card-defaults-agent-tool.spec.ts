@@ -1,12 +1,3 @@
-/**
- * The board's own agent tool and the new-card defaults: `task_board_create` is
- * the caller that opts in, so a card a model creates from a conversation starts
- * from the same configured targets the GUI dialog offers — while a tool call
- * that passes its own values still keeps them.
- *
- * The cases drive the real ledger through the real tool definition, so what
- * they observe is the shipped tool surface rather than a re-implementation.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +20,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/** A gateway double the service builds but never uses here: no card is run. */
 function idleGateway(): TypertGateway {
   return {
     invoke: async () => ({ items: [] }),
@@ -37,11 +27,6 @@ function idleGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/**
- * Bind every board tool to a real ledger that reads the given defaults live.
- * @param defaults - the deployment's configured new-card defaults.
- * @returns the tool definitions and the ledger behind them.
- */
 function harness(defaults: CardDefaults): { tools: ToolDefinition[]; ledger: HostTaskLedger } {
   const root = mkdtempSync(join(tmpdir(), 'dsh-task-board-card-defaults-tool-'))
   roots.push(root)
@@ -51,14 +36,12 @@ function harness(defaults: CardDefaults): { tools: ToolDefinition[]; ledger: Hos
   return { tools: buildTaskBoardTools(host), ledger }
 }
 
-/** Run one board tool by name (defineTool validates the arguments first). */
 async function call(tools: ToolDefinition[], name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const tool = tools.find(candidate => candidate.name === name)
   if (tool === undefined) throw new Error('unknown tool ' + name)
   return await tool.execute(args, {} as never) as Record<string, unknown>
 }
 
-/** The card one create call answered with, or a failure when it did not report one. */
 function createdCard(result: Record<string, unknown>): TaskRecord {
   const task = result.task as TaskRecord | undefined
   if (task === undefined) throw new Error('the tool reported no task: ' + JSON.stringify(result))

@@ -1,18 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The pairing panel: the symbol and the single machine string it carries, the
- * countdown and the expiry state, the address line, the single-use hint, the
- * action row, and the three refusals. Pure presentation — the clock arrives as a
- * prop, so the expiry flip is a value, not a wait. The address line is asserted
- * both ways: what it says, and the public hostname it must never say.
- *
- * The panel's shell is the official Modal and its actions are the official
- * Button, so the primitive components are replaced by contract fakes: the real
- * ones import CSS modules a node test runner cannot load (the sibling card
- * suites fake them for the same reason). The fakes keep the contract this panel
- * depends on — a labelled dialog that renders nothing while closed, Escape as
- * the close command, a native button carrying its label, variants and disabled
- * state — and the component under test stays the real one.
+ * Node cannot load the official primitives' CSS modules, so only those
+ * components are replaced with contract fakes.
  *
  * test-standards-allow: no-ad-hoc-mock - only the SDK primitive components are
  * replaced; the panel, its state handling and its copy are the real code.
@@ -24,7 +13,6 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
   const create = (React.createElement as (...args: unknown[]) => unknown).bind(React)
-  /** A native button exposing the library contract the panel passes down. */
   const Button = (props: Record<string, unknown>) => create('button', {
     type: 'button',
     className: props['className'],
@@ -35,7 +23,6 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
     'data-variant': props['variant'],
     'data-size': props['size'],
   }, props['icon'], props['children'])
-  /** The dialog contract: labelled while open, Escape closes, nothing while closed. */
   const Modal = (props: Record<string, unknown>) => {
     React.useEffect(() => {
       if (props['open'] !== true) return undefined
@@ -70,7 +57,6 @@ import { COMMUNITY_INVITE_URL, PairPanel, type PairCopyState, type PairPanelStat
 import type { PairOriginSource } from '../src/core/pair-address.ts'
 import { en, zh, type RemoteBridgeKey } from '../src/client/locales.ts'
 
-/** Translate stub over the zh dictionary, with {param} interpolation. */
 function makeTranslate(): PropsLocale<'remote-bridge'>['t'] {
   return (key, params) => {
     let text: string = zh[key as RemoteBridgeKey] ?? key
@@ -79,18 +65,13 @@ function makeTranslate(): PropsLocale<'remote-bridge'>['t'] {
   }
 }
 
-/** The page's own host:port, as the address warning names it. */
 const HOST = '127.0.0.1:19398'
-/** The bare one-shot secret the panel shows when no origin was located. */
 const TOKEN = 'Kq7xTt2mRw9vLpB4nJcH5sYzA1eU8gFoI3dXbN0rQ6w'
-/** The {token,url} document a host that knows its public origin hands back. */
 const ORIGIN = 'wss://abc.dsh-market.com'
 const PAYLOAD_URL = `{"token":"${TOKEN}","url":"${ORIGIN}/ios/v1?token=${TOKEN}"}`
-/** The read that minted the code, and the 30 s window it lives for. */
 const ISSUED_AT = 1_000_000
 const WINDOW_MS = 30_000
 
-/** A live code with the given origin knowledge; an unnamed source counts as public. */
 function liveCode(
   origin: string | null,
   pairingUrl: string | null,
@@ -108,10 +89,8 @@ function liveCode(
 }
 
 /**
- * The panel's markup with the symbol's own part removed. The symbol is the one
- * part allowed to mirror the payload — the contract says so — so a public
- * hostname anywhere else in the markup, text or attribute, is a leak the panel
- * must not have.
+ * Removing the symbol leaves every other markup surface, where a public
+ * hostname would be a leak.
  */
 function markupWithoutSymbol(container: HTMLElement): string {
   const clone = container.cloneNode(true) as HTMLElement
@@ -119,7 +98,6 @@ function markupWithoutSymbol(container: HTMLElement): string {
   return clone.innerHTML
 }
 
-/** Render the panel in one state and return the DOM. */
 function mount(state: PairPanelState, options: { now?: number; copy?: PairCopyState } = {}) {
   return render(
     <PairPanel
@@ -150,7 +128,6 @@ describe('protocol v1 pairing panel', () => {
     // When the reader looks for the secret
     const qr = panel.container.querySelector('[data-dsh-part="qr"]')
     // Then the symbol carries it once, as a bare token, and no plaintext copy of it
-    // is rendered anywhere else on the panel
     expect(qr?.getAttribute('data-dsh-qr-value')).toBe(TOKEN)
     expect(qr?.hasAttribute('data-expired')).toBe(false)
     expect(panel.container.textContent).not.toContain(TOKEN)
@@ -162,9 +139,8 @@ describe('protocol v1 pairing panel', () => {
     // Given a code minted at t=1_000_000 with a 30 s window
     const state = liveCode(null, null)
     // When the panel renders one second in, then one second past the deadline
+    // When the panel renders one second in, then one second past the deadline
     const live = mount(state, { now: ISSUED_AT + 1_000 })
-    // Then the live render counts down and the past-deadline render states the
-    // expiry outright, on the same symbol
     expect(screen.getByText('剩余 29 秒')).toBeInstanceOf(HTMLElement)
     expect(live.container.querySelector('[data-dsh-part="qr"]')?.hasAttribute('data-expired')).toBe(false)
     cleanup()
@@ -180,7 +156,6 @@ describe('protocol v1 pairing panel', () => {
     // When the panel renders
     const slot = reading.container.querySelector('[data-dsh-part="qr"]')
     // Then the card and the symbol's own box are already there, holding a
-    // placeholder instead of the symbol
     expect(screen.getByText(zh['state.reading'])).toBeInstanceOf(HTMLElement)
     expect(slot).toBeInstanceOf(HTMLElement)
     expect(slot?.querySelector('svg')).toBeNull()
@@ -192,14 +167,11 @@ describe('protocol v1 pairing panel', () => {
     // When the panel renders
     const qr = panel.container.querySelector('[data-dsh-part="qr"]')
     // Then the symbol still carries the whole {token,url} document so one scan sets
-    // both halves, while the durable public hostname is nowhere in the rendered text
     expect(qr?.getAttribute('data-dsh-qr-value')).toBe(PAYLOAD_URL)
     expect(panel.container.textContent).toContain(zh['origin.public'])
     expect(panel.container.textContent).not.toContain(ORIGIN)
     expect(panel.container.textContent).not.toContain('dsh-market.com')
     expect(panel.container.querySelector('[data-tone="plain"]')?.textContent).toBe(zh['origin.public'])
-    // And nothing outside the symbol carries it either: a title, an aria-label or
-    // a data attribute added later would leak just as a sentence does
     expect(markupWithoutSymbol(panel.container)).not.toContain(ORIGIN)
     expect(markupWithoutSymbol(panel.container)).not.toContain('dsh-market.com')
   })
@@ -218,7 +190,6 @@ describe('protocol v1 pairing panel', () => {
 
   it('operator on a configured base that is a private address is shown that literal', () => {
     // Given a host that called its configured base public while the address itself
-    // answers only inside this network
     const lan = 'http://192.168.1.5:3080'
     const panel = mount(liveCode(lan, `ws://192.168.1.5:3080/ios/v1?token=${TOKEN}`, 'env'))
     // When the panel renders its address line
@@ -230,7 +201,6 @@ describe('protocol v1 pairing panel', () => {
 
   it('operator on a host whose address source this panel does not know still reads no hostname', () => {
     // Given a code whose host named no source: an older host, or one this panel
-    // has never heard of
     const panel = mount(liveCode(ORIGIN, PAYLOAD_URL))
     // When the panel renders its address line
     // Then an unknown source is treated as public rather than printed
@@ -245,10 +215,8 @@ describe('protocol v1 pairing panel', () => {
     const panel = mount(liveCode(lan, `ws://192.168.1.5:3080/ios/v1?token=${TOKEN}`, 'lan'))
     // When the panel renders its address line
     // Then it names that literal, because a private address answers only inside the
-    // network this page is already on
     const address = panel.container.querySelector('[data-tone="plain"]')
     expect(address?.textContent).toBe(zh['origin.lan'].replace('{origin}', lan))
-    // And the public kind is not stated anywhere beside it
     expect(panel.container.textContent).not.toContain(zh['origin.public'])
   })
 
@@ -258,7 +226,6 @@ describe('protocol v1 pairing panel', () => {
     // When the panel renders the address line
     const address = panel.container.querySelector('[data-tone="warning"]')
     // Then it names the missing address, the hand-filled relay, and why this page
-    // cannot be the address the phone uses
     expect(address?.textContent).toContain('没有找到公网地址')
     expect(address?.textContent).toContain('公网中继')
     expect(address?.textContent).toContain(HOST)
@@ -275,11 +242,10 @@ describe('protocol v1 pairing panel', () => {
 
   it('operator can copy a live code and cannot copy an expired one', () => {
     // Given a live code, then the same code past its deadline
+    // Given a live code, then the same code past its deadline
     const live = mount(liveCode(null, null))
     // When each render's copy action is looked up by the name it offers
     const liveCopy = within(live.container).getByRole('button', { name: zh['action.copy'] })
-    // Then copy follows the deadline instead of handing out a dead string: the
-    // action is there in both renders, and only its availability moves
     expect(liveCopy.hasAttribute('disabled')).toBe(false)
     cleanup()
     const dead = mount(liveCode(null, null), { now: ISSUED_AT + WINDOW_MS + 1_000 })
@@ -299,7 +265,6 @@ describe('protocol v1 pairing panel', () => {
       // When each renders
       const panel = mount(state)
       // Then there is no copy action to press, not even a switched-off one: an
-      // action that cannot run is not on screen to be read or tabbed to
       expect(within(panel.container).queryByRole('button', { name: zh['action.copy'] })).toBeNull()
       expect(panel.container.querySelector('[data-dsh-part="copy"]')).toBeNull()
       cleanup()
@@ -313,21 +278,18 @@ describe('protocol v1 pairing panel', () => {
     // Then it holds nothing, so no stale outcome is announced on open
     expect(within(idle.container).getByRole('status').textContent).toBe('')
     cleanup()
-    // When the copy succeeded, then the write was refused
     const copied = mount(liveCode(null, null), { copy: 'copied' })
     const failed = mount(liveCode(null, null), { copy: 'failed' })
-    // Then the same region carries each outcome in words, so the result is
-    // spoken instead of only redrawn on the focused button
     expect(within(copied.container).getByRole('status').textContent).toBe(zh['action.copied'])
     expect(within(failed.container).getByRole('status').textContent).toBe(zh['action.copyFailed'])
   })
 
   it('operator asked to act again gets a new code from a live code and a retry from a refusal', () => {
     // Given a live code, then a host that never answered
+    // Given a live code, then a host that never answered
     const live = mount(liveCode(null, null))
     // When each render's primary action is read
     const mintAgain = live.container.querySelector('[data-dsh-part="refresh"]')
-    // Then a live code is replaced on demand, while a failed read is retried
     expect(mintAgain?.textContent).toContain(zh['pair.refresh'])
     cleanup()
     const failed = mount({ kind: 'failed', status: 500 })
@@ -341,7 +303,6 @@ describe('protocol v1 pairing panel', () => {
     // When the actions are inspected
     const close = screen.getByRole('button', { name: zh['action.close'] })
     // Then close, copy and mint are all the official control, sized alike, with
-    // the one filled primary for the action that replaces the code
     expect(close.getAttribute('data-variant')).toBe('ghost')
     expect(close.getAttribute('data-size')).toBe('sm')
     expect(panel.container.querySelector('[data-dsh-part="copy"]')?.getAttribute('data-variant')).toBe('outline')
@@ -390,8 +351,6 @@ describe('protocol v1 pairing panel', () => {
     const panel = mount(liveCode(null, null))
     // When the head is read
     // Then the title names the app and its platform, and the subtitle names the
-    // beta the code is for, in the operator's words instead of the wire
-    // protocol's
     expect(screen.getByText('iOS App 配对')).toBeInstanceOf(HTMLElement)
     expect(panel.container.textContent).toContain(
       '用 iOS App（内测）扫描二维码，把 iPhone 连到这台电脑上。配对码只在本机显示。',
@@ -400,7 +359,6 @@ describe('protocol v1 pairing panel', () => {
 
   it('operator in every state is offered the same community invite as a real link', () => {
     // Given the five states the panel can hold: a read in flight, a live code,
-    // and the three refusals
     const states: PairPanelState[] = [
       { kind: 'reading' },
       liveCode(null, null),
@@ -414,8 +372,6 @@ describe('protocol v1 pairing panel', () => {
       const panel = mount(state)
       const invite = within(panel.container).getByRole('link', { name: zh['community.invite'] })
       // Then the invitation is on screen in all of them, the sentence itself is
-      // the target, it closes the body, and it leaves for the community in its
-      // own tab without handing the opener over
       expect(invite.textContent).toBe(zh['community.invite'])
       expect(invite.getAttribute('href')).toBe(COMMUNITY_INVITE_URL)
       expect(invite.getAttribute('target')).toBe('_blank')
@@ -443,8 +399,6 @@ describe('protocol v1 pairing panel', () => {
       expect(text.toLowerCase()).not.toContain('protocol')
       cleanup()
     }
-    // And no key of either dictionary carries the term either, so a state added
-    // later cannot bring it back through a sentence this suite never renders
     for (const [key, value] of Object.entries(zh)) {
       expect(value, key).not.toContain('协议')
       expect(value.toLowerCase(), key).not.toContain('protocol')

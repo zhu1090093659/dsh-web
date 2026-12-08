@@ -1,12 +1,3 @@
-/**
- * Why a stored credential reaches the mounted client immediately.
- *
- * Reported from the field: replacing the GitHub token in the settings card left
- * every write failing with the superseded token's 403 until the next five-minute
- * poll refreshed the client (or the Host was restarted). The store had the new
- * value the whole time — the provider had read the old one on its previous pass
- * and had no reason to look again.
- */
 import { describe, expect, it } from 'vitest'
 import { GitHubApiClient } from '../src/host/client.ts'
 import { GitHubSyncService } from '../src/host/service.ts'
@@ -14,7 +5,6 @@ import { FakeBoard } from './support/fake-board.ts'
 import { FakeGitHubBackend, issueFixture } from './support/fake-github.ts'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
 
-/** Admit a stub provider and hand back the capability face the board gives it. */
 function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   let face: TaskBoardExtensionHost | undefined
   const stub: TaskBoardExtension = { id: 'github', apiVersion: 1, start: host => { face = host } }

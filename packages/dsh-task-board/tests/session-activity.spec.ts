@@ -80,13 +80,11 @@ describe('task-board session island activity source', () => {
       ])
       expect(obs.getSnapshot()).toBe(first)
 
-      // When tasks array changes reference without changing s-1 activities
       tasks = [...tasks, makeTask('t-other-2', [{ id: 'e5', sessionId: 's-3', startedAt: 4, endedAt: undefined, result: undefined, error: undefined }])]
       for (const fn of listeners) fn()
       expect(onNotify).toHaveBeenCalledTimes(1)
       expect(obs.getSnapshot()).toBe(first)
 
-      // When the initiated execution settles
       tasks = [tasks[0]]
       expect(obs.getSnapshot()).toEqual([{ id: 't-exec', status: 'running' }])
       expect(taskActivitiesForSession(tasks, 's-none')).toEqual([])

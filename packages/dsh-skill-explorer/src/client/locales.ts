@@ -1,6 +1,3 @@
-/**
- * skill-explorer surface copy: zh is the key source, en mirrors every key.
- */
 
 export const zh = {
   'entry.label': '技能中心',
@@ -242,5 +239,4 @@ export const en: Record<keyof typeof zh, string> = {
   'refresh': 'Refresh',
 }
 
-/** Locale key union for the slot map. */
 export type SkillExplorerKey = keyof typeof zh

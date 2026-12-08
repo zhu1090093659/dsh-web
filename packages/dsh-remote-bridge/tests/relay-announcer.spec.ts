@@ -1,13 +1,6 @@
 /**
- * Worker 上那行「稳定子域名 -> 本机隧道」的注册（relay announcer），以及二维码地址
- * 的取用顺序。
- *
- * 缺陷背景：控制面把租约判成 quick 时，Worker 的快速路径要靠注册表里那条隧道 URL
- * 才能把稳定子域名代理到本机；没有 announcer，那条子域名指向离线页，而二维码如果
- * 优先取租约 hostname，手机扫到的就是一个拨不通的地址。
- *
- * 全部按行为断言：真实的 RelayRegistrar 配一个记账的假 fetch（不联网），再把这套
- * 状态喂给 livePublicOriginOf / discoverPairOrigin 看二维码实际会带哪个地址。
+ * The Worker needs a registered tunnel URL to proxy a stable quick-tunnel
+ * subdomain.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -23,39 +16,28 @@ import { RelayConnectorPair } from '../src/host/relay-connector.ts'
 import { RELAY_REGISTER_URL, RELAY_UNREGISTER_URL, RelayRegistrar, type RelayIdentity } from '../src/host/relay-registry.ts'
 import { discoverPairOrigin } from '../src/host/pair-origin.ts'
 
-/** 本 profile 的 relay 身份（注册与撤销都只读它）。 */
 const IDENTITY: RelayIdentity = { id: 'abc123', secret: 'secret' }
 
-/** 本机快速隧道这一次运行报出的 URL。 */
 const TUNNEL = 'https://warm-river-42.trycloudflare.com'
 
-/** 稳定子域名的 hostname。 */
 const HOSTNAME = 'abc123.dsh-market.com'
 
-/** 一条桥租约：控制面把传输交给桥连接器，本机不必跑 cloudflared。 */
 const BRIDGED_CLAIM: RelayClaim = {
   mode: 'bridge',
   hostname: HOSTNAME,
   bridge: { endpoint: 'http://127.0.0.1:1/relay/bridge', instance: 'abc123', credential: 'lease-secret' },
 }
 
-/** 一次假 fetch 收到的调用。 */
 interface FakeCall {
   url: string
   method: string
   target: string | undefined
 }
 
-/** 让排队的微任务与立即任务先跑完。 */
 function flush(): Promise<void> {
   return new Promise<void>((resolve) => { setImmediate(resolve) })
 }
 
-/**
- * 一个记账的假 fetch，从不联网。
- * @param outcome - ok 答 200，fail 答 500。
- * @returns fetch 与它收到的调用。
- */
 function recordingFetch(outcome: 'ok' | 'fail'): { fetchFn: typeof fetch; calls: FakeCall[] } {
   const calls: FakeCall[] = []
   const fetchFn = async (input: unknown, init?: { method?: string; body?: unknown }): Promise<unknown> => {
@@ -67,12 +49,6 @@ function recordingFetch(outcome: 'ok' | 'fail'): { fetchFn: typeof fetch; calls:
   return { fetchFn: fetchFn as unknown as typeof fetch, calls }
 }
 
-/**
- * 用真实的 RelayRegistrar 驱动一个 announcer；退避重试用一个空计时器，测试窗口里
- * 不会真的重试，也不会留下待触发的定时器。
- * @param outcome - 假 Worker 的答法。
- * @returns announcer 与它发出的调用。
- */
 function announcerOver(outcome: 'ok' | 'fail'): { announcer: RelayAnnouncer; calls: FakeCall[] } {
   const fake = recordingFetch(outcome)
   const announcer = createRelayAnnouncer({
@@ -97,7 +73,6 @@ describe('快速隧道的注册行', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]?.url).toBe(RELAY_REGISTER_URL)
     expect(calls[0]?.target).toBe(TUNNEL)
-    // And the announcer now knows the stable subdomain is served
     expect(announcer.registered).toBe(TUNNEL)
     announcer.dispose()
   })
@@ -110,13 +85,11 @@ describe('快速隧道的注册行', () => {
     await flush()
     // Then nothing is registered at all
     expect(calls).toEqual([])
-    // When the toggle is on and the tunnel runs, then turned off again
     announcer.sync({ relay: true, mode: 'quick', url: TUNNEL })
     await flush()
     expect(calls.map(call => call.url)).toEqual([RELAY_REGISTER_URL])
     announcer.sync({ relay: false, mode: 'quick', url: TUNNEL })
     await flush()
-    // Then the registry row is withdrawn and the stable origin is not claimed
     expect(calls.map(call => call.url)).toEqual([RELAY_REGISTER_URL, RELAY_UNREGISTER_URL])
     expect(announcer.registered).toBeUndefined()
     announcer.dispose()
@@ -152,7 +125,6 @@ describe('二维码的地址取用顺序', () => {
         tunnel: { phase: 'running', url: TUNNEL },
       }),
     })
-    // Then the QR names the tunnel the phone can actually reach
     expect(facts).toEqual({ origin: TUNNEL, source: 'realtime' })
     announcer.dispose()
   })
@@ -171,7 +143,6 @@ describe('二维码的地址取用顺序', () => {
       registered: undefined,
       tunnel: { phase: 'running', url: TUNNEL },
     })).toBe('https://' + HOSTNAME)
-    // And a quick lease whose registration landed prefers it too
     expect(livePublicOriginOf({
       lease: { mode: 'quick', hostname: HOSTNAME },
       registered: TUNNEL,
@@ -182,7 +153,7 @@ describe('二维码的地址取用顺序', () => {
   it('operator: 没有租约时用隧道 URL，什么都没起时什么都不给', () => {
     // Given no accepted lease
     // When the tunnel is running, and then not running
-    // Then the tunnel URL answers first, and a stopped tunnel names nothing
+    // When the tunnel is running, and then not running
     expect(livePublicOriginOf({ lease: undefined, registered: undefined, tunnel: { phase: 'running', url: TUNNEL } }))
       .toBe(TUNNEL)
     expect(livePublicOriginOf({ lease: undefined, registered: undefined, tunnel: { phase: 'stopped' } }))
@@ -216,12 +187,9 @@ describe('relay 关掉与卸载是两件事', () => {
     half.off()
     await flush()
     // Then the lease was released exactly once, after the connector came up and
-    // before it was closed (the pair stops its own connectors on release, and the
-    // switch's dispose is what stops the retry timer behind them)
     expect(events.filter(name => name === 'release')).toHaveLength(1)
     expect(events.indexOf('release')).toBeGreaterThan(events.indexOf('start'))
     expect(events.indexOf('dispose')).toBeGreaterThan(events.indexOf('release'))
-    // And the Worker row went with it
     expect(calls.map(call => call.url)).toEqual([RELAY_REGISTER_URL, RELAY_UNREGISTER_URL])
     expect(announcer.registered).toBeUndefined()
   })
@@ -247,7 +215,6 @@ describe('relay 关掉与卸载是两件事', () => {
     half.dispose()
     await flush()
     // Then neither the lease nor the registry row is touched: both are the phone's
-    // bookmark, and a Host restart must not erase it
     expect(events).toEqual([])
     expect(calls.map(call => call.url)).toEqual([RELAY_REGISTER_URL])
   })

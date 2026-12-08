@@ -1,13 +1,3 @@
-/**
- * The task board's GitHub provider, assembled as one extension.
- *
- * Everything GitHub-specific lives behind this factory: the board admits it
- * through the cordis `taskBoard` service, hands it the capability face, and
- * never learns what the provider does with it. This module imports no board
- * internals — only the same-shape contract in `../core/contract.ts`.
- *
- * @module dsh-task-board-github/host/extension
- */
 import {
   TASK_BOARD_API_VERSION,
   type TaskBoardExtension,
@@ -29,63 +19,24 @@ export { GITHUB_EXTENSION_ID }
 export interface GitHubExtensionOptions {
   repositories?: GitHubRepoConfig[]
   client?: GitHubApiClient
-  /**
-   * Resolved credential the client authenticates with. The host half resolves
-   * it (credential store first, environment second) and remounts the provider
-   * when it changes; absent falls back to the client's own environment read.
-   */
   token?: string
-  /**
-   * Credential reference the token is resolved under; a name, never a value.
-   */
+    /** A credential reference is a name, never a token value. */
   tokenEnv?: string
   timers?: HostTimerFace
   now?: () => number
-  /**
-   * The optional host workspace registry, resolved lazily. Absent leaves every
-   * synchronized card on the board's own workspace inheritance rules.
-   */
   workspaceRegistry?: () => WorkspaceRegistryFace | undefined
-  /**
-   * Called with the live service on start and with undefined on stop.
-   *
-   * The settings surface needs the mounted service to read its sync health;
-   * the settings options are built before any service exists, so the handle
-   * arrives here instead of being captured.
-   */
+    /** The service arrives after construction, so expose it through this live handle. */
   onService?: (service: GitHubSyncService | undefined) => void
-  /**
-   * Resolves the live GitHub token. Preferred over `token`, which stays only
-   * as the fallback for a mount that has no credential seam.
-   */
+    /** Resolve the live token per pass; `token` is only the no-credential-seam fallback. */
   credential?: () => Promise<string | undefined>
-  /**
-   * Volatile master switch, read at use time by the board's registry. Absent
-   * means enabled, which is the schema default.
-   */
   enabled?: () => boolean
-  /**
-   * The shared setup surface the configuration tools render. Absent (a bare
-   * programmatic mount) registers the synchronization tools only.
-   */
   setup?: GitHubSetup
-  /** Writes the model analysis of a card's issue; absent refuses analysis requests. */
   analyzer?: IssueAnalyzer
-  /** Resolves the host's default model route (provider/model). */
   defaultModel?: () => Promise<string | undefined>
-  /**
-   * Resolves the proxy the client routes through.
-   *
-   * Read when the service is built rather than per request, because the client
-   * owns one transport for its lifetime; the host half keeps the mode and the
-   * custom URL in the mount key so an edit remounts instead of being ignored.
-   * Absent leaves the conventional variables deciding, which is the behavior of
-   * a bare programmatic mount.
-   */
+    /** Proxy settings belong to the mount key because the client fixes its transport when built. */
   proxy?: () => ProxyConfiguration
 }
 
-/** One provider action the GitHub browser half dispatches. */
 function requireTaskId(request: TaskBoardExtensionActionRequest): string {
   if (request.taskId === undefined || request.taskId === '') {
     throw new Error(`github action "${request.action}" requires a taskId`)
@@ -103,20 +54,12 @@ function numberField(request: TaskBoardExtensionActionRequest, key: string): num
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-/**
- * Build the GitHub provider extension. The service is created on start(), when
- * the board hands over the capability face, and released on stop().
- * @param options - deployment configuration for the integration.
- * @returns the extension the board registers.
- */
 export function createGitHubExtension(options: GitHubExtensionOptions = {}): TaskBoardExtension {
   let service: GitHubSyncService | undefined
   const disposers: Array<() => void> = []
 
   const settings = (host: TaskBoardExtensionHost): GitHubSyncService => {
     service ??= new GitHubSyncService({
-      // Re-publish after every pass so the board's copy of the summary carries
-      // a live lastSyncAt rather than the instant the provider mounted.
       onPass: () => {
         if (service === undefined) return
         try { host.publish(service.snapshotSummary()) } catch { /* best-effort */ }
@@ -154,8 +97,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
       disposers.push(host.events.onStatusChanged(event => {
         void sync.writeBackTaskStatus(event.taskId, event.status).catch(() => {})
       }))
-      // The identity index is the provider's own structure; a deleted card must
-      // leave it, or a later sync would address a card that no longer exists.
+            // Remove deleted cards from the provider-owned identity index.
       disposers.push(host.events.onTaskDeleted(event => {
         try {
           sync.handleTaskDeleted(event.taskId)
@@ -229,10 +171,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
           return { ok: true, pullRequest }
         }
         case 'analyze': {
-          // Accepted at once: the model call outlives the board's action
-          // channel, so it runs in the background and its outcome reaches the
-          // browser as a card change. A refusal (frozen, edited, in flight)
-          // throws here, synchronously, so the dispatcher sees it.
+                    // Validate synchronously, then run the model call in the background because it outlives the action channel.
           const taskId = requireTaskId(request)
           const model = stringField(request, 'model')
           void service.beginAnalysis(taskId, {

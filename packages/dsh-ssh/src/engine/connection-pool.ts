@@ -1,7 +1,7 @@
-/**
- * Connection pool: per-alias persistent ssh2 connections with multi-hop jump
- * support, the acquire / dispose / sweep lifecycle, and the pooled exec path.
- */
+
+
+
+
 
 import { existsSync, readFileSync } from 'node:fs'
 import type { Duplex } from 'node:stream'
@@ -11,35 +11,28 @@ import type { ExecResult, SshHostEntry } from '../protocol.ts'
 import { expandHome, normalizeAgentPath, type HostStore } from '../store.ts'
 import { startProxyCommand, type ProxyTarget } from './proxy-command.ts'
 
-/** Default engine knobs. */
+
 export interface EngineOptions {
-  /** Connections idle longer than this are closed (ms). */
+
   idleTimeoutMs?: number
-  /**
-   * Ceiling for the whole pre-ready sequence (ms): TCP connect, SSH key
-   * exchange and user authentication. Passed to ssh2's `readyTimeout`.
-   */
+  /** Ceiling for TCP connect, key exchange, and authentication; passed to ssh2 readyTimeout. */
   connectTimeoutMs?: number
-  /** Keepalive ping interval (ms). */
+
   keepaliveIntervalMs?: number
-  /** Cap on captured stdout/stderr bytes per exec (ms). */
+  /** Cap captured stdout/stderr bytes per exec. */
   maxOutputBytes?: number
-  /** Default exec timeout (ms). */
+
   defaultExecTimeoutMs?: number
-  /** Default cluster concurrency. */
+
   defaultMaxWorkers?: number
-  /** SFTP concurrent channel count for transfers. */
+
   sftpConcurrency?: number
 }
 
-/**
- * Default ceiling for TCP connect, SSH key exchange and user authentication
- * together (ms). Password authentication behind PAM / LDAP can outlast the
- * previous 15 s ceiling while the server still eventually accepts it.
- */
+/** Default pre-ready ceiling; PAM/LDAP authentication can exceed shorter limits. */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
 
-/** Default engine knobs (applied when an option is omitted). */
+
 export const DEFAULTS: Required<EngineOptions> = {
   idleTimeoutMs: 30 * 60_000,
   connectTimeoutMs: DEFAULT_CONNECT_TIMEOUT_MS,
@@ -50,23 +43,23 @@ export const DEFAULTS: Required<EngineOptions> = {
   sftpConcurrency: 8,
 }
 
-/** One pooled connection record. */
+
 export interface PoolRecord {
   client: Client
-  /** Jump-chain clients kept alive under the target. */
+
   hops: Client[]
   idleAt: number
-  /** Pinned connections (tunnels) are never swept. */
+  /** Pinned connections are never swept. */
   pinned: boolean
   broken: boolean
-  /** Operations currently running on this connection (sweep guard). */
+  /** Running operations that block idle sweeping. */
   inFlight: number
 }
 
-/**
- * The slice of the engine the pool and exec paths need. The host class
- * (engine.ts facade) satisfies this structurally.
- */
+
+
+
+
 export interface PoolEngine {
   readonly store: HostStore
   readonly opts: Required<EngineOptions>
@@ -74,7 +67,7 @@ export interface PoolEngine {
   readonly acquireQueue: Map<string, Promise<PoolRecord>>
 }
 
-/** Build the ssh2 connect config for one entry (key read from disk). */
+
 export function buildConnectConfig(entry: SshHostEntry, sock: ConnectConfig['sock'] | undefined, opts: Required<EngineOptions>): ConnectConfig {
   const config: ConnectConfig = {
     host: entry.host,
@@ -95,28 +88,27 @@ export function buildConnectConfig(entry: SshHostEntry, sock: ConnectConfig['soc
     }
     config.agent = agentPath
   } else {
-    const keyPath = entry.auth.keyPath === undefined ? undefined : expandHome(entry.auth.keyPath)
-    if (keyPath === undefined || !existsSync(keyPath)) {
-      throw new Error('private key not found: ' + (entry.auth.keyPath ?? '(unset)'))
+    if (entry.auth.privateKey !== undefined) {
+      config.privateKey = entry.auth.privateKey
+    } else {
+      const keyPath = entry.auth.keyPath === undefined ? undefined : expandHome(entry.auth.keyPath)
+      if (keyPath === undefined || !existsSync(keyPath)) {
+        throw new Error('private key not found: ' + (entry.auth.keyPath ?? '(unset)'))
+      }
+      config.privateKey = readFileSync(keyPath, 'utf8')
     }
-    config.privateKey = readFileSync(keyPath, 'utf8')
     if (entry.auth.passphrase !== undefined && entry.auth.passphrase !== '') {
       config.passphrase = entry.auth.passphrase
     }
   }
-  // Agent forwarding is additive: it never changes how the host
-  // authenticates, it only lets this connection broker signatures from the
-  // local agent for the remote side (OpenSSH ForwardAgent / ssh -A).
+  // Forwarding only brokers local-agent signatures for the remote; it never changes host authentication.
   if (entry.forwardAgent === true) {
-    // Agent auth already resolved an endpoint, and reusing it keeps the
-    // forwarded agent identical to the one that authenticated.
+    // Reuse the authentication endpoint so forwarding and auth use the same local agent.
     const agentPath = typeof config.agent === 'string'
       ? config.agent
       : resolveForwardAgentPath(entry.auth.agentPath)
     if (agentPath === undefined) {
-      // ssh2's own message for this case ("You must set a valid agent path to
-      // allow agent forwarding") names neither the host nor a way out, so the
-      // engine refuses first with an actionable one.
+      // Refuse before ssh2 so the error names the host and the missing endpoint.
       throw new Error('agent forwarding is enabled for this host but no ssh-agent endpoint is available: '
         + 'set SSH_AUTH_SOCK, start Pageant on Windows, or configure an agent path')
     }
@@ -126,17 +118,10 @@ export function buildConnectConfig(entry: SshHostEntry, sock: ConnectConfig['soc
   return config
 }
 
-/**
- * The default ssh-agent endpoint on Windows: the named pipe the native
- * OpenSSH ssh-agent service listens on. ssh2 connects to a named pipe for any
- * path matching its Windows pipe form, so the default is a real endpoint
- * rather than a protocol name (#1910). PuTTY Pageant is still reachable — it
- * is what the literal `pageant` agent path selects — but it is no longer the
- * assumption.
- */
+/** Native Windows OpenSSH agent pipe; ssh2 accepts it as a real endpoint, while `pageant` remains explicit. */
 export const WINDOWS_AGENT_PIPE = '\\\\.\\pipe\\openssh-ssh-agent'
 
-/** Resolve the ssh2 agent path for 'agent' auth. */
+
 export function resolveAgentPath(agentPath?: string): string | undefined {
   const explicit = normalizeAgentPath(agentPath)
   if (explicit !== undefined) return explicit
@@ -147,20 +132,15 @@ export function resolveAgentPath(agentPath?: string): string | undefined {
 }
 
 /**
- * Resolve the ssh-agent endpoint that forwarding brokers signatures through:
- * an explicitly configured agent path wins, then SSH_AUTH_SOCK, then the
- * native OpenSSH named pipe on Windows. Undefined means no endpoint exists on
- * this machine.
- *
- * Forwarding shares the auth resolution on purpose — the endpoint a host
- * signs through is the same one it authenticates with — but it is a separate
- * name so the forwarding path can evolve without touching auth.
+ * Resolve forwarding through the configured path, SSH_AUTH_SOCK, then the
+ * Windows OpenSSH pipe. Sharing authentication resolution keeps signing and
+ * auth on one agent.
  */
 export function resolveForwardAgentPath(agentPath?: string): string | undefined {
   return resolveAgentPath(agentPath)
 }
 
-/** Keyboard-interactive handler callback for 2FA / dynamic prompt flow. */
+
 export type KeyboardInteractiveHandler = (
   name: string,
   instructions: string,
@@ -169,15 +149,7 @@ export type KeyboardInteractiveHandler = (
   finish: (responses: string[]) => void,
 ) => void
 
-/**
- * Name the phase that actually stalled. ssh2 reports every pre-ready timeout
- * as "Timed out while waiting for handshake", including one that expires
- * during user authentication after a completed key exchange.
- *
- * @param timeoutMs - the configured `readyTimeout` (0 disables it).
- * @param handshakeComplete - whether ssh2 completed the key exchange.
- * @returns the operator-facing timeout message.
- */
+/** Name the stalled phase because ssh2 reports one generic pre-ready timeout. */
 export function readyTimeoutMessage(timeoutMs: number | undefined, handshakeComplete: boolean): string {
   const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? ' after ' + timeoutMs + ' ms' : ''
   const hint = ' - raise the dsh-ssh connectTimeoutMs setting if this host is slow'
@@ -186,29 +158,22 @@ export function readyTimeoutMessage(timeoutMs: number | undefined, handshakeComp
     : 'SSH connection timed out' + budget + ' before key exchange completed: TCP connect or the SSH key exchange did not finish' + hint
 }
 
-/**
- * Whether ssh2 ended the attempt with its pre-ready timeout. The level is the
- * stable discriminator; the message is reused for connect, key exchange and
- * authentication alike.
- */
+/** Match ssh2's stable timeout level rather than its reused message text. */
 export function isReadyTimeout(error: Error): boolean {
   return (error as Error & { level?: unknown }).level === 'client-timeout'
 }
 
-/** Connect one ssh2 client (resolve on ready, reject on error/close). */
+
 export function connectClient(config: ConnectConfig, onKeyboardInteractive?: KeyboardInteractiveHandler): Promise<Client> {
   return new Promise((resolve, reject) => {
     const client = new Client()
     let settled = false
-    // Key exchange completion is the only public phase boundary ssh2 exposes
-    // between "TCP connect / SSH handshake" and "user authentication".
+    // Key-exchange completion is ssh2's only public boundary before user authentication.
     let handshakeComplete = false
     const fail = (error: unknown): void => {
       if (settled) return
       settled = true
-      // A caller-supplied transport (a jump forwardOut stream or a
-      // ProxyCommand) must not outlive the client that failed to use it, or
-      // its child process leaks.
+      // Destroy a caller-supplied jump or ProxyCommand transport when its client fails, or its child process leaks.
       const sock = config.sock
       if (sock !== undefined && typeof (sock as { destroy?: unknown }).destroy === 'function') {
         try { (sock as { destroy: () => void }).destroy() } catch { /* already closed */ }
@@ -229,26 +194,21 @@ export function connectClient(config: ConnectConfig, onKeyboardInteractive?: Key
       client.removeListener?.('close', onPreReadyClose)
       resolve(client)
     })
-    // ssh2 clears readyTimeout and emits only 'close' (no 'error') when the peer
-    // closes cleanly after sending the SSH banner; settle instead of hanging forever.
+    // ssh2 may emit only `close` after the banner; settle instead of hanging.
     client.once('close', onPreReadyClose)
     client.on('keyboard-interactive', (name, instructions, instructionsLang, prompts, finish) => {
       if (onKeyboardInteractive !== undefined) {
         onKeyboardInteractive(name, instructions, instructionsLang, prompts.map(p => ({ prompt: p.prompt, echo: Boolean(p.echo) })), finish)
         return
       }
-      // Step 1: Automatic PAM password fallback: if a password is configured and all prompts ask for password
+      // Fall back to PAM-style password prompts when every prompt asks for the configured password.
       if (config.password !== undefined && prompts.length > 0 && prompts.every(p => /password/i.test(p.prompt))) {
         finish(prompts.map(() => config.password as string))
         return
       }
       fail(new Error('Authentication failed (keyboard-interactive): ' + (prompts.map(p => p.prompt.trim()).join(', ') || 'unsupported interactive challenge')))
     })
-    // Keep an error listener attached after the handshake: when TCP connects
-    // but the handshake drops, ssh2 can emit a second 'error' after a single
-    // once-listener is gone, which would surface as an unhandled 'error' event.
-    // The settled guard turns later emissions into a no-op; other callers
-    // (like doAcquire) attach their own error listeners and all fire together.
+    // Keep an error listener after settlement so a later ssh2 error cannot become unhandled.
     client.on('error', fail)
     try {
       client.connect(config)
@@ -258,7 +218,7 @@ export function connectClient(config: ConnectConfig, onKeyboardInteractive?: Key
   })
 }
 
-/** Truncate `text` so its UTF-8 encoding fits within `maxBytes` without splitting code points. */
+/** Truncate to a UTF-8 byte budget without splitting a code point. */
 function sliceUtf8ToBytes(text: string, maxBytes: number): string {
   if (maxBytes <= 0 || text === '') return ''
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
@@ -274,7 +234,7 @@ function sliceUtf8ToBytes(text: string, maxBytes: number): string {
   return text.slice(0, end)
 }
 
-/** Append an already-decoded string chunk under a UTF-8 byte budget. */
+
 function appendDecodedOutput(target: { text: string; truncated: boolean; bytes?: number }, decoded: string, maxBytes: number): void {
   if (target.truncated || decoded === '') return
   const usedBytes = target.bytes ?? Buffer.byteLength(target.text, 'utf8')
@@ -290,23 +250,19 @@ function appendDecodedOutput(target: { text: string; truncated: boolean; bytes?:
   target.bytes = usedBytes + decodedBytes
 }
 
-/** Cap captured output at the configured UTF-8 byte budget (marks truncation). */
+
 export function appendOutput(target: { text: string; truncated: boolean; bytes?: number }, chunk: Buffer, maxBytes: number, decoder?: StringDecoder): void {
   if (target.truncated) return
   const decoded = decoder !== undefined ? decoder.write(chunk) : chunk.toString('utf8')
   appendDecodedOutput(target, decoded, maxBytes)
 }
 
-/** The ProxyCommand token source for one entry. */
+
 function proxyTargetOf(entry: SshHostEntry): ProxyTarget {
   return { host: entry.host, port: entry.port, user: entry.user, alias: entry.alias }
 }
 
-/**
- * Parse an OpenSSH jump hop written as an address: `[user@]host[:port]`
- * (an IPv6 literal must be bracketed). Returns undefined when the value is not
- * an address at all.
- */
+/** Parse `[user@]host[:port]`; IPv6 literals must be bracketed. */
 export function parseJumpSpec(spec: string): { host: string; port?: number; user?: string } | undefined {
   const trimmed = spec.trim()
   if (trimmed === '') return undefined
@@ -344,15 +300,9 @@ export function parseJumpSpec(spec: string): { host: string; port?: number; user
 }
 
 /**
- * Resolve one ProxyJump spec: an alias configured in this plugin wins, and any
- * other value is read as an OpenSSH address whose credentials come from the
- * target entry (an ad-hoc hop has no stored auth of its own).
- *
- * An address hop deliberately carries no forwardAgent flag: OpenSSH's
- * ForwardAgent is a per-Host setting and an ad-hoc address was never
- * configured, so it must never inherit the target's opt-in. A hop written as
- * an alias uses that alias's own entry, which is how a user forwards on a
- * bastion on purpose.
+ * Resolve an alias through its stored entry and any other value as an ad-hoc
+ * address using the target's credentials. Address hops never inherit the
+ * target's agent-forwarding opt-in.
  */
 export function resolveHop(engine: PoolEngine, entry: SshHostEntry, spec: string): SshHostEntry {
   const configured = engine.store.find(spec)
@@ -376,13 +326,8 @@ export function resolveHop(engine: PoolEngine, entry: SshHostEntry, spec: string
 }
 
 /**
- * Build one full jump chain for an entry: hop clients connected through in
- * order, each forwarding a stream to the next destination, ending with the
- * target client. Shared by the pool and standalone shell sessions.
- *
- * A ProxyCommand is the transport that reaches its own host, so the entry's
- * own command seeds the chain when there is no jump chain, and the first hop's
- * command is used when the hop carries one.
+ * Connect each jump in order, then the target. A ProxyCommand transports its
+ * own host, so seed the chain from the target or first hop that declares one.
  */
 export async function connectChain(
   engine: PoolEngine,
@@ -391,12 +336,11 @@ export async function connectChain(
 ): Promise<{ client: Client; hops: Client[] }> {
   const hops: Client[] = []
   const chain = entry.proxyJump
-  // The store rejects both transports on one entry; a hand-edited store file
-  // can still carry both, and silently picking one would hide the mistake.
+  // A hand-edited store may carry both transports; refuse instead of silently choosing one.
   if (chain.length > 0 && entry.proxyCommand !== undefined) {
     throw new Error('entry \'' + entry.alias + '\' declares both proxyCommand and proxyJump — pick one transport per host')
   }
-  /** Transports this call started; destroyed on every failure path. */
+
   const transports: Duplex[] = []
   const startTransport = (owner: SshHostEntry): ConnectConfig['sock'] => {
     const { stream } = startProxyCommand(owner.proxyCommand as string, proxyTargetOf(owner))
@@ -416,8 +360,7 @@ export async function connectChain(
       try {
         hopClient = await connectClient(buildConnectConfig(hop, hopSock, engine.opts), onKeyboardInteractive)
       } catch (error) {
-        // Name the hop: an address hop (or a typo'd alias) must stay
-        // diagnosable from the error alone.
+        // Name the failing hop so the error remains diagnosable without store access.
         throw new Error('proxyJump hop \'' + spec + '\' (' + hop.user + '@' + hop.host + ':' + hop.port + '): '
           + (error instanceof Error ? error.message : String(error)), { cause: error })
       }
@@ -436,9 +379,7 @@ export async function connectChain(
       })
     }
   } catch (error) {
-    // A missing alias, a failed hop connect, or a failed forwardOut must all
-    // close the hops already connected — and the proxy commands behind them —
-    // so a failed ProxyJump never leaks either.
+    // Close every connected hop and proxy transport when any later chain step fails.
     for (const client of hops) client.end()
     for (const stream of transports) {
       try { stream.destroy() } catch { /* already closed */ }
@@ -454,9 +395,7 @@ export async function connectChain(
     for (const stream of transports) {
       try { stream.destroy() } catch { /* already closed */ }
     }
-    // connectClient already destroys the failed target on its own failure
-    // path; destroy defensively only when a reference leaked through, and
-    // guard it so a second destroy is never an issue.
+    // Destroy a leaked target reference defensively; a second destroy is harmless.
     if (target !== undefined) {
       try { target.destroy() } catch { /* already destroyed */ }
     }
@@ -480,24 +419,21 @@ function lifecycleOf(engine: PoolEngine): PoolLifecycle {
   return state
 }
 
-/**
- * Invalidate any in-flight acquire for `alias` so a connection still handshaking
- * under stale config or before a delete cannot enter `engine.pool` after completion.
- */
+/** Prevent an in-flight acquire under stale config from entering the pool after completion. */
 export function invalidateAlias(engine: PoolEngine, alias: string): void {
   const state = lifecycleOf(engine)
   state.generations.set(alias, (state.generations.get(alias) ?? 0) + 1)
   engine.acquireQueue.delete(alias)
 }
 
-/** Mark the pool disposed so in-flight acquires tear down instead of entering the pool. */
+/** Make in-flight acquires tear down instead of entering a disposed pool. */
 export function markPoolDisposed(engine: PoolEngine): void {
   const state = lifecycleOf(engine)
   state.disposed = true
   engine.acquireQueue.clear()
 }
 
-/** Connect (or reuse) the pooled chain for one alias; pins nothing. */
+/** Connect or reuse the pooled chain without pinning it. */
 export async function acquire(engine: PoolEngine, alias: string): Promise<PoolRecord> {
   const state = lifecycleOf(engine)
   if (state.disposed) throw new Error('ssh engine has been disposed')
@@ -543,11 +479,7 @@ async function doAcquire(engine: PoolEngine, alias: string): Promise<PoolRecord>
   return record
 }
 
-/**
- * Tear down one alias's record. When `record` is given and no longer the
- * pooled record for the alias (a concurrent acquire replaced it), nothing
- * is torn down — the connection belongs to someone else now.
- */
+/** Tear down only when the supplied record still owns the alias; a concurrent acquire may have replaced it. */
 export function disposeRecord(engine: PoolEngine, alias: string, record?: PoolRecord): void {
   const current = engine.pool.get(alias)
   if (record !== undefined && current !== record) return
@@ -556,7 +488,7 @@ export function disposeRecord(engine: PoolEngine, alias: string, record?: PoolRe
   endRecordChain(current)
 }
 
-/** End one record's client and hop chain (best-effort, safe to repeat). */
+
 export function endRecordChain(record: PoolRecord): void {
   try { record.client.end() } catch { /* already closed */ }
   for (const hop of record.hops) {
@@ -564,7 +496,7 @@ export function endRecordChain(record: PoolRecord): void {
   }
 }
 
-/** Close connections idle beyond the threshold (skips pinned and in-flight). */
+/** Close idle connections while preserving pinned and in-flight records. */
 export function sweepPool(engine: PoolEngine): void {
   const cutoff = Date.now() - engine.opts.idleTimeoutMs
   for (const [alias, record] of engine.pool) {
@@ -574,12 +506,12 @@ export function sweepPool(engine: PoolEngine): void {
   }
 }
 
-/** Read live abort state through a function call so TypeScript does not narrow across `await`. */
+/** Read abort state through a call so TypeScript cannot narrow it across await. */
 function isAborted(signal?: AbortSignal): boolean {
   return signal?.aborted === true
 }
 
-/** Race an in-flight promise against an optional AbortSignal without leaving an unhandled rejection behind. */
+/** Race a promise against abort without leaving an unhandled rejection. */
 function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal === undefined) return promise
   if (signal.aborted) {
@@ -605,10 +537,10 @@ function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T
   })
 }
 
-/**
- * Run `fn` with a live client for `alias`, reconnecting (up to the
- * attempt budget) when the connection broke mid-flight.
- */
+
+
+
+
 export async function withClient<T>(engine: PoolEngine, alias: string, fn: (client: Client) => Promise<T>, attempts = 3, signal?: AbortSignal): Promise<T> {
   let lastError: unknown
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -628,13 +560,9 @@ export async function withClient<T>(engine: PoolEngine, alias: string, fn: (clie
       return result
     } catch (error) {
       lastError = error
-      // A cancelled call is never replayed: the caller asked for it to stop,
-      // and a retry would re-run a command that may not be idempotent.
+      // Never replay a cancelled command: it may not be idempotent.
       if (isAborted(signal)) throw error
-      // Retry only when the connection actually broke mid-flight: drop the
-      // corpse and let the next attempt reconnect (a reconnect may replay a
-      // non-idempotent command — the documented trade-off). A failure on a
-      // healthy connection is a logic error and is rethrown, not replayed.
+      // Retry only a connection that broke mid-flight; reconnecting may replay a non-idempotent command.
       if (!record.broken) throw error
       disposeRecord(engine, alias, record)
     } finally {
@@ -644,7 +572,7 @@ export async function withClient<T>(engine: PoolEngine, alias: string, fn: (clie
   throw lastError instanceof Error ? lastError : new Error(String(lastError))
 }
 
-/** Run one command on `alias` (reusing the pooled connection). */
+
 export async function execCommand(engine: PoolEngine, alias: string, command: string, timeoutMs?: number, signal?: AbortSignal): Promise<ExecResult> {
   const started = Date.now()
   if (isAborted(signal)) {
@@ -662,10 +590,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
   try {
     return await withClient(engine, alias, async (client) => {
       return await new Promise<ExecResult>((resolve, reject) => {
-        // Caller cancellation is cooperative and quiescent: aborting closes the
-        // remote channel and settles this call like a timeout does, so the
-        // command stops without the pool replaying it. The channel is captured
-        // in a mutable slot because abort may fire before client.exec calls back.
+        // Abort closes the captured channel cooperatively and settles without entering the reconnect path.
         let aborted = signal !== undefined && signal.aborted
         let settled = false
         const stdout = { text: '', truncated: false, bytes: 0 }
@@ -680,7 +605,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
         }
         let timer: ReturnType<typeof setTimeout> | undefined
         let kill = (): void => { /* channel not open yet */ }
-        /** One cancelled outcome: the remote channel was killed on caller request. */
+
         const cancelledResult = (): ExecResult => ({
           success: false,
           exitCode: null,
@@ -701,8 +626,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
         const onAbort = (): void => {
           aborted = true
           kill()
-          // Hard cancellation deadline: settle immediately even if the peer is
-          // half-open and never acks the channel close, matching timeout behavior.
+          // Settle on the cancellation deadline even when a half-open peer never acknowledges channel close.
           settleCancelled()
         }
         if (aborted) {
@@ -724,7 +648,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
             try { stream.signal('KILL') } catch { /* channel gone */ }
             try { stream.close() } catch { /* channel gone */ }
           }
-          // The abort may already have arrived while this channel opened.
+          // Abort may fire while the channel is still opening.
           if (aborted) {
             kill()
             settleCancelled()
@@ -751,8 +675,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
             timedOut = true
             try { stream.signal('KILL') } catch { /* channel gone */ }
             try { stream.close() } catch { /* channel gone */ }
-            // Hard deadline: settle now even if the peer never acks the
-            // channel close (the stream 'close' handler is then a no-op).
+            // Settle on the hard deadline even when the peer never acknowledges channel close.
             finish()
           }, budget)
           stream.on('data', (chunk: Buffer) => appendOutput(stdout, chunk, engine.opts.maxOutputBytes, stdoutDecoder))
@@ -763,17 +686,13 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
             if (timer !== undefined) clearTimeout(timer)
             signal?.removeEventListener('abort', onAbort)
             flushDecoders()
-            // A caller cancellation settles as cancelled, never as a broken
-            // connection: the latter would send withClient into a retry that
-            // re-runs a command the caller asked to stop.
+            // Report cancellation distinctly so withClient cannot reconnect and replay the stopped command.
             if (aborted) {
               resolve(cancelledResult())
               return
             }
             if (typeof code !== 'number' && !timedOut) {
-              // The channel closed without an exit status: the connection
-              // dropped mid-flight. Reject so withClient can reconnect and
-              // retry within the attempt budget.
+              // A channel close without exit status means the link broke; reject so withClient can retry.
               reject(new Error('ssh: connection lost mid-flight (channel closed without an exit status)'))
               return
             }

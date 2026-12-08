@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-client-ui-session-id",
   "description": "DSH web GUI plugin: sidebar-foot Session ID panel listing every session with its full id and one-click copy (browser-only; no source changes).",
-  "version": "0.4.23",
+  "version": "0.4.24",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -36,7 +36,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b tsconfig.build.json && tsdown",
+    "build": "tsgo -b tsconfig.build.json && tsdown",
     "prepare": "tsdown",
     "watch": "tsdown --watch",
     "test": "vitest run",

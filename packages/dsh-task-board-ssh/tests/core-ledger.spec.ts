@@ -1,14 +1,8 @@
-/**
- * The payload a card stores about its remote runs: what parsing accepts, and
- * the promise that a trimmed payload is always smaller than the board's ceiling
- * no matter how much history a card accumulated.
- */
 import { describe, expect, it } from 'vitest'
 import { SSH_LEDGER_LIMIT_BYTES, parseSshLedgerPayload, sshLedgerPayloadBytes, trimSshLedgerPayload } from '../src/core/ledger.ts'
 import type { SshLedgerPayload, SshPendingInstruction } from '../src/core/ledger.ts'
 import type { SshRunRecord } from '../src/core/target.ts'
 
-/** One settled run record with a summary of the given size. */
 function runRecord(index: number, summaryLength = 2_048): SshRunRecord {
   return {
     runId: 'run-20261119-' + String(index).padStart(4, '0'),
@@ -24,7 +18,6 @@ function runRecord(index: number, summaryLength = 2_048): SshRunRecord {
   }
 }
 
-/** One queued instruction of the given size. */
 function pendingInstruction(textLength = 200, kind: SshPendingInstruction['kind'] = 'follow-up'): SshPendingInstruction {
   return {
     kind,
@@ -34,7 +27,6 @@ function pendingInstruction(textLength = 200, kind: SshPendingInstruction['kind'
   }
 }
 
-/** A target the payload always pins. */
 const target = {
   mode: 'direct',
   host: 'build-box',

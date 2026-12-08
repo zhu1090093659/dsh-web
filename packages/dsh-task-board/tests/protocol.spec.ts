@@ -30,7 +30,6 @@ describe('task-board action protocol', () => {
       requestId: 'zone-clear',
       action: { kind: 'set-schedule', taskId: 'task-a', patch: { timeZone: null } },
     })?.action).toEqual({ kind: 'set-schedule', taskId: 'task-a', patch: { timeZone: null } })
-    // An unknown zone never reaches the Host.
     expect(parseActionEnvelope({
       requestId: 'zone-bad',
       action: { kind: 'set-schedule', taskId: 'task-a', patch: { timeZone: 'Not/AZone' } },
@@ -158,7 +157,6 @@ describe('task-board action protocol', () => {
     })
     expect(updateEnv?.action.kind).toBe('update')
 
-    // Rejects non-string model values
     expect(parseActionEnvelope({
       requestId: 'update-with-bad-model',
       action: {
@@ -177,7 +175,6 @@ describe('task-board action protocol', () => {
       action: { kind: 'create', id: 'task-reuse', input: { title: 'R', description: '', prompt: 'p', reuseSession: true } },
     })?.action.kind).toBe('create')
 
-    // false (and null) clear the opt-in; anything else is rejected outright.
     expect(parseActionEnvelope({
       requestId: 'update-reuse-off',
       action: { kind: 'update', taskId: 'task-reuse', patch: { reuseSession: false } },

@@ -27,7 +27,6 @@ class BridgeResponse extends Response {
 class BridgeSocket {
   constructor() {
     this.listeners = new Map()
-    /** What this side received from its peer, and what it sent to it. */
     this.inbox = []
     this.outbox = []
     this.closed = null
@@ -69,7 +68,6 @@ class BridgeSocket {
     for (const listener of this.listeners.get(type) ?? []) listener(event)
   }
 
-  /** The control frames this side received, parsed. */
   controls() {
     return this.inbox.filter((frame) => typeof frame === 'string').map((frame) => JSON.parse(frame))
   }
@@ -184,7 +182,6 @@ function bridgeDb(config = {}) {
   }
 }
 
-/** The object namespace, recording which instance id each call names. */
 function bridgeNamespace(answer) {
   const named = []
   return {
@@ -208,7 +205,6 @@ function phone(path = '/api/ping') {
   return new Request('https://' + HOST + path, { headers: { host: HOST } })
 }
 
-/** A bridged answer, as the object would build it. */
 function bridgedAnswer(text, extra = {}) {
   return new BridgeResponse(text, {
     status: 200,

@@ -40,13 +40,7 @@ describe('Host-local cron across daylight-saving transitions', () => {
   })
 })
 
-/**
- * Independent fast behavioural reference: walks calendar days inside the
- * same five-year horizon (never scanning minutes), and for each matching day
- * picks the earliest matching hour/minute strictly after `fromMs`. Wall-clock
- * field construction plus the hour/minute re-check reproduce the production
- * implementation's DST semantics without sharing its control flow.
- */
+// This reference uses independent control flow so the DST assertions do not mirror production.
 function referenceScan(expr: string, fromMs: number): number | undefined {
   const schedule = parseCron(expr)
   if (schedule === null) return undefined
@@ -61,7 +55,6 @@ function referenceScan(expr: string, fromMs: number): number | undefined {
     if (!schedule.months.has(day.getMonth() + 1)) continue
     const dayMatches = schedule.days.has(day.getDate())
     const weekdayMatches = schedule.weekdays.has(day.getDay())
-    // Vixie: both fields restricted is OR; any other combination is AND.
     const matchesDay = !schedule.dayStarred && !schedule.weekdayStarred
       ? dayMatches || weekdayMatches
       : dayMatches && weekdayMatches
@@ -69,8 +62,6 @@ function referenceScan(expr: string, fromMs: number): number | undefined {
     for (const hour of hours) {
       for (const minute of minutes) {
         const candidate = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute, 0, 0)
-        // Wall-clock re-check: a nonexistent spring-forward time normalizes
-        // forward, so the constructed fields must equal the intended ones.
         if (candidate.getHours() !== hour || candidate.getMinutes() !== minute) continue
         const time = candidate.getTime()
         if (time <= fromMs) continue

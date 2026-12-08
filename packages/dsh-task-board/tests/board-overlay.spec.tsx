@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The board's transient-surface contract: a modal surface takes focus when it
- * opens, keeps Tab inside itself, answers Escape with a close request, returns
- * focus to the control that opened it, and — once closed — stays mounted for
- * the exit leg of its motion pair instead of disappearing on the click's tick.
- */
 import { act, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -21,7 +15,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Mount one element into a fresh container attached to the document. */
 function mount(element: ReactElement): { container: HTMLElement; root: Root } {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -31,7 +24,6 @@ function mount(element: ReactElement): { container: HTMLElement; root: Root } {
   return { container, root }
 }
 
-/** A trigger button in the document, focused like the user just pressed it. */
 function focusedOpener(): HTMLButtonElement {
   const opener = document.createElement('button')
   opener.textContent = 'open'
@@ -40,14 +32,12 @@ function focusedOpener(): HTMLButtonElement {
   return opener
 }
 
-/** Dispatch one keydown the way the browser reports it. */
 function pressKey(key: string, init: KeyboardEventInit = {}): void {
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
   })
 }
 
-/** A surface whose owner can close it, for the presence contract. */
 function Presenced(): ReactElement {
   const [open, setOpen] = useState(true)
   const presence = usePresence(open)
@@ -88,7 +78,6 @@ describe('modal surface contract', () => {
     pressKey('Escape')
 
     // Then the owner is asked to close once and the surface is still mounted
-    // (its exit leg runs after the request)
     expect(onCancel).toHaveBeenCalledOnce()
     expect(surface?.getAttribute('role')).toBe('alertdialog')
   })
@@ -162,7 +151,6 @@ describe('overlay presence', () => {
     // Then it is still mounted, on its exit leg
     expect(container.querySelector('[data-dsh-part="surface"]')?.getAttribute('data-state')).toBe('closing')
 
-    // And only after the exit duration has elapsed does it leave the document
     act(() => { vi.advanceTimersByTime(OVERLAY_EXIT_MS + 1) })
     expect(container.querySelector('[data-dsh-part="surface"]')).toBeNull()
   })

@@ -1,13 +1,3 @@
-/**
- * The store's official-face bridge, exercised on a REAL cordis context.
- *
- * The two surfaces the Workshop reuses are ordinary cordis services: the API
- * gateway registers every remote namespace as `remote.<namespace>`, and the
- * official Plugins page provides `pluginNavigation`. This suite proves the
- * optional `ctx.inject` wiring resolves exactly those service names and clears
- * again when the host withdraws them — something a hand-written context double
- * cannot show.
- */
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import {

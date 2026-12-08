@@ -68,7 +68,6 @@ describe('SshApi 404 disabled error handling', () => {
       sockets[1]!.onerror?.()
       sockets[1]!.onclose?.()
 
-      // Then onExit fires strictly once per connection
       expect(exitCalls1).toEqual([[0, 'bye']])
       expect(exitCalls2).toEqual([[null, 'connection error']])
     } finally {

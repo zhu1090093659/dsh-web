@@ -19,10 +19,8 @@ import {
   scanSource,
 } from './test-standards.mjs'
 
-/** The mechanical rules, which is what the scripts/ lane is held to. */
 const SCRIPT_RULES = RULES.filter((rule) => rule !== 'bdd-title' && rule !== 'given-when-then')
 
-/** Rule -> violation count for one source. */
 function violations(source, options) {
   const found = scanFile(source, options).violations
   const counts = {}

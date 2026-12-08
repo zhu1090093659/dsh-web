@@ -1,78 +1,38 @@
 /**
  * Wire-encoding normalization for the relay hop.
  *
- * The tunneled DSH host compresses some responses whatever the request asked
- * for, and does not always say so: a request this Worker forwards can come back
- * as gzip BYTES under no `content-encoding` at all (measured on the login
- * refusal and the shell HTML). The Worker hands that response to the edge, the
- * edge sees ordinary compressible content with nothing declared, applies its
- * own gzip, and the phone then decodes exactly one of the two layers -- the
- * page arrives as mojibake (issue #2030).
- *
- * The bridge transport produced the same reading by a different route (issue
- * #2052): it carries the origin's bytes across a socket, so an already-gzipped
- * body arrives here with its `content-encoding` intact, and the edge
- * compressed it a second time all the same. Declaring the encoding once is
- * therefore not enough on this hop -- what the phone decodes by is not reliably
- * what this hop says.
- *
- * So this hop guarantees one thing about every response it hands on, and both
- * transports leave through it: the bytes it delivers are not compressed.
- *
- * - a body that starts with the gzip magic is decompressed HERE, one layer at a
- *   time, and handed on as identity bytes with `cache-control: no-transform`.
- *   Whatever compresses it downstream then produces one decodable layer instead
- *   of two opaque ones.
- * - a plain body is returned byte-identical with every header intact.
- * - a coding this hop cannot decode (br, zstd, deflate) passes through
- *   untouched: rewriting bytes nobody here can read is how a relay turns a
- *   working instance into a broken one. What keeps those out of the path is the
- *   connector asking its own upstream for `identity`, so a bridged body is
- *   never compressed in the first place (see `bridgeUpstreamHeaders` in
- *   `packages/dsh-remote-web-ui` and `packages/dsh-remote-bridge`).
+ * The tunneled host may return gzip bytes under no content-encoding, and the
+ * bridge can carry an already-gzipped body with its header. Either way the edge
+ * may compress again and the phone decodes one layer too few (issues #2030 and
+ * #2052). This hop therefore guarantees that bytes it hands on are not
+ * compressed: gzip magic is decompressed one layer at a time with
+ * cache-control: no-transform; plain bodies pass through byte-identical; an
+ * unsupported coding passes through untouched. Connectors request identity so
+ * bridged bodies arrive uncompressed in the first place.
  */
 
-/** Gzip's two magic bytes, in order, as the first two bytes of a gzip member. */
 const GZIP_MAGIC = [0x1f, 0x8b]
 
-/** Header a normalized response drops: its value counts the compressed bytes. */
 const LENGTH_HEADER = 'content-length'
 
-/** Header that declares the transfer coding of the body it travels with. */
 const ENCODING_HEADER = 'content-encoding'
 
-/** The declared codings that state no coding at all, so the bytes get sniffed. */
 const NO_CODING = new Set(['', 'identity'])
 
-/** The one coding this hop decodes. */
 const GZIP_CODING = 'gzip'
 
-/**
- * How many gzip layers one answer is peeled through. One is the origin's own
- * layer; two is the double-compressed shape issue #2052 measured. A body only
- * gets deeper by being wrong, so a third layer is handed on rather than looped
- * over.
- */
+// Two layers cover the origin's own gzip and the double-compressed shape from
+// #2052; a third is passed through.
 const MAX_GZIP_LAYERS = 2
 
-/**
- * Whether the first chunk starts a gzip member.
- * @param chunk - the body's first chunk.
- * @returns true when the bytes carry the gzip magic.
- */
 function startsWithGzip(chunk) {
   if (chunk === undefined || chunk.byteLength < GZIP_MAGIC.length) return false
   const head = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
   return head[0] === GZIP_MAGIC[0] && head[1] === GZIP_MAGIC[1]
 }
 
-/**
- * A body that replays an already-read first chunk and then drains the rest of
- * the origin's reader, keeping cancellation attached to the source.
- * @param reader - the reader the first chunk was taken from.
- * @param first - the chunk already read.
- * @returns the replayed stream.
- */
+// Replay the first chunk, then drain the origin reader while keeping cancellation
+// attached to the source.
 function replayStream(reader, first) {
   let drained = false
   return new ReadableStream({
@@ -92,39 +52,50 @@ function replayStream(reader, first) {
   })
 }
 
-/**
- * Open one gzip layer: the bytes under it, beginning at their first chunk.
- * @param reader - the reader positioned right after `first`.
- * @param first - the raw first chunk of the encoded layer.
- * @returns a reader for the decoded bytes and its first chunk.
- */
+// Open one gzip layer: return a reader for the decoded bytes and its first chunk.
 async function decodeGzipLayer(reader, first) {
   const decoded = replayStream(reader, first).pipeThrough(new DecompressionStream(GZIP_CODING)).getReader()
   return { reader: decoded, first: await decoded.read() }
 }
 
-/**
- * The headers of a response this hop states as identity bytes: the declaration
- * and the length that counted the compressed bytes are gone, and `no-transform`
- * states the intent to every cache and intermediary the response crosses --
- * the bytes are already what the client should receive.
- * @param source - the origin's response, whose headers are copied.
- * @returns the rewritten header set.
- */
+function isBinaryOrGzipDownload(response) {
+  const contentType = (response.headers.get('content-type') ?? '').trim()
+  if (/^application\/(?:(?:x-)?gzip|octet-stream)(?:\s*;|$)/i.test(contentType)) return true
+  const disposition = (response.headers.get('content-disposition') ?? '').trim()
+  return /^attachment(?:\s*;|$)/i.test(disposition)
+}
+
+async function readAtLeastTwoBytes(reader, firstChunk) {
+  let bytes = firstChunk instanceof Uint8Array ? firstChunk : new Uint8Array(firstChunk)
+  while (bytes.byteLength < GZIP_MAGIC.length) {
+    if (bytes.byteLength === 1 && bytes[0] !== GZIP_MAGIC[0]) break
+    const next = await reader.read()
+    if (next.done) break
+    const chunk = next.value instanceof Uint8Array ? next.value : new Uint8Array(next.value)
+    if (chunk.byteLength === 0) continue
+    const merged = new Uint8Array(bytes.byteLength + chunk.byteLength)
+    merged.set(bytes, 0)
+    merged.set(chunk, bytes.byteLength)
+    bytes = merged
+  }
+  return bytes
+}
+
+// Identity headers: drop encoding and compressed length, and append no-transform without erasing origin directives.
 function identityHeaders(source) {
   const headers = new Headers(source.headers)
   headers.delete(ENCODING_HEADER)
   headers.delete(LENGTH_HEADER)
-  headers.set('cache-control', 'no-transform')
+  const existing = (headers.get('cache-control') ?? '').trim()
+  if (existing === '') {
+    headers.set('cache-control', 'no-transform')
+  } else if (!/(?:^|,)\s*no-transform(?:\s*,|$)/i.test(existing)) {
+    headers.set('cache-control', `${existing}, no-transform`)
+  }
   return headers
 }
 
-/**
- * Normalize one proxied response so the phone decodes exactly what it was
- * promised: identity bytes, compressed at most once on the way out.
- * @param response - the origin's response as this hop received it.
- * @returns a response whose declared encoding matches its bytes.
- */
+// Normalize a proxied response so its declared encoding matches its bytes.
 export async function normalizeWireEncoding(response) {
   // A 101 upgrade, a 204/304 and a HEAD answer carry no body to judge, and a
   // rebuilt status text is the one thing a socket-backed 101 cannot survive.
@@ -132,6 +103,11 @@ export async function normalizeWireEncoding(response) {
   const declared = (response.headers.get(ENCODING_HEADER) ?? '').trim().toLowerCase()
   // A coding this hop cannot decode, and a list of them, travel as they arrived.
   if (!NO_CODING.has(declared) && declared !== GZIP_CODING) return response
+  const skipMagicSniff = isBinaryOrGzipDownload(response)
+  const maxLayers = declared === GZIP_CODING
+    ? (skipMagicSniff ? 1 : MAX_GZIP_LAYERS)
+    : (skipMagicSniff ? 0 : MAX_GZIP_LAYERS)
+  if (maxLayers === 0) return response
 
   let reader = response.body.getReader()
   let first
@@ -147,9 +123,19 @@ export async function normalizeWireEncoding(response) {
   }
   if (first.done) return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers })
 
-  let bytes = first.value
+  let bytes
+  try {
+    bytes = await readAtLeastTwoBytes(reader, first.value)
+  } catch (error) {
+    await reader.cancel().catch(() => {})
+    console.warn(JSON.stringify({ relay: 'encoding-read-failed', message: error instanceof Error ? error.message : String(error) }))
+    return new Response('relay: the instance stream failed before its first byte', {
+      status: 502,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    })
+  }
   let layers = 0
-  while (layers < MAX_GZIP_LAYERS && startsWithGzip(bytes)) {
+  while (layers < maxLayers && startsWithGzip(bytes)) {
     let opened
     try {
       opened = await decodeGzipLayer(reader, bytes)
@@ -168,17 +154,25 @@ export async function normalizeWireEncoding(response) {
     if (opened.first.done) {
       return new Response(null, { status: response.status, statusText: response.statusText, headers: identityHeaders(response) })
     }
-    bytes = opened.first.value
+    try {
+      bytes = layers < maxLayers ? await readAtLeastTwoBytes(reader, opened.first.value) : opened.first.value
+    } catch (error) {
+      await reader.cancel().catch(() => {})
+      console.warn(JSON.stringify({ relay: 'encoding-decode-failed', message: error instanceof Error ? error.message : String(error) }))
+      return new Response('relay: the instance answered a body this hop could not decode', {
+        status: 502,
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
   }
 
   // Nothing was compressed. Every header travels exactly as the origin sent it.
   if (layers === 0) {
     return new Response(replayStream(reader, bytes), { status: response.status, statusText: response.statusText, headers: response.headers })
   }
-  // Deeper than this hop peels. The origin's own declaration still describes
-  // one decodable layer, so it stays in force rather than being dropped here.
-  if (startsWithGzip(bytes)) {
-    console.warn(JSON.stringify({ relay: 'encoding-layers', layers: MAX_GZIP_LAYERS }))
+  // Deeper than this hop peels (skip when binary/gzip downloads intentionally peel only the declared transport layer).
+  if (!skipMagicSniff && startsWithGzip(bytes)) {
+    console.warn(JSON.stringify({ relay: 'encoding-layers', layers }))
     return new Response(replayStream(reader, bytes), { status: response.status, statusText: response.statusText, headers: response.headers })
   }
   return new Response(replayStream(reader, bytes), { status: response.status, statusText: response.statusText, headers: identityHeaders(response) })

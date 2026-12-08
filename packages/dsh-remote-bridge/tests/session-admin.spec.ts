@@ -1,28 +1,14 @@
-/**
- * The session-admin channel: the host's rename, pin, unpin, archive and
- * unarchive endpoints forwarded one-to-one behind `session.admin.v1`, the
- * arguments this bridge refuses before a write is asked of the host, and the
- * announcement that puts the five methods in a client's protocol at all.
- * @module tests/session-admin
- */
 
 import { describe, expect, it } from 'vitest'
 import { CAP_SESSION_ADMIN, CAP_WORKSPACE } from '../src/core/protocol.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/**
- * Connect a paired client that declared one set of capabilities.
- * @param cap - the capabilities the client declares.
- * @param paired - whether the connection presented a device token.
- * @returns the harness, after its handshake was answered.
- */
 async function adminConnection(cap: readonly string[] = [CAP_SESSION_ADMIN], paired = true): Promise<ConnectionHarness> {
   const harness = makeConnection({ paired })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...cap] }))
   return harness
 }
 
-/** The request the gateway was handed for one endpoint, or undefined when it was never called. */
 function requestOf(harness: ConnectionHarness, namespace: string, method: string): Record<string, unknown> | undefined {
   return harness.gateway.lastArgs(namespace, method) as Record<string, unknown> | undefined
 }
@@ -38,7 +24,6 @@ describe('session.rename', () => {
     await harness.connection.handleText(requestFrame(2, 'session.rename', { sessionId: 'session-source', title: 'Plan the trip' }))
     // Then the write crossed as `session/rename`'s single request argument, unrenamed
     expect(requestOf(harness, 'session', 'rename')).toEqual({ request: { sessionId: 'session-source', title: 'Plan the trip' } })
-    // And the answer is the host's own body, both keys and nothing invented
     expect(answerOf(harness, 2).r).toEqual({ title: 'Plan the trip', seq: 41 })
   })
 
@@ -91,7 +76,6 @@ describe('session.pin, session.unpin and session.unarchive', () => {
     // When the phone pins one session
     await harness.connection.handleText(requestFrame(2, 'session.pin', { sessionId: 'session-source' }))
     // Then the endpoint was asked with that session alone, and the answer is this
-    // bridge's decided ok rather than the host's set — a client re-reads workspace.list
     expect(requestOf(harness, 'workspace', 'pinSession')).toEqual({ request: { sessionId: 'session-source' } })
     expect(answerOf(harness, 2).r).toEqual({ ok: true })
   })
@@ -157,9 +141,9 @@ describe('session.archive', () => {
 
   it('operator who confirmed stopping the running work has stopActivity forwarded as decided', async () => {
     // Given a host that stops a running session's work only when it is asked to
+    // Given a host that stops a running session's work only when it is asked to
     const harness = await adminConnection()
     harness.gateway.handler = async () => ({ archivedSessionIds: ['session-source'] })
-    // When the phone archives it twice, once with the choice and once against it
     await harness.connection.handleText(requestFrame(2, 'session.archive', { sessionId: 'session-source', stopActivity: true }))
     await harness.connection.handleText(requestFrame(3, 'session.archive', { sessionId: 'session-other', stopActivity: false }))
     // Then the boolean crossed verbatim, not normalized to its presence
@@ -184,7 +168,6 @@ describe('session.archive', () => {
   it('operator sending stopActivity that is not a boolean is refused before the host is asked', async () => {
     // Given a host that would archive anything it was sent
     const harness = await adminConnection()
-    // When the phone sends a string, a number, null or an object in that slot
     const choices: unknown[] = ['true', 1, null, { stop: true }]
     for (const [index, stopActivity] of choices.entries()) {
       await harness.connection.handleText(requestFrame(10 + index, 'session.archive', { sessionId: 'session-source', stopActivity }))
@@ -228,7 +211,6 @@ describe('session.admin.v1', () => {
     for (const index of calls.keys()) {
       expect(answerOf(harness, 10 + index)).toEqual({ ok: false, e: { code: 'unknown-method', msg: `unknown method ${calls[index]?.[0]}` } })
     }
-    // And the host was asked nothing on its behalf
     expect(harness.gateway.invocations).toEqual([])
   })
 

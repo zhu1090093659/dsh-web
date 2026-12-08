@@ -17,22 +17,14 @@ export interface ZipInput {
   content: string
 }
 
-/** The header variants a reader has to honour or refuse. */
 export interface ZipOptions {
   /** Compression method written into both headers (0 stored, 8 deflate). */
   method?: number
-  /** General-purpose flag bits (bit 0 marks an encrypted entry). */
   flags?: number
   /** Write the zip64 escape marker into the entry count. */
   zip64?: boolean
 }
 
-/**
- * Build a zip archive byte-for-byte.
- * @param files - archive entries in order.
- * @param options - method, flags and the zip64 marker.
- * @returns the archive bytes.
- */
 export function buildZip(files: readonly ZipInput[], options: ZipOptions = {}): Buffer {
   const method = options.method ?? 0
   const flags = options.flags ?? 0

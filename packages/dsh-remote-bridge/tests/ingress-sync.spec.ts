@@ -1,14 +1,6 @@
 /**
- * Update-only Cloudflare ingress sync (issue #1948).
- *
- * Two layers are pinned here. The pure plan must prove that the document it
- * returns differs from the one it read at exactly one place — the matched
- * rule's `service` — and must return no document at all for every shape it
- * cannot prove that about (missing, duplicated, wildcard, non-array ingress, no
- * catch-all, a service it cannot retarget). The runner must read once on a
- * healthy start, write only a proven drift, stop on an auth or shape refusal,
- * bound its retries, and never rewrite after a conflicting read-back. Every
- * request goes through an injected seam, so no test can reach a real API.
+ * The update-only contract permits a write only when the sole difference is
+ * the matched rule's service; every uncertain shape must produce no document.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -30,23 +22,11 @@ import {
   type IngressSyncFrame,
 } from '../src/host/ingress-sync.ts'
 
-/** The public hostname the named tunnel serves in these tests. */
 const HOSTNAME = 'dsh.example.com'
-/** The account id the fake tunnel belongs to. */
 const ACCOUNT = 'acct-0123456789abcdef'
-/** The named tunnel id (never a run token). */
 const TUNNEL = '11111111-2222-3333-4444-555555555555'
-/** A distinctive credential, so a leak is easy to spot. */
 const TOKEN = 'cf-api-token-must-never-leak'
 
-/**
- * One tunnel configuration document in the shape the update-only contract
- * supports: two named rules, a catch-all, and a second top-level key that the
- * plan must leave untouched.
- * @param service - the service string of the target rule.
- * @param ingress - replaced ingress list, for the refusal cases.
- * @returns the document.
- */
 function documentWith(service: string, ingress?: unknown[]): Record<string, unknown> {
   return {
     ingress: ingress ?? [
@@ -58,28 +38,20 @@ function documentWith(service: string, ingress?: unknown[]): Record<string, unkn
   }
 }
 
-/** One API envelope in the shape Cloudflare answers with. */
 function envelope(config: unknown, errors: unknown[] = []): Record<string, unknown> {
   return { success: errors.length === 0, result: config === undefined ? {} : { config }, errors }
 }
 
-/** A timer double whose debounce and backoff fire immediately. */
 const flushTimer = {
   setTimeout: (fn: () => void, _ms: number): unknown => { fn(); return 0 },
   clearTimeout: (_handle: unknown): void => undefined,
 }
 
-/** One recorded call list plus the seam that fills it. */
 interface Api {
   calls: IngressHttpRequest[]
   fetch: (request: IngressHttpRequest) => Promise<IngressHttpResponse>
 }
 
-/**
- * Build a fake Cloudflare API.
- * @param handler - answers one request by call index (0-based).
- * @returns the seam and the calls it recorded.
- */
 function makeApi(handler: (request: IngressHttpRequest, index: number) => IngressHttpResponse | Promise<IngressHttpResponse>): Api {
   const calls: IngressHttpRequest[] = []
   return {
@@ -91,20 +63,11 @@ function makeApi(handler: (request: IngressHttpRequest, index: number) => Ingres
   }
 }
 
-/** The frames one runner emitted. */
 interface Harness {
   runner: IngressSync
   frames: IngressSyncFrame[]
 }
 
-/**
- * Build a runner over a fake API with immediate timers.
- * @param api - the fake API.
- * @param now - the fake clock.
- * @param lanHosts - this machine's addresses; empty by default, so no case can
- *   depend on the NICs of the machine running the suite.
- * @returns the runner and its emitted frames.
- */
 function makeRunner(
   api: Api,
   now: () => number = () => 1_000,
@@ -123,19 +86,14 @@ function makeRunner(
   return { runner, frames }
 }
 
-/** A timer double whose callbacks fire only when a test asks them to. */
 interface ManualTimer {
   setTimeout(fn: () => void, ms: number): number // test-standards-allow: no-arbitrary-sleep — injectable timer signature, not a wall-clock sleep
   clearTimeout(handle: unknown): void
-  /** Fire the oldest queued callback and let its async continuation run. */
   fire(): Promise<void>
-  /** Callbacks still queued. */
   readonly pending: number
-  /** Handles a clearTimeout was called with. */
   readonly cleared: number[]
 }
 
-/** Build a manual timer, for the cases that must act while a wait is pending. */
 function manualTimer(): ManualTimer {
   const queue: Array<{ id: number; fn: () => void }> = []
   const cleared: number[] = []
@@ -155,7 +113,6 @@ function manualTimer(): ManualTimer {
     async fire(): Promise<void> {
       const item = queue.shift()
       item?.fn()
-      // A macrotask boundary: every microtask the fired callback started runs.
       await new Promise<void>((resolve) => { setTimeout(resolve, 0) }) // test-standards-allow: no-arbitrary-sleep — one macrotask boundary so the manual timer's continuations settle, not a timing assertion
     },
     get pending(): number {
@@ -167,7 +124,6 @@ function manualTimer(): ManualTimer {
   }
 }
 
-/** One schedule input that is configured and bound. */
 function input(port: number | undefined, overrides: Partial<Parameters<IngressSync['schedule']>[0]> = {}): Parameters<IngressSync['schedule']>[0] {
   return {
     enabled: true,
@@ -247,7 +203,6 @@ describe('planIngressUpdate', () => {
     // When the plan is made for the bound port
     const plan = planIngressUpdate(doc, { hostname: HOSTNAME, port: 4321 })
     // Then it is one write, and stripping the one key it owns leaves the rest
-    // of the document byte-identical to what was read
     expect(plan.outcome).toBe('apply')
     if (plan.outcome !== 'apply') return
     expect(plan.ruleIndex).toBe(1)
@@ -260,7 +215,6 @@ describe('planIngressUpdate', () => {
 
   it('operator proves the untouched rule and top-level key survive verbatim', () => {
     // Given a document carrying another hostname rule, a catch-all and a
-    // second top-level key
     const doc = documentWith('http://127.0.0.1:3080')
     const sourceRules = doc.ingress as Record<string, unknown>[]
     const plan = planIngressUpdate(doc, { hostname: HOSTNAME, port: 4321 })
@@ -384,6 +338,7 @@ describe('API envelopes', () => {
   })
 
   it('operator refuses to send the token outside api.cloudflare.com without any network call', async () => {
+    // Reject invalid credentials before fetch so they cannot leave the process.
     // Given the default seam and a URL another host would receive
     // When it is called
     // Then it rejects before fetch runs, so the credential cannot leave
@@ -396,7 +351,6 @@ describe('API envelopes', () => {
 })
 
 describe('ingressInputOf', () => {
-  /** One resolved-settings slice that would run the sync. */
   const settings = {
     enabled: true,
     ingressSync: true,
@@ -477,7 +431,6 @@ describe('IngressSync', () => {
     runner.schedule(input(undefined))
     await runner.settled()
     // Then it waits and makes no request, and the port-settle re-plan delivers
-    // the port, after which one read is enough because nothing drifted
     expect(api.calls).toHaveLength(0)
     expect(runner.frame.state).toBe('waiting')
     // When the listener later binds a real port
@@ -531,10 +484,8 @@ describe('IngressSync', () => {
     await runner.settled()
     // Then the sequence is GET, PUT, GET
     expect(api.calls.map(call => call.method)).toEqual(['GET', 'PUT', 'GET'])
-    // And the PUT carries the whole config with exactly one service changed
     const body = JSON.parse(api.calls[1]?.body ?? '{}') as { config: Record<string, unknown> }
     expect(JSON.stringify(body.config)).toBe(JSON.stringify(documentWith('http://127.0.0.1:4321')))
-    // And the frame says what moved
     expect(runner.frame.state).toBe('applied')
     expect(runner.frame.changed).toBe(true)
     expect(runner.frame.previousService).toBe('http://127.0.0.1:3080')
@@ -558,7 +509,6 @@ describe('IngressSync', () => {
       expect(call.url.startsWith(`${CLOUDFLARE_API_ORIGIN}/`)).toBe(true)
       expect(call.headers.authorization).toBe(`Bearer ${TOKEN}`)
     }
-    // And no frame, detail, or error string carries the credential
     expect(JSON.stringify(frames)).not.toContain(TOKEN)
     expect(frames.length).toBeGreaterThan(0)
   })
@@ -653,7 +603,6 @@ describe('IngressSync', () => {
     runner.schedule(input(4321))
     await runner.settled()
     // Then there is exactly one PUT, no second write to force the state, and
-    // the frame is a conflict that says another writer may own the document
     expect(api.calls.map(call => call.method)).toEqual(['GET', 'PUT', 'GET'])
     expect(runner.frame.state).toBe('conflict')
     expect(runner.frame.code).toBe('verify-mismatch')
@@ -710,7 +659,6 @@ describe('IngressSync', () => {
     }
     const { runner } = makeRunner(api)
     runner.schedule(input(4321))
-    // Let the stale run reach its read before a newer target arrives
     await new Promise<void>((resolve) => { setTimeout(resolve, 0) }) // test-standards-allow: no-arbitrary-sleep — one macrotask boundary so the manual timer's continuations settle, not a timing assertion
     // When a newer target arrives while that read is still out
     runner.schedule(input(5555))
@@ -751,8 +699,7 @@ describe('the service host is this machine, or nothing is written', () => {
     expect(isRetargetableHost('dsh-nas')).toBe(false)
     expect(isRetargetableHost('0.0.0.0')).toBe(false)
     expect(isRetargetableHost('')).toBe(false)
-    // Every dotted segment has to be an octet, or a non-address would read as
-    // loopback and this sync would retarget a service nobody owns.
+    // Every dotted segment must be an octet; otherwise a non-address could be treated as loopback and retarget an unowned service.
     expect(isRetargetableHost('127.999.999.999')).toBe(false)
     expect(isRetargetableHost('127.0.0.256')).toBe(false)
     expect(isRetargetableHost('127.0.0')).toBe(false)
@@ -831,10 +778,8 @@ describe('the settle identity includes a digest of the credential', () => {
     await runner.settled()
     // Then nothing is re-read
     expect(api.calls).toHaveLength(1)
-    // When the same port is scheduled with a rotated token
     runner.schedule(input(3080, { token: 'cf-api-token-rotated' }))
     await runner.settled()
-    // Then the new credential reads the document again, under the new header
     expect(api.calls).toHaveLength(2)
     expect(api.calls[1]?.headers.authorization).toBe('Bearer cf-api-token-rotated')
   })
@@ -888,14 +833,11 @@ describe('a backoff never outlives its target', () => {
     await timer.fire()
     await runner.settled()
     // Then the stale target never retried and never wrote, and the queued one
-    // made the only write, toward the port this host actually serves
     const puts = calls.filter(call => call.method === 'PUT')
     expect(puts).toHaveLength(1)
     const body = JSON.parse(puts[0]?.body ?? '{}') as { config: { ingress: Record<string, unknown>[] } }
     expect(body.config.ingress[1]?.service).toBe('http://127.0.0.1:5555')
     expect(frames.some(frame => frame.code === 'stale')).toBe(false)
-    // Nor is the 429 it was waiting out published as a failure: the queued
-    // target owns the state, exactly as the dispose case asserts below.
     expect(frames.some(frame => frame.state === 'failed')).toBe(false)
     expect(runner.frame.state).toBe('applied')
   })
@@ -922,7 +864,6 @@ describe('a backoff never outlives its target', () => {
     runner.dispose()
     await runner.settled()
     // Then the wait is cancelled rather than slept out, no second request is
-    // made, and nothing is published after the teardown
     expect(timer.pending).toBe(0)
     expect(timer.cleared).toHaveLength(1)
     expect(api.calls).toHaveLength(1)
@@ -1011,13 +952,11 @@ describe('a port that is not a number is not a target', () => {
     // Given the values a half-read webServer can hand the host
     // When the host reads the port through the normalizer
     // Then only a finite number is a target, so the caller reaches the settle
-    // retry an unbound port already takes instead of waiting forever
     expect(livePortOf(undefined)).toBeUndefined()
     expect(livePortOf(Number.NaN)).toBeUndefined()
     expect(livePortOf(Number.POSITIVE_INFINITY)).toBeUndefined()
     expect(livePortOf(Number.NEGATIVE_INFINITY)).toBeUndefined()
     expect(livePortOf(3080)).toBe(3080)
-    // And the input built from it is a zero-request wait, not a target
     expect(ingressInputOf({
       enabled: true,
       ingressSync: true,
@@ -1030,12 +969,6 @@ describe('a port that is not a number is not a target', () => {
 })
 
 describe('a target cleared mid-flight cannot write or settle', () => {
-  /**
-   * One run held at its first GET, so a schedule can land while that read is
-   * still out. Releasing it with a drifted document is the case the old claim
-   * would have written.
-   * @returns the runner, its frames, and the release handle.
-   */
   function suspendedRun() {
     const calls: IngressHttpRequest[] = []
     let release: ((response: IngressHttpResponse) => void) | undefined
@@ -1074,11 +1007,9 @@ describe('a target cleared mid-flight cannot write or settle', () => {
     expect(harness.calls).toHaveLength(1)
     // When the credential is cleared while that read is out
     harness.runner.schedule(input(4321, { token: undefined }))
-    // And the stale read answers with a drift the old target would have written
     harness.releaseWith({ status: 200, body: envelope(documentWith('http://127.0.0.1:3080')) })
     await harness.runner.settled()
     // Then the stale run wrote nothing, settled nothing, and reported nothing
-    // as applied; the terminal frame is the cleared configuration
     expect(harness.calls.filter(call => call.method === 'PUT')).toHaveLength(0)
     expect(harness.frames.some(frame => frame.state === 'applied')).toBe(false)
     expect(harness.runner.frame.state).toBe('failed')

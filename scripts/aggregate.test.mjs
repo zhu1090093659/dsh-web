@@ -16,8 +16,6 @@ import { parsePatchBlocks, renderPatch } from './aggregate.mjs'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(SCRIPT_DIR, '..')
 
-/** Parse the INSERT row ids of one cordis.patch.yml (rows are indented under
- *  an `- insert:` block; top-level `- id:` entries are excluded). */
 function idsOf(relPath) {
   const lines = readFileSync(join(ROOT, relPath), 'utf8').split(/\r?\n/)
   return lines
@@ -95,10 +93,22 @@ test('no aggregate deps entry resolves to a private workspace package', () => {
   }
 })
 
+test('aggregate external rows pin exact dependency versions', () => {
+  // Given an external row is installed from npm rather than the workspace,
+  const rows = flowEntriesOf('packages/dsh-web-all/aggregate.yml', 'rows')
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/dsh-web-all/package.json'), 'utf8'))
+  // When the operator installs the aggregate,
+  assert.ok(rows.length > 0, 'expected external rows in the aggregate manifest')
+  for (const row of rows) {
+    const spec = pkg.dependencies[row.name]
+    // Then every row names one release, never a range that can drift to a
+    // satellite with a higher DSH floor (issue #2117).
+    assert.match(spec, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'external row ' + row.name + ' must pin an exact version, found ' + spec)
+  }
+})
+
 test('web-ui-all leaves the unbundled dsh-better-sidebar out of the patch', () => {
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
-  // Alpha-branch decision (2026-09-17): the plugin's 0.19.1 peers declare
-  // ^0.1.5-rc.1, which does not cover this branch's 0.2.2-rc.1 cohort, so the
   // aggregate neither mounts nor depends on it. Re-add the row in aggregate.yml
   // together with this assertion when the branch bundles it again.
   assert.doesNotMatch(patch, /^ {4}- id: web-ui-better-sidebar$/m, 'dsh-better-sidebar must not be a bundled row on the alpha branch')
@@ -109,7 +119,6 @@ test('web-ui-all does not mount the dsh-client-runtime-dependent @mlgbnb/dsh-arc
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
   // @mlgbnb/dsh-archive-manager imports the removed @deepseek-ai/dsh-client-runtime
   // face, so on the alpha.2 cohort the host loader cannot resolve its entry and
-  // the whole boot fails. Its latest upstream build is still 1.0.7, so it stays
   // excluded; re-add the row and this assertion together with package.json deps
   // when upstream ships an alpha.2-compatible build.
   assert.doesNotMatch(patch, /^ {4}- id: web-ui-archive-manager$/m, '@mlgbnb/dsh-archive-manager must not be mounted on the alpha.2 cohort')
@@ -117,12 +126,8 @@ test('web-ui-all does not mount the dsh-client-runtime-dependent @mlgbnb/dsh-arc
 
 test('web-ui-all leaves the removed describe-image/desktop-launcher/doctor/dsh-perf/model-capabilities families on no surface at all', () => {
   // 2026-09-23 product decision: dsh-doctor and dsh-tool-describe-image were
-  // removed from the family. They later lost their shells too: no tombstone
-  // subpath, no retirement-registry entry, no shell-metadata display resources
   // and no exports key (subpath, icon, locale) is kept for them. The accepted
-  // cost is a stale profile row naming one of these specifiers failing at
   // import time instead of soft-failing through the shell, so any of these
-  // surfaces coming back has to be a re-adoption decision, not an accident.
   const yml = 'packages/dsh-web-all/aggregate.yml'
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
   const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/dsh-web-all/package.json'), 'utf8'))
@@ -152,7 +157,6 @@ function familySubpaths() {
     .sort()
 }
 
-/** One locale metadata file of one family subpath, parsed. */
 function shellMetadataOf(sub, locale) {
   return JSON.parse(readFileSync(join(ROOT, 'packages/dsh-web-all/shell-metadata', sub, 'locale', locale + '.json'), 'utf8'))
 }
@@ -195,8 +199,6 @@ test('web-ui-all shell metadata covers exactly the exported family subpaths', ()
       const exportKey = './' + sub + '/locale/' + locale + '.json'
       const target = './shell-metadata/' + sub + '/locale/' + locale + '.json'
       assert.equal(pkg.exports[exportKey], target, sub + ' must export its ' + locale + ' metadata')
-      // The row label is the family's own localized title from shellNotes; ru
-      // has no title of its own and reuses en. `web-all/<family>` is the
       // specifier shape, never display copy.
       const rendered = shellMetadataOf(sub, locale).meta?.title
       assert.equal(rendered, locale === 'ru' ? title.en : title[locale], sub + ' ' + locale + ' title must come from shellNotes')
@@ -206,7 +208,6 @@ test('web-ui-all shell metadata covers exactly the exported family subpaths', ()
 })
 
 test('web-ui-all family rows carry a one-line purpose description from aggregate.yml', () => {
-  // The official plugin inventory renders meta.description as the gray line
   // under a row title. aggregate.yml's shellNotes section is its only source,
   // and a family subpath without a note fails "node scripts/aggregate.mjs".
   const shellSubs = familySubpaths()
@@ -220,7 +221,6 @@ test('web-ui-all family rows carry a one-line purpose description from aggregate
       assert.ok(description.trim() !== '', sub + ' ' + locale + ' description must not be blank')
       assert.equal(description, note[locale], sub + ' ' + locale + ' description must come from shellNotes')
     }
-    // The Chinese line is capped so it stays on one line under the title.
     const han = [...note.zh].filter(char => /\p{Script=Han}/u.test(char)).length
     assert.ok(han > 0 && han <= 20, sub + ' zh note must be 1-20 Han characters, got ' + han)
     assert.notEqual(note.zh, note.en, sub + ' zh and en notes must be different text')
@@ -229,8 +229,6 @@ test('web-ui-all family rows carry a one-line purpose description from aggregate
 
 test('web-ui-all ships the opt-in family rows disabled by default', () => {
   // The manifest's inactive list renders trailing bare "disabled: true"
-  // overrides; users opt in per row in the plugin manager (a user-layer
-  // "disabled: false" override wins over the bundle default).
   const yml = readFileSync(join(ROOT, 'packages/dsh-web-all/aggregate.yml'), 'utf8')
   let section = null
   const inactive = []
@@ -252,11 +250,8 @@ test('web-ui-all ships the opt-in family rows disabled by default', () => {
 })
 
 test('family rows mount the real plugin package, never a shell subpath with a config block', () => {
-  // Issue #1901: a family row names its plugin package directly. That is what
-  // makes the loader serve the package's own browser half, so the row needs no
   // shell wrapper and no `config.plugin` indirection — and the Host settings
   // surface keeps editing that package's own Config schema, exactly as a
-  // standalone install of the same package does.
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
   const lines = patch.split(/\r?\n/)
   let checked = 0
@@ -276,13 +271,10 @@ test('family rows mount the real plugin package, never a shell subpath with a co
 
 test('web-ui-all declares no retire target the current cohort no longer mounts', () => {
   // The official bundles alpha.2 ships mount no row this aggregate supersedes:
-  // the official archived-sessions page (`ui-settings-unarchive-sessions`) is
   // gone from dsh-web-app, so a retire override for it changed nothing while
   // making the loader warn `patch: entry ... not found` on every profile boot.
   // `dsh-session-archive` seats its own `dsh-session-archive` section id at
   // order 25 (2026-10-27 coexistence decision), so no archive seat is taken
-  // over and no foreign row needs retiring. Declaring a target again requires
-  // proving the foreign row exists in the SAME cohort with
   // `dsh --profile <name> --dump-config`, then updating this test.
   const yml = readFileSync(join(ROOT, 'packages/dsh-web-all/aggregate.yml'), 'utf8')
   let section = null
@@ -313,13 +305,9 @@ test('web-ui-all leaves the deprecated @morlay/better-session integration out', 
 })
 
 test('familyIds overrides keep the aggregate row id off the child id derivation', () => {
-  // A child's OWN row id lives in the loader's global id space, so a child
-  // may have to change it to stop colliding with a row an official bundle
   // already claims (#1794). The derived namespacing would drag the aggregate
-  // row id and its family subpath export along with it, moving two published
   // identifiers; familyIds decouples them. Each entry must name a row this
   // aggregate really mounts, stay inside the web-ui-* id space, and still
-  // differ from the child's own id (that difference IS the coexistence
   // guarantee for a standalone install sitting beside the aggregate).
   const yml = readFileSync(join(ROOT, 'packages/dsh-web-all/aggregate.yml'), 'utf8')
   let section = null
@@ -357,7 +345,6 @@ test('a host-only child row keeps its platform guard in the aggregate patch', ()
   // row options for PATCH rows only, which silently dropped this guard and
   // mounted a Windows-only row on every host. The child's row options are
   // carried verbatim, after name/config so every row parser in the repository
-  // still finds them adjacent.
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
   assert.match(
     patch,
@@ -371,9 +358,6 @@ test('a host-only child row keeps its platform guard in the aggregate patch', ()
 test('a child bare patch row keeps its scalar overrides and spells no empty name', () => {
   // Synthetic bare patch coverage: a top-level bare row (`- id: ...` +
   // `disabled: true`, no `name:`) must preserve scalar overrides verbatim
-  // without emitting `name: ''`. Meanwhile 0.2.3-alpha.2 removed
-  // `ui-settings-plugins` upstream, so both dsh-plugin-manager and
-  // dsh-web-all keep it absent.
   const dir = mkdtempSync(join(tmpdir(), 'agg-bare-patch-'))
   try {
     const childPatchPath = join(dir, 'cordis.patch.yml')
@@ -415,9 +399,7 @@ test('a child bare patch row keeps its scalar overrides and spells no empty name
 })
 
 test('the win-bash family row and subpath use the short family name', () => {
-  // The child id names its package (\`dsh-win-bash\`, pinned by that package's
   // AGENTS.md), so deriving the aggregate id would produce
-  // \`web-ui-dsh-win-bash\` and the subpath \`dsh-win-bash\`. Family subpaths are
   // the short names (ssh / usage / liangshen), so familyIds pins the pair at
   // \`web-ui-win-bash\` / \`win-bash\` from the first release.
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
@@ -430,10 +412,7 @@ test('the win-bash family row and subpath use the short family name', () => {
 
 test('the plugin-manager family row id and subpath survive its standalone row rename', () => {
   // Published identifiers: the aggregate row id `web-ui-plugin-manager`, the
-  // family subpath `@linxin666/dsh-web-all/plugin-manager` and the matching
-  // `./plugin-manager` export. The standalone child row id changed to avoid
   // the official `ui-plugin-manager` row (#1794); these must not move with it,
-  // or every existing profile carrying an override for the family row would
   // boot with a patch-not-found warning and a row that silently re-enables.
   const patch = readFileSync(join(ROOT, 'packages/dsh-web-all/cordis.patch.yml'), 'utf8')
   assert.match(
@@ -483,14 +462,10 @@ function scalarEntriesOf(ymlPath, wantedSection) {
 }
 
 test('web-ui-all registers each retired plugin as a tombstone, not a dependency, and matches the generated registry pair for pair', () => {
-  // shell 会跳过生成登记表里每个包的 import，所以这条用例同时钉住三件事：退役家族
-  // 的子路径要留在 tombstones 里（旧 profile 仍按子路径 import 这个家族），退役包
   // 名不能同时是依赖（已挂载的包不能被空操作分支吞掉），生成模块要与 manifest 逐
   // 条一致。remote-web-ui 迁出为独立仓库后由聚合包静默退役，是这张登记表的第一次
-  // 真实登记，因此断言钉的是「登记了哪些」，而不是「必须为空」。
   const yml = 'packages/dsh-web-all/aggregate.yml'
   const retired = flowEntriesOf(yml, 'retiredPlugins')
-  // 段标题本身也要留着：登记机制在，未来的退役继续往这一段加条目。
   assert.match(readFileSync(join(ROOT, yml), 'utf8'), /^retiredPlugins:$/m, 'aggregate.yml must keep the retiredPlugins section header')
   const tombstones = new Set(scalarEntriesOf(yml, 'tombstones'))
   const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/dsh-web-all/package.json'), 'utf8'))
@@ -511,12 +486,10 @@ test('web-ui-all registers each retired plugin as a tombstone, not a dependency,
   }
   // 生成模块从 manifest 派生，所以两个方向都要对得上：manifest 的每条都要出现在
   // RETIRED_FAMILIES 里，RETIRED_FAMILIES 的每条也要回到 manifest。只比条数会放过
-  // 同条数的错配，这里比的是成对的 family -> plugin。
   const generatedPairs = [...generated.matchAll(/^  '([^']+)': '([^']+)',$/gm)]
     .map((match) => match[1] + ' -> ' + match[2])
     .sort()
   const declaredPairs = retired.map((entry) => entry.family + ' -> ' + entry.plugin).sort()
   assert.deepEqual(generatedPairs, declaredPairs, 'the generated RETIRED_FAMILIES must carry exactly the manifest entries, pair for pair')
-  // RETIRED_PLUGINS 是 RETIRED_FAMILIES 的派生值，派生关系本身也是被钉住的事实。
   assert.match(generated, /Object\.values\(RETIRED_FAMILIES\)\.sort\(\)/u, 'RETIRED_PLUGINS must stay derived from RETIRED_FAMILIES')
 })

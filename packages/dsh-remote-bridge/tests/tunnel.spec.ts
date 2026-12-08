@@ -1,8 +1,3 @@
-/**
- * TunnelManager lifecycle: binary readiness, URL surfacing, URL timeout,
- * crash-restart backoff, and stop semantics — all against injected fakes
- * (no real cloudflared binary or network).
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { createServer } from 'node:http'
@@ -11,9 +6,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MAX_BINARY_INSTALL_ATTEMPTS, quickTunnelFlags, namedTunnelArgs, withTunnelTokenEnv, TunnelManager, namedTunnelHandle, binaryRuns, createBinaryReadiness, probeTunnelUrl, type TunnelHandle, type TunnelPhase, type TunnelTarget } from '../src/host/tunnel.ts'
 
-// The manager's crash-recovery guard resolves `$DSH_HOME` on every call; point
-// it at a throwaway home so this suite never reads (or reaps) a record left in
-// the developer's real one, and so every spawn here is unrecorded.
+// Isolate DSH_HOME so crash recovery cannot read or reap the installed tunnel record.
 let testHome = ''
 beforeAll(() => {
   testHome = mkdtempSync(join(tmpdir(), 'dsh-tunnel-spec-'))
@@ -24,16 +17,12 @@ afterAll(() => {
   rmSync(testHome, { recursive: true, force: true })
 })
 
-/** A fake tunnel process: an EventEmitter the test drives by hand. */
 class FakeTunnel extends EventEmitter implements TunnelHandle {
   readonly stop = vi.fn(() => true)
-  /** Emit the minted URL exactly like the cloudflared package does. */
   emitUrl(url: string): void { this.emit('url', url) }
-  /** Emit an unexpected exit like the package's process wrapper does. */
   emitExit(code = 1, signal: NodeJS.Signals | null = null): void { this.emit('exit', code, signal) }
 }
 
-/** Manually-driven timer queue. */
 interface TimerTask { fn: () => void; id: number }
 function makeTimers() {
   const tasks: TimerTask[] = []
@@ -48,7 +37,6 @@ function makeTimers() {
       if (index >= 0) tasks.splice(index, 1)
     },
   }
-  /** Run the first pending task (the only one a phase transition schedules). */
   const fireOne = (): void => {
     const task = tasks.shift()
     if (task !== undefined) task.fn()
@@ -95,8 +83,6 @@ function makeHarness(overrides: HarnessOverrides = {}): Harness {
     urlTimeoutMs: overrides.urlTimeoutMs ?? 30_000,
     restartBaseMs: overrides.restartBaseMs ?? 5_000,
     restartMaxMs: overrides.restartMaxMs ?? 60_000,
-    // A probe that always answers keeps the readiness watchdog inert for the
-    // lifecycle cases; the watchdog suite injects failing probes instead.
     probe: overrides.probe ?? (async () => true),
     healthCheckIntervalMs: overrides.healthCheckIntervalMs ?? 60_000,
     healthCheckFailures: overrides.healthCheckFailures ?? 2,
@@ -107,11 +93,6 @@ function makeHarness(overrides: HarnessOverrides = {}): Harness {
   return { manager, tunnels, targets, phases, urls, ensure, fireOne }
 }
 
-/**
- * Wait until the manager spawned a tunnel process newer than the ones already
- * spawned: a restart, a replaced target, or the first spawn all mean "the next
- * process appears", and crash recovery settles one await before that spawn.
- */
 async function nextTunnel(h: Harness): Promise<FakeTunnel> {
   const before = h.tunnels.length
   await vi.waitFor(() => { expect(h.tunnels.length).toBeGreaterThan(before) })
@@ -159,11 +140,10 @@ describe('TunnelManager', () => {
     const h = makeHarness({ urlTimeoutMs: 5_000, restartBaseMs: 10 })
     h.manager.start('http://127.0.0.1:3080')
     const first = await nextTunnel(h)
-    h.fireOne() // the URL timeout fires
+    h.fireOne()
     expect(h.manager.info.phase).toBe('failed')
     expect(h.manager.info.error).toContain('timed out')
     expect(first.stop).toHaveBeenCalled()
-    // Backoff elapses → a fresh attempt spawns a fresh process.
     h.fireOne()
     const second = await nextTunnel(h)
     expect(second).not.toBe(first)
@@ -194,12 +174,9 @@ describe('TunnelManager', () => {
     manager.start('http://127.0.0.1:3081')
     expect(releases.length).toBe(2)
 
-    // The first (stale) resolution must NOT spawn a handle — a second start
-    // superseded it.
     releases[0]!()
     await vi.waitFor(() => { expect(tunnels.length).toBe(0) })
 
-    // The current attempt's resolution spawns exactly one handle.
     releases[1]!()
     await vi.waitFor(() => { expect(tunnels.length).toBe(1) })
   })
@@ -210,7 +187,7 @@ describe('TunnelManager', () => {
     const first = await nextTunnel(h)
     first.emitExit(1)
     expect(h.manager.info.phase).toBe('failed')
-    h.fireOne() // backoff
+    h.fireOne()
     const second = await nextTunnel(h)
     expect(second).not.toBe(first)
     second.emitUrl('https://c.trycloudflare.com')
@@ -221,10 +198,10 @@ describe('TunnelManager', () => {
     const h = makeHarness({ urlTimeoutMs: 5_000, restartBaseMs: 10 })
     h.manager.start('http://127.0.0.1:3080')
     await nextTunnel(h)
-    h.fireOne() // timeout → failed, backoff scheduled
+    h.fireOne()
     h.manager.stop()
     expect(h.manager.info.phase).toBe('stopped')
-    h.fireOne() // the pending backoff must be gone
+    h.fireOne()
     await new Promise(resolve => setImmediate(resolve))
     expect(h.tunnels).toHaveLength(1)
     expect(h.tunnels[0].stop).toHaveBeenCalled()
@@ -236,7 +213,7 @@ describe('TunnelManager', () => {
     const tunnel = await nextTunnel(h)
     tunnel.emitUrl('https://a.trycloudflare.com')
     h.manager.stop()
-    tunnel.emitExit(0) // a late exit after teardown must be ignored
+    tunnel.emitExit(0)
     expect(h.manager.info.phase).toBe('stopped')
     expect(h.tunnels).toHaveLength(1)
   })
@@ -276,7 +253,7 @@ describe('TunnelManager', () => {
     await vi.waitFor(() => { expect(flaky.info.phase).toBe('failed') })
     expect(flaky.info.error).toContain('offline')
     fails = false
-    fireOne() // backoff elapses → retry, this time the binary exists
+    fireOne()
     await vi.waitFor(() => { expect(spawned).toHaveLength(1) })
     spawned[0].emitUrl('https://d.trycloudflare.com')
     expect(flaky.info).toEqual({ phase: 'running', url: 'https://d.trycloudflare.com' })
@@ -295,7 +272,7 @@ describe('TunnelManager readiness watchdog', () => {
     const tunnel = await nextTunnel(h)
     tunnel.emitUrl('https://alive.trycloudflare.com')
     // When two scheduled probe rounds elapse, then both read the public URL,
-    // the phase stays running, and no replacement process is spawned.
+    // When two scheduled probe rounds elapse, then both read the public URL,
     h.fireOne()
     await vi.waitFor(() => { expect(probes).toHaveLength(1) })
     h.fireOne()
@@ -307,25 +284,21 @@ describe('TunnelManager readiness watchdog', () => {
 
   it('operator gets a fresh tunnel after the public URL stops answering (issue #1723)', async () => {
     // Given a connector that still reports a URL while the minted hostname is
-    // gone: the process stays alive and the public URL answers nothing.
     const h = makeHarness({ healthCheckIntervalMs: 60_000, restartBaseMs: 10, probe: async () => false })
     h.manager.start('http://127.0.0.1:3080')
     const first = await nextTunnel(h)
     first.emitUrl('https://dead.trycloudflare.com')
     expect(h.manager.info.phase).toBe('running')
     // When the first probe fails, then the phase is still running: one miss
-    // only arms the verdict while the tunnel may be briefly unreachable.
+    // When the first probe fails, then the phase is still running: one miss
     h.fireOne()
     await new Promise(resolve => setImmediate(resolve))
     expect(h.manager.info.phase).toBe('running')
-    // When a second consecutive probe fails, then the attempt fails with the
-    // public-URL reason, the old process is stopped, and the ordinary backoff
-    // restart surfaces a new URL on the same onUrl channel.
     h.fireOne()
     await vi.waitFor(() => { expect(h.manager.info.phase).toBe('failed') })
     expect(h.manager.info.error).toContain('public URL')
     expect(first.stop).toHaveBeenCalled()
-    h.fireOne() // backoff
+    h.fireOne()
     const second = await nextTunnel(h)
     second.emitUrl('https://fresh.trycloudflare.com')
     expect(h.manager.info).toEqual({ phase: 'running', url: 'https://fresh.trycloudflare.com' })
@@ -334,6 +307,7 @@ describe('TunnelManager readiness watchdog', () => {
   })
 
   it('operator keeps the tunnel through one transient probe miss', async () => {
+    // Given a URL that misses one probe and then answers again.
     // Given a URL that misses one probe and then answers again.
     let alive = false
     const h = makeHarness({ healthCheckIntervalMs: 60_000, restartBaseMs: 10, probe: async () => alive })
@@ -344,7 +318,6 @@ describe('TunnelManager readiness watchdog', () => {
     await new Promise(resolve => setImmediate(resolve))
     alive = true
     // When the next probe succeeds, then the failure counter restarts, so a
-    // later single miss is again only one miss and nothing was recycled.
     h.fireOne()
     await new Promise(resolve => setImmediate(resolve))
     alive = false
@@ -362,7 +335,7 @@ describe('TunnelManager readiness watchdog', () => {
     const tunnel = await nextTunnel(h)
     tunnel.emitUrl('https://gone.trycloudflare.com')
     // When the operator stops the tunnel, then the pending probe is cancelled
-    // and the status settles on stopped instead of a failed restart.
+    // When the operator stops the tunnel, then the pending probe is cancelled
     h.manager.stop()
     h.fireOne()
     await new Promise(resolve => setImmediate(resolve))
@@ -371,6 +344,7 @@ describe('TunnelManager readiness watchdog', () => {
   })
 
   it('operator sees a replaced target keep its own probe verdict', async () => {
+    // Given a probe of the old tunnel still in flight when the target changes.
     // Given a probe of the old tunnel still in flight when the target changes.
     const releases: Array<(alive: boolean) => void> = []
     const h = makeHarness({
@@ -385,7 +359,6 @@ describe('TunnelManager readiness watchdog', () => {
     h.manager.start('http://127.0.0.1:3081')
     await nextTunnel(h)
     // When that stale probe resolves as dead, then the fresh tunnel is
-    // untouched and still starting.
     releases[0]!(false)
     await new Promise(resolve => setImmediate(resolve))
     expect(h.manager.info.phase).toBe('starting')
@@ -401,6 +374,7 @@ describe('probeTunnelUrl', () => {
     if (address === null || typeof address === 'string') throw new Error('probe server did not bind')
     try {
       // When the probe reads it, then it is reachable.
+      // When the probe reads it, then it is reachable.
       expect(await probeTunnelUrl(`http://127.0.0.1:${String(address.port)}/`, 5_000)).toBe(true)
     } finally {
       await new Promise<void>(resolve => { server.close(() => resolve()) })
@@ -408,6 +382,7 @@ describe('probeTunnelUrl', () => {
   })
 
   it('operator sees a Cloudflare 530 (Origin DNS error) as a dead tunnel', async () => {
+    // Given an edge answering 530 for a hostname whose origin is gone, when the
     // Given an edge answering 530 for a hostname whose origin is gone, when the
     // probe reads it, then it is not alive.
     const server = createServer((_req, res) => { res.writeHead(530); res.end('Origin DNS error') })
@@ -423,7 +398,8 @@ describe('probeTunnelUrl', () => {
 
   it('operator sees a refused connection as a dead tunnel instead of an error', async () => {
     // Given port 1 on loopback has no listener, when the probe reads it, then
-    // it resolves false rather than rejecting.
+    // Given port 1 on loopback has no listener, when the probe reads it, then
+    // Given port 1 on loopback has no listener, when the probe reads it, then
     expect(await probeTunnelUrl('http://127.0.0.1:1/', 2_000)).toBe(false)
   })
 })
@@ -437,7 +413,7 @@ describe('TunnelManager named mode', () => {
     await vi.waitFor(() => { expect(h.ensure).toHaveBeenCalledOnce() })
     const tunnel = await nextTunnel(h)
     expect(h.targets).toEqual([NAMED])
-    tunnel.emitUrl('https://dsh.example.com') // what namedTunnelHandle synthesizes
+    tunnel.emitUrl('https://dsh.example.com')
     expect(h.manager.info).toEqual({ phase: 'running', url: 'https://dsh.example.com' })
     expect(h.urls).toEqual(['https://dsh.example.com'])
   })
@@ -542,9 +518,9 @@ describe('namedTunnelArgs', () => {
   it('operator keeps the account token out of the child argv', () => {
     // Given the named tunnel's spawn flags.
     const args = namedTunnelArgs()
+    // Keep the tunnel token out of argv, where other local users can read it.
     // When cloudflared is spawned with them, then the top-level flags precede
-    // the run subcommand (issues #1432/#1433) and no token reaches argv, where
-    // any local user could read it from ps/proc.
+    // When cloudflared is spawned with them, then the top-level flags precede
     expect(args).toEqual(['tunnel', '--no-autoupdate', '--protocol', 'http2', 'run'])
     const runIdx = args.indexOf('run')
     expect(args.indexOf('--no-autoupdate')).toBeLessThan(runIdx)
@@ -574,7 +550,7 @@ describe('withTunnelTokenEnv', () => {
     process.env.TUNNEL_TOKEN = 'ambient'
     try {
       // When a named tunnel spawns, then the previous value is restored even
-      // though the spawn call itself saw the tunnel's own token.
+      // When a named tunnel spawns, then the previous value is restored even
       expect(withTunnelTokenEnv('tok-1', () => process.env.TUNNEL_TOKEN)).toBe('tok-1')
       expect(process.env.TUNNEL_TOKEN).toBe('ambient')
     } finally {
@@ -585,6 +561,7 @@ describe('withTunnelTokenEnv', () => {
   it('operator keeps the ambient environment clean when the spawn call throws', () => {
     // Given no TUNNEL_TOKEN in the ambient environment.
     delete process.env.TUNNEL_TOKEN
+    // When the spawn call fails, then the variable is still removed.
     // When the spawn call fails, then the variable is still removed.
     expect(() => withTunnelTokenEnv('tok-2', () => { throw new Error('spawn failed') })).toThrow('spawn failed')
     expect(process.env.TUNNEL_TOKEN).toBeUndefined()
@@ -624,7 +601,6 @@ describe('createBinaryReadiness', () => {
 
   it('operator is not charged one archive download per restart attempt', async () => {
     // Given a binary that can never be made to run (the documented wrong-arch
-    // payload) and a manager that retries forever.
     const exists = vi.fn(() => false)
     const runs = vi.fn(async () => false)
     const install = vi.fn(async () => undefined)
@@ -634,7 +610,6 @@ describe('createBinaryReadiness', () => {
       await expect(ensure()).rejects.toThrow()
     }
     // Then the platform archive is fetched at most MAX_BINARY_INSTALL_ATTEMPTS
-    // times instead of once per attempt.
     expect(install).toHaveBeenCalledTimes(MAX_BINARY_INSTALL_ATTEMPTS)
   })
 

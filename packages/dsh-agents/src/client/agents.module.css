@@ -1,19 +1,6 @@
-/**
- * Styles of the agents center-column page.
- *
- * Layout rules for the phone-first case this GUI is driven from (360px wide,
- * remote-web-ui): the page root and every column/grid child carry
- * `min-width: 0`, the scroll container hides horizontal overflow, the card
- * grids use `minmax(min(<ideal>, 100%), 1fr)` so a card never demands more
- * width than the column has, and every free-text surface wraps with
- * `overflow-wrap: anywhere` plus a line clamp. No rule here reads a class name
- * owned by another package.
- */
 
 .page {
-  /* The one inline inset the header row, the scrolling body and the page banner
-     share, so every panel and card grid inside them ends on the same edge. The
-     narrow-viewport rule below moves this single declaration. */
+  /* One inset keeps header, body and banner edges aligned. */
   --agents-inline-inset: 16px;
   display: flex;
   flex-direction: column;
@@ -30,8 +17,6 @@
 .header {
   display: flex;
   flex-wrap: wrap;
-  /* The title and the refresh control share one text baseline, so the control
-     belongs to the heading row instead of floating beside it. */
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
@@ -273,9 +258,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Three equal tracks, one per pinned field: every card spends the same column
-   on the same label, so the label row and the value row of neighbouring cards
-   share one line instead of redistributing per content length. */
+/* Equal tracks keep labels and values aligned across cards. */
 .meta {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -297,9 +280,6 @@
   color: var(--dsw-alias-label-tertiary, #6b7280);
 }
 
-/* One line per value: a long pin is clipped with an ellipsis inside its own
-   track instead of growing a second line, and MemberCard.tsx carries the whole
-   string in the node's title and accessible name, so the clip loses nothing. */
 .metaValue {
   margin: 0;
   min-inline-size: 0;
@@ -326,8 +306,6 @@
   overflow-wrap: anywhere;
 }
 
-/* One status line: a glyph plus a text label, always mounted with its own height
-   reserved, so a run that starts or settles never moves the actions below it. */
 .runStatus {
   display: flex;
   align-items: center;
@@ -344,9 +322,7 @@
   flex: 0 0 auto;
 }
 
-/* Pinned to the card bottom: the auto margin spends the free block space above
-   the row, so every card of a grid row puts its actions on one shared line no
-   matter how tall its fields turned out. */
+/* Push actions to the card bottom so cards in one grid row align them. */
 .memberActions {
   display: flex;
   flex-wrap: wrap;
@@ -473,8 +449,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A page-level banner sits between the header and the scrolling body, so it
-   carries the gutters the body applies to its own content. */
 .banner {
   margin: 0 var(--agents-inline-inset) 8px;
   max-inline-size: calc(100% - 2 * var(--agents-inline-inset));
@@ -494,13 +468,10 @@
   flex-direction: column;
   gap: 10px;
   min-inline-size: 0;
-  /* No cap here: each form states its own. A shared cap on this class would be
-     the single reason a wide panel ends in a narrow column, and a later class
-     could only argue with it, not remove it. */
+  /* Let each form declare its own width; a shared cap would constrain every form. */
   max-inline-size: none;
 }
 
-/* The member form is a single column of pickers and keeps the reading width. */
 .memberForm {
   max-inline-size: 560px;
 }
@@ -517,9 +488,6 @@
   color: var(--dsw-alias-label-secondary, #4b5563);
 }
 
-/* The statement under a picker that has nothing to offer beyond its inherit
-   choice: the same secondary label token and 12px step as the field label right
-   above it, so it reads as part of that one field and not as a new group. */
 .fieldHint {
   font-size: 12px;
   line-height: 1.4;
@@ -553,9 +521,6 @@
   gap: 8px;
 }
 
-/* The squad-run control: the page's primary action block. It takes the same
-   hairline, radius, surface and padding tokens as a member card, so it reads as
-   one block of the same page rather than as a second card family. */
 .panel {
   display: flex;
   flex-direction: column;
@@ -575,9 +540,7 @@
   color: var(--dsw-alias-label-secondary, #4b5563);
 }
 
-/* The read-only reading of a value that has no picker in this deployment: it
-   occupies the same two-line field box a select would, so a Host that starts
-   reporting presets does not move anything around it. */
+/* Match a select box so enabling presets does not shift the form. */
 .fieldValue {
   display: flex;
   align-items: center;
@@ -598,8 +561,7 @@
   min-inline-size: 0;
 }
 
-/* The run's own feedback: always mounted, one line tall, so the sections below
-   never jump when a run is refused or started. */
+/* Reserve one line so run state changes do not shift the sections below. */
 .feedback {
   margin: 0;
   min-block-size: 18px;
@@ -636,7 +598,6 @@
   list-style: none;
 }
 
-/* One session row of the live roster or the run history. */
 .row {
   flex: 1 1 auto;
   display: flex;
@@ -659,8 +620,7 @@
   min-inline-size: 0;
 }
 
-/* Names wrap instead of truncating: a teammate whose name is cut in half is a
-   person the operator cannot identify. */
+/* Wrap names so operators can identify every teammate. */
 .rowTitle {
   margin: 0;
   min-inline-size: 0;
@@ -681,8 +641,6 @@
   color: var(--dsw-alias-label-tertiary, #6b7280);
 }
 
-/* Status carries a colour slot AND a glyph AND its own text label; the colour
-   alone never has to mean anything. */
 .rowStatus {
   display: flex;
   align-items: center;
@@ -741,8 +699,6 @@
   color: var(--dsw-alias-state-error-primary, #b91c1c);
 }
 
-/* Destructive actions leave the reading order of the page alone: one hairline
-   separates them from the history, and they stay secondary. */
 .dangerZone {
   display: flex;
   flex-wrap: wrap;
@@ -754,8 +710,6 @@
 }
 
 @media (max-width: 420px) {
-  /* One override point: the inset shrinks here and every gutter above follows
-     it, so no panel keeps the wide value while its neighbour narrows. */
   .page {
     --agents-inline-inset: 12px;
   }
@@ -769,9 +723,6 @@
   }
 }
 
-/* Motion is one reversible background transition per action button; with the
-   reduced-motion preference set it is removed entirely, and nothing here moves
-   spatially, so no lifecycle is lost. */
 @media (prefers-reduced-motion: reduce) {
   .primary,
   .secondary,
@@ -780,9 +731,6 @@
   }
 }
 
-/* The squad form is the page's creation surface: two labelled groups of fields
-   beside a live card preview, single column below the two-column breakpoint so
-   a 360px phone reads the same fields in the same order. */
 .formWide {
   inline-size: 100%;
   max-inline-size: none;
@@ -808,8 +756,6 @@
   min-inline-size: 0;
 }
 
-/* A group reads as one block of the same page as a member card: the same
-   hairline, radius, surface and padding tokens. */
 .formGroup {
   display: flex;
   flex-direction: column;
@@ -837,8 +783,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The required marker rides the label, not the hint: the field states its own
-   obligation before the user reaches for the button. */
 .fieldRequired {
   margin-inline-start: 2px;
   color: var(--dsw-alias-state-error-primary, #b91c1c);
@@ -855,9 +799,6 @@
   gap: 8px;
 }
 
-/* A secondary-weight button at the text step of a hint row instead of the 44px
-   action bar: the description control belongs to its field, not to the form's
-   commit row. */
 .action {
   display: inline-flex;
   align-items: center;
@@ -885,7 +826,6 @@
   font-size: 12px;
 }
 
-/* The card the squad will become, filled from the fields beside it. */
 .formPreview {
   display: flex;
   flex-direction: column;

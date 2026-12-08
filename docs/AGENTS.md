@@ -9,11 +9,11 @@ pnpm docs:check（scripts/verify-docs.mjs）强制执行本文件的可机械检
 
 | 层 | 职责 | 不属于这里 |
 | --- | --- | --- |
-| 根 AGENTS.md | 每个会话都需要的全局规则（布局/命令/约定），每条 1-3 行并链接归属 | 故事、示例、任何从归属层重述的内容 |
+| 根 AGENTS.md | 每个会话必需的定位、按需索引表、高频命令与不可违背红线（每条 1-2 行并链接归属） | 故事、示例、专题细则与任何从归属层重述的内容 |
 | packages/AGENTS.md | 包级通用规则 | 根文件已有的全局规则 |
 | 各包 AGENTS.md | 该包特有规则 | 包级通用规则、全局规则 |
 | 各包 README | 包的用户契约：功能、安装、配置、安全模型、已知限制 | JSDoc 重述、构建内部细节 |
-| docs/ 长期文档 | 跨包流程与约定：architecture.md（架构总览）、plugins.md（新插件入桶）、i18n.md（双语契约）、development.md（开发流程）、telemetry.md（匿名遥测）、publish-prep.md（发布准备）、multi-agent-resources.md（多代理资源纪律） | 一次性任务记录（→ docs/archive/） |
+| docs/ 长期文档 | 跨包流程与约定：architecture.md（架构总览）、plugins.md（新插件入桶）、market-and-satellites.md（市场站与卫星仓）、git-and-runtime-ops.md（SDK pin / 服务保护 / Git 守卫 / 注释细则）、engineering-invariants.md（性能 / 安全 / 并发 / 资源上限 / PBT 工程规范）、i18n.md（双语契约）、development.md（开发与测试流程）、telemetry.md（匿名遥测）、publish-prep.md（发布准备）、multi-agent-resources.md（多代理资源纪律） | 一次性任务记录（-> docs/archive/） |
 | docs/release-notes/ | 每版冻结的发布说明（vX.Y.Z.md，中文默认 + English 折叠双语，发布管线直接采用，v0.2.6 起） | 未发布的草稿、其他时间戳快照 |
 | docs/archive/ | 任务交接、验证快照、一次性记录（冻结历史） | 当前行为描述 |
 
@@ -36,6 +36,17 @@ pnpm docs:check（scripts/verify-docs.mjs）强制执行本文件的可机械检
 - **语言切换行**：中文文件 H1 后立即 `[English](README.md) | 中文`；英文文件 H1 后 `English | [中文](README.zh.md)`。
 - **结构镜像**：标题层级与顺序、列表种类与条数、表格行列数、链接目标、代码块在两侧一一对应（见 docs/i18n.md）。
 - **门禁**：pnpm docs:check 校验三件套完整、hash 与当前内容一致、切换行存在、结构签名匹配。编辑任一侧不同步即变红。
+
+## 发布说明
+
+`docs/release-notes/vX.Y.Z.md` 是给用户读的版本摘要，不是提交清单或实现报告。
+
+- **固定分组**：新增功能、体验优化、问题修复、安全、移除、其他变更；空组省略。兼容性、升级前提和回退放在开头的引用块。
+- **一句一条**：每条只写一个用户能感知的结果，说明用户能做什么、看到什么，或不再遇到什么问题。
+- **删掉实现痕迹**：提交前缀、包名标签、文件路径、类名与函数名、构建产物、测试与文档同步记录不进入正文；只有用户必须操作的包名、命令和配置键保留。
+- **不写过程**：不写“不是 X 而是 Y”“先做 A 再做 B”，不列被否决的方案，不用单个汉字缩写或「落地」「钉死」「对齐」「栈」等行话。
+- **双语镜像**：中文为默认视图，English 折叠视图表达同一组事实，分组、顺序和条目数一一对应。
+- **版本冻结**：已发布版本默认不改写；用户明确要求时才重写，并单独确认是否同步 GitHub Release。
 
 ## 写作检查清单
 

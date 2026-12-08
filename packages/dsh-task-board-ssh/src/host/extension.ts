@@ -1,16 +1,5 @@
 /**
- * The SSH provider assembled as one task-board extension.
- *
- * Everything SSH-specific lives behind this factory: the board admits it through
- * the cordis `taskBoard` service, hands it the capability face, and never learns
- * what the provider does with it. The factory imports no board internals — only
- * the same-shape contract in `../core/contract.ts` — and it probes the two seams
- * a board revision may or may not serve (`launch.intercept` and the in-process
- * action seat) instead of assuming them, so a board that serves neither still
- * mounts this extension: its tools answer, its polls stop, and the reason is
- * logged rather than thrown at the board.
- *
- * @module dsh-task-board-ssh/host/extension
+ * The factory probes optional board seams so a board without them still mounts; tools answer, polling stops, and the reason is logged.
  */
 import { parseSshActionRequest, type SshActionReply } from '../core/action.ts'
 import {
@@ -34,75 +23,49 @@ import type { HostTimerFace } from './timers.ts'
 import { buildSshTools } from './tools.ts'
 import type { SshWorkspaceStrategyResolver } from './workspace-seam.ts'
 
-/** Extension id this provider registers under, and the key of its ledger payload. */
 export const SSH_EXTENSION_ID = 'ssh'
 
 /**
- * Actions this package handles on top of the frozen card protocol.
- *
- * The six card actions are the board's own vocabulary and are parsed by
- * `src/core/action.ts`. These three are host-half additions a settings card or a
- * log viewer drives: the log pager (a remote file read by offset, never a new
- * HTTP route) and the configuration read/write pair, whose write goes through the
- * extension's single write path and therefore through `ctx.settings.mutate`.
+ * Host actions add byte-offset log paging without an HTTP route and settings access.
  */
 export const SSH_HOST_ACTIONS = {
-  /** Read one page of a run's log by byte offset. */
   readLog: 'read-log',
-  /** Read the extension's effective settings. */
   setupStatus: 'setup-status',
-  /** Write the extension's settings through the one write path. */
   setupSave: 'setup-save',
 } as const
 
-/** Everything the extension needs from its mount. */
 export interface SshExtensionOptions {
-  /** The `dshSsh` forwarder every remote operation goes through. */
   ssh: DshSshService
-  /** Live configuration, read at use time. */
   settings: () => SshProviderSettings
-  /** The one configuration write path. */
   settingsWriter: SshSettingsWriter
-  /** Timer seat the poll cadence runs on. */
   timers: HostTimerFace
-  /** The board's in-process action seat, resolved per call so a late one is honoured. */
+  /**
+   * Resolve the optional action seat per call so a late board revision is honored.
+   */
   seat?: () => BoardActionSeat | undefined
-  /** Placement strategies, when this deployment serves any. */
   workspaces?: SshWorkspaceStrategyResolver
-  /** Resolve a local workspace id to the repository root a git run bundles. */
   localRepository?: (workspaceId: string) => string | undefined
-  /** Clock (ms epoch). */
   now?: () => number
-  /** Identifier source for request ids and run ids. */
   uuid?: () => string
-  /** Wait source of a blocking status call; a real timer when absent. */
   sleep?: (ms: number) => Promise<void>
-  /** Poll cadence, in milliseconds. */
   pollIntervalMs?: number
-  /** Ceiling for one remote command, in milliseconds. */
   commandTimeoutMs?: number
-  /** Where a refusal or a failed remote call is reported. */
   log?: (message: string, detail?: unknown) => void
-  /** Register a hook invoked whenever volatile settings change while mounted. */
   onSettingsHook?: (notify: (() => void) | undefined) => void
 }
 
-/** The message of anything thrown below. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Read one plain object off an untyped payload. */
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-/** Read one bounded non-negative integer option. */
 function optionalNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined
 }
 
-/** Read the log pager's options out of an action payload. */
 function readLogOptions(payload: Record<string, unknown>): { runId?: string; offset?: number; limit?: number } {
   const options: { runId?: string; offset?: number; limit?: number } = {}
   if (typeof payload.runId === 'string' && payload.runId !== '') options.runId = payload.runId
@@ -113,10 +76,8 @@ function readLogOptions(payload: Record<string, unknown>): { runId?: string; off
   return options
 }
 
-/** One validated settings patch, or the reason it was refused. */
 type SettingsPatchResult = { ok: true; patch: SshSettingsPatch } | { ok: false; error: string }
 
-/** Read one settings patch out of an action payload, refusing a malformed field. */
 function readSettingsPatch(payload: Record<string, unknown>): SettingsPatchResult {
   const patch: SshSettingsPatch = {}
   if (payload.enabled !== undefined) {
@@ -164,7 +125,6 @@ function readSettingsPatch(payload: Record<string, unknown>): SettingsPatchResul
   return { ok: true, patch }
 }
 
-/** Route one action to the engine and the settings writer. */
 async function routeAction(
   request: TaskBoardExtensionActionRequest,
   engine: SshRunEngine | undefined,
@@ -227,8 +187,6 @@ async function routeAction(
       reply = engine.setTarget(action.taskId, action.target)
       break
     default:
-      // The detail view names the run (and optional byte offset for paging past
-      // one window) whose log it wants, so a settled run can be read in full.
       reply = await engine.refresh(action.taskId, action.runId, action.offset)
       break
   }
@@ -243,11 +201,6 @@ async function routeAction(
   return answer
 }
 
-/**
- * Build the SSH provider extension.
- * @param options - the mount's faces, settings and clock.
- * @returns the extension the board registers.
- */
 export function createSshExtension(options: SshExtensionOptions): TaskBoardExtension {
   let engine: SshRunEngine | undefined
   const toolDisposers: Array<() => void> = []
@@ -283,7 +236,7 @@ export function createSshExtension(options: SshExtensionOptions): TaskBoardExten
         try {
           toolDisposers.push(host.registerTool(tool))
         } catch (error) {
-          // A missing tool registry costs the three tools, not the provider.
+          // A missing tool registry removes the tools without unmounting the provider.
           log(`the tool ${tool.name} could not register`, error)
         }
       }
@@ -296,7 +249,7 @@ export function createSshExtension(options: SshExtensionOptions): TaskBoardExten
     stop(): void {
       options.onSettingsHook?.(undefined)
       for (const dispose of toolDisposers.splice(0)) {
-        try { dispose() } catch { /* best-effort */ }
+        try { dispose() } catch {  }
       }
       engine?.stop()
       engine = undefined

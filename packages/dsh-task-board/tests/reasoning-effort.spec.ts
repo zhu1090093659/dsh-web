@@ -1,14 +1,3 @@
-/**
- * Task-card reasoning effort: the whole Host/ledger chain for one optional
- * field.
- *
- * The card stores an effort id, the strict same-origin gate refuses anything
- * that is not a string, the ledger keeps the value across a restart, a subtask
- * runs at its ancestor's effort while it pins none of its own, and the launch
- * decision sends an effort ONLY for the exact model route whose adapter
- * declares it. This file drives the real ledger (temporary directory) and the
- * strict action gate, so every case asserts the state a user can observe.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +13,6 @@ const NOW = 1_700_000_000_000
 
 const roots: string[] = []
 
-/** One scratch ledger directory, removed after the case. */
 function scratch(): string {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-task-board-effort-'))
   roots.push(dir)
@@ -35,14 +23,12 @@ afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-/** Monotonic request ids: the ledger deduplicates by request id, so each call needs its own. */
 let requestSeq = 0
 function nextRequestId(kind: string): string {
   requestSeq += 1
   return kind + '-' + String(requestSeq)
 }
 
-/** Create one card through the strict gate, exactly as the browser does. */
 function createCard(ledger: HostTaskLedger, id: string, input: Record<string, unknown> = {}): LedgerState {
   const parsed = parseActionEnvelope({
     requestId: nextRequestId('create'),
@@ -52,28 +38,24 @@ function createCard(ledger: HostTaskLedger, id: string, input: Record<string, un
   return ledger.applyRequest(parsed.requestId, parsed.action).state
 }
 
-/** Apply one update through the strict gate; undefined when the gate refused it. */
 function updateCard(ledger: HostTaskLedger, taskId: string, patch: Record<string, unknown>): LedgerState | undefined {
   const parsed = parseActionEnvelope({ requestId: nextRequestId('update'), action: { kind: 'update', taskId, patch } })
   if (parsed === undefined) return undefined
   return ledger.applyRequest(parsed.requestId, parsed.action).state
 }
 
-/** Run one card through the ledger, returning the executions it opened. */
 function runCard(ledger: HostTaskLedger, taskId: string): readonly OpenedRun[] {
   const parsed = parseActionEnvelope({ requestId: nextRequestId('run'), action: { kind: 'run', taskId } })
   if (parsed === undefined) throw new Error('the run action was refused by the gate')
   return ledger.applyRequest(parsed.requestId, parsed.action).runs ?? []
 }
 
-/** Link one card under a parent through the strict gate, exactly as the browser does. */
 function linkCard(ledger: HostTaskLedger, taskId: string, parentId: string): LedgerState {
   const parsed = parseActionEnvelope({ requestId: nextRequestId('link'), action: { kind: 'set-parent', taskId, parentId } })
   if (parsed === undefined) throw new Error('the set-parent action was refused by the gate')
   return ledger.applyRequest(parsed.requestId, parsed.action).state
 }
 
-/** The one card with `id` in the given ledger state. */
 function cardOf(state: LedgerState, id: string): TaskRecord {
   const task = state.tasks.find(candidate => candidate.id === id)
   if (task === undefined) throw new Error('no card ' + id)
@@ -101,10 +83,10 @@ describe('task card reasoning effort', () => {
     createCard(ledger, 'task-effort', { reasoningEffort: 'high' })
 
     // When the user switches the effort, then clears it with the wire's clearing value
+    // When the user switches the effort, then clears it with the wire's clearing value
     const switched = updateCard(ledger, 'task-effort', { reasoningEffort: 'low' })
     const cleared = updateCard(ledger, 'task-effort', { reasoningEffort: '' })
 
-    // Then each edit is stored, and the cleared card pins nothing at all
     expect(switched === undefined ? undefined : cardOf(switched, 'task-effort').reasoningEffort).toBe('low')
     expect(cleared === undefined ? undefined : cardOf(cleared, 'task-effort').reasoningEffort).toBeUndefined()
     expect('reasoningEffort' in cardOf(cleared as LedgerState, 'task-effort')).toBe(true)
@@ -151,13 +133,11 @@ describe('task card reasoning effort', () => {
     expect(inherited.map(run => [run.task.id, run.task.reasoningEffort])).toEqual([['task-child', 'high']])
     expect(own.map(run => [run.task.id, run.task.reasoningEffort])).toEqual([['task-own', 'low']])
 
-    // And a card that stores no value of its own still runs at the ancestor one
     const state = ledger.state()
     const bare: TaskRecord = { ...cardOf(state, 'task-child'), reasoningEffort: undefined }
     const resolved = resolveExecutionTargets(bare, state.tasks.map(task => task.id === 'task-child' ? bare : task))
     expect(resolved.reasoningEffort).toBe('high')
 
-    // And clearing a subtask's own effort returns it to that same inheritance
     const cleared = updateCard(ledger, 'task-cleared', { reasoningEffort: '' })
     expect(cleared === undefined ? undefined : cardOf(cleared, 'task-cleared').reasoningEffort).toBeUndefined()
     expect(runCard(ledger, 'task-cleared').map(run => run.task.reasoningEffort)).toEqual(['high'])
@@ -180,7 +160,6 @@ describe('task card reasoning effort', () => {
     expect(cardOf(state, 'task-other-model').model).toBe('acme/b')
     expect(cardOf(state, 'task-other-model').reasoningEffort).toBeUndefined()
 
-    // ...while a subtask that picked nothing still copies the model and its level
     expect(cardOf(state, 'task-untouched').model).toBe('acme/a')
     expect(cardOf(state, 'task-untouched').reasoningEffort).toBe('high')
   })
@@ -195,7 +174,6 @@ describe('task card reasoning effort', () => {
     const [run] = runCard(ledger, 'task-child')
 
     // Then the run keeps its own model and sends no effort at all: the ancestor
-    // level was chosen for the ancestor model and cannot cross the model pin
     expect(run?.task.model).toBe('acme/b')
     expect(run?.task.reasoningEffort).toBeUndefined()
   })
@@ -239,7 +217,6 @@ describe('task card reasoning effort', () => {
     const [run] = runCard(ledger, 'task-child')
 
     // Then the card keeps its (copied) model pin and the launch sends no level:
-    // the cleared card must not silently run at the ancestor's high
     expect(cardOf(ledger.state(), 'task-child').model).toBe('acme/a')
     expect(cardOf(ledger.state(), 'task-child').reasoningEffort).toBeUndefined()
     expect(run?.task.model).toBe('acme/a')
@@ -262,7 +239,6 @@ describe('task card reasoning effort', () => {
     expect(pinned?.task.model).toBe('acme/b')
     expect(pinned?.task.reasoningEffort).toBeUndefined()
 
-    // ...and the bare card follows the parent model and level
     const [bare] = runCard(ledger, 'task-free-bare')
     expect(bare?.task.model).toBe('acme/a')
     expect(bare?.task.reasoningEffort).toBe('high')
@@ -279,14 +255,12 @@ describe('task card reasoning effort', () => {
     const state = ledger.applyRequest(parsed.requestId, parsed.action).state
 
     // Then the imported card still carries BOTH values of the pair: the level
-    // means nothing without the model it was chosen for
     expect(cardOf(state, 'task-export').model).toBe('acme/a')
     expect(cardOf(state, 'task-export').reasoningEffort).toBe('high')
   })
 })
 
 describe('reasoning effort resolution for one execution route', () => {
-  /** One catalog declaring a reasoner with two efforts and a plain chat model. */
   const catalog: ModelCatalogView = {
     default: { provider: 'deepseek', model: 'deepseek-chat' },
     groups: [{

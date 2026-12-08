@@ -1,16 +1,3 @@
-/**
- * Real cordis contexts for the extension's wiring tests.
- *
- * The provider wiring hangs off the board's `taskBoard` service, and the bug
- * these helpers exist to catch is a REGISTRY race: the Host and the aggregate
- * both load the board's row and this one in an order this package does not own,
- * so the service may be published after this extension's own apply. A
- * hand-written context double can only prove what the double was told, so these
- * helpers build a real `@deepseek-ai/cordis` root and drive the real
- * `provide` / `inject` / fiber lifecycle.
- *
- * @module tests/support/cordis-harness
- */
 import { Context } from '@deepseek-ai/cordis'
 import type {
   TaskBoardClientFace,
@@ -18,25 +5,11 @@ import type {
   TaskBoardVisibilityPredicate,
 } from '../../src/core/contract.ts'
 
-/**
- * Let cordis's fiber transitions settle.
- *
- * Nothing about a plugin load is synchronous: `Fiber._reload` awaits
- * `Promise.resolve()` before the callback runs, and an injected scope mounts
- * and unloads through the same path. The default turn count covers a load, an
- * unload and the nested awaits inside them.
- * @param turns - microtask turns to yield.
- */
+/** Yield enough microtasks for cordis fiber loads, unloads, and nested awaits to settle. */
 export async function settle(turns = 16): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()
 }
 
-/**
- * Mount one plugin apply in its own fiber, the way the Host mounts a row.
- * @param root - the real context to mount under.
- * @param mount - the apply, handed the fiber's own context.
- * @returns a handle that unloads the mount.
- */
 export async function mountPlugin(
   root: Context,
   mount: (ctx: Context) => void,
@@ -57,23 +30,14 @@ export async function mountPlugin(
   }
 }
 
-/** A board client face that records the predicates and mirror pushes. */
 export interface RecordingClientFace {
   face: TaskBoardClientFace
-  /** Visibility predicates currently registered. */
   visibility: TaskBoardVisibilityPredicate[]
-  /** Whether the board's own master switch reports on. */
   isEnabled(): boolean
-  /** Apply the board's own master switch and push a mirror update. */
   setEnabled(next: boolean): void
-  /** Publish this extension's summary and push a mirror update. */
   publish(summary: Record<string, unknown>): void
 }
 
-/**
- * Build a recording board client face.
- * @returns the face and what it observed.
- */
 export function recordingClientFace(): RecordingClientFace {
   const visibility: TaskBoardVisibilityPredicate[] = []
   const listeners = new Set<(mirror: TaskBoardClientMirror) => void>()
@@ -106,17 +70,11 @@ export function recordingClientFace(): RecordingClientFace {
   }
 }
 
-/** A slot registry that records what a viewer registers. */
 export interface RecordingSlots {
   service: { register(options: Record<string, unknown>, component: unknown): () => void }
-  /** Seat registrations currently held. */
   seats: Array<Record<string, unknown>>
 }
 
-/**
- * Build a recording slot registry.
- * @returns the service and the seats it holds.
- */
 export function recordingSlots(): RecordingSlots {
   const seats: Array<Record<string, unknown>> = []
   return {

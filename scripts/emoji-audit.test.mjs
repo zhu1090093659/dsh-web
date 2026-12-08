@@ -7,7 +7,6 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { auditTree, decodeText, isEmojiCodePoint, isSkippedPath, scanText } from './emoji-audit.mjs'
 
-/** Built from its code point so this specification file stays pictograph-free. */
 const WARNING = String.fromCodePoint(0x26a0)
 
 describe('isEmojiCodePoint', () => {

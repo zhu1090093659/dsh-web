@@ -1,31 +1,19 @@
 /**
- * What an agent asks about a remote run before and while it runs: whether the
- * target can work at all (preflight), what the log says without its noise
- * (filtered log query), and what the agent did last (activity).
- *
- * Every command here is read-only and composed through `shellQuote`; none of it
- * touches the launcher script, so the remote side of a run is unchanged.
- *
- * @module dsh-task-board-ssh/host/inspect
+ * Preflight, filtered-log and activity commands are read-only and shell-quoted.
  */
 import { shellQuote } from '../core/shell.ts'
 import type { SshAgentTarget, SshTarget } from '../core/target.ts'
 
-/** Stable refusal codes a target check or a run can answer with. */
 export const SSH_PREFLIGHT_CODES = ['host-unreachable', 'agent-missing', 'path-missing', 'permission-required'] as const
 
-/** One stable preflight code. */
 export type SshPreflightCode = (typeof SSH_PREFLIGHT_CODES)[number]
 
-/** A target check that failed, in words the caller can act on. */
 export interface SshPreflightFailure {
   code: SshPreflightCode
   message: string
-  /** The next step, one sentence. */
   hint: string
 }
 
-/** Program a built-in agent kind starts on the host, or undefined when it is configured. */
 export function agentProgram(agent: SshAgentTarget, override?: string): string | undefined {
   if (override !== undefined) return override
   switch (agent.kind) {
@@ -33,7 +21,7 @@ export function agentProgram(agent: SshAgentTarget, override?: string): string |
     case 'claude': return 'claude'
     case 'codex': return 'codex'
     default: {
-      // A custom template starts with the program; a placeholder-led one has none to probe.
+      // A placeholder-led custom template has no program to probe.
       const first = agent.command?.trim().split(/\s+/)[0]
       return first === undefined || first === '' || first.includes('{') || first.includes('$') ? undefined : first
     }
@@ -41,8 +29,7 @@ export function agentProgram(agent: SshAgentTarget, override?: string): string |
 }
 
 /**
- * The single remote command one preflight runs: it always exits zero and prints
- * one `key=value` per fact, so a failed channel is told apart from a failed check.
+ * The command exits zero and prints key=value facts so transport and check failures stay distinct.
  */
 export function preflightCommand(target: SshTarget, program: string | undefined): string {
   const parts = ['echo reach=ok']
@@ -56,13 +43,6 @@ export function preflightCommand(target: SshTarget, program: string | undefined)
   return parts.join('; ')
 }
 
-/**
- * Read one preflight answer.
- * @param target - the checked target.
- * @param program - the probed program, if any.
- * @param result - what `exec` returned.
- * @returns the first failed check, or undefined when the target can work.
- */
 export function readPreflight(
   target: SshTarget,
   program: string | undefined,
@@ -107,21 +87,22 @@ export function readPreflight(
   return undefined
 }
 
-// --- filtered log ---------------------------------------------------------------
 
-/** Longest line a filtered log returns, in bytes; longer ones are cut and marked. */
+/**
+ * Maximum filtered line length in bytes; longer lines are cut and marked.
+ */
 export const LOG_LINE_MAX_BYTES = 2_000
 
-/** Default and ceiling of one log reply, in bytes. */
+/**
+ * Default and maximum log reply size in bytes.
+ */
 export const LOG_REPLY_DEFAULT_BYTES = 64 * 1024
 
-/** Lines `tail` returns when the caller names neither `tail` nor `since`. */
 export const LOG_TAIL_DEFAULT_LINES = 40
 
 /**
- * awk program that drops what an agent never needs from a stream-json log:
- * every `system` event except `init` (thinking_tokens, hooks, status), rate
- * limit notices and partial stream deltas. It also cuts overlong lines.
+ * The awk filter drops stream-json system noise, rate-limit notices and partial
+ * deltas, and cuts overlong lines.
  */
 const NOISE_FILTER = [
   `/^\\{"type":"(stream_event|rate_limit_event)"/ {next}`,
@@ -130,33 +111,27 @@ const NOISE_FILTER = [
   `{ if (length($0) > ${String(LOG_LINE_MAX_BYTES)}) $0 = substr($0, 1, ${String(LOG_LINE_MAX_BYTES)}) " ...[line cut]"; print }`,
 ].join(' ')
 
-/** What one log query asks for. */
 export interface SshLogQuery {
-  /** Absolute path of the run's stdout log. */
   file: string
-  /** Last N filtered lines (default 40). Ignored when `since` is given. */
+  /**
+   * Last N filtered lines; ignored when `since` is provided.
+   */
   tail?: number
-  /** First filtered line to return, 1-based: the `nextSince` of an earlier reply. */
+  /**
+   * First filtered line to return, 1-based; use the previous reply's `nextSince`.
+   */
   since?: number
-  /** Skip the filter and read raw lines. */
   raw?: boolean
-  /** Cap on the reply text, in bytes. */
   maxBytes?: number
-  /** Count only: no text. */
   statsOnly?: boolean
 }
 
-/** Counts of one log, before any text is cost. */
 export interface SshLogStats {
-  /** Size of the raw log on the host. */
   rawBytes: number
-  /** Lines the filter keeps. */
   lines: number
-  /** Bytes the kept lines take. */
   bytes: number
 }
 
-/** The command that answers one log query, text after a `stats` line. */
 export function logCommand(query: SshLogQuery): string {
   const file = shellQuote(query.file)
   const filter = query.raw === true ? 'cat' : `LC_ALL=C awk ${shellQuote(NOISE_FILTER)}`
@@ -169,23 +144,13 @@ export function logCommand(query: SshLogQuery): string {
   return `if [ ! -f ${file} ]; then echo "stats none"; exit 0; fi; printf 'stats %s ' "$(wc -c < ${file} | tr -d ' ')"; ${filter} ${file} | ${count}; echo${body}`
 }
 
-/** One answered log query. */
 export interface SshLogAnswer {
   stats: SshLogStats | undefined
-  /** Filtered text, complete lines only, within the cap. */
   text: string
-  /** Filtered lines in `text`. */
   lines: number
-  /** Whether lines remain after `text`. */
   more: boolean
 }
 
-/**
- * Parse the answer of {@link logCommand}.
- * @param stdout - what the command printed.
- * @param query - the query it answered.
- * @returns stats and the complete lines that fit the cap.
- */
 export function readLogAnswer(stdout: string, query: SshLogQuery): SshLogAnswer {
   const newline = stdout.indexOf('\n')
   const head = newline === -1 ? stdout : stdout.slice(0, newline)
@@ -208,24 +173,17 @@ export function readLogAnswer(stdout: string, query: SshLogQuery): SshLogAnswer 
   return { stats, text, lines, more }
 }
 
-/** First filtered line number a tail of `tail` lines starts at, given the totals. */
 export function tailStart(stats: SshLogStats, tail: number): number {
   return Math.max(1, stats.lines - Math.max(1, tail) + 1)
 }
 
-// --- last activity --------------------------------------------------------------
 
-/** The agent's last visible action: a tool call or a message. */
 export interface SshActivity {
-  /** `tool_use`, `assistant` or `result`. */
   kind: string
-  /** Tool name for a tool call. */
   name?: string
-  /** One line of what it was given or said. */
   detail: string
 }
 
-/** One short line out of a tool input. */
 function inputLine(input: unknown): string {
   if (typeof input !== 'object' || input === null) return ''
   const row = input as Record<string, unknown>
@@ -236,11 +194,6 @@ function inputLine(input: unknown): string {
   return JSON.stringify(row).slice(0, 160)
 }
 
-/**
- * The last tool call (or message) in a stretch of stream-json lines.
- * @param text - filtered log lines, oldest first.
- * @returns the last action, or undefined when none parses.
- */
 export function lastActivity(text: string): SshActivity | undefined {
   const lines = text.split('\n').filter(line => line.trim() !== '')
   for (let index = lines.length - 1; index >= 0; index -= 1) {

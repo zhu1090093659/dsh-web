@@ -1,4 +1,3 @@
-/** Host config keeps authenticated proxy access opt-in and secret values in the environment. */
 
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_PROXY_TOKEN_ENV, resolveProxyAccess } from '../src/index.ts'

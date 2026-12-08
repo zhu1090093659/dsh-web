@@ -1,10 +1,3 @@
-/**
- * The automatic-maintenance settings panel inside the session-archive
- * section: independent auto-archive / auto-delete switches with day
- * thresholds (validated locally before save), candidate previews, manual
- * run-now buttons, and the persisted last-run/next-check status.
- * @module @linxin666/dsh-session-archive/client/AutoSettings
- */
 
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -21,7 +14,6 @@ import { formatBytes, formatTime } from './dialogs.tsx'
 import { t } from './locales.ts'
 import styles from './archive.module.css'
 
-/** One validated day-threshold input; invalid values are never saved. */
 function DaysInput(props: {
   value: number | undefined
   min: number
@@ -44,8 +36,6 @@ function DaysInput(props: {
         max={props.max}
         onChange={(event) => { setText(event.target.value) }}
         onBlur={() => {
-          // Save only valid integers; an invalid or out-of-range value stays
-          // in the field with its error message and is never saved.
           if (effective === '') {
             setText(null)
             return
@@ -69,12 +59,6 @@ export function AutoSettingsPanel(props: {
   controller: ArchiveController
   auto?: AutoStateView
 }): ReactNode {
-  // Subscribe: the shared form replaces its snapshot after each accepted write;
-  // without this subscription the controlled checkboxes never re-render and
-  // appear stuck. The form's subscribe/getSnapshot are prototype methods of the
-  // official ConfigForm controller, and useSyncExternalStore invokes both as
-  // bare functions — they must be bound to the form first or `this.store` reads
-  // undefined and the slot crashes.
   const settings = props.settings
   const subscribe = useMemo(() => settings.subscribe.bind(settings), [settings])
   const getSnapshot = useMemo(() => settings.getSnapshot.bind(settings), [settings])
@@ -85,10 +69,6 @@ export function AutoSettingsPanel(props: {
   const autoPreviewLoading = ui.autoPreviewLoading
   const cycleRunning = props.auto?.cycleRunning === true
 
-  // The form answers every write with whether the Host accepted it: `false`
-  // covers a refusal and a skipped write, and a rejected transport throws. Both
-  // are a failed save, so the note stays visible until a write lands — a
-  // refused setting must never look saved.
   const [saveFailed, setSaveFailed] = useState(false)
   const write = (field: keyof SessionArchiveConfig, value: unknown): void => {
     void props.settings.set(field, value).then(

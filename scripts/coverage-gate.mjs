@@ -86,7 +86,6 @@ export const METRICS = ['lines', 'statements', 'functions', 'branches']
  */
 const EPSILON = 0.5
 
-/** Plugin packages that run vitest, sorted by directory name. */
 export function discoverPackages(readManifest, listDirs) {
   const packages = []
   const base = join(ROOT, 'packages')
@@ -106,7 +105,6 @@ export function discoverPackages(readManifest, listDirs) {
   return packages.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** Package directories under a base directory. */
 export function listPackageDirs(base) {
   try {
     return readdirSync(base, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
@@ -187,7 +185,6 @@ export function coverageArgs(outDir, excludes = []) {
   ]
 }
 
-/** Hard ceiling on the output captured from one package run. */
 const MAX_OUTPUT_BYTES = 128 * 1024 * 1024
 
 /**
@@ -224,12 +221,15 @@ export function coverPackage(pkg) {
   const outDir = join(tmpdir(), 'dsh-coverage', pkg.name)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
-  const bin = join(pkg.dir, 'node_modules', '.bin', 'vitest')
-  if (!existsSync(bin)) return Promise.resolve({ ok: false, error: 'vitest is not installed in ' + pkg.rel })
+  const vitestEntry = join(pkg.dir, 'node_modules', 'vitest', 'vitest.mjs')
+  const bin = join(pkg.dir, 'node_modules', '.bin', process.platform === 'win32' ? 'vitest.cmd' : 'vitest')
+  const useNodeEntry = existsSync(vitestEntry)
+  if (!useNodeEntry && !existsSync(bin)) return Promise.resolve({ ok: false, error: 'vitest is not installed in ' + pkg.rel })
+  const args = coverageArgs(outDir, sharedCopyExcludes(pkg.name))
   return new Promise((resolve) => {
-    const child = spawn(bin, coverageArgs(outDir, sharedCopyExcludes(pkg.name)), { cwd: pkg.dir, stdio: ['ignore', 'pipe', 'pipe'] })
-    // The two streams stay separate so the captured text is stdout followed by
-    // stderr, byte for byte what the previous spawnSync call produced; merging
+    const child = useNodeEntry
+      ? spawn(process.execPath, [vitestEntry, ...args], { cwd: pkg.dir, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(bin, args, { cwd: pkg.dir, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
     // them in arrival order would reorder a failure's evidence.
     const stdout = []
     const stderr = []
@@ -362,7 +362,6 @@ export function compare(baseline, measured) {
   return { regressions, improvements, missing }
 }
 
-/** Weighted repository total across the packages that were measured. */
 export function aggregate(measured, totals) {
   const sums = {}
   for (const metric of METRICS) sums[metric] = { covered: 0, total: 0 }

@@ -1,18 +1,7 @@
 /**
- * Minimal `~/.ssh/config` reader for the one-shot host import: Host blocks with
- * `Include` expansion and explicit skip reasons. Values stay raw strings; the
- * store maps them onto a HostPayload.
- *
- * Deliberate simplifications (documented in the package README):
- *   - `Match` blocks are skipped — their options are conditional and must never
- *     merge into the Host block above them.
- *   - A multi-pattern `Host a b` line only exposes its first pattern.
- *   - Include pathnames accept `~`, globs, and several whitespace-separated
- *     pathnames, but not environment variables, `%` tokens, or quoting.
- *   - Relative Include pathnames resolve against the directory of the config
- *     file the import started from (OpenSSH: `~/.ssh` for a user config).
- *   - A file that already contributed lines is never read twice, which doubles
- *     as the Include cycle guard.
+ * Minimal importer: expand Include, skip Match, use the first Host pattern,
+ * support `~` and segment globs, resolve relative includes against the root
+ * config directory, and never read one file twice.
  */
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
@@ -20,43 +9,40 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { ImportSkipBlock } from './protocol.ts'
 
-/** One parsed Host block. */
+
 export interface SshBlock {
-  /** Raw Host line value (may hold several whitespace-separated patterns). */
+  /** Raw Host line value, which may contain several patterns. */
   pattern: string
-  /** Lowercased option key/value pairs; the last occurrence of a key wins. */
+  /** Lowercased option pairs; the last occurrence of a key wins. */
   props: Record<string, string>
 }
 
-/** One config file read, with every Include expanded in place. */
+
 export interface SshConfigRead {
   blocks: SshBlock[]
   skipped: ImportSkipBlock[]
 }
 
-/** Include recursion guard: a cycle or a runaway chain stops here. */
+/** Bound Include recursion so cycles and runaway chains stop. */
 const MAX_INCLUDE_DEPTH = 16
 
-/** The only line shape ssh_config knows: `Keyword value...` (case-insensitive). */
+
 const LINE_RE = /^([A-Za-z0-9_-]+)\s+(.+)$/
 
-/** Expand a leading `~` the way OpenSSH does for user configuration files. */
+
 function expandTilde(path: string): string {
   if (path === '~') return homedir()
   if (path.startsWith('~/')) return join(homedir(), path.slice(2))
   return path
 }
 
-/** Turn one glob segment into a matcher (`*` and `?` only). */
+
 function segmentMatcher(segment: string): RegExp {
   const escaped = segment.replace(/[.+^${}()|[\]\\]/g, '\\$&')
   return new RegExp('^' + escaped.replace(/\*/g, '.*').replace(/\?/g, '.') + '$')
 }
 
-/**
- * Expand a segment list against the filesystem. Wildcards match whole segments
- * only; matches are sorted so a glob import stays deterministic.
- */
+/** Match whole path segments and sort results so glob imports stay deterministic. */
 function globSegments(prefix: string, segments: string[]): string[] {
   const [head, ...rest] = segments
   if (head === undefined) return [prefix]
@@ -71,7 +57,7 @@ function globSegments(prefix: string, segments: string[]): string[] {
   return names.filter(name => matcher.test(name)).sort().flatMap(name => globSegments(join(prefix, name), rest))
 }
 
-/** Resolve one Include pathname into the existing regular files it names. */
+/** Resolve one Include pathname to the existing regular files it names. */
 function resolveInclude(spec: string, baseDir: string): string[] {
   const expanded = expandTilde(spec)
   const full = isAbsolute(expanded) ? expanded : join(baseDir, expanded)
@@ -88,7 +74,7 @@ function resolveInclude(spec: string, baseDir: string): string[] {
   })
 }
 
-/** Read one file into lines, splicing every `Include` in place. */
+
 function readLines(file: string, baseDir: string, visited: Set<string>, depth: number): string[] {
   if (depth > MAX_INCLUDE_DEPTH) return []
   let key: string
@@ -121,10 +107,10 @@ function readLines(file: string, baseDir: string, visited: Set<string>, depth: n
   return out
 }
 
-/**
- * Parse one ssh_config file (Include expanded) into Host blocks plus the
- * `Match` blocks that were deliberately skipped.
- */
+
+
+
+
 export function readSshConfigBlocks(configPath: string): SshConfigRead {
   const blocks: SshBlock[] = []
   const skipped: ImportSkipBlock[] = []
@@ -141,8 +127,7 @@ export function readSshConfigBlocks(configPath: string): SshConfigRead {
       continue
     }
     if (key === 'match') {
-      // Everything below a Match line is conditional; attributing it to the
-      // Host block above would import a wrong HostName / ProxyCommand.
+      // Match options are conditional and must never merge into the preceding Host block.
       skipped.push({ name: 'Match ' + value, reason: 'match' })
       current = undefined
       continue

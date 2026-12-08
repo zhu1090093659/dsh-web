@@ -1,15 +1,4 @@
-/**
- * GitHub provider surfaces: the sections rendered into the board's child
- * seats, plus the summary block the extension's own settings card mounts.
- *
- * These components are the provider's browser half: they receive the board's
- * seat owner props ({ task, dispatch }) and talk back only through `dispatch`,
- * never through a board internal or an HTTP surface of their own. The
- * repository/credential summary arrives through the board mirror (see
- * ./summary.ts) rather than through a seat.
- *
- * @module dsh-task-board-github/client/github/sections
- */
+/** Provider seats receive only owner props and communicate through the board dispatch channel. */
 import { useState } from 'react'
 import {
   type TaskBoardDetailSectionProps,
@@ -23,7 +12,6 @@ import type { GitHubSummary } from './summary.ts'
 import { GitHubPromptPanel } from './prompt-panel.tsx'
 import css from '../github.module.css'
 
-/** Report a dispatch failure the way the action channel phrased it. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -178,7 +166,6 @@ function LinkPrModal({ dispatch, task, onClose }: {
   )
 }
 
-/** The repository/credential summary block the extension's settings card renders. */
 export function GitHubSummaryBlock({ summary }: { summary: GitHubSummary | undefined }) {
   if (summary === undefined) {
     return <p className={css.detailMeta} style={{ margin: '4px 0' }}>{t('summary.notRunning')}</p>
@@ -213,7 +200,6 @@ export function GitHubSummaryBlock({ summary }: { summary: GitHubSummary | undef
   )
 }
 
-/** The task-detail seat: the issue, its labels and its pull request. */
 export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionProps) {
   const metadata = readTaskGitHubMetadata(task)
   const [refreshing, setRefreshing] = useState(false)
@@ -242,16 +228,24 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
         <p className={css.formError}>{t('detail.deactivated')}</p>
       )}
       <div className={css.detailText} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        <a
-          href={metadata.issueUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={css.linkButton}
-          data-dsh-part="github-link"
-          title={metadata.issueUrl}
-        >
-          {metadata.owner}/{metadata.repository} #{metadata.issueNumber}
-        </a>
+        {(() => {
+          const issueHref = safeIssueHref(metadata.issueUrl)
+          const label = `${metadata.owner}/${metadata.repository} #${metadata.issueNumber}`
+          return issueHref !== undefined ? (
+            <a
+              href={issueHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={css.linkButton}
+              data-dsh-part="github-link"
+              title={issueHref}
+            >
+              {label}
+            </a>
+          ) : (
+            <span className={css.linkButton} data-dsh-part="github-link">{label}</span>
+          )
+        })()}
         <span className={css.statusBadge} data-status={metadata.remoteState === 'closed' ? 'done' : 'todo'}>
           {t(`detail.state.${metadata.remoteState ?? 'open'}` as TaskBoardGithubKey)}
         </span>
@@ -270,9 +264,17 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
       {metadata.pullRequest !== undefined && (
         <div className={css.detailText} data-dsh-part="github-pr" style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span>{t('detail.pr')}:</span>
-          <a href={metadata.pullRequest.url} target="_blank" rel="noopener noreferrer" className={css.linkButton} title={metadata.pullRequest.url}>
-            {t('detail.prNumber', { number: String(metadata.pullRequest.number) })}
-          </a>
+          {(() => {
+            const prHref = safeIssueHref(metadata.pullRequest.url)
+            const prLabel = t('detail.prNumber', { number: String(metadata.pullRequest.number) })
+            return prHref !== undefined ? (
+              <a href={prHref} target="_blank" rel="noopener noreferrer" className={css.linkButton} title={prHref}>
+                {prLabel}
+              </a>
+            ) : (
+              <span className={css.linkButton}>{prLabel}</span>
+            )
+          })()}
           <span className={css.statusBadge} data-status={metadata.pullRequest.state === 'merged' ? 'done' : metadata.pullRequest.state === 'closed' ? 'failed' : 'running'}>
             {t(`detail.prState.${metadata.pullRequest.state}` as TaskBoardGithubKey)}
           </span>
@@ -324,7 +326,7 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
   )
 }
 
-/** Only an http(s) issue URL becomes a link; anything else stays plain text. */
+// Only http(s) issue URLs become links; other schemes remain plain text.
 function safeIssueHref(value: string): string | undefined {
   try {
     const url = new URL(value)
@@ -334,12 +336,6 @@ function safeIssueHref(value: string): string | undefined {
   }
 }
 
-/**
- * The card-decoration seat: a compact issue reference on linked cards. It
- * renders as an inline chip in the card's meta row and links to the issue in a
- * new tab; the board ignores clicks that land on a link, so following the
- * issue never also opens the task detail.
- */
 export function GitHubCardDecoration({ task }: { task: TaskRecord }) {
   const metadata = readTaskGitHubMetadata(task)
   if (metadata === undefined) return null

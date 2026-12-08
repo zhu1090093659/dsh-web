@@ -1,10 +1,3 @@
-/**
- * The squads channel: the dsh-agents squad domain behind one capability, the five
- * commands a phone reads and drives it with, and the two ways a Host reaches that
- * domain — the plugin's own loopback routes, and its ledger read-only when no
- * route can be reached.
- * @module tests/squads
- */
 
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -17,10 +10,8 @@ import { LoopbackSquads } from '../src/host/squads.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
 /**
- * One squad domain exactly as the plugin publishes it: both definition
- * timestamps, the member backlink, the run goal and the preset list, so the
- * mapping is asserted against a body that carries every field a client must not
- * see.
+ * The fixture carries every domain field a client must not receive, so the
+ * mapping is asserted against the host's full body.
  */
 function stateDocument(): Record<string, unknown> {
   return {
@@ -75,7 +66,6 @@ function stateDocument(): Record<string, unknown> {
   }
 }
 
-/** The frozen body that same domain crosses as. */
 function expectedState(): Record<string, unknown> {
   return {
     squads: [
@@ -109,17 +99,14 @@ function expectedState(): Record<string, unknown> {
   }
 }
 
-/** One member launch as the plugin records it: no member field drift, no goal. */
 function memberRunDocument(): Record<string, unknown> {
   return { run: { id: 'run-9', teamId: 'squad-1', memberId: 'm-2', sessionId: 's-9', createdAt: 1760000009000, status: 'running' } }
 }
 
-/** One whole-squad launch as the plugin records it: a squad run names no member. */
 function squadRunDocument(): Record<string, unknown> {
   return { run: { id: 'run-8', teamId: 'squad-1', sessionId: 's-8', createdAt: 1760000008000, status: 'running', kind: 'squad', goal: 'ship it' } }
 }
 
-/** A squad domain a test scripts: what the reads answer, what each launch is asked, and how often. */
 class FakeSquadHost implements SquadTransport {
   readonly launches: { readonly kind: string; readonly request: unknown }[] = []
   reads = 0
@@ -143,13 +130,6 @@ class FakeSquadHost implements SquadTransport {
   }
 }
 
-/**
- * One paired connection that greeted the bridge with the given capabilities.
- * @param host - the squad domain behind it, or undefined for a host serving none.
- * @param options.cap - the capabilities the greeting declares.
- * @param options.paired - whether the connection carries a device token.
- * @returns the harness, so a suite can read what crossed.
- */
 async function squadConnection(
   host: FakeSquadHost | undefined,
   options: { readonly cap?: readonly string[]; readonly paired?: boolean } = {},
@@ -162,7 +142,6 @@ async function squadConnection(
   return harness
 }
 
-/** One request a real loopback endpoint received. */
 interface SeenRequest {
   readonly method: string
   readonly url: string
@@ -170,18 +149,12 @@ interface SeenRequest {
   readonly body: unknown
 }
 
-/** A real loopback endpoint a test answers with, recording what each request carried. */
 interface TestEndpoint {
   readonly origin: string
   readonly seen: SeenRequest[]
   close(): Promise<void>
 }
 
-/**
- * Run one real loopback endpoint.
- * @param answer - the status and JSON body to reply with, per request.
- * @returns the origin to address it at, every request it saw, and the disposer.
- */
 async function serveEndpoint(answer: (request: SeenRequest) => { status: number; body: unknown }): Promise<TestEndpoint> {
   const seen: SeenRequest[] = []
   const server = createServer((req, res) => {
@@ -213,7 +186,6 @@ async function serveEndpoint(answer: (request: SeenRequest) => { status: number;
   }
 }
 
-/** An origin nothing listens on: bound once, then closed, so a call to it cannot connect. */
 async function closedOrigin(): Promise<string> {
   const endpoint = await serveEndpoint(() => ({ status: 200, body: {} }))
   await endpoint.close()
@@ -226,7 +198,6 @@ afterAll(() => {
   for (const dir of workDirs) rmSync(dir, { recursive: true, force: true })
 })
 
-/** One plugin-owned directory holding the ledger and lock a dsh-agents Host would have written. */
 function ledgerDirectory(options: { readonly ledger?: unknown; readonly raw?: string; readonly lock?: unknown } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-squads-'))
   workDirs.push(dir)
@@ -236,13 +207,11 @@ function ledgerDirectory(options: { readonly ledger?: unknown; readonly raw?: st
   return dir
 }
 
-/** The persisted document the plugin writes, without the pids and presets its route adds. */
 function ledgerDocument(): Record<string, unknown> {
   const state = stateDocument()
   return { schemaVersion: 1, revision: 7, teams: state.teams, runs: state.runs }
 }
 
-/** One loopback transport over the given origin and ledger directory. */
 function transportTo(origin: string, directory: string): LoopbackSquads {
   return new LoopbackSquads({ origin: () => origin, ledgerDirectory: () => directory, log: () => undefined })
 }
@@ -256,7 +225,6 @@ describe('the squads channel as one capability', () => {
     // Then the announcement names the capability beside the minor that carries it
     expect(hello.minor).toBe(22)
     expect(hello.capabilities).toContain(CAP_SQUADS)
-    // And greeting alone asked the domain for nothing
     expect(harness.gateway.invocations).toEqual([])
   })
 
@@ -380,7 +348,6 @@ describe('squads.runMember and squads.runSquad', () => {
     await harness.connection.handleText(requestFrame(2, 'squads.runMember', { squadId: 'squad-1', memberId: 'm-2', firstMessage: 'read the diff' }))
     // Then the request crossed with both names and the message, unchanged
     expect(host.launches).toEqual([{ kind: 'member', request: { squadId: 'squad-1', memberId: 'm-2', firstMessage: 'read the diff' } }])
-    // And the answer is the run with the squad it belongs to, not the team it was stored under
     expect(answerOf(harness, 2)).toEqual({
       ok: true,
       r: { run: { id: 'run-9', squadId: 'squad-1', kind: 'member', memberId: 'm-2', sessionId: 's-9', createdAt: 1760000009000, status: 'running' } },
@@ -453,6 +420,7 @@ describe('the refusals the squad domain raises', () => {
 
   it('user whose squad pins an unusable preset or an unusable workspace is told the domain own code', async () => {
     // Given a domain that refuses the preset pin and then the workspace pin
+    // Given a domain that refuses the preset pin and then the workspace pin
     const answers = [
       new SquadRefusal('preset-unknown', 'the pinned agent preset is not in this host registry'),
       new SquadRefusal('workspace-unavailable', 'this deployment serves no workspace registry to validate the pin against'),
@@ -468,7 +436,6 @@ describe('the refusals the squad domain raises', () => {
     // When the phone launches that member twice
     await harness.connection.handleText(requestFrame(2, 'squads.runMember', { squadId: 'squad-1', memberId: 'm-1' }))
     await harness.connection.handleText(requestFrame(3, 'squads.runMember', { squadId: 'squad-1', memberId: 'm-2' }))
-    // Then both codes crossed unchanged
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'preset-unknown', msg: 'the pinned agent preset is not in this host registry' } })
     expect(answerOf(harness, 3)).toEqual({ ok: false, e: { code: 'workspace-unavailable', msg: 'this deployment serves no workspace registry to validate the pin against' } })
   })
@@ -495,7 +462,6 @@ describe('the squad domain over this host own loopback origin', () => {
       const mapped = squadsStateOf(await transportTo(endpoint.origin, ledgerDirectory()).state())
       // Then the same frozen body crossed, off the plugin own route
       expect(mapped).toEqual(expectedState())
-      // And the request was the plugin own route, carrying this host origin
       expect(endpoint.seen).toEqual([{ method: 'GET', url: '/dsh-agents/api/state', origin: endpoint.origin, body: undefined }])
     } finally {
       await endpoint.close()
@@ -514,7 +480,6 @@ describe('the squad domain over this host own loopback origin', () => {
       expect(endpoint.seen).toEqual([
         { method: 'POST', url: '/dsh-agents/api/run', origin: endpoint.origin, body: { teamId: 'squad-1', memberId: 'm-2', firstMessage: 'read the diff' } },
       ])
-      // And the answer crossed as a run of that squad
       expect(answerOf(harness, 2)).toEqual({
         ok: true,
         r: { run: { id: 'run-9', squadId: 'squad-1', kind: 'member', memberId: 'm-2', sessionId: 's-9', createdAt: 1760000009000, status: 'running' } },
@@ -589,7 +554,6 @@ describe('the ledger a host falls back to when no loopback route can answer', ()
         host: { ownerPid: 5150 },
       },
     })
-    // And the two halves read from the same document
     await harness.connection.handleText(requestFrame(3, 'squads.list'))
     await harness.connection.handleText(requestFrame(4, 'squads.runs'))
     expect(answerOf(harness, 3)).toEqual({ ok: true, r: { squads: expectedState().squads } })

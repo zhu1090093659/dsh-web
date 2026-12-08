@@ -1,15 +1,8 @@
 /**
- * Manifest-derived asset allowlist for the anonymous write endpoints.
- *
- * /api/like and /api/install key D1 rows by client-asserted (kind, asset_id);
- * without a membership check any scripted 64-char id mints rows and pollutes
- * the public stats. The served manifests are the source of truth for which
- * assets exist — the same pattern handleNpmDownloads uses for its package
- * allowlist (npm-badge.js).
- *
- * Availability rule: if the manifest cannot be read (asset-serving outage in
- * the worker's own ASSETS binding — not attacker-inducible), writes are
- * allowed rather than breaking likes/installs service-wide.
+ * Manifest-derived allowlist for anonymous writes: client-asserted asset ids
+ * must name a served asset or scripted ids pollute the public stats. If the
+ * ASSETS binding is unreadable, writes stay available rather than breaking
+ * likes and installs service-wide.
  */
 
 const MANIFEST_BY_KIND = {
@@ -21,34 +14,45 @@ const MANIFEST_BY_KIND = {
 
 const TTL_MS = 5 * 60 * 1000
 
-/**
- * Per-isolate cache: { at, ids, source } with ids as "kind\nid" members.
- * Keyed to the ASSETS binding identity so a swapped binding (tests, binding
- * replacement) never reads a stale membership set.
- */
+/** Per-isolate cache keyed to the ASSETS binding identity, so a swapped binding never reuses a stale set. */
 let cache = { at: 0, ids: null, source: null }
+let inflight = null
 
-async function loadIds(env) {
-  const now = Date.now()
-  if (cache.ids !== null && cache.source === env.ASSETS && now - cache.at < TTL_MS) return cache.ids
-  const ids = new Set()
-  for (const [kind, path] of Object.entries(MANIFEST_BY_KIND)) {
-    const res = await env.ASSETS.fetch(new URL(path, 'https://dsh-market.com/')).catch(() => null)
+async function fetchAllowlist(assets) {
+  const entries = Object.entries(MANIFEST_BY_KIND)
+  const manifests = await Promise.all(entries.map(async ([kind, path]) => {
+    const res = await assets.fetch(new URL(path, 'https://dsh-market.com/')).catch(() => null)
     if (!res || res.status !== 200) return null
     const manifest = await res.json().catch(() => null)
     if (!manifest || !Array.isArray(manifest.items)) return null
-    for (const item of manifest.items) {
+    return [kind, manifest.items]
+  }))
+  const ids = new Set()
+  for (const row of manifests) {
+    if (row === null) return null
+    const [kind, items] = row
+    for (const item of items) {
       if (item && typeof item.id === 'string' && item.id) ids.add(kind + '\n' + item.id)
     }
   }
-  cache = { at: now, ids, source: env.ASSETS }
   return ids
 }
 
-/**
- * Whether (kind, assetId) names a published asset. Returns true when the
- * manifests are unreadable (availability rule above).
- */
+async function loadIds(env) {
+  const now = Date.now()
+  if (cache.ids !== null && cache.source === env.ASSETS && now >= cache.at && now - cache.at < TTL_MS) return cache.ids
+  if (inflight !== null && inflight.source === env.ASSETS) return inflight.promise
+  const source = env.ASSETS
+  const promise = fetchAllowlist(source).then((ids) => {
+    if (ids !== null) cache = { at: Date.now(), ids, source }
+    return ids
+  }).finally(() => {
+    if (inflight !== null && inflight.source === source) inflight = null
+  })
+  inflight = { source, promise }
+  return promise
+}
+
 export async function isKnownAsset(env, kind, assetId) {
   if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') return true
   const ids = await loadIds(env)

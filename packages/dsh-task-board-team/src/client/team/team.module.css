@@ -1,10 +1,4 @@
-/* Team provider seats: tokens only.
- *
- * The settings block's chrome, rows and inputs belong to the shared family card
- * slice (`settings-card.module.css`, generated); this file owns the detail
- * block's own lines, the settings row controls the shared slice has no class for
- * (the status word, the group headings and the action row) and the badge.
- */
+/* Shared settings-card styles own the card chrome and field grid; this module owns only provider-specific parts. */
 
 .section {
   display: flex;
@@ -20,9 +14,7 @@
   margin: 0;
 }
 
-/* One label/value line: the label column sizes to its own text, so a long value
-   wraps inside the remaining width instead of squeezing the label into a
-   character-per-line column. */
+/* Size the label to its text so long values wrap without squeezing it. */
 .row {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -41,7 +33,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A status word that keeps its own line beside a label, never wrapping into it. */
 .status {
   flex: none;
   white-space: nowrap;
@@ -112,7 +103,6 @@
   overflow-wrap: anywhere;
 }
 
-/* A heading inside the card body that groups the rows under it. */
 .groupTitle {
   margin: 18px 0 0;
   font-size: 12px;
@@ -120,7 +110,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* The card's own action row, under the form it commits. */
 .actions {
   display: flex;
   gap: 8px;
@@ -128,8 +117,7 @@
   padding: 16px 0 4px;
 }
 
-/* The row's committing action: the primary-action token trio, so it stays
-   legible in every theme and under skins. Never brand-primary as a fill. */
+/* Use the primary-action token trio; brand-primary is not a valid fill. */
 .primaryButton {
   padding: 4px 14px;
   border: 1px solid transparent;
@@ -152,7 +140,6 @@
   outline-offset: 2px;
 }
 
-/* A secondary action of the same row: the card surface with a hairline. */
 .button {
   padding: 4px 12px;
   border: 1px solid var(--dsw-alias-border-l2);

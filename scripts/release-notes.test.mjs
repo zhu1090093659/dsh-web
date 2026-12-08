@@ -66,15 +66,11 @@ test('renderNotes: Chinese default view with English behind a details toggle; em
   assert.ok(notes.includes('### New Features'))
   assert.ok(notes.includes('### Bug Fixes'))
   assert.ok(notes.includes('### Other Changes'))
-  // Each bullet keeps its authored subject in both views (the translations
-  // are the maintainer's job in the committed notes file).
   assert.ok(notes.includes('- [git-graph] single-spawn markers ([#184](https://github.com/zhu1090093659/dsh-web/issues/184))'))
-  // Chinese sections precede the toggle; English sections live inside it.
   assert.ok(notes.indexOf('### 新功能') < notes.indexOf('<summary>English</summary>'))
   assert.ok(notes.indexOf('<summary>English</summary>') < notes.indexOf('### New Features'))
   assert.ok(notes.indexOf('### New Features') < notes.indexOf('### Bug Fixes'))
   assert.ok(notes.indexOf('### Bug Fixes') < notes.indexOf('### Other Changes'))
-  // The footer splits too: English inside the details, Chinese outside.
   assert.ok(notes.indexOf('Generated automatically by the release pipeline') < notes.indexOf('</details>'))
   assert.ok(notes.indexOf('由发布管线自动生成') > notes.indexOf('</details>'))
   const empty = renderNotes('0.1.14', [], 'o/r')
@@ -148,8 +144,6 @@ test('collectNotes: includes commits merged in on a side branch (v0.1.15 regress
     git('tag', 'v0.1.1')
 
     const notes = collectNotes(dir, 'v0.1.1', 'zhu1090093659/dsh-web')
-    // The side-branch work rides the merge commit's second parent; a
-    // first-parent walk would lose it entirely.
     assert.ok(notes.includes('perf(skins)') === false, 'subjects render without the type prefix')
     assert.ok(notes.includes('- [skins] one ticker for trading'))
     assert.ok(notes.includes('- [ssh] split 801-line engine into modules'))

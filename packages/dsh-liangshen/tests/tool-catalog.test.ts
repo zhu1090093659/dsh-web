@@ -22,39 +22,20 @@ type Listener = (first: any, second: any, third: any) => Promise<any>
 interface Harness {
   listeners: Map<string, { listener: Listener, options: any }>
   warnings: string[]
-  /** Replace the surface the registry projects, as a mid-session tool change would. */
   setSurface(schemas: unknown[]): void
-  /** Make the projection start throwing, as a mid-session breakage would. */
   failSurface(): void
-  /** The names the live scope restriction withholds from one scope. */
   withheld(agent: unknown): string[]
 }
 
 interface HarnessOptions {
-  /** The surface the registry projects; defaults to {@link WIRE}. */
   surface?: unknown[]
-  /** When true the registry advertises no read method at all. */
   noSurface?: boolean
-  /** When true the projection throws, as a hostile definition would. */
   surfaceThrows?: boolean
-  /** When false the context exposes no code runtime. */
   ptcRuntime?: boolean
 }
 
-/**
- * The step admission the harness hands the plugin through the assemble context.
- * Nothing in the catalog inspects it: like the shipped `tools.schemas(agent,
- * toolSet)` contract, it only carries it back to the registry, which is where a
- * step's conditional admission is applied.
- */
 const STEP_TOOL_SET = Object.freeze({ admitted: 'step' })
 
-/**
- * The names each scope's live restriction withholds, keyed by the agent whose
- * `agent.ctx.tools.restrict()` installed it. The registry stub below enforces
- * them exactly as the official one does, so a paging assertion is about what
- * the wire and a program can reach, not about an array a listener returned.
- */
 const DENIED = new WeakMap<object, Set<string>>()
 
 function register(config: Record<string, unknown> = {}, options: HarnessOptions = {}): Harness {
@@ -62,7 +43,6 @@ function register(config: Record<string, unknown> = {}, options: HarnessOptions 
   const warnings: string[] = []
   let surface = options.surface ?? WIRE
   let surfaceFails = options.surfaceThrows === true
-  /** The scope's visible projection: the surface minus that scope's restriction. */
   const visible = (agent: any) => {
     if (surfaceFails) throw new Error('unsupported schema')
     const deny = typeof agent === 'object' && agent !== null ? DENIED.get(agent) : undefined
@@ -89,8 +69,6 @@ function register(config: Record<string, unknown> = {}, options: HarnessOptions 
       return [...DENIED.get(agent as object) ?? []]
     },
   }
-  // A faithful SystemPrompt: the shipped host keeps one assembly entry point, and
-  // this stub re-enters it exactly as a re-assembly would.
   services.systemPrompt = {
     assemble: async (context: any) => (await runAssembly(harness, context?.agent, undefined, context?.sections ?? [])).assembled,
   }
@@ -103,15 +81,6 @@ function listener(harness: Harness, event: string): Listener {
   return entry!.listener
 }
 
-/**
- * The surface the registry projects for one scope, and therefore the list the
- * request's own wire carries: the executor renders tool declarations from the
- * same `schemas()` read the catalog performs.
- *
- * The bash entry keeps a real argument signature and the read entry declares no
- * parameters at all, so the catalog has to render both shapes: a signature, and
- * the bare name a tool that takes no declared argument gets.
- */
 const WIRE = [
   {
     name: 'bash',
@@ -126,18 +95,12 @@ const WIRE = [
   { name: 'web_search', description: 'Search the web.', parameters: { type: 'object', properties: {} } },
 ]
 
-/** One paged MCP namespace the paging tests add to the wire and projection. */
 const MCP_TOOLS = [
   { name: 'mcp__github__create_issue', description: 'Create a GitHub issue.', parameters: { type: 'object', properties: {} } },
   { name: 'mcp__github__list_prs', description: 'List pull requests.', parameters: { type: 'object', properties: {} } },
   { name: 'mcp__codegraph__explore', description: 'Explore the code graph.', parameters: { type: 'object', properties: {} } },
 ]
 
-/**
- * The paged plugin families the shipped patterns add beside the MCP bridge:
- * each is claimed by a literal prefix, and `squads_create` / `squad_member_add`
- * share the one `squad*` pattern.
- */
 const PLUGIN_TOOLS = [
   { name: 'browser_navigate', description: 'Open a page.', parameters: { type: 'object', properties: {} } },
   { name: 'task_board_list', description: 'List task board cards.', parameters: { type: 'object', properties: {} } },
@@ -148,14 +111,6 @@ const PLUGIN_TOOLS = [
   { name: 'ssh_exec', description: 'Run a command on a host.', parameters: { type: 'object', properties: {} } },
 ]
 
-/**
- * One live agent: the catalog stash and the declaration latch are keyed by the
- * agent object, so a test that spans several steps reuses the same one.
- * `events` is the durable log the catalog history and the paging state are
- * read back from, `visible` its visible positions, `ctx.tools.presentAs` the
- * per-session presentation declaration and `ctx.tools.restrict` the paging
- * filter that withholds a namespace until it is activated.
- */
 function agentOf(
   events: unknown[] = [],
   visible?: number[],
@@ -180,7 +135,6 @@ function agentOf(
   return agent
 }
 
-/** A successful tool_activate call/result pair for the durable log. */
 function activationEvents(namespace: string, callId: string) {
   return [
     { type: 'tool/call', data: { callId, name: 'tool_activate', arguments: JSON.stringify({ namespace }) } },
@@ -188,16 +142,6 @@ function activationEvents(namespace: string, callId: string) {
   ]
 }
 
-/**
- * One assembly, exactly as the shipped harness performs it: the waterfall's
- * `PromptPresentation` carries sections, contexts and variables and NO tool
- * array (tool declarations are provider-owned), while the step's admitted
- * selection arrives in the assemble context. The count of declarations already
- * landed is recorded when the providers would have been read.
- *
- * `surface` replaces what the registry projects for this and later assemblies,
- * the way a mid-session tool change does; omitted, the current surface stays.
- */
 async function runAssembly(harness: Harness, agent: any, surface?: unknown[], sections: unknown[] = []) {
   if (surface !== undefined) harness.setSurface(surface)
   const assembled = await listener(harness, 'system-prompt/assemble')(
@@ -208,7 +152,6 @@ async function runAssembly(harness: Harness, agent: any, surface?: unknown[], se
   return { assembled }
 }
 
-/** Assemble through the same entry the harness uses, so re-entry behaves identically. */
 async function assemble(harness: Harness, agent: unknown, surface?: unknown[], sections: unknown[] = []) {
   return runAssembly(harness, agent, surface, sections)
 }
@@ -228,7 +171,6 @@ function catalogText(messages: unknown[]): string {
   return (catalogOf(messages) as any)?.content[0].text ?? ''
 }
 
-/** A durable catalog event carrying one injected message's data. */
 function durableEvent(seq: number, message: any) {
   return { type: 'user/message', seq, data: message }
 }
@@ -272,8 +214,6 @@ describe('liangshen-tool-catalog', () => {
     const catalog = catalogOf(result.messages)
     expect(catalog.role).toBe('user')
     expect(catalog.content[0].text).toContain('The following tools are available in this session:')
-    // bash and read are curated host builtins, so both render their hand-written
-    // line instead of the schema description WIRE_SDK_SURFACE carries.
     expect(catalog.content[0].text).toContain(`- \`bash({ command: string, timeoutMs?: number })\`: ${CURATED_TOOL_SUMMARIES.get('bash')}`)
     expect(catalog.content[0].text).toContain(`- \`read\`: ${CURATED_TOOL_SUMMARIES.get('read')}`)
   })
@@ -281,13 +221,7 @@ describe('liangshen-tool-catalog', () => {
   test('operator opening a seeded child session gets its own surface, never an inherited "no tools" (issue #2016)', async () => {
     // Given a session whose durable log already carries the catalog a PARENT
     // published (a seeded sidebar child, or a fork of a conversation), When that
-    // scope assembles on a host whose waterfall no longer carries a tool array
     // and prepares its first step, Then the catalog names the tools this request
-    // really opens. The inherited record is the parent's, so it can neither
-    // suppress the child's own catalog nor be mistaken for "this session has no
-    // tools" — the two faces of the 2.0.22 defect.
-    // Both presentations: the seeded child must describe the surface it opens
-    // whichever transport the composition mounted.
     await Promise.all(PRESENTATION_MODES.map(async (presentation) => {
       const harness = register({ presentation })
       const parentCatalog = createCatalogMessage(
@@ -306,9 +240,7 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test('operator sees the assembly travel back untouched: tool declarations are provider-owned', async () => {
-    // The 0.2.2 waterfall transforms a PromptPresentation with no tool array. A
-    // listener that still tried to page or restore `tools` here would be
-    // rewriting a field the harness owns and overwrites.
+    // The current waterfall carries no tool array; the registry owns that surface.
     const harness = register({ presentation: 'native' })
     const agent = agentOf([], undefined, harness)
     const { assembled } = await assemble(harness, agent)
@@ -316,9 +248,6 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test("default presentation is 'ptc': the catalog announces the program transport", async () => {
-    // The composition mounts the ptc executor from this same setting, so the
-    // shipped default makes the first request open the collapsed wire and the
-    // catalog has to describe it.
     const harness = register()
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
@@ -335,7 +264,6 @@ describe('liangshen-tool-catalog', () => {
     expect(text).toContain('presents these tools through `run_code`')
     expect(text).toContain('Compose one program per intent instead of one tool call per step')
     expect(text).toContain('only tool that can be called directly')
-    // The SDK-reachable roster is listed; run_code itself is not an entry.
     expect(text).toContain('- `bash({ command: string, timeoutMs?: number })`')
     expect(text).not.toContain('- `run_code(')
   })
@@ -355,13 +283,9 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test("maps the retired 'both' presentation onto 'ptc' with one deprecation warning", async () => {
-    // Pre-0.2.1 profiles persisted `presentation: 'both'` (the former default);
-    // mapping it to `'ptc'` with a deprecation warning keeps existing profiles
-    // booting cleanly after the SDK removed `'both'` from ToolPresentationMode.
     const harness = register({ presentation: 'both' })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
-    // The mapped value reaches the catalog as the collapsed transport.
     expect(catalogText((await preStep(harness, agent)).messages)).toContain('presents these tools through `run_code`')
     expect(harness.warnings.filter(w => w.includes("the 'both' presentation was removed in 0.2.1; mapping 'both' -> 'ptc'"))).toHaveLength(1)
   })
@@ -392,7 +316,6 @@ describe('liangshen-tool-catalog', () => {
     const harness = register({ anchorTools: ['bash'], presentation: 'native' })
     const agent = agentOf([{ type: 'turn/start' }], undefined, harness)
     await assemble(harness, agent)
-    // No anchor narrowing: the full surface survives even on the first turn.
     expect(harness.withheld(agent)).toEqual([])
     expect(harness.warnings.filter(w => w.includes('anchor-turn staging is retired'))).toHaveLength(1)
     await assemble(harness, agent)
@@ -423,8 +346,6 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf()
     await assemble(harness, agent)
     const catalog = catalogOf((await preStep(harness, agent)).messages)
-    // The durable validator whitelists `kind`, `plugin`, `form`, `sections`
-    // and `summary` for a plugin source; anything else risks rejection.
     expect(catalog.source).toEqual({ kind: name })
     expect(typeof catalog.id).toBe('string')
     expect(catalog.id.length).toBeGreaterThan(0)
@@ -477,7 +398,6 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf()
     await assemble(harness, agent)
     const first = await preStep(harness, agent)
-    // The event survives in the log but is no longer on the visible surface.
     const compacted = agentOf([durableEvent(2, catalogOf(first.messages))], [1], harness)
     await assemble(harness, compacted)
     const second = await preStep(harness, compacted)
@@ -556,22 +476,17 @@ describe('liangshen-tool-catalog', () => {
     const harness = register({ presentation: 'native' }, { surface: [...WIRE, ...MCP_TOOLS] })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
-    // The scope's restriction withholds exactly the paged namespaces, so the
-    // wire (rendered from the same registry read) keeps only the resident tools.
     expect(harness.withheld(agent).sort()).toEqual(MCP_TOOLS.map(tool => tool.name).sort())
     const text = catalogText((await preStep(harness, agent)).messages)
     expect(text).toContain('<inactive_namespaces>')
     expect(text).toContain('- `codegraph` (1 tool, e.g. `mcp__codegraph__explore`): Explore the code graph. Call `tool_activate({ namespace: "codegraph" })`')
     expect(text).toContain('- `github` (2 tools, e.g. `mcp__github__create_issue`): Create a GitHub issue. Call `tool_activate({ namespace: "github" })`')
     expect(text).not.toContain('- `mcp__github__create_issue')
-    // The catalog no longer claims completeness while namespaces are paged out.
     expect(text).toContain('This is the current on-wire list')
   })
 
   test('an activated namespace returns to the wire, rebuilt from the event stream', async () => {
     const harness = register({ presentation: 'native' }, { surface: [...WIRE, ...MCP_TOOLS] })
-    // The durable log already carries a successful tool_activate call: a resumed
-    // session rebuilds the active set without any process-memory state.
     const agent = agentOf(activationEvents('github', 'c1'), undefined, harness)
     await assemble(harness, agent)
     expect(harness.withheld(agent)).toEqual(['mcp__codegraph__explore'])
@@ -596,14 +511,12 @@ describe('liangshen-tool-catalog', () => {
     // Given a scope whose rows mount plugin tool families beside the host builtins
     // When the shipped patterns page it
     // Then the restriction withholds exactly the plugin tools, the builtins stay
-    //      resident, and the catalog summarizes each family under its own name
     const harness = register({ presentation: 'native' }, { surface: [...WIRE, ...PLUGIN_TOOLS] })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
     expect(harness.withheld(agent).sort()).toEqual(PLUGIN_TOOLS.map(tool => tool.name).sort())
     const text = catalogText((await preStep(harness, agent)).messages)
     expect(text).toContain('<inactive_namespaces>')
-    // Both squad spellings land under the one namespace.
     expect(text).toContain('- `squad` (2 tools, e.g. `squad_member_add`): Add a squad member. Call `tool_activate({ namespace: "squad" })`')
     expect(text).toContain('- `task_board` (1 tool, e.g. `task_board_list`): List task board cards. Call `tool_activate({ namespace: "task_board" })`')
     expect(text).not.toContain('- `task_board_list')
@@ -622,8 +535,6 @@ describe('liangshen-tool-catalog', () => {
     ])
     const text = catalogText((await preStep(harness, agent)).messages)
     expect(text).toContain('- namespace `squad` (activated):')
-    // An object schema with no declared properties renders as the open record,
-    // so the family heading is asserted on the rendered line.
     expect(text).toContain('  - `squads_create(Record<string, JsonValue>)`: Create a squad.')
     expect(text).toContain('  - `squad_member_add(Record<string, JsonValue>)`: Add a squad member.')
     expect(text).not.toContain('Call `tool_activate({ namespace: "squad" })`')
@@ -631,10 +542,7 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test("a 'ptc' scope with no restriction API still lists every tool it can reach", async () => {
-    // Paging is enforced at the registry, so a scope that exposes no
-    // restrict() cannot page anything - and the catalog must not claim it did.
-    // What this pins is that fallback: paging never costs the session its
-    // tools, and nothing is announced as withheld that nothing withheld.
+    // Without `restrict()`, paging must not claim anything was withheld.
     const harness = register({ presentation: 'ptc' }, { surface: [...WIRE, ...MCP_TOOLS] })
     const agent = agentOf([], undefined, harness)
     agent.ctx.tools.restrict = undefined
@@ -654,10 +562,10 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test('injects nothing when the registry offers no readable surface', async () => {
+    // An unreadable projection is not an empty tool set; inject no catalog.
+    // Given a deployment whose tools service publishes no read method, When a
     // Given a deployment whose tools service publishes no read method, When a
     // step is prepared, Then no catalog is injected at all: an unreadable
-    // projection is not an empty one, and announcing "no tools" over it is the
-    // defect this contract exists to prevent (issue #2016).
     const harness = register({ presentation: 'native' }, { noSurface: true })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
@@ -667,9 +575,10 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test('survives a hostile projection with one warning and keeps the last catalog', async () => {
+    // A transient read failure keeps the last catalog and warns once.
     // Given a surface that was readable once, When a later read throws, Then the
-    // warning is reported once and the published catalog stays: a transient read
-    // failure must not rewrite the session's tool list into "none".
+    // Given a surface that was readable once, When a later read throws, Then the
+    // Given a surface that was readable once, When a later read throws, Then the
     const harness = register({ presentation: 'native' })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
@@ -684,8 +593,8 @@ describe('liangshen-tool-catalog', () => {
 
   test('catalogs a scope that reaches the registry only through the service', async () => {
     // Given a scope with no scoped tools view at all (only a session), When its
+    // Given a scope with no scoped tools view at all (only a session), When its
     // step is prepared, Then the global registry still supplies the surface: an
-    // absent scoped view is not an absent tool set.
     const harness = register()
     const agent: any = { session: { snapshotEvents: () => [] } }
     await assemble(harness, agent)
@@ -694,8 +603,7 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test('keeps the native wording when the composition mounts no code executor', async () => {
-    // Without a code runtime the composition cannot mount the ptc executor, so
-    // the request opens the native roster and the catalog must describe that.
+    // Without a PTC runtime, the request stays native and the catalog must say so.
     const harness = register({}, { ptcRuntime: false })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
@@ -706,8 +614,6 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test('keeps the ptc wording while the composition still mounts the code executor', async () => {
-    // The catalog no longer declares anything, so nothing can be declined here:
-    // the transport is the composition's, and the catalog follows it.
     const harness = register({ presentation: 'ptc' })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
@@ -717,9 +623,6 @@ describe('liangshen-tool-catalog', () => {
   })
 
   test('a broken projection under ptc keeps the last catalog instead of asserting no tools', async () => {
-    // The transport is the composition's, so a read failure cannot revert it;
-    // what must never happen is the catalog turning that failure into "this
-    // session has no tools".
     const harness = register({ presentation: 'ptc' })
     const priorCatalog = createCatalogMessage([{ name: 'prior_tool', signature: '()', description: 'Prior' }], 'native')
     const agent = agentOf([durableEvent(2, priorCatalog)], [2], harness)
@@ -736,7 +639,7 @@ describe('liangshen-tool-catalog', () => {
   test('reads the surface fresh on every assembly instead of keeping a stale catalog', async () => {
     // Given one scope that is assembled twice with a different registry surface,
     // When the second catalog is published, Then it describes the new surface:
-    // the read happens per assembly, not once per session.
+    // When the second catalog is published, Then it describes the new surface:
     const harness = register({ presentation: 'native' }, { surface: [{ name: 'custom_turn1', description: 'Turn 1 tool' }] })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
@@ -807,8 +710,7 @@ describe('liangshen-tool-catalog', () => {
   test('operator gets the curated line ahead of the mechanical cap', () => {
     // Given one curated host builtin, one uncurated tool and one cap far below
     // both texts, When each renders its summary, Then the curated name renders
-    // the table line verbatim - never truncated, however small the cap - while
-    // the uncurated name keeps the existing mechanical cap.
+    // both texts, When each renders its summary, Then the curated name renders
     const curated = new Map(CURATED_TOOL_SUMMARIES)
     expect(curated.size).toBeGreaterThan(0)
     expect([...curated.keys()].every(tool => typeof tool === 'string' && tool !== '')).toBe(true)
@@ -818,8 +720,6 @@ describe('liangshen-tool-catalog', () => {
       expect(toolSummary({ name: tool, description: 'a schema description long enough to be cut down' }, cap)).toBe(line)
     }
 
-    // The fallback survives curation: a tool the table does not name is still
-    // capped the way it always was, and no curated key is truncated.
     const uncurated = 'An uncurated tool description that outruns any short cap'
     expect(toolSummary({ name: 'not_a_curated_tool', description: uncurated }, cap))
       .toBe(catalogDescription(uncurated, cap))
@@ -830,28 +730,22 @@ describe('liangshen-tool-catalog', () => {
   test('operator gets curated entries from catalogEntries while uncurated tools still cap', () => {
     // Given one curated host builtin, one uncurated tool and one cap far below
     // both texts, When the entries are built, Then the curated name renders the
-    // whole table line and the uncurated name still truncates at the same cap.
+    // both texts, When the entries are built, Then the curated name renders the
     const entries = catalogEntries([
       { name: 'read', description: 'Read a UTF-8 text file and return line-numbered content.' },
       { name: 'vendor_tool', description: 'A'.repeat(60) },
     ], 20)
     const byName = new Map(entries.map((entry: any) => [entry.name, entry]))
     const curatedLine = CURATED_TOOL_SUMMARIES.get('read')!
-    // A curated name ignores the cap entirely: the line ships whole.
     expect(curatedLine.length).toBeGreaterThan(20)
     expect(byName.get('read')).toEqual({ name: 'read', signature: '', description: curatedLine })
-    // An uncurated name still truncates at the same cap.
     expect(byName.get('vendor_tool')).toEqual({ name: 'vendor_tool', signature: '', description: `${'A'.repeat(17)}...` })
   })
 
   test('operator gets a curated table covering exactly the host builtins this preset opens', () => {
     // Given the roster the preset's own rows register for a session, When the
+    // Given the roster the preset's own rows register for a session, When the
     // curated table is inspected, Then its key set is exactly that roster: a
-    // tool dropped from the table would silently fall back to the cap, and a
-    // tool added for a row this composition does not mount would announce a
-    // surface the request never opens. Every curated key also wins over a
-    // hostile one-character cap, and every line stays one printable ASCII
-    // line well inside the shipped 200-character summary budget.
     const hostBuiltins = [
       'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'str_replace_editor',
       'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'todo_write',
@@ -862,9 +756,6 @@ describe('liangshen-tool-catalog', () => {
     ].sort()
     expect([...CURATED_TOOL_SUMMARIES.keys()].sort()).toEqual(hostBuiltins)
 
-    // The transport itself is deliberately uncurated: the catalog never lists
-    // run_code as an entry — under 'ptc' the program contract describes it,
-    // under 'native' the request does not carry it.
     expect(CURATED_TOOL_SUMMARIES.has('run_code')).toBe(false)
 
     for (const tool of hostBuiltins) {
@@ -878,11 +769,8 @@ describe('liangshen-tool-catalog', () => {
 
   test('operator gets the delegation control arguments read off the host schemas', () => {
     // Given the subagent-control tools the preset's row mounts, When the
+    // Given the subagent-control tools the preset's row mounts, When the
     // curated lines are inspected, Then each names the argument the host schema
-    // actually declares: a peer is addressed by 'agent', 'list_agents' declares
-    // no parameters at all, and the wait tool carries its optional timeout. A
-    // stale 'agent_id' or a team-era 'scope' would teach the model a call the
-    // tool rejects.
     const sendMessage = CURATED_TOOL_SUMMARIES.get('send_message')!
     const listAgents = CURATED_TOOL_SUMMARIES.get('list_agents')!
     const interruptAgent = CURATED_TOOL_SUMMARIES.get('interrupt_agent')!
@@ -907,10 +795,6 @@ describe('liangshen-tool-catalog', () => {
     expect(renderCatalogText([], 'ptc')).toContain('presents these tools through `run_code`')
     expect(renderCatalogText([], 'ptc')).toContain('Compose one program per intent')
     expect(renderCatalogText([], 'native')).not.toContain('Promise.all')
-    // The transport never renders as a list entry: catalogEntries is the gate
-    // (under 'ptc' the program contract describes run_code, under 'native' the
-    // request does not carry it), so a surface that includes it yields no
-    // entry for it.
     const entries = catalogEntries([{ name: 'run_code', signature: '()', description: 'Run a program.' }], 200)
     expect(entries).toEqual([])
     const ptc = renderCatalogText(entries, 'ptc')
@@ -926,10 +810,8 @@ describe('liangshen-tool-catalog', () => {
 
   test('operator reads the ptc program contract as the run_code usage note', () => {
     // Given the collapsed wire, When the contract renders, Then it teaches the
-    // program discipline: one program per intent, SDK access, Promise.all
-    // overlap, ToolCallError handling, and the exclusivity of the transport.
-    // A soft summary would leave the boundary to the model's judgement, which
-    // is exactly what the contract exists to remove.
+    // Given the collapsed wire, When the contract renders, Then it teaches the
+    // Given the collapsed wire, When the contract renders, Then it teaches the
     const text = renderCatalogText([], 'ptc')
     expect(text).toContain('The session presents these tools through `run_code`')
     expect(text).toContain('Compose one program per intent instead of one tool call per step')
@@ -937,29 +819,24 @@ describe('liangshen-tool-catalog', () => {
     expect(text).toContain('`Promise.all`')
     expect(text).toContain('`ToolCallError`')
     expect(text).toContain('`run_code` is the only tool that can be called directly once it is on the wire')
-    // The paged-out page covers the whole surface under the collapsed wire.
     expect(text).toContain('the page is a page on the whole surface, not only on the wire')
   })
 
   test('operator sees the ptc contract statement stay byte-stable', () => {
     // Given the program note a 'ptc' session reads, When it renders twice, Then
-    // the bytes match: the note is part of the durable message and its
-    // republish rule compares text.
+    // Given the program note a 'ptc' session reads, When it renders twice, Then
+    // Given the program note a 'ptc' session reads, When it renders twice, Then
     const first = renderCatalogText([], 'ptc')
     expect(renderCatalogText([], 'ptc')).toBe(first)
-    // The exclusivity claim and the SDK access shape are both reachable from
-    // the ONE contract the catalog ships, so neither can drift out of it.
     expect(first).toContain('only tool that can be called directly')
     expect(first).toContain('Compose one program per intent')
   })
 
   test('operator sees the two shell curated lines stay silent about run_code', () => {
+    // Shell summaries must not name `run_code`: native requests have no program transport.
     // Given the curated table, When the bash and pwsh lines are read, Then
-    // each says what its own tool IS and how it is called, and neither names
-    // `run_code`: under `native` no program exists to point at, and under
-    // `ptc` the program contract owns the batching guidance. A shell line that
-    // named the transport would announce a surface the native request never
-    // opens — the one claim this catalog contract forbids.
+    // Given the curated table, When the bash and pwsh lines are read, Then
+    // Given the curated table, When the bash and pwsh lines are read, Then
     for (const shell of ['bash', 'pwsh']) {
       const line = CURATED_TOOL_SUMMARIES.get(shell)!
       expect(line).not.toContain('run_code')
@@ -970,34 +847,28 @@ describe('liangshen-tool-catalog', () => {
 
   test('operator sees the paged summary state its reachability per presentation', () => {
     // Given one paged-out namespace and both presentations, When the
+    // Given one paged-out namespace and both presentations, When the
     // operator's catalog renders each of them, Then every presentation names
-    // its own reachability next to the summary, so the model never has to
-    // derive it from the program contract further down.
     const inactive = [
       { namespace: 'github', count: 2, sample: 'mcp__github__create_issue', description: 'Create a GitHub issue.' },
     ]
     const native = renderCatalogText([], 'native', inactive)
     const ptc = renderCatalogText([], 'ptc', inactive)
 
-    // Each presentation names its own reachability next to the summary.
     expect(native).toContain('This presentation carries no program transport, so the wire is the only surface these namespaces can be reached through.')
     expect(ptc).toContain('The page covers the whole surface here, not the wire alone: these namespaces are unreachable from inside a program too until they are activated.')
 
-    // The sentences are mutually exclusive: a model in one presentation never
-    // reads another presentation's claim.
     expect(native).not.toContain('unreachable from inside a program too')
     expect(ptc).not.toContain('This presentation carries no program transport')
 
-    // Nothing paged means no summary and no reachability sentence at all.
     expect(renderCatalogText([], 'native')).not.toContain('This presentation carries no program transport')
     expect(renderCatalogText([], 'ptc')).not.toContain('unreachable from inside a program')
   })
 
   test('operator sees repeated renders of one tool surface be byte-identical', () => {
     // Given one tool surface and both presentations, When the catalog
+    // Given one tool surface and both presentations, When the catalog
     // renders that surface twice and then renders an equal copy of it, Then the
-    // bytes match every time, because the catalog is republished only when its
-    // text changes; the paged summary and the program notes are part of it.
     const entries = [
       { name: 'run_code', signature: '({ code: string, description: string })', description: 'Run a program.' },
       { name: 'bash', signature: '({ command: string })', description: 'Shell.' },
@@ -1009,8 +880,6 @@ describe('liangshen-tool-catalog', () => {
     for (const presentation of PRESENTATION_MODES) {
       const first = renderCatalogText(entries, presentation, inactive)
       expect(renderCatalogText(entries, presentation, inactive)).toBe(first)
-      // A fresh, equal entry list renders the same bytes too: nothing in the
-      // renderer depends on object identity or iteration order.
       const copy = entries.map(entry => ({ ...entry }))
       expect(renderCatalogText(copy, presentation, inactive.map(ns => ({ ...ns })))).toBe(first)
     }
@@ -1023,11 +892,9 @@ describe('liangshen-tool-catalog', () => {
       { name: 'mcp__github__list_prs', signature: '()', description: 'List PRs.', namespace: 'github' },
     ]
     const text = renderCatalogText(entries, 'native')
-    // Plain tools stay in the flat list; the family is grouped under its heading.
     expect(text).toContain('- `bash()`: Shell.')
     expect(text).toContain('- namespace `github` (activated):')
     expect(text).toContain('  - `mcp__github__create_issue()`: Create an issue.')
-    // Every tool is still named exactly once, and grouping is byte-stable.
     expect(text.match(/mcp__github__create_issue/g)).toHaveLength(1)
     expect(renderCatalogText(entries, 'native')).toBe(text)
   })
@@ -1039,7 +906,6 @@ describe('liangshen-tool-catalog', () => {
     ], 200, { patterns: ['mcp__*'] })
     expect(entries.find((entry: any) => entry.name === 'bash')?.namespace).toBeUndefined()
     expect(entries.find((entry: any) => entry.name === 'mcp__github__create_issue')?.namespace).toBe('github')
-    // Without patterns nothing is grouped, so the plain list is unchanged.
     expect(catalogEntries([{ name: 'mcp__github__x', description: 'X.' }], 200)
       .find((entry: any) => entry.name === 'mcp__github__x')?.namespace).toBeUndefined()
   })
@@ -1048,7 +914,6 @@ describe('liangshen-tool-catalog', () => {
     // Given the shipped patterns and a surface carrying plugin families
     // When the entries are built
     // Then each plugin tool carries its family name, both squad spellings share
-    //      one namespace, and the host builtin carries none
     const entries = catalogEntries([
       { name: 'bash', description: 'Shell.' },
       { name: 'task_board_list', description: 'List cards.' },
@@ -1073,23 +938,19 @@ describe('liangshen-tool-catalog', () => {
   test('estimates the resident surface and how it maps onto the ceiling', () => {
     expect(estimateSurfaceTokens([])).toBe(0)
     expect(estimateSurfaceTokens(undefined)).toBe(0)
-    // Four characters per token, rounded up, over the serialized schema.
     const payload = JSON.stringify({ name: 'a', description: 'abcd' })
     expect(estimateSurfaceTokens([{ name: 'a', description: 'abcd' }])).toBe(Math.ceil(payload.length / 4))
     const circular: any = { name: 'weird' }
     circular.self = circular
-    // A schema JSON cannot serialize contributes nothing instead of throwing.
     expect(estimateSurfaceTokens([circular])).toBe(0)
   })
 
   test('warns once when the resident surface crosses the token budget', async () => {
-    // A wire far over the default ceiling, with nothing matchable by paging.
     const huge = Array.from({ length: 40 }, (_, index) => ({
       name: `tool_${index}`,
       description: 'x'.repeat(400),
       parameters: { type: 'object', properties: {} },
     }))
-    // An explicit ceiling keeps the test independent of the calibrated default.
     const harness = register({ presentation: 'native', maxResidentTokens: 1000 })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent, huge)
@@ -1097,14 +958,10 @@ describe('liangshen-tool-catalog', () => {
     const budget = harness.warnings.filter(w => w.includes('resident tool surface'))
     expect(budget).toHaveLength(1)
     expect(budget[0]).toContain('pagedToolPatterns')
-    // The warning names the heaviest tools so the remedy is actionable.
     expect(budget[0]).toContain('heaviest:')
   })
 
   test('the shipped default clears a realistic full preset roster', async () => {
-    // Gentle paging keeps every non-MCP tool resident, so the calibrated default
-    // must sit above a full roster: a ceiling below the factory baseline would
-    // fire on every ordinary session and train the reader to ignore it.
     const roster = Array.from({ length: 26 }, (_, index) => ({
       name: `tool_${index}`,
       description: 'x'.repeat(220),
@@ -1114,7 +971,6 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent, roster)
     expect(harness.warnings.filter(w => w.includes('resident tool surface'))).toHaveLength(0)
-    // And real growth beyond that baseline still trips it.
     const grown = [...roster, ...Array.from({ length: 70 }, (_, index) => ({
       name: `extra_${index}`,
       description: 'y'.repeat(400),
@@ -1151,13 +1007,10 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf()
     await assemble(harness, agent)
     const text = catalogText((await preStep(harness, agent)).messages)
-    // PTC contract and compact index are present
     expect(text).toContain('presents these tools through `run_code`')
     expect(text).toContain('- `bash')
-    // Giant TypeScript SDK interface is NOT duplicated in durable message
     expect(text).not.toContain('interface ToolArgsMap')
     expect(text).not.toContain('interface ToolOutputMap')
-    // The false statement is removed
     expect(text).not.toContain('the full parameter schema travels with its own tool definition')
   })
 
@@ -1176,8 +1029,6 @@ describe('liangshen-tool-catalog', () => {
         },
       },
     }
-    // Under native presentation the catalog describes the wire, so the public
-    // API's tool has to be on it for the preference to be observable.
     await assemble(harness, customAgent, [{ name: 'public_tool', description: 'From public API' }])
     const text = catalogText((await preStep(harness, customAgent)).messages)
     expect(publicSchemasCalled).toBe(true)

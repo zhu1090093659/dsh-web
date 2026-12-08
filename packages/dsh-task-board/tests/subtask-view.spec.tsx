@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Subtask surfaces in the Web GUI: the detail block that lists a task's
- * subtasks and offers the add/link actions, the new-subtask form inheriting
- * the parent execution contract, and the board's hide-subtasks filter.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -35,12 +30,10 @@ interface FakeController {
   controller: BoardController
   links: Array<{ id: string; parentId: string | null }>
   created: Array<Record<string, unknown>>
-  /** Every card write the surface performed, in order. */
   patches: Array<{ id: string; patch: Record<string, unknown> }>
   tasks: TaskRecord[]
 }
 
-/** A controller fake backed by a real task list: the actions record their own domain effect. */
 function fakeController(tasks: TaskRecord[], options: { maxSubtaskDepth?: number } = {}): FakeController {
   const state: ControllerSnapshot = {
     tasks,
@@ -117,8 +110,6 @@ describe('task detail subtask block', () => {
     expect(section?.textContent).toContain('child')
     const add = button(container, t('detail.subtasks.add'))
     expect(add.textContent).toBe(t('detail.subtasks.add'))
-    // The leading mark is the board's own vector glyph, not a text "+", so the
-    // control's text is exactly its label.
     expect(add.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 16 16')
     expect(button(container, t('detail.subtasks.link')).textContent).toBe(t('detail.subtasks.link'))
   })
@@ -164,12 +155,10 @@ describe('task detail subtask block', () => {
     const container = render(<TaskDetail controller={controller} task={parent} />)
 
     // Then the note counts every unfinished descendant, states the single
-    // session this card opens, and names the preset that run is fixed to
     const section = container.querySelector('[data-dsh-part="subtasks"]')
     expect(section?.textContent).toContain(t('detail.subtasks.runHint', { count: '2' }))
     expect(section?.textContent).toContain('liangshen')
 
-    // And it is a sentence, never a control: the card stores no such field
     expect(section?.querySelector('input')).toBeNull()
   })
 
@@ -328,11 +317,9 @@ describe('linking an existing task', () => {
     const rowActions = buttons.filter(button => button.textContent === t('link.subtask.confirm'))
 
     // Then each row action wears the same secondary style as the dismiss, so a
-    // list of candidates never paints several competing primary actions
     expect(rowActions).toHaveLength(1)
     expect(rowActions[0].className).toBe(cancel?.className)
 
-    // And the dialog commits nothing of its own: no row is a form submit
     expect(container.querySelector('button[type="submit"]')).toBeNull()
   })
 })
@@ -350,8 +337,6 @@ describe('new subtask form', () => {
     act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
 
     // Then the payload carries the parent link and its targets, while the
-    // permission stays unset so the Host inherits the binding AND its
-    // confirmation stamp instead of pinning a fresh unconfirmed one
     expect(created).toEqual([{
       title: '',
       description: '',
@@ -379,7 +364,6 @@ describe('new subtask form', () => {
     await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
 
     // Then the link rides on the new card and the parent keeps exactly what the
-    // user pinned on it
     expect(created[0]?.parentId).toBe('parent')
     expect(patches).toEqual([])
   })
@@ -416,7 +400,6 @@ describe('new subtask form with a stale parent target', () => {
       expect.arrayContaining(['ws-gone', 'preset-gone', 'model-gone']),
     )
 
-    // And submitting sends exactly those values, not the runtime defaults
     const form = container.querySelector('form')
     if (form === null) throw new Error('no modal form')
     act(() => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
@@ -431,7 +414,6 @@ describe('board subtask filter', () => {
     const done = task('child-done', { parentId: 'parent', status: 'done' })
     const failed = task('child-failed', { parentId: 'parent', status: 'failed' })
     const { controller } = fakeController([parent, done, failed])
-    // This case inspects the flat list, not the new done-source default fold.
     globalThis.localStorage?.setItem('dsh.taskBoard.sourceGroupFolds.v1', JSON.stringify({ 'done:local': false }))
 
     // When the user opens the board
@@ -444,10 +426,8 @@ describe('board subtask filter', () => {
     expect(container.textContent).toContain(t('card.subtasks', { count: '2' }))
     expect(container.textContent).toContain(t('card.subtasksFailed', { count: '1' }))
 
-    // When the user reveals the subtasks
     click(container, t('board.showSubtasks'))
 
-    // Then every card is listed flat
     expect(container.textContent).toContain('child-done')
     expect(container.textContent).toContain('child-failed')
   })

@@ -1,20 +1,3 @@
-/**
- * Host half of the dsh-web-settings group. Mounts the settings bridge: a
- * loopback-default HTTP pair that serves the family plugins' settings
- * namespaces through the Host settings surface (ctx.settings, the
- * SettingsForms service), gated by the user's web_settings_namespaces
- * allowlist from settings.yaml (with the built-in family fallback list). An
- * explicit authenticated-proxy config may admit exact same-origin Hosts
- * without changing the default. Each view reports the profile entry id that
- * owns the namespace so the browser half can bind the native
- * ctx.configForms form; the bridge HTTP transport is the fallback.
- *
- * It also adopts the family settings the 0.1.7 settings subsystem left
- * orphaned in the renamed legacy document: once the composition has settled,
- * each family section there is written into the entry that serves its
- * namespace, exactly once (see legacy-import.ts). The repair never blocks
- * activation and never overwrites a field an entry's user layer holds.
- */
 
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -28,14 +11,11 @@ import type { BridgeProfileEntry } from './bridge.ts'
 import { makeBridgeRoutes } from './bridge.ts'
 import { mountOnce } from './mount-once.ts'
 
-/** Default environment variable holding the reverse-proxy shared token. */
 export const DEFAULT_PROXY_TOKEN_ENV = 'DSH_WEB_UI_SETTINGS_PROXY_TOKEN'
 
-/** Host-side compatibility bridge config. */
 export interface Config {
   /** Canonical Host authorities admitted only from the local authenticated proxy. */
   trustedProxyHosts?: string[]
-  /** Environment variable whose non-empty value the proxy injects upstream. */
   proxyTokenEnv?: string
 }
 
@@ -82,7 +62,6 @@ export function importedSettingsYamlPath(env: NodeJS.ProcessEnv = process.env, h
   return join(resolveDshHome(env, home), 'settings.yaml.imported')
 }
 
-/** Whether one Host-reported path names a settings YAML document. */
 export function isSettingsDocumentPath(path: string): boolean {
   const name = basename(path)
   return name === 'settings.yaml' || name === 'settings.yaml.imported'
@@ -117,7 +96,6 @@ export function readSettingsYamlDocument(candidates: readonly string[]): string 
     try {
       return readFileSync(path, 'utf8')
     } catch {
-      // Unreadable or absent: the next candidate is more likely to exist.
     }
   }
   return ''

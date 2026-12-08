@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The detail panel's information hierarchy: what the card says reads on one
- * track and what the board does with it on another, the execution history
- * folds after five rows, the acceptance report folds to a verdict, and the
- * card's nine same-weight buttons became one move menu plus a footer with one
- * primary action and a separated destructive one. Menu behavior here is the
- * keyboard contract: Escape and an outside press close it, focus returns to the
- * trigger, and Escape never reaches the panel's own close handler.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -31,7 +22,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** One card with the fields the detail view reads. */
 function card(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     ...createTask({ title: 'Panel card', description: 'body', prompt: 'do the thing' }, 0, 'card-1'),
@@ -39,12 +29,10 @@ function card(overrides: Partial<TaskRecord> = {}): TaskRecord {
   }
 }
 
-/** One settled execution record. */
 function run(id: string, startedAt: number): ExecutionRecord {
   return { id, sessionId: `session-${id}`, startedAt, endedAt: startedAt + 1000, result: 'succeeded', error: undefined }
 }
 
-/** The host face of one board snapshot. */
 function hostState(overrides: Record<string, unknown> = {}): ControllerSnapshot['host'] {
   return {
     revision: 1,
@@ -55,7 +43,6 @@ function hostState(overrides: Record<string, unknown> = {}): ControllerSnapshot[
   } as ControllerSnapshot['host']
 }
 
-/** A controller whose snapshot is the one board state the test needs. */
 function controller(task: TaskRecord, hostOverrides: Record<string, unknown> = {}): BoardController {
   const state: ControllerSnapshot = {
     tasks: [task],
@@ -87,7 +74,6 @@ function controller(task: TaskRecord, hostOverrides: Record<string, unknown> = {
   } as unknown as BoardController
 }
 
-/** Render the detail panel over one card. */
 function renderDetail(task: TaskRecord, hostOverrides: Record<string, unknown> = {}): { container: HTMLElement; controller: BoardController } {
   const board = controller(task, hostOverrides)
   const container = document.createElement('div')
@@ -98,14 +84,12 @@ function renderDetail(task: TaskRecord, hostOverrides: Record<string, unknown> =
   return { container, controller: board }
 }
 
-/** The first button whose text is exactly one label. */
 function buttonOf(container: ParentNode, label: string): HTMLButtonElement {
   const found = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === label)
   if (found === undefined) throw new Error('no button labelled ' + label)
   return found
 }
 
-/** Dispatch one keydown the way the browser reports it: from the focused node up. */
 function pressKey(node: EventTarget, key: string): void {
   act(() => {
     node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
@@ -145,20 +129,16 @@ describe('detail panel hierarchy', () => {
     const rows = (): number => container.querySelectorAll('[data-execution-id]').length
     const disclosure = buttonOf(container, '显示全部 8 条')
 
-    // Then only the five latest rows are on screen, behind one disclosure
     expect(VISIBLE_EXECUTIONS).toBe(5)
     expect(rows()).toBe(5)
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
     const controlled = disclosure.getAttribute('aria-controls') ?? ''
     expect(document.getElementById(controlled)?.id).toBe(controlled)
 
-    // When the reader opens it
     act(() => { disclosure.click() })
 
-    // Then every run is listed
     expect(rows()).toBe(8)
 
-    // When they close it again the extra rows play their exit leg first
     vi.useFakeTimers()
     try {
       act(() => { buttonOf(container, '收起').click() })
@@ -187,15 +167,12 @@ describe('status moves behind one menu', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[role="menu"]')).toBeNull()
 
-    // When the reader opens the menu
     act(() => { trigger.click() })
 
-    // Then it lists exactly the manual columns
     const items = [...container.querySelectorAll('[role="menuitem"]')]
     expect(items.map(item => item.textContent)).toEqual(['移到待规划', '移到待办', '移到进行中', '移到已完成', '移到已失败'])
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
 
-    // And picking one moves the card through the controller and closes the menu
     act(() => { buttonOf(container.querySelector('[role="menu"]') as HTMLElement, '移到已完成').click() })
     expect(board.moveTask).toHaveBeenCalledWith(task.id, 'done')
     expect(container.querySelector('[role="menu"]')).toBeNull()
@@ -213,7 +190,6 @@ describe('status moves behind one menu', () => {
     pressKey(item, 'Escape')
 
     // Then the menu closes, focus returns to the trigger, and the panel's own
-    // Escape handler never ran
     expect(container.querySelector('[role="menu"]')).toBeNull()
     expect(document.activeElement).toBe(trigger)
     expect(board.closeTask).not.toHaveBeenCalled()
@@ -244,11 +220,8 @@ describe('detail footer actions', () => {
     const labels = [...footer!.querySelectorAll('button')].map(button => button.textContent?.trim())
 
     // Then it holds exactly the three actions, in the order primary actions read
-    // (a card that already ran keeps only its labels editable)
     expect(labels).toEqual(['编辑', '重新执行', '删除'])
 
-    // And the creation stamp sits between the primary action and delete, so the
-    // destructive control is never adjacent to the main action
     const children = [...footer!.children]
     const primaryAt = children.findIndex(node => node.tagName === 'BUTTON' && node.textContent?.trim() === '重新执行')
     expect(children.filter(node => node.tagName === 'BUTTON')).toHaveLength(3)
@@ -272,7 +245,6 @@ describe('detail footer actions', () => {
     act(() => { trigger.click() })
     expect([...container.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['修改并新建副本', '编辑标签', '归档'])
 
-    // And archiving goes through the same controller call as before
     act(() => { buttonOf(container.querySelector('[role="menu"]') as HTMLElement, '归档').click() })
     expect(board.archiveTask).toHaveBeenCalledWith(task.id)
   })
@@ -287,15 +259,12 @@ describe('detail footer actions', () => {
     const bar = drawer.querySelector<HTMLElement>('.' + css.detailFooter) as HTMLElement
 
     // Then the bar is no part of the scrollport: it is the row after it, so the
-    // scroll ends at the bar's top edge and no content can sit behind the bar
     expect(drawer.className).toBe(css.detail)
     expect([...drawer.children].map(node => (node as HTMLElement).className))
       .toEqual([css.detailHeader, css.detailBody, css.detailFooter])
     expect(body.contains(bar)).toBe(false)
     expect(body.nextElementSibling).toBe(bar)
 
-    // And the block that closes the reading column lives inside that scrollport,
-    // so the last thing a reader reaches there scrolls above the bar, not under it
     const content = drawer.querySelector('[data-detail-column="content"]') as HTMLElement
     expect(body.contains(content)).toBe(true)
     expect(body.contains(content.lastElementChild as HTMLElement)).toBe(true)
@@ -303,14 +272,12 @@ describe('detail footer actions', () => {
 })
 
 describe('folded execution column', () => {
-  /** The execution column of the panel. */
   function rightColumn(container: HTMLElement): HTMLElement {
     const column = container.querySelector('[data-detail-column="execution"]')
     if (column === null) throw new Error('no execution column')
     return column as HTMLElement
   }
 
-  /** The fold header whose title is one label. */
   function foldHeader(container: HTMLElement, title: string): HTMLButtonElement {
     const header = [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')]
       .find(button => (button.textContent ?? '').startsWith(title))
@@ -326,7 +293,6 @@ describe('folded execution column', () => {
     const right = rightColumn(container)
 
     // Then the execution targets stay visible, the switches stay folded, and
-    // none of the long explanations is on the surface
     expect(right.querySelectorAll('select').length).toBeGreaterThanOrEqual(4)
     expect(right.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
     expect(right.textContent).not.toContain(t('exec.hint'))
@@ -344,10 +310,8 @@ describe('folded execution column', () => {
     // Then the row is named exactly as the create dialog names the same section
     expect(header.textContent).toContain(t('new.section.run'))
 
-    // And it echoes the switches that are on, and never one that is off
     expect(summary).toContain(t('detail.settings.summary.reuseSession'))
 
-    // And every short explanation the panel shows stays inside one meta line
     for (const key of ['exec.hint.short', 'exec.reuseSessionHint.short'] as const) {
       expect([...zh[key]].length).toBeLessThanOrEqual(30)
     }
@@ -361,14 +325,12 @@ describe('folded execution column', () => {
     const header = openFormSection(container, t('detail.settings.run'))
 
     // Then the switch and its one-line explanation are there, and the
-    // retired team-run option is not one of them
     expect(header.getAttribute('aria-expanded')).toBe('true')
     expect(document.getElementById(header.getAttribute('aria-controls') ?? '')?.id).toBe(header.getAttribute('aria-controls'))
     const boxes = [...rightColumn(container).querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(boxes).toHaveLength(1)
     expect(container.textContent).toContain(t('exec.reuseSessionHint.short'))
 
-    // And toggling one writes through the controller exactly as before
     act(() => { boxes[0]!.click() })
     expect(board.updateTask).toHaveBeenCalledWith('card-1', { reuseSession: true })
   })
@@ -391,18 +353,14 @@ describe('folded execution column', () => {
     const summary = foldHeader(container, t('detail.schedule')).textContent ?? ''
 
     // Then the row says it is armed and when it fires next, and the rule that
-    // produced that instant is not on the row at all
     expect(summary).toContain('已启用')
     expect(summary).not.toContain('0 9 * * *')
     expect(container.querySelector('input[aria-label="' + t('detail.schedule.cron') + '"]')).toBeNull()
 
-    // And the rule rides the row's tooltip instead, so hovering the row still
-    // reads the whole line the folded summary had to drop
     const hint = foldHeader(container, t('detail.schedule')).getAttribute('title') ?? ''
     expect(hint).toContain(t('detail.schedule.summary.planCron', { cron: '0 9 * * *' }))
     expect(hint).toContain('已启用')
 
-    // And a card without a rule says so in one line
     const { container: idle } = renderDetail(card())
     expect(foldHeader(idle, t('detail.schedule')).textContent).toContain(t('detail.schedule.summary.off'))
   })
@@ -416,13 +374,11 @@ describe('folded execution column', () => {
 
     // When the panel paints them
     // Then the three hang off one group element, which is what spaces them as a
-    // list instead of three separate sections
     const group = schedule.parentElement?.parentElement
     expect(group).toBe(history.parentElement?.parentElement)
     expect(group?.parentElement).toBe(rightColumn(container))
     expect(group?.contains(advanced)).toBe(true)
 
-    // And each of the three carries the whole line as its tooltip
     for (const header of [advanced, schedule, history]) {
       expect(header.getAttribute('title') ?? '').not.toBe('')
     }
@@ -438,7 +394,6 @@ describe('folded execution column', () => {
     openFormSection(container, t('detail.schedule'))
 
     // Then the cron field, the plan kind, the cap, the zone and the cancel
-    // action are all reachable again
     expect((container.querySelector('input[aria-label="' + t('detail.schedule.cron') + '"]') as HTMLInputElement).value).toBe('0 9 * * *')
     const labels = [...container.querySelectorAll('select')].map(select => select.getAttribute('aria-label'))
     expect(labels).toContain(t('detail.schedule.mode'))
@@ -473,7 +428,6 @@ describe('folded execution column', () => {
     openFormSection(container, t('detail.execution'))
 
     // Then the row states what to do in the reader's language, never the raw
-    // Host text that the ledger stored
     const row = container.querySelector('[data-execution-id="e1"]')
     expect(row?.textContent).toContain(t('exec.error.noWorkspace'))
     expect(row?.textContent).not.toContain(MISSING_WORKSPACE_REASON)
@@ -492,11 +446,9 @@ describe('folded execution column', () => {
     }
     const { container } = renderDetail(card({ executions: [external] }))
 
-    // When the reader opens the history region
     openFormSection(container, t('detail.execution'))
 
     // Then the conclusion reads on the row's neutral track instead of in the
-    // error style a failure would use
     const row = container.querySelector('[data-execution-id="e1"]')
     const conclusion = [...(row?.querySelectorAll('span') ?? [])].find(node => node.textContent === 'pong')
     expect(conclusion?.className).toBe(css.executionTimes)
@@ -516,11 +468,9 @@ describe('folded execution column', () => {
     }
     const { container } = renderDetail(card({ executions: [external] }))
 
-    // When the reader opens the history region
     openFormSection(container, t('detail.execution'))
 
     // Then a success is never rewritten into the failure sentence, because only
-    // a failure text is translated
     const row = container.querySelector('[data-execution-id="e1"]')
     expect(row?.textContent).toContain(MISSING_WORKSPACE_REASON)
     expect(row?.textContent).not.toContain(t('exec.error.noWorkspace'))
@@ -560,7 +510,6 @@ describe('folded execution column', () => {
     act(() => { header.click() })
 
     // Then the region expanded, the row kept the focus (Esc and Tab land on the
-    // panel, never inside a hidden body), and the body exists for the controls
     const bodyId = header.getAttribute('aria-controls') ?? ''
     expect(header.getAttribute('aria-expanded')).toBe('true')
     expect(document.activeElement).toBe(header)

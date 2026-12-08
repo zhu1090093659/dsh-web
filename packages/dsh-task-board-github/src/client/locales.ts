@@ -1,17 +1,5 @@
-/**
- * GitHub provider extension copy: zh-first dictionary with an English
- * counterpart. The zh side is the key-set source of truth;
- * `packages/dsh-i18n` mirrors the keys into the centralized ru dictionary and
- * `pnpm i18n:check` enforces the parity.
- *
- * Prefixes: `settings.*` is the plugin card (its shared chrome plus this
- * extension's own switches), `detail.*` is the task-detail seat, `summary.*`
- * is the repository/credential summary shown by the settings seat and the card,
- * `prompt.*` is the execution-prompt panel of the task-detail seat, and
- * `common.*` is shared button copy.
- */
+/** The zh dictionary owns the key set; the English dictionary must mirror it exactly. */
 
-/** Extension copy, key source of truth. */
 export const zh = {
   'settings.title': 'GitHub Issues 同步',
   'settings.description': '同步 GitHub Issues 为看板卡片，列变化写回 issue 标签。',
@@ -143,7 +131,6 @@ export const zh = {
   'common.cancel': '取消',
 }
 
-/** English counterpart; the key set mirrors {@link zh} exactly. */
 export const en: Record<keyof typeof zh, string> = {
   'settings.title': 'GitHub Issues sync',
   'settings.description': 'Sync GitHub Issues into board cards; column changes write back to issue labels.',
@@ -275,39 +262,21 @@ export const en: Record<keyof typeof zh, string> = {
   'common.cancel': 'Cancel',
 }
 
-/** Every key in the locale catalog. */
 export type TaskBoardGithubKey = keyof typeof zh
 
-/** The dictionary this module falls back to when no runtime seat is wired. */
 function dictionary(): Record<TaskBoardGithubKey, string> {
-  // Chinese keeps the Chinese table; every other UI language falls back to English.
   const lang = (typeof document !== 'undefined' && document.documentElement.lang !== '' ? document.documentElement.lang : 'zh').toLowerCase()
   return lang.startsWith('zh') ? zh : en
 }
 
-/**
- * SDK translate seat wired by the browser apply() once ctx.locale is bound.
- * When present it reads the ACTIVE locale at call time, so the provider's seats
- * follow a runtime language switch; the document-language pick above stays only
- * as the unwired fallback.
- */
+/** Read the active locale at call time so provider seats follow runtime language switches. */
 let runtimeT: ((key: TaskBoardGithubKey, params?: Record<string, string>) => string) | undefined
 
-/** Wire the SDK translate seat; pass undefined to restore the document-language pick. */
 export function setRuntimeTranslate(t: ((key: TaskBoardGithubKey, params?: Record<string, string>) => string) | undefined): void {
   runtimeT = t
 }
 
-/**
- * Translate one key of this extension's catalog.
- *
- * The provider's child seats receive only the contract's owner props, so they
- * cannot be handed a locale binding the way a plugin card is; this module-level
- * lookup is what lets them render copy.
- * @param key - the catalog key.
- * @param params - optional {name} template values.
- * @returns the localized text.
- */
+/** Provider seats receive no locale binding, so they share this module-level lookup. */
 export function t(key: TaskBoardGithubKey, params?: Record<string, string>): string {
   if (runtimeT !== undefined) return runtimeT(key, params)
   let text: string = dictionary()[key]

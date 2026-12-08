@@ -166,7 +166,6 @@ describe('Given card time labels', () => {
 describe('Given a card whose state changes', () => {
   const openRun: ExecutionRecord = { id: 'e-open', sessionId: 'session-1', startedAt: 3_000, endedAt: undefined, result: undefined, error: undefined }
 
-  /** Mount one card, read what the test needs, and unmount before the next state. */
   function readCard<T>(element: Parameters<Root['render']>[0], read: (card: HTMLElement) => T): T {
     const container = document.createElement('div')
     document.body.append(container)
@@ -179,7 +178,6 @@ describe('Given a card whose state changes', () => {
     return value
   }
 
-  /** The card in every state the board can show it. */
   const states: Array<{ name: string; task: TaskRecord; pending?: boolean }> = [
     { name: 'idle', task: { ...baseTask, id: 'idle' } },
     { name: 'running', task: { ...baseTask, id: 'running', status: 'running', executions: [openRun] } },
@@ -198,8 +196,6 @@ describe('Given a card whose state changes', () => {
 
     // When each state paints
     // Then the same rows exist in all of them: the title row, the meta row and
-    // the status rail are reserved whether or not they carry a label, a
-    // spinner or a result badge
     expect(rows).toHaveLength(states.length)
     expect(new Set(rows)).toEqual(new Set(['BUTTON,SPAN,SPAN,SPAN']))
   })
@@ -231,7 +227,6 @@ describe('Given a card whose state changes', () => {
 
     // When the run opens and later settles
     // Then the trailing zone keeps the same reserved slot and only the slot's
-    // content is painted into it
     expect(trailOf({ ...baseTask, id: 'idle' }, false)).toEqual({ trail: 1, slot: 0 })
     expect(trailOf({ ...baseTask, id: 'run', status: 'running', executions: [openRun] }, false)).toEqual({ trail: 2, slot: 1 })
     expect(trailOf({ ...baseTask, id: 'settled', status: 'done', executions: [settled('succeeded')] }, false)).toEqual({ trail: 2, slot: 0 })

@@ -1,18 +1,4 @@
-/**
- * End-to-end proof against a REAL cordis fiber.
- *
- * host-shutdown-tools.spec.ts drives a context double, so the INACTIVE_EFFECT
- * refusal there is raised by the test. This file drives cordis itself: the
- * board's host half is mounted on a real plugin fiber through the real
- * `Fiber.effect`, a provider contributes its tools while that fiber is live,
- * and the fiber is then disposed exactly as a Ctrl+C shutdown does. The
- * refusal therefore comes from cordis, with the same code the issue reported.
- *
- * The tool service is a scoped proxy bound to the caller's fiber, which is what
- * the real host hands out (`ScopedLayers` / `Proxy.register` in the reported
- * stack): an effect it creates belongs to the plugin that called `register`, so
- * a call made from a disposer is refused by that fiber, not by the provider's.
- */
+// The scoped tool proxy binds effects to the caller fiber, so disposal must be refused by cordis itself.
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,10 +14,7 @@ import {
   type TaskBoardExtensionHost,
 } from '../src/core/extension.ts'
 
-/**
- * The board resolves its ledger from DSH_HOME. That must never be the
- * developer's live home: point it at a scratch directory and restore it after.
- */
+// The real Host service resolves its ledger from DSH_HOME, so this suite must isolate and restore it.
 let previousHome: string | undefined
 let scratchHome: string | undefined
 
@@ -48,7 +31,6 @@ afterEach(() => {
   else process.env.DSH_HOME = previousHome
 })
 
-/** A session-list gateway double: the board's poll reads the roster through it. */
 function emptyRosterGateway(): TypertGateway {
   return {
     invoke: async () => ({ items: [] }),
@@ -56,12 +38,10 @@ function emptyRosterGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-/** One provider tool definition, in the shape the tool registry accepts. */
 function toolDefinition(name: string): ToolDefinition {
   return { name, description: 'provider tool', parameters: {}, execute: async () => ({}) } as unknown as ToolDefinition
 }
 
-/** A provider contributing the named tools once it starts. */
 function provider(id: string, toolNames: string[]): TaskBoardExtension {
   return {
     id,
@@ -75,7 +55,6 @@ function provider(id: string, toolNames: string[]): TaskBoardExtension {
 describe('real cordis fiber shutdown', () => {
   it('operator stopping dsh web through a real fiber disposes without a registration failure', async () => {
     // Given a real cordis application mounting the board on its own fiber,
-    // with the host's scoped tool proxy bound to that fiber
     const app = new Context()
     const published: Array<{ registerExtension?: (extension: TaskBoardExtension) => () => void }> = []
     const boardFiber = await app.registry.plugin({
@@ -93,8 +72,6 @@ describe('real cordis fiber shutdown', () => {
           commands: { execute: async () => undefined },
           systemPrompt: { section: () => () => {} },
           webServer: { register: () => () => {} },
-          // cordis rejects an effect body that returns nothing, so an effect
-          // returning no disposer is normalized into one, as a real host does.
           effect: (body: () => unknown) => {
             const disposer = body()
             const release = typeof disposer === 'function' ? disposer as () => void : () => {}
@@ -121,8 +98,6 @@ describe('real cordis fiber shutdown', () => {
       console.error = originalError
     }
 
-    // Then the disposal reported no registration failure, and the fiber that
-    // raised none is genuinely a disposed one, which refuses late effects
     expect(reported.filter(line => line.includes('registration failed'))).toEqual([])
     expect(boardFiber.state).toBe(4)
   })

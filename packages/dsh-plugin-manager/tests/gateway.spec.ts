@@ -46,8 +46,7 @@ describe('findDshBinary', () => {
   it('finds the packaged desktop runtime CLI with no PATH and no .bin shim (issue #1588)', () => {
     const hostEntry = 'C:\\Users\\u\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\runtime\\host\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js'
     const binJs = 'C:\\Users\\u\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\runtime\\host\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js'
-    // The staged runtime strips every node_modules/.bin directory, so the
-    // package's own lib/bin.js is the only launchable form there.
+    // The staged runtime strips node_modules/.bin, leaving the package's lib/bin.js launchable.
     expect(findDshBinary(
       { PATH: 'C:\\Windows\\System32;C:\\Windows' },
       'win32',
@@ -57,10 +56,8 @@ describe('findDshBinary', () => {
   })
 
   it('operator gets the packaged Desktop CLI found in its own resource tree when the host is inside app.asar (issue #1819)', () => {
+    // Packaged Desktop keeps the host in app.asar and the CLI in a sibling runtime tree.
     // Given the packaged Desktop layout: the host entry lives inside
-    // resources/app.asar/dsh, the private host package ships no lib/bin.js,
-    // every .bin directory is stripped, and PATH carries only the runtime's
-    // node — while the CLI launcher sits in the sibling runtime/cli/bin tree
     const resources = 'C:\\Users\\u\\AppData\\Local\\Programs\\DeepSeek Harness\\resources'
     const hostEntry = `${resources}\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\index.js`
     const cli = `${resources}\\runtime\\cli\\bin\\dsh.cmd`
@@ -80,7 +77,6 @@ describe('findDshBinary', () => {
 
   it('operator gets the packaged Desktop CLI from the host entry alone, with no Electron resource fact', () => {
     // Given the same tree on a host that reports no resourcesPath, including
-    // macOS's capitalized Resources directory
     const resources = '/Applications/DeepSeek Harness.app/Contents/Resources'
     const hostEntry = `${resources}/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js`
     const cli = `${resources}/runtime/cli/bin/dsh`
@@ -114,7 +110,6 @@ describe('findDshBinary', () => {
 
   it('operator gets no CLI invented from an unrelated resources directory', () => {
     // Given a host whose entry happens to sit under a directory named
-    // resources but which carries no bundled runtime
     const hostEntry = '/srv/app/resources/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'
 
     // When the CLI is resolved
@@ -140,28 +135,24 @@ describe('findDshBinary', () => {
 })
 
 describe('hostBundleDir', () => {
-  // Every expectation is built with join(): the probe walks real directories,
-  // so a Windows run must compare Windows separators.
+  // Build expectations with join() so Windows runs compare Windows separators.
   const exists = (present: string[]) => (path: string) => present.includes(path)
   const root = join('/opt', 'dsh-runtime')
   const basePackage = join(root, 'node_modules', '@deepseek-ai', 'dsh-base', 'package.json')
 
   it('operator: resolves an installation bundle the profile never installs', () => {
     // Given a CLI entry inside the installation and the official bundle beside
-    // it, which is the shape every CLI-created profile's dsh-base comes from
     const cli = join(root, 'lib', 'bin.js')
 
     // When the installation copy is looked up
     const found = hostBundleDir(cli, '@deepseek-ai/dsh-base', exists([basePackage]))
 
     // Then the package beside the CLI answers, with the patch file its rows
-    // are declared in
     expect(found).toBe(join(root, 'node_modules', '@deepseek-ai', 'dsh-base'))
   })
 
   it('operator: resolves through a symlinked CLI shim before walking ancestors', () => {
     // Given the npm-global shape: the CLI is a link in bin/, and only the
-    // package tree it points into carries the bundles
     const shim = join('/usr', 'local', 'bin', 'dsh')
     const entry = join(root, 'lib', 'bin.js')
 
@@ -174,7 +165,6 @@ describe('hostBundleDir', () => {
 
   it('operator: finds the npm-global and homebrew lib/node_modules layout', () => {
     // Given a prefix whose packages live in lib/node_modules, the layout a
-    // shell shim beside bin/dsh implies
     const cli = join('/opt', 'homebrew-ish', 'bin', 'dsh')
     const packed = join('/opt', 'homebrew-ish', 'lib', 'node_modules', '@deepseek-ai', 'dsh-web-app', 'package.json')
 
@@ -187,7 +177,6 @@ describe('hostBundleDir', () => {
 
   it('operator: gets nothing reported when no copy exists or no CLI is resolvable', () => {
     // Given an installation carrying none of the bundle packages, and a
-    // runtime with no CLI at all
     const cli = join(root, 'lib', 'bin.js')
 
     // When the copy is looked up
@@ -195,7 +184,6 @@ describe('hostBundleDir', () => {
     const unrunnable = hostBundleDir(null, '@deepseek-ai/dsh-base', exists([basePackage]))
 
     // Then neither proves anything about the bundle's rows, so the caller
-    // keeps its fail-closed verdict instead of pruning on a guess
     expect(absent).toBeUndefined()
     expect(unrunnable).toBeUndefined()
   })
@@ -214,8 +202,7 @@ describe('sourceKindOf', () => {
 
 describe('dshSpawnCommand', () => {
   it('keeps the binary as-is off Windows', () => {
-    // The shebang probe is injected: the default one reads the host's own file
-    // at that path, which on a machine with dsh installed is a Node script.
+    // Inject the shebang probe so the host machine's own dsh installation cannot affect the case.
     expect(dshSpawnCommand('/usr/local/bin/dsh', 'darwin', () => false, () => false, () => '#!/bin/sh\n')).toEqual({
       command: '/usr/local/bin/dsh',
       argsPrefix: [],
@@ -223,6 +210,7 @@ describe('dshSpawnCommand', () => {
   })
 
   it('operator: runs a Node-script CLI through the node beside it off Windows', () => {
+    // Given a CLI whose head names node with a sibling node beside it, when the
     // Given a CLI whose head names node with a sibling node beside it, when the
     // spawn command is resolved, then the sibling interpreter runs the script.
     expect(dshSpawnCommand('/usr/local/bin/dsh', 'linux', () => true, () => false, () => '#!/usr/bin/env node\n')).toEqual({
@@ -232,6 +220,7 @@ describe('dshSpawnCommand', () => {
   })
 
   it('operator: falls back to the host interpreter when no node sits beside the CLI', () => {
+    // Given the same Node-script CLI with no sibling node, when the spawn
     // Given the same Node-script CLI with no sibling node, when the spawn
     // command is resolved, then the host's own interpreter runs the script.
     const resolved = dshSpawnCommand('/opt/deepseek/bin/dsh', 'linux', () => false, () => false, () => '#!/usr/bin/env node\n')
@@ -291,13 +280,7 @@ describe('desktop .cmd execution', () => {
   })
 })
 
-/**
- * Real `dsh --profile web --dump-config` output, captured from the CLI: one
- * block per layer under a `# ==` header, composed entries as column-0
- * `- id:` items, and an overridden entry carrying the profile patch's keys.
- * The nested `config.nested` list repeats the `id` key at an indentation the
- * loader never uses for an entry.
- */
+// This fixture mirrors the CLI's composed dump format.
 const REAL_DUMP = [
   '# == fake-plugin, patched by /tmp/dsh-verify/profiles/web/cordis.patch.yml',
   '- id: quoted-row',
@@ -321,12 +304,10 @@ const REAL_DUMP = [
 describe('composedEntryIdsOf', () => {
   it('operator: reads the composed entry ids of a real profile dump', () => {
     // Given the CLI's own composed dump for a profile whose patch overrides
-    // one entry and whose config nests its own id-shaped keys
     // When the entry ids are read from it
     const ids = composedEntryIdsOf(REAL_DUMP)
 
     // Then exactly the composed entries are collected, quoting removed, and a
-    // nested config id is not mistaken for an entry
     expect(ids).toEqual(new Set(['quoted-row', 'single-row', 'single-quoted-row', 'double-quoted-row']))
     expect(ids?.has('nested-item')).toBe(false)
   })
@@ -335,15 +316,12 @@ describe('composedEntryIdsOf', () => {
     // Given a failed or empty composition, which prints no entry at all
     // When the entry ids are read from it
     // Then the caller gets undefined instead of an empty set, so no pruning
-    // can treat "unknown" as "everything is orphaned"
     expect(composedEntryIdsOf('')).toBeUndefined()
     expect(composedEntryIdsOf('dsh: patch: entry "retired" not found\n')).toBeUndefined()
   })
 
   it('operator: reads the entries nested under a group entry config in a real dump shape', () => {
     // Given a CLI dump printing a group entry whose indented config holds real
-    // child entries (one a nested group) beside a plain entry whose config
-    // nests an id-shaped data item, and a second layer document
     const dump = [
       '# == dsh-mnemon',
       '- id: mnemon',
@@ -373,7 +351,6 @@ describe('composedEntryIdsOf', () => {
     const ids = composedEntryIdsOf(dump)
 
     // Then the group's child entries are composed ids at every depth, while an
-    // id nested in a plain entry's config data is still not one
     expect(ids).toEqual(new Set([
       'mnemon',
       'mnemon-bundle',
@@ -415,7 +392,6 @@ describe('detectOfficialChannels', () => {
 })
 
 describe('dshSpawnCommand POSIX interpreter resolution', () => {
-  /** A head probe answering one shebang line. */
   const shebang = (line: string) => () => `${line}\nimport { x } from 'y'\n`
   const noNodeBeside = () => false
 
@@ -481,7 +457,6 @@ describe('withPrependedPath', () => {
 
   it('operator: sees Windows case variants collapse into one PATH key', () => {
     // Given a Windows environment that spells the variable "Path" while the
-    // spawner writes "PATH" (a duplicate key would drop one of them)
     // When the CLI directory is prepended
     const env = withPrependedPath({ Path: 'C:\\Windows', HOME: 'H' }, 'C:\\tools', 'win32')
 

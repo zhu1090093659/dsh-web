@@ -21,7 +21,6 @@ import { fileURLToPath } from 'node:url'
 const SRC = path.join(fileURLToPath(new URL('..', import.meta.url)), 'market', 'src', 'app.js')
 const MOTION_KEY = 'dsh-market-motion'
 
-/** 记录 RAF 调度与取消的最小动画循环桩。 */
 function makeRaf() {
   const pending = new Map()
   let nextId = 1
@@ -33,7 +32,6 @@ function makeRaf() {
       return id
     },
     cancelAnimationFrame(id) { pending.delete(id) },
-    /** 推进一帧：跑掉当前待执行回调，并统计它是否又排了新的一帧。 */
     tick(now) {
       const entry = [...pending.entries()][0]
       if (!entry) return false
@@ -48,10 +46,6 @@ function makeRaf() {
   }
 }
 
-/**
- * 建一个够 app.js 跑起来的页面环境。
- * glEnabled 决定 WebGL 是否可用；reduceMotion 决定系统偏好。
- */
 function makePage({ glEnabled = true, reduceMotion = false, stored = null } = {}) {
   const raf = makeRaf()
   const store = new Map()
@@ -75,7 +69,6 @@ function makePage({ glEnabled = true, reduceMotion = false, stored = null } = {}
     addEventListener() {}, removeEventListener() {},
   }
 
-  // WebGL 桩：只实现 app.js 实际调用的方法；drawArrays 记录绘制次数。
   let draws = 0
   const gl = {
     VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
@@ -93,7 +86,6 @@ function makePage({ glEnabled = true, reduceMotion = false, stored = null } = {}
   }
 
   // 应用层 bind() 会挂到 #search / #sort / #savedFilter / #motion 上；
-  // 这里给出可点击的最小元素，#motion 的点击就是访客的操作。
   function element(id) {
     return {
       id,
@@ -168,8 +160,6 @@ function makePage({ glEnabled = true, reduceMotion = false, stored = null } = {}
   window.document = document
   document.defaultView = window
 
-  // app.js 以裸全局调用 requestAnimationFrame / performance / navigator，
-  // 所以桩既要挂在 window 上，也要作为 vm context 的全局属性。
   const context = vm.createContext({
     window,
     document,
@@ -194,7 +184,6 @@ function makePage({ glEnabled = true, reduceMotion = false, stored = null } = {}
   return { context, window, canvas, els, raf, store, get draws() { return draws } }
 }
 
-/** 执行 app.js，得到可断言的页面。 */
 function boot(options) {
   const page = makePage(options)
   vm.runInContext(fs.readFileSync(SRC, 'utf8'), page.context, { filename: 'app.js' })
@@ -244,7 +233,6 @@ test('访客点击页脚开关后，状态写入本地存储并驱动动效', ()
   assert.equal(page.els.motion.getAttribute('aria-pressed'), 'true', '按钮可访问状态应同步')
   assert.equal(page.els.motion.textContent, '背景动效：开启', '按钮文案应与实际状态一致')
 
-  // And 再点一次回到关闭，关闭同样落盘（刷新后不会被覆盖回开启）
   page.els.motion.click()
   assert.equal(page.store.get(MOTION_KEY), '0', '关闭应写入 localStorage')
   assert.equal(page.els.motion.textContent, '背景动效：关闭', '关闭文案应与实际状态一致')

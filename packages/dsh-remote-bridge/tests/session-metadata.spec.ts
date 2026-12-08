@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { SessionMeta, TITLES_MAX_IDS, type SessionMetaFaces } from '../src/core/session-meta.ts'
 import { answerOf, makeConnection, requestFrame, titlesDouble } from './support/harness.ts'
 
-/** One metadata source over fixed faces, for a connection that reads real metadata. */
 function metaOver(faces: SessionMetaFaces, now: () => number = () => Date.now(), log: (message: string) => void = () => {}): SessionMeta {
   return new SessionMeta(() => faces, now, log)
 }
 
-/** One row of the gateway's roster answer, as the host writes it. */
 function summary(sessionId: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { sessionId, updatedAt: 5, running: false, blank: false, agentAvailable: true, ...extra }
 }
@@ -30,7 +28,6 @@ describe('session metadata over protocol v1', () => {
     // When the operator lists sessions
     await harness.connection.handleText(requestFrame(1, 'session.list'))
     // Then every field the host reported crosses under the protocol's own name,
-    // and the archived session is not in the answer at all
     expect(answerOf(harness, 1).r).toEqual({
       mode: 'reset',
       token: '',
@@ -74,6 +71,7 @@ describe('session metadata over protocol v1', () => {
 
   it('operator whose archive set cannot be read is sent the whole roster, with no archive key', async () => {
     // Given a host whose archive set throws when this process reads it
+    // Given a host whose archive set throws when this process reads it
     const logs: string[] = []
     const archive = {
       get archivedSessionIds(): readonly string[] {
@@ -82,10 +80,8 @@ describe('session metadata over protocol v1', () => {
     }
     const harness = makeConnection({ paired: true, sessionMeta: metaOver({ archive }, () => Date.now(), message => { logs.push(message) }) })
     harness.gateway.handler = async () => ({ items: [summary('s-1'), summary('s-2')] })
-    // When the operator lists sessions
     await harness.connection.handleText(requestFrame(16, 'session.list'))
     // Then nothing was dropped for a filter that could not be applied, the rows
-    // carry no flag rather than a false one, and the reason was logged
     const answer = answerOf(harness, 16)
     expect((answer.r as { sessions: { id: string }[] }).sessions.map(row => row.id)).toEqual(['s-1', 's-2'])
     expect(Object.keys((answer.r as { sessions: Record<string, unknown>[] }).sessions[0] ?? {})).toEqual(['id', 'title', 'updatedAt', 'agentRunning', 'blank'])
@@ -215,7 +211,6 @@ describe('session metadata over protocol v1', () => {
 describe('roster row titles over protocol v1', () => {
   it('operator listing sessions sees the name a cold session carries in its own projection', async () => {
     // Given a host whose roster carries the projection title of a session this
-    // process does not hold live, and which has resolved no title through session.titles
     const titles = titlesDouble({}, [])
     const harness = makeConnection({ paired: true, sessionMeta: metaOver(titles.faces) })
     harness.gateway.handler = async () => ({
@@ -227,7 +222,6 @@ describe('roster row titles over protocol v1', () => {
     // When the operator lists sessions
     await harness.connection.handleText(requestFrame(1, 'session.list'))
     // Then every row carries the name its own projection carried, cold or live,
-    // and no title lookup was spent on the listing
     expect((answerOf(harness, 1).r as { sessions: { id: string; title: string }[] }).sessions).toEqual([
       { id: 's-cold', title: 'Plan the trip', updatedAt: 5, agentRunning: false, blank: false },
       { id: 's-live', title: 'Draft the copy', updatedAt: 5, agentRunning: true, blank: false },
@@ -237,7 +231,6 @@ describe('roster row titles over protocol v1', () => {
 
   it('operator listing a row whose projection carries no name sees the title this connection already resolved', async () => {
     // Given two live sessions whose titles this connection has resolved, and three
-    // rows whose projection block carries a null, no title key, or no projection at all
     const titles = titlesDouble({ 's-1': 'Plan the trip', 's-2': 'Draft the copy' }, ['s-1', 's-2'])
     const harness = makeConnection({ paired: true, sessionMeta: metaOver(titles.faces) })
     harness.gateway.handler = async () => ({
@@ -260,7 +253,6 @@ describe('roster row titles over protocol v1', () => {
 
   it('operator listing a roster whose projection block is malformed is still sent every row', async () => {
     // Given four live sessions whose titles this connection has resolved, and a host
-    // that answers a projection block in four shapes none of them has
     const ids = ['s-1', 's-2', 's-3', 's-4']
     const titles = titlesDouble(Object.fromEntries(ids.map(id => [id, 'Plan the trip'])), ids)
     const harness = makeConnection({ paired: true, sessionMeta: metaOver(titles.faces) })
@@ -293,7 +285,6 @@ describe('roster row titles over protocol v1', () => {
     // When the operator lists sessions
     await harness.connection.handleText(requestFrame(6, 'session.list'))
     // Then the row carries its own projected name, and session.titles keeps
-    // answering the live service's name for that same id
     expect((answerOf(harness, 6).r as { sessions: { title: string }[] }).sessions[0]?.title).toBe('Name from the projection')
     await harness.connection.handleText(requestFrame(7, 'session.titles', { ids: ['s-1'] }))
     expect(answerOf(harness, 7).r).toEqual({ titles: { 's-1': 'Name from the live service' } })
@@ -314,7 +305,6 @@ describe('roster row titles over protocol v1', () => {
     // When the operator reads one compact page of two rows
     await harness.connection.handleText(requestFrame(2, 'session.list', { cwd: true, maxRows: 2 }))
     // Then the page carries both projected names, the empty one for the row that has none,
-    // and the cursor for the rest
     expect(answerOf(harness, 2).r).toEqual({
       mode: 'reset',
       token: '',

@@ -1,25 +1,17 @@
-/**
- * Cluster tab: run one command across many hosts (aliases / environment /
- * tags filters) and inspect per-host results. Stdout/stderr render in
- * collapsed <details> blocks; status renders as a colored badge.
- */
 import { useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { ClusterResult } from '../../protocol.ts'
 import { errorMessage, tt } from './helpers.ts'
 import css from './panel.module.css'
 
-/** Cluster tab props. */
 export interface ClusterTabProps {
   api: SshApi
 }
 
-/** Split a comma-separated input into a trimmed, non-empty string list. */
 function splitList(text: string): string[] {
   return text.split(',').map(part => part.trim()).filter(part => part !== '')
 }
 
-/** The cluster execution tab. */
 export function ClusterTab({ api }: ClusterTabProps) {
   const [command, setCommand] = useState('')
   const [aliases, setAliases] = useState('')

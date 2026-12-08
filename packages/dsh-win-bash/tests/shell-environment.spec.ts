@@ -1,7 +1,3 @@
-/**
- * Environment regression coverage for issue #2028. MSYS must not infer a
- * non-ASCII Windows profile through the active ANSI code page.
- */
 import { describe, expect, it } from 'vitest'
 import { shellEnvironment } from '../src/shell.ts'
 

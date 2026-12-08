@@ -1,23 +1,9 @@
 /**
- * The rendered view carries no terminal escapes.
- *
- * WHY THIS IS A CONTRACT AND NOT COSMETICS. On Windows the colour libraries a
- * build tool uses short-circuit the "no TTY means no colour" rule on the
- * platform itself (\`picocolors\` and \`tinyrainbow\` both carry
- * \`platform === 'win32' ||\` as a disjunct), so a piped vitest or pnpm run still
- * emits SGR sequences, and \`TERM=dumb\` — which ./shell.ts already sets — does
- * not turn them off. This tool pipes bytes through on purpose; the step that
- * used to fail was rendering those bytes as text, which showed the caller
- * \`\u001b[33m\` instead of the message it decorates.
- *
- * The bytes themselves stay in ./shell.ts: that layer is the honest stream, and
- * the spill files it writes keep the exact bytes, because ANSI colour IS
- * diagnostic there.
+ * Windows color libraries emit SGR through pipes even with TERM=dumb, so rendered output must stay escape-free while raw streams retain diagnostic bytes.
  */
 import { describe, expect, it } from 'vitest'
 import { renderResult, stripTerminalEscapes } from '../src/tool.ts'
 
-/** An SGR-wrapped line, in the shape vitest and pnpm actually emit on win32. */
 const COLOURED = '\u001b[1m\u001b[32m RUN \u001b[39m\u001b[22m tests/protocol.spec.ts \u001b[2m(14 tests)\u001b[22m'
 
 describe('the rendered view of a result', () => {

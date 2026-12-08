@@ -8,15 +8,7 @@ import {
   TaskParseError,
 } from '../src/host-ai.ts'
 
-/**
- * An llm service in the shape the board dispatches through.
- *
- * Production reaches the adapter via the registration-bound
- * `prepareCall(config).stream(request)` handle (see src/host/llm-dispatch.ts),
- * so the double offers that pair and records the merged request in `calls`. A
- * double that only stubbed the public `stream` would hide a regression onto
- * the mutable public method.
- */
+// The double must exercise the registration-bound prepareCall handle; stubbing public stream would hide regressions.
 function fakeLlm(chunks: readonly string[], calls: GenerateOptions[] = []): LlmRuntime {
   const text = (): AsyncIterable<StreamChunk> => (async function * () {
     for (const piece of chunks) yield { type: 'text-delta', index: 0, text: piece }
@@ -25,8 +17,6 @@ function fakeLlm(chunks: readonly string[], calls: GenerateOptions[] = []): LlmR
     prepareCall: async (config: GenerateOptions) => ({
       config,
       stream: (request: GenerateOptions) => {
-        // What the adapter would see: the resolved config with the assembled
-        // request layered over it.
         calls.push({ ...config, ...request })
         return text()
       },
@@ -34,7 +24,6 @@ function fakeLlm(chunks: readonly string[], calls: GenerateOptions[] = []): LlmR
   } as unknown as LlmRuntime
 }
 
-/** An llm service that only settles when the caller aborts. */
 function stallingLlm(): LlmRuntime {
   return {
     prepareCall: async (config: GenerateOptions) => ({
@@ -52,7 +41,6 @@ function stallingLlm(): LlmRuntime {
 describe('task parse route model routing', () => {
   it('splits the qualified route the model picker produces', () => {
     expect(splitModelRoute('deepseek/deepseek-chat')).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
-    // The model id itself may contain slashes; only the first one splits.
     expect(splitModelRoute('vendor/family/model')).toEqual({ provider: 'vendor', model: 'family/model' })
   })
 
@@ -108,8 +96,6 @@ describe('task parse through the llm service', () => {
 
   it('user pasting text still gets a draft when a provider plugin replaced the public llm stream', async () => {
     // Given: a provider plugin that replaced the public single-argument
-    // stream() with its llm/stream listener signature (the shape that raised
-    // "next(...) is not a function or its return value is not async iterable").
     const calls: GenerateOptions[] = []
     const runtime = fakeLlm(['{"title":"Ship it","description":"","prompt":"ship"}'], calls) as unknown as {
       stream: () => never

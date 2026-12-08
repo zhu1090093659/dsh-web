@@ -1,11 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * Workshop client registration: apply() contributes ONE first-level
- * settings section (id `dsh-workshop`) that renders the store card directly —
- * no tab slot, no hub wrapper. The old hub-based registrations (the
- * `dsh-market.tab` child slot and the Store tab entry) must be gone.
- */
 
 import { describe, expect, it, vi } from 'vitest'
 
@@ -65,16 +59,9 @@ function makeCtx() {
       bind: () => (key: string) => key,
     },
     get: () => undefined,
-    // cordis ctx.inject, as the optional official-face bridges use it: the
-    // callback gets this same context, and since this host publishes neither
-    // face both bridges settle to null. The injections are not counted, because
-    // the assertion below is about the settings.section slot injection.
     inject: (_name: string, fn: (inner: unknown) => unknown) => { fn(fakeCtx); return () => {} },
     configForms: {
       get: (entryId: string) => { requested.push(entryId); return marketForm },
-      // The describe mirror names the profile rows this Host serves. It answers
-      // asynchronously in the real client, which is why the fallback rebinds;
-      // here it answers with the aggregate row the profile actually carries.
       describe: () => ({
         getSnapshot: () => ({
           status: 'ready',
@@ -103,8 +90,6 @@ describe('dsh-web-ui-market client store registration', () => {
     expect(registered.filter((entry) => entry.name === 'settings.section')).toHaveLength(1)
 
     const section = registered.find((entry) => entry.name === 'settings.section' && entry.id === 'dsh-workshop') as RegisteredEntry | undefined
-    // The section declares the child slot asset-kind panels register into;
-    // the slot itself is empty until a contributor (the preset center) mounts.
     expect(section?.children).toEqual({ 'dsh-workshop.panel': { kind: 'keyed', scope: 'root' } })
     expect(section?.order).toBe(150)
     expect(section?.locale).toBe('dsh-web-ui-market')
@@ -227,12 +212,10 @@ describe('dsh-web-ui-market client store registration', () => {
       },
     }
 
-    // First apply (e.g. standalone dsh-market)
     expect(() => apply(fakeCtx as never)).not.toThrow()
     expect(registeredLocales.get('dsh-web-ui-market')?.has('zh')).toBe(true)
     expect(registeredSlotIds.has('dsh-workshop')).toBe(true)
 
-    // Second apply (e.g. aggregate dsh-web-all loading dsh-market)
     expect(() => apply(fakeCtx as never)).not.toThrow()
   })
 })

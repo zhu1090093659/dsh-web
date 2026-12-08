@@ -1,8 +1,4 @@
-/**
- * Tool-layer tests: every factory must construct (the rc.6 defineTool DSL
- * rejects raw JSON Schema 'required' arrays — a regression here would fail
- * plugin startup), and the execute/render contracts must not drift.
- */
+/** Every factory must construct because defineTool rejects raw required arrays at plugin startup. */
 
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -17,7 +13,7 @@ import {
   sshUploadTool,
 } from '../src/tools.ts'
 
-/** In-memory engine stub: enough surface for the tool factories. */
+
 class StubEngine {
   hosts: SshHostSummary[] = []
   execFailure: Error | undefined
@@ -65,7 +61,7 @@ class StubEngine {
 
 const engine = (stub: StubEngine): SshEngine => stub as unknown as SshEngine
 
-/** ToolDefinition.execute needs a ToolRunContext; tests pass a dummy. */
+
 function run(tool: ToolDefinition, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return tool.execute(args, {} as never) as Promise<Record<string, unknown>>
 }
@@ -111,8 +107,8 @@ describe('ssh_list', () => {
     stub.hosts = [host]
     const tool = sshListTool(engine(stub))
     const result = await run(tool, {})
-    // The model-facing row never carries the ProxyCommand string itself, only
-    // whether one is configured (it may embed bastion credentials).
+
+
     expect(result.hosts).toEqual([{ ...host, proxyCommandConfigured: false }])
     const text = render(tool, result)
     expect(text).toContain('web-01')
@@ -139,35 +135,41 @@ describe('ssh_list', () => {
 
 describe('ssh_list agent forwarding', () => {
   it('member listing hosts gets forwardAgent as a required boolean field in the schema', () => {
+
     // Given the ssh_list tool and its declared output schema
     const tool = sshListTool(engine(new StubEngine()))
     const schema = tool.output.schema as unknown as {
       properties: { hosts: { items: { properties: Record<string, { type?: string }>; required: string[] } } }
     }
 
+
     // When the per-host row schema is inspected
     const items = schema.properties.hosts.items
     const field = items.properties['forwardAgent']
 
+
+
     // Then the field is declared, typed as a boolean and required, so an
-    // undefined value can never reach the tool bridge
     expect(field).toEqual({ type: 'boolean' })
     expect(items.required).toContain('forwardAgent')
   })
 
   it('member listing a forwarding host sees the flag on the row and a yes cell in the table', async () => {
+
     // Given one forwarding host and one host without the opt-in
     const stub = new StubEngine()
     stub.hosts = [{ ...host, forwardAgent: true }, { ...host, alias: 'plain-host' }]
     const tool = sshListTool(engine(stub))
+
 
     // When the host list is produced and rendered
     const result = await run(tool, {})
     const rows = result.hosts as Array<Record<string, unknown>>
     const text = render(tool, result)
 
+
+
     // Then the row carries a definite boolean and the table shows a forward
-    // column with the enabled host marked, and the tool advertises the column
     expect(tool.description).toContain('agent forwarding')
     expect(rows[0]?.['forwardAgent']).toBe(true)
     expect(rows[1]?.['forwardAgent']).toBe(false)
@@ -224,6 +226,7 @@ describe('ssh_tunnel', () => {
   })
 
   it('operator gets ok=false when startTunnel resolves with a failed tunnel state', async () => {
+
     // Given an engine whose tunnel link died while the listener bound
     const stub = new StubEngine()
     stub.tunnelStartResult = {
@@ -238,8 +241,10 @@ describe('ssh_tunnel', () => {
     }
     const tool = sshTunnelTool(engine(stub))
 
+
     // When ssh_tunnel starts the tunnel
     const result = await run(tool, { action: 'start', alias: 'web-01', remotePort: 5432 })
+
 
     // Then the tool reports ok: false and renders the failure instead of success
     expect(result.ok).toBe(false)

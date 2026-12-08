@@ -1,8 +1,3 @@
-/**
- * Archive/restore use-case transitions: only running tasks are refused, the
- * marker keeps status/executions intact, restore clears it, and unknown ids
- * are no-ops.
- */
 import { describe, expect, it } from 'vitest'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import { applyArchiveTask, applyRestoreTask } from '../src/core/use-cases/task-archive.ts'

@@ -1,22 +1,5 @@
 /**
- * A contract-level stand-in for the task board's host half.
- *
- * The extension may not import the board package, so its tests drive the same
- * capability face the board hands it, over an in-memory record store. The gates
- * the board owns are mirrored here exactly as the board documents them:
- *
- * - a provider starts only while the board's master switch AND its own
- *   `enabled()` are on (`reconcile`, the board registry's own rule);
- * - content is frozen once a card has an execution, or is archived;
- * - integration payloads are pure JSON within the board's size limit, and a
- *   merge clears a key written as `undefined`;
- * - a failing event callback is isolated and never interrupts the board.
- *
- * The board's own suite proves the same gates against the real registry with a
- * fake provider (`packages/dsh-task-board/tests/extension-fake-provider.spec.ts`);
- * this stand-in is what lets the extension's suite stay inside its own package.
- *
- * @module tests/support/fake-board
+ * Mirror the board contract gates so provider tests stay inside this package.
  */
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type {
@@ -33,10 +16,8 @@ import type {
 import type { HostTimerFace } from '../../src/core/timers.ts'
 import type { ExecutionRecord, TaskRecord, TaskStatus } from '../../src/core/task-record.ts'
 
-/** Largest accepted extension payload, mirroring the board's contract. */
 const PAYLOAD_LIMIT_BYTES = 64 * 1024
 
-/** Whether a value is a plain JSON value. */
 function isJsonValue(value: unknown): boolean {
   if (value === null || value === undefined) return true
   switch (typeof value) {
@@ -54,7 +35,6 @@ function isJsonValue(value: unknown): boolean {
   return Object.values(value as Record<string, unknown>).every(isJsonValue)
 }
 
-/** Mirror the board's payload gate: plain JSON object within the size limit. */
 export function isAcceptablePayload(value: unknown): value is TaskBoardExtensionPayload {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   if (!isJsonValue(value)) return false
@@ -65,7 +45,6 @@ export function isAcceptablePayload(value: unknown): value is TaskBoardExtension
   }
 }
 
-/** One admitted provider, tracked the way the board tracks it. */
 interface Admitted {
   readonly extension: TaskBoardExtension
   active: boolean
@@ -73,25 +52,15 @@ interface Admitted {
   readonly tools: string[]
 }
 
-/** An in-memory board host for one extension id. */
 export class FakeBoard {
-  /** Cards by id, most recent mutation last (insertion order is enough here). */
   readonly records = new Map<string, TaskRecord>()
-  /** The board's master switch. */
   boardEnabled = true
-  /** Summaries published by running providers, keyed by extension id. */
   readonly published: Record<string, TaskBoardExtensionPayload> = {}
-  /** Every status change the board emitted. */
   readonly statusChanges: TaskBoardStatusChangedEvent[] = []
-  /** Every settlement the board emitted. */
   readonly settlements: TaskBoardExecutionSettledEvent[] = []
-  /** Every deletion the board emitted. */
   readonly deletions: TaskBoardTaskDeletedEvent[] = []
-  /** Fail one provider payload write to exercise transactional retry paths. */
   failNextIntegrationWrite = false
-  /** Names of every tool currently registered by a running provider. */
   readonly toolNames: string[] = []
-  /** Ids of every tool the board ever registered, in order. */
   readonly toolRegistrations: string[] = []
 
   private readonly admitted: Admitted[] = []
@@ -102,7 +71,6 @@ export class FakeBoard {
     this.now = options.now ?? (() => 1_000)
   }
 
-  /** Seed one card directly, the way an import or an earlier session would. */
   seed(record: Partial<TaskRecord> & { id: string }): TaskRecord {
     const task: TaskRecord = {
       title: 'Seeded',
@@ -118,11 +86,6 @@ export class FakeBoard {
     return task
   }
 
-  /**
-   * Admit one provider under the board's own gate.
-   * @param extension - the provider to admit.
-   * @returns a disposer releasing the registration.
-   */
   admit(extension: TaskBoardExtension): () => void {
     const entry: Admitted = {
       extension,
@@ -138,7 +101,6 @@ export class FakeBoard {
     }
   }
 
-  /** Re-apply the board's gate to every admitted provider (its own sweep). */
   reconcile(): void {
     for (const entry of this.admitted) {
       const wanted = this.boardEnabled && (entry.extension.enabled?.() ?? true)
@@ -148,18 +110,10 @@ export class FakeBoard {
     }
   }
 
-  /** Whether the board currently runs a given provider. */
   isActive(extensionId: string): boolean {
     return this.admitted.some(entry => entry.extension.id === extensionId && entry.active)
   }
 
-  /**
-   * The board's registration surface, exactly as a provider receives it. The
-   * gate, the capability face and the teardown are the ones {@link admit}
-   * already implements, so a test that publishes this face through a real
-   * cordis context exercises the same board the extension meets in production.
-   * @returns the host capability face.
-   */
   hostFace(): TaskBoardHostFace {
     return {
       registerExtension: extension => this.admit(extension),
@@ -167,31 +121,26 @@ export class FakeBoard {
     }
   }
 
-  /** Emit one status change to every running provider. */
   emitStatusChanged(event: TaskBoardStatusChangedEvent): void {
     this.statusChanges.push(event)
     this.emit('onStatusChanged', event)
   }
 
-  /** Emit one execution settlement to every running provider. */
   emitExecutionSettled(event: TaskBoardExecutionSettledEvent): void {
     this.settlements.push(event)
     this.emit('onExecutionSettled', event)
   }
 
-  /** Emit one deletion to every running provider. */
   emitTaskDeleted(event: TaskBoardTaskDeletedEvent): void {
     this.deletions.push(event)
     this.emit('onTaskDeleted', event)
   }
 
-  /** Stop every running provider and drop every registration. */
   dispose(): void {
     for (const entry of [...this.admitted]) this.stop(entry)
     this.admitted.length = 0
   }
 
-  // --- internals -------------------------------------------------------------
 
   private start(entry: Admitted): void {
     entry.active = true
@@ -350,7 +299,6 @@ export class FakeBoard {
   }
 }
 
-/** One local card record with no executions and no integrations. */
 export function plainTask(id: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     id,
@@ -365,26 +313,16 @@ export function plainTask(id: string, overrides: Partial<TaskRecord> = {}): Task
   }
 }
 
-/** Attach one synthesized execution to a card, so the content gate engages. */
 export function withExecution(task: TaskRecord, execution: ExecutionRecord): TaskRecord {
   return { ...task, executions: [...task.executions, execution] }
 }
 
-/** A timer face that records what the provider armed instead of scheduling it. */
 export interface RecordingTimers {
-  /** The face a provider schedules through. */
   timers: HostTimerFace
-  /** Every timer the provider armed, in order. */
   armed: Array<{ kind: 'interval' | 'timeout'; delay: number }>
-  /** How many armed timers were released. */
   cancelledCount(): number
 }
 
-/**
- * Build a timer face that records instead of scheduling, so a test can prove
- * polling was armed — or never armed at all.
- * @returns the face, what it armed, and how many cancellations it saw.
- */
 export function recordingTimers(): RecordingTimers {
   const armed: Array<{ kind: 'interval' | 'timeout'; delay: number }> = []
   let cancelled = 0

@@ -1,24 +1,17 @@
-/**
- * Generic confirm dialog used by destructive actions (task delete).
- */
 import { t } from '../locales.ts'
 import css from '../board.module.css'
 import { useDialog, type OverlayPhase } from './overlay.tsx'
 
-/** Confirm overlay props. */
 export interface ConfirmDialogProps {
   title: string
   message: string
   confirmLabel: string
-  /** Render the confirm button in the danger style. */
   danger?: boolean
-  /** Which leg of the enter/exit motion pair the surface is on. */
   phase?: OverlayPhase
   onCancel: () => void
   onConfirm: () => void
 }
 
-/** Small confirm overlay. */
 export function ConfirmDialog({ title, message, confirmLabel, danger, phase = 'open', onCancel, onConfirm }: ConfirmDialogProps) {
   const dialog = useDialog<HTMLDivElement>(onCancel, phase)
   return (

@@ -6,13 +6,7 @@ import { createLedgerDocument, foldUsage, localDateKey } from '../src/core/ledge
 import { emptyTotals } from '../src/core/types.ts'
 import { UsageService, type UsageServiceOptions } from '../src/host/usage-service.ts'
 
-/**
- * Host-service behavior tests. The cordis Context is replaced by a minimal
- * fake: the service only ever calls ctx.on('session/event') and the
- * duck-typed service<T>(ctx, name) reads, so a plain object with on/get
- * covers every path. Provider HTTP probes run against a stubbed global
- * fetch, and DSH_HOME points at a temp dir per test.
- */
+
 
 const OPTIONS: UsageServiceOptions = { pollIntervalSec: 3600, retainDays: 180 }
 
@@ -28,7 +22,7 @@ const LLM_DEEPSEEK = {
   listConfigurableProviders: () => [],
 }
 
-/** The live route id the llm-deepseek adapter registers (sessions carry it). */
+
 const LLM_DEEPSEEK_OFFICIAL = {
   listProviders: () => [{ id: 'deepseek-official', name: 'DeepSeek' }],
   listConfigurableProviders: () => [],
@@ -39,13 +33,13 @@ const LLM_KIMI = {
   listConfigurableProviders: () => [],
 }
 
-/** The live route id llm-deepseek-account registers for a signed-in account. */
+
 const LLM_DEEPSEEK_ACCOUNT = {
   listProviders: () => [{ id: 'deepseek-account', name: 'DeepSeek Account' }],
   listConfigurableProviders: () => [],
 }
 
-/** Both DeepSeek channels live at once: the API-key route and the account route. */
+
 const LLM_DEEPSEEK_BOTH = {
   listProviders: () => [
     { id: 'deepseek-official', name: 'DeepSeek' },
@@ -91,11 +85,7 @@ const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringif
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/**
- * start() folds the persisted ledger asynchronously, so a fixed sleep races
- * the file read on a loaded runner. Wait for an outcome that depends on the
- * load instead, bounded by vi.waitFor.
- */
+
 const waitForPersistedLoad = (assert: () => void): Promise<void> => vi.waitFor(assert, { timeout: 2_000 })
 
 const requestHeaderEvent = (provider: string, model: string) => ({
@@ -165,8 +155,8 @@ describe('session fold → overview', () => {
       date.setHours(12, 0, 0, 0)
       return date
     }
-    // 34 pre-today days (inside the trend window) plus one day older than
-    // the 30-entry trend cap: only the whole-ledger aggregate sees it.
+
+
     const doc = createLedgerDocument()
     foldUsage(doc, dayAt(40).getTime(), 'deepseek', 'm', { ...emptyTotals(), inputTokens: 500, calls: 1 })
     for (let offset = 1; offset <= 34; offset += 1) {
@@ -185,9 +175,9 @@ describe('session fold → overview', () => {
     })
 
     const usage = service.overview().usage
-    // The trend window caps at the last 30 recorded days; the whole-ledger
-    // aggregate reaches back to the oldest retained day (the voucher's
-    // minted total).
+
+
+
     expect(usage.all?.from).toBe(localDateKey(dayAt(40).getTime()))
     expect(usage.all?.to).toBe(localDateKey(Date.now()))
     expect(usage.all?.totals.inputTokens).toBe(890)
@@ -206,7 +196,7 @@ describe('one retained day on demand', () => {
       return date.getTime()
     }
     // Given a persisted ledger holding yesterday under two DeepSeek models and
-    // the day before that under a second provider
+
     const doc = createLedgerDocument()
     foldUsage(doc, dayAt(1), 'deepseek', 'deepseek-v4-pro', { ...emptyTotals(), inputTokens: 900, outputTokens: 100, calls: 2 })
     foldUsage(doc, dayAt(1), 'deepseek', 'deepseek-flash', { ...emptyTotals(), inputTokens: 50, calls: 1 })
@@ -229,13 +219,13 @@ describe('one retained day on demand', () => {
     expect(day.totals.calls).toBe(3)
     expect(day.providers.map((row) => row.provider)).toEqual(['deepseek'])
     expect(day.providers[0]?.models.map((model) => model.model)).toEqual(['deepseek-v4-pro', 'deepseek-flash'])
-    // And the other provider shows up under its own day only
+
     expect(service.day(localDateKey(dayAt(2))).providers.map((row) => row.provider)).toEqual(['kimi-coding'])
-    // And a day the ledger never held reads as a zeroed day, not a missing one
+
     const empty = service.day(localDateKey(dayAt(3)))
     expect(empty.totals.calls).toBe(0)
     expect(empty.providers).toEqual([])
-    // And the picker's option list reaches every retained day, not just the trend window
+
     expect(service.overview().usage.availableDays).toEqual([localDateKey(dayAt(2)), yesterday])
     await service.stop()
   })
@@ -248,7 +238,7 @@ describe('probes and per-fact errors', () => {
     const service = new UsageService(ctx, OPTIONS)
     await service.refresh()
 
-    // The alpha.2 host fetch drops decompression, so the probe must request identity.
+
     const probeInit = (fetchMock.mock.calls[0] as unknown as [string, RequestInit | undefined])?.[1]
     expect(new Headers(probeInit?.headers).get('accept-encoding')).toBe('identity')
 
@@ -264,13 +254,13 @@ describe('probes and per-fact errors', () => {
     service.stop()
   })
 
-  // #1688: a `deepseek` route pointed at another host by its pi-ai profile is
-  // a DIFFERENT account. Probing the official endpoint for it would print the
-  // official account's money under the reseller's name, so the row reports the
-  // balance as unsupported and no request is made.
+
+
+
+
   it('operator with a reseller deepseek route sees unsupported instead of the official balance', async () => {
     // Given a profile whose `deepseek` route points at Alibaba Bailian and
-    // credentials that would resolve for either account.
+
     const fetchMock = stubFetch(() => jsonResponse(BALANCE_BODY))
     const settings = {
       get: (ns: string) => ns === 'llm-pi-ai'
@@ -292,14 +282,14 @@ describe('probes and per-fact errors', () => {
     service.stop()
   })
 
-  // #1772: `llm-deepseek-account` registers the live route `deepseek-account`
-  // for a user signed in to a DeepSeek account. It bills the same account and
-  // must be priced, but it holds no API key: probing it with the official
-  // balance endpoint would fail, and with DEEPSEEK_API_KEY configured it would
-  // print the API-key account's money under the account route's name.
+
+
+
+
+
   it('user signed in to a DeepSeek account sees priced usage and no borrowed balance', async () => {
     // Given a live account route, credentials that would resolve the family
-    // env fallback, and a session spending on that route
+
     const fetchMock = stubFetch(() => jsonResponse(BALANCE_BODY))
     const { ctx, fireSessionEvent } = makeCtx({ llm: LLM_DEEPSEEK_ACCOUNT, credentials: CREDENTIALS_ENV })
     const service = new UsageService(ctx, OPTIONS)
@@ -312,14 +302,14 @@ describe('probes and per-fact errors', () => {
     // When the overview is assembled
     const overview = service.overview()
     // Then the account route issued no request and carries no balance fact, so
-    // the API-key account's money is never printed under the account route
+
     expect(fetchMock).not.toHaveBeenCalled()
     const row = overview.providers.find((provider) => provider.provider === 'deepseek-account')
     expect(row?.balance).toBeUndefined()
     expect(row?.balanceSupported).toBeUndefined()
 
-    // And its calls are still priced as the official family, so the fold-time
-    // spend estimate and the whale-yuan bank are no longer empty
+
+
     const today = overview.usage.today.providers.find((entry) => entry.provider === 'deepseek-account')
     expect(today?.totals.calls).toBe(1)
     expect(today?.totals.cost).toBeGreaterThan(0)
@@ -329,7 +319,7 @@ describe('probes and per-fact errors', () => {
 
   it('user with both DeepSeek channels sees two rows, not one aliased account', async () => {
     // Given the API-key route and the account route live at once, which are
-    // two real accounts rather than one account named twice
+
     stubFetch(() => jsonResponse(BALANCE_BODY))
     const { ctx } = makeCtx({ llm: LLM_DEEPSEEK_BOTH, credentials: CREDENTIALS_ENV })
     const service = new UsageService(ctx, OPTIONS)
@@ -337,7 +327,7 @@ describe('probes and per-fact errors', () => {
     await service.refresh()
     const rows = service.overview().providers
     // Then both rows survive, the key route still carries the official
-    // balance, and the account route stays separate and unprobed
+
     expect(rows.map((provider) => provider.provider).sort()).toEqual(['deepseek-account', 'deepseek-official'])
     const official = rows.find((provider) => provider.provider === 'deepseek-official')
     expect(official?.balance).toMatchObject({ currency: 'CNY', totalBalance: '110.00' })
@@ -382,14 +372,14 @@ describe('probes and per-fact errors', () => {
     await service.refresh()
     expect(service.overview().providers[0]?.balance).toBeDefined()
 
-    // Balance fails: the stale balance stays visible, with the error line.
+
     fetchMock.mockImplementation(async () => jsonResponse({ message: 'Invalid key' }, 401))
     await service.refresh()
     let provider = service.overview().providers[0]
     expect(provider?.balance).toMatchObject({ totalBalance: '110.00' })
     expect(provider?.error).toBe('HTTP 401: Invalid key')
 
-    // Balance recovers: its error slot clears.
+
     fetchMock.mockImplementation(async () => jsonResponse(BALANCE_BODY))
     await service.refresh()
     provider = service.overview().providers[0]
@@ -454,7 +444,7 @@ describe('DeepSeek real-spend watch', () => {
     service.start()
     await sleep(30)
     await service.refresh()
-    // The first observation only anchors the series; nothing accrued yet.
+
     expect(service.overview().usage.observedSpend).toBeUndefined()
 
     fetchMock.mockImplementation(async () => jsonResponse({ balance_infos: [{ currency: 'CNY', total_balance: '108.50' }] }))
@@ -463,13 +453,13 @@ describe('DeepSeek real-spend watch', () => {
     expect(observed?.cny).toBeCloseTo(1.5)
     expect(observed?.since).toBeGreaterThan(0)
 
-    // A balance rise is a top-up: it neither accrues nor resets the figure.
+
     fetchMock.mockImplementation(async () => jsonResponse({ balance_infos: [{ currency: 'CNY', total_balance: '200.00' }] }))
     await service.refresh()
     expect(service.overview().usage.observedSpend?.cny).toBeCloseTo(1.5)
     await service.stop()
 
-    // The accrual persists with the provider snapshots and revives on load.
+
     const revived = new UsageService(ctx, OPTIONS)
     revived.start()
     await waitForPersistedLoad(() => {
@@ -615,11 +605,11 @@ describe('persistence', () => {
     const { ctx, fireSessionEvent } = makeCtx()
     const service = new UsageService(ctx, OPTIONS)
     service.start()
-    // Folded in the same tick as start(), so before the async load resolves.
+
     const session = {}
     fireSessionEvent(session, requestHeaderEvent('deepseek', 'deepseek-v4-pro'))
     fireSessionEvent(session, usageEvent(50, 0))
-    // Replacement-on-load would drop the in-window fold (100); the merge keeps both (150).
+
     await waitForPersistedLoad(() => {
       expect(service.overview().usage.today.totals.inputTokens).toBe(150)
     })
@@ -915,14 +905,9 @@ describe('DSH 0.1.7 foreign settings resolution (#1739)', () => {
   })
 })
 
-/**
- * The host settings service resolves every profile entry's schema on each
- * describe() call (issue #2100: 25% of host CPU on a 42-entry profile) and a
- * modern host exposes no settings.get(). The service therefore keeps one
- * describe() snapshot per window and shares it across every namespace read.
- */
+
 describe('settings descriptor snapshot (#2100)', () => {
-  /** Two live routes: the overview resolves the pi-ai namespace once per route. */
+
   const LLM_TWO_ROUTES = {
     listProviders: () => [
       { id: 'deepseek-official', name: 'DeepSeek' },

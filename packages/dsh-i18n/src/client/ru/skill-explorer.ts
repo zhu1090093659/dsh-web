@@ -1,9 +1,4 @@
-/**
- * Russian dictionary for the "dsh-skill-explorer" locale namespace.
- * Source package: packages/dsh-skill-explorer (its zh dictionary is the key source).
- * Maintained centrally by the dsh-i18n language pack; when a zh key is added
- * or changed upstream, mirror it here and run `pnpm i18n:check`.
- */
+/** ru dictionary for dsh-skill-explorer; mirrors packages/dsh-skill-explorer. */
 
 export const ru: Record<string, string> = {
   'create.content': 'Инструкции (тело SKILL.md, Markdown)',

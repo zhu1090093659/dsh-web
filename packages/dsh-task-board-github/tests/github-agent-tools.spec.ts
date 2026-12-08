@@ -1,9 +1,3 @@
-/**
- * The GitHub-specific task-board agent tools. These are the model-visible
- * surface of the integration, contributed by the provider through the board's
- * registerTool capability rather than by the board's own agent-tools module, so
- * each case asserts what the model can observe through a tool call.
- */
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
@@ -13,7 +7,6 @@ import { buildGitHubTools } from '../src/host/tools.ts'
 import { FakeBoard } from './support/fake-board.ts'
 import { FakeGitHubBackend, issueFixture } from './support/fake-github.ts'
 
-/** Admit a stub provider and hand back the capability face the board gives it. */
 function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   let face: TaskBoardExtensionHost | undefined
   const stub: TaskBoardExtension = { id: 'github', apiVersion: 1, start: host => { face = host } }
@@ -22,7 +15,6 @@ function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   return face
 }
 
-/** One GitHub-backed card payload, as a synchronized card would carry it. */
 function githubIntegration(owner: string, repository: string, issueNumber: number): Record<string, unknown> {
   return {
     github: {
@@ -37,14 +29,12 @@ function githubIntegration(owner: string, repository: string, issueNumber: numbe
   }
 }
 
-/** Locate one registered tool by name; a missing tool is a wiring failure. */
 function findTool(tools: ToolDefinition[], name: string): ToolDefinition {
   const tool = tools.find(candidate => candidate.name === name)
   if (tool === undefined) throw new Error(`tool ${name} is not registered`)
   return tool
 }
 
-/** Run one tool with the given arguments and return its structured result. */
 async function runTool(tool: ToolDefinition, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return await tool.execute(args, {} as never) as Record<string, unknown>
 }
@@ -83,11 +73,11 @@ describe('GitHub agent tools', () => {
     const listTool = findTool(buildGitHubTools(service), 'task_board_github_list')
 
     // When the model lists them unfiltered, then by owner, then by state
+    // When the model lists them unfiltered, then by owner, then by state
     const all = await runTool(listTool, {})
     const byOwner = await runTool(listTool, { owner: 'deepseek-ai' })
     const byState = await runTool(listTool, { state: 'closed' })
 
-    // Then the plain card is never included and each filter narrows correctly
     expect((all.tasks as unknown[]).length).toBe(2)
     expect((byOwner.tasks as Array<{ taskId: string }>).length).toBe(1)
     expect((byOwner.tasks as Array<{ taskId: string }>)[0]?.taskId).toBe('task-gh-1')
@@ -103,11 +93,11 @@ describe('GitHub agent tools', () => {
     const getTool = findTool(buildGitHubTools(service), 'task_board_github_get')
 
     // When the model looks it up by task id, then by the stable triple, then by a missing id
+    // When the model looks it up by task id, then by the stable triple, then by a missing id
     const byId = await runTool(getTool, { taskId: 'task-10' })
     const byTriple = await runTool(getTool, { owner: 'deepseek-ai', repository: 'dsh', issueNumber: 10 })
     const missing = await runTool(getTool, { taskId: 'non-existent' })
 
-    // Then the same card answers both lookups and an unknown id is refused
     expect(byId.ok).toBe(true)
     expect((byId.task as { title: string }).title).toBe('dsh issue 10')
     expect((byId.task as { github: { issueNumber: number } }).github.issueNumber).toBe(10)
@@ -157,22 +147,15 @@ describe('GitHub agent tools', () => {
     expect(branchMissing.ok).toBe(false)
     expect(branchMissing.code).toBe('branch-not-found')
 
-    // When it asks again on a branch that does exist
     const created = await runTool(createPrTool, { taskId: 'task-40', headBranch: 'feature/pr-40' })
-    // Then a PR is created (the stand-in numbers it after the one PR it
-    // already holds) and reported
     expect(created.ok).toBe(true)
     expect((created.pullRequest as { number: number }).number).toBe(2)
 
-    // When it links an existing PR by number
     const linked = await runTool(linkPrTool, { taskId: 'task-40', pullRequestNumber: 99 })
-    // Then that PR is attached to the card
     expect(linked.ok).toBe(true)
     expect((linked.pullRequest as { number: number }).number).toBe(99)
 
-    // When it refreshes the card from GitHub
     const refreshed = await runTool(refreshTool, { taskId: 'task-40' })
-    // Then the refresh is accepted
     expect(refreshed.ok).toBe(true)
   })
 
@@ -196,13 +179,10 @@ describe('GitHub agent tools', () => {
     expect(backend.comments).toEqual([{ issueNumber: 50, body: 'Fixed in #7; the parser now rejects a trailing slash.' }])
     expect((posted.comment as { url: string }).url).toContain('issuecomment-')
 
-    // And an empty body is refused rather than posted as a blank comment
     const empty = await runTool(commentTool, { taskId: 'task-50', body: '   ' })
     expect(empty.ok).toBe(false)
     expect(backend.comments).toHaveLength(1)
 
-    // And a body past the length ceiling is refused instead of truncated into
-    // something the model did not write
     const huge = await runTool(commentTool, { taskId: 'task-50', body: 'x'.repeat(16_001) })
     expect(huge.ok).toBe(false)
     expect(backend.comments).toHaveLength(1)
@@ -238,7 +218,6 @@ describe('GitHub agent tools', () => {
     expect(refused.code).toBe('pr-not-merged')
     expect(backend.stateOf(60)).toBe('open')
 
-    // And once the PR is merged, closing succeeds
     backend.pulls[0]!.state = 'closed'
     backend.pulls[0]!.merged = true
     const closed = await runTool(closeTool, { taskId: 'task-60' })

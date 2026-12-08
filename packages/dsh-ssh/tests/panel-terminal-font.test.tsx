@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * TerminalTab font wiring (issue #577): the constructed xterm receives the
- * resolved font family, and a live settings change re-applies it (options
- * write + refit + PTY resize) without a reconnect.
- */
 
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -97,7 +92,6 @@ describe('TerminalTab terminal font (#577)', () => {
     await act(async () => { root.render(<TerminalTab api={api} controller={new PanelController()} presetAlias="demo" terminalFont={source} />) })
     await act(async () => { await Promise.resolve() })
 
-    // presetAlias preselects the host; the first control button is Connect.
     const connect = container.querySelectorAll('button')[0] as HTMLButtonElement
     expect(connect.disabled).toBe(false)
     const fitsAfterConnect = fitSpy.mock.calls.length
@@ -105,8 +99,6 @@ describe('TerminalTab terminal font (#577)', () => {
     expect(terminalInstances).toHaveLength(1)
     expect(terminalInstances[0]!.options.fontFamily).toBe('"SauceCodePro Nerd Font", monospace')
 
-    // A live settings change re-applies without a reconnect: options write,
-    // one extra refit, and a PTY resize with the current geometry.
     const resizesBefore = connection.resize.mock.calls.length
     await act(async () => { source.set('User Mono, monospace') })
     expect(terminalInstances[0]!.options.fontFamily).toBe('User Mono, monospace')
@@ -114,8 +106,6 @@ describe('TerminalTab terminal font (#577)', () => {
     expect(connection.resize.mock.calls.length).toBeGreaterThan(resizesBefore)
     expect(connection.resize).toHaveBeenLastCalledWith(80, 24)
 
-    // Clearing the setting drops back to the CSS chain (no custom properties
-    // set in this environment, so the built-in fallback wins).
     await act(async () => { source.set(undefined) })
     expect(terminalInstances[0]!.options.fontFamily).toBe('Menlo, Consolas, "Liberation Mono", monospace')
 

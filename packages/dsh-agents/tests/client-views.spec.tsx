@@ -1,12 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The states of the agents page: loading, empty, list, error and the member
- * card itself.
- *
- * These cases mount the real page over a fake transport, so what they assert
- * is the DOM a user sees on the phone: the sentence in each state, every squad
- * row, and the five facts a member card carries.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
 import { AgentsApiError } from '../src/client/host-api.ts'
@@ -17,7 +9,6 @@ import { fakeTransport, memberOf, stateOf, teamOf } from './agents-fixtures.ts'
 
 afterEach(() => { unmountAll() })
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
@@ -159,7 +150,6 @@ describe('the squad form', () => {
     expect(workspace.value).toBe('')
     // And its field carries no text box: an unbound squad is a choice, not a blank to fill.
     expect((workspace.parentElement as HTMLElement).querySelectorAll('input')).toHaveLength(0)
-    // The Lead preset is the only field left that falls back to typing an id.
     expect(form.querySelectorAll('select')).toHaveLength(1)
     expect(form.querySelectorAll('input')).toHaveLength(2)
   })

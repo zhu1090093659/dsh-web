@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-/**
- * Detail clamp: the description and prompt bodies render behind a max-height
- * clamp; the expand toggle appears only when the content really overflows the
- * clamp, expands on click, and a new source starts clamped again. jsdom has
- * no layout engine, so the tests drive the measured height through an
- * HTMLElement.prototype.scrollHeight stub (the real signal the component
- * reads) — short content then means "no overflow", tall content "overflowing".
- */
+// jsdom has no layout engine, so the tests stub the scrollHeight signal the component reads.
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -24,7 +17,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** Render the clamp body; rerender drives the source-change path. */
 async function renderClamp(source: string): Promise<{ container: HTMLElement; rerender: (next: string) => Promise<void> }> {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -37,18 +29,15 @@ async function renderClamp(source: string): Promise<{ container: HTMLElement; re
   }
 }
 
-/** Stub the rendered content height the measure effect reads. */
 function stubContentHeight(px: number): { set: (next: number) => void } {
   const spy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(px) // test-standards-allow: jsdom has no layout engine, so the one geometry signal the component consumes (scrollHeight) is stubbed at the prototype
   return { set: (next: number) => { spy.mockReturnValue(next) } }
 }
 
-/** The clamp state attribute the component always paints on its body. */
 function clampState(container: HTMLElement): string | null {
   return container.querySelector('[data-clamped]')?.getAttribute('data-clamped') ?? null
 }
 
-/** The expand/collapse toggle, or null when the content fits the clamp. */
 function toggleOf(container: HTMLElement): HTMLButtonElement | null {
   return container.querySelector('button')
 }
@@ -78,18 +67,14 @@ describe('clamped detail markdown', () => {
     expect(toggle.textContent).toBe('展开全文')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
 
-    // When the user expands it
     await act(async () => { toggle.click() })
 
-    // Then the clamp lifts and the toggle offers to collapse
     expect(clampState(container)).toBe('false')
     expect(toggle.textContent).toBe('收起')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
 
-    // When the user collapses it again
     await act(async () => { toggle.click() })
 
-    // Then the clamp returns with the toggle back in the collapsed state
     expect(clampState(container)).toBe('true')
     expect(toggle.textContent).toBe('展开全文')
   })

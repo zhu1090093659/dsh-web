@@ -1,9 +1,3 @@
-/**
- * Tool-surface tests: every declared output schema is inside the enforced JSON
- * Schema subset, every executed value validates against its own schema, and
- * browser_screenshot returns a real image part instead of base64 text.
- */
-
 import { describe, expect, it } from 'vitest'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -11,15 +5,12 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { BROWSER_TOOL_NAMES, createBrowserTools, type DurableImageRef } from '../../src/host/tools.ts'
 import { createFakeBrowser, type FakeBrowser } from '../helpers/fake-browser.ts'
 
-/** The declared canonical-value type, read off the tool contract itself. */
 type Json = Parameters<ToolDefinition['output']['render']>[1]
 
-/** A structurally valid result narrowed to the validator's input type. */
 function asJson(value: unknown): Json {
   return value as Json
 }
 
-/** One execution context carrying an optional calling session. */
 function fakeExec(sessionId?: string): ToolRunContext {
   return {
     callId: 'call-1',
@@ -34,16 +25,10 @@ function fakeExec(sessionId?: string): ToolRunContext {
   } as unknown as ToolRunContext
 }
 
-/** Pixel size the fake attachment store reports for every stored image. */
 const STORED_SIZE = { width: 1280, height: 800 } as const
 
-/** One image the recording attachment store was handed. */
 type SavedImage = { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg'; name?: string }
 
-/**
- * The attachment store as the real one answers: it reports back the media type
- * and name it was handed, plus the decoded byte length it actually stored.
- */
 function store(saved: SavedImage[]) {
   return async (input: SavedImage): Promise<DurableImageRef> => {
     saved.push(input)
@@ -59,18 +44,12 @@ function store(saved: SavedImage[]) {
 }
 
 /**
- * How many `Page.captureScreenshot` commands the fake transport has recorded.
- *
- * Attaching a tab captures a frame of its own, so a test that cares about what
- * the screenshot tool dispatched has to count from after that setup.
- * @param browser - the fake browser.
- * @returns the running capture count.
+ * Count captures after setup because attaching a tab captures its own frame.
  */
 function captureCount(browser: FakeBrowser): number {
   return browser.transport.callsOf('Page.captureScreenshot').length
 }
 
-/** Build the tools over a fake browser plus a recording attachment store. */
 function build(options: { saveImage?: boolean } = {}) {
   const browser = createFakeBrowser()
   const saved: SavedImage[] = []
@@ -153,8 +132,6 @@ describe('browser_screenshot', () => {
     const value = await tool.execute({}, fakeExec('session-a')) as { tabId: string; image: DurableImageRef }
 
     expect(validateJsonSchemaValue(tool.output.schema, asJson(value))).toEqual([])
-    // The payload that actually reached CDP, not a restatement of the caller's
-    // arguments: the default format and the absent clip are what the plan decided.
     const captures = browser.transport.callsOf('Page.captureScreenshot').slice(before)
     expect(captures).toHaveLength(1)
     expect(captures[0]?.params).toEqual({ format: 'png', captureBeyondViewport: false })
@@ -163,7 +140,6 @@ describe('browser_screenshot', () => {
     expect(saved).toHaveLength(1)
     expect(saved[0]?.mediaType).toBe('image/png')
     expect(saved[0]?.name).toBe('browser-view-tab-1.png')
-    // The tool hands the store decoded bytes, not the base64 the service returned.
     expect(Buffer.from(saved[0]?.data ?? new Uint8Array())).toEqual(Buffer.from('JPEG-BYTES', 'base64'))
 
     const blocks = tool.output.render({}, asJson(value)) as ContentBlock[]
@@ -172,8 +148,6 @@ describe('browser_screenshot', () => {
     const envelope = (blocks[0] as { text: string }).text
     expect(envelope).toContain('<path>browser-view:screenshot/tab-1.png</path>')
     expect(envelope).toContain('image/png screenshot, 1280x800 px')
-    // The store reports the stored byte length, so the block carries the decoded
-    // size rather than the base64 length.
     expect(blocks[1]).toEqual({
       type: 'image',
       attachment: {

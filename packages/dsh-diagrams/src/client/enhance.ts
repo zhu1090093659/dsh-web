@@ -1,59 +1,19 @@
-/**
- * The DOM enhancement: watch the page for markdown code blocks whose fence
- * language is `mermaid`, render each one with the vendored runtime, and keep
- * the diagrams in step with the shell theme.
- *
- * Why an observer instead of a render hook: the official markdown renderer has
- * no code-block extension seam (see the Agent Note), so the only integration
- * point is its output DOM. The observer is scoped to mutated subtrees (mapped to
- * the owning code block) and coalesced to one animation frame per batch, so a
- * long streaming transcript never re-scans the whole document.
- *
- * Cost control: mermaid parses and lays out synchronously on the page's main
- * thread, so the work here is scheduled rather than fired at once. Diagrams are
- * painted one per frame (a document with twelve diagrams stays scrollable while
- * they land), the sanitized SVG is memoized per theme and source (a palette
- * flip back, or a host re-render that re-claims a block, costs nothing), the
- * runtime is initialized only when the palette actually changes, and a fence the
- * parser rejects is never retried with the same source — its own rollback
- * mutates the DOM, so retrying on every mutation would spin the page forever.
- *
- * Failure policy: every failure restores the untouched code block — a missing
- * runtime, a half-streamed fence, or a diagram the parser rejects never leaves a
- * broken node behind and never throws into the caller.
- * @module @linxin666/dsh-client-ui-diagrams/client/enhance
- */
-
 import { CODE_BLOCK_CLASS, DIAGRAM_CLASS, DATA_STATE, FENCE_SLOT_SELECTOR, RUNTIME_ROUTE } from '../core/contract.ts'
 import { claimBlock, findMermaidBlocks, finishedContainers, hideSourceBlock, restoreBlock } from './blocks.ts'
 import { createMermaidRenderer, type MermaidRenderer } from './render.ts'
 import { loadRuntime, type MermaidRuntime } from './runtime.ts'
 import { mermaidTheme, shellIsDark, watchTheme } from './theme.ts'
 
-/** Options for {@link startEnhancement} (tests override the loader and root). */
 export interface EnhancementOptions {
-  /** Same-origin route serving the runtime bundle. */
   runtimeUrl?: string
-  /** Observation root; defaults to `document.body`. */
   root?: HTMLElement
-  /** Runtime loader override; defaults to the script-injecting loader. */
   load?: (url: string) => Promise<MermaidRuntime>
-  /** Shared or isolated mermaid renderer instance. */
   renderer?: MermaidRenderer
 }
 
-/** Quiet period before a fence whose source changed since its last rejection retries. */
 const RETRY_DELAY_MS = 400
 
-/**
- * Map one mutation batch to the minimal DOM scopes that can hold a new fence.
- * Removal-only records contribute nothing (removing a node never introduces a
- * block), and records inside an already-rendered figure or inside an official
- * `conversation.chat.markdown.fence` slot are ignored so writing the sanitized
- * SVG or streaming chat fences cannot trigger fallback scans.
- * @param records - The batch the observer delivered.
- * @returns Connected elements to scan, deduped by identity.
- */
+// Only connected additions outside rendered figures and slot-owned fences can introduce fallback work.
 export function scopesForRecords(records: MutationRecord[]): Element[] {
   const scopes = new Set<Element>()
   const consider = (element: Element | null): void => {
@@ -72,20 +32,13 @@ export function scopesForRecords(records: MutationRecord[]): Element[] {
   return [...scopes]
 }
 
-/** The mermaid palette the shell currently asks for. */
 function currentTheme(): string {
   return mermaidTheme(shellIsDark())
 }
 
-/** Upper bound on one scheduling hop, so a throttled tab cannot stall the queue. */
+// Hidden tabs stop animation frames, so bound every scheduling hop.
 const FRAME_BACKSTOP_MS = 48
 
-/**
- * Run one callback on the next frame, or after a short timeout when frames do
- * not arrive (a hidden tab throttles `requestAnimationFrame` to nothing).
- * @param run - The callback to run once.
- * @returns The cancelling callback: runs (or marks) the callback once only.
- */
 function afterNextFrame(run: () => void): () => void {
   let frame = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -102,20 +55,12 @@ function afterNextFrame(run: () => void): () => void {
   return once
 }
 
-/** Let the page paint between two diagrams so a long document stays responsive. */
+// Mermaid parses synchronously; yield between diagrams to keep long documents responsive.
 function nextPaint(): Promise<void> {
   return new Promise<void>((resolve) => { afterNextFrame(() => { resolve() }) })
 }
 
-/**
- * Start the enhancement and return its disposer.
- *
- * The first pass scans the whole observation root (the transcript usually
- * mounted before this plugin), then only mutated subtrees are scanned. A theme
- * flip repaints every finished diagram from its stored source.
- * @param options - Root, route and loader overrides.
- * @returns Disposer: disconnect the observer, stop the theme watch, drop timers.
- */
+// Markdown surfaces without renderCode expose no fence hook, so this fallback observes their rendered DOM.
 export function startEnhancement(options: EnhancementOptions = {}): () => void {
   if (typeof document === 'undefined') return () => {}
   const root = options.root ?? document.body
@@ -124,32 +69,18 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
   const renderer = options.renderer ?? createMermaidRenderer()
 
   let disposed = false
-  /** Cancels the queued flush, while one is scheduled. */
   let cancelFlush: (() => void) | undefined
   const queued = new Set<Element>()
 
-  /** The source that last made a block fail; the same source is never retried. */
+  // Rollback mutates the DOM, so remember rejected sources to prevent observer retry loops.
   const rejected = new WeakMap<HTMLPreElement, string>()
-  /** Pending quiet-period retries, cleared on dispose. */
   const retries = new Set<ReturnType<typeof setTimeout>>()
 
-  /**
-   * Paint one claimed container, reusing a memoized diagram when possible.
-   * @param container - The container claimed for this fence.
-   * @param runtime - Loaded mermaid runtime.
-   * @param theme - Palette the diagram must be painted for.
-   * @returns The sanitized SVG for that container.
-   */
   const paint = async (container: HTMLElement, runtime: MermaidRuntime, theme: string): Promise<string> => {
     const source = container.getAttribute('data-diagram-source') ?? ''
     return renderer.render(source, theme, { runtime })
   }
 
-  /**
-   * Retry one fence after the quiet period, but only when its source changed:
-   * the source that already failed is final until the fence grows.
-   * @param pre - The source block whose render was rejected.
-   */
   const scheduleRetry = (pre: HTMLPreElement): void => {
     const timer = setTimeout(() => {
       retries.delete(timer)
@@ -160,7 +91,7 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
         try {
           runtime = await load(runtimeUrl)
         } catch {
-          return // A vendor route that cannot answer leaves the fence as an ordinary block.
+          return
         }
         if (disposed || !pre.isConnected || pre.hasAttribute('data-diagram-claimed')) return
         const theme = currentTheme()
@@ -171,12 +102,6 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
     retries.add(timer)
   }
 
-  /**
-   * Render one source block in place, restoring it on any failure.
-   * @param pre - The fence's source block.
-   * @param runtime - Loaded mermaid runtime.
-   * @param theme - Palette to paint for.
-   */
   const renderBlock = async (pre: HTMLPreElement, runtime: MermaidRuntime, theme: string): Promise<void> => {
     const container = claimBlock(pre)
     try {
@@ -187,8 +112,6 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
       container.setAttribute(DATA_STATE, 'done')
       hideSourceBlock(pre)
     } catch {
-      // Syntax error, missing runtime support or a half-streamed fence: put the
-      // code block back untouched and never retry this exact source again.
       const source = container.getAttribute('data-diagram-source') ?? ''
       restoreBlock(pre, container)
       rejected.set(pre, source)
@@ -196,7 +119,6 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
     }
   }
 
-  /** Render every unclaimed mermaid block under one scope, one diagram per frame. */
   const enhanceScope = async (scope: ParentNode, runtime: MermaidRuntime, theme: string): Promise<void> => {
     const blocks = findMermaidBlocks(scope).filter(pre => rejected.get(pre) !== (pre.textContent ?? ''))
     if (blocks.length === 0) return
@@ -212,7 +134,6 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
     }
   }
 
-  /** Repaint finished diagrams for the current shell theme, reusing what is cached. */
   const retheme = async (): Promise<void> => {
     const containers = finishedContainers(root).filter(el => el.closest(FENCE_SLOT_SELECTOR) === null)
     if (containers.length === 0) return
@@ -242,7 +163,6 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
     }
   }
 
-  /** One coalesced pass over the queued scopes. */
   const flush = async (): Promise<void> => {
     cancelFlush = undefined
     const scopes = [...queued]
@@ -252,7 +172,7 @@ export function startEnhancement(options: EnhancementOptions = {}): () => void {
     try {
       runtime = await load(runtimeUrl)
     } catch {
-      return // no vendor route: leave every fence as an ordinary code block
+      return
     }
     const theme = currentTheme()
     for (const scope of scopes) {

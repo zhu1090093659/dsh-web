@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { MAX_FRAME_BYTES } from '../src/core/envelope.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
@@ -22,7 +21,6 @@ interface WireTurn {
   readonly entries: WireEntry[]
 }
 
-/** One snapshot answer, fields and all. */
 interface SnapshotAnswer {
   readonly turns: WireTurn[]
   readonly lastSeq: number
@@ -34,12 +32,10 @@ interface SnapshotAnswer {
 const SINCE = 'session.snapshot.since.v1'
 const TRIM = 'session.snapshot.trim.v1'
 
-/** Declare a set of capabilities in the handshake. */
 async function greet(harness: ConnectionHarness, capabilities: readonly string[]): Promise<void> {
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: capabilities }))
 }
 
-/** Feed one follow baseline to a connection and await its snapshot answer. */
 async function openSession(harness: ConnectionHarness, id: number, records: unknown[], cursor: number, payload: Record<string, unknown> = {}): Promise<void> {
   const follow = new ControllableStream()
   harness.gateway.follow = call => follow.attach(call.signal).iterable()
@@ -48,12 +44,10 @@ async function openSession(harness: ConnectionHarness, id: number, records: unkn
   await pending
 }
 
-/** One snapshot answer's payload. */
 function snapshotOf(harness: ConnectionHarness, id: number): SnapshotAnswer {
   return answerOf(harness, id).r as SnapshotAnswer
 }
 
-/** The exact bytes of one answer, as they crossed the wire. */
 function rawBytesOf(harness: ConnectionHarness, id: number): number {
   const text = harness.transport.sent.find(entry => {
     const frame = JSON.parse(entry) as { t?: string; id?: number }
@@ -63,12 +57,10 @@ function rawBytesOf(harness: ConnectionHarness, id: number): number {
   return Buffer.byteLength(text, 'utf8')
 }
 
-/** Every entry seq a payload carries, oldest first. */
 function seqsOf(turns: readonly WireTurn[]): number[] {
   return turns.flatMap(turn => turn.entries.map(entry => entry.seq))
 }
 
-/** One durable entry seq's own event, or undefined when the payload does not carry it. */
 function entryOf(turns: readonly WireTurn[], seq: number): WireEntry | undefined {
   for (const turn of turns) {
     for (const entry of turn.entries) if (entry.seq === seq) return entry
@@ -80,15 +72,8 @@ const PROMPT_TEXT = 'The follow stream dropped its opening frame again on the re
 const ANSWER_TEXT = 'The opening frame is the subscription baseline, so a dropped frame leaves the connection with no window at all. '.repeat(120)
 const TOOL_OUTPUT = 'Test Files  41 passed (41)\n     Tests  375 passed (375)\n  Duration  18.42s\n'.repeat(120)
 
-/** Durable entries one realistic turn writes. */
 const TURN_ENTRIES = 8
 
-/**
- * One realistic turn of a long session, oldest entry first: the harness's own
- * bookkeeping, a prompt, a tool call, its result and the answer.
- * @param base - the durable seq this turn starts at.
- * @param turn - the turn number the host wrote into every event.
- */
 function turnFrom(base: number, turn: number): unknown[] {
   const time = 1_760_000_000_000 + base * 1000
   return [
@@ -103,11 +88,6 @@ function turnFrom(base: number, turn: number): unknown[] {
   ]
 }
 
-/**
- * A window of consecutive realistic turns, oldest first.
- * @param count - how many turns the window holds.
- * @param firstTurn - the turn number the oldest of them carries.
- */
 function windowOf(count: number, firstTurn = 1): unknown[] {
   const records: unknown[] = []
   for (let index = 0; index < count; index += 1) {
@@ -116,9 +96,7 @@ function windowOf(count: number, firstTurn = 1): unknown[] {
   return records
 }
 
-/** Three turns whose entries are seqs 1..24. */
 const THREE_TURNS = windowOf(3)
-/** Three turns whose entries are seqs 25..48: a window that scrolled one turn on. */
 const SCROLLED_TURNS = windowOf(3, 4)
 
 describe('incremental snapshots behind session.snapshot.since.v1', () => {
@@ -131,7 +109,6 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     await openSession(plain, 2, THREE_TURNS, 40)
     await openSession(unrelated, 2, THREE_TURNS, 40, { sinceSeq: 18 })
     // Then the parameter changed nothing: the same bytes cross, no incremental
-    // field is added, and the whole window is still there
     expect(rawBytesOf(unrelated, 2)).toBe(rawBytesOf(plain, 2))
     expect(seqsOf(snapshotOf(unrelated, 2).turns)).toEqual(Array.from({ length: 24 }, (_, index) => index + 1))
     expect('mode' in snapshotOf(unrelated, 2)).toBe(false)
@@ -156,13 +133,11 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     // Given the same session opened whole by a client that declared nothing
     const plain = makeConnection({ paired: true })
     await openSession(plain, 2, THREE_TURNS, 40)
-    // And a client that declared the capability and holds everything through seq 18
     const harness = makeConnection({ paired: true })
     await greet(harness, [SINCE])
     // When that client reconnects and names the watermark it holds
     await openSession(harness, 2, THREE_TURNS, 40, { sinceSeq: 18 })
     // Then the answer is the delta: no entry at or below the watermark, the same
-    // turn fields the full baseline carries, and the two fields that mark it
     const answer = snapshotOf(harness, 2)
     expect(answer.mode).toBe('since')
     expect(answer.reset).toBe(false)
@@ -172,7 +147,6 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     expect(entryOf(answer.turns, 18)).toBeUndefined()
     const fullTurn = snapshotOf(plain, 2).turns[2]
     expect(answer.turns[0]).toMatchObject({ seq: 17, endSeq: 24, reason: 'completed', time: fullTurn?.time })
-    // And its entries are that turn's own entries above the watermark, byte for byte
     expect(answer.turns[0]?.entries).toEqual(fullTurn?.entries.slice(2))
   })
 
@@ -180,13 +154,11 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     // Given the same window as a client that declared nothing receives it
     const plain = makeConnection({ paired: true })
     await openSession(plain, 2, SCROLLED_TURNS, 48)
-    // And a client that declared the capability and still holds everything through seq 18
     const harness = makeConnection({ paired: true })
     await greet(harness, [SINCE])
     // When that client reconnects into a window that now starts at seq 25
     await openSession(harness, 2, SCROLLED_TURNS, 48, { sinceSeq: 18 })
     // Then continuity cannot be proven, so the answer is today's baseline plus
-    // the two fields that tell the client its copy is stale
     const answer = snapshotOf(harness, 2)
     expect(answer.mode).toBe('full')
     expect(answer.reset).toBe(true)
@@ -197,7 +169,6 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
 
   it('user reconnecting right after a finished turn receives a delta far smaller than the baseline it replaces', async () => {
     // Given a session of 24 realistic turns, 192 durable entries in all, and two
-    // clients that declared the trim and the since capability
     const TURNS = 24
     const records = windowOf(TURNS)
     const full = makeConnection({ paired: true })
@@ -205,13 +176,9 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     const reconnect = makeConnection({ paired: true })
     await greet(reconnect, [TRIM, SINCE])
     // When one takes the whole opening window and the other holds everything
-    // through the end of turn 23, so only the last turn is new to it
     await openSession(full, 2, records, TURNS * TURN_ENTRIES)
     await openSession(reconnect, 2, records, TURNS * TURN_ENTRIES, { sinceSeq: (TURNS - 1) * TURN_ENTRIES })
     // Then both are the same session at the same cursor, told in very different
-    // bytes: the whole window's 96 rendered entries against the last turn's own
-    // four, 569876 bytes against 23835, so one reconnect pays the turn it missed
-    // rather than all 24 turns / 192 durable entries again
     const whole = snapshotOf(full, 2)
     const delta = snapshotOf(reconnect, 2)
     expect(seqsOf(whole.turns)).toHaveLength(TURNS * 4)
@@ -226,7 +193,6 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
 
   it('user whose delta cannot cross one frame receives the baseline and a reset instead of a refusal', async () => {
     // Given a window of three turns of 3.5 MiB each, so the delta above seq 3 is
-    // past the 10 MiB frame cap while the newest turns alone still fit
     const MB = 1024 * 1024
     const turns = windowOf(3).map((entry, index) => {
       const chunk = (entry as { event: { type: string; seq: number; time: number } }).event
@@ -238,7 +204,6 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     // When it names a watermark below the whole window
     await openSession(harness, 2, turns, 24, { sinceSeq: 3 })
     // Then the delta is dropped for the baseline, which is trimmed by whole
-    // turns until it fits, and the client is told to reset
     const answer = snapshotOf(harness, 2)
     expect(answer.mode).toBe('full')
     expect(answer.reset).toBe(true)
@@ -249,7 +214,6 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
 
   it('user declaring the capability against an empty window receives an empty delta and its cursor', async () => {
     // Given a client that declared the capability and a session whose opening
-    // window carries no entry at all
     const harness = makeConnection({ paired: true })
     await greet(harness, [SINCE])
     // When it names a watermark it holds

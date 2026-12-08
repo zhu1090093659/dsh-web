@@ -1,21 +1,12 @@
 /**
- * dsh-market relay: stable subdomains in front of the plugin-managed quick
- * tunnels (`<id>.dsh-market.com` -> the instance's current tunnel URL).
- *
- * Trust model: the plugin mints an id + secret on first run and re-registers
- * its current tunnel URL on every tunnel start; registrations are
- * secret-authenticated (hash-compared), origin-restricted to
- * *.trycloudflare.com, and rate-limited per IP and per id. The proxy path is
- * read-only against D1 (one lookup per request) and forwards bytes verbatim —
- * the paired-device cookie and every application-level check stay on the
- * instance; this worker never terminates the pairing.
- *
- * A failure of this hop answers the frozen contract instead of prose: one JSON
- * body per failure in the shape `{ok:false,code,message}` (see
- * `relay-failure.js`), so the App branches on a code. Only a browser navigation
- * still gets the offline page.
+ * Stable subdomains in front of plugin-managed quick tunnels. Registrations are
+ * secret-authenticated, restricted to *.trycloudflare.com and rate-limited per
+ * IP and id. The proxy is read-only against D1 and forwards bytes verbatim; the
+ * pairing cookie and application checks stay on the instance. Failures use the
+ * frozen JSON contract; only browser navigation gets the offline page.
  */
 
+import { readJsonCapped } from './body.js'
 import { normalizeWireEncoding } from './relay-encoding.js'
 import { relayFailure } from './relay-failure.js'
 import {
@@ -34,12 +25,8 @@ export const ID_RE = /^[a-z0-9]{16}$/
 export const SECRET_RE = /^[A-Za-z0-9_-]{43}$/
 /** Registration writes must name a plugin-managed quick tunnel. */
 const TARGET_ORIGIN_SUFFIX = '.trycloudflare.com'
-/**
- * The bridge markers shared with `relay-bridge.js`. A bridge answer that found
- * no connector carries the first one, and the proxy path reads it as a
- * same-request fallback; the other two name the transport that served a request
- * in the response the phone sees.
- */
+// Bridge markers shared with relay-bridge.js: one marks a missing connector for
+// same-request fallback, two name the transport that served the request.
 export const RELAY_BRIDGE_MARKER = 'x-relay-bridge'
 export const RELAY_BRIDGE_NO_CONNECTOR = 'no-connector'
 export const RELAY_TRANSPORT_HEADER = 'x-relay-transport'
@@ -47,9 +34,8 @@ export const RELAY_FALLBACK_HEADER = 'x-relay-fallback'
 /** The marker the Worker's bridge door alone sets on a connector attach; the
  * proxy path strips it, so a phone cannot present itself as a connector. */
 export const RELAY_BRIDGE_ATTACH_HEADER = 'x-relay-bridge-attach'
-/** The registry's rate limits, its row TTL and the retention window live in
- * `relay-limits.js`; they stay part of this module's surface because
- * `relay-control.js` reads the buckets from here. */
+// Set only by the Worker's bridge door; the proxy strips it so a phone cannot
+// present itself as a connector.
 export {
   RATE_LIMIT_RETENTION_MS,
   REGISTER_MAX_PER_ID,
@@ -93,7 +79,6 @@ export function relayIdOf(url) {
   return ID_RE.test(id) ? id : undefined
 }
 
-/** Whether one registration target is an https quick-tunnel origin. */
 function isAllowedTarget(target) {
   let url
   try {
@@ -105,14 +90,9 @@ function isAllowedTarget(target) {
   return url.hostname.endsWith(TARGET_ORIGIN_SUFFIX) && url.hostname.length > TARGET_ORIGIN_SUFFIX.length
 }
 
-/**
- * Consume one rate-limit bucket inside the caller's batch: the COUNT rides
- * the same transaction as the mutation it guards, and the window row is
- * upserted in the same statement set. `limit` is the budget already spent
- * elsewhere plus this request; a consumed window must be committed even when
- * the request is rejected, so retries cannot outrun the window.
- * @returns a prepared statement list prefix implementing the check.
- */
+// Consume one bucket inside the caller's batch: check and mutation share a
+// transaction, and a rejected request still commits the consumed window so
+// retries cannot outrun it.
 function rateLimitStatements(env, bucket, _max) {
   const windowStart = Math.floor(Date.now() / REGISTER_WINDOW_MS) * REGISTER_WINDOW_MS
   return {
@@ -126,7 +106,6 @@ function rateLimitStatements(env, bucket, _max) {
   }
 }
 
-/** The milliseconds left in the window one rate-limit refusal was counted in. */
 export function retryAfterMsOf(windowStart) {
   return Math.max(0, windowStart + REGISTER_WINDOW_MS - Date.now())
 }
@@ -134,11 +113,11 @@ export function retryAfterMsOf(windowStart) {
 /** Registration: PUT replaces the target for an existing id, POST mints one. */
 export async function handleRelayRegister(request, env) {
   if (request.method !== 'PUT') return json({ ok: false, error: 'method-not-allowed' }, 405)
-  let body
-  try {
-    body = await request.json()
-  } catch {
-    return json({ ok: false, error: 'invalid-json' }, 400)
+  const read = await readJsonCapped(request, 8192)
+  if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
+  const body = read.value
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return json({ ok: false, error: 'invalid-params' }, 400)
   }
   const id = typeof body.id === 'string' ? body.id : ''
   const secret = typeof body.secret === 'string' ? body.secret : ''
@@ -170,13 +149,20 @@ export async function handleRelayRegister(request, env) {
 
   const perIp = rateLimitStatements(env, 'ip:' + ip, REGISTER_MAX_PER_IP)
   const perId = rateLimitStatements(env, 'id:' + id, REGISTER_MAX_PER_ID)
-  const upsert = env.DB.prepare(
-    'INSERT INTO relay_registrations (id, secret_hash, target, registered_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT(id) DO UPDATE SET target = excluded.target, last_seen_at = excluded.last_seen_at'
+  const writeStmt = env.DB.prepare(
+    'INSERT INTO relay_registrations (id, secret_hash, target, registered_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4) '
+    + 'ON CONFLICT(id) DO UPDATE SET target = excluded.target, last_seen_at = excluded.last_seen_at '
+    + 'WHERE relay_registrations.secret_hash = excluded.secret_hash',
   ).bind(id, secretHash, target, now)
+  let batchResults
   try {
-    await env.DB.batch([perIp.statements[0], perIp.statements[1], perId.statements[1], upsert])
+    batchResults = await env.DB.batch([perIp.statements[0], perIp.statements[1], perId.statements[1], writeStmt])
   } catch {
     return relayFailure('relay-storage-unavailable', { legacy: 'storage-unavailable' })
+  }
+  const writeMeta = Array.isArray(batchResults) ? batchResults[3]?.meta : undefined
+  if (writeMeta && typeof writeMeta.changes === 'number' && writeMeta.changes === 0) {
+    return json({ ok: false, error: 'auth-failed' }, 403)
   }
   // The batch cannot conditionally reject, so enforce the budgets after the
   // commit: over-budget writes are harmless overwrites of the same row.
@@ -198,14 +184,13 @@ export async function handleRelayRegister(request, env) {
   return json({ ok: true })
 }
 
-/** Remove one registration (secret-authenticated; used when a profile unmounts). */
 export async function handleRelayUnregister(request, env) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method-not-allowed' }, 405)
-  let body
-  try {
-    body = await request.json()
-  } catch {
-    return json({ ok: false, error: 'invalid-json' }, 400)
+  const read = await readJsonCapped(request, 8192)
+  if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
+  const body = read.value
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return json({ ok: false, error: 'invalid-params' }, 400)
   }
   const id = typeof body.id === 'string' ? body.id : ''
   const secret = typeof body.secret === 'string' ? body.secret : ''
@@ -218,14 +203,9 @@ export async function handleRelayUnregister(request, env) {
   return json({ ok: true })
 }
 
-/**
- * Cron GC: drop stale registrations and rate-limit rows whose window has turned
- * over. The rate-limit retention is three windows (RATE_LIMIT_RETENTION_MS)
- * rather than the day it used to be: a row is read only while its own window is
- * current, so a longer history is pure size — at the storm's rate a day of rows
- * was what pushed this table past a gigabyte. One batched delete keeps the tick
- * to a single statement pair.
- */
+// Cron GC drops stale registrations and turned-over rate-limit rows. Three
+// windows of retention keep the table bounded; one batch keeps the tick to a
+// single statement pair.
 export async function pruneRelay(env) {
   try {
     await env.DB.batch([
@@ -250,10 +230,8 @@ const OFFLINE_HTML = [
   '</body></html>',
 ].join('')
 
-/**
- * The page a browser gets for a dead id. A device asking for data must not
- * receive HTML: it gets the frozen JSON so it can read a code.
- */
+// Browser navigation for a dead id gets the offline page; data clients get JSON
+// so they can branch on a code.
 function offlinePage() {
   return new Response(OFFLINE_HTML, {
     status: 503,
@@ -266,40 +244,25 @@ function offlinePage() {
   })
 }
 
-/** Whether this request is a browser navigation, the one case that still gets
- * the offline page (a GET whose Accept names HTML). */
 function acceptsOfflinePage(request) {
   if (request.method !== 'GET') return false
   const accept = request.headers.get('accept')
   return accept !== null && accept.toLowerCase().includes('text/html')
 }
 
-/**
- * Build assets under `/assets/` carry a content hash in the file name
- * (`index-5SrrfWpU.js`, `langs/cpp-DIPi6g--.js`,
- * `fonts/KaTeX_AMS-Regular-DRggAlZN.ttf`), so their bytes and their URL move
- * together and a one-year max-age is safe.
- *
- * The tunneled instance serves them without any Cache-Control / ETag /
- * Last-Modified, and this hop passed the origin's response through verbatim —
- * which left the client with nothing to cache against: it re-fetched the whole
- * shell on every load (measured 237502 B at 1.3-2.3 s TTFB through the relay,
- * byte-identical each time). Caching hashed assets here is what makes a
- * phone's second load cheap. Every other path keeps the origin's headers.
- */
+// Hashed build assets get a one-year immutable max-age: their name and bytes
+// move together, while the tunneled instance sends no cache headers and the
+// client otherwise re-fetches the whole shell on every load. Every other path
+// keeps the origin's headers.
 const IMMUTABLE_ASSET_RE = /^\/assets\/(?:[\w.-]+\/)*[\w.-]+-[\w-]{8,}\.[A-Za-z0-9]+$/
 const IMMUTABLE_ASSET_CACHE = 'public, max-age=31536000, immutable'
 
-/** Whether one relay path names a content-hashed build asset. Deliberately
- * narrow: an unhashed name under `/assets/` (a favicon, a manifest) keeps the
- * origin's headers, because caching it for a year would be wrong. */
+// Deliberately narrow: unhashed names under /assets/ keep the origin's headers.
 export function isImmutableAssetPath(pathname) {
   return IMMUTABLE_ASSET_RE.test(pathname)
 }
 
-/** Add immutable caching to a hashed build asset. Everything else — `/api/*`,
- * HTML, unhashed names, WebSocket upgrades (101) and non-200 responses — is
- * returned exactly as the origin sent it. */
+// Add immutable caching only to hashed build assets; all other responses pass through unchanged.
 function withImmutableAssetCache(response, pathname, method) {
   if (method !== 'GET' && method !== 'HEAD') return response
   if (response.status !== 200) return response
@@ -309,17 +272,10 @@ function withImmutableAssetCache(response, pathname, method) {
   return new Response(response.body, { status: 200, statusText: response.statusText, headers })
 }
 
-/**
- * Which transport serves one instance: `bridge` only when this deployment
- * carries the object namespace and the instance's lease was flipped.
- *
- * The mode lives on the lease row, so it is read apart from the registry row
- * the quick path needs -- and a failure here is `quick`, never an error. That
- * direction matters at deploy time: a Worker shipped before the mode migration
- * must keep serving the whole fleet on quick instead of answering 503, which is
- * why the registry read owns `relay-storage-unavailable` and this probe does not.
- * @returns `bridge` or `quick`.
- */
+// Which transport serves the instance. A missing namespace or unreadable mode
+// falls back to quick, never an error: a Worker shipped before the mode
+// migration must keep the fleet on quick, so only the registry read owns the
+// storage error.
 export async function bridgeModeOf(env, id) {
   if (env.RELAY_BRIDGE === undefined) return 'quick'
   try {
@@ -330,12 +286,8 @@ export async function bridgeModeOf(env, id) {
   }
 }
 
-/**
- * Hand one request to the instance's object.
- * @param pathname - the relay pathname, for the immutable-asset stamp.
- * @returns the object's response, or undefined when it holds no connector and
- * the caller must fall back to quick inside this same request.
- */
+// Hand the request to the instance's object; undefined means it holds no
+// connector and the caller falls back to quick in the same request.
 async function fetchThroughBridge(request, env, id, pathname) {
   // A downstream request must never look like a connector attach: only the
   // bridge door may set that marker, so a forged one is dropped here.
@@ -353,18 +305,12 @@ async function fetchThroughBridge(request, env, id, pathname) {
     console.warn(JSON.stringify({ relay: 'bridge-fallback', id, reason: RELAY_BRIDGE_NO_CONNECTOR }))
     return undefined
   }
-  // The same immutable stamp the quick path applies, for the same reason: the
-  // object hands the connector's own headers through, and the tunneled instance
-  // sends no Cache-Control on its content-hashed build assets, so without this
-  // a phone re-fetches the whole shell on every load through the bridge too.
-  // The hop hands on identity bytes exactly as it does on the quick path: the
-  // connector asks its own upstream for `identity` (so a bridged body is plain
-  // by construction), and this function still peels whatever a host that
-  // ignores that request sends (issues #2030 and #2052).
+  // Same immutable stamp as the quick path, for the same cache reason.
+  // Identity bytes as on the quick path; the connector asks for identity, and a
+  // host that ignores it is peeled here.
   return await normalizeWireEncoding(withImmutableAssetCache(response, pathname, request.method))
 }
 
-/** The same headers without the bridge attach marker. */
 function withoutAttachMarker(headers) {
   const copy = new Headers(headers)
   copy.delete(RELAY_BRIDGE_ATTACH_HEADER)
@@ -380,28 +326,19 @@ function withFallbackMark(response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
-/**
- * Proxy one request for `<id>.dsh-market.com` to the registered target.
- * The pairing cookie and every application check stay on the tunneled
- * instance; this hop rewrites only the Host header so the origin sees the
- * relay hostname (cookies and harness auth are Host-bound there).
- *
- * The transport is decided before the registry is consulted, because a bridged
- * instance has no registration row to find: its connector serves the hostname
- * out of its Durable Object, and the plugin stops announcing a quick target the
- * moment its mode is bridge. Requiring a row first would answer `instance-offline`
- * for exactly the instances the bridge default is meant to serve.
- */
+// Proxy to the registered quick target. Pairing cookies and application checks
+// stay on the instance; only Host is rewritten because auth is Host-bound there.
+// Transport is chosen before the registry read, so a bridged instance with no
+// registration row still reaches its object.
 export async function handleRelayProxy(request, env, id) {
-  // A deployment without the namespace answers `quick` here without a read, and
-  // an unreadable mode answers `quick` too: this probe never turns a working
-  // quick instance into a failure.
+  // A missing namespace or unreadable mode falls back to quick; this probe never
+  // turns a working instance into a failure.
   const transport = await bridgeModeOf(env, id)
   if (transport === 'bridge') {
     const bridged = await fetchThroughBridge(request, env, id, new URL(request.url).pathname)
     if (bridged !== undefined) return bridged
-    // The object holds no connector, so this instance has no bridge to serve
-    // from; the registry below is what a still-running quick tunnel answers on.
+    // No connector means the registry below is what a still-running quick tunnel
+    // answers on.
   }
 
   let row
@@ -449,14 +386,12 @@ export async function handleRelayProxy(request, env, id) {
     return relayFailure('instance-offline', { message: 'the instance tunnel did not answer' })
   }
   const shaped = withImmutableAssetCache(response, target.pathname, request.method)
-  // The origin gzips whatever `accept-encoding` a request carried and does not
-  // always declare it, so the hop hands on plain bytes before the edge can
-  // compress an already-compressed body (issue #2030).
+  // The origin gzips whatever accept-encoding a request carried and does not
+  // always declare it, so hand on plain bytes before the edge compresses an
+  // already-compressed body (issue #2030).
   return await normalizeWireEncoding(transport === 'bridge' ? withFallbackMark(shaped) : shaped)
 }
 
-/** Dispatch for relay traffic: returns a Response, or undefined when the
- * request is not relay-routed (the main fetch handler continues). */
 export async function handleRelay(request, env) {
   const url = new URL(request.url)
   const id = relayIdOf(url)

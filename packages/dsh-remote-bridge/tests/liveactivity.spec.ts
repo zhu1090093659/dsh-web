@@ -23,12 +23,10 @@ import type { PushSendResult } from '../src/core/push.ts'
 import { liveActivityRequestSpec, liveActivityTopicOf } from '../src/host/apns.ts'
 import { ControllableStream, answerOf, makeConnection, makeHub, requestFrame, settle } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** The card of one session; every suite addresses its cards this way. */
 function cardOf(sessionId: string, index = 1): LiveActivityAddress {
   return {
     activityId: 'act-' + index,
@@ -39,13 +37,10 @@ function cardOf(sessionId: string, index = 1): LiveActivityAddress {
   }
 }
 
-/** The one card these suites push to: the card of session s-1. */
 const CARD: LiveActivityAddress = cardOf('s-1')
 
-/** The clock these suites start at. */
 const CLOCK_START = 1_700_000_000_000
 
-/** A recording sender: what the notifier actually asked to deliver, in order. */
 interface CardRecorder {
   readonly sent: { readonly target: LiveActivityAddress; readonly notification: LiveActivityNotification }[]
   readonly sender: LiveActivitySender
@@ -64,12 +59,10 @@ function recorder(): CardRecorder {
   }
 }
 
-/** @returns every delivery one card took, in order. */
 function sentTo(sink: CardRecorder, activityId: string): LiveActivityNotification[] {
   return sink.sent.filter(entry => entry.target.activityId === activityId).map(entry => entry.notification)
 }
 
-/** A notifier over one card list and a clock the suite owns. */
 function notifierAt(
   sender: LiveActivitySender | undefined,
   clock: { now: number },
@@ -89,16 +82,8 @@ function notifierAt(
   })
 }
 
-/**
- * The host's own answerer with the panel open and nobody having clicked it.
- *
- * Both surfaces hold the same question now and the first answer settles it, so a
- * card a human has not touched is the state that leaves the phone's the one that
- * decides.
- */
 const panelWaiting = (): Promise<never> => new Promise<never>(() => {})
 
-/** One roster row in the shape every probe entry of a real table has. */
 function rosterRow(deviceId = 'dev_probe0'): Record<string, unknown> {
   return {
     deviceId,
@@ -110,12 +95,10 @@ function rosterRow(deviceId = 'dev_probe0'): Record<string, unknown> {
   }
 }
 
-/** A registration as a phone with these cards would send it. */
 function registrationOf(tokens: readonly { activityId: string; token: string; sessionId?: string }[]): PushRegistration {
   return { deviceToken: 'aabbccdd', environment: 'sandbox', bundle: 'dev.dsh.Whale', liveActivityTokens: tokens, registeredAt: 1_700_000_000_000 }
 }
 
-/** The targets a roster row hands the notifier, exactly as the plugin wires it. */
 function targetsOf(roster: DeviceRoster): readonly LiveActivityAddress[] {
   return roster.pushTargets().flatMap(({ push }) => (push.liveActivityTokens ?? []).map(({ activityId, token, sessionId }) => ({
     activityId,
@@ -131,7 +114,6 @@ async function rosterFile(): Promise<string> {
   return join(directory, 'remote-bridge', 'devices.json')
 }
 
-/** Write one roster file, creating the directory it lives in. */
 async function writeRoster(file: string, body: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(body), 'utf8')
@@ -147,13 +129,11 @@ describe('live activity: the request APNs receives', () => {
     expect(sandbox.path).toBe('/3/device/ff00aa1')
     expect(production.authority).toBe('api.push.apple.com')
     expect(sandbox.authority).toBe('api.sandbox.push.apple.com')
-    // And the four frozen headers are exactly what a Live Activity requires
     expect(sandbox.headers['apns-push-type']).toBe('liveactivity')
     expect(sandbox.headers['apns-topic']).toBe('dev.dsh.Whale.push-type.liveactivity')
     expect(sandbox.headers['apns-priority']).toBe('10')
     expect(sandbox.headers['apns-expiration']).toBe('0')
     expect(sandbox.headers.authorization).toBe('bearer jwt')
-    // And the topic suffix is appended once, never twice
     expect(liveActivityTopicOf('dev.dsh.Whale')).toBe('dev.dsh.Whale.push-type.liveactivity')
     expect(liveActivityTopicOf('dev.dsh.Whale.push-type.liveactivity')).toBe('dev.dsh.Whale.push-type.liveactivity')
   })
@@ -171,15 +151,12 @@ describe('live activity: the request APNs receives', () => {
     // Then the body is one aps block and nothing else
     expect(Object.keys(notification)).toEqual(['aps'])
     expect(Object.keys(notification.aps).sort()).toEqual(['content-state', 'event', 'relevance-score', 'stale-date', 'timestamp'])
-    // And the content state is the four keys a running card carries
     expect(Object.keys(notification.aps['content-state'])).toEqual(['phase', 'statusLine', 'asOf', 'runningCount'])
-    // And every derived number is the one the contract names
     expect(notification.aps.timestamp).toBe(1_700_000_000)
     expect(notification.aps['stale-date']).toBe(1_700_000_090)
     expect(notification.aps['relevance-score']).toBe(60)
     expect(notification.aps['content-state'].runningCount).toBe(2)
-    // And asOf is seconds since Apple's reference date, never Unix seconds: the
-    // difference is the whole reason ActivityKit can decode the card at all
+    // ActivityKit expects Apple reference seconds, not Unix seconds.
     expect(notification.aps['content-state'].asOf).toBe(1_700_000_000 - APPLE_REFERENCE_OFFSET_SECONDS)
     expect(notification.aps['content-state'].asOf).toBe(721_692_800)
     expect(notification.aps['content-state'].asOf).not.toBe(notification.aps.timestamp)
@@ -198,7 +175,6 @@ describe('live activity: the request APNs receives', () => {
     }).aps['relevance-score'])
     // Then the score is the frozen one per phase
     expect(scores).toEqual([100, 90, 60, 10])
-    // And a card with no question carries neither question key
     expect(Object.keys(buildLiveActivityNotification({
       event: 'update',
       phase: 'waitingForAnswer',
@@ -223,7 +199,6 @@ describe('live activity: the request APNs receives', () => {
     // Then the key order is the frozen one and the score is the highest there is
     expect(Object.keys(notification.aps['content-state'])).toEqual(['phase', 'statusLine', 'questionHeader', 'optionLabels', 'asOf', 'runningCount'])
     expect(notification.aps['relevance-score']).toBe(100)
-    // And only the two labels the App can offer as choices remain
     expect(notification.aps['content-state'].optionLabels).toEqual(['Alpha', 'Bravo'])
     expect(notification.aps['content-state'].questionHeader).toBe('Deck')
   })
@@ -238,10 +213,8 @@ describe('live activity: the request APNs receives', () => {
     expect(Object.keys(normal.aps)).toEqual(['timestamp', 'event', 'content-state', 'stale-date', 'relevance-score'])
     expect(normal.aps['content-state'].phase).toBe('ended')
     expect(normal.aps['relevance-score']).toBe(10)
-    // And a dismissed one names the delivery second as the moment it goes
     expect(dismissed.aps['dismissal-date']).toBe(dismissed.aps.timestamp)
     expect(dismissed.aps['dismissal-date']).toBe(1_700_000_000)
-    // And asking to dismiss an update changes nothing: only an end can dismiss
     expect(buildLiveActivityNotification({ ...ended, event: 'update', phase: 'running', dismiss: true }).aps).not.toHaveProperty('dismissal-date')
   })
 })
@@ -260,7 +233,6 @@ describe('live activity: what the bridge sends, and what it drops', () => {
     clock.now += 10 * LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteRoster([{ id: 's-1', agentRunning: true }])
     await settle()
-    // Then nothing new is sent: the card already says it
     expect(sink.sent).toHaveLength(1)
     expect(sink.sent[0]?.notification.aps['content-state']).toMatchObject({ phase: 'running', runningCount: 1 })
   })
@@ -279,11 +251,9 @@ describe('live activity: what the bridge sends, and what it drops', () => {
     await settle()
     // Then the card is not updated yet, and the drop is not queued for later
     expect(sink.sent).toHaveLength(1)
-    // When the five seconds have passed and the same question is still open
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteQuestion('s-1', { header: 'Deck' })
     await settle()
-    // Then exactly that one update goes out, and only once
     expect(sink.sent).toHaveLength(2)
     expect(sink.sent.map(entry => entry.notification.aps['content-state'].phase)).toEqual(['running', 'waitingForAnswer'])
     await settle()
@@ -325,7 +295,6 @@ describe('live activity: what the bridge sends, and what it drops', () => {
     notifier.noteTurnEnd('s-1', 'completed')
     notifier.noteSettled('s-1')
     await settle()
-    // Then nothing was read, nothing was sent and not one line was logged
     expect(targetReads).toBe(0)
     expect(clockReads).toBe(0)
     expect(logs).toEqual([])
@@ -348,7 +317,6 @@ describe('live activity: what the bridge sends, and what it drops', () => {
     }))
     // Then the answer is the same empty acknowledgement as before this channel
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { ok: true } })
-    // And the token is on the row with the session it belongs to
     expect(roster.pushTargets()[0]?.push.liveActivityTokens).toEqual([{ activityId: 'act-1', token: 'ff00', sessionId: 's-1' }])
     const written = JSON.parse(await readFile(file, 'utf8')) as { devices: { push?: Record<string, unknown> }[] }
     expect(written.devices[0]?.push).toMatchObject({ liveActivityTokens: [{ activityId: 'act-1', token: 'ff00', sessionId: 's-1' }] })
@@ -356,7 +324,6 @@ describe('live activity: what the bridge sends, and what it drops', () => {
 
   it('operator registers a card token that names no session and that card is never pushed to', async () => {
     // Given a device whose one card carries no session id, as a client written
-    // before that field existed leaves it
     const file = await rosterFile()
     await writeRoster(file, { version: 2, devices: [{ ...rosterRow(), push: registrationOf([{ activityId: 'act-1', token: 'ff00' }]) }] })
     const roster = new DeviceRoster({ file })
@@ -366,15 +333,12 @@ describe('live activity: what the bridge sends, and what it drops', () => {
     const logs: string[] = []
     const notifier = notifierAt(sink.sender, clock, { targets: targetsOf(roster), logs })
     // When a session runs and then its turn ends
+    // When a session runs and then its turn ends
     notifier.noteRoster([{ id: 's-1', agentRunning: true }])
     notifier.noteTurnEnd('s-1', 'completed')
     await settle()
-    // Then not one card was pushed, because that card has no session to show
     expect(sink.sent).toHaveLength(0)
-    // And the bridge said so exactly once, instead of guessing at a state
     expect(logs.filter(line => line.includes('names no session'))).toHaveLength(1)
-    // And the token is still on the row: an unaddressable card is a fact about the
-    // client, not a reason to forget a token it may yet re-register
     expect(roster.pushTargets()[0]?.push.liveActivityTokens).toEqual([{ activityId: 'act-1', token: 'ff00' }])
   })
 
@@ -390,8 +354,6 @@ describe('live activity: what the bridge sends, and what it drops', () => {
     await roster.load()
     // Then the device is still paired and the token is still held
     expect(roster.devices()).toHaveLength(1)
-    // And the unreadable session id was dropped rather than repaired, so the card
-    // names no session and is never pushed to
     expect(roster.pushTargets()[0]?.push.liveActivityTokens).toEqual([{ activityId: 'act-1', token: 'ff00' }])
     expect(targetsOf(roster)[0]?.sessionId).toBeUndefined()
   })
@@ -442,8 +404,6 @@ describe('live activity: a token APNs reports dead', () => {
     expect(attempted).toEqual(['act-gone', 'act-bad', 'act-live'])
     const written = JSON.parse(await readFile(file, 'utf8')) as { devices: { push?: { liveActivityTokens?: unknown[] } }[] }
     expect(written.devices[0]?.push?.liveActivityTokens).toEqual([{ activityId: 'act-live', token: 'ff02', sessionId: 's-3' }])
-    // And the next card goes to the one card that still exists, so a refused token
-    // is never tried again
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     attempted.length = 0
     notifier.noteTurnEnd('s-3', 'completed')
@@ -497,8 +457,6 @@ describe('live activity: the state the bridge projects', () => {
       statusLine: 'Turn finished',
       runningCount: 1,
     })
-    // And it is not dismissed: this bridge never listed that session, so it cannot
-    // claim the session left a roster it was never in
     expect(sink.sent[0]?.notification.aps).not.toHaveProperty('dismissal-date')
   })
 
@@ -544,12 +502,10 @@ describe('live activity: the state the bridge projects', () => {
     await harness.connection.handleText(requestFrame(2, 'session.list'))
     await settle()
     // Then each card reports its own session running, and the count is the total:
-    // two sessions run, so the number on both cards is 2, not 1
     expect(sink.sent).toHaveLength(2)
     expect(sink.sent.map(entry => entry.target.activityId)).toEqual(['act-1', 'act-2'])
     expect(sentTo(sink, 'act-1')[0]?.aps['content-state']).toMatchObject({ phase: 'running', statusLine: 'Running', runningCount: 2 })
     expect(sentTo(sink, 'act-2')[0]?.aps['content-state']).toMatchObject({ phase: 'running', runningCount: 2 })
-    // And a listing where neither of those sessions runs raises no card at all
     harness.gateway.handler = async () => ({ items: [{ sessionId: 's-3', running: true, updatedAt: 0, blank: false }] })
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     await harness.connection.handleText(requestFrame(3, 'session.list'))
@@ -586,7 +542,6 @@ describe('live activity: the state the bridge projects', () => {
       questionHeader: 'Deck',
       optionLabels: ['Alpha', 'Bravo'],
     })
-    // And not one word of the question itself crossed
     const wire = JSON.stringify(sink.sent[0]?.notification)
     expect(wire).not.toContain('Which deck should ship?')
     expect(wire).not.toContain('Pick exactly one.')
@@ -608,7 +563,6 @@ describe('live activity: the state the bridge projects', () => {
     // Then only that session's card takes the new order
     expect(sink.sent).toHaveLength(3)
     expect(sentTo(sink, 'act-1').map(entry => entry.aps['content-state'].phase)).toEqual(['running', 'waitingForAnswer'])
-    // And the other session's card still says what is true for it
     expect(sentTo(sink, 'act-2').map(entry => entry.aps['content-state'].phase)).toEqual(['running'])
     expect(sentTo(sink, 'act-2')[0]?.aps['content-state']).not.toHaveProperty('questionHeader')
   })
@@ -635,8 +589,6 @@ describe('live activity: the state the bridge projects', () => {
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteTurnEnd('s-3', 'completed')
     await settle()
-    // Then each card ends up describing its own session, and no card carries
-    // another session's fact
     expect(sentTo(sink, 'act-1').map(entry => entry.aps['content-state'].phase)).toEqual(['running'])
     expect(sentTo(sink, 'act-2').map(entry => entry.aps['content-state'].phase)).toEqual(['running', 'waitingForAnswer'])
     expect(sentTo(sink, 'act-2')[1]?.aps['content-state'].questionHeader).toBe('Deck')
@@ -662,7 +614,6 @@ describe('live activity: the state the bridge projects', () => {
     // Then the card waits for the answer with the fixed approval line
     expect(sink.sent).toHaveLength(1)
     expect(sink.sent[0]?.notification.aps['content-state']).toMatchObject({ phase: 'waitingForAnswer', statusLine: 'Waiting for your answer' })
-    // And it carries no question keys at all, and no reason text
     expect(Object.keys(sink.sent[0]?.notification.aps['content-state'] ?? {})).toEqual(['phase', 'statusLine', 'asOf', 'runningCount', 'rows'])
     const wire = JSON.stringify(sink.sent[0]?.notification)
     expect(wire).not.toContain('bash')
@@ -727,7 +678,6 @@ describe('live activity: the state the bridge projects', () => {
     notifier.noteTurnEnd('s-1', 'completed')
     // Then the call returned before anything was even attempted
     expect(attempted).toEqual([])
-    // And the delivery started on its own, without the caller awaiting it
     await settle()
     expect(attempted).toEqual(['act-1'])
     release({ ok: true, status: 200 })
@@ -738,7 +688,6 @@ describe('live activity: the state the bridge projects', () => {
 describe('live activity: the rows one card lays out', () => {
   it('operator reads a row name with the path, the brackets and the dangling tail gone', () => {
     // Given the host titles a roster really carries, including the one a phone
-    // saw on a real device: the first message plus the absolute path it ran in
     const titles = [
       '你是本仓 (/Users/zcl/code/iphone_remote_use_dsh)',
       '你是本仓（/Users/zcl/code/x）',
@@ -779,11 +728,8 @@ describe('live activity: the rows one card lays out', () => {
     const names = titles.map(normalizeActivityRowName)
     // Then the path group goes whole, brackets included, and no separator is left
     expect(names.slice(0, 5)).toEqual(['Tail', 'Tail', 'Tail', 'Tail', 'Tail'])
-    // And a closing bracket that outlived the group it closed goes with it
     expect(names[6]).toBe('Tail')
-    // And a name longer than the budget is cut rather than left to push the card
     expect(Array.from(names[5] ?? '')).toHaveLength(LIVE_ACTIVITY_ROW_NAME_MAX)
-    // And no name ends on a separator
     for (const name of names) expect(name).not.toMatch(/[\s·/\\-]$/u)
   })
 
@@ -801,11 +747,8 @@ describe('live activity: the rows one card lays out', () => {
     })
     // Then the six frozen keys keep their order and the rows are appended last
     expect(Object.keys(notification.aps['content-state'])).toEqual(['phase', 'statusLine', 'asOf', 'runningCount', 'rows'])
-    // And the fourth row is dropped, never wrapped or paged
     expect(notification.aps['content-state'].rows).toHaveLength(LIVE_ACTIVITY_ROW_LIMIT)
     expect(notification.aps['content-state'].rows?.map(row => row.name)).toEqual(['Session 1', 'Session 2', 'Session 3'])
-    // And a card built without rows carries no such key at all: that is the
-    // shape an old bridge sends, and the App lays out one row of its own
     expect(buildLiveActivityNotification({
       event: 'update',
       phase: 'running',
@@ -839,17 +782,14 @@ describe('live activity: the rows one card lays out', () => {
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteQuestion('s-9', { header: 'Deck' })
     await settle()
-    // Then the question leads the card and the fourth session is dropped
     expect(sentTo(sink, 'act-5')[0]?.aps['content-state'].rows).toEqual([
       { name: 'Question first', status: ACTIVITY_STATUS_LINE.waitingForAnswer, phase: 'waitingForAnswer' },
       { name: 'Third', status: ACTIVITY_STATUS_LINE.running, phase: 'running' },
       { name: 'Second', status: ACTIVITY_STATUS_LINE.running, phase: 'running' },
     ])
-    // When a second session asks later
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteQuestion('s-8', { header: 'Deck' })
     await settle()
-    // Then the two questions keep the order they arrived in, ahead of the work
     expect(sentTo(sink, 'act-4')[0]?.aps['content-state'].rows).toEqual([
       { name: 'Question first', status: ACTIVITY_STATUS_LINE.waitingForAnswer, phase: 'waitingForAnswer' },
       { name: 'Question later', status: ACTIVITY_STATUS_LINE.waitingForAnswer, phase: 'waitingForAnswer' },
@@ -874,31 +814,25 @@ describe('live activity: the rows one card lays out', () => {
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteQuestion('s-1', { header: 'Deck' })
     await settle()
-    // Then its own row is the waiting one
     expect(sentTo(sink, 'act-1')[1]?.aps['content-state'].rows?.[0]).toEqual({
       name: 'Only',
       status: ACTIVITY_STATUS_LINE.waitingForAnswer,
       phase: 'waitingForAnswer',
     })
-    // When that question settles and its turn ends abnormally
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteSettled('s-1')
     await settle()
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteTurnEnd('s-1', 'error')
     await settle()
-    // Then the card says failed once, in its own phase, and its rows hold only
-    // the session that is still running: a finished turn is not a row
     const failed = sentTo(sink, 'act-1').at(-1)?.aps['content-state']
     expect(failed?.phase).toBe('failed')
     expect(failed?.rows).toEqual([
       { name: 'Other', status: ACTIVITY_STATUS_LINE.running, phase: 'running' },
     ])
-    // When a later turn of the same session ends normally
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteTurnEnd('s-1', 'completed')
     await settle()
-    // Then the phase moved on and the rows still name nobody who left
     const ended = sentTo(sink, 'act-1').at(-1)?.aps['content-state']
     expect(ended?.phase).toBe('ended')
     expect(ended?.rows).toEqual([
@@ -920,17 +854,13 @@ describe('live activity: the rows one card lays out', () => {
     await settle()
     // Then nothing is sent: the card already says it
     expect(sink.sent).toHaveLength(1)
-    // When the host appends the path it runs in, which the row may not carry
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteRoster([{ id: 's-1', title: 'Draft the copy (/Users/zcl/code/x)', updatedAt: 10, agentRunning: true }])
     await settle()
-    // Then the card reads the same, so it is not sent again either
     expect(sink.sent).toHaveLength(1)
-    // When the name itself changes
     clock.now += LIVE_ACTIVITY_INTERVAL_MS
     notifier.noteRoster([{ id: 's-1', title: 'Draft the final copy', updatedAt: 10, agentRunning: true }])
     await settle()
-    // Then that is a new thing to say, and the rows carry it
     expect(sink.sent).toHaveLength(2)
     expect(sink.sent[1]?.notification.aps['content-state'].rows).toEqual([
       { name: 'Draft the final copy', status: ACTIVITY_STATUS_LINE.running, phase: 'running' },
@@ -946,11 +876,9 @@ describe('live activity: the rows one card lays out', () => {
     notifier.noteRoster([{ id: 's-1', title: '   ', updatedAt: 1, agentRunning: true }])
     await settle()
     // Then the key is still on the wire, because this bridge speaks the rows
-    // protocol, and it is empty because a row without a name is no row (§30.4)
     expect(sink.sent).toHaveLength(1)
     expect(sink.sent[0]?.notification.aps['content-state']).toHaveProperty('rows')
     expect(sink.sent[0]?.notification.aps['content-state'].rows).toEqual([])
-    // And the single-session keys are exactly what they were
     expect(sink.sent[0]?.notification.aps['content-state']).toMatchObject({ phase: 'running', statusLine: ACTIVITY_STATUS_LINE.running, runningCount: 1 })
   })
 
@@ -961,8 +889,6 @@ describe('live activity: the rows one card lays out', () => {
     const lines = phases.map(statusLineOf)
     // Then it is the App's own word, verbatim
     expect(lines).toEqual(['Running', 'Waiting for your answer', 'Stopped', 'Turn finished'])
-    // And every one of them is ASCII: the card is the App's surface, so a
-    // bridge-side translation would put a second language on the same glass
     for (const line of lines) expect(line).toMatch(/^[\x20-\x7E]+$/u)
   })
 
@@ -986,8 +912,6 @@ describe('live activity: the rows one card lays out', () => {
     expect(content?.statusLine).toMatch(/^[\x20-\x7E]+$/u)
     expect(content?.rows).toHaveLength(2)
     for (const row of content?.rows ?? []) expect(row.status).toMatch(/^[\x20-\x7E]+$/u)
-    // And the names are the host's own titles, so a non-ASCII one survives: the
-    // rule covers the phrase table, not the name the host gave its session
     expect(content?.rows?.map(row => row.name)).toEqual(['Review the plan', '你是本仓'])
   })
 })

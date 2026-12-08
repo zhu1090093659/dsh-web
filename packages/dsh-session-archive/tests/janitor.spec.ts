@@ -23,7 +23,6 @@ function writeSessionDir(host: FakeHost, id: string, size = 64): string {
   return dir
 }
 
-/** Seed the on-disk ledger BEFORE the service starts (it loads once). */
 async function seedLedger(host: FakeHost, entries: Record<string, { archivedAt: number; source: 'manual' | 'auto' }>): Promise<void> {
   await writeJsonAtomic(join(host.home, 'dsh-session-archive', 'archive-ledger.json'), { version: 1, entries })
 }
@@ -184,7 +183,6 @@ describe('physical delete', () => {
     expect(during.get('session-inflight')?.hostProtectedReason).toBe('in-flight')
     expect(during.get('session-idle') && 'hostProtectedReason' in during.get('session-idle')!).toBe(false)
 
-    // And once the operation finishes the in-flight fact is gone with it
     release()
     await deleting
     const after = new Map((await service.inventory()).rows.map((row) => [row.id, row]))
@@ -228,7 +226,6 @@ describe('physical delete', () => {
     writeSessionDir(host, 'session-c')
     const service = await settledService(host)
     await expect(service.deleteSessions(['session-p'], { expectedTotal: 1 })).rejects.toBeInstanceOf(PlanMismatchError)
-    // Nothing was deleted.
     expect(host.registry.archivedSessionIds).toEqual([])
   })
 
@@ -239,7 +236,6 @@ describe('physical delete', () => {
     })
     writeSessionDir(host, 'session-a')
     const dirB = writeSessionDir(host, 'session-b')
-    // Make b's dir undeletable: replace it with a file that fails rm -rf of a dir? Instead make b's storage a symlink escape.
     const { symlinkSync, rmSync } = await import('node:fs')
     rmSync(dirB, { recursive: true })
     const outside = mkdtempSync(join(tmpdir(), 'dsh-session-archive-outside-'))
@@ -261,12 +257,9 @@ describe('operation lock', () => {
       persistedIds: ['session-a', 'session-b'],
     })
     const service = await settledService(host)
-    // withLock takes the flag synchronously, so the second call fails fast
-    // while the first is still in flight.
     const first = service.archive(['session-a'], 'manual')
     await expect(service.archive(['session-b'], 'manual')).rejects.toBeInstanceOf(BusyError)
     await first
-    // After the first completes, the lock is free again.
     const second = await service.archive(['session-b'], 'manual')
     expect(second.results).toEqual([{ id: 'session-b', status: 'ok' }])
   })
@@ -341,18 +334,15 @@ describe('automatic cycles', () => {
     })
     const dir = writeSessionDir(host, 'session-expired')
     writeSessionDir(host, 'session-justarchived')
-    // Seed BEFORE the service starts: the ledger loads once at boot.
     await seedLedger(host, {
       'session-expired': { archivedAt: now - 10 * DAY, source: 'manual' },
       'session-justarchived': { archivedAt: now, source: 'auto' },
     })
     const service = await settledService(host, { autoDeleteEnabled: true, autoDeleteDays: 7 })
-    // session-unknown has NO ledger entry (historical, unknown archive time).
 
     const stats = await service.runAutoCycle('delete')
     expect(stats.ok).toBe(1)
     expect(existsSync(dir)).toBe(false)
-    // Unknown archive time survives auto-delete.
     expect(host.registry.archivedSessionIds.sort()).toEqual(['session-justarchived', 'session-unknown'])
   })
 
@@ -411,7 +401,6 @@ describe('preview', () => {
 })
 
 describe('observed-archive backfill', () => {
-  /** The ledger file as it sits on disk, or undefined when nothing wrote one. */
   function ledgerOnDisk(host: FakeHost): string | undefined {
     const path = join(host.home, 'dsh-session-archive', 'archive-ledger.json')
     return existsSync(path) ? readFileSync(path, 'utf8') : undefined
@@ -457,7 +446,6 @@ describe('observed-archive backfill', () => {
         archivedAt: new Date('2026-10-03T04:00:00Z').getTime(),
         source: 'observed',
       })
-      // And the write is durable, not just in memory
       const onDisk = JSON.parse(ledgerOnDisk(host) ?? '{}')
       expect(onDisk.entries['session-sidebar']).toEqual({ archivedAt: new Date('2026-10-03T04:00:00Z').getTime(), source: 'observed' })
     } finally {
@@ -482,13 +470,10 @@ describe('observed-archive backfill', () => {
 
     // Then the cycle backfilled the archive time and deleted nothing
     expect(service.ledgerSnapshot().entries['session-sidebar']?.source).toBe('observed')
-    // And its deletion record stays empty: a backfill is not a deleted session
     expect(first).toMatchObject({ total: 0, ok: 0, skipped: 0, failed: 0 })
     expect(first.entries).toEqual([])
-    // And the session is still archived with its storage intact
     expect(host.registry.archivedSessionIds).toEqual(['session-sidebar'])
     expect(existsSync(dir)).toBe(true)
-    // And with the recorded time still inside the retention window, the next cycle keeps it too
     expect(second.ok).toBe(0)
     expect(existsSync(dir)).toBe(true)
   })
@@ -503,8 +488,6 @@ describe('observed-archive backfill', () => {
       archivedSessionIds: ['session-readable', 'session-unreadable', 'session-nodata'],
     })
     const readableDir = writeSessionDir(host, 'session-readable')
-    // session-unreadable has storage but the feed does not list it; session-nodata has
-    // neither. Both look exactly like a transient read failure on this pass.
     writeSessionDir(host, 'session-unreadable')
     const service = await settledService(host, { autoDeleteEnabled: true, autoDeleteDays: 1, recordManualArchive: true })
     const byId = new Map((await service.inventory()).rows.map((row) => [row.id, row]))
@@ -518,15 +501,10 @@ describe('observed-archive backfill', () => {
     // Then neither unreadable row was projected into the delete candidates
     expect(preview.deleteCandidates).toEqual([])
     expect(stats.ok).toBe(0)
-    // And neither got a ledger entry: a temporary read failure must never become an
-    // archived time that can end in an unrecoverable physical delete
     expect(service.ledgerSnapshot().entries['session-unreadable']).toBeUndefined()
     expect(service.ledgerSnapshot().entries['session-nodata']).toBeUndefined()
-    // And both stay archived, with the readable one's data untouched
     expect(host.registry.archivedSessionIds.sort()).toEqual(['session-nodata', 'session-readable', 'session-unreadable'])
     expect(existsSync(readableDir)).toBe(true)
-    // And the readable session in the same pass WAS backfilled, so the guard excludes
-    // the unreadable rows rather than disabling the backfill altogether
     expect(service.ledgerSnapshot().entries['session-readable']?.source).toBe('observed')
   })
 
@@ -541,7 +519,6 @@ describe('observed-archive backfill', () => {
       persistedIds: ['session-overdue', 'session-fresh'],
       archivedSessionIds: ['session-overdue', 'session-fresh'],
     })
-    // session-overdue was archived long ago but has no entry; session-fresh was archived just now.
     host.ledger.entries['session-fresh'] = { archivedAt: now, source: 'manual' }
     const service = await settledService(host, { autoDeleteEnabled: true, autoDeleteDays: 7, recordManualArchive: true })
 
@@ -551,7 +528,6 @@ describe('observed-archive backfill', () => {
     // Then the preview writes nothing, yet the projected time is what the next cycle will use
     expect(service.ledgerSnapshot().entries['session-overdue']).toBeUndefined()
     expect(ledgerOnDisk(host)).toBeUndefined()
-    // The freshly observed row is excluded by the same run-start rule the real cycle applies
     expect(withSwitch.deleteCandidates.map((entry) => entry.id)).toEqual([])
   })
 
@@ -598,7 +574,6 @@ describe('observed-archive backfill', () => {
         archivedAt: new Date('2026-10-03T05:00:00Z').getTime(),
         source: 'observed',
       })
-      // And the inventory the user sees carries the observed source for that row
       const inventory = await service.inventory()
       const row = inventory.rows.find((entry) => entry.id === 'session-sidebar')
       expect(row?.archivedAtSource).toBe('observed')

@@ -1,7 +1,3 @@
-/**
- * Styles for task detail safe Markdown rendering.
- * Respects dsh --dsw-* theme tokens.
- */
 
 .markdownRoot {
   font-size: 13px;
@@ -35,9 +31,6 @@
   line-height: 1.35;
 }
 
-/* Two steps only: h1 and h2 are 16px and every level below is the body's
-   13px. What separates the levels is weight and the label colour role, never a
-   fourth size. */
 .heading1 { font-size: 16px; font-weight: 700; }
 .heading2 { font-size: 16px; font-weight: 600; }
 .heading3 { font-size: 13px; font-weight: 600; }

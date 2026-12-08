@@ -10,9 +10,6 @@ describe('adapterFor', () => {
   })
 
   it('serves the official DeepSeek live route and the catalog alias with one adapter', () => {
-    // `deepseek-official` is the llm-deepseek route sessions carry; `deepseek`
-    // is the configurable-catalog key. The announce fallback keys on family
-    // identity, so both ids must land on the same adapter object.
     expect(adapterFor('deepseek-official')).toBe(adapterFor('deepseek'))
     expect(isDeepSeekProviderRoute('deepseek-official')).toBe(true)
     expect(isDeepSeekProviderRoute('deepseek')).toBe(true)
@@ -36,11 +33,9 @@ describe('adapterFor', () => {
     const probed = new Set(PROVIDER_ADAPTERS.flatMap((adapter) => adapter.ids))
     const familyOnly = new Set<string>()
     // When the family-only ids are compared against the probed ids and
-    // against each other
     for (const adapter of PROVIDER_ADAPTERS) {
       for (const id of adapter.familyOnlyIds ?? []) {
         // Then a family-only id claims no probe and belongs to one family,
-        // so accounting and probing can never disagree about a route
         expect(probed.has(id), id).toBe(false)
         expect(familyOnly.has(id), id).toBe(false)
         familyOnly.add(id)
@@ -49,18 +44,11 @@ describe('adapterFor', () => {
   })
 })
 
-// #1772: the signed-in DeepSeek account route (llm-deepseek-account registers
-// `deepseek-account`) bills the same account as the official route, so the
-// family must own it for pricing and the whale-yuan bank. It holds no API key,
-// so the balance probe must not reach it: adding it to `ids` would let
-// credential resolution fall back to the family DEEPSEEK_API_KEY and print
-// the API-key account's money under the account route's name.
 describe('isDeepSeekProviderRoute (family membership wider than the probe directory)', () => {
   it('user signed in to a DeepSeek account has their route recognized as the official family', () => {
     // Given the account route and the two API-key routes
     // When family membership is decided
     // Then all three belong to the official DeepSeek family, so their calls
-    // are priced and mint whale yuan instead of falling outside both
     expect(isDeepSeekProviderRoute('deepseek-account')).toBe(true)
     expect(isDeepSeekProviderRoute('deepseek-official')).toBe(true)
     expect(isDeepSeekProviderRoute('deepseek')).toBe(true)
@@ -69,9 +57,7 @@ describe('isDeepSeekProviderRoute (family membership wider than the probe direct
   it('operator sees the account route stay out of the probe directory', () => {
     // Given a user signed in to a DeepSeek account on the account route
     // When the route is resolved for probing, credential fallback, alias
-    // folding and the renderable provider row
     // Then no adapter serves it, so it can never inherit the official
-    // API-key account's balance
     expect(adapterFor('deepseek-account')).toBeUndefined()
   })
 
@@ -84,11 +70,6 @@ describe('isDeepSeekProviderRoute (family membership wider than the probe direct
   })
 })
 
-// #1688: `deepseek` is both the official catalog entry and a common id for an
-// OpenAI-compatible reseller (Alibaba Bailian, ...) pointed at another host by
-// the profile's baseURL. The balance endpoint belongs to one ORIGIN, so probing
-// it for the reseller reported the official account's money under the reseller's
-// name. These pin the origin gate.
 describe('balanceAppliesToRoute', () => {
   const deepseek = adapterFor('deepseek')!
 
@@ -107,7 +88,6 @@ describe('balanceAppliesToRoute', () => {
     // When applicability is decided
     // Then the official endpoint is refused: it reports a different account
     expect(balanceAppliesToRoute(deepseek, bailian)).toBe(false)
-    // And a trailing path or explicit port does not change the verdict
     expect(balanceAppliesToRoute(deepseek, 'https://api.deepseek.com.evil.example')).toBe(false)
   })
 
@@ -168,10 +148,8 @@ describe('kimi coding plan parse', () => {
     const parse = (resetTime: unknown) =>
       adapter.plan?.parse(200, { limits: [{ window: { duration: 60, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { used: 1, limit: 2, resetTime } }] })
         ?.windows[0]?.resetsAt
-    // Epoch instants as strings normalize through the numeric branch.
     expect(parse('1756428000')).toBe(new Date(1756428000 * 1000).toISOString())
     expect(parse('1756428000000')).toBe(new Date(1756428000000).toISOString())
-    // Unparseable text resolves to undefined, not "Invalid Date" fodder.
     expect(parse('2026-13-45')).toBeUndefined()
     expect(parse('soon')).toBeUndefined()
     expect(parse('')).toBeUndefined()
@@ -194,7 +172,6 @@ describe('kimi coding plan parse', () => {
       { key: 'w-60', name: undefined, percent: 75, resetsAt: undefined },
       { key: 'week', name: 'Weekly', percent: 100, resetsAt: '2026-08-31T00:00:00.000Z' },
     ])
-    // And direct quotaUsedPercent prefers `used`, clamps bounds, and guards missing inputs
     expect(quotaUsedPercent('25', '100', '100')).toBe(25)
     expect(quotaUsedPercent(undefined, '150', '100')).toBe(0)
     expect(quotaUsedPercent(undefined, '-10', '100')).toBe(100)
@@ -225,18 +202,14 @@ describe('resolveRouteAdapter (#2045)', () => {
     // Given mismatched path boundaries, plaintext or unknown URLs, and guarded route ids
     // When resolving their adapters
     // Then only the known catalog id keeps its catalog entry while untrusted endpoints return undefined
-    // Path boundary prevents matching unrelated sibling routes on the same host
     expect(resolveRouteAdapter('kimi-api-2', 'https://api.kimi.com/v1')).toBeUndefined()
     expect(resolveRouteAdapter('kimi-bad', 'https://api.kimi.com/coding2/v1')).toBeUndefined()
     expect(resolveRouteAdapter('openrouter-web', 'https://openrouter.ai/docs')).toBeUndefined()
-    // Plaintext or unknown reseller endpoints never resolve an adapter
     expect(resolveRouteAdapter('deepseek-http', 'http://api.deepseek.com/v1')).toBeUndefined()
     expect(resolveRouteAdapter('reseller-custom', 'https://proxy.example.com/v1')).toBeUndefined()
     expect(resolveRouteAdapter('broken-url', 'not a url')).toBeUndefined()
-    // #1772 guard: family-only route id stays outside API-key endpoint probing even on api.deepseek.com
     expect(resolveRouteAdapter('deepseek-account', 'https://api.deepseek.com')).toBeUndefined()
     expect(resolveRouteAdapter('deepseek-account', 'https://api.deepseek.com/v1')).toBeUndefined()
-    // #1688 guard: known catalog id on a customized gateway still maps to DEEPSEEK so balanceSupported = false
     expect(resolveRouteAdapter('deepseek', 'https://custom-gateway.example/v1')).toBe(adapterFor('deepseek'))
   })
 })
@@ -244,16 +217,12 @@ describe('resolveRouteAdapter (#2045)', () => {
 describe('glm coding plan parse', () => {
   it.each([
     ['zai-coding-cn', 'https://open.bigmodel.cn/api/monitor/usage/quota/limit'],
-    // The pi-ai catalog registers the z.ai coding plan as route id `zai`;
-    // only this package's older aliases `zai-coding`/`zai-coding-cn` were
-    // served before issue #1597.
     ['zai', 'https://api.z.ai/api/monitor/usage/quota/limit'],
     ['zai-coding', 'https://api.z.ai/api/monitor/usage/quota/limit'],
   ])('%s probes the raw-key quota endpoint', (id, url) => {
     const adapter = adapterFor(id)!
     const spec = adapter.plan!.build({ apiKey: 'raw-key' })
     expect(spec.url).toBe(url)
-    // GLM quirk: the raw key, no Bearer prefix.
     expect(spec.headers.authorization).toBe('raw-key')
     const parsed = adapter.plan!.parse(200, {
       success: true,
@@ -267,7 +236,6 @@ describe('glm coding plan parse', () => {
     })
     expect(parsed?.planName).toBe('GLM-Code-Plan')
     expect(parsed?.windows[0]).toMatchObject({ key: '5h', percent: 12.5 })
-    // Percent clamps into 0-100.
     expect(parsed?.windows[1]).toMatchObject({ key: 'week', percent: 100 })
   })
 
@@ -305,7 +273,6 @@ describe('glm coding plan parse', () => {
         level: 'GLM-Code-Plan',
         limits: [
           { type: 'CREDIT_LIMIT', unit: 6, usage: 2000, currentValue: 500, percentage: 0.1, nextResetTime: 1788300000000 },
-          // No exact ratio available: the provider percentage is the fallback.
           { type: 'CREDIT_LIMIT', unit: 3, percentage: 25, nextResetTime: 1788000000000 },
         ],
       },
@@ -328,7 +295,6 @@ describe('glm coding plan parse', () => {
       },
     })
     expect(parsed?.windows).toEqual([{ key: '5h', percent: 20, resetsAt: '2026-08-29T10:40:00.000Z' }])
-    // Nothing renderable left: no plan data rather than an empty card.
     expect(adapter.plan!.parse(200, {
       success: true,
       data: { limits: [{ type: 'TIME_LIMIT', percentage: 80, unit: 3 }] },
@@ -422,7 +388,6 @@ describe('openai-codex plan parse', () => {
       rate_limit: { primary_window: { used_percent: 90, limit_window_seconds: 2_592_000, reset_at: 1789000000 } },
     })
     expect(freePlan?.windows[0]?.key).toBe('month')
-    // Missing used_percent drops the window; a rate_limit-less body is rejected.
     expect(adapter.plan?.parse(200, { rate_limit: { primary_window: {} } })).toBeUndefined()
     expect(adapter.plan?.parse(200, {})).toBeUndefined()
   })

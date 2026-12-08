@@ -1,17 +1,4 @@
-/**
- * Browser-half installer for the team provider.
- *
- * A provider's browser half registers its own contributions into the child seats
- * the board declares; it resolves the board's client capability face from the
- * shared service name and adds no HTTP surface of its own. The board publishes
- * that service inside its own apply and the aggregate mounts client children
- * without ordering those applies, so the seats live behind a cordis dependency
- * scope (ctx.inject) rather than a one-shot lookup: the scope mounts when the
- * board serves the service and unloads — releasing every seat — when it is
- * withdrawn.
- *
- * @module dsh-task-board-team/client/team/extension
- */
+/** Mount seats in a taskBoard dependency scope so they follow the board service's lifecycle. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { TEAM_EXTENSION_ID } from '../../core/identity.ts'
 import {
@@ -26,32 +13,19 @@ import { TeamSettingsSection } from './settings.tsx'
 import { optionalService } from '../optional-service.ts'
 import { acceptPublishedSummaries, clearSummary } from './summary.ts'
 
-/** Locale namespace the seats bind to. */
 const LOCALE_NS = 'task-board-team'
 
-/** The live switch the installer follows; the settings form supplies it. */
 export interface ExtensionEnabledSource {
-  /** Whether the extension is currently enabled (absent config means enabled). */
+  /** Absent configuration means enabled. */
   read(): boolean
-  /** Observe switch changes; the returned disposer removes the listener. */
   subscribe(listener: () => void): () => void
 }
 
-/** The slice of the slot registry this installer uses. */
 interface SlotRegistry {
   register(options: Record<string, unknown>, component: unknown): () => void
   inject?(key: string, callback: () => () => void): () => void
 }
 
-/**
- * Register one contribution, then keep it registered across every re-declaration
- * of the seat it lives in.
- * @param slots - the slot registry.
- * @param seat - the seat key.
- * @param component - the component to render into it.
- * @param withLocale - whether the seat passes a locale namespace to the component.
- * @returns disposer releasing the contribution.
- */
 function registerSeat(
   slots: SlotRegistry,
   seat: string,
@@ -66,7 +40,7 @@ function registerSeat(
         ...(withLocale ? { locale: LOCALE_NS } : {}),
       }, component)
       return () => {
-        try { dispose() } catch { /* best-effort */ }
+        try { dispose() } catch { /* One failed disposer must not block the remaining seats. */ }
       }
     } catch (error) {
       console.error('[dsh-task-board-team] seat registration failed: ' + seat, error)
@@ -82,18 +56,9 @@ function registerSeat(
   }
 }
 
-/**
- * Install the team browser half.
- * @param ctx - client context (slot registry).
- * @param source - the extension's live enabled switch.
- * @returns disposer releasing every contribution.
- */
 export function installTeamClientHalf(ctx: ClientContext, source: ExtensionEnabledSource): () => void {
   let rendering: ReturnType<ClientContext['inject']> | undefined
   let configuration: ReturnType<ClientContext['inject']> | undefined
-  // The shell throws on an undeclared service property, so the registry is
-  // probed instead of read: a page that serves no slot registry loses only this
-  // provider's contributions, never the whole boot.
   const slots = optionalService(ctx, 'slots') as SlotRegistry | undefined
   if (slots === undefined) return () => {}
 
@@ -109,8 +74,7 @@ export function installTeamClientHalf(ctx: ClientContext, source: ExtensionEnabl
     rendering = undefined
     if (current === undefined) return
     void current.dispose()
-    // A hidden provider publishes no summary; keep the last one from looking
-    // like live state on a settings page that is still open.
+    // A hidden provider must not leave a stale summary on an open settings page.
     clearSummary()
   }
 
@@ -119,8 +83,6 @@ export function installTeamClientHalf(ctx: ClientContext, source: ExtensionEnabl
     else release()
   }
 
-  // The configuration block outlives the extension's own switch: it is where the
-  // switch and the credential live.
   configuration = ctx.inject(['taskBoard'], (scope: ClientContext) => {
     scope.effect(
       () => registerSeat(slots, TASK_BOARD_SETTINGS_SECTION, TeamSettingsSection, true),
@@ -140,13 +102,6 @@ export function installTeamClientHalf(ctx: ClientContext, source: ExtensionEnabl
   }
 }
 
-/**
- * Register the rendering seats and the mirror subscription for as long as the
- * board's own master switch is on.
- * @param ctx - client context.
- * @param slots - the slot registry.
- * @returns disposer releasing every contribution.
- */
 function installSeats(ctx: ClientContext, slots: SlotRegistry): () => void {
   const face: TaskBoardClientFace | undefined = resolveTaskBoardClientFace(ctx)
   if (face === undefined) {
@@ -165,7 +120,7 @@ function installSeats(ctx: ClientContext, slots: SlotRegistry): () => void {
   const release = (): void => {
     registered = false
     for (const dispose of seats.splice(0)) {
-      try { dispose() } catch { /* best-effort */ }
+      try { dispose() } catch { /* One failed disposer must not block the remaining seats. */ }
     }
   }
 

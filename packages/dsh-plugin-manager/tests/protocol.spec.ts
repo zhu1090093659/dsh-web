@@ -69,7 +69,6 @@ describe('parseRestartRequired', () => {
     // Given the values a gateway job can carry for the restart-required list
     // When each one is read
     // Then names are kept and an unusable value degrades to "no restart needed",
-    // because the update already landed and this is only its hint
     expect(parseRestartRequired(['dsh-memoir', 'dsh-pet'])).toEqual(['dsh-memoir', 'dsh-pet'])
     expect(parseRestartRequired(['dsh-memoir', '', 42])).toEqual(['dsh-memoir'])
     expect(parseRestartRequired(undefined)).toEqual([])

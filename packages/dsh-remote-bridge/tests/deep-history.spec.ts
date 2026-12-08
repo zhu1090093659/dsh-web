@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { DEEP_HISTORY_WINDOW, HISTORY_PAGE_BYTES } from '../src/core/connection.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** One durable record as DSH stores it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
@@ -26,7 +25,6 @@ interface DeepPage {
   readonly hasMore: boolean
 }
 
-/** One completed four-entry turn whose assistant message carries `bytes` padding. */
 function turnOf(seq: number, bytes: number, turn: number): unknown[] {
   return [
     record('turn/start', seq, 100 + seq, { turn }),
@@ -36,19 +34,16 @@ function turnOf(seq: number, bytes: number, turn: number): unknown[] {
   ]
 }
 
-/** Several completed turns, oldest first. */
 function turnsOf(count: number, bytesPerMessage: number): unknown[] {
   const records: unknown[] = []
   for (let index = 0; index < count; index += 1) records.push(...turnOf(1 + index * 4, bytesPerMessage, index + 1))
   return records
 }
 
-/** Every entry seq a payload carries, in the order it carries them. */
 function seqsOf(turns: readonly WireTurn[]): number[] {
   return turns.flatMap(turn => turn.entries.map(entry => entry.seq))
 }
 
-/** The exact bytes of one answer, as they crossed the wire. */
 function rawBytesOf(harness: ConnectionHarness, id: number): number {
   const text = harness.transport.sent.find(entry => {
     const frame = JSON.parse(entry) as { t?: string; id?: number }
@@ -58,29 +53,22 @@ function rawBytesOf(harness: ConnectionHarness, id: number): number {
   return Buffer.byteLength(text, 'utf8')
 }
 
-/** One roster row for an ordinary session. */
 function parentRow(sessionId: string): Record<string, unknown> {
   return { sessionId, updatedAt: 1, running: false, blank: false }
 }
 
-/** One roster row naming a delegated child's durable parent. */
 function childRow(childSessionId: string, parentSessionId: string): Record<string, unknown> {
   return { sessionId: childSessionId, updatedAt: 1, running: false, blank: false, origin: 'subagent', parentSessionId }
 }
 
-/** The refusal the harness raises for a delegated child asked as an ordinary session. */
 function agentBusy(): Error {
   return Object.assign(new Error('subagent Sessions require their durable parent address'), { code: 'session/agent-busy' })
 }
 
 /**
- * A durable session store that pages the way `session/page` does.
- *
- * Only what the bridge can observe is modelled: the inclusive `throughSeq` cut,
- * the exclusive `beforeSeq` cut, and a page bound counted in user and assistant
- * messages. `messagesPerRead` below the span a suite hands over is what makes the
- * store itself end a page short, so the bridge's fold of the store's own
- * `hasMore` is exercised rather than assumed.
+ * The store models the inclusive throughSeq cut, exclusive beforeSeq cut, and
+ * message-count page bound the bridge can observe; short pages exercise its
+ * fold of the store's own hasMore.
  */
 function storeOf(records: readonly unknown[], cursor: number, messagesPerRead = 10_000) {
   const events = records.map(entry => (entry as { event: { type: string; seq: number } }).event)
@@ -107,7 +95,6 @@ function storeOf(records: readonly unknown[], cursor: number, messagesPerRead = 
   }
 }
 
-/** A connection whose host serves one durable store, with an empty roster. */
 function deepHarness(store: ReturnType<typeof storeOf>): ConnectionHarness {
   const harness = makeConnection({ paired: true })
   harness.gateway.handler = async call => {
@@ -119,7 +106,6 @@ function deepHarness(store: ReturnType<typeof storeOf>): ConnectionHarness {
   return harness
 }
 
-/** One deep-history answer's payload. */
 function deepPageOf(harness: ConnectionHarness, id: number): DeepPage {
   return answerOf(harness, id).r as DeepPage
 }
@@ -139,9 +125,7 @@ describe('deep history over protocol v1', () => {
     expect(seqs).toContain(32)
     expect(seqs.length).toBeGreaterThan(1)
     expect(seqs.length).toBeLessThan(32)
-    // And its cursor is its own oldest entry, so no entry is skipped or repeated
     expect(page.nextBefore).toBe(Math.min(...seqs))
-    // And the store was asked once, for the whole log, at the session's own address
     expect(harness.gateway.countOf('session', 'page')).toBe(1)
     expect(harness.gateway.lastArgs('session', 'page')).toEqual({
       request: {
@@ -169,7 +153,6 @@ describe('deep history over protocol v1', () => {
       const page = deepPageOf(harness, id)
       pages.push(seqsOf(page.turns))
       if (page.hasMore !== true) break
-      // The cursor for the next page is this page's own oldest entry, nothing else
       expect(page.nextBefore).toBe(Math.min(...seqsOf(page.turns)))
       before = page.nextBefore
     }
@@ -179,7 +162,6 @@ describe('deep history over protocol v1', () => {
       const current = pages[index] ?? []
       expect(Math.max(...current)).toBeLessThan(Math.min(...previous))
     }
-    // And together they tile the whole log, each entry exactly once
     const seen = pages.flat()
     expect(pages.length).toBeGreaterThan(1)
     expect(seen.length).toBe(new Set(seen).size)
@@ -216,7 +198,6 @@ describe('deep history over protocol v1', () => {
     expect(page.turns[0]?.entries[0]?.type).toBe('assistant/message')
     expect(page.hasMore).toBe(true)
     expect(page.nextBefore).toBe(7)
-    // And that page is honestly over the budget it was given, which is the point
     expect(rawBytesOf(harness, 1)).toBeGreaterThan(4096)
   })
 
@@ -258,7 +239,6 @@ describe('deep history over protocol v1', () => {
     const page = deepPageOf(harness, 2)
     expect(seqsOf(page.turns)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
     expect(page.hasMore).toBe(false)
-    // And the deep read opened no stream of its own and left the subscription alone
     expect(harness.gateway.streamRequests).toHaveLength(1)
     expect(follow.ended).toBe(false)
   })
@@ -308,6 +288,7 @@ describe('deep history over protocol v1', () => {
 
   it('user reading a child whose roster was momentarily unreadable is still served after the retry', async () => {
     // Given a roster read that fails once and then names the child's parent
+    // Given a roster read that fails once and then names the child's parent
     const store = storeOf(turnsOf(2, 64), 8)
     const harness = makeConnection({ paired: true })
     let rosterReads = 0
@@ -327,7 +308,6 @@ describe('deep history over protocol v1', () => {
     }
     // When the client asks that child for deep history
     await harness.connection.handleText(requestFrame(1, 'session.history.deep', { sessionId: 'child-1' }))
-    // Then the harness's own address refusal is what buys the second attempt
     const page = deepPageOf(harness, 1)
     expect(seqsOf(page.turns)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
     expect(harness.gateway.countOf('session', 'page')).toBe(2)
@@ -352,7 +332,6 @@ describe('deep history over protocol v1', () => {
       const page = deepPageOf(harness, id)
       seen.push(...seqsOf(page.turns))
       if (page.hasMore !== true) break
-      // The cursor is the answer's own oldest entry even when the answer covered a whole read
       expect(page.nextBefore).toBe(Math.min(...seqsOf(page.turns)))
       before = page.nextBefore
     }
@@ -385,7 +364,6 @@ describe('deep history over protocol v1', () => {
     // Then the capability is advertised, because the method is served to everyone
     const hello = answerOf(harness, 1).r as { capabilities: string[] }
     expect(hello.capabilities).toContain('session.deep-history.v1')
-    // And a client that never declared it is still answered
     await harness.connection.handleText(requestFrame(2, 'session.history.deep', { sessionId: 's-1' }))
     expect(answerOf(harness, 2).ok).toBe(true)
   })

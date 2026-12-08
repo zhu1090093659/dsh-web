@@ -1,9 +1,7 @@
 /**
- * dsh-market — edge API for the DSH marketplace.
- * Anonymous likes are Turnstile-gated (fail closed without the secret) and stored in D1.
- * Write bodies are size-capped and asset ids are checked against the served manifests.
- * The API surface is advertised via /.well-known/api-catalog (RFC 9727),
- * described by /openapi.json and documented at /api-docs.html.
+ * Edge API for the DSH marketplace. Anonymous likes are Turnstile-gated and
+ * stored in D1; write bodies are capped and asset ids checked against manifests.
+ * The API surface is advertised by the RFC 9727 catalog, OpenAPI and docs page.
  */
 
 import { handleTelemetryPost, handleTelemetrySummary, handleTelemetryUsersBadge, pruneOldEvents, refreshBadgeCache, refreshDailyRollups, refreshSummaryCache } from './telemetry.js'
@@ -35,7 +33,6 @@ const WRITE_BODY_MAX_BYTES = 4 * 1024
 const MAX_INSTALL_BATCH = 128
 const MARKDOWN_TTL_MS = 5 * 60 * 1000
 
-/** True when the Accept header prefers text/markdown with q > 0. */
 function acceptsMarkdown(accept) {
   if (!accept) return false
   for (const part of accept.split(',')) {
@@ -48,18 +45,13 @@ function acceptsMarkdown(accept) {
   return false
 }
 
-/** Approximate token count for x-markdown-tokens (chars per token heuristic). */
 function estimateTokens(text) {
   return Math.max(1, Math.ceil(text.length / 4))
 }
 
 let markdownCache = { at: 0, body: '', tokens: 0 }
 
-/**
- * Markdown representation of the homepage, generated from the same public
- * manifests the site renders. Cached briefly; returns null when the data
- * cannot be read, so the caller can fall back to the HTML representation.
- */
+/** Homepage Markdown from the public manifests; null when the data cannot be read. */
 async function homeMarkdown(env) {
   const now = Date.now()
   if (now - markdownCache.at < MARKDOWN_TTL_MS && markdownCache.body) return markdownCache
@@ -254,22 +246,9 @@ async function mutateInstall(env, kind, assetId, hash, installId) {
 }
 
 /**
- * Record a batch of Workshop install events in ONE D1 batch and return the
- * refreshed count for each asset.
- *
- * The bulk install action installs many assets in one user gesture, so it must
- * not cost one Turnstile challenge or one round trip per asset. The per-asset
- * rows and the per-asset counts are unchanged from mutateInstall - this only
- * folds N of them into a single batch - so a bulk install and N single
- * installs are indistinguishable in the data, and a retry with the same
- * install_id still collapses through the same deterministic event id.
- *
- * @param env worker env
- * @param kind asset kind
- * @param assetIds validated, published asset ids
- * @param hash device fingerprint hash
- * @param installId one id for the whole batch
- * @returns the refreshed count per asset id
+ * Record a batch of installs in one D1 batch and return per-asset counts. A
+ * bulk gesture must not spend one challenge or round trip per asset; the rows
+ * and deterministic event ids match N single installs, so retries collapse.
  */
 async function mutateInstallBatch(env, kind, assetIds, hash, installId) {
   const now = Date.now()
@@ -297,7 +276,6 @@ async function mutateInstallBatch(env, kind, assetIds, hash, installId) {
   return out
 }
 
-/** Read per-asset cumulative install counts. */
 async function readInstalls(env) {
   try {
     const { results } = await env.DB.prepare('SELECT kind, asset_id, installs FROM install_counts').all()
@@ -329,10 +307,7 @@ async function mutateLike(env, kind, assetId, hash, unlike) {
 }
 
 export default {
-  /** Cron trigger: recompute the public badge counts, roll the finished UTC
-   * days up (and backfill the days a fresh deployment still owes), refresh the
-   * summary cache the dashboard reads, and prune expired telemetry
-   * (cloudflare.config.ts triggers.scheduled). */
+  /** Cron: refresh badge counts, roll up complete days, pre-warm summaries and prune expired telemetry. */
   async scheduled(controller, env) {
     try {
       await refreshBadgeCache(env)
@@ -406,12 +381,9 @@ export default {
     if (path === '/api/turnstile/challenge' && request.method === 'GET') return challengePage()
 
     if (path === '/api/stats' && request.method === 'GET') {
-      // Worker-level cache for one minute with a one-hour stale copy:
-      // workshop cards fetch this on every GUI start, and under D1 overload
-      // the card UI must render last-known counts instead of an error. The
-      // client response stays no-store so the zone cache rules and browsers
-      // keep the pre-existing freshness semantics; only the worker-internal
-      // copies are cacheable.
+      // Worker cache for one minute with an hour of stale: workshop cards poll this on
+      // every GUI start and must render last-known counts under D1 overload. Client
+      // responses stay no-store so zone and browser freshness is unchanged.
       const statsUrl = new URL(request.url)
       statsUrl.search = ''
       const statsCache = caches.default
@@ -448,6 +420,7 @@ export default {
       const read = await readJsonCapped(request, WRITE_BODY_MAX_BYTES)
       if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
       const body = read.value
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid-params' }, 400)
       const kind = typeof body.kind === 'string' ? body.kind : ''
       const assetId = typeof body.asset_id === 'string' ? body.asset_id : ''
       const fp = typeof body.device_fp === 'string' ? body.device_fp : ''
@@ -470,6 +443,7 @@ export default {
       const read = await readJsonCapped(request, WRITE_BODY_MAX_BYTES)
       if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
       const body = read.value
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid-params' }, 400)
       const kind = typeof body.kind === 'string' ? body.kind : ''
       const fp = typeof body.device_fp === 'string' ? body.device_fp : ''
       const installId = typeof body.install_id === 'string' ? body.install_id : ''
@@ -512,6 +486,7 @@ export default {
       const read = await readJsonCapped(request, WRITE_BODY_MAX_BYTES)
       if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
       const body = read.value
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid-params' }, 400)
       const kind = typeof body.kind === 'string' ? body.kind : ''
       const assetId = typeof body.asset_id === 'string' ? body.asset_id : ''
       const fp = typeof body.device_fp === 'string' ? body.device_fp : ''
@@ -539,7 +514,18 @@ export default {
         : sub === 'patches' ? 'patches.css'
           : sub === 'hooks.mjs' ? 'hooks.mjs'
             : /^(assets|preview)\//.test(sub) ? sub : null
-      if (SKIN_RE.test(skinId) && rel !== null && !rel.includes('..')) {
+      const isSafeDecodedRel = (raw) => {
+        if (raw === null || raw === '') return false
+        for (const seg of raw.split('/')) {
+          if (seg === '') return false
+          let dec
+          try { dec = decodeURIComponent(seg) } catch { return false }
+          if (dec === '' || dec === '.' || dec === '..' || dec.includes('/') || dec.includes('\\')) return false
+          for (let i = 0; i < dec.length; i += 1) if (dec.charCodeAt(i) < 0x20) return false
+        }
+        return true
+      }
+      if (SKIN_RE.test(skinId) && isSafeDecodedRel(rel)) {
         const assetPath = sub === 'stylesheet' || sub === 'patches'
           ? '/tryon-assets/skins/' + encodeURIComponent(skinId) + '/' + rel
           : '/assets/skins/' + encodeURIComponent(skinId) + '/' + rel

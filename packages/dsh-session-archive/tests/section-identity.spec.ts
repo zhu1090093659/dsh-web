@@ -1,16 +1,3 @@
-/**
- * Section-identity contract (issue #1955): the plugin seats its OWN
- * `settings.section` id (`dsh-session-archive`) at order 25 instead of
- * claiming the official `archived-sessions` id. The settings shell never
- * merges same-id sections, and its registry refuses a second registration of
- * the same `id` at the same `priority` (default 0); `order` only sorts the
- * rendered nav rows and never arbitrates the seat. Claiming the official id
- * therefore made this plugin collide with any other archive plugin seating that
- * id: one registration threw, or one of the two entries silently vanished, and
- * no choice of order could avoid it. A distinct id lets the official page and a
- * third-party archive plugin coexist with this one, one entry each, while a
- * single-archive-plugin install still shows exactly one entry.
- */
 import { describe, expect, it } from 'vitest'
 import { apply } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
@@ -20,17 +7,14 @@ interface Registration {
   options: Record<string, unknown>
 }
 
-/** A section seat as the shell keys it: `id` plus `priority`; `order` only sorts. */
 interface Seat {
   id: string
   order: number
   priority?: number
 }
 
-/** One mounted browser half plus the handles a test needs to inspect it. */
 interface MountedClient {
   registrations: Registration[]
-  /** Attempt one more registration against the same fake registry. */
   attempt: (seat: Seat) => void
   releases: () => number
   unmount: () => void
@@ -44,17 +28,10 @@ const configForm = {
   mutate: async () => true,
 }
 
-/** The conflict key the shell registry applies: same id at the same priority. */
 function seatKey(seat: Seat): string {
   return `${seat.id}@${seat.priority ?? 0}`
 }
 
-/**
- * Mount the browser half against a capture-only ctx. The fake registry models
- * the one shell rule this contract depends on: a second registration of the
- * same `id` at the same `priority` (default 0) is refused, while `order` is
- * only a sort key and never decides whether a seat is still free.
- */
 function mountClient(foreign: Seat[] = []): MountedClient {
   const registrations: Registration[] = []
   const seated = new Set(foreign.map(seatKey))

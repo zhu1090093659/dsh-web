@@ -1,6 +1,3 @@
-/**
- * Workspace isolation and multi-workspace presentation tests (#1407).
- */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,18 +20,14 @@ function write(path: string, content: string): void {
   writeFileSync(path, content, 'utf8')
 }
 
-// Workspace A (Active)
 write(join(PROJ_A, '.git', 'keep'), '')
 write(join(PROJ_A, '.dsh', 'skills', 'skill-a', 'SKILL.md'), '---\nname: skill-a\ndescription: Skill in Workspace A\n---\n# Code A\n')
-// Conflict skill in both A and B
 write(join(PROJ_A, '.dsh', 'skills', 'conflict-skill', 'SKILL.md'), '---\nname: conflict-skill\ndescription: Conflict skill from Workspace A\n---\n')
 
-// Workspace B (Inactive)
 write(join(PROJ_B, '.git', 'keep'), '')
 write(join(PROJ_B, '.dsh', 'skills', 'skill-b', 'SKILL.md'), '---\nname: skill-b\ndescription: Skill in Workspace B\n---\n# Code B\n')
 write(join(PROJ_B, '.dsh', 'skills', 'conflict-skill', 'SKILL.md'), '---\nname: conflict-skill\ndescription: Conflict skill from Workspace B\n---\n')
 
-// User skill
 write(join(HOME, 'skills', 'global-user', 'SKILL.md'), '---\nname: global-user\ndescription: Global user skill\n---\n')
 
 const dummyRegistry = {
@@ -67,19 +60,16 @@ describe('collectSkills and buildPayload workspace awareness', () => {
     expect(skillB?.workspaceName).toBe('workspace-b')
     expect(skillB?.isActiveWorkspace).toBe(false)
 
-    // Conflict resolution: active workspace skill should win
     const conflict = result.skills.find((s) => s.name === 'conflict-skill')
     expect(conflict).toBeDefined()
     expect(conflict?.description).toBe('Conflict skill from Workspace A')
     expect(conflict?.isActiveWorkspace).toBe(true)
 
-    // Global skill has no workspace
     const globalSkill = result.skills.find((s) => s.name === 'global-user')
     expect(globalSkill).toBeDefined()
     expect(globalSkill?.workspaceRoot).toBeUndefined()
     expect(globalSkill?.isActiveWorkspace).toBeUndefined()
 
-    // buildPayload generates workspace descriptors
     const payload = buildPayload(result.skills, result.complete, PROJ_A, [PROJ_A, PROJ_B])
     expect(payload.workspaces).toBeDefined()
     expect(payload.workspaces?.length).toBe(2)
@@ -157,16 +147,13 @@ describe('SkillPanel workspace presentation and filtering', () => {
       await Promise.resolve()
     })
 
-    // Dropdown filter rendered
     const select = container.querySelector('select') as HTMLSelectElement
     expect(select).not.toBeNull()
-    expect(select.options.length).toBe(3) // All + ws-a + ws-b
+    expect(select.options.length).toBe(3)
 
-    // Skills rendered
     const rows = container.querySelectorAll('[data-dsh-part="skill-row"]')
     expect(rows.length).toBe(2)
 
-    // Check workspace badge and isolation badge
     const rowB = Array.from(rows).find((r) => r.textContent?.includes('proj-skill-b'))
     expect(rowB).toBeDefined()
     expect(rowB?.textContent).toContain('ws-b')
@@ -177,7 +164,6 @@ describe('SkillPanel workspace presentation and filtering', () => {
     expect(rowA?.textContent).toContain('ws-a')
     expect(rowA?.textContent).not.toContain('工作区隔离')
 
-    // Test filter selection
     await act(async () => {
       select.value = '/path/ws-a'
       select.dispatchEvent(new Event('change', { bubbles: true }))

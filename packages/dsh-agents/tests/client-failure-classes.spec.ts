@@ -1,12 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Failure classes of the agents transport.
- *
- * The page branches on a stable class, never on a fetch or JSON message, so
- * every Host answer - a missing route, the authentication fence, a refused run
- * and a broken body - has to arrive as one of the documented classes with copy
- * from the dictionary.
- */
 import { describe, expect, it } from 'vitest'
 import { AgentsApiError, createAgentsTransport } from '../src/client/host-api.ts'
 import { t } from '../src/client/locales.ts'
@@ -14,12 +6,10 @@ import type { AgentsStateView } from '../src/protocol.ts'
 
 const EMPTY_STATE: AgentsStateView = { teams: [], runs: [], host: { ownerPid: 4242 } }
 
-/** A fetch double that answers every call with a fresh response. */
 function fetchAnswering(status: number, body: string): typeof fetch {
   return (async () => new Response(body, { status })) as unknown as typeof fetch
 }
 
-/** Read the class and copy of one refused read. */
 async function readFailure(fetchImpl: typeof fetch): Promise<{ failure: string; message: string }> {
   try {
     await createAgentsTransport(fetchImpl).state()

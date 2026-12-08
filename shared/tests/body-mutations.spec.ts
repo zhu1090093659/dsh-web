@@ -1,8 +1,3 @@
-/**
- * Page-wide body mutation hub: one native observer regardless of how many
- * family plugins subscribe, coalesced per animation frame, with records
- * delivered and clean teardown of the last subscriber.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { subscribeBodyInvalidations, subscribeBodyMutations } from '../client/body-mutations.ts'
 
@@ -14,7 +9,6 @@ interface MutationObserverSpy {
   disconnects: number
 }
 
-/** Count native observers without changing their behaviour. */
 function spyOnMutationObserver(): MutationObserverSpy {
   const Native = globalThis.MutationObserver
   const spy: MutationObserverSpy = { instances: 0, observeCalls: 0, disconnects: 0 }
@@ -30,7 +24,6 @@ function spyOnMutationObserver(): MutationObserverSpy {
   }
   vi.stubGlobal('MutationObserver', Counting as unknown as typeof MutationObserver)
   spy.instances = 0
-  // The hub counts instances through the constructor.
   const Original = Counting
   const proxy = new Proxy(Original, {
     construct(target, args) {
@@ -42,7 +35,7 @@ function spyOnMutationObserver(): MutationObserverSpy {
   return spy
 }
 
-/** Controllable animation-frame queue (jsdom's rAF timing is not deterministic here). */
+/** Controls rAF timing because jsdom does not provide deterministic frames here. */
 function stubAnimationFrame(): { flush: () => void; pending: () => number } {
   const queue = new Map<number, FrameRequestCallback>()
   let id = 0
@@ -111,7 +104,6 @@ describe('subscribeBodyMutations', () => {
     expect(records.length).toBeGreaterThan(0)
     expect(records.some(record => record.type === 'childList')).toBe(true)
 
-    // Further mutations in a later frame are delivered again, not lost.
     const another = document.createElement('span')
     document.body.appendChild(another)
     await new Promise(resolve => setTimeout(resolve, 0))

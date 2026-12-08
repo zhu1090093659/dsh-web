@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Issue #1110: the detail overlay offers editing of task content (title,
- * description, prompt) only while the task has never started executing.
- * Running and settled tasks fail closed — no edit affordance — and the edit
- * modal saves through the controller only after validating the title.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -146,8 +140,6 @@ describe('task content editing before execution (issue #1110)', () => {
     await act(async () => { save.click() })
     expect(updateTask).toHaveBeenCalledOnce()
     expect(updateTask).toHaveBeenCalledWith('t1', { title: 'Renamed', description: 'new desc', prompt: 'new prompt' })
-    // The save closes the overlay on its exit leg: the surface leaves once its
-    // reversible exit transition has run, not on the click's own tick.
     await vi.waitFor(() => {
       expect(container.querySelector('[role="dialog"][aria-label="编辑任务"]')).toBeNull()
     })
@@ -216,6 +208,7 @@ describe('schedule zone editing', () => {
     }))
 
     // When the user picks a different zone and then the Host default
+    // When the user picks a different zone and then the Host default
     openFormSection(container, '定时运行')
     const zoneSelect = [...container.querySelectorAll<HTMLSelectElement>('select')]
       .find(candidate => candidate.getAttribute('aria-label') === '时区')!
@@ -229,7 +222,6 @@ describe('schedule zone editing', () => {
       zoneSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-    // Then each choice is written as an action, and clearing sends null
     expect(controller.setSchedule).toHaveBeenCalledWith('t1', { timeZone: 'Europe/London' })
     expect(controller.setSchedule).toHaveBeenCalledWith('t1', { timeZone: null })
   })
@@ -252,19 +244,14 @@ describe('schedule plan editing', () => {
     })
 
     // Then the editor offers a datetime field and the switch submitted a
-    // future instant (its default), not a past one
     const atInput = container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!
     expect(atInput.getAttribute('aria-label')).toBe('执行时间')
     expect(controller.setSchedule).toHaveBeenCalledWith('t1', { mode: 'once', at: expect.any(Number) })
 
-    // And a chosen wall clock is parsed in the rule zone and persisted. A
-    // datetime-local reports through `change`, which jsdom does not derive
-    // from an input event.
     await act(async () => {
       setFieldValue(atInput, '2030-01-02T03:04')
       atInput.dispatchEvent(new Event('change', { bubbles: true }))
     })
-    // React delegates `onBlur` to the bubbling `focusout` event.
     await act(async () => { atInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
     expect(controller.setSchedule).toHaveBeenCalledWith('t1', { mode: 'once', at: Date.UTC(2030, 0, 2, 3, 4) })
   })
@@ -289,7 +276,6 @@ describe('schedule plan editing', () => {
     })
     expect(controller.setSchedule).toHaveBeenCalledWith('t1', { maxRuns: null })
 
-    // And cancelling the future plan disarms it
     const cancel = [...container.querySelectorAll('button')].find(button => button.textContent === '关闭调度')!
     await act(async () => { cancel.click() })
     expect(controller.setSchedule).toHaveBeenCalledWith('t1', { enabled: false })

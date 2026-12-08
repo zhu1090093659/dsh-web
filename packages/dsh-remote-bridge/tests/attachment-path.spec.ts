@@ -7,7 +7,6 @@ import { ATTACHMENT_WHITELIST_SESSIONS, DEEP_HISTORY_WINDOW } from '../src/core/
 import { MAX_FRAME_BYTES } from '../src/core/envelope.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** One durable tool result whose whole content is a JSON image reference. */
 function jsonImageResult(path: string, seq: number, bytes: number): unknown {
   return record('tool/result', seq, {
     turn: 2,
@@ -25,7 +24,6 @@ function jsonImageResult(path: string, seq: number, bytes: number): unknown {
   })
 }
 
-/** One durable tool result whose JSON names a file and publishes no image. */
 function jsonTextResult(path: string, seq: number): unknown {
   return record('tool/result', seq, {
     turn: 1,
@@ -39,25 +37,20 @@ function jsonTextResult(path: string, seq: number): unknown {
   })
 }
 
-/** The head a real PNG declares; every fixture starts with it. */
 const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-/** One image file's bytes: a PNG head, then padding to the length a case needs. */
 function png(bytes: number): Buffer {
   return Buffer.concat([PNG_HEAD, Buffer.alloc(Math.max(0, bytes - PNG_HEAD.length), 0x20)])
 }
 
-/** One durable record as `session/page` answers it. */
 function record(type: string, seq: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time: 100 + seq, data } }
 }
 
-/** The offload envelope the harness writes beside an image it kept out of a message. */
 function envelope(path: string, bytes: number): string {
   return `<path>${path}</path>\n<type>image</type>\n<content>\nimage/png image, 4x4 px, ${bytes} bytes\n</content>`
 }
 
-/** One user message carrying an offload placeholder for `path` and its image block. */
 function offloadedMessage(path: string, seq: number, bytes: number): unknown {
   return record('user/message', seq, {
     role: 'user',
@@ -70,12 +63,9 @@ function offloadedMessage(path: string, seq: number, bytes: number): unknown {
 }
 
 /**
- * A durable session store that pages the way `session/page` does.
- *
- * Only what the bridge can observe is modelled: the inclusive `throughSeq` cut,
- * the exclusive `beforeSeq` cut, and a page bound counted in user and assistant
- * messages. `messagesPerRead` below the span a case hands over is what makes the
- * store end a page short, so the bridge's own walk backwards is exercised.
+ * The store models the inclusive throughSeq cut, exclusive beforeSeq cut, and
+ * message-count page bound the bridge can observe; a low messagesPerRead forces
+ * short pages so backward walking is exercised.
  */
 function storeOf(records: readonly unknown[], cursor: number, messagesPerRead = 10_000) {
   const events = records.map(entry => (entry as { event: { type: string } }).event)
@@ -102,7 +92,6 @@ function storeOf(records: readonly unknown[], cursor: number, messagesPerRead = 
   }
 }
 
-/** A connection whose host serves one durable store, with an empty roster. */
 function attachmentHarness(store: ReturnType<typeof storeOf>): ConnectionHarness {
   const harness = makeConnection({ paired: true })
   harness.gateway.handler = async call => {
@@ -114,9 +103,7 @@ function attachmentHarness(store: ReturnType<typeof storeOf>): ConnectionHarness
   return harness
 }
 
-/** One `session.attachment.path` call, and the answer it was given. */
 
-/** The session id one gateway call names, wherever the endpoint carries it. */
 function sessionIdOfCall(args: Readonly<Record<string, unknown>>): string | undefined {
   const request = args.request
   if (typeof request !== 'object' || request === null) return undefined
@@ -128,7 +115,6 @@ function sessionIdOfCall(args: Readonly<Record<string, unknown>>): string | unde
   return typeof named === 'string' ? named : undefined
 }
 
-/** A connection whose host serves one durable store per session id. */
 function multiSessionHarness(stores: ReadonlyMap<string, ReturnType<typeof storeOf>>): ConnectionHarness {
   const harness = makeConnection({ paired: true })
   harness.gateway.handler = async call => {
@@ -167,9 +153,7 @@ describe('attachment path over protocol v1', () => {
     const body = answer.r as { image: Record<string, unknown>; data: string }
     expect(body.image).toEqual({ path: file, mediaType: 'image/png', width: 4, height: 4, bytes: 64 })
     expect(Buffer.from(body.data, 'base64')).toEqual(png(64))
-    // And the base64 carries no data: prefix
     expect(body.data.startsWith('data:')).toBe(false)
-    // And the whitelist came from the store, at the session's own address
     expect(harness.gateway.countOf('session', 'page')).toBe(1)
     expect(harness.gateway.lastArgs('session', 'page')).toEqual({
       request: {
@@ -187,6 +171,7 @@ describe('attachment path over protocol v1', () => {
     const harness = attachmentHarness(storeOf([offloadedMessage(file, 1, 16)], 1))
     // When it asks for an image its session offloaded
     const answer = await ask(harness, 1, { sessionId: 's-1', path: file })
+    // The capability announces attachment paths but never gates the method.
     // Then it is served: the capability name announces the method, it never gates it
     expect(answer.ok).toBe(true)
   })
@@ -215,7 +200,6 @@ describe('attachment path over protocol v1', () => {
     expect(first.ok).toBe(true)
     expect(second.ok).toBe(true)
     expect(harness.gateway.countOf('session', 'page')).toBe(1)
-    // And the watermark is still read every time, because it is what proves the set current
     expect(harness.gateway.countOf('session', 'projections')).toBe(2)
   })
 
@@ -256,7 +240,6 @@ describe('attachment path over protocol v1', () => {
     // Then the first session fell out of the memo and is walked again
     await ask(harness, 30, { sessionId: 's-0', path: files[0] })
     expect(harness.gateway.countOf('session', 'page')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 2)
-    // And the newest one is still held, so asking it again costs no walk
     await ask(harness, 31, { sessionId: 's-' + ATTACHMENT_WHITELIST_SESSIONS, path: files[ATTACHMENT_WHITELIST_SESSIONS] })
     expect(harness.gateway.countOf('session', 'page')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 2)
   })
@@ -274,7 +257,6 @@ describe('attachment path over protocol v1', () => {
     expect(answer.ok).toBe(false)
     expect(answer.e?.code).toBe('path-not-in-session')
     expect(answer.r).toBeUndefined()
-    // And one byte away from the named path is a different path
     const near = await ask(harness, 2, { sessionId: 's-1', path: named + ' ' })
     expect(near.e?.code).toBe('path-not-in-session')
   })
@@ -289,7 +271,6 @@ describe('attachment path over protocol v1', () => {
     // When the client asks for the path the session named
     const answer = await ask(harness, 1, { sessionId: 's-1', path: link })
     // Then the link is refused without being followed, and the refusal names the
-    // path the session actually gave rather than what the link points at
     expect(answer.ok).toBe(false)
     expect(answer.e?.code).toBe('path-not-in-session')
     expect(answer.e?.msg).toContain(link)
@@ -402,7 +383,6 @@ describe('attachment path over protocol v1', () => {
     // Then it crosses as the reference alone: a tool result states a path and no facts
     expect(served.ok).toBe(true)
     expect((served.r as { image: unknown }).image).toEqual({ path: image })
-    // And a path a tool merely named in its meta is not an image this session has
     const refused = await ask(harness, 2, { sessionId: 's-1', path: text })
     expect(refused.ok).toBe(false)
     expect(refused.e?.code).toBe('path-not-in-session')
@@ -418,7 +398,6 @@ describe('attachment path over protocol v1', () => {
     // Then it is served, as the reference alone
     expect(answer.ok).toBe(true)
     expect((answer.r as { image: unknown }).image).toEqual({ path: file })
-    // And a JSON result that names a file without publishing an image is still refused
     const text = join(root, 'probe-text.png')
     await writeFile(text, png(16))
     const other = attachmentHarness(storeOf([jsonTextResult(text, 1)], 1))
@@ -459,7 +438,6 @@ describe('attachment path over protocol v1', () => {
     expect(answer.ok).toBe(false)
     expect(answer.e?.code).toBe('invalid-args')
     expect(harness.gateway.countOf('session', 'page')).toBe(0)
-    // And no absolute path is served from that session either, because it named none
     const absolute = await ask(harness, 2, { sessionId: 's-1', path: '/tmp/browser-view.png' })
     expect(absolute.ok).toBe(false)
     expect(absolute.e?.code).toBe('path-not-in-session')

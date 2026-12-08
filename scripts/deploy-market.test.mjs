@@ -143,7 +143,6 @@ test('an exhausted retry budget fails with the captured evidence and the Cloudfl
   assert.equal(result.reason, 'http-429')
   assert.equal(runs.length, 4)
   assert.deepEqual(waits, [5000, 20000, 60000])
-  // And the failure message quotes the attempt count, the evidence, and the Ray ID
   const message = failureMessage(CF, DEPLOY_ARGS, result)
   assert.match(message, /^cf deploy failed \(exit 1\)/)
   assert.match(message, /still transient \(http-429\) after 4 attempts/)
@@ -185,11 +184,7 @@ test('the transient classifier recognizes throttling, server errors, malformed r
     ['503 Service Unavailable · HTTP /accounts/000/workers/scripts/dsh-market/secrets', 'http-5xx'],
     ['502 Bad Gateway · HTTP /accounts/000/workers/scripts/dsh-market/secrets', 'http-5xx'],
     ['500 Internal Server Error · HTTP /accounts/000/workers/scripts/dsh-market/secrets', 'http-5xx'],
-    // A status the renderer's text table does not map has an empty text and no
-    // trim, so the separator follows two spaces - 522 is the one with an
-    // incident on record here.
     ['522  · HTTP /accounts/000/d1/database/95f4e8ae/query', 'http-5xx'],
-    // A tail carrying both statuses reports the reason that retries first.
     [['503 Service Unavailable · HTTP /accounts/000/workers/scripts/dsh-market/secrets',
       '429 Too Many Requests · HTTP /accounts/000/workers/scripts/dsh-market/secrets'].join(String.fromCharCode(10)), 'http-429'],
     ['Status code: 503', 'http-5xx'],
@@ -203,7 +198,6 @@ test('the transient classifier recognizes throttling, server errors, malformed r
     ['connect ETIMEDOUT 104.16.0.1:443', 'socket-error'],
     ['write EPIPE', 'socket-error'],
     ['Error: socket hang up', 'socket-error'],
-    // Node's network layer in its own wording: undici's message as cf prints it
     // inside the error box, and the node-fetch spelling of the same failure.
     ['fetch failed', 'socket-error'],
     ['FetchError: request to https://api.cloudflare.com/client/v4/accounts/000/d1/database/95f4e8ae/query failed', 'socket-error'],
@@ -227,18 +221,15 @@ test('the transient classifier leaves auth, config, and content failures to fail
     'Deploy failed: invalid value for "assets.directory"',
     'The D1 database 1b2c3d4e5f6a was not found in account abc',
     'Uploaded 1500 assets (500 new)',
-    // "500" and "5xx" in ordinary output stay out: the cf branch needs its separator.
     'Uploaded 1500 assets (500 KiB) in 3.21 sec',
     'edge returned 5xx for 12 requests',
     '503 Service Unavailable on /accounts/000/workers/scripts/dsh-market/secrets',
     // A number and the separator alone are not a status: the leading code must
-    // be a 5xx for the cf branch to fire.
     '1500 assets · HTTP smoke',
     'edge returned 5xx · HTTP smoke',
     'at Object.<anonymous> (/app/node_modules/wrangler/wrangler-dist/cli.js:500:12)',
     // The Node network-layer branch must not widen into the word "failed": a
     // rejected upload and a config that never parsed both end the deploy
-    // whatever the attempt count.
     'upload failed: 400 bad request',
     'config validation failed',
   ]
@@ -296,7 +287,6 @@ test('the Ray ID is read from each shape Cloudflare prints it in', () => {
   for (const text of shapes) {
     assert.match(rayIdFrom(text), /^8a1b2c3d4e5f6789/)
   }
-  // And a text without a Ray ID yields nothing to quote
   assert.equal(rayIdFrom('workers api returned an unknown error'), null)
 })
 
@@ -345,9 +335,7 @@ test('the binding check fails on an empty list and passes on a list that carries
   assert.equal(emptyNames.includes('TURNSTILE_SECRET'), false, 'so the binding check fails, as it must')
   assert.equal(carryingNames.includes('TURNSTILE_SECRET'), true, 'a binding present in the list passes')
   assert.equal(carryingNames.includes('ASSET_ATTEST_SECRET'), true)
-  // And a dropped output reads as missing rather than as present, which is the
   // fail-closed direction this check exists for -- and why the passing case
-  // above is what catches a run that stops carrying its output
   assert.equal(secretNamesFrom(undefined).includes('TURNSTILE_SECRET'), false)
 })
 
@@ -381,7 +369,6 @@ test('the child runner carries the secret payload in a 0600 file that the run re
   assert.match(result.output, process.platform === 'win32'
     ? /mode:[0-7]+ read:turnstile-secret-value/
     : /mode:600 read:turnstile-secret-value/)
-  // And nothing is left on disk afterwards
   assert.equal(fs.existsSync(staged), false)
 })
 

@@ -22,9 +22,7 @@ describe('auto-archive candidates', () => {
 
   it('selects by last-activity, not creation time', () => {
     const rows = [
-      // Created long ago but active recently: NOT a candidate.
       row({ id: 'session-fresh', createdAt: now - 100 * DAY_MS, lastActivityAt: now - 1 * DAY_MS }),
-      // Created recently but inactive long: IS a candidate.
       row({ id: 'session-stale', createdAt: now - 2 * DAY_MS, lastActivityAt: now - 40 * DAY_MS }),
     ]
     const candidates = autoArchiveCandidates(rows, { days: 30, now, protectedIds: new Set() })

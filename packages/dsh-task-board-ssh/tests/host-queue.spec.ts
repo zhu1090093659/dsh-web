@@ -1,11 +1,3 @@
-/**
- * Per-host admission: the ceiling, the queue and its order across a restart.
- *
- * The queue is not stored anywhere of its own — it is the ordered set of cards
- * whose payload carries a queued run — so these cases prove the thing that
- * matters: the same cards, read again by a new process, come back in the same
- * order and nothing is started twice.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { NOW, createBoard, type BoardHarness } from './support/board.ts'
@@ -20,18 +12,15 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** The SSH payload the board stored for one card. */
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])
   return parsed.ok ? parsed.value : undefined
 }
 
-/** The run id one card waits on. */
 function runOf(board: BoardHarness, taskId: string): string {
   return payloadOf(board, taskId)?.activeRun?.runId ?? ''
 }
 
-/** The phase one card's run is in. */
 function phaseOf(board: BoardHarness, taskId: string): string | undefined {
   return payloadOf(board, taskId)?.activeRun?.phase
 }
@@ -64,13 +53,11 @@ describe('per-host admission', () => {
     expect(cards.map(taskId => phaseOf(board, taskId))).toEqual(['running', 'running', 'queued'])
     expect(ssh.commands('start')).toHaveLength(2)
 
-    // When the first one finishes and is polled
     const firstRun = runOf(board, cards[0] as string)
     ssh.finish(firstRun, { output: dshOutput({ sessionId: 'sess-1', text: 'first done' }) })
     await mounted.tick()
     await vi.waitFor(() => { expect(ssh.commands('start')).toHaveLength(3) })
 
-    // Then the waiting card took the slot, in the order it was queued
     expect(phaseOf(board, cards[2] as string)).toBe('running')
     expect(ssh.commands('start')[2]).toContain(runOf(board, cards[2] as string))
   })

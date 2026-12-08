@@ -1,26 +1,10 @@
-/**
- * Agent tools for the task board: the DSH-native counterpart of the board UI.
- *
- * Every tool drives the same Host ledger the browser drives, so a task created
- * in the GUI is immediately operable from any session and vice versa. Domain
- * refusals come back as ok:false values the model can react to; the Host
- * ledger stays the only authority, so every gate the UI honors still holds
- * here (fail-closed pins, the permission confirmation gate, the subtask depth
- * limit, the running-task locks).
- *
- * Deliberately absent: confirm-permission. That gate exists so a HUMAN lifts an
- * above-default permission binding; a tool that could stamp it would make the
- * gate decorative. An agent that hits it must ask the user to confirm in the
- * board UI.
- *
- * @module dsh-task-board/host/agent-tools
- */
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { DEFAULT_SESSION_PERMISSION, requiresPermissionConfirmation } from '../core/handover.ts'
 import { DEFAULT_SUBTASK_DEPTH, directSubtasks, taskDepth } from '../core/subtask.ts'
 import {
   TASK_PERMISSIONS,
+  isTaskPermission,
   type ExecutionRecord,
   type NewTaskInput,
   type ScheduleMode,
@@ -34,30 +18,13 @@ import type { TaskUpdatePatch } from '../core/use-cases/task-update.ts'
 import type { TaskBoardAction, TaskBoardSnapshot } from '../protocol.ts'
 import type { TaskBoardLaunchTrigger } from '../core/extension.ts'
 
-/**
- * The narrow Host face the tools need. TaskBoardHostService satisfies it
- * structurally, so tests and a future host can drive the same surface.
- */
 export interface TaskBoardToolHost {
-  /** Current board snapshot (tasks + scheduler + power + deployment constants). */
   snapshot(): TaskBoardSnapshot
-  /**
-   * Submit one confirmed Host action; returns the resulting snapshot. `trigger`
-   * names the entry that asked for a run when the tool knows it is the tool, so
-   * a provider's launch handler can tell an agent's run from a person's.
-   */
   apply(requestId: string, action: TaskBoardAction, initiator?: string, trigger?: TaskBoardLaunchTrigger): TaskBoardSnapshot | Promise<TaskBoardSnapshot>
-  /** What running providers say about one card, keyed by extension id (optional). */
   describeTask?(task: TaskRecord): Record<string, Record<string, unknown>> | undefined
-  /** The run handle a provider holds for one card, keyed by extension id (optional). */
   describeRun?(taskId: string): Record<string, Record<string, unknown>> | undefined
 }
 
-/**
- * The one provider view a card carries, with its extension id as `provider`.
- * A provider that says `localPermission: false` marks a card the board's
- * session permission gate does not govern (it runs outside this Host).
- */
 function remoteView(views: Record<string, Record<string, unknown>> | undefined): { view: Record<string, unknown>; localPermission: boolean } | undefined {
   if (views === undefined) return undefined
   const [id, view] = Object.entries(views)[0] ?? []
@@ -66,7 +33,6 @@ function remoteView(views: Record<string, Record<string, unknown>> | undefined):
   return { view: { provider: id, ...rest }, localPermission: localPermission !== false }
 }
 
-/** Registered tool names, in registration order. */
 export const TASK_BOARD_TOOL_NAMES = [
   'task_board_list',
   'task_board_get',
@@ -78,20 +44,16 @@ export const TASK_BOARD_TOOL_NAMES = [
   'task_board_schedule',
 ] as const
 
-/** Unconstrained JSON value the tools return (their output schema is the JSON node). */
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
-/** Model-facing JSON rendering shared by every tool. */
 function renderJson(_args: unknown, value: unknown): ContentBlock[] {
   return [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }]
 }
 
-/** Mark an already JSON-safe projection as the tool's canonical value. */
 function json(value: unknown): Json {
   return value as Json
 }
 
-/** A domain refusal the model is expected to read and act on. */
 function refused(code: string, message: string): Json {
   return json({ ok: false, code, message })
 }
@@ -104,10 +66,6 @@ function has(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key)
 }
 
-/**
- * The calling session id, for the execution audit trail (the same stamp the
- * browser asserts). Absent when a call has no agent behind it.
- */
 export function callingSessionId(exec: { agent?: unknown }): string | undefined {
   const agent = exec.agent as { session?: { id?: unknown; header?: { id?: unknown } } } | undefined
   const id = agent?.session?.id ?? agent?.session?.header?.id
@@ -118,15 +76,11 @@ function scheduleView(schedule: ScheduleRule): Record<string, unknown> {
   return {
     enabled: schedule.enabled,
     mode: schedule.mode,
-    // A one-shot has no cron, and carries its planned instant instead.
     ...(schedule.cron === undefined ? {} : { cron: schedule.cron }),
     ...(schedule.at === undefined ? {} : { at: schedule.at }),
-    // Absent means the rule follows the Host zone, which the board view reports.
     ...(schedule.timeZone === undefined ? {} : { timeZone: schedule.timeZone }),
     ...(schedule.nextRunAt === undefined ? {} : { nextRunAt: schedule.nextRunAt }),
     ...(schedule.lastTriggeredAt === undefined ? {} : { lastTriggeredAt: schedule.lastTriggeredAt }),
-    // The run budget: what the scheduler has already opened, its cap (absent =
-    // unlimited), and how the rule stopped or what it last skipped.
     runCount: schedule.runCount,
     ...(schedule.maxRuns === undefined ? {} : { maxRuns: schedule.maxRuns }),
     ...(schedule.endedAt === undefined ? {} : { endedAt: schedule.endedAt }),
@@ -147,8 +101,6 @@ function executionView(execution: ExecutionRecord): Record<string, unknown> {
     startedAt: execution.startedAt,
     ...(execution.endedAt === undefined ? {} : { endedAt: execution.endedAt }),
     ...(execution.result === undefined ? {} : { result: execution.result }),
-    // The conclusion of a succeeded run and the reason of a failed one never
-    // share a field: summary says what was done, error says why it failed.
     ...(execution.summary === undefined ? {} : { summary: execution.summary.text }),
     ...(execution.error === undefined ? {} : { error: execution.error }),
     ...(execution.errorCode === undefined ? {} : { errorCode: execution.errorCode }),
@@ -171,11 +123,6 @@ function executionView(execution: ExecutionRecord): Record<string, unknown> {
   }
 }
 
-/**
- * One compact task row for the model: identity, column, lineage, execution
- * targets, schedule, and the latest run. The prompt body rides only
- * task_board_get, so a fifty-task list stays readable.
- */
 function taskSummary(
   task: TaskRecord,
   tasks: readonly TaskRecord[],
@@ -204,10 +151,6 @@ function taskSummary(
     ...(task.schedule === undefined ? {} : { schedule: scheduleView(task.schedule) }),
     ...(task.freeze === undefined ? {} : { continuationCard: true }),
     ...(task.permissionConfirmedAt === undefined ? {} : { permissionConfirmedAt: task.permissionConfirmedAt }),
-    // Whether this card may run at all: an elevated binding still needs a
-    // human confirmation, and only a human can give it.
-    // A card that runs outside this Host is not governed by the session
-    // permission gate, so it never reports a pending confirmation it cannot use.
     ...(remote?.localPermission !== false && requiresPermissionConfirmation(task, sessionDefault ?? DEFAULT_SESSION_PERMISSION)
       ? { permissionPending: true }
       : {}),
@@ -219,7 +162,6 @@ function taskSummary(
   }
 }
 
-/** One task's full detail: content, lineage, schedule, and recent runs. */
 function taskDetail(
   task: TaskRecord,
   tasks: readonly TaskRecord[],
@@ -260,13 +202,11 @@ function taskDetail(
   }
 }
 
-/** The executions a run opened: everything that was not in the ledger before. */
 function openedExecutions(before: readonly ExecutionRecord[], after: readonly ExecutionRecord[]): ExecutionRecord[] {
   const known = new Set(before.map(execution => execution.id))
   return after.filter(execution => !known.has(execution.id))
 }
 
-/** The identifiers of a run handle, lifted to the top level of the run output. */
 function liftHandle(handle: Record<string, unknown>): Record<string, unknown> {
   const lifted: Record<string, unknown> = {}
   for (const key of ['executionId', 'runId', 'logPath', 'target', 'estimatedDurationMs']) {
@@ -275,7 +215,6 @@ function liftHandle(handle: Record<string, unknown>): Record<string, unknown> {
   return lifted
 }
 
-/** Board summary attached to task_board_list. */
 function boardView(snapshot: TaskBoardSnapshot, maxSubtaskDepth: number): Record<string, unknown> {
   const counts = { backlog: 0, todo: 0, running: 0, done: 0, failed: 0, archived: 0 }
   for (const task of snapshot.tasks) {
@@ -294,11 +233,6 @@ function boardView(snapshot: TaskBoardSnapshot, maxSubtaskDepth: number): Record
   }
 }
 
-/**
- * Build every task-board tool bound to one Host service.
- * @param host - the Host ledger/service face (TaskBoardHostService).
- * @returns the tool definitions, in TASK_BOARD_TOOL_NAMES order.
- */
 export function buildTaskBoardTools(host: TaskBoardToolHost): ToolDefinition[] {
   return [
     buildListTool(host),
@@ -381,9 +315,6 @@ function buildRunTool(host: TaskBoardToolHost): ToolDefinition {
           }))
         })
         const root = snapshot.tasks.find(task => task.id === args.taskId)
-        // A provider that took the run over opens no board execution, so its
-        // own handle (run id, log location, target, estimate) is what the
-        // caller needs to follow it.
         const handle = remoteView(host.describeRun?.(String(args.taskId)))?.view
         const waitHint = typeof handle?.next === 'string' ? handle.next : undefined
         return json({
@@ -425,8 +356,6 @@ function buildManageTool(host: TaskBoardToolHost): ToolDefinition {
         enum: ['move-todo', 'move-backlog', 'move-running', 'move-done', 'move-failed', 'archive', 'restore', 'delete', 'settle', 'record-external-outcome'],
         description: 'The lifecycle operation to perform.',
       },
-      // Only record-external-outcome reads these two; every other action
-      // ignores them, so the model can pass them without a second tool call.
       result: {
         type: 'string',
         enum: ['succeeded', 'failed'],
@@ -534,8 +463,6 @@ function buildScheduleTool(host: TaskBoardToolHost): ToolDefinition {
         && args.timeZone === undefined && args.maxRuns === undefined) {
         return refused('nothing-to-change', 'pass enabled, mode, cron, at, timeZone and/or maxRuns')
       }
-      // A missing card must read as a missing card: the ledger reports an
-      // unknown id through the same refusal as a malformed cron.
       if (!host.snapshot().tasks.some(task => task.id === args.taskId)) {
         return refused('task-not-found', 'no task with id ' + args.taskId)
       }
@@ -544,10 +471,7 @@ function buildScheduleTool(host: TaskBoardToolHost): ToolDefinition {
         ...(args.mode === undefined ? {} : { mode: args.mode as ScheduleMode }),
         ...(args.cron === undefined ? {} : { cron: args.cron }),
         ...(args.at === undefined ? {} : { at: args.at }),
-        // An empty string is the documented way to clear the stored zone, so
-        // the model never has to emit an explicit null through JSON args.
         ...(args.timeZone === undefined ? {} : { timeZone: args.timeZone === '' ? null : args.timeZone }),
-        // 0 is the documented way to clear a run cap back to unlimited.
         ...(args.maxRuns === undefined ? {} : { maxRuns: args.maxRuns <= 0 ? null : args.maxRuns }),
       }
       try {
@@ -702,10 +626,6 @@ function buildCreateTool(host: TaskBoardToolHost): ToolDefinition {
         ...(args.permission === undefined ? {} : { permission: args.permission }),
         ...(args.model === undefined || args.model === '' ? {} : { model: args.model }),
         ...(args.reasoningEffort === undefined || args.reasoningEffort === '' ? {} : { reasoningEffort: args.reasoningEffort }),
-        // This tool creates cards on behalf of a deployment that configured its
-        // new-card defaults once: an omitted target adopts them instead of
-        // leaving the card to resolve the host default at run time. Only the
-        // targets the caller omitted are filled.
         applyCardDefaults: true,
         ...(args.reuseSession === true ? { reuseSession: true } : {}),
         ...(tags.length === 0 ? {} : { tags }),
@@ -748,20 +668,9 @@ function buildUpdateTool(host: TaskBoardToolHost): ToolDefinition {
       prompt: { type: 'string', description: 'New execution prompt.' },
       workspaceId: { type: 'string', description: 'New workspace id; an empty string clears it.' },
       mode: { type: 'string', description: 'New agent preset id; an empty string clears it.' },
-      // `enum` with a clearing value would advertise the empty string as a
-      // legal member of the enum. Some OpenAI-compatible gateways forward the
-      // tool schema to Gemini, which rejects an empty enum member outright
-      // ("cannot be empty") and fails the whole request - not just this tool -
-      // even for a plain greeting, because the schema ships with every call
-      // (issue #1748). Splitting the clear value into its own `const` branch
-      // keeps both the real enum intact and the wire representation valid for
-      // those gateways.
       permission: {
-        oneOf: [
-          { type: 'string', enum: [...TASK_PERMISSIONS] },
-          { type: 'string', const: '' },
-        ],
-        description: 'New permission preset; an empty string clears it back to the session default.',
+        type: 'string',
+        description: 'New permission preset: read-only, workspace-write, or danger-full-access. An empty string or session-default clears it back to the session default; omit it to leave the pinned permission unchanged.',
       },
       model: { type: 'string', description: 'New pinned model; an empty string clears it.' },
       reasoningEffort: { type: 'string', description: 'New reasoning effort id for the pinned model; an empty string clears it back to the model own default. Only an effort the target model declares is sent at run time.' },
@@ -792,9 +701,14 @@ function buildUpdateTool(host: TaskBoardToolHost): ToolDefinition {
       if (has(args, 'reasoningEffort') && typeof args.reasoningEffort === 'string') {
         patch.reasoningEffort = args.reasoningEffort
       }
-      // An empty permission is the wire's clearing value (back to the session default).
       if (has(args, 'permission') && typeof args.permission === 'string') {
-        patch.permission = args.permission === '' ? undefined : args.permission
+        if (args.permission === '' || args.permission === 'session-default') {
+          patch.permission = undefined
+        } else if (isTaskPermission(args.permission)) {
+          patch.permission = args.permission
+        } else {
+          return refused('invalid-permission', 'permission must be read-only, workspace-write, danger-full-access, an empty string, or session-default')
+        }
       }
       if (has(args, 'reuseSession')) patch.reuseSession = args.reuseSession === true
       if (has(args, 'tags')) {

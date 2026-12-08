@@ -1,13 +1,9 @@
 #!/usr/bin/env node
+
 // Watch-rebuild every browser bundle the Web GUI reads from a source edit.
 // The dsh web host stat-polls the lib/client.js files it serves and broadcasts
-// reload frames itself, so keeping these bundles rebuilt is the whole dev loop:
-// edit -> this script rewrites the bundle -> the GUI reloads on its own.
-// Type safety is NOT this script's job (tsdown strips types); run
 // `pnpm typecheck` / `pnpm build` before committing.
-//
 // Usage: pnpm dev:watch   (Ctrl-C stops every child watcher)
-
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -16,7 +12,6 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const packagesDir = join(root, 'packages')
 
-/** Packages with both a browser entry and a shared-preset tsdown config. */
 const targets = readdirSync(packagesDir, { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => d.name)

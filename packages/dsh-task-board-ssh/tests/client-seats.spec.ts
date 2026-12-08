@@ -1,15 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The extension's switch against the board's own switch, the settings section it
- * contributes, and the copy both read.
- *
- * The board gates a provider on its own master switch AND the provider's
- * volatile one. This half owns the second gate: with the extension off the
- * detail section and the card chip are gone, while the settings section — the
- * place the switch lives — stays registered so it can be turned back on, and the
- * board's next mirror frame rebuilds the seats.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
@@ -18,7 +8,9 @@ import { SshSettingsSection, type SshSettingsCardState, type SshSettingsSectionP
 import { en, setRuntimeTranslate, t, zh, type TaskBoardSshKey } from '../src/client/locales.ts'
 import type { CardShell, FieldState } from '../src/client/settings-form.ts'
 
-/** The board's four provider seats, restated (this package may not import the board). */
+/**
+ * Board seat shapes are restated because this package cannot import the board.
+ */
 const DETAIL_SECTION = 'task-board.detail.section'
 const SETTINGS_SECTION = 'task-board.settings.section'
 const CARD_DECORATION = 'task-board.card.decoration'
@@ -31,13 +23,6 @@ interface Registration {
   dispose: () => void
 }
 
-/**
- * Browser context double over the services this half reads: the slot registry,
- * the locale catalog, the family settings binder, and the board's client face.
- * `inject` runs the dependency callback the way cordis does once the board
- * serves its service, so the seats register into the recorded list, and the
- * settings form notifies subscribers so a switch flip reaches the installer.
- */
 function context(options: { enabled?: boolean } = {}) {
   const registrations: Registration[] = []
   const dictionaries: string[] = []
@@ -124,9 +109,7 @@ function context(options: { enabled?: boolean } = {}) {
         catalogs.push(catalog)
         return () => {}
       },
-      // A bound translate of its own, reading the dictionary directly: routing
-      // it back through the module's t would recurse once apply() wires it as
-      // the runtime seat.
+      // Read the dictionary directly; routing through module t would recurse after apply wires it.
       bind: (namespace: string) => (key: string, params?: Record<string, string>) => {
         expect(namespace).toBe(NS)
         let text = (zh as Record<string, string>)[key] ?? key
@@ -150,11 +133,9 @@ function context(options: { enabled?: boolean } = {}) {
     catalogs,
     followedSeats,
     scope,
-    /** Drive the extension's own switch the way the settings card does. */
     setEnabled: async (enabled: boolean) => {
       await scope.mutate([{ op: 'set', path: ['enabled'], value: enabled }])
     },
-    /** Publish one board mirror frame. */
     boardMirror: (enabled: boolean) => {
       boardEnabled = enabled
       for (const listener of [...mirrorListeners]) listener({ enabled, tasks: [], extensions: {} })
@@ -162,7 +143,6 @@ function context(options: { enabled?: boolean } = {}) {
   }
 }
 
-/** Apply the browser half against a context double. */
 function mount(options: { enabled?: boolean } = {}) {
   const harness = context(options)
   const withBinder = { ...harness.ctx, get: (name: string) => name === 'webUiSettings' ? harness.binder : harness.ctx.get(name) }
@@ -171,8 +151,7 @@ function mount(options: { enabled?: boolean } = {}) {
 }
 
 beforeEach(() => { cleanup() })
-// The runtime translate seat is module state; a case that wires it must not
-// leave the next case reading through it.
+// Reset module-level runtime translation so one case cannot leak into the next.
 afterEach(() => {
   cleanup()
   setRuntimeTranslate(undefined)
@@ -189,7 +168,6 @@ describe('the extension switch', () => {
     await act(async () => { await harness.setEnabled(false) })
 
     // Then the rendering seats are gone — including the create dialog's own
-    // row — and the section that turns it back on is still registered
     expect(names()).toEqual([SETTINGS_SECTION])
   })
 
@@ -217,10 +195,8 @@ describe('the extension switch', () => {
     // Then the board's seats are released
     expect(names()).not.toContain(DETAIL_SECTION)
 
-    // When the board comes back
     act(() => { harness.boardMirror(true) })
 
-    // Then the seats are rebuilt without re-registering the provider
     expect(names()).toEqual(expect.arrayContaining([DETAIL_SECTION, CARD_DECORATION, COMPOSE_SECTION]))
   })
 
@@ -230,7 +206,6 @@ describe('the extension switch', () => {
 
     // When the registrations are read
     // Then every seat is owned by "ssh", every name is a board seat, and the
-    // two seats that render this extension's copy bind its catalog
     expect(harness.registrations.map(entry => entry.id)).toEqual(['ssh', 'ssh', 'ssh', 'ssh'])
     expect(harness.registrations.every(entry => entry.name.startsWith('task-board.'))).toBe(true)
     expect(harness.registrations.find(entry => entry.name === DETAIL_SECTION)?.locale).toBe(NS)
@@ -256,15 +231,12 @@ describe('the extension switch', () => {
   })
 })
 
-/** One field as the staged card renders it. */
 function field(text = ''): FieldState {
   return { text, overridden: false, invalid: false }
 }
 
-/** The shell every card state carries. */
 const SHELL: CardShell = { available: true, exposed: true, writable: true, dirty: false, invalid: false, saving: false, failed: false }
 
-/** Build the props the renderer binds for the settings seat. */
 function settingsProps(state: SshSettingsCardState): { props: SshSettingsSectionProps, edited: ReturnType<typeof vi.fn> } {
   const edited = vi.fn()
   const props = {
@@ -278,7 +250,6 @@ function settingsProps(state: SshSettingsCardState): { props: SshSettingsSection
   return { props, edited }
 }
 
-/** A card state with every field empty unless the case sets it. */
 function settingsState(overrides: Partial<SshSettingsCardState> = {}): SshSettingsCardState {
   return {
     ...SHELL,
@@ -292,7 +263,6 @@ function settingsState(overrides: Partial<SshSettingsCardState> = {}): SshSettin
   }
 }
 
-/** Render the section open, as the settings page shows it after a click. */
 function renderSection(state: SshSettingsCardState) {
   const { props, edited } = settingsProps(state)
   render(createElement('ul', null, createElement(SshSettingsSection, props)))
@@ -325,7 +295,6 @@ describe('the settings section', () => {
 
     // When the section is open
     // Then each row is that agent's own input, the stored one carries the
-    // template, the others stay empty, and exactly one row reads as overridden
     expect((screen.getByLabelText('Claude Code') as HTMLInputElement).value).toBe('claude -p {prompt_file}')
     expect((screen.getByLabelText('dsh') as HTMLInputElement).value).toBe('')
     expect((screen.getByLabelText('Codex') as HTMLInputElement).value).toBe('')
@@ -373,7 +342,6 @@ describe('the copy', () => {
     // Then the key sets match exactly
     expect(enKeys).toEqual(zhKeys)
 
-    // And every placeholder in one side exists in the other
     for (const key of zhKeys as TaskBoardSshKey[]) {
       const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
       expect(placeholders(en[key]), key).toEqual(placeholders(zh[key]))

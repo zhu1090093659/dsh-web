@@ -1,10 +1,3 @@
-/**
- * Degraded-ledger parsing contract (issues #1528, #1730).
- *
- * The shell's health route is a sibling package's payload, so the browser half
- * validates what it reads instead of rendering it: an unknown shape must fall
- * back to the board's own wording rather than showing an object as text.
- */
 import { describe, expect, it } from 'vitest'
 import { degradedRowOf, ledgerOwnerPid } from '../src/core/degraded-reason.ts'
 import { TASK_BOARD_PACKAGE } from '../src/core/package-name.ts'
@@ -73,8 +66,8 @@ describe('degradedRowOf', () => {
 describe('ledgerOwnerPid', () => {
   it('operator is told which process owns the ledger lock', () => {
     // Given the lock refusal the Host records when a live process holds the ledger
+    // Given the lock refusal the Host records when a live process holds the ledger
     const reason = 'task-board ledger is already owned by process 4242'
-    // When the reason is read for an owner
     // Then the owning pid is named
     expect(ledgerOwnerPid(reason)).toBe(4242)
     expect(ledgerOwnerPid('task-board ledger is already owned by process 4242 - another DSH process is using this ledger')).toBe(4242)
@@ -82,7 +75,6 @@ describe('ledgerOwnerPid', () => {
 
   it('operator is not sent after a pid the reason itself says was reused', () => {
     // Given a crash leftover whose recorded pid now belongs to an unrelated
-    // process: the reason carries the manual-removal step instead
     const crashLeftover = 'task-board ledger is already owned by process 3210; if this PID was reused after a crash and no other DSH host is running, remove C:/x/ledger-v2.lock manually and retry'
     // When the reason is read for an owner
     // Then no owner is named, so the raw reason keeps its own recovery step

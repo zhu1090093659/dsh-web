@@ -1,13 +1,6 @@
-/**
- * The browser-to-host action protocol. Every case here is malformed input the
- * board's action channel can genuinely deliver, and every one must come back as
- * a diagnostic that names the field instead of an exception that would take the
- * channel down with it.
- */
 import { describe, expect, it } from 'vitest'
 import { parseSshActionRequest, SSH_ACTION_NAMES, SSH_EXTENSION_ID } from '../src/core/action.ts'
 
-/** A target the set-target cases send. */
 const target = {
   mode: 'direct',
   host: 'build-box',

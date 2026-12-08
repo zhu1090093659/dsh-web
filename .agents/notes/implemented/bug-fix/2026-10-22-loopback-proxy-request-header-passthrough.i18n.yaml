@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-.agents/notes/implemented/bug-fix/2026-10-22-loopback-proxy-request-header-passthrough.md: 9bdcfed9fb143790411cf91667fa8d80539b03c0
-.agents/notes/implemented/bug-fix/2026-10-22-loopback-proxy-request-header-passthrough.zh.md: 7bde81360ca45f721aac8bd3738dc55df9c0265a

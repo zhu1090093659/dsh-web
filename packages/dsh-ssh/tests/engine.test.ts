@@ -1,9 +1,9 @@
-/**
- * Engine integration tests against the embedded ssh2 test server:
- * exec (success/exit codes/stderr/timeout), connection pooling and
- * reconnect, key auth, cluster, PTY shell, local-port-forward tunnel,
- * SFTP upload/download/ls, and the connection probe.
- */
+
+
+
+
+
+
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import type { Client } from 'ssh2'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SshEngine } from '../src/engine.ts'
 import { HostStore } from '../src/store.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
 import type { HostPayload } from '../src/protocol.ts'
 import { TEST_PASSWORD, TEST_USER, TestSshServer, onCommandStarted } from './helpers/ssh-server.ts'
 import { TestSshd } from './helpers/sshd.ts'
@@ -33,7 +34,7 @@ function addHost(alias: string, overrides: Partial<HostPayload> = {}): void {
   } as HostPayload)
 }
 
-/** The slice of PoolRecord the fake SFTP tests need to inject. */
+
 interface FakePoolRecord {
   client: Client
   hops: Client[]
@@ -43,7 +44,7 @@ interface FakePoolRecord {
   inFlight: number
 }
 
-/** Minimal stats shape consumed by the engine SFTP paths. */
+
 interface FakeStats {
   isDirectory: () => boolean
   isFile: () => boolean
@@ -66,7 +67,7 @@ interface FakeSftpOptions {
   readdirError?: Error
 }
 
-/** SFTPWrapper stand-in that records end() calls and honors the close guard. */
+
 class FakeSftp {
   endCalls = 0
   statCalls = 0
@@ -128,7 +129,7 @@ class FakeSftp {
   }
 }
 
-/** Insert a fake connected client into one engine's private pool. */
+
 function seedPooledSftp(engine: SshEngine, alias: string, client: Client): void {
   const pool = (engine as unknown as { pool: Map<string, FakePoolRecord> }).pool
   pool.set(alias, { client, hops: [], idleAt: Date.now(), pinned: false, broken: false, inFlight: 0 })
@@ -136,7 +137,7 @@ function seedPooledSftp(engine: SshEngine, alias: string, client: Client): void 
 
 beforeAll(async () => {
   server = await TestSshServer.start()
-  store = new HostStore(join(dir, 'hosts.json'))
+  store = new HostStore(join(dir, 'hosts.json'), undefined, createTestSecretVault())
   engine = new SshEngine(store, { idleTimeoutMs: 60_000, connectTimeoutMs: 5_000, defaultExecTimeoutMs: 5_000 })
 })
 
@@ -181,10 +182,12 @@ describe('exec', () => {
 
 
   it('operator who aborts a running command sees it cancelled, not replayed', async () => {
+
     // Given a command the shim never answers, with the caller armed to cancel it
     addHost('exec-abort')
     const controller = new AbortController()
     onCommandStarted((command) => {
+
       // When the remote channel is open, cancel the call the way a tool call is cancelled
       if (command === 'hang') controller.abort()
     })
@@ -192,11 +195,12 @@ describe('exec', () => {
       const started = Date.now()
       const result = await engine.exec('exec-abort', 'hang', 30_000, controller.signal)
 
+
       // Then it settles as a cancellation, not as a timeout or a broken connection
       expect(result.success).toBe(false)
       expect(result.error).toContain('cancelled by the caller')
       expect(result.timedOut).toBe(false)
-      // And it settles on the abort rather than the 30s budget or a retry cycle
+
       expect(Date.now() - started).toBeLessThan(10_000)
     } finally {
       onCommandStarted(undefined)
@@ -204,6 +208,7 @@ describe('exec', () => {
   })
 
   it('operator passing an already-aborted signal sees no command run at all', async () => {
+
     // Given a signal that was cancelled before the call
     addHost('exec-preabort')
     const controller = new AbortController()
@@ -211,8 +216,10 @@ describe('exec', () => {
     const seen: string[] = []
     onCommandStarted((command) => { seen.push(command) })
     try {
+
       // When the call runs against that signal
       const result = await engine.exec('exec-preabort', 'hang', 30_000, controller.signal)
+
 
       // Then it reports a cancellation and never executed the remote command
       expect(result.success).toBe(false)
@@ -261,16 +268,19 @@ describe('connection pool', () => {
     await new Promise(resolve => setTimeout(resolve, 150))
     server.killAllClients()
     const result = await pending
-    // Attempt one died with the link; the retry re-ran on a fresh connection
-    // and surfaced the command timeout there instead of a connection error.
+
+
     expect(result.timedOut).toBe(true)
     expect(server.connectCount).toBe(before + 1)
   }, 10_000)
 
   it('operator applies a settings edit to the connection ceiling of later connections', () => {
+
+
     // Given an engine whose options are read when a connection is built
-    // When the loader commits a new connectTimeoutMs without a remount
+    // Given an engine whose options are read when a connection is built
     engine.setConnectTimeout(45_000)
+
 
     // Then connections opened afterwards read the new ceiling
     expect(engine.opts.connectTimeoutMs).toBe(45_000)
@@ -290,11 +300,7 @@ describe('connection pool', () => {
 })
 
 describe('proxyCommand transport', () => {
-  /**
-   * A ProxyCommand that bridges its stdio to the embedded test server through
-   * a node one-liner, so the whole exec path runs over a real subprocess
-   * transport instead of a direct TCP connection (issue #1448).
-   */
+  /** Bridge ProxyCommand stdio to the embedded server through a real subprocess transport. */
   function bridgeCommand(): string {
     const script = "const net=require('net');const s=net.connect(" + String(server.port)
       + ",'127.0.0.1');s.pipe(process.stdout);process.stdin.pipe(s)"
@@ -302,8 +308,7 @@ describe('proxyCommand transport', () => {
   }
 
   it('runs exec over a ProxyCommand and drops it with the pooled connection', async () => {
-    // A deliberately unreachable HostName: OpenSSH semantics say a
-    // ProxyCommand replaces the direct TCP connection entirely.
+    // An unreachable HostName proves ProxyCommand replaces the direct TCP connection.
     addHost('via-proxy', { host: '10.255.255.1', proxyCommand: bridgeCommand() })
     const result = await engine.exec('via-proxy', 'echo hello')
     expect(result.success).toBe(true)
@@ -332,7 +337,7 @@ describe('cluster', () => {
     addHost('cluster-a')
     addHost('cluster-b')
     addHost('cluster-c', { environment: 'staging' })
-    // The store accumulates hosts from every test; scope by explicit aliases.
+    // Scope the cluster assertion because the shared store accumulates hosts across tests.
     const aliases = ['cluster-a', 'cluster-b', 'cluster-c']
     const results = await engine.cluster({ command: 'echo hello', aliases })
     expect(results).toHaveLength(3)
@@ -360,7 +365,7 @@ describe('shell', () => {
     session.onData = (data) => outputs.push(data.toString('utf8'))
     session.onExit = () => { exited = true }
     await new Promise(resolve => setTimeout(resolve, 200))
-    // Bidirectional flow: input written to the shell is echoed back.
+
     session.send('ping\r')
     await new Promise(resolve => setTimeout(resolve, 200))
     expect(outputs.join('')).toContain('ping')
@@ -414,7 +419,7 @@ describe('tunnel', () => {
     })
     expect(reply).toBe('still-alive')
 
-    // The last tunnel releases the shared connection.
+
     expect(engine.stopTunnel(second.id)).toBe(true)
     expect(engine.pool.has('tunnel-shared')).toBe(false)
   })
@@ -451,6 +456,7 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/usr/sbin/sshd'))('
   })
 
   it('operator recursively uploads nested subdirectories to a real sshd', async () => {
+
     // Given a real sshd host and a local directory containing nested subdirectories
     const sshd = await TestSshd.start()
     try {
@@ -467,8 +473,10 @@ describe.skipIf(process.platform === 'win32' || !existsSync('/usr/sbin/sshd'))('
       writeFileSync(join(localTree, 'nested', 'inner', 'leaf.txt'), 'leaf', 'utf8')
       const remoteTree = join(sshd.root, 'remote-tree')
 
+
       // When recursive upload runs
       const outcome = await engine.upload('sftp-real-nested', localTree, remoteTree, true)
+
 
       // Then both files land at their nested remote destinations intact
       expect(outcome).toEqual({ bytes: 7, files: 2 })
@@ -512,7 +520,7 @@ describe('sftp channel release', () => {
       expect(wrappers[3]?.readdirCalls).toBe(1)
       for (const wrapper of wrappers) {
         expect(wrapper.endCalls).toBe(1)
-        // A late peer close after release must not end the channel twice.
+
         wrapper.emitClose()
         expect(wrapper.endCalls).toBe(1)
       }
@@ -613,7 +621,7 @@ describe('tunnel safety', () => {
       engine.startTunnel('tun-conflict', { remotePort: server.echoPort, localPort: takenPort }),
     ).rejects.toThrow()
     expect(engine.listTunnels()).toHaveLength(0)
-    // The failed tunnel must not pin a leaked connection: exec still works.
+
     const result = await engine.exec('tun-conflict', 'true')
     expect(result.success).toBe(true)
     await new Promise<void>((resolve) => { blocker.close(() => resolve()) })
@@ -638,14 +646,14 @@ describe('shell isolation', () => {
     await engine.exec('shell-iso', 'true')
     const before = server.connectCount
     const session = await engine.openShell('shell-iso', { cols: 80, rows: 24 })
-    // Opening the shell must not reuse the pooled connection.
+
     expect(server.connectCount).toBe(before + 1)
     session.close()
     await new Promise(resolve => setTimeout(resolve, 300))
     const result = await engine.exec('shell-iso', 'echo hello')
     expect(result.success).toBe(true)
     expect(result.stdout).toContain('hello')
-    // The exec reused the ORIGINAL pooled connection (no new connect).
+
     expect(server.connectCount).toBe(before + 1)
   })
 })
@@ -661,7 +669,7 @@ describe('sweep safety', () => {
         return result
       })
       await new Promise(resolve => setTimeout(resolve, 800))
-      // Still running well past the idle timeout: the sweep must not kill it.
+
       expect(resolved).toBe(false)
       const result = await pending
       expect(result.timedOut).toBe(true)

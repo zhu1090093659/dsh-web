@@ -16,12 +16,10 @@ import type { SkillApi } from '../src/client/api.ts'
 import { registerSkillExplorerPanel } from '../src/client/native-panel.tsx'
 import { PanelController } from '../src/client/panel/controller.ts'
 
-/** A controller with no layout face: the registration drives its own state. */
 function controller(): PanelController {
   return new PanelController()
 }
 
-/** The API face the page receives; the registration never calls it. */
 const api = {} as SkillApi
 
 /**
@@ -82,7 +80,6 @@ describe('skill-explorer registrations against the real slot core', () => {
     expect(rows[0]!.options.order).toBe(30)
 
     dispose()
-    // And disposal clears both, so a rebuilt bundle re-registers cleanly
     expect(core.entries('main')).toHaveLength(0)
     expect(core.entries('sidebar.panellist')).toHaveLength(0)
   })
@@ -97,8 +94,6 @@ describe('skill-explorer registrations against the real slot core', () => {
     const label = core.entries('sidebar.panellist')[0]!.options.label
 
     // Then it is a function, so the shell re-resolves it on every locale
-    // change instead of freezing the mount-time copy, and it renders the
-    // active language rather than the dictionary key
     expect(typeof label).toBe('function')
     const text = (label as () => string)()
     expect(text).not.toBe('entry.label')
@@ -115,7 +110,6 @@ describe('skill-explorer registrations against the real slot core', () => {
 
     // When a second registration claims the same panel seats
     // Then the registry refuses it rather than silently shadowing the first,
-    // which is why the id/key pair must stay stable across a bundle rebuild
     expect(() => registerSkillExplorerPanel(ctx, controller(), api)).toThrow(/already has an entry/)
   })
 })

@@ -1,10 +1,4 @@
-/**
- * Session ID panel — a centered modal listing every session with its full id
- * and a copy button. Data rides the injected `sessionList` observable
- * (ctx.sessions.list, see SessionRuntime.list) read through
- * useSyncExternalStore, so the panel stays in sync with host list updates and
- * needs no per-session runtime wiring.
- */
+/** Modal listing every session id; the injected list snapshot keeps it current. */
 import { useEffect, useRef, useSyncExternalStore, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -14,19 +8,16 @@ import { CheckIcon, CopyIcon, CloseIcon } from './icons.tsx'
 import { SESSION_ID_PART_COPY, SESSION_ID_PART_PANEL, SESSION_ID_PART_ROW, SESSION_ID_PART_SEARCH, SESSION_ID_PLUGIN_ATTR } from './semantic.ts'
 import css from './session-id.module.css'
 
-/** The sessions-list read face injected by the plugin (ObservableSnapshot). */
 export type SessionListReadSource = {
   getSnapshot(): SessionListState
   subscribe(fn: () => void): () => void
 }
 
-/** Panel props: the list source + the locale seat. */
 export type SessionIdPanelProps = PropsLocale<'session-id'> & {
   list: SessionListReadSource
   onClose: () => void
 }
 
-/** Sort sessions by update time, newest first; blank rows sink to the bottom. */
 function sortSessions(list: SessionListState): SessionSummary[] {
   const rows = list.ids
     .map(id => list.byId[id])
@@ -37,7 +28,6 @@ function sortSessions(list: SessionListState): SessionSummary[] {
   })
 }
 
-/** One session row: title + id + copy button with transient "copied" / failed state. */
 function SessionRow({ session, current, t }: {
   session: SessionSummary
   current: string | undefined
@@ -48,19 +38,15 @@ function SessionRow({ session, current, t }: {
   const active = session.id === current
   const title = session.displayTitle || session.id
 
-  // A pending reset timer belongs to the previous copy; drop it when the row
-  // leaves the DOM so nothing keeps running after unmount.
+  // Do not leave the previous copy's reset timer running after unmount.
   useEffect(() => {
     return () => { window.clearTimeout(idleTimer.current) }
   }, [])
 
   const handleCopy = (): void => {
-    // Clear the previous reset before a new write so rapid repeated clicks
-    // never stack timers (only the latest copy reaches the idle reset).
+    // Rapid copies must keep only the newest reset timer.
     window.clearTimeout(idleTimer.current)
-    // Copy must be gesture-driven; a failed write surfaces an actionable
-    // message instead of silently swallowing the error (no permission
-    // requests, no background retry).
+    // Clipboard writes stay gesture-driven; failures are actionable without permission prompts or retries.
     void writeClipboard(session.id).then((ok) => {
       if (ok) {
         setStatus('copied')
@@ -69,7 +55,6 @@ function SessionRow({ session, current, t }: {
         setStatus('failed')
       }
     }).catch(() => {
-      // A rejected write is the same actionable failure as ok === false.
       setStatus('failed')
     })
   }
@@ -102,21 +87,13 @@ function SessionRow({ session, current, t }: {
   )
 }
 
-/**
- * Render the session-id panel body.
- * @param props - injected list source + locale seat + close callback.
- * @returns the modal panel.
- */
 export function SessionIdPanel({ list, onClose, t }: SessionIdPanelProps) {
   const snapshot = useSyncExternalStore(list.subscribe, list.getSnapshot)
   const sorted = sortSessions(snapshot)
-  // The catalog carries no global selection since 0.1.6-alpha.2; the Session the
-  // main view owns is the one to mark as current.
+  // Main-view ownership replaces the removed global selection.
   const currentId = mainViewSessionId(snapshot.byId)
   const [search, setSearch] = useState('')
 
-  // Local, read-only filter over the already-visible list (title or id
-  // substring, case-insensitive) — no host API, no disk, no other profile.
   const query = search.trim().toLowerCase()
   const rows = query === ''
     ? sorted

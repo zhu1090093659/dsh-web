@@ -1,38 +1,26 @@
-/**
- * Browser-half settings binding: the terminal-font preference lives in the
- * plugin's own profile entry, so the reader resolves that entry either through
- * the family binder (dsh-web-settings loaded) or through the shared
- * configuration forms, where the entry is recognised by the field this
- * plugin's own Config schema declares.
- */
 import { describe, expect, it } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { bindSettingsReader } from '../src/client/settings-binding.ts'
 
-/** The section shape the dsh-ssh browser half reads. */
 interface SshSettings {
   terminalFontFamily?: string
 }
 
-/** One Host namespace view as the shared describe mirror reports it. */
 interface HostView {
   ns: string
   value: unknown
 }
 
-/** A fake form of one profile entry, plus the handle that replaces its section. */
 interface FakeForm<T> {
   form: ConfigForm<T>
   update: (value: T) => void
 }
 
-/** A ready snapshot of one entry. */
 function readySnapshot<T>(value: T): ConfigFormSnapshot<T> {
   return { status: 'ready', value, base: undefined, user: undefined, revision: 1, writable: true }
 }
 
-/** Build a fake entry form that publishes each replacement it is given. */
 function fakeForm<T>(value: T): FakeForm<T> {
   const listeners = new Set<() => void>()
   let snapshot = readySnapshot(value)
@@ -56,13 +44,11 @@ function fakeForm<T>(value: T): FakeForm<T> {
   }
 }
 
-/** A fake shared describe mirror, shared by the forms service and its readers. */
 interface FakeMirror {
   face: object
   publish: (namespaces: HostView[]) => void
 }
 
-/** Build a fake mirror that starts unanswered and publishes whatever it is handed. */
 function fakeMirror(): FakeMirror {
   const listeners = new Set<() => void>()
   let view: { namespaces: HostView[]; writable: boolean; hasDocument: boolean } | undefined
@@ -85,7 +71,6 @@ function fakeMirror(): FakeMirror {
   }
 }
 
-/** A client context whose only seats are the family binder and the shared forms service. */
 function fakeContext(options: { familyBinder?: object; mirror: FakeMirror; forms: Map<string, ConfigForm<unknown>>; asked: string[] }): ClientContext {
   return {
     get: (name: string) => (name === 'webUiSettings' ? options.familyBinder : undefined),

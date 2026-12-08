@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { compareVersions, displayMinimumVersion, dshRequirementOf, parseDshVersion } from '../src/core/version.ts'
 
-// The range verdict moved to the host-only src/host/dsh-compat.ts so semver
-// never reaches the browser half; its boundaries are asserted in
-// dsh-compat.spec.ts.
 
 describe('parseDshVersion', () => {
   it('parses plain and prerelease versions, with v prefix and whitespace', () => {

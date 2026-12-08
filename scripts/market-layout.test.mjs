@@ -12,16 +12,23 @@ import { fileURLToPath } from 'node:url'
 const DIST = fileURLToPath(new URL('../market/dist', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-/** Skin sources live in their own repository; the lockfile pins the commit. */
 const SKINS_SOURCE = path.join(REPO_ROOT, '.market-inputs', 'skins')
 const SKINS_REPO = 'https://github.com/zhu1090093659/dsh-skins/tree/main/skins'
+
+const HAS_DIST = fs.existsSync(path.join(DIST, 'manifest', 'skins.json'))
+const SKIP_DIST = 'market/dist not built; run pnpm market:build first'
 
 function readJson(rel) {
   return JSON.parse(fs.readFileSync(path.join(DIST, rel), 'utf8'))
 }
 const exists = (rel) => fs.existsSync(path.join(DIST, rel))
 
-test('market/dist 核心文件齐全', () => {
+const distTest = (name, fn) => test(name, (t) => {
+  if (!HAS_DIST) return t.skip(SKIP_DIST)
+  return fn(t)
+})
+
+distTest('market/dist 核心文件齐全', () => {
   for (const f of ['index.html', 'app.js', 'preview.html', 'styles.js', 'manifest.js', '_headers', 'official-facade.js']) {
     assert.ok(exists(f), f + ' missing')
   }
@@ -30,7 +37,7 @@ test('market/dist 核心文件齐全', () => {
   }
 })
 
-test('skins.json 契约与资产存在性', () => {
+distTest('skins.json 契约与资产存在性', () => {
   const m = readJson('manifest/skins.json')
   assert.ok(Array.isArray(m.items) && m.items.length > 0, 'skins empty')
   const ids = new Set()
@@ -49,7 +56,6 @@ test('skins.json 契约与资产存在性', () => {
       const expected = skinJson.sourceUrl ?? `${SKINS_REPO}/${item.id}`
       assert.equal(item.repo, expected, 'skin repo must mirror the catalog source: ' + item.id)
       // Only a skin without an upstream sourceUrl of its own points at the
-      // catalog path; one that declares a sourceUrl legitimately points there.
       if (!skinJson.sourceUrl) {
         assert.ok(item.repo.startsWith(SKINS_REPO), 'skin repo must point at the catalog repository: ' + item.id)
       }
@@ -63,15 +69,13 @@ test('skins.json 契约与资产存在性', () => {
   }
 })
 
-test('pets.json 契约与资产存在性', () => {
+distTest('pets.json 契约与资产存在性', () => {
   const m = readJson('manifest/pets.json')
   assert.ok(Array.isArray(m.items), 'pets items array')
   for (const item of m.items) {
     assert.ok(item.id && item.displayName, 'pet fields: ' + item.id)
     assert.equal(typeof item.rank, 'number', 'pet rank: ' + item.id)
     // frames2d pets (directory frame sequences, e.g. miku) ship no
-    // spritesheet: the card rides the previews and the installer downloads
-    // the whole files list.
     if (item.renderer === 'frames2d') {
       assert.ok(Array.isArray(item.files) && item.files.length > 0, 'frames2d pet files: ' + item.id)
       assert.ok(Array.isArray(item.previews) && item.previews.length > 0, 'frames2d pet previews: ' + item.id)
@@ -85,15 +89,13 @@ test('pets.json 契约与资产存在性', () => {
   assert.ok(m.items.length > 0, 'pets should not be empty')
 })
 
-test('plugins.json 契约', () => {
+distTest('plugins.json 契约', () => {
   const m = readJson('manifest/plugins.json')
   assert.ok(Array.isArray(m.items) && m.items.length > 0, 'plugins empty')
   for (const item of m.items) {
     assert.ok(item.id && item.name, 'plugin fields: ' + item.id)
     assert.equal(typeof item.rank, 'number', 'plugin rank: ' + item.id)
     assert.ok(typeof item.category === 'string' && item.category, 'plugin category: ' + item.id)
-    // Second-level classification: every categorized plugin carries a
-    // subcategory; the 'other' bucket (uncategorized) keeps none.
     if (item.category === 'other') {
       assert.equal(item.subcategory, undefined, 'other plugins have no subcategory: ' + item.id)
     } else {
@@ -103,7 +105,7 @@ test('plugins.json 契约', () => {
   }
 })
 
-test('presets.json 契约', () => {
+distTest('presets.json 契约', () => {
   const m = readJson('manifest/presets.json')
   assert.ok(Array.isArray(m.items), 'presets items array')
   const ids = new Set()
@@ -113,7 +115,6 @@ test('presets.json 契约', () => {
     assert.equal(typeof item.rank, 'number', 'preset rank: ' + item.id)
     assert.ok(Array.isArray(item.files) && item.files.length > 0, 'preset files: ' + item.id)
     assert.ok(item.files.includes('agent.cordis.yml'), 'preset composition must ship: ' + item.id)
-    // Category drives the workshop/site filter pills; omitted entries land in 'other'.
     assert.ok(typeof item.category === 'string' && item.category, 'preset category: ' + item.id)
     assert.ok(!ids.has(item.id), 'duplicate preset id: ' + item.id)
     ids.add(item.id)
@@ -122,7 +123,7 @@ test('presets.json 契约', () => {
   }
 })
 
-test('预设分区由市场站渲染', () => {
+distTest('预设分区由市场站渲染', () => {
   const app = fs.readFileSync(path.join(DIST, 'app.js'), 'utf8')
   const html = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8')
   assert.ok(html.includes('data-kind="preset"'), 'preset tab missing from the site markup')
@@ -131,7 +132,7 @@ test('预设分区由市场站渲染', () => {
   assert.ok(app.includes("roleplay: '角色扮演'"), 'preset category label missing')
 })
 
-test('编辑推荐分区由市场站渲染固定清单', () => {
+distTest('编辑推荐分区由市场站渲染固定清单', () => {
   const app = fs.readFileSync(path.join(DIST, 'app.js'), 'utf8')
   const html = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8')
   assert.ok(html.includes('data-kind="picks"'), 'editor-picks tab missing from the site markup')
@@ -140,20 +141,20 @@ test('编辑推荐分区由市场站渲染固定清单', () => {
   assert.ok(app.includes('function pickEntries()'), 'editor-picks resolver missing')
 })
 
-test('皮肤与插件卡片名称以源码仓库链接渲染', () => {
+distTest('皮肤与插件卡片名称以源码仓库链接渲染', () => {
   const app = fs.readFileSync(path.join(DIST, 'app.js'), 'utf8')
   assert.ok(app.includes("el('a', 'mk-card-name'"), 'card name must be an anchor for repo-backed items')
   assert.ok(app.includes('name.href = item.repo'), 'card name anchor must point at item.repo')
 })
 
-test('宠物卡片预览完整居中且不裁切', () => {
+distTest('宠物卡片预览完整居中且不裁切', () => {
   const app = fs.readFileSync(path.join(DIST, 'app.js'), 'utf8')
   const html = fs.readFileSync(path.join(DIST, 'index.html'), 'utf8')
   assert.ok(app.includes("media.classList.add('mk-card-media-pet')"), 'pet media class missing')
   assert.ok(html.includes('max-height: calc(100% - 16px);'), 'pet contain rule missing')
 })
 
-test('editor-picks.json 固定清单只引用真实存在的皮肤 / 宠物 / 插件', () => {
+distTest('editor-picks.json 固定清单只引用真实存在的皮肤 / 宠物 / 插件', () => {
   const picks = readJson('manifest/editor-picks.json')
   assert.ok(Array.isArray(picks.items) && picks.items.length > 0, 'editor picks empty')
   const catalogs = {
@@ -171,13 +172,13 @@ test('editor-picks.json 固定清单只引用真实存在的皮肤 / 宠物 / �
   }
 })
 
-test('editor-picks.json 与手写清单顺序一致', () => {
+distTest('editor-picks.json 与手写清单顺序一致', () => {
   const source = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'market', 'editor-picks.json'), 'utf8'))
   const emitted = readJson('manifest/editor-picks.json')
   assert.deepEqual(emitted.items, source.items.map(({ kind, id }) => ({ kind, id })))
 })
 
-test('styles.js 为全部皮肤生成 SKIN_STYLES', () => {
+distTest('styles.js 为全部皮肤生成 SKIN_STYLES', () => {
   const skins = readJson('manifest/skins.json').items
   const text = fs.readFileSync(path.join(DIST, 'styles.js'), 'utf8')
   for (const s of skins) {

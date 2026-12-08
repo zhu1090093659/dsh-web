@@ -17,7 +17,8 @@ const hasInputs = existsSync(join(INPUTS, 'skins'))
   && existsSync(join(INPUTS, 'pet'))
   && existsSync(join(INPUTS, 'community'))
   && existsSync(join(INPUTS, 'presets'))
-const SKIP_REASON = 'market inputs not fetched; run node scripts/market-fetch-inputs.mjs'
+  && existsSync(join(ROOT, 'market', 'dist', 'tryon'))
+const SKIP_REASON = 'market inputs or market/dist not built; run market:fetch and market:build first'
 
 /** Resolve a package the aggregate depends on, the way market-build does. */
 function resolveFamilyPackage(specifier) {
@@ -45,29 +46,25 @@ function copyCommittedTree(dir) {
     [join(ROOT, 'market', 'src'), join(dir, 'market', 'src')],
     [join(ROOT, 'market', 'editor-picks.json'), join(dir, 'market', 'editor-picks.json')],
     [join(ROOT, 'market', 'dist'), join(dir, 'market', 'dist')],
-    // The skin, pet, community-index and preset content is fetched from its
-    // own repositories; the fixture mirrors the layout market-build reads at
-    // runtime.
-    [join(INPUTS, 'skins'), join(dir, '.market-inputs', 'skins')],
-    [join(INPUTS, 'pet'), join(dir, '.market-inputs', 'pet')],
-    // The community index is read as a single JSON file (community.json), so the
-    // gate never walks this directory — and a package manager cache left in it by
-    // a local install costs tens of thousands of files to copy for nothing. The
-    // skin, pet and preset directories are walked by the gate (listFiles), so
-    // nothing is filtered there.
+    // The community index is read as a single JSON file (community.json); drop any local node_modules.
     [join(INPUTS, 'community'), join(dir, '.market-inputs', 'community'), { filter: (src) => basename(src) !== 'node_modules' }],
-    [join(INPUTS, 'presets'), join(dir, '.market-inputs', 'presets')],
     // Published packages the aggregate depends on. market-build resolves them
     // through the dependency tree; the fixture has no node_modules, so the
     // in-repo fallback paths are populated instead and the package's own
-    // dependency tree is linked beside them.
     [join(SKIN_CENTER_DIR, 'lib'), join(dir, 'packages', 'skins', 'skin-center', 'lib')],
     [join(SKIN_CENTER_DIR, 'package.json'), join(dir, 'packages', 'skins', 'skin-center', 'package.json')],
     // The installer source carries MAX_FILES_PER_ASSET; market-build reads the
     // cap from it to reject catalog assets the installer could not install.
     [join(ROOT, 'packages', 'dsh-market', 'src', 'core', 'installer.ts'), join(dir, 'packages', 'dsh-market', 'src', 'core', 'installer.ts')],
   ]
-  // Copy family package manifests, locale metadata and the icon the official
+  // Read-only fetched asset caches (~35k files) are linked as directory junctions/symlinks
+  // instead of byte-copied into tmpdir; .market-inputs itself stays a real directory so cases
+  // can write sibling *.sha pin files without touching the repo cache.
+  mkdirSync(join(dir, '.market-inputs'), { recursive: true })
+  const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir'
+  for (const kind of ['skins', 'pet', 'presets']) {
+    symlinkSync(join(INPUTS, kind), join(dir, '.market-inputs', kind), dirLinkType)
+  }
   // Format 1 plugin-market-index.json generator inlines for each entry.
   for (const entry of readdirSync(join(ROOT, 'packages'))) {
     const pkgJson = join(ROOT, 'packages', entry, 'package.json')
@@ -109,7 +106,6 @@ function copyCommittedTree(dir) {
  * case, and each case declares the paths it touches so the tree is put back
  * before the next case runs.
  */
-/** How many times the cases below do something that costs a full traversal. */
 const materializations = { shared: 0, distOnly: 0 }
 
 function newFixtureDir() {
@@ -127,29 +123,21 @@ let sharedStamp = null
  * the snapshot a single stat walk — hashing 41k fixture files would cost more
  * than the sharing saves.
  */
-function stampOf(abs) {
-  const stat = lstatSync(abs)
+function stampOfStat(abs, stat) {
   if (stat.isSymbolicLink()) return 'symlink:' + readlinkSync(abs)
   if (stat.isDirectory()) return 'dir'
   return 'file:' + stat.size
 }
 
-/**
- * Every path under a tree, keyed relative to it: its identity stamp plus its
- * timestamp. Symlinks are leaves. Timestamps are recorded per path rather than
- * compared to one clock reading, because the copy that builds the fixture stamps
- * its last files with a sub-millisecond-precision mtime that a millisecond
- * `Date.now()` would read as newer.
- */
 function stampTree(root) {
   const out = new Map()
   const walk = (abs, base) => {
-    for (const name of readdirSync(abs).sort()) {
-      const p = join(abs, name)
-      const rel = base ? base + '/' + name : name
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      const p = join(abs, entry.name)
+      const rel = base ? base + '/' + entry.name : entry.name
       const stat = lstatSync(p)
       const isLink = stat.isSymbolicLink()
-      out.set(rel, { stamp: stampOf(p), mtimeMs: stat.mtimeMs })
+      out.set(rel, { stamp: stampOfStat(p, stat), mtimeMs: stat.mtimeMs })
       if (!isLink && stat.isDirectory()) walk(p, rel)
     }
   }
@@ -157,40 +145,36 @@ function stampTree(root) {
   return out
 }
 
-/**
- * Assert the shared tree still holds the state it was built in, one stat walk
- * per case (~0.2s). `scratch` names the paths the case declared and already had
- * restored; anything else that appeared, disappeared, changed size or kind, or
- * was written since the build fails here, so a case can neither leak state into
- * the next one nor write somewhere it did not declare.
- */
-function assertSharedTreeIntact(scratch) {
-  const declared = new Set(scratch)
-  const seen = new Set()
+function assertSharedTreeIntact(scratch = []) {
+  const declared = new Set(scratch.map((rel) => rel.replaceAll('\\', '/')))
+  let seenCount = 0
+  const unexpected = []
   const drifted = []
   const walk = (abs, base) => {
-    for (const name of readdirSync(abs).sort()) {
-      const p = join(abs, name)
-      const rel = base ? base + '/' + name : name
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      const p = join(abs, entry.name)
+      const rel = base ? base + '/' + entry.name : entry.name
       const stat = lstatSync(p)
       const isLink = stat.isSymbolicLink()
-      seen.add(rel)
       const was = sharedStamp.get(rel)
-      if (!declared.has(rel)) {
-        if (was === undefined) drifted.push(rel + ' (unexpected)')
-        else if (stampOf(p) !== was.stamp) drifted.push(rel + ' (content)')
-        // A directory timestamp moves whenever a declared path inside it is
-        // restored (the full-build case moves market/dist aside and back), so
-        // only file writes are compared; a file added or removed is caught by
-        // the path-set assertions above.
-        else if (!isLink && !stat.isDirectory() && Math.abs(stat.mtimeMs - was.mtimeMs) > 1) drifted.push(rel + ' (written)')
+      if (was === undefined) {
+        unexpected.push(rel)
+      } else {
+        seenCount += 1
+        if (!declared.has(rel)) {
+          if (stampOfStat(p, stat) !== was.stamp) drifted.push(rel + ' (content)')
+          else if (!isLink && !stat.isDirectory() && Math.abs(stat.mtimeMs - was.mtimeMs) > 1) drifted.push(rel + ' (written)')
+        }
       }
       if (!isLink && stat.isDirectory()) walk(p, rel)
     }
   }
   walk(sharedDir, '')
-  assert.deepEqual([...seen].filter((rel) => !sharedStamp.has(rel)), [], 'a case left new paths in the shared fixture')
-  assert.deepEqual([...sharedStamp.keys()].filter((rel) => !seen.has(rel)), [], 'a case removed paths from the shared fixture')
+  assert.deepEqual(unexpected, [], 'a case left new paths in the shared fixture')
+  if (seenCount !== sharedStamp.size) {
+    const present = new Set(stampTree(sharedDir).keys())
+    assert.deepEqual([...sharedStamp.keys()].filter((rel) => !present.has(rel)), [], 'a case removed paths from the shared fixture')
+  }
   assert.deepEqual(drifted, [], 'a case modified the shared fixture outside its declared scratch paths')
 }
 
@@ -208,7 +192,6 @@ function restorePath(abs, snap) {
   }
   if (snap.dir) return
   writeFileSync(abs, snap.bytes)
-  // Put the timestamp back too: the next case's guard compares against the
   // build-time stamp, and a restored file must look untouched, not rewritten.
   utimesSync(abs, snap.mtimeMs / 1000, snap.mtimeMs / 1000)
 }
@@ -304,7 +287,6 @@ function pinSkins(dir, pinSha) {
 /** Every path the pin guard's fixture branch adds to the shared tree. */
 const PIN_SCRATCH = [GITMODULES_NAME, 'market-inputs.lock.json', join('.market-inputs', 'skins.sha'), 'satellites', '.git']
 
-/** sha256 of every file under a tree, keyed by path relative to it. */
 function treeDigest(root) {
   const out = {}
   const walk = (abs, base) => {
@@ -352,7 +334,6 @@ test('full build without the shell dist preserves the committed tryon tree and Z
     assert.match(result.stderr, /tryon\/ left as-is/)
     assert.deepEqual(treeDigest(join(dist, 'tryon')), before)
     assert.deepEqual(downloads(), beforeDownloads)
-    // No preserve directory may be left behind by the rewrite.
     assert.deepEqual(
       readdirSync(dir).filter((name) => name.startsWith('.tryon-preserve-')),
       [],
@@ -441,7 +422,6 @@ test('the expensive committed tree is materialized once for the whole file', (t)
   if (!hasInputs) return t.skip(SKIP_REASON)
   assert.equal(materializations.shared, 1)
   assert.equal(materializations.distOnly, 1)
-  // The fetched community directory is read through its index file alone, so a
   // package manager cache left there by a local install is not materialized;
   // the index the gate does read must still be present.
   assert.equal(existsSync(join(sharedDir, '.market-inputs', 'community', 'node_modules')), false)

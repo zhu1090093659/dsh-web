@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Lineage-gate cost and correctness after the reusable-index change.
- *
- * The link-subtask picker runs the Host's lineage gate once per candidate task,
- * so the gate has to accept one index built for the whole pass. These cases pin
- * both the verdict contract (unchanged) and the input scale the picker relies on.
- */
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SUBTASK_DEPTH,
@@ -70,7 +63,6 @@ describe('lineage index', () => {
     )
 
     // Then it returns every root task the Host would accept, and does so well
-    // inside the index build the picker pays once
     expect(candidates.length).toBeGreaterThan(0)
     expect(candidates.every(t => t.parentId === undefined)).toBe(true)
     expect(lineage.byId.size).toBe(1000)

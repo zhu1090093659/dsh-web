@@ -1,16 +1,4 @@
-/**
- * The setup operations behind this extension's settings card, its host routes
- * and its agent tools.
- *
- * One implementation serves every writer: the browser card, a model calling a
- * tool and a hand-edited profile patch all end up in the same configuration,
- * so the three cannot drift into three different ideas of what "configured"
- * means. Reads for the summary come from the live config (merged base and user
- * layers with defaults applied); writes go back through the Host settings
- * surface (see ./configuration.ts).
- *
- * @module dsh-task-board-github/host/setup
- */
+/** One setup surface serves the card, routes, and tools; reads use live config and writes use the Host settings surface. */
 import type { Context } from '@deepseek-ai/cordis'
 import {
   sanitizeProxySettings,
@@ -31,109 +19,70 @@ import { clearGitHubToken, describeGitHubCredential, resolveGitHubToken, setGitH
 import { findGitHubSettingsEntry, resolveSettingsFace, writeConfiguredRepositories, writeProxySettings } from './configuration.ts'
 import { resolveProxyConfiguration } from './proxy.ts'
 
-/** How one repository is checked during a connection test. */
 export interface GitHubSetupTarget {
-  /** Repository owner; absent means every configured repository. */
   owner?: string
-  /** Repository name; required with owner. */
   repository?: string
 }
 
 export interface GitHubSetupOptions {
-  /** Host context: the credential seam and the settings surface are read from it. */
   ctx: Context
-  /** Live repositories the running configuration serves. */
   repositories(): readonly GitHubRepoConfig[]
-  /** Live reference name the token is resolved under. */
   tokenEnv(): string
-  /** Whether the provider is mounted right now. */
   running(): boolean
-  /**
-   * Live sync health of the mounted provider, when one exists.
-   *
-   * Read at call time rather than captured, so the status route reports the
-   * pass in flight right now instead of the one that happened to be running
-   * when the settings surface was built.
-   */
+    /** Read mounted sync health at call time so status reflects the current pass. */
   health?(): GitHubSyncHealth | undefined
-  /**
-   * Called after a credential write, so the next request authenticates with
-   * the new value instead of the one this process already read.
-   */
+    /** Reload after a credential write so the next request uses the new token. */
   reload(): void
-  /** Client seam for tests: builds the API client for one resolved token. */
   clientFor?(token: string | undefined): GitHubApiClient
-  /** Environment seam for tests. */
   env?: Record<string, string | undefined>
-  /** Live proxy mode, read at call time so a settings edit is followed. */
   proxyMode?(): GitHubProxyMode
-  /** Live custom proxy URL, read at call time. */
   proxyUrl?(): string
-  /**
-   * System proxy detection seam.
-   *
-   * Absent reads the operating system's own proxy (cached, see ./proxy.ts). The
-   * seam exists so a test never inherits the machine it happens to run on, and
-   * so a deployment that would rather not spawn a child process can say "none".
-   */
+    /** The seam keeps tests deterministic and lets deployments disable child-process probes. */
   detectSystemProxy?(): string | undefined
 }
 
-/** The setup surface the routes and tools share. */
 export interface GitHubSetup {
-  /** Credential facts, configured repositories and mount state. */
   status(): Promise<GitHubSetupSummary>
-  /** Live connection test against GitHub. */
   test(target?: GitHubSetupTarget): Promise<GitHubConnectionReport>
-  /** Store one token, then reload the provider. */
   setCredential(token: string): Promise<GitHubSetupSummary>
-  /** Remove the stored token, then reload the provider. */
   clearCredential(): Promise<GitHubSetupSummary>
-  /** The configured repository list as stored. */
   listRepositories(): GitHubRepoConfig[]
-  /** Replace the configured repository list. */
   writeRepositories(value: unknown): Promise<GitHubRepoConfig[]>
-  /** Credential facts only, for callers that need nothing else. */
   credential(): Promise<GitHubCredentialStatus>
-  /** Proxy configuration and what it resolves to right now. */
   proxy(): GitHubProxyStatus
-  /** Store the proxy mode and custom URL, then reload the provider. */
   setProxy(value: unknown): Promise<GitHubSetupSummary>
 }
 
-/**
- * One expected setup failure: bad input, or a deployment that cannot serve the
- * write. The routes map it onto its status instead of reporting a 500, and the
- * tools render it as a refusal.
- */
+/** Expected setup failures map to HTTP status for routes and refusals for tools. */
 export class GitHubSetupError extends Error {
-  /**
-   * @param status - HTTP status the routes answer with.
-   * @param code - stable machine-readable reason for a caller to branch on.
-   * @param message - human-readable explanation.
-   */
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message)
     this.name = 'GitHubSetupError'
   }
 }
 
-/** Tokens shorter than this are typos; longer than this is not a token. */
 const TOKEN_MIN_LENGTH = 8
 const TOKEN_MAX_LENGTH = 512
 
-/**
- * Build the setup operations for one activation.
- * @param options - the live configuration readers and the reload hook.
- * @returns the shared setup surface.
- */
 export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
   const env = options.env ?? process.env
   const credential = (): Promise<GitHubCredentialStatus> => describeGitHubCredential(options.ctx, options.tokenEnv(), env)
 
   const repositories = (): GitHubRepoConfig[] => options.repositories().map(config => ({ ...config }))
 
-  /** The proxy this configuration resolves to for the API this client dials. */
+  const redactProxyUrl = (raw: string): string => {
+    if (raw === '') return ''
+    try {
+      const parsed = new URL(raw)
+      if (parsed.username === '' && parsed.password === '') return raw
+      parsed.username = ''
+      parsed.password = ''
+      return parsed.href
+    } catch {
+      return raw
+    }
+  }
+
   const proxy = (): GitHubProxyStatus => {
     const mode = options.proxyMode?.() ?? 'auto'
     const url = options.proxyUrl?.() ?? ''
@@ -145,8 +94,8 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
     })
     return {
       mode,
-      url,
-      ...(resolved.url === undefined ? {} : { effective: resolved.url }),
+      url: redactProxyUrl(url),
+      ...(resolved.url === undefined ? {} : { effective: redactProxyUrl(resolved.url) }),
       ...(resolved.source === undefined ? {} : { source: resolved.source }),
     }
   }
@@ -166,10 +115,7 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
 
   const clientFor = (token: string | undefined): GitHubApiClient => {
     if (options.clientFor !== undefined) return options.clientFor(token)
-    // The proxy is resolved here, from the plugin configuration, instead of
-    // being left to the client's own environment read: a mode of `direct` must
-    // win over an inherited HTTPS_PROXY, and a detected system proxy must be
-    // used where no variable names one.
+        // Resolve from plugin configuration so direct mode overrides inherited proxy variables.
     return new GitHubApiClient({
       token,
       tokenEnv: options.tokenEnv(),
@@ -196,10 +142,8 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
   const test = async (target?: GitHubSetupTarget): Promise<GitHubConnectionReport> => {
     const status = await credential()
     const targets = selectTargets(options.repositories(), target)
-    if (targets.length === 1 && target?.owner !== undefined && repositoryMissing(options.repositories(), target)) {
-      // A one-off probe of a repository that is not configured yet: report it
-      // like any other check instead of refusing the whole call, which is what
-      // lets the card test a repository before it is added.
+    if (targets.length === 0 && target?.owner !== undefined && repositoryMissing(options.repositories(), target)) {
+            // Report an unconfigured one-off repository as a check instead of refusing the whole test.
       targets.push({ owner: target.owner, repository: target.repository ?? '' })
     }
     const token = await resolveGitHubToken(options.ctx, options.tokenEnv(), env)
@@ -261,12 +205,6 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
   }
 }
 
-/**
- * Validate a token a user or a model pasted.
- * @param token - the raw value.
- * @returns the trimmed token.
- * @throws when the value cannot be a GitHub token.
- */
 export function normalizeTokenInput(token: string): string {
   const trimmed = token.trim()
   if (trimmed === '') throw new GitHubSetupError(400, 'empty-token', 'the token is empty')
@@ -276,7 +214,6 @@ export function normalizeTokenInput(token: string): string {
   return trimmed
 }
 
-/** The repositories one test call covers. */
 function selectTargets(configured: readonly GitHubRepoConfig[], target?: GitHubSetupTarget): GitHubRepoConfig[] {
   if (target?.owner === undefined || target.repository === undefined || target.repository === '') {
     return configured.map(config => ({ ...config }))
@@ -287,22 +224,13 @@ function selectTargets(configured: readonly GitHubRepoConfig[], target?: GitHubS
   return hit === undefined ? [] : [{ ...hit }]
 }
 
-/** Whether a one-off target names a repository the configuration does not carry. */
 function repositoryMissing(configured: readonly GitHubRepoConfig[], target: GitHubSetupTarget): boolean {
   const owner = target.owner?.toLowerCase()
   const name = target.repository?.toLowerCase()
   return !configured.some(config => config.owner.toLowerCase() === owner && config.repository.toLowerCase() === name)
 }
 
-/**
- * Check one repository: identity, default branch, and how many of its open
- * issues the board would take.
- *
- * The count is computed by the same inclusion rule the sync applies — the
- * inclusion label, or assignment to the configured login — so a repository
- * whose board feed comes from assignees reports a number instead of a
- * misleading zero.
- */
+/** Count through the same inclusion rule synchronization uses. */
 async function checkRepository(client: GitHubApiClient, repository: GitHubRepoConfig): Promise<GitHubRepositoryCheck> {
   const owner = repository.owner
   const name = repository.repository
@@ -336,7 +264,6 @@ async function checkRepository(client: GitHubApiClient, repository: GitHubRepoCo
   }
 }
 
-/** Phrase one failure for a person reading the card or a model reading a tool result. */
 function describeError(error: unknown): string {
   if (error instanceof GitHubApiError) {
     if (error.status === 401) return 'GitHub rejected the credential (401): the token is invalid or expired'

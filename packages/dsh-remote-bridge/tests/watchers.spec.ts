@@ -17,21 +17,16 @@ import { TurnEndQuietGate } from '../src/core/turn-end-quiet.ts'
 import { StandingWatchers } from '../src/host/watchers.ts'
 import { ControllableStream, FakeGateway, makeConnection, requestFrame, settle } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** The baseline frame every follow stream opens with. */
 const BASELINE = { type: 'snapshot', header: {}, cursor: 0, hasMore: false, projections: {}, records: [] }
 
-/** The card of session s-1. */
 const CARD: LiveActivityAddress = { activityId: 'act-1', token: 'ff00aa', sessionId: 's-1', environment: 'sandbox', bundle: 'dev.dsh.Whale' }
 
-/** The one phone a notification is addressed to. */
 const PHONE: PushAddress = { deviceToken: 'aabbccdd', environment: 'sandbox', bundle: 'dev.dsh.Whale' }
 
-/** What both push paths actually delivered, in order. */
 interface Sinks {
   readonly cards: LiveActivityNotification[]
   readonly notices: PushNotification[]
@@ -39,7 +34,6 @@ interface Sinks {
   readonly push: PushNotifier
 }
 
-/** Both paths over one clock, recording what they sent. */
 function sinksAt(clock: { now: number }): Sinks {
   const cards: LiveActivityNotification[] = []
   const notices: PushNotification[] = []
@@ -63,13 +57,11 @@ function sinksAt(clock: { now: number }): Sinks {
   }
 }
 
-/** One watcher set over a scripted gateway, plus the streams it asked for. */
 interface WatchHarness {
   readonly watchers: StandingWatchers
   readonly gateway: FakeGateway
   readonly streams: ControllableStream[]
   readonly logs: string[]
-  /** The roster view the watcher reconciles against; a test may change it. */
   readonly sessions: string[]
   readonly sink: Sinks | undefined
 }
@@ -105,11 +97,8 @@ function watchHarness(extra: {
 }
 
 /**
- * Give the watcher loop enough event-loop turns to reach a pending re-arm.
- *
- * A re-arm is a zero-delay timer, and a timer only runs on the loop's next timer
- * phase, so a bounded run of check-phase ticks is what makes this deterministic
- * without a sleep.
+ * A zero-delay re-arm runs in the next timer phase, so bounded check-phase turns
+ * reach it without a sleep.
  */
 async function turn(): Promise<void> {
   await settle()
@@ -117,7 +106,6 @@ async function turn(): Promise<void> {
   await settle()
 }
 
-/** One roster row in the shape every probe entry of a real table has. */
 function rosterRow(deviceId: string): Record<string, unknown> {
   return {
     deviceId,
@@ -134,7 +122,6 @@ async function rosterFile(): Promise<string> {
   return join(directory, 'remote-bridge', 'devices.json')
 }
 
-/** Write one roster file, creating the directory it lives in. */
 async function writeRoster(file: string, body: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(body), 'utf8')
@@ -154,7 +141,6 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     expect(harness.gateway.streamRequests[0]?.args).toMatchObject({
       request: { address: { kind: 'session', sessionId: 's-1' }, assistantStream: true },
     })
-    // And the line an operator greps for says why it exists
     expect(harness.logs).toContain('watcher open session=s-1 reason=cards')
     harness.watchers.dispose()
   })
@@ -172,10 +158,8 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     expect(sink.cards).toHaveLength(1)
     expect(sink.cards[0]?.aps.event).toBe('end')
     expect(sink.cards[0]?.aps['content-state']).toMatchObject({ phase: 'ended', statusLine: 'Turn finished' })
-    // And the notification of §28.5 went with it
     expect(sink.notices).toHaveLength(1)
     expect(sink.notices[0]?.st).toBe('turn-end')
-    // And both are named in one grep-able line
     expect(harness.logs).toContain('watcher turn-end session=s-1 reason=completed pushed=card')
     harness.watchers.dispose()
   })
@@ -204,17 +188,14 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
       // Then neither channel has said anything yet
       expect(sink.notices).toHaveLength(0)
       expect(sink.cards).toHaveLength(0)
-      // And the host's still-busy answer keeps holding it
       clock.now += 5_000
       vi.advanceTimersByTime(5_000)
       await turn()
       expect(sink.notices).toHaveLength(0)
-      // When the host finally answers quiet
       quiet = true
       clock.now += 5_000
       vi.advanceTimersByTime(5_000)
       await turn()
-      // Then one notification and one card end went out, for the turn that ended
       expect(sink.notices).toHaveLength(1)
       expect(sink.notices[0]?.st).toBe('turn-end')
       expect(sink.cards).toHaveLength(1)
@@ -263,7 +244,6 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     expect(harness.streams).toHaveLength(2)
     expect(harness.logs.filter(line => line.includes('watcher refused session=s-3'))).toHaveLength(1)
     harness.watchers.sync()
-    // And the second reconcile does not repeat the refusal
     expect(harness.watchers.size).toBe(2)
     expect(harness.logs.filter(line => line.includes('watcher refused session=s-3'))).toHaveLength(1)
     harness.watchers.dispose()
@@ -273,8 +253,7 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     // Given a watcher whose session still holds its card
     const sink = sinksAt({ now: 1_700_000_000_000 })
     const harness = watchHarness({ sessions: ['s-1'], sink, reopenMs: 0 })
-    // Only the re-arm delay is virtual: the drain itself stays real, so the
-    // stream ending and the next stream opening are both observable in order.
+    // Only re-arm delay is virtual; the real drain keeps stream end and reopen observable in order.
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       harness.watchers.sync()
@@ -290,7 +269,6 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     // Then a fresh stream was opened for the same session
     expect(harness.gateway.streamRequests).toHaveLength(2)
     expect(harness.watchers.size).toBe(1)
-    // And the next turn on it still reaches the card
     harness.streams[1]?.push(BASELINE)
     harness.streams[1]?.push(record('turn/end', 30, 401, { turn: 2, reason: { kind: 'completed' } }))
     await turn()
@@ -309,7 +287,6 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     // Then the failure is one line, the set is empty and nothing threw
     expect(harness.logs.some(line => line.includes('watcher stream refused session=s-1'))).toBe(true)
     expect(harness.watchers.size).toBe(0)
-    // And it is not retried in a loop: a refusal is not a stream that ended
     expect(harness.gateway.streamRequests).toHaveLength(1)
     harness.watchers.dispose()
   })
@@ -327,7 +304,6 @@ describe('standing watchers: the stream the bridge keeps for a card', () => {
     // Then the §29 content key and the §28.5 window collapse them
     expect(sink.cards).toHaveLength(1)
     expect(sink.notices).toHaveLength(1)
-    // And both reports were still observed by the watcher
     expect(harness.logs.filter(line => line.startsWith('watcher turn-end'))).toHaveLength(2)
     harness.watchers.dispose()
   })

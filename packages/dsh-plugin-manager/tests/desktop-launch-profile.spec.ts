@@ -4,18 +4,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { desktopProfileDirFromArgv, isPackagedDesktopArgv, resolveProfile } from '../src/host/profile.ts'
 
-/**
- * The packaged Desktop launcher is the host shape this file exists for: it
- * boots the running profile through `runProfile()` with NO `--profile` flag
- * and NO DSH_PROFILE variable. An earlier resolution threw "cannot determine
- * the boot profile" there and the host half returned before registering its
- * routes.
- *
- * Two launcher facts name the profile there, and this file pins both: the
- * `profileContext` service the current runtime publishes, and the profile
- * directory the launcher passes positionally in argv (Electron strips exec
- * switches, so `--expose-internals` never reaches `process.argv`).
- */
 const DESKTOP_ARGV = [
   '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
   '/Applications/DeepSeek Harness.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js',
@@ -40,7 +28,6 @@ describe('desktopProfileDirFromArgv', () => {
   it('operator: reads the profile directory the packaged launcher passes positionally', () => {
     // Given the Desktop argv, whose positional profile directory is the
     // launcher fact available even when no profileContext service exists
-    // When the directory is read from argv
     // Then it is the launcher profile directory, never a runtime or install path
     expect(desktopProfileDirFromArgv(DESKTOP_ARGV)).toBe('/Users/someone/.dsh/profiles/desktop')
   })
@@ -89,12 +76,8 @@ describe('resolveProfile on the packaged Desktop launcher', () => {
 
   it('operator: keeps the explicit flag and the launched profile above a stale environment value', () => {
     // Given a launched profile beside an explicit flag, and separately a
-    // globally exported DSH_PROFILE that names a different profile (the
-    // Desktop workaround shape)
     // When each launcher fact is present at once
     // Then the explicit flag wins, and the running profile the Host published
-    // outranks the environment instead of mounting into a profile the host
-    // never reads
     const launched = { name: 'desktop', dir: '/Users/someone/.dsh/profiles/desktop' }
     expect(resolveProfile([...DESKTOP_ARGV, '--profile', 'qa'], env, launched).profileName).toBe('qa')
     expect(resolveProfile(DESKTOP_ARGV, { ...env, DSH_PROFILE: 'headless' }, launched).profileName).toBe('desktop')
@@ -141,10 +124,8 @@ describe('resolveProfile on the packaged Desktop launcher', () => {
 
   it('operator: takes the published profile over a disagreeing exported variable on any host', () => {
     // Given a non-desktop argv, a published profile, and DSH_PROFILE naming a
-    // different profile
     // When the boot profile resolves
     // Then the running profile the Host published wins, because following the
-    // variable would mount the gateway into a profile this host never reads
     const facts = resolveProfile(['node', 'bin.js'], { ...env, DSH_PROFILE: 'other' }, {
       name: 'desktop',
       dir: '/Users/someone/.dsh/profiles/desktop',
@@ -174,7 +155,6 @@ describe('resolveProfile on the packaged Desktop launcher', () => {
     // Given a published patch path that is not <dir>/cordis.patch.yml
     // When the boot profile resolves
     // Then it is rejected: that path is a write target, and the profile's own
-    // patch file is derived from the directory instead
     expect(() => resolveProfile(DESKTOP_ARGV, env, {
       name: 'desktop',
       dir: '/Users/someone/.dsh/profiles/desktop',
@@ -190,8 +170,6 @@ describe('resolveProfile on the packaged Desktop launcher', () => {
 
   it('operator: rejects a published name that disagrees with the published directory', () => {
     // Given a service whose name (which drives every CLI --profile spawn)
-    // names a different profile than the directory it publishes (which drives
-    // the files the gateway reads and writes)
     // When the boot profile resolves
     // Then the mismatch is rejected instead of splitting the two write paths
     expect(() => resolveProfile(DESKTOP_ARGV, env, { name: 'other', dir: '/Users/someone/.dsh/profiles/desktop' }))
@@ -202,7 +180,6 @@ describe('resolveProfile on the packaged Desktop launcher', () => {
     // Given profile names that are not one directory segment under profiles/
     // When the boot profile resolves
     // Then they are rejected: join would normalize "." away and resolve to
-    // the profiles directory itself
     expect(() => resolveProfile(['node', 'bin.js', '--profile', '.'], env)).toThrow(/invalid profile name/)
     expect(() => resolveProfile(['node', 'bin.js', '--profile', ' '], env)).toThrow(/invalid profile name/)
   })
@@ -213,7 +190,6 @@ describe('resolveProfile keeps CLI and web host behaviour', () => {
 
   it('operator: resolves the web subcommand profile on a plain CLI launch', () => {
     // Given an ordinary `dsh web` launch with no environment override and no
-    // published service
     // When the boot profile resolves
     // Then the web alias decides, exactly as before
     const facts = resolveProfile(['node', 'bin.js', 'web'], env)
@@ -233,7 +209,6 @@ describe('resolveProfile keeps CLI and web host behaviour', () => {
 
   it('operator: lets DSH_PROFILE name the profile when the host publishes nothing', () => {
     // Given a CLI launch with NO published service, as on a runtime that
-    // provides no profileContext
     // When DSH_PROFILE is exported
     // Then it names the profile, so the variable keeps its fallback role
     const facts = resolveProfile(['node', 'bin.js'], { ...env, DSH_PROFILE: 'headless' })
@@ -242,12 +217,8 @@ describe('resolveProfile keeps CLI and web host behaviour', () => {
 
   it('operator: refuses to let DSH_PROFILE redirect a host that published its own profile', () => {
     // Given a running host that published the profile it actually booted
-    // (runProfile provides profileContext on CLI hosts too) while DSH_PROFILE
-    // names a different profile - the value the runtime itself DERIVES from
-    // that same service for shell children
     // When the boot profile resolves
     // Then the launched profile wins: following the variable would mount the
-    // gateway, and write its rows, into a profile this host never reads
     const facts = resolveProfile(['node', 'bin.js', 'web'], { ...env, DSH_PROFILE: 'other' }, {
       name: 'web',
       dir: '/Users/someone/.dsh/profiles/web',

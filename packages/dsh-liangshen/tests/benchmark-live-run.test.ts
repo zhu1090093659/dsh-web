@@ -1,20 +1,6 @@
 /**
- * Live-benchmark harness: the pure steps that decide what a run MEANS.
- *
- * The harness exists so a comparison cannot quietly measure the wrong thing, so
- * these tests pin every place that could:
- * - `materializePreset` rewrites the variant's composition. The shipped file also
- *   names the presentation key inside its prose, so a rewrite that matched a
- *   comment would report a variant it never applied.
- * - `replacePersonaPrefix` edits a YAML block scalar, so it must stop at the
- *   next composition row and keep the candidate text indented inside the scalar.
- * - `absolutizeModuleNames` resolves the relative module names a declared preset
- *   would otherwise resolve against the declaring loader's base, without touching
- *   block-scalar prose.
- * - `summarizeSession` reads the durable session shapes. The tool surface and the
- *   real model route live under `request/header` -> `data.header`, not at the top
- *   level, and an unread shape must stay visibly empty rather than look verified.
- * - `summarizeUsage` must not double-count one attempt's usage chunk and message.
+ * Variant rewrites must not match YAML comments or block-scalar prose, and
+ * unreadable session shapes must stay visibly empty.
  */
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -70,7 +56,6 @@ function composition(variantId: string): string {
   return readFileSync(join(target, 'agent.cordis.yml'), 'utf8')
 }
 
-/** The variant patch the run would boot with, built over a fresh materialization. */
 function variantPatch(variantId: string): { text: string, presetDir: string } {
   const presetDir = materializePreset(scratchDir(), variantId, LIVE_VARIANTS[variantId as keyof typeof LIVE_VARIANTS])
   const text = buildPatch({
@@ -107,55 +92,41 @@ describe('benchmark variant materialization', () => {
     expect(text).toMatch(/^\s*presentation: 'native'$/m)
   })
 
-  // The reference group mirrors the LIVE official bundle, so it needs a real
-  // harness install on PATH; clean CI runners carry none (the shell-isolation
-  // suite gates on the resolvable host the same way).
   it.runIf(harnessInstallAvailable())('operator evaluates the official Minimal preset for the reference group', () => {
-    // Given the harness install this machine runs, When the operator resolves
-    // the official Minimal preset, Then it is the bundle's own declaration and
-    // the reference variant materializes exactly that patch.
     const patch = officialMinimalPresetPatch()
     expect(patch).toContain(join('presets', 'minimal.patch.yml'))
     const text = readFileSync(patch, 'utf8')
     expect(text).toContain("name: '@deepseek-ai/dsh-agent-preset'")
     expect(text).toContain(`id: ${OFFICIAL_PRESET_ID}`)
-    // The variant materializes that patch, not a copy of a preset directory.
     const dir = materializePreset(scratchDir(), 'M', LIVE_VARIANTS.M)
     expect(readFileSync(join(dir, 'minimal.patch.yml'), 'utf8')).toBe(text)
   })
 
   it('operator gets the variant preset declared and its id selected', () => {
     // Given the evaluated bundle, When the operator builds the variant patch,
+    // Given the evaluated bundle, When the operator builds the variant patch,
     // Then it mounts a registry, declares the preset's rows, and points the
-    // driver at that same id.
     const { text, presetDir } = variantPatch('B')
-    // The headless profile mounts no roster, so the variant supplies both the
-    // registry and the preset declaration.
     expect(text).toContain("name: '@deepseek-ai/dsh-agent-preset-registry'")
     expect(text).toContain('default: "B"')
     expect(text).toContain('modeSelectionEnabled: false')
     expect(text).toContain("name: '@deepseek-ai/dsh-agent-preset'")
     expect(text).toContain('id: "B"')
-    // The declared rows are the materialized composition, with module names
-    // resolved so the registry mounts exactly that tree.
     expect(text).not.toContain('./minimal-prompt.mjs')
     expect(text).toContain(pathToFileURL(join(presetDir, 'minimal-prompt.mjs')).href)
-    // The driver drives the same id the registry defaults to.
     expect(text).toContain('preset: "B"')
   })
 
   it.runIf(harnessInstallAvailable())('operator keeps the reference variant an overlay over the official row', () => {
-    // Given the reference variant, When the operator builds its patch, Then it
-    // only selects the official id and declares no second preset for the run.
     const { text } = variantPatch('M')
     expect(text).toContain("name: '@deepseek-ai/dsh-agent-preset-registry'")
     expect(text).toContain(`default: "${OFFICIAL_PRESET_ID}"`)
-    // Declaring a second preset for the same run would shadow the official row.
     expect(text).not.toContain("name: '@deepseek-ai/dsh-agent-preset'")
     expect(text).toContain(`preset: "${OFFICIAL_PRESET_ID}"`)
   })
 
   it('operator gets every derived composition read by the declaration reader', () => {
+    // Given the persona and presentation variants, When the operator reads
     // Given the persona and presentation variants, When the operator reads
     // their compositions, Then each one parses into registry rows.
     for (const variantId of ['P', 'N']) {
@@ -168,7 +139,7 @@ describe('benchmark variant materialization', () => {
   it('operator gets relative module names resolved without prose being rewritten', () => {
     // Given a composition with relative row names and block-scalar prose that
     // looks like one, When the operator absolutizes the names, Then only the
-    // real row names change.
+    // looks like one, When the operator absolutizes the names, Then only the
     const text = [
       '- id: persona',
       '  name: ./persona.mjs',
@@ -183,11 +154,11 @@ describe('benchmark variant materialization', () => {
     const rewritten = absolutizeModuleNames(text, 'C:/preset dir')
     expect(rewritten).toContain(`name: ${pathToFileURL(join('C:/preset dir', 'persona.mjs')).href}`)
     expect(rewritten).toContain("name: '@scope/pkg'")
-    // Prose inside a block scalar is content, not a row.
     expect(rewritten).toContain('      name: ./not-a-module.mjs')
   })
 
   it('operator gets an inlined composition indented under the patch key', () => {
+    // Given a composition to embed under a `plugins:` key, When the operator
     // Given a composition to embed under a `plugins:` key, When the operator
     // inlines it, Then every content line carries the block's indentation.
     const inlined = inlineComposition('- id: a\n  name: ./a.mjs\n\n- id: b\n  name: ./b.mjs\n', scratchDir(), 10)
@@ -286,8 +257,8 @@ describe('benchmark task corpus and acceptance checks', () => {
 
   it('operator prices the shipped book in CNY and reads a route-keyed table', () => {
     // Given the shipped price book, When a run's usage is priced, Then the cost
-    // is the book's own currency and the route key resolves without a model-name
-    // fallback that would price an unrelated route.
+    // Given the shipped price book, When a run's usage is priced, Then the cost
+    // Given the shipped price book, When a run's usage is priced, Then the cost
     const book = JSON.parse(readFileSync(
       new URL('../tools/prices/deepseek-flash.json', import.meta.url),
       'utf8',
@@ -415,8 +386,8 @@ describe('benchmark live harness session evidence', () => {
 
   it('operator separates transport failures from the errors the model caused', () => {
     // Given a session whose workspace could not reach a host, When the run is
+    // Given a session whose workspace could not reach a host, When the run is
     // summarized, Then the network failure is not counted as a model mistake,
-    // because "looked and could not fetch" must not read as "guessed".
     const path = log([
       { type: 'tool/result', seq: 20, data: { error: { name: 'WebError', code: 'WEB_BLOCKED_URL' } } },
       { type: 'tool/result', seq: 21, data: { error: { name: 'ToolCallError', code: 'E_BAD' } } },
@@ -431,8 +402,8 @@ describe('benchmark live harness session evidence', () => {
 
   it('operator counts research calls and the inspections before the first write', () => {
     // Given a run that inspected twice, searched once, then wrote, When the run
-    // is summarized, Then the guardrail counts the inspections that preceded the
-    // first mutation rather than every call in the session.
+    // Given a run that inspected twice, searched once, then wrote, When the run
+    // Given a run that inspected twice, searched once, then wrote, When the run
     const path = log([
       { type: 'tool/call', seq: 20, data: { name: 'read' } },
       { type: 'tool/call', seq: 21, data: { name: 'glob' } },
@@ -449,7 +420,8 @@ describe('benchmark live harness session evidence', () => {
 
   it('operator counts every call as an inspection when the run never wrote', () => {
     // Given a session that only read, When it is summarized, Then the guardrail
-    // reports the whole call list instead of an undefined pre-write count.
+    // Given a session that only read, When it is summarized, Then the guardrail
+    // Given a session that only read, When it is summarized, Then the guardrail
     const path = log([
       { type: 'tool/call', seq: 20, data: { name: 'read' } },
       { type: 'tool/call', seq: 21, data: { name: 'grep' } },
@@ -470,7 +442,7 @@ describe('benchmark version capture', () => {
   it('operator ignores shell error text and takes the version line', () => {
     // Given a Windows shim whose quoting makes cmd.exe answer with its own error
     // text, When the output is parsed, Then that text is not recorded as the
-    // harness version.
+    // text, When the output is parsed, Then that text is not recorded as the
     const error = '\'"dsh" "--version"\' is not recognized as an internal or external command,'
     expect(versionLine(error)).toBeNull()
     expect(versionLine(error + '\n0.2.0-rc.2')).toBe('0.2.0-rc.2')

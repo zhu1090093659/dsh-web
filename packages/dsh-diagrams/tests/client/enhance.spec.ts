@@ -4,7 +4,6 @@ import { scopesForRecords, startEnhancement } from '../../src/client/enhance.ts'
 import type { MermaidRuntime } from '../../src/client/runtime.ts'
 import { DATA_CLAIMED, DATA_STATE, DIAGRAM_CLASS } from '../../src/core/contract.ts'
 
-/** One renderer-shaped fenced code block. */
 function codeBlock(language: string, source: string): HTMLDivElement {
   const block = document.createElement('div')
   block.className = 'md-code-block'
@@ -13,7 +12,6 @@ function codeBlock(language: string, source: string): HTMLDivElement {
   return block
 }
 
-/** A structural runtime double: records initializes, renders markup tagged with the render id. */
 function fakeRuntime(label = 'ok'): {
   runtime: MermaidRuntime
   initialize: ReturnType<typeof vi.fn>
@@ -208,8 +206,6 @@ describe('render cost control', () => {
       initialize: vi.fn(),
       render: vi.fn(async (id: string, source: string) => {
         if (renders.length === 1) {
-          // The second parse must only start once the first diagram is on screen;
-          // parsing both at once is what froze the page for hundreds of ms.
           const done = document.querySelectorAll(`.${DIAGRAM_CLASS}[data-diagram-state="done"]`)
           firstFinishedBeforeSecondParse = done.length === 1
         }

@@ -1,12 +1,3 @@
-/**
- * Analyze one or more DSH session JSONL exports and report the LiangShen
- * trajectory markers: first-turn surface, request-header catalog changes,
- * reasoning-block word markers (`we` / `let me` / `let's` / `I`), the first
- * reasoning line, and per-step drift points.
- *
- * Usage:
- *   node tools/analyze-session.mjs <session.jsonl> [more.jsonl ...]
- */
 
 import { createReadStream } from 'node:fs'
 import readline from 'node:readline'
@@ -18,18 +9,10 @@ const WORD = {
   i: /\bi\b/gi,
 }
 
-/** Count non-overlapping matches of one marker regex. */
 export function countWord(text, regex) {
   return [...String(text ?? '').matchAll(regex)].length
 }
 
-/**
- * Anchor classifier for trajectory reporting. A reasoning block counts as
- * minimal-like when it contains `we` and no `let me`; a block with any
- * `let me` is standard-like; everything else is ambiguous. The preset no
- * longer gates anything on this label — it is the measurement this analyzer
- * reports, so the anchored surface can be compared across runs.
- */
 export function classifyReasoning(text) {
   const trimmed = String(text ?? '').trim()
   const we = countWord(trimmed, WORD.we)
@@ -50,18 +33,8 @@ export function countMarkers(text) {
 }
 
 /**
- * Incremental session accumulator shared by the array and streaming paths so
- * both report exactly the same facts. It never retains parsed events or full
- * reasoning text: only the first session/header event, one-line header
- * summaries, per-step counters/first lines, marker totals, and the first
- * reasoning line plus its classification are kept.
- *
- * The durable session log does not always carry reasoning TEXT: a provider can
- * persist a signed reasoning block with its signature and an empty string, and
- * whether it does varies by provider and by response. A report therefore states
- * which of the two it measured (`reasoningText`: `present`, `absent`, or
- * `none` for a session with no reasoning block) instead of showing a counter of
- * zero that reads like a measured zero.
+ * Distinguish absent reasoning text from a measured zero; providers may persist
+ * signed blocks without their text.
  */
 function createSessionAccumulator() {
   return {
@@ -187,8 +160,6 @@ function finalizeSessionReport(acc, droppedLines) {
     },
     headers: acc.headers,
     reasoningBlocks: acc.reasoningBlocks,
-    // `absent` means the provider persisted signed blocks without their text, so
-    // every marker below is a floor of zero rather than a measured zero.
     reasoningText: acc.reasoningBlocks === 0
       ? 'none'
       : acc.reasoningTextBlocks > 0 ? 'present' : 'absent',
@@ -203,18 +174,12 @@ function finalizeSessionReport(acc, droppedLines) {
   }
 }
 
-/** Aggregate one session's model-visible trajectory facts from an event array. */
 export function analyzeSession(events) {
   const acc = createSessionAccumulator()
   for (const event of events) accumulateSessionEvent(acc, event)
   return finalizeSessionReport(acc, 0)
 }
 
-/**
- * Incrementally aggregate a JSONL line stream without materializing events.
- * Returns null when no line yielded a processable event, preserving the
- * historical empty/all-bad file behavior of the CLI.
- */
 async function analyzeSessionStream(lines) {
   const acc = createSessionAccumulator()
   let droppedLines = 0
@@ -231,7 +196,6 @@ async function analyzeSessionStream(lines) {
   return finalizeSessionReport(acc, droppedLines)
 }
 
-/** Stream one session JSONL file through the incremental accumulator. */
 export async function analyzeSessionFile(path) {
   const input = createReadStream(path)
   const lines = readline.createInterface({ input, crlfDelay: Infinity })

@@ -1,8 +1,6 @@
 /**
- * Host form dialog: create/edit one stored host entry. A fixed backdrop with
- * a centered card; Escape and backdrop clicks close it. Passwords and
- * passphrases are never pre-filled. The browser-only panel summary includes
- * the key path solely to match a managed key; passphrases resolve Host-side.
+ * Never prefill passwords, passphrases, or private keys. The browser receives
+ * only key metadata for managed-key matching; secret material resolves on the Host.
  */
 import { useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
@@ -10,16 +8,16 @@ import type { HostPayload, SshAuthKind, SshKeySummary, SshPanelHostSummary } fro
 import { errorMessage, tt } from './helpers.ts'
 import css from './panel.module.css'
 
-/** Host form dialog props. */
+
 export interface HostFormDialogProps {
   api: SshApi
-  /** The host being edited; null/undefined means create. */
+
   editing?: SshPanelHostSummary | null
   onClose: () => void
   onSaved: (host: SshPanelHostSummary) => void
 }
 
-/** The staged form values (all strings; parsed on save). */
+
 interface FormState {
   alias: string
   host: string
@@ -40,12 +38,12 @@ interface FormState {
   location: string
 }
 
-/** Split a comma-separated input into a trimmed, non-empty string list. */
+
 function splitList(text: string): string[] {
   return text.split(',').map(part => part.trim()).filter(part => part !== '')
 }
 
-/** Initial form state: the summary's public fields plus empty secrets. */
+
 function blankOf(editing: SshPanelHostSummary | null | undefined): FormState {
   return {
     alias: editing?.alias ?? '',
@@ -54,7 +52,7 @@ function blankOf(editing: SshPanelHostSummary | null | undefined): FormState {
     user: editing?.user ?? '',
     authKind: editing?.auth ?? 'key',
     keyPath: editing?.keyPath ?? '',
-    managedKeyId: '',
+    managedKeyId: editing?.managedKeyId ?? '',
     passphrase: '',
     password: '',
     agentPath: '',
@@ -68,7 +66,7 @@ function blankOf(editing: SshPanelHostSummary | null | undefined): FormState {
   }
 }
 
-/** The create/edit host modal. */
+
 export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialogProps) {
   const [form, setForm] = useState<FormState>(() => blankOf(editing))
   const [saving, setSaving] = useState(false)
@@ -77,7 +75,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
   const [keysError, setKeysError] = useState<string | null>(null)
   const keySelectionTouched = useRef(false)
 
-  // Escape closes the dialog.
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') onClose()
@@ -92,9 +90,10 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
       if (cancelled) return
       setKeys(list)
       setForm(previous => {
-        if (keySelectionTouched.current || previous.authKind !== 'key' || previous.managedKeyId !== '' || previous.keyPath === '') return previous
+        if (keySelectionTouched.current || previous.authKind !== 'key' || previous.managedKeyId !== '') return previous
+        if (previous.keyPath === '') return previous
         const match = list.find(key => key.path === previous.keyPath)
-        return match === undefined ? previous : { ...previous, managedKeyId: match.id, keyPath: match.path }
+        return match === undefined ? previous : { ...previous, managedKeyId: match.id, keyPath: match.path ?? previous.keyPath }
       })
     }, cause => {
       if (!cancelled) setKeysError(errorMessage(cause))
@@ -112,7 +111,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
     setForm(previous => ({
       ...previous,
       managedKeyId: selected?.id ?? '',
-      keyPath: selected?.path ?? previous.keyPath,
+      keyPath: selected?.path ?? '',
       passphrase: '',
     }))
   }
@@ -134,18 +133,12 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
       setError(tt('form.keyPathRequired'))
       return
     }
-    // A password-auth host needs a password on create; when editing, a blank
-    // secret field preserves the stored credential instead.
+    // A blank secret preserves the stored credential when editing; create still requires it.
     if (editing == null && form.authKind === 'password' && form.password === '') {
       setError(tt('form.passwordRequired'))
       return
     }
-    // Secrets are never echoed back by the API: when editing and the secret
-    // fields are left empty, the auth block is omitted so the stored
-    // authentication is preserved. The agent path is not a secret — an empty
-    // one is the documented "auto-detect" choice — so an agent form always
-    // submits its auth block; omitting it would make the PATCH a silent no-op
-    // that keeps the previous auth kind (#1910).
+    // Omit empty password/key secrets so PATCH preserves stored auth. Agent paths are not secrets, so always submit them to avoid a silent auth-kind no-op.
     const secretEmpty = form.authKind === 'password'
       ? form.password === ''
       : form.authKind === 'key'
@@ -165,15 +158,11 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
       auth,
       ...(form.authKind === 'key' && form.managedKeyId !== '' && (editing == null || keySelectionTouched.current) ? { managedKeyId: form.managedKeyId } : {}),
       proxyJump: splitList(form.proxyJump),
-      // Always sent (never omitted): an empty value is the explicit clear,
-      // because the API cannot express "remove this field" any other way.
+      // Always send the field: an empty value is the only explicit PATCH clear.
       proxyCommand: form.proxyCommand.trim(),
-      // Always sent (never omitted): the flag is a plain boolean, so saving the
-      // form can both enable and clear forwarding (omitting it would keep the
-      // stored value under PATCH semantics).
+      // Always send the boolean so saving can both enable and clear forwarding.
       forwardAgent: form.forwardAgent,
-      // Always sent (never omitted): an empty string is the explicit PATCH
-      // clear, matching store.ts semantics.
+      // Always send the field: an empty string is the explicit PATCH clear.
       description: form.description.trim(),
       environment: form.environment.trim(),
       tags: splitList(form.tags),
@@ -247,7 +236,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
                 onChange={event => { chooseManagedKey(event.target.value) }}
               >
                 <option value="">{tt('form.key.custom')}</option>
-                {(keys ?? []).map(key => <option key={key.id} value={key.id}>{key.name} — {key.path}</option>)}
+                {(keys ?? []).map(key => <option key={key.id} value={key.id}>{key.name} — {key.source === 'path' ? key.path : tt('keys.imported')}</option>)}
               </select>
               <span className={css.hint}>
                 {keysError !== null

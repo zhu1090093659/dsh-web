@@ -1,7 +1,5 @@
 /**
- * Every value this provider sends to a remote host becomes one quoted shell
- * word. These specs expand the quoted word with a real sh, so a value the
- * remote shell would have executed fails here instead of on somebody's server.
+ * Real sh expansion makes an executable value fail in the suite instead of on a remote host.
  */
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
@@ -16,7 +14,6 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/** Echo one quoted word through the system shell and return what it expanded to. */
 function echoThroughSh(value: string): string {
   return execFileSync('sh', ['-c', "printf '%s' " + shellQuote(value)], { encoding: 'utf8' })
 }

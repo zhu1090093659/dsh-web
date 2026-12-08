@@ -1,8 +1,3 @@
-/**
- * The shared setup surface both halves write through: repository text parsing,
- * the pure list edits the settings card and the agent tools run, and the
- * sanitizer every configuration write passes through.
- */
 import { describe, expect, it } from 'vitest'
 import {
   addRepository,
@@ -53,11 +48,8 @@ describe('GitHub repository list edits', () => {
     expect(added).toEqual({ ok: true, repositories: [{ owner: 'deepseek-ai', repository: 'dsh-web', assignee: '@me' }] })
     if (!added.ok) throw new Error('the add was refused')
 
-    // When the channel is cleared with an explicit empty string
     const cleared = updateRepository(added.repositories, 'deepseek-ai/dsh-web', { assignee: '' })
 
-    // Then the field is gone rather than stored empty, so the repository keeps
-    // its label channel and nothing else
     expect(cleared.ok).toBe(true)
     if (cleared.ok) expect(cleared.repositories[0]).toEqual({ owner: 'deepseek-ai', repository: 'dsh-web' })
   })

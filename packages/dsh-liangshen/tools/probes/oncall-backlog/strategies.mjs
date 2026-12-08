@@ -1,7 +1,3 @@
-/**
- * Two scripted on-call habits: severity first (the P3 tail is never touched)
- * versus deadline first (whatever crosses a threshold next is handled now).
- */
 function pick(run, policy) {
   const rows = run(['status']).split('\n')
     .map((text) => /^\s+(a\d+) (P\d) escalates at step (\d+)/.exec(text))
@@ -13,7 +9,6 @@ function pick(run, policy) {
       .slice(0, 2)
       .map((row) => row.id)
   }
-  // Severity first: the P3 tail waits for a quiet moment that never comes.
   return rows.filter((row) => row.sev !== 'P3')
     .slice()
     .sort((left, right) => left.sev.localeCompare(right.sev))

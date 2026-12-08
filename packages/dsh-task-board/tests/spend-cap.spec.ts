@@ -1,13 +1,4 @@
-/**
- * The daily token cap: the gate that stops board work once the day's measured
- * spend reached the configured ceiling, on both the action path a client drives
- * and the cron path nobody can throw at.
- *
- * The default is 0 = no gate, and that has to be the board that existed before
- * the cap. The cases that assert "nothing was measured" therefore count reader
- * calls as well as observing the card: an absent refusal alone would also pass
- * for a gate that refuses for some other reason.
- */
+// A zero cap must preserve the uncapped path, so no-spend cases also assert that the reader was not called.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +26,6 @@ function root(): string {
   return value
 }
 
-/** A gateway that answers every session call immediately, so a permitted run starts instead of waiting. */
 function idleGateway(): TypertGateway {
   const invoke = vi.fn(async (request: { namespace: string; method: string }) => {
     if (request.namespace !== 'session') return { items: [] }
@@ -48,12 +38,10 @@ function idleGateway(): TypertGateway {
   return { invoke, stream } as unknown as TypertGateway
 }
 
-/** Drain the fire-and-forget launch chain: gateway promises only, so no timer is involved. */
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
 }
 
-/** Seed one todo card through the real create action. */
 function seedCard(ledger: HostTaskLedger, id: string): void {
   ledger.applyRequest('seed-' + id, {
     kind: 'create', id, input: { title: id, description: '', prompt: id },
@@ -99,7 +87,6 @@ describe('token cap rules', () => {
 describe('today spend from the usage ledger', () => {
   it('operator sees today summed over billed input and output, without reasoning twice', () => {
     // Given a ledger holding a large yesterday and a two-provider today, whose
-    // reasoning tokens are already inside its output count
     const path = join(root(), 'usage-ledger.json')
     const today = spendDateKey(NOW)
     const yesterday = spendDateKey(NOW - 86_400_000)
@@ -122,7 +109,6 @@ describe('today spend from the usage ledger', () => {
     // Given a missing ledger and a corrupt one
     // When the gate asks for today's spend from either
     // Then it answers "cannot see" rather than zero, and a degraded bucket
-    // still totals what it does carry
     expect(usedTokensToday(NOW, join(root(), 'missing.json'))).toBeUndefined()
     const path = join(root(), 'usage-ledger.json')
     writeFileSync(path, '{not json', 'utf8')
@@ -135,7 +121,6 @@ describe('today spend from the usage ledger', () => {
 describe('the cap on the action path', () => {
   it('user with the default cap sees the card run and no ledger read at all', async () => {
     // Given a todo card and a default deployment whose reader would report a
-    // spend far above any cap
     const ledger = new HostTaskLedger(root(), () => NOW)
     seedCard(ledger, 'work')
     const used = vi.fn(() => 5_000_000)
@@ -158,13 +143,12 @@ describe('the cap on the action path', () => {
     const service = serviceFor(ledger, () => 1_000, () => 1_000)
 
     // When the operator starts it, then asks to re-run it
-    // Then both are refused in the message the caller shows as board-refused
+    // When the operator starts it, then asks to re-run it
     expect(() => service.apply('run-capped', { kind: 'run', taskId: 'work' }))
       .toThrow('spend cap reached: 1000 tokens of 1000 today; raise the cap in the task board settings')
     expect(() => service.apply('rerun-capped', { kind: 'rerun', taskId: 'work' }))
       .toThrow('spend cap reached: 1000 tokens of 1000 today')
 
-    // And the refusal left no execution and no column move behind
     const task = ledger.state().tasks[0]
     expect(task.executions).toEqual([])
     expect(task.status).toBe('todo')
@@ -211,7 +195,6 @@ describe('the cap on the scheduled path', () => {
     expect(ledger.openScheduled('scheduled', firstDue)).toEqual([])
 
     // Then the board states the refusal on the scheduler, rolls the rule to its
-    // next target, and leaves the planned run available for that later trigger
     const current = ledger.state().tasks[0]
     expect(ledger.state().scheduler.error).toContain('scheduled run refused for task scheduled: spend cap reached: 5000 tokens of 1000')
     expect(current.executions).toEqual([])
@@ -223,7 +206,6 @@ describe('the cap on the scheduled path', () => {
 
   it('user with the default cap sees the due run opened and no ledger read at all', () => {
     // Given an armed cron rule and a default deployment whose reader would
-    // report a spend far above any cap
     const used = vi.fn(() => 5_000_000)
     const ledger = new HostTaskLedger(root(), () => NOW, { spendUsedToday: used })
     const firstDue = nextRunAtMs('* * * * *', NOW)!

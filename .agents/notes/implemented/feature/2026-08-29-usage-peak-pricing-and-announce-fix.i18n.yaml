@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-08-29-usage-peak-pricing-and-announce-fix.md: 56f5efc10ead3bfc3d0d4c1b84cfb279c95abb88
-2026-08-29-usage-peak-pricing-and-announce-fix.zh.md: 8a0822008cbd43abe2f93ec263c8eb4e725ffc3e

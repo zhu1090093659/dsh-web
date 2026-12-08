@@ -5,16 +5,14 @@ export default defineConfig({
   resolve: {
     alias: DSH_DYNAMIC_CLIENT_ALIASES,
   },
-  // npm SDK packages reference sourcemaps that are not published (files
-  // exclude *.map); do not attempt to load them during transform.
+  // Published SDK sourcemaps are absent, so do not load them during transform.
   server: {
     sourcemapIgnoreList: () => true,
   },
   test: {
     include: ['tests/**/*.{spec,test}.{ts,tsx}'],
     pool: 'forks',
-    // @deepseek-ai SDK packages ship browser bundles (CSS imports included);
-    // keep them vite-transformed instead of node-externalized.
+    // SDK browser bundles include CSS and must stay vite-transformed.
     server: {
       deps: {
         inline: [/@deepseek-ai\//],

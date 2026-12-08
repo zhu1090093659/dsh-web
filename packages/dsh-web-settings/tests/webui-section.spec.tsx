@@ -1,10 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The Web Plugins TAB contract: the strip above already names the page, so it
- * opens on two labelled groups — General with the telemetry row, Plugins with
- * every family plugin card rendered through the child slot (no disclosure fold).
- */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
@@ -14,10 +9,6 @@ import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-/**
- * English translate stub (same shape the sibling settings-card tests use).
- * Reads from the published dictionary and falls back to the key.
- */
 const t = (key: string): string => (en as Record<string, string>)[key] ?? key
 
 describe('WebUIPluginsSection', () => {

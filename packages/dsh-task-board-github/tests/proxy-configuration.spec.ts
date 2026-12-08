@@ -1,12 +1,3 @@
-/**
- * Proxy configuration: the three modes, the system proxy probe, and how the two
- * combine.
- *
- * Every case drives the real resolver. The command runner and the clock are
- * injected, so a case reads a fixed registry or `scutil` transcript and never
- * spawns a process or waits for a real cache to expire — which is also what
- * keeps the assertions about THIS machine out of the suite.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   detectSystemProxy,
@@ -21,7 +12,6 @@ import {
 
 afterEach(() => { resetSystemProxyCache() })
 
-/** `reg query` output for the Internet Settings key, as Windows prints it. */
 function registryOutput(proxyEnable: string, proxyServer?: string): string {
   const lines = [
     'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings',
@@ -31,7 +21,6 @@ function registryOutput(proxyEnable: string, proxyServer?: string): string {
   return lines.join('\r\n') + '\r\n'
 }
 
-/** `scutil --proxy` output, as macOS prints it. */
 const SCUTIL_HTTPS = [
   '<dictionary> {',
   '  ExceptionsList : <array> {',
@@ -152,7 +141,6 @@ describe('proxy configuration resolution', () => {
     })
 
     // Then: no proxy is dialled, no exception escapes, and the reason names the
-    // scheme that is unsupported
     expect(resolved.url).toBeUndefined()
     expect(resolved.reason).toContain('socks5')
     expect(resolved.reason).toContain('http and https')
@@ -214,7 +202,6 @@ describe('system proxy detection', () => {
     // Given: a transcript whose only usable entry is socks
     // When: it is parsed
     // Then: it is reported with the socks scheme, so the resolver can name the
-    // unsupported scheme instead of silently going direct
     expect(parseWindowsSystemProxy(registryOutput('0x1', 'socks=127.0.0.1:1080'))).toBe('socks5://127.0.0.1:1080')
   })
 
@@ -259,7 +246,6 @@ describe('system proxy detection', () => {
     const third = detectSystemProxy(options)
 
     // Then: the cached value is reused inside the lifetime, and only the third
-    // call probes again
     expect([first, second, third]).toEqual(['127.0.0.1:7890', '127.0.0.1:7890', '127.0.0.1:7890'])
     expect(probes).toBe(2)
   })
@@ -274,7 +260,6 @@ describe('system proxy detection', () => {
     expect(() => { outcome = detectSystemProxy({ platform: 'win32', run: failing, now: () => 1_000 }) }).not.toThrow()
 
     // Then: the probe really ran, and the failure reads as "none" instead of
-    // escaping into the request path
     expect(probes).toBe(1)
     expect(outcome).toBeUndefined()
   })

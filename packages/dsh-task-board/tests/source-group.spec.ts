@@ -77,7 +77,6 @@ describe('board source groups', () => {
     expect(values.has(SOURCE_GROUP_FOLDS_KEY)).toBe(true)
     expect(readSourceGroupFolds(storage)).toEqual({ 'done:fake:alpha/repo': false })
 
-    // And malformed shapes never become preferences
     values.set(SOURCE_GROUP_FOLDS_KEY, JSON.stringify(['done:local']))
     expect(readSourceGroupFolds(storage)).toEqual({})
     values.set(SOURCE_GROUP_FOLDS_KEY, '{broken')

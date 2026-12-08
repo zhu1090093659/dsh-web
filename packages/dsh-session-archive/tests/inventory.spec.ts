@@ -146,7 +146,6 @@ describe('buildInventory', () => {
       archivedSessionIds: ['session-oldarchived', 'session-barefoot'],
       dirs: ['session-oldarchived', 'session-olderver'],
     })
-    // Index covers neither enrichable session; only the per-session files do.
     writeProjcache(host.home, { 'session-unrelated': { title: 'index only' } })
     writeProjcacheSessionFile(host.home, 'session-oldarchived', { title: '早安', createdAt: 1788049691263, cwd: '/Users/demo' })
     writeProjcacheSessionFile(host.home, 'session-olderver', { title: '晚安全' })
@@ -161,12 +160,10 @@ describe('buildInventory', () => {
     expect(old?.issues).toContain('unreadable')
     const older = built.rows.find((row) => row.id === 'session-olderver')
     expect(older?.title).toBe('晚安全')
-    // A session with neither dir, feed row, nor file stays a flagged ghost row.
     const barefoot = built.rows.find((row) => row.id === 'session-barefoot')
     expect(barefoot?.issues).toContain('no-data')
     expect(barefoot?.issues).toContain('no-title')
 
-    // Cache hit: removing the files between passes keeps the facts.
     rmSync(join(host.home, 'storages', 'session_projcache', 'sessions'), { recursive: true, force: true })
     const again = await buildInventory(sources, AbortSignal.timeout(5000))
     expect(again.rows.find((row) => row.id === 'session-olderver')?.title).toBe('晚安全')
@@ -230,7 +227,6 @@ describe('buildInventory', () => {
       ],
       archivedSessionIds: [bareArchived],
     })
-    // Legacy ledger keys use the native (bare) spelling.
     host.ledger.entries[bareArchived] = { archivedAt: 1234, source: 'manual' }
     const built = await buildInventory(host.sources(), AbortSignal.timeout(5000))
     const ids = built.rows.map((row) => row.id)
@@ -243,8 +239,6 @@ describe('buildInventory', () => {
     expect(child?.parentId).toBe(`session-${bare}`)
     expect(parent?.childIds).toContain('session-child-bare')
 
-    // A bare archive-set entry marks the canonical row archived, and a legacy
-    // bare ledger key still yields the archive time.
     const arch = built.rows.find((row) => row.id === `session-${bareArchived}`)
     expect(arch?.archived).toBe(true)
     expect(arch?.archivedAt).toBe(1234)
@@ -287,7 +281,6 @@ describe('archivedAtSource', () => {
     expect(byId.get('session-manual')?.archivedAtSource).toBe('manual')
     expect(byId.get('session-auto')?.archivedAtSource).toBe('auto')
     expect(byId.get('session-observed')?.archivedAtSource).toBe('observed')
-    // And the backfilled rows still surface their time, so the marker has a time to qualify
     expect(byId.get('session-observed')?.archivedAt).toBe(300)
   })
 
@@ -344,7 +337,6 @@ describe('archivedAtSource', () => {
     // Then each row reports exactly the host fact that covers it
     expect(byId.get('session-attached')?.hostProtectedReason).toBe('attached')
     expect(byId.get('session-inflight')?.hostProtectedReason).toBe('in-flight')
-    // And an unprotected row carries no such field at all
     expect(byId.get('session-idle') && 'hostProtectedReason' in byId.get('session-idle')!).toBe(false)
   })
 

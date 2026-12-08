@@ -11,7 +11,6 @@ import { FakeBoard } from './support/doubles.ts'
 
 const CALL: BoardCall = { connectionId: 'c1' }
 
-/** The three handlers over one board accessor. */
 function methodsOf(board: () => FakeBoard | undefined) {
   return createBoardMethods({ board })
 }

@@ -20,12 +20,10 @@ import {
 import { APNS_ENV, apnsConfigFromEnv, apnsRequestSpec, es256Jwt } from '../src/host/apns.ts'
 import { ControllableStream, answerOf, makeConnection, makeHub, requestFrame, settle, type ConnectionHarness } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** A recording sender: what the notifier actually asked to deliver, in order. */
 interface Recorder {
   readonly sent: { readonly target: PushAddress; readonly notification: PushNotification }[]
   readonly sender: { send(target: PushAddress, notification: PushNotification): Promise<PushSendResult> }
@@ -44,10 +42,8 @@ function recorder(): Recorder {
   }
 }
 
-/** The one device a notification in these suites is addressed to. */
 const PHONE: PushAddress = { deviceToken: 'aabbccdd', environment: 'sandbox', bundle: 'dev.dsh.Whale' }
 
-/** A notifier over one fixed address list and a clock the suite owns. */
 function notifierAt(sender: Recorder['sender'] | undefined, clock: { now: number }): PushNotifier {
   return new PushNotifier({
     targets: () => [PHONE],
@@ -57,16 +53,8 @@ function notifierAt(sender: Recorder['sender'] | undefined, clock: { now: number
   })
 }
 
-/**
- * The host's own answerer with the panel open and nobody having clicked it.
- *
- * Both surfaces hold the same question now and the first answer settles it, so a
- * card a human has not touched is the state that leaves the phone's the one that
- * decides.
- */
 const panelWaiting = (): Promise<never> => new Promise<never>(() => {})
 
-/** A registration as a phone would send it. */
 const REGISTRATION: PushRegistration = {
   deviceToken: 'aabbccdd',
   environment: 'sandbox',
@@ -79,7 +67,6 @@ async function rosterFile(): Promise<string> {
   return join(directory, 'remote-bridge', 'devices.json')
 }
 
-/** One roster row in the shape every probe entry of a real table has. */
 function legacyRow(index: number): Record<string, unknown> {
   return {
     deviceId: `dev_probe${index}`,
@@ -91,23 +78,19 @@ function legacyRow(index: number): Record<string, unknown> {
   }
 }
 
-/** The one row a harness connection is paired as ({@link makeConnection}'s own id). */
 function harnessRow(): Record<string, unknown> {
   return { ...legacyRow(0), deviceId: 'dev_harness' }
 }
 
-/** Write one roster file, creating the directory it lives in. */
 async function writeRoster(file: string, body: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(body), 'utf8')
 }
 
-/** Declare one capability on a connection. */
 async function declare(harness: ConnectionHarness, capability: string = CAP_PUSH, id = 1): Promise<void> {
   await harness.connection.handleText(requestFrame(id, 'hello', { proto: 1, cap: [capability] }))
 }
 
-/** Open one session's follow stream and hand it back for the suite to push into. */
 async function follow(harness: ConnectionHarness, sessionId = 's-1'): Promise<ControllableStream> {
   const stream = new ControllableStream()
   harness.gateway.follow = call => stream.attach(call.signal).iterable()
@@ -127,7 +110,6 @@ describe('push channel: the provider token and the delivery request', () => {
     const [header, claims, signature] = jwt.split('.') as [string, string, string]
     expect(JSON.parse(Buffer.from(header, 'base64url').toString('utf8'))).toEqual({ alg: 'ES256', kid: 'ABC123DEFG' })
     expect(JSON.parse(Buffer.from(claims, 'base64url').toString('utf8'))).toEqual({ iss: 'TEAM123456', iat: 1_700_000_000 })
-    // And the signature verifies over the signing input with the matching public key
     const verified = cryptoVerify(
       'sha256',
       Buffer.from(`${header}.${claims}`, 'utf8'),
@@ -146,7 +128,6 @@ describe('push channel: the provider token and the delivery request', () => {
     expect(production.authority).toBe('api.push.apple.com')
     expect(sandbox.authority).toBe('api.sandbox.push.apple.com')
     expect(production.path).toBe('/3/device/aabbccdd')
-    // And the topic is the client's own bundle id, the type is alert, the token is a bearer
     expect(production.headers['apns-topic']).toBe('dev.dsh.Whale')
     expect(production.headers['apns-push-type']).toBe('alert')
     expect(production.headers.authorization).toBe('bearer jwt')
@@ -181,16 +162,13 @@ describe('push channel: the device table', () => {
     // Then every row is still a paired device and none of them asks for a notification
     expect(roster.devices()).toHaveLength(179)
     expect(roster.pushTargets()).toEqual([])
-    // When one device registers
     const registered = await roster.registerPush('dev_probe7', REGISTRATION)
-    // Then the write lands on that row alone
     expect(registered).toBe(true)
     const written = JSON.parse(await readFile(file, 'utf8')) as { version: number; devices: Record<string, unknown>[] }
     expect(written.version).toBe(ROSTER_VERSION)
     expect(written.devices).toHaveLength(179)
     expect(written.devices[7]?.push).toMatchObject({ deviceToken: 'aabbccdd', environment: 'sandbox' })
     expect(written.devices[8]?.push).toBeUndefined()
-    // And a fresh process reads the registration back with every other row intact
     const reloaded = new DeviceRoster({ file })
     await reloaded.load()
     expect(reloaded.devices()).toHaveLength(179)
@@ -209,7 +187,6 @@ describe('push channel: the device table', () => {
     // Then the device is still paired, it is simply not a notification target
     expect(roster.devices()).toHaveLength(1)
     expect(roster.pushTargets()).toEqual([])
-    // And the file was not quarantined away: one unreadable token must not un-pair a phone
     const entries = await readdir(dirname(file))
     expect(entries).toEqual(['devices.json'])
     expect(logs.some(line => line.includes('unreadable push block'))).toBe(true)
@@ -229,13 +206,11 @@ describe('push channel: the device table', () => {
     const targets = roster.pushTargets()
     expect(targets).toHaveLength(1)
     expect(targets[0]?.push.deviceToken).toBe('ffee0011')
-    // And an unknown device is refused rather than added
     expect(await roster.registerPush('dev_nobody', REGISTRATION)).toBe(false)
   })
 
   it('operator opens a table holding one phone twice and one token twice and it is compacted on load', async () => {
     // Given a hand-written table holding one phone twice, one APNs token on two
-    // rows of a phone whose key was regenerated, and a row that is nobody's twin
     const file = await rosterFile()
     const old = { ...legacyRow(1), deviceId: 'dev_old', fingerprint: 'fp-phone', lastSeenAt: 1_700_000_000_100, push: { ...REGISTRATION, registeredAt: 1_700_000_000_100 } }
     const fresh = { ...legacyRow(2), deviceId: 'dev_fresh', fingerprint: 'fp-phone', lastSeenAt: 1_700_000_000_900 }
@@ -247,15 +222,11 @@ describe('push channel: the device table', () => {
     const roster = new DeviceRoster({ file, log: message => { logs.push(message) } })
     await roster.load()
     // Then one row per phone survives — the most recently seen one — and the
-    // rows nothing shared are untouched
     expect(roster.devices().map(row => row.deviceId).sort()).toEqual(['dev_fresh', 'dev_latest', 'dev_probe5', 'dev_rotated'])
     expect(roster.devices().filter(row => row.fingerprint === 'fp-phone')).toHaveLength(1)
-    // And the token sits on the newest registration only, on the row that survived
     expect(roster.pushTargets().map(target => [target.deviceId, target.push.deviceToken]).sort())
       .toEqual([['dev_fresh', REGISTRATION.deviceToken], ['dev_latest', 'eeff0011']])
-    // And a row that lost its registration keeps its identity
     expect(roster.devices().find(row => row.deviceId === 'dev_rotated')?.push).toBeUndefined()
-    // Then the file itself was rewritten compacted, still in the current schema
     const written = JSON.parse(await readFile(file, 'utf8')) as {
       version: number
       devices: { deviceId: string; push?: { deviceToken: string; registeredAt: number } }[]
@@ -264,9 +235,7 @@ describe('push channel: the device table', () => {
     expect(written.devices.map(row => row.deviceId).sort()).toEqual(['dev_fresh', 'dev_latest', 'dev_probe5', 'dev_rotated'])
     expect(written.devices.filter(row => row.push !== undefined).map(row => row.deviceId).sort()).toEqual(['dev_fresh', 'dev_latest'])
     expect(written.devices.find(row => row.deviceId === 'dev_fresh')?.push?.registeredAt).toBe(1_700_000_000_100)
-    // And the pass is reported once, because it changed something
     expect(logs.filter(line => line.includes('compacted 1 duplicate row(s), retired 1 stale registration(s)'))).toHaveLength(1)
-    // When the compacted file is loaded again, nothing further is retired
     logs.length = 0
     const again = new DeviceRoster({ file, log: message => { logs.push(message) } })
     await again.load()
@@ -293,7 +262,6 @@ describe('push channel: push.register on the wire', () => {
     }))
     // Then the answer is exactly an acknowledgement — no echo, no "ready" flag
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { ok: true } })
-    // And the registration is on the device's own row
     const written = JSON.parse(await readFile(file, 'utf8')) as { devices: { push?: Record<string, unknown> }[] }
     expect(written.devices[0]?.push).toMatchObject({
       deviceToken: 'aabbccdd',
@@ -335,7 +303,6 @@ describe('push channel: push.register on the wire', () => {
       // Then each is refused as invalid arguments
       expect(answerOf(harness, 10 + index).e?.code).toBe('invalid-args')
     }
-    // And the roster was not touched
     const written = JSON.parse(await readFile(file, 'utf8')) as { devices: { push?: unknown }[] }
     expect(written.devices[0]?.push).toBeUndefined()
   })
@@ -371,15 +338,12 @@ describe('push channel: what is sent and when', () => {
       st: 'turn-end',
       url: 'whale://session/s-1',
     })
-    // When a later turn fails
     clock.now += PUSH_DEDUPE_MS + 1
     stream.push(record('turn/end', 20, 301, { turn: 2, reason: { kind: 'error' } }))
     await settle()
-    // Then the second notification is the abnormal one, and it carries no reason text
     expect(sink.sent).toHaveLength(2)
     expect(sink.sent[1]?.notification.st).toBe('turn-error')
     expect(sink.sent[1]?.notification.aps.alert.body).toBe('回合异常结束')
-    // And the state is the only thing that names the failure: no reason text rides along
     expect(Object.keys(sink.sent[1]?.notification ?? {}).sort()).toEqual(['aps', 's', 'st', 'url'])
   })
 
@@ -402,19 +366,16 @@ describe('push channel: what is sent and when', () => {
     // Then the token was delivered to once, at the first row holding it
     expect(sink.sent).toHaveLength(1)
     expect(sink.sent[0]?.target).toBe(PHONE)
-    // And the payload is that one event's
     expect(sink.sent[0]?.notification).toEqual({
       aps: { alert: { title: '重构推送通道', body: '回合结束' }, sound: 'default' },
       s: 's-1',
       st: 'turn-end',
       url: 'whale://session/s-1',
     })
-    // When a second phone with a token of its own is registered
     clock.now += PUSH_DEDUPE_MS + 1
     addresses.push(other)
     push.notify('turn-end', 's-1')
     await settle()
-    // Then each distinct token was delivered to once, so convergence is per token
     expect(sink.sent.map(entry => entry.target.deviceToken)).toEqual([PHONE.deviceToken, PHONE.deviceToken, other.deviceToken])
   })
 
@@ -429,11 +390,9 @@ describe('push channel: what is sent and when', () => {
     await settle()
     // Then one notification was sent
     expect(sink.sent).toHaveLength(1)
-    // When the window passes
     clock.now += PUSH_DEDUPE_MS + 1
     push.notify('turn-end', 's-1')
     await settle()
-    // Then the same event is announced again
     expect(sink.sent).toHaveLength(2)
   })
 
@@ -450,11 +409,9 @@ describe('push channel: what is sent and when', () => {
     await settle()
     // Then it is suppressed by the per-session interval
     expect(sink.sent).toHaveLength(1)
-    // When the interval passes
     clock.now += PUSH_SESSION_INTERVAL_MS + 1
     push.notify('approval', 's-1')
     await settle()
-    // Then it goes out
     expect(sink.sent.map(entry => entry.notification.st)).toEqual(['turn-end', 'approval'])
   })
 
@@ -479,7 +436,6 @@ describe('push channel: what is sent and when', () => {
     // When an event is announced
     push.notify('turn-end', 's-1')
     await settle()
-    // Then nothing happened at all, and no clock was even read
     clock.now = 2_000
     expect(push.enabled).toBe(false)
   })
@@ -518,15 +474,12 @@ describe('push channel: the payload carries no session content', () => {
     // Then the notification exists
     expect(sink.sent).toHaveLength(1)
     const notification = sink.sent[0]?.notification as PushNotification
-    // And it carries exactly the four keys the protocol allows, no more
     expect(Object.keys(notification).sort()).toEqual(['aps', 's', 'st', 'url'])
     expect(Object.keys(notification.aps.alert).sort()).toEqual(['body', 'title'])
-    // And not one word of the approval itself crossed: no reason, no tool name, no text
     const wire = JSON.stringify(notification)
     expect(wire).not.toContain('删除构建目录')
     expect(wire).not.toContain('Remove the build directory')
     expect(wire).not.toContain('bash')
-    // And the state is the fixed one this event carries
     expect(notification.aps.alert.body).toBe('有待确认的审批')
     expect(notification.st).toBe('approval')
   })
@@ -554,7 +507,6 @@ describe('push channel: the payload carries no session content', () => {
     // Then one notification says something is waiting
     expect(sink.sent).toHaveLength(1)
     const wire = JSON.stringify(sink.sent[0]?.notification)
-    // And the question text is not part of it
     expect(wire).not.toContain('Which deck should ship?')
     expect(wire).not.toContain('Pick exactly one.')
     expect(sink.sent[0]?.notification.st).toBe('question')
@@ -573,7 +525,6 @@ describe('push channel: the payload carries no session content', () => {
       st: 'turn-end',
       url: 'whale://session/session-abc',
     })
-    // And a session with no name falls back to the fixed status line rather than to an empty string
     expect(buildPushNotification('approval', 'x').aps.alert.title).toBe('有待确认的审批')
   })
 
@@ -594,9 +545,7 @@ describe('push channel: the payload carries no session content', () => {
       st: 'approval',
       url: 'whale://session/session-abc',
     })
-    // And the category rides inside aps, so the top-level key set is untouched
     expect(Object.keys(approval).sort()).toEqual(['aps', 's', 'st', 'url', 'w'])
-    // And every other event leaves the key out entirely — absent, never empty
     for (const event of ['turn-end', 'turn-error', 'question'] as const) {
       expect('category' in buildPushNotification(event, 'session-abc').aps).toBe(false)
     }
@@ -606,7 +555,6 @@ describe('push channel: the payload carries no session content', () => {
     // Given the reasons a host reports
     // When each is turned into the event this channel names
     // Then only the normal one is a normal end, and every other value — including
-    // the unknown an unreadable reason reports — is an abnormal one
     expect(pushEventOfTurnEnd('completed')).toBe('turn-end')
     expect(pushEventOfTurnEnd('error')).toBe('turn-error')
     expect(pushEventOfTurnEnd('interrupted')).toBe('turn-error')
@@ -626,7 +574,6 @@ describe('push channel: the panel on the wire is the delivery', () => {
 
   it('operator is not notified while a browser client that can answer is open', async () => {
     // Given a hub whose bridge can deliver and whose browser panel is open in front
-    // of the operator
     const clock = { now: 1_000 }
     const sink = recorder()
     const push = notifierAt(sink.sender, clock)
@@ -641,7 +588,6 @@ describe('push channel: the panel on the wire is the delivery', () => {
     await settle()
     // Then the panel is the delivery and not one notification was sent
     expect(sink.sent).toEqual([])
-    // And when that panel goes away, the alert takes over again
     harness.gateway.liveClient = false
     void harness.hub.question({
       agent: { id: 's-3' },

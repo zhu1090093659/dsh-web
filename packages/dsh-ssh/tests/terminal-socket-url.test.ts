@@ -1,22 +1,3 @@
-/**
- * Issue #1744: the terminal tab of the official DSH Desktop client always
- * failed while every HTTP surface of the same panel worked.
- *
- * The desktop shell serves its Web GUI from `dsh-app://app/`. Its protocol
- * handler forwards HTTP requests to the local Host, but a custom scheme cannot
- * carry a WebSocket upgrade, so the client deriving `ws://app/...` from
- * `location.host` could never connect. A first pass refused the socket on every
- * application scheme and told the user to use a browser; the fix is better
- * than that, because the shell already publishes the answer.
- *
- * The official transport hook (`__DSH_TRANSPORT__.streamBaseUrl`, written by
- * the shell before any boot entry runs) carries the loopback authority of the
- * Host it owns and already forwards every other request to. The resolver dials
- * the terminal there on an application-delivered page, and keeps the page's own
- * origin on a web page. The host-side fence is unchanged: the socket still
- * arrives over loopback and the shell still attaches its credential to the
- * handshake, so this moves the dial and widens no trust boundary.
- */
 import { describe, expect, it } from 'vitest'
 import { terminalSocketUrl } from '../src/client/api.ts'
 
@@ -57,7 +38,6 @@ describe('terminal socket URL per page transport (issue #1744)', () => {
     // Given an application-delivered page whose shell never published a base
     // When the terminal URL is built
     // Then there is nothing to dial, and the caller reports the actionable reason
-    // instead of opening a socket that can only fail
     expect(terminalSocketUrl({ protocol: 'dsh-app:', host: 'app' }, '?alias=a')).toBeUndefined()
   })
 
@@ -81,10 +61,8 @@ describe('terminal socket URL per page transport (issue #1744)', () => {
 
   it('operator keeps a web page on its own origin even when it carries a transport hook', () => {
     // Given a web page that somehow carries a published base (the remote channel
-    // grants ownsHost to a paired LAN page, which stays fenced behind pairing)
     // When the terminal URL is built
     // Then the socket stays on the page's own origin, so gated traffic is never
-    // rerouted onto a host the page is not entitled to reach
     expect(terminalSocketUrl({ protocol: 'http:', host: '192.168.1.20:3080' }, '?alias=a', 'http://127.0.0.1:3080'))
       .toBe('ws://192.168.1.20:3080/api/dsh-ssh/terminal?alias=a')
   })

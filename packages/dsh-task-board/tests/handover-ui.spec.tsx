@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Handover UI smoke (issue #5): the task detail shows the handover bundle
- * section, the pending-confirmation banner with a confirm button, and the
- * confirmed stamp after confirmation.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -90,8 +85,7 @@ describe('handover UI (issue #5)', () => {
   })
 
   it('renders duplicate references without a React key collision', () => {
-    // #1492: references are free text from the freeze block, so the same string
-    // can repeat; each row needs its own key instead of reusing the reference.
+    // Free-text references may repeat, so each rendered row needs its own key.
     const errors: string[] = []
     const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(String(args[0])) })
     try {

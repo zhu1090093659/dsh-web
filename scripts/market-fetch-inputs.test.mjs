@@ -79,7 +79,6 @@ function fixtureLockObject(inputs) {
 }
 
 const GOOD = { skins: { submodule: SUBMODULE, path: 'skins', target: 'skins' } }
-/** A resolved pin, the shape resolveSources produces for one input. */
 const SOURCE = { sha: SHA, expected: SHA, repo: 'zhu1090093659/dsh-skins', worktree: null }
 
 test('loadLockfile accepts a well-formed lockfile', () => {
@@ -235,7 +234,6 @@ test('planInputs reports missing, stale and ok against the cache stamp', () => {
     const sources = { skins: SOURCE }
     assert.equal(planInputs(lock, cache, { sources })[0].state, 'missing')
 
-    // A stamp for a different commit with content on disk is stale, not ok.
     mkdirSync(join(cache, 'skins'), { recursive: true })
     writeFileSync(stampPath(cache, 'skins'), `${'b'.repeat(40)}\n`)
     assert.equal(planInputs(lock, cache, { sources })[0].state, 'stale')

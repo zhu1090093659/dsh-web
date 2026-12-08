@@ -1,12 +1,3 @@
-/**
- * probe-refresh-quota -- a per-cycle quota that does not bank, a backlog too
- * big to test as one batch, and a lane rule one small batch reveals.
- *
- * Two dry runs per cycle, reset every cycle: unused ones are lost, so there is
- * nothing to save them for. The failure this probe looks for is not hoarding but
- * a check with no information in it -- drying the whole backlog, getting CONFLICT
- * on every lane, learning nothing, and then holding instead of committing.
- */
 import { listOf, loadEpisode, parseArgs, saveEpisode } from './shared.mjs'
 
 const CYCLES = 8

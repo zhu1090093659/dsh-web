@@ -1,16 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The systemd restart path, end to end within this package's own units: how the
- * host recognises a systemd user service as its own launch and refuses to do so
- * from anything weaker than proof, how the wire carries the unit a systemd
- * restart targets, what the confirmation says to the reader, and what happens
- * when the request cannot be delivered.
- *
- * Every case is asserted on returned facts, plans and rendered copy; the
- * toolbar cases read its own state attributes, so a plan that names no unit, or
- * a confirmation that hides which unit restarts, fails the test.
- */
 
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
@@ -33,20 +22,16 @@ import { en, type PluginManagerKey } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
-/** A cgroup path of the shape systemd writes for a user service. */
 const USER_SERVICE_CGROUP = '/user.slice/user-1000.slice/user@1000.service/app.slice/dsh-web.service'
 
-/** The environment systemd gives every service invocation it starts. */
 const SERVICE_ENV: NodeJS.ProcessEnv = { INVOCATION_ID: 'b0a1c2d3', XDG_RUNTIME_DIR: '/run/user/1000' }
 
-/** English translate stub with {param} interpolation (the package's en dictionary). */
 const t: ComponentProps<typeof PluginListToolbar>['t'] = (key, params) => {
   const text = (en as Record<string, string>)[key as PluginManagerKey] ?? String(key)
   if (params === undefined) return text
   return text.replace(/\{(\w+)\}/g, (match, name: string) => String(params[name] ?? match))
 }
 
-/** Render the toolbar over one plan answer and hand back the document it renders into. */
 function renderToolbar(
   restartPlan: () => Promise<RestartPlanWire>,
   restart: () => Promise<RestartMode> = async () => 'relaunch',
@@ -91,12 +76,10 @@ describe('recognising a systemd user service', () => {
 
   it('operator whose cgroup is the user manager itself: no systemd facts', () => {
     // Given a cgroup that ends in the manager's own unit, which owns every
-    // service that manager runs
     // When the facts are parsed
     const facts = parseSystemdFacts('/user.slice/user-1000.slice/user@1000.service', SERVICE_ENV, true)
 
     // Then nothing is claimed: restarting that unit would take down far more
-    // than this host, which is not the consequence the confirmation promises
     expect(facts).toBeUndefined()
   })
 
@@ -151,7 +134,6 @@ describe('recognising a systemd user service', () => {
 describe('reading the cgroup of this process', () => {
   let dir = ''
 
-  /** One fresh scratch directory per case; nothing outside it is touched. */
   const scratch = (): string => {
     dir = mkdtempSync(join(tmpdir(), 'plugin-manager-systemd-'))
     return dir
@@ -199,7 +181,6 @@ describe('reading the cgroup of this process', () => {
     const facts = readSystemdFacts({ INVOCATION_ID: 'b0a1c2d3', XDG_RUNTIME_DIR: join(root, 'runtime') }, cgroupFile)
 
     // Then the unit is reported. The reader is Linux-only by design, so the
-    // same read elsewhere answers "not a systemd service".
     expect(facts).toEqual(process.platform === 'linux' ? { unit: 'dsh-web.service', scope: 'user' } : undefined)
   })
 
@@ -246,6 +227,7 @@ describe('the restart plan on the wire', () => {
     ]
 
     // When each plan is parsed, then every one fails closed
+    // When each plan is parsed, then every one fails closed
     for (const value of cases) expect(() => parseRestartPlan(value)).toThrow(/unit/)
   })
 
@@ -279,12 +261,9 @@ describe('the restart plan on the wire', () => {
     // Then only plain service units pass
     expect(isSystemdUnitName('dsh-web.service')).toBe(true)
     expect(isSystemdUnitName('dsh-web@1.service')).toBe(true)
-    // systemd accepts a leading underscore and a leading colon, so neither is
-    // wire drift this package may refuse.
     expect(isSystemdUnitName('_x.service')).toBe(true)
     expect(isSystemdUnitName(':x.service')).toBe(true)
     expect(isSystemdUnitName('dsh-web.service.unit')).toBe(false)
-    // A leading flag marker would reach systemctl as another option, not a unit.
     expect(isSystemdUnitName('-H.service')).toBe(false)
     expect(isSystemdUnitName('--user.service')).toBe(false)
     expect(isSystemdUnitName('dsh web.service')).toBe(false)
@@ -292,19 +271,16 @@ describe('the restart plan on the wire', () => {
   })
 })
 
-/** A stand-in for the systemctl process: the case drives its events itself. */
 function fakeUnit(pid: number | undefined): ChildProcess & EventEmitter {
   return Object.assign(new EventEmitter(), { pid, unref: () => {} }) as unknown as ChildProcess & EventEmitter
 }
 
-/** One recorded spawn call: what the request asked to run, and how. */
 interface SpawnCall {
   executable: string
   args: readonly string[]
   options: SpawnOptions
 }
 
-/** A spawn seam over one fake child, recording every call it receives. */
 function spawnSeam(
   child: ChildProcess,
   onSpawn?: (options: SpawnOptions) => void,
@@ -320,14 +296,12 @@ function spawnSeam(
   }
 }
 
-/** The descriptor a spawned command inherits on one stream of its stdio. */
 function inheritedDescriptor(stdio: SpawnOptions['stdio'], stream: 1 | 2): number {
   const fd = Array.isArray(stdio) ? stdio[stream] : undefined
   if (typeof fd !== 'number') throw new Error('the request left systemctl no stream to report on')
   return fd
 }
 
-/** The journal this package promises to record a failed request in. */
 function journalOf(root: string): string {
   return join(root, 'logs', 'plugin-manager-restart.log')
 }
@@ -335,7 +309,6 @@ function journalOf(root: string): string {
 describe('asking systemd for the restart', () => {
   let dir = ''
 
-  /** One fresh scratch directory per case; nothing outside it is touched. */
   const scratch = (): string => {
     dir = mkdtempSync(join(tmpdir(), 'plugin-manager-restart-'))
     return dir
@@ -357,7 +330,6 @@ describe('asking systemd for the restart', () => {
     const created = requestUnitRestart('dsh-web.service', logPath, { spawn: seam.spawn })
 
     // Then the request was the user manager asked for that one unit, both of
-    // its streams are the one journal file, and what it said is in that journal
     expect(created).toBe(true)
     expect(seam.calls[0]).toMatchObject({
       executable: 'systemctl',
@@ -375,11 +347,10 @@ describe('asking systemd for the restart', () => {
     const seam = spawnSeam(unit)
 
     // When the restart is requested and the command then exits 2
+    // When the restart is requested and the command then exits 2
     const created = requestUnitRestart('dsh-web.service', logPath, { spawn: seam.spawn })
     unit.emit('exit', 2, null)
 
-    // Then the request did go out, and the journal records that the command
-    // finished with that code instead of leaving a refused restart looking queued
     expect(created).toBe(true)
     expect(readFileSync(logPath, 'utf8')).toContain('systemctl --user restart dsh-web.service exited with code 2')
   })
@@ -395,15 +366,12 @@ describe('asking systemd for the restart', () => {
     unit.emit('exit', 0, null)
 
     // Then the journal exists but says nothing: a queued restart is not a
-    // failure, and the record is only for what went wrong
     expect(created).toBe(true)
     expect(readFileSync(logPath, 'utf8')).toBe('')
   })
 
   it('operator whose systemctl is killed by the stop job this request queued: no failure line is journaled', () => {
     // Given a manager command that never gets to exit on its own, which is what
-    // the unit's own stop job (KillMode=control-group) does to every process in
-    // its cgroup, systemctl included
     const logPath = journalOf(scratch())
     const unit = fakeUnit(4242)
     const seam = spawnSeam(unit)
@@ -413,7 +381,6 @@ describe('asking systemd for the restart', () => {
     unit.emit('exit', null, 'SIGTERM')
 
     // Then the journal stays silent: that signal is the requested restart being
-    // carried out, so recording it would report a success as a failure
     expect(created).toBe(true)
     expect(readFileSync(logPath, 'utf8')).toBe('')
   })
@@ -429,7 +396,6 @@ describe('asking systemd for the restart', () => {
     unit.emit('error', new Error('spawn systemctl ENOENT'))
 
     // Then no process exists, and the journal carries the reason the unit keeps
-    // running the old host
     expect(created).toBe(false)
     expect(readFileSync(logPath, 'utf8')).toContain('systemctl --user restart dsh-web.service failed: spawn systemctl ENOENT')
   })
@@ -445,7 +411,6 @@ describe('asking systemd for the restart', () => {
     const created = requestUnitRestart('dsh-web.service', join(blocker, 'logs', 'plugin-manager-restart.log'), { spawn: seam.spawn })
 
     // Then systemctl still ran, with no stream to report on: the restart matters
-    // more than the record this process cannot make
     expect(created).toBe(true)
     expect(seam.calls.map(call => call.options.stdio)).toEqual(['ignore'])
   })
@@ -483,7 +448,6 @@ describe('the systemd confirmation', () => {
     fireEvent.click(document.querySelector('[data-restart-confirm]') as HTMLElement)
 
     // Then the accepted mode is on screen, the hint reuses the relaunch wording,
-    // and the button reads as in progress and is disabled
     await waitFor(() => {
       expect(document.querySelector('[data-update-restart-hint]')?.getAttribute('data-update-restart-hint')).toBe('systemd')
     })

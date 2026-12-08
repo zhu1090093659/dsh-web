@@ -1,17 +1,3 @@
-/**
- * The squad detail page.
- *
- * A squad page answers four questions, in this order: what this squad is (name,
- * workspace, description), what it is doing now (the whole-squad run control,
- * then the live roster the run spawned), who is in it (the member cards), and
- * what it did lately (the run history). The run control is the page's primary
- * action; every destructive action sits alone in a footer row below the
- * history, so nothing competes with starting the squad.
- *
- * It is presentational as well - every action is a callback the page wires to
- * the transport - so a failure the page reports lands on the card or panel it
- * belongs to instead of replacing the whole view.
- */
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { t } from './locales.ts'
@@ -26,7 +12,6 @@ import type { SquadTeamSnapshot } from './team-source.ts'
 import type { RunRecord, TeamDefinition } from '../protocol.ts'
 import css from './agents.module.css'
 
-/** Everything the detail view can ask the page to do. */
 export interface SquadActions {
   back(): void
   editTeam(): void
@@ -35,31 +20,21 @@ export interface SquadActions {
   editMember(memberId: string): void
   deleteMember(memberId: string): void
   run(memberId: string): void
-  /** Launch the whole squad as one Lead session. */
   runSquad(request: SquadRunRequest): void
   openSession?: (sessionId: string) => void
 }
 
 export interface SquadDetailProps {
   team: TeamDefinition
-  /** Every run the Host published; each view picks its own rows. */
   runs: readonly RunRecord[]
-  /** A page-level action is in flight. */
   busy: boolean
   notice: MemberNotice | undefined
-  /** The outcome of the last squad-run attempt. */
   squadNotice: SquadNotice | undefined
-  /** Agent preset ids the Host reports; empty when it reports none. */
   presets: readonly string[]
-  /** Live team of the newest squad run, or undefined while the squad never ran as a whole. */
   teamView: SquadTeamSnapshot | undefined
   actions: SquadActions
 }
 
-/**
- * Render the squad detail page.
- * @param props - the squad, the run list, the live team and the page actions.
- */
 export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, actions }: SquadDetailProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const description = team.description ?? ''

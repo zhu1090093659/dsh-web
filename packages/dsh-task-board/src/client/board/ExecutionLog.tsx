@@ -1,17 +1,3 @@
-/**
- * The execution history of one card.
- *
- * A card accumulates dozens of runs, and a long list buries the one row a
- * reader needs. The history therefore renders newest first, keeps
- * the five latest rows visible and puts the rest behind one disclosure that
- * opens and closes as one motion pair (the presence hook keeps the extra rows
- * mounted through the exit leg instead of pulling them out on the click's
- * tick). Each row is two lines: identity on top (status, start/end in one
- * format, the session jump) and the evidence the run produced underneath.
- *
- * Deliberately adds no new `data-dsh-part` value: the part enum belongs to the
- * cross-repository semantic-attribute contract.
- */
 import { useId, useState } from 'react'
 import type { ExecutionRecord } from '../../core/tasks.ts'
 import { isLegacyAgentTeamsReason } from '../../core/subtask.ts'
@@ -22,17 +8,8 @@ import { IconSession } from './icons.tsx'
 import { usePresence } from './overlay.tsx'
 import { formatTime } from './TaskCard.tsx'
 
-/** Rows shown before the history asks to be expanded. */
 export const VISIBLE_EXECUTIONS = 5
 
-/** Execution outcome → locale key, shared with the history's folded summary. */
-/**
- * A recorded failure text in the reader's own language, for the refusals the
- * board itself produces and can therefore translate. Any other text is the
- * Host's own sentence and is printed verbatim.
- * @param error - the execution's recorded failure text.
- * @returns the localized refusal, or the original text.
- */
 export function failureText(error: string): string {
   if (isMissingWorkspaceReason(error)) return t('exec.error.noWorkspace')
   if (isLegacyAgentTeamsReason(error)) return t('exec.error.legacyAgentTeams')
@@ -45,7 +22,6 @@ export const EXECUTION_RESULT_KEY: Record<NonNullable<ExecutionRecord['result']>
   cancelled: 'detail.result.cancelled',
 }
 
-/** One execution-history row: identity on the head line, evidence below it. */
 function ExecutionRow({ execution, timeZone, onOpen }: {
   execution: ExecutionRecord
   timeZone?: string
@@ -56,14 +32,7 @@ function ExecutionRow({ execution, timeZone, onOpen }: {
   // spinner, and a named outside agent instead of the initiating session. The
   // data attribute keeps the distinction machine-readable too.
   const external = execution.external === true
-  // An external run is closed by the outside agent itself through
-  // record-external-outcome, which stores that agent's text on the record's
-  // error field. A SUCCEEDED one therefore carries a conclusion, not a failure:
-  // it prints verbatim, in the neutral secondary style the row's other metadata
-  // uses. A failed or cancelled one still reads as the error it is, and so does
-  // every text a Host-run execution recorded.
-  // New records keep that conclusion on `summary`; the error-field reading stays
-  // for the succeeded external records written before the two were separated.
+  // Legacy succeeded external records stored their conclusion in error; current records use summary.
   const recordedConclusion = external && result === 'succeeded'
   const conclusion = execution.summary?.text
   return (
@@ -117,11 +86,6 @@ function ExecutionRow({ execution, timeZone, onOpen }: {
   )
 }
 
-/**
- * Render one card's execution history.
- * @param props - the card's executions, its time zone and the session jump.
- * @returns the newest rows, the disclosure for the rest, and nothing else.
- */
 export function ExecutionLog({ executions, timeZone, onOpenSession }: {
   executions: readonly ExecutionRecord[]
   timeZone?: string
@@ -130,7 +94,6 @@ export function ExecutionLog({ executions, timeZone, onOpenSession }: {
   const [expanded, setExpanded] = useState(false)
   const presence = usePresence(expanded)
   const logId = useId()
-  // Newest first: the row a reader wants is the run that just settled.
   const recent = [...executions].reverse()
   const visible = recent.slice(0, VISIBLE_EXECUTIONS)
   const older = recent.slice(VISIBLE_EXECUTIONS)

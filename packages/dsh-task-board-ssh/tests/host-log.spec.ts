@@ -1,12 +1,3 @@
-/**
- * The log a card carries, and the only way its bytes reach a browser.
- *
- * The ledger payload is bounded and holds no log at all, and a dispatched action
- * answers a boolean, so the bytes travel through the extension's published
- * summary as byte-addressed windows. These cases prove the window contract the
- * client decodes against: what each publish carries, what a viewer's replay
- * carries, and what happens to a window larger than its budget.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { LOG_WINDOW_BUDGET_BYTES, PUBLISH_BODY_LIMIT_BYTES, PUBLISH_LOG_BUDGET_BYTES, byteLength } from '../src/host/logs.ts'
@@ -22,7 +13,6 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** One window as the client decodes it. */
 interface Window {
   runId: string
   baseOffset: number
@@ -31,22 +21,15 @@ interface Window {
   truncated?: boolean
 }
 
-/** The window section one publish carried. */
 function logsOf(mounted: Mounted): Record<string, Window> {
   return (mounted.published()?.logs ?? {}) as Record<string, Window>
 }
 
-/** The SSH payload the board stored for one card. */
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])
   return parsed.ok ? parsed.value : undefined
 }
 
-/**
- * Mount the provider with one card already running on the scripted host.
- * @param options - how many cards, and the host's ceiling.
- * @returns the mount, the host, the board and the cards with their runs.
- */
 async function runningCards(options: { count?: number } = {}) {
   const count = options.count ?? 1
   const ssh = createScriptedSsh()
@@ -77,7 +60,6 @@ async function runningCards(options: { count?: number } = {}) {
   return { ssh, board, mounted, cards }
 }
 
-/** Append text to one run's log the way an agent writes it. */
 function appendLog(ssh: ScriptedSsh, runId: string, text: string): void {
   const run = ssh.runs.get(runId)
   if (run === undefined) throw new Error('the host holds no run ' + runId)
@@ -104,7 +86,6 @@ describe('the log window a card publishes', () => {
     appendLog(ssh, card.runId, 'second line\n')
     await mounted.tick()
 
-    // Then the next window begins where the previous one ended
     const second = logsOf(mounted)[card.taskId]
     expect(second?.baseOffset).toBe(byteLength('first line\n'))
     expect(second?.endOffset).toBe(byteLength('first line\nsecond line\n'))
@@ -148,7 +129,6 @@ describe('the log window a card publishes', () => {
     // When the card is polled again
     await mounted.tick()
 
-    // Then the continuation is delivered, starting exactly where the last one stopped
     const second = logsOf(mounted)[card.taskId]
     expect(second?.baseOffset).toBe(LOG_WINDOW_BUDGET_BYTES)
     expect(second?.endOffset).toBe(byteLength(burst))
@@ -176,7 +156,6 @@ describe('the log window a card publishes', () => {
     })
 
     // Then the payload holds the account of the run, its size and its summary, and
-    // not the stream those came from
     const stored = JSON.stringify(board.task(card.taskId)?.integrations)
     expect(stored).toContain(card.runId)
     expect(stored).toContain('the work is done')
@@ -206,7 +185,6 @@ describe('the log window a card publishes', () => {
       for (const taskId of Object.keys(logsOf(mounted))) served.add(taskId)
     }
 
-    // Then every card was served in the end, and each publish stayed inside its budget
     expect(served.size).toBe(cards.length)
     expect(byteLength(JSON.stringify(mounted.published()))).toBeLessThanOrEqual(PUBLISH_BODY_LIMIT_BYTES)
   })
@@ -214,6 +192,7 @@ describe('the log window a card publishes', () => {
 
 describe('the run a viewer names', () => {
   it('operator naming a settled run gets that run replayed, and a run the card never had is refused', async () => {
+    // Given a card whose run wrote one line and then settled
     // Given a card whose run wrote one line and then settled
     const { ssh, board, mounted, cards } = await runningCards()
     const card = cards[0] as { taskId: string; runId: string }
@@ -234,14 +213,12 @@ describe('the run a viewer names', () => {
       payload: { runId: card.runId },
     }) as { ok: boolean }
 
-    // Then exactly that run's log was replayed from its first byte
     expect(reply.ok).toBe(true)
     const replay = logsOf(mounted)[card.taskId]
     expect(replay?.runId).toBe(card.runId)
     expect(replay?.baseOffset).toBe(0)
     expect(replay?.text).toBe(output)
 
-    // When it names a run the card never had
     const refused = await mounted.extension.handleAction?.({
       extensionId: 'ssh',
       action: 'refresh',
@@ -249,11 +226,9 @@ describe('the run a viewer names', () => {
       payload: { runId: 'run-never-happened' },
     }) as { ok: boolean; error?: string }
 
-    // Then the refusal names the run instead of replaying somebody else's log
     expect(refused.ok).toBe(false)
     expect(refused.error).toContain('run-never-happened')
 
-    // And the pager refuses the same run for the same reason
     const paged = await mounted.extension.handleAction?.({
       extensionId: 'ssh',
       action: 'read-log',
@@ -263,7 +238,6 @@ describe('the run a viewer names', () => {
     expect(paged.ok).toBe(false)
     expect(paged.error).toContain('run-never-happened')
 
-    // And a run named without its card is refused as ambiguous
     const orphan = await mounted.extension.handleAction?.({
       extensionId: 'ssh',
       action: 'refresh',
@@ -296,7 +270,6 @@ describe('the log pager action', () => {
     expect(first.nextOffset).toBe(4)
     expect(first.eof).toBe(false)
 
-    // When it reads on from there
     const second = await mounted.extension.handleAction?.({
       extensionId: 'ssh',
       action: 'read-log',
@@ -304,7 +277,6 @@ describe('the log pager action', () => {
       payload: { offset: first.nextOffset, limit: 4096 },
     }) as { ok: boolean; text: string; eof: boolean }
 
-    // Then it received the rest and knows the log ended
     expect(second.ok).toBe(true)
     expect(second.text).toBe('efghij')
     expect(second.eof).toBe(true)

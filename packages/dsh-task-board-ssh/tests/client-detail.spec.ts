@@ -1,14 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The task-detail seat and the card chip: what an untargeted card offers, how
- * the five run states differ in both places, and what the log, the follow-up box
- * and the workspace notices do.
- *
- * The card's payload is the only state the seats read besides the provider's
- * published summary, so each case hands the component what a host half would
- * have written and asserts what a reader sees — never an internal.
- */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
@@ -21,7 +12,6 @@ import type { TaskRecord } from '../src/core/task-record.ts'
 beforeEach(() => { resetSummaryStore() })
 afterEach(cleanup)
 
-/** A card carrying whatever SSH payload the case needs. */
 function card(parts?: Record<string, unknown>): TaskRecord {
   return {
     id: 'task-1',
@@ -36,15 +26,12 @@ function card(parts?: Record<string, unknown>): TaskRecord {
   }
 }
 
-/** A pinned target on one host. */
 const TARGET = { mode: 'direct', host: 'devbox', agent: { kind: 'dsh' }, workspace: { kind: 'in-place', path: '/srv/app' } }
 
-/** One run record at a phase. */
 function run(runId: string, phase: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { runId, phase, startedAt: 5, ...extra }
 }
 
-/** The board's action channel, recording every envelope it is handed. */
 function board(): { calls: TaskBoardExtensionActionRequest[], dispatch: (request: TaskBoardExtensionActionRequest) => Promise<boolean> } {
   const calls: TaskBoardExtensionActionRequest[] = []
   return {
@@ -56,22 +43,18 @@ function board(): { calls: TaskBoardExtensionActionRequest[], dispatch: (request
   }
 }
 
-/** Accept one client mirror frame, exactly as the board hands it over. */
 function publishFrame(extensions: Record<string, unknown>): void {
   act(() => { acceptPublishedSummary(extensions) })
 }
 
-/** Publish a provider summary, as one mirror frame would. */
 function publish(summary: Record<string, unknown>): void {
   publishFrame({ ssh: summary })
 }
 
-/** The log rows the section actually mounted, in reading order. */
 function logRows(): Array<string | null> {
   return [...document.querySelectorAll('[data-dsh-part="log"] div[style*="height: 18px"]')].map(row => row.textContent)
 }
 
-/** Every paragraph the run section renders, in reading order. */
 function sectionLines(): Array<string | null> {
   return [...document.querySelectorAll('[data-dsh-part="run"] p')].map(paragraph => paragraph.textContent)
 }
@@ -86,7 +69,6 @@ describe('an untargeted card', () => {
     render(createElement(SshDetailSection, { task, dispatch: channel.dispatch }))
 
     // Then the section is the target entry: a named form, no run state, no log
-    // and no cancel, and nothing was dispatched
     expect(screen.getByRole('heading', { level: 4 }).textContent).toBe('设置执行目标')
     expect(screen.getByLabelText('主机').tagName).toBe('SELECT')
     expect(screen.queryByText('待运行')).toBeNull()
@@ -94,7 +76,6 @@ describe('an untargeted card', () => {
     expect(screen.queryByRole('button', { name: '取消执行' })).toBeNull()
     expect(channel.calls).toEqual([])
 
-    // And the card itself carries no chip at all
     cleanup()
     const badge = render(createElement(SshCardDecoration, { task }))
     expect(badge.container.firstChild).toBeNull()
@@ -126,7 +107,6 @@ describe('the five run states', () => {
       marks.push(pill.getAttribute('data-run'))
     }
 
-    // And no two phases read the same
     expect(new Set(labels).size).toBe(CASES.length)
     expect(marks).toEqual(CASES.map(entry => entry.phase))
   })
@@ -162,13 +142,11 @@ describe('the log', () => {
     expect(channel.calls.some(call => call.action === 'refresh' && call.taskId === 'task-1')).toBe(true)
     expect(logRows()).toEqual(['first line', 'second'])
 
-    // When the panel is closed and opened again
     first.unmount()
     const reopened = board()
     render(createElement(SshDetailSection, { task, dispatch: reopened.dispatch }))
     publish({ logs: { 'task-1': { ...window } } })
 
-    // Then the replay starts at the beginning again rather than continuing
     expect(reopened.calls.some(call => call.action === 'refresh')).toBe(true)
     expect(logRows()).toEqual(['first line', 'second'])
   })
@@ -230,7 +208,6 @@ describe('the follow-up box', () => {
     })
 
     // Then exactly that message left through the board's channel, the field is
-    // cleared, and the section says when it will be delivered
     expect(channel.calls.filter(call => call.action === 'follow-up')).toEqual([
       { extensionId: 'ssh', action: 'follow-up', taskId: 'task-1', payload: { text: 'also update the docs' } },
     ])
@@ -254,7 +231,6 @@ describe('the follow-up box', () => {
     expect(screen.queryByText('本轮结束后发送')).toBeNull()
 
     // Then the board's next mirror frame carries the new run and the section
-    // reports the card as running again
     view.rerender(createElement(SshDetailSection, {
       task: card({ target: TARGET, activeRun: run('r2', 'running'), history: [run('r1', 'succeeded')] }),
       dispatch: channel.dispatch,
@@ -264,7 +240,6 @@ describe('the follow-up box', () => {
 })
 
 describe('a deployment without the SSH plugin', () => {
-  /** The notice a reader gets when nothing is mounted to serve the section. */
   const MISSING = '需要先在插件管理里启用 SSH 插件'
 
   it('user opening a card before the first mirror frame gets the usual surface, not a notice', () => {
@@ -275,7 +250,6 @@ describe('a deployment without the SSH plugin', () => {
     render(createElement(SshDetailSection, { task, dispatch: board().dispatch }))
 
     // Then the section behaves as it always has: the run surface, and no claim
-    // about a plugin it cannot see
     expect(screen.queryByText(MISSING)).toBeNull()
     expect(screen.getByRole('button', { name: '编辑目标' }).textContent).toBe('编辑目标')
   })
@@ -295,7 +269,6 @@ describe('a deployment without the SSH plugin', () => {
     expect(screen.queryByLabelText('追问')).toBeNull()
     expect(screen.queryByRole('button', { name: '取消执行' })).toBeNull()
 
-    // And the card carries no chip either
     cleanup()
     const badge = render(createElement(SshCardDecoration, { task: card({ target: TARGET, activeRun: run('r1', 'running') }) }))
     expect(badge.container.firstChild).toBeNull()
@@ -317,6 +290,7 @@ describe('a deployment without the SSH plugin', () => {
 
   it('user whose extension went off after it ran keeps the surface instead of a missing-plugin notice', () => {
     // Given a page that saw the summary, then frames without it
+    // Given a page that saw the summary, then frames without it
     const task = card({ target: TARGET, activeRun: run('r1', 'running') })
     publish({ hosts: [] })
     publishFrame({})
@@ -324,8 +298,6 @@ describe('a deployment without the SSH plugin', () => {
     // When the detail panel opens
     render(createElement(SshDetailSection, { task, dispatch: board().dispatch }))
 
-    // Then the provider is still installed: the run surface stays and nothing
-    // claims the plugin is missing
     expect(screen.queryByText(MISSING)).toBeNull()
     expect(screen.getByText('运行中').getAttribute('data-run')).toBe('running')
   })
@@ -343,7 +315,6 @@ describe('the chip on a card', () => {
     const [dot, host, separator, state] = spans
 
     // Then the dot is decoration, the alias is its own element, and the phase is
-    // the last word so a long alias can only ever truncate itself
     expect(dot?.getAttribute('aria-hidden')).toBe('true')
     expect(host?.textContent).toBe('devbox')
     expect(separator?.textContent).toBe(' · ')
@@ -385,7 +356,6 @@ describe('the run controls', () => {
       { extensionId: 'ssh', action: 'cancel', taskId: 'task-1' },
     ])
 
-    // And a settled card offers no cancel at all
     view.rerender(createElement(SshDetailSection, {
       task: card({ target: TARGET, history: [run('r1', 'succeeded')] }),
       dispatch: channel.dispatch,

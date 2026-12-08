@@ -1,17 +1,10 @@
 /** @vitest-environment jsdom */
 
-/**
- * External-link opener: the official sidebar browser is the first seat, and
- * every unavailable path (no registry, no `browser` claim, a refusing
- * context) falls back to a new browser tab.
- */
 import { describe, expect, it } from 'vitest'
 import { createExternalLinkOpener, type SidebarRightSeat } from '../src/client/external-link.ts'
 
-/** One recorded right-sidebar open. */
 interface OpenedTab { kind: string; url: string }
 
-/** A fake sidebar that records what it was asked to open. */
 function recordingSidebar(opened: OpenedTab[]): SidebarRightSeat {
   return {
     openTab: (kind, options) => { opened.push({ kind, url: options.params.url }) },

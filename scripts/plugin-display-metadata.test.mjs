@@ -22,7 +22,6 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(SCRIPT_DIR, '..')
 const PACKAGES_DIR = join(ROOT, 'packages')
 
-/** Languages the plugin page requires; ru and friends are optional extras. */
 const REQUIRED_LANGUAGES = ['en', 'zh']
 const LOCALE_EXPORT_PREFIX = './locale/'
 const ICON_EXTENSIONS = new Set(['.svg', '.png', '.jpg', '.jpeg', '.webp'])
@@ -57,7 +56,6 @@ function readJson(abs, label) {
   }
 }
 
-/** Package-relative form of an exports value or a files entry. */
 function normalizeEntry(value) {
   return value.replaceAll('\\', '/').replace(/^\.\//, '')
 }

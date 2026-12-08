@@ -18,22 +18,18 @@ import { bytesToBase64, MAX_IMPORT_ARCHIVE_BYTES } from '../import-source.ts'
 import { tt } from '../panel-helpers.ts'
 import css from './panel.module.css'
 
-/** How the user supplies the skills to import. */
 type ImportMode = 'directory' | 'archive'
 
-/** Human-readable size, for the archive cap message. */
 function megabytes(bytes: number): string {
   return `${Math.round(bytes / (1024 * 1024))}MB`
 }
 
-/** Localized skip reason with a fallback for an outcome that carries none. */
 function reasonLabel(outcome: ImportOutcome): string {
   if (outcome.status === 'imported') return tt('import.imported')
   const reason = outcome.reason
   return reason === undefined ? tt('import.reason.unknown') : tt(`import.reason.${reason}`)
 }
 
-/** The import tab body. */
 export function ImportTab({ api }: { api: SkillApi }): React.JSX.Element {
   const [root, setRoot] = useState<'user' | 'agents' | 'project'>('user')
   const [mode, setMode] = useState<ImportMode>('directory')
@@ -43,8 +39,6 @@ export function ImportTab({ api }: { api: SkillApi }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [report, setReport] = useState<ImportReport | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
-  // Sync guard: reading a large archive is async, so a double submit would
-  // otherwise start two identical imports before the button re-renders.
   const busyRef = useRef(false)
 
   const chooseArchive = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {

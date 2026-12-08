@@ -1,18 +1,3 @@
-/**
- * The row's mount under a cordis context that enforces its inject list, and the
- * one native call this row makes into the Host's Agent Teams runtime.
- *
- * A cordis fiber may read only a service it injected; a read of any other service
- * name throws `cannot get property "<name>" without inject` from the cordis
- * resolve trap. This row injects three services and reads the Team service
- * optionally through `ctx.get`, so this suite models both deployments that have to
- * mount: one that serves no Team service at all, and one that serves it from a
- * sibling fiber after the row applied.
- *
- * The runtime itself is the Host's, so nothing here asserts a projection, a team
- * service or a tool surface of this package: the only Team behavior owned here is
- * switching Team mode on for a squad Lead, and only for that session.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -23,43 +8,18 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { apply, inject } from '../src/index.ts'
 import { DSH_AGENTS_ROUTE_PATHS } from '../src/protocol.ts'
 
-/** How the fake answers a property read of a service it serves. */
 interface FakeHostOptions {
-  /**
-   * Answer property reads of served services with the cordis error instead.
-   *
-   * A sibling plugin's fiber can read no service it did not inject, which is
-   * the shape under test; the default answers them, the way a context that
-   * provides the service itself does.
-   */
   readonly strictPropertyReads?: boolean
 }
 
-/** Everything a spec observes about the fake Host. */
 interface FakeHost {
   readonly ctx: Context
-  /** Path of every route the row registered with `ctx.webServer`. */
   readonly routes: string[]
-  /** First argument of every `ctx.logger.warn` call. */
   readonly warnings: string[]
-  /** Name of every `ctx.on` subscription the row made, in order. */
   readonly events: string[]
-  /** Drop everything the row disposed through `ctx.effect`. */
   release(): void
 }
 
-/**
- * Build the fake Host context.
- *
- * Own properties are the row's inject list plus the context members every
- * plugin uses (`effect`, `on`, `get`, `logger`, and the `reflect`/`fiber` pair a
- * `Service` constructor registers itself through). Every other service name
- * throws cordis' own error unless this fake serves it and answers property
- * reads.
- * @param services - the services this fake deployment serves.
- * @param options - how served services answer a property read.
- * @returns the context and the observation log.
- */
 function createFakeHost(services: Record<string, unknown> = {}, options: FakeHostOptions = {}): FakeHost {
   const routes: string[] = []
   const warnings: string[] = []
@@ -99,8 +59,6 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
       },
     },
   }
-  // The injectable surface is the row's own declared list, so this fake cannot
-  // drift from the services the row promises to inject.
   for (const name of inject) {
     target[name] = name === 'webServer' ? webServer : name === 'systemPrompt' ? systemPrompt : undefined
   }
@@ -118,7 +76,6 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
     },
   })
   ctx = proxy as unknown as Context
-  // `ctx.root` is the context a `Service` registers its root projection on.
   target.root = proxy
 
   return {
@@ -131,7 +88,6 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
         try {
           void Promise.resolve(dispose()).catch(() => undefined)
         } catch {
-          // Disposing the fake Host is best-effort; the assertions already ran.
         }
       }
     },
@@ -187,33 +143,14 @@ describe('row mount under an inject-enforcing context', () => {
   })
 })
 
-/** One live Agent as the row reads it: its session id and its parent, nothing else. */
 function fakeAgent(id: string, parentSession?: string): unknown {
   return { id, session: { header: { parentSession } } }
 }
 
-/**
- * Announce one created Agent to every listener in the tree.
- *
- * The payload is the Host's own event; this suite only needs the two fields the
- * row reads, so the emit is reached through the one signature cordis offers.
- * @param root - the tree root.
- * @param agent - the Agent the Host would have published.
- */
 function announceAgent(root: Context, agent: unknown): void {
   (root as unknown as { emit(name: string, payload: unknown): void }).emit('agent/created', { agent, source: 'startup' })
 }
 
-/**
- * The Team switch is the only Team behavior this package owns.
- *
- * The native service is off by default and belongs to a ROOT Session, so a squad
- * Lead would open with no task board. The switch therefore has to happen on the
- * run record, not on `agent/created`: the Host announces that event INSIDE
- * session creation, which happens before this package has a record to match. The
- * announce listener stays as the fallback for a Lead announced later (a resumed
- * session), and no session the user opened has its Team mode touched.
- */
 describe('native Team mode for a squad Lead', () => {
   it('operator enables Team mode on the run record and leaves every other session alone', async () => {
     // Given a real cordis Host that serves the Team service and the live agent registry, When a squad run is launched and its record is written, Then setEnabled(lead, true) is called for that Lead without waiting for any announce, an ordinary session and a teammate never reach it, and a later announce of an already-enabled Lead is a no-op.
@@ -303,7 +240,6 @@ describe('native Team mode for a squad Lead', () => {
     }
 
     try {
-      // Nothing is enabled before a run exists.
       announceAgent(root, fakeAgent('lead-session'))
       expect(enabled).toEqual([])
 
@@ -312,13 +248,10 @@ describe('native Team mode for a squad Lead', () => {
       const run = await post('/dsh-agents/api/squad/run', { teamId, firstMessage: 'go' })
       expect(run.run).toMatchObject({ sessionId: 'lead-session', kind: 'squad', status: 'running' })
 
-      // The run record itself switched the Lead, with no announce involved.
       await vi.waitFor(() => { expect(enabled).toEqual(['lead-session']) })
       expect(calls.map(call => call.method)).toContain('prompt')
       expect(calls.find(call => call.method === 'prompt')?.enabled).toBe(1)
 
-      // An ordinary session and a teammate under the Lead: untouched. A later
-      // announce of the already-enabled Lead has nothing to do.
       announceAgent(root, fakeAgent('ordinary-session'))
       announceAgent(root, fakeAgent('teammate-session', 'lead-session'))
       announceAgent(root, fakeAgent('lead-session'))
@@ -330,15 +263,6 @@ describe('native Team mode for a squad Lead', () => {
   })
 })
 
-/**
- * The workspace registry is resolved per use, never once at apply.
- *
- * The official registry initializes asynchronously, after this row applies, so a
- * face captured at apply time stays undefined for the life of the process: the
- * panel then offers no workspace to pin and every pinned run answers
- * workspace-unavailable. Only a real cordis tree whose sibling fiber provides the
- * service AFTER the row applied can tell per-use resolution from a cached face.
- */
 describe('a workspace registry that activates after the row applied', () => {
   it('operator offers the registry to the picker and to a pinned run once it activates', async () => {
     // Given a real cordis Host that serves no workspaceRegistry when the row applies, When a sibling fiber provides one and the panel then reads state and runs a member pinned to ws-1, Then the state view carries the offered workspaces and createSession is handed the pinned workspace id.
@@ -383,14 +307,11 @@ describe('a workspace registry that activates after the row applied', () => {
       },
     })
 
-    // The registered route table is the row's own output, so wait on it rather
-    // than on a fixed delay; a row that never applied fails here.
     await vi.waitFor(() => {
       expect(routes.map(route => route.path)).toEqual([...DSH_AGENTS_ROUTE_PATHS])
     })
     expect(failure).toBeUndefined()
 
-    // Serve the captured table the way the host would: one exact route per path.
     const server = createServer((req, res) => {
       const path = new URL(req.url ?? '/', 'http://local').pathname
       const route = routes.find(candidate => candidate.path === path)
@@ -424,7 +345,6 @@ describe('a workspace registry that activates after the row applied', () => {
     }
 
     try {
-      // The registry is genuinely absent where the row applied.
       expect('workspaces' in await get('/dsh-agents/api/state')).toBe(false)
 
       root.plugin({
@@ -438,7 +358,6 @@ describe('a workspace registry that activates after the row applied', () => {
         expect(registry?.list()).toEqual([{ id: 'ws-1', title: 'repo' }])
       })
 
-      // The SAME running row now serves the picker out of the live registry.
       expect((await get('/dsh-agents/api/state')).workspaces).toEqual([{ id: 'ws-1', title: 'repo' }])
 
       const created = await post('/dsh-agents/api/team', { team: { name: 'Squad', workspaceId: 'ws-1' } })
@@ -448,7 +367,6 @@ describe('a workspace registry that activates after the row applied', () => {
       const run = await post('/dsh-agents/api/run', { teamId: team.id, memberId })
 
       expect(run.run).toMatchObject({ sessionId: 'session-1', status: 'running' })
-      // createSession received the pin the live registry validated.
       expect(calls).toContainEqual({ namespace: 'session', method: 'create', args: { request: { workspaceId: 'ws-1' } } })
     } finally {
       server.closeAllConnections()

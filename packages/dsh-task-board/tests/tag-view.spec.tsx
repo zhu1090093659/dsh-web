@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Task-tag UI (issue #1521), exercised through the real components rather than
- * through the pure helpers: the mounted board must render one badge per label,
- * offer a chip per label in use, filter conjunctively, and the shared tag
- * editor must add, remove, and adopt labels.
- *
- * The live DSH Web GUI cannot be driven from here (its per-process token is not
- * available to this process), so this is the strongest user-visible evidence
- * the environment supports: real React rendering against jsdom.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -97,7 +87,6 @@ describe('card badges', () => {
     expect(badges[0]!.getAttribute('data-tag-tone')).toBe(String(tagTone('work')))
     expect(badges[1]!.textContent).toBe('urgent')
     expect(badges[1]!.getAttribute('data-tag-tone')).toBe(String(tagTone('urgent')))
-    // The execution hint is exposed on hover, not printed on the card.
     expect(badges[1]!.getAttribute('title')).toBe('ship today')
   })
 
@@ -173,7 +162,6 @@ describe('tag filter bar', () => {
     ])
     const chips = [...container.querySelectorAll('[data-dsh-part="tag-chip"]')].map(chip => chip.textContent)
     expect(chips).toEqual(['work', 'shelved'])
-    // The archived card itself is not on the board.
     expect([...container.querySelectorAll('[data-dsh-part="card"]')]).toHaveLength(1)
   })
 
@@ -207,20 +195,12 @@ describe('tag editor', () => {
     return [...container.querySelectorAll('input')]
   }
 
-  /**
-   * The add-row control. Its name is the label alone: the leading mark is a
-   * vector glyph, not a "+" the copy has to carry.
-   */
   function addButton(container: HTMLElement): HTMLButtonElement {
     const found = [...container.querySelectorAll('button')].find(button => button.textContent === t('new.tagAdd'))
     if (found === undefined) throw new Error('no add-row button')
     return found as HTMLButtonElement
   }
 
-  /**
-   * Type into a React-controlled input. Assigning `value` directly is swallowed
-   * by React's value tracker, so the native setter is used before the event.
-   */
   function typeInto(input: HTMLInputElement, value: string): void {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
     act(() => {
@@ -247,8 +227,6 @@ describe('tag editor', () => {
     const editor = mountEditor(tags)
     const add = addButton(editor.container)
     expect(add.disabled).toBe(true)
-    // The mark is a vector glyph, so the control still carries exactly its
-    // label as text and keeps its accessible name.
     expect(add.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 16 16')
   })
 
@@ -290,19 +268,14 @@ describe('task detail tags and edit-tags flow', () => {
     const ctrl = { ...fakeController([executedTask]), updateTask: updateTaskMock } as unknown as BoardController
 
     const container = await mountDetailView(executedTask, ctrl)
-    // Renders tag badges in detail view
     const badges = container.querySelectorAll('[data-dsh-part="tags"] [data-dsh-part="tag-badge"]')
     expect(badges).toHaveLength(2)
     expect(badges[0]!.textContent).toBe('frontend')
     expect(badges[1]!.textContent).toBe('core')
 
-    // Edit content button is present too: settled history no longer locks
-    // the card (execution snapshots keep what ran auditable).
     const buttons = [...container.querySelectorAll('footer button')]
     expect(buttons.some(b => b.textContent === t('detail.edit'))).toBe(true)
 
-    // Edit tags stays one press away in the header menu (the footer keeps
-    // its three primary controls on an executed card).
     const moreBtn = [...container.querySelectorAll('header button')]
       .find(b => (b.textContent || '') === t('detail.more'))
     expect(moreBtn?.textContent).toBe(t('detail.more'))
@@ -311,18 +284,14 @@ describe('task detail tags and edit-tags flow', () => {
       .find(item => item.textContent === t('detail.editTags'))
     expect(editTagsItem?.textContent).toBe(t('detail.editTags'))
 
-    // Click the editTags menu item to open modal
     click(editTagsItem!)
 
-    // Modal should be open
     expect(document.querySelector('[role="dialog"][aria-label="' + t('detail.editTags') + '"]')).not.toBeNull()
 
-    // Submit save
     const saveBtn = [...document.querySelectorAll('button')].find(b => b.textContent === t('edit.save'))!
     click(saveBtn)
     await act(async () => {})
 
-    // Should call updateTask with only tags in patch (no title, description, or prompt)
     expect(updateTaskMock).toHaveBeenCalledWith('ex1', {
       tags: [{ name: 'frontend' }, { name: 'core' }],
     })

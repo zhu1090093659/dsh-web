@@ -5,7 +5,6 @@ import { DEFAULT_ATTEMPTS, DEFAULT_DELAY_MS, DEFAULT_REGISTRY, assertPublished, 
 test('the default retry budget covers a staged publish promotion', () => {
   // v0.4.4: the aggregate answered 404 for about sixteen minutes after the
   // publish step reported it published, because the registry had accepted it
-  // into staging and not promoted it. The window has to clear that with
   // headroom, or a queued promotion is read as a lost publish.
   const windowMs = (DEFAULT_ATTEMPTS - 1) * DEFAULT_DELAY_MS
   assert.ok(windowMs >= 25 * 60 * 1000,
@@ -61,7 +60,6 @@ test('assertPublished retries propagation lag until every version resolves', asy
   let calls = 0
   const fetchImpl = async () => {
     calls += 1
-    // First full sweep misses, the second resolves.
     return calls <= 2 ? response(404) : response(200)
   }
   const sleeps = []

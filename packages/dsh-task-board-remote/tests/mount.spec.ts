@@ -13,7 +13,6 @@ import {
 } from '../src/protocol.ts'
 import { FakeBoard, FakeBridge, makeHost } from './support/doubles.ts'
 
-/** Mount the row over a host that serves the given services. */
 function mount(board: FakeBoard | undefined, bridge: FakeBridge | undefined) {
   const host = makeHost({
     ...(board === undefined ? {} : { [BOARD_SERVICE]: board }),

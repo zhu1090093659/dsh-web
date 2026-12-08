@@ -1,25 +1,14 @@
-/**
- * Freeze-request parser and security gate: parses the system-prompt-agreed
- * freeze format into a structured context snapshot (goal / progress / next),
- * redacts sensitive patterns to markers, rejects slash-prefixed DSH command
- * lines, and enforces the 8 KiB per-field byte limit.
- * Pure functions only: no session, network, or filesystem access.
- */
 
-/** Hard per-field limit: 8 KiB measured in UTF-8 bytes. */
 export const FREEZE_FIELD_BYTE_LIMIT = 8 * 1024
 
-/** Marker replacing every sensitive match. */
 export const REDACTED_MARKER = '[REDACTED]'
 
-/** Structured context snapshot carried by a continuation card. */
 export interface FreezeSnapshot {
   goal: string
   progress: string
   next: string
 }
 
-/** Non-fatal notices produced by the security gate. */
 export type FreezeWarning = 'redacted'
 
 export type FreezeResult =
@@ -45,12 +34,6 @@ const SECTION_NAMES: Record<SectionKey, string> = {
   next: '下一步',
 }
 
-/**
- * Sensitive patterns, each matched globally over every field body:
- * PEM private key blocks (whole block collapses to one marker), Bearer
- * credentials, OpenAI sk-, `ghp_`-shaped provider tokens, GitLab glpat-,
- * Slack xox* tokens, and AWS access key ids.
- */
 const SENSITIVE_PATTERNS: RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /Bearer\s+[A-Za-z0-9._~+/=:-]{8,}/gi,
@@ -69,7 +52,6 @@ function utf8Bytes(text: string): number {
   return new TextEncoder().encode(text).length
 }
 
-/** Redact sensitive patterns to the marker; reports whether any hit occurred. */
 export function redactSensitive(text: string): { text: string; redacted: boolean } {
   let out = text
   let redacted = false
@@ -83,25 +65,10 @@ export function redactSensitive(text: string): { text: string; redacted: boolean
   return { text: out, redacted }
 }
 
-/**
- * True when any line of the text starts with "/" (a DSH command line).
- * Leading horizontal whitespace before the slash counts too: a frozen
- * body line like `  /kill` is still a command, not prose.
- */
 export function hasSlashCommandLines(text: string): boolean {
   return text.split(/\r?\n/).some(line => /^[ \t]+\//.test(line) || line.startsWith('/'))
 }
 
-/**
- * Sanitize a structured freeze snapshot (the create/update action payload):
- * shape check, slash-command taint rejection, sensitive redaction, and the
- * per-field byte cap - the same gate parseFreezeRequest applies to
- * free-text freeze requests, exposed for the action data plane (issue #4).
- * @param value - the freeze object carried by an action or read back from disk.
- * @param extraKeys - keys allowed alongside goal/progress/next (e.g. the
- *   protocol redacted flag, the ledger frozenAt stamp) and preserved verbatim
- *   when present; their validation stays with the caller.
- */
 export function sanitizeFreezeSnapshot(
   value: unknown,
   extraKeys: readonly string[] = [],
@@ -142,13 +109,6 @@ export function sanitizeFreezeSnapshot(
   return { ok: true, snapshot: { goal: snapshot.goal, progress: snapshot.progress, next: snapshot.next }, redacted, extras }
 }
 
-/**
- * Parse the freeze-request format: a <<<FREEZE ... >>>FREEZE block whose body
- * is 目标: / 进度: / 下一步: section headers, each followed by body lines.
- * The gate applies before returning: slash-command taint rejects the whole
- * request, sensitive patterns are redacted to markers, and each field is
- * capped at FREEZE_FIELD_BYTE_LIMIT UTF-8 bytes.
- */
 export function parseFreezeRequest(input: string): FreezeResult {
   const beginIndex = input.indexOf(BEGIN)
   if (beginIndex === -1) {

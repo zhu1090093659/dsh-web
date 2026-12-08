@@ -1,16 +1,8 @@
-/**
- * The provider payload rides the board's opaque integrations container, so it
- * must survive a persistence round-trip without a schema migration and without
- * disturbing a card that carries none. These cases serialize the board's cards
- * the way the Host writes its ledger and read them back the way the provider
- * does at startup.
- */
 import { describe, expect, it } from 'vitest'
 import type { TaskRecord } from '../src/core/task-record.ts'
 import { readTaskGitHubMetadata } from '../src/core/types.ts'
 import { FakeBoard, plainTask } from './support/fake-board.ts'
 
-/** The GitHub metadata a synchronized card carries. */
 const INTEGRATION = {
   github: {
     provider: 'github' as const,
@@ -31,7 +23,6 @@ const INTEGRATION = {
   },
 }
 
-/** Serialize records and read them back through a fresh board, as a restart does. */
 function rehydrate(records: Iterable<TaskRecord>): FakeBoard {
   const board = new FakeBoard()
   const parsed = JSON.parse(JSON.stringify([...records])) as TaskRecord[]
@@ -66,7 +57,6 @@ describe('GitHub payload persistence', () => {
     const restored = rehydrate(board.records.values()).records.get('task-plain')
 
     // Then the card carries no integrations, so no migration is required for
-    // existing ledgers and the provider claims nothing it does not own
     expect(restored?.title).toBe('Plain')
     expect(restored?.integrations).toBeUndefined()
     expect(readTaskGitHubMetadata(restored)).toBeUndefined()
@@ -81,7 +71,6 @@ describe('GitHub payload persistence', () => {
     const restored = rehydrate(board.records.values()).records.get('task-gh')
 
     // Then the card survives with the unusable container read as absent, rather
-    // than the provider crashing on another package's leftovers
     expect(restored?.title).toBe('Sync me')
     expect(readTaskGitHubMetadata(restored)).toBeUndefined()
   })

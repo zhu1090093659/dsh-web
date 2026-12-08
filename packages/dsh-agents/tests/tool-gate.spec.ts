@@ -1,10 +1,3 @@
-/**
- * The row's model-facing gate: the squad tools register only while the plugin is
- * enabled, and the announcement section exists only while announceToAgent is on.
- * The section names only the tools the rendering scope can really see, so a
- * restriction or a preset composition that withholds them also withholds the
- * guidance that would tell the model to call them.
- */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,10 +8,8 @@ import { AGENTS_TOOL_SECTION_NAME, Config, apply } from '../src/index.ts'
 import type { Config as AgentsConfig } from '../src/index.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS } from '../src/tool-surface.ts'
 
-/** The write protocol a volatile config reference shares across cosmokit copies. */
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
-/** One registered system-prompt section, as the fake registry records it. */
 interface Section {
   name: string
   order: number
@@ -26,30 +17,20 @@ interface Section {
 }
 
 interface Activation {
-  /** Tool names currently registered, in registration order. */
   readonly registered: string[]
-  /** Sections currently registered. */
   readonly sections: Section[]
-  /** Commit a volatile field and dispatch the update the Loader emits. */
   commit(field: 'announceToAgent', value: boolean): void
-  /** Unload the row, as cordis does when the fiber is disposed. */
   dispose(): void
 }
 
 interface ActivationOptions {
-  /** Whether this deployment serves a tool registry at all. */
   serveRegistry?: boolean
-  /** The scoped lookup the section asks before it names a tool. */
   lookup?: (name: string, scope?: unknown) => unknown
 }
 
 const homes: string[] = []
 const activations: Activation[] = []
 
-/**
- * Activate the real row against a capture-only context, recording the tool
- * registrations and the prompt sections it makes.
- */
 function activate(config: AgentsConfig, options: ActivationOptions = {}): Activation {
   const home = mkdtempSync(join(tmpdir(), 'dsh-agents-gate-home-'))
   homes.push(home)
@@ -118,14 +99,11 @@ function activate(config: AgentsConfig, options: ActivationOptions = {}): Activa
   }
 }
 
-/** The announcement section alone, leaving the member-brief section aside. */
 function announcement(live: Activation): Section[] {
   return live.sections.filter(section => section.name === AGENTS_TOOL_SECTION_NAME)
 }
 
 beforeEach(() => {
-  // Each activation points DSH_HOME at its own scratch directory, so two rows in
-  // one test never contend for the ledger lock.
   delete process.env.DSH_HOME
 })
 
@@ -168,8 +146,6 @@ describe('tool registration gate', () => {
 
     // Then it registers nothing and the mount survived
     expect(live.registered).toEqual([])
-    // An unreadable registry renders the guidance rather than pretending the
-    // tools are gone: only a readable lookup may withhold it.
     expect(announcement(live)[0].text({})).toBe(AGENTS_TOOL_GUIDANCE)
   })
 

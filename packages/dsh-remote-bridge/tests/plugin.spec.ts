@@ -11,20 +11,17 @@ import { nextTurn, settle } from './support/harness.ts'
 
 const WEB_SOCKET_KEY = 'dGhlIHNhbXBsZSBub25jZQ=='
 
-/** One route as the host web server would have received it. */
 interface RegisteredRoute {
   readonly kind: string
   readonly path: string
   readonly handler: (req: IncomingMessage, res: unknown) => void | Promise<void>
 }
 
-/** One upgrade route as the host web server would have received it. */
 interface RegisteredUpgrade {
   readonly path: string
   readonly handler: (req: IncomingMessage, socket: Duplex, head: Buffer) => void | Promise<void>
 }
 
-/** What the mounted plugin registered on its fake host. */
 interface FakeHost {
   readonly routes: RegisteredRoute[]
   readonly upgrades: RegisteredUpgrade[]
@@ -32,14 +29,8 @@ interface FakeHost {
   readonly listeners: Map<string, unknown>
 }
 
-/** Every host this file is currently running, newest last. */
 const mountedHosts: FakeHost[] = []
 
-/**
- * A minimal `ctx`: the three services the plugin injects, the effect registry, and
- * the event bus. Nothing is patched or spied on — the plugin is mounted exactly as
- * the loader mounts it.
- */
 function mountPlugin(): FakeHost {
   const routes: RegisteredRoute[] = []
   const upgrades: RegisteredUpgrade[] = []
@@ -63,8 +54,6 @@ function mountPlugin(): FakeHost {
         }
       },
     },
-    // The third injected service (protocol §35): this row registers the ui_present
-    // tool when it mounts, so the fake only has to make that registration possible.
     tools: { register: () => () => undefined },
     effect: (callback: () => () => void) => { disposers.push(callback()); return () => undefined },
     on: (name: string, listener: unknown) => { listeners.set(name, listener); return () => undefined },
@@ -75,14 +64,12 @@ function mountPlugin(): FakeHost {
   return host
 }
 
-/** @returns the one registered upgrade handler, or throws. */
 function upgradeHandlerOf(host: FakeHost): RegisteredUpgrade['handler'] {
   const route = host.upgrades.find(candidate => candidate.path === WS_PATH)
   if (route === undefined) throw new Error(`no upgrade route was registered for ${WS_PATH}`)
   return route.handler
 }
 
-/** A WebSocket upgrade request as the host would hand it over. */
 function upgradeRequest(host = '127.0.0.1:3080', authorization?: string): IncomingMessage {
   return {
     url: WS_PATH,
@@ -98,7 +85,6 @@ function upgradeRequest(host = '127.0.0.1:3080', authorization?: string): Incomi
   } as unknown as IncomingMessage
 }
 
-/** A socket pair carrying a real byte stream in both directions. */
 function socketPair(): { inbound: PassThrough; socket: Duplex; serverBytes: () => Buffer } {
   const inbound = new PassThrough()
   const outbound = new PassThrough()
@@ -107,7 +93,6 @@ function socketPair(): { inbound: PassThrough; socket: Duplex; serverBytes: () =
   return { inbound, socket: Duplex.from({ readable: inbound, writable: outbound }) as unknown as Duplex, serverBytes: () => Buffer.concat(chunks) }
 }
 
-/** One masked client frame. */
 function maskedTextFrame(text: string): Buffer {
   const payload = Buffer.from(text, 'utf8')
   const mask = Buffer.from([0x11, 0x22, 0x33, 0x44])
@@ -118,7 +103,6 @@ function maskedTextFrame(text: string): Buffer {
   ])
 }
 
-/** Every unmasked server frame written after the handshake response. */
 function serverFrames(bytes: Buffer): unknown[] {
   const boundary = bytes.indexOf(Buffer.from('\r\n\r\n'))
   let rest = bytes.subarray(boundary + 4)
@@ -140,15 +124,13 @@ describe('the mounted plugin', () => {
   let home: string
 
   beforeEach(async () => {
-    // The device roster lives under DSH_HOME; point it at a temp directory so the
-    // suite never reads or writes the roster of the DSH installation on this machine.
+    // Isolate DSH_HOME so the suite cannot read or write the installed roster.
     home = await mkdtemp(join(tmpdir(), 'dsh-remote-bridge-plugin-'))
     process.env.DSH_HOME = home
   })
 
   afterEach(() => {
-    // Newest first: a queued mount must die before the owner releases the package
-    // name, or the release replays it into a context this suite is tearing down.
+    // Dispose newest mounts first so package release cannot replay into a torn-down context.
     for (const host of mountedHosts.splice(0).reverse()) for (const dispose of host.disposers) dispose()
     delete process.env.DSH_HOME
   })
@@ -210,16 +192,13 @@ describe('the mounted plugin', () => {
 
   it('user upgrading a malformed handshake never lets that refusal reach the host as an uncaught error', async () => {
     // Given the mounted plugin and a refusal whose transport then fails while the
+    // Given the mounted plugin and a refusal whose transport then fails while the
     // answer is on its way - the shape Linux produced when the write was torn down
-    // mid-flight, where the abort escaped as the process's own uncaught exception.
     const host = mountPlugin()
     const pair = socketPair()
     const plain = { url: WS_PATH, method: 'GET', socket: { remoteAddress: '127.0.0.1' }, headers: { host: '127.0.0.1:3080' } } as unknown as IncomingMessage
-    // When the handler refuses and the socket reports the failure
     await upgradeHandlerOf(host)(plain, pair.socket, Buffer.alloc(0))
     await nextTurn()
-    // Then the failure stayed on the socket: an 'error' with no listener would have
-    // been thrown straight out of this emit and out of the refusal path.
     expect(() => { pair.socket.emit('error', new Error('aborted')) }).not.toThrow()
     expect(pair.serverBytes().toString('latin1').startsWith('HTTP/1.1 400')).toBe(true)
     expect(pair.socket.listenerCount('error')).toBeGreaterThan(0)

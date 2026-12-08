@@ -1,9 +1,3 @@
-/**
- * Route-level writer gate: the CLI-availability guard must never reject a job
- * the official in-process manager is going to run (an application-owned
- * profile), while an ordinary profile — or an application-owned one whose host
- * mounts no manager — keeps the 500.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,7 +31,6 @@ function captureResponse(): { res: ServerResponse; body: () => string; status: (
   return { res, body: () => text, status: () => status }
 }
 
-/** A temp profile carrying the named dependencies as plain packages. */
 function makeProfile(deps: string[], desktop: boolean): ProfileFacts {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-route-'))
   tempDirs.push(dir)
@@ -69,7 +62,6 @@ interface GateOptions {
   fetchManifest?: (name: string) => Promise<{ version: string } | undefined>
 }
 
-/** One route handler over a profile with a scripted CLI presence and manager. */
 function handlerFor(facts: ProfileFacts, path: string, options: GateOptions) {
   const gateway = new CliGateway(facts, {} as NodeJS.ProcessEnv, {
     findBinary: () => options.cli ? '/fake/dsh' : null,

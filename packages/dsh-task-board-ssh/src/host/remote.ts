@@ -1,23 +1,7 @@
 /**
- * Every remote operation one run performs, over the `dshSsh` face.
- *
- * The remote side is one POSIX `sh` script the provider installs once per host
- * (`src/core/launcher.ts` builds every command and reads every answer); this
- * module is the only place that composes those commands with the `dshSsh`
- * `exec` forwarder, so no other file in the host half talks to a host directly.
- *
- * Three guarantees live here and nowhere else:
- *
- * - The state directory is resolved once per host from the host's own `$HOME`
- *   and cached, so no command depends on the remote shell expanding a tilde.
- * - `start` is de-duplicated in flight: the pool may replay a command when it
- *   reconnects, and a replayed start must join the start already running instead
- *   of spawning a second agent (the script is idempotent on the run id as well,
- *   which covers a replay that arrives after this process forgot the first one).
- * - A failed remote command is one diagnosable error carrying the host's own
- *   stderr, bounded, instead of a silent `success: false` a caller can ignore.
- *
- * @module dsh-task-board-ssh/host/remote
+ * This module is the only host-half caller of dshSsh. It caches each host's resolved
+ * state directory, joins replayed starts in flight, and raises bounded stderr on
+ * remote failures.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,46 +21,34 @@ import {
 } from '../core/launcher.ts'
 import { shellEnsureDir, shellRemoveDir, shellWriteFile } from '../core/shell.ts'
 
-/** Ceiling for one remote command, in milliseconds. */
 export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000
 
 /**
- * Prompts whose shell-quoted command exceeds this threshold are uploaded via
- * SFTP instead of inlined into `sh -c`, staying well below Linux's 128 KiB
- * `MAX_ARG_STRLEN` limit (E2BIG).
+ * Prompts above this shell-quoted size are uploaded instead of inlined, staying below
+ * Linux's 128 KiB MAX_ARG_STRLEN limit.
  */
 const INLINE_PROMPT_COMMAND_LIMIT_BYTES = 32 * 1024
 
-/** Longest remote error text this module carries into a message, in characters. */
+/**
+ * Maximum remote error text in characters.
+ */
 const ERROR_TEXT_MAX = 400
 
-/** What one remote call addresses. */
 export interface SshRemoteRef {
-  /** `dshSsh` host alias. */
   alias: string
-  /** Absolute remote state directory the provider owns on that host. */
   stateDir: string
-  /** Run the call addresses. */
   runId: string
 }
 
-/** The files one run's start writes before the launcher runs it. */
 export interface SshRemoteRunFiles {
-  /** Prompt text the agent reads. */
   prompt: string
-  /** Quoted command line the launcher executes. */
   command: SshAgentCommand
-  /** Absolute remote directory the run works in. */
   cwd: string
-  /** Opaque spec the provider keeps for its own reconciliation. */
   spec: unknown
 }
 
-/** A remote command that could not be completed, in the host's own words. */
 export class SshRemoteError extends Error {
-  /** Host the command addressed. */
   readonly alias: string
-  /** What the command was for. */
   readonly what: string
 
   constructor(alias: string, what: string, message: string) {
@@ -87,21 +59,18 @@ export class SshRemoteError extends Error {
   }
 }
 
-/** One page of a run's log, as the read verb returned it. */
 export interface SshTailPage {
-  /** Bytes the remote log held from the requested offset to its end, as text. */
   text: string
-  /** Byte offset the next read starts at. */
   bytes: number
 }
 
-/** Options of {@link SshRemote}. */
 export interface SshRemoteOptions {
-  /** Ceiling for one remote command, in milliseconds. */
   timeoutMs?: number
 }
 
-/** Bound a remote message before it reaches a card, a log line or a summary. */
+/**
+ * Bounds remote text before it reaches a card, log line or summary.
+ */
 function bounded(text: string): string {
   const trimmed = text.trim()
   return trimmed.length <= ERROR_TEXT_MAX ? trimmed : trimmed.slice(0, ERROR_TEXT_MAX) + '...'
@@ -119,12 +88,10 @@ export class SshRemote {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS
   }
 
-  /** The state directory of a host when it was already resolved, without a round trip. */
   cachedStateDir(alias: string): string | undefined {
     return this.stateDirs.get(alias)
   }
 
-  /** Forget every cached path of one host, or of all hosts when none is named. */
   forget(alias?: string): void {
     if (alias === undefined) {
       this.stateDirs.clear()
@@ -137,11 +104,6 @@ export class SshRemote {
     }
   }
 
-  /**
-   * Resolve (and cache) the absolute state directory of one host.
-   * @param alias - host alias.
-   * @returns the directory the provider installs the launcher and its runs under.
-   */
   async stateDir(alias: string): Promise<string> {
     const cached = this.stateDirs.get(alias)
     if (cached !== undefined) return cached
@@ -155,11 +117,6 @@ export class SshRemote {
     return stateDir
   }
 
-  /**
-   * Install (or refresh) the launcher script on one host, deduplicating
-   * concurrent installs on the same host and state directory.
-   * @param ref - host and state directory.
-   */
   async installLauncher(ref: { alias: string; stateDir: string }): Promise<void> {
     const key = ref.alias + '/' + ref.stateDir
     const inflight = this.installing.get(key)
@@ -175,14 +132,6 @@ export class SshRemote {
     return await task
   }
 
-  /**
-   * Write every file one run needs before `start`.
-   *
-   * Large prompts are uploaded through SFTP instead of inlined into a single
-   * shell command line so multi-megabyte prompts never trip Linux `E2BIG`.
-   * @param ref - host, state directory and run.
-   * @param files - prompt, command line, working directory and spec.
-   */
   async writeRunFiles(ref: SshRemoteRef, files: SshRemoteRunFiles): Promise<void> {
     const commands = buildRunFileCommands({
       stateDir: ref.stateDir,
@@ -217,11 +166,6 @@ export class SshRemote {
     }
   }
 
-  /**
-   * Ask the launcher to start one run, joining a start already in flight.
-   * @param ref - host, state directory and run.
-   * @returns the state line the launcher printed.
-   */
   async start(ref: SshRemoteRef): Promise<LauncherStatus> {
     const key = ref.alias + '/' + ref.runId
     const inflight = this.starting.get(key)
@@ -242,11 +186,6 @@ export class SshRemote {
     return await started
   }
 
-  /**
-   * Read one run's state.
-   * @param ref - host, state directory and run.
-   * @returns the state line the launcher printed.
-   */
   async status(ref: SshRemoteRef): Promise<LauncherStatus> {
     const result = await this.run(ref.alias, buildLauncherCommand({
       stateDir: ref.stateDir,
@@ -257,11 +196,7 @@ export class SshRemote {
   }
 
   /**
-   * Read a run's log from a byte offset, optionally capped to `limit` bytes.
-   * @param ref - host, state directory and run.
-   * @param offset - first byte to return.
-   * @param limit - optional maximum byte count to return (prevents hitting dsh-ssh's 2 MiB output cap).
-   * @returns the text and the offset the next read starts at.
+   * The byte limit prevents a read from exceeding dsh-ssh's 2 MiB output cap.
    */
   async tail(ref: SshRemoteRef, offset: number, limit?: number): Promise<SshTailPage> {
     const result = await this.run(ref.alias, buildLauncherCommand({
@@ -276,11 +211,7 @@ export class SshRemote {
   }
 
   /**
-   * Read the bounded tail of a run's `stderr.log`, for diagnosing failures when
-   * `stdout.log` carries no structured agent event.
-   * @param ref - host, state directory and run.
-   * @param limit - maximum bytes from the end of `stderr.log`.
-   * @returns trimmed stderr text, or empty string when unavailable.
+   * The stderr tail diagnoses failures when stdout has no structured agent event.
    */
   async stderr(ref: SshRemoteRef, limit = 4096): Promise<string> {
     try {
@@ -296,11 +227,6 @@ export class SshRemote {
     }
   }
 
-  /**
-   * Ask the launcher to cancel one run.
-   * @param ref - host, state directory and run.
-   * @returns the state line the launcher printed.
-   */
   async cancel(ref: SshRemoteRef): Promise<LauncherStatus> {
     const result = await this.run(ref.alias, buildLauncherCommand({
       stateDir: ref.stateDir,
@@ -310,21 +236,12 @@ export class SshRemote {
     return parseLauncherStatus(result.stdout)
   }
 
-  /**
-   * Remove one run directory from the host, tolerating its absence.
-   * @param ref - host, state directory and run.
-   */
   async removeRun(ref: SshRemoteRef): Promise<void> {
     await this.run(ref.alias, shellRemoveDir(runDirectory(ref.stateDir, ref.runId)), 'run directory removal')
   }
 
   /**
-   * Run one read-only diagnostic command and hand back the raw result, whether
-   * or not it succeeded: the caller decides what a failure means.
-   * @param alias - host alias.
-   * @param command - command line, already quoted.
-   * @param timeoutMs - ceiling for this command.
-   * @returns what the forwarder reported; a thrown forwarder becomes a failed result.
+   * Diagnostic commands return raw results so the caller decides what failure means.
    */
   async probe(alias: string, command: string, timeoutMs = this.timeoutMs): Promise<{ success: boolean; stdout: string; stderr: string; error?: string; timedOut: boolean }> {
     try {
@@ -341,7 +258,6 @@ export class SshRemote {
     }
   }
 
-  /** Run one command and refuse a failed one in the host's own words. */
   private async run(alias: string, command: string, what: string, timeoutMs = this.timeoutMs): Promise<{ stdout: string }> {
     const result = await this.ssh.exec(alias, command, { timeoutMs })
     if (result.success) return { stdout: result.stdout }

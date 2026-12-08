@@ -1,12 +1,6 @@
 /**
- * `frame.deflate.v1`: the capability name, the declaration that reaches the
- * carrier, and the size the decision is worth on the two answers that motivated
- * it — a full roster and a session's opening window.
- *
- * The carrier's own wire form is proved in `websocket.spec.ts`; this suite pins
- * the capability surface and the measured ratio, so a change that quietly stops
- * compressing shows up as a number instead of a slowly loading phone.
- * @module tests/frame-deflate.spec
+ * The measured ratios make a silent loss of compression visible as a number;
+ * websocket.spec.ts covers the wire form itself.
  */
 
 import { inflateRawSync } from 'node:zlib'
@@ -15,7 +9,6 @@ import { encodeFrame, outboundPayloadOf, responseFrame } from '../src/core/envel
 import { CAP_FRAME_DEFLATE, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { answerOf, makeConnection, requestFrame } from './support/harness.ts'
 
-/** Titles a real roster carries, one per session in the fixture. */
 const TITLES = [
   'Fix the websocket carrier',
   'Measure the relay round trip',
@@ -35,7 +28,6 @@ const TITLES = [
   'Record the decision in the owning note',
 ]
 
-/** One roster row as `session.list` publishes it. */
 function rosterRow(index: number): Record<string, unknown> {
   const child = index % 5 === 4
   return {
@@ -50,7 +42,6 @@ function rosterRow(index: number): Record<string, unknown> {
   }
 }
 
-/** One `session.list` answer body, at the width a working roster reaches. */
 function sessionListText(): string {
   return encodeFrame(responseFrame(4, {
     mode: 'reset',
@@ -59,7 +50,6 @@ function sessionListText(): string {
   }))
 }
 
-/** One turn's entries, as an opening window carries them. */
 function turnEntries(turn: number): readonly unknown[] {
   return [
     {
@@ -103,7 +93,6 @@ function turnEntries(turn: number): readonly unknown[] {
   ]
 }
 
-/** One `session.snapshot` answer body, at the width an opening window reaches. */
 function sessionSnapshotText(): string {
   return encodeFrame(responseFrame(7, {
     turns: Array.from({ length: 20 }, (_, index) => ({
@@ -117,7 +106,6 @@ function sessionSnapshotText(): string {
   }))
 }
 
-/** The size of one frame's text and the bytes it crosses as once compressed. */
 function compressionOf(text: string): { readonly original: number; readonly deflated: Buffer } {
   const payload = outboundPayloadOf(text, true)
   if (!payload.binary) throw new Error('the fixture should compress')

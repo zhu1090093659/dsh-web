@@ -1,28 +1,7 @@
 /**
- * The LiangShen preset's composition reader: just enough YAML to turn the
- * bundled `presets/liangshen/agent.cordis.yml` — and the flat `preset.yml`
- * display map beside it — into the declaration the agent-preset registry takes.
- *
- * Under 0.1.7 a preset is an ordinary registry declaration instead of a
- * directory the harness discovers, so this plugin hands `ctx.agentPresets` the
- * rows of its OWN composition. No YAML package is resolvable from this package
- * and the harness's reader is not importable from here, so the subset is owned
- * here; the shipped composition is the only file it must read, and tests fence
- * it against that whole file. Supported: block maps and sequences, quoted and
- * plain scalars, single-line flow sequences, literal and folded block scalars,
- * comments, and `!!js` expressions preserved as data (`{ __jsExpr }`, the shape
- * the Loader itself hands a plugin).
- *
- * Fail-closed: a construct outside the subset — anchors, aliases, tags other
- * than `!!js`, nested flow collections, multiple documents, tabs — raises
- * {@link CompositionError} rather than being guessed at, so an unreadable
- * composition is refused instead of half-declared.
- *
- * Relative module names (`name: ./minimal-prompt.mjs`) are resolved against
- * the preset directory handed to {@link readCompositionRows} and emitted as
- * file URLs: the registry mounts a declaration under the DECLARING LOADER's
- * base, so a relative name would otherwise be resolved outside this package.
- * @module @linxin666/dsh-liangshen/composition
+ * Parse only the YAML subset used by the bundled preset. Unsupported
+ * constructs fail closed, and relative module names resolve against the
+ * preset directory so the registry mounts them from this package.
  */
 
 import { readFileSync } from 'node:fs'
@@ -30,7 +9,6 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 
-/** A construct outside the supported subset, or malformed YAML. */
 export class CompositionError extends Error {
   constructor(message: string) {
     super(message)
@@ -38,32 +16,20 @@ export class CompositionError extends Error {
   }
 }
 
-/** A Loader `!!js` expression preserved as data instead of executed. */
 export interface JsExpression {
   __jsExpr: string
 }
 
-/**
- * One parsed composition row. Deliberately loose: the Loader owns each child
- * plugin's own schema, and this reader only has to preserve what the file says.
- */
 export interface CompositionRow {
-  /** Row id; the settings overlay and the Loader's patch index address a row by it. */
   id?: string
-  /** Module specifier: a bare package name, a `cordis:` builtin, or a relative path. */
   name?: string
-  /** Whether this row's `config` is a nested entry list. */
   group?: boolean
-  /** Boolean or `!!js` expression. */
   disabled?: unknown
-  /** Shared-realm declarations of the group this row opens. */
   isolate?: unknown
-  /** Row configuration, or the nested entry list of a group row. */
   config?: unknown
 }
 
 interface Cursor {
-  /** Mutable line copy: sequence items rewrite their own line in place. */
   readonly lines: string[]
   index: number
 }
@@ -72,16 +38,12 @@ const BLANK_OR_COMMENT_RE = /^[ \t]*(?:#.*)?$/
 const INTEGER_RE = /^[+-]?\d+$/
 const FLOAT_RE = /^[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/
 
-/** The indentation width of one line (its leading spaces). */
 function indentOf(line: string): number {
   const match = /^ */.exec(line)
   return match === null ? 0 : match[0].length
 }
 
-/**
- * The indentation of one structurally significant line. A tab there is
- * forbidden by YAML; block-scalar content is verbatim and never measured here.
- */
+/** Tabs are invalid structural indentation; block-scalar content is verbatim. */
 function significantIndent(line: string, lineNumber: number): number {
   const leading = /^[ \t]*/.exec(line)?.[0] ?? ''
   if (leading.includes('\t')) {
@@ -90,20 +52,17 @@ function significantIndent(line: string, lineNumber: number): number {
   return leading.length
 }
 
-/** Advance past blank and comment-only lines. */
 function skipInsignificant(cursor: Cursor): void {
   while (cursor.index < cursor.lines.length && BLANK_OR_COMMENT_RE.test(cursor.lines[cursor.index] ?? '')) {
     cursor.index += 1
   }
 }
 
-/** Whether a line at `indent` opens a block sequence entry. */
 function isSequenceEntry(line: string, indent: number): boolean {
   if (line[indent] !== '-') return false
   return line.length === indent + 1 || line[indent + 1] === ' '
 }
 
-/** The index of the quote that closes a quoted scalar starting at index 0. */
 function closingQuote(text: string): number {
   const quote = text[0]
   for (let index = 1; index < text.length; index += 1) {
@@ -115,7 +74,6 @@ function closingQuote(text: string): number {
   return -1
 }
 
-/** Resolve one quoted scalar, or return the text unchanged when unquoted. */
 function unquote(text: string): string {
   const trimmed = text.trim()
   if (trimmed.startsWith('"')) {
@@ -140,7 +98,6 @@ function unquote(text: string): string {
   return trimmed
 }
 
-/** Split one block-map line into its key and the raw text after the colon. */
 function matchKeyEntry(text: string): { key: string; rest: string } | undefined {
   if (text.startsWith("'") || text.startsWith('"')) {
     const end = closingQuote(text)
@@ -159,10 +116,8 @@ function matchKeyEntry(text: string): { key: string; rest: string } | undefined 
   return undefined
 }
 
-/** Resolve a plain scalar to the value YAML's JSON schema would produce. */
 function plainScalar(text: string): unknown {
-  // A '#' opens a comment only after whitespace, so the first ' #' ends the
-  // scalar; anything else (including a lone '#') stays content.
+  // A `#` opens a comment only after whitespace; a lone `#` remains scalar content.
   const comment = text.indexOf(' #')
   const value = (comment === -1 ? text : text.slice(0, comment)).trim()
   if (value === '' || value === '~' || value === 'null' || value === 'Null' || value === 'NULL') return null
@@ -173,10 +128,7 @@ function plainScalar(text: string): unknown {
   return value
 }
 
-/**
- * Read one single-line flow sequence (`['mcp__*']`) into its scalar items.
- * Nested flow collections are outside the subset and refused.
- */
+/** Nested flow collections are outside the supported subset and fail closed. */
 function flowSequence(text: string): unknown[] {
   const end = text.lastIndexOf(']')
   if (end === -1) throw new CompositionError(`unterminated flow sequence: ${text}`)
@@ -198,7 +150,6 @@ function flowSequence(text: string): unknown[] {
   return items
 }
 
-/** Resolve the text that follows a colon or a dash on one line. */
 function inlineScalar(text: string): unknown {
   const value = text.trim()
   if (value.startsWith('!!js')) {
@@ -226,13 +177,6 @@ function inlineScalar(text: string): unknown {
   return plainScalar(value)
 }
 
-/**
- * Read one literal (`|`) or folded (`>`) block scalar, consuming its lines.
- * @param cursor - line cursor positioned on the line that follows the header.
- * @param parentIndent - indentation of the node that owns the scalar.
- * @param header - the header text (`|-`, `>+2`, ...) possibly with a comment.
- * @returns the scalar text after indentation stripping and chomping.
- */
 function blockScalar(cursor: Cursor, parentIndent: number, header: string): string {
   const style = header[0]
   const indicators = header.slice(1).split('#')[0]?.trim() ?? ''
@@ -265,8 +209,7 @@ function blockScalar(cursor: Cursor, parentIndent: number, header: string): stri
   }
   const lines = body.slice(0, body.length - trailing)
   if (style === '>') {
-    // Folding: a single line break between two content lines reads as a space,
-    // and each blank line reads as one newline.
+    // Folding joins adjacent content lines with spaces and each blank line with a newline.
     let folded = ''
     let blank = 0
     let started = false
@@ -286,7 +229,6 @@ function blockScalar(cursor: Cursor, parentIndent: number, header: string): stri
   return text === '' ? '' : text + '\n'
 }
 
-/** Resolve the value of one entry whose line has already been consumed. */
 function parseValue(cursor: Cursor, parentIndent: number, rest: string): unknown {
   if (rest !== '') {
     if (rest.startsWith('|') || rest.startsWith('>')) return blockScalar(cursor, parentIndent, rest)
@@ -298,7 +240,6 @@ function parseValue(cursor: Cursor, parentIndent: number, rest: string): unknown
   return parseNode(cursor, parentIndent + 1)
 }
 
-/** Parse a block map whose keys sit at exactly `indent`. */
 function parseMap(cursor: Cursor, indent: number): Record<string, unknown> {
   const map: Record<string, unknown> = {}
   while (true) {
@@ -319,9 +260,7 @@ function parseMap(cursor: Cursor, indent: number): Record<string, unknown> {
       throw new CompositionError(`line ${String(cursor.index + 1)}: duplicate key "${entry.key}"`)
     }
     cursor.index += 1
-    // Defined rather than assigned: a '__proto__' key is ordinary data here,
-    // and a plain assignment would rewrite the map's prototype instead of
-    // carrying the entry, letting a parsed document reach the prototype chain.
+    // Define `__proto__` as data; plain assignment would rewrite the map prototype.
     Object.defineProperty(map, entry.key, {
       value: parseValue(cursor, indent, entry.rest),
       enumerable: true,
@@ -332,7 +271,6 @@ function parseMap(cursor: Cursor, indent: number): Record<string, unknown> {
   return map
 }
 
-/** Parse a block sequence whose dashes sit at exactly `indent`. */
 function parseSequence(cursor: Cursor, indent: number): unknown[] {
   const items: unknown[] = []
   while (true) {
@@ -362,7 +300,6 @@ function parseSequence(cursor: Cursor, indent: number): unknown[] {
   return items
 }
 
-/** Parse the block node that starts at the cursor. */
 function parseNode(cursor: Cursor, minIndent: number): unknown {
   skipInsignificant(cursor)
   const line = cursor.lines[cursor.index]
@@ -372,7 +309,6 @@ function parseNode(cursor: Cursor, minIndent: number): unknown {
   return isSequenceEntry(line, indent) ? parseSequence(cursor, indent) : parseMap(cursor, indent)
 }
 
-/** Read one cordis YAML document (an entry list, or the flat map of `preset.yml`). */
 function readYaml(text: string): unknown {
   const cursor: Cursor = { lines: (text.startsWith('\uFEFF') ? text.slice(1) : text).split('\n'), index: 0 }
   const value = parseNode(cursor, 0)
@@ -384,7 +320,6 @@ function readYaml(text: string): unknown {
   return value
 }
 
-/** Whether a parsed value is one composition row (a map with a string `name`). */
 function asRow(value: unknown, at: string): CompositionRow {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new CompositionError(`${at} is not a plugin row (expected a map with a "name")`)
@@ -396,10 +331,6 @@ function asRow(value: unknown, at: string): CompositionRow {
   return row
 }
 
-/**
- * Rewrite the relative module names of one row list, recursively through the
- * nested entry lists of group rows, into absolute file URLs.
- */
 function absolutizeRows(rows: readonly CompositionRow[], baseDir: string, at = 'row'): CompositionRow[] {
   return rows.map((row, index) => {
     const label = `${at} ${String(index + 1)}`
@@ -419,13 +350,6 @@ function absolutizeRows(rows: readonly CompositionRow[], baseDir: string, at = '
   })
 }
 
-/**
- * Read the child plugin rows of one `agent.cordis.yml`.
- * @param text - the raw composition document.
- * @param baseDir - directory a relative row `name` resolves against (the preset's own directory).
- * @returns the row list to hand the registry, relative names resolved to file URLs.
- * @throws {CompositionError} on malformed YAML or a row the registry would reject.
- */
 export function readCompositionRows(text: string, baseDir: string): PresetDefinition['plugins'] {
   const value = readYaml(text)
   if (!Array.isArray(value)) {
@@ -434,17 +358,12 @@ export function readCompositionRows(text: string, baseDir: string): PresetDefini
   return absolutizeRows(value as CompositionRow[], baseDir) as PresetDefinition['plugins']
 }
 
-/** The display text `preset.yml` contributes to a declaration. */
 export interface PresetMetadata {
-  /** Display name the roster shows. */
   name?: string
-  /** One sentence on what the preset is for. */
   description?: string
-  /** Roster ordering rank. */
   order?: number
 }
 
-/** Read the single-line display scalars of one `preset.yml`. */
 export function readPresetMetadata(text: string): PresetMetadata {
   const value = readYaml(text)
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -470,13 +389,6 @@ export function readPresetMetadata(text: string): PresetMetadata {
   return metadata
 }
 
-/**
- * Build the registry declaration of one preset directory.
- * @param id - preset identity the roster keys the declaration by.
- * @param dir - absolute preset directory holding `agent.cordis.yml` and `preset.yml`.
- * @returns the definition to submit to `ctx.agentPresets.register`.
- * @throws {CompositionError} when either file is missing, unreadable, or unparsable.
- */
 export function readPresetDefinition(id: string, dir: string): PresetDefinition {
   const read = (name: string): string => {
     try {
@@ -492,40 +404,14 @@ export function readPresetDefinition(id: string, dir: string): PresetDefinition 
   }
 }
 
-/**
- * The preset-row settings the plugin exposes in the web settings surface, as the
- * values to apply to the declared composition.
- *
- * The settings surface edits the PLUGIN's own Config, while the values that
- * shape a session live in the declared preset's rows; applying them here is what
- * connects the two. Every field is optional, and an absent OR `undefined` value
- * writes nothing at all — the key stays out of the row.
- */
+/** Map plugin Config fields onto declared preset rows; absent values write no key. */
 export interface PresetOverrides {
-  /** The `tool-catalog` row's `presentation` value. */
   presentation?: string
-  /** The `minimal-prompt` row's `dispatcher` switch. */
   dispatcher?: boolean
-  /**
-   * Comma-separated on-demand tool families; written as an array to every row
-   * that pages from it (tool-catalog, tool-activate, working-context), skipped
-   * when blank or malformed.
-   */
   pagedToolPatterns?: string
-  /**
-   * Deferred idle-reclaim threshold in steps; written to every row that pages
-   * from the list (tool-catalog, tool-activate, working-context), skipped when
-   * absent.
-   */
   idleReclaimSteps?: number
 }
 
-/**
- * Parse the on-demand tool family text: comma separated, each entry a prefix
- * ending in exactly one trailing `*`.
- * @param text - the settings text.
- * @returns the pattern list, or undefined when the text is blank or any entry is malformed.
- */
 export function parsePagedToolPatterns(text: string | undefined): string[] | undefined {
   if (text === undefined) return undefined
   const entries = text.split(',').map(entry => entry.trim()).filter(entry => entry !== '')
@@ -534,27 +420,17 @@ export function parsePagedToolPatterns(text: string | undefined): string[] | und
   return wellFormed ? entries : undefined
 }
 
-/** One settings overlay entry: the row it targets and the config keys it writes. */
 type OverrideTarget = readonly [string, Readonly<Record<string, unknown>>]
 
 /**
- * The overlay table: settings field to composition row and config key.
- *
- * `presentation` also selects the executor: the catalog declares the wire and
- * the official PTC executor row carries it. Native mode disables that row so
- * the assembled native roster remains the only surface.
+ * `presentation` also selects the PTC executor row; native mode disables it so
+ * the assembled roster remains the only surface.
  */
 function overrideTargets(overrides: PresetOverrides): OverrideTarget[] {
   const paged = parsePagedToolPatterns(overrides.pagedToolPatterns)
-  // One pattern list reaches every row that pages from it. The three rows
-  // replay the same session log with the same patterns — the catalog installs
-  // the registry restriction, the activation tool answers against it, and
-  // working-context renders it — so a row left on its own default would
-  // disagree about what is active and could strand a withheld namespace.
+  // One pattern list must reach catalog, activation, and working-context rows.
   const pagedPatch = () => (paged === undefined ? {} : { pagedToolPatterns: [...paged] })
-  // The reclaim threshold is the same kind of three-row fact: all three rows
-  // replay the log with it, so a row left on its own default would disagree
-  // about which namespaces are still active.
+  // The reclaim threshold is the same three-row invariant as the pattern list.
   const idlePatch = () => (overrides.idleReclaimSteps === undefined ? {} : { idleReclaimSteps: overrides.idleReclaimSteps })
   return [
     ['tool-catalog', {
@@ -568,18 +444,7 @@ function overrideTargets(overrides: PresetOverrides): OverrideTarget[] {
   ]
 }
 
-/**
- * Apply the settings overlay to one parsed row list.
- *
- * Rows are addressed by their `id`, and only a row the composition actually
- * carries is touched: the overlay narrows the shipped configuration, it never
- * invents a mount the preset did not have. A field the settings surface left
- * unset is written as no key at all rather than as a value, so the row keeps the
- * value the composition declares.
- * @param rows - the parsed composition rows.
- * @param overrides - the operator's settings-surface choices.
- * @returns a new row list with the overlay applied.
- */
+/** Touch only existing rows; unset fields write no key so shipped values survive. */
 export function applyPresetOverrides(
   rows: PresetDefinition['plugins'],
   overrides: PresetOverrides,

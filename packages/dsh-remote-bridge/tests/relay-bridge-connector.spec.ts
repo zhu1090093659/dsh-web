@@ -1,14 +1,6 @@
 /**
- * The bridge connector against real sockets: a local stand-in for the Durable
- * Object speaks the frame contract on one WebSocket, and a local HTTP server
- * stands in for the DSH host.
- *
- * The rule this file pins hardest is the one the shadow flight measured: the
- * connector forwards the public origin as Host and never substitutes the
- * loopback authority it dials. The host's local control plane is gated on the
- * Host header alone (the socket is loopback either way), so a connector that
- * rewrote it would publish /remote-bridge/pair/token and /api/pair/* on the
- * public origin -- the first test shows both sides of that gate.
+ * The connector must preserve the public Host: the host gates its local control
+ * plane on that header, so rewriting it to loopback would expose pairing routes.
  */
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -37,10 +29,8 @@ const ID = 'abcd1234abcd1234'
 const HOSTNAME = ID + '.dsh-market.com'
 const SECRET = 'A'.repeat(43)
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-/** What the host's control plane answers a request that is not local. */
 const NOT_THIS_MACHINE = 'the request names a Host that is not this machine'
 
-/** One unmasked server frame (the dialing side masks, a server does not). */
 function serverFrame(opcode: number, payload: Buffer): Buffer {
   const head = payload.length < 126 ? 2 : 4
   const bytes = Buffer.alloc(head + payload.length)
@@ -55,7 +45,6 @@ function serverFrame(opcode: number, payload: Buffer): Buffer {
   return bytes
 }
 
-/** One payload frame of the bridge contract. */
 function chunkFrame(kind: number, id: number, payload: Buffer): Buffer {
   const bytes = Buffer.alloc(5 + payload.length)
   bytes[0] = kind
@@ -64,12 +53,10 @@ function chunkFrame(kind: number, id: number, payload: Buffer): Buffer {
   return bytes
 }
 
-/** The payload of one bridge payload frame. */
 function chunkOf(frame: Buffer): { kind: number; id: number; payload: Buffer } {
   return { kind: frame[0], id: frame.readUInt32BE(1), payload: frame.subarray(5) }
 }
 
-/** The next value a producer announces, without polling. */
 function feedOf<T>() {
   const waiters: Array<{ match: (value: T) => boolean; resolve: (value: T) => void }> = []
   return {
@@ -90,20 +77,15 @@ type Control = Record<string, unknown>
 
 interface BridgeStandIn {
   endpoint: string
-  /** The credentials every attach presented. */
   credentials: string[]
-  /** The sockets the stand-in attached, in order. */
   sockets: import('node:net').Socket[]
   controls: ReturnType<typeof feedOf<Control>>
   chunks: ReturnType<typeof feedOf<Buffer>>
-  /** Resolves when the connector has attached (again). */
   nextAttach(): Promise<void>
-  /** Send one frame of the contract to the connector. */
   send(frame: Control | Buffer): void
   close(): Promise<void>
 }
 
-/** A stand-in for the object: one WS endpoint speaking the bridge contract. */
 async function startBridgeStandIn(): Promise<BridgeStandIn> {
   const credentials: string[] = []
   const sockets: import('node:net').Socket[] = []
@@ -151,7 +133,6 @@ async function startBridgeStandIn(): Promise<BridgeStandIn> {
   }
 }
 
-/** One request the host stand-in received. */
 interface HostRequest {
   url: string
   host: string
@@ -164,11 +145,6 @@ interface HostStandIn {
   close(): Promise<void>
 }
 
-/**
- * A stand-in for the DSH host. Its one endpoint is the local control plane,
- * gated exactly as the harness applies it: the socket is loopback for every
- * bridged request, so the Host header is the only thing that decides.
- */
 async function startHostStandIn(): Promise<HostStandIn> {
   const received: HostRequest[] = []
   const openSockets: import('node:net').Socket[] = []
@@ -205,7 +181,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
-/** One connector against a bridge and host stand-in. */
 function startConnector(bridge: BridgeStandIn, host: HostStandIn, options: Partial<ConstructorParameters<typeof RelayBridgeConnector>[0]> = {}) {
   const connector = new RelayBridgeConnector({
     endpoint: bridge.endpoint,
@@ -223,7 +198,6 @@ function startConnector(bridge: BridgeStandIn, host: HostStandIn, options: Parti
 describe('the bridge connector forwards what the phone dialed', () => {
   it('operator keeps the public origin as Host so the local control plane stays closed', async () => {
     // Given a host whose control plane answers only a request that names this
-    //       machine, and a bridge that relays one such request
     const bridge = await startBridgeStandIn()
     const host = await startHostStandIn()
     cleanups.push(() => bridge.close(), () => host.close())
@@ -232,9 +206,6 @@ describe('the bridge connector forwards what the phone dialed', () => {
     await attaching
 
     // When the object relays the phone's request for the pair token
-    // The path must be the one this connector serves: anything else is now
-    // answered 404 at this hop and would never reach the host, so the Host the
-    // host actually saw could not be observed at all
     const headSeen = bridge.controls.next((frame) => frame.t === 'res')
     bridge.send({
       t: 'req',
@@ -247,8 +218,6 @@ describe('the bridge connector forwards what the phone dialed', () => {
     bridge.send({ t: 'end', id: 7 })
 
     // Then the host saw the public origin and refused the request, while the
-    // same upstream asked with a loopback Host would have issued a token --
-    // that difference is the whole reason this connector never rewrites Host
     const head = await headSeen
     expect(head.status).toBe(403)
     expect(host.received[0].host).toBe(HOSTNAME)
@@ -270,7 +239,6 @@ describe('the bridge connector forwards what the phone dialed', () => {
     // Given a frame that names no origin at all
     // When the connector builds the upstream Host
     // Then it falls back to this instance's claimed relay hostname, and the
-    // loopback authority it dials is never a candidate
     expect(bridgeUpstreamHost(undefined, HOSTNAME)).toBe(HOSTNAME)
     expect(bridgeUpstreamHost('', HOSTNAME)).toBe(HOSTNAME)
     expect(bridgeUpstreamHost(HOSTNAME, 'other.example')).toBe(HOSTNAME)
@@ -282,11 +250,10 @@ describe('the bridge connector forwards what the phone dialed', () => {
   })
 
   it('operator asks its own upstream for identity so no compressed body enters the bridge', () => {
+    // The edge would compress an already opaque body again, so upstream encoding must be identity.
     // Given a phone that can decode four codecs and says so on the wire
     // When the connector builds the upstream headers of one bridged request
     // Then the codecs the phone happens to support never reach the origin: a
-    // body compressed on this side arrives at the edge already opaque, and the
-    // edge compresses it a second time, which is issue #2052
     const headers = bridgeUpstreamHeaders([['accept-encoding', 'gzip, deflate, br, zstd'], ['accept', 'text/html']], HOSTNAME)
     expect(headers['accept-encoding']).toBe('identity')
     expect(headers.accept).toBe('text/html')
@@ -294,6 +261,7 @@ describe('the bridge connector forwards what the phone dialed', () => {
   })
 
   it('operator reconnects with the same long-lived credential and no ticket', async () => {
+    // Given a connector that attached once and then lost its socket
     // Given a connector that attached once and then lost its socket
     const bridge = await startBridgeStandIn()
     const host = await startHostStandIn()
@@ -317,8 +285,6 @@ describe('the bridge connector forwards what the phone dialed', () => {
     scheduled.shift()?.()
     await redialed
 
-    // Then the second attach presented the same credential again: there is no
-    // ticket to spend and no new instance to move to
     expect(bridge.credentials).toEqual(['Bearer ' + SECRET, 'Bearer ' + SECRET])
     expect(states.map((state) => state.state)).toContain('failed')
     expect(relayBridgeDialUrl(bridge.endpoint, ID)).toBe(bridge.endpoint + '?id=' + ID)
@@ -346,7 +312,6 @@ describe('the bridge connector forwards what the phone dialed', () => {
     bridge.send(chunkFrame(3, 3, Buffer.from('ping-1')))
 
     // Then the host dialed the socket on the public origin and its answer came
-    // back as a payload frame the object hands to the phone
     expect(chunkOf(await answer).payload.toString('utf8')).toBe('pong:ping-1')
     expect(host.received[0].host).toBe(HOSTNAME)
     expect(host.received[0].url).toBe('/ios/v1')
@@ -356,10 +321,8 @@ describe('the bridge connector forwards what the phone dialed', () => {
 describe('the connector serves one inbound path and refuses the rest', () => {
   it('operator: the whitelist matches the path, not a whole URL', () => {
     // Given the one path the protocol serves, which the pairing link carries a
-    // one-shot ticket in the query of
     // When the predicate is asked about URLs around it
     // Then exactly that path passes: a longer path, a longer segment, another
-    // route, and an empty URL are all refused
     expect(isBridgeInboundPath('/ios/v1')).toBe(true)
     expect(isBridgeInboundPath('/ios/v1?token=' + 't'.repeat(8))).toBe(true)
     expect(isBridgeInboundPath('/ios/v1/extra')).toBe(false)
@@ -394,7 +357,6 @@ describe('the connector serves one inbound path and refuses the rest', () => {
     bridge.send({ t: 'end', id: 11 })
 
     // Then the connector answered 404 with the contract body, and the host was
-    // never dialed at all
     expect((await headSeen).status).toBe(404)
     expect(chunkOf(await bodySeen).payload.toString('utf8')).toBe('{"error":"not-found"}')
     expect(host.received).toEqual([])
@@ -420,7 +382,6 @@ describe('the connector serves one inbound path and refuses the rest', () => {
     })
 
     // Then the connector refused it rather than accepting it, and no upstream
-    // socket was ever dialed on its behalf
     const answer = await verdict
     expect(answer.t).toBe('ws-fail')
     expect(host.received).toEqual([])
@@ -447,7 +408,6 @@ describe('the connector state is readable where no stdout is', () => {
     writeRelayBridgeState(file, record)
 
     // Then the file names the state and the lease it belongs to, and the
-    // staged temp file never survives the write
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(record)
     expect(readFileSync(file, 'utf8').endsWith('\n')).toBe(true)
     expect(() => readFileSync(file + '.tmp')).toThrow()
@@ -486,8 +446,7 @@ describe('the connector state is readable where no stdout is', () => {
         bridge: { endpoint: bridge.endpoint, instance: ID, credential: 'lease-secret' },
       },
     })
-    // The record is written before the observer is told, so the connector's own
-    // transition (not the stand-in accepting the upgrade) is what the file holds
+    // Persist the connector transition before notifying observers, so the file never lags the callback.
     await Promise.all([bridge.nextAttach(), connected])
 
     // Then the file names the attached state and the exact lease behind it

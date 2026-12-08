@@ -1,9 +1,3 @@
-/**
- * Web Extensions settings parent. The stable web-ui-plugins first-level entry
- * hosts keyed secondary TABs for the family cards and optional satellite pages.
- * The web-ui-plugins TAB still owns web-ui.plugin.item, so existing family card
- * registrations and their migration lifecycle stay unchanged.
- */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -28,7 +22,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
   interface SlotMap {
     'web-ui.plugin.item': { kind: 'list'; scope: 'root'; owner: SettingsPluginItemOwnerProps }
-    /** One keyed settings page per installed Web extension. */
     'web-ui.extension': { kind: 'keyed'; scope: 'root'; owner: SettingsExtensionOwnerProps }
   }
 }
@@ -37,7 +30,6 @@ export interface SettingsPluginItemOwnerProps {
   children?: never
 }
 
-/** The parent forwards the native settings-section owner props to each TAB. */
 export interface SettingsExtensionOwnerProps {
   close: () => void
 }

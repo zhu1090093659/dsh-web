@@ -1,18 +1,3 @@
-/**
- * Panel-side WebSocket client.
- *
- * The host half owns the CDP connection and pushes state, JPEG frames, tool
- * actions and errors over one socket per mounted panel (see ../core/protocol.ts
- * for the frozen wire contract). This module is the only place the browser half
- * touches the wire: it derives the page or shell-owned socket URL, narrows every
- * incoming message through the protocol's discriminant, drops stale frames,
- * and reconnects with exponential backoff.
- *
- * Nothing here imports the DOM's WebSocket type directly: the constructor is
- * injectable so the tests drive a fake transport instead of a network.
- *
- * @module @linxin666/dsh-client-ui-browser-view/client/socket
- */
 import {
   BROWSER_VIEW_API_VERSION,
   BROWSER_VIEW_SOCKET_PATH,
@@ -25,44 +10,29 @@ import type {
   BrowserViewEvent,
 } from '../core/protocol.ts'
 
-/** Connection phase the panel renders in its status line. */
 export type BrowserViewSocketStatus = 'connecting' | 'open' | 'reconnecting' | 'closed'
 
-/** First reconnect delay, doubled per failed attempt. */
 export const RECONNECT_BASE_MS = 500
 
-/** Reconnect ceiling; a host that stays down must not spin the tab. */
+/** Reconnect ceiling; a permanently unavailable Host must not spin the panel. */
 export const RECONNECT_MAX_MS = 15_000
 
-/** One decoded frame, exactly as the panel needs it. */
 export interface BrowserViewFrame {
-  /** Tab the frame belongs to. */
   readonly tabId: string
-  /** Host-side monotonic counter for this tab. */
   readonly seq: number
-  /** Frame width in CSS pixels. */
   readonly width: number
-  /** Frame height in CSS pixels. */
   readonly height: number
-  /** Base64 JPEG, no data: prefix. */
   readonly data: string
 }
 
-/** Callbacks the panel installs on a connection. */
 export interface BrowserViewSocketHandlers {
-  /** Connection phase changed. */
   onStatus?(status: BrowserViewSocketStatus): void
-  /** Tabs, active tab and running flag were (re)published. */
   onState(state: BrowserPanelState): void
-  /** A fresh frame arrived, already filtered for staleness. */
   onFrame(frame: BrowserViewFrame): void
-  /** The agent performed one tool action. */
   onAction(trace: BrowserActionTrace): void
-  /** The host reported a failure the panel must show instead of a frame. */
   onError(code: string, message: string): void
 }
 
-/** The minimal socket face this client needs; the DOM WebSocket satisfies it. */
 export interface BrowserViewWebSocketLike {
   send(data: string): void
   close(code?: number, reason?: string): void
@@ -72,37 +42,26 @@ export interface BrowserViewWebSocketLike {
   onerror: ((event: unknown) => void) | null
 }
 
-/** Constructor shape of the transport; injectable for tests. */
 export type BrowserViewWebSocketCtor = new (url: string) => BrowserViewWebSocketLike
 
-/** Options for one connection. */
 export interface BrowserViewSocketOptions {
-  /** Transport constructor; defaults to the page's WebSocket. */
   readonly WebSocketImpl?: BrowserViewWebSocketCtor
-  /** Origin source for the URL; defaults to `globalThis.location`. */
   readonly location?: { readonly protocol: string; readonly host: string }
-  /** Session the panel attaches to, forwarded in the `attach` command. */
   readonly sessionId?: string
-  /** Timer seam so backoff can be advanced deterministically in tests. */
+  /** Timer seam keeps backoff deterministic in tests. */
   readonly setTimer?: (handler: () => void, ms: number) => unknown
-  /** Timer cancellation seam paired with `setTimer`. */
   readonly clearTimer?: (handle: unknown) => void
 }
 
-/** The handle a panel keeps for the lifetime of one mounted connection. */
 export interface BrowserViewSocket {
-  /** Send one command, buffered while the socket is not open. */
   send(command: BrowserViewCommand): void
-  /** Stop reconnecting and close the transport. */
   close(): void
-  /** Current connection phase. */
   status(): BrowserViewSocketStatus
 }
 
-/** Commands held while the socket is down; the oldest drop first. */
 const PENDING_COMMAND_LIMIT = 16
 
-/** The network authority of a shell-owned Host, without credentials or a path. */
+/** Host authority stripped of credentials and path. */
 function hostAuthorityOf(base: string | undefined): { protocol: string; authority: string } | undefined {
   if (base === undefined || base === '') return undefined
   let url: URL
@@ -117,15 +76,8 @@ function hostAuthorityOf(base: string | undefined): { protocol: string; authorit
 }
 
 /**
- * Derive the socket URL from a web page or its application shell's Host.
- *
- * A web page keeps its own origin even when a transport hook is present. An
- * application-delivered page such as the desktop shell's dsh-app: cannot carry
- * a WebSocket upgrade on that scheme, so it uses the Host authority the shell
- * publishes instead. The shell rewrites that handshake; the Host fence is unchanged.
- * @param location - origin the panel is rendered on.
- * @param streamBaseUrl - official `__DSH_TRANSPORT__.streamBaseUrl`, when published.
- * @returns the absolute ws/wss URL, or null when no safe Host authority is known.
+ * A dsh-app page cannot upgrade its own scheme, so use the Host authority
+ * published by the application shell while preserving the Host fence.
  */
 export function browserViewSocketUrl(
   location: { readonly protocol: string; readonly host: string },
@@ -143,17 +95,11 @@ export function browserViewSocketUrl(
   return `${protocol}//${base.authority}${BROWSER_VIEW_SOCKET_PATH}`
 }
 
-/**
- * Backoff for one reconnect attempt.
- * @param attempt - zero-based attempt index.
- * @returns delay in milliseconds, capped at RECONNECT_MAX_MS.
- */
 export function reconnectDelay(attempt: number): number {
   const exponential = RECONNECT_BASE_MS * 2 ** Math.max(0, Math.floor(attempt))
   return Math.min(exponential, RECONNECT_MAX_MS)
 }
 
-/** Narrow a tab row from the wire. */
 function readTab(value: unknown): BrowserTabView | null {
   if (typeof value !== 'object' || value === null) return null
   const candidate = value as Record<string, unknown>
@@ -171,7 +117,6 @@ function readTab(value: unknown): BrowserTabView | null {
   }
 }
 
-/** Narrow the panel state from the wire. */
 function readPanelState(value: unknown): BrowserPanelState | null {
   if (typeof value !== 'object' || value === null) return null
   const candidate = value as Record<string, unknown>
@@ -195,13 +140,8 @@ function readPanelState(value: unknown): BrowserPanelState | null {
 }
 
 /**
- * Narrow one decoded payload into a protocol event.
- *
- * The protocol is a discriminated union over `kind`, so an unknown kind or a
- * wrong field type is a shape this panel cannot render: it is dropped rather
- * than half-applied, which keeps one malformed push from corrupting the view.
- * @param value - parsed JSON value (or a raw frame string).
- * @returns the event, or null when the payload is not one this version reads.
+ * Drop unknown kinds and wrong field types instead of partially applying a
+ * payload the panel cannot render.
  */
 export function parseBrowserViewEvent(value: unknown): BrowserViewEvent | null {
   let payload = value
@@ -259,15 +199,8 @@ export function parseBrowserViewEvent(value: unknown): BrowserViewEvent | null {
 }
 
 /**
- * Open one connection to the host half and keep it alive.
- *
- * Sequencing: every successful open sends `attach` (the host answers with
- * `hello` plus frames), and the per-tab frame counter is cleared because the
- * host restarts its `seq` for a new connection — keeping the old high-water
- * mark would drop the whole fresh stream.
- * @param handlers - panel callbacks.
- * @param options - transport, origin, session and timer seams.
- * @returns the handle the panel closes on unmount.
+ * Reset per-tab frame counters on open because the Host restarts seq for each
+ * connection; retaining the old high-water mark would drop the new stream.
  */
 export function connectBrowserViewSocket(
   handlers: BrowserViewSocketHandlers,
@@ -294,14 +227,12 @@ export function connectBrowserViewSocket(
   const pending: BrowserViewCommand[] = []
   const lastSeqByTab = new Map<string, number>()
 
-  /** Publish a phase change once. */
   const setStatus = (next: BrowserViewSocketStatus): void => {
     if (status === next) return
     status = next
     handlers.onStatus?.(next)
   }
 
-  /** Send without buffering (open socket only). */
   const sendNow = (command: BrowserViewCommand): boolean => {
     if (socket === null) return false
     try {
@@ -312,7 +243,6 @@ export function connectBrowserViewSocket(
     }
   }
 
-  /** Dispatch one decoded event, dropping frames older than what is on screen. */
   const dispatch = (event: BrowserViewEvent): void => {
     switch (event.kind) {
       case 'hello':
@@ -343,7 +273,6 @@ export function connectBrowserViewSocket(
     }
   }
 
-  /** Arm the next reconnect; each failure doubles the wait until the ceiling. */
   const scheduleReconnect = (): void => {
     if (disposed) return
     if (url === null || WebSocketImpl === undefined) {
@@ -360,7 +289,6 @@ export function connectBrowserViewSocket(
     }, delay)
   }
 
-  /** Open one transport and wire it to the handlers. */
   const connect = (): void => {
     if (disposed) return
     if (url === null || WebSocketImpl === undefined) {

@@ -1,7 +1,3 @@
-/**
- * Copy of the GitHub provider extension: the zh dictionary is the key-set
- * source of truth and the English counterpart must mirror it.
- */
 import { describe, expect, it } from 'vitest'
 import { en, zh } from '../src/client/locales.ts'
 

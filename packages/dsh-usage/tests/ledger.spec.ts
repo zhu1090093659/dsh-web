@@ -6,7 +6,6 @@ import { emptyTotals } from '../src/core/types.ts'
 
 describe('localDateKey', () => {
   it('formats a local-date key', () => {
-    // 2026-08-29 12:00 local, constructed via Date components to stay TZ-neutral.
     const date = new Date(2026, 7, 29, 12, 0, 0)
     expect(localDateKey(date.getTime())).toBe('2026-08-29')
   })
@@ -15,7 +14,6 @@ describe('localDateKey', () => {
 describe('isLedgerDateKey', () => {
   it('user gets only real local days accepted as a day key', () => {
     // Given the day route's query gate, which shares this check with the
-    // persisted-document reader so a rollover key never reaches a bucket
     const candidates = ['2026-08-29', '2026-02-30', '2026-13-01', 'yesterday', '']
     // When each candidate is validated
     const verdicts = candidates.map(isLedgerDateKey)
@@ -68,20 +66,14 @@ describe('deserializeLedger', () => {
     for (const garbage of [null, undefined, 42, 'x', {}, { days: null }, { days: { bad: 3 } }, { days: { '2026-13-99': { p: { m: { inputTokens: 'x' } } } } }]) {
       expect(() => deserializeLedger(garbage)).not.toThrow()
     }
-    // Non-numeric buckets revive to zero, and an all-zero report folds to nothing.
     expect(deserializeLedger({ days: { '2026-08-29': { p: { m: { inputTokens: '7', calls: NaN } } } } }).days['2026-08-29']).toBeUndefined()
   })
 
   it('drops prototype-plumbing keys instead of polluting Object.prototype', () => {
-    // JSON.parse creates own '__proto__'/'constructor' properties, so the
-    // entries survive Object.entries and reach the fold.
     const poisoned = JSON.parse('{"days":{"2026-08-29":{"__proto__":{"evil":{"calls":1}},"constructor":{"evil2":{"calls":1}},"deepseek":{"deepseek-v4-pro":{"calls":1}}}}}')
     const doc = deserializeLedger(poisoned)
     expect(doc.days['2026-08-29']?.deepseek).toBeDefined()
-    // Only the legitimate provider bucket survives; the plumbing-keyed
-    // entries never become own properties.
     expect(Object.keys(doc.days['2026-08-29']!)).toEqual(['deepseek'])
-    // The global prototype stays clean.
     expect((Object.prototype as unknown as Record<string, unknown>).evil).toBeUndefined()
     expect((Object.prototype as unknown as Record<string, unknown>).evil2).toBeUndefined()
   })
@@ -123,8 +115,6 @@ describe('summarizeDays', () => {
   })
 
   it('skips unsafe provider keys and malformed entries', () => {
-    // JSON.parse is the only way an own '__proto__' key exists — exactly the
-    // untrusted shape the guard exists for.
     const hostile = JSON.parse('{"__proto__": {"x": {"inputTokens": 999}}, "ok": {"m": {"inputTokens": 1, "calls": 1}}}')
     const { totals, providers } = summarizeDays([hostile])
     expect(providers.map((row) => row.provider)).toEqual(['ok'])

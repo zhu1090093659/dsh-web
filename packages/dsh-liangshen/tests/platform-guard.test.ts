@@ -1,15 +1,6 @@
 /**
- * Platform-gate guard (issue #283): the shipped preset must mount exactly ONE
- * shell tool on every host, with platform gates whose polarities pair exactly —
- * the bash stack (terminal-bash + persistent-bash) disabled on win32, its pwsh
- * twin (terminal-pwsh + persistent-pwsh) disabled on POSIX — so a platform
- * never double-registers a shell (a second `bash`/`pwsh` registration fails
- * the whole preset mount) and never ends up without one.
- *
- * The gates are evaluated here as the loader evaluates them: `!!js` expressions
- * are executed against a stubbed `process.platform`, so the assertions are
- * about what each platform actually MOUNTS, not about the text that encodes it.
- * Static checks on the committed preset file.
+ * Evaluate `!!js` gates as the loader does so every platform mounts exactly
+ * one shell implementation.
  */
 
 import { readFileSync } from 'node:fs'
@@ -18,17 +9,11 @@ import { describe, expect, it } from 'vitest'
 
 const preset = readFileSync(join(process.cwd(), 'presets/liangshen/agent.cordis.yml'), 'utf8')
 
-/** Evaluate one `!!js` gate expression for a given platform. */
 function gateFor(expression: string, platform: string): boolean {
   const source = expression.trim()
   return Boolean(Function('process', `return (${source})`)({ platform }))
 }
 
-/**
- * Every preset row as `{ id, name, disabled }` plus the group nesting: the
- * shell rows all live inside `persistent-shell`, so the group's own gate
- * (none) and its children's gates are what decide the mount.
- */
 interface Row {
   id: string
   name: string
@@ -46,8 +31,6 @@ function rows(): Row[] {
     const row: Row = { id: match[2], name: '', indent }
     for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
       const line = lines[cursor]
-      // A nested `- id:` row (a group's children) belongs to itself, not to
-      // the row being scanned: stop before absorbing its keys.
       if (/^\s*- id: /.test(line)) break
       if (line.trim() !== '' && !line.startsWith(' '.repeat(indent + 1))) break
       const name = /^\s+name: (\S+)\s*$/.exec(line)
@@ -60,14 +43,12 @@ function rows(): Row[] {
   return found
 }
 
-/** Whether a row mounts on `platform`, honouring its own `!!js` gate. */
 function mountsOn(row: Row, platform: string): boolean {
   if (row.disabled === undefined) return true
   if (!row.disabled.startsWith('!!js ')) return row.disabled !== 'true'
   return !gateFor(row.disabled.slice('!!js '.length), platform)
 }
 
-/** The shell rows that actually mount on one platform. */
 function mountedShellRows(platform: string): Row[] {
   return rows().filter(row => mountsOn(row, platform))
 }
@@ -124,8 +105,6 @@ describe('retired custom-bash surface', () => {
   })
 
   it('does not resurrect an ephemeral win32 bash through another row', () => {
-    // The retired tool was an ordinary subprocess `bash -c`; the preset must
-    // not name any preset-local .mjs shell in its place.
     expect(preset).not.toMatch(/name: \.\/[a-z-]*(bash|shell)[a-z-]*\.mjs/)
   })
 })

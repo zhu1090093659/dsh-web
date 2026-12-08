@@ -29,18 +29,14 @@ import type { QuestionAnswer, UserQuestionRequestLike } from '../src/core/questi
 import { answerOf, ControllableStream, makeBareHub, makeConnection, makeHub, requestFrame, settle } from './support/harness.ts'
 import { CAP_PUSH } from '../src/core/protocol.ts'
 
-/** The bundle every phone in these suites registered under. */
 const BUNDLE = 'dev.dsh.Whale'
-/** The APNs token one phone registered. */
 const DEVICE_TOKEN = 'aabbccdd'
 
-/** One delivery the notifier asked a sender to make. */
 interface Delivered {
   readonly target: PushAddress
   readonly notification: PushNotification
 }
 
-/** A sender that records what it was asked to deliver and accepts everything. */
 function recordingSender(): { readonly sent: Delivered[]; readonly sender: PushSender } {
   const sent: Delivered[] = []
   return {
@@ -54,25 +50,17 @@ function recordingSender(): { readonly sent: Delivered[]; readonly sender: PushS
   }
 }
 
-/** One request the stub centre received. */
 interface CentreRequest {
   readonly url: string
   readonly headers: Record<string, string>
   readonly body: Record<string, unknown>
 }
 
-/** A stub centre: records every request, answers from a script. */
 interface Centre {
   readonly requests: CentreRequest[]
   readonly fetch: RelayFetch
 }
 
-/**
- * A stub for the hosted relay.
- * @param answer - what the centre answers for one parsed body; an Error models a
- * connection that never answered.
- * @returns the recordings and the fetch to inject.
- */
 function stubCentre(answer: (body: Record<string, unknown>) => { status: number; body: string } | Error): Centre {
   const requests: CentreRequest[] = []
   return {
@@ -87,17 +75,14 @@ function stubCentre(answer: (body: Record<string, unknown>) => { status: number;
   }
 }
 
-/** A centre that accepts every delivery to one device. */
 function acceptingCentre(): Centre {
   return stubCentre(() => ({ status: 200, body: JSON.stringify({ ok: true, delivered: 1, dead: 0 }) }))
 }
 
-/** The address one relay-mode roster row becomes. */
 function relayAddress(relayToken = 'relay-token-1'): PushAddress {
   return { deviceToken: DEVICE_TOKEN, environment: 'sandbox', bundle: BUNDLE, relayToken }
 }
 
-/** The registration one phone sends through `push.register` on the relay road. */
 function relayRegistration(relayToken?: string): PushRegistration {
   return {
     deviceToken: DEVICE_TOKEN,
@@ -108,13 +93,11 @@ function relayRegistration(relayToken?: string): PushRegistration {
   }
 }
 
-/** A temporary roster path. */
 async function rosterFile(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-remote-bridge-relay-'))
   return join(directory, 'remote-bridge', 'devices.json')
 }
 
-/** One row in the shape every probe entry of a real table has. */
 function rowOf(index: number, push?: PushRegistration): Record<string, unknown> {
   return {
     deviceId: index === 0 ? 'dev_harness' : `dev_probe${index}`,
@@ -127,20 +110,17 @@ function rowOf(index: number, push?: PushRegistration): Record<string, unknown> 
   }
 }
 
-/** Write one roster file, creating the directory it lives in. */
 async function writeRoster(file: string, body: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(body), 'utf8')
 }
 
-/** A loaded roster over one file. */
 async function loadedRoster(file: string, logs: string[] = []): Promise<DeviceRoster> {
   const roster = new DeviceRoster({ file, log: message => { logs.push(message) } })
   await roster.load()
   return roster
 }
 
-/** Two timed questions in the shape the host's waterfall carries them. */
 function hostRequest(): UserQuestionRequestLike {
   return {
     agent: { id: 's-1' },
@@ -149,7 +129,6 @@ function hostRequest(): UserQuestionRequestLike {
   }
 }
 
-/** Complete one connection's hello with exactly one capability. */
 async function declare(connection: { handleText(text: string): Promise<void> }, capability: string, id = 1): Promise<void> {
   await connection.handleText(requestFrame(id, 'hello', { proto: 1, cap: [capability] }))
 }
@@ -176,7 +155,6 @@ describe('relay: which road the channel stands on', () => {
     expect(push.enabled).toBe(true)
     expect(push.mode).toBe('direct')
     expect(local.sent).toHaveLength(1)
-    // And the centre was never asked, although the relay client was in hand
     expect(centre.requests).toHaveLength(0)
     expect(await relay.send(relayAddress(), { aps: { alert: { title: 'x', body: 'y' }, sound: 'default' }, s: 's-1', st: 'turn-end', url: 'whale://session/s-1' })).toEqual({ ok: true, status: 200 })
     expect(centre.requests).toHaveLength(1)
@@ -202,7 +180,6 @@ describe('relay: which road the channel stands on', () => {
     expect(centre.requests).toHaveLength(1)
     expect(centre.requests[0]?.url).toBe(`https://relay.test${RELAY_PATH}`)
     expect(centre.requests[0]?.headers.authorization).toBe('Bearer relay-token-1')
-    // And the body is the frozen one: the event, the address and no session content
     expect(centre.requests[0]?.body).toEqual({
       event: 'question',
       sessionId: 's-1',
@@ -233,7 +210,6 @@ describe('relay: which road the channel stands on', () => {
     // When an event would have been announced
     push.notify('turn-end', 's-1')
     await settle()
-    // Then nothing was sent, no target was read and no clock was consulted
     expect(centre.requests).toHaveLength(0)
     expect(clockReads).toBe(0)
   })
@@ -304,7 +280,6 @@ describe('relay: the bodies the frozen contract names', () => {
       activityEvent: 'update',
       contentState: { phase: 'running', statusLine: 'Running', asOf: 1, runningCount: 1 },
     })
-    // And a card that names no session has nothing to relay at all
     expect(buildRelayLiveActivity({ ...target, sessionId: undefined }, notification)).toBeUndefined()
   })
 
@@ -331,16 +306,13 @@ describe('relay: the bodies the frozen contract names', () => {
     expect(buildRelayLiveActivity(target, ended)).not.toHaveProperty('dismiss')
     // When the session left the roster, the direct payload writes the dismissal date
     const dismissed = buildRelayLiveActivity(target, { ...ended, aps: { ...ended.aps, 'dismissal-date': 1_700_000_000 } })
-    // Then the card crosses as one that goes on delivery, and never as `false`
     expect(dismissed).toMatchObject({ activityEvent: 'end', dismiss: true })
     expect(Object.keys(dismissed ?? {})).toEqual(['event', 'sessionId', 'activityId', 'activityEvent', 'contentState', 'dismiss'])
-    // And an update is never dismissed, because §29.3 dismisses only an end
     expect(buildRelayLiveActivity(target, { ...ended, aps: { ...ended.aps, event: 'update' } })).not.toHaveProperty('dismiss')
   })
 })
 
 describe('relay: a centre that refuses', () => {
-  /** @returns one relay sender over the answer the centre gives. */
   function senderOver(answer: () => { status: number; body: string } | Error): { centre: Centre; sender: RelaySender } {
     const centre = stubCentre(answer)
     return { centre, sender: new RelaySender({ url: 'https://relay.test', fetch: centre.fetch, timeoutMs: 50 }) }
@@ -440,8 +412,6 @@ describe('relay: a centre that refuses', () => {
     expect(centre.requests).toHaveLength(1)
     expect(logs.filter(line => line.includes('was not delivered')).join(' '))
       .toContain('push turn-end for s-1 was not delivered (500 relay answered 500)')
-    // And the event still reached the phone: the broadcast frame is exactly the one the
-    // refusal never saw, and the stream it went out on stays open
     expect(harness.transport.ofType('ev').map(frame => frame.m)).toEqual(['session.delta'])
     expect(harness.transport.closed).toBeUndefined()
     expect(answerOf(harness, 90).ok).toBe(true)
@@ -469,12 +439,12 @@ describe('relay: a centre that refuses', () => {
       retire: (activityId, token) => { retired.push({ activityId, token }); return true },
     })
     // When a question reaches the phone, and then the turn ends
+    // When a question reaches the phone, and then the turn ends
     liveActivity.noteQuestion('s-1', { header: 'Deck', optionLabels: ['Alpha'] })
     await settle()
     clock.now += 10_000
     liveActivity.noteTurnEnd('s-1', 'completed')
     await settle()
-    // Then two deliveries crossed, one update and one end
     expect(centre.requests.map(request => request.body.activityEvent)).toEqual(['update', 'end'])
     expect(centre.requests[0]?.body).toMatchObject({
       event: 'live-activity',
@@ -483,7 +453,6 @@ describe('relay: a centre that refuses', () => {
       contentState: { phase: 'waitingForAnswer', statusLine: 'Waiting for your answer', questionHeader: 'Deck', optionLabels: ['Alpha'] },
     })
     expect(centre.requests[1]?.body).toMatchObject({ contentState: { phase: 'ended', statusLine: 'Turn finished' } })
-    // And the token the centre retired was dropped through the roster's own path
     expect(retired).toEqual([
       { activityId: 'act-1', token: 'card-token-1' },
       { activityId: 'act-1', token: 'card-token-1' },
@@ -509,7 +478,7 @@ describe('relay: a centre that refuses', () => {
       now: () => clock.now,
     })
     // When s-1 is listed running, its turn ends while it is still listed, and then a
-    // later listing no longer names it and its turn ends again
+    // When s-1 is listed running, its turn ends while it is still listed, and then a
     liveActivity.noteRoster([{ id: 's-1', agentRunning: true, title: 'Deck' }])
     await settle()
     clock.now += 10_000
@@ -521,8 +490,6 @@ describe('relay: a centre that refuses', () => {
     clock.now += 10_000
     liveActivity.noteTurnEnd('s-1', 'completed')
     await settle()
-    // Then the centre received exactly three bodies: an update, an end, and an end
-    // that dismisses, whose dismissal date the service stamps itself
     expect(centre.requests.map(request => request.body)).toEqual([
       {
         event: 'live-activity',
@@ -546,7 +513,7 @@ describe('relay: a centre that refuses', () => {
           phase: 'ended',
           statusLine: 'Turn finished',
           asOf: 721_692_810,
-          // A card never says zero sessions run; the state clamps it to one.
+          // A card never reports zero running sessions; the state clamps it to one.
           runningCount: 1,
           rows: [],
         },
@@ -566,7 +533,6 @@ describe('relay: a centre that refuses', () => {
         dismiss: true,
       },
     ])
-    // And nothing but the dismissed one names it, so no body ever says `false`
     expect(centre.requests.map(request => 'dismiss' in request.body)).toEqual([false, false, true])
   })
 })
@@ -585,14 +551,11 @@ describe('relay: the roster carries the token across schema versions', () => {
     expect(roster.pushTargets()).toEqual([{ deviceId: 'dev_harness', push: { ...registration, locale: 'zh-Hans' } }])
     expect(roster.relayTargets()).toHaveLength(0)
     expect(logs.some(line => line.includes(`is schema 2; reading it as ${ROSTER_VERSION}`))).toBe(true)
-    // When the phone registers its relay token
     expect(await roster.registerPush('dev_harness', { ...registration, locale: 'zh-Hans', relayToken: 'relay-token-1' })).toBe(true)
-    // Then the file is written as version 4 and the token is on that row
     const written = JSON.parse(await readFile(file, 'utf8')) as { version: number; devices: { push?: Record<string, unknown> }[] }
     expect(written.version).toBe(4)
     expect(ROSTER_VERSION).toBe(4)
     expect(written.devices[0]?.push?.relayToken).toBe('relay-token-1')
-    // And it reads back with nothing lost and exactly one reachable row
     const reloaded = await loadedRoster(file)
     expect(reloaded.devices()).toHaveLength(2)
     expect(reloaded.relayTargets()).toEqual([
@@ -610,7 +573,6 @@ describe('relay: the roster carries the token across schema versions', () => {
     // When it registers its APNs token and its relay token
     await harness.connection.handleText(requestFrame(2, 'push.register', { ...relayRegistration('relay-token-1') }))
     expect(answerOf(harness, 2)).toEqual({ ok: true, r: { ok: true } })
-    // And registers again with the same token the account service reissued
     await harness.connection.handleText(requestFrame(3, 'push.register', { ...relayRegistration('relay-token-1') }))
     // Then one row holds one token, unchanged
     expect(roster.devices()).toHaveLength(1)
@@ -668,10 +630,8 @@ describe('relay: the question that is held for a phone the centre can reach', ()
     })
     await settle()
     // Then the bridge claimed it for that phone, and the panel was offered the
-    // same question without being the one that answered it
     expect(bare.questions.stateOf('c-1')).toBe('open')
     expect(delegated).toBe(1)
-    // And the centre was asked to tell it
     expect(centre.requests.map(request => request.body.event)).toEqual(['question'])
   })
 

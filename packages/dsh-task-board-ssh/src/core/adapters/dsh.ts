@@ -1,37 +1,17 @@
 /**
- * The dsh agent adapter.
- *
- * Flags and event shapes are read from this machine's `dsh headless --help` and
- * from recorded runs, not from memory: `--json` writes newline-delimited run
- * events, `--session-id` adopts a persisted session, and `--permission-mode`
- * selects a configured preset. The preset named here is the fully unattended
- * one, verified against the CLI's own error text, which lists the three presets
- * a deployment always has:
- *
- * ```text
- * dsh: permission: unknown preset "not-a-preset" (known: read-only, workspace-write, danger-full-access)
- * ```
- *
- * @module dsh-task-board-ssh/core/adapters/dsh
+ * `dsh headless --json` emits NDJSON run events; `--session-id` resumes a persisted
+ * session, and `--permission-mode` selects a preset.
  */
 import { shellJoin } from '../shell.ts'
 import { readJsonLines, readString, type SshAgentCommand, type SshAgentOutput, type SshAgentRunInput } from './types.ts'
 
 /**
- * Permission preset every remote run uses: unrestricted sandbox with approval
- * policy `never`, which is what "fully unattended" means on a host nobody is
- * watching.
+ * Unattended runs use the unrestricted preset with approvals disabled.
  */
 export const DSH_FULL_ACCESS_PRESET = 'danger-full-access'
 
-/** Program named on the remote host. */
 export const DSH_PROGRAM = 'dsh'
 
-/**
- * Build the dsh command line for one run.
- * @param input - run facts.
- * @returns the quoted command line, reading the prompt from stdin.
- */
 export function dshAgentCommand(input: SshAgentRunInput): SshAgentCommand {
   const argv = [
     DSH_PROGRAM,
@@ -41,17 +21,11 @@ export function dshAgentCommand(input: SshAgentRunInput): SshAgentCommand {
     DSH_FULL_ACCESS_PRESET,
   ]
   if (input.resumeSessionId !== undefined) argv.push('--session-id', input.resumeSessionId)
-  // A trailing `-` is the CLI's documented way to read the task from stdin, so
-  // a multi-megabyte prompt never has to fit in one argument.
+  // A trailing `-` reads stdin, avoiding the argument-size ceiling for large prompts.
   argv.push('-')
   return { command: shellJoin(argv), stdinFile: input.promptFile }
 }
 
-/**
- * Read the session id and the final summary out of a dsh event stream.
- * @param output - captured stdout of one run.
- * @returns whatever the stream reported.
- */
 export function readDshOutput(output: string): SshAgentOutput {
   const result: SshAgentOutput = {}
   for (const event of readJsonLines(output)) {

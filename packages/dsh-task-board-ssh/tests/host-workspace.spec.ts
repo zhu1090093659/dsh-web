@@ -1,14 +1,3 @@
-/**
- * A run whose repository is the LOCAL workspace.
- *
- * This is the one placement the deployment has to answer for: a bundle carries
- * commits, so a run's worktree starts from the local repository's HEAD and the
- * untracked working tree stays here. Two things therefore have to travel from the
- * deployment into the strategy — the repository's directory, resolved from the
- * workspace registry the board itself uses, and the strategy's note about the
- * files that were left behind — and this file drives both through the real S5
- * strategy against a real git repository.
- */
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,14 +25,15 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** A scratch directory removed when the spec ends. */
 function scratch(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
   return dir
 }
 
-/** Run one git command in one directory, with no user configuration leaking in. */
+/**
+ * Isolate git from user configuration so fixtures are deterministic.
+ */
 function git(cwd: string, args: readonly string[]): string {
   return execFileSync('git', [...args], {
     cwd,
@@ -52,10 +42,6 @@ function git(cwd: string, args: readonly string[]): string {
   })
 }
 
-/**
- * A real repository with one commit and one file nobody committed.
- * @returns its path and the number of untracked files in it.
- */
 function localRepository(): { path: string; untracked: number } {
   const path = scratch('dsh-ws-repo-')
   git(path, ['init', '--quiet'])
@@ -66,21 +52,13 @@ function localRepository(): { path: string; untracked: number } {
   return { path, untracked: 1 }
 }
 
-/** The SSH payload the board stored for one card. */
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])
   return parsed.ok ? parsed.value : undefined
 }
 
-/** One card pinned to a local workspace's repository. */
 const WORKSPACE_ID = 'ws-local'
 
-/**
- * Mount the provider with the REAL strategies and one workspace registry.
- * @param registry - the deployment's registry, when it serves one.
- * @param untracked - the note a fake strategy reports, when a case uses one.
- * @returns the board, the host, the mount and one pinned, running card.
- */
 async function runningFromWorkspace(options: {
   registry?: WorkspaceRegistrySeat
   fake?: boolean
@@ -121,7 +99,6 @@ async function runningFromWorkspace(options: {
 describe.skipIf(noPosixHost)('a run whose repository is the local workspace', () => {
   it('operator running a card from a local workspace gets the repository resolved, and the untracked note on the verdict', async () => {
     // Given a real local repository with one file nobody committed, and a
-    // deployment whose workspace registry knows it
     const repository = localRepository()
     const registry: WorkspaceRegistrySeat = { list: () => [{ id: WORKSPACE_ID, path: repository.path }] }
     const { ssh, board, mounted, taskId, runId } = await runningFromWorkspace({ registry })
@@ -137,20 +114,16 @@ describe.skipIf(noPosixHost)('a run whose repository is the local workspace', ()
     expect(live[0]?.taskId).toBe(taskId)
     expect(live[0]?.untrackedFiles).toBe(repository.untracked)
 
-    // When the run finishes
     ssh.finish(runId, { output: dshOutput({ sessionId: 'sess-ws', text: 'parser fixed' }) })
     await vi.waitFor(async () => {
       await mounted.tick()
       expect(board.task(taskId)?.status).toBe('done')
     })
 
-    // Then the verdict carries the agent's summary and one sentence about the
-    // files the bundle could not carry
     const executions = executionsOf(board.task(taskId))
     expect(executions).toHaveLength(1)
     expect(executions[0]?.summary?.text).toContain('parser fixed')
     expect(executions[0]?.summary?.text).toContain(untrackedNote(repository.untracked))
-    // And the workspace detail never became a payload member of its own
     expect(JSON.stringify(board.task(taskId)?.integrations)).not.toContain('untrackedFiles')
   })
 
@@ -166,7 +139,6 @@ describe.skipIf(noPosixHost)('a run whose repository is the local workspace', ()
     })
 
     // Then the card says the repository was not resolved, and nothing pretended
-    // to run
     const executions = executionsOf(board.task(taskId))
     expect(executions).toHaveLength(1)
     expect(executions[0]?.result).toBe('failed')
@@ -194,7 +166,6 @@ describe.skipIf(noPosixHost)('a run whose repository is the local workspace', ()
 
   it('operator whose agent wrote a long summary still finds the untracked note at the end of the verdict', async () => {
     // Given a run that did not receive two local files and an agent whose own
-    // summary is longer than the whole field it reports into
     const { ssh, board, mounted, taskId, runId } = await runningFromWorkspace({ fake: true, untracked: 2 })
     const long = 'a very long report. '.repeat(300)
 
@@ -240,7 +211,6 @@ describe('the local workspace registry', () => {
     const broken: WorkspaceRegistrySeat = { list: () => { throw new Error('the registry is closed') } }
 
     // When the pinned id, an unknown id, an empty id, a missing registry and a
-    // broken one are all resolved
     const resolved = readWorkspaceDirectory(registry, WORKSPACE_ID)
     const unknown = readWorkspaceDirectory(registry, 'ws-unknown')
     const empty = readWorkspaceDirectory(registry, '')
@@ -248,7 +218,6 @@ describe('the local workspace registry', () => {
     const unreadable = readWorkspaceDirectory(broken, WORKSPACE_ID)
 
     // Then only the pinned id answers a directory, and every other question is
-    // answered with nothing rather than a guess
     expect(resolved).toBe(repository.path)
     expect(unknown).toBeUndefined()
     expect(empty).toBeUndefined()
@@ -258,7 +227,6 @@ describe('the local workspace registry', () => {
 
   it('operator whose host serves no workspace registry keeps running, and only a local-source run is refused', () => {
     // Given the service name the board resolves its own registry under, a host
-    // that serves it, and three that do not
     const repository = localRepository()
     const registry: WorkspaceRegistrySeat = { list: () => [{ id: WORKSPACE_ID, path: repository.path }] }
     const serving = { get: (name: string): unknown => name === WORKSPACE_REGISTRY_SERVICE ? registry : undefined }
@@ -273,7 +241,6 @@ describe('the local workspace registry', () => {
     const refused = resolveWorkspaceRegistry(refusing)
 
     // Then only the serving host resolves a registry, so the mount never depends
-    // on one being there and only a local-source run is refused
     expect(found).toBe(registry)
     expect(nothing).toBeUndefined()
     expect(unusable).toBeUndefined()

@@ -1,8 +1,3 @@
-/**
- * Owns the member-brief injection decision: which assemble identity maps to
- * which definition, what every other session gets (nothing), and the section
- * registration seam (docs/member-prompt.md carries the host evidence).
- */
 import { describe, expect, it, vi } from 'vitest'
 import { MEMBER_PROMPT_SECTION_NAME, assembleIdentity, memberBriefFor, registerMemberPromptSeam, type MemberPromptRegistry, type MemberPromptView } from '../src/host/member-prompt.ts'
 import type { MemberDefinition, RunRecord, TeamDefinition } from '../src/protocol.ts'

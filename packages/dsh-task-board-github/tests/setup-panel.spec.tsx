@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The integration block of the settings card, as the operator drives it: the
- * credential line, the token paste, the repository list, and the connection
- * test. Every case renders the real component against a setup API double and
- * asserts what the Host would have been asked to store.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -27,14 +21,6 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/**
- * The proxy the host would report for one stored pair.
- *
- * It models the documented precedence: `direct` resolves to nothing, `custom`
- * to the URL it was given, and `auto` to the local system proxy this machine
- * happens to have (a fixed value, so the case is about the rendering rather
- * than about whatever proxy the test runner has).
- */
 function resolveProxy(mode: GitHubProxySummary['mode'], url: string): GitHubProxySummary {
   if (mode === 'direct') return { mode, url }
   if (mode === 'custom' && url !== '') {
@@ -44,7 +30,6 @@ function resolveProxy(mode: GitHubProxySummary['mode'], url: string): GitHubProx
   return { mode, url, effective: 'http://127.0.0.1:7890', source: 'system' }
 }
 
-/** The setup API double: an in-memory configuration recording every call. */
 function apiDouble(initial: GitHubRepoConfig[] = []) {
   const calls: string[] = []
   let repositories = [...initial]
@@ -86,7 +71,6 @@ function apiDouble(initial: GitHubRepoConfig[] = []) {
   return { api, calls, list: () => repositories, proxy: () => proxy, setProxyState: (next: GitHubSetupSummary['proxy']) => { proxy = next } }
 }
 
-/** Render the panel and let its first status read settle. */
 async function renderPanel(api: GitHubSetupApi): Promise<HTMLElement> {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -96,7 +80,6 @@ async function renderPanel(api: GitHubSetupApi): Promise<HTMLElement> {
   return container
 }
 
-/** Type into one input the way a browser does (React reads the native setter). */
 function type(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
   act(() => {
@@ -105,60 +88,51 @@ function type(input: HTMLInputElement, value: string): void {
   })
 }
 
-/** Find one button by its visible copy. */
 function button(container: HTMLElement, text: string): HTMLButtonElement {
   const found = Array.from(container.querySelectorAll('button')).find(candidate => candidate.textContent === text)
   if (found === undefined) throw new Error('button not found: ' + text)
   return found
 }
 
-/** The repository disclosure, in whichever state it currently reads. */
 function repositoriesToggle(container: HTMLElement): HTMLButtonElement {
   const found = container.querySelector('[data-dsh-part="github-repositories"] button[aria-expanded]')
   if (found === null) throw new Error('the repository disclosure did not render')
   return found as HTMLButtonElement
 }
 
-/** The region the disclosure controls, or null while it is collapsed. */
 function repositoriesRegion(container: HTMLElement): HTMLElement | null {
   const id = repositoriesToggle(container).getAttribute('aria-controls')
   if (id === null) throw new Error('the toggle names no controlled region')
   return document.getElementById(id)
 }
 
-/** Open the repository list the way the operator does. */
 async function expandRepositories(container: HTMLElement): Promise<void> {
   await act(async () => { repositoriesToggle(container).click() })
 }
 
-/** The token input the panel renders. */
 function tokenInput(container: HTMLElement): HTMLInputElement {
   const input = container.querySelector('[data-dsh-part="github-token"]')
   if (input === null) throw new Error('the token input did not render')
   return input as HTMLInputElement
 }
 
-/** The proxy mode select the panel renders. */
 function proxyModeSelect(container: HTMLElement): HTMLSelectElement {
   const select = container.querySelector('[data-dsh-part="github-proxy-mode"]')
   if (select === null) throw new Error('the proxy mode select did not render')
   return select as HTMLSelectElement
 }
 
-/** The custom proxy URL input, or null while the mode does not read one. */
 function proxyUrlInput(container: HTMLElement): HTMLInputElement | null {
   const input = container.querySelector('[data-dsh-part="github-proxy-url"]')
   return input === null ? null : input as HTMLInputElement
 }
 
-/** The line reporting what the Host would actually dial. */
 function proxyEffectiveLine(container: HTMLElement): HTMLElement {
   const line = container.querySelector('[data-dsh-part="github-proxy-effective"]')
   if (line === null) throw new Error('the effective-proxy line did not render')
   return line as HTMLElement
 }
 
-/** Choose one option of a select the way a browser does (React reads the native setter). */
 function choose(select: HTMLSelectElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
   setter?.call(select, value)
@@ -174,7 +148,6 @@ describe('GitHub setup panel', () => {
     const container = await renderPanel(api)
 
     // Then the credential line explains what is missing, the paste box and the
-    // integration heading are on screen, and the empty repository list is stated
     const text = container.textContent ?? ''
     expect(text).toContain(zh['summary.title'])
     expect(text).toContain(zh['setup.credentialMissing'].replace('{name}', 'GITHUB_TOKEN'))
@@ -185,7 +158,6 @@ describe('GitHub setup panel', () => {
 
   it('operator sees the repository list collapsed until the disclosure opens it, and can collapse it again', async () => {
     // Given a deployment already syncing two repositories, one of them with
-    // both channel chips
     const { api } = apiDouble([
       { owner: 'deepseek-ai', repository: 'dsh-web', inclusionLabel: 'dsh', assignee: '@me' },
       { owner: 'other', repository: 'thing', includeUnassigned: true },
@@ -195,22 +167,16 @@ describe('GitHub setup panel', () => {
     const container = await renderPanel(api)
 
     // Then the disclosure is collapsed, counts what is behind it, and neither a
-    // repository row nor the add form is in the document
     const toggle = repositoriesToggle(container)
     const heading = zh['setup.repositoriesCount'].replace('{count}', '2')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toBe(heading)
-    // The accessible name repeats the visible heading instead of replacing it,
-    // so a screen reader still hears how many repositories are behind the fold
     expect(toggle.getAttribute('aria-label')).toBe(zh['setup.repositoriesExpand'] + ': ' + heading)
     expect(container.querySelector('[data-dsh-part="github-repository"]')).toBeNull()
     expect(container.querySelector('[data-dsh-part="github-repository-input"]')).toBeNull()
 
-    // When the operator opens it
     await expandRepositories(container)
 
-    // Then the toggle reads expanded, points at the region that now exists, and
-    // that region carries the rows, every chip and the add form
     const open = repositoriesToggle(container)
     expect(open.getAttribute('aria-expanded')).toBe('true')
     expect(open.textContent).toBe(heading)
@@ -224,11 +190,8 @@ describe('GitHub setup panel', () => {
     expect(container.querySelectorAll('[data-dsh-part="github-repository"]')).toHaveLength(2)
     expect(container.querySelector('[data-dsh-part="github-repository-input"]')).toBeInstanceOf(HTMLInputElement)
 
-    // When the operator collapses it again
     await expandRepositories(container)
 
-    // Then the rows and the add form leave the document, and the toggle is back
-    // to naming the collapsed state with its heading
     const collapsed = repositoriesToggle(container)
     expect(collapsed.getAttribute('aria-expanded')).toBe('false')
     expect(collapsed.getAttribute('aria-label')).toBe(zh['setup.repositoriesExpand'] + ': ' + heading)
@@ -249,7 +212,6 @@ describe('GitHub setup panel', () => {
     // Then the token reached the setup API once and the status now reads configured
     expect(calls).toContain('setCredential ghp_pasted_token')
     expect(container.textContent).toContain(zh['setup.credentialConfigured'].replace('{name}', 'GITHUB_TOKEN').replace('{source}', 'store'))
-    // And the paste box was cleared so the secret is not left on screen
     expect(tokenInput(container).value).toBe('')
   })
 
@@ -277,6 +239,7 @@ describe('GitHub setup panel', () => {
     const container = await renderPanel(api)
 
     // When the operator opens the list, then types a repository plus an assignee
+    // When the operator opens the list, then types a repository plus an assignee
     await expandRepositories(container)
     const input = container.querySelector('[data-dsh-part="github-repository-input"]') as HTMLInputElement
     const assignee = container.querySelector('[data-dsh-part="github-repository-assignee-input"]') as HTMLInputElement
@@ -284,7 +247,6 @@ describe('GitHub setup panel', () => {
     type(assignee, '@me')
     await act(async () => { button(container, zh['setup.repositoryAdd']).click() })
 
-    // Then the stored entry carries the channel and the row shows it
     expect(list()).toEqual([{ owner: 'deepseek-ai', repository: 'dsh-web', assignee: '@me' }])
     expect(container.querySelector('[data-dsh-part="github-repository-assignee"]')?.textContent)
       .toBe(zh['setup.assigneeChip'].replace('{login}', '@me'))
@@ -299,7 +261,6 @@ describe('GitHub setup panel', () => {
     await expandRepositories(container)
 
     // Then the assignee chip reads as a handle, and the remove action is an
-    // icon button whose accessible name carries the verb instead of visible text
     expect(container.querySelector('[data-dsh-part="github-repository-assignee"]')?.textContent).toBe('@octocat')
     const remove = container.querySelector('[data-dsh-part="github-repository-remove"]') as HTMLButtonElement
     expect(remove.getAttribute('aria-label')).toBe(zh['setup.repositoryRemove'])
@@ -399,7 +360,6 @@ describe('GitHub setup panel network proxy', () => {
     const container = await renderPanel(double.api)
 
     // Then the detected line names the proxy and where it came from, and the
-    // mode select reads auto with no URL box
     const line = proxyEffectiveLine(container).textContent ?? ''
     expect(line).toContain('http://127.0.0.1:7890')
     expect(line).toContain(zh['setup.proxySourceSystem'])
@@ -428,7 +388,6 @@ describe('GitHub setup panel network proxy', () => {
     await act(async () => { choose(proxyModeSelect(container), 'custom') })
 
     // Then the choice was written through the setup API, and the URL box the
-    // custom mode needs is now on screen
     expect(double.calls).toContain('setProxy custom ')
     expect(proxyModeSelect(container).value).toBe('custom')
     const input = proxyUrlInput(container)
@@ -465,9 +424,7 @@ describe('GitHub setup panel network proxy', () => {
     await act(async () => { choose(proxyModeSelect(container), 'direct') })
 
     // Then the detected line switches to the direct wording and the URL box
-    // stays away
     expect(proxyEffectiveLine(container).textContent).toBe(zh['setup.proxyDirectMode'])
     expect(proxyUrlInput(container)).toBeNull()
   })
 })
-

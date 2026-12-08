@@ -70,7 +70,6 @@ export async function sweepOnce({ packages, version, registry = DEFAULT_REGISTRY
       if (res.ok) {
         results.push({ name, ok: true, status: res.status, reason: '' })
       } else {
-        // Drain the body so the connection can be reused by the next probe.
         await res.text().catch(() => '')
         results.push({ name, ok: false, status: res.status, reason: 'HTTP ' + res.status })
       }
@@ -111,7 +110,6 @@ export async function assertPublished({
   return results
 }
 
-/** Public family packages (name + source path) from the repository walker. */
 export function familyPackages(root = REPO_ROOT) {
   const out = []
   for (const { pkgPath } of walkFamilyPackages(root)) {

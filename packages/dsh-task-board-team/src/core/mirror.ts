@@ -1,42 +1,21 @@
-/**
- * The card one hub issue becomes on this Host.
- *
- * Mirroring is deliberately one-way in shape: the card carries the issue's
- * title and body so an operator can read and run it locally, while every
- * collaboration field (assignee, reviewer, status, comments, activity) stays on
- * the hub and reaches the browser through the published summary. Nothing the
- * hub serves is ever interpreted as an execution target — remote text never
- * becomes a permission, a workspace or a preset.
- *
- * @module dsh-task-board-team/core/mirror
- */
+/** Remote issue text becomes card content only; it never selects a permission, workspace, or preset. */
 import type { HubIssue } from './hub-protocol.ts'
 
-/** Longest title a mirrored card carries, matching the hub's own issue cap. */
+/** Matches the hub issue-title cap. */
 export const MIRROR_TITLE_LIMIT = 256
 
-/** Longest issue body carried into a card description. */
 export const MIRROR_DESCRIPTION_LIMIT = 32_000
 
-/** The member one issue was claimed for, as the mirror needs it. */
 export interface MirrorAgent {
-  /** Hub agent record id. */
   agentId: string
-  /** dsh-agents member id. */
   memberId: string
-  /** Member name the hub resolves mentions by. */
   name: string
-  /** Agent preset the member definition pins. */
   preset?: string
-  /** Model the member definition pins, when it pins one. */
   model?: string
-  /** Reasoning effort the member definition pins for that model. */
   reasoningEffort?: string
-  /** Workspace the card runs in, as the caller resolved it for this member. */
   workspaceId?: string
 }
 
-/** The draft a mirror card is created from. */
 export interface MirrorDraft {
   title: string
   description: string
@@ -52,12 +31,6 @@ function clip(text: string, limit: number): string {
   return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit)
 }
 
-/**
- * Build the card a claimed issue becomes.
- * @param issue - the claimed issue.
- * @param agent - the member it was claimed for.
- * @returns the draft the board creates the card from.
- */
 export function buildMirrorDraft(issue: HubIssue, agent: MirrorAgent): MirrorDraft {
   const title = clip(`#${String(issue.issue_number)} ${issue.title}`, MIRROR_TITLE_LIMIT)
   const body = clip(issue.description, MIRROR_DESCRIPTION_LIMIT)
@@ -77,9 +50,7 @@ export function buildMirrorDraft(issue: HubIssue, agent: MirrorAgent): MirrorDra
     title,
     description: body === '' ? `Team issue #${String(issue.issue_number)} mirror card.` : body,
     prompt: lines.join('\n'),
-    // The member's own execution targets travel with the draft: the run has to be
-    // the member's preset, model and effort, never the deployment's defaults, and
-    // in the workspace the caller resolved rather than one the board picks.
+    // Carry the member's execution targets and resolved workspace instead of deployment defaults.
     ...(agent.workspaceId === undefined ? {} : { workspaceId: agent.workspaceId }),
     ...(agent.preset === undefined ? {} : { mode: agent.preset }),
     ...(agent.model === undefined ? {} : { model: agent.model }),

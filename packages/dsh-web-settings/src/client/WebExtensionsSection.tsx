@@ -1,13 +1,3 @@
-/**
- * Integrated Web Extensions settings parent with keyed secondary TABs.
- *
- * The page reads as one settings page in the family's layout: a heading row
- * naming the section with the repository link at its right end, a TAB strip
- * that is the shared segmented control stretched across the page, and the open
- * TAB's page under it. A TAB change slides the pages the way the strip reads:
- * a TAB to the right arrives from the right while a still copy of the page it
- * replaces leaves to the left, and back again.
- */
 
 import { useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -22,16 +12,12 @@ export type WebExtensionsSectionProps =
   & PropsRenderSlots<'web-ui.extension'>
   & { extensions: WebUiExtensions }
 
-/** The repository the heading's link opens. */
 export const REPOSITORY_URL = 'https://github.com/zhu1090093659/dsh-web'
 
-/** Length of the page slide; it matches `.extensionPage` in web-ui-settings.module.css. */
 const PAGE_MOTION_MS = 250
 
-/** Which way a TAB change reads along the strip. */
 type PageDirection = 'forward' | 'back'
 
-/** GitHub's mark (Octicons `mark-github`, MIT), drawn in the link's own colour. */
 function RepositoryMark(): ReactNode {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -43,7 +29,6 @@ function RepositoryMark(): ReactNode {
   )
 }
 
-/** Whether the reader asked the system for less motion. */
 function motionReduced(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }

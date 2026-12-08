@@ -1,9 +1,4 @@
-/**
- * Official `conversation.session.panel.environment.row` entry: shows the
- * active session's id inside the official Session Panel's Environment section
- * with one-click copy, matching the panel's `data-session-panel-row` markup.
- * @module @linxin666/dsh-client-ui-session-id/client/SessionIdEnvironmentRow
- */
+/** Native row that copies the active session id inside the official Session Panel. */
 import { useEffect, useRef, useState } from 'react'
 import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -16,16 +11,10 @@ export type SessionIdEnvironmentRowProps =
   & Partial<PropsRuntime<'conversation.session.panel.environment.row'>>
   & PropsLocale<'session-id'>
   & {
-    /** Active session id supplied by the session-scoped slot runtime. */
     sessionId: string
-    /** Clipboard writer override (defaults to official `writeClipboard`). */
     copy?: (text: string) => Promise<boolean>
   }
 
-/**
- * Render the active session's id as a native row inside the Session Panel's
- * Environment section.
- */
 export function SessionIdEnvironmentRow({
   sessionId,
   t,

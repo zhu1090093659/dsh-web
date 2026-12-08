@@ -28,7 +28,6 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const ROOT = join(dirname(SCRIPT_PATH), '..')
 
-/** Pictographic ranges: extended-B faces and objects, symbols and dingbats, arrows, flags. */
 export const EMOJI_RANGES = [
   [0x1f000, 0x1faff],
   [0x2600, 0x27bf],
@@ -50,7 +49,6 @@ const SKIP_DIRS = new Set([
   'gui-test-screenshots',
 ])
 
-/** Vendored subtrees. */
 const SKIP_PREFIXES = ['market/shell/']
 
 /** Generated or third-party file names. */
@@ -69,9 +67,12 @@ const SKIP_SUFFIXES = new Set([
  * decodes to replacement characters silently, which would report pictographs
  * that no author wrote, so invalid bytes take the file out of scope.
  */
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+const FAST_EMOJI_RE = /\u200d|\ufe0f|[\u2600-\u27bf\u2b00-\u2bff\u{1f000}-\u{1faff}]/u
+
 export function decodeText(buffer) {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    return UTF8_DECODER.decode(buffer)
   } catch {
     return null
   }
@@ -79,8 +80,11 @@ export function decodeText(buffer) {
 
 /** True when a code point is banned by the rule. */
 export function isEmojiCodePoint(codePoint) {
-  if (EMOJI_SINGLES.has(codePoint)) return true
-  return EMOJI_RANGES.some(([lo, hi]) => codePoint >= lo && codePoint <= hi)
+  return codePoint === 0xfe0f
+    || codePoint === 0x200d
+    || (codePoint >= 0x1f000 && codePoint <= 0x1faff)
+    || (codePoint >= 0x2600 && codePoint <= 0x27bf)
+    || (codePoint >= 0x2b00 && codePoint <= 0x2bff)
 }
 
 /** True when a repository-relative path is out of scope. */
@@ -94,8 +98,8 @@ export function isSkippedPath(relPath) {
   return dot > 0 && SKIP_SUFFIXES.has(name.slice(dot).toLowerCase())
 }
 
-/** Every banned code point in one text, with its 1-based line and column. */
 export function scanText(text) {
+  if (!FAST_EMOJI_RE.test(text)) return []
   const found = []
   let line = 1
   let column = 1
@@ -144,16 +148,14 @@ export function dropIgnoredPaths(files) {
   } catch {
     return files
   }
-  const drop = new Set(ignored.split('\n').filter(Boolean))
+  const drop = new Set(ignored.split(/\r?\n/).filter(Boolean))
   return files.filter((file) => !drop.has(file))
 }
 
-/** Every scanned file, repository-relative and sorted. */
 export function collectFiles() {
   return dropIgnoredPaths(walk(ROOT, []).sort())
 }
 
-/** All violations across the tree. */
 export function auditTree(files, readSource) {
   const violations = []
   let scanned = 0

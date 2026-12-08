@@ -1,81 +1,45 @@
-/**
- * Provider adapters: one entry per provider family this plugin can query for
- * a pay-as-you-go balance or a coding-plan quota. Adapters are pure — they
- * build an HTTP probe from a resolved credential and parse the response — so
- * the service stays transport-only and every endpoint detail lives here.
- *
- * All probes run host-side (Node fetch); API keys never reach the browser.
- * @module @linxin666/dsh-usage/core/adapters
- */
+
 
 import type { PlanWindowView } from './types.ts'
 
-/** One HTTP probe the service executes verbatim. */
+
 export interface ProbeSpec {
   url: string
   headers: Record<string, string>
 }
 
-/** Inputs an adapter may use to build a probe. */
+
 export interface AdapterProbeContext {
-  /** Resolved credential value: a raw API key, or an OAuth access token for the oauth-aware adapters. */
+
   apiKey: string
-  /** Provider account id riding a dedicated header, when the credential carries one (Codex). */
+
   accountId?: string
-  /**
-   * The route's configured base URL (the pi-ai profile's baseURL), when it
-   * declares one. An adapter whose endpoint belongs to one provider origin
-   * uses it to refuse an account that merely shares the route key, so a
-   * differently-hosted model of the same family is never reported with the
-   * other account's number.
-   */
+
   baseURL?: string
 }
 
-/** A parsed balance fact. */
+
 export interface BalanceParse {
   currency: string
   totalBalance: string
 }
 
-/** A parsed plan-quota fact. */
+
 export interface PlanParse {
   planName?: string
   windows: PlanWindowView[]
 }
 
-/** One provider family's probing capability. */
+
 export interface ProviderAdapter {
-  /** Provider route keys this adapter serves. */
+
   ids: readonly string[]
-  /**
-   * Route keys that belong to this family for accounting (token folding, the
-   * spend price book, the whale-yuan bank) but must never be probed with this
-   * adapter's endpoints.
-   *
-   * A route reaches the DeepSeek family without an API key when the user is
-   * signed in to a DeepSeek account: the llm-deepseek-account plugin registers
-   * the route id deepseek-account, which authenticates with the account token
-   * rather than a key. Its tokens bill the same account the official route
-   * bills, so the family must own it, but the balance endpoint reads an
-   * API-key account: probing it would either fail on the account token or,
-   * when the user also configured DEEPSEEK_API_KEY, print the API-key account's
-   * money under the account route's name (issue #1772, the same
-   * mis-attribution class as #1688). adapterFor() deliberately does not
-   * resolve these ids, so no probe, credential fallback, or alias fold can
-   * reach them; family membership is read through isDeepSeekProviderRoute().
-   */
+
   familyOnlyIds?: readonly string[]
-  /** Fallback display name when the LLM runtime has none. */
+
   displayName: string
   balance?: {
-    /**
-     * Origin (scheme + host) whose account this balance endpoint reports.
-     * Omitted when the endpoint is per-route by construction (a profile
-     * supplies the host) or when the provider has only one origin. When set,
-     * a route whose configured baseURL resolves elsewhere is not this
-     * origin's account and must not be probed with this adapter.
-     */
+
     origin?: string
     build(context: AdapterProbeContext): ProbeSpec
     parse(status: number, body: unknown): BalanceParse | undefined
@@ -86,7 +50,7 @@ export interface ProviderAdapter {
   }
 }
 
-/** Parse a string/number into a finite number, else undefined. */
+
 function toNum(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
   if (typeof value === 'string' && value.trim() !== '') {
@@ -96,22 +60,22 @@ function toNum(value: unknown): number | undefined {
   return undefined
 }
 
-/** Read a string field that must be a non-empty string. */
+
 function str(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
-/** Clamp a provider percentage into the renderable 0-100 band. */
+
 function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value))
 }
 
-/** Format a number to a fixed 2-decimal display string. */
+
 function money(value: number): string {
   return value.toFixed(2)
 }
 
-/** Millisecond epoch or ISO string → normalized ISO 8601, else undefined. */
+
 function toIso(value: unknown): string | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     const ms = value < 1e12 ? value * 1000 : value
@@ -120,21 +84,14 @@ function toIso(value: unknown): string | undefined {
   }
   const text = str(value)
   if (text === undefined) return undefined
-  // Epoch instants also arrive as strings ("1756428000"); route them through
-  // the numeric branch instead of letting Date() reject them.
+
   if (/^\d+$/.test(text)) return toIso(Number(text))
   const date = new Date(text)
-  // The contract is "normalized ISO 8601, else undefined": returning the raw
-  // text would render as "Invalid Date" downstream.
+
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
 }
 
-/**
- * Used-percent helper for quota rows reporting `limit` plus `used` and/or
- * `remaining`. Prefers `used` when present; when a provider omits `used` and
- * reports only `remaining` + `limit` (issue #2045), derives used as
- * `limit - remaining`, clamped to 0-100.
- */
+
 export function quotaUsedPercent(used: unknown, remaining: unknown, limit: unknown): number | undefined {
   const limitNum = toNum(limit)
   if (limitNum === undefined || limitNum <= 0) return undefined
@@ -149,20 +106,13 @@ function bearer(apiKey: string): Record<string, string> {
   return { authorization: `Bearer ${apiKey}` }
 }
 
-/**
- * The official pay-as-you-go balance. `deepseek` is the configurable-catalog
- * route key; `deepseek-official` is the live provider route the llm-deepseek
- * adapter registers (sessions and agent-default-model carry it), so both ids
- * must resolve here or the current provider would never be probed.
- */
-/** The official DeepSeek API origin: the only account its balance endpoint reports. */
+
+
 export const DEEPSEEK_API_ORIGIN = 'https://api.deepseek.com'
 
 const DEEPSEEK: ProviderAdapter = {
   ids: ['deepseek', 'deepseek-official'],
-  // The signed-in DeepSeek account route bills the same account but holds no
-  // API key, so it joins the family for accounting and stays out of the probe
-  // directory (issue #1772).
+  // The signed-in account route joins the family for accounting but stays out of API-key probing (#1772).
   familyOnlyIds: ['deepseek-account'],
   displayName: 'DeepSeek',
   balance: {
@@ -182,7 +132,7 @@ const DEEPSEEK: ProviderAdapter = {
   },
 }
 
-/** Moonshot pay-as-you-go balance; CN bills in CNY, international in USD. */
+
 function moonshotBalance(host: string, currency: string, ids: readonly string[]): ProviderAdapter {
   return {
     ids,
@@ -201,7 +151,7 @@ function moonshotBalance(host: string, currency: string, ids: readonly string[])
   }
 }
 
-/** Kimi For Coding quota: top-level `usage` is the weekly summary, `limits[]` the per-window rows. */
+
 const KIMI_CODING: ProviderAdapter = {
   ids: ['kimi-coding'],
   displayName: 'Kimi For Coding',
@@ -245,18 +195,10 @@ const KIMI_CODING: ProviderAdapter = {
   },
 }
 
-/**
- * GLM Coding Plan quota windows, keyed by the provider's own `unit` code
- * rather than by row position so an added or reordered limit cannot shift a
- * window's meaning: 3 = the rolling 5-hour window, 6 = the weekly window,
- * 5 = the monthly one. Two row kinds carry quota — `TOKENS_LIMIT` (token
- * plans) and `CREDIT_LIMIT` (credit plans, whose exact ratio is
- * `currentValue` / `usage`) — while `TIME_LIMIT` is the MCP request cap and
- * is not a plan window at all. Auth is the RAW key without a Bearer prefix.
- */
+// Key quota windows by the provider's unit code, not row order, so reordered limits keep their meaning.
 const GLM_UNIT_KEYS: Readonly<Record<number, string>> = { 3: '5h', 5: 'month', 6: 'week' }
 
-/** Percent from a credit row's exact ratio, else the provider's own percentage. */
+
 function glmCreditPercent(row: Record<string, unknown>): number | undefined {
   const used = toNum(row.currentValue)
   const limit = toNum(row.usage)
@@ -287,10 +229,10 @@ function glmPlan(host: string, ids: readonly string[]): ProviderAdapter {
           if (typeof entry !== 'object' || entry === null) continue
           const row = entry as Record<string, unknown>
           const kind = str(row.type)
-          // The MCP request cap is a per-minute request budget, not a plan window.
+
           if (kind === 'TIME_LIMIT') continue
           const key = GLM_UNIT_KEYS[toNum(row.unit) ?? Number.NaN]
-          // Unknown units fall through: rendering them would invent a window.
+
           if (key === undefined) continue
           if (kind !== 'TOKENS_LIMIT' && kind !== 'CREDIT_LIMIT') continue
           windows.push({
@@ -311,7 +253,7 @@ function glmPlan(host: string, ids: readonly string[]): ProviderAdapter {
   }
 }
 
-/** OpenCode Go quota: percent-only rolling/weekly/monthly windows. */
+
 const OPENCODE_GO: ProviderAdapter = {
   ids: ['opencode-go'],
   displayName: 'OpenCode Go',
@@ -331,7 +273,7 @@ const OPENCODE_GO: ProviderAdapter = {
         windows.push({
           key,
           percent: percent === undefined ? undefined : Math.max(0, Math.min(100, percent)),
-          // percent 0 resetsAt is a placeholder (now + window); drop it.
+
           resetsAt: percent === 0 ? undefined : toIso(row.resetsAt),
         })
       }
@@ -341,7 +283,7 @@ const OPENCODE_GO: ProviderAdapter = {
   },
 }
 
-/** MiniMax coding-plan remains: remaining-percent semantics, `general` model entry. */
+
 function minimaxPlan(host: string, ids: readonly string[]): ProviderAdapter {
   return {
     ids,
@@ -425,13 +367,7 @@ const ZENMUX: ProviderAdapter = {
   },
 }
 
-/**
- * OpenAI Codex (ChatGPT subscription) quota over the OAuth access token the
- * pi-ai grant stores — the one plan adapter whose credential is an OAuth
- * token rather than an API key. A 401 here means the stored access token has
- * expired; it refreshes when the harness next runs a Codex request, so the
- * error line tells the user to use Codex once and refresh.
- */
+
 const OPENAI_CODEX: ProviderAdapter = {
   ids: ['openai-codex'],
   displayName: 'Codex (ChatGPT)',
@@ -462,7 +398,7 @@ const OPENAI_CODEX: ProviderAdapter = {
         windows.push({
           key: codexWindowKey(seconds),
           percent: Math.max(0, Math.min(100, percent)),
-          // reset_at is unix seconds; toIso scales sub-millisecond-epoch values.
+
           resetsAt: toIso(row.reset_at),
         })
       }
@@ -472,7 +408,7 @@ const OPENAI_CODEX: ProviderAdapter = {
   },
 }
 
-/** Map a Codex window length in seconds onto the shared window key vocabulary. */
+
 function codexWindowKey(seconds: number | undefined): string {
   if (seconds === undefined) return 'window'
   if (seconds === 18000) return '5h'
@@ -491,11 +427,7 @@ const MINIMAX_INTL = minimaxPlan('api.minimax.io', ['minimax'])
 const SILICONFLOW_CN = siliconFlow('api.siliconflow.cn', ['siliconflow', 'siliconflow-cn'], 'CNY')
 const SILICONFLOW_INTL = siliconFlow('api.siliconflow.com', ['siliconflow-intl'], 'USD')
 
-/**
- * The adapter registry, in no particular order. Route keys come from the
- * pi-ai provider catalog plus the routes this deployment observed in user
- * configuration (`zenmux`).
- */
+
 export const PROVIDER_ADAPTERS: readonly ProviderAdapter[] = [
   DEEPSEEK,
   MOONSHOT_CN,
@@ -519,12 +451,7 @@ interface EndpointAdapterRule {
   readonly adapter: ProviderAdapter
 }
 
-/**
- * Trusted official HTTPS endpoint rules so secondary custom-id accounts
- * (e.g. `kimi-coding-2` with `baseURL: https://api.kimi.com/coding/v1`)
- * resolve the vendor adapter without coupling to the route name (issue #2045).
- * Order matters only when rules share a host (longest prefix first).
- */
+// Match custom route ids to trusted official HTTPS endpoints only; longest prefix wins when rules share a host.
 const ENDPOINT_ADAPTERS: readonly EndpointAdapterRule[] = [
   { host: 'api.kimi.com', pathPrefix: '/coding', adapter: KIMI_CODING },
   { host: 'api.deepseek.com', pathPrefix: '', adapter: DEEPSEEK },
@@ -545,18 +472,12 @@ const ENDPOINT_ADAPTERS: readonly EndpointAdapterRule[] = [
   { host: 'zenmux.ai', pathPrefix: '/api', adapter: ZENMUX },
 ]
 
-/** Find the adapter serving a provider route key, if any. */
+
 export function adapterFor(provider: string): ProviderAdapter | undefined {
   return PROVIDER_ADAPTERS.find((adapter) => adapter.ids.includes(provider))
 }
 
-/**
- * Resolve the adapter for a configured route: known catalog ids stay bound
- * through `adapterFor()` (preserving #1688 origin checks on resellers),
- * family-only non-key routes like `deepseek-account` stay excluded even when
- * pointed at an official endpoint (#1772 guard), and custom route ids fall
- * back to matching trusted official HTTPS inference endpoints (#2045).
- */
+
 export function resolveRouteAdapter(provider: string, baseURL: string | undefined): ProviderAdapter | undefined {
   if (PROVIDER_ADAPTERS.some((adapter) => adapter.familyOnlyIds?.includes(provider))) return undefined
   const byId = adapterFor(provider)
@@ -580,7 +501,7 @@ export function resolveRouteAdapter(provider: string, baseURL: string | undefine
   return undefined
 }
 
-/** Origin of a configured base URL, or undefined when it cannot be parsed. */
+
 export function originOf(baseURL: string | undefined): string | undefined {
   if (baseURL === undefined || baseURL.trim() === '') return undefined
   try {
@@ -590,24 +511,7 @@ export function originOf(baseURL: string | undefined): string | undefined {
   }
 }
 
-/**
- * Whether an adapter's balance endpoint reports THIS route's account.
- *
- * Some adapter families share one route key across providers that merely
- * speak the same API: `deepseek` is both the official DeepSeek catalog entry
- * and a common id for an OpenAI-compatible reseller (Alibaba Bailian, ...)
- * pointed at another host by the profile's `baseURL`. The balance endpoint is
- * per ORIGIN, not per route key, so probing the official endpoint for a
- * reseller profile reports the official account's money under the reseller's
- * name (issue #1688). An adapter published with a fixed `origin` therefore
- * only applies to a route whose configured base URL is that origin, or to a
- * route that pins no base URL at all (the catalog alias of the official
- * route, which resolves the family's own credential).
- *
- * @param adapter - the matched adapter.
- * @param baseURL - the route's configured base URL (pi-ai profile), if any.
- * @returns true when the adapter may probe its balance endpoint for the route.
- */
+// A shared route id bound to another origin must not report this adapter family's account.
 export function balanceAppliesToRoute(adapter: ProviderAdapter, baseURL: string | undefined): boolean {
   const expected = adapter.balance?.origin
   if (expected === undefined) return true
@@ -616,29 +520,13 @@ export function balanceAppliesToRoute(adapter: ProviderAdapter, baseURL: string 
   return configured === expected
 }
 
-/**
- * Whether a provider route belongs to the official DeepSeek family: the only
- * family with a spend price book and a settings-section-owned env credential
- * (llm-deepseek) rather than a pi-ai profile. Drives the fold-time cost
- * stamping, the client fold-time spend estimate, and the whale-yuan bank.
- *
- * Family membership is wider than the probe directory. The account route
- * (deepseek-account) bills the same account but authenticates with the account
- * token, so it prices and mints while `adapterFor()` still returns undefined
- * for it and no probe or env-credential fallback can reach it. Every caller of
- * this predicate is an accounting decision; the credential and probing
- * decisions read `adapterFor()` instead, so the two never widen together
- * (issue #1772).
- */
+
 export function isDeepSeekProviderRoute(provider: string): boolean {
   if (adapterFor(provider) === DEEPSEEK) return true
   return DEEPSEEK.familyOnlyIds?.includes(provider) === true
 }
 
-/**
- * Best-effort human message from a provider error body, for the per-provider
- * error line. Never throws; truncated to one short sentence.
- */
+
 export function providerErrorMessage(status: number, body: unknown): string {
   let message: string | undefined
   if (typeof body === 'object' && body !== null) {

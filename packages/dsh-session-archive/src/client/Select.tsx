@@ -1,10 +1,3 @@
-/**
- * Themed dropdown select for the section toolbar: a trigger button plus an
- * absolutely positioned listbox popup, replacing the unstyleable native
- * <select>. Keyboard complete (arrows, Home/End, Enter, Esc), closes on
- * outside pointer down, optional group headers render non-selectable.
- * @module @linxin666/dsh-session-archive/client/Select
- */
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import styles from './archive.module.css'
@@ -12,7 +5,6 @@ import styles from './archive.module.css'
 export interface SelectOption {
   value: string
   label: string
-  /** Non-selectable group header this option renders under. */
   group?: string
 }
 
@@ -23,7 +15,6 @@ interface SelectProps {
   onChange: (value: string) => void
 }
 
-/** Grouped view of the option list preserving first-appearance group order. */
 function groupOptions(options: SelectOption[]): { name: string; items: { option: SelectOption; index: number }[] }[] {
   const groups: { name: string; items: { option: SelectOption; index: number }[] }[] = []
   options.forEach((option, index) => {

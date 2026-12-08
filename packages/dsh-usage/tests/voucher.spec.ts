@@ -3,13 +3,7 @@ import { faceValue, formatDay, formatDenomination, voucherData, voucherSerial, T
 import { adapterFor } from '../src/core/adapters.ts'
 import { emptyTotals, type UsageProviderSummary, type UsageWindowSummary } from '../src/core/types.ts'
 
-/**
- * The voucher's pure face: every-provider summation over a usage window with
- * the spend estimate still locked to the priced family, the 1,000,000:1
- * whale-yuan exchange, the banknote denomination formatting, the deterministic
- * serial, and the observed-since day. The canvas draw itself is composition,
- * verified visually.
- */
+
 
 function row(provider: string, inputTokens: number, calls = 1, cost = 0): UsageProviderSummary {
   return { provider, totals: { ...emptyTotals(), inputTokens, calls, cost }, models: [] }
@@ -40,8 +34,8 @@ describe('voucherData', () => {
     expect(data).toMatchObject({ tokens: 150_000, calls: 5, cost: 2, from: '2025-12-01', to: '2026-01-01' })
   })
 
-  // Minting used to be the official family plus a hardcoded 'mimo' route id, so
-  // a profile whose usage sat on subscription routes saw an empty bank.
+
+
   it('user minting from a subscription-only profile gets a note from its own tokens', () => {
     // Given a window whose only usage sits on coding-subscription routes
     // When the bank mints
@@ -51,13 +45,13 @@ describe('voucherData', () => {
       row('zai-coding', 2_000_000, 12),
       row('minimax', 1_000_000, 5),
     ]))
-    // And none of the unpriced rows adds anything to the spend estimate
+
     expect(data).toMatchObject({ tokens: 7_000_000, calls: 47, cost: 0 })
   })
 
   it('user sees a non-official provider contribute tokens and calls but never spend', () => {
     // Given the official family row beside relay and subscription rows that
-    // each carry a non-zero cost, which a priced host would never stamp on them
+
     const data = voucherData(windowOf([
       row('deepseek-official', 500_000, 1, 0.1),
       row('mimo', 3_000_000, 9, 9.99),
@@ -68,8 +62,8 @@ describe('voucherData', () => {
     expect(data).toMatchObject({ tokens: 4_000_000, calls: 13, cost: 0.1 })
   })
 
-  // #1772: the account route minted nowhere, so a user signed in to a DeepSeek
-  // account saw a permanently empty bank while spending against it.
+
+
   it('user on the signed-in account route sees their tokens mint alongside the key route', () => {
     // Given a usage window holding the account route and an official key route
     const data = voucherData(windowOf([
@@ -94,8 +88,8 @@ describe('voucherData', () => {
   })
 })
 
-// #1772 split: minting widens the bank only, so every credential and probe
-// decision keeps reading adapterFor(), which stays blind to the ledger.
+
+
 describe('minting is an accounting decision, not a probe decision', () => {
   it('user mints a gateway route without granting it a credential or balance probe', () => {
     // Given the relay route whose ledger rows now mint

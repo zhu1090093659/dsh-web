@@ -1,13 +1,3 @@
-/**
- * The adapter table: one entry per agent CLI this provider can start.
- *
- * The three built-in CLIs are verified against their help output and recorded
- * runs on this machine, except Codex, which is not installed here and is
- * written from its official documentation until a host that has it confirms the
- * shape. A custom agent is whatever command a deployment configures.
- *
- * @module dsh-task-board-ssh/core/adapters
- */
 import { claudeAgentCommand, readClaudeOutput } from './claude.ts'
 import { codexAgentCommand, readCodexOutput } from './codex.ts'
 import { customAgentCommand } from './custom.ts'
@@ -26,15 +16,7 @@ export {
 } from './custom.ts'
 
 /**
- * Build the command line one run starts with.
- *
- * The prompt reaches the agent through `stdinFile` for the three built-in CLIs,
- * so a long prompt never has to fit in one argument; a custom template decides
- * for itself and usually reads `{prompt_file}`.
- * @param input - run facts; `resumeSessionId` selects the resume form.
- * @param templates - the deployment's custom-agent templates, required for kind `custom`.
- * @returns the quoted command line and the stdin file, when the agent reads one.
- * @throws RangeError when a custom agent is selected without usable templates.
+ * Built-in adapters read prompts from stdin; custom templates choose their own prompt source.
  */
 export function buildAgentCommandLine(input: SshAgentRunInput, templates?: SshCustomTemplates): SshAgentCommand {
   switch (input.agent) {
@@ -54,12 +36,6 @@ export function buildAgentCommandLine(input: SshAgentRunInput, templates?: SshCu
   }
 }
 
-/**
- * Read the session id and the final summary out of one run's output stream.
- * @param input - which agent produced the stream.
- * @param output - captured stdout.
- * @returns whatever the agent's reader found; a custom agent reports nothing.
- */
 export function readAgentOutput(input: SshAgentRunInput, output: string): SshAgentOutput {
   switch (input.agent) {
     case 'dsh':

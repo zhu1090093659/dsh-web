@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * L2 semantic attributes of the board view (issue #506): the mounted board
- * container, the board root, every status column, and every task card opt
- * into the semantic-attrs/v1 enum (data-dsh-plugin / data-dsh-part) so skins
- * can target them without hash-class selectors.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -18,7 +12,6 @@ import type { TaskRecord } from '../src/core/tasks.ts'
 const roots: Root[] = []
 
 beforeEach(() => {
-  // These legacy row/density cases inspect done cards, not source-fold defaults.
   globalThis.localStorage?.setItem('dsh.taskBoard.sourceGroupFolds.v1', JSON.stringify({ 'done:local': false }))
 })
 
@@ -118,7 +111,6 @@ describe('TaskBoard card drag-and-drop status changes (#1195)', () => {
 
   it('operator sees cards draggable unless the runner is executing them or the board is pending', async () => {
     // Given a board holding a todo card, an executing card, a card parked in
-    // the running column by hand, and a card awaiting a Host reply
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -166,7 +158,6 @@ describe('TaskBoard card drag-and-drop status changes (#1195)', () => {
     const todoColumn = container.querySelector('section[data-status="todo"]')
     expect(todoColumn).not.toBeNull()
 
-    // Simulate drag and drop
     const dataTransfer = {
       data: { 'text/plain': 't-backlog' } as Record<string, string>,
       setData(type: string, val: string) { this.data[type] = val },
@@ -206,7 +197,6 @@ describe('TaskBoard card drag-and-drop status changes (#1195)', () => {
 
     const todoColumn = container.querySelector('section[data-status="todo"]')
 
-    // Dropping on the same column does nothing
     const sameColTransfer = {
       getData: (type: string) => (type === 'text/plain' ? 't-todo' : ''),
     }
@@ -217,7 +207,6 @@ describe('TaskBoard card drag-and-drop status changes (#1195)', () => {
     })
     expect(moveCalls).toHaveLength(0)
 
-    // Dropping a card the runner is executing does nothing
     const runningTransfer = {
       getData: (type: string) => (type === 'text/plain' ? 't-running' : ''),
     }
@@ -302,9 +291,6 @@ describe('TaskBoard panel page lifecycle & interaction (#506, #1233)', () => {
     const root = createRoot(container)
     roots.push(root)
 
-    // The layout mounts this component as the keyed 'main' page; it carries the
-    // container-query context the board's responsive rules read, so the board
-    // lays out against the center column instead of the viewport.
     await act(async () => { root.render(<TaskBoardPanel controller={fakeController()} />) })
 
     const view = container.querySelector('[data-dsh-taskboard-view]')
@@ -359,11 +345,9 @@ describe('TaskBoard settled-column density and recency groups', () => {
     const toggle = done.querySelector<HTMLButtonElement>('[data-group="earlier"] [data-dsh-part="card-group-toggle"]')!
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
 
-    // When the operator expands the folded group and switches the column to full cards
     await act(async () => { toggle.click() })
     await act(async () => { done.querySelector<HTMLButtonElement>('[data-dsh-part="density-toggle"]')!.click() })
 
-    // Then every card renders full-size and the choice is stored
     expect(cards()).toHaveLength(31)
     expect(cards().every(card => card.getAttribute('data-compact') === null)).toBe(true)
     expect(globalThis.localStorage?.getItem('dsh.taskBoard.compactColumns.v1')).toBe('[]')
@@ -378,7 +362,6 @@ describe('TaskBoard card rows, density switches and column rails', () => {
 
   it('operator sees the same card rows in every column, whether a card idles, runs or has settled', async () => {
     // Given every column at full density and a board whose cards are idle,
-    // running, succeeded and failed
     globalThis.localStorage?.setItem('dsh.taskBoard.compactColumns.v1', '[]')
     const container = document.createElement('div')
     document.body.appendChild(container)
@@ -396,7 +379,6 @@ describe('TaskBoard card rows, density switches and column rails', () => {
 
     // When the board paints the four columns
     // Then every card shows the same rows: the status rail is reserved in all
-    // of them, so a column never reflows when a card changes state
     const shapes = [...container.querySelectorAll('article[data-dsh-part="card"]')].map(
       card => [...card.children].map(node => node.tagName).join(','),
     )
@@ -418,14 +400,10 @@ describe('TaskBoard card rows, density switches and column rails', () => {
     expect(boardColumns.length).toBeGreaterThan(0)
     for (const column of boardColumns) {
       const header = column.querySelector('header')!
-      // The header is the column's own: the count it paints is the number of
-      // cards the column just rendered, so the switch sits on that column
       expect(header.querySelector('h3 + span')?.textContent).toBe(String(column.querySelectorAll('article[data-dsh-part="card"]').length))
       expect(header.querySelectorAll('button[data-dsh-part="density-toggle"]')).toHaveLength(1)
     }
 
-    // And the archive column keeps its header without a density switch, so the
-    // header height is the only thing the two views have to agree on
     const archive = document.createElement('div')
     document.body.appendChild(archive)
     const archiveRoot = createRoot(archive)
@@ -437,8 +415,6 @@ describe('TaskBoard card rows, density switches and column rails', () => {
       })} />)
     })
     const archiveColumn = archive.querySelector('section[data-status="archived"]')!
-    // The archive keeps the column header shape and counts its one card, while
-    // the density switch stays out of it
     expect(archiveColumn.querySelector('header h3 + span')?.textContent).toBe('1')
     expect(archiveColumn.querySelectorAll('button[data-dsh-part="density-toggle"]')).toHaveLength(0)
   })

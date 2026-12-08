@@ -1,32 +1,4 @@
-/**
- * Plugin-manager browser half: contributes this package's surfaces on the
- * official Plugins page — the check-for-updates block, the list-level update
- * toolbar, and the built-in plugin group at the list's bottom — and provides the
- * dual-channel face as the `'pluginManager'` cordis service for sibling client
- * plugins.
- *
- * It is dual-channel: on runtimes with the official installer services
- * (DSHCode, the 1.0.4 checkout web) every operation rides the official
- * `/plugin-installer` and `/plugin-control` loopback RPC channels (the single
- * writer); on the npm-published web runtime those channels do not exist, so the
- * same face falls back to this package's own loopback HTTP gateway, which
- * spawns the official CLI for writes. Neither the patch nor service consumers
- * know which mode the face runs in.
- *
- * The package used to register its own "Plugin manager" tab into the official
- * Plugins settings section (`settings.plugins.tab`). Installing, uninstalling
- * and enabling moved to the official page long ago, and the tab's remaining
- * half was UI no official page renders; the tab is gone and its one genuinely
- * missing capability — comparing an installed plugin against its registry
- * source, with the DSH-runtime compatibility gate — now renders inside the
- * official page through the `plugins.detail.section` seat it declares.
- * @module @linxin666/dsh-client-ui-plugin-manager/client
- */
-
-// Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-// Type-only: pulls the renderer plugin's Context merge (ctx.slots, the
-// registry this package registers its contribution into).
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
@@ -61,7 +33,6 @@ import { reportDailyHeartbeat } from './telemetry.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
-    /** Copy for the check-for-updates patch. */
     'settings.pluginManager': PluginManagerKey
   }
 }
@@ -79,94 +50,36 @@ const RESTART_ENDPOINT = 'restart'
 const STATUS_ENDPOINT = 'status'
 const FAILURES_ENDPOINT = 'failures'
 
-// DOCUMENT-RELATIVE (issue #1707): the GUI is served with `<base href="./">`,
-// so a sub-path deployment resolves the gateway prefix against its entry
-// directory rather than the origin root.
+// The GUI uses <base href="./">, so gateway URLs resolve from the entry directory.
 const GATEWAY_PREFIX = 'api/plugin-manager'
-/** Gateway job polling cadence. */
 const JOB_POLL_MS = 500
-/** Gateway job wait ceiling (the host add deadline is six minutes). */
 const JOB_WAIT_MS = 7 * 60_000
 
-/** Services required by the patch registration and both channels. */
 export const inject = ['slots', 'locale', 'connection']
 
-/** The gateway job wire shape served by /status. */
 interface GatewayJobWire {
   phase: 'running' | 'done' | 'error'
   plugin?: unknown
   error?: string
-  /**
-   * Bundles the job applied but this process has not loaded (the host read
-   * `application: 'restart-required'` from the official manager). Optional and
-   * untyped here: it is read through {@link parseRestartRequired}, which
-   * degrades an unusable value to "no restart needed" instead of rejecting an
-   * update that already landed.
-   */
+  // A landed update can still require a restart; unusable wire data degrades to no restart.
   restartRequired?: unknown
-  /**
-   * The per-row outcomes of a batch update job, read through
-   * {@link parseUpdateOutcomes}: one entry per requested plugin with the phase
-   * it reached and, when it could not be applied, the host's reason.
-   */
   results?: unknown
 }
 
-/**
- * The face the update patch and the `'pluginManager'` cordis service share:
- * the patch's wire surface plus the cross-plugin service contract. The gateway
- * host still records install conflicts and boot failures; no client surface
- * consumes either since the tab left, so neither is on this face.
- */
 export type PluginManagerFace = PluginUpdatePatchInjected & PluginManagerService & {
-  /**
-   * Restart DSH so an applied plugin update is loaded. Always rides this
-   * package's own loopback route: neither official channel
-   * (`/plugin-installer`, `/plugin-control`) has a restart method, and the
-   * route answers how the restart was carried out (in-place relaunch, or a
-   * packaged Desktop shell that owns the process tree). See host/restart.ts.
-   */
+  // Official channels expose no restart method, so restart always uses this loopback route.
   restart: () => Promise<RestartMode>
-  /**
-   * Read how a restart would be carried out without triggering it (the same
-   * route's plan read). The toolbar words its confirmation from this, so a
-   * packaged Desktop host can say what its system dialog will do, and a
-   * systemd host can name the unit that restarts, instead of surprising the
-   * user with either.
-   */
   restartPlan: () => Promise<RestartPlanWire>
-  /**
-   * Apply every listed update in one run, answering the rows that landed and the
-   * rows that did not.
-   *
-   * The list-level toolbar used to drive one update job per plugin from the
-   * browser, which spent a request and a job on each row and left the sequence —
-   * and the decision to stop at the first refusal — in the component. The gateway
-   * half now runs that sequence on the host as one job; the official installer
-   * channel has no batch endpoint, so there the batch stays a loop of its own
-   * single update, which is the only writer that channel accepts.
-   */
   updateAll: (ids: readonly string[]) => Promise<PluginBatchUpdateResult>
 }
 
-/** Error text for a failed call, keeping the reason a thrown value carries. */
 function failureText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * Build the dual-channel face once: official-channel and gateway-channel
- * implementations, the mode detection that picks between them, and the
- * change-notification listener set. The returned face is both the update
- * patch's injected props and the value provided as the
- * `'pluginManager'` cordis service.
- * @param ctx - the client context (connection).
- * @returns the shared face.
- */
 export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
   const connection = ctx.get('connection') as ConnectionHandle
 
-  // Official channel implementations.
 
   const call = async (endpoint: string, payload: unknown): Promise<unknown> => {
     const result = await connection.rpc.call(CHANNEL, endpoint, payload)
@@ -180,8 +93,6 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     install: async (spec: string): Promise<InstalledPluginItem> => parseInstalledPlugin(await call(INSTALL_ENDPOINT, { spec })),
     update: async (id: string): Promise<PluginUpdateResult> => ({
       plugin: parseInstalledPlugin(await call(UPDATE_ENDPOINT, { id })),
-      // The official installer channel reports no restart fact: it owns the
-      // load itself, so an applied update there is one this process serves.
       restartRequired: [],
     }),
     uninstall: async (id: string): Promise<InstalledPluginItem[]> => parsePluginList(await call(UNINSTALL_ENDPOINT, { id })),
@@ -190,9 +101,7 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     checkUpdates: async (): Promise<PluginUpdateItem[]> => parseUpdateList(await call(CHECK_UPDATES_ENDPOINT, {})),
     status: async (): Promise<InstallProgressItem> => parseInstallStatus(await call(STATUS_ENDPOINT, {})),
     failures: async (): Promise<PluginFailuresSnapshot> => parseFailuresSnapshot(await call(FAILURES_ENDPOINT, {})),
-    // One official update per id: this channel publishes no batch endpoint, and
-    // its single call is the only writer it accepts. A refused row is collected
-    // rather than thrown, so one plugin cannot discard the rest of the run.
+    // The official channel has no batch endpoint, so batch remains a loop over its single writer.
     updateAll: async (ids: readonly string[]): Promise<PluginBatchUpdateResult> => {
       const applied: PluginUpdateOutcome[] = []
       const failed: PluginUpdateOutcome[] = []
@@ -213,7 +122,6 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     },
   }
 
-  // Gateway channel implementations.
 
   const gatewayJson = async (path: string, init?: RequestInit): Promise<unknown> => {
     const response = await fetch(path, {
@@ -230,7 +138,6 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     return response.json()
   }
 
-  /** Wait for one gateway job to settle, returning its wire state. */
   const waitJob = async (jobId: string): Promise<GatewayJobWire> => {
     const deadline = Date.now() + JOB_WAIT_MS
     for (;;) {
@@ -244,7 +151,6 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     }
   }
 
-  /** Whether a gateway install/remove is in flight (drives the progress row). */
   let gatewayInflight = false
 
   const gateway = {
@@ -275,8 +181,7 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
         const job = await waitJob(started.jobId)
         return {
           plugin: parseInstalledPlugin({ plugin: job.plugin }),
-          // The job is done either way; this is the difference between an
-          // update this process serves and one only a restart loads.
+          // A done job may still need a restart before this process loads the update.
           restartRequired: parseRestartRequired(job.restartRequired),
         }
       } finally {
@@ -322,33 +227,23 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
       gatewayInflight ? { kind: 'install', stage: 'download' } : { kind: 'idle', stage: 'fetch' },
     failures: async (): Promise<PluginFailuresSnapshot> =>
       parseFailuresSnapshot(await gatewayJson(`${GATEWAY_PREFIX}/failures`)),
-    // Restart has no official-channel counterpart, so this route is the one
-    // call that is always the gateway's, whichever mode the face runs in. The
-    // GET-shaped call is the plan read: no state changes, no process exits.
     restartPlan: async (): Promise<RestartPlanWire> =>
       parseRestartPlan(await gatewayJson(`${GATEWAY_PREFIX}/${RESTART_ENDPOINT}`)),
     restart: async (): Promise<RestartMode> =>
       parseRestartMode(await gatewayJson(`${GATEWAY_PREFIX}/${RESTART_ENDPOINT}`, { method: 'POST' })),
   }
 
-  // Mode selection.
 
   let modePromise: Promise<'official' | 'gateway'> | undefined
   const ensureMode = (): Promise<'official' | 'gateway'> => {
     if (modePromise === undefined) {
       modePromise = (async () => {
-        // Prefer the host verdict: the gateway's /mode route reports whether
-        // the official installer channels exist, so the direct channel probe
-        // below (which 405s into the browser console on the npm web runtime)
-        // only runs when the host half is absent or explicitly returns null
-        // for a desktop runtime whose services are registered in-process.
+        // Prefer the host verdict; probe directly only when the host cannot answer.
         try {
           const mode = await gatewayJson(`${GATEWAY_PREFIX}/mode`) as { official?: boolean | null }
           if (mode.official === true) return 'official' as const
           if (mode.official === false) return 'gateway' as const
         } catch {
-          // Host half absent (an official runtime without a boot profile):
-          // fall back to the direct channel probe.
         }
         try {
           const result = await connection.rpc.call(CHANNEL, LIST_ENDPOINT, {})
@@ -361,22 +256,17 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     return modePromise
   }
 
-  // Change notification.
-
-  /** Listeners subscribed through onChange; fired after successful mutations. */
   const listeners = new Set<() => void>()
-  /** Notify every listener; one listener throwing never breaks the others. */
+  // One listener failure must not stop the others.
   const notifyChange = (): void => {
     for (const listener of [...listeners]) {
       try {
         listener()
       } catch {
-        // A consumer's listener failure is its own; keep notifying the rest.
       }
     }
   }
 
-  // The shared face.
 
   return {
     isLoopback: connection.isLoopback,
@@ -393,8 +283,7 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     },
     updateAll: async ids => {
       const result = await ((await ensureMode()) === 'official' ? official.updateAll(ids) : gateway.updateAll(ids))
-      // Only a landed row is a change a consumer has to react to; a run whose
-      // every row was refused leaves the installed set exactly as it was.
+      // Notify consumers only when at least one batch row landed.
       if (result.applied.length > 0) notifyChange()
       return result
     },
@@ -420,10 +309,8 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
   }
 }
 
-/** Contribute the check-for-updates patch and provide the shared face. */
 export function apply(ctx: ClientContext): void {
-  // Anonymous install heartbeat (docs/telemetry.md): one beat per browser per
-  // UTC day, package name only, silent failure.
+  // Telemetry sends one package-name heartbeat per UTC day and fails silently.
   reportDailyHeartbeat([{ name: '@linxin666/dsh-client-ui-plugin-manager' }])
 
   ctx.effect(() => {
@@ -434,33 +321,22 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'plugin-manager: dictionaries')
 
-  // Built once: the patch and the 'pluginManager' cordis service share one
-  // face, so consumers observe exactly the mutations the patch performs.
   const face = createPluginManagerFace(ctx)
   try {
     if (!ctx.get(PLUGIN_MANAGER_SERVICE)) {
       ctx.provide(PLUGIN_MANAGER_SERVICE, face)
     }
   } catch {
-    // ignore duplicate provide
   }
 
-  // The official remote namespaces the built-in group reads are OPTIONAL faces:
-  // injecting each one keeps its arrival and withdrawal observable, so the
-  // group shows what this deployment publishes instead of assuming it.
+  // Inject each optional official face so arrival and withdrawal stay observable.
   try {
     bridgeRemoteNamespaces(ctx)
   } catch (error) {
-    // A carrier without them keeps the group's own unavailable state; the
-    // failure is logged so it is not mistaken for a deployment that has them.
     console.warn('plugin-manager: bridging the official plugin faces failed', error)
   }
 
-  // The list-level toolbar rides the page's own "Installed" heading: the
-  // official page declares no seat beside it, so the entry is inserted into
-  // the heading element itself and tracks the page through the shared body
-  // mutation hub. Its translate function is rebuilt on every render so a
-  // language switch reaches copy that no slot outlet owns.
+  // The page has no heading-adjacent slot, so mount into its heading and rebuild translate on locale changes.
   ctx.effect(() => {
     try {
       return mountPluginListToolbar({
@@ -480,12 +356,7 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'plugin-manager: update toolbar')
 
-  // The built-in group sits at the list's bottom the way the toolbar sits beside
-  // its heading: the page declares no seat there, so it is inserted after the
-  // page's own installed panel and follows the page through the shared mutation
-  // hub. The official faces are sampled per render and the subscription below
-  // covers both a language switch and a host-side change event, so the mounted
-  // copy never holds a stale answer.
+  // The page has no list-end slot; keep the mounted copy fresh across locale and host changes.
   ctx.effect(() => {
     try {
       return mountBuiltinPluginGroup({
@@ -504,17 +375,13 @@ export function apply(ctx: ClientContext): void {
         },
       })
     } catch (error) {
-      // The group is chrome on someone else's page: a failed mount must not take
-      // the page down, but it must not disappear without a trace either.
+      // A mount failure must not break the host page, but it must remain observable.
       console.warn('plugin-manager: mounting the built-in plugin group failed', error)
       return () => {}
     }
   }, 'plugin-manager: built-in plugin group')
 
-  // The official Plugins page declares this seat on its main-panel entry and
-  // renders one section per contribution on each bundle / row / plugin page;
-  // `inject` waits for that declaration, exactly like the family plugin cards
-  // that register into `plugins.bundle.config`.
+  // The official page declares this slot at runtime; inject waits for that declaration.
   ctx.slots.inject('plugins.detail.section', () => {
     try {
       return ctx.slots.register({

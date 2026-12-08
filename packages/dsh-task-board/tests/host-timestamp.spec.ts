@@ -1,17 +1,7 @@
 // @vitest-environment jsdom
-/**
- * Host timestamp rendering: one cached formatter per time zone, and identical
- * copy to the uncached construction it replaced.
- *
- * The formatter cache is observed by substituting a counting delegate for the
- * global constructor (no test double of the plugin's own code) and restoring it
- * afterwards, so the assertion is about how many formatters the real renderer
- * builds rather than about an internal field.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { formatHostTimestamp } from '../src/client/board/TaskCard.tsx'
 
-/** Time zone the counting delegate recorded a construction for. */
 const constructedZones: Array<string | undefined> = []
 let restoreConstructor: (() => void) | undefined
 
@@ -36,7 +26,6 @@ afterEach(() => {
 describe('host timestamp rendering', () => {
   it('user reading card times gets the host-timezone rendering, cached per zone', () => {
     // Given one instant and the copy the uncached construction produced for two
-    // Host time zones
     const instant = Date.UTC(2026, 0, 2, 3, 4, 5)
     const options = { dateStyle: 'medium', timeStyle: 'medium' } as const
     const expectedShanghai = new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'Asia/Shanghai' }).format(new Date(instant))
@@ -48,7 +37,6 @@ describe('host timestamp rendering', () => {
     const utc = [formatHostTimestamp(instant, 'UTC'), formatHostTimestamp(instant, 'UTC')]
 
     // Then the copy is unchanged, the formatter is built once per zone, and a
-    // different instant still renders differently
     expect(shanghai[0]).toBe(expectedShanghai)
     expect(shanghai[1]).toBe(expectedShanghai)
     expect(shanghai[2]).not.toBe(expectedShanghai)

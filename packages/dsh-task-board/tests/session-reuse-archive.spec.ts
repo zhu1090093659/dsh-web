@@ -24,11 +24,6 @@ function tempRoot(): string {
 
 type GatewayRequest = { namespace: string; method: string; args: Record<string, unknown>; signal?: AbortSignal }
 
-/**
- * The ledger a deployment holds for a card that keeps one conversation: one
- * settled run in `session-old` and nothing else.
- * @returns the v7 document the Host loads.
- */
 function ledgerDocument(): Record<string, unknown> {
   return {
     schemaVersion: TASK_BOARD_SCHEMA_VERSION,
@@ -57,14 +52,6 @@ function ledgerDocument(): Record<string, unknown> {
   }
 }
 
-/**
- * A gateway that serves one launch and records the session every prompt lands
- * in. The roster reports the previous conversation as present and idle, which
- * is the state a card that keeps one conversation is normally in.
- * @param options.rosterUnreadable - make the roster read itself fail, which is
- *   neither "idle" nor "gone".
- * @returns the gateway plus the session ids the launch prompted.
- */
 function launchGateway(options: { rosterUnreadable?: boolean } = {}): { gateway: TypertGateway; prompted: string[] } {
   const prompted: string[] = []
   const invoke = vi.fn(async (request: GatewayRequest) => {
@@ -85,14 +72,6 @@ function launchGateway(options: { rosterUnreadable?: boolean } = {}): { gateway:
   return { gateway: { invoke, stream } as unknown as TypertGateway, prompted }
 }
 
-/**
- * The Host service a spec drives through one run action.
- * @param dir - ledger directory holding the written document.
- * @param gateway - the launch gateway.
- * @param archive - archived session ids the registry reports; omitted models a
- *   deployment whose registry face reports none.
- * @returns the ledger and the started service.
- */
 function startService(dir: string, gateway: TypertGateway, archive?: readonly string[]) {
   const ledger = new HostTaskLedger(dir, () => NOW)
   const service = new TaskBoardHostService(gateway, {
@@ -111,7 +90,6 @@ function startService(dir: string, gateway: TypertGateway, archive?: readonly st
 describe('a card whose reused conversation is archived (#2068)', () => {
   it('operator running it reaches a fresh conversation instead of failing blocked', async () => {
     // Given a card that keeps one conversation, whose registry reports that
-    // conversation archived
     const dir = tempRoot()
     writeFileSync(join(dir, 'ledger-v2.json'), JSON.stringify(ledgerDocument(), null, 2))
     const { gateway, prompted } = launchGateway()
@@ -121,7 +99,6 @@ describe('a card whose reused conversation is archived (#2068)', () => {
     service.apply('run-archived', { kind: 'run', taskId: 'scheduled' })
 
     // Then the execution lands in a fresh conversation, never the archived one,
-    // and it reaches it without a failure being recorded on the run
     await vi.waitFor(() => {
       expect(ledger.getTask('scheduled')?.executions.at(-1)?.sessionId).toBe('session-fresh')
     })
@@ -134,7 +111,6 @@ describe('a card whose reused conversation is archived (#2068)', () => {
 
   it('operator running it while the registry reports no archive set keeps the conversation', async () => {
     // Given the same card, on a deployment whose registry face reports no
-    // archive set at all
     const dir = tempRoot()
     writeFileSync(join(dir, 'ledger-v2.json'), JSON.stringify(ledgerDocument(), null, 2))
     const { gateway, prompted } = launchGateway()
@@ -153,7 +129,6 @@ describe('a card whose reused conversation is archived (#2068)', () => {
 
   it('operator running it while the roster read fails still reaches a fresh conversation', async () => {
     // Given the same card, on a host whose session roster cannot be read right
-    // now, so neither "idle" nor "gone" can be established
     const dir = tempRoot()
     writeFileSync(join(dir, 'ledger-v2.json'), JSON.stringify(ledgerDocument(), null, 2))
     const { gateway, prompted } = launchGateway({ rosterUnreadable: true })

@@ -23,49 +23,27 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isSkillName } from './collect.ts'
 
-/**
- * Stable identity of one plugin-provided skill in this store.
- *
- * The name alone is not enough: the registry merges by name, but two providers
- * can each supply a file for the same name, and only the pair identifies which
- * one a row shows. An absent provider normalizes to the empty string so the
- * same skill always maps to the same record.
- */
 export interface ProviderSkillIdentity {
-  /** Official skill name (the grammar isSkillName enforces). */
   name: string
-  /** Provider id as the registry reports it ('' when it reports none). */
   provider: string
 }
 
-/** The stored document: the provider-backed skills the user switched off. */
 export interface ProviderToggleDocument {
   version: 1
   disabled: ProviderSkillIdentity[]
 }
 
-/**
- * Bound on the stored set. The panel only ever offers a switch for a skill it
- * lists, so a healthy installation holds a handful of records; the cap keeps a
- * corrupt or hand-edited document from growing without limit.
- */
 const MAX_DISABLED = 512
 
-/**
- * Bound on one provider id. Cordis provider ids are short module or plugin
- * names; a longer value is not a provider id this store will record.
- */
 const MAX_PROVIDER_LENGTH = 200
 
 /** Per-process counter so two concurrent writes never share a temp file name. */
 let tempSeq = 0
 
-/** Store file location: $DSH_HOME/dsh-skill-explorer/provider-toggles.json. */
 export function providerToggleFile(dshHome: string): string {
   return join(dshHome, 'dsh-skill-explorer', 'provider-toggles.json')
 }
 
-/** The document a panel that has never been switched off reads as. */
 export function emptyProviderToggles(): ProviderToggleDocument {
   return { version: 1, disabled: [] }
 }
@@ -88,29 +66,16 @@ export function providerSkillIdentity(name: string, provider?: string): Provider
   return { name, provider: id }
 }
 
-/** Map key for one identity; JSON keeps the pair unambiguous for any provider id. */
 function keyOf(identity: ProviderSkillIdentity): string {
   return JSON.stringify([identity.provider, identity.name])
 }
 
-/**
- * Total order over identities (plain comparison, never locale-dependent), so
- * the stored document reads like the skill list: by name, then by provider.
- */
 function compareIdentities(left: ProviderSkillIdentity, right: ProviderSkillIdentity): number {
   if (left.name !== right.name) return left.name < right.name ? -1 : 1
   if (left.provider !== right.provider) return left.provider < right.provider ? -1 : 1
   return 0
 }
 
-/**
- * Tolerant deserialize: a missing, corrupt, or foreign document reads as "no
- * skill switched off", which is the state a fresh install is in. Records that
- * no row could match (an ungrammatical name, an over-long provider id, a
- * duplicate) are dropped rather than carried forward.
- * @param raw - file text.
- * @returns the usable records, de-duplicated, bounded and sorted.
- */
 export function deserializeProviderToggles(raw: string): ProviderToggleDocument {
   let parsed: unknown
   try {
@@ -138,7 +103,6 @@ export function deserializeProviderToggles(raw: string): ProviderToggleDocument 
   return { version: 1, disabled: disabled.sort(compareIdentities) }
 }
 
-/** Serialize the document in the shape deserializeProviderToggles accepts. */
 export function serializeProviderToggles(doc: ProviderToggleDocument): string {
   return JSON.stringify({ version: 1, disabled: doc.disabled }, null, 1)
 }

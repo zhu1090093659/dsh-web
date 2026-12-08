@@ -2,17 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PLATFORM_MODULES } from '../web-platform.ts'
 
 /**
- * Mirrors the shell's shared client external module table (verified against
- * the 0.2.3-alpha.4 cohort: static shell modules plus the `immediately: true`
- * dynamic plugin packages `dsh-client-ui-react` (react / react-dom /
- * @tanstack/react-virtual), `dsh-client-ui-slots`, `dsh-client-ui-primitives`,
- * and `dsh-client-ui-dockkit` — all eleven package names stay externalized in
- * client bundles, and `shared/tsdown.client.ts` normalizes `/client` suffixes
- * onto these entries). The 0.1.2 shell
- * removed the dsh-client-runtime row (package deleted upstream) and added
- * dsh-client-store as the replacement static module; 0.1.5-rc.1 added
- * dsh-client-ui-dockkit, and 0.2.1-rc.2 adds zod plus
- * @tanstack/react-virtual.
+ * Expected shell module table; the client preset normalizes /client imports onto these entries.
  */
 const TARGET_SHELL_STATIC_MODULES = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',

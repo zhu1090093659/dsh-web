@@ -1,13 +1,3 @@
-/**
- * The execution prompt a GitHub issue card runs with.
- *
- * The prompt is the template, not the issue body: a fixed header naming the
- * issue, the repository workflow and write-back rules, and the body appended
- * verbatim inside a provenance wrap that issue text cannot close early. A
- * model analysis is one optional section, included only while it was written
- * from the issue as it currently reads. A prompt somebody edited is kept by
- * every later sync.
- */
 import { describe, expect, it } from 'vitest'
 import { composeIssuePrompt, reconcileIssueWithTask } from '../src/core/projection.ts'
 import {
@@ -34,7 +24,6 @@ const source: IssuePromptSource = {
   labels: ['bug'],
 }
 
-/** One remote issue payload. */
 function issue(overrides: Partial<GitHubIssuePayload> = {}): GitHubIssuePayload {
   return {
     number: 15,
@@ -68,7 +57,6 @@ describe('GitHub issue execution prompt', () => {
     expect(prompt).toContain('基线 dev')
     expect(prompt).toContain('task_board_github_comment')
     expect(prompt).toContain('不要关闭 issue')
-    // And the body is appended verbatim inside the provenance wrap, last
     expect(prompt.trimEnd().endsWith('The picker must ask the host.\nISSUE 原文 结束')).toBe(true)
     expect(prompt).not.toContain('任务分析')
   })
@@ -112,15 +100,14 @@ describe('GitHub issue execution prompt', () => {
     expect(included).toContain('1. Read wallpaper.ts')
     expect(included).toContain('pickDir returns unavailable on a browse host')
 
-    // When the issue body changes after the analysis was written
     const stale = composeIssuePrompt({ ...facts, body: 'A different request.' }, config, fresh).prompt
 
-    // Then the old analysis is no longer part of the prompt
     expect(stale).not.toContain('任务分析')
     expect(stale).toContain('A different request.')
   })
 
   it('operator editing a synchronized prompt keeps the edit through later syncs', () => {
+    // Given a card materialized from an issue, whose prompt somebody then edited
     // Given a card materialized from an issue, whose prompt somebody then edited
     const first = reconcileIssueWithTask(plainTask('task-1'), issue(), 10, config)
     const edited = { ...first, prompt: 'Only fix the Windows path; skip the rest.' }
@@ -128,16 +115,12 @@ describe('GitHub issue execution prompt', () => {
     // When the issue changes on GitHub and the card is reconciled again
     const next = reconcileIssueWithTask(edited, issue({ body: 'Updated body' }), 20, config)
 
-    // Then the edited prompt survives and no fingerprint claims it as generated
     expect(next.prompt).toBe('Only fix the Windows path; skip the rest.')
     expect(readTaskGitHubMetadata(next)?.promptHash).toBeUndefined()
-    // And the remote snapshot is still recorded
     expect(readTaskGitHubMetadata(next)?.remoteBody).toBe('Updated body')
 
-    // When it is reconciled once more
     const again = reconcileIssueWithTask(next, issue({ body: 'Updated body' }), 30, config)
 
-    // Then it is still read as edited
     expect(again.prompt).toBe('Only fix the Windows path; skip the rest.')
   })
 
@@ -157,7 +140,6 @@ describe('GitHub issue execution prompt', () => {
 
   it('operator upgrading sees a card still carrying the old raw-body prompt adopt the template', () => {
     // Given a card synchronized before the template existed: its prompt is the
-    // raw body and its payload has no fingerprint
     const legacy = plainTask('task-legacy', {
       prompt: 'The picker must ask the host.',
       integrations: { github: {

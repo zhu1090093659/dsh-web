@@ -1,11 +1,3 @@
-/**
- * Claiming: who this Host takes work for, what the mirror card carries, and how a
- * reconnect avoids running the same attempt twice.
- *
- * Everything runs over the real board and the specification-conforming fake hub,
- * so the claim/lease/reconnect rules of team-hub/PROTOCOL.md section 5 are what
- * is being asserted, not a stand-in's behaviour.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TEAM_EXTENSION_ID, readTaskIssueLink } from '../src/core/identity.ts'
 import { FIXTURE_WORKSPACE, boundAgent, flush, makeHarness, type Harness } from './support/harness.ts'
@@ -56,7 +48,6 @@ describe('claiming team issues', () => {
       agentMemberId: 'mem_builder',
       preset: 'liangshen',
     })
-    // And the registered Host speaks the frozen protocol version with its token
     const register = harness.hub.calls.find(call => call.path.endsWith('/hosts/register'))
     expect(register?.protocolVersion).toBe('1.0.0')
     expect(register?.authorization).toBe('Bearer th_host_token')
@@ -85,12 +76,12 @@ describe('claiming team issues', () => {
     const before = harness.hub.calls.filter(call => call.path.endsWith('/renew-lease')).length
 
     // When twenty seconds pass, then forty
+    // When twenty seconds pass, then forty
     await vi.advanceTimersByTimeAsync(20_000)
     const afterOne = harness.hub.calls.filter(call => call.path.endsWith('/renew-lease')).length
     await vi.advanceTimersByTimeAsync(20_000)
     const afterTwo = harness.hub.calls.filter(call => call.path.endsWith('/renew-lease')).length
 
-    // Then one renewal per cadence reached the hub
     expect(afterOne).toBe(before + 1)
     expect(afterTwo).toBe(before + 2)
   })
@@ -168,7 +159,6 @@ describe('claiming team issues', () => {
     await flush()
 
     // Then the request body is snake_case end to end, and the response's agent
-    // records are what mapped the member to its hub agent id
     const register = harness.hub.calls.find(call => call.path.endsWith('/hosts/register'))
     expect(register?.body).toEqual({
       hostname: 'test-host',
@@ -273,12 +263,10 @@ describe('claiming team issues', () => {
     // When a human retries the card on the hub, moving the issue back to assigned
     issue.status = 'assigned'
 
-    // When the sweep claims it again
     await harness.service().sweep()
     await flush()
 
     // Then the same card ran again in a new session, under the attempt the hub
-    // minted for that run, and no second card appeared
     expect(harness.tasks()).toHaveLength(1)
     expect(harness.tasks()[0].executions).toHaveLength(2)
     expect(harness.creates).toHaveLength(2)
@@ -302,7 +290,6 @@ describe('claiming team issues', () => {
     await flush()
 
     // Then the reconnect presented its own attempt, the hub refused it, and this
-    // Host recorded no failure for a race it lost
     const claims = harness.hub.calls.filter(call => call.path.endsWith('/claim'))
     const presented = claims[claims.length - 1]?.body as { execution_attempt_id?: string } | undefined
     expect(presented?.execution_attempt_id).toBe('attempt_1')
@@ -325,7 +312,6 @@ describe('claiming team issues', () => {
     await flush()
 
     // Then the clash is visible in the summary, the member was not registered,
-    // and nothing was claimed for it
     expect(harness.service().summary().problems.join(' '))
       .toContain('builder is not registered: agent name already belongs to another host')
     expect(harness.hub.registered).toEqual([])
@@ -344,7 +330,6 @@ describe('claiming team issues', () => {
     await flush()
 
     // Then the hub was never asked to hand the issue over, no card was created,
-    // and one problem line says why and what this Host does instead
     expect(harness.hub.calls.filter(call => call.path.endsWith('/claim'))).toHaveLength(0)
     expect(harness.hub.issues.get('issue_1')?.status).toBe('assigned')
     expect(harness.tasks()).toHaveLength(0)
@@ -367,7 +352,6 @@ describe('claiming team issues', () => {
     await flush()
 
     // Then the mount's workspace won over the member's, travelled into the card
-    // and into the run the board opened for it
     expect(harness.hub.issues.get('issue_1')?.status).toBe('running')
     expect(harness.tasks()).toHaveLength(1)
     expect(harness.tasks()[0].workspaceId).toBe(FIXTURE_WORKSPACE)

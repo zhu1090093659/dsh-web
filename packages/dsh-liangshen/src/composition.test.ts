@@ -1,9 +1,3 @@
-/**
- * The composition reader the preset declaration is built from. It is the only
- * thing standing between the shipped `agent.cordis.yml` and the registry, and
- * it must not guess: these tests fence the supported subset against the real
- * file, the settings overlay, and every construct it refuses.
- */
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,38 +18,30 @@ import {
 const presetDir = join(process.cwd(), 'presets', 'liangshen')
 const shipped = readFileSync(join(presetDir, 'agent.cordis.yml'), 'utf8')
 
-/** The shipped composition parsed for the preset's own directory. */
 function rows(): PresetDefinition['plugins'] {
   return readCompositionRows(shipped, presetDir)
 }
 
-/** The rows of one parsed list as the loose records these tests read. */
 function loose(list: PresetDefinition['plugins']): readonly CompositionRow[] {
   return list as readonly CompositionRow[]
 }
 
-/** One row of a parsed list, by id. */
 function rowOf(list: PresetDefinition['plugins'], id: string): CompositionRow {
   const found = loose(list).find(row => row.id === id)
   if (found === undefined) throw new Error(`the composition carries no row ${id}`)
   return found
 }
 
-/** One row's configuration, asserted to be the map the plugins mount with. */
 function configOf(row: CompositionRow): Record<string, unknown> {
   expect(typeof row.config).toBe('object')
   return row.config as Record<string, unknown>
 }
 
-/**
- * The rows the one `pagedToolPatterns` value must reach: the catalog installs
- * the registry restriction, the activation tool replays the log against it, and
- * working-context renders the resulting active set.
- */
 const PAGING_ROWS = ['tool-catalog', 'tool-activate', 'working-context']
 
 describe('readCompositionRows', () => {
   it('operator reads every row of the shipped composition once', () => {
+    // Given the shipped composition, When the operator reads it for the preset
     // Given the shipped composition, When the operator reads it for the preset
     // directory, Then every row arrives with a unique id and a module name.
     const parsed = rows()
@@ -67,8 +53,8 @@ describe('readCompositionRows', () => {
 
   it('operator resolves relative module names against the preset directory', () => {
     // Given a declaration mounted under the registry's own loader base, When
+    // Given a declaration mounted under the registry's own loader base, When
     // the operator reads a relative row name, Then it is an absolute file URL
-    // beside the composition, while a bare package name stays a specifier.
     expect(rowOf(rows(), 'minimal-prompt').name).toBe(pathToFileURL(join(presetDir, 'minimal-prompt.mjs')).href)
     expect(rowOf(rows(), 'tool-catalog').name).toBe(pathToFileURL(join(presetDir, 'tool-catalog.mjs')).href)
     expect(rowOf(rows(), 'persona').name).toBe('@deepseek-ai/dsh-persona')
@@ -77,7 +63,8 @@ describe('readCompositionRows', () => {
 
   it('operator keeps the row configuration the plugins mount with', () => {
     // Given the tool-catalog row, When the operator reads its config, Then the
-    // shipped scalars and the single-line flow sequence survive.
+    // Given the tool-catalog row, When the operator reads its config, Then the
+    // Given the tool-catalog row, When the operator reads its config, Then the
     const catalog = configOf(rowOf(rows(), 'tool-catalog'))
     expect(catalog['presentation']).toBe('ptc')
     expect(catalog['descriptionMaxLength']).toBe(200)
@@ -87,9 +74,8 @@ describe('readCompositionRows', () => {
 
   it('operator reads the shipped dispatcher switch ON on the minimal-prompt row', () => {
     // Given the factory composition, When the operator reads the minimal-prompt
+    // Given the factory composition, When the operator reads the minimal-prompt
     // row, Then it declares `dispatcher: true`: the shipped default appends the
-    // dispatcher block, and the key is present so the overlay writes a value
-    // rather than inventing a key the row never carried.
     expect(configOf(rowOf(rows(), 'minimal-prompt'))['dispatcher']).toBe(true)
   })
 
@@ -102,6 +88,7 @@ describe('readCompositionRows', () => {
 
   it('operator keeps a literal block scalar verbatim', () => {
     // Given the persona row's `prefix: |-` scalar, When the operator reads it,
+    // Given the persona row's `prefix: |-` scalar, When the operator reads it,
     // Then the prose is content and the next composition row ends it.
     const persona = configOf(rowOf(rows(), 'persona'))
     const prefix = persona['prefix']
@@ -113,12 +100,14 @@ describe('readCompositionRows', () => {
 
   it('operator keeps a loader expression as data instead of executing it', () => {
     // Given the platform-conditional shell rows, When the operator reads them,
+    // Given the platform-conditional shell rows, When the operator reads them,
     // Then each `!!js` expression arrives as data for the Loader to evaluate.
     expect(rowOf(rows(), 'tool-bash').disabled).toEqual({ __jsExpr: "process.platform === 'win32'" })
     expect(rowOf(rows(), 'tool-pwsh').disabled).toEqual({ __jsExpr: "process.platform !== 'win32'" })
   })
 
   it('operator reads the nested entry list of a group row', () => {
+    // Given the planning and compaction group rows, When the operator reads
     // Given the planning and compaction group rows, When the operator reads
     // them, Then the realm keys survive and their child rows are read too.
     const planning = rowOf(rows(), 'planning')
@@ -134,7 +123,8 @@ describe('readCompositionRows', () => {
 
   it('operator is refused a document the registry could never mount', () => {
     // Given row lists that name no plugin, When the operator reads them, Then
-    // each is refused instead of producing an unmountable declaration.
+    // Given row lists that name no plugin, When the operator reads them, Then
+    // Given row lists that name no plugin, When the operator reads them, Then
     expect(() => readCompositionRows('name: nope\n', presetDir)).toThrow(CompositionError)
     expect(() => readCompositionRows('- id: a\n', presetDir)).toThrow(/names no plugin/)
     expect(() => readCompositionRows('- name: ./x.mjs\n  group: true\n  config: nope\n', presetDir)).toThrow(/must hold a list/)
@@ -143,6 +133,7 @@ describe('readCompositionRows', () => {
   })
 
   it('operator is refused YAML outside the supported subset', () => {
+    // Given constructs the subset does not cover, When the operator reads them,
     // Given constructs the subset does not cover, When the operator reads them,
     // Then every one raises instead of being guessed at.
     const cases: readonly [string, RegExp][] = [
@@ -169,6 +160,7 @@ describe('readCompositionRows', () => {
   })
 
   it('operator reads scalars the way YAML does', () => {
+    // Given a config map of every scalar shape the composition uses, When the
     // Given a config map of every scalar shape the composition uses, When the
     // operator reads it, Then each value resolves as YAML resolves it.
     const parsed = readCompositionRows([
@@ -202,10 +194,8 @@ describe('readCompositionRows', () => {
 
   it('operator reads a __proto__ key as own data without reaching the prototype chain', () => {
     // Given a config map whose first key is __proto__, When the operator
+    // Given a config map whose first key is __proto__, When the operator
     // reads it, Then the entry is an own enumerable property of that map: a
-    // plain assignment would have rewritten the map's prototype instead and
-    // carried a parsed document into the prototype chain of everything read
-    // from it, while the key itself would have vanished from the map.
     const parsed = readCompositionRows([
       '- name: ./x.mjs',
       '  config:',
@@ -219,8 +209,6 @@ describe('readCompositionRows', () => {
     expect(descriptor?.enumerable).toBe(true)
     expect(descriptor?.value).toEqual({ polluted: true })
     expect(Object.keys(config)).toEqual(['__proto__', 'plain'])
-    // And neither prototype moved: the map keeps Object.prototype, and no
-    // object in the process gained the parsed key.
     expect(Object.getPrototypeOf(config)).toBe(Object.prototype)
     expect(Object.hasOwn(Object.prototype, 'polluted')).toBe(false)
     expect(config['plain']).toBe('kept')
@@ -228,6 +216,7 @@ describe('readCompositionRows', () => {
 
   it('operator reads an absolute name as written and nested sequences of maps', () => {
     // Given a group row whose child rows carry a nested list and an absolute
+    // module path, When the operator reads it, Then neither is rewritten.
     // module path, When the operator reads it, Then neither is rewritten.
     const parsed = readCompositionRows([
       '- id: top',
@@ -253,7 +242,8 @@ describe('readCompositionRows', () => {
 describe('readPresetMetadata', () => {
   it('operator reads the shipped display map', () => {
     // Given the shipped preset.yml, When the operator reads it, Then the
-    // roster receives the display name, the sentence and the order rank.
+    // Given the shipped preset.yml, When the operator reads it, Then the
+    // Given the shipped preset.yml, When the operator reads it, Then the
     const metadata = readPresetMetadata(readFileSync(join(presetDir, 'preset.yml'), 'utf8'))
     expect(metadata.name).toBe('梁神模式')
     expect(metadata.order).toBe(4)
@@ -262,11 +252,13 @@ describe('readPresetMetadata', () => {
 
   it('operator reads a display map with no optional field', () => {
     // Given a preset.yml carrying only a name, When the operator reads it,
+    // Given a preset.yml carrying only a name, When the operator reads it,
     // Then the absent fields are simply not supplied.
     expect(readPresetMetadata('name: only\n')).toEqual({ name: 'only' })
   })
 
   it('operator is refused a display map the roster cannot render', () => {
+    // Given a list, a multi-line name and a non-numeric order, When the
     // Given a list, a multi-line name and a non-numeric order, When the
     // operator reads them, Then each is refused rather than coerced.
     expect(() => readPresetMetadata('- a\n')).toThrow(/must be a mapping/)
@@ -279,6 +271,7 @@ describe('readPresetMetadata', () => {
 describe('applyPresetOverrides', () => {
   it('operator keeps the composition unchanged when no setting is overridden', () => {
     // Given the shipped rows and empty settings, When the operator applies the
+    // Given the shipped rows and empty settings, When the operator applies the
     // overlay, Then the declaration is exactly what the composition declares.
     const parsed = rows()
     expect(applyPresetOverrides(parsed, {})).toEqual(parsed)
@@ -286,9 +279,8 @@ describe('applyPresetOverrides', () => {
 
   it('operator leaves the dispatcher key out of the row while the setting is unset', () => {
     // Given the shipped rows and no dispatcher choice, When the operator
+    // Given the shipped rows and no dispatcher choice, When the operator
     // applies the overlay, Then the minimal-prompt row keeps exactly the keys
-    // the composition declares: the switch is only ever written when a caller
-    // committed a value for it, never invented as a factory default.
     const applied = applyPresetOverrides(rows(), { presentation: 'native' })
     expect(rowOf(applied, 'minimal-prompt')).toEqual(rowOf(rows(), 'minimal-prompt'))
     expect(configOf(rowOf(applied, 'minimal-prompt'))['dispatcher']).toBe(true)
@@ -296,9 +288,8 @@ describe('applyPresetOverrides', () => {
 
   it('operator writes the dispatcher switch into the minimal-prompt row', () => {
     // Given a committed dispatcher choice, When the operator applies the
+    // Given a committed dispatcher choice, When the operator applies the
     // overlay, Then the minimal-prompt row carries it and the presentation key
-    // in the tool-catalog row is untouched: the two settings are orthogonal,
-    // and the row's other config keys survive.
     const applied = applyPresetOverrides(rows(), { presentation: 'native', dispatcher: true })
     const prompt = configOf(rowOf(applied, 'minimal-prompt'))
     expect(prompt['dispatcher']).toBe(true)
@@ -310,13 +301,14 @@ describe('applyPresetOverrides', () => {
 
   it('operator turns the dispatcher switch back off through the same key', () => {
     // Given a committed `false` for the dispatcher switch, When the operator
+    // Given a committed `false` for the dispatcher switch, When the operator
     // applies the overlay, Then the row carries that value: the key is written
-    // for both directions, so a session can return to the bare persona.
     const applied = applyPresetOverrides(rows(), { dispatcher: false })
     expect(configOf(rowOf(applied, 'minimal-prompt'))['dispatcher']).toBe(false)
   })
 
   it('operator gets matching wire and executor rows from the presentation setting', () => {
+    // Given the split presentation/executor contract, When the operator commits
     // Given the split presentation/executor contract, When the operator commits
     // a presentation, Then the catalog and the executor select the same mode.
     const ptc = applyPresetOverrides(rows(), { presentation: 'ptc' })
@@ -330,13 +322,14 @@ describe('applyPresetOverrides', () => {
 
   it('operator keeps the shipped ptc wire when no presentation is committed', () => {
     // Given no committed presentation, When the overlay is applied, Then the
-    // catalog row keeps the value the composition ships: the shipped default is
-    // the collapsed wire, and an absent setting never rewrites it.
+    // Given no committed presentation, When the overlay is applied, Then the
+    // Given no committed presentation, When the overlay is applied, Then the
     const applied = applyPresetOverrides(rows(), {})
     expect(configOf(rowOf(applied, 'tool-catalog'))['presentation']).toBe('ptc')
   })
 
   it('operator is never given a row the composition does not carry', () => {
+    // Given a composition with no tool-catalog row, When the operator applies
     // Given a composition with no tool-catalog row, When the operator applies
     // a presentation choice, Then no row is invented for it.
     const parsed = readCompositionRows('- id: other\n  name: ./other.mjs\n  config:\n    presentation: native\n', presetDir)
@@ -350,16 +343,12 @@ describe('pagedToolPatterns override', () => {
     // Given the shipped composition and a settings text naming two families
     // When the overlay is applied
     // Then all three paging rows carry the same parsed array, so the catalog,
-    // the activation tool and the working context cannot disagree about it
     const applied = applyPresetOverrides(rows(), { pagedToolPatterns: ' mcp__* , ssh_*,, ' })
     for (const id of PAGING_ROWS) {
       expect(configOf(rowOf(applied, id))['pagedToolPatterns'], id).toEqual(['mcp__*', 'ssh_*'])
     }
-    // Each row holds its own array: one shared instance would let a later
-    // mutation of one row's list reach the other two.
     const lists = PAGING_ROWS.map(id => configOf(rowOf(applied, id))['pagedToolPatterns'])
     expect(new Set(lists).size, 'one array per row').toBe(PAGING_ROWS.length)
-    // The row the value arrived with keeps its own keys.
     expect(configOf(rowOf(applied, 'tool-catalog'))['presentation']).toBe('ptc')
   })
 
@@ -377,7 +366,6 @@ describe('pagedToolPatterns override', () => {
     // Given a settings text carrying one malformed entry
     // When the overlay is applied
     // Then nothing is parsed and every paging row keeps the shipped list, so a
-    // typo cannot split the three readers apart
     for (const text of ['mcp__', 'a*b*', 'mcp**', 'good*, bad', '*', 'mcp__*, *']) {
       expect(parsePagedToolPatterns(text), text).toBeUndefined()
       const applied = applyPresetOverrides(rows(), { pagedToolPatterns: text })
@@ -390,6 +378,7 @@ describe('pagedToolPatterns override', () => {
 
 describe('readPresetDefinition', () => {
   it('operator builds the declaration from the shipped preset directory', () => {
+    // Given the bundled preset directory, When the operator reads its
     // Given the bundled preset directory, When the operator reads its
     // declaration, Then it carries the display text and mountable module rows.
     const definition = readPresetDefinition('liangshen', presetDir)
@@ -408,6 +397,7 @@ describe('readPresetDefinition', () => {
   })
 
   it('operator is refused a directory that is not a preset', () => {
+    // Given a path holding no preset files, When the operator reads a
     // Given a path holding no preset files, When the operator reads a
     // declaration from it, Then the failure names the unreadable file.
     expect(() => readPresetDefinition('nope', join(process.cwd(), 'presets', 'nope'))).toThrow(/unreadable/)

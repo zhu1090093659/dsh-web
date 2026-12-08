@@ -1,14 +1,4 @@
-/**
- * LiangShen settings card: availability, the wire presentation, and the
- * dispatcher identity. Registers into the `web-ui.plugin.item` child slot the
- * Web UI plugin group renders, bound to the `liangshen` settings namespace
- * (the Host profile entry id).
- *
- * No field acts on this client half: the Host applies the presentation and the
- * dispatcher switch to the preset it declares to the agent-preset registry, so
- * a session reads both from its preset. The card is the operator's only handle
- * on them, which is why every field the Host schema carries appears here.
- */
+/** The card edits host-side preset settings; no client field mutates the preset directly. */
 
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -17,14 +7,9 @@ import { LiangShenMark } from './LiangShenMark.tsx'
 import { BooleanField, ChoiceField, PluginSettingsCard, ValueField } from './PluginSettingsCard.tsx'
 import { CardForm, booleanField, choiceField, numberField, textField, type CardActions, type CardShell, type FieldSpec, type FieldState as CardFieldState } from './settings-form.ts'
 
-/** A tool family entry: a prefix ending in exactly one trailing star. */
 const FAMILY_ENTRY_RE = /^[^*]+\*$/
 
-/**
- * The on-demand tool family list: comma separated entries, each a prefix with
- * one trailing star. Blank clears the field; any malformed entry holds the
- * draft unwritten.
- */
+/** Blank clears the list; a malformed entry keeps the draft unwritten. */
 export function pagedToolPatternsField(field: string): FieldSpec {
   return {
     ...textField(field),
@@ -37,26 +22,17 @@ export function pagedToolPatternsField(field: string): FieldSpec {
   }
 }
 
-/** Wire presentations the tool catalog accepts (mirrors the Host schema). */
 export const PRESENTATION_CHOICES = ['ptc', 'native'] as const
 
-/** The LiangShen fields this card edits (the namespace's full schema). */
 export interface LiangShenSettings {
-  /** Master switch for the plugin. */
   enabled?: boolean
-  /** Whether the plugin announces itself in every agent's system prompt. */
   announceToAgent?: boolean
-  /** Wire presentation the Host applies to the preset's tool-catalog row. */
   presentation?: string
-  /** Whether the preset appends the dispatcher rules section after the persona. */
   dispatcher?: boolean
-  /** Comma-separated on-demand tool families the Host writes to the tool-catalog row. */
   pagedToolPatterns?: string
-  /** Deferred idle-reclaim threshold in steps the Host writes to every paging row. */
   idleReclaimSteps?: number
 }
 
-/** What the LiangShen card renders. */
 export interface LiangShenSettingsCardState extends CardShell {
   enabled: CardFieldState
   announceToAgent: CardFieldState
@@ -66,20 +42,16 @@ export interface LiangShenSettingsCardState extends CardShell {
   idleReclaimSteps: CardFieldState
 }
 
-/** The registration-side face the card's slot entry injects. */
 export interface LiangShenSettingsCardFace extends CardActions {
   hooks: {
-    /** Card snapshot bound by the renderer as useLiangShenSettingsCard. */
     liangShenSettingsCard: SnapshotStore<LiangShenSettingsCardState>
   }
 }
 
-/** Bridges the `liangshen` settings form onto the card's staged form. */
 export class LiangShenSettingsCardController {
   private readonly form: CardForm<LiangShenSettings>
   private readonly store: SnapshotStore<LiangShenSettingsCardState>
 
-  /** @param scope - the bound configuration form of the entry that owns this namespace. */
   constructor(scope: ConfigForm<LiangShenSettings>) {
     this.form = new CardForm(scope, [
       booleanField('enabled'),
@@ -104,31 +76,20 @@ export class LiangShenSettingsCardController {
     }
   }
 
-  /**
-   * Build the face the card's slot registration injects.
-   * @returns the card's snapshot and its form actions.
-   */
   inject(): LiangShenSettingsCardFace {
     return { hooks: { liangShenSettingsCard: this.store }, ...this.form.actions() }
   }
 
-  /** Release the card's scope subscription and bound stores. */
   dispose(): void {
     this.form.dispose()
   }
 }
 
-/** Props the renderer binds for the LiangShen card. */
 export type LiangShenSettingsCardProps =
   PropsRuntime<'web-ui.plugin.item'>
   & PropsLocale<'liangshen'>
   & InjectFace<LiangShenSettingsCardFace>
 
-/**
- * Render the LiangShen card.
- * @param props - locale copy, the card snapshot, and its form actions.
- * @returns the card.
- */
 export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
   const { t } = props
   const state = props.useLiangShenSettingsCard((snapshot: LiangShenSettingsCardState) => snapshot)

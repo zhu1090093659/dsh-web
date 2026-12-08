@@ -1,13 +1,3 @@
-/**
- * The lan-bind patch block: parse, strip, and the legacy cleanup (issue #1917).
- *
- * Up to 0.4.8 the toggle wrote a managed `- id: webserver` row into the
- * profile's patch file. That row is retired: the plugin never writes a bind any
- * more, and its only remaining file operation is removing the block an older
- * version left behind. The invariants this file pins are the ones the incident
- * was about - the official row keeps its own bind expression byte for byte, the
- * cleanup happens once, and a second run writes nothing at all.
- */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +14,6 @@ function tempHome(): string {
   return dir
 }
 
-/** Single patch list per file, in plain values, the way the harness reads it. */
 function parsePatch(content: string): Record<string, unknown>[] {
   const docs = parseAllDocuments(content)
   expect(docs.map(doc => doc.errors.map(error => error.message))).toEqual([[]])
@@ -34,7 +23,6 @@ function parsePatch(content: string): Record<string, unknown>[] {
   return roots[0] as Record<string, unknown>[]
 }
 
-/** The legacy block a previous version wrote, verbatim. */
 function legacyBlock(host: string, port: number): string {
   return [
     LAN_BIND_BLOCK_BEGIN,
@@ -51,7 +39,6 @@ function legacyBlock(host: string, port: number): string {
   ].join('\n')
 }
 
-/** The profile patch every DSH profile carries: the official web server row. */
 const OFFICIAL_ROW = [
   '- insert:',
   '    - id: webserver',
@@ -63,7 +50,6 @@ const OFFICIAL_ROW = [
   '',
 ].join('\n')
 
-/** Write one profile patch and return its path. */
 function profileFile(home: string, profile: string, content: string): string {
   const patch = join(home, 'profiles', profile, 'cordis.patch.yml')
   mkdirSync(join(home, 'profiles', profile), { recursive: true })
@@ -104,9 +90,7 @@ describe('stripManagedBlock', () => {
     expect(stripManagedBlock(content)).toBe(content)
   })
 
-  // The plugin manager appends rows through the YAML document API, so
-  // they land at the end of the sequence - before a trailing END marker that
-  // was written last. Stripping the whole region deleted the user's rows.
+  // YAML appends can follow a trailing END marker, so cleanup must remove only the managed block.
   it('operator: every row a YAML writer appended inside the displaced markers survives', () => {
     // Given a patch holding the block plus rows appended after it.
     const content = [
@@ -160,9 +144,6 @@ describe('stripManagedBlock', () => {
 })
 
 describe('removeManagedBlock / lanBindState', () => {
-  // Issue #1917 (a): the failure the whole change exists for. The official row's
-  // bind expression and port must survive the cleanup byte for byte - the legacy
-  // block replaced that config wholesale, which ate --host/--port.
   it('operator: the official web server row is byte-identical after the legacy block is removed', () => {
     // Given a profile the old toggle wrote to: the official row plus the block.
     const home = tempHome()
@@ -179,12 +160,10 @@ describe('removeManagedBlock / lanBindState', () => {
     expect(after).toContain(`port: !!js ctx.webStartup.port ?? 3000`)
     expect(after).not.toContain(LAN_BIND_BLOCK_BEGIN)
     expect(after).not.toContain('- id: webserver\n  name')
-    // The file is still exactly one valid patch document.
     expect(parsePatch(after)).toHaveLength(1)
   })
 
-  // Issue #1917 (b): one removal, then silence. A second boot must not rewrite
-  // the file (an equivalent write is what the HMR watcher reacted to).
+  // A second cleanup must not rewrite the file because the HMR watcher reacts to equivalent writes.
   it('operator: the legacy block is removed once and a second run changes nothing', () => {
     // Given a profile carrying the block.
     const home = tempHome()
@@ -204,7 +183,6 @@ describe('removeManagedBlock / lanBindState', () => {
 
   it('operator: rows a YAML writer displaced inside the markers survive the cleanup', () => {
     // Given a Desktop profile whose remote-control row and model rows were
-    // appended through the YAML document API while the block was last.
     const home = tempHome()
     const patch = profileFile(home, 'desktop', [
       '- id: keep-before',
@@ -227,7 +205,6 @@ describe('removeManagedBlock / lanBindState', () => {
     // When the cleanup runs.
     removeManagedBlock('desktop', home)
     // Then every foreign row survives, the managed row and markers are gone,
-    // and the toggle's own value is still readable from the patch.
     const content = readFileSync(patch, 'utf8')
     expect(parsePatch(content).map(item => item.id)).toEqual([
       'keep-before',
@@ -273,14 +250,11 @@ describe('removeManagedBlock / lanBindState', () => {
   })
 
   it.skipIf(process.platform === 'win32')('preserves the original file permissions instead of resetting to umask', () => {
-    // Given a profile patch only the owner can read.
     const home = tempHome()
     const patch = join(home, 'profiles', 'web', 'cordis.patch.yml')
     mkdirSync(join(home, 'profiles', 'web'), { recursive: true })
     writeFileSync(patch, `${OFFICIAL_ROW}\n${legacyBlock('0.0.0.0', 3080)}`, { mode: 0o600 })
-    // When the cleanup rewrites it.
     removeManagedBlock('web', home)
-    // Then the mode is the file's own, not the umask default.
     expect(statSync(patch).mode & 0o777).toBe(0o600)
   })
 })

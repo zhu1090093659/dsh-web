@@ -42,7 +42,6 @@ function response(): { res: ServerResponse; status: () => number; body: () => un
 const tempDirs: string[] = []
 afterEach(() => { for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
-/** Build a registry manifest: version plus optional compat metadata. */
 function manifest(version: string, metadata: Pick<RegistryVersionManifest, 'dsh' | 'engines'> = {}): RegistryVersionManifest {
   return { version, ...metadata }
 }
@@ -54,8 +53,6 @@ function updateHandler(
   update = vi.fn(() => ({ jobId: 'job-1' })),
   migrate = vi.fn(() => ({ jobId: 'job-1' })),
 ) {
-  // The gateway's own record of the plugin's newest update. False is "nothing
-  // says it failed", which is the up-to-date profile a 409 belongs to.
   const lastUpdateFailed = vi.fn((_id: string, _version: string) => false)
   const gateway = { update, migrate, lastUpdateFailed, withMutationLock: async <T>(task: () => Promise<T>) => await task() } as unknown as CliGateway
   const handler = makeGatewayRoutes({ facts, gateway, cliAvailable: () => true, fetchManifest, dshVersion })
@@ -63,13 +60,6 @@ function updateHandler(
   return { handler, update, migrate, lastUpdateFailed }
 }
 
-/**
- * Write a `@deepseek-ai/dsh` package.json declaring `version` and return its
- * absolute path — the running installation's own manifest, which is what the
- * launcher publishes as the profile's install anchor.
- * @param version - the version the manifest declares.
- * @returns the manifest path.
- */
 function installedDshManifest(version: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-installed-dsh-'))
   tempDirs.push(dir)
@@ -106,7 +96,6 @@ describe('gateway update route', () => {
     const { facts, dir } = profile('^1.0.0')
     tempDirs.push(dir)
     // Given the alpha.2 host fetch cannot decode a compressed body, so the
-    // default registry probe (no injected fetchManifest) must ask for identity.
     const calls: Array<RequestInit | undefined> = []
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
       calls.push(init)
@@ -199,7 +188,6 @@ describe('gateway update route', () => {
 
   it('operator: gets a 409 and no install for a plugin that really is at the latest version', async () => {
     // Given a plugin the profile carries at the version the registry serves,
-    // with nothing on record saying its update failed
     const { facts, dir } = profile('^1.0.0')
     tempDirs.push(dir)
     const same = updateHandler(facts, async () => manifest('1.0.0'))
@@ -209,13 +197,11 @@ describe('gateway update route', () => {
     await same.handler(request({ id: 'dsh-memoir' }), sameResponse.res)
 
     // Then it is refused as already up to date: the record was consulted and
-    // said nothing failed, so no install job may start over a healthy profile
     expect(sameResponse.status()).toBe(409)
     expect(sameResponse.body()).toEqual({ error: expect.stringContaining('already at 1.0.0') })
     expect(same.lastUpdateFailed).toHaveBeenCalledWith('dsh-memoir', '1.0.0')
     expect(same.update).not.toHaveBeenCalled()
 
-    // And a latest version that cannot be resolved at all is still a 502
     const missing = updateHandler(facts, async () => undefined)
     const missingResponse = response()
     await missing.handler(request({ id: 'dsh-memoir' }), missingResponse.res)
@@ -226,7 +212,6 @@ describe('gateway update route', () => {
   it('operator: retries the version already installed when the newest update of it failed', async () => {
     // Given a profile already carrying the latest version because an update
     // wrote it and then failed its boot preflight, which the gateway still
-    // records as a failed update at that exact version
     const { facts, dir } = profile('^1.0.0', 'dsh-memoir', '1.1.0')
     tempDirs.push(dir)
     const update = vi.fn(() => ({ jobId: 'job-2' }))
@@ -237,8 +222,6 @@ describe('gateway update route', () => {
     // When the user retries the same update
     await handler(request({ id: 'dsh-memoir' }), captured.res)
 
-    // Then the retry re-runs the install — the same job, preflight included —
-    // instead of refusing with a 409 the panel has no way past
     expect(captured.status()).toBe(200)
     expect(captured.body()).toEqual({ jobId: 'job-2' })
     expect(lastUpdateFailed).toHaveBeenCalledWith('dsh-memoir', '1.1.0')
@@ -304,15 +287,9 @@ describe('gateway update route', () => {
     const unknownResponse = response()
     await unknownHost.handler(request({ id: 'dsh-memoir' }), unknownResponse.res)
     expect(unknownResponse.status()).toBe(412)
-    // The copy must not blame a CLI the host may not even have: an unreadable
-    // host version is "we could not check", not "your DSH is too old" (#1819).
     expect(unknownResponse.body()).toMatchObject({ error: expect.stringContaining('cannot verify the running DSH version') })
     expect(unknownHost.update).not.toHaveBeenCalled()
 
-    // A readable host version does not make an unparsable declaration a
-    // "too old" verdict: nothing was compared, so the copy names the
-    // declaration instead of sending the user to upgrade a DSH that may
-    // already satisfy it (issue #1899).
     const unparsable = updateHandler(
       facts,
       async () => manifest('1.1.0', { dsh: { engines: { dsh: 'not-a-range' } } }),
@@ -341,12 +318,10 @@ describe('gateway update route', () => {
     expect(allowedResponse.status()).toBe(200)
     expect(allowed.update).toHaveBeenCalledWith('dsh-memoir', '1.1.0')
 
-    // When the host predates every alternative that range offers
     const blocked = updateHandler(facts, async () => manifest('1.1.0', { dsh: { engines: { dsh: declared } } }), async () => '0.1.0-rc.8')
     const blockedResponse = response()
     await blocked.handler(request({ id: 'dsh-memoir' }), blockedResponse.res)
 
-    // Then the gate blocks it and names the declaration and the running version
     expect(blockedResponse.status()).toBe(412)
     expect(blockedResponse.body()).toMatchObject({ error: expect.stringContaining('requires DSH ' + declared) })
     expect(blockedResponse.body()).toMatchObject({ error: expect.stringContaining('current DSH 0.1.0-rc.8') })
@@ -355,15 +330,11 @@ describe('gateway update route', () => {
 
   it('operator gets an update allowed from the running installation manifest with no CLI at all (issue #1819)', async () => {
     // Given a packaged-Desktop-shaped host: no dsh anywhere on PATH and no
-    // CLI probe that could ever answer, but a published install anchor whose
-    // manifest declares the running DSH version
     const { facts, dir } = profile('^1.0.0')
     tempDirs.push(dir)
     const installAnchor = installedDshManifest('0.2.0-rc.2')
     const update = vi.fn(() => ({ jobId: 'job-1' }))
     const gateway = { update, usesNativeWriter: () => true, withMutationLock: async <T>(task: () => Promise<T>) => await task() } as unknown as CliGateway
-    // No dshVersion seam: this case must be answered by the install anchor, and
-    // the CLI probe that would otherwise run cannot succeed on this host.
     const handler = makeGatewayRoutes({
       facts,
       gateway,
@@ -377,7 +348,6 @@ describe('gateway update route', () => {
     await handler(request({ id: 'dsh-memoir' }), captured.res)
 
     // Then the requirement is satisfied by the in-process fact alone: the
-    // update is not blocked even though no CLI exists to ask
     expect(captured.status()).toBe(200)
     expect(update).toHaveBeenCalledWith('dsh-memoir', '1.1.0')
   })
@@ -422,7 +392,6 @@ describe('gateway update route', () => {
     await handler(request({}), captured.res)
 
     // Then the row is compatible and carries the version the verdict used, so
-    // the browser can tell "too old" apart from "could not be checked"
     expect(captured.body()).toEqual({
       updates: [{
         id: 'dsh-memoir', current: '1.0.0', latest: '1.1.0',
@@ -449,7 +418,6 @@ describe('gateway update route', () => {
     await handler(request({}), captured.res)
 
     // Then the row is blocked but carries no hostVersion, which is exactly the
-    // signal the browser renders as "cannot confirm the local DSH version"
     expect(captured.body()).toEqual({
       updates: [{
         id: 'dsh-memoir', current: '1.0.0', latest: '1.1.0',
@@ -491,7 +459,6 @@ describe('gateway check-updates route', () => {
 
   it('operator gets a blocked row without a host version when the declaration cannot be parsed', async () => {
     // Given a host that reads its own version fine and a release whose
-    // engines.dsh is not a node-semver range
     const { facts, dir } = profile('^1.0.0')
     tempDirs.push(dir)
     const handler = checkUpdatesHandler(
@@ -505,9 +472,6 @@ describe('gateway check-updates route', () => {
     await handler(request({}), captured.res)
 
     // Then the row is blocked by the declaration it cannot read, and carries
-    // no hostVersion: that absence is exactly the signal the browser renders as
-    // "cannot verify", so the user is not told to upgrade a DSH the host never
-    // found to be too old (issue #1899)
     expect(captured.body()).toEqual({
       updates: [{
         id: 'dsh-memoir', current: '1.0.0', latest: '1.1.0',
@@ -518,7 +482,6 @@ describe('gateway check-updates route', () => {
 
   it('operator gets a blocked row without a host version when only part of a declaration parses', async () => {
     // Given the same readable host and a declaration whose second alternative
-    // is garbage, so the whole range is unparsable
     const { facts, dir } = profile('^1.0.0')
     tempDirs.push(dir)
     const declared = '>=0.1.0-rc.8 || garbage'
@@ -533,7 +496,6 @@ describe('gateway check-updates route', () => {
     await handler(request({}), captured.res)
 
     // Then the raw declaration is passed through for display and the row is
-    // blocked without a hostVersion, exactly as for a wholly unparsable one
     expect(captured.body()).toEqual({
       updates: [{
         id: 'dsh-memoir', current: '1.0.0', latest: '1.1.0',
@@ -612,10 +574,6 @@ describe('gateway check-updates route', () => {
   })
 })
 
-/**
- * The batch route: one request for a whole page's worth of updates, resolved
- * per plugin with exactly the rules the single update route applies.
- */
 function updatesHandler(
   facts: ProfileFacts,
   fetchManifest: (name: string) => Promise<RegistryVersionManifest | undefined>,
@@ -668,7 +626,6 @@ describe('gateway batch update route', () => {
     await handler(request({ ids: ['dsh-memoir'] }), captured.res)
 
     // Then the run started anyway and carries the refusal as that row's answer:
-    // one up-to-date plugin must not stop the eight behind it
     expect(captured.status()).toBe(200)
     const entries = updateAll.mock.calls[0]?.[0] as Array<{ kind: string, id: string, error?: string }>
     expect(entries).toHaveLength(1)

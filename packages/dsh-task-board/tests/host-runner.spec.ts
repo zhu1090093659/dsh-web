@@ -16,14 +16,7 @@ type GatewayRequest = {
 
 type FakeWorkspace = { id: string }
 
-// Real 0.1.2-alpha.2 gateway wire contract, encoded from assertExactArguments
-// in @deepseek-ai/dsh-api-gateway/lib/index.js plus the descriptor tables in
-// each package's lib/typert.host.js: session/list carries its request under
-// the '_request' wire key; every other session method here (create/rename/
-// prompt/page/follow, the follow stream, selectModel, and the reuse-path
-// projections read) carries it under 'request'; agentPresets/list declares no
-// parameters. The fakes below throw on a wrong shape exactly like the real
-// gateway, so a drifted invoke wrapper cannot pass silently.
+// Gateway fakes enforce the exact wire shapes so a drifted invoke wrapper fails immediately.
 const wireArgsKeys: Record<string, Record<string, readonly string[]>> = {
   agentPresets: { list: [] },
   session: {
@@ -121,8 +114,6 @@ describe('HostExecutionRunner', () => {
       }),
     }
     await expect(new HostExecutionRunner(gateway, commands, workspaceRegistry()).launch(configuredTask())).resolves.toBe('session-a')
-    // The permission pin precedes the prompt, so the session's first turn
-    // carries the instruction verbatim.
     expect(order).toEqual(['preset', 'create', 'rename', 'permission', 'prompt'])
     expect(commands.execute).toHaveBeenCalledTimes(1)
     expect(gateway.invoke.mock.calls[1]?.[0].args).toEqual({ request: { workspaceId: 'workspace-a', agentPreset: 'preset-a' } })
@@ -146,8 +137,6 @@ describe('HostExecutionRunner', () => {
           order.push('preset')
           return { presets: [{ id: 'preset-a', isDefault: false }] }
         }
-        // The reuse path asserts the pinned preset by READING the recorded one
-        // (issue #1708); the session was composed from the same preset.
         if (request.method === 'projections') {
           order.push('projections')
           return { asOfSeq: 1, values: { agentPreset: 'preset-a' } }
@@ -164,8 +153,6 @@ describe('HostExecutionRunner', () => {
     await expect(
       new HostExecutionRunner(gateway, commands, workspaceRegistry()).launch(configuredTask(), { reuseSessionId: 'session-existing' }),
     ).resolves.toBe('session-existing')
-    // The pinned permission is re-asserted on the existing session; no
-    // create/rename reaches the gateway at all.
     expect(order).toEqual(['preset', 'projections', 'permission', 'prompt'])
     expect(promptPayloads).toEqual([{ sessionId: 'session-existing', requestId: expect.any(String), mode: 'queue', content: [{ type: 'text', text: 'do work' }] }])
   })
@@ -188,9 +175,6 @@ describe('HostExecutionRunner', () => {
 
   it('selects the pinned model on the session before dispatching prompt', async () => {
     const order: string[] = []
-    // The payload is recorded and asserted AFTER the launch: an expectation
-    // thrown inside the gateway fake is swallowed by the runner's best-effort
-    // model-selection catch, which would make this case vacuous.
     const selections: Array<Record<string, unknown>> = []
     const gateway = {
       stream: fakeStream(async () => ({ async *[Symbol.asyncIterator]() { yield snapshot([], 0, false) } })),
@@ -222,8 +206,6 @@ describe('HostExecutionRunner', () => {
       model: 'deepseek/deepseek-chat',
     }
     await expect(new HostExecutionRunner(gateway, undefined, fixtureWorkspaces()).launch(taskWithModel)).resolves.toBe('session-model')
-    // A card that pins no reasoning effort gets exactly the selection it always
-    // got: the model route, with no effort key at all.
     expect(selections).toEqual([{ sessionId: 'session-model', provider: 'deepseek', model: 'deepseek-chat' }])
     expect(order).toEqual(['create', 'rename', 'selectModel', 'prompt'])
   })
@@ -350,7 +332,6 @@ describe('HostExecutionRunner', () => {
 
   it('operator sees a durable teammate settle from its completed turn while the roster still calls it running', async () => {
     // Given a session the roster reports as running and a history holding the
-    // teammate's own completed turn
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => {
         if (request.method === 'list') return { items: [{ sessionId: 'session-a', running: true }] }
@@ -366,9 +347,7 @@ describe('HostExecutionRunner', () => {
     const runner = new HostExecutionRunner(gateway)
 
     // When the runner inspects that session as an ordinary execution and as a
-    // teammate that is still on the roster
     // Then the ordinary execution still waits for the session to go idle, while
-    // the teammate reads the turn it already completed
     await expect(runner.inspect('session-a', 1_000)).resolves.toEqual({ outcome: 'pending' })
     await expect(runner.inspect('session-a', 1_000, undefined, { whileRunning: true })).resolves.toEqual({ outcome: 'succeeded' })
   })
@@ -383,7 +362,6 @@ describe('HostExecutionRunner', () => {
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => request.method === 'list'
         ? { items: [{ sessionId: 'session-a', running: false }] }
-        // The settle decision reads the goal phase (no goal on this session).
         : request.method === 'projections'
           ? { values: { goal: null } }
           : page(request)),
@@ -495,7 +473,6 @@ describe('HostExecutionRunner', () => {
         expect.stringContaining('DSH runtime session endpoint unavailable (requires DSH >= 0.1.2-alpha.2)'),
         expect.any(Error),
       )
-      // Second call should not warn again
       await expect(runner.listRunning()).resolves.toEqual({ known: false })
       expect(warnSpy).toHaveBeenCalledTimes(1)
       expect(errorSpy).not.toHaveBeenCalled()
@@ -505,12 +482,7 @@ describe('HostExecutionRunner', () => {
     }
   })
 
-  // #1672: the running gateway may withdraw the strict definition of
-  // session/list (a cohort change under the plugin). The plugin sends the
-  // documented wire shape and nothing in this repository can restore that
-  // definition, so the roster degrades at once instead of burning the
-  // service-unavailable retry window (five calls with backoff) on a condition
-  // retrying cannot change.
+  // A withdrawn session/list definition cannot be repaired here, so the roster degrades without retrying.
   it('operator: a withdrawn session/list definition degrades the roster without retrying', async () => {
     // Given a gateway whose session/list definition was withdrawn.
     const gateway = {
@@ -594,8 +566,6 @@ describe('HostExecutionRunner', () => {
 
   it('operator: a working teammate in a long session is re-inspected from the last scanned seq, not from the run start', async () => {
     // Given a durable teammate session whose history is far longer than one
-    // page, the roster still reporting it running, and one new record arriving
-    // between two polls
     const PAGE = 100
     let head = 1_200
     let completed = false
@@ -628,12 +598,10 @@ describe('HostExecutionRunner', () => {
     expect(afterFirst).toBeGreaterThan(1)
 
     // Then the next poll of the same teammate examines only the head it has not
-    // scanned yet, and pays no page RPC for the history it already cleared
     head += 1
     await expect(runner.inspect('session-a', 1_000, sessions, { whileRunning: true })).resolves.toEqual({ outcome: 'pending' })
     expect(page.mock.calls.length).toBe(afterFirst)
 
-    // And the turn this teammate completes afterwards is still found
     completed = true
     head += 1
     await expect(runner.inspect('session-a', 1_000, sessions, { whileRunning: true })).resolves.toEqual({ outcome: 'succeeded' })
@@ -795,7 +763,6 @@ describe('HostExecutionRunner workspace default', () => {
 
   it('operator sees an unpinned card refused instead of run in the Host directory', async () => {
     // Given a deployment with no workspace to resolve to (an empty registry, or
-    // no workspace registry at all), and a gateway that would record a session
     const create = vi.fn()
     const gateway = {
       stream: fakeStream(async () => ({ async *[Symbol.asyncIterator]() {} })),
@@ -811,7 +778,6 @@ describe('HostExecutionRunner workspace default', () => {
     const noRegistry = new HostExecutionRunner(gateway).launch(task)
 
     // Then the run is refused with the reason the user can act on, before any
-    // session exists — never handed to the Host's own working directory
     await expect(emptyRegistry).rejects.toThrow(MISSING_WORKSPACE_REASON)
     await expect(noRegistry).rejects.toThrow(MISSING_WORKSPACE_REASON)
     expect(create).not.toHaveBeenCalled()
@@ -821,7 +787,6 @@ describe('HostExecutionRunner workspace default', () => {
 describe('HostExecutionRunner owner peer (0.2.1 gateway request shape)', () => {
   it('operator: an invoke without a caller signal still names an owner peer and no phantom signal', async () => {
     // Given a gateway recording its requests (the 0.2.1 gateway refuses a
-    // request without a peer, so the runner must always supply one)
     const requests: GatewayRequest[] = []
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => {
@@ -843,13 +808,11 @@ describe('HostExecutionRunner owner peer (0.2.1 gateway request shape)', () => {
     expect(request.peer.signal.aborted).toBe(false)
     expect(typeof request.peer.id).toBe('string')
     expect(typeof request.peer.dispose).toBe('function')
-    // And no caller signal was invented: the optional field stays absent
     expect(request.signal).toBeUndefined()
   })
 
   it('operator: invoke and stream speak for the exact peer the runner was given', async () => {
     // Given a runner constructed with the fiber-bound owner peer production
-    // uses, and a gateway recording both carriers
     const peer = createOwnerPeer(new Context())
     const seen: GatewayRequest[] = []
     const gateway = {
@@ -865,10 +828,9 @@ describe('HostExecutionRunner owner peer (0.2.1 gateway request shape)', () => {
     const runner = new HostExecutionRunner(gateway, undefined, undefined, undefined, peer)
 
     // When an inspection reads the roster through invoke and then opens the
-    // follow stream
+    // When an inspection reads the roster through invoke and then opens the
     await expect(runner.inspect('session-a', 1_000)).resolves.toEqual({ outcome: 'pending' })
 
-    // Then both carriers name exactly that peer
     expect(seen.map(request => request.method)).toEqual(['list', 'follow'])
     expect(seen[0].peer).toBe(peer)
     expect(seen[1].peer).toBe(peer)
@@ -876,9 +838,6 @@ describe('HostExecutionRunner owner peer (0.2.1 gateway request shape)', () => {
 
   it('operator: a caller signal still rides the request unchanged beside the peer', async () => {
     // Given a recording gateway and a caller-owned cancellation. No public
-    // runner method cancels mid-call today; its invoke helper still accepts a
-    // caller signal, and the request must carry that exact instance so
-    // cancellation stays caller-owned.
     const requests: GatewayRequest[] = []
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => {
@@ -919,7 +878,6 @@ describe('HostExecutionRunner owner peer (0.2.1 gateway request shape)', () => {
 
   it('operator: disposing the owning fiber ends the peer with the plugin', async () => {
     // Given an owner peer bound the way apply() binds it: minted on the plugin
-    // fiber, so the fiber's shutdown is the peer's shutdown
     const app = new Context()
     let peer: GatewayPeer | undefined
     const fiber = await app.registry.plugin({

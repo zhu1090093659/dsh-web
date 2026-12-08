@@ -1,20 +1,5 @@
 /**
- * The target form: everything one card pins about where and how it runs.
- *
- * Two frames render these fields — the detail seat's form, which saves one
- * target onto an existing card, and the create dialog's picker, which reports a
- * draft the board stores on the card it is about to create. Both frames render
- * the same {@link SshTargetFields}, so which fields a mode and a workspace kind
- * actually ask for, and how a refusal is worded, cannot drift between them.
- *
- * Only the fields the chosen mode and workspace kind actually use are on
- * screen, and the value sent is built from exactly those fields — a hidden
- * field can neither pass nor fail, so what the reader sees is what the parser
- * judges. Validation runs the frozen core parser before anything leaves the
- * frame, and its refusals land under the field that carries them, addressed to
- * the input through `aria-describedby` and `aria-invalid`.
- *
- * @module dsh-task-board-ssh/client/ssh/target-form
+ * Both target surfaces share one field set and validate through the core parser with field-addressed accessible errors.
  */
 import { type FormEvent, useEffect, useId, useState } from 'react'
 import { validateDraft, type SshDraftField, type SshTargetDraft } from './model.ts'
@@ -23,21 +8,12 @@ import { useBoardWorkspaces, type SshBoardWorkspaceOption, type SshSummaryHost }
 import { t, type TaskBoardSshKey } from '../locales.ts'
 import css from '../ssh.module.css'
 
-/** The two execution modes, in the order the form offers them. */
 const MODES: readonly SshExecutionMode[] = ['direct', 'proxy']
 
-/** The agent CLIs the form offers, in the order the form offers them. */
 const AGENTS: readonly SshAgentKind[] = ['dsh', 'claude', 'codex', 'custom']
 
-/** The two filesystem mechanisms, in the order the form offers them. */
 const WORKSPACE_KINDS: readonly SshWorkspaceKind[] = ['in-place', 'git']
 
-/**
- * Localized copy for one parser refusal.
- * @param field - the field the refusal is addressed to.
- * @param issue - the parser's own sentence, used when the field has no copy of its own.
- * @returns the sentence to render under the field.
- */
 export function refusalText(field: SshDraftField, issue: SshValidationIssue): string {
   switch (field) {
     case 'host': return t('detail.error.host')
@@ -49,33 +25,18 @@ export function refusalText(field: SshDraftField, issue: SshValidationIssue): st
   }
 }
 
-/** Props of the field set both target surfaces render. */
 export interface SshTargetFieldsProps {
-  /** The values to render. */
   draft: SshTargetDraft
-  /** Refusals to show, keyed by the field that carries each one. */
   errors: Partial<Record<SshDraftField, SshValidationIssue>>
-  /** Hosts the picker offers; empty when the provider publishes none. */
   hosts: readonly SshSummaryHost[]
-  /** Local workspaces the picker offers for `git` -> `workspace` source; falls back to board mirror. */
   workspaces?: readonly SshBoardWorkspaceOption[]
-  /** The pinned alias that is no longer in the host list, when there is one. */
   unknownHost?: string
-  /** Whether every control is read-only because a write is in flight. */
   disabled?: boolean
-  /** One line under the mode choice; a frame with room for it passes one, a dialog skips it. */
   modeHint?: string
-  /** Called when the operator leaves a field (blur), so progressive validation can surface refusals. */
   onTouch?(field: SshDraftField): void
-  /** Called with the fields one control changed. */
   onChange(patch: Partial<SshTargetDraft>): void
 }
 
-/**
- * Render the fields of one target, in the order a reader walks them.
- * @param props - the values, the refusals, the hosts to offer and the edit callback.
- * @returns the field set, in the shape the current draft asks for.
- */
 export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost, disabled = false, modeHint, onTouch, onChange }: SshTargetFieldsProps) {
   const baseId = useId()
   const mirrorWorkspaces = useBoardWorkspaces()
@@ -87,7 +48,6 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
     return issue === undefined ? undefined : refusalText(field, issue)
   }
 
-  /** Render one labelled text input and its refusal. */
   const textField = (
     field: SshDraftField,
     labelKey: TaskBoardSshKey,
@@ -117,7 +77,6 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
     )
   }
 
-  /** Render one labelled choice group whose options are radio inputs. */
   const choiceGroup = <Value extends string>(
     field: SshDraftField,
     labelKey: TaskBoardSshKey,
@@ -157,8 +116,7 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
 
   const hostOptions = hosts.map(host => ({ alias: host.alias, label: `${host.alias} · ${host.user}@${host.host}` }))
   const hostInList = hostOptions.some(option => option.alias === draft.host)
-  // With no host to pick the hint says everything there is to say, so a refusal
-  // would only repeat it: an error speaks while the field can still be answered.
+  // With no host to choose, the hint is sufficient and a refusal would only repeat it.
   const hostHint = hostOptions.length === 0 ? t('detail.hostMissing') : undefined
   const hostError = hostHint === undefined ? errorFor('host') : undefined
   const hostDescribedBy = [
@@ -295,35 +253,22 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
   )
 }
 
-/** Props of the target form. */
 export interface SshTargetFormProps {
-  /** State the form opens with. */
   initial: SshTargetDraft
-  /** Hosts the picker offers; empty when the provider publishes none. */
   hosts: readonly SshSummaryHost[]
-  /** The pinned alias that is no longer in the host list, when there is one. */
   unknownHost?: string
-  /** Whether a write is in flight. */
   saving: boolean
-  /** Text of the submit control. */
   submitLabel: string
-  /** Drop the form without writing, when the caller has somewhere to go back to. */
   onCancel?: () => void
-  /** Called with the parsed target once every field passes. */
   onSubmit(target: SshTarget): void
 }
 
-/**
- * Render the target form: the same fields, framed by one save action.
- * @param props - the opening state, the hosts to offer and the write callbacks.
- * @returns the form, in the shape the current draft asks for.
- */
 export function SshTargetForm({ initial, hosts, unknownHost, saving, submitLabel, onCancel, onSubmit }: SshTargetFormProps) {
   const [draft, setDraft] = useState<SshTargetDraft>(initial)
   const [dirty, setDirty] = useState(false)
   const [errors, setErrors] = useState<Partial<Record<SshDraftField, SshValidationIssue>>>({})
 
-  // Adopt late-arriving provider defaults until the operator starts editing.
+  // Adopt late provider defaults until the operator starts editing.
   useEffect(() => {
     if (!dirty) setDraft(initial)
   }, [dirty, initial.mode, initial.host, initial.agent, initial.agentCommand, initial.agentResumeCommand, initial.workspaceKind, initial.gitSource, initial.workspacePath, initial.repositoryUrl, initial.baseBranch, initial.workspaceId])
@@ -331,8 +276,7 @@ export function SshTargetForm({ initial, hosts, unknownHost, saving, submitLabel
   const edit = (patch: Partial<SshTargetDraft>): void => {
     setDirty(true)
     setDraft(current => ({ ...current, ...patch }))
-    // A field that changed is re-judged on the next submit; its old refusal
-    // must not outlive the value it was about.
+    // A changed field is rejudged on submit, so its old refusal cannot outlive the value.
     setErrors(current => {
       const fields = Object.keys(patch)
       if (!fields.some(field => current[field as SshDraftField] !== undefined)) return current

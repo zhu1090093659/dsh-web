@@ -1,22 +1,9 @@
 /** @vitest-environment jsdom */
 
 /**
- * Bulk "install all missing" contract for the Workshop card.
- *
- * The property that matters is the reporting shape: a bulk install is one
- * user gesture, so it must reach the market as ONE request, not one per
- * asset. The downloads themselves stay on the per-asset gateway call so each
- * asset keeps its own failure and its own integrity write.
- *
- * The card reads its installed set from the host route on mount, so the
- * transport is served by a stubbed window.fetch rather than a module mock -
- * the primitive components are stubbed the same way the sibling card test
- * stubs them, because their CSS modules cannot be imported by node.
- *
- * test-standards-allow: no-ad-hoc-mock - the card's own module graph is never
- * patched; only the browser transport and the SDK primitive components are
- * replaced, and the component under test stays the real one.
+ * test-standards-allow: no-ad-hoc-mock - the card's own module graph is never patched; only the browser transport and the SDK primitive components are replaced, and the component under test stays the real one.
  */
+
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -35,7 +22,6 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
 import { MarketCard, type MarketCardProps } from '../src/client/MarketCard.tsx'
 import { FakeScope, cardProps } from './market-card.spec.tsx'
 
-/** Two published skins; each test decides which are already on the machine. */
 const REMOTE = {
   items: {
     skin: [
@@ -49,7 +35,6 @@ const REMOTE = {
   stats: { skin: { miku: 1, 'whale-song': 3 }, pet: {}, plugin: {}, preset: {} },
 }
 
-/** The installed set the card reads on mount; each test assigns before rendering. */
 let INSTALLED: string[] = []
 vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
   const url = String(input)
@@ -64,7 +49,6 @@ vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-/** Install log plus the counts the market answered with for the whole run. */
 interface Run {
   installedIds: string[]
   reportedIds: string[]
@@ -73,9 +57,6 @@ interface Run {
 
 function mount(
   installed: string[],
-  // The gateway override carries the card prop's own type, so the
-  // "no gateway" test passes null and the default branch keeps the face's
-  // shape; a bare unknown here widens the fallback arm and stops typecheck.
   options: { failFor?: string; gateway?: MarketCardProps['gateway']; reportCounts?: Record<string, number> } = {},
 ): Run {
   INSTALLED = installed
@@ -130,7 +111,6 @@ describe('Workshop card: install all missing', () => {
     expect(run.installedIds).toEqual(['miku', 'whale-song'])
     expect(run.reportCalls).toBe(1)
     expect(run.reportedIds).toEqual(['miku', 'whale-song'])
-    // The summary rides the same line as the outcome, so one element holds both.
     expect(screen.getByText(/已汇总上报 2 款安装记录/)).toBeTruthy()
   })
 

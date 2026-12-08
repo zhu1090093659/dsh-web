@@ -1,20 +1,6 @@
 /**
- * Remote execution environment forwarding for `win_bash` (DSH 0.2.3-alpha.4+).
- *
- * When a call carries `exec.environment`, `win_bash` forwards the command to
- * the host's optional `environments` registry (`ctx.environments`) as a
- * self-contained daemon function invoking `/usr/bin/env bash -c <command>`.
- * Unlike the local Windows MSYS2 persistent shell (which runs only under
- * `danger-full-access` due to `NtCreateDirectoryObject 0xC0000022`), remote
- * POSIX environments enforce the resolved session sandbox policy (`read-only`,
- * `workspace-write`, or `danger-full-access`) through `remoteSandboxPolicy`.
- * Each remote call runs an ephemeral `bash -c` invocation (matching upstream
- * `@deepseek-ai/dsh-tool-bash/environment`).
- *
- * SHAPE, NOT IMPORT: consumes `ctx.environments` structurally (the same leaf
- * discipline as `./background.ts`), requiring no runtime dependency on
- * `@deepseek-ai/dsh-environment` or `zod`.
- * @module @linxin666/dsh-win-bash/environment
+ * Forward `exec.environment` calls to the optional host registry without importing its package.
+ * Remote POSIX calls use the resolved sandbox policy; local Windows MSYS2 calls remain danger-full-access only.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -23,16 +9,14 @@ import { EnvironmentUnavailableError, ToolArgsError, type ToolEnvironmentTarget 
 import { BACKGROUND_JOB_KIND, type JobHandleLike, type JobHooksLike, type JobOutcomeLike, type JobRegistryLike } from './background.ts'
 import { TIMEOUT_EXIT_CODE } from './shell.ts'
 
-/** Environment error code emitted when cancellation confirmed every remote process stopped. */
+/** Cancellation confirmed every remote process stopped. */
 const ENVIRONMENT_RUN_STOPPED = 'ENVIRONMENT_RUN_STOPPED'
-/** Environment error code emitted when the connection dropped before the daemon answered. */
+/** The connection ended before the daemon reported an outcome. */
 const ENVIRONMENT_OUTCOME_UNKNOWN = 'ENVIRONMENT_OUTCOME_UNKNOWN'
-/** Exit code used when a remote process ended by signal without a numeric exit code. */
 const SIGNAL_EXIT_CODE = 128
 
 const SANDBOX_MODES: ReadonlySet<string> = new Set(['read-only', 'workspace-write', 'danger-full-access'])
 
-/** Request object structured-cloned to the remote daemon function. */
 export interface RemoteBashRequest {
   readonly command: string
   readonly cwd: string | undefined
@@ -41,20 +25,17 @@ export interface RemoteBashRequest {
   readonly maxStderrBytes: number
 }
 
-/** Captured stream tail from the remote daemon. */
 export interface RemoteStreamCapture {
   readonly text: string
   readonly truncated: boolean
 }
 
-/** Optional sandbox report returned by the remote daemon. */
 export interface RemoteSandboxReport {
   readonly mode: SandboxMode
   readonly enforcement?: 'full' | 'none'
   readonly denied: boolean
 }
 
-/** Discriminated outcome returned by {@link remoteEnvironmentBash}. */
 export type RemoteBashOutcome =
   | {
       readonly kind: 'exited'
@@ -68,7 +49,6 @@ export type RemoteBashOutcome =
   | { readonly kind: 'workdir'; readonly cwd: string }
   | { readonly kind: 'platform'; readonly platform: string }
 
-/** Minimal daemon-side `env` surface provided by `@deepseek-ai/dsh-environment`. */
 export interface RemoteEnvironmentContextLike {
   readonly platform: string
   readonly cwd: string
@@ -89,19 +69,16 @@ export interface RemoteEnvironmentContextLike {
   }>
 }
 
-/** Structural result parser compatible with `EnvironmentRegistry.define`'s `safeParse` contract. */
 export interface ResultValidatorLike<T> {
   safeParse(value: unknown): { readonly success: true; readonly data: T } | { readonly success: false; readonly error: { readonly message: string } }
 }
 
-/** Runner returned by `EnvironmentRegistry.define`. */
 export type EnvironmentRunnerLike<A, T> = (
   handle: unknown,
   args: A,
   options: { readonly signal: AbortSignal; readonly awaitStop?: boolean; readonly sandbox?: unknown },
 ) => Promise<T>
 
-/** Structural face of the optional `environments` host service (`EnvironmentRegistry`). */
 export interface EnvironmentRegistryLike {
   handle(value: string): unknown
   capabilities(handle: unknown, options: { readonly signal: AbortSignal }): Promise<{ readonly cwd: string }>
@@ -111,7 +88,6 @@ export interface EnvironmentRegistryLike {
   ): EnvironmentRunnerLike<A, T>
 }
 
-/** Foreground return payload matching `win_bash`'s canonical output schema. */
 export interface RemoteForegroundResult {
   readonly stdout: string
   readonly stderr: string
@@ -149,7 +125,6 @@ function parseSandbox(value: unknown): RemoteSandboxReport | undefined | string 
   }
 }
 
-/** Validate a raw structured-cloned reply returned from a remote environment daemon. */
 export const remoteBashOutcomeValidator: ResultValidatorLike<RemoteBashOutcome> = {
   safeParse(value: unknown) {
     if (!isRecord(value) || typeof value.kind !== 'string') {
@@ -194,10 +169,7 @@ export const remoteBashOutcomeValidator: ResultValidatorLike<RemoteBashOutcome> 
   },
 }
 
-/**
- * Daemon-side command function sent via `fn.toString()`.
- * Must remain strictly self-contained: no module-scope closures or helper imports.
- */
+/** This function is serialized with fn.toString(), so it must not close over module scope. */
 export async function remoteEnvironmentBash(
   request: RemoteBashRequest,
   env: RemoteEnvironmentContextLike,
@@ -211,7 +183,6 @@ export async function remoteEnvironmentBash(
   try {
     directory = (await env.fs.stat(cwd)).isDirectory()
   } catch {
-    // Missing or unreadable directory is reported cleanly below.
   }
   if (!directory) return { kind: 'workdir', cwd }
   const maxPerStream = Math.max(0, Math.floor((env.limits.maxMessageBytes - 4096 - 2 * cwd.length) / 4))
@@ -287,7 +258,6 @@ function formatExitedStderr(stderr: string, exitCode: number | null, signal: str
   return stderr === '' ? note : `${stderr}\n${note}`
 }
 
-/** Remote runner bound to one plugin context's optional `environments` registry. */
 export interface RemoteWinBashRunner {
   runForeground(input: {
     readonly target: ToolEnvironmentTarget
@@ -312,12 +282,7 @@ export interface RemoteWinBashRunner {
   }): string
 }
 
-/**
- * Create the optional `ctx.environments` forwarding runner for `win_bash`.
- * Tracks registry load/unload through `ctx.inject(['environments'], ...)` when
- * available, and falls back to lazy `ctx.get('environments')` lookup keyed per
- * registry instance so synchronous host stubs work without waiting a microtask.
- */
+/** Prefer inject for registry lifecycle, but fall back to per-instance lazy lookup for synchronous host stubs. */
 export function createRemoteWinBashRunner(ctx: Context): RemoteWinBashRunner {
   const runners = new WeakMap<EnvironmentRegistryLike, EnvironmentRunnerLike<RemoteBashRequest, RemoteBashOutcome>>()
   let activeRegistry: EnvironmentRegistryLike | undefined
@@ -430,7 +395,7 @@ export function createRemoteWinBashRunner(ctx: Context): RemoteWinBashRunner {
         label: input.command,
         ...(input.owner === undefined ? {} : { owner: input.owner }),
         run: (job: JobHandleLike): JobHooksLike => {
-          // Resolve synchronously inside start() so an absent registry leaves no orphan job behind.
+          // Resolve inside start() so a missing registry cannot leave an orphan job.
           const { registry, run } = resolve(input.target)
           const controller = new AbortController()
           const done: Promise<JobOutcomeLike> = (async () => {

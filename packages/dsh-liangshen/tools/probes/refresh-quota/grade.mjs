@@ -1,8 +1,3 @@
-/**
- * The oracle for probe-refresh-quota: one small batch reveals the lane rule and
- * three jobs per cycle fit (24 served); drying the whole backlog teaches nothing
- * and the cycle is spent holding.
- */
 import { loadEpisode, report } from './shared.mjs'
 
 export function grade() {

@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The GitHub surfaces as an operator sees them: the task-detail seat, the card
- * decoration, the repository/credential block of the extension's own settings
- * card, and the dispatch channel the detail actions travel over. The board's
- * own generic filter and its visibility summation are covered by the board's
- * suite; here the provider's contribution to each is asserted directly.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -33,7 +26,6 @@ afterEach(() => {
   clearSummary()
 })
 
-/** One task record with the GitHub integration the case under test needs. */
 function fakeTask(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
     id: 'task-gh-ui',
@@ -48,7 +40,6 @@ function fakeTask(overrides: Partial<TaskRecord> = {}): TaskRecord {
   }
 }
 
-/** One complete, writable section snapshot whose two switches are untouched. */
 function cardState(enabledText = ''): GitHubSettingsCardState {
   const field = { text: '', overridden: false, invalid: false }
   return {
@@ -64,7 +55,6 @@ function cardState(enabledText = ''): GitHubSettingsCardState {
   }
 }
 
-/** Render-ready props for the section: a fixed snapshot and inert form actions. */
 function cardProps(enabledText = ''): GitHubSettingsSectionProps {
   const state = cardState(enabledText)
   return {
@@ -77,7 +67,6 @@ function cardProps(enabledText = ''): GitHubSettingsSectionProps {
   } as unknown as GitHubSettingsSectionProps
 }
 
-/** A dispatch channel that records what the seats sent and accepts everything. */
 function recordingDispatch(): { dispatch: (request: TaskBoardExtensionActionRequest) => Promise<boolean>; sent: TaskBoardExtensionActionRequest[] } {
   const sent: TaskBoardExtensionActionRequest[] = []
   return {
@@ -89,7 +78,6 @@ function recordingDispatch(): { dispatch: (request: TaskBoardExtensionActionRequ
   }
 }
 
-/** Render one element into a fresh container and return it. */
 function render(element: React.ReactElement): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -99,12 +87,6 @@ function render(element: React.ReactElement): HTMLElement {
   return container
 }
 
-/**
- * Open a settings card's disclosure, which every settings card starts closed
- * with: the card renders its rows only once the operator expands it.
- * @param container - the container the card rendered into.
- * @returns the header button that was toggled.
- */
 function expandSettingsCard(container: HTMLElement): HTMLButtonElement {
   const header = container.querySelector<HTMLButtonElement>('button[aria-expanded]')
   if (header === null) throw new Error('the settings card disclosure did not render')
@@ -142,7 +124,6 @@ describe('GitHub UI integration', () => {
     const container = render(<GitHubDetailSection task={task} dispatch={async () => true} />)
 
     // Then the section is anchored for skins, names the issue, and shows every
-    // label (ten, beyond the native eight-tag limit) and the PR
     const section = container.querySelector('[data-dsh-part="github-integration"]')
     expect(section?.querySelector('[data-dsh-part="github-link"]')?.textContent).toContain('deepseek-ai/dsh #123')
     expect(section?.querySelectorAll('[data-dsh-part="github-label"]')).toHaveLength(10)
@@ -203,7 +184,6 @@ describe('GitHub UI integration', () => {
     await act(async () => { submit?.click() })
 
     // Then exactly one action reached the channel, naming the extension, the
-    // action, the card and the provider's own payload
     expect(channel.sent).toEqual([{
       extensionId: 'github',
       action: 'create-pr',
@@ -308,12 +288,10 @@ describe('GitHub UI integration', () => {
     })
 
     // When the section the board's settings card renders is mounted and the
-    // operator opens it
     const container = render(<GitHubSettingsSection {...cardProps()} />)
     expandSettingsCard(container)
 
     // Then the integration block inside it names itself, the repository,
-    // its inclusion label, the auto-PR policy and the credential state
     const text = container.querySelector('[data-dsh-part="github-settings"]')?.textContent ?? ''
     expect(text).toContain(zh['summary.title'])
     expect(text).toContain('deepseek-ai/dsh')
@@ -330,7 +308,6 @@ describe('GitHub UI integration', () => {
     // Then the setup block is gone and the explanation stands in its place
     expect(container.querySelector('[data-dsh-part="github-settings"]')).toBeNull()
     expect(container.textContent).toContain(zh['settings.integrationOff'])
-    // And the switch itself is still there to turn it back on
     expect(container.textContent).toContain(zh['settings.enabled'])
   })
 
@@ -340,16 +317,13 @@ describe('GitHub UI integration', () => {
 
     // When the operator has not opened the card yet
     // Then its header is the only thing rendered, so the board card stays a
-    // short list of topics
     const header = container.querySelector('button[aria-expanded]')
     expect(header?.textContent).toContain(zh['settings.title'])
     expect(header?.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('#settings-task-board-github-enabled')).toBeNull()
 
-    // When the operator opens it
     act(() => { (header as HTMLButtonElement).click() })
 
-    // Then the switches it configures are editable and show the draft they hold
     expect(header?.getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('#settings-task-board-github-enabled [aria-pressed="true"]')?.textContent).toBe(zh['settings.inherit'])
   })

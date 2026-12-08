@@ -1,8 +1,3 @@
-/**
- * The four agent adapters: the command line each one builds for a start and for
- * a resume, and the readers that pull the session id and the final summary out
- * of what the CLI actually printed.
- */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,15 +7,12 @@ import { validateCustomTemplate } from '../src/core/adapters/custom.ts'
 
 const fixtureDirectory = join(dirname(fileURLToPath(import.meta.url)), 'fixtures')
 
-/** Read one recorded output fixture. */
 function fixture(name: string): string {
   return readFileSync(join(fixtureDirectory, name), 'utf8')
 }
 
-/** A run whose prompt and working directory are already resolved on the remote host. */
 const baseRun = { promptFile: '/srv/runs/run-1/prompt.txt', cwd: '/srv/work/repo' } as const
 
-/** The one custom template every custom case is built from. */
 const customTemplates = {
   command: 'myagent --prompt {prompt_file} --dir {cwd}',
   resumeCommand: 'myagent --prompt {prompt_file} --dir {cwd} --continue {session}',

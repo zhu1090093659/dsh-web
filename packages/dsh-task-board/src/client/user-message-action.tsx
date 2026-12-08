@@ -1,22 +1,11 @@
-/**
- * Durable user-message action ("Turn into task card") registered into the
- * official `conversation.chat.user-actions` list slot (DSH 0.2.3-alpha.4+).
- *
- * Reads the user message text through the slot's standard `useChat` selector
- * hook (never scraping the DOM), builds a draft with the first non-empty line
- * as title and the full text as prompt, and opens the task board's create
- * dialog prefilled with that draft and the session's workspace id when known.
- */
 import { createElement, useCallback, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { BoardController, ComposeTaskDraft } from '../core/controller.ts'
 import { t } from './locales.ts'
 import css from './board.module.css'
 
-/** Stable slot entry id inside `conversation.chat.user-actions`. */
 export const USER_ACTION_CREATE_TASK_ID = 'task-board-create-card'
 
-/** Maximum character length for the derived draft title. */
 const DRAFT_TITLE_MAX_CHARS = 80
 
 interface ChatUserNodeLike {
@@ -29,7 +18,6 @@ interface ChatUserNodeLike {
   readonly content?: unknown
 }
 
-/** Structural slice of the official `ChatSnapshot` exposed through `useChat`. */
 export interface ChatSnapshotLike {
   readonly nodes?: {
     values?(): readonly ChatUserNodeLike[]
@@ -39,14 +27,12 @@ export interface ChatSnapshotLike {
   }
 }
 
-/** Standard props passed by the shell renderer to a `conversation.chat.user-actions` entry. */
 export interface UserMessageTaskActionProps {
   readonly messageId: unknown
   readonly sessionId?: unknown
   readonly useChat?: <T>(selector: (snapshot: ChatSnapshotLike) => T) => T
 }
 
-/** Optional resolver mapping a session id to its owning task-board workspace id. */
 export type WorkspaceIdResolver = (sessionId: string) => string | undefined
 
 interface SlotsFace {
@@ -75,10 +61,6 @@ function textFromContent(content: unknown): string {
   return parts.join('\n').trim()
 }
 
-/**
- * Extract the plain text of a durable user message identified by `messageId`
- * from an official `ChatSnapshot`. Returns an empty string when absent.
- */
 export function extractUserMessageText(snapshot: ChatSnapshotLike | undefined, messageId: unknown): string {
   if (snapshot === undefined || messageId === undefined || messageId === null) return ''
   const target = String(messageId)
@@ -109,10 +91,6 @@ export function extractUserMessageText(snapshot: ChatSnapshotLike | undefined, m
   return ''
 }
 
-/**
- * Build a prefilled {@link ComposeTaskDraft} from a durable user message's text
- * and optional owning workspace id.
- */
 export function draftFromUserMessage(text: string, workspaceId?: string): ComposeTaskDraft {
   const normalized = text.trim()
   const firstLine = normalized
@@ -160,10 +138,6 @@ function TaskActionGlyph(): ReactNode {
   )
 }
 
-/**
- * Register the "Turn into task card" icon action into `conversation.chat.user-actions`.
- * When the shell does not declare that slot, nothing registers and nothing fails.
- */
 export function registerUserMessageTaskAction(
   ctx: ClientContext,
   controller: Pick<BoardController, 'openNewTaskWithDraft'>,

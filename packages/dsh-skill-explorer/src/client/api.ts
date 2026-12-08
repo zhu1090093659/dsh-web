@@ -35,7 +35,6 @@ const API = {
  */
 export type SkillFileState = 'editable' | 'provider-file' | 'virtual'
 
-/** One skill entry as served by the host. */
 export interface SkillEntry {
   name: string
   description: string
@@ -43,21 +42,16 @@ export interface SkillEntry {
   provider?: string
   level: string
   path?: string
-  /** What backs this skill locally (see SkillFileState). */
   fileState: SkillFileState
   /** True for skills discovered through a symlink entry (deletion not allowed). */
   linked?: boolean
   modelInvocable: boolean
   userInvocable: boolean
-  /** Project workspace root path this skill belongs to. */
   workspaceRoot?: string
-  /** Display name of the workspace directory. */
   workspaceName?: string
-  /** True when the skill belongs to the primary active session workspace. */
   isActiveWorkspace?: boolean
 }
 
-/** Group payload served by the host. */
 export interface GroupPayload {
   key: string
   title: string
@@ -65,14 +59,12 @@ export interface GroupPayload {
   skills: SkillEntry[]
 }
 
-/** Workspace item descriptor. */
 export interface WorkspaceItem {
   root: string
   name: string
   active: boolean
 }
 
-/** List payload served by the host. */
 export interface ListPayload {
   cwd: string
   projectRoots: string[]
@@ -81,7 +73,6 @@ export interface ListPayload {
   workspaces?: WorkspaceItem[]
 }
 
-/** Why a candidate the import read was not created. */
 export type ImportSkipReason =
   | 'invalid-frontmatter'
   | 'invalid-name'
@@ -90,41 +81,29 @@ export type ImportSkipReason =
   | 'exists'
   | 'shadowed'
 
-/** One candidate's result from an import run. */
 export interface ImportOutcome {
-  /** The skill name, or the origin when no valid name was found. */
   name: string
-  /** The archive entry or file path it was read from. */
   origin: string
   status: 'imported' | 'skipped'
-  /** Why it was skipped (absent when imported). */
   reason?: ImportSkipReason
-  /** The written SKILL.md path (imported only). */
   path?: string
 }
 
-/** The report an import run returns. */
 export interface ImportReport {
   ok: true
-  /** The source level the files were written into. */
   level: string
-  /** One outcome per candidate, in source order. */
   outcomes: ImportOutcome[]
   imported: number
   skipped: number
 }
 
-/** Where the skills to import come from. */
 export type ImportSourceRequest =
   | { kind: 'directory'; path: string }
   | { kind: 'archive'; data: string }
 
-/** One thrown API error with the host-provided message. */
 export class ApiError extends Error {}
 
-/** Skill center API client. */
 export class SkillApi {
-  /** Fetch the grouped skill list. */
   async list(cwd?: string): Promise<ListPayload> {
     const url = typeof cwd === 'string' && cwd.trim() !== ''
       ? `${API.list}?cwd=${encodeURIComponent(cwd)}`
@@ -132,7 +111,6 @@ export class SkillApi {
     return this.request<ListPayload>(url)
   }
 
-  /** Enable or disable a skill (rewrites disable-model-invocation). */
   async setEnabled(name: string, path: string, enabled: boolean): Promise<{ name: string; enabled: boolean; modelInvocable: boolean; path?: string }> {
     return this.request(API.setEnabled, { method: 'POST', body: { name, path, enabled } })
   }
@@ -150,17 +128,14 @@ export class SkillApi {
     return this.request(API.setProviderEnabled, { method: 'POST', body: { name, provider, enabled } })
   }
 
-  /** Create a skill file under the user (~/.dsh/skills), agents (~/.agents/skills) or project root. */
   async create(payload: { root: 'user' | 'agents' | 'project'; name: string; description: string; whenToUse?: string; content: string; cwd: string }): Promise<{ ok: true; name: string; path: string }> {
     return this.request(API.create, { method: 'POST', body: payload })
   }
 
-  /** One skill's editable fields and body, resolved from the panel's path. */
   async read(name: string, path: string): Promise<{ name: string; path: string; description: string; whenToUse?: string; content: string }> {
     return this.request(`${API.read}?name=${encodeURIComponent(name)}&path=${encodeURIComponent(path)}`)
   }
 
-  /** Rewrite an existing skill file in place (name and location unchanged). */
   async update(payload: { name: string; path: string; description: string; whenToUse?: string; content: string }): Promise<{ ok: true; name: string; path: string; disabled: boolean }> {
     return this.request(API.update, { method: 'POST', body: payload })
   }
@@ -179,7 +154,6 @@ export class SkillApi {
     return this.request(API.import, { method: 'POST', body: payload })
   }
 
-  /** Delete a skill (moves it into .trash). */
   async remove(name: string, path: string): Promise<{ ok: true; name: string; moved: string }> {
     return this.request(API.delete, { method: 'POST', body: { name, path } })
   }

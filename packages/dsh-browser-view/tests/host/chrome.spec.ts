@@ -1,9 +1,3 @@
-/**
- * Chrome discovery and port selection: the two things that decide whether a
- * launch can even begin, plus the cleanup rule that must never follow a link
- * out of the profile directory.
- */
-
 import { mkdtemp, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
@@ -183,10 +177,7 @@ describe('removeTempProfile', () => {
     // Given a path that resolves outside the OS temp directory
     // When the profile is removed
     // Then the marker file outside survives untouched
-    // The guard compares the raw path against the temp root, so the escape
-    // directory has to be somewhere the runner can really write: one level up
-    // from the temp root is "/" on Linux, where mkdir is denied to a normal
-    // user. The home directory stays outside the temp root on every platform.
+    // The escape directory must be writable and outside the temp root on every platform.
     const root = resolve(tmpdir())
     const outside = await mkdtemp(join(homedir(), '.dsh-bv-guard-'))
     expect(outside.startsWith(root)).toBe(false)
@@ -195,8 +186,7 @@ describe('removeTempProfile', () => {
     await removeTempProfile(outside)
 
     expect(await readFile(join(outside, 'marker.txt'), 'utf8')).toBe('keep')
-    // Named deletes only, never a recursive removal: the marker file and the
-    // now empty directory this test created.
+    // Delete only the named marker and its now-empty directory.
     const { unlink, rmdir } = await import('node:fs/promises')
     await unlink(join(outside, 'marker.txt'))
     await rmdir(outside)

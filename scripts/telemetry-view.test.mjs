@@ -39,7 +39,6 @@ test('dashboard document inlines CSP-safe boot data and the paginated shell', ()
   })
   // No executable inline script: the client loads from same-origin /app.js
   // and boot data rides an inert JSON block, so an edge-injected CSP nonce
-  // (which neutralizes 'unsafe-inline') cannot block the app.
   assert.ok(!html.includes('<script data-cfasync="false">'), 'no inline executable script remains')
   const bootMatch = html.match(/<script type="application\/json" id="boot-data">([\s\S]*?)<\/script>/)
   assert.ok(bootMatch, 'inert boot-data block present')
@@ -55,7 +54,6 @@ test('dashboard document inlines CSP-safe boot data and the paginated shell', ()
   assert.ok(html.includes('id="generated"'), 'rollup generation stamp element present')
   assert.ok(html.includes('id="stale-warn"'), 'stale/degraded warning element present')
   assert.ok(CLIENT_JS.includes('renderFreshness'), 'client renders the rollup freshness state')
-  // The active-instance trend renders above the site traffic trend.
   assert.ok(html.includes('id="active-chart"'), 'active-instance trend panel present')
   assert.ok(html.indexOf('id="active-chart"') < html.indexOf('id="panel-chart"'), 'active-instance trend sits above the site trend')
   assert.match(PAGE_CSP, /script-src 'self'/)
@@ -86,7 +84,6 @@ test('summary fetch rides the MARKET service binding, not a public fetch', async
   const originalFetch = globalThis.fetch
   globalThis.fetch = (input, init) => {
     const url = typeof input === 'string' ? input : input.url
-    // Serve the team JWKS locally: the test team does not exist upstream.
     if (url.includes('cloudflareaccess.com/cdn-cgi/access/certs')) {
       return Promise.resolve(new Response(JSON.stringify({ keys: [jwk] }), { headers: { 'content-type': 'application/json' } }))
     }
@@ -119,7 +116,6 @@ test('summary fetch rides the MARKET service binding, not a public fetch', async
     // inside the market worker's invocation chain trips loop protection
     // (observed as a 522 from the placeholder origin). The JWKS lookup is
     // stubbed above, so zero non-JWKS public fetches means the summary rode
-    // the binding.
     assert.equal(publicFetches, 0, 'summary must not use public fetch')
   } finally {
     globalThis.fetch = originalFetch

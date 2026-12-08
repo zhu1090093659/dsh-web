@@ -1,14 +1,3 @@
-/**
- * Market host HTTP routes — the loopback-only install gateway the browser
- * half calls to install skins/pets/presets from dsh-market.com into the DSH
- * home asset directories. Endpoints (all under /api/market):
- *  - POST /api/market/install-skin { id, force? }
- *  - POST /api/market/install-pet { id, force? }
- *  - POST /api/market/install-preset { id, force? }  (writes the preset library)
- * The host fetches the manifest itself, validates every path, and never
- * accepts a URL or a file list from the client (see core/installer).
- * @module @linxin666/dsh-client-ui-market/routes
- */
 
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
@@ -26,11 +15,8 @@ function isLoopback(req: IncomingMessage): boolean {
 }
 
 export interface MakeMarketRoutesDeps {
-  /** DSH home root (defaults to the live $DSH_HOME resolution). */
   dshHome?: string
-  /** fetch impl (test seam). */
   fetchImpl?: typeof fetch
-  /** Runtime hook for tests. */
   now?: () => number
   /**
    * The effective install network policy, resolved per request so a settings
@@ -39,7 +25,6 @@ export interface MakeMarketRoutesDeps {
   installPolicy?: () => { timeoutMs?: number; retries?: number }
 }
 
-/** Build the market install routes. */
 export function makeMarketRoutes(deps: MakeMarketRoutesDeps = {}): WebRoute[] {
   const home = deps.dshHome ?? dshHome()
   const fetchImpl = deps.fetchImpl ?? fetch

@@ -1,9 +1,3 @@
-/**
- * The lease half of the relay: one claim per tunnel start, a named connector
- * established beside the quick one, and a retry that never takes the quick
- * origin down. The control plane decides which connector is served; this half
- * only keeps both sides up.
- */
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -33,7 +27,6 @@ function lease(mode: 'named' | 'quick'): RelayClaim {
   }
 }
 
-/** A bridged lease: the hostname and the grant, with no tunnel half at all. */
 function bridgedLease(): RelayClaim {
   return {
     mode: 'bridge',
@@ -42,7 +35,6 @@ function bridgedLease(): RelayClaim {
   }
 }
 
-/** A claim seam that answers the scripted outcomes in order and records requests. */
 function scriptedClaim(outcomes: RelayClaimOutcome[]) {
   const requests: RelayClaimRequest[] = []
   const claim = async (request: RelayClaimRequest): Promise<RelayClaimOutcome> => {
@@ -52,7 +44,6 @@ function scriptedClaim(outcomes: RelayClaimOutcome[]) {
   return { requests, claim }
 }
 
-/** A retry seam that captures the scheduled delay and lets the test fire it. */
 function scriptedTimer() {
   const scheduled: Array<{ fn: () => void; ms: number }> = []
   const timerFn = (fn: () => void, ms: number) => {
@@ -62,7 +53,6 @@ function scriptedTimer() {
   return { scheduled, timerFn }
 }
 
-/** The connector seams one pair drives. */
 function connectorSeams() {
   const started: Array<{ token: string; hostname: string }> = []
   let stopped = 0
@@ -81,7 +71,6 @@ describe('claiming a lease beside the quick connector', () => {
     // Given a control plane that still answers the quick mode
     // When the plugin claims on tunnel start
     // Then the named connector comes up on the same hostname for the same
-    // tunnel, but the quick connector stays the one the phone is served from
     const script = scriptedClaim([{ ok: true, claim: lease('quick') }])
     const connector = connectorSeams()
     const states: RelayPairState[] = []
@@ -122,7 +111,6 @@ describe('claiming a lease beside the quick connector', () => {
     // Given the control plane lost its upstream Cloudflare API
     // When the plugin claims
     // Then no named connector starts, the failure is reported, and the retry
-    // waits at least as long as the retryAfterMs hint
     const script = scriptedClaim([
       { ok: false, status: 502, error: 'cf-api-unavailable', retryAfterMs: 30_000 },
       { ok: true, claim: lease('quick') },
@@ -138,7 +126,6 @@ describe('claiming a lease beside the quick connector', () => {
     expect(timer.scheduled[0].ms).toBe(30_000)
     expect(script.requests[0].newSecret).toBe('A'.repeat(43))
 
-    // When the retry fires, it claims again and lands the lease
     const retry = timer.scheduled.shift()
     retry?.fn()
     await Promise.resolve()
@@ -161,10 +148,8 @@ describe('claiming a lease beside the quick connector', () => {
 
   it('operator gets a bridged lease with no tunnel and starts no second connector', async () => {
     // Given a control plane that serves this instance over the bridge, whose
-    // claim carries the hostname and the grant and no tunnel at all
     // When the plugin claims on tunnel start
     // Then the bridge connector starts, the named one does not, and the
-    // accepted lease still lands with the mode the phone is served from
     const script = scriptedClaim([{ ok: true, claim: bridgedLease() }])
     const connector = connectorSeams()
     const bridged: RelayBridgeStart[] = []
@@ -184,7 +169,6 @@ describe('claiming a lease beside the quick connector', () => {
 
   it('operator re-claims the id when the control plane lost the row', async () => {
     // Given a persisted identity whose lease row is gone, which the endpoint
-    // reports as invalid-params because the claim carried no new_secret
     // When the retry fires
     // Then the claim re-claims the id with new_secret equal to the secret
     const script = scriptedClaim([
@@ -209,7 +193,6 @@ describe('releasing and disposing the lease half', () => {
     // Given a running pair whose relay toggle is turned off
     // When the plugin releases
     // Then the identity is released exactly once and the idle connector stops,
-    // while the quick connector is untouched
     const script = scriptedClaim([{ ok: true, claim: lease('quick') }])
     const released: RelayIdentity[] = []
     const connector = connectorSeams()
@@ -251,9 +234,7 @@ describe('the named connector side facts', () => {
   it('operator sees a settings sync and a tunnel restart claim differently', () => {
     // Given a running quick tunnel at one origin port
     // When the plugin re-applies its tunnel plan without a restart, and then
-    // after a restart mints a new quick hostname
-    // Then the unchanged sync reuses the key (no second claim) while the
-    // restart gets a new one, so the lease is refreshed on every real start
+    // When the plugin re-applies its tunnel plan without a restart, and then
     expect(relayClaimKeyOf(3080, 'https://one.trycloudflare.com')).toBe(relayClaimKeyOf(3080, 'https://one.trycloudflare.com'))
     expect(relayClaimKeyOf(3080, 'https://two.trycloudflare.com')).not.toBe(relayClaimKeyOf(3080, 'https://one.trycloudflare.com'))
     expect(relayClaimKeyOf(3081, undefined)).not.toBe(relayClaimKeyOf(3080, undefined))

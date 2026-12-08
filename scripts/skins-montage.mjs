@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * skins-montage — regenerate the root README "skins at a glance" collage.
  *
@@ -13,7 +14,6 @@
  * Usage:
  *   node scripts/skins-montage.mjs
  */
-
 import { readFileSync, writeFileSync, mkdtempSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
@@ -24,7 +24,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const manifestPath = join(root, 'market/dist/manifest.js')
 const out = join(root, 'docs/images/skins-montage.png')
 
-// --- catalog ---------------------------------------------------------------
 let text
 try {
   text = readFileSync(manifestPath, 'utf8')
@@ -44,7 +43,6 @@ if (!skins.length) {
   process.exit(1)
 }
 
-// --- page ------------------------------------------------------------------
 const CELL = 200 // CSS px; deviceScaleFactor 2 makes the output 2x
 const GAP = 6
 const COLS = 6
@@ -87,7 +85,6 @@ const tmp = mkdtempSync(join(tmpdir(), 'skins-montage-'))
 const pagePath = join(tmp, 'montage.html')
 writeFileSync(pagePath, html)
 
-// --- capture ---------------------------------------------------------------
 const browser = await chromium.launch()
 const page = await browser.newPage({
   viewport: { width: COLS * CELL + (COLS - 1) * GAP + 40, height: 600 },

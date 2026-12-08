@@ -1,7 +1,3 @@
-/**
- * New-task modal: title + description + the prompt that execution will send.
- * Creates through the Host and closes only after the Host confirms it.
- */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { BoardController, ComposeTaskDraft } from '../../core/controller.ts'
 import { isTaskBoardExtensionPayload, type TaskBoardComposeDraftOptions, type TaskBoardExtensionPayload } from '../../core/extension.ts'
@@ -28,30 +24,14 @@ import css from '../board.module.css'
 export interface NewTaskModalProps {
   controller: BoardController
   onClose: () => void
-  /** Optional task template to clone/duplicate from. */
   initialTask?: TaskRecord
-  /** Optional prefilled draft (creates a fresh card, not a duplicate). */
   initialDraft?: ComposeTaskDraft
-  /**
-   * Workspace the board's project filter has selected (#1536): a task created
-   * while a project is open belongs to that project unless the user changes it.
-   */
   defaultWorkspaceId?: string
-  /** Optional callback after successful duplication (e.g. to archive source). */
   onDuplicateSuccess?: (sourceTaskId: string) => Promise<void>
-  /**
-   * Task the new card becomes a subtask of ("add subtask" from its detail
-   * view). The execution targets start from the parent's and the create action
-   * carries the parent link; unset targets inherit again at run time.
-   */
   parentTask?: TaskRecord
-  /** Which leg of the enter/exit motion pair the surface is on. */
   phase?: OverlayPhase
 }
 
-/**
- * Mark one staged attachment row: the upload state and the failure reason.
- */
 function markStaged(
   selection: AttachmentSelection,
   id: string,
@@ -63,18 +43,11 @@ function markStaged(
   }
 }
 
-/** New-task form overlay. */
 export function NewTaskModal({ controller, onClose, initialTask, initialDraft, defaultWorkspaceId, onDuplicateSuccess, parentTask, phase }: NewTaskModalProps) {
   const isDuplicate = initialTask !== undefined
   const [title, setTitle] = useState(initialTask?.title ?? initialDraft?.title ?? '')
   const [description, setDescription] = useState(initialTask?.description ?? initialDraft?.description ?? '')
   const [prompt, setPrompt] = useState(initialTask?.prompt ?? initialDraft?.prompt ?? '')
-  // The four execution targets this dialog opens on, resolved by the one rule
-  // the Host create path also uses (core/card-defaults.ts): what the card is
-  // created from (a duplicate's source, a subtask's parent) first, the board's
-  // new-card defaults second, blank when neither supplies a value. Resolving it
-  // from the SAME function the ledger uses is what keeps the dialog from
-  // drifting from what a create without an explicit choice stores.
   const [seed] = useState(() => {
     const source: CardTargetSource | undefined = parentTask !== undefined
       ? { kind: 'parent', task: parentTask }
@@ -91,25 +64,15 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
   const [mode, setMode] = useState(seed.mode)
   const [permission, setPermission] = useState(seed.permission)
   const [model, setModel] = useState(seed.model)
-  // The effort belongs to the model pin: the resolved seed carries the source
-  // card's pair and applies the configured default level only while the final
-  // model IS the configured default model; '' follows the model/Host default.
   const [reasoningEffort, setReasoningEffort] = useState(seed.reasoningEffort)
   const inheritedPermission = parentTask === undefined ? undefined : effectiveTaskPermission(parentTask)
   const [reuseSession, setReuseSession] = useState(initialTask?.reuseSession ?? false)
-  // The providers' own create-time configuration. What each of them wants
-  // written into the new card's `integrations` is held in a ref, not in state:
-  // it is read once, when the card is created, so reporting a draft never
-  // re-renders this dialog and the provider's own state stays the one place
-  // that says what it currently shows.
   const seats = useTaskBoardSeats()
   const composeDrafts = useRef(new Map<string, TaskBoardExtensionPayload | undefined>())
   const composeErrors = useRef(new Map<string, string>())
   const [composeSummaries, setComposeSummaries] = useState<Record<string, string>>({})
   const [composeError, setComposeError] = useState<string | undefined>(undefined)
   const [submitAttempt, setSubmitAttempt] = useState(0)
-  // Stable for the life of the dialog: a provider keys its reporting effect on
-  // it, so it must not change identity on every render.
   const contribute = useCallback((extensionId: string, payload: TaskBoardExtensionPayload | undefined, options?: TaskBoardComposeDraftOptions): void => {
     composeDrafts.current.set(extensionId, payload)
     const nextError = options?.error?.trim()
@@ -141,8 +104,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
     : defaultZonedInputValue(Date.now(), initialTask?.schedule?.timeZone))
   const [scheduleMaxRunsChoice, setScheduleMaxRunsChoice] = useState<string>(() => runCapOption(initialTask?.schedule?.maxRuns))
   const [scheduleMaxRunsText, setScheduleMaxRunsText] = useState<string>(initialTask?.schedule?.maxRuns === undefined ? '' : String(initialTask.schedule.maxRuns))
-  // '' means "follow the Host zone" (store no zone), which is the default a
-  // user gets unless they pick one explicitly.
   const [scheduleZone, setScheduleZone] = useState(initialTask?.schedule?.timeZone ?? '')
   const [scheduleError, setScheduleError] = useState<string | undefined>(undefined)
   const [freezeText, setFreezeText] = useState('')
@@ -163,12 +124,8 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
   const [error, setError] = useState<string | undefined>(undefined)
   const [pending, setPending] = useState(false)
   const [options, setOptions] = useState(controller.getSnapshot().executionOptions)
-  // "Parse pasted text" (issue #1540) exists only when the deployment carries a
-  // parse face; the section stays hidden otherwise.
   const [canParse] = useState(controller.getSnapshot().canParseTask === true)
   const [parseText, setParseText] = useState('')
-  // Issue #1621: start from the model this browser used last, not from the
-  // roster's first entry; '' is the Host default and stays valid.
   const [parseModel, setParseModel] = useState(() => readParseModelPreference())
   const [parsePending, setParsePending] = useState(false)
   const [parseError, setParseError] = useState<string | undefined>(undefined)
@@ -192,9 +149,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
     [controller],
   )
 
-  // The model roster arrives asynchronously. A remembered model the deployment
-  // no longer offers falls back to the Host default; an empty value is the
-  // Host-default choice and is never overwritten by the roster (issue #1621).
   useEffect(() => {
     if (parseModel === '' || models.length === 0) return
     if (models.some(option => option.id === parseModel)) return
@@ -218,7 +172,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       setDescription(draft.description)
       setPrompt(draft.prompt)
     } catch (parseFailure) {
-      // A cancelled parse reports nothing: the user asked for it to stop.
       if (!abort.signal.aborted) setParseError(parseFailure instanceof Error ? parseFailure.message : String(parseFailure))
     } finally {
       parseAbort.current = undefined
@@ -226,12 +179,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
     }
   }
 
-  /**
-   * Create the task through the Host, then optionally start it.
-   * @param runAfterCreate - true for the "create and run" action: the task is
-   * committed either way, and a refused start opens the task instead of
-   * reporting the creation as failed.
-   */
   const submit = async (runAfterCreate: boolean): Promise<void> => {
     if (scheduleEnabled) {
       if (scheduleMode === 'once') {
@@ -267,8 +214,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       }
       freeze = { ...parsed.snapshot, ...(parsed.warnings.includes('redacted') ? { redacted: true } : {}) }
     }
-    // Optional handover bundle: non-empty reference lines attach the picked
-    // triplet (workspace/mode/permission above) plus the references.
     const references = handoverText.split('\n').map(line => line.trim()).filter(line => line !== '')
     const handover = references.length === 0 ? undefined : {
       references,
@@ -276,8 +221,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       mode: mode === '' ? undefined : mode,
       permission: permission === '' ? undefined : permission as TaskPermission,
     }
-    // Blank rows never reach the wire: the protocol rejects a tag with an
-    // empty name, and an empty list is expressed by omitting the field.
     const tagList = cleanTags(tags)
     setSubmitAttempt(count => count + 1)
     const blockingError = [...composeErrors.current.values()][0]
@@ -287,10 +230,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       return
     }
     setComposeError(undefined)
-    // What the providers reported for THIS card, through the board's own payload
-    // gate: one unusable entry is dropped and named, never allowed to stop the
-    // create, and a dialog no provider feeds sends no `integrations` key at all
-    // so its create input is the one it always sent.
     const integrations: Record<string, TaskBoardExtensionPayload> = {}
     for (const [extensionId, draft] of composeDrafts.current) {
       if (draft === undefined) continue
@@ -301,9 +240,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       integrations[extensionId] = draft
     }
     setPending(true)
-    // The staged files are uploaded NOW, because the card is being saved: the
-    // upload is what turns a local file into a stored object the card can
-    // reference. A card the user abandons never uploads anything.
     const uploaded: TaskAttachment[] = []
     for (const staged of attachments.staged) {
       setAttachments(current => markStaged(current, staged.id, { pending: true, error: undefined }))
@@ -326,10 +262,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       ...(parentTask === undefined ? {} : { parentId: parentTask.id }),
       freeze,
       handover,
-      // A cleared picker is OMITTED, never sent as an empty value: absence is
-      // how "no pin, resolved at run time" is stored, so blanking a field the
-      // dialog opened prefilled really unpins it. This dialog never sends
-      // `applyCardDefaults` — the prefill above is the whole feature here.
       ...(workspaceId === '' ? {} : { workspaceId }),
       ...(mode === '' ? {} : { mode }),
       ...(permission === '' ? {} : { permission: permission as TaskPermission }),
@@ -375,10 +307,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       }
     }
     if (runAfterCreate) {
-      // The task exists from here on, so a refused start (a permission above
-      // the session default, a pinned target that went stale) must not read as
-      // a failed creation: open the task, whose detail view owns the
-      // confirmation step and the refusal message.
       const started = await controller.runTask(task.id)
       if (!started) controller.openTask(task.id)
     }
@@ -402,11 +330,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
     ? t('new.subtaskTitle')
     : isDuplicate ? t('new.duplicateTitle') : t('board.new')
 
-  // Agent-preset picker rows: the four built-in presets first, then every other
-  // roster row (user presets), each labelled with its default/unavailable
-  // suffixes by the one row builder the settings card's default-preset field
-  // also renders through. The inherit option names the preset a run actually
-  // lands on when the card pins nothing.
   const presetRows = presetChoiceRows(options.presets)
   const inheritLabel = inheritPresetLabel(options.presets)
   const selectedPreset = options.presets.find(preset => preset.id === mode)
@@ -419,28 +342,16 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
       ? t('exec.permission.default')
       : t('exec.permission.inheritParent', { permission: t(`exec.permission.${inheritedPermission}` as TaskBoardKey) })
     : t(`exec.permission.${permission}` as TaskBoardKey)
-  // The pinned model is shown in the shared display form, so a model two
-  // providers publish stays tellable apart in the collapsed line too. A
-  // route the roster does not describe keeps its own id: the display never
-  // invents a provider for a route it cannot resolve.
   const modelLabel = model === ''
     ? t('exec.model.default')
     : modelDisplayLabel(models.find(item => item.id === model) ?? { id: model })
-  // The effort is part of the model pin, so a pinned one rides the model's own
-  // summary entry instead of standing as a region-level value of its own.
   const modelSummary = reasoningEffort === '' ? modelLabel : `${modelLabel} · ${reasoningEffort}`
-  // Collapsed-region summaries: what each closed region currently holds, so a
-  // collapse never hides the configuration without a trace.
-  // A host-default model adds only the long parenthetical name to the
-  // collapsed line, so it is summarized only once it is actually pinned.
   const executionSummary = [
     workspaceLabel,
     modeLabel,
     permissionLabel,
     ...(model === '' ? [] : [modelSummary]),
   ].join(' · ')
-  // The collapsed line of the attachment region: how many objects the card
-  // will carry once it is saved.
   const attachmentCount = attachments.persisted.length + attachments.staged.length
   const attachmentSummary = attachmentCount === 0
     ? t('new.summary.none')
@@ -452,9 +363,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
     ...Object.values(composeSummaries),
   ]
   const runSummary = runSummaryParts.length > 0 ? runSummaryParts.join(' · ') : t('new.summary.none')
-  // What the registered providers contribute to this dialog, read once so the
-  // run region can tell a deployment without a provider (nothing to wrap) from
-  // one that registered rows here.
   const composeSeat = seats.composeSection({
     contribute,
     ...(initialTask?.integrations === undefined ? {} : { initialIntegrations: initialTask.integrations }),
@@ -657,8 +565,6 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
             className={css.select}
             value={model}
             onChange={event => {
-              // The effort belongs to the model: switching to a model that
-              // cannot honor the picked level drops it instead of carrying it.
               const next = event.target.value
               setModel(next)
               setReasoningEffort(current => reconcileReasoningEffort(models, next, current))

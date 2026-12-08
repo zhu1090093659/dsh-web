@@ -1,8 +1,3 @@
-/**
- * The gateway restart route: loopback-fenced like every other route, and it
- * reports the mode the host actually used (in-place relaunch, the packaged
- * Desktop shell, or a manual restart the user must perform).
- */
 
 import { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
@@ -12,7 +7,6 @@ import type { CliGateway } from '../src/host/gateway.ts'
 import type { ProfileFacts } from '../src/host/profile.ts'
 import type { RestartFacts } from '../src/host/restart.ts'
 
-/** Profile facts for a bare directory: the restart route reads none of it. */
 function facts(): ProfileFacts {
   return {
     profileName: 'web',
@@ -22,7 +16,6 @@ function facts(): ProfileFacts {
   }
 }
 
-/** A request from the given address and method. */
 function request(remoteAddress = '127.0.0.1', method = 'POST'): IncomingMessage {
   const stream = Readable.from([Buffer.from('{}')]) as unknown as IncomingMessage
   stream.socket = { remoteAddress } as IncomingMessage['socket']
@@ -41,7 +34,6 @@ function response(): { res: ServerResponse; status: () => number; body: () => un
   }
 }
 
-/** The restart route over injected launch facts and effects. */
 function restartRoute(
   launch: RestartFacts,
   runtime: {
@@ -57,13 +49,11 @@ function restartRoute(
     gateway,
     cliAvailable: () => true,
     restartFacts: () => launch,
-    // A fake exit: a test must never take the runner down with the host.
     restartRuntime: { schedule: (run: () => void) => { run() }, exit: () => {}, ...runtime },
   }).find(route => route.path === '/api/plugin-manager/restart')!.handler
   return handler
 }
 
-/** Launch facts for a terminal CLI run. */
 function launch(overrides: Partial<RestartFacts> = {}): RestartFacts {
   return {
     env: {},
@@ -222,10 +212,8 @@ describe('gateway restart route', () => {
     expect(captured.body()).toEqual({ restart: { mode: 'systemd' } })
     expect(requestUnit).not.toHaveBeenCalled()
 
-    // When the restart delay elapses
     for (const run of pending) run()
 
-    // Then the unit is asked to restart
     expect(requestUnit).toHaveBeenCalledWith('dsh-web.service')
   })
 

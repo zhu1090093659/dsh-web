@@ -1,15 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The new-task dialog's prefills: the four execution targets it opens on,
- * resolved from the board's new-card defaults and the card the new one is
- * created from (a duplicate's source, a subtask's parent) by the one rule the
- * Host create path uses — plus what a picker the user clears leaves out of the
- * create payload.
- *
- * The dialog is the surface a user meets, so these cases drive the shipped
- * component over a controller double and read what the create action would
- * actually send.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,14 +18,12 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** The deployment roster the dialog's mode picker lists. */
 const PRESETS: ExecutionPresetOption[] = [
   { id: 'standard', isDefault: true },
   { id: 'ptc', isDefault: false },
   { id: 'minimal', isDefault: false },
 ]
 
-/** The deployment model roster: one route declaring levels, one declaring none. */
 const MODELS: ExecutionModelOption[] = [
   { id: 'alpha/fast', name: 'Fast', provider: 'alpha', reasoning: { supported: true, efforts: ['low', 'high'] } },
   { id: 'beta/plain', name: 'Plain', provider: 'beta', reasoning: { supported: false } },
@@ -47,10 +34,6 @@ interface DialogHarness {
   createTaskConfirmed: ReturnType<typeof vi.fn>
 }
 
-/**
- * Render the dialog over a controller double.
- * @param options - the board's new-card defaults and the card this one is created from.
- */
 function renderDialog(options: {
   defaults?: { mode?: string; permission?: TaskPermission; model?: string; reasoningEffort?: string }
   initialTask?: TaskRecord
@@ -97,7 +80,6 @@ function renderDialog(options: {
   return { container, createTaskConfirmed }
 }
 
-/** One execution-target select, found by the label copy its field renders. */
 function executionSelect(container: HTMLElement, label: string): HTMLSelectElement {
   const field = [...container.querySelectorAll('label')].find(node => node.querySelector('span')?.textContent === label)
   const select = field?.querySelector('select')
@@ -105,7 +87,6 @@ function executionSelect(container: HTMLElement, label: string): HTMLSelectEleme
   return select
 }
 
-/** Pick a select's value the way a user does. */
 function chooseOption(container: HTMLElement, label: string, value: string): void {
   const select = executionSelect(container, label)
   act(() => {
@@ -114,7 +95,6 @@ function chooseOption(container: HTMLElement, label: string, value: string): voi
   })
 }
 
-/** Submit the dialog's plain create action and read the payload it sent. */
 async function submit(container: HTMLElement, createTaskConfirmed: ReturnType<typeof vi.fn>): Promise<Record<string, unknown>> {
   const form = container.querySelector('form')
   if (form === null) throw new Error('no dialog form')
@@ -133,7 +113,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
     const payload = await submit(container, createTaskConfirmed)
 
     // Then the dialog opened on the configured values and the created card
-    // pins exactly them: the default is a prefill the card stores.
     expect(payload.mode).toBe('ptc')
     expect(payload.permission).toBe('workspace-write')
     expect(payload.model).toBe('alpha/fast')
@@ -148,8 +127,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
     const payload = await submit(container, createTaskConfirmed)
 
     // Then the dialog showed the inherit/default choices of every picker and
-    // the create carries nothing for them: an unconfigured board behaves
-    // exactly as it did before this feature existed.
     expect(executionSelect(container, t('new.agentPreset')).value).toBe('')
     expect(executionSelect(container, t('new.permission')).value).toBe('')
     expect(executionSelect(container, t('new.model')).value).toBe('')
@@ -161,7 +138,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
 
   it('user creating a subtask sees the parent pins kept and the parent permission never carried', async () => {
     // Given a parent card pinned to one preset/model pair and an elevated
-    // permission, beside a board that configures different defaults
     const parent = {
       id: 'parent',
       title: 'Parent',
@@ -179,8 +155,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
     const payload = await submit(container, createTaskConfirmed)
 
     // Then the subtask keeps the parent's own pins, while its permission comes
-    // from the board default instead: a parent's binding is resolved along the
-    // ancestor chain at launch and is never copied onto a new card.
     expect(payload.mode).toBe('minimal')
     expect(payload.permission).toBe('read-only')
     expect(payload.model).toBe('alpha/fast')
@@ -190,7 +164,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
 
   it('user duplicating a card sees the source pins kept and the defaults fill only what it left unset', async () => {
     // Given a source card that pinned its own permission and model/level pair
-    // but no agent preset, beside a board that defaults a different model
     const source = {
       id: 'source',
       title: 'Source',
@@ -207,8 +180,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
     const payload = await submit(container, createTaskConfirmed)
 
     // Then the copy keeps every pin the source had, the default preset fills
-    // the one field the source left unset, and the default level stays inert:
-    // it is bound to the default model, which this card is not on.
     expect(payload.mode).toBe('ptc')
     expect(payload.permission).toBe('workspace-write')
     expect(payload.model).toBe('alpha/fast')
@@ -226,8 +197,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
     const payload = await submit(container, createTaskConfirmed)
 
     // Then the cleared target is absent from the create rather than sent empty,
-    // so the new card really pins nothing there and inherits again at run time,
-    // while the targets left alone keep their prefilled values.
     expect(Object.hasOwn(payload, 'mode')).toBe(false)
     expect(payload.permission).toBe('workspace-write')
     expect(payload.model).toBe('alpha/fast')
@@ -244,7 +213,6 @@ describe('create-task dialog prefills from the new-card defaults', () => {
     const payload = await submit(container, createTaskConfirmed)
 
     // Then the level is gone with the model it belonged to and the create
-    // carries only the route the user picked.
     expect(executionSelect(container, t('exec.reasoning')).value).toBe('')
     expect(payload.model).toBe('beta/plain')
     expect(Object.hasOwn(payload, 'reasoningEffort')).toBe(false)

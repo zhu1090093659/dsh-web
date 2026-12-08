@@ -1,26 +1,12 @@
-/**
- * The published summary this extension's browser half renders.
- *
- * The Host publishes one opaque payload per extension; the board forwards it
- * verbatim in the snapshot and this module is the only place that interprets it.
- * It is a store rather than a hook so the seats (which receive only their owner
- * props) can read one live value and re-render when the board pushes a new one.
- *
- * @module dsh-task-board-team/client/team/summary
- */
+/** A store lets seats that receive only owner props read one live summary and re-render on updates. */
 import { useSyncExternalStore } from 'react'
 import type { TeamExtensionSummary } from '../../host/service.ts'
 
-/** The value the seats read. */
 const EMPTY: TeamExtensionSummary | undefined = undefined
 
 let current: TeamExtensionSummary | undefined = EMPTY
 const listeners = new Set<() => void>()
 
-/**
- * Take the summaries the board snapshot carries.
- * @param extensions - the snapshot's published extension summaries.
- */
 export function acceptPublishedSummaries(extensions: Readonly<Record<string, unknown>> | undefined): void {
   const entry = extensions?.['task-board-team']
   const next = readSummary(entry)
@@ -29,26 +15,16 @@ export function acceptPublishedSummaries(extensions: Readonly<Record<string, unk
   for (const listener of [...listeners]) listener()
 }
 
-/** Drop the published summary: a hidden provider must not look like live state. */
 export function clearSummary(): void {
   if (current === undefined) return
   current = undefined
   for (const listener of [...listeners]) listener()
 }
 
-/**
- * Read the live summary.
- * @returns the summary, or undefined before the Host published one.
- */
 export function getSummary(): TeamExtensionSummary | undefined {
   return current
 }
 
-/**
- * Read one card's collaboration view.
- * @param taskId - the board card id.
- * @returns the view, or undefined when this card mirrors no issue.
- */
 export function cardViewOf(taskId: string): TeamExtensionSummary['cards'][string] | undefined {
   return current?.cards[taskId]
 }
@@ -58,23 +34,11 @@ function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener) }
 }
 
-/**
- * Subscribe one component to the live summary.
- * @returns the current summary and a re-render on every change.
- */
 export function useTeamSummary(): TeamExtensionSummary | undefined {
   return useSyncExternalStore(subscribe, getSummary, getSummary)
 }
 
-/**
- * Validate one published payload into the summary shape.
- *
- * A payload from another revision of this extension is read for the fields it
- * does carry and never trusted for the ones it does not, so a version skew
- * degrades one section instead of throwing inside the board's render.
- * @param raw - the opaque payload the board forwarded.
- * @returns the summary, or undefined when it carries no usable shape.
- */
+/** Read fields this revision understands and ignore unknown sections so version skew cannot break rendering. */
 export function readSummary(raw: unknown): TeamExtensionSummary | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const value = raw as Partial<TeamExtensionSummary>
@@ -124,11 +88,6 @@ export function readSummary(raw: unknown): TeamExtensionSummary | undefined {
   }
 }
 
-/**
- * Read the configuration half of one published payload.
- * @param raw - the opaque member.
- * @returns the fields this build understands, or undefined when there are none.
- */
 function readConfigurationField(raw: unknown): TeamExtensionSummary['configuration'] | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const value = raw as Record<string, unknown>

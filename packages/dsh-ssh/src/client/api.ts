@@ -1,7 +1,7 @@
-/**
- * Browser-side API client for the /api/dsh-ssh route family. The only data
- * access path the panel components use — plain fetch/WebSocket, same origin.
- */
+
+
+
+
 
 import {
   SSH_API,
@@ -22,7 +22,7 @@ import {
 } from '../protocol.ts'
 import { tt } from './panel/helpers.ts'
 
-/** Minimal File System Access API surface (not in all lib.dom versions). */
+/** File System Access API surface absent from some lib.dom versions. */
 interface WindowWithFileSystemAccess {
   showSaveFilePicker?: (options: { suggestedName?: string }) => Promise<{
     createWritable: () => Promise<{
@@ -33,7 +33,7 @@ interface WindowWithFileSystemAccess {
   }>
 }
 
-/** Error carrying the route's JSON error message. */
+
 export class SshApiError extends Error {
   constructor(message: string) {
     super(message)
@@ -41,7 +41,7 @@ export class SshApiError extends Error {
   }
 }
 
-/** Extract the `.error` message from a JSON error body; undefined when absent. */
+
 function extractError(text: string): string | undefined {
   if (text === '') return undefined
   try {
@@ -52,7 +52,7 @@ function extractError(text: string): string | undefined {
   }
 }
 
-/** Parse a JSON response or throw an SshApiError. */
+
 async function readJson<T>(response: Response): Promise<T> {
   let body: unknown
   try {
@@ -72,7 +72,7 @@ async function readJson<T>(response: Response): Promise<T> {
   return body as T
 }
 
-/** Query-string helper. */
+
 function query(params: Record<string, string | number | undefined>): string {
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -82,43 +82,19 @@ function query(params: Record<string, string | number | undefined>): string {
   return text === '' ? '' : '?' + text
 }
 
-/** The location facts a terminal socket URL is built from. */
+
 interface PageLocation {
-  /** Page scheme with its colon (for example `https:` or `dsh-app:`). */
+
   protocol: string
-  /** Page authority, empty for a scheme that carries none. */
+
   host: string
 }
 
 /**
- * The WebSocket URL the terminal route is reached at, or undefined when this
- * page cannot carry one.
- *
- * A web page resolves the socket against its own origin, exactly as before.
- *
- * A page delivered by an application on this machine (the official DSH Desktop
- * shell serves its Web GUI from `dsh-app://app/`) cannot carry a socket on its
- * own scheme: the protocol handler forwards HTTP to the local Host but has no
- * upgrade to forward. That is exactly the case the official transport hook
- * covers - the shell publishes `__DSH_TRANSPORT__.streamBaseUrl`, the loopback
- * authority of the Host it owns and already forwards every other request to
- * (issue #1744). The socket is therefore dialed there instead, with the `ws`/
- * `wss` scheme derived from that base, which is what the shell's
- * `onBeforeSendHeaders` hook expects to see before it attaches its
- * authority-bound credential.
- *
- * The base is used only on an application-delivered page. A web page that
- * somehow carries the hook (the remote channel grants `ownsHost` to a paired
- * LAN page, and that page is fenced behind a pairing channel) keeps resolving
- * against its own origin, so this cannot reroute gated traffic onto a host the
- * page is not entitled to reach. A blank authority is treated the same as an
- * application scheme with no base: there is nothing to dial, and the caller
- * gets the actionable reason instead of a socket that can only fail.
- *
- * @param location - the page location to read.
- * @param search - the query string carrying `alias` or `session`.
- * @param streamBaseUrl - `__DSH_TRANSPORT__.streamBaseUrl`, when the shell published one.
- * @returns the absolute `ws:`/`wss:` URL, or undefined when the page cannot carry one.
+ * Resolve the socket against the page origin, except on an application-delivered
+ * page where only the shell-owned Host can carry the WebSocket upgrade. A
+ * network page never uses a published base, so paired remote traffic stays on
+ * its gated origin.
  */
 export function terminalSocketUrl(
   location: PageLocation,
@@ -129,22 +105,16 @@ export function terminalSocketUrl(
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
     return scheme + '://' + location.host + SSH_API.terminal + search
   }
-  // Application-delivered page: the shell-owned Host authority is the only
-  // origin the socket can reach. An unparsable or non-network base is ignored
-  // rather than guessed at, so the caller reports the actionable reason.
+
+
+
   const base = hostAuthorityOf(streamBaseUrl)
   if (base === undefined) return undefined
   const scheme = base.protocol === 'https:' ? 'wss' : 'ws'
   return scheme + '://' + base.authority + SSH_API.terminal + search
 }
 
-/**
- * The authority and scheme of a shell-owned Host base, or undefined when the
- * value is absent, unparsable, or not a network origin this Host can serve
- * (an application scheme could only resolve back to the page that has no
- * socket transport in the first place).
- * @param base - the raw `streamBaseUrl` as published by the transport hook.
- */
+/** Accept only an http(s) origin without userinfo; other schemes cannot carry the socket. */
 function hostAuthorityOf(base: string | undefined): { protocol: string; authority: string } | undefined {
   if (base === undefined || base === '') return undefined
   let url: URL
@@ -154,19 +124,13 @@ function hostAuthorityOf(base: string | undefined): { protocol: string; authorit
     return undefined
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
-  // A base carrying userinfo or credentials would put them on the wire.
+  // Reject userinfo so credentials never reach the socket URL.
   if (url.username !== '' || url.password !== '') return undefined
   if (url.host === '') return undefined
   return { protocol: url.protocol, authority: url.host }
 }
 
-/**
- * The shell-owned Host authority the page is told to reach, read from the
- * official transport hook. The global is written by the shell before any boot
- * entry runs, so it is absent on every page it does not own.
- * @param globals - the global object to read (defaults to the real one).
- * @returns the published base URL, or undefined when the page carries none.
- */
+/** Read the shell-owned Host base published before boot entries run. */
 function transportStreamBaseUrl(
   globals: { __DSH_TRANSPORT__?: { streamBaseUrl?: unknown } } = globalThis as never,
 ): string | undefined {
@@ -174,11 +138,7 @@ function transportStreamBaseUrl(
   return typeof published === 'string' ? published : undefined
 }
 
-/**
- * Schemes a network page can be delivered with. Every other scheme belongs to
- * an application on this machine, which is the same classification the remote
- * channel and the update seat use (`isWebPageProtocol` / `isApplicationDeliveredPage`).
- */
+/** Network-page schemes; every other scheme is application-delivered. */
 const WEB_PAGE_PROTOCOLS: ReadonlySet<string> = new Set([
   'http:',
   'https:',
@@ -188,11 +148,11 @@ const WEB_PAGE_PROTOCOLS: ReadonlySet<string> = new Set([
   'filesystem:',
 ])
 
-/**
- * A terminal connection that never opened: it reports one failure once the
- * view has attached its `onExit`, so the tab shows why instead of sitting on a
- * spinner, and every later frame is a no-op.
- */
+
+
+
+
+
 function failedTerminal(reason: string): TerminalConnection {
   const connection: TerminalConnection = {
     onReady: undefined,
@@ -205,42 +165,36 @@ function failedTerminal(reason: string): TerminalConnection {
     detach: () => undefined,
     close: () => undefined,
   }
-  // The view binds onExit after the open() call returns, so the failure is
-  // delivered on the next microtask - never synchronously, which would race
-  // the handler the caller is about to assign.
+  // Deliver failure on a microtask because the view binds onExit only after open() returns.
   queueMicrotask(() => { connection.onExit?.(null, reason) })
   return connection
 }
 
-/** One open terminal connection (WebSocket JSON frames). */
+
 export interface TerminalConnection {
-  /** Fired on the ready frame (shell is up); carries the host session id and alias. */
+
   onReady: ((sessionId: string, alias: string) => void) | undefined
-  /** Fired on every output frame. */
+
   onOutput: ((data: string) => void) | undefined
-  /** Fired on the exit frame (or transport error). */
+
   onExit: ((code: number | null, error?: string) => void) | undefined
-  /** Fired when the server requests keyboard-interactive 2FA. */
+
   onAuthPrompt: ((name: string, instructions: string, prompts: Array<{ prompt: string; echo: boolean }>) => void) | undefined
-  /** Send raw input to the remote shell. */
+
   send(data: string): void
-  /** Resize the remote PTY. */
+
   resize(cols: number, rows: number): void
-  /** Send interactive 2FA response codes to the remote server. */
+
   sendAuthResponse(responses: string[]): void
-  /**
-   * Leave the socket while the host keeps the remote shell alive, so a later
-   * {@link SshApi.attachTerminal} picks the session up where it left off.
-   * This is what a view does on unmount; it is not a disconnect.
-   */
+  /** Detach the socket while the Host keeps the shell alive for a later attach. */
   detach(): void
-  /** Close the socket and end the remote session. */
+  /** Close the socket and end the Host session. */
   close(): void
 }
 
-/** The browser half's only data entry point. */
+
 export class SshApi {
-  // -------------------------------------------------------------- hosts
+
   async listHosts(queryText?: string): Promise<SshPanelHostSummary[]> {
     const response = await fetch(SSH_API.hosts + query({ query: queryText }))
     const body = await readJson<{ hosts: SshPanelHostSummary[] }>(response)
@@ -272,7 +226,7 @@ export class SshApi {
     await readJson<{ ok: boolean }>(response)
   }
 
-  // -------------------------------------------------------------- managed keys
+
   async listKeys(): Promise<SshKeySummary[]> {
     const response = await fetch(SSH_API.keys)
     const body = await readJson<{ keys: SshKeySummary[] }>(response)
@@ -310,7 +264,7 @@ export class SshApi {
     return body.result
   }
 
-  // ---------------------------------------------------------------- ops
+
   async testHost(alias: string): Promise<TestResult> {
     const response = await fetch(SSH_API.test, {
       method: 'POST',
@@ -348,14 +302,14 @@ export class SshApi {
     return body.results
   }
 
-  // ----------------------------------------------------------------- ls
+
   async ls(alias: string, path: string): Promise<RemoteDirEntry[]> {
     const response = await fetch(SSH_API.ls + query({ alias, path }))
     const body = await readJson<{ entries: RemoteDirEntry[] }>(response)
     return body.entries
   }
 
-  // ------------------------------------------------------------- tunnel
+
   async listTunnels(): Promise<TunnelInfo[]> {
     const response = await fetch(SSH_API.tunnel, {
       method: 'POST',
@@ -396,11 +350,8 @@ export class SshApi {
     return body.stopped
   }
 
-  // ------------------------------------------------------------ transfer
-  /**
-   * Upload one file (raw bytes) to a remote path. Progress arrives through
-   * the NDJSON response stream; resolves when the result frame lands.
-   */
+
+  /** Upload raw bytes; progress arrives as NDJSON and the promise settles on the result frame. */
   async uploadFile(
     file: File,
     alias: string,
@@ -466,11 +417,7 @@ export class SshApi {
     return { transferredBytes }
   }
 
-  /**
-   * Download a remote file with client-side progress. Streams straight to
-   * disk when the File System Access API is available (no full-file RAM
-   * copy); otherwise falls back to an in-memory Blob.
-   */
+  /** Stream to disk when the File System Access API is available; otherwise return a Blob. */
   async downloadFile(
     alias: string,
     remotePath: string,
@@ -562,49 +509,29 @@ export class SshApi {
     }
   }
 
-  // ------------------------------------------------------------ terminal
-  /**
-   * Open a new host terminal session for the alias.
-   * @param alias - the configured host alias.
-   * @param cols - initial PTY width.
-   * @param rows - initial PTY height.
-   * @returns the live connection; its ready callback carries the session id
-   *   {@link attachTerminal} uses after a view detach.
-   */
+
+
+
+
+
+
+
+
+
   openTerminal(alias: string, cols: number, rows: number): TerminalConnection {
     return this.terminalSocket(query({ alias, cols, rows }))
   }
 
-  /**
-   * Reattach to a host-side session that outlived its view (a panel switch, a
-   * page navigation). The host replays its scrollback before the ready frame.
-   * @param sessionId - the id the previous connection reported on ready.
-   * @param cols - the view's current width.
-   * @param rows - the view's current height.
-   */
+  /** Reattach to a surviving Host session; the Host replays scrollback before ready. */
   attachTerminal(sessionId: string, cols: number, rows: number): TerminalConnection {
     return this.terminalSocket(query({ session: sessionId, cols, rows }))
   }
 
   /**
-   * End a host session this view is not attached to (closing a background
-   * tab). The session has no other handle from the browser: giving it a
-   * dedicated HTTP route would widen the host's surface for one frame, so this
-   * opens one short-lived attach instead and sends the close frame as soon as
-   * the socket is open.
-   *
-   * The answer is "is this session no longer running", which has three
-   * truthful answers and one lie to avoid:
-   *   - the frame went out on an open socket: the host ends the session;
-   *   - the host answered with an exit frame: an unknown id is reported as
-   *     `terminal session expired` and an ended shell also exits, and in both
-   *     cases nothing is running, so the tab really is closed;
-   *   - the socket errored, closed before opening, or never settled inside
-   *     `timeoutMs`: delivery is unproven, so the session may still be alive and
-   *     the caller must keep the tab instead of claiming it closed.
-   * @param sessionId - the session id the host reported on its ready frame.
-   * @param timeoutMs - bounded wait for the delivery signal (default 5000).
-   * @returns true when the session is known to be gone.
+   * End an unattached Host session through one short-lived attach. Return true only
+   * when an open socket carried the close frame or the Host reported the session
+   * gone; an error, early close, or timeout leaves delivery unproven and returns
+   * false so the caller keeps the tab.
    */
   closeTerminalSession(sessionId: string, timeoutMs = 5000): Promise<boolean> {
     const target = terminalSocketUrl(
@@ -648,7 +575,7 @@ export class SshApi {
         } catch {
           return
         }
-        // Exit (expired id or an ended shell) means there is nothing left to end.
+
         if (frame.type === 'exit') finish(true)
       }
       socket.onerror = () => { finish(false) }
@@ -656,13 +583,11 @@ export class SshApi {
     })
   }
 
-  /** One terminal socket over either an alias (open) or a session id (attach). */
+
   private terminalSocket(search: string): TerminalConnection {
     const target = terminalSocketUrl(window.location, search, transportStreamBaseUrl())
     if (target === undefined) {
-      // This page has no WebSocket transport at all: an application-delivered
-      // page whose shell published no Host authority to dial. Say so plainly
-      // instead of opening a socket that can only report "connection error".
+      // Report the missing transport instead of opening a socket that can only fail.
       return failedTerminal(tt('terminal.noWebSocket'))
     }
     let socket: WebSocket
@@ -671,8 +596,7 @@ export class SshApi {
     } catch (error) {
       return failedTerminal(error instanceof Error ? error.message : String(error))
     }
-    // A deliberate detach/close must not surface as a transport error: the
-    // view tears down silently, and only an UNEXPECTED close reports exit.
+    // Deliberate detach and close stay silent; only an unexpected close reports exit.
     let leaving = false
     let exited = false
     const notifyExit = (code: number | null, error?: string): void => {

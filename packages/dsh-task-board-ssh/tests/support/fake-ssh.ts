@@ -1,14 +1,5 @@
 /**
- * Two fakes for the `dshSsh` face: one that answers the launcher's own grammar,
- * and one that really runs it.
- *
- * The face is a contract — `exec` hands a command line to a remote shell and
- * returns what it printed — so a fake can honour it two ways. {@link createScriptedSsh}
- * models the launcher's state machine in memory, which is what makes queueing,
- * reconciliation and cancellation deterministic. {@link createLocalSsh} hands the
- * command to this machine's own `sh` inside a scratch directory, so the shipped
- * POSIX launcher really runs, detaches and writes its files — which is the only
- * way to prove that a replayed `start` leaves one process behind.
+ * The scripted fake models launcher state; the local fake runs the shipped POSIX launcher through sh.
  */
 import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync } from 'node:fs'
@@ -16,7 +7,6 @@ import { dirname } from 'node:path'
 import type { DshSshExecResult, DshSshHost, DshSshService } from '../../src/core/contract.ts'
 import { NOW } from './board.ts'
 
-/** One command a fake received, and the launcher verb it addressed. */
 export interface RemoteCall {
   alias: string
   command: string
@@ -24,7 +14,6 @@ export interface RemoteCall {
   runId?: string
 }
 
-/** A host entry this deployment serves. */
 export function fakeHost(overrides: Partial<DshSshHost> = {}): DshSshHost {
   return {
     alias: 'build-box',
@@ -43,8 +32,7 @@ export function fakeHost(overrides: Partial<DshSshHost> = {}): DshSshHost {
 }
 
 /**
- * A host entry carrying the fields a host store really holds and the service
- * face never publishes. A tool result must not contain any of them.
+ * Host-store fields the service face must never publish or return to a tool.
  */
 export function hostWithSecrets(): DshSshHost {
   return {
@@ -56,24 +44,19 @@ export function hostWithSecrets(): DshSshHost {
   } as DshSshHost
 }
 
-/** A successful remote command. */
 function ok(stdout: string): DshSshExecResult {
   return { success: true, exitCode: 0, timedOut: false, stdout, stderr: '', durationMs: 1 }
 }
 
-/** Byte length of a text, the way the launcher's `wc -c` measures it. */
+/**
+ * Byte length as the launcher's `wc -c` measures it.
+ */
 function byteLength(text: string): number {
   return new TextEncoder().encode(text).length
 }
 
-/** The launcher verb one composed command addresses. */
 const VERB_RE = /runner-[0-9a-f]{8}\.sh' '(start|status|tail|stderr|cancel)' '([^']+)'(?: '(\d+)')?(?: '(\d+)')?/
 
-/**
- * Read the verb out of a command the engine composed.
- * @param command - the shell command line.
- * @returns the verb, the run id and, for `tail`/`stderr`, the offset and limit.
- */
 export function launcherCall(command: string): { verb: 'start' | 'status' | 'tail' | 'stderr' | 'cancel'; runId: string; offset?: number; limit?: number } | undefined {
   const match = VERB_RE.exec(command)
   if (match === null) return undefined
@@ -90,63 +73,39 @@ export function launcherCall(command: string): { verb: 'start' | 'status' | 'tai
   }
 }
 
-/** One run as the scripted host remembers it. */
 export interface ScriptedRunState {
-  /** What the launcher reports for it. */
   phase: 'running' | 'exited' | 'cancelled' | 'lost'
-  /** Exit code it recorded. */
   exitCode: number
-  /** Contents of its `stdout.log`. */
   output: string
-  /** Contents of its `stderr.log`. */
   stderr?: string
-  /** Agent processes this run really spawned. */
   processes: number
-  /** `start` verbs the caller sent for it. */
   startCommands: number
-  /** `cancel` verbs the caller sent for it. */
   cancelCommands: number
-  /** Whether its remote directory was removed. */
   removed: boolean
 }
 
-/** The in-memory host. */
 export interface ScriptedSsh {
-  /** The face the engine drives. */
   service: DshSshService
-  /** Hosts this deployment serves. */
   hosts: DshSshHost[]
-  /** Every command the engine sent, in order. */
   calls: RemoteCall[]
-  /** Run state, keyed by run id. */
   runs: Map<string, ScriptedRunState>
-  /** Let one run report its verdict. */
   finish(runId: string, options?: { exitCode?: number; output?: string; stderr?: string }): void
-  /** Commands the engine sent that addressed one verb. */
   commands(verb: 'start' | 'status' | 'tail' | 'stderr' | 'cancel'): string[]
 }
 
-/** How the in-memory host behaves. */
 export interface ScriptedSshOptions {
-  /** Remote home directory every path is resolved from. */
   home?: string
-  /** Hosts to serve; one build host by default. */
   hosts?: DshSshHost[]
   /**
-   * Whether the pool replays every command once, the way a reconnect can. A
-   * replayed `start` must leave one process behind, exactly as the shipped
-   * script does.
+   * Replays every command once; a replayed start must still leave one process.
    */
   replay?: boolean
-  /** Optional stdout byte cap mimicking `dsh-ssh`'s 2 MiB `maxOutputBytes`. */
+  /**
+   * Mimics dsh-ssh's 2 MiB stdout cap.
+   */
   maxOutputBytes?: number
 }
 
-/**
- * Build the in-memory host.
- * @param options - home directory, hosts and replay behaviour.
- * @returns the fake.
- */
 export function createScriptedSsh(options: ScriptedSshOptions = {}): ScriptedSsh {
   const home = options.home ?? '/home/runner'
   const hosts = options.hosts ?? [fakeHost()]
@@ -190,8 +149,7 @@ export function createScriptedSsh(options: ScriptedSshOptions = {}): ScriptedSsh
     switch (call.verb) {
       case 'start': {
         run.startCommands += 1
-        // A run that already recorded its exit keeps it; one that has a live
-        // process is answered for, exactly as the shipped script does.
+        // A recorded exit stays authoritative; only a live process is still answered for.
         if (run.phase === 'exited' || run.phase === 'cancelled') return ok(statusLine(run))
         if (run.processes > 0) return ok('state=running pid=4242 bytes=' + String(byteLength(run.output)) + ' started=0\n')
         run.phase = 'running'
@@ -234,8 +192,7 @@ export function createScriptedSsh(options: ScriptedSshOptions = {}): ScriptedSsh
       const call = launcherCall(command)
       calls.push({ alias, command, ...(call === undefined ? {} : { verb: call.verb, runId: call.runId }) })
       if (command === 'printf %s "$HOME"') return ok(home)
-      // A directory probe answers "no": nothing exists on a host the run has
-      // never touched, which is how a strategy recognises a first run.
+      // An untouched host has no run directory, which marks a first workspace run.
       if (command.startsWith('test ')) {
         return { success: false, exitCode: 1, timedOut: false, stdout: '', stderr: '', durationMs: 1 }
       }
@@ -279,34 +236,19 @@ export function createScriptedSsh(options: ScriptedSshOptions = {}): ScriptedSsh
   }
 }
 
-/** The host that really runs the launcher through this machine's `sh`. */
 export interface LocalSsh {
-  /** The face the engine drives. */
   service: DshSshService
-  /** Directory standing in for the remote home. */
   home: string
-  /** Hosts this deployment serves. */
   hosts: DshSshHost[]
-  /** Every command the engine sent, in order. */
   calls: RemoteCall[]
-  /** Run one command exactly as the engine would (a pool replay does this). */
   run(command: string): Promise<DshSshExecResult>
 }
 
-/** How the local host behaves. */
 export interface LocalSshOptions {
-  /** Absolute directory standing in for the remote home. */
   home: string
-  /** Hosts to serve; one build host by default. */
   hosts?: DshSshHost[]
 }
 
-/**
- * Run one command through this machine's shell, inside the stand-in home.
- * @param home - the directory `$HOME` resolves to.
- * @param command - the command line.
- * @returns the finished command.
- */
 function runLocal(home: string, command: string): Promise<DshSshExecResult> {
   return new Promise(resolve => {
     const started = Date.now()
@@ -328,11 +270,6 @@ function runLocal(home: string, command: string): Promise<DshSshExecResult> {
   })
 }
 
-/**
- * Build the host that really executes commands on this machine.
- * @param options - the stand-in home directory and the hosts to serve.
- * @returns the fake.
- */
 export function createLocalSsh(options: LocalSshOptions): LocalSsh {
   const hosts = options.hosts ?? [fakeHost()]
   const calls: RemoteCall[] = []

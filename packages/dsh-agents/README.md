@@ -137,7 +137,7 @@ POST /dsh-agents/api/describe
 
 ## Security model
 
-- The route fence refuses a cross-site marker, a non-loopback socket, and a request that carries no browser same-origin signal at all.
+- The route fence refuses a cross-site marker outright. A request is then admitted when the Host connection accepts it, or, without such an admission, when it carries the browser same-origin signal on a loopback socket.
 - Ids and timestamps are minted by the Host; a draft that carries an unknown field is refused rather than merged, so a caller cannot stamp its own row.
 - A member brief is user-authored text: it reaches that member's own run session through the system prompt, and the Lead session of a whole-squad run through the `team:squad` roster context, which is where the Lead's spawn prompt takes it from. No other session sees it.
 

@@ -1,10 +1,3 @@
-/**
- * Configuration, member bindings and the Host's connection cadence.
- *
- * The bindings come from the dsh-agents ledger, which this provider reads
- * read-only; the timing rules are the protocol's own (section 13: a heartbeat
- * every 15 s, and a reconnect backoff that is bounded rather than unbounded).
- */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +22,6 @@ afterEach(() => {
 
 let harness: Harness | undefined
 
-/** One scratch directory with an agents ledger in it. */
 function ledgerDirectory(document: unknown): string {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-team-agents-'))
   roots.push(dir)

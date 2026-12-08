@@ -1,12 +1,3 @@
-/**
- * The host setup operations: the one surface the settings card, the host routes
- * and the agent tools all write through.
- *
- * Every case drives the real operation against doubles for the two harness
- * seams it uses (the credential store and the settings document) and for the
- * GitHub API client, so what is asserted is the stored outcome a user would
- * find afterwards, not an internal call order.
- */
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { GitHubProxyMode } from '../src/core/setup.ts'
@@ -14,7 +5,6 @@ import type { GitHubRepoConfig } from '../src/core/types.ts'
 import { GitHubApiError, type GitHubApiClient } from '../src/host/client.ts'
 import { createGitHubSetup, GitHubSetupError, normalizeTokenInput } from '../src/host/setup.ts'
 
-/** Credential store double: a named map, with the calls it received recorded. */
 function credentialStore(seed: Record<string, string> = {}) {
   const values = new Map(Object.entries(seed))
   const calls: string[] = []
@@ -39,7 +29,6 @@ function credentialStore(seed: Record<string, string> = {}) {
   }
 }
 
-/** Settings surface double: one entry, recording every mutation it accepts. */
 function settingsSurface(ns: string, value: Record<string, unknown> = { repositories: [] }) {
   const writes: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
   return {
@@ -54,14 +43,12 @@ function settingsSurface(ns: string, value: Record<string, unknown> = { reposito
   }
 }
 
-/** A host context serving exactly the seams a case needs. */
 function hostContext(seams: { credentials?: unknown; settings?: unknown; webServer?: unknown }): Context {
   return {
     get: (name: string) => (seams as Record<string, unknown>)[name],
   } as unknown as Context
 }
 
-/** One issue row the connection test counts through. */
 function issue(number: number, labels: string[], assignees: string[] = []): Record<string, unknown> {
   return {
     number,
@@ -74,7 +61,6 @@ function issue(number: number, labels: string[], assignees: string[] = []): Reco
   }
 }
 
-/** One API client double answering the three calls a connection test makes. */
 function apiClient(answer: { login?: string; missing?: string[]; throwOnUser?: GitHubApiError; openIssues?: Array<Record<string, unknown>> }) {
   return {
     getAuthenticatedUser: async () => {
@@ -91,7 +77,6 @@ function apiClient(answer: { login?: string; missing?: string[]; throwOnUser?: G
   } as unknown as GitHubApiClient
 }
 
-/** Build one setup surface over the given seams. */
 function setupOf(options: {
   repositories?: GitHubRepoConfig[]
   credentials?: ReturnType<typeof credentialStore>
@@ -105,9 +90,7 @@ function setupOf(options: {
   const credentials = options.credentials ?? credentialStore()
   const settings = options.settings ?? settingsSurface('web-ui-task-board-github')
   const reloads = options.reloads ?? { count: 0 }
-  // The live config the Loader commits into: a write reaches the provider
-  // through that commit, so a case that wants to read the value back after a
-  // write sets it here, exactly as the Loader would.
+    // Model the Loader commit so read-after-write assertions observe live configuration.
   const live = { mode: options.proxyMode ?? 'auto' as GitHubProxyMode, url: options.proxyUrl ?? '' }
   const setup = createGitHubSetup({
     ctx: hostContext({ credentials: credentials.face, settings: settings.face }),
@@ -119,8 +102,7 @@ function setupOf(options: {
     env: {},
     proxyMode: () => live.mode,
     proxyUrl: () => live.url,
-    // Injected so the status assertions describe the resolver, not whichever
-    // proxy the machine running the suite happens to have configured.
+        // Inject system-proxy detection so assertions do not depend on the test machine.
     detectSystemProxy: () => options.detectedProxy,
   })
   return { setup, credentials, settings, reloads, live }
@@ -135,7 +117,6 @@ describe('GitHub setup proxy', () => {
     const status = await setup.status()
 
     // Then: the card can say which proxy a request would use and where it came
-    // from, which is the only way a user learns auto worked
     expect(status.proxy).toEqual({ mode: 'auto', url: '', effective: 'http://127.0.0.1:7890', source: 'system' })
   })
 
@@ -160,8 +141,6 @@ describe('GitHub setup proxy', () => {
     const status = await setup.setProxy({ mode: 'custom', url: '127.0.0.1:7890' })
 
     // Then: both fields are written against the revision that was read, the
-    // provider is reloaded so the next request uses it, and the status reports
-    // the URL the client will actually dial
     expect(settings.writes).toEqual([{
       ns: 'web-ui-task-board-github',
       ops: [
@@ -171,8 +150,6 @@ describe('GitHub setup proxy', () => {
       revision: 7,
     }])
     expect(reloads.count).toBe(1)
-    // The Loader commits the write into the live config; the next status read
-    // reports the URL the client will actually dial, scheme included
     live.mode = 'custom'
     live.url = '127.0.0.1:7890'
     expect((await setup.status()).proxy).toEqual({
@@ -194,7 +171,6 @@ describe('GitHub setup proxy', () => {
     live.url = 'socks5://127.0.0.1:1080'
 
     // Then: the value is stored as typed, yet nothing resolves to a dialable
-    // proxy, because this transport cannot speak SOCKS
     expect((await setup.status()).proxy).toEqual({ mode: 'custom', url: 'socks5://127.0.0.1:1080' })
   })
 
@@ -206,7 +182,6 @@ describe('GitHub setup proxy', () => {
     // When: a mode outside the union is sent
     const outcome = await setup.setProxy({ mode: 'proxy-by-magic' }).then(() => 'stored', (error: unknown) => error)
 
-    // Then: the write is refused as a bad request, and nothing was stored
     expect(outcome).toBeInstanceOf(GitHubSetupError)
     expect((outcome as GitHubSetupError).status).toBe(400)
     expect((outcome as GitHubSetupError).code).toBe('invalid-proxy')
@@ -236,7 +211,6 @@ describe('GitHub setup status', () => {
     const status = await setup.status()
 
     // Then the credential reads as unconfigured but writable, and the settings
-    // document reports that a write would be accepted
     expect(status.credential).toEqual({ configured: false, writable: true, envName: 'GITHUB_TOKEN' })
     expect(status.repositories).toEqual([])
     expect(status.running).toBe(true)
@@ -268,7 +242,6 @@ describe('GitHub credential writes', () => {
     const status = await setup.setCredential('ghp_pasted_token')
 
     // Then it landed in the store under the reference, the provider reloaded so
-    // the next request authenticates, and the status reports it configured
     expect(credentials.values.get('GITHUB_TOKEN')).toBe('ghp_pasted_token')
     expect(credentials.calls).toEqual(['set GITHUB_TOKEN'])
     expect(reloads.count).toBe(1)
@@ -322,7 +295,6 @@ describe('GitHub repository writes', () => {
 
   it('operator saving the assignee channel keeps it, so assigned issues still reach the board', async () => {
     // Given a writable settings document and a repository configured to also
-    // take the issues assigned to this host's own account
     const settings = settingsSurface('web-ui-task-board-github')
     const { setup } = setupOf({ settings })
 
@@ -330,7 +302,6 @@ describe('GitHub repository writes', () => {
     const stored = await setup.writeRepositories([{ owner: 'deepseek-ai', repository: 'dsh-web', assignee: '@me' }])
 
     // Then the sanitizer carries the field into the document instead of
-    // dropping it, which is what silently emptied the channel in production
     expect(stored).toEqual([{ owner: 'deepseek-ai', repository: 'dsh-web', assignee: '@me' }])
     expect(settings.writes).toEqual([{
       ns: 'web-ui-task-board-github',
@@ -394,7 +365,6 @@ describe('GitHub connection test', () => {
 
   it('operator testing a configured repository sees the account and how many issues the board would take', async () => {
     // Given a stored credential, one configured repository, and three open
-    // issues of which two carry the inclusion label
     const credentials = credentialStore({ GITHUB_TOKEN: 'ghp_stored' })
     const { setup } = setupOf({
       credentials,
@@ -409,7 +379,6 @@ describe('GitHub connection test', () => {
     const report = await setup.test()
 
     // Then it names the authenticated account and counts through the same
-    // inclusion rule the sync uses
     expect(report.ok).toBe(true)
     expect(report.login).toBe('zhu1090093659')
     expect(report.checks).toHaveLength(1)
@@ -433,7 +402,6 @@ describe('GitHub connection test', () => {
     const report = await setup.test()
 
     // Then the assigned issue and the labelled one are both counted, and the
-    // resolved login is reported instead of the `@me` placeholder
     expect(report.checks[0]).toMatchObject({ ok: true, openIssues: 2, assignee: 'zhu1090093659' })
     expect(report.checks[0]?.message).toContain('assignment to zhu1090093659')
   })

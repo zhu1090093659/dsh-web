@@ -1,7 +1,3 @@
-/**
- * Two scripted searches: sweep the services until the budget is gone, versus
- * ask for the ranked candidates and read only those.
- */
 export const strategies = {
   bad: {
     label: 'sweeps the services in order until the budget is spent',

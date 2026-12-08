@@ -1,18 +1,6 @@
-/**
- * Copy of the agents sub-plugin: a zh-first dictionary with an English
- * companion, registered into the shell's locale service and read through one
- * tiny lookup so plain-DOM callers (the sidebar row label) follow the active
- * language without a reload.
- *
- * The dictionaries stay dependency-free on purpose: the browser bundle may
- * not value-import an SDK package, and the registration below is the only
- * place that touches `ctx.locale`.
- */
 
-/** Locale namespace this plugin registers its dictionaries under. */
 export const AGENTS_LOCALE_NAMESPACE = 'dsh-agents'
 
-/** zh dictionary (key-set source of truth). */
 export const zh = {
   'entry.label': '智能体',
   'activity.title': '智能体小队',
@@ -163,10 +151,8 @@ export const zh = {
   'settings.saveFailed': '没有保存成功。',
 }
 
-/** The dictionary key union. */
 export type AgentsKey = keyof typeof zh
 
-/** en dictionary (full mirror of the zh key set). */
 export const en: Record<AgentsKey, string> = {
   'entry.label': 'Agents',
   'activity.title': 'Agent Squads',
@@ -317,28 +303,18 @@ export const en: Record<AgentsKey, string> = {
   'settings.saveFailed': 'Not saved.',
 }
 
-/** Active dictionary, picked by the document language at call time. */
 export function dictionary(): Record<AgentsKey, string> {
-  // Chinese keeps the Chinese table; every other UI language falls back to English.
   const lang = (typeof document !== 'undefined' && document.documentElement.lang !== '' ? document.documentElement.lang : 'zh').toLowerCase()
   return lang.startsWith('zh') ? zh : en
 }
 
-/**
- * SDK translate seat wired by the plugin entry once `ctx.locale` is bound.
- * While present it reads the ACTIVE locale at call time, so the sidebar row
- * (whose label the shell re-resolves on every locale change) follows the
- * Language setting; the document-language pick above stays the unwired
- * fallback for tests and for early module-scope callers.
- */
+/** Read the active locale at call time so shell labels follow language changes. */
 let runtimeT: ((key: AgentsKey, params?: Record<string, string>) => string) | undefined
 
-/** Wire the SDK translate seat; pass undefined to restore the document-language pick. */
 export function setRuntimeTranslate(seat: ((key: AgentsKey, params?: Record<string, string>) => string) | undefined): void {
   runtimeT = seat
 }
 
-/** Translate a key with optional {name} template params. */
 export function t(key: AgentsKey, params?: Record<string, string>): string {
   if (runtimeT !== undefined) return runtimeT(key, params)
   let text: string = dictionary()[key]
@@ -348,19 +324,12 @@ export function t(key: AgentsKey, params?: Record<string, string>): string {
   return text
 }
 
-/** The slice of the locale service this registration needs. */
 export interface LocaleRegistrar {
   register(namespace: string, dictionaries: { zh: Record<AgentsKey, string>; en: Record<AgentsKey, string> }): () => void
   bind(namespace: string): (key: AgentsKey, params?: Record<string, string>) => string
 }
 
-/**
- * Register both dictionaries and wire the runtime translate seat.
- * A deployment without the locale service keeps the document-language
- * fallback instead of failing the plugin's apply.
- * @param ctx - client context (service: locale, optional).
- * @returns disposer restoring the fallback.
- */
+/** A missing locale service keeps the document-language fallback. */
 export function registerAgentLocales(ctx: { locale?: LocaleRegistrar }): () => void {
   let locale: LocaleRegistrar | undefined
   try {

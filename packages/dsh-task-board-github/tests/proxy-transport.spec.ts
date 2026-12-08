@@ -9,18 +9,12 @@ import {
 } from '../src/host/client.ts'
 import { bypassesProxy, resolveProxyConfiguration, resolveProxyUrl } from '../src/host/proxy.ts'
 
-/** Servers started by a case, closed when it ends. */
 const open: http.Server[] = []
 
 afterEach(async () => {
   await Promise.all(open.splice(0).map(server => new Promise<void>(resolve => { server.close(() => { resolve() }) })))
 })
 
-/**
- * Start a server on a port the kernel picks.
- * @param handler - request handler.
- * @returns the base URL the server answers on.
- */
 async function listen(handler: http.RequestListener): Promise<string> {
   const server = http.createServer(handler)
   open.push(server)
@@ -80,7 +74,6 @@ describe('proxy resolution', () => {
 
     // When: those destinations and an unrelated one are resolved
     // Then: the named host, its subdomains and the dotted domain bypass, while
-    // the unrelated host keeps the proxy
     expect(resolveProxyUrl('https://example.com/x', env)).toBeUndefined()
     expect(resolveProxyUrl('https://api.example.com/x', env)).toBeUndefined()
     expect(resolveProxyUrl('https://ghe.internal/x', env)).toBeUndefined()
@@ -176,7 +169,6 @@ describe('proxied transport', () => {
     })
     const outcome = await client.getAuthenticatedUser().then(() => 'answered', (error: unknown) => error)
 
-    // Then: it asked for a tunnel to the API authority and reported the refusal
     expect(authorities[0]).toBe('api.github.com:443')
     expect(outcome).toBeInstanceOf(GitHubTransportError)
     expect((outcome as GitHubTransportError).message).toContain('502')
@@ -187,7 +179,6 @@ describe('proxied transport', () => {
 describe('configuration-driven transport', () => {
   it('operator who chose a custom proxy has the request reach the origin through it', async () => {
     // Given: an origin, a recording proxy, and the custom mode pinned to it
-    // while the environment names a dead one
     const seen: string[] = []
     const origin = await listen((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -214,7 +205,6 @@ describe('configuration-driven transport', () => {
     const user = await client.getAuthenticatedUser()
 
     // Then: the request travelled through the configured proxy, not the dead
-    // one the environment still names
     expect(user.login).toBe('octocat')
     expect(seen).toEqual([origin + '/user'])
     expect(client.proxyUrl).toBe(proxyTarget)
@@ -271,7 +261,6 @@ describe('transport retry', () => {
     const client = new GitHubApiClient({ token: 't', fetch: dead, useEnvironmentProxy: false })
     const outcome = await client.getAuthenticatedUser().then(() => 'answered', (error: unknown) => error)
 
-    // Then: the stored error names what failed instead of saying "fetch failed"
     expect(calls).toBe(2)
     expect(outcome).toBeInstanceOf(GitHubTransportError)
     expect((outcome as GitHubTransportError).endpoint).toBe('/user')
@@ -290,8 +279,6 @@ describe('transport retry', () => {
     const client = new GitHubApiClient({ token: 't', fetch: dead, useEnvironmentProxy: false })
     const outcome = await client.createComment('owner', 'repo', 1, 'body').then(() => 'posted', (error: unknown) => error)
 
-    // Then: it is attempted once, because the first attempt may have landed —
-    // repeating it would post the same comment twice
     expect(calls).toBe(1)
     expect(outcome).toBeInstanceOf(GitHubTransportError)
     expect((outcome as GitHubTransportError).message).toContain('fetch failed')
@@ -309,7 +296,6 @@ describe('transport retry', () => {
     const client = new GitHubApiClient({ token: 't', fetch: notFound, useEnvironmentProxy: false })
     const outcome = await client.getAuthenticatedUser().then(() => 'answered', (error: unknown) => error)
 
-    // Then: it refuses once, without asking the same question twice
     expect(calls).toBe(1)
     expect(outcome).toBeInstanceOf(GitHubApiError)
     expect((outcome as GitHubApiError).status).toBe(404)

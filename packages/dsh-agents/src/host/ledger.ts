@@ -1,19 +1,3 @@
-/**
- * The Host-authoritative dsh-agents ledger: one JSON document under the
- * plugin-owned directory, written by exactly one owner process.
- *
- * Three rules decide this file:
- * - Atomic writes only: an fsynced temporary file plus rename, so a crash
- *   leaves the previous document intact rather than a truncated one.
- * - One writer: an exclusive lock file records the owning pid; a live owner
- *   refuses the second mount instead of letting two processes interleave.
- * - Fail closed: an unreadable or corrupt document is reported and NEVER
- *   reset, quarantined or overwritten. A user's definitions are not this
- *   plugin's to discard, so every read raises and every write is refused while
- *   the bytes on disk stay exactly as they were found.
- *
- * @module @linxin666/dsh-agents/host/ledger
- */
 import { closeSync, chmodSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { AgentsError } from '../core/errors.ts'
@@ -32,16 +16,12 @@ import {
   type TeamDefinition,
 } from '../protocol.ts'
 
-/** Ledger file name inside the plugin directory. */
 export const AGENTS_LEDGER_FILE = 'ledger.json'
 
-/** Lock file name beside it. */
 export const AGENTS_LEDGER_LOCK_FILE = 'ledger.json.lock'
 
-/** How many runs the ledger keeps; the oldest are dropped on append. */
 export const RUN_HISTORY_LIMIT = 200
 
-/** The persisted document. `revision` increases with every committed write. */
 export interface AgentsLedgerDocument {
   schemaVersion: typeof DSH_AGENTS_SCHEMA_VERSION
   revision: number
@@ -49,19 +29,14 @@ export interface AgentsLedgerDocument {
   runs: RunRecord[]
 }
 
-/** What the browser panel reads. */
 export interface AgentsLedgerData {
   teams: TeamDefinition[]
   runs: RunRecord[]
 }
 
-/** Construction options; every field has a production default. */
 export interface AgentsLedgerOptions {
-  /** Plugin-owned directory; defaults to `$DSH_HOME/dsh-agents`. */
   dir?: string
-  /** Clock seam. */
   now?: () => number
-  /** Owner pid seam. */
   pid?: number
 }
 
@@ -81,24 +56,18 @@ function isTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-/** Whether a pid names a live process. */
 export function processIsAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    // EPERM means the process exists under another user; only ESRCH is a
-    // positive "no such process".
+    // EPERM means the process exists under another user; only ESRCH proves it is gone.
     return (error as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 
-/**
- * Validate one persisted member row. A row is accepted only exactly as this
- * build would write it: an unknown or malformed field makes the whole document
- * corrupt rather than letting a repaired row stand in for the user's data.
- */
+/** Accept only rows exactly as written; malformed data makes the document corrupt. */
 function readMemberRow(value: unknown, teamId: string): MemberDefinition | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const row = value as Record<string, unknown>
@@ -122,7 +91,6 @@ function readMemberRow(value: unknown, teamId: string): MemberDefinition | undef
   }
 }
 
-/** Validate one persisted team row and its member list. */
 function readTeamRow(value: unknown): TeamDefinition | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const row = value as Record<string, unknown>
@@ -152,12 +120,6 @@ function readTeamRow(value: unknown): TeamDefinition | undefined {
   }
 }
 
-/**
- * Validate one persisted run row. A member run carries the member it launched;
- * a squad run carries the goal its Lead session was given and no member at all,
- * so a squad run can never be mistaken for a member run in the browser's
- * member rows.
- */
 function readRunRow(value: unknown): RunRecord | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const row = value as Record<string, unknown>
@@ -219,19 +181,9 @@ function parseDocument(text: string): AgentsLedgerDocument {
   return { schemaVersion: DSH_AGENTS_SCHEMA_VERSION, revision: document.revision, teams, runs }
 }
 
-/**
- * The single-writer ledger.
- *
- * Construct through {@link AgentsLedger.open}: it acquires the owner lock and
- * loads the document, throwing {@link AgentsError} with `ledger-owned` or
- * `ledger-corrupt` rather than starting on top of someone else's data.
- */
 export class AgentsLedger {
-  /** Absolute path of the ledger document. */
   readonly file: string
-  /** Absolute path of the owner lock. */
   readonly lockFile: string
-  /** Pid that owns this ledger's lock. */
   readonly ownerPid: number
 
   private readonly now: () => number
@@ -249,13 +201,7 @@ export class AgentsLedger {
     this.document = document
   }
 
-  /**
-   * Open the ledger in `dir`, taking the single-owner lock first.
-   * @param options - directory, clock and pid seams.
-   * @returns the opened ledger.
-   * @throws AgentsError `ledger-owned` when a live process holds the lock, or
-   *   `ledger-corrupt` when the document cannot be read exactly as written.
-   */
+  /** Take the owner lock first; refuse a live owner or corrupt document. */
   static open(options: AgentsLedgerOptions = {}): AgentsLedger {
     const directory = options.dir ?? agentsHomeDirectory()
     const now = options.now ?? Date.now
@@ -266,40 +212,24 @@ export class AgentsLedger {
     const lockFd = acquireLock(lockFile, ownerPid, lockToken, now)
     try {
       const ledger = new AgentsLedger(directory, ownerPid, now, lockToken, lockFd, readDocument(join(directory, AGENTS_LEDGER_FILE)))
-      // A first mount materializes the document so the file, its permissions
-      // and the revision counter exist before anything is written.
+      // Materialize the document before the first write so permissions and revision exist.
       if (!existsSync(ledger.file)) ledger.commit()
       return ledger
     } catch (error) {
       closeLock(lockFd)
-      try { unlinkSync(lockFile) } catch { /* the lock is ours; a failed cleanup must not mask the load error */ }
+      try { unlinkSync(lockFile) } catch { /* Preserve the load error if lock cleanup also fails. */ }
       throw error
     }
   }
 
-  /** The current revision the document was written at. */
   get revision(): number {
     return this.document.revision
   }
 
-  /**
-   * Read the document. The returned value is a deep copy: a caller cannot
-   * mutate ledger state without going through {@link mutate}.
-   * @returns teams in stored order and runs newest first.
-   */
   snapshot(): AgentsLedgerData {
     return { teams: structuredClone(this.document.teams), runs: structuredClone(this.document.runs) }
   }
 
-  /**
-   * Apply one change and commit it atomically.
-   *
-   * The callback receives a deep copy, so a callback that throws — or a write
-   * that fails — leaves both the in-memory document and the file at their
-   * previous state. `revision` increases by exactly one per committed write.
-   * @param change - mutation of the draft document.
-   * @returns whatever the callback returns.
-   */
   mutate<T>(change: (document: AgentsLedgerDocument) => T): T {
     const draft = structuredClone(this.document)
     const result = change(draft)
@@ -309,7 +239,6 @@ export class AgentsLedger {
     return result
   }
 
-  /** Release the owner lock. Idempotent. */
   dispose(): void {
     if (this.lockFd === undefined) return
     closeLock(this.lockFd)
@@ -318,7 +247,7 @@ export class AgentsLedger {
       const owner = JSON.parse(readFileSync(this.lockFile, 'utf8')) as { token?: unknown }
       if (owner.token === this.lockToken) unlinkSync(this.lockFile)
     } catch {
-      // A vanished or re-owned lock file is not this instance's to delete.
+      // Never delete a lock that vanished or belongs to another owner.
     }
   }
 
@@ -326,10 +255,7 @@ export class AgentsLedger {
     this.commitDocument(this.document)
   }
 
-  /**
-   * Fsync + rename write of one document. The temporary file carries the owner
-   * pid so a leftover from a crashed process is identifiable.
-   */
+  /** Fsync a pid-tagged temporary file, then rename it over the document. */
   private commitDocument(document: AgentsLedgerDocument): void {
     mkdirSync(dirname(this.file), { recursive: true })
     const temporary = this.file + '.tmp-' + this.ownerPid
@@ -340,17 +266,17 @@ export class AgentsLedger {
       fsyncSync(fd)
       closeSync(fd)
       fd = undefined
-      try { chmodSync(temporary, 0o600) } catch { /* Windows ACLs own access */ }
+      try { chmodSync(temporary, 0o600) } catch { /* Windows ACLs, not mode bits, govern access. */ }
       renameSync(temporary, this.file)
       try {
         const directoryFd = openSync(dirname(this.file), 'r')
         try { fsyncSync(directoryFd) } finally { closeSync(directoryFd) }
       } catch {
-        // Windows does not permit fsync on a directory handle; rename stays atomic.
+        // Windows cannot fsync a directory handle; rename remains atomic.
       }
     } catch (error) {
       if (fd !== undefined) closeSync(fd)
-      try { unlinkSync(temporary) } catch { /* best-effort temporary cleanup */ }
+      try { unlinkSync(temporary) } catch { /* Cleanup is best-effort; preserve the write failure. */ }
       throw new AgentsError('ledger-write-failed', 'the dsh-agents ledger could not be written: ' + (error instanceof Error ? error.message : String(error)))
     }
   }
@@ -369,20 +295,17 @@ function readDocument(file: string): AgentsLedgerDocument {
 }
 
 function closeLock(fd: number): void {
-  try { closeSync(fd) } catch { /* the descriptor is gone either way */ }
+  try { closeSync(fd) } catch { }
 }
 
-/**
- * Take the exclusive owner lock, reclaiming one whose pid is dead.
- * @throws AgentsError `ledger-owned` when a live process holds it.
- */
+/** Reclaim only a dead owner lock; refuse a live owner. */
 function acquireLock(lockFile: string, pid: number, token: string, now: () => number): number {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const fd = openSync(lockFile, 'wx', 0o600)
       writeFileSync(fd, JSON.stringify({ pid, token, startedAt: now() }), { encoding: 'utf8' })
       fsyncSync(fd)
-      try { chmodSync(lockFile, 0o600) } catch { /* Windows ACLs own access */ }
+      try { chmodSync(lockFile, 0o600) } catch { /* Windows ACLs govern access. */ }
       return fd
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
@@ -394,14 +317,12 @@ function acquireLock(lockFile: string, pid: number, token: string, now: () => nu
         const owner = JSON.parse(readFileSync(lockFile, 'utf8')) as { pid?: unknown }
         if (typeof owner.pid === 'number') ownerPid = owner.pid
       } catch {
-        // An unreadable lock cannot admit anyone: it is either a crash mid-write
-        // or a foreign file in our directory. Either way this mount refuses.
+        // An unreadable lock cannot admit anyone, whether it is a crash remnant or a foreign file.
         throw new AgentsError('ledger-owned', 'the dsh-agents ledger lock is unreadable: ' + lockFile)
       }
       if (ownerPid !== undefined && processIsAlive(ownerPid)) {
         throw new AgentsError('ledger-owned', 'the dsh-agents ledger is already owned by process ' + ownerPid)
       }
-      // The recorded owner is gone: reclaim the leftover lock exactly once.
       try { unlinkSync(lockFile) } catch (unlinkError) {
         if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') {
           throw new AgentsError('ledger-write-failed', 'the stale dsh-agents ledger lock could not be removed: ' + (unlinkError instanceof Error ? unlinkError.message : String(unlinkError)))

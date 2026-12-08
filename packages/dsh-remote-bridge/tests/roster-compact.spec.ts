@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** One row of the gateway's roster answer, as the host writes it. */
 function summary(sessionId: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { sessionId, updatedAt: 5, running: false, blank: false, agentAvailable: true, ...extra }
 }
 
-/** The working directories a real host's roster repeats across its rows. */
 const WORKSPACES = [
   '/Users/zcl/code/iphone_remote_use_dsh',
   '/Users/zcl/code/.worktrees/dsh-web/netperf-frame-compression',
@@ -14,27 +12,18 @@ const WORKSPACES = [
   '/Users/zcl/code/dsh-trading',
 ]
 
-/** A timestamp inside the window a real roster spans: 2026-10-19, in milliseconds. */
 const NOW_MS = 1_792_342_000_000
 
 /**
- * A synthesized roster of 663 rows: the size measured on a real host on 2026-10-19.
- *
- * Every row carries what the host answers: an id, a working directory drawn from
- * a small set of real project paths, a millisecond timestamp, the running and
- * blank flags, and a fifth of them the lineage of a delegated child. No row
- * carries a `projections` block, so every title falls back to the
- * `session.titles` cache — which this connection never fills — and is the empty
- * string. Both sides of every measurement below carry the same titles, so the
- * saving it reports is a lower bound.
+ * The 663-row fixture mirrors a measured host roster; empty titles make every
+ * reported saving a lower bound.
  */
 function synthesizedRoster(): Record<string, unknown>[] {
   return Array.from({ length: 663 }, (_, index) => {
     const id = 's-' + index.toString(16).padStart(4, '0') + '-6f2a4c'
     const delegated = index % 5 === 0
     return summary(id, {
-      // Descending age that does not follow the roster's own order, so a cursor
-      // has to be derived from the answer rather than assumed from the listing.
+      // Ages deliberately disagree with listing order so cursors come from answers.
       updatedAt: NOW_MS - ((index * 37) % 663) * 61_000,
       running: index % 11 === 0,
       blank: index % 13 === 0,
@@ -44,7 +33,6 @@ function synthesizedRoster(): Record<string, unknown>[] {
   })
 }
 
-/** Every byte of one answer, as it crossed the wire. */
 function answerBytes(harness: ConnectionHarness, id: number): number {
   const text = harness.transport.sent.find(entry => {
     const frame = JSON.parse(entry) as { t?: string; id?: number }
@@ -54,7 +42,6 @@ function answerBytes(harness: ConnectionHarness, id: number): number {
   return Buffer.byteLength(text, 'utf8')
 }
 
-/** One listing's answer payload, as the client reads it. */
 interface RosterAnswer {
   readonly mode: string
   readonly token: string
@@ -63,12 +50,10 @@ interface RosterAnswer {
   readonly sessions: Record<string, unknown>[]
 }
 
-/** One listing's answer. */
 function rosterOf(harness: ConnectionHarness, id: number): RosterAnswer {
   return answerOf(harness, id).r as RosterAnswer
 }
 
-/** Greet the bridge with the capabilities a listing is served under. */
 async function greet(harness: ConnectionHarness, cap: readonly string[]): Promise<void> {
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...cap] }))
 }
@@ -83,7 +68,6 @@ describe('the compact roster over protocol v1', () => {
     await harness.connection.handleText(requestFrame(2, 'session.list'))
     await harness.connection.handleText(requestFrame(3, 'session.list', { cwd: true, maxRows: 1, after: 's-1' }))
     // Then the two answers are the same bytes and carry the whole roster: the
-    // parameters are not part of a protocol this client declared
     expect(answerBytes(harness, 3)).toBe(answerBytes(harness, 2))
     expect(rosterOf(harness, 3)).toEqual({
       mode: 'reset',
@@ -107,7 +91,6 @@ describe('the compact roster over protocol v1', () => {
     await plain.connection.handleText(requestFrame(2, 'session.list'))
     await declaring.connection.handleText(requestFrame(2, 'session.list'))
     // Then the capability alone changed nothing: same bytes, same rows, no
-    // compact marker and no cursor
     expect(answerBytes(declaring, 2)).toBe(answerBytes(plain, 2))
     expect(rosterOf(declaring, 2).compact).toBeUndefined()
     expect('nextAfter' in rosterOf(declaring, 2)).toBe(false)
@@ -115,7 +98,6 @@ describe('the compact roster over protocol v1', () => {
 
   it('operator listing a 663-row roster pays fewer bytes for a compact page and the same fields per row', async () => {
     // Given a host whose roster is the size measured on a real one, and a client
-    // that declared the compact capability
     const harness = makeConnection({ paired: true })
     harness.gateway.handler = async () => ({ items: synthesizedRoster() })
     await greet(harness, ['session.list.compact.v1'])
@@ -125,7 +107,6 @@ describe('the compact roster over protocol v1', () => {
     const whole = rosterOf(harness, 2)
     const compact = rosterOf(harness, 3)
     // Then every session is still there, with today's own field values, and the
-    // body is smaller by the absolute working directory on every row
     expect(compact.sessions).toHaveLength(663)
     expect(compact.mode).toBe('reset')
     expect(compact.token).toBe('')
@@ -144,19 +125,12 @@ describe('the compact roster over protocol v1', () => {
       expect(row.origin).toBe(original?.origin)
       expect('cwd' in row).toBe(false)
     }
-    // When it lists once more with nothing changed, and then asks for one screen
     await harness.connection.handleText(requestFrame(4, 'session.list', { cwd: false, maxRows: 663 }))
     await harness.connection.handleText(requestFrame(5, 'session.list', { cwd: false, maxRows: 100 }))
-    // Then the four measured bodies are, in bytes: the whole roster as today
-    // (100470), the whole roster compact on a first answer where every timestamp
-    // still has to cross (70143), the same listing repeated once the client holds
-    // those timestamps (52905), and one screenful of 100 rows (8024)
     expect(answerBytes(harness, 2)).toBe(100470)
     expect(answerBytes(harness, 3)).toBe(70143)
     expect(answerBytes(harness, 4)).toBe(52905)
     expect(answerBytes(harness, 5)).toBe(8024)
-    // The cursor of a page is that page's own last row, so the next request can
-    // continue from it without any second field
     const screen = rosterOf(harness, 5)
     expect(screen.nextAfter).toBe(screen.sessions[screen.sessions.length - 1]?.id)
   })
@@ -181,7 +155,6 @@ describe('the compact roster over protocol v1', () => {
       if (after === undefined) break
     }
     // Then the pages tile the roster: nothing repeated, nothing lost, and the
-    // walk is ordered most recent first
     expect(pages).toBe(7)
     expect(seen).toHaveLength(663)
     expect(new Set(seen).size).toBe(663)
@@ -210,15 +183,13 @@ describe('the compact roster over protocol v1', () => {
     await greet(harness, ['session.list.compact.v1'])
     await harness.connection.handleText(requestFrame(2, 'session.list', { maxRows: 10 }))
     // When it lists again with nothing changed, and then after one session moved
+    // When it lists again with nothing changed, and then after one session moved
     await harness.connection.handleText(requestFrame(3, 'session.list', { maxRows: 10 }))
     harness.gateway.handler = async () => ({ items: [summary('s-1', { updatedAt: 9 }), summary('s-2')] })
     await harness.connection.handleText(requestFrame(4, 'session.list', { maxRows: 10 }))
-    // Then the first answer carried every value, the second carried none, and
-    // the third carried only the value that moved
     expect(rosterOf(harness, 2).sessions.map(row => row.updatedAt)).toEqual([7, 5])
     expect(rosterOf(harness, 3).sessions.map(row => 'updatedAt' in row)).toEqual([false, false])
     expect(rosterOf(harness, 4).sessions.map(row => row.updatedAt)).toEqual([9, undefined])
-    // And the repeated listing is the shorter one
     expect(answerBytes(harness, 3)).toBeLessThan(answerBytes(harness, 2))
   })
 
@@ -230,8 +201,6 @@ describe('the compact roster over protocol v1', () => {
     // When it pages from an id this roster does not carry
     await harness.connection.handleText(requestFrame(2, 'session.list', { maxRows: 2, after: 's-gone' }))
     // Then it is answered from the top again, with the cursor it needs to continue.
-    // Every row carries the same timestamp here, so the page shows the id
-    // tiebreak the compact order falls back to.
     const page = rosterOf(harness, 2)
     expect(page.sessions.map(row => row.id)).toEqual(['s-1', 's-2'])
     expect(page.nextAfter).toBe('s-2')
@@ -243,11 +212,10 @@ describe('the compact roster over protocol v1', () => {
     harness.gateway.handler = async () => ({ items: [summary('s-1', { updatedAt: 7 })] })
     await greet(harness, ['session.list.compact.v1', 'delta.v1'])
     // When it lists, then lists again with the token it was given
+    // When it lists, then lists again with the token it was given
     await harness.connection.handleText(requestFrame(2, 'session.list'))
     const token = rosterOf(harness, 2).token
     await harness.connection.handleText(requestFrame(3, 'session.list', { since: token }))
-    // Then the compact capability did not hijack the increment: the second
-    // answer is a delta with no rows changed and no page cursor
     const answer = answerOf(harness, 3).r as { mode: string; changed: unknown[]; removed: string[]; compact?: boolean }
     expect(answer.mode).toBe('delta')
     expect(answer.changed).toEqual([])

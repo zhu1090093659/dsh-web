@@ -1,19 +1,11 @@
 /**
- * The Host's HTTP surface: the six routes of the frozen contract, served under
- * the root-absolute `/dsh-agents/api` prefix.
- *
- * Every route answers JSON in both directions. A refusal is a stable machine
- * code plus one bounded sentence; no stack trace, no ledger content, no session
- * text ever reaches the browser. The fence admits only this machine's own
- * browser: a cross-site marker is refused outright, the socket must be loopback,
- * and a browser same-origin signal (fetch metadata, an origin matching the Host,
- * or the Host's own browser-auth cookie) must be present.
- *
- * @module @linxin666/dsh-agents/host/routes
+ * Serves only the frozen routes behind a loopback and same-origin browser fence;
+ * refusals never expose stacks or ledger content.
  */
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { AgentsError, isAgentsError, statusForCode } from '../core/errors.ts'
+import { connectionAdmits, type HostConnectionReader } from './connection-trust.ts'
 import {
   DSH_AGENTS_API_PREFIX,
   gateMemberRequestBody,
@@ -27,7 +19,6 @@ import {
 } from '../protocol.ts'
 import type { AgentsHostService } from './service.ts'
 
-/** Byte cap for every request body this API accepts. */
 export const AGENTS_BODY_LIMIT = 64 * 1024
 
 const JSON_HEADERS: OutgoingHttpHeaders = {
@@ -35,13 +26,6 @@ const JSON_HEADERS: OutgoingHttpHeaders = {
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
 }
-
-/**
- * Harness browser-auth cookie prefix (dsh-client-connection): the signed cookie
- * the Host mints in exchange for its launch token, which only an application on
- * this machine can hold. Same constant, same reason, as the task board's fence.
- */
-const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
 
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, JSON_HEADERS)
@@ -52,44 +36,65 @@ function refuse(res: ServerResponse, status: number, code: AgentsErrorBody['code
   writeJson(res, status, { ok: false, code, error: message } satisfies AgentsErrorBody)
 }
 
-/** Whether the request came over a loopback socket. */
+const PROXY_HEADERS = ['x-forwarded-for', 'forwarded', 'cf-connecting-ip', 'x-real-ip', 'true-client-ip'] as const
+
+function isProxiedRequest(req: IncomingMessage): boolean {
+  return PROXY_HEADERS.some(name => req.headers[name] !== undefined)
+}
+
+function isLoopbackHostHeader(host: string | undefined): string | undefined {
+  if (typeof host !== 'string' || host === '') return undefined
+  if (/[\s/@?#\\]/.test(host)) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(`http://${host}`)
+  } catch {
+    return undefined
+  }
+  if (parsed.username !== '' || parsed.password !== '' || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
+    return undefined
+  }
+  const h = parsed.hostname
+  const loopback = h === 'localhost' || h === '::1' || h === '[::1]'
+    || (/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(h) && h.split('.').every(part => Number(part) <= 255))
+  return loopback ? parsed.host : undefined
+}
+
 export function isLoopbackAddress(address: string | undefined): boolean {
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+  if (typeof address !== 'string') return false
+  const lower = address.toLowerCase()
+  if (lower === '::1' || lower === '::ffff:127.0.0.1') return true
+  const ipv4 = lower.startsWith('::ffff:') ? lower.slice(7) : lower
+  return /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(ipv4) && ipv4.split('.').every(part => Number(part) <= 255)
 }
 
-function carriesBrowserAuthCookie(header: string | undefined): boolean {
-  if (header === undefined) return false
-  return header.split(';').some(segment => segment.trim().startsWith(BROWSER_AUTH_COOKIE_PREFIX))
-}
-
-/**
- * Whether the request carries a browser same-origin signal. This is a tripwire,
- * not the authority: the loopback socket check carries that.
- */
+/** The browser signal is a tripwire; the unproxied loopback socket and host checks are authoritative. */
 export function hasBrowserSameOriginMarker(req: IncomingMessage): boolean {
-  if (req.headers['sec-fetch-site'] === 'same-origin') return true
+  const canonicalHost = isLoopbackHostHeader(req.headers.host)
   const origin = req.headers.origin
-  const host = req.headers.host
-  if (typeof origin === 'string' && typeof host === 'string') {
+  if (typeof origin === 'string') {
+    if (canonicalHost === undefined) return false
     try {
-      return new URL(origin).host === host
+      return new URL(origin).host === canonicalHost
     } catch {
       return false
     }
   }
-  return carriesBrowserAuthCookie(req.headers.cookie)
+  return req.headers['sec-fetch-site'] === 'same-origin'
 }
 
-/**
- * The route fence: cross-site refused, non-loopback refused, and a
- * marker-less request refused.
- * @param req - the incoming request.
- * @returns whether the request may reach the squad API.
- */
 export function isTrustedAgentsRequest(req: IncomingMessage): boolean {
   if (req.headers['sec-fetch-site'] === 'cross-site') return false
+  if (isProxiedRequest(req)) return false
+  if (isLoopbackHostHeader(req.headers.host) === undefined) return false
   if (!hasBrowserSameOriginMarker(req)) return false
   return isLoopbackAddress(req.socket.remoteAddress)
+}
+
+export type AgentsTrust = (req: IncomingMessage) => boolean
+
+export function createAgentsTrust(connection: HostConnectionReader): AgentsTrust {
+  return req => isTrustedAgentsRequest(req) || connectionAdmits(connection(), req)
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
@@ -108,32 +113,25 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-/**
- * Serve one refusal for anything a handler threw.
- * @param res - the response to write.
- * @param error - the caught value.
- */
+class AlreadyRespondedError extends Error {}
+
 export function replyFailure(res: ServerResponse, error: unknown): void {
+  if (error instanceof AlreadyRespondedError || res.writableEnded || res.headersSent) return
   if (isAgentsError(error)) return refuse(res, statusForCode(error.code), error.code, error.message)
   refuse(res, 500, 'internal-error', 'the dsh-agents host failed to serve this request')
 }
 
-/**
- * Build the route table. The paths are exactly {@link DSH_AGENTS_ROUTE_PATHS};
- * registering another route means amending the frozen contract first.
- * @param service - the squad service the routes act on.
- * @returns one exact route per contract path, in contract order.
- */
-export function makeAgentsRoutes(service: AgentsHostService): WebRoute[] {
+/** Register exactly the frozen contract paths, in contract order. */
+export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest): WebRoute[] {
   const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
-    if (isTrustedAgentsRequest(req)) return true
+    if (req.headers['sec-fetch-site'] !== 'cross-site' && isTrusted(req)) return true
     refuse(res, 403, 'forbidden', 'this route is served to this machine\'s own browser only')
     return false
   }
   const post = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
     if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
       refuse(res, 415, 'json-required', 'this route accepts application/json only')
-      return undefined
+      throw new AlreadyRespondedError()
     }
     return await readJson(req)
   }
@@ -252,8 +250,7 @@ export function makeAgentsRoutes(service: AgentsHostService): WebRoute[] {
         try {
           const body = parseDescribeRequestBody(await post(req, res))
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the describe request names no squad')
-          // The model call is bounded by the Host's own timeout rather than by
-          // this request: the browser always reads the body before it waits.
+          // Let the Host bound the model call; the browser reads the response body before waiting.
           writeJson(res, 200, { description: await service.describe(body) })
         } catch (error) {
           replyFailure(res, error)

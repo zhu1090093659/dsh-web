@@ -1,14 +1,10 @@
-/**
- * Owns the HTTP surface: exactly the six contract routes, the loopback/browser
- * fence, and JSON refusals that carry a stable code and no stack trace.
- */
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemberRunGateway } from '../src/host/run-gateway.ts'
-import { makeAgentsRoutes, AGENTS_BODY_LIMIT } from '../src/host/routes.ts'
+import { createAgentsTrust, makeAgentsRoutes, AGENTS_BODY_LIMIT } from '../src/host/routes.ts'
 import { AgentsHostService } from '../src/host/service.ts'
 import { DSH_AGENTS_ROUTE_PATHS } from '../src/protocol.ts'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
@@ -41,6 +37,29 @@ async function post(path: string, body: unknown, headers: Record<string, string>
 async function get(path: string, headers: Record<string, string> = { 'sec-fetch-site': 'same-origin' }): Promise<{ status: number; body: Record<string, unknown> }> {
   const response = await fetch(base + path, { headers })
   return { status: response.status, body: await response.json() as Record<string, unknown> }
+}
+
+async function withRoutes(routes: ReturnType<typeof makeAgentsRoutes>, run: (origin: string) => Promise<void>): Promise<void> {
+  const local = createServer((req, res) => {
+    const route = routes.find(candidate => candidate.path === new URL(req.url ?? '/', 'http://local').pathname)
+    if (route === undefined) {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    void Promise.resolve(route.handler(req, res)).catch(() => {
+      if (!res.headersSent) res.writeHead(500)
+      res.end()
+    })
+  })
+  await new Promise<void>(resolve => { local.listen(0, '127.0.0.1', resolve) })
+  const address = local.address()
+  if (address === null || typeof address === 'string') throw new Error('the test server did not bind')
+  try {
+    await run('http://127.0.0.1:' + address.port)
+  } finally {
+    await new Promise<void>((resolve, reject) => { local.close(error => { if (error) reject(error); else resolve() }) })
+  }
 }
 
 beforeEach(async () => {
@@ -107,6 +126,32 @@ describe('the fence', () => {
     const response = await get('/dsh-agents/api/state')
     expect(response.status).toBe(200)
     expect(response.body.host).toEqual({ ownerPid: process.pid })
+  })
+
+  it('operator admits a non-loopback request only while the captured connection admits it', () => {
+    // Given a non-loopback same-origin request and connection readers that admit, are absent, reject, or throw
+    const request = { headers: { 'sec-fetch-site': 'same-origin' }, socket: { remoteAddress: '172.19.0.1' } } as never
+    // When the composed trust predicate evaluates it
+    // Then only an explicit peer admission opens the fence
+    expect(createAgentsTrust(() => ({ admit: () => ({ peer: {} }) }))(request)).toBe(true)
+    expect(createAgentsTrust(() => undefined)(request)).toBe(false)
+    expect(createAgentsTrust(() => ({ admit: () => ({ rejection: 401 }) }))(request)).toBe(false)
+    expect(createAgentsTrust(() => ({ admit: () => { throw new Error('missing connection.authentication inject') } }))(request)).toBe(false)
+  })
+
+  it('operator applies the injected trust predicate and still refuses cross-site requests', async () => {
+    // Given a route table whose injected predicate trusts one test header
+    const isTrusted = (req: IncomingMessage): boolean => req.headers['x-test-trust'] === 'yes'
+    await withRoutes(makeAgentsRoutes(service, isTrusted), async (origin) => {
+      // When trusted, untrusted, and cross-site requests reach the real HTTP server
+      // Then the predicate decides the first two and the cross-site tripwire still refuses the third
+      const trusted = await fetch(origin + '/dsh-agents/api/state', { headers: { 'x-test-trust': 'yes' } })
+      expect(trusted.status).toBe(200)
+      const untrusted = await fetch(origin + '/dsh-agents/api/state')
+      expect(untrusted.status).toBe(403)
+      const crossSite = await fetch(origin + '/dsh-agents/api/state', { headers: { 'x-test-trust': 'yes', 'sec-fetch-site': 'cross-site' } })
+      expect(crossSite.status).toBe(403)
+    })
   })
 })
 

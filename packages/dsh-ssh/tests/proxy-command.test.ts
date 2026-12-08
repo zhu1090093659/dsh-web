@@ -1,14 +1,9 @@
-/**
- * ProxyCommand transport tests: token expansion, the stdio bridge, and the
- * failure paths that must never leave a child process behind.
- */
 
 import { describe, expect, it } from 'vitest'
 import { expandProxyTokens, startProxyCommand } from '../src/engine/proxy-command.ts'
 
 const target = { host: 'target.internal', port: 2222, user: 'deploy', alias: 'devbox' }
 
-/** Wait until the predicate holds; fail loudly instead of hanging. */
 async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
   const started = Date.now()
   while (!predicate()) {
@@ -17,12 +12,10 @@ async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<vo
   }
 }
 
-/** A portable command that pipes stdin back to stdout through node itself. */
 function echoCommand(): string {
   return '"' + process.execPath + '" -e "process.stdin.pipe(process.stdout)"'
 }
 
-/** A command that writes to stderr and exits non-zero, per platform shell. */
 function failingCommand(): string {
   return process.platform === 'win32'
     ? 'echo bastion down 1>&2 && exit /b 7'

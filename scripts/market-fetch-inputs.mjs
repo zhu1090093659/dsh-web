@@ -54,7 +54,6 @@ function isSubmodulePath(value) {
   return SUBMODULE_PATH_RE.test(value) && !value.split('/').some(segment => segment === '.' || segment === '..')
 }
 
-/** Records the commit currently unpacked beside the content directory. */
 export const STAMP_SUFFIX = '.sha'
 
 /** Cache directory for the unpacked content sources. */
@@ -92,12 +91,10 @@ export function loadLockfile(root = REPO_ROOT) {
   return parsed
 }
 
-/** Path of the stamp recording which commit is unpacked for one input. */
 export function stampPath(cache, target) {
   return join(cache, `${target}${STAMP_SUFFIX}`)
 }
 
-/** The commit currently unpacked for one input, or null. */
 export function readStamp(cache, target) {
   try {
     return readFileSync(stampPath(cache, target), 'utf8').trim()
@@ -146,7 +143,6 @@ export function githubSlug(url) {
   return `${match[1]}/${match[2]}`
 }
 
-/** Run git in a directory and return its trimmed stdout. */
 function git(args, cwd) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
   if (result.error !== undefined && result.error !== null) {
@@ -250,7 +246,6 @@ export function planInputs(lock, cache, { sources, only } = {}) {
   return plan
 }
 
-/** Tarball URL for a repository commit (no history, no unrelated blobs). */
 export function tarballUrl(repo, sha) {
   return `https://codeload.github.com/${repo}/tar.gz/${sha}`
 }
@@ -259,6 +254,38 @@ async function download(url, dest) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} failed: HTTP ${res.status}`)
   await pipeline(Readable.fromWeb(res.body), createWriteStream(dest))
+}
+
+function isSafeManifestRel(value) {
+  return typeof value === 'string' && value !== '' && !value.startsWith('/') && !value.includes('\\')
+    && !value.split('/').some(segment => segment === '' || segment === '.' || segment === '..')
+}
+
+function materializeDeduplicatedLicenses(repoRoot, inputPath, destDir) {
+  const manifestPath = join(repoRoot, 'licenses', 'manifest.json')
+  if (!existsSync(manifestPath)) return
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  if (manifest === null || typeof manifest !== 'object') return
+  const segments = inputPath.replace(/^\/+|\/+$/g, '').split('/').filter(segment => segment !== '' && segment !== '.')
+  const prefix = segments.length === 0 ? '' : `${segments.join('/')}/`
+  const cache = new Map()
+  for (const [targetRel, sourceRel] of Object.entries(manifest)) {
+    if (!isSafeManifestRel(targetRel) || !isSafeManifestRel(sourceRel)) continue
+    if (!targetRel.startsWith(prefix)) continue
+    const dest = join(destDir, targetRel.slice(prefix.length))
+    if (existsSync(dest)) continue
+    let bytes = cache.get(sourceRel)
+    if (bytes === undefined) {
+      const src = join(repoRoot, sourceRel)
+      if (!existsSync(src)) {
+        throw new Error(`missing canonical license file referenced by manifest: ${sourceRel}`)
+      }
+      bytes = readFileSync(src)
+      cache.set(sourceRel, bytes)
+    }
+    mkdirSync(dirname(dest), { recursive: true })
+    writeFileSync(dest, bytes)
+  }
 }
 
 /**
@@ -275,6 +302,10 @@ export async function fetchInput(input, cache) {
     if (input.worktree !== null) {
       rmSync(input.dir, { recursive: true, force: true })
       cpSync(input.worktree, input.dir, { recursive: true, filter: source => basename(source) !== '.git' })
+      const depth = input.path.replace(/^\/+|\/+$/g, '').split('/').filter(segment => segment !== '' && segment !== '.').length
+      let repoRoot = input.worktree
+      for (let i = 0; i < depth; i += 1) repoRoot = dirname(repoRoot)
+      materializeDeduplicatedLicenses(repoRoot, input.path, input.dir)
     } else {
       await download(tarballUrl(input.repo, input.sha), tarball)
       const untar = spawnSync('tar', [...TAR_LOCAL, '-xzf', tarball, '-C', work], { stdio: 'inherit' })
@@ -282,13 +313,15 @@ export async function fetchInput(input, cache) {
       const repoName = input.repo.split('/').pop()
       const unpacked = readdirSync(work).find(entry => entry.startsWith(`${repoName}-`))
       if (unpacked === undefined) throw new Error(`unexpected tarball layout for ${input.repo}`)
-      const source = join(work, unpacked, input.path)
+      const unpackedRoot = join(work, unpacked)
+      const source = join(unpackedRoot, input.path)
       if (!existsSync(source)) {
         throw new Error(`${input.repo}@${input.sha.slice(0, 9)} has no "${input.path}" directory`)
       }
       rmSync(input.dir, { recursive: true, force: true })
       mkdirSync(dirname(input.dir), { recursive: true })
       renameSync(source, input.dir)
+      materializeDeduplicatedLicenses(unpackedRoot, input.path, input.dir)
     }
     writeFileSync(stampPath(cache, input.target), `${input.expected}\n`)
   } finally {
@@ -296,7 +329,6 @@ export async function fetchInput(input, cache) {
   }
 }
 
-/** Fetch every planned input that is not already materialized. */
 export async function fetchAll(plan, cache, { force = false, log = console } = {}) {
   const fetched = []
   for (const input of plan) {

@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-08-24-anonymous-install-telemetry.md: 410c15dafa6b6d45f592a880e2e0b6e8c2cf0325
-2026-08-24-anonymous-install-telemetry.zh.md: 25ba589dea22045bba376cc481116c1c863e4cb3

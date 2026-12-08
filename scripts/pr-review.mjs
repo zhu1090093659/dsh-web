@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * pr-review - 本地批量审核远程 PR 的 CLI 工具。
  *
@@ -46,7 +47,6 @@
  *   把 pnpm 缓存（node_modules / .pnpm 等）整体提交的行为，此类变更破坏性
  *   太大，由规模阈值与禁止路径规则双重拦截。
  */
-
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
@@ -55,7 +55,6 @@ import { fileURLToPath } from "node:url"
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), `..`)
 
-// ---------------------------------------------------------------- 常量与规则
 
 export const DEFAULT_MAX_ADDED = 10000
 export const DEFAULT_MAX_DELETED = 10000
@@ -67,13 +66,10 @@ export const DEFAULT_WORKTREE_ROOT = join(homedir(), `remote-e2e`)
 
 /** 与 ci.yml 的 emoji 检查完全一致的码点范围（U+1F000-1FAFF / 2600-27BF / 2B00-2BFF / 区域指示符 / FE0F / ZWJ）。 */
 export const EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{1F1E6}-\u{1F1FF}]|[\uFE0F\u200D]/u
-/** exec 循环用（带 g，lastIndex 自动推进）。 */
 export const EMOJI_GLOBAL_RE = new RegExp(EMOJI_RE.source, 'gu')
 
-/** Conventional Commits（仓库允许的 type 集合）。 */
 export const CONVENTIONAL_COMMIT_RE = /^(feat|fix|chore|docs|test|refactor|perf)(\([^)]+\))?!?: .+/
 
-/** 已知纯文本模型（不支持图像输入）：视觉修复类 PR 禁用。 */
 export const TEXT_ONLY_MODEL_RES = [
   /^deepseek$/i,
   /deepseek[-_ ]?(chat|reasoner|r1|v3|v2|v1)/i,
@@ -93,7 +89,6 @@ export const ALLOWED_BINARY_EXT = new Set([
   `.pdf`, `.zip`, `.gz`,
 ])
 
-/** 新增文件禁止路径：依赖目录 / 缓存 / 构建中间产物 / 密钥类。 */
 export const FORBIDDEN_PATH_RES = [
   /(^|\/)node_modules(\/|$)/,
   /(^|\/)\.pnpm(\/|$)/,
@@ -152,9 +147,7 @@ const BUILD_STEPS = [
   [`i18n:check`, `pnpm`, [`i18n:check`], 5 * 60 * 1000],
 ]
 
-// ---------------------------------------------------------------- 纯函数（可测）
 
-/** 解析 git diff --numstat 输出。二进制行（-  -）不计入行数。 */
 export function parseNumstat(text) {
   const files = []
   let totalAdded = 0
@@ -173,7 +166,6 @@ export function parseNumstat(text) {
   return { files, totalAdded, totalDeleted }
 }
 
-/** 解析 git diff --name-status 输出（A/M/D 与路径）。 */
 export function parseNameStatus(text) {
   const out = []
   for (const line of String(text).split(`\n`)) {
@@ -185,7 +177,6 @@ export function parseNameStatus(text) {
   return out
 }
 
-/** 规模硬性检查：新增或删除超过上限即拒绝。 */
 export function checkSize(stat, maxAdded = DEFAULT_MAX_ADDED, maxDeleted = DEFAULT_MAX_DELETED) {
   const findings = []
   if (stat.totalAdded > maxAdded) {
@@ -203,10 +194,6 @@ export function checkSize(stat, maxAdded = DEFAULT_MAX_ADDED, maxDeleted = DEFAU
   return findings
 }
 
-/**
- * 新增文件硬性检查：禁止路径 / 非白名单二进制 / 超大文本文件。
- * addedFiles: [{path, binary}]（diff-filter=A 的 numstat）；sizes: {path: bytes}。
- */
 export function checkForbiddenFiles(addedFiles, sizes = {}, maxFileBytes = DEFAULT_MAX_FILE_BYTES) {
   const findings = []
   for (const file of addedFiles) {
@@ -231,7 +218,6 @@ export function checkForbiddenFiles(addedFiles, sizes = {}, maxFileBytes = DEFAU
   return findings
 }
 
-/** 从 unified=0 的 diff 文本提取所有新增行（带文件与行号）。 */
 export function addedLinesFromDiff(text) {
   const out = []
   let file = ``
@@ -275,7 +261,6 @@ export function checkSecrets(diffText, addedLines) {
 /** emoji 扫描：与 ci.yml 相同码点范围，命中新增行即拒绝。 */
 export function checkEmoji(diffText, addedLines) {
   const findings = []
-  // matchAll 复用模块级正则（不改动其 lastIndex），不再逐行 new RegExp。
   for (const { path, line, text } of addedLines ?? addedLinesFromDiff(diffText)) {
     for (const m of text.matchAll(EMOJI_GLOBAL_RE)) {
       findings.push({
@@ -298,7 +283,6 @@ export function checkWorkflowChanges(changes) {
   return findings
 }
 
-/** lockfile / 依赖清单变更：提示人工核对新增依赖。 */
 export function checkLockfile(changes) {
   const touched = changes.filter((c) => c.path === `pnpm-lock.yaml` || c.path === `package.json`)
   return touched.map((c) => ({
@@ -333,22 +317,15 @@ function hasEvidence(value) {
     || /https?:\/\/\S*(?:github\.com\/user-attachments\/assets\/|github\.com\/[^)\s]+\/assets\/|githubusercontent\.com\/|[./][^)\s]+\.(?:png|jpe?g|gif|webp|mp4|mov|webm))(?:[?#]\S*)?/i.test(String(value))
 }
 
-/** 模板内既有的字段标签（readField 的合法边界；正文里的普通冒号行不算边界）。 */
 const FIELD_LABELS = new Set([
   `执行的命令`, `结果摘要`, `使用的 AI 模型`, `使用的编码 Agent 工具`,
 ])
 
-/** 读取小节内某字段（label 行之后第一个非空非注释行，或行内冒号后的内容）。 */
 function readField(section, label) {
   const cleaned = String(section).replace(/<!--[\s\S]*?-->/g, ``)
   const lines = cleaned.split(`\n`)
   const idx = lines.findIndex((l) => l.includes(label))
   if (idx === -1) return ``
-  // 优先取 label 行内冒号后的内容；否则收集后续内容直到下一个「已知字段标签」行。
-  // 与 pr-contribution-rules.yml 的 readValidationPart 语义对齐：值允许代码围栏 /
-  // 列表 / 多行；只有模板里既有字段标签才算边界——"- xxx：yyy" 列表行与
-  // "全部通过：typecheck 全绿" 这类冒号正文行都曾被误判为下一个字段，
-  // 导致按模板填写的 PR 被误拒。
   const inline = lines[idx].split(/[：:]/).slice(1).join(``).trim()
   if (inline) return inline
   const out = []
@@ -417,8 +394,6 @@ export function checkTemplate(prInfo, repoOwner) {
 
   const isRepoOwner = prInfo.author && prInfo.author.login === repoOwner
   if (!isRepoOwner) {
-    // 贡献者 PR 证据门槛（模板「测试证据与上游同步」必填）：自测证据 +
-    // 同步上游最新 dev 分支后重新测试通过的证据，缺失即拒绝。
     if (!hasCheckedLine(evidenceRules, `我提供了自己本地测试的证据`)) {
       findings.push({ severity: `reject`, rule: `template`, message: `贡献者 PR 必须勾选「测试证据与上游同步」的自测证据项（提供自己本地测试的证据）` })
     }
@@ -486,7 +461,6 @@ export function fmtBytes(bytes) {
   return `` + (v >= 100 ? Math.round(v) : v.toFixed(1)) + ` ` + units[i]
 }
 
-// ---------------------------------------------------------------- 执行层
 
 function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, {
@@ -540,7 +514,6 @@ async function fetchPrInfo(repo, number) {
   ])
 }
 
-/** 列出 open PR。 */
 function listOpenPrs(repo) {
   return ghJson([`pr`, `list`, `--repo`, repo, `--state`, `open`, `--json`, `number,isDraft`])
 }
@@ -576,7 +549,6 @@ export function parseArgs(argv) {
   return opts
 }
 
-/** 简单并发池。 */
 async function mapLimit(items, limit, fn) {
   const results = Array(items.length)
   let cursor = 0
@@ -596,14 +568,10 @@ function runGit(repoRoot, args) {
   return runOk(`git`, args, { cwd: repoRoot })
 }
 
-/** 在指定目录（worktree）内执行 git。 */
 function runGitIn(workdir, args) {
   return runOk(`git`, args, { cwd: workdir })
 }
 
-/** 收集一个 PR 的 diff 数据（numstat / name-status / 新增文件 / 全文 diff / 文件大小）。
- * 规模超限时不生成全文 diff（避免超大 PR 的输出与扫描开销）。
- */
 export function collectPrDiff(repoRoot, prInfo, maxAdded = DEFAULT_MAX_ADDED, maxDeleted = DEFAULT_MAX_DELETED) {
   const base = `origin/` + prInfo.baseRefName
   const head = `refs/pr-review/` + prInfo.number + `/head`
@@ -616,7 +584,6 @@ export function collectPrDiff(repoRoot, prInfo, maxAdded = DEFAULT_MAX_ADDED, ma
   if (!overLimit) diffText = runGit(repoRoot, [`diff`, `--unified=0`, range])
   const sizes = {}
   if (addedStat.files.length) {
-    // 不传路径参数（新增文件过多会超出 ARG_MAX），全量列出后按需取
     const wanted = new Set(addedStat.files.map((f) => f.path))
     const ls = runGit(repoRoot, [`ls-tree`, `-r`, `-l`, head])
     for (const line of ls.split(`\n`)) {
@@ -638,7 +605,6 @@ export function collectPrDiff(repoRoot, prInfo, maxAdded = DEFAULT_MAX_ADDED, ma
   }
 }
 
-/** 静态审核：纯数据 -> findings。规模超限直接拒绝，不做内容扫描与模板检查。 */
 export function staticReview(prInfo, diff, opts, repoOwner) {
   const sizeFindings = checkSize(diff.stat, opts.maxAdded, opts.maxDeleted)
   if (sizeFindings.some((f) => f.severity === `reject`)) {
@@ -674,7 +640,6 @@ export function buildVerify(repoRoot, number, headRef, worktreeRoot) {
     }
     if (existingHead === headSha) {
       results.reused = true
-      // 上次构建会重建 bundle（嵌入本机路径），复用前恢复干净工作树（worktree 为专用临时目录）
       runGitIn(workdir, [`clean`, `-fdx`])
       runGitIn(workdir, [`reset`, `--hard`, `HEAD`])
     } else {
@@ -703,7 +668,6 @@ export function buildVerify(repoRoot, number, headRef, worktreeRoot) {
   return results
 }
 
-/** 清理工作区：移除其下全部 worktree、删除目录与遗留 refs。返回移除数。 */
 export function cleanupWorktrees(repoRoot, worktreeRoot) {
   const removed = []
   try {
@@ -730,7 +694,6 @@ export function cleanupWorktrees(repoRoot, worktreeRoot) {
   return removed.length
 }
 
-/** 启动时清理上次残留：prune 失效 worktree，删除遗留 refs/pr-review/*。 */
 function cleanupStale(repoRoot) {
   try { runGit(repoRoot, [`worktree`, `prune`]) } catch { /* 忽略 */ }
   try {
@@ -741,8 +704,8 @@ function cleanupStale(repoRoot) {
   } catch { /* 无遗留 ref */ }
 }
 
-// ---------------------------------------------------------------- CLI
 
+// ---------------------------------------------------------------- CLI
 const HELP = `用法: node scripts/pr-review.mjs [选项] [PR编号...]
 
 本地批量审核远程 PR：静态硬性规则 + 工作区 worktree 构建验证（对齐 CI 门禁）。
@@ -778,7 +741,6 @@ const VERDICT_STYLE = {
   SKIP: [`90`, `SKIP`],
 }
 
-/** 单个 PR 的完整审核（fetch 之后）。 */
 async function reviewPr(number, prInfo, ctx) {
   const { repoRoot, opts, repoOwner } = ctx
   try {
@@ -894,9 +856,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     return 0
   }
 
-  // 1. 并行获取 PR 信息
   const infos = await mapLimit(all, 8, async (p) => ({ p, info: await fetchPrInfo(repo, p.number) }))
-  // 2. 串行 fetch：base 分支与各 PR head（git fetch 有 ref 锁，必须串行）
   const bases = [...new Set(infos.map(({ info }) => info.baseRefName))]
   for (const b of bases) {
     try { runGit(repoRoot, [`fetch`, `origin`, b]) } catch { /* base 可能已最新 */ }
@@ -908,10 +868,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       console.error(`PR #` + p.number + ` head 获取失败: ` + e.message)
     }
   }
-  // 3. 并发审核
   const results = await mapLimit(infos, opts.concurrency, async ({ p, info }) => reviewPr(p.number, info, { repoRoot, opts, repoOwner, worktreeRoot }))
 
-  // 4. 输出
   if (opts.json) {
     console.log(JSON.stringify({ repo, results }, null, 2))
   } else {
@@ -920,7 +878,6 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   return results.some((r) => r.verdict === `REJECT` || r.verdict === `FAIL` || r.verdict === `ERROR`) ? 1 : 0
 }
 
-// 直接执行（测试 import 时不触发）
 if (process.argv[1] && import.meta.url === `file://` + resolve(process.argv[1])) {
   main().then((code) => { process.exitCode = code })
     .catch((e) => { console.error(e.message); process.exitCode = 1 })

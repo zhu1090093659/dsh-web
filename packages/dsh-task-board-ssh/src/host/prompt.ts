@@ -1,24 +1,14 @@
 /**
- * The text one run's prompt carries: the proxy preamble a local session starts
- * with, and the instruction a resumed (or degraded) run reads.
- *
- * These are model-facing strings, so they live here rather than in a locale
- * dictionary, exactly as the board's own tool descriptions do. Nothing in them
- * is rendered to a person.
- *
- * @module dsh-task-board-ssh/host/prompt
+ * Model-facing prompt text; it is never rendered as user-facing locale copy.
  */
 import type { TaskRecord } from '../core/task-record.ts'
 import type { SshTarget } from '../core/target.ts'
 import type { SshPendingInstruction } from './payload.ts'
 
-/** The tool family a proxy run has to drive the host with. */
 export const SSH_TOOL_FAMILY = 'ssh_list, ssh_exec, ssh_upload and ssh_download'
 
-/** Prefix a recorded summary carries when the instruction started a fresh run. */
 export const SSH_DEGRADED_SUMMARY_MARKER = '[fresh run: this agent cannot resume, so the previous summary was carried in the prompt]'
 
-/** Where a proxy run's work happens, in the words the model reads. */
 function proxyPlacement(target: SshTarget): string {
   const workspace = target.workspace
   if (workspace.kind === 'in-place') {
@@ -33,15 +23,7 @@ function proxyPlacement(target: SshTarget): string {
 }
 
 /**
- * Build the preamble a proxy card's local session opens with.
- *
- * The board injects it ahead of the card body on the same path it injects tag
- * prefixes, so the session reads what this run IS before it reads the task: the
- * work happens on a pinned host through the `ssh_*` tools, and nothing about the
- * card is local.
- * @param task - the card about to run.
- * @param target - the target the card pins.
- * @returns the preamble text.
+ * The proxy preamble precedes the card body so the local session knows the work is remote.
  */
 export function proxyPreamble(task: TaskRecord, target: SshTarget): string {
   return [
@@ -54,18 +36,8 @@ export function proxyPreamble(task: TaskRecord, target: SshTarget): string {
 }
 
 /**
- * Build the prompt one run reads.
- *
- * A start reads the card's own prompt. A follow-up or a rework that continues the
- * agent's session reads the instruction alone, because the session already holds
- * the work. A degraded follow-up — the agent cannot be resumed — reads what the
- * previous run reported before it reads the instruction, which is the whole
- * reason that path exists.
- * @param task - the card being run.
- * @param pending - the instruction this run carries, when it carries one.
- * @param previousSummary - what the previous run reported, when it is known.
- * @param resumed - whether the run continues the agent's session.
- * @returns the text written to the run's prompt file.
+ * Starts read the card prompt, resumed runs read only the instruction, and degraded
+ * runs read the previous summary before the instruction.
  */
 export function runPrompt(
   task: TaskRecord,

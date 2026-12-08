@@ -1,16 +1,6 @@
 /**
- * dsh-market-telemetry-view — dashboard page (dark theme, SVG charts,
- * fetch-driven pagination). The page is fully rendered by the inline
- * client from the boot JSON embedded by the worker; every interaction
- * (range switch, pagination) refetches the aggregate through the
- * same-origin /data proxy without a page reload.
- *
- * CSP: the client script is a same-origin external file (/app.js) under
- * script-src 'self', never inline. Cloudflare's edge injects a CSP nonce
- * on this zone, and a nonce neutralizes 'unsafe-inline' per spec — inline
- * scripts get blocked no matter what the worker sends. Boot data rides in
- * an inert <script type="application/json"> block, which script-src does
- * not govern at all.
+ * Client-rendered dashboard. Interactions refetch through the same-origin /data proxy. The client stays in an external
+ * same-origin script because the edge CSP nonce disables 'unsafe-inline'; boot data uses an inert JSON script block.
  */
 
 export const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
@@ -98,7 +88,6 @@ const CSS = [
   '@media (max-width:640px){.wrap{padding:24px 14px 56px}.card-v{font-size:22px}th,td{padding:8px 8px}.hide-s{display:none}.panel{overflow-x:auto}#panel-items table{min-width:560px}}',
 ].join('')
 
-/** Inline stroke icons (24px grid, currentColor) — no emoji, no text glyphs. */
 const ICONS = {
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
@@ -141,7 +130,6 @@ function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&
 function fmt(n) { n = Number(n) || 0; return n >= 10000 ? (n / 1000).toFixed(1).replace(/[.]0$/, '') + 'k' : String(n) }
 function full(n) { return (Number(n) || 0).toLocaleString('en-US') }
 
-/* ---------- KPI cards ---------- */
 function deltaBadge(today, yesterday) {
   if (!yesterday) return ''
   var diff = today - yesterday
@@ -172,10 +160,11 @@ function renderCards() {
   }).join('')
 }
 
-/* ---------- hand-rolled SVG line chart, shared by both trend panels ----------
-   cfg = { rows, series: [{ key, color, width, opacity, label }], aria, empty,
-           fill: { id, key, color }, tip(row) -> html }
-   Each box owns its own tooltip/crosshair so two charts can coexist. */
+/**
+ * cfg = { rows, series: [{ key, color, width, opacity, label }], aria, empty,
+ *         fill: { id, key, color }, tip(row) -> html }
+ * Each box owns its tooltip and crosshair so two charts can coexist.
+ */
 function drawChart(boxId, cfg) {
   var box = $(boxId)
   var rows = cfg.rows || []
@@ -242,7 +231,6 @@ function drawChart(boxId, cfg) {
   })
 }
 
-/* ---------- active instances per day (heartbeat UV) ---------- */
 function renderActiveChart() {
   drawChart('active-chart', {
     rows: (data.plugins && data.plugins.daily) || [],
@@ -253,7 +241,6 @@ function renderActiveChart() {
   })
 }
 
-/* ---------- site traffic trend (PV area + UV line) ---------- */
 function renderChart() {
   drawChart('chart', {
     rows: (data.site && data.site.daily) || [],
@@ -267,7 +254,6 @@ function renderChart() {
   })
 }
 
-/* ---------- shared pager ---------- */
 function pager(el, total, offset, size, onGo, onSize) {
   var pages = Math.max(1, Math.ceil(total / size))
   var cur = Math.min(pages, Math.floor(offset / size) + 1)
@@ -294,7 +280,6 @@ function pager(el, total, offset, size, onGo, onSize) {
   el.querySelector('select').addEventListener('change', function (ev) { onSize(Number(ev.target.value)) })
 }
 
-/* ---------- hot paths table ---------- */
 function renderPaths() {
   var rows = (data.site && data.site.top_paths) || []
   var total = (data.site && data.site.paths_total) || 0
@@ -316,7 +301,6 @@ function renderPaths() {
     function (size) { state.pathsSize = size; state.pathsOffset = 0; refresh('paths') })
 }
 
-/* ---------- plugins table ---------- */
 function channelCell(channels) {
   var entries = Object.keys(channels || {}).filter(function (k) { return channels[k] > 0 })
   if (!entries.length) return '<span class="dim">—</span>'
@@ -350,7 +334,6 @@ function renderItems() {
     function (size) { state.itemsSize = size; state.itemsOffset = 0; refresh('items') })
 }
 
-/* ---------- data flow ---------- */
 function dataUrl() {
   return '/data?days=' + state.days
     + '&paths_limit=' + state.pathsSize + '&paths_offset=' + state.pathsOffset
@@ -361,17 +344,14 @@ function renderAll() {
   $('updated').textContent = '查询于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false })
   renderFreshness()
 }
-/* The summary payload carries the rollup's generation stamp (cache reads
-   keep the original one) and the auxiliary breakdowns skipped under D1
-   memory pressure. Surface both so a lagging cache can never read as lost
-   data: a 09-13 rollup served on 09-16 once looked like two missing days. */
+/* Surface generation time and skipped breakdowns so a lagging cache cannot read as missing data. */
 function renderFreshness() {
   var gen = Number(data && data.generated_at) || 0
   var generated = ''
   if (gen) {
     generated = new Date(gen).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
     var ageHours = (Date.now() - gen) / 3600000
-    // Freshness matches the rollup TTLs: 30 minutes up to 30 days, 12 hours beyond.
+    // Match the rollup TTLs.
     var staleAfter = state.days <= 30 ? 0.5 : 12
     if (ageHours > staleAfter * 2) generated += '（滞后 ' + (ageHours >= 10 ? Math.round(ageHours) : ageHours.toFixed(1)) + ' 小时）'
   }
@@ -428,8 +408,7 @@ $('reload').addEventListener('click', function () {
 renderAll()
 `
 
-/** Serialize boot data for safe embedding in the inert JSON block
- * (escapes "<" so the payload cannot terminate the script element). */
+/** Escape `<` so embedded boot data cannot terminate the script element. */
 function bootJson(boot) {
   return JSON.stringify(boot).replace(/</g, '\\u003c')
 }
@@ -472,10 +451,6 @@ const SHELL = [
   '</div>',
 ].join('')
 
-/**
- * Render the full dashboard document. boot = { days, sizes, data } where
- * data is one summary API payload matching the requested page windows.
- */
 export function renderDashboard(boot) {
   return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'

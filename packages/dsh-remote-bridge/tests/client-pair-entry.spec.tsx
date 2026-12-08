@@ -1,16 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The pairing seat's behavior: one read per open, mint-again, the 30 s expiry
- * flip, the copy action, the leave leg that keeps the card mounted until its
- * exit ends, and the refusals. The wire call and the clipboard arrive as
- * injected props (see src/client/index.ts), so these suites drive real component
- * state instead of patching a module or the global fetch.
- *
- * The modal the seat renders is the official Modal and its actions are the
- * official Button, whose CSS modules a node test runner cannot load, so the
- * primitives are replaced by contract fakes (the sibling card suites do the
- * same). The fake keeps the dialog contract this seat depends on: labelled while
- * open, nothing while closed, and Escape as the close command.
+ * Node cannot load the official primitives' CSS modules, so only those
+ * components are replaced with contract fakes.
  *
  * test-standards-allow: no-ad-hoc-mock - only the SDK primitive components are
  * replaced; the seat, its presence state and its read/copy flow are the real code.
@@ -64,7 +55,6 @@ import { PairEntry } from '../src/client/PairEntry.tsx'
 import type { PairTokenOutcome } from '../src/client/pair-token.ts'
 import { zh, type RemoteBridgeKey } from '../src/client/locales.ts'
 
-/** Translate stub over the zh dictionary, with {param} interpolation. */
 function makeTranslate(): PropsLocale<'remote-bridge'>['t'] {
   return (key, params) => {
     let text: string = zh[key as RemoteBridgeKey] ?? key
@@ -75,22 +65,18 @@ function makeTranslate(): PropsLocale<'remote-bridge'>['t'] {
 
 const t = makeTranslate()
 
-/** A reader that answers the given codes in order, each with a 30 s window. */
 function makeReader(tokens: readonly string[]) {
   let served = 0
   return {
     read: async (): Promise<PairTokenOutcome> => {
       const token = tokens[Math.min(served, tokens.length - 1)] ?? ''
       served += 1
-      // No origin in this stub: the entry's own flow is what is under test here,
-      // and the origin-bearing code has its own cases in the panel and reader specs.
       return { kind: 'ok', token, expiresAt: Date.now() + 30_000, origin: null, originSource: null, pairingUrl: null }
     },
     served: () => served,
   }
 }
 
-/** A clipboard that records what it was handed and reports success. */
 function makeCopier() {
   const written: string[] = []
   return {
@@ -102,14 +88,12 @@ function makeCopier() {
   }
 }
 
-/** Mount the seat and open the panel. */
 async function open(readPairToken: () => Promise<PairTokenOutcome>, copy: (text: string) => Promise<boolean>) {
   const seat = render(<PairEntry wide read={readPairToken} copy={copy} t={t} />)
   await act(async () => fireEvent.click(screen.getByRole('button', { name: zh['entry.label'] })))
   return { seat, trigger: screen.getByRole('button', { name: zh['entry.label'] }) }
 }
 
-/** The panel root, if the modal is on screen. */
 function panel(): HTMLElement | null {
   return document.querySelector('[data-dsh-part="panel"]')
 }
@@ -126,7 +110,6 @@ describe('protocol v1 pairing seat', () => {
     const { trigger } = await open(reader.read, makeCopier().copy)
     // When the panel has settled
     // Then that one code is in the symbol, the seat read exactly once, and the
-    // trigger reports both what it expanded and what it controls
     expect(reader.served()).toBe(1)
     expect(document.querySelector('[data-dsh-part="qr"]')?.getAttribute('data-dsh-qr-value')).toBe('token-one')
     expect(document.body.textContent).not.toContain('token-one')
@@ -155,7 +138,6 @@ describe('protocol v1 pairing seat', () => {
     // When the clock passes the deadline
     await act(async () => { vi.advanceTimersByTime(31_000) })
     // Then the expiry state replaces the countdown, the symbol is marked expired,
-    // and the only action left that can produce a scannable code is mint-again
     expect(screen.getByText(zh['pair.expired'])).toBeInstanceOf(HTMLElement)
     expect(screen.queryByText('剩余 30 秒')).toBeNull()
     expect(document.querySelector('[data-dsh-part="qr"]')?.hasAttribute('data-expired')).toBe(true)
@@ -171,7 +153,6 @@ describe('protocol v1 pairing seat', () => {
     // When the operator presses copy
     await act(async () => fireEvent.click(screen.getByRole('button', { name: zh['action.copy'] })))
     // Then the clipboard got the same string the symbol encodes, and the action
-    // says so where the copy label was
     expect(clipboard.written).toEqual(['token-one'])
     expect(screen.getByRole('button', { name: zh['action.copied'] })).toBeInstanceOf(HTMLElement)
   })
@@ -192,7 +173,6 @@ describe('protocol v1 pairing seat', () => {
     // When the operator presses copy
     await act(async () => fireEvent.click(screen.getByRole('button', { name: zh['action.copy'] })))
     // Then the clipboard got the very document the symbol carries, address included,
-    // so a paste configures the phone's origin as well as its code
     expect(clipboard.written).toEqual([payload])
     expect(document.querySelector('[data-dsh-part="qr"]')?.getAttribute('data-dsh-qr-value')).toBe(payload)
   })
@@ -207,9 +187,7 @@ describe('protocol v1 pairing seat', () => {
     // Then the card is still mounted for its exit and marked as leaving
     expect(panel()?.hasAttribute('data-closing')).toBe(true)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    // When the exit leg ends
     await act(async () => { vi.advanceTimersByTime(400) })
-    // Then the modal is gone and the trigger reports the closed state
     expect(panel()).toBeNull()
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(trigger.hasAttribute('aria-controls')).toBe(false)

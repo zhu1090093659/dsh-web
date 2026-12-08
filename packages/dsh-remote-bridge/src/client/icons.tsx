@@ -1,13 +1,6 @@
-/**
- * The pairing seat's QR glyph. It is the one icon this package draws itself
- * (I4 exception, recorded here): the official icon set in
- * `@deepseek-ai/dsh-client-ui-primitives` ships no QR or scan metaphor, and a
- * text or emoji stand-in is not an icon (I1). Every other glyph this panel
- * needs — close, copy, check, refresh, warning — comes from that set.
- */
+// The official icon set has no QR glyph, so this package draws the pairing symbol itself.
 import type { SVGProps } from 'react'
 
-/** A QR-symbol glyph: three finder squares plus a payload dot. */
 export function QrIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg

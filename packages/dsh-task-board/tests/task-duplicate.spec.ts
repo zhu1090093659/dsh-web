@@ -102,7 +102,6 @@ describe('task-board duplicate and edit copy feature (Issue #1413)', () => {
       )
     })
 
-    // Title and Prompt should match the initialTask
     const titleInput = host.querySelector('input[placeholder="一句话描述要做什么"]') as HTMLInputElement
     expect(titleInput).not.toBeNull()
     expect(titleInput.value).toBe('每周 AI 资讯周报')
@@ -111,7 +110,6 @@ describe('task-board duplicate and edit copy feature (Issue #1413)', () => {
     expect(promptTextarea).not.toBeNull()
     expect(promptTextarea.value).toBe('请抓取过去一周的热门 AI 项目并总结')
 
-    // Archive checkbox should be present and checked by default
     const labels = Array.from(host.querySelectorAll('label'))
     const archiveLabel = labels.find(l => l.textContent?.includes(zh['new.archiveOriginal']))
     expect(archiveLabel).toBeDefined()
@@ -119,7 +117,6 @@ describe('task-board duplicate and edit copy feature (Issue #1413)', () => {
     expect(archiveCheckbox).not.toBeNull()
     expect(archiveCheckbox.checked).toBe(true)
 
-    // Click submit button
     const submitBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === zh['new.submit'])
     expect(submitBtn).toBeDefined()
 

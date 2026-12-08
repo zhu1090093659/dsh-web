@@ -1,14 +1,5 @@
 /**
- * Host routes of this extension's setup API.
- *
- * The settings card and the setup tools both write configuration through the
- * shared setup surface; the card reaches it over these same-origin routes, and
- * they are the only HTTP surface this extension opens. Every route answers
- * loopback requests only (the desktop and the local browser the GUI is served
- * to) — a paired LAN browser has no business reading or writing a GitHub token
- * — and no route ever echoes a credential value back.
- *
- * @module dsh-task-board-github/host/routes
+ * Serve only loopback requests and never echo credential values; these routes write GitHub tokens.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -17,20 +8,12 @@ import { isLoopbackRequest } from '../loopback.ts'
 import { asJsonObject, readJsonBody, writeJson } from './http.ts'
 import { GitHubSetupError, type GitHubSetup } from './setup.ts'
 
-/** Body cap of the credential route: one token, with room to spare. */
 const CREDENTIAL_BODY_MAX_BYTES = 4 * 1024
 
-/** Body cap of the repository route: hundreds of repositories still fit. */
 const REPOSITORY_BODY_MAX_BYTES = 64 * 1024
 
-/** Body cap of the proxy route: a mode and one URL. */
 const PROXY_BODY_MAX_BYTES = 4 * 1024
 
-/**
- * Build the setup routes.
- * @param setup - the shared setup surface.
- * @returns the routes, for `ctx.webServer.register`.
- */
 export function makeGitHubSetupRoutes(setup: GitHubSetup): WebRoute[] {
   return [
     {
@@ -103,10 +86,6 @@ export function makeGitHubSetupRoutes(setup: GitHubSetup): WebRoute[] {
   ]
 }
 
-/**
- * One route body: the loopback fence, then the handler, with failures mapped
- * onto a status the card can explain.
- */
 async function route(req: IncomingMessage, res: ServerResponse, handler: () => Promise<void>): Promise<void> {
   if (!isLoopbackRequest(req)) {
     writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })

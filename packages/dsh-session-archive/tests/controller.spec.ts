@@ -32,11 +32,9 @@ describe('chunkDeleteTargets', () => {
     const positions = new Map(flat.map((id, index) => [id, index]))
     expect(positions.get('session-p')).toBeLessThan(positions.get('session-c1') as number)
     expect(positions.get('session-p')).toBeLessThan(positions.get('session-c2') as number)
-    // No chunk splits the family: the parent and both children share one chunk.
     const parentChunk = chunks.find((chunk) => chunk.includes('session-p'))
     expect(parentChunk).toContain('session-c1')
     expect(parentChunk).toContain('session-c2')
-    // Chunks are bounded (family may exceed the bound, plain items never do).
     for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(310)
   })
 
@@ -148,7 +146,6 @@ describe('ArchiveController.runBatch', () => {
     expect(confirm?.total).toBe(1)
     expect(confirm?.skippedProtected).toBe(3)
 
-    // And the batch sends only that session, recording each skip with its own reason
     await controller.runBatch('delete', ['session-attached', 'session-inflight', 'session-cur', 'session-x'])
     expect(calls).toHaveLength(1)
     expect(calls[0]?.ids).toEqual(['session-x'])
@@ -179,9 +176,7 @@ describe('ArchiveController.runBatch', () => {
     const batch = controller.store.getSnapshot().batch
     expect(batch?.running).toBe(false)
     expect(batch?.error).toContain('transport down')
-    // The whole (single) chunk failed together.
     expect(batch?.results.filter((result) => result.status === 'failed')).toHaveLength(3)
-    // Retry-failed re-sends only the failed ids.
     failOnce = false
     await controller.retryFailed()
     expect(calls[1]?.ids).toEqual(calls[0]?.ids)

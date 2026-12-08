@@ -1,21 +1,9 @@
-/**
- * Route-level JSON body failure contract: every body-reading gateway route
- * answers an empty, malformed, non-object, or oversized body with its
- * existing 400 validation response instead of the old 500 (the local readers
- * used to throw and the guard caught them), and an oversized body destroys
- * the request instead of draining it (shared readJsonBody no-drain contract).
- * Valid object bodies keep their unchanged paths.
- */
 import { describe, expect, it } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { makeGatewayRoutes } from '../src/host/routes.ts'
 import { CliGateway } from '../src/host/gateway.ts'
 import type { ProfileFacts } from '../src/host/profile.ts'
 
-/**
- * Async-readable loopback request stand-in built from byte chunks; counts
- * destroy calls exactly (the shared reader abandons the iterator on overflow).
- */
 function fakeRequest(chunks: Buffer[] = []): { request: IncomingMessage; destroyCalls: () => number } {
   let destroyCalls = 0
   const request = {
@@ -55,8 +43,6 @@ function route(path: string) {
     on: (event: string, handler: (code?: number | null) => void) => { if (event === 'close') setTimeout(() => handler(0), 0) },
   })
   const gateway = new CliGateway(facts, {} as NodeJS.ProcessEnv, { findBinary: () => '/fake/dsh', spawnImpl: idleSpawn as never })
-  // The install route resolves a bare spec against the registry before spawning
-  // (#1759), so this body-contract harness must not reach the network.
   const routes = makeGatewayRoutes({ facts, gateway, cliAvailable: () => true, fetchManifest: async () => undefined })
   return routes.find(r => r.path === path)!.handler
 }

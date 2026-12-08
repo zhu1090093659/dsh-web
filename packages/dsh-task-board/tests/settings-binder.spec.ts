@@ -1,20 +1,8 @@
-/**
- * Client settings-form binding on the 0.1.7 cohort.
- *
- * A settings form is addressed by profile entry id there, while this card
- * knows only its family namespace: the family binder (dsh-web-settings) is
- * what resolves one onto the other, and the shared configuration forms
- * service bound at this package's own profile row ids is the fallback for a
- * page that serves no binder.
- */
+// The family binder maps the namespace to a profile entry; the row-bound forms service is the fallback.
 import { describe, expect, it, vi } from 'vitest'
 import { bindSettingsForm } from '../src/client/index.ts'
 import { TaskBoardSettingsCardController } from '../src/client/TaskBoardSettingsCard.tsx'
 
-/**
- * A settings form double that applies the batched writes so the card's
- * read-back judgment can settle.
- */
 function depthForm(initial: Record<string, unknown>) {
   const user: Record<string, unknown> = { ...initial }
   const ops: Array<{ op: 'set' | 'unset'; path: string[]; value?: unknown }> = []
@@ -43,7 +31,6 @@ function depthForm(initial: Record<string, unknown>) {
   return { form, ops }
 }
 
-/** A form double: the card only reads the settled snapshot and subscribes to it. */
 function fakeForm(entryId = 'unbound') {
   return {
     entryId,
@@ -62,11 +49,6 @@ function fakeForm(entryId = 'unbound') {
   }
 }
 
-/**
- * Context double over the two service lookups the binding resolves through.
- * @param services - the family binder (absent when the group is not loaded) and
- *   the entry ids the shared describe mirror reports.
- */
 function context(services: { binder?: unknown; servedNamespaces?: string[] }) {
   const get = vi.fn(() => services.binder)
   const forms = fakeForm()

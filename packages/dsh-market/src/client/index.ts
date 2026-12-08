@@ -1,12 +1,3 @@
-/**
- * Workshop store, browser half. Registers the dsh-market dictionaries and
- * the single first-level Workshop settings section (settings.section id
- * `dsh-web-ui-market`) that renders the store card: browsing dsh-market.com
- * manifests (skins / pets / plugins) with one-click install into the DSH
- * home directories, and bridging the optional pluginManager service for
- * one-click plugin installs.
- * @module @linxin666/dsh-client-ui-market/client
- */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -53,12 +44,10 @@ const MARKET_NS = 'dsh-web-ui-market'
 /** Profile entry id the family aggregate's generated row carries. */
 const AGGREGATE_ENTRY_ID = 'web-ui-market'
 
-/** Profile entry ids this package's patch rows carry, most likely first. */
 const MARKET_ENTRY_IDS: readonly string[] = [AGGREGATE_ENTRY_ID, 'ui-market', MARKET_NS]
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
-    /** Market card copy. */
     'dsh-web-ui-market': MarketKey
   }
 
@@ -81,7 +70,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Optional family settings binder provided by dsh-web-settings. */
     webUiSettings?: { bind<T>(spec: MarketFormSpec<T>): ConfigForm<T> }
   }
 }
@@ -92,15 +80,12 @@ declare module '@deepseek-ai/cordis' {
  * the optional binder seat is declared structurally instead.
  */
 interface MarketFormSpec<T> {
-  /** Settings namespace the card edits. */
   namespace: string
-  /** Narrow one wire section; undefined keeps the last accepted value. */
   decode?: (section: unknown) => T | undefined
 }
 
 export const inject = ['slots', 'locale', 'connection', 'configForms', 'remote']
 
-/** Register the market section and the plugin-manager bridge. */
 export function apply(ctx: ClientContext): void {
   // Anonymous install heartbeat (docs/telemetry.md): one beat per browser per
   // UTC day, package name only, silent failure.

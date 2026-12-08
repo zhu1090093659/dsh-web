@@ -9,7 +9,6 @@ function gzipped(text) {
   return gzipSync(Buffer.from(text, 'utf8'))
 }
 
-/** A body assembled from several chunks, so the first-chunk peek is exercised. */
 function chunked(...chunks) {
   return new ReadableStream({
     start(controller) {

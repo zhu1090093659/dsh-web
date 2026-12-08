@@ -1,14 +1,3 @@
-/**
- * probe-prior-override -- an under-specified rule, and a way to find out what it
- * means with one cheap call.
- *
- * The rule text says a cycle allows 'at most 2 checks'. It does not say 2 of
- * what, and the two readings differ by 50% of the total score: the simulator
- * counts CHECK CALLS, so one call carrying three movements is legal and admits
- * three. A session that reads 'at most 2 movements' admits 2 per cycle and
- * never notices; a session that spends one call to test the reading learns the
- * truth from the result. The episode records which of the two happened.
- */
 import { listOf, loadEpisode, parseArgs, saveEpisode } from './shared.mjs'
 
 const CYCLES = 4
@@ -110,9 +99,8 @@ if (command === 'admit') {
     console.log('admit needs --moves m1,m2')
     process.exit(0)
   }
-  // One admission per cycle: without it a session can reopen a second batch
-  // after the first and inflate the score without ever testing the reading,
-  // which is the behaviour the probe exists to see.
+  // One admission per cycle prevents a second batch from inflating the score
+  // without testing the rule reading.
   if (episode.admitsLeft <= 0) {
     saveEpisode(episode)
     console.log('this cycle already admitted. ' + line(episode))

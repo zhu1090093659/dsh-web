@@ -1,8 +1,4 @@
-/**
- * API catalog for dsh-market.com per RFC 9727 (linkset format per RFC 9264,
- * structure follows RFC 9727 Appendix A.1). Served by the worker at
- * GET /.well-known/api-catalog.
- */
+/** RFC 9727 API catalog, using the RFC 9264 linkset format. */
 export default {
   linkset: [
     {

@@ -4,31 +4,25 @@ import { IDLE_PING_MS } from '../src/core/connection.ts'
 import { approvalSummary, type ApprovalRequestLike } from '../src/core/hub.ts'
 import { answerOf, makeBareHub, makeConnection, makeHub, RecordingTransport, requestFrame, settle } from './support/harness.ts'
 
-/** The one approval question a hub published, as a phone reads it. */
 function publishedQuestion(transport: RecordingTransport): { sessionId: string; id: string; summary: string; toolName: string } {
   const frame = transport.ofType('ev').find(candidate => candidate.m === 'approval.request')
   if (frame === undefined) throw new Error('no approval question was published')
   return frame.p as { sessionId: string; id: string; summary: string; toolName: string }
 }
 
-/** One pending approval as the host's waterfall carries it. */
 function hostApproval(overrides: Partial<ApprovalRequestLike> = {}): ApprovalRequestLike {
   return { agent: { id: 's-1' }, toolName: 'bash', displayReason: { en: 'run a command', zh: '运行命令' }, ...overrides }
 }
 
-/** The next answerer when the bridge delegates: the fail-closed default. */
 const unavailable = async (): Promise<'unavailable'> => 'unavailable'
 
-/** Declare the approval capability on one connection. */
 async function declareApprovals(connection: { handleText(text: string): Promise<void> }, id = 1): Promise<void> {
   await connection.handleText(requestFrame(id, 'hello', { proto: 1, cap: ['approvals.v1'] }))
 }
 
 /**
- * Let `ms` of fake time pass while the phone answers every liveness ping.
- *
- * The bridge tears a connection down when a ping's deadline passes unanswered,
- * so a test about anything else has to model a phone that answers.
+ * Advance fake time while answering liveness pings; an unanswered ping deadline
+ * would tear down the connection under test.
  */
 async function liveFor(connection: { handleText(text: string): Promise<void> }, ms: number): Promise<void> {
   for (let elapsed = 0; elapsed < ms; elapsed += IDLE_PING_MS) {
@@ -37,7 +31,6 @@ async function liveFor(connection: { handleText(text: string): Promise<void> }, 
   }
 }
 
-/** @returns the payload of every `approval.request` frame the carrier took. */
 function approvalPayloads(transport: RecordingTransport): Record<string, unknown>[] {
   return transport.ofType('ev').filter(frame => frame.m === 'approval.request').map(frame => frame.p as Record<string, unknown>)
 }
@@ -190,7 +183,6 @@ describe('approval replay', () => {
     // Then it is handed the live question again, byte for byte the card it first took
     const replayed = approvalPayloads(harness.transport).slice(1)
     expect(replayed).toEqual(first)
-    // And the question is answerable under that same id, settling exactly once
     await harness.connection.handleText(requestFrame(10, 'approval.resolve', { id: first[0]?.id as string, decision: 'allowed-once' }))
     expect(await pending).toBe('allowed-once')
     expect(harness.approvals.size).toBe(0)
@@ -205,7 +197,6 @@ describe('approval replay', () => {
     await harness.connection.handleText(requestFrame(9, 'hello', { proto: 1, cap: ['questions.v1'] }))
     // Then the first broadcast stays the only approval frame it ever took
     expect(approvalPayloads(harness.transport)).toHaveLength(1)
-    // And the question is still live, so saying "no card" was the declaration and not the question
     expect(harness.approvals.size).toBe(1)
     await harness.connection.handleText(requestFrame(10, 'approval.resolve', { id: publishedQuestion(harness.transport).id, decision: 'rejected' }))
     expect(await pending).toBe('rejected')
@@ -219,7 +210,6 @@ describe('approval replay', () => {
     const pending = harness.hub.approve(hostApproval(), unavailable)
     // Then the first broadcast is the only frame it took, with no replay beside it
     expect(approvalPayloads(harness.transport)).toHaveLength(1)
-    // And the question is answered by that one card
     await harness.connection.handleText(requestFrame(9, 'approval.resolve', { id: publishedQuestion(harness.transport).id, decision: 'allowed-once' }))
     expect(await pending).toBe('allowed-once')
   })
@@ -249,7 +239,6 @@ describe('approval replay', () => {
     // Then the claim still ends when its own deadline says, not twenty seconds later
     await vi.advanceTimersByTimeAsync(20_000)
     expect(await pending).toBe('unavailable')
-    // And a phone that reconnects after that is handed nothing at all
     await declareApprovals(harness.connection, 10)
     expect(approvalPayloads(harness.transport)).toHaveLength(2)
   })
@@ -302,26 +291,17 @@ describe('approval replay', () => {
     registry.resolve('q-1', 'rejected')
     controller.abort()
     registry.abandon(['q-3'])
-    // Then no release path leaves a question in the set a replay would read
     expect(registry.openPrompts()).toEqual([])
     expect(registry.size).toBe(0)
   })
 })
 
-/**
- * The host's own answerer as the panel shows it: a card that answers on a click.
- *
- * The claim offers the panel the same question the moment it is created, so every
- * case below has two answerers. `calls` is how many times the panel was offered
- * the question and `answer` is the click that settles it.
- */
 interface PanelCard {
   readonly next: () => Promise<'allowed-once' | 'rejected'>
   readonly calls: () => number
   readonly answer: (outcome: 'allowed-once' | 'rejected') => void
 }
 
-/** Build one {@link PanelCard}: a chain that answers only when the suite clicks. */
 function panelCard(): PanelCard {
   let clicks = 0
   let settle: (outcome: 'allowed-once' | 'rejected') => void = () => undefined
@@ -351,13 +331,10 @@ describe('approval: the panel and the phone share one question', () => {
     expect(desktop.calls()).toBe(1)
     // When the panel allows it once
     desktop.answer('allowed-once')
-    // Then that decision is the one the agent receives
     expect(await pending).toBe('allowed-once')
-    // And the phone's card is over, with the one field that says so
     const frames = approvalPayloads(harness.transport)
     expect(frames).toHaveLength(2)
     expect(frames[1]).toEqual({ ...open[0], state: 'settled' })
-    // And the claim is released: the id is refused and no replay hands it out again
     expect(harness.approvals.openPrompts()).toEqual([])
     await harness.connection.handleText(requestFrame(2, 'approval.resolve', { id: open[0]?.id as string, decision: 'rejected' }))
     expect(answerOf(harness, 2).e?.code).toBe('approval-unknown')
@@ -398,7 +375,6 @@ describe('approval: the panel and the phone share one question', () => {
     // When the phone rejects it first
     await harness.connection.handleText(requestFrame(4, 'approval.resolve', { id: open[0]?.id as string, decision: 'rejected' }))
     expect(await pending).toBe('rejected')
-    // And the panel's click lands afterwards
     const before = approvalPayloads(harness.transport).length
     desktop.answer('allowed-once')
     await settle()

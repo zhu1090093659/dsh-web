@@ -4,17 +4,14 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { emptyTotals, type UsageDayView, type UsageOverviewView } from '../src/core/types.ts'
+import { isUsageAllowed } from '../src/host/access.ts'
 import type { UsageService } from '../src/host/usage-service.ts'
 import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsageRefreshRoute, USAGE_API_PREFIX } from '../src/host/routes.ts'
 
-/** Host context double: no remote-web-ui pairing service, so the fence is loopback-only. */
+
 const HOST_CTX = { get: () => undefined } as never
 
-/**
- * Route-surface tests: the loopback fence, the POST-only refresh method
- * gate, and the JSON response contract. The service is a stub — the
- * service-level behaviors live in usage-service.spec.ts.
- */
+
 
 const OVERVIEW: UsageOverviewView = {
   updatedAt: 1,
@@ -152,8 +149,8 @@ describe('usage routes', () => {
       writeHead: (code: number) => { state.status = code },
       end: (chunk?: string) => { state.body = chunk ?? '' },
     }
-    // remote-web-ui exposes ctx.remoteWebUiPairing; a paired cookie passes the
-    // shared fence, an unpaired LAN request is still refused.
+
+
     const paired = { get: (name: string, _strict?: boolean) => (name === 'remoteWebUiPairing' ? { isPairedDevice: () => true } : undefined) } as never
     const request = { method: 'GET', socket: { remoteAddress: '192.168.1.9' }, headers: { host: '192.168.1.9:3080' } }
     void makeUsageOverviewRoute(paired, stubService()).handler(request as never, res as never)
@@ -167,6 +164,68 @@ describe('usage routes', () => {
     } as never)
     expect(refused.status).toBe(403)
     expect(refused.body).toContain('loopback-only')
+  })
+
+  it('user reaches the usage API through an authenticated reverse proxy connection', () => {
+    // Given a non-loopback browser request and a captured connection that admits it
+    const state = { status: 0, body: '' }
+    const res = {
+      writeHead: (code: number) => { state.status = code },
+      end: (chunk?: string) => { state.body = chunk ?? '' },
+    }
+    const request = { method: 'GET', socket: { remoteAddress: '172.19.0.1' }, headers: { host: 'dsh6.example.com:8443' } }
+    // When the overview route answers
+    void makeUsageOverviewRoute(HOST_CTX, stubService(), () => ({ admit: () => ({ peer: {} }) }))
+      .handler(request as never, res as never)
+    // Then the usage data is served instead of the loopback-only refusal
+    expect(state.status).toBe(200)
+    expect(JSON.parse(state.body)).toEqual(OVERVIEW)
+  })
+
+  it('operator keeps non-loopback requests refused when connection admission is absent, declining, or broken', () => {
+    // Given a non-loopback request and connection readers that are absent, rejecting, or throwing
+    const request = { method: 'GET', socket: { remoteAddress: '172.19.0.1' }, headers: { host: 'dsh6.example.com:8443' } }
+    const statuses = [
+      () => undefined,
+      () => ({ admit: () => ({ rejection: 401 }) }),
+      () => ({ admit: () => { throw new Error('missing connection.authentication inject') } }),
+    ].map((reader) => {
+      // When each reader evaluates the request
+      const state = { status: 0 }
+      const res = { writeHead: (code: number) => { state.status = code }, end: () => {} }
+      void makeUsageOverviewRoute(HOST_CTX, stubService(), reader).handler(request as never, res as never)
+      return state.status
+    })
+    // Then every fallback keeps the request out
+    expect(statuses).toEqual([403, 403, 403])
+  })
+
+  it('operator refuses a cross-site request even when connection admission accepts it', () => {
+    // Given a cross-site request that the connection would admit
+    const state = { status: 0 }
+    const res = { writeHead: (code: number) => { state.status = code }, end: () => {} }
+    const request = {
+      method: 'GET',
+      socket: { remoteAddress: '172.19.0.1' },
+      headers: { host: 'dsh6.example.com:8443', 'sec-fetch-site': 'cross-site' },
+    }
+    // When the overview route answers
+    void makeUsageOverviewRoute(HOST_CTX, stubService(), () => ({ admit: () => ({ peer: {} }) }))
+      .handler(request as never, res as never)
+    // Then the explicit cross-site refusal wins
+    expect(state.status).toBe(403)
+  })
+
+  it('user keeps direct loopback and paired access when no connection is captured', () => {
+    // Given a LAN request, a loopback request, and readers that decline or admit
+    const lan = { method: 'GET', socket: { remoteAddress: '192.168.1.9' }, headers: { host: '192.168.1.9:3080' } }
+    const loopback = { method: 'GET', socket: { remoteAddress: '127.0.0.1' }, headers: { host: '127.0.0.1:3080' } }
+    // When the access decision falls back from connection admission
+    // Then loopback stays open and a LAN request needs an admitted connection
+    expect(isUsageAllowed(HOST_CTX, lan as never)).toBe(false)
+    expect(isUsageAllowed(HOST_CTX, lan as never, () => ({ admit: () => ({ rejection: 403 }) }))).toBe(false)
+    expect(isUsageAllowed(HOST_CTX, lan as never, () => ({ admit: () => ({ peer: {} }) }))).toBe(true)
+    expect(isUsageAllowed(HOST_CTX, loopback as never)).toBe(true)
   })
 
   it('fences cross-site browser requests even from a loopback socket', () => {

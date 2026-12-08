@@ -1,11 +1,3 @@
-/**
- * Task tags (issue #1521): the model, the wire gate, ledger repair, the
- * execution-prompt injection, and the board's filter semantics.
- *
- * The feature is additive by construction — no tags means byte-identical
- * behavior to before — so most of these cases assert either "the malformed
- * thing is rejected/dropped" or "the no-tag path is untouched".
- */
 import { describe, expect, it } from 'vitest'
 import { parseActionEnvelope } from '../src/protocol.ts'
 import { parseLedger } from '../src/core/store.ts'
@@ -94,7 +86,6 @@ describe('task records', () => {
     expect(replaced[0]!.tags).toEqual([{ name: 'home', promptPrefix: 'x' }])
     const cleared = applyUpdateTask(replaced, 'id-1', { tags: null }, NOW)
     expect(cleared[0]!.tags).toBeUndefined()
-    // An absent key leaves the current set alone.
     expect(applyUpdateTask(cleared, 'id-1', { title: 'renamed' }, NOW)[0]!.tags).toBeUndefined()
     expect(applyUpdateTask(before, 'id-1', { title: 'renamed' }, NOW)[0]!.tags).toEqual([{ name: 'work' }])
   })
@@ -103,7 +94,6 @@ describe('task records', () => {
     const rows = parseLedger(JSON.stringify([{ ...task(), tags: [{ name: 'work' }, { name: '' }, 4] }]))
     expect(rows).toHaveLength(1)
     expect(rows[0]!.tags).toEqual([{ name: 'work' }])
-    // A tags value that is not an array at all clears the field, keeps the row.
     const junk = parseLedger(JSON.stringify([{ ...task(), tags: 'work' }]))
     expect(junk).toHaveLength(1)
     expect(junk[0]!.tags).toBeUndefined()

@@ -1,32 +1,12 @@
-/**
- * dsh-web compat shim, browser half: the optional compatibility layer.
- *
- * The current dsh web shell renders its grid columns without the legacy
- * `data-pane` / `data-dsh-frame` hooks (the columns carry css-module class
- * names such as `*_sidebarCol` / `*_centerCol` / `*_detailsCol`). Plugins that
- * mount at the DOM level through those legacy selectors stay silent without
- * them, so this layer stamps the expected attributes onto the real shell
- * elements and re-applies them on any DOM mutation (React re-renders that
- * re-create the columns). It only ever WRITES attributes; it never removes
- * nodes and never disturbs React's reconciliation. It also carries the
- * responsive contract (RESPONSIVE_CSS) and the boot splash dismissal.
- *
- * Scope: this bundle is the patch layer and nothing else. It carries no family
- * plugin code — each family mounts through its own loader row and serves its
- * own browser half — so a page that does not need the compat patches never
- * pays for a family UI it did not enable (issue #1901).
- */
 import type { Context } from '@deepseek-ai/cordis'
 import { subscribeBodyInvalidations } from './body-mutations.ts'
 
-/** Column shims: element selector → attribute to stamp. */
 const COLUMN_SHIMS: ReadonlyArray<readonly [selector: string, attribute: string]> = [
   ['[class*="sidebarCol"]', 'data-pane="sidebar"'],
   ['[class*="centerCol"]', 'data-pane="conversation"'],
   ['[data-rightbar-col], [class*="detailsCol"], [class*="rightbarCol"]', 'data-pane="details"'],
 ]
 
-/** Stable hooks consumed by the responsive compat layer (never text/hash selectors). */
 export const RESPONSIVE_CSS = `
 [data-dsh-frame] { min-height: 0; }
 /* Viewport lock for installs with no active visual. The identical lock lives in
@@ -476,10 +456,8 @@ function installMobileSidebarDismiss(frame: HTMLElement): () => void {
   }
 }
 
-/** Root attribute the viewport-lock rules in RESPONSIVE_CSS are scoped to. */
 const FRAME_LOCK_ATTRIBUTE = 'data-dsh-frame-active'
 
-/** One pass over the current DOM. Returns false once every stamp is already in place. */
 function applyShims(): boolean {
   let changed = false
   for (const [selector, attribute] of COLUMN_SHIMS) {
@@ -492,7 +470,6 @@ function applyShims(): boolean {
       changed = true
     }
   }
-  // The frame is the grid item that parents the sidebar column.
   const frame = document.querySelector('[class*="sidebarCol"]')?.parentElement ?? null
   if (frame !== null && frame.getAttribute('data-dsh-frame') !== '') {
     frame.setAttribute('data-dsh-frame', '')
@@ -507,11 +484,6 @@ function applyShims(): boolean {
   return changed
 }
 
-/**
- * Mirror the shell frame's presence onto the document root.
- * @param present - whether a stamped frame is currently in the document.
- * @returns whether the root attribute changed.
- */
 function syncFrameLock(present: boolean): boolean {
   const root = document.documentElement
   if (root === null) return false
@@ -550,19 +522,9 @@ function installBootShield(): { dismiss: () => void; remove: () => void } {
   }
 }
 
-/** Required services: none — the shim must run before any DOM mount waits. */
 export const inject = [] as const
 
-/**
- * Register the shim for the page lifetime.
- * @param ctx - client root context.
- */
 export function apply(ctx: Context): void {
-  // This half is the compat layer only. Every family plugin mounts through its
-  // own loader row and brings its own browser half, so nothing is imported or
-  // mounted here: the bundle used to carry an inlined copy of all 13 family
-  // clients, which made the page download and evaluate 2.9 MB before any
-  // family surface could render (issue #1901).
   ctx.effect(() => {
     const responsiveStyle = ensureResponsiveStyle()
     const bootShield = installBootShield()
@@ -571,10 +533,6 @@ export function apply(ctx: Context): void {
     let dismissFrame: HTMLElement | null = null
     let resolvedFrame: HTMLElement | null = null
     const ensureMobileDismiss = (): void => {
-      // The frame element is stable for the page lifetime; re-query only when
-      // the cached one is gone. A document.querySelector per mutation batch
-      // was paid for every streaming commit even though the answer never
-      // changed.
       if (resolvedFrame !== null && !resolvedFrame.isConnected) resolvedFrame = null
       const frame = resolvedFrame ?? document.querySelector<HTMLElement>('[data-dsh-frame]')
       resolvedFrame = frame
@@ -586,10 +544,6 @@ export function apply(ctx: Context): void {
       dismissFrame = frame
     }
     ensureMobileDismiss()
-    // The shell renders after boot settlement and React can re-create the
-    // columns on re-render. The hub already coalesces callbacks per frame;
-    // scheduling another frame here would delay hooks and leave work alive
-    // after this effect is disposed. Attribute writes remain idempotent.
     const unsubscribeBody = subscribeBodyInvalidations(() => {
       applyShims()
       ensureMobileDismiss()

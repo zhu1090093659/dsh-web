@@ -1,15 +1,5 @@
 /**
- * Windows mandatory-integrity-label checks around the published payload cache.
- *
- * A byte-perfect cache is not automatically safe to run: if the data tree that
- * holds it carries an inheritable Low Mandatory Level label, the inherited
- * bash.exe starts a Low-integrity process on a Medium host and cannot write an
- * ordinary workspace. These cases certify that a hash match alone never keeps
- * such a tree alive, that a Low tree is never spawned from, and that the #1996
- * guarantee (the running tree is outside the package) still holds.
- *
- * The fixtures are real files; the mandatory-label reader is injected through
- * PrepareRuntimeOptions.readLabel, so every case is deterministic on any host.
+ * A hash match cannot authorize a Low-labelled image: it would start a Low-integrity process that cannot write a Medium workspace.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -37,33 +27,23 @@ import {
   type PrepareRuntimeOptions,
 } from '../src/runtime.ts'
 
-/** The host this package serves. */
 const WINDOWS = { platform: 'win32', arch: 'x64' } as const
 
-/** A reader that reports a normal Medium-or-higher label for every path. */
 const MEDIUM: LabelReader = () => 'medium-or-higher'
 
-/** One fixture payload: two files and the manifest that describes them. */
 const FILES: Record<string, string> = {
   'usr/bin/bash.exe': 'fixture-bash-bytes',
   'usr/bin/ls.exe': 'fixture-ls-bytes',
 }
 
-/** SHA256 of one fixture file, lowercase hex. */
 function digest(content: string): string {
   return createHash('sha256').update(content).digest('hex')
 }
 
-/** A fresh temp directory for one case. */
 function tempRoot(role: string): string {
   return mkdtempSync(join(tmpdir(), 'dsh-win-bash-integrity-' + role + '-'))
 }
 
-/**
- * Write one payload tree and its checksum manifest.
- * @param root - the payload root.
- * @param files - payload-relative paths and their contents.
- */
 function writePayload(root: string, files: Record<string, string> = FILES): void {
   const rows = Object.entries(files).map(([rel, data]) => {
     const target = join(root, ...rel.split('/'))
@@ -74,10 +54,6 @@ function writePayload(root: string, files: Record<string, string> = FILES): void
   writeFileSync(join(root, 'checksums.sha256'), '# fixture payload\n' + rows.join('\n') + '\n')
 }
 
-/**
- * One package root with its payload at runtime/win32-x64.
- * @returns the package root and its payload root.
- */
 function packageFixture(): { pkg: string, payload: string } {
   const pkg = tempRoot('pkg')
   const payload = runtimeRoot(pkg)
@@ -85,34 +61,18 @@ function packageFixture(): { pkg: string, payload: string } {
   return { pkg, payload }
 }
 
-/**
- * The cache-key one payload root implies.
- * @param payload - the payload root.
- * @returns the payload key.
- */
 function keyOf(payload: string): string {
   return payloadKey(parseChecksums(readFileSync(join(payload, 'checksums.sha256'), 'utf8')))
 }
 
-/** Remove the directories one case made, by the exact roots it created. */
 function cleanup(...roots: readonly string[]): void {
   for (const root of roots) rmSync(root, { recursive: true, force: true })
 }
 
-/**
- * Prepare a runtime with an explicit primary and isolated root.
- * @param options - the seams one case varies.
- * @returns the prepared runtime.
- */
 function prepare(options: PrepareRuntimeOptions): ReturnType<typeof prepareRuntime> {
   return prepareRuntime({ host: WINDOWS, readLabel: MEDIUM, ...options })
 }
 
-/**
- * A reader that reports `low-or-untrusted` for paths under one root.
- * @param root - the unsafe root.
- * @returns the reader.
- */
 function lowUnder(root: string): LabelReader {
   return (target: string): IntegrityLabel => target.startsWith(root) ? 'low-or-untrusted' : 'medium-or-higher'
 }
@@ -226,7 +186,6 @@ describe('the payload published outside the package under a Low label', () => {
     // When the runtime is prepared,
     const runtime = prepare({ packageRoot: pkg, cacheRoot: cache, isolatedCacheRoot: isolated })
     // Then the running tree is the verified copy outside the package,
-    // and the isolated fallback was not needed.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('cache')
@@ -253,7 +212,6 @@ describe('the payload published outside the package under a Low label', () => {
       warn: (message: string) => { warnings.push(message) },
     })
     // Then the shell runs from a verified copy in the isolated root,
-    // not from the Low tree, and still not from inside the package.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('cache')
@@ -269,7 +227,6 @@ describe('the payload published outside the package under a Low label', () => {
 
   it('operator with an existing byte-perfect Low cache gets it abandoned, not reused', () => {
     // Given a cache published by an older release whose files are byte-perfect
-    // but whose image has since inherited a Low label,
     const { pkg, payload } = packageFixture()
     const cache = tempRoot('cache')
     const isolated = tempRoot('isolated')
@@ -285,7 +242,6 @@ describe('the payload published outside the package under a Low label', () => {
       readLabel: (target: string): IntegrityLabel => target.startsWith(stale) ? 'low-or-untrusted' : 'medium-or-higher',
     })
     // Then a hash match alone did not keep that tree alive: the shell now
-    // runs from a freshly verified copy in the isolated root.
     expect('code' in second).toBe(false)
     if ('code' in second) return
     expect(second.source).toBe('cache')
@@ -296,7 +252,6 @@ describe('the payload published outside the package under a Low label', () => {
 
   it('operator whose freshly published image inherits Low gets no shell from that tree', () => {
     // Given a clean primary root whose parent label is propagated onto a
-    // newly created image during publication,
     const { pkg, payload } = packageFixture()
     const cache = tempRoot('cache')
     const isolated = tempRoot('isolated')
@@ -310,7 +265,6 @@ describe('the payload published outside the package under a Low label', () => {
       readLabel: (target: string): IntegrityLabel => target === freshImage ? 'low-or-untrusted' : 'medium-or-higher',
     })
     // Then the freshly published Low image was rejected and the isolated
-    // root's clean copy is what runs.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('cache')
@@ -378,7 +332,6 @@ describe('the payload published outside the package under a Low label', () => {
       warn: (message: string) => { warnings.push(message) },
     })
     // Then the tool still mounts from the verified packaged tree and says
-    // exactly what it costs, rather than silently running a Low shell.
     expect('code' in runtime).toBe(false)
     if ('code' in runtime) return
     expect(runtime.source).toBe('package')
@@ -401,7 +354,6 @@ describe('the payload published outside the package under a Low label', () => {
       readLabel: () => 'low-or-untrusted',
     })
     // Then the mount is refused with a specific diagnosis naming the pwsh
-    // fallback and the override, instead of spawning a broken shell.
     expect('code' in runtime).toBe(true)
     if (!('code' in runtime)) return
     expect(runtime.code).toBe('unsafe-integrity')
@@ -474,7 +426,6 @@ describe('the ancestor chain of a cache root', () => {
     // When the existing ancestors are listed,
     const chain = existingAncestors(nested)
     // Then the nearest existing directory is first and the volume root last,
-    // so an inheritable Low label anywhere above cannot be missed.
     expect(chain[0]).toBe(root)
     expect(chain.includes(root)).toBe(true)
     expect(chain[chain.length - 1]).toBe(dirname(chain[chain.length - 1] ?? ''))

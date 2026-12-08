@@ -1,26 +1,5 @@
-/**
- * `remote-bridge` namespace dictionaries: the protocol v1 pairing panel copy and
- * the header of an interactive card (§35.11).
- *
- * The panel has one job — put the live one-shot code in front of the operator as
- * a QR symbol — so its copy carries what to do with the symbol, how long it
- * lives, what kind of address the phone will dial, why the code is single-use,
- * and that the app is still in testing: the reader is told what they are joining
- * and where to ask about it. No key renders the public origin: the symbol
- * already carries it, and a durable public hostname printed as text would
- * outlive every screenshot it appears in. A LAN literal is not that fact — it
- * answers only inside the network this page is already on — so the LAN line
- * keeps naming it. No key states how the host finds either address, and no key
- * names the wire protocol: both are implementation facts the reader cannot act
- * on.
- *
- * The card's keys say only what the transcript row can act on: whether the page
- * is still waiting for the operator, that it is over, that this desktop renders
- * without answering, and that a page carrying nothing or too much draws a
- * sentence instead of a frame.
- */
+// Never render the public origin as text; the QR carries it and screenshots would preserve it.
 
-/** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'entry.label': '配对 iPhone',
   'title': 'iOS App 配对',
@@ -55,7 +34,6 @@ export const zh = {
   'card.oversize': '页面超出大小上限，未渲染',
 } as const
 
-/** English dictionary, key-for-key with the zh source. */
 export const en: Record<RemoteBridgeKey, string> = {
   'entry.label': 'Pair an iPhone',
   'title': 'iOS app pairing',
@@ -90,5 +68,4 @@ export const en: Record<RemoteBridgeKey, string> = {
   'card.oversize': 'The page is over the size limit and was not rendered',
 }
 
-/** Every key the `remote-bridge` namespace carries. */
 export type RemoteBridgeKey = keyof typeof zh

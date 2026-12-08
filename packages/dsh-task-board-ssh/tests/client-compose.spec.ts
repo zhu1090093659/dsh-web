@@ -1,15 +1,5 @@
 /** @vitest-environment jsdom */
 
-/**
- * The create dialog's new-card seat: whether the row exists at all, what it
- * reports the moment a reader picks a target, and what it refuses to report.
- *
- * The seat is the only place a card's target is chosen before the card exists,
- * so the cases follow one reader through it: a deployment whose host half is
- * mounted, one whose host half is not, the published defaults prefilling the
- * fields, the two workspace mechanisms underneath, and the refusals that keep a
- * draft the parser cannot read from ever reaching the board.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
@@ -19,16 +9,13 @@ import { setRuntimeTranslate, t } from '../src/client/locales.ts'
 import type { TaskBoardExtensionPayload } from '../src/core/contract.ts'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 
-/** The instant every report is stamped with. */
 const NOW = 1_700_000_000_000
 
-/** The hosts the provider publishes for the picker. */
 const HOSTS = [
   { alias: 'devbox', host: '10.0.0.5', user: 'zcl', port: 22 },
   { alias: 'build', host: 'build.lan', user: 'ci', port: 2222 },
 ]
 
-/** What a mounted host half publishes for this deployment. */
 function publish(options: { hosts?: typeof HOSTS, defaults?: Record<string, string> } = {}): void {
   acceptPublishedSummary({
     ssh: {
@@ -39,16 +26,13 @@ function publish(options: { hosts?: typeof HOSTS, defaults?: Record<string, stri
   })
 }
 
-/** Render the seat with the board's own draft channel. */
 function mountCompose(props: { initialIntegrations?: Readonly<Record<string, unknown>>, submitAttempt?: number } = {}) {
   const contribute = vi.fn<(extensionId: string, payload: TaskBoardExtensionPayload | undefined, options?: { summary?: string, error?: string }) => void>()
   const view = render(createElement(SshComposeSection, { contribute, ...props }))
-  /** The last draft the seat reported; undefined means it withdrew it. */
   const lastDraft = (): TaskBoardExtensionPayload | undefined => {
     const calls = contribute.mock.calls.filter(call => call[0] === 'ssh')
     return calls.length === 0 ? undefined : calls[calls.length - 1]?.[1]
   }
-  /** The last draft metadata (summary / blocking error) the seat reported. */
   const lastOptions = (): { summary?: string, error?: string } | undefined => {
     const calls = contribute.mock.calls.filter(call => call[0] === 'ssh')
     return calls.length === 0 ? undefined : calls[calls.length - 1]?.[2]
@@ -57,8 +41,7 @@ function mountCompose(props: { initialIntegrations?: Readonly<Record<string, unk
 }
 
 beforeEach(() => {
-  // Deterministic submission instants: only the clock is faked, so React's own
-  // scheduling keeps running on real timers.
+  // Fake only Date so React scheduling keeps using real timers.
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
   resetSummaryStore()
@@ -80,7 +63,6 @@ describe('the row itself', () => {
     mountCompose()
 
     // Then the row offers the choice, and the fields it owns are not on screen
-    // until the reader asks for them
     expect((screen.getByLabelText('在远程主机上执行') as HTMLInputElement).checked).toBe(false)
     expect(screen.queryByLabelText('主机')).toBeNull()
     expect(screen.queryByLabelText('远端路径')).toBeNull()
@@ -88,23 +70,20 @@ describe('the row itself', () => {
 
   it('operator on a deployment whose SSH host half is not mounted sees no row, and no instruction to enable a plugin', () => {
     // Given a board that publishes its extensions and has no summary for this
-    // provider, which is what a disabled dsh-ssh row produces
     acceptPublishedSummary({})
 
     // When the create dialog renders the seat
     const { container } = mountCompose()
 
     // Then the seat contributes nothing at all: no row, and none of the copy
-    // the detail seat uses to explain the missing host half
     expect(container.firstChild).toBeNull()
     expect(screen.queryByLabelText('在远程主机上执行')).toBeNull()
     expect(screen.queryByText(t('detail.hostHalfMissing'))).toBeNull()
   })
 
   it('operator opening the dialog before the board published any frame sees no row', () => {
-    // Given a page that has not received one mirror frame yet
-    // (the store is reset before every case)
 
+    // Given a page that has not received one mirror frame yet
     // When the create dialog renders the seat
     const { container } = mountCompose()
 
@@ -121,7 +100,6 @@ describe('the row itself', () => {
     fireEvent.click(screen.getByLabelText('在远程主机上执行'))
 
     // Then the picker is disabled, says where hosts come from, and carries no
-    // refusal: a field that cannot be answered is not one to be blamed for
     const host = screen.getByLabelText('主机') as HTMLSelectElement
     expect(host.disabled).toBe(true)
     expect(host.getAttribute('aria-invalid')).toBe('false')
@@ -145,10 +123,8 @@ describe('the draft it reports', () => {
     expect(screen.queryByLabelText('Agent')).toBeNull()
     expect((screen.getByLabelText('Git 分支') as HTMLInputElement).checked).toBe(true)
 
-    // When switching back to direct mode
     fireEvent.click(screen.getByLabelText('直接执行'))
 
-    // Then the remote agent default is already chosen
     expect((screen.getByLabelText('Agent') as HTMLSelectElement).value).toBe('claude')
   })
 
@@ -165,16 +141,12 @@ describe('the draft it reports', () => {
     expect(lastDraft()).toBeUndefined()
     expect(lastOptions()?.error).toBe('填写主机上的绝对路径，需以 / 开头。')
 
-    // When the operator submits anyway
     rerender(createElement(SshComposeSection, { contribute, submitAttempt: 1 }))
 
-    // Then the missing remote path is named in place
     expect(screen.getByText('填写主机上的绝对路径，需以 / 开头。').textContent).toBe('填写主机上的绝对路径，需以 / 开头。')
 
-    // When the path is filled in
     fireEvent.change(screen.getByLabelText('远端路径'), { target: { value: '/srv/app' } })
 
-    // Then the row reports the stored document with summary and no blocking error
     const draft = lastDraft()
     expect(draft).toEqual({
       version: 1,
@@ -201,10 +173,8 @@ describe('the draft it reports', () => {
     expect(screen.queryByLabelText('远端路径')).toBeNull()
     expect((screen.getByLabelText('仓库地址') as HTMLInputElement).value).toBe('')
 
-    // When the source becomes this machine's workspace
     fireEvent.click(screen.getByLabelText('本机仓库'))
 
-    // Then no address is asked for, only the workspace id
     expect(screen.queryByLabelText('仓库地址')).toBeNull()
     expect(screen.queryByLabelText('起始分支')).toBeNull()
     expect((screen.getByLabelText('本机工作区') as HTMLInputElement).value).toBe('')
@@ -224,7 +194,6 @@ describe('the draft it reports', () => {
     fireEvent.change(screen.getByLabelText('启动命令'), { target: { value: 'echo hi' } })
 
     // Then the refusal sits under the command field and the draft is withdrawn,
-    // because the board must never store a target this seat is not showing
     expect(screen.getByText('启动命令必须引用 {prompt_file}。').textContent).toBe('启动命令必须引用 {prompt_file}。')
     expect(lastDraft()).toBeUndefined()
     expect(lastOptions()?.error).toBe('启动命令必须引用 {prompt_file}。')
@@ -272,7 +241,6 @@ describe('the draft it reports', () => {
     fireEvent.click(screen.getByLabelText('在远程主机上执行'))
 
     // Then the board is told to keep no target for this card, and the fields are
-    // gone with nothing left to edit
     expect(lastDraft()).toBeUndefined()
     expect(screen.queryByLabelText('主机')).toBeNull()
   })

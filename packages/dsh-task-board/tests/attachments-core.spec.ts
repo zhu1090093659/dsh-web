@@ -1,7 +1,3 @@
-/**
- * Card attachments: the durable metadata, its limits, the ledger generations
- * it survives, and the gates that keep an unverified claim off the ledger.
- */
 import { mkdtempSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,7 +22,6 @@ import { HostTaskLedger } from '../src/host-ledger.ts'
 const NOW = new Date(2026, 7, 16, 10, 0, 30).getTime()
 const roots: string[] = []
 
-/** A fresh temporary ledger directory; its files are removed by name afterwards. */
 function tempRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'dsh-task-board-attachments-'))
   roots.push(root)
@@ -40,7 +35,6 @@ afterEach(() => {
   }
 })
 
-/** One stored image attachment. */
 function imageAttachment(overrides: Partial<TaskAttachment> = {}): TaskAttachment {
   return {
     kind: 'image',
@@ -55,7 +49,6 @@ function imageAttachment(overrides: Partial<TaskAttachment> = {}): TaskAttachmen
   }
 }
 
-/** One stored file attachment. */
 function fileAttachment(overrides: Partial<TaskAttachment> = {}): TaskAttachment {
   return {
     kind: 'file',
@@ -68,7 +61,6 @@ function fileAttachment(overrides: Partial<TaskAttachment> = {}): TaskAttachment
   }
 }
 
-/** A persisted card row, as the ledger writes it. */
 function cardRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 'task-a',
@@ -114,7 +106,6 @@ describe('card attachment metadata', () => {
 
   it('operator loading a card drops an attachment that exceeds the byte caps', () => {
     // Given a card carrying one normal attachment, one oversized attachment and
-    // one attachment that alone exhausts the total budget
     const tasks = parseLedger(JSON.stringify([cardRow({
       attachments: [
         imageAttachment({ attachmentId: 'normal', bytes: 1024 }),
@@ -140,7 +131,6 @@ describe('card attachment metadata', () => {
     // When the wire gate reads the action
     // Then the action is refused
     expect(malformed).toBeUndefined()
-    // And a well-formed attachment list is accepted
     const accepted = parseActionEnvelope({
       requestId: 'request-b',
       action: {
@@ -171,9 +161,7 @@ describe('card attachment metadata', () => {
     const replaced = applyUpdateTask([task], 'task-a', { attachments: [fileAttachment()] }, NOW + 1)
     // Then the card carries only the new set
     expect(replaced[0].attachments).toEqual([fileAttachment()])
-    // And when the edit clears the set explicitly
     const cleared = applyUpdateTask(replaced, 'task-a', { attachments: null }, NOW + 2)
-    // Then the card carries none
     expect(cleared[0].attachments).toBeUndefined()
   })
 
@@ -186,8 +174,6 @@ describe('card attachment metadata', () => {
     // When the edit touches the attachments
     // Then the card content is frozen and the patch counts as a content change
     expect(canEditTaskAttachments(executed)).toBe(false)
-    // The content fields themselves stay editable between runs; attachments
-    // are the part that freezes with the first execution.
     expect(canEditTaskContent(executed)).toBe(true)
     expect(hasContentPatch({ attachments: [fileAttachment()] })).toBe(true)
   })
@@ -222,7 +208,6 @@ describe('card attachment metadata', () => {
       expect(ledger.state().tasks[0].prompt).toBe('do the work')
       expect(ledger.state().tasks[0].attachments).toBeUndefined()
       expect(ledger.state().revision).toBe(3)
-      // And the document is written back as the current generation
       const onDisk = JSON.parse(readFileSync(join(root, 'ledger-v2.json'), 'utf8'))
       expect(onDisk.schemaVersion).toBe(TASK_BOARD_SCHEMA_VERSION)
       ledger.dispose()

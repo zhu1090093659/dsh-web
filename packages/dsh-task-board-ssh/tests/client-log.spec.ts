@@ -1,16 +1,6 @@
-/**
- * The run log: increments in, a bounded window of rows out.
- *
- * Three properties matter to a reader and are pinned here: a running log grows
- * as increments arrive, a duplicate increment changes nothing, and a hundred
- * thousand lines still mount a few dozen rows. The last one is measured rather
- * than asserted by impression — the numbers are printed by the run so the
- * report can quote them.
- */
 import { describe, expect, it } from 'vitest'
 import { SshLogBuffer, visibleLogWindow, type LogViewport } from '../src/client/ssh/log-buffer.ts'
 
-/** A viewport showing twelve rows of eighteen pixels. */
 const VIEWPORT: LogViewport = { scrollTop: 0, height: 216, rowHeight: 18, overscan: 8 }
 
 describe('log increments', () => {
@@ -99,14 +89,12 @@ describe('the mounted window', () => {
 
   it('user scrolling an empty or short log never runs off its own ends', () => {
     // Given no rows, then a huge scroll offset
+    // Given no rows, then a huge scroll offset
     const empty = visibleLogWindow(0, VIEWPORT)
     const clamped = visibleLogWindow(10, { ...VIEWPORT, scrollTop: 10_000 })
 
     // When the windows are computed
-    // Then nothing hangs off either end
     expect(empty).toMatchObject({ start: 0, end: 0, offsetY: 0 })
-    // Ten rows are shorter than the viewport, so there is nothing to scroll and
-    // the whole log is mounted at the top.
     expect(clamped).toMatchObject({ start: 0, end: 10, offsetY: 0 })
   })
 })
@@ -135,8 +123,6 @@ describe('a hundred thousand lines', () => {
     const scrollMs = performance.now() - scrollStartedAt
 
     // Then the buffer holds every line, the window never exceeds the band, and
-    // both the append and two hundred scroll computations stay in single-digit
-    // milliseconds per operation
     expect(buffer.count).toBe(100_000)
     expect(mounted).toBeLessThanOrEqual(30)
     expect(appendMs).toBeLessThan(2_000)

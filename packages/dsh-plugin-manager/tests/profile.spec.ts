@@ -90,7 +90,6 @@ describe('launchedInstallAnchor and readManifestVersion (issue #1819)', () => {
     const values = cases.map(facts => launchedInstallAnchor(facts))
 
     // Then none of them is accepted, so no version is read from a path the
-    // host did not actually name
     expect(values).toEqual([undefined, undefined, undefined, undefined, undefined, undefined])
     expect(launchedInstallAnchor(undefined)).toBeUndefined()
   })
@@ -132,7 +131,6 @@ describe('launchedInstallAnchor and readManifestVersion (issue #1819)', () => {
       ]
 
       // Then each reads as "no version" so the caller falls back instead of
-      // reporting something nobody declared
       expect(values).toEqual([undefined, undefined, undefined, undefined])
     } finally {
       rmSync(dir, { recursive: true, force: true })

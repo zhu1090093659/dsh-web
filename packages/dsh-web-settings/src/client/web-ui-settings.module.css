@@ -1,7 +1,3 @@
-/* Web Extensions parent and the Web Plugins TAB. The page follows the host's
-   own settings rows: no side padding of its own (the dialog's options column
-   carries it), 16px above the heading so it lands where another page's first
-   row text does, 16px between the heading, the strip and the page. */
 
 /* The native settings dialog keeps its own width; this surface never resizes it. */
 .extensions {
@@ -28,7 +24,6 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The heading's link to the repository, at the row's right end. */
 .extensionsRepository {
   flex: none;
   display: grid;
@@ -128,7 +123,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* ---------- The Web Plugins TAB ---------- */
 
 .section {
   display: flex;
@@ -154,7 +148,6 @@
   border-top: none;
 }
 
-/* A plugins label over a list no family plugin filled says nothing. */
 .group:has(+ .subcards:empty) {
   display: none;
 }

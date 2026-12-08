@@ -1,14 +1,4 @@
-/**
- * The one model-visible tool this extension contributes: `team_comment`.
- *
- * Comments are the agent's half of the collaboration surface — the reviewer
- * reads them on the issue, and a mention in one is delivered into the session.
- * The tool registers through the board's capability face, so it lives exactly as
- * long as the board runs this extension, and it accepts no shell text, path or
- * permission: a comment is prose and nothing else.
- *
- * @module dsh-task-board-team/host/tools
- */
+/** team_comment accepts prose only; it exposes no shell, path, or permission surface. */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { COMMENT_LIMIT_BYTES } from '../core/hub-protocol.ts'
@@ -24,16 +14,11 @@ function json(value: unknown): Json {
   return value as Json
 }
 
-/** Byte length of one comment body, as the hub measures its own cap. */
+/** The hub caps comments by UTF-8 bytes. */
 function byteLength(text: string): number {
   return new TextEncoder().encode(text).length
 }
 
-/**
- * Build the comment tool.
- * @param service - the running sync service.
- * @returns the tool definition the board registers.
- */
 export function buildTeamTools(service: TeamSyncService): ToolDefinition[] {
   return [defineTool({
     name: 'team_comment',

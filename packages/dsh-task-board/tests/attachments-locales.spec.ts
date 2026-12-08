@@ -1,11 +1,6 @@
-/**
- * The attachment copy: the languages the board ships carry the same keys with
- * the same placeholders, so an attachment control is never half translated.
- */
 import { describe, expect, it } from 'vitest'
 import { en, zh } from '../src/client/locales.ts'
 
-/** Every key the attachment surface uses. */
 const attachmentKeys = [
   'new.section.attachments',
   'new.attachments',
@@ -25,7 +20,6 @@ const attachmentKeys = [
   'detail.attachments.removeHint',
 ] as const
 
-/** The placeholders one message carries. */
 function placeholders(text: string): string[] {
   return (text.match(/\{[a-zA-Z]+\}/g) ?? []).sort()
 }

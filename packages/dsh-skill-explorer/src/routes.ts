@@ -26,7 +26,6 @@ import { readJsonBody, writeJson } from './http.ts'
 import { IMPORT_LIMITS, ImportRequestError, importSkills, type ImportSource } from './import.ts'
 import { providerSkillIdentity, readProviderToggles, setProviderSkillEnabled, type ProviderSkillIdentity } from './provider-toggles.ts'
 
-/** Route paths (client bundle mirrors these literals; tests assert both sides). */
 export const ROUTES = {
   list: '/api/dsh-skill-explorer/list',
   read: '/api/dsh-skill-explorer/read',
@@ -39,57 +38,27 @@ export const ROUTES = {
   health: '/api/dsh-skill-explorer/health',
 } as const
 
-/** Largest import request body: the archive cap plus base64 expansion and JSON. */
 const IMPORT_BODY_MAX_BYTES = Math.ceil(IMPORT_LIMITS.archiveBytes / 3) * 4 + 64 * 1024
 
-/** Base64 payload guard: rejects a body that is not a base64 string at all. */
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/u
 
-/** URL query helper (first value, decoded). */
 function queryParam(url: URL, name: string): string | undefined {
   const value = url.searchParams.get(name)
   return value === null ? undefined : value
 }
 
-/** Route family dependencies (tests inject fakes). */
 export interface SkillRoutesDeps {
-  /** User dsh config root (~/.dsh). */
   dshHome: string
-  /** User agents config root (~/.agents). */
   agentsHome: string
-  /**
-   * Extra custom skill roots. A resolver rather than a fixed list because the
-   * host reads them off the live `skill-filesystem` loader rows, which a
-   * profile reload can replace between requests.
-   */
   customSkillDirs: string[] | (() => string[])
-  /** ctx.skills registry (snapshot). */
   registry: CollectOptions['registry']
-  /** Active session cwd list (project root base). */
   activeSessionCwds(): string[]
-  /** Logger. */
   logger: { warn(error: unknown): void }
-  /**
-   * Host connection service captured in a scope that injects its
-   * `connection.authentication` sub-service, read per request. Omitted means
-   * the route falls back to a bare lookup, exactly as before.
-   */
   connection?: () => HostConnectionService | undefined
 }
 
-/** Default process cwd fallback (overridable in tests). */
 export const DEFAULT_CWD = (): string => process.cwd()
 
-/**
- * Narrow the request's import source.
- *
- * The body carries either a host directory the user typed or an archive the
- * browser read and base64-encoded; anything else is a client-shape error, and
- * returning the message here keeps the route's error branch a single
- * condition.
- * @param source - the raw `source` field.
- * @returns the resolved source, or a message describing what is wrong.
- */
 function resolveImportSource(source: unknown): ImportSource | string {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) {
     return 'source must be { kind: "directory", path } or { kind: "archive", data }'
@@ -114,18 +83,10 @@ function resolveImportSource(source: unknown): ImportSource | string {
   return 'source.kind must be "directory" or "archive"'
 }
 
-/**
- * Build every /api/dsh-skill-explorer route (exact paths).
- * @param ctx - host context; may expose remoteWebUiPairing.
- * @param deps - dshHome/agentsHome/registry/sessions.
- * @returns the route list for ctx.webServer.register.
- */
 export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
   const { dshHome, agentsHome, registry, activeSessionCwds, logger } = deps
-  /** This deployment's connection service, captured through its injected sub-service when available. */
   const connection = (): HostConnectionService | undefined => deps.connection?.()
 
-  /** Resolve the configured custom roots (degraded to [] when the resolver throws). */
   const resolveCustomSkillDirs = (): string[] => {
     try {
       const dirs = typeof deps.customSkillDirs === 'function' ? deps.customSkillDirs() : deps.customSkillDirs
@@ -135,7 +96,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
     }
   }
 
-  /** Guard helper: fence + method check. */
   const guard = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
     if (!isSkillExplorerAllowed(ctx, req, connection())) {
       writeJson(res, 403, { error: 'forbidden: loopback-only' })
@@ -148,7 +108,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
     return true
   }
 
-  /** Active session cwd list (degraded to [] when sessions throw). */
   const safeSessionCwds = (): string[] => {
     try {
       return activeSessionCwds()
@@ -157,7 +116,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
     }
   }
 
-  /** Active session project roots (degraded to [] when sessions throw). */
   const sessionProjectRoots = (): string[] => {
     try {
       return safeSessionCwds().map((sessionCwd) => findProjectRoot(sessionCwd))
@@ -245,7 +203,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
         emit?(event: string, payload: { reason: 'plugin' }): void
       }).emit?.('plugin-manager/changed', { reason: 'plugin' })
     } catch {
-      // Client refresh signals must never turn a committed write into a 500.
     }
   }
 
@@ -295,8 +252,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
         if (!guard(req, res, 'GET')) return
         try {
           const url = new URL(req.url ?? '/', 'http://x')
-          // Project root base: explicit ?cwd= first, then active session
-          // workspaces, process.cwd() last (panelCwd owns that order, and the
           // write routes resolve their workspace through the same helper).
           const cwd = panelCwd(queryParam(url, 'cwd'))
           const projectRoots = sessionProjectRoots()
@@ -322,8 +277,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             return
           }
           // The submitted path is only an identity claim: a fresh scan must
-          // resolve the same file the panel showed, so no request can read an
-          // arbitrary path.
           const skill = await resolveScannedSkill(name, path, panelCwd(), res)
           if (skill === undefined) return
           const raw = readFileSync(skill.path, 'utf8')
@@ -359,10 +312,8 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             return
           }
           // The client path is only an identity claim: a fresh scan must
-          // resolve the same effective skill before any file is touched.
           const skill = await resolveScannedSkill(name, path, panelCwd(), res)
           if (skill === undefined) return
-          // Disabled = disable-model-invocation: true; enabled = false.
           const frontmatter = setFrontmatterField(skill.path, 'disable-model-invocation', !enabled)
           notifySkillCatalogChanged()
           writeJson(res, 200, {
@@ -400,18 +351,12 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             return
           }
           if (enabled) {
-            // Enabling only ever drops a record, so it stays allowed for a
-            // skill the panel no longer lists: a plugin can be uninstalled
             // while its record is still stored, and that record must remain
-            // removable. Nothing is written when it is already absent.
             await setProviderSkillEnabled(dshHome, identity, true)
             notifySkillCatalogChanged()
             writeJson(res, 200, { ok: true, name: identity.name, provider: identity.provider, disabled: false })
             return
           }
-          // Disabling creates a record the panel will honor from the next list
-          // on, so it must address a skill a fresh collection still lists as
-          // plugin-provided — the same "only what the panel showed" rule the
           // file write routes follow, here with the identity instead of a path.
           const skill = await findProviderSkill(identity, panelCwd())
           if (skill === undefined) {
@@ -508,10 +453,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             writeJson(res, 400, { error: resolved })
             return
           }
-          // The conflict rule reads the catalog of the workspace the panel is
-          // showing, resolved exactly like the list route (and like create):
-          // a different base workspace would rank a project skill against the
-          // wrong root and import a file that is immediately shadowed.
           const workspace = panelCwd(cwd)
           const targetLevel = root === 'user' ? 'user-dsh' : root === 'agents' ? 'user-agents' : 'project-dsh'
           const baseDir = root === 'user'
@@ -524,8 +465,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
           notifySkillCatalogChanged()
           writeJson(res, 200, { ok: true, ...report })
         } catch (error) {
-          // A malformed archive or an unreadable source directory is the
-          // request's problem, not the host's: say so instead of a 500.
           if (error instanceof ImportRequestError) {
             writeJson(res, 400, { error: error.message })
             return
@@ -572,8 +511,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             writeJson(res, 400, { error: `skill ${name} is a linked skill and cannot be edited` })
             return
           }
-          // The enabled state is not part of the edit form: carry it over so an
-          // edit never silently re-enables a disabled skill.
           const disabled = parseFrontmatter(readFileSync(skill.path, 'utf8')).disableModelInvocation === true
           const target = await overwriteSkillFile(skill.path, name, description.trim(), typeof whenToUse === 'string' ? whenToUse : undefined, content, disabled)
           notifySkillCatalogChanged()
@@ -604,8 +541,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
           const skill = await resolveScannedSkill(name, path, panelCwd(), res)
           if (skill === undefined) return
           // A linked skill lives behind a symlink (mount-of-intent content, not
-          // created under this root). Deleting it would move the target's real
-          // SKILL.md out of place, escaping this skill root — refuse deletion.
           if (skill.linked === true) {
             writeJson(res, 400, { error: `skill ${name} is a linked skill and cannot be deleted` })
             return
@@ -634,7 +569,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
       },
     },
   ]
-  // Skill explorer routes run their own guard (connection.admit,
   // paired device cookie, or loopback) and must opt out of webServer's auth: 'required' default.
   return routes.map((route): WebRoute => ({ ...route, auth: 'anonymous' }))
 }

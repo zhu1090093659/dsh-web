@@ -1,15 +1,8 @@
 /**
- * dsh-market — anonymous usage telemetry.
- *
- * Two event kinds live in one table:
- * - pageview ('pv'): one row per visitor per site path per UTC day.
- * - heartbeat ('hb'): one row per instance per reported item per UTC day,
- *   sent by dsh-web family plugins from the user's browser.
- *
- * Privacy contract: the only identity-like field is a random UUID generated
- * client-side and stored in the browser's localStorage; the worker hashes it
- * with a deployment salt before insert and never persists IP addresses.
- * Aggregate summaries expose counts only, never raw events.
+ * Anonymous usage telemetry: pageviews (one visitor/path/day) and plugin
+ * heartbeats (one instance/item/day). The only identity is a client UUID,
+ * hashed with a deployment salt before storage; IPs are never persisted and
+ * summaries expose counts only.
  */
 
 import { readJsonCapped } from './body.js'
@@ -30,22 +23,12 @@ const BOT_UA_RE = /bot|crawler|spider|scrape|curl|wget|python|httpclient|http-cl
 const MAX_ITEMS = 64
 /** Heartbeats carry at most MAX_ITEMS small items; cap the raw body too. */
 const TELEMETRY_BODY_MAX_BYTES = 16 * 1024
-/** Events older than this many days are pruned by the cron trigger. */
 const RETENTION_DAYS = 400
-/**
- * Raw heartbeats are pruned on their own, much shorter window: they are 99.6%
- * of the rows in `telemetry_events` and are read only to build a day's rollup,
- * so a 400-day window over them is what grows the database toward its ceiling.
- * Pageviews keep the full RETENTION_DAYS.
- *
- * Coupling premise: a day's raw heartbeats may only go once that day carries a
- * rollup marker, because `rollupDayStatements` deletes the day's rollup and
- * rebuilds it FROM the raw events -- a day pruned before its marker exists
- * rolls up to zero. The prune enforces that in its own WHERE clause instead of
- * trusting the clock: seven days is five days of margin over the two days the
- * refresh rewrites every tick, and a deployment that was down longer keeps the
- * raw rows of the days its backfill still owes.
- */
+// Raw heartbeats are pruned on a much shorter window: they dominate
+// telemetry_events and exist only until their day is rolled up. The prune
+// requires the day's rollup marker, because a rebuild reads raw rows; seven days
+// leaves margin over the two days rewritten each tick and keeps days a backfill
+// still owes.
 export const HEARTBEAT_RAW_RETENTION_DAYS = 7
 
 async function sha256(text) {
@@ -58,16 +41,12 @@ export function utcDay(at = Date.now()) {
   return new Date(at).toISOString().slice(0, 10)
 }
 
-/** Hash the raw visitor id with the deployment salt; null when unusable. */
 export async function visitorHash(visitor, env) {
   if (typeof visitor !== 'string' || !VISITOR_RE.test(visitor)) return null
   return sha256((env.TELEMETRY_SALT || 'dsh-market-telemetry') + '|' + visitor)
 }
 
-/**
- * Validate a pageview submission. Returns
- * { ok: true, visitor, path } or { ok: false, error }.
- */
+/** Validate a pageview; returns { ok: true, visitor, path } or { ok: false, error }. */
 export function parsePageview(body) {
   if (!body || typeof body !== 'object') return { ok: false, error: 'invalid-body' }
   const path = typeof body.path === 'string' ? body.path : ''
@@ -75,10 +54,7 @@ export function parsePageview(body) {
   return { ok: true, visitor: typeof body.visitor === 'string' ? body.visitor : '', path }
 }
 
-/**
- * Validate a heartbeat submission with its item list. Returns
- * { ok: true, visitor, items: [{ name, version }] } or { ok: false, error }.
- */
+/** Validate a heartbeat with its items; returns { ok: true, visitor, items } or { ok: false, error }. */
 export function parseHeartbeat(body) {
   if (!body || typeof body !== 'object') return { ok: false, error: 'invalid-body' }
   const rawItems = Array.isArray(body.items) ? body.items : []
@@ -99,9 +75,9 @@ export function parseHeartbeat(body) {
   return { ok: true, visitor: typeof body.visitor === 'string' ? body.visitor : '', items }
 }
 
-/** Deterministic per-day event id so replays collapse via INSERT OR IGNORE. */
-async function eventId(hash, kind, subject, version, channel) {
-  return sha256('v1|' + kind + '|' + hash + '|' + subject + '|' + version + '|' + (channel || ''))
+/** Deterministic per-day event id so same-day replays collapse via INSERT OR IGNORE without dropping subsequent days. */
+async function eventId(day, hash, kind, subject, version, channel) {
+  return sha256('v2|' + day + '|' + kind + '|' + hash + '|' + subject + '|' + version + '|' + (channel || ''))
 }
 
 /**
@@ -122,27 +98,22 @@ export async function recordEvents(env, rows) {
   await env.DB.batch(statements)
 }
 
-/** Build the insert rows for one validated submission. */
 export async function submissionRows(env, kind, hash, subjects) {
   const day = utcDay()
   const rows = []
   for (const { subject, version, channel } of subjects) {
-    rows.push({ id: await eventId(hash, kind, subject, version, channel), day, kind, visitor: hash, subject, version, channel: channel || '' })
+    rows.push({ id: await eventId(day, hash, kind, subject, version, channel), day, kind, visitor: hash, subject, version, channel: channel || '' })
   }
   return rows
 }
 
-/** Clamp one pagination parameter to [min, max] with a fallback default. */
 function clampInt(value, min, max, fallback) {
   const n = Number.parseInt(value, 10)
   if (!Number.isFinite(n)) return fallback
   return Math.min(Math.max(n, min), max)
 }
 
-/**
- * Parse the optional pagination window for one summary section.
- * limit is clamped to [1, maxLimit], offset to [0, 100000].
- */
+/** Clamp a pagination window: limit to [1, maxLimit], offset to [0, 100000]. */
 export function parsePage(url, prefix, defaultLimit, maxLimit) {
   return {
     limit: clampInt(url.searchParams.get(prefix + '_limit'), 1, maxLimit, defaultLimit),
@@ -150,36 +121,21 @@ export function parsePage(url, prefix, defaultLimit, maxLimit) {
   }
 }
 
-/**
- * Aggregate UV/PV summary over the last N days. Counts only; raw events
- * never leave this table.
- *
- * Hot paths and heartbeat items are paginated server-side: each section
- * returns one LIMIT/OFFSET page plus the total distinct-subject count, so
- * readers can render complete pagers without transferring whole groupings.
- * The per-item channel/version breakdowns keep full-cardinality scans
- * (their row count is bounded by the plugin catalog, not by traffic) and
- * are joined onto the returned page in memory.
- */
+// Aggregate UV/PV over N days; raw events never leave the table. Hot paths and
+// items are paginated server-side with totals, while bounded per-item
+// channel/version breakdowns are joined onto the page in memory.
 export async function telemetrySummary(env, days, page = {}) {
   const since = utcDay(Date.now() - (days - 1) * 86400000)
   const today = utcDay()
   const paths = page.paths || { limit: 20, offset: 0 }
   const items = page.items || { limit: 200, offset: 0 }
-  // Every heartbeat window aggregate reads the per-day rollup tables: seven
-  // statements in one batch, none of them touching the multi-million-row
-  // event table. Cross-chunk consistency is irrelevant: every chunk reads the
-  // same append-only rollups.
-  //
-  // Interval item and dimension numbers are the sum of the per-day distinct
-  // counts (按日去重求和), not a distinct count over the whole window: a
-  // window-wide COUNT(DISTINCT visitor) needs the visitor sets of every day
-  // in memory, which is exactly what D1 ran out of.
+  // Heartbeat windows read only per-day rollups, never the event table. Interval
+  // item/dimension counts sum per-day distincts (按日去重求和), because a
+  // window-wide distinct would need every day's visitor set in memory.
   await assertRollupCoverage(env, since, today)
   const batch = async (statements) => (await env.DB.batch(statements)).map((result) => result.results || [])
-  // The channel/version breakdowns stay auxiliary: an unreadable rollup
-  // degrades them to empty instead of failing the whole window, and the
-  // payload flags what is missing.
+  // Channel/version breakdowns are auxiliary: an unreadable rollup degrades them
+  // to empty and flags what is missing.
   const degraded = []
   const auxBatch = async (statement, label) => {
     try {
@@ -223,10 +179,8 @@ export async function telemetrySummary(env, days, page = {}) {
   const totalOf = (rows) => Number(rows[0] && rows[0].n || 0)
   return {
     ok: true,
-    // When this rollup was computed. Cache reads (including the stale
-    // fallback) keep the original stamp, so readers can tell a frozen
-    // rollup from live data — a 09-13 stamp served on 09-16 once read as
-    // "lost days" instead of a lagging cache.
+    // Rollup timestamp. Cache reads keep the original stamp so a frozen rollup is
+    // distinguishable from live data.
     generated_at: Date.now(),
     range: { days, since },
     degraded,
@@ -252,35 +206,25 @@ export async function telemetrySummary(env, days, page = {}) {
   }
 }
 
-/**
- * Per-day rollup layer. Window aggregates used to run COUNT(DISTINCT visitor)
- * straight over telemetry_events; at 4.96M rows that overflowed D1's memory
- * (SQLITE_NOMEM) and the dashboard fell back to a frozen rollup. These tables
- * carry the per-day numbers, so every window query scans days × catalog.
- */
+// Per-day rollup layer; window aggregates scan days x catalog instead of
+// millions of event rows, which exhausted D1 memory.
 /** Rollup history kept in step with the event retention window. */
 export const ROLLUP_HISTORY_DAYS = RETENTION_DAYS
 /** Cron budget for the rollup step; the cron kill lands near two minutes. */
 const ROLLUP_BUDGET_MS = 60000
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 
-/** UTC day bucket shifted back by n days. */
 function shiftDay(n) {
   return utcDay(Date.now() - n * 86400000)
 }
 
-/** Inclusive day count between two UTC day buckets. */
 function daySpan(from, to) {
   return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000) + 1
 }
 
-/**
- * One day's rollup rebuild as literal SQL. day is always a server-side UTC day
- * bucket (validated here), so interpolating it keeps the worker and any
- * offline catch-up working from this single definition: the leading deletes
- * clear the day, and the trailing marker is only written once every aggregate
- * of that day landed, because the statements run as one batch.
- */
+// One day's rebuild as literal SQL. day is validated UTC, so it can be inlined;
+// deletes and aggregates run as one batch, and the marker is written only after
+// every aggregate lands.
 export function rollupDayStatements(day) {
   if (!DAY_RE.test(String(day))) throw new Error('invalid-rollup-day')
   const d = "'" + day + "'"
@@ -297,18 +241,12 @@ export function rollupDayStatements(day) {
   ]
 }
 
-/** Rebuild one UTC day's rollups; idempotent, so a re-run heals a partial day. */
 export async function rebuildRollupDay(env, day) {
   await env.DB.batch(rollupDayStatements(day).map((sql) => env.DB.prepare(sql)))
 }
 
-/**
- * Rollup freshness gate. The summary is only computed from complete rollups:
- * while the backfill still owes a day inside the requested window the
- * aggregation throws, so the caller keeps serving its previous (complete but
- * possibly stale) cache row instead of publishing a short series whose
- * missing days would read as lost data.
- */
+// Freshness gate: while the backfill owes a day inside the window, throw so the
+// caller keeps its previous complete cache instead of publishing a short series.
 async function assertRollupCoverage(env, since, today) {
   const oldest = await env.DB.prepare('SELECT day FROM telemetry_events ORDER BY day LIMIT 1').first()
   const oldestEvent = oldest && oldest.day ? String(oldest.day) : null
@@ -321,20 +259,14 @@ async function assertRollupCoverage(env, since, today) {
   if (rolled < expected) throw new Error('rollup-incomplete: ' + rolled + '/' + expected + ' days from ' + from)
 }
 
-/**
- * Cron rollup refresh. Today and yesterday are rewritten every tick (yesterday
- * can still receive events right up to midnight, and a rebuild is idempotent);
- * the rest of the budget goes to the newest days the backfill still owes, so a
- * fresh deployment recovers its short dashboard windows first and the cursor
- * table makes the walk restartable. Per-day failures are logged and retried on
- * the next tick instead of failing the scheduled invocation.
- */
+// Cron rollup refresh: rewrite today and yesterday, then the newest missing days
+// in the remaining budget. The cursor makes the walk restartable; per-day
+// failures retry on the next tick.
 export async function refreshDailyRollups(env, options = {}) {
   const budgetMs = Number.isFinite(options.budgetMs) ? options.budgetMs : ROLLUP_BUDGET_MS
   const today = shiftDay(0)
   const known = new Set(((await env.DB.prepare('SELECT day FROM telemetry_rollup_days').all()).results || []).map((row) => String(row.day)))
-  // Offsets 0 and 1 are on the always-rewrite list, so the backfill cursor
-  // only has to look for the days before them.
+  // Offsets 0 and 1 are always rewritten, so the backfill cursor starts before them.
   const pending = []
   for (let offset = 2; offset < ROLLUP_HISTORY_DAYS; offset++) {
     const day = shiftDay(offset)
@@ -356,13 +288,8 @@ export async function refreshDailyRollups(env, options = {}) {
   return { rebuilt, skipped, pending: pending.length }
 }
 
-/**
- * Retention prune; called by the cron trigger. Both event deletes ride one
- * batch with the rollup cleanup: it is a single maintenance step, and D1
- * commits it as one unit. The raw-heartbeat delete runs first, while the
- * marker table still holds every day it consults (see
- * HEARTBEAT_RAW_RETENTION_DAYS for why it consults it at all).
- */
+// Retention prune in one batch. Raw heartbeats go first while the marker table
+// still holds every day consulted (see HEARTBEAT_RAW_RETENTION_DAYS).
 export async function pruneOldEvents(env) {
   const cutoffDay = utcDay(Date.now() - RETENTION_DAYS * 86400000)
   const heartbeatCutoffDay = utcDay(Date.now() - HEARTBEAT_RAW_RETENTION_DAYS * 86400000)
@@ -378,7 +305,6 @@ export async function pruneOldEvents(env) {
   ])
 }
 
-/** POST /api/telemetry/event handler. Returns the json() helper's shape. */
 export async function handleTelemetryPost(request, env, json) {
   if (!env.DB) return json({ ok: false, error: 'storage-unavailable' }, 503)
   const read = await readJsonCapped(request, TELEMETRY_BODY_MAX_BYTES)
@@ -432,7 +358,6 @@ function formatBadgeCount(users) {
 
 const BADGE_CACHE_ID = 'users'
 
-/** Recompute the heartbeat distinct-visitor count and seed badge_cache. */
 export async function refreshBadgeCache(env) {
   // telemetry_visitors is pre-deduped by the write path (and backfilled by
   // migration 0006), so the all-time count is a small primary-key range scan
@@ -445,17 +370,9 @@ export async function refreshBadgeCache(env) {
   return users
 }
 
-/**
- * Public shields endpoint badge: all-time distinct heartbeat visitors
- * ("users"). Aggregate count only — no key required, no raw data exposed.
- *
- * The live count is a full-table scan over ~1M rows that exceeds shields'
- * ~3.5s fetch timeout, so the badge reads a single precomputed row that a
- * cron trigger (cloudflare.config.ts triggers.scheduled) refreshes every 30 minutes.
- * On top of that the response is cached at the edge for 30 minutes with a
- * 24h stale copy. Every fallback answers within the timeout or with a valid
- * shields JSON — the README badge must never show "inaccessible".
- */
+// Public shields badge: all-time distinct heartbeat visitors, aggregate only.
+// The live scan exceeds shields' timeout, so a cron refreshes one cached row;
+// edge caching and stale fallbacks keep the badge from ever showing inaccessible.
 export async function handleTelemetryUsersBadge(request, env, json) {
   const url = new URL(request.url)
   url.search = ''
@@ -493,9 +410,7 @@ export async function handleTelemetryUsersBadge(request, env, json) {
   return freshResponse
 }
 
-/** Summary rollup cache: freshness windows and cache-row id for one window.
- * Heavy long windows recompute for tens of seconds, so they tolerate longer
- * staleness than the badge-aligned 30 minutes of the light windows. */
+/** Summary cache freshness and row id per window. Heavy windows tolerate more staleness than the badge-aligned light windows. */
 function summaryCacheTtl(days) {
   return days <= 30 ? 30 * 60 * 1000 : 12 * 60 * 60 * 1000
 }
@@ -533,9 +448,8 @@ export async function handleTelemetrySummary(request, url, env, json) {
   }
   const id = summaryCacheId(days, page.paths, page.items)
   const cached = await readSummaryCache(env, id)
-  // The live aggregation scans millions of indexed rows (tens of seconds);
-  // within the TTL every reader shares the one cached rollup, the same
-  // trade-off the users badge already makes.
+  // The live aggregation scans millions of rows; within the TTL every reader
+  // shares one cached rollup, the same trade-off as the users badge.
   if (cached && Date.now() - cached.computedAt < summaryCacheTtl(days) && cached.payload) {
     return json(cached.payload)
   }
@@ -563,10 +477,8 @@ const SUMMARY_FIRST_PAINT_PAGE = { paths: { limit: 10, offset: 0 }, items: { lim
 const SUMMARY_PREWARM_ROTATION = [7, 30, 90, 365]
 
 /**
- * Cron pre-warm: refresh the tv first-paint rollup every tick plus one
- * rotation slot of the range-button windows (default /data pages). A failed
- * or killed window keeps serving its previous row; pager offsets the owner
- * clicks warm on demand.
+ * Cron pre-warm: refresh the tv first-paint rollup plus one rotation slot of the
+ * range-button windows. A failed window keeps its previous row.
  */
 export async function refreshSummaryCache(env) {
   const tick = Math.floor(Date.now() / (30 * 60 * 1000))

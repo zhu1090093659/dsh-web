@@ -1,13 +1,3 @@
-/**
- * Transport deadlines: opening the DevTools socket and running one command are
- * bounded by two different settings, and a client whose socket went away says
- * so instead of pretending to be usable.
- *
- * The endpoint is a local scripted server — no Chrome, no mocked socket — so
- * the client really opens, really writes, and really gives up on its own
- * timers.
- */
-
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { CdpClient, CdpError, CDP_COMMAND_TIMEOUT_MS, CDP_HANDSHAKE_TIMEOUT_MS } from '../../src/core/cdp.ts'
@@ -15,7 +5,6 @@ import { startFakeCdpEndpoint, startSilentEndpoint, type FakeCdpEndpoint, type S
 
 const endpoints: Array<FakeCdpEndpoint | SilentEndpoint> = []
 
-/** Track one endpoint so the test leaves no listener behind. */
 function track<T extends FakeCdpEndpoint | SilentEndpoint>(endpoint: T): T {
   endpoints.push(endpoint)
   return endpoint

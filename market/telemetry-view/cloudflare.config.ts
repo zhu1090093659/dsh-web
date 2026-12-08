@@ -12,11 +12,7 @@ export default defineConfig({
 			"tv.dsh-market.com",
 		],
 		env: {
-			// Summary fetches must ride this binding: this worker runs inside the
-			// market worker's invocation chain (forwarded for tv.dsh-market.com), and
-			// a public fetch back to dsh-market.com would re-enter the same worker in
-			// that chain, trip Cloudflare's loop protection, and fail as a 522 from
-			// the custom-domain placeholder origin.
+			// A public fetch would re-enter the market worker chain and trigger loop protection.
 			MARKET: bindings.worker({
 				worker: "dsh-market",
 			}),

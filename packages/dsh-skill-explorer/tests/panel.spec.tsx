@@ -1,8 +1,3 @@
-/**
- * Panel interaction tests (jsdom): the shell (header, tabs), the
- * last-good list policy when a refresh fails, mutation identity, the create
- * tab's lazy workspace resolution, the loading state, and the edit flow.
- */
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,8 +14,6 @@ interface CreateArgs {
   cwd: string
 }
 
-/** Minimal fake api: list is controllable per call, other methods recorded. */
-/** Minimal fake api: list is controllable per call, other methods overridable. */
 function fakeApi(listResults: Array<() => Promise<ListPayload>>, overrides: Record<string, unknown> = {}) {
   let calls = 0
   return {
@@ -54,9 +47,6 @@ function mount(api: ReturnType<typeof fakeApi>, controller: PanelController = ne
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
-  // Render inside act so the commit and passive effects (the list fetch) are
-  // drained synchronously; an unwrapped render rides the Scheduler and can
-  // lose the race on slow CI runners.
   act(() => {
     root.render(<SkillPanel api={api as never} controller={controller} />)
   })
@@ -74,13 +64,6 @@ async function flush(): Promise<void> {
   await act(async () => { await Promise.resolve() })
 }
 
-/**
- * Open every source group the panel starts collapsed.
- *
- * Only the workspace roots (project and user skills) are expanded on first
- * use; system bundled, custom and runtime groups start folded so a wide
- * catalog does not paint every row at once (issue #1881).
- */
 async function expandGroups(container: HTMLElement): Promise<void> {
   for (const toggle of Array.from(container.querySelectorAll<HTMLElement>('[data-dsh-part="group-toggle"]'))) {
     if (toggle.getAttribute('aria-expanded') === 'false') {
@@ -89,7 +72,6 @@ async function expandGroups(container: HTMLElement): Promise<void> {
   }
 }
 
-/** Click the tab whose label matches. */
 async function openTab(container: HTMLElement, label: string): Promise<void> {
   await act(async () => {
     const tab = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === label)
@@ -97,7 +79,6 @@ async function openTab(container: HTMLElement, label: string): Promise<void> {
   })
 }
 
-/** Type into a controlled input/textarea the way React expects. */
 async function typeInto(element: HTMLElement, value: string): Promise<void> {
   const prototype = element instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype
   const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
@@ -118,8 +99,6 @@ describe('SkillPanel shell', () => {
     // When the panel renders
     const header = mount_.container.querySelector('h2')?.parentElement
     // Then the header is the title alone: leaving the panel is the sidebar
-    // row's job, like the shell's own Plugins and Schedule pages, so no
-    // control here re-renders the whole center column
     expect(header?.textContent).toBe('技能中心')
     expect(mount_.container.querySelector('[data-dsh-center-view-back]')).toBeNull()
     expect(header?.textContent).not.toContain('cwd:')
@@ -152,9 +131,6 @@ describe('SkillPanel shell', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(mount_.controller.getSnapshot().panelOpen).toBe(false)
-    // And the rendered header offers no close affordance of its own, so the
-    // layout is never asked to re-select the conversation from in here
-    // (the click lag of issue #1785 had no other in-page trigger to remove)
     const header = mount_.container.querySelector('h2')?.parentElement
     expect(header?.querySelector('button')).toBeNull()
     expect(mount_.container.querySelector('[data-dsh-center-view-back]')).toBeNull()
@@ -202,7 +178,6 @@ describe('SkillPanel create tab', () => {
     expect(create).toHaveBeenCalledTimes(1)
     expect(create.mock.calls[0]![0].cwd).toBe('/work')
     expect(create.mock.calls[0]![0].name).toBe('my-workflow')
-    // The workspace was resolved once (list fetch) and then reused: no second scan.
     expect(api.calls()).toBe(firstCallCount + 1)
     expect(mount_.container.textContent).toContain('已创建')
     mount_.dispose()
@@ -230,7 +205,6 @@ describe('SkillPanel create tab', () => {
 describe('SkillPanel loading state', () => {
   afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
 
-  /** Whether the toolbar currently offers the refresh control. */
   function hasRefresh(container: HTMLElement): boolean {
     return Array.from(container.querySelectorAll('button')).some(button => button.textContent?.trim() === '刷新')
   }
@@ -248,13 +222,11 @@ describe('SkillPanel loading state', () => {
       }),
     ])
     const mount_ = mount(api)
-    // First load: the loading state stands alone, with no refresh control.
     expect(mount_.container.textContent).toContain('加载中')
     expect(hasRefresh(mount_.container)).toBe(false)
     await act(async () => { releaseInitial?.() })
     await flush()
     expect(hasRefresh(mount_.container)).toBe(true)
-    // Refresh in flight: the control disappears again until the list settles.
     await act(async () => {
       const refresh = Array.from(mount_.container.querySelectorAll('button')).find(button => button.textContent?.trim() === '刷新')
       refresh?.click()
@@ -411,7 +383,6 @@ describe('SkillPanel mutation identity', () => {
 describe('SkillPanel pathless rows (#1842)', () => {
   afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
 
-  /** A payload mixing a plugin-supplied file and a virtual registration. */
   const pathlessPayload: ListPayload = {
     cwd: '/work',
     projectRoots: [],
@@ -430,7 +401,6 @@ describe('SkillPanel pathless rows (#1842)', () => {
     }],
   }
 
-  /** The skill-row article whose name matches. */
   function row(container: HTMLElement, name: string): HTMLElement {
     const found = Array.from(container.querySelectorAll('[data-dsh-part="skill-row"]'))
       .find(r => r.querySelector('span')?.textContent === name)
@@ -450,7 +420,6 @@ describe('SkillPanel pathless rows (#1842)', () => {
     const virtualRow = row(mount_.container, 'virtual-skill')
 
     // Then the provider row states the file is plugin-supplied, and only the
-    // truly fileless row claims there is no local file
     expect(providerRow.textContent).toContain('由插件提供')
     expect(providerRow.textContent).not.toContain('无本地文件')
     expect(virtualRow.textContent).toContain('无本地文件')
@@ -470,12 +439,9 @@ describe('SkillPanel pathless rows (#1842)', () => {
     const virtualRow = row(mount_.container, 'virtual-skill')
 
     // Then the plugin-provided file carries the switch (#1854): the host
-    // records it in the panel's own store, which needs no writable path
     const providerSwitch = providerRow.querySelector('[role="switch"]')
     expect(providerSwitch?.getAttribute('aria-checked')).toBe('true')
-    // And the truly fileless registration still has nothing to switch
     expect(virtualRow.querySelector('[role="switch"]')).toBeNull()
-    // Neither offers a file control the write routes would refuse
     for (const element of [providerRow, virtualRow]) {
       const labels = Array.from(element.querySelectorAll('button')).map(b => b.textContent?.trim())
       expect(labels).not.toContain('编辑')
@@ -500,7 +466,6 @@ describe('SkillPanel pathless rows (#1842)', () => {
 
     // Then the host receives the (provider, name) pair and no path
     expect(setProviderEnabled).toHaveBeenCalledWith('provider-skill', 'orca', false)
-    // And the row's own file toggle was never used
     expect(setEnabled).not.toHaveBeenCalled()
     mount_.dispose()
   })
@@ -585,12 +550,10 @@ describe('SkillPanel edit flow (#1622)', () => {
     const editButton = Array.from(mount_.container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '编辑')
     expect(editButton).toBeInstanceOf(HTMLButtonElement)
     await act(async () => { editButton!.click() })
-    // Two turns: the host read resolves, then the form re-renders with it.
     await flush()
     await flush()
 
     expect(read).toHaveBeenCalledWith('demo-skill', '/work/demo-skill/SKILL.md')
-    // The form is prefilled from the host read, and the name is fixed.
     const description = Array.from(mount_.container.querySelectorAll('input')).find((input) => input.value === '旧描述') as HTMLInputElement
     expect(description).toBeInstanceOf(HTMLInputElement)
     expect(Array.from(mount_.container.querySelectorAll('input')).some((input) => input.value === 'demo-skill' && input.readOnly)).toBe(true)
@@ -617,10 +580,8 @@ describe('SkillPanel edit flow (#1622)', () => {
       whenToUse: '旧场景',
       content: '# 旧正文',
     })
-    // The list refetch settles before the panel goes back to its list view.
     await flush()
 
-    // And saving returns to the list, where the refreshed card is back
     const savedRow = mount_.container.querySelector('[data-dsh-part="skill-row"]')
     expect(savedRow?.textContent).toContain('demo-skill')
     mount_.dispose()
@@ -645,7 +606,6 @@ describe('SkillPanel edit flow (#1622)', () => {
   })
 })
 
-/** A skill entry with the panel's required shape. */
 function entry(name: string, extra: Partial<import('../src/client/api.ts').SkillEntry> = {}) {
   return {
     name,
@@ -660,7 +620,6 @@ function entry(name: string, extra: Partial<import('../src/client/api.ts').Skill
   }
 }
 
-/** Two source groups: a workspace root that opens and a global one that folds. */
 function groupedPayload(): ListPayload {
   return {
     cwd: '/work',
@@ -687,31 +646,26 @@ function groupedPayload(): ListPayload {
   }
 }
 
-/** Every skill name the panel currently renders, in document order. */
 function renderedNames(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll('[data-dsh-part="skill-row"]'))
     .map(row => row.querySelector('span')?.textContent ?? '')
 }
 
-/** The source-group toggle whose title starts with the given text. */
 function groupToggle(container: HTMLElement, title: string): HTMLElement | undefined {
   return Array.from(container.querySelectorAll<HTMLElement>('[data-dsh-part="group-toggle"]'))
     .find(toggle => toggle.textContent?.startsWith(title))
 }
 
-/** The toolbar's facet-panel toggle. */
 function filtersToggle(container: HTMLElement): HTMLElement | undefined {
   return Array.from(container.querySelectorAll<HTMLElement>('[data-dsh-part="filter-bar"] button'))
     .find(button => button.textContent?.startsWith('筛选'))
 }
 
-/** A facet chip whose label starts with the given text. */
 function facetChip(container: HTMLElement, label: string): HTMLElement | undefined {
   return Array.from(container.querySelectorAll<HTMLElement>('[data-dsh-part="facet-bar"] button'))
     .find(button => button.textContent?.startsWith(label))
 }
 
-/** Open the facet panel, which starts collapsed. */
 async function openFilters(container: HTMLElement): Promise<void> {
   await act(async () => { filtersToggle(container)?.click() })
 }
@@ -728,7 +682,6 @@ describe('SkillPanel source-group collapse (#1881)', () => {
     // Then only the user rows are visible
     expect(renderedNames(mount_.container)).toEqual(['user-on', 'user-off', 'user-virtual'])
     expect(groupToggle(mount_.container, '用户技能')?.getAttribute('aria-expanded')).toBe('true')
-    // And the global source is folded, still announcing its size
     const bundled = groupToggle(mount_.container, '系统内置')
     expect(bundled?.getAttribute('aria-expanded')).toBe('false')
     expect(bundled?.textContent).toContain('1 个')
@@ -745,7 +698,6 @@ describe('SkillPanel source-group collapse (#1881)', () => {
     // Then its rows are gone and the header reports the folded state
     expect(renderedNames(mount_.container)).toEqual([])
     expect(groupToggle(mount_.container, '用户技能')?.getAttribute('aria-expanded')).toBe('false')
-    // And clicking again restores them
     await act(async () => { groupToggle(mount_.container, '用户技能')?.click() })
     expect(renderedNames(mount_.container)).toEqual(['user-on', 'user-off', 'user-virtual'])
     mount_.dispose()
@@ -833,7 +785,6 @@ describe('SkillPanel facets (#1881)', () => {
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
     // Then the panel names the query it could not satisfy instead of
-    // rendering an unexplained blank list
     expect(renderedNames(mount_.container)).toEqual([])
     expect(mount_.container.textContent).toContain('没有匹配「user-on」的技能')
     mount_.dispose()
@@ -865,7 +816,6 @@ describe('SkillPanel facets (#1881)', () => {
     const mount_ = mount(fakeApi([async () => groupedPayload()]))
     await flush()
     // Then the stale facet is dropped instead of hiding every row behind a
-    // chip the filter bar cannot even show
     expect(renderedNames(mount_.container)).toEqual(['user-on', 'user-off', 'user-virtual'])
     expect(filtersToggle(mount_.container)?.textContent).toBe('筛选')
     mount_.dispose()
@@ -952,7 +902,6 @@ describe('SkillPanel duplicate as template (#1881)', () => {
 describe('SkillPanel import tab (#1881)', () => {
   afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
 
-  /** The import report the fake host answers with. */
   const report = {
     ok: true as const,
     level: 'user-dsh',
@@ -964,7 +913,6 @@ describe('SkillPanel import tab (#1881)', () => {
     ],
   }
 
-  /** Open the import tab from the list toolbar. */
   async function openImportTab(container: HTMLElement): Promise<void> {
     await act(async () => {
       const button = Array.from(container.querySelectorAll<HTMLElement>('[data-dsh-part="filter-bar"] button'))

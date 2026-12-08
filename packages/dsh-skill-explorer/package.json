@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-client-ui-skill-explorer",
   "description": "DSH skill center: browse loaded skills by source (bundled / project / user / custom / runtime), enable or disable, create and delete, in a web GUI panel.",
-  "version": "0.4.23",
+  "version": "0.4.24",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -37,7 +37,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b tsconfig.build.json && tsdown",
+    "build": "tsgo -b tsconfig.build.json && tsdown",
     "prepare": "tsdown",
     "watch": "tsdown --watch",
     "test": "vitest run",

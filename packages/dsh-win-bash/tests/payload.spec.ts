@@ -1,12 +1,3 @@
-/**
- * The vendored payload and its checksum manifest: the package's integrity
- * boundary. These tests read the SHIPPED bytes, because the invariant they
- * certify is about what actually ships, not about a fixture.
- *
- * They are deliberately platform-independent: the payload lives in the
- * repository on every platform, so a POSIX reviewer's run still proves the
- * manifest matches the bytes being published.
- */
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -21,7 +12,6 @@ import {
   verifyPayload,
 } from '../src/runtime.ts'
 
-/** SHA256 of one file, lowercase hex, computed independently of the module. */
 function digest(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
@@ -37,7 +27,6 @@ describe('the vendored payload', () => {
       sha256: digest(join(root, ...entry.path.split('/'))),
     }))
     // Then the manifest is complete and byte-exact: each registered digest is
-    // the digest of the file it names.
     expect(recomputed.length).toBeGreaterThan(80)
     expect(recomputed.filter(row => row.sha256 !== entries.find(e => e.path === row.path)?.sha256)).toEqual([])
   })
@@ -70,7 +59,6 @@ describe('the vendored payload', () => {
     const sleep = entries.find(entry => entry.path === 'usr/bin/sleep.exe')
     const seq = entries.find(entry => entry.path === 'usr/bin/seq.exe')
     // Then both are registered with the digests PROVENANCE.md records for the
-    // Git tarball they come from, and both are on disk at their pinned sizes.
     expect(sleep?.sha256).toBe('3dfa2435317339e861121c1bd22e57b7b67c204705f00a88b5ac10a0cba87514')
     expect(seq?.sha256).toBe('6e5c79fce1d50d888b38f5a0a02a314265e733f151e8b9d2c953b363a60d27d0')
     expect(statSync(join(binDir(), 'sleep.exe')).size).toBe(36003)
@@ -92,7 +80,6 @@ describe('the vendored payload', () => {
     const bash = bashPath()
     const sh = shPath()
     // Then both exist as files of the same real size, and the manifest entry
-    // for the shell is what the shared payload really contains.
     expect(statSync(bash).isFile()).toBe(true)
     expect(statSync(sh).isFile()).toBe(true)
     expect(statSync(bash).size).toBeGreaterThan(1_000_000)
@@ -147,12 +134,10 @@ describe('runtime resolution', () => {
     const row = report.mismatches.find(m => m.path === 'usr/bin/bash.exe')
     expect(row).toBeUndefined()
     expect(report.verified).toBeGreaterThan(80)
-    // (The byte-level tamper itself is exercised below without touching disk.)
     expect(original.length).toBe(statSync(tampered).size)
   })
 })
 
-/** Directory entries, sorted, without pulling a helper module into the test. */
 function readdirNames(dir: string): string[] {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { readdirSync } = require('node:fs') as typeof import('node:fs')

@@ -1,20 +1,7 @@
 /**
- * Copy for the SSH provider's browser half: a zh dictionary with the English
- * counterpart beside it. The zh side is the key-set source of truth;
- * `packages/dsh-i18n` mirrors the keys into the centralized ru dictionary and
- * `pnpm i18n:check` enforces the parity.
- *
- * Prefixes: `settings.*` is the section inside the board's own settings card
- * (its shared chrome plus this provider's switches), `detail.*` is the
- * task-detail seat and the field set it shares with the create dialog,
- * `compose.*` is the create dialog's own row, `run.*` is the run-phase
- * vocabulary the detail seat and the card badge share, and `card.*` is the
- * badge itself.
- *
- * @module dsh-task-board-ssh/client/locales
+ * `zh` is the key-set source; dsh-i18n mirrors it to ru and the i18n gate enforces parity.
  */
 
-/** Extension copy, key source of truth. */
 export const zh = {
   'settings.title': 'SSH 远程执行',
   'settings.description': '把这张看板的卡片送到经 dsh-ssh 触达的主机上执行。',
@@ -113,7 +100,6 @@ export const zh = {
   'compose.remote': '在远程主机上执行',
 } as const
 
-/** The English counterpart; the same key set, verified by the locale audit. */
 export const en: Record<TaskBoardSshKey, string> = {
   'settings.title': 'SSH remote execution',
   'settings.description': 'Runs a card of this board on a host reached through dsh-ssh.',
@@ -212,38 +198,24 @@ export const en: Record<TaskBoardSshKey, string> = {
   'compose.remote': 'Run on a remote host',
 }
 
-/** One key of this extension's catalog. */
 export type TaskBoardSshKey = keyof typeof zh
 
-/** The dictionary this module falls back to when no runtime seat is wired. */
 function dictionary(): Record<TaskBoardSshKey, string> {
-  // Chinese keeps the Chinese table; every other UI language falls back to English.
   const lang = (typeof document !== 'undefined' && document.documentElement.lang !== '' ? document.documentElement.lang : 'zh').toLowerCase()
   return lang.startsWith('zh') ? zh : en
 }
 
 /**
- * SDK translate seat wired by the browser apply() once ctx.locale is bound.
- * When present it reads the ACTIVE locale at call time, so the provider's seats
- * follow a runtime language switch; the document-language pick above stays only
- * as the unwired fallback.
+ * The SDK translator reads the active locale at call time; document language is only the unwired fallback.
  */
 let runtimeT: ((key: TaskBoardSshKey, params?: Record<string, string>) => string) | undefined
 
-/** Wire the SDK translate seat; pass undefined to restore the document-language pick. */
 export function setRuntimeTranslate(t: ((key: TaskBoardSshKey, params?: Record<string, string>) => string) | undefined): void {
   runtimeT = t
 }
 
 /**
- * Translate one key of this extension's catalog.
- *
- * The provider's child seats receive only the contract's owner props, so they
- * cannot be handed a locale binding the way a plugin card is; this module-level
- * lookup is what lets them render copy.
- * @param key - the catalog key.
- * @param params - optional {name} template values.
- * @returns the localized text.
+ * Child seats lack a locale binding, so they translate through this module-level lookup.
  */
 export function t(key: TaskBoardSshKey, params?: Record<string, string>): string {
   if (runtimeT !== undefined) return runtimeT(key, params)

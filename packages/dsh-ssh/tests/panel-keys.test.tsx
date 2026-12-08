@@ -16,7 +16,7 @@ afterEach(() => {
 })
 
 const referenced: SshKeySummary = {
-  id: 'key-work', name: 'Work key', path: '/keys/work', hasPassphrase: true,
+  id: 'key-work', name: 'Work key', source: 'path', path: '/keys/work', hasPrivateKey: false, hasPassphrase: true,
   exists: false, usedBy: ['web-01', 'db-01'], note: 'shared', createdAt: 1, updatedAt: 1,
 }
 
@@ -84,8 +84,34 @@ describe('SSH managed keys tab (#2069)', () => {
     await act(async () => { button(container, '保存').click() })
     // Then the API receives only the intended managed record fields
     expect(vi.mocked(api.createKey).mock.calls[0]![0]).toEqual({
-      name: 'Deploy key', path: '/keys/deploy', note: '', passphrase: 'new-secret',
+      name: 'Deploy key', source: 'path', path: '/keys/deploy', note: '', passphrase: 'new-secret',
     })
+  })
+
+  it('user imports a private-key body without sending a path', async () => {
+    // Given the add dialog switched to importing a private-key body
+    const api = fakeApi([])
+    const container = await renderKeys(api)
+    await act(async () => { button(container, '新增密钥').click() })
+    await type(field(container, '名称'), 'Imported key')
+    const importLabel = [...container.querySelectorAll('label')].find(candidate => candidate.textContent === '导入私钥正文')
+    const importInput = importLabel?.querySelector<HTMLInputElement>('input')
+    if (importInput === undefined || importInput === null) throw new Error('import source radio not found')
+    await act(async () => { importInput.click() })
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, '-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----')
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // When the user saves
+    await act(async () => { button(container, '保存').click() })
+
+    // Then the body is submitted and no path is invented
+    expect(vi.mocked(api.createKey).mock.calls[0]![0]).toMatchObject({
+      name: 'Imported key', source: 'inline', privateKey: expect.stringContaining('BEGIN OPENSSH PRIVATE KEY'),
+    })
+    expect(vi.mocked(api.createKey).mock.calls[0]![0]).not.toHaveProperty('path')
   })
 
   it('user editing a referenced key sees its host aliases before any write', async () => {
@@ -95,10 +121,10 @@ describe('SSH managed keys tab (#2069)', () => {
     const container = await renderKeys(api, confirm)
     await act(async () => { button(container, '编辑').click() })
     // When save is attempted, cancelled, and then confirmed
+    // When save is attempted, cancelled, and then confirmed
     await act(async () => { button(container, '保存').click() })
     expect(vi.mocked(api.updateKey)).not.toHaveBeenCalled()
     await act(async () => { button(container, '保存').click() })
-    // Then the warning names every host and only the confirmed attempt writes
     expect(confirm.mock.calls[0]![0]).toContain('web-01, db-01')
     expect(vi.mocked(api.updateKey)).toHaveBeenCalledOnce()
   })

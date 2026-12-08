@@ -1,12 +1,3 @@
-/**
- * Settlement write-back: what one finished execution tells the hub.
- *
- * The events come through the board's own registry fanout, so the subscription
- * the extension really installed is what these specs drive; the mapping asserted
- * is team-hub/PROTOCOL.md section 5 (a succeeded execution verdict becomes
- * \`succeeded\` and moves the issue to \`in_review\`, everything else becomes
- * \`failed\`) plus the section 13 summary cap.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TEAM_EXTENSION_ID, readTaskIssueLink } from '../src/core/identity.ts'
 import { EXECUTION_SUMMARY_LIMIT } from '../src/core/hub-protocol.ts'
@@ -24,7 +15,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** Claim and start one issue, then return the card and its open execution id. */
 async function claimedCard(current: Harness): Promise<{ taskId: string; executionId: string }> {
   current.hub.addIssue({ assigneeAgentId: 'agent_1' })
   await current.service().sweep()
@@ -45,7 +35,6 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the hub was told succeeded, under the attempt the card was claimed
-    // with, and moved the issue to in_review
     const settle = harness.hub.calls.filter(call => call.path.endsWith('/settle'))
     expect(settle).toHaveLength(1)
     expect((settle[0].body as { outcome: string }).outcome).toBe('succeeded')
@@ -121,7 +110,6 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the card carries neither of them: settling is the last thing this
-    // Host does with an attempt, so a later claim of the issue is fresh
     const link = readTaskIssueLink(harness.tasks()[0])
     expect(link?.attemptId).toBeUndefined()
     expect(link?.leaseToken).toBeUndefined()
@@ -140,17 +128,14 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the outcome the run produced is kept on the card, under the attempt
-    // it belongs to, and the hub still holds the issue
     const pending = readTaskIssueLink(harness.tasks()[0])?.pendingSettle
     expect(pending).toMatchObject({ outcome: 'succeeded', execution_attempt_id: 'attempt_1' })
     expect(String(pending?.summary)).toContain('#1 Ship the thing')
     expect(harness.hub.issues.get('issue_1')?.status).toBe('running')
 
-    // When the next sweep runs and the hub takes the same body
     await harness.service().sweep()
     await flush()
 
-    // Then the hub moved the issue and the card carries no pending write-back
     expect(harness.hub.issues.get('issue_1')?.status).toBe('in_review')
     expect(readTaskIssueLink(harness.tasks()[0])?.pendingSettle).toBeUndefined()
   })
@@ -169,7 +154,6 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the refusal is visible and the write-back is dropped together with the
-    // credentials of the attempt it can never be reported under
     const link = readTaskIssueLink(harness.tasks()[0])
     expect(String(harness.service().summary().cards[taskId]?.lastError)).toContain('LEASE_EXPIRED')
     expect(String(link?.lastError)).toContain('dropped instead of retried')
@@ -177,7 +161,6 @@ describe('settlement write-back', () => {
     expect(link?.attemptId).toBeUndefined()
     expect(link?.leaseToken).toBeUndefined()
 
-    // When the next sweep runs, nothing is retried because nothing could land
     const settles = harness.hub.calls.filter(call => call.path.endsWith('/settle')).length
     await harness.service().sweep()
     await flush()
@@ -196,14 +179,12 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the refusal is visible and the write-back is gone, because the same
-    // request would be refused again
     const link = readTaskIssueLink(harness.tasks()[0])
     expect(String(harness.service().summary().cards[taskId]?.lastError)).toContain('FORBIDDEN')
     expect(String(link?.lastError)).toContain('dropped instead of retried')
     expect(link?.pendingSettle).toBeUndefined()
     expect(link?.attemptId).toBeUndefined()
 
-    // When the next sweep runs, the hub is not asked a second time
     const settles = harness.hub.calls.filter(call => call.path.endsWith('/settle')).length
     await harness.service().sweep()
     await flush()
@@ -225,11 +206,9 @@ describe('settlement write-back', () => {
     expect(link?.pendingSettle?.execution_attempt_id).toBe('attempt_1')
     expect(link?.attemptId).toBe('attempt_1')
 
-    // When the next sweep runs with the hub accepting again
     await harness.service().sweep()
     await flush()
 
-    // Then the same outcome lands and the debt is cleared
     expect(harness.hub.issues.get('issue_1')?.status).toBe('in_review')
     expect(readTaskIssueLink(harness.tasks()[0])?.pendingSettle).toBeUndefined()
   })
@@ -245,18 +224,14 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the outcome stays on the card under the attempt that produced it, and
-    // nothing was dropped: a transport failure says nothing about the attempt
     const owed = readTaskIssueLink(harness.tasks()[0])
     expect(owed?.pendingSettle).toMatchObject({ outcome: 'succeeded', execution_attempt_id: 'attempt_1' })
     expect(owed?.attemptId).toBe('attempt_1')
     expect(harness.hub.issues.get('issue_1')?.status).toBe('running')
 
-    // When the next sweep reaches a hub that answers again
     await harness.service().sweep()
     await flush()
 
-    // Then the write-back landed, and the card carries neither the pending record
-    // nor the attempt of the run it reported
     expect(harness.hub.issues.get('issue_1')?.status).toBe('in_review')
     const link = readTaskIssueLink(harness.tasks()[0])
     expect(link?.pendingSettle).toBeUndefined()
@@ -274,7 +249,6 @@ describe('settlement write-back', () => {
     if (issue === undefined) throw new Error('the fake hub lost the issue')
     expect(readTaskIssueLink(harness.tasks()[0])?.pendingSettle).toMatchObject({ outcome: 'succeeded' })
 
-    // And its lease lapsed while the write-back was still owed
     issue.leaseToken = undefined
     issue.status = 'waiting_host'
     const claims = harness.hub.calls.filter(call => call.path.endsWith('/claim')).length
@@ -286,8 +260,6 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then no attempt was taken for the card and nothing renewed a lease for it:
-    // a claim here would mint an attempt this Host never runs, and the retry of
-    // the owed body would then die against it
     expect(harness.hub.calls.filter(call => call.path.endsWith('/claim'))).toHaveLength(claims)
     expect(harness.hub.calls.filter(call => call.path.endsWith('/renew-lease'))).toHaveLength(renewals)
     expect(harness.hub.issues.get('issue_1')?.status).toBe('waiting_host')
@@ -296,8 +268,6 @@ describe('settlement write-back', () => {
       execution_attempt_id: 'attempt_1',
     })
 
-    // When a later sweep finds the hub ready, the result lands and the card
-    // carries nothing of the finished run any more
     await harness.service().sweep()
     await flush()
     expect(harness.hub.issues.get('issue_1')?.status).toBe('in_review')
@@ -308,7 +278,6 @@ describe('settlement write-back', () => {
 
   it('operator sees a settlement of a replaced attempt dropped without touching the one that replaced it', async () => {
     // Given a run whose settlement the hub stored but whose answer never arrived,
-    // so the card still owes it
     harness = makeHarness()
     const { taskId, executionId } = await claimedCard(harness)
     harness.hub.settleFailures.push('lose-response')
@@ -320,7 +289,6 @@ describe('settlement write-back', () => {
     const stale = readTaskIssueLink(harness.tasks()[0])?.pendingSettle
 
     // When the reviewer rejects and the rework claims a fresh attempt whose own
-    // write-back a transport failure keeps on the card
     const issue = harness.hub.issues.get('issue_1')
     if (issue === undefined) throw new Error('the fake hub lost the issue')
     issue.status = 'assigned'
@@ -330,28 +298,21 @@ describe('settlement write-back', () => {
     await flush()
 
     // Then the claim dropped the round it replaced, and the card runs under the
-    // attempt the hub minted for the rework
     const reworked = readTaskIssueLink(harness.tasks()[0])
     expect(reworked?.attemptId).toBe('attempt_2')
     expect(reworked?.leaseToken).toBe('lease_2')
     expect(reworked?.pendingSettle).toMatchObject({ execution_attempt_id: 'attempt_2' })
 
-    // When a retry of the replaced round is still on its way out and meets the hub
     const errorsBefore = readTaskIssueLink(harness.tasks()[0])?.lastError
     const payload = harness.tasks()[0].integrations?.[TEAM_EXTENSION_ID] as Record<string, unknown>
     harness.face().integration.write(taskId, { ...payload, pendingSettle: stale })
     await harness.service().sweep()
     await flush()
 
-    // Then the hub refused it as an attempt it no longer holds, the card kept the
-    // attempt and lease the rework runs under, and no error was invented for a
-    // round the newer run already replaced
     const after = readTaskIssueLink(harness.tasks()[0])
     expect(after?.attemptId).toBe('attempt_2')
     expect(after?.leaseToken).toBe('lease_2')
     expect(after?.pendingSettle).toBeUndefined()
-    // The card's error is still the one the rework's own lost write-back left;
-    // the refusal of the replaced round added nothing to it
     expect(after?.lastError).toBe(errorsBefore)
     expect(harness.service().summary().cards[taskId]?.lastError).toBe(errorsBefore)
   })

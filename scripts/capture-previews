@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
+
 /**
  * capture-previews — regenerate every skin's light/dark preview screenshots.
  *
@@ -35,7 +36,6 @@
  * the committed copy with `pnpm market:fetch && pnpm market:build` and commit
  * market/dist together with the gitlink.
  */
-
 const { execSync } = require('node:child_process')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -46,7 +46,6 @@ const MARKET_DIST = path.join(ROOT, 'market', 'dist')
 const SKINS_REPO = path.join(ROOT, 'satellites', 'dsh-skins')
 
 // --- tiny static server (fallback for environments where file:// screenshots
-// --- misbehave) -------------------------------------------------------------
 let server = null
 
 /** True when `file` is strictly inside `root` (matched at a path boundary). */
@@ -101,7 +100,6 @@ async function main() {
   const base = useServer ? await serve() : 'file://' + MARKET_DIST
   console.log(`capture-previews: ${skins.length} skins × {light,dark} @ ${base}`)
 
-  // hooks 动态场景皮肤清单（作用于 capture 渲染，不影响模拟器默认行为）
   const HOOK_SCENE_SKINS = ['maid-atelier', 'orca-link']
 
   const { chromium } = loadPlaywright()
@@ -119,7 +117,6 @@ async function main() {
       const url = `${base}/preview.html?skin=${skin.id}&theme=${theme}&chrome=0`
       await page.goto(url, { waitUntil: 'networkidle' })
       // 等皮肤样式注入完成：模拟器在 <html> 上写 data-dsh-skin（与真实加载器
-      // 的作用域属性一致），或渲染错误横幅。
       await page.waitForFunction(() => {
         const err = document.getElementById('skinErr')
         if (err && err.style.display === 'block') return true
@@ -130,8 +127,6 @@ async function main() {
         return el && el.style.display === 'block' ? el.textContent : null
       })
       if (errText) throw new Error(`${skin.id}/${theme}: ${errText}`)
-      // 等声明式背景画真正解码完成（冷启动首次加载 1600x900 WebP 可能慢于
-      // 固定等待，只等 data-dsh-skin 会先于 renderSkinBackdrop 命中）
       await page.waitForFunction(() => {
         const layer = document.getElementById('skin-backdrop')
         if (!layer) return true
@@ -142,8 +137,6 @@ async function main() {
         return true
       }, undefined, { timeout: 15000 })
       await page.waitForTimeout(300) // 让 scrim/过渡稳定
-      // 部分皮肤的角色场景由 hooks.mjs 动态绘制（如 maid-atelier 的宫殿+双女仆），
-      // 模拟器默认不执行皮肤 JS；capture 时对这类皮肤用最小 ctx shim 运行 apply()，
       // 让预览与真实观感一致（需 --serve：模块加载走 http）。
       if (useServer && HOOK_SCENE_SKINS.indexOf(skin.id) !== -1) {
         await page.evaluate(async (id) => {

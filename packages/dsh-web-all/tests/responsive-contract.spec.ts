@@ -10,13 +10,10 @@ afterEach(() => {
   document.head.querySelectorAll('style[data-dsh-compat="responsive"]').forEach(style => style.remove())
 })
 
-/** The layer a declaration block puts its subject on. */
 const zIndexOf = (declarations: string): number => Number(/z-index:\s*(\d+)/.exec(declarations)?.[1])
 
-/** The zero-specificity guard every mobile rule carries against the desktop shell. */
 const TITLEBAR_GUARD = ':where(html:not([data-windows-titlebar]))'
 
-/** Inner text of each strict sub-768 mobile media block, brace-matched, comments stripped. */
 function mobileBlocks(css: string): string[] {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
   const head = '@media (max-width: 767.98px) {'
@@ -38,7 +35,6 @@ function mobileBlocks(css: string): string[] {
   return blocks
 }
 
-/** Comma-separated selector heads, splitting only outside parentheses. */
 function selectorHeads(selector: string): string[] {
   const heads: string[] = []
   let depth = 0
@@ -95,20 +91,13 @@ describe('aggregate responsive compat contract', () => {
     const lock = RESPONSIVE_CSS.match(/html\[data-dsh-frame-active\][^{]*\{([^}]*)\}/)?.[1] ?? ''
     expect(lock).toContain('overflow: hidden')
     expect(lock).toContain('height: 100%')
-    // Scoped to the frame so it stays inert before the shell mounts.
     expect(RESPONSIVE_CSS).toContain('html[data-dsh-frame-active] > body')
-    // The scope is a root attribute, never :has(): a :has() here re-evaluates
-    // the ancestor chain on every node insertion in the document, which made a
-    // terminal-style rebuild cost grow with the page's node count (#1913).
     expect(RESPONSIVE_CSS).not.toContain(':has([data-dsh-frame])')
-    // Never lock the app root: its own lock clipped content (#1222/#1225).
     expect(RESPONSIVE_CSS).not.toContain('[id="root"]')
     expect(RESPONSIVE_CSS).not.toMatch(/#root\b/)
   })
 
   it('user scrolling the page is locked only while the shell frame exists', async () => {
-    // The lock must never outlive the frame it locks: a stale root attribute
-    // would freeze scrolling on a page with no shell.
     const frames = new Map<number, FrameRequestCallback>()
     let id = 0
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++id, callback); return id })
@@ -156,7 +145,6 @@ describe('aggregate responsive compat contract', () => {
     expect(selectors).toContain('[data-dsh-boot-splash]')
     expect(selectors).toContain('[aria-hidden="true"]')
     expect(declarations).toContain('-webkit-app-region: initial !important')
-    // Desktop-only: every other platform keeps the official computation.
     expect(RESPONSIVE_CSS.match(/body > :is\(/g)).toHaveLength(1)
     expect(RESPONSIVE_CSS).toContain('html[data-platform="darwin"] body > :is(')
   })
@@ -186,9 +174,6 @@ describe('aggregate responsive compat contract', () => {
   })
 
   it('keeps an open settings dialog reachable in the collapsed narrow rail (#1510)', () => {
-    // The official settings panel renders inside the sidebar foot, which the
-    // collapse rule hides and the collapsed pane freezes with pointer-events:
-    // none; the shell must restore exactly the subtree carrying a dialog.
     expect(RESPONSIVE_CSS).toContain(':has([role="dialog"], [aria-modal="true"])')
     const rule = RESPONSIVE_CSS.match(/:has\(\[role="dialog"\], \[aria-modal="true"\]\)\s*\{([^}]*)\}/)?.[1] ?? ''
     expect(rule).toContain('display: flex !important')
@@ -289,10 +274,6 @@ describe('aggregate responsive compat contract', () => {
     cleanup?.()
   })
 
-  // #1716: a workspace group row and its row-actions menu are not selections.
-  // The group row toggles aria-expanded in place, so folding the drawer on that
-  // click reads as "the group will not open"; the same click on the row's
-  // ellipsis discarded the menu before it could be used.
   it('operator tapping a group row or its actions keeps the mobile drawer open', () => {
     document.body.innerHTML = `<main data-dsh-frame><aside data-pane="sidebar"><div data-slot="sidebar"><div><div><button data-dsh-responsive-part="sidebar-toggle">toggle</button></div></div>
       <div class="hash_projectRow" role="treeitem" aria-expanded="true"><span>workspace</span>
@@ -384,18 +365,6 @@ describe('aggregate responsive compat contract', () => {
     expect(document.querySelector('[data-dsh-boot-splash]')).toBeNull()
   })
 
-  // The drawer contract is not a skin decision. The skin-center loader
-  // force-scopes every skin selector under html[data-dsh-skin="<id>"], so a
-  // skin's `body [data-pane='sidebar'] { position: relative; }` (rainy-night,
-  // shuimo-danqing, whale-fantasy, xinghai-heart) is served as
-  // `html[data-dsh-skin="..."] body [data-pane='sidebar']` - 0-2-2 against a
-  // plain 0-2-0 - and `div:has(> [data-slot="sidebar"]) { position: relative
-  // !important; }` (last-exile, porco-rosso, white-snake) is served as
-  // `html[data-dsh-skin="..."] body div:has(...)` - 0-2-3. Without the
-  // important declaration the first shape wins; with it alone the second still
-  // does, because two important declarations fall back to specificity. The
-  // drawer rule therefore carries both: !important AND the redundant :is()
-  // that lifts it to 0-3-0. Either half alone regresses a real skin.
   it('user on a narrow viewport keeps the drawer contract above any skin override', () => {
     // Given the mobile breakpoint block declares the sidebar pane as a drawer
     const mobile = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf('@media (max-width: 767.98px)'))
@@ -409,35 +378,19 @@ describe('aggregate responsive compat contract', () => {
     // declaration, beaten only on specificity)
     expect(drawer).toContain('position: absolute !important')
 
-    // The :is() is what supplies the third attribute selector, lifting the
-    // rule to 0-3-0 so an equally-important 0-2-3 skin rule loses. It is
-    // redundant as a matcher by construction: it repeats an attribute the
-    // rule already requires. Note the :where(:not([data-mobile-nav])) guard
-    // has zero specificity weight and yields the compat drawer to dsh-web-mobile.
     expect(selector).toContain(':is(')
     expect(selector).toContain(':where(:not([data-mobile-nav]))')
     const stripWhere = (s: string): string => s.replace(/:where\(:not\(\[[^\]]+\]\)\)/g, '').replace(/:where\(html:not\(\[[^\]]+\]\)\)/g, '')
     const attributeCount = (stripWhere(selector).match(/\[[^\]]+\]/g) ?? []).length
     expect(attributeCount).toBe(3)
 
-    // The stable substrings every other assertion and the shell rely on stay.
     expect(RESPONSIVE_CSS).toContain('[data-dsh-frame]:where(:not([data-mobile-nav])) [data-pane="sidebar"]')
 
-    // The remaining drawer declarations stay as they are
     expect(drawer).toContain('inset-block: 0')
     expect(drawer).toContain('z-index: 1100')
     expect(drawer).toContain('width: min(88vw, 320px) !important')
   })
 
-  // #2013: the drawer's LAYER fights the same opponent as its position, and the
-  // opponent is the official layout rather than a skin. The layout's own drawer
-  // mode ships `.frame[data-sidebar-drawer] .sidebarCol { position: absolute;
-  // z-index: 71 }` at exactly this rule's 0-3-0 weight, and the ui-layout client
-  // module injects that stylesheet at runtime - after this tag - so document
-  // order hands the later sheet every plain declaration here. The drawer then
-  // computed 71 with this sheet's own 1050 mask painted over it: an open drawer
-  // that reported `elementFromPoint -> frame` on every row and folded on its
-  // first tap.
   it('user tapping an open drawer on a narrow viewport hits the drawer, not the frame', () => {
     // Given the mobile breakpoint declares the drawer and its dimming
     const mobile = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf('@media (max-width: 767.98px)'))
@@ -450,23 +403,13 @@ describe('aggregate responsive compat contract', () => {
     // drawer's layer must not be decided by that order.
     expect(drawer).toContain('z-index: 1100 !important')
 
-    // And the dimming must stay purely visual: a hit layer here answers "the
-    // frame" for itself (a pseudo-element's hit reports its originating
-    // element), which is the report's shape and how a tap meant for the
-    // conversation underneath was swallowed. Dismissal keeps its owners - the
-    // official drawer mask and the capture-phase click handler covered by the
-    // outside-click test above.
     expect(mask).toContain('pointer-events: none')
     expect(mask).not.toMatch(/pointer-events:\s*auto/)
 
-    // The dimming still sits under the drawer it dims, and still above content.
     expect(zIndexOf(mask)).toBeLessThan(zIndexOf(drawer))
     expect(zIndexOf(mask)).toBeGreaterThan(0)
   })
 
-  // #2050: when dsh-web-mobile is installed alongside dsh-web-all, the mobile
-  // plugin stamps data-mobile-nav="frame" onto the root frame and owns the
-  // drawer stacking order and backdrop capture handler cleanly.
   it('user on mobile sees compat drawer rules and capture-phase dismissal yield when dsh-web-mobile owns the frame (#2050)', () => {
     // Given a narrow viewport frame stamped with data-mobile-nav="frame" by dsh-web-mobile
     document.body.innerHTML = `<main data-dsh-frame data-mobile-nav="frame"><aside data-pane="sidebar"><div data-slot="sidebar"><div><div><button data-dsh-responsive-part="sidebar-toggle">toggle</button></div></div></div></aside><section data-pane="conversation"><button id="underlay">underlay</button></section></main>`
@@ -496,14 +439,6 @@ describe('aggregate responsive compat contract', () => {
     cleanup?.()
   })
 
-  // #2054: the official drawer eligibility is viewport < 768 && !windowsTitlebar
-  // (ui-layout AppFrame, SIDEBAR_DRAWER_BREAKPOINT = 768). A Windows 125%-scaling
-  // split window at exactly 768 CSS px keeps the desktop three-column grid, and
-  // the desktop titlebar shell never enters drawer mode at any width. The compat
-  // mobile contract must mirror both halves, or it forces the single-column
-  // drawer layout onto a desktop frame: the sidebar leaves a 1fr empty track,
-  // the conversation column is squeezed right, and the header's new-session
-  // button disappears.
   it('user on a Windows desktop split window at exactly 768px keeps the official three-column layout (#2054)', () => {
     // Given the compat sheet's two mobile media blocks
     const blocks = mobileBlocks(RESPONSIVE_CSS)
@@ -511,8 +446,6 @@ describe('aggregate responsive compat contract', () => {
     // Then both blocks exist and use the strict sub-768 query, never the inclusive one
     expect(blocks).toHaveLength(2)
     expect(RESPONSIVE_CSS).not.toContain('@media (max-width: 768px)')
-    // And every selector head in every mobile rule carries the zero-specificity
-    // desktop-titlebar guard, so the whole mobile layout steps aside on Windows
     for (const block of blocks) {
       const selectors = block.split('}').map(chunk => chunk.split('{')[0]?.trim() ?? '').filter(sel => sel.length > 0)
       expect(selectors.length).toBeGreaterThan(0)
@@ -581,12 +514,6 @@ describe('aggregate responsive compat contract', () => {
     cleanup?.()
   })
 
-  // #2088: the compat mobile block pins the frame to a single track
-  // (`grid-template-columns: minmax(0, 1fr) !important`), but the official
-  // AppFrame keeps the center column at `grid-area: 1 / 2`, so it landed in an
-  // implicit second ~40px track and the plugin market, task board, SSH and
-  // presets panels squeezed into a sliver at the right. The mobile block must
-  // place the conversation pane in the first (only) track.
   it('user on a phone sees the conversation pane fill the single mobile track (#2088)', () => {
     // Given the first mobile block that forces the frame to one column
     const blocks = mobileBlocks(RESPONSIVE_CSS)
@@ -597,7 +524,6 @@ describe('aggregate responsive compat contract', () => {
     expect(rule).toContain('grid-area: 1 / 1')
     expect(rule).not.toContain('!important')
     expect(single).toMatch(/\[data-pane="conversation"\]\s*\{\s*grid-area:\s*1 \/ 1;/)
-    // And the placement lives only inside the mobile block, so the desktop grid is untouched
     expect(mobileBlocks(RESPONSIVE_CSS).filter(block => block.includes('grid-area: 1 / 1'))).toHaveLength(1)
   })
 

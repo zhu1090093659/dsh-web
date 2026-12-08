@@ -36,7 +36,6 @@ const REPO_ROOT = resolve(SCRIPT_DIR, '..')
 /** The GitHub owner/repo used for issue links. */
 export const DEFAULT_REPO = 'zhu1090093659/dsh-web'
 
-/** Conventional-commit prefixes grouped into the three note sections. */
 const FEAT_TYPES = new Set(['feat'])
 const FIX_TYPES = new Set(['fix'])
 const OTHER_TYPES = new Set(['docs', 'chore', 'refactor', 'test', 'perf', 'build', 'ci', 'style', 'revert'])
@@ -57,12 +56,10 @@ export function parseSubject(subject) {
   const scope = match[2] ?? ''
   const text = (match[3] ?? '').trim()
   if (text === '') return undefined
-  // The bump commit itself carries no user-facing content.
   if (type === 'chore' && scope === 'release') return undefined
   return { type, scope, subject: text }
 }
 
-/** The note section a parsed commit belongs to. */
 export function sectionOf(row) {
   if (FEAT_TYPES.has(row.type)) return 'feat'
   if (FIX_TYPES.has(row.type)) return 'fix'
@@ -70,7 +67,6 @@ export function sectionOf(row) {
   return 'other'
 }
 
-/** Turn (#123) / (#12 #34) issue references into GitHub issue links. */
 export function linkIssues(text, repo) {
   const single = (input) => input.replace(/\(#(\d+)\)/g, '([#$1](https://github.com/' + repo + '/issues/$1))')
   // Multi-number groups first, then the single-number pass for the rest.
@@ -172,9 +168,6 @@ function pluralize(count, singular, plural) {
  */
 export function collectNotes(cwd, tag, repo = DEFAULT_REPO) {
   const previous = previousTag(cwd, tag)
-  // Full-range walk, NOT --first-parent: releases routinely merge an
-  // entire feature branch in one merge commit, and a first-parent walk
-  // hides every commit on the merged side (the v0.1.15 notes regression).
   const args = previous === null
     ? ['log', '--format=%s', '-n', '30', tag]
     : ['log', '--format=%s', previous + '..' + tag]
@@ -191,7 +184,6 @@ export function collectNotes(cwd, tag, repo = DEFAULT_REPO) {
 /** The nearest previous tag reachable from `tag`'s first parent, or null when none exists. */
 function previousTag(cwd, tag) {
   // Ancestor semantics, not version sort: the second-highest version may be
-  // a sibling or descendant of tag (hotfix lines, re-tags), which would make
   // the log range empty or bloated. describe walks the actual commit graph.
   try {
     const found = execFileSync('git', ['describe', '--tags', '--abbrev=0', '--match', 'v*', tag + '^'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()

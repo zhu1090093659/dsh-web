@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 import { createOwnerPeer } from '../src/core/owner-peer.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame } from './support/harness.ts'
 
-/** A real P-256 key pair, in the SPKI form a client would send. */
 function p256(): { spki: string; key: KeyObject } {
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
   return {
@@ -16,7 +15,6 @@ function p256(): { spki: string; key: KeyObject } {
   }
 }
 
-/** One real ES256 signature over the given bytes. */
 function es256(key: KeyObject, message: Buffer): string {
   return Buffer.from(cryptoSign('sha256', message, { key, dsaEncoding: 'ieee-p1363' })).toString('base64url')
 }
@@ -34,8 +32,6 @@ describe('gateway calls and the in-process owner peer', () => {
     // When the user lists sessions
     await harness.connection.handleText(requestFrame(1, 'session.list'))
     // Then the call spoke for the very peer the bridge minted for itself:
-    // the owner principal, no forwarded-event interactions, and no identity
-    // a client frame could have set
     expect(answerOf(harness, 1).r).toEqual({ mode: 'reset', token: '', sessions: [] })
     const call = harness.gateway.invocations[0]
     expect(call?.peer).toBe(harness.ownerPeer)
@@ -54,7 +50,6 @@ describe('gateway calls and the in-process owner peer', () => {
     follow.push({ type: 'snapshot', header: {}, cursor: 7, hasMore: false, projections: {}, records: [] })
     await pending
     // Then the stream speaks for the same owner peer, and the subscription's
-    // own abort signal still crosses alongside it, untouched by the peer work
     expect(answerOf(harness, 2).r).toEqual({ turns: [], lastSeq: 7 })
     const call = harness.gateway.streamRequests[0]
     expect(call?.peer).toBe(harness.ownerPeer)
@@ -73,13 +68,11 @@ describe('gateway calls and the in-process owner peer', () => {
     await harness.connection.handleText(requestFrame(4, 'pair.finish', { devicePubKey: key.spki, signature: es256(key.key, Buffer.from(nonce, 'base64url')) }))
     expect(answerOf(harness, 4).ok).toBe(true)
     // Then the whole handshake touched the harness never: the owner peer
-    // crossed nowhere before the gate closed behind pairing
     expect(harness.gateway.invocations).toEqual([])
     expect(harness.gateway.streamRequests).toEqual([])
     harness.gateway.handler = async () => ({ items: [] })
     // When the now-paired user lists sessions
     await harness.connection.handleText(requestFrame(5, 'session.list'))
-    // Then the first gateway call of this connection speaks for the owner peer
     expect(answerOf(harness, 5).r).toEqual({ mode: 'reset', token: '', sessions: [] })
     expect(harness.gateway.invocations).toHaveLength(1)
     expect(harness.gateway.invocations[0]?.peer).toBe(harness.ownerPeer)
@@ -92,7 +85,6 @@ describe('gateway calls and the in-process owner peer', () => {
     await harness.connection.handleText(requestFrame(6, 'session.list'))
     await harness.connection.handleText(requestFrame(7, 'session.snapshot', { sessionId: 's-1' }))
     // Then the bridge itself refused both before any gateway call existed, so
-    // the owner peer was never exercised for this connection
     expect(answerOf(harness, 6).e?.code).toBe('unpaired')
     expect(answerOf(harness, 7).e?.code).toBe('unpaired')
     expect(harness.gateway.invocations).toEqual([])
@@ -117,7 +109,6 @@ describe('gateway calls and the in-process owner peer', () => {
     // When the user prompts with an identity field riding along
     await harness.connection.handleText(requestFrame(9, 'session.prompt', { sessionId: 's-1', text: 'hi', requestId: 'r-1', principal: { kind: 'owner' } }))
     // Then the prompt was sent speaking for the owner peer, and the args carry
-    // exactly the wire layout — no client-named identity anywhere
     expect(answerOf(harness, 9).r).toEqual({ accepted: true })
     const call = harness.gateway.invocations[0]
     expect(call?.peer).toBe(harness.ownerPeer)

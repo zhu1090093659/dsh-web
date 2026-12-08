@@ -1,12 +1,3 @@
-/**
- * The squad tool surface: every tool drives the real Host service, so these
- * suites run the real ledger in a temporary directory behind a gateway double
- * and assert the same refusals, the same merge rules and the same destructive
- * gate the browser's routes enforce.
- *
- * A refusal is a value here, not an exception: the tool names a stable code the
- * model can correct from, and the ledger bytes stay untouched.
- */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -41,7 +32,6 @@ function gateway(overrides: Partial<MemberRunGateway> = {}): MemberRunGateway {
   }
 }
 
-/** One fake host workspace registry: the face the service resolves per call. */
 interface FakeRegistry {
   list(): readonly Workspace[]
 }
@@ -74,24 +64,20 @@ function harness(options: HarnessOptions = {}): Harness {
   return { host, tools: buildAgentsTools(host) }
 }
 
-/** Run one tool by name; defineTool validates the arguments first. */
 async function call(live: Harness, name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const tool = live.tools.find(candidate => candidate.name === name)
   if (tool === undefined) throw new Error('unknown tool ' + name)
   return await tool.execute(args, {} as never) as Record<string, unknown>
 }
 
-/** The ledger document exactly as it sits on disk. */
 function storedLedger(live: Harness): { teams: TeamDefinition[]; runs: RunRecord[] } {
   return JSON.parse(readFileSync(live.host.ledgerFile, 'utf8')) as { teams: TeamDefinition[]; runs: RunRecord[] }
 }
 
-/** The ledger's raw bytes, for the "nothing was written" assertions. */
 function ledgerBytes(live: Harness): string {
   return readFileSync(live.host.ledgerFile, 'utf8')
 }
 
-/** A squad whose one member can run: workspace pinned, preset served. */
 async function seedRunnable(live: Harness): Promise<{ squadId: string; memberId: string }> {
   const created = await call(live, 'squads_create', {
     name: 'Squad',

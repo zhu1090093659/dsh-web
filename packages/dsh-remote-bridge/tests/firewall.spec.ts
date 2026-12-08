@@ -1,8 +1,6 @@
-/** Firewall backend detection and summary semantics with a fake runner. */
 import { describe, expect, it } from 'vitest'
 import { computeFirewallSummary, detectFirewallBackend, FIREWALL_RULE_NAME, type CommandRunner, type FirewallBackend, type ToolResult } from '../src/host/firewall.ts'
 
-/** A runner scripted per command prefix. */
 function fakeRunner(responses: Record<string, ToolResult>): CommandRunner {
   return (cmd, args) => {
     const key = [cmd, ...args].join(' ')
@@ -40,8 +38,7 @@ describe('detectFirewallBackend', () => {
     const backend = detectFirewallBackend('linux', fakeRunner({
       'firewall-cmd --state': { ok: false, out: '', err: 'FirewallD is not running' },
     }))
-    // No ufw/iptables scripted => falls through to the (always-scriptable)
-    // iptables backend in the fake; the point is it is NOT firewalld.
+    // The fake falls through to iptables because no ufw command is scripted.
     expect(backend?.label).not.toBe('firewalld')
   })
 

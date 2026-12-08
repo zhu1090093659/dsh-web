@@ -1,16 +1,3 @@
-/**
- * The execution-prompt panel of the GitHub task-detail seat.
- *
- * It shows how the card's prompt was built — templated, edited by hand, or
- * frozen by an execution — and drives the optional model analysis: start one
- * (with an optional model route), regenerate a stale one, overwrite a prompt
- * somebody edited after an explicit confirmation, or drop the analysis. The
- * model call runs on the host in the background; this panel only dispatches
- * the request and then renders the progress the host writes back onto the
- * card, so a reload or a second window shows the same state.
- *
- * @module dsh-task-board-github/client/github/prompt-panel
- */
 import { useState } from 'react'
 import type { TaskBoardExtensionDispatch } from '../../core/contract.ts'
 import { isPromptEdited, issueSourceHash } from '../../core/prompt.ts'
@@ -20,24 +7,13 @@ import { formatHostTimestamp } from '../format-host-time.ts'
 import { t } from '../locales.ts'
 import css from '../github.module.css'
 
-/** How a card's prompt and analysis currently stand. */
 export interface PromptPanelState {
-  /** The card started executing (or is archived): its prompt is frozen. */
   frozen: boolean
-  /** Somebody edited the prompt after the provider last generated it. */
   edited: boolean
-  /** An analysis request is in flight on the host. */
   pending: boolean
-  /** Whether the stored analysis matches the current issue snapshot. */
   analysis: 'none' | 'fresh' | 'stale'
 }
 
-/**
- * Derive the panel state from a card and its provider payload.
- * @param task - the card.
- * @param metadata - its GitHub payload.
- * @returns the panel state.
- */
 export function promptPanelState(task: TaskRecord, metadata: GitHubTaskMetadata): PromptPanelState {
   const analysis = metadata.analysis === undefined
     ? 'none'
@@ -55,12 +31,10 @@ export function promptPanelState(task: TaskRecord, metadata: GitHubTaskMetadata)
   }
 }
 
-/** Report a dispatch failure the way the action channel phrased it. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The execution-prompt panel. */
 export function GitHubPromptPanel({ task, metadata, dispatch }: {
   task: TaskRecord
   metadata: GitHubTaskMetadata

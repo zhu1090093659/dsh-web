@@ -1,22 +1,4 @@
 // @vitest-environment node
-/**
- * The projection-cache index memo (ARC-1): every inventory pass used to
- * re-read and re-parse the whole `storages/session_projcache.json`, while the
- * far larger directory walk of the same pass was already reused. These cases
- * pin the replacement — one parse per burst window, a fresh parse once the
- * window lapses, explicit invalidation after the delete pipeline rewrites the
- * index, no ghost rows, and a parse failure that still degrades to an empty
- * table instead of resurrecting the last good parse.
- *
- * Reuse is observed from the document the pass returns, never from a timer and
- * never from a patched module graph: the harness file is rewritten between two
- * passes, and the pass that reused its parse keeps answering with the facts it
- * paid for while a pass reading the file for itself sees the rewrite. The
- * service-level case therefore rests on the action's passes landing inside the
- * production window (they are milliseconds apart); each window rule itself
- * (lapse, invalidation, a clock that steps back) is pinned with an injected
- * clock, so no case asks a measured duration to say anything.
- */
 import { describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,7 +11,6 @@ import { createFakeHost, fakeContext, writeProjcache } from './fixtures.ts'
 
 const INDEX_SUFFIX = join('storages', 'session_projcache.json')
 
-/** A DSH home holding only the storages directory the index lives in. */
 function makeHome(): string {
   const home = mkdtempSync(join(tmpdir(), 'dsh-projcache-index-'))
   mkdirSync(join(home, 'storages'), { recursive: true })

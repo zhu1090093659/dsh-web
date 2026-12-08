@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The label manager as an operator uses it: the labels in use with their usage
- * counts, the ledger-wide rename it dispatches, and the confirmation a delete
- * has to pass through before anything is rewritten.
- */
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,17 +17,14 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/** One task carrying the given labels. */
 function task(id: string, tags?: TaskRecord['tags']): TaskRecord {
   return { ...createTask({ title: id, description: '', prompt: id }, NOW, id), ...(tags === undefined ? {} : { tags }) }
 }
 
-/** One task in a finished column carrying the given labels. */
 function settled(id: string, status: 'done' | 'failed', tags?: TaskRecord['tags']): TaskRecord {
   return { ...task(id, tags), status }
 }
 
-/** Controller double recording every ledger-wide label edit it is asked for. */
 function fakeController(tasks: TaskRecord[]) {
   const calls: string[] = []
   const controller = {
@@ -43,7 +35,6 @@ function fakeController(tasks: TaskRecord[]) {
   return { controller, calls }
 }
 
-/** Mount one element into a fresh container attached to the document. */
 function render(element: ReactElement): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -53,14 +44,12 @@ function render(element: ReactElement): HTMLElement {
   return container
 }
 
-/** Click one button by its visible label. */
 function click(container: HTMLElement, label: string): void {
   const found = [...container.querySelectorAll('button')].find(candidate => candidate.textContent === label)
   if (found === undefined) throw new Error('no button labelled ' + label)
   act(() => { found.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 }
 
-/** Type into a React-controlled input (the native setter defeats React's value tracker). */
 function typeInto(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
   act(() => {
@@ -210,17 +199,14 @@ describe('label manager action hierarchy', () => {
     click(container, t('tags.rename'))
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')]
     const save = buttons.find(button => button.textContent === t('tags.save'))
-    // The row commit is an operable plain button, never the dialog's form submit
     expect(save?.disabled).toBe(false)
     expect(save?.getAttribute('type')).toBe('button')
     expect(save?.closest('li')?.querySelector('input')?.value).toBe('ship')
     const saveClass = save?.className ?? ''
 
     // Then the row commit is the only filled control in the dialog, because
-    // only one row can be in its edit state at a time
     expect(buttons.filter(button => button.className === saveClass)).toEqual([save])
 
-    // And the row's dismiss and the dialog's Done stay secondary
     for (const label of [t('new.cancel'), t('tags.done')]) {
       expect(buttons.find(button => button.textContent === label)?.className).not.toBe(saveClass)
     }
@@ -239,8 +225,6 @@ describe('label manager action hierarchy', () => {
     const cancel = buttons.find(button => button.textContent === t('delete.cancel'))
 
     // Then the destructive commit wears its own role and the dismiss beside it
-    // is a secondary control
-    // The footer offers exactly the dismiss and then the destructive commit
     expect(buttons.map(button => button.textContent)).toEqual([t('delete.cancel'), t('tags.deleteOk')])
     expect(confirm?.className).not.toBe(cancel?.className)
   })
@@ -255,7 +239,6 @@ describe('label manager cleanup', () => {
     const container = render(<TagManagerModal controller={controller} onClose={() => {}} />)
 
     // Then the rule lives on the corner question mark, not as body prose, and the
-    // clear control starts at five tasks
     expect(container.textContent).toContain(t('tags.cleanupHint'))
     expect(container.textContent).toContain(t('tags.hint'))
     expect(container.textContent).toContain(t('tags.cleanupThreshold'))
@@ -267,33 +250,23 @@ describe('label manager cleanup', () => {
     expect(field.getAttribute('inputmode')).toBe('numeric')
     expect(field.getAttribute('aria-label')).toBe(t('tags.cleanupThreshold'))
 
-    // And one commit offers to run it
     expect([...container.querySelectorAll('button')].some(button => button.textContent === t('tags.cleanup'))).toBe(true)
 
-    // And the rule rides on a question mark instead of a paragraph. The bubble is a
-    // real element, not a native title: Electron does not paint the title, and this
-    // is also the description assistive technology reads.
     const rule = t('tags.hint') + '\n\n' + t('tags.cleanupHint')
     const help = [...container.querySelectorAll('button')]
       .find(button => button.getAttribute('aria-label') === t('tags.help'))
     if (help === undefined) throw new Error('the tags help control did not render')
     expect(help.textContent).toBe('?')
-    // No native title: the bubble below is the only carrier.
     expect(help!.getAttribute('title')).toBeNull()
     const describedBy = help.getAttribute('aria-describedby')
     if (describedBy === null) throw new Error('the tags help control names no description')
     const described = [...container.querySelectorAll('[id]')].find(node => node.id === describedBy)
     expect(described?.textContent).toBe(rule)
     expect(described?.getAttribute('role')).toBe('tooltip')
-    // And neither sentence is painted in the body any more: the copy stays in the
-    // DOM only as the question mark's visually hidden description, so no rendered
-    // paragraph carries it.
     const paintedParagraphs = [...container.querySelectorAll('p')].map(node => node.textContent ?? '')
     expect(paintedParagraphs.some(text => text.includes('标签是顶栏筛选'))).toBe(false)
     expect(paintedParagraphs.some(text => text.includes('任务数少于阈值'))).toBe(false)
 
-    // And the clear control lives in the card's header — the corner — rather than
-    // trailing the label list it does not belong to.
     const header = container.querySelector('header')
     if (header === null) throw new Error('the tags card paints no header')
     expect(header.contains(help)).toBe(true)
@@ -319,7 +292,6 @@ describe('label manager cleanup', () => {
     click(container, t('tags.cleanup'))
 
     // Then the judgement used the ceiling, so the 99-card label stays and only
-    // the three-card label is offered — nothing was deleted on the way
     expect(calls).toEqual([])
     const question = document.querySelector('[role="alertdialog"]')
     expect(question?.textContent).toContain('small (3)')
@@ -356,7 +328,6 @@ describe('label manager cleanup', () => {
     expect(question?.textContent).toContain('ship (2)')
     expect(question?.textContent).toContain('keep (1)')
 
-    // And confirming writes one ledger edit per label, in listing order
     await act(async () => {
       const confirm = [...(question?.querySelectorAll('button') ?? [])].find(candidate => candidate.textContent === t('tags.cleanupOk'))
       confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }))

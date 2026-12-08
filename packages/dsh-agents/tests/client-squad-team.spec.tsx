@@ -1,14 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The live team of the newest whole-squad run, and the run history beside it.
- *
- * The roster is read through `src/client/team-source.ts` off the Host's own
- * `subagentCatalog` projection, which lists the direct children of the Lead
- * session. These cases prove the catalog surface, the join between a teammate and
- * the member definition it runs as, that a live catalog update lands without a
- * page reload, that a deployment with no session catalog says so once, and that a
- * plain M1 member run keeps working exactly as it did.
- */
 import { act } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
@@ -22,14 +12,12 @@ afterEach(() => {
   unmountAll()
 })
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
   return found
 }
 
-/** Open the single squad of a one-squad page. */
 function openSquad(container: HTMLElement): void {
   click(must(container, '[aria-label="' + t('list.open', { name: 'Squad one' }) + '"]'))
 }

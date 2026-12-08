@@ -57,6 +57,10 @@ and insert into `cordis.patch.yml` (or use the bundle patch):
 
 Restart `dsh web` for the host half; the client half applies on refresh. A full family install opens `Settings -> Web Extensions -> Usage`; a standalone install keeps `Settings -> Usage Statistics`.
 
+## Security model
+
+- The three `/api/dsh-usage/*` routes are self-fenced: an authenticated Host connection is admitted first, then the existing paired-device or strict loopback request. Cross-site requests, and non-loopback requests with neither an admitted connection nor a paired device, stay refused.
+
 ## Configuration
 
 | Key | Default | Meaning |

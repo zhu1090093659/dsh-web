@@ -1,13 +1,6 @@
 /**
- * Single description authority for the worker's HTTP API.
- *
- * The router in `index.js` decides what is served; this table decides what is
- * described. `openapi.js` builds /openapi.json from it, `api-doc.js` renders
- * the human page from it, and `scripts/market-worker.test.mjs` fails when a
- * path the router serves has no entry here.
- *
- * `doc` and `status` are the curated Chinese prose and status column of the
- * human page; `operation` is the OpenAPI operation object minus `summary`.
+ * Single description authority for the HTTP API. The router decides what is
+ * served; scripts/market-worker.test.mjs keeps every served path in this table.
  */
 export const API_ROUTES = [
   {

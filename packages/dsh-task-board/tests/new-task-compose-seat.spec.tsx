@@ -1,17 +1,4 @@
 // @vitest-environment jsdom
-/**
- * A provider's own new-card rows: where the board paints them in the create
- * dialog, and where the draft they report ends up.
- *
- * The decision under test: a provider registers its create-time configuration
- * into `task-board.compose.section`, the dialog renders it inside the run-mode
- * region it already has — after the session-reuse switch, and only while that
- * region is expanded — and the draft the provider reports is written into the
- * created card's `integrations` under the provider's own id. A provider that
- * reports nothing, reports something the board cannot store, or throws while
- * rendering neither blocks the create nor changes the card beyond its own
- * missing entry.
- */
 import { act, useEffect, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -43,13 +30,10 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-/** The Host-confirmed task; the dialog only reads its id back. */
 const created = { id: 'task-new' } as TaskRecord
 
-/** One row of the compose seat, taking the props the seat hands every provider. */
 type ComposeRow = (props: TaskBoardComposeSectionProps) => ReactNode
 
-/** A board state the create dialog can open on. */
 function snapshot(): ControllerSnapshot {
   return {
     tasks: [],
@@ -72,12 +56,6 @@ interface RenderedModal {
   onClose: ReturnType<typeof vi.fn>
 }
 
-/**
- * Render the create dialog over one seat set.
- * @param seats - the provider seat set above the dialog (absent for a page no
- * provider registered into at all).
- * @returns the rendered tree and the create face the dialog drives.
- */
 function renderModal(seats?: TaskBoardSeats): RenderedModal {
   const createTaskConfirmed = vi.fn(async (_input: NewTaskInput) => created)
   const onClose = vi.fn()
@@ -99,7 +77,6 @@ function renderModal(seats?: TaskBoardSeats): RenderedModal {
   return { container, createTaskConfirmed, onClose }
 }
 
-/** A seat set whose compose seat paints exactly the rows the test hands in. */
 function seatsOf(...rows: readonly ComposeRow[]): TaskBoardSeats {
   return {
     ...EMPTY_TASK_BOARD_SEATS,
@@ -111,7 +88,6 @@ function seatsOf(...rows: readonly ComposeRow[]): TaskBoardSeats {
   }
 }
 
-/** A provider row that reports one draft for its own id, as a provider publishing its current choice does. */
 function ReportingRow({ id, draft, label, contribute }: TaskBoardComposeSectionProps & {
   id: string
   draft: TaskBoardExtensionPayload
@@ -121,7 +97,6 @@ function ReportingRow({ id, draft, label, contribute }: TaskBoardComposeSectionP
   return <p data-provider={id}>{label}</p>
 }
 
-/** A provider row whose draft follows a switch the user clears. */
 function ClearingRow({ id, draft, label, contribute }: TaskBoardComposeSectionProps & {
   id: string
   draft: TaskBoardExtensionPayload
@@ -137,7 +112,6 @@ function ClearingRow({ id, draft, label, contribute }: TaskBoardComposeSectionPr
   )
 }
 
-/** Expand the run-mode region and answer its body: the only place a provider row may land. */
 function runRegionBody(container: HTMLElement): HTMLElement {
   const header = openFormSection(container, t('new.section.run'))
   const body = header.parentElement?.querySelector('.' + css.formSectionBody)
@@ -145,7 +119,6 @@ function runRegionBody(container: HTMLElement): HTMLElement {
   return body as HTMLElement
 }
 
-/** The run-mode region's own session-reuse switch. */
 function reuseSwitch(body: HTMLElement): HTMLElement {
   const label = [...body.querySelectorAll('label')]
     .find(node => node.textContent?.includes(t('exec.reuseSession')))
@@ -153,12 +126,10 @@ function reuseSwitch(body: HTMLElement): HTMLElement {
   return label
 }
 
-/** Whether one node reads after another in the document. */
 function readsAfter(node: Node, earlier: Node): boolean {
   return (earlier.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
 }
 
-/** Submit the dialog as a user does and answer the create input the Host was handed. */
 async function submitAndReadInput(modal: RenderedModal): Promise<NewTaskInput> {
   const form = modal.container.querySelector('form')
   if (form === null) throw new Error('no create-dialog form')
@@ -173,7 +144,6 @@ async function submitAndReadInput(modal: RenderedModal): Promise<NewTaskInput> {
 describe('new-card provider seat', () => {
   it('user creating a card where no provider registered gets the input the dialog always sent', async () => {
     // Given a dialog whose compose seat answers with nothing, the way a page no
-    // provider registered into does
     const modal = renderModal(seatsFromRenderSlot(() => null))
     runRegionBody(modal.container)
 
@@ -181,7 +151,6 @@ describe('new-card provider seat', () => {
     const input = await submitAndReadInput(modal)
 
     // Then the create input carries no integrations key, and the run region
-    // gained no wrapper for a seat nobody filled
     expect('integrations' in input).toBe(false)
     expect(runRegionBody(modal.container).querySelector('div')).toBeNull()
   })
@@ -217,7 +186,6 @@ describe('new-card provider seat', () => {
 
   it('user clearing one provider switch creates the card without that provider entry', async () => {
     // Given two providers, the first of which withdraws its draft once the user
-    // clears its switch
     const modal = renderModal(seatsOf(
       props => <ClearingRow {...props} id="alpha" draft={{ host: 'alpha-host' }} label="alpha target" />,
       props => <ReportingRow {...props} id="beta" draft={{ level: 2 }} label="beta target" />,
@@ -236,6 +204,7 @@ describe('new-card provider seat', () => {
 
   it('user clearing the only provider switch creates the card with no integrations key', async () => {
     // Given a dialog whose one provider withdraws its draft when its switch is cleared
+    // Given a dialog whose one provider withdraws its draft when its switch is cleared
     const modal = renderModal(seatsOf(
       props => <ClearingRow {...props} id="alpha" draft={{ host: 'alpha-host' }} label="alpha target" />,
     ))
@@ -243,7 +212,6 @@ describe('new-card provider seat', () => {
     const toggle = body.querySelector<HTMLInputElement>('[data-provider="alpha"] input')
     if (toggle === null) throw new Error('no switch on the alpha provider row')
 
-    // When the user clears it and submits the dialog
     act(() => { toggle.click() })
     const input = await submitAndReadInput(modal)
 
@@ -254,7 +222,6 @@ describe('new-card provider seat', () => {
 
   it('user whose provider reports an unstorable draft still creates the card, without that entry', async () => {
     // Given one provider whose draft is far past the payload limit and one
-    // whose draft the board can store
     const modal = renderModal(seatsOf(
       props => <ReportingRow {...props} id="alpha" draft={{ padding: 'x'.repeat(TASK_BOARD_PAYLOAD_LIMIT_BYTES) }} label="alpha target" />,
       props => <ReportingRow {...props} id="beta" draft={{ level: 2 }} label="beta target" />,
@@ -265,7 +232,6 @@ describe('new-card provider seat', () => {
     const input = await submitAndReadInput(modal)
 
     // Then the card exists and keeps the entry the board could store, and only
-    // that one
     expect(modal.onClose).toHaveBeenCalledOnce()
     expect(input.integrations).toEqual({ beta: { level: 2 } })
   })
@@ -281,7 +247,6 @@ describe('new-card provider seat', () => {
     const input = await submitAndReadInput(modal)
 
     // Then the region keeps its own switch, and the card is created without the
-    // crashed provider's entry
     expect(body.contains(reuseSwitch(body))).toBe(true)
     expect(modal.onClose).toHaveBeenCalledOnce()
     expect('integrations' in input).toBe(false)
@@ -299,7 +264,6 @@ describe('new-card provider seat', () => {
     const body = runRegionBody(modal.container)
 
     // Then both rows read inside that region, after its own switch, in the
-    // order the seat registered them
     const rows = [...body.querySelectorAll('[data-provider]')]
     expect(rows.map(row => row.getAttribute('data-provider'))).toEqual(['alpha', 'beta'])
     expect(readsAfter(rows[0] as Node, reuseSwitch(body))).toBe(true)
@@ -315,7 +279,6 @@ describe('new-card provider seat', () => {
     }
     const modal = renderModal(seatsOf(props => <Blocker {...props} />))
     runRegionBody(modal.container)
-    // Collapse Run Mode before clicking create to verify the modal re-opens it and blocks submit
     const runHeader = [...modal.container.querySelectorAll('button')]
       .find(button => button.textContent?.includes(t('new.section.run')))
     if (runHeader === undefined) throw new Error('missing run-mode section toggle')

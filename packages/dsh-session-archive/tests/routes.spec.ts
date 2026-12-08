@@ -50,11 +50,8 @@ describe('route fencing and contracts', () => {
     const service = makeService()
     const { server, url } = await startServer(makeArchiveRoutes(service))
     servers.push(server)
-    // Same loopback socket but a cross-site marker is still rejected.
     const crossSite = await get(url, '/api/dsh-session-archive/inventory', { 'sec-fetch-site': 'cross-site' })
     expect(crossSite.status).toBe(403)
-    // A foreign Host header is rejected even from loopback (raw request:
-    // fetch forbids overriding Host).
     const foreignHost = await new Promise<{ status: number }>((resolve, reject) => {
       const target = new URL(url)
       const req = httpRequest({ host: target.hostname, port: target.port, path: '/api/dsh-session-archive/inventory', headers: { host: 'evil.example' } }, (res) => {
@@ -147,7 +144,6 @@ describe('route fencing and contracts', () => {
     const body = response.body as { results: { id: string; status: string }[] }
     expect(body.results[0]?.id).toBe(`session-${bare}`)
     expect(body.results[0]?.status).toBe('ok')
-    // The archive set (native bare spelling) is cleaned.
     expect(host.registry.state.archivedSessionIds).toEqual([])
   })
 
@@ -161,7 +157,6 @@ describe('route fencing and contracts', () => {
 
   it('answers 409 busy while another operation holds the lock', async () => {
     const host = createFakeHost({ feedItems: [{ sessionId: 'session-a', updatedAt: 1 }], persistedIds: ['session-a'] })
-    // Gate the feed so the first archive stays mid-flight until released.
     let release: (() => void) | undefined
     const gate = new Promise<void>((resolve) => { release = resolve })
     const ctx = fakeContext(host) as { get(name: string): { list(): Promise<unknown> } }

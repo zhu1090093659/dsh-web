@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { foldAliasRoutes } from '../src/core/provider-routes.ts'
 
-/**
- * Alias folding is the pure rule behind one-row-per-account rendering: the
- * host enumerates the runtime's live routes plus the configurable directory's
- * catalog entries, and this decides which route of one adapter family
- * survives.
- */
+
 
 describe('adapter-family alias folding', () => {
   it('user with a configured DeepSeek route sees the live row, not the catalog alias', () => {

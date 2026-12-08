@@ -9,7 +9,7 @@ permissions:
   issues: write
   pull-requests: write
 
-# 临时开放期开关（2026-10-27 起）：'true' 暂停关闭外部 PR；改回 'false' 即恢复原门禁。
+# true keeps external PRs open; false restores automatic closure.
 env:
   ACCEPT_EXTERNAL_PRS: 'true'
 
@@ -37,7 +37,7 @@ jobs:
               return normalized === '' || normalized === 'no response' || normalized === '_no response_';
             };
 
-            // 勾选项按前缀识别：PR 模板可在稳定前缀后追加指向独立仓的说明文字。
+            // Match a stable checkbox prefix so template prose may follow the label.
             const hasCheckedPrefix = (value, label) => {
               const pattern = new RegExp(`^-\\s*\\[[xX]\\]\\s*${escapeRegExp(label)}`, 'm');
               return pattern.test(value);
@@ -48,10 +48,8 @@ jobs:
             const prCategory = readSection('PR 类别（PR Category）');
             const prType = readSection('PR 类型（PR Type）');
             
-            // 本仓库不再接受任何外部内容贡献：四类内容贡献（皮肤、宠物、社区
-            // 插件索引、agent 预设）都在各自的独立仓提交，由下方重定向分支处理。
             
-            // 仅文档类 PR 由 reject-docs-pr.yml 处理，避免重复评论 / 关闭。
+            // Documentation-only PRs belong to reject-docs-pr.yml.
             const isDocsTitle = /^docs\b/i.test(pr.title || '') || /^docs\s*\(/i.test(pr.title || '');
             const isDocsBoxed = /^-\s*\[[xX]\]\s*仅文档\s*$/m.test(body);
             if (isDocsTitle || isDocsBoxed) {
@@ -59,7 +57,7 @@ jobs:
               return;
             }
             
-            // 仓库所有者、机器人与拥有写权限的协作者（维护者）不受此规则限制。
+            // Repository owners, bots and write-access collaborators are exempt.
             const isOwner = pr.user.login === context.repo.owner
               || pr.user.login === 'github-actions[bot]' || pr.user.type === 'Bot';
             if (isOwner) {
@@ -75,7 +73,7 @@ jobs:
               });
               hasWriteAccess = ['admin', 'write', 'maintain'].includes(perms.data.permission);
             } catch (error) {
-              // 权限查询失败时保持打开（fail-open），避免误关维护者 / 协作者的 PR。
+              // Fail open so a permission lookup outage cannot close a maintainer PR.
               hasWriteAccess = true;
               core.warning('collaborator permission lookup failed, keeping PR open: ' + String((error && error.message) || error));
             }
@@ -84,8 +82,6 @@ jobs:
               return;
             }
             
-            // 已迁出的内容贡献：皮肤、宠物与社区插件索引在各自的独立仓提交；
-            // 本仓收到这类 PR 时关闭并重定向到对应仓库。
             const movedContribution = [
               {
                 kind: '新皮肤收录',
@@ -131,8 +127,6 @@ jobs:
               return;
             }
             
-            // 临时开放期：'true' 时保持外部 PR 打开，不发评论、不关闭；恢复原门禁把
-            // ACCEPT_EXTERNAL_PRS 改回 'false' 即可，下方兜底关闭逻辑保持原样。
             if ((process.env.ACCEPT_EXTERNAL_PRS || '').toLowerCase() === 'true') {
               console.log('PR #' + pr.number + ': temporary open window, keeping external PR open.');
               return;

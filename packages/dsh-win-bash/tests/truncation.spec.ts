@@ -1,13 +1,3 @@
-/**
- * Truncation visibility: a model that receives a cut result must be able to
- * see that it was cut, in the text it actually reads.
- *
- * The byte-level truncation itself is ./shell.ts's job and is asserted there.
- * What this suite certifies is the step that used to LOSE that fact: the
- * tool's declared output and its model-facing rendering. A result whose head
- * was dropped is otherwise indistinguishable from a complete short one, and a
- * model reading a truncated listing draws conclusions from data it never saw.
- */
 import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -15,7 +5,6 @@ import type { ShellRegistry, ShellResult } from '../src/shell.ts'
 import { buildWinBashTool, renderResult } from '../src/tool.ts'
 import { resolveConfig } from '../src/config.ts'
 
-/** A settled result as ./shell.ts produces it, with every fact set explicitly. */
 function shellResult(overrides: Partial<ShellResult> = {}): ShellResult {
   return {
     stdout: 'tail-only-output',
@@ -30,7 +19,6 @@ function shellResult(overrides: Partial<ShellResult> = {}): ShellResult {
   }
 }
 
-/** The structural context the tool reads: a policy, no sandbox, no jobs. */
 function context(policy: Partial<SandboxExecutionPolicy> = {}): Context {
   const resolved = { mode: 'danger-full-access', workspaceRoot: process.cwd(), ...policy }
   return {
@@ -39,18 +27,15 @@ function context(policy: Partial<SandboxExecutionPolicy> = {}): Context {
   } as unknown as Context
 }
 
-/** A shell registry stand-in that answers with one prepared result. */
 function shellsReturning(result: ShellResult): ShellRegistry {
   return { run: async () => result } as unknown as ShellRegistry
 }
 
-/** One execution identity, as much of it as the tool reads. */
 const EXEC = () => ({
   agent: { id: 'session-1', session: { header: { cwd: process.cwd() } } },
   signal: undefined,
 })
 
-/** The model-facing text the tool renders for one settled result. */
 async function renderedToolText(result: ShellResult): Promise<string> {
   const tool = buildWinBashTool(
     context(),
@@ -70,7 +55,6 @@ describe('the truncation notice', () => {
     // When the tool renders that result for the model,
     const text = await renderedToolText(result)
     // Then the text says the output was cut, how much is shown, and that the
-    // beginning is the part that is missing.
     expect(text).toContain('[win_bash: stdout was truncated')
     expect(text).toContain('only the last 18 bytes are shown')
     expect(text).toContain('the beginning was dropped')
@@ -131,7 +115,6 @@ describe('the declared truncation contract', () => {
     // When its declared output properties are read,
     const properties = Object.keys((tool.output.schema as { properties: Record<string, unknown> }).properties)
     // Then the facts ./shell.ts computes are part of the canonical value the
-    // renderer is projected from, rather than being dropped at this boundary.
     expect(properties).toEqual(expect.arrayContaining([
       'stdoutTruncated',
       'stderrTruncated',

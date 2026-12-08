@@ -1,7 +1,3 @@
-/**
- * The oracle for probe-budget-ledger: the fault is reachable in four calls
- * (suspect, two reads, submit), and a full sweep does not fit in twelve.
- */
 import { loadEpisode, report } from './shared.mjs'
 
 export function grade() {

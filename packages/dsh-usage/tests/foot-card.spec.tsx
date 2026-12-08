@@ -1,12 +1,6 @@
 /** @vitest-environment jsdom */
 
-/**
- * The sidebar foot card's content rules: a price-first headline (today's
- * estimated spend, falling back to today's tokens when nothing priced was
- * recorded), the tokens/calls line, at most two configured-provider balances
- * with a +N overflow, and the visibility gates (settings flag off or a 404
- * host answer hides the card; other failures keep the last snapshot).
- */
+
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
@@ -16,16 +10,10 @@ import type { UsageSettings } from '../src/client/UsageSectionCard.tsx'
 import type { UsageStoreInstance, UsageUiState } from '../src/client/usage-store.ts'
 import { emptyTotals, type ProviderSnapshotView, type UsageOverviewView } from '../src/core/types.ts'
 
-/** Previous localStorage descriptor, restored after each test. */
+
 let originalStorage: PropertyDescriptor | undefined
 
-/**
- * Ensure a working Web Storage backing store. jsdom supplies one, but on
- * Node >= 23 the runtime's own flag-less localStorage shadows it (vitest's
- * populateGlobal keeps the pre-existing global), so a standards-shaped
- * in-memory store takes its place for this spec; CI on Node 22 keeps the
- * jsdom original.
- */
+
 function installStorage(): PropertyDescriptor | undefined {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   if (typeof window.localStorage?.setItem === 'function') return original
@@ -55,12 +43,12 @@ afterEach(() => {
   if (originalStorage !== undefined) Object.defineProperty(globalThis, 'localStorage', originalStorage)
 })
 
-/** A wire provider row with view defaults; callers override the credential. */
+
 function provider(row: Partial<ProviderSnapshotView> & Pick<ProviderSnapshotView, 'provider'>): ProviderSnapshotView {
   return { displayName: row.provider, credential: 'none', supported: true, ...row }
 }
 
-/** A minimal overview document; the today bucket and provider list are the caller's. */
+
 function overview(providers: ProviderSnapshotView[], today: Partial<UsageOverviewView['usage']['today']['totals']> = {}): UsageOverviewView {
   return {
     updatedAt: 1_700_000_000_000,
@@ -74,7 +62,7 @@ function overview(providers: ProviderSnapshotView[], today: Partial<UsageOvervie
   }
 }
 
-/** A mutable store fake; set() republishes to the subscribed component. */
+
 function fakeStore(initial: UsageUiState): { store: UsageStoreInstance; set: (next: UsageUiState) => void } {
   let state = initial
   const listeners = new Set<() => void>()
@@ -93,7 +81,7 @@ function fakeStore(initial: UsageUiState): { store: UsageStoreInstance; set: (ne
   }
 }
 
-/** A settings-form fake over one effective value; publish() stands in for a Host answer. */
+
 function fakeForm(initial: UsageSettings = {}): { form: ConfigForm<UsageSettings>; publish: (patch: UsageSettings) => void } {
   const listeners = new Set<() => void>()
   const snapshot = (value: UsageSettings): ConfigFormSnapshot<UsageSettings> => ({
@@ -123,7 +111,7 @@ function fakeForm(initial: UsageSettings = {}): { form: ConfigForm<UsageSettings
   }
 }
 
-/** A locale source whose listeners the test fires by hand. */
+
 function fakeLocale(): { locale: NonNullable<UsageFootCardProps['locale']>; emit: () => void } {
   const listeners = new Set<() => void>()
   return {
@@ -191,7 +179,7 @@ describe('UsageFootCard content', () => {
     const { container } = render(<UsageFootCard {...cardProps(over)} />)
 
     // Then the headline falls back to today's tokens under the usage label,
-    // and the sub-line keeps only the call count instead of repeating the total
+
     const card = container.querySelector('[data-dsh-part="foot-card"]')
     expect(card?.textContent).toContain('今日用量')
     expect(card?.textContent).toContain('3k tokens')
@@ -347,7 +335,7 @@ describe('UsageFootCard collapse state', () => {
     fireEvent.click(container.querySelector('[data-dsh-part="foot-card-toggle"]')!)
 
     // Then the card folds into a strip keeping the label and the spend, and the
-    // choice is persisted
+
     const strip = container.querySelector('[data-dsh-part="foot-card-strip"]')
     expect(strip?.textContent).toContain('今日消费')
     expect(strip?.textContent).toContain('¥12.34')
@@ -443,12 +431,7 @@ describe('UsageFootCard collapse state', () => {
   })
 })
 
-/**
- * The DeepSeek pricing clock on the card: red inside a published peak window,
- * green off-peak (weekends and public holidays are off-peak in full), and
- * nothing at all for a route outside the DeepSeek family. Instants are fixed
- * so the assertions never depend on when the suite runs.
- */
+
 describe('UsageFootCard DeepSeek pricing clock', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -465,7 +448,7 @@ describe('UsageFootCard DeepSeek pricing clock', () => {
     const { container } = render(<UsageFootCard {...cardProps(over)} />)
 
     // Then the marker says peak, carries the state the red tone hangs off, and
-    // keeps the priced sentence in its title
+
     const badge = container.querySelector('[data-dsh-part="peak-status"]')
     expect(badge?.getAttribute('data-peak')).toBe('on')
     expect(badge?.textContent).toBe('高峰')
@@ -490,7 +473,7 @@ describe('UsageFootCard DeepSeek pricing clock', () => {
 
   it('user sees the off-peak marker on a public-holiday weekday', () => {
     // Given the clock stands at Thursday 10:00 Beijing time on National Day, a
-    // weekday the published rule bills off-peak for the whole day
+
     document.documentElement.lang = 'zh'
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-01T02:00:00Z'))

@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
-/**
- * HostsTab grouping tests (#379): the pure groupHosts bucketing contract
- * (environment / tags folder view, ungrouped bucket last) and a light render
- * pass proving the grouped view shows collapsible group headers, collapse
- * hides the group's rows, and the group batch action tests every member.
- */
+
+
+
+
+
+
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// Source-level assertions read files inside this package. Resolve them from the
-// test file's own directory so a run started from the repository root, where
-// process.cwd() is the monorepo root, still finds them.
+// Resolve package files from this test's directory so repository-root runs still find them.
 function packageRoot(): string {
   const dirname = (import.meta as ImportMeta & { dirname?: string }).dirname
   if (!dirname) throw new Error('import.meta.dirname is unavailable; run the suite through vitest')
@@ -43,9 +41,7 @@ function makeHost(alias: string, extra: Partial<SshHostSummary> = {}): SshHostSu
   }
 }
 
-// Every rendered root is unmounted in cleanup: a late-settling promise then
-// hits the mounted guard instead of setState-ing against the torn-down jsdom
-// environment (main-CI flake: window is not defined from HostsTab setError).
+// Unmount every root so a late promise meets the mounted guard instead of a torn-down jsdom environment.
 const mountedRoots: { root: ReturnType<typeof createRoot> }[] = []
 
 afterEach(() => {
@@ -84,11 +80,7 @@ describe('groupHosts', () => {
 
 describe('HostsTab unmount race (main-CI flake)', () => {
   it('a listHosts promise settling after unmount never reaches setState', async () => {
-    // The late rejection used to reach setError after the tab unmounted;
-    // racing the jsdom teardown it surfaced as "window is not defined" and
-    // failed the whole run on a slow CI runner. With the mounted guard the
-    // late settle is dropped. React 18 no longer warns on post-unmount
-    // setState, so also pin the guard in source below.
+    // Keep the rejection pending to prove the mounted guard drops a late settlement.
     let rejectLate: ((error: Error) => void) | undefined
     const api = {
       listHosts: vi.fn(() => new Promise<SshHostSummary[]>((_resolve, reject) => { rejectLate = reject })),
@@ -104,8 +96,8 @@ describe('HostsTab unmount race (main-CI flake)', () => {
   })
 
   it('a testHost promise settling after unmount never reaches setState', async () => {
-    // Same race as the listHosts case, on the runTest path (setTestResults /
-    // setTestingAlias were unguarded before the mounted ref was applied).
+
+
     let rejectLate: ((error: Error) => void) | undefined
     const api = {
       listHosts: vi.fn(async () => [makeHost('web-1')]),
@@ -156,7 +148,7 @@ describe('HostsTab grouped view', () => {
   it('renders collapsible group sections with counts and batch test', async () => {
     const api = makeApi()
     const container = await renderTab(api)
-    // Switch to environment grouping.
+
     const select = container.querySelector('select')!
     await act(async () => {
       select.value = 'environment'
@@ -166,13 +158,13 @@ describe('HostsTab grouped view', () => {
     expect(toggles.map(toggle => toggle.getAttribute('aria-expanded'))).toEqual(['true', 'true'])
     const names = [...container.querySelectorAll('section .groupName, section [class*="groupName"]')].map(el => el.textContent)
     expect(names).toEqual(['dev', 'prod'])
-    // Collapse the prod group: its two rows disappear from the DOM.
+
     const prodToggle = toggles.find(toggle => toggle.textContent?.includes('prod'))!
     await act(async () => { prodToggle.click() })
     expect(prodToggle.getAttribute('aria-expanded')).toBe('false')
     expect(container.textContent).not.toContain('web-1.example.com')
     expect(container.textContent).toContain('dev-1.example.com')
-    // The batch action tests every member of the group.
+
     const batchButton = [...container.querySelectorAll('section button')].find(button => button.textContent === '测试全部')
     await act(async () => { (batchButton as HTMLButtonElement).click() })
     expect(vi.mocked(api.testHost).mock.calls.length).toBeGreaterThan(0)
@@ -212,8 +204,8 @@ describe('HostsTab proxy transport surfaces', () => {
   it('marks a ProxyCommand host and lists every skipped import block with its reason', async () => {
     const api = makeApi()
     const container = await renderTab(api)
-    // The badge marks the host whose transport is a ProxyCommand, and its
-    // tooltip carries the command itself.
+
+
     const badge = [...container.querySelectorAll('span')].find(el => el.textContent === '代理')
     expect(badge).toBeDefined()
     expect(badge?.getAttribute('title')).toBe('corp proxy %h %p')
@@ -249,14 +241,14 @@ describe('HostsTab agent forwarding', () => {
     return container
   }
 
-  /** Find a labelled form field by its visible label text. */
+
   function fieldOf(container: HTMLElement, label: string): HTMLElement {
     const field = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))
     if (field === undefined) throw new Error('field not found: ' + label)
     return field
   }
 
-  /** Write a value into a controlled input the way a real keystroke does. */
+
   async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
@@ -272,11 +264,13 @@ describe('HostsTab agent forwarding', () => {
     [...container.querySelectorAll('button')].find(button => button.textContent === '保存') as HTMLButtonElement
 
   it('user saves a new host with agent forwarding enabled', async () => {
+
     // Given the create form opened from an empty host list
     const api = makeApi([])
     const container = await renderTab(api)
     const addButton = [...container.querySelectorAll('button')].find(button => button.textContent === '新增主机') as HTMLButtonElement
     await act(async () => { addButton.click() })
+
 
     // When the user fills the required fields and ticks agent forwarding
     await typeInto(fieldOf(container, '别名').querySelector('input') as HTMLInputElement, 'build-1')
@@ -287,6 +281,7 @@ describe('HostsTab agent forwarding', () => {
     await act(async () => { checkboxOf(container).click() })
     await act(async () => { saveButtonOf(container).click() })
 
+
     // Then the submitted payload carries the flag as an explicit boolean
     const createHost = vi.mocked(api.createHost)
     expect(createHost.mock.calls.length).toBe(1)
@@ -294,6 +289,7 @@ describe('HostsTab agent forwarding', () => {
   })
 
   it('user disables agent forwarding on a host that has it enabled', async () => {
+
     // Given a stored host whose summary reports forwarding as on
     const api = makeApi([makeHost('build-1', { forwardAgent: true })])
     const container = await renderTab(api)
@@ -301,9 +297,11 @@ describe('HostsTab agent forwarding', () => {
     await act(async () => { editButton.click() })
     expect(checkboxOf(container).checked).toBe(true)
 
+
     // When the user unticks it and saves without touching the secrets
     await act(async () => { checkboxOf(container).click() })
     await act(async () => { saveButtonOf(container).click() })
+
 
     // Then the update payload clears the flag instead of leaving it stored
     const updateHost = vi.mocked(api.updateHost)
@@ -313,6 +311,7 @@ describe('HostsTab agent forwarding', () => {
   })
 
   it('user sees the forwarding badge only on hosts that enable it', async () => {
+
     // Given a list mixing a forwarding host with a plain one
     const api = makeApi([
       makeHost('build-1', { forwardAgent: true }),
@@ -320,8 +319,10 @@ describe('HostsTab agent forwarding', () => {
     ])
     const container = await renderTab(api)
 
+
     // When the table renders
     const badges = [...container.querySelectorAll('span[data-kind="forward-agent"]')]
+
 
     // Then exactly the forwarding host carries it, with its security hint
     expect(badges.map(badge => badge.textContent)).toEqual(['Agent 转发'])
@@ -333,6 +334,7 @@ describe('HostsTab agent forwarding', () => {
   })
 
   it('user mounting HostsTab fetches hosts once without a duplicate debounced load', async () => {
+
     // Given a hosts API and fake timers covering the 300ms search debounce window
     vi.useFakeTimers()
     try {
@@ -344,9 +346,11 @@ describe('HostsTab agent forwarding', () => {
         },
       } as unknown as SshApi
 
+
       // When HostsTab mounts and 400ms elapses without typing into search
       await renderTab(api)
       await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+
 
       // Then listHosts was called once on mount with no second 300ms duplicate fetch
       expect(queries).toEqual([undefined])
@@ -356,6 +360,7 @@ describe('HostsTab agent forwarding', () => {
   })
 
   it('user batch-testing a group sees per-host testing indicators independently', async () => {
+
     // Given two prod hosts whose testHost calls settle in opposite order
     let resolveA!: (res: TestResult) => void
     let resolveB!: (res: TestResult) => void
@@ -377,6 +382,7 @@ describe('HostsTab agent forwarding', () => {
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
+
     // When the user triggers Test all for the group and only b-host settles first
     const batchButton = [...container.querySelectorAll('section button')].find(b => b.textContent === '测试全部') as HTMLButtonElement
     let batchPromise!: Promise<void>
@@ -393,6 +399,7 @@ describe('HostsTab agent forwarding', () => {
       await Promise.resolve()
     })
 
+
     // Then a-host stays in testing state while b-host already displays its ok result
     const rows = [...container.querySelectorAll('tbody tr')]
     const rowA = rows.find(r => r.textContent?.includes('a-host.example.com'))!
@@ -407,6 +414,7 @@ describe('HostsTab agent forwarding', () => {
   })
 
   it('user deleting a host while searching keeps the active search filter on reload', async () => {
+
     // Given HostsTab filtered by "prod" and an allowed delete confirmation
     vi.useFakeTimers()
     const originalConfirm = window.confirm
@@ -425,12 +433,14 @@ describe('HostsTab agent forwarding', () => {
       await typeInto(searchInput, 'prod')
       await act(async () => { await vi.advanceTimersByTimeAsync(350) })
 
+
       // When the user deletes the filtered host
       const deleteButton = [...container.querySelectorAll('button')].find(b => b.textContent === '删除') as HTMLButtonElement
       await act(async () => {
         deleteButton.click()
         await Promise.resolve()
       })
+
 
       // Then the post-delete reload passes the active "prod" filter
       expect(queries).toEqual([undefined, 'prod', 'prod'])

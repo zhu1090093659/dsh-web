@@ -1,19 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The settings card's new-card-defaults topic: the four prefills an operator
- * configures for cards created afterwards, the roster and model catalog behind
- * them, and what the card's one save commits.
- *
- * These cases drive the real card controller over a settings-form double and
- * render the shipped card component through the selector hook the plugin slot
- * synthesizes, so what they observe is the shipped staging rule and the
- * shipped field wiring rather than a re-implementation.
- *
- * The body carries the appearance-skin marker on purpose: with a skin active
- * the shared select control renders the native branch a skin-active GUI takes,
- * which lets these cases drive every field with a real change event instead of
- * poking at presentation state.
- */
 import { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -30,17 +15,11 @@ import { t } from '../src/client/locales.ts'
 
 const roots: Root[] = []
 
-/** The host event channel the card subscribes to while mounted; no frame is pushed here. */
 class StubEventSource {
   onmessage: ((message: MessageEvent<string>) => void) | null = null
   close(): void {}
 }
 
-/**
- * The model catalog the card reads through `api/task-board/model-catalog`:
- * one provider whose model declares two levels, one model declaring a single
- * level, and one model declaring none at all.
- */
 const VERIFICATION = {
   catalog: {
     default: { provider: 'alpha', model: 'fast' },
@@ -57,19 +36,16 @@ const VERIFICATION = {
   },
 }
 
-/** The deployment roster: a default preset a run lands on, plus a user preset. */
 const ROSTER: ExecutionPresetOption[] = [
   { id: 'standard', isDefault: true },
   { id: 'ptc', isDefault: false },
   { id: 'dispatch', name: 'Dispatch', isDefault: false },
 ]
 
-/** The global faces this file replaces for the card's own reads. */
 const globalWithFaces = globalThis as { EventSource?: unknown; fetch?: unknown }
 
 beforeEach(() => {
   document.documentElement.lang = 'zh'
-  // An appearance skin is active: the shipped selects render their native branch.
   document.body.dataset.dshSkin = 'test-skin'
   globalWithFaces.EventSource = StubEventSource
   globalWithFaces.fetch = async () => ({ ok: true, json: async () => VERIFICATION })
@@ -85,7 +61,6 @@ afterEach(() => {
 
 type Op = { op: 'set' | 'unset'; path: string[]; value?: unknown }
 
-/** A settings-form double that applies the batches the card commits. */
 function settingsForm(initial: Record<string, unknown>) {
   const user: Record<string, unknown> = { ...initial }
   const ops: Op[] = []
@@ -121,13 +96,6 @@ interface CardHarness {
   controller: TaskBoardSettingsCardController
 }
 
-/**
- * Mount the shipped card over a live controller: the slot's selector hook is
- * bound to the controller's own store, so a staged edit re-renders the card the
- * way it does in the GUI.
- * @param options - the stored settings and the roster the deployment serves.
- * @returns the rendered container and the committed batches.
- */
 async function renderCard(options: { stored?: Record<string, unknown>; presets?: readonly ExecutionPresetOption[] } = {}): Promise<CardHarness> {
   const target = settingsForm(options.stored ?? { enabled: true })
   const controller = new TaskBoardSettingsCardController(target.form as never, async () => false)
@@ -155,13 +123,11 @@ async function renderCard(options: { stored?: Record<string, unknown>; presets?:
   roots.push(root)
   await act(async () => {
     root.render(<Bound />)
-    // Let the card's catalog fetch settle, as it does after mount.
     for (let round = 0; round < 5; round += 1) await Promise.resolve()
   })
   return { container, ops: target.ops, user: target.user, controller }
 }
 
-/** The disclosure header carrying one localized title. */
 function header(container: HTMLElement, label: string): HTMLButtonElement {
   const found = [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')]
     .find(button => button.textContent?.startsWith(label) === true)
@@ -169,7 +135,6 @@ function header(container: HTMLElement, label: string): HTMLButtonElement {
   return found
 }
 
-/** Open the settings card and its new-card-defaults topic, as an operator does. */
 function openDefaultsTopic(container: HTMLElement): void {
   act(() => { header(container, t('settings.title')).click() })
   act(() => { header(container, t('settings.cardDefaultsTitle')).click() })
@@ -180,19 +145,16 @@ const PERMISSION_FIELD = 'settings-task-board-card-default-permission'
 const MODEL_FIELD = 'settings-task-board-card-default-model'
 const EFFORT_FIELD = 'settings-task-board-card-default-effort'
 
-/** One staged field's select as the skin-active branch renders it. */
 function field(container: HTMLElement, id: string): HTMLSelectElement {
   const select = container.querySelector<HTMLSelectElement>(`select#${id}`)
   if (select === null) throw new Error(`no select field ${id}`)
   return select
 }
 
-/** The option values one field offers, in render order. */
 function optionValues(container: HTMLElement, id: string): string[] {
   return [...field(container, id).options].map(option => option.value)
 }
 
-/** Pick a field's value the way an operator does. */
 function chooseOption(container: HTMLElement, id: string, value: string): void {
   const select = field(container, id)
   act(() => {
@@ -201,7 +163,6 @@ function chooseOption(container: HTMLElement, id: string, value: string): void {
   })
 }
 
-/** Save through the card's own form, as its one footer button does. */
 async function save(controller: TaskBoardSettingsCardController): Promise<void> {
   await act(async () => {
     await (controller as unknown as { form: { save(): Promise<void> } }).form.save()
@@ -252,8 +213,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     await save(controller)
 
     // Then every field is unset in the user layer: "unconfigured" and "blank"
-    // are the same state, and nothing stores an empty string that would read as
-    // a pin.
     expect(ops).toEqual([
       { op: 'unset', path: ['cardDefaultMode'] },
       { op: 'unset', path: ['cardDefaultPermission'] },
@@ -274,7 +233,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     await save(controller)
 
     // Then nothing is written and the card reports the draft as blocking, so a
-    // value the Host would refuse never reaches the document.
     expect(ops).toEqual([])
     expect(controller.inject().hooks.taskBoardSettingsCard.getSnapshot().invalid).toBe(true)
   })
@@ -289,7 +247,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     await save(controller)
 
     // Then nothing is written: only a qualified route is a value an execution
-    // can pin, and the card says so instead of storing an unresolvable one.
     expect(ops).toEqual([])
     expect(controller.inject().hooks.taskBoardSettingsCard.getSnapshot().invalid).toBe(true)
   })
@@ -305,8 +262,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     const select = field(container, MODE_FIELD)
 
     // Then the inherit choice names the preset a card without a pin lands on,
-    // and the broken preset is listed but cannot be picked: it is neither
-    // silently dropped nor storable as a default.
     expect(select.options[0]!.value).toBe('')
     expect(select.options[0]!.textContent).toBe(t('exec.mode.inheritWith', { preset: t('preset.builtin.standard') }))
     const legacy = [...select.options].find(option => option.value === 'legacy')!
@@ -327,7 +282,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     await save(controller)
 
     // Then the missing roster neither reports an error nor blocks the save: the
-    // untouched preset keeps its stored value and the edit lands.
     expect(ops).toEqual([{ op: 'set', path: ['cardDefaultPermission'], value: 'workspace-write' }])
     expect(user.cardDefaultMode).toBe('ptc')
   })
@@ -341,7 +295,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     const effort = field(container, EFFORT_FIELD)
 
     // Then it offers nothing but "follow the model/Host default" and explains
-    // why, because the level belongs to a model route that is not pinned yet.
     expect([...effort.options].map(option => option.value)).toEqual([''])
     expect(effort.disabled).toBe(true)
     expect(container.textContent).toContain(t('exec.reasoning.hint.pickModel'))
@@ -356,7 +309,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     chooseOption(container, MODEL_FIELD, 'beta/plain')
 
     // Then the levels on offer stay empty and the field explains that this
-    // model always follows its own default.
     const effort = field(container, EFFORT_FIELD)
     expect([...effort.options].map(option => option.value)).toEqual([''])
     expect(effort.disabled).toBe(true)
@@ -375,8 +327,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     const effort = field(container, EFFORT_FIELD)
     expect([...effort.options].map(option => option.value)).toEqual(['', 'low', 'high'])
     expect(effort.disabled).toBe(false)
-    // And every model row names the provider beside the model, so two
-    // providers offering the same model name stay distinguishable.
     expect([...field(container, MODEL_FIELD).options].map(option => option.textContent))
       .toEqual([t('exec.model.default'), 'Fast · alpha', 'Smart · alpha', 'Plain · beta'])
   })
@@ -395,7 +345,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     await save(controller)
 
     // Then the stored level goes with the model it was chosen for, so the
-    // document never holds a level its route would be refused over.
     expect(field(container, EFFORT_FIELD).value).toBe('')
     expect(ops).toEqual([
       { op: 'set', path: ['cardDefaultModel'], value: 'beta/plain' },
@@ -416,7 +365,6 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     await save(controller)
 
     // Then only the model is written: a level the new route honours is not a
-    // change, so switching models never clears a still-valid choice.
     expect(field(container, EFFORT_FIELD).value).toBe('high')
     expect(ops).toEqual([{ op: 'set', path: ['cardDefaultModel'], value: 'alpha/smart' }])
   })

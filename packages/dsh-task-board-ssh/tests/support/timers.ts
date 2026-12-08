@@ -1,37 +1,18 @@
-/**
- * A timer seat a spec advances by hand.
- *
- * The engine schedules its poll cadence through the injected face, so a spec
- * moves time instead of waiting for it: every timer that comes due inside the
- * advance runs, in due order, and an interval re-arms from the instant it fired.
- */
 import type { HostTimerFace } from '../../src/host/timers.ts'
 
-/** The manual seat, plus the two things a spec needs to drive it. */
 export interface ManualTimers {
-  /** The face the engine schedules through. */
   face: HostTimerFace
-  /** Move time forward by `ms`, running every timer that comes due. */
   advance(ms: number): void
-  /** How many timers are still armed. */
   armed(): number
-  /** Drop every armed timer. */
   dispose(): void
 }
 
-/** One armed timer. */
 interface ArmedTimer {
   dueAt: number
-  /** Repetition in ms, for an interval. */
   every?: number
   callback: () => void
 }
 
-/**
- * Build the manual seat.
- * @param start - the instant the seat starts at (ms epoch).
- * @returns the seat.
- */
 export function createManualTimers(start = 0): ManualTimers {
   let now = start
   let sequence = 0
@@ -80,7 +61,6 @@ export function createManualTimers(start = 0): ManualTimers {
   }
 }
 
-/** Let every queued promise callback settle, without touching the clock. */
 export async function flush(turns = 60): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()
 }

@@ -1,12 +1,3 @@
-/**
- * A run a person takes away: a card that leaves the running column, and a card
- * that is deleted outright.
- *
- * Both are the board's own words, not the provider's: the column move and the
- * deletion arrive as events after the ledger committed them, and what the
- * provider does about them is stop the remote process — and, for a deleted card,
- * leave nothing of it on the host.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { NOW, createBoard, executionsOf } from './support/board.ts'
@@ -20,11 +11,6 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/**
- * A board with one pinned card already running on the scripted host.
- * @param cap - the host's ceiling.
- * @returns everything the case below drives.
- */
 async function runningCard(cap = 2) {
   const ssh = createScriptedSsh()
   const board = createBoard({ sessions: false })
@@ -63,10 +49,8 @@ describe('a run a person takes away', () => {
     expect(parsed.ok ? parsed.value.history.map(run => run.phase) : []).toEqual(['cancelled'])
     expect(executionsOf(board.task(taskId))).toEqual([])
 
-    // When the host is polled again
     await mounted.tick()
 
-    // Then the cancelled run still records nothing
     expect(executionsOf(board.task(taskId))).toEqual([])
   })
 
@@ -99,7 +83,6 @@ describe('a run a person takes away', () => {
     expect(reply.runId).toBe(runId)
     expect(executionsOf(board.task(taskId))).toEqual([])
 
-    // Then the card left the running column for the one it can be started from
     await vi.waitFor(() => { expect(board.task(taskId)?.status).toBe('todo') })
     const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])
     expect(parsed.ok ? parsed.value.history.map(run => run.phase) : []).toEqual(['cancelled'])
@@ -144,6 +127,7 @@ describe('a run a person takes away', () => {
     })
 
     // When the card starts and enters prepareWorkspace, then is cancelled before prepare resolves
+    // When the card starts and enters prepareWorkspace, then is cancelled before prepare resolves
     board.apply({ kind: 'run', taskId })
     await mounted.tick(0)
     await prepareEntered
@@ -152,7 +136,6 @@ describe('a run a person takes away', () => {
     releasePrepare?.()
     await mounted.tick(0)
 
-    // Then start was never sent to the remote host and the card stayed cancelled in todo
     expect(ssh.commands('start')).toEqual([])
     expect(board.task(taskId)?.status).toBe('todo')
     const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])

@@ -1,14 +1,6 @@
-/**
- * Family cascade and delete planning over inventory rows. Pure logic shared
- * by the host (authoritative plan) and the browser half (confirm-dialog
- * preview), so the numbers a user confirms are computed by the same rules
- * the host enforces.
- * @module @linxin666/dsh-session-archive/core/cascade
- */
 
 import type { ArchiveSessionRow, DeletePlanView, OpResult } from './types.ts'
 
-/** All descendants of one id via the `childIds` edges (excluding the id itself). */
 export function descendantsOf(rows: readonly ArchiveSessionRow[], id: string): string[] {
   const childIds = new Map<string, readonly string[]>()
   for (const row of rows) childIds.set(row.id, row.childIds)
@@ -47,7 +39,6 @@ export function planDelete(
   const skippedIds = new Set<string>()
   const directSet = new Set(directIds)
   const seenDirect = new Set<string>()
-  /** Record one skip once: an id reachable through several families stays single. */
   const pushSkipped = (entry: OpResult): void => {
     if (skippedIds.has(entry.id)) return
     skippedIds.add(entry.id)
@@ -94,23 +85,8 @@ export function planDelete(
   }
 }
 
-/**
- * Precedence among the protection facts that can cover one session, ordered
- * exactly like the host's authoritative map: a live-store attachment outranks
- * the feed's `running` flag, the session being viewed outranks an attachment,
- * and an in-flight operation outranks everything else. {@link planDelete}
- * reports one reason per id, so the browser half must resolve a conflict the
- * same way or its skip list would disagree with the host's.
- */
 const PROTECTION_RANK: Record<string, number> = { running: 1, attached: 2, current: 3, 'in-flight': 4 }
 
-/**
- * Protected-reason map for preview surfaces. `running` and `current` are facts
- * the browser half observes itself; `attached` and `in-flight` come from the
- * row's {@link ArchiveSessionRow.hostProtectedReason}, which an older host does
- * not send — those rows simply stay unprotected here, and the host still
- * refuses them authoritatively.
- */
 export function clientProtectedReason(
   rows: readonly ArchiveSessionRow[],
   currentSessionId: string | undefined,
@@ -129,11 +105,6 @@ export function clientProtectedReason(
   return map
 }
 
-/**
- * True when the host protects every selected session. The batch delete
- * affordance is disabled in exactly that case: a selection the host would skip
- * whole has nothing left to act on.
- */
 export function selectionFullyProtected(
   ids: readonly string[],
   protectedReason: ReadonlyMap<string, string>,

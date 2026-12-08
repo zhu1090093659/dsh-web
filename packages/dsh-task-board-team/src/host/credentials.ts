@@ -1,28 +1,15 @@
-/**
- * Host-side custody of the team-hub Host Token.
- *
- * The token is a credential, so it lives where the harness keeps credentials —
- * never in this extension's own settings entry, never in a board snapshot, never
- * in a published summary and never in any agent payload. The browser sends a
- * pasted value exactly once; the host half stores it and afterwards only reports
- * whether one is configured, where it came from and whether it can be written.
- *
- * @module dsh-task-board-team/host/credentials
- */
+/** Keep the Host Token in the credential store; expose status only and never include the value in snapshots, summaries, or agent payloads. */
 import { credentialRef, isCredentialRefName } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
 
-/** Credential reference name the Host Token is stored under by default. */
 export const DEFAULT_TOKEN_REF = 'DSH_TEAM_HUB_TOKEN'
 
-/** Credential facts one reference reports; no slot carries a value. */
 interface CredentialInfo {
   configured: boolean
   source?: string
   writable: boolean
 }
 
-/** The slice of the credential seam this extension uses. */
 export interface CredentialFace {
   resolve(ref: unknown): Promise<{ value: string; source?: string } | undefined>
   describe(ref: unknown): Promise<CredentialInfo>
@@ -30,12 +17,7 @@ export interface CredentialFace {
   unset(ref: unknown): Promise<void>
 }
 
-/**
- * Resolve the optional credential service without declaring a required
- * injection: a deployment that serves none keeps working on the environment.
- * @param ctx - host context.
- * @returns the seam, or undefined.
- */
+/** Resolve the credential service optionally so environment fallback keeps working without it. */
 export function resolveCredentialFace(ctx: Context): CredentialFace | undefined {
   try {
     const get = (ctx as { get?: (name: string) => unknown }).get
@@ -52,19 +34,11 @@ export function resolveCredentialFace(ctx: Context): CredentialFace | undefined 
   }
 }
 
-/** The ambient fallback: the configured reference name only. */
 function ambientToken(env: Record<string, string | undefined>, ref: string): string | undefined {
   const value = env[ref]
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
 }
 
-/**
- * Report one reference's credential facts for a settings surface.
- * @param ctx - host context.
- * @param ref - the configured reference name.
- * @param env - environment consulted for the ambient fallback.
- * @returns the status the settings section renders.
- */
 export async function describeHostToken(
   ctx: Context,
   ref: string,
@@ -94,13 +68,6 @@ export async function describeHostToken(
   return { configured: false, writable: info?.writable ?? face !== undefined, ref }
 }
 
-/**
- * Resolve the effective Host Token for one reference.
- * @param ctx - host context.
- * @param ref - the configured reference name.
- * @param env - environment consulted for the ambient fallback.
- * @returns the token, or undefined when none is configured.
- */
 export async function resolveHostToken(
   ctx: Context,
   ref: string,
@@ -113,19 +80,13 @@ export async function resolveHostToken(
       const resolved = await face.resolve(credentialRef(ref))
       if (resolved?.value !== undefined && resolved.value.trim() !== '') return resolved.value.trim()
     } catch {
-      // An unreadable store falls through to the environment.
+      // An unreadable credential store falls back to the environment.
     }
   }
   return ambientToken(env, ref)
 }
 
-/**
- * Store one Host Token in the credential seam.
- * @param ctx - host context.
- * @param ref - the reference to write.
- * @param token - the secret value.
- * @throws when no credential store is served or the store refuses the write.
- */
+/** Store a pasted token; throws when no credential store can accept it. */
 export async function setHostToken(ctx: Context, ref: string, token: string): Promise<void> {
   const face = resolveCredentialFace(ctx)
   if (face === undefined) throw new Error('this deployment serves no credential store; set the Host Token through the environment instead')
@@ -133,12 +94,7 @@ export async function setHostToken(ctx: Context, ref: string, token: string): Pr
   await face.set(credentialRef(ref), token)
 }
 
-/**
- * Remove one stored Host Token. Absent values are a no-op.
- * @param ctx - host context.
- * @param ref - the reference to clear.
- * @throws when no credential store is served.
- */
+/** Clear a stored token; absent values are a no-op, but a missing credential store throws. */
 export async function clearHostToken(ctx: Context, ref: string): Promise<void> {
   const face = resolveCredentialFace(ctx)
   if (face === undefined) throw new Error('this deployment serves no credential store')

@@ -1,22 +1,5 @@
 /**
- * Proxy resolution and a dependency-free proxy transport for the GitHub client.
- *
- * The Host process reaches api.github.com directly, and on a machine whose
- * egress goes through a local proxy that direct path is the part that breaks:
- * the failure surfaces as undici's "fetch failed" on some percentage of
- * requests while a freshly spawned CLI works, because every CLI call opens a new
- * connection and no CLI request inherits a pooled socket that died with a
- * network change. This module gives the client the other half of that story: it
- * reads the conventional proxy variables and routes the request through the
- * proxy instead.
- *
- * It deliberately does not import undici. The GitHub client sends and receives
- * JSON only — it needs status, headers and a small body, never streaming — so a
- * CONNECT tunnel (https targets) or an absolute-form request (http targets) over
- * node:http/node:https is the whole transport. Bundling an HTTP stack for a
- * plugin whose host half ships as one file would cost more than the feature.
- *
- * @module dsh-task-board-github/host/proxy
+ * Use node:http transports instead of bundling undici; JSON exchanges need no streaming HTTP stack.
  */
 import { execFileSync } from 'node:child_process'
 import http from 'node:http'
@@ -24,31 +7,15 @@ import https from 'node:https'
 import tls from 'node:tls'
 import type { GitHubProxyMode, GitHubProxySource } from '../core/setup.ts'
 
-/** Proxy variables consulted for an https target, most specific first. */
 const HTTPS_PROXY_VARS = ['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'] as const
 
-/** Proxy variables consulted for an http target, most specific first. */
 const HTTP_PROXY_VARS = ['HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'] as const
 
-/** Variables that list destinations which must bypass the proxy. */
 const NO_PROXY_VARS = ['NO_PROXY', 'no_proxy'] as const
 
-/** Redirects a proxied request follows before giving up. */
 const MAX_REDIRECTS = 3
 
-/**
- * Whether one destination must bypass the proxy.
- *
- * The entries follow the de-facto convention every tool that reads NO_PROXY
- * implements: a bare `*` bypasses everything, an entry matches the host
- * exactly, an entry with a leading dot (or a plain suffix) matches the host and
- * its subdomains, and an entry may carry a `:port` that must agree with the
- * destination's.
- * @param host - destination host.
- * @param port - destination port.
- * @param raw - the NO_PROXY value.
- * @returns whether the destination bypasses the proxy.
- */
+/** Apply NO_PROXY wildcard, exact host, suffix, and optional port matching. */
 export function bypassesProxy(host: string, port: number, raw: string | undefined): boolean {
   if (raw === undefined) return false
   const target = host.trim().toLowerCase()
@@ -74,12 +41,6 @@ export function bypassesProxy(host: string, port: number, raw: string | undefine
   return false
 }
 
-/**
- * Resolve the proxy one destination should use.
- * @param targetUrl - absolute URL of the destination.
- * @param env - environment to read the proxy variables from.
- * @returns the proxy URL, or undefined when the request goes direct.
- */
 export function resolveProxyUrl(
   targetUrl: string,
   env: Record<string, string | undefined> = process.env,
@@ -106,35 +67,14 @@ export function resolveProxyUrl(
   return undefined
 }
 
-/**
- * How long one system proxy detection is reused, in milliseconds.
- *
- * The probe is a synchronous child process, so it must not run on the request
- * path of every GitHub call: a pass issues a hundred or more sequential
- * requests, and each one would pay a process spawn. Thirty seconds is short
- * enough that a user who turns the system proxy on gets it without a restart,
- * and long enough that a pass costs at most one probe.
- */
+/** Cache the synchronous system probe so a pass pays at most one child process. */
 export const SYSTEM_PROXY_CACHE_TTL_MS = 30_000
 
-/** Ceiling on one system proxy probe, in milliseconds. */
 const SYSTEM_PROXY_PROBE_TIMEOUT_MS = 2_000
 
-/** Registry key the Windows system proxy is configured under. */
 export const WINDOWS_PROXY_REGISTRY_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
 
-/**
- * Add the scheme a user left out.
- *
- * `127.0.0.1:7890` is how every proxy tool on Windows and macOS displays its
- * listen address, so accepting only the URL form would refuse the value the
- * user just copied out of it. A value that already carries a scheme is returned
- * untouched — including one this client cannot speak (see
- * {@link resolveProxyConfiguration}), which is rejected with a reason instead
- * of being silently rewritten into something that would be dialled.
- * @param rawUrl - the value as typed, stored or reported by the OS.
- * @returns the URL form, or an empty string for an empty value.
- */
+/** Add a missing scheme without rewriting an unsupported scheme the resolver must reject. */
 export function normalizeProxyUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
   if (trimmed === '') return ''
@@ -142,28 +82,14 @@ export function normalizeProxyUrl(rawUrl: string): string {
   return 'http://' + trimmed
 }
 
-/** One accepted proxy, or why nothing can be dialled. */
 export interface ProxyConfiguration {
-  /** Proxy URL to route through; absent means the request goes direct. */
   url?: string
-  /** Where {@link url} came from. */
   source?: GitHubProxySource
-  /** Why a configured proxy cannot be used, phrased for a person. Never a credential. */
+    /** Never include proxy credentials in a user-facing rejection reason. */
   reason?: string
 }
 
-/**
- * Accept one candidate proxy URL, or explain why it cannot be used.
- *
- * The scheme allowlist is the transport's, not a preference: this client speaks
- * CONNECT (https targets) and absolute-form requests (http targets) over
- * node:http, and a SOCKS proxy needs a different handshake. Rejecting here —
- * rather than throwing, or dialling and failing — is what lets a socks-only
- * system proxy fall back to a direct connection and still be explainable.
- * @param candidate - normalized proxy URL.
- * @param source - where the candidate came from.
- * @returns the configuration to use.
- */
+/** Allow only schemes supported by the CONNECT and absolute-form transports; fall back direct for others. */
 function acceptedProxy(candidate: string, source: GitHubProxySource): ProxyConfiguration {
   let parsed: URL
   try {
@@ -178,18 +104,7 @@ function acceptedProxy(candidate: string, source: GitHubProxySource): ProxyConfi
   return { url: candidate, source }
 }
 
-/**
- * Parse the Windows registry output into a proxy URL.
- *
- * Kept separate from the command so a fixed stdout is testable: this is the
- * only place that has to know the shape `reg query` prints, and the shape
- * differs between a single server (`127.0.0.1:7890`) and a per-protocol list
- * (`https=...;http=...`). The https entry is preferred because the GitHub API
- * this client talks to is https, then http, then a socks spelling reported as
- * such so the resolver can refuse it with a reason.
- * @param stdout - the command's output.
- * @returns the proxy URL, or undefined when the registry names no usable one.
- */
+/** Parse `reg query` output and prefer HTTPS for the GitHub API destination. */
 export function parseWindowsSystemProxy(stdout: string): string | undefined {
   const enabled = /^\s*ProxyEnable\s+REG_DWORD\s+(0x[0-9a-fA-F]+|\d+)\s*$/m.exec(stdout)
   if (enabled === null) return undefined
@@ -217,16 +132,7 @@ export function parseWindowsSystemProxy(stdout: string): string | undefined {
   return undefined
 }
 
-/**
- * Parse `scutil --proxy` output into a proxy URL.
- *
- * Same split as the Windows parser: the dictionary `scutil` prints is the only
- * thing this function needs to know. The https proxy wins over the http one for
- * the same reason as above, and a SOCKS-only configuration is reported as
- * `socks5://` so the resolver can name what it cannot speak.
- * @param stdout - the command's output.
- * @returns the proxy URL, or undefined when nothing is enabled.
- */
+/** Parse `scutil --proxy` output and prefer HTTPS for the GitHub API destination. */
 export function parseMacSystemProxy(stdout: string): string | undefined {
   const read = (enabledKey: string, hostKey: string, portKey: string): string | undefined => {
     if (!new RegExp('\\b' + enabledKey + '\\s*:\\s*1\\b').test(stdout)) return undefined
@@ -244,61 +150,36 @@ export function parseMacSystemProxy(stdout: string): string | undefined {
   return undefined
 }
 
-/** One system proxy probe command, when this platform has one. */
 export interface SystemProxyCommand {
-  /** Executable to run. */
   file: string
-  /** Its arguments. */
   args: readonly string[]
 }
 
-/**
- * The probe command for one platform.
- *
- * Windows and macOS only: those are the two platforms whose system proxy the
- * desktop actually configures in one place this process can read. Any other
- * platform returns undefined and the environment decides, which is what a Linux
- * desktop with only `gsettings` configured gets.
- * @param platform - the platform to probe on.
- * @returns the command, or undefined when there is nothing to run.
- */
+/** Probe only Windows and macOS; other platforms leave proxy selection to the environment. */
 export function systemProxyCommand(platform: NodeJS.Platform): SystemProxyCommand | undefined {
   if (platform === 'win32') return { file: 'reg', args: ['query', WINDOWS_PROXY_REGISTRY_KEY] }
   if (platform === 'darwin') return { file: 'scutil', args: ['--proxy'] }
   return undefined
 }
 
-/**
- * Parse one platform's probe output.
- * @param platform - the platform the output came from.
- * @param stdout - the command's output.
- * @returns the proxy URL, or undefined.
- */
 export function parseSystemProxyOutput(platform: NodeJS.Platform, stdout: string): string | undefined {
   if (platform === 'win32') return parseWindowsSystemProxy(stdout)
   if (platform === 'darwin') return parseMacSystemProxy(stdout)
   return undefined
 }
 
-/** Cached detection result per platform. */
 const systemProxyCache = new Map<string, { at: number; value: string | undefined }>()
 
-/** Drop the cache; used by a test that drives the clock, and after a config change. */
 export function resetSystemProxyCache(): void {
   systemProxyCache.clear()
 }
 
-/** Options of {@link detectSystemProxy}. */
 export interface DetectSystemProxyOptions {
-  /** Platform to probe (default: this process's). */
   platform?: NodeJS.Platform
-  /** Clock, for the cache lifetime. */
   now?: () => number
-  /** Command runner, so a test never spawns a process. */
   run?: (file: string, args: readonly string[]) => string
 }
 
-/** Run one probe command and return its stdout. */
 function probeSystemProxy(file: string, args: readonly string[]): string {
   return execFileSync(file, [...args], {
     encoding: 'utf-8',
@@ -308,17 +189,7 @@ function probeSystemProxy(file: string, args: readonly string[]): string {
   })
 }
 
-/**
- * Detect the operating system's own proxy, cached.
- *
- * Every failure reads as "no system proxy": the probe runs a child process, and
- * a deployment where `reg` is unavailable, the registry key is missing or the
- * command exceeds its ceiling must lose the detection, never the request. The
- * result is cached for {@link SYSTEM_PROXY_CACHE_TTL_MS} because the probe is
- * synchronous and sits on the request path.
- * @param options - platform, clock and runner seams.
- * @returns the proxy URL, or undefined when nothing was detected.
- */
+/** Every probe failure means no system proxy; losing detection must not fail the request. */
 export function detectSystemProxy(options: DetectSystemProxyOptions = {}): string | undefined {
   const platform = options.platform ?? process.platform
   const now = options.now ?? Date.now
@@ -339,34 +210,15 @@ export function detectSystemProxy(options: DetectSystemProxyOptions = {}): strin
   return value
 }
 
-/** Options of {@link resolveProxyConfiguration}. */
 export interface ProxyResolutionOptions {
-  /** Configured mode. */
   mode: GitHubProxyMode
-  /** Configured custom URL; read only by the `custom` mode. */
   customUrl?: string
-  /** Environment to read the conventional variables from. */
   env?: Record<string, string | undefined>
-  /** Platform the system proxy is detected on. */
   platform?: NodeJS.Platform
-  /** Detection seam, so a caller (or a test) never inherits the machine's own proxy. */
   detect?: () => string | undefined
 }
 
-/**
- * Decide the proxy one destination should actually use.
- *
- * The precedence is the one the settings card documents: `direct` never
- * proxies; `custom` pins the configured URL (an empty one is not a decision and
- * falls back to `auto`); `auto` reads the conventional variables, then the
- * operating system's own proxy, then goes direct. `NO_PROXY` is checked first
- * and applies to all three sources — a bypass list that only defeated the
- * environment variables would be a trap for the very user who set a custom
- * proxy.
- * @param targetUrl - absolute URL of the destination.
- * @param options - mode, custom URL and the detection seams.
- * @returns what to dial, and why not when nothing can be.
- */
+/** NO_PROXY applies before every source, including a configured custom proxy. */
 export function resolveProxyConfiguration(targetUrl: string, options: ProxyResolutionOptions): ProxyConfiguration {
   let target: URL
   try {
@@ -395,26 +247,15 @@ export function resolveProxyConfiguration(targetUrl: string, options: ProxyResol
   return acceptedProxy(normalizeProxyUrl(detected), 'system')
 }
 
-/** Headers of one proxied request, as the client hands them over. */
 type HeaderInput = HeadersInit | undefined
 
-/** What both Node request paths share: the tunnel may carry a body. */
 interface TunnelRequest {
-  /** HTTP method. */
   method: string
-  /** Request target as the destination sees it. */
   path: string
-  /** Request headers. */
   headers: Record<string, string>
-  /** Request body, when the method carries one. */
   body: string | Buffer | undefined
 }
 
-/**
- * One header record from whatever the caller passed.
- * @param input - Headers, a record, or nothing.
- * @returns a plain record.
- */
 function headerRecord(input: HeaderInput): Record<string, string> {
   if (input === undefined) return {}
   const out: Record<string, string> = {}
@@ -430,11 +271,6 @@ function headerRecord(input: HeaderInput): Record<string, string> {
   return out
 }
 
-/**
- * Proxy credentials as an authorization header, when the proxy URL carries them.
- * @param proxy - parsed proxy URL.
- * @returns the header value, or undefined.
- */
 function proxyAuthorization(proxy: URL): string | undefined {
   if (proxy.username === '' && proxy.password === '') return undefined
   const user = decodeURIComponent(proxy.username)
@@ -442,16 +278,47 @@ function proxyAuthorization(proxy: URL): string | undefined {
   return 'Basic ' + Buffer.from(user + ':' + pass).toString('base64')
 }
 
-/**
- * Collect a Node response into a real Response.
- * @param response - the Node response.
- * @returns the equivalent Response.
- */
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+const SENSITIVE_REDIRECT_HEADERS = new Set(['authorization', 'cookie', 'proxy-authorization'])
+
+export function isAllowedRedirect(from: URL, to: URL): boolean {
+  if (to.protocol !== 'http:' && to.protocol !== 'https:') return false
+  if (from.protocol === 'https:' && to.protocol === 'http:') return false
+  return true
+}
+
+export function sanitizeRedirectHeaders(
+  from: URL,
+  to: URL,
+  headers: Readonly<Record<string, string>>,
+): Record<string, string> {
+  if (from.origin === to.origin) return { ...headers }
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) continue
+    out[key] = value
+  }
+  return out
+}
+
 function collect(response: http.IncomingMessage): Promise<Response> {
   return new Promise<Response>((resolve, reject) => {
     const chunks: Buffer[] = []
-    response.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+    let totalBytes = 0
+    let failed = false
+    response.on('data', (chunk: Buffer) => {
+      if (failed) return
+      totalBytes += chunk.length
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        failed = true
+        response.destroy()
+        reject(new Error(`proxy response exceeded ${MAX_RESPONSE_BYTES} byte limit`))
+        return
+      }
+      chunks.push(chunk)
+    })
     response.on('end', () => {
+      if (failed) return
       const status = response.statusCode ?? 0
       const headers = new Headers()
       for (const [key, value] of Object.entries(response.headers)) {
@@ -459,30 +326,30 @@ function collect(response: http.IncomingMessage): Promise<Response> {
         if (Array.isArray(value)) for (const item of value) headers.append(key, item)
         else headers.set(key, String(value))
       }
-      // 204 and 304 forbid a body, and Response refuses to construct one with it.
+      // 204 and 304 forbid a response body.
       const body = status === 204 || status === 304 ? null : Buffer.concat(chunks)
       resolve(new Response(body, { status, headers }))
     })
-    response.on('error', reject)
+    response.on('error', (err) => {
+      if (failed) return
+      failed = true
+      reject(err)
+    })
   })
 }
 
-/**
- * Build a fetch that reaches the destination through one proxy.
- *
- * The result is a drop-in `typeof fetch` for the GitHub client: every request
- * is one JSON exchange, so the body is buffered rather than streamed, and the
- * caller's AbortSignal is honoured by destroying the socket it owns.
- * @param proxyUrl - proxy to route through.
- * @returns a fetch implementation.
- */
+/** Buffer JSON bodies and destroy the owned socket when the caller aborts. */
 export function createProxyFetch(proxyUrl: string): typeof fetch {
   const proxy = new URL(proxyUrl)
   const proxyPort = proxy.port === '' ? (proxy.protocol === 'https:' ? 443 : 80) : Number(proxy.port)
+  const proxyTransport = proxy.protocol === 'https:' ? https.request : http.request
   const authorization = proxyAuthorization(proxy)
 
   const send = async (targetUrl: string, request: TunnelRequest, signal: AbortSignal | null | undefined, redirects: number): Promise<Response> => {
     const target = new URL(targetUrl)
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      throw new Error(`unsupported protocol "${target.protocol}"`)
+    }
     const secure = target.protocol === 'https:'
     const port = target.port === '' ? (secure ? 443 : 80) : Number(target.port)
     const response = secure
@@ -490,19 +357,28 @@ export function createProxyFetch(proxyUrl: string): typeof fetch {
       : await absoluteForm(targetUrl, request, signal)
     const location = response.headers.get('location')
     if (location !== null && [301, 302, 303, 307, 308].includes(response.status) && redirects < MAX_REDIRECTS) {
-      const next = new URL(location, targetUrl).toString()
+      const nextUrl = new URL(location, targetUrl)
+      if (!isAllowedRedirect(target, nextUrl)) {
+        throw new Error(`refused redirect from ${target.protocol} to ${nextUrl.protocol}`)
+      }
       const method = response.status === 303 ? 'GET' : request.method
-      return await send(next, { ...request, method, path: new URL(next).pathname + new URL(next).search, body: method === request.method ? request.body : undefined }, signal, redirects + 1)
+      const nextHeaders = sanitizeRedirectHeaders(target, nextUrl, request.headers)
+      return await send(
+        nextUrl.toString(),
+        { ...request, method, headers: nextHeaders, path: nextUrl.pathname + nextUrl.search, body: method === request.method ? request.body : undefined },
+        signal,
+        redirects + 1,
+      )
     }
     return response
   }
 
-  /** Absolute-form request: the proxy reads the destination from the request line. */
+    /** Absolute-form requests let an HTTP proxy read the destination from the request line. */
   const absoluteForm = (targetUrl: string, request: TunnelRequest, signal?: AbortSignal | null): Promise<Response> => {
     return new Promise<Response>((resolve, reject) => {
       const headers = { ...request.headers }
       if (authorization !== undefined) headers['proxy-authorization'] = authorization
-      const req = http.request({
+      const req = proxyTransport({
         host: proxy.hostname,
         port: proxyPort,
         method: request.method,
@@ -521,45 +397,69 @@ export function createProxyFetch(proxyUrl: string): typeof fetch {
     })
   }
 
-  /** CONNECT tunnel: an opaque byte pipe the TLS handshake then runs inside. */
+    /** CONNECT creates an opaque tunnel for the destination TLS handshake. */
   const throughTunnel = (host: string, port: number, request: TunnelRequest, signal?: AbortSignal | null): Promise<Response> => {
     return new Promise<Response>((resolve, reject) => {
       const authority = host + ':' + String(port)
       const headers: Record<string, string> = { host: authority }
       if (authorization !== undefined) headers['proxy-authorization'] = authorization
-      const connect = http.request({
+      let settled = false
+      let secured: tls.TLSSocket | undefined
+      let outgoingReq: http.ClientRequest | undefined
+      const cleanup = (): void => {
+        if (signal !== null && signal !== undefined) signal.removeEventListener('abort', abort)
+      }
+      const succeed = (res: Response): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(res)
+      }
+      const fail = (error: unknown): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        outgoingReq?.destroy()
+        secured?.destroy()
+        connect.destroy()
+        reject(error)
+      }
+      const abort = (): void => { fail(new Error('the request was aborted')) }
+      const connect = proxyTransport({
         host: proxy.hostname,
         port: proxyPort,
         method: 'CONNECT',
         path: authority,
         headers,
       })
-      const fail = (error: unknown): void => { connect.destroy(); reject(error) }
-      const abort = (): void => { fail(new Error('the request was aborted')) }
       if (signal !== null && signal !== undefined) {
         if (signal.aborted) { abort(); return }
         signal.addEventListener('abort', abort, { once: true })
       }
       connect.on('error', fail)
       connect.on('connect', (response, socket) => {
-        if (response.statusCode !== 200) {
+        if (settled) {
           socket.destroy()
-          reject(new Error('the proxy refused the tunnel (' + String(response.statusCode ?? 0) + ')'))
           return
         }
-        const secured = tls.connect({ socket, servername: host, ALPNProtocols: ['http/1.1'] })
-        secured.on('error', reject)
-        const req = https.request({
+        if (response.statusCode !== 200) {
+          socket.destroy()
+          fail(new Error('the proxy refused the tunnel (' + String(response.statusCode ?? 0) + ')'))
+          return
+        }
+        secured = tls.connect({ socket, servername: host, ALPNProtocols: ['http/1.1'] })
+        secured.on('error', fail)
+        outgoingReq = https.request({
           host,
           port,
           path: request.path,
           method: request.method,
           headers: request.headers,
-          createConnection: () => secured,
-        }, outgoing => { collect(outgoing).then(resolve, reject) })
-        req.on('error', reject)
-        if (request.body !== undefined) req.write(request.body)
-        req.end()
+          createConnection: () => secured!,
+        }, outgoing => { collect(outgoing).then(succeed, fail) })
+        outgoingReq.on('error', fail)
+        if (request.body !== undefined) outgoingReq.write(request.body)
+        outgoingReq.end()
       })
       connect.end()
     })

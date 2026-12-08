@@ -305,7 +305,6 @@ test('reverifySerially keeps a repeated verdict and stops on a run of failures',
     // Then the pass stopped after the streak instead of walking the whole list,
     assert.equal(gaveUp, true)
     assert.equal(results.size, 3)
-    // And every path it did re-check kept the status rather than being excused.
     for (const result of results.values()) {
       assert.equal(result.ok, false)
       assert.equal(result.reason, 'HTTP 403')
@@ -331,7 +330,6 @@ test('runPool keeps result order and never exceeds the concurrency bound', async
   let peak = 0
   const items = Array.from({ length: 25 }, (_, index) => index)
   // A microtask yield is enough for the other runners to pick up their first
-  // item, so the peak is observable without any wall-clock waiting.
   const results = await runPool(items, 4, async (item) => {
     inFlight++
     peak = Math.max(peak, inFlight)
@@ -363,7 +361,6 @@ test('attestTargets asks the deployed version to measure one window at a time', 
         ok: true,
         count: body.paths.length,
         totalBytes: 0,
-        // The deployed side truncates the second path.
         sizes: body.paths.map((path, index) => ({ path, bytes: index === 1 ? 4 : 12 })),
       }), { status: 200 })
     }

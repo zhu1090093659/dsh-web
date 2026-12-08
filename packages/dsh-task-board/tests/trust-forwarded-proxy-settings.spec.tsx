@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The forwarded-proxy trust switch in the settings card (issue #1918).
- *
- * A board reached through the operator's own reverse proxy or tunnel is refused
- * by the repository-wide fence (issue #1906) unless the operator says that hop
- * may speak for the browser. The switch is therefore a visible control on the
- * board topic, and a save writes it into the volatile schema field the Host
- * fence reads per request.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -23,11 +14,6 @@ import { zh } from '../src/client/locales.ts'
 
 const roots: Root[] = []
 
-/**
- * The host event channel the mounted card subscribes to for power frames.
- * Neither Node nor jsdom serves an EventSource, so a seat that records its own
- * close is enough here.
- */
 class StubEventSource {
   onmessage: ((message: MessageEvent<string>) => void) | null = null
   closed = false
@@ -49,11 +35,6 @@ afterEach(() => {
   delete globalWithEventSource.EventSource
 })
 
-/**
- * One complete, writable card snapshot with no staged edits.
- * @param trustForwardedProxy - stored value of the forwarded-proxy switch.
- * @returns the snapshot the card renders.
- */
 function cardState(trustForwardedProxy = ''): TaskBoardSettingsCardState {
   const field = { text: '', overridden: false, invalid: false }
   return {
@@ -79,7 +60,6 @@ function cardState(trustForwardedProxy = ''): TaskBoardSettingsCardState {
   }
 }
 
-/** Render-ready props for the card: a fixed snapshot and an inert form. */
 function cardProps(trustForwardedProxy = ''): TaskBoardSettingsCardProps {
   const state = cardState(trustForwardedProxy)
   return {
@@ -94,11 +74,6 @@ function cardProps(trustForwardedProxy = ''): TaskBoardSettingsCardProps {
   } as unknown as TaskBoardSettingsCardProps
 }
 
-/**
- * Render the card into a fresh container.
- * @param props - the card props.
- * @returns the container holding the rendered card.
- */
 function render(props: TaskBoardSettingsCardProps): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -108,12 +83,6 @@ function render(props: TaskBoardSettingsCardProps): HTMLElement {
   return container
 }
 
-/**
- * The disclosure header whose text starts with this copy line.
- * @param container - the rendered card.
- * @param label - the card or topic title it must start with.
- * @returns the disclosure button.
- */
 function header(container: HTMLElement, label: string): HTMLButtonElement {
   const found = Array.from(container.querySelectorAll('button[aria-expanded]'))
     .find(button => button.textContent?.startsWith(label) === true)
@@ -121,10 +90,8 @@ function header(container: HTMLElement, label: string): HTMLButtonElement {
   return found as HTMLButtonElement
 }
 
-/** One staged write the card commits as a batch. */
 type Op = { op: 'set' | 'unset'; path: string[]; value?: unknown }
 
-/** A settings-form double that applies the batches the card commits. */
 function settingsForm(initial: Record<string, unknown>) {
   const user: Record<string, unknown> = { ...initial }
   const ops: Op[] = []
@@ -153,10 +120,6 @@ function settingsForm(initial: Record<string, unknown>) {
   return { form, ops, user }
 }
 
-/**
- * Save through the card's own form, as its one footer button does.
- * @param controller - the card controller under test.
- */
 async function save(controller: TaskBoardSettingsCardController): Promise<void> {
   await (controller as unknown as { form: { save(): Promise<void> } }).form.save()
 }
@@ -171,8 +134,6 @@ describe('task-board settings: the forwarded-proxy trust switch', () => {
     act(() => { header(container, zh['settings.enabledTopic']).click() })
 
     // Then the switch is a real control on that topic, resting on the inherit
-    // choice and carrying one visible line on when turning it on is justified,
-    // while the full warning stays on its hover title
     const control = container.querySelector('#settings-task-board-trust-forwarded-proxy')
     expect(control?.querySelector('[aria-pressed="true"]')?.textContent).toBe(zh['settings.inherit'])
     expect(control?.getAttribute('aria-label')).toBe(zh['settings.trustForwardedProxy'])
@@ -206,7 +167,6 @@ describe('task-board settings: the forwarded-proxy trust switch', () => {
     await save(controller)
 
     // Then the committed batch carries that one field as a boolean, which is
-    // what the Host writes into the schema-volatile config the fence reads
     expect(target.ops).toEqual([{ op: 'set', path: ['trustForwardedProxy'], value: true }])
     expect(target.user.trustForwardedProxy).toBe(true)
     expect(target.user.preventIdleSleep).toBe(false)

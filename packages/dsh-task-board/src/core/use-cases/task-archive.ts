@@ -1,28 +1,12 @@
-/**
- * Archive/restore task use case: move a task off the main board and back,
- * whatever its status but running. The task keeps its status, execution
- * history, and transcript references, while archiving disarms any schedule so
- * it cannot create more execution records until the user restores and
- * re-enables it.
- *
- * Subtask trees move as a unit: archiving takes the whole subtree (an on-board
- * subtask under an archived parent would be unreachable from its parent) and
- * refuses the whole group while any member is running. Restoring brings the
- * task, its ancestors and its subtree back together.
- */
 import { DEFAULT_SUBTASK_DEPTH, ancestorChain, descendantTasks, normalizeSubtaskDepth } from '../subtask.ts'
 import type { TaskRecord } from '../tasks.ts'
 import { ARCHIVABLE_STATUSES } from '../tasks.ts'
 
-/** Result of an archive transition. */
 export interface ArchiveTaskResult {
-  /** The next ledger. */
   tasks: readonly TaskRecord[]
-  /** Whether the archive was applied (false = unknown task / not archivable). */
   archived: boolean
 }
 
-/** The archive/restore id set: the task, its subtree, and (for restore) its ancestors. */
 function groupIds(tasks: readonly TaskRecord[], id: string, maxSubtaskDepth: number, withAncestors: boolean): Set<string> {
   const target = tasks.find(task => task.id === id)
   const ids = new Set<string>([id])
@@ -33,12 +17,6 @@ function groupIds(tasks: readonly TaskRecord[], id: string, maxSubtaskDepth: num
   return ids
 }
 
-/**
- * Archive one task and its subtasks: only a running member keeps the group on
- * the board (its runner still owns its lifecycle until the execution settles);
- * any other status can be archived. Archiving disarms schedules; an
- * already-archived task is a no-op.
- */
 export function applyArchiveTask(
   tasks: readonly TaskRecord[],
   id: string,
@@ -67,10 +45,6 @@ export function applyArchiveTask(
   return { tasks: next, archived: applied }
 }
 
-/**
- * Restore one task back onto the main board, together with its ancestors (an
- * on-board subtask must not point at an archived parent) and its subtasks.
- */
 export function applyRestoreTask(
   tasks: readonly TaskRecord[],
   id: string,

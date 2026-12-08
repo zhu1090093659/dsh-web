@@ -1,7 +1,3 @@
-/**
- * Task-store tests: localStorage backend round-trips, corrupt-document
- * handling, invalid-row dropping, and the in-memory backend.
- */
 import { describe, expect, it, vi } from 'vitest'
 
 const NOW = 1_700_000_000_000
@@ -11,7 +7,6 @@ import {
 } from '../src/core/store.ts'
 import { createTask, withSchedule } from '../src/core/tasks.ts'
 
-/** A tiny in-memory Storage stand-in (localStorage shape). */
 class FakeStorage implements Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
   private map = new Map<string, string>()
   getItem(key: string): string | null {
@@ -78,7 +73,6 @@ describe('LocalStorageTaskStore', () => {
   })
 })
 
-/** A controllable stand-in for the browser storage-event target. */
 class FakeEvents implements StorageEvents {
   listeners = new Set<(event: StorageChangeEvent) => void>()
   addEventListener(_type: 'storage', listener: (event: StorageChangeEvent) => void): void {
@@ -103,7 +97,6 @@ describe('LocalStorageTaskStore.subscribeExternal', () => {
     expect(listener).not.toHaveBeenCalled()
     events.fire('dsh.taskBoard.v1')
     expect(listener).toHaveBeenCalledTimes(1)
-    // A null key means the whole storage was cleared by another tab.
     events.fire(null)
     expect(listener).toHaveBeenCalledTimes(2)
   })
@@ -172,7 +165,6 @@ describe('parseLedger', () => {
     expect(parsed[0]?.executions[0]).toMatchObject({ promptSnapshot: 'opening prompt', titleSnapshot: 'opening title' })
     expect(legacy[0]?.executions[0]).not.toHaveProperty('promptSnapshot')
     expect(legacy[0]?.executions[0]).not.toHaveProperty('titleSnapshot')
-    // And malformed snapshot values cannot enter the typed ledger
     expect(parseLedger(JSON.stringify([{ ...task, executions: [{ ...execution, promptSnapshot: 42 }] }]))).toEqual([])
   })
 
@@ -198,8 +190,7 @@ describe('parseLedger', () => {
     expect(parsed[0].permission).toBe('read-only')
     expect(parsed[0].reasoningEffort).toBe('high')
 
-    // Blank strings clear the pin; unknown permission strings (a future
-    // version's value) fall back to the session default, not a dropped row.
+    // Unknown permission values fall back to the session default instead of dropping the row.
     const repaired = parseLedger(JSON.stringify([{
       ...pinned,
       workspaceId: '   ',
@@ -213,7 +204,6 @@ describe('parseLedger', () => {
     expect(repaired[0].permission).toBeUndefined()
     expect(repaired[0].reasoningEffort).toBeUndefined()
 
-    // A non-string effort is an invalid row, like any other execution-target field.
     expect(parseLedger(JSON.stringify([{ ...pinned, reasoningEffort: 3 }]))).toEqual([])
   })
 
@@ -221,12 +211,10 @@ describe('parseLedger', () => {
     const optedIn = createTask({ title: 'reuse', description: '', prompt: '', reuseSession: true }, 1, 't-reuse')
     expect(parseLedger(JSON.stringify([optedIn]))[0].reuseSession).toBe(true)
 
-    // A persisted false is not an opt-in: it normalizes back to absent so the
-    // ledger only ever carries the canonical "opted in" marker.
+    // Persisted false normalizes to absent so the ledger only stores the canonical opt-in marker.
     const normalized = parseLedger(JSON.stringify([{ ...optedIn, reuseSession: false }]))
     expect(normalized[0].reuseSession).toBeUndefined()
 
-    // A non-boolean is an invalid row (strict shape), like any other field.
     expect(parseLedger(JSON.stringify([{ ...optedIn, reuseSession: 'yes' }]))).toEqual([])
     expect(isTaskRecord({ ...optedIn, reuseSession: 3 })).toBe(false)
   })
@@ -290,8 +278,6 @@ describe('schedule persistence', () => {
 
   it('operator reloading an unresolvable stored zone gets it cleared, not kept', () => {
     // Given stored rules with an unknown zone, a non-string zone and UTC
-    // A zone this runtime cannot resolve would make every later resolve fail,
-    // so the repair clears it and the rule falls back to the Host zone.
     // When the ledger is parsed
     // Then only the resolvable zone is kept and every rule still parses
     const valid = createTask({ title: 'ok', description: '', prompt: '' }, 1, 't-1')
@@ -308,7 +294,6 @@ describe('schedule persistence', () => {
 
   it('operator reloading a ledger keeps a one-shot plan and drops an unusable one', () => {
     // Given one-shot rules: a usable one, one with no instant, and a recurring
-    // rule carrying a bad cap, a spent counter and a stop record
     // When the ledger is parsed back
     // Then the unusable plan is dropped and the counter/stop record survive
     const valid = createTask({ title: 'ok', description: '', prompt: '' }, 1, 't-1')

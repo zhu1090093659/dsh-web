@@ -1,58 +1,22 @@
-/**
- * The `ui_present` model tool: the agent hands one self-contained page to the
- * clients paired with this host, and the user's first action comes back as that
- * same tool call's result (protocol §35).
- *
- * The tool owns its own vocabulary and nothing else. The page is the argument,
- * the cards are the hub's claims, and the result is one sentence plus the
- * presentation payload the desktop renders from (`meta.ui`, §35.10) — the phone
- * still reads `ui.request` and `ui.list`, so this payload is never its second
- * source of truth.
- *
- * Both caps are enforced here, on the originating side (§35.2): an oversized page
- * is refused `invalid-args` before a frame is written and without a
- * presentation payload, because a refusal on the client would leave the agent
- * waiting for a card that never comes.
- * @module dsh-remote-bridge/host/ui-tools
- */
+// Refuse oversized pages before announcing them so the agent never waits for a card that cannot arrive.
 
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { UiPresentReply } from '../core/hub.ts'
 import { UI_HTML_MAX_BYTES, uiHtmlFits, uiKey } from '../core/ui.ts'
 import type { JsonValue, UiCardView, UiState } from '../core/ui.ts'
 
-/**
- * The one thing this tool needs from the hub.
- *
- * Structural on purpose, and the seam a suite drives: the tool decides nothing
- * about delivery, deadlines or the grace window, so a test can hand it any host
- * that presents a page.
- */
 export interface UiToolHost {
-  /** Present one page and wait for the user's first action (§35.2). */
   present(card: UiCardView, signal?: AbortSignal): Promise<UiPresentReply>
 }
 
-/** The card as the desktop renders it from a tool result (§35.10). */
 export interface UiPresentationMeta {
-  /** {@link uiKey}: the same `"<sessionId>/<callId>"` a `ui.list` row carries. */
   readonly key: string
   readonly title?: string
-  /** The whole page, byte for byte the document that crossed as `html`. */
   readonly html: string
   readonly height?: number
   readonly state: UiState
 }
 
-/**
- * What the model is told before it writes a single page.
- *
- * Every clause here is one of §35.2's or §35.7's rules restated where the model
- * can act on it: the page is a whole document, it cannot navigate, its external
- * subresources are `https:`, its only way back is the named message channel, and
- * the two caps are the host's. The blocking lifetime is stated last, because it is
- * what a model most often assumes wrong: one action ends this call.
- */
 export const UI_PRESENT_DESCRIPTION = [
   'Present one whole self-contained HTML page to the clients paired with this host, and wait for the user to act inside it.',
   "The call blocks until the user's FIRST action arrives; that action ({type, payload?}) is this call's result, and the card then stops accepting actions — present again if the page should keep taking them.",
@@ -62,14 +26,6 @@ export const UI_PRESENT_DESCRIPTION = [
   'Answers "unavailable" when no paired client announced the capability, and "invalid-args" when the page is over the cap — in both cases no frame is sent and nothing is shown.',
 ].join(' ')
 
-/**
- * The canonical result body, as the output schema declares it.
- *
- * Three shapes and no more: the action that settled the card, the release of a
- * card that did reach a screen, and a refusal that never got that far. Only the
- * first two carry the card identity, which is what decides whether a presentation
- * payload rides the result (§35.10).
- */
 export type UiPresentValue =
   | {
       readonly ok: true
@@ -86,7 +42,6 @@ export type UiPresentValue =
     }
   | { readonly ok: false; readonly reason: 'unavailable' | 'invalid-args' }
 
-/** The canonical result body: one sentence, never the page itself. */
 function describe(value: unknown): string {
   if (typeof value !== 'object' || value === null) return 'ui_present finished'
   const record = value as { ok?: unknown; reason?: unknown; type?: unknown; delivered?: unknown }
@@ -103,19 +58,19 @@ function describe(value: unknown): string {
   return `ui_present was refused: ${reason}`
 }
 
-/**
- * The presentation payload a transcript-rendering client reads (§35.10).
- *
- * Present exactly when the page really reached the wire — which is the same fact
- * as the result carrying a `key` — so a refused or oversized call leaves no card
- * for the desktop to draw. `state` is the card's ending, and a blocking
- * presentation only ever ends one way: it is settled by the time this call
- * returns, so the shape's `open` is what a host that answers before its first
- * event would publish, which §35.3 rules out here.
- * @param args - the arguments the model sent.
- * @param value - the canonical result body.
- * @returns the `meta` object, or `{}` when no card crossed.
- */
+
+
+
+
+
+
+
+
+
+
+
+
+
 function presentationOf(args: { html: string; title?: string; height?: number }, value: unknown): Record<string, JsonValue> {
   if (typeof value !== 'object' || value === null) return {}
   const key = (value as { key?: unknown }).key
@@ -130,11 +85,11 @@ function presentationOf(args: { html: string; title?: string; height?: number },
   return { ui: { ...ui } }
 }
 
-/**
- * Build the one card tool.
- * @param host - the hub, as this tool needs it.
- * @returns a registry-ready definition for `ctx.tools.register`.
- */
+
+
+
+
+
 export function createUiPresentTool(host: UiToolHost): ToolDefinition {
   return defineTool({
     name: 'ui_present',
@@ -193,12 +148,12 @@ export function createUiPresentTool(host: UiToolHost): ToolDefinition {
       presentationMeta: (args, value) => presentationOf(args, value),
     },
     async execute(args, exec): Promise<UiPresentValue> {
-      // The cap is checked before anything is announced: a page over it is refused
-      // as invalid-args with no frame, no card and no presentation payload.
+
+
       if (!uiHtmlFits(args.html)) return { ok: false, reason: 'invalid-args' }
       const sessionId = exec.agent?.id
-      // A presentation needs a session to hang the card on, and the caller supplies
-      // it: without one this bridge cannot name the card, so nothing is presented.
+      // A card needs a session identity; without one nothing is presented.
+
       if (sessionId === undefined) return { ok: false, reason: 'unavailable' }
       const key = uiKey(String(sessionId), String(exec.callId))
       const reply: UiPresentReply = await host.present({
@@ -217,9 +172,9 @@ export function createUiPresentTool(host: UiToolHost): ToolDefinition {
           ...(reply.payload === undefined ? {} : { payload: reply.payload }),
         }
       }
-      // A card that reached a screen carries its identity into the result even when
-      // the wait ended in a refusal: the desktop's row must be able to say the page
-      // is over (§35.10). A call that never got that far carries no key at all.
+      // Carry card identity when the page reached a screen, even if the wait ended in refusal.
+
+
       switch (reply.reason) {
         case 'timeout':
         case 'cancelled':

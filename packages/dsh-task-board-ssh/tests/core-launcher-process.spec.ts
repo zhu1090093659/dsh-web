@@ -1,13 +1,3 @@
-/**
- * The launcher driven for real: a POSIX sh runs the shipped script, the script
- * starts actual processes, and these specs read what it wrote back. The four
- * promises a remote run depends on are pinned here — start is idempotent per
- * run id, status reports the live state and the exit code, tail returns the
- * bytes past an offset, and cancel takes the whole process group down.
- *
- * The waits are bounded condition polls (vi.waitFor) on a real child process,
- * because no fake timer can advance one.
- */
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,14 +16,12 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/** One isolated state directory with the shipped launcher already installed. */
 function installedState(name: string): string {
   const stateDir = join(scratch, name)
   spawnSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8' })
   return stateDir
 }
 
-/** Write the run's command and working directory, as the provider does before start. */
 function prepareRun(stateDir: string, runId: string, body: string): void {
   const directory = runDirectory(stateDir, runId)
   spawnSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8' })
@@ -42,7 +30,6 @@ function prepareRun(stateDir: string, runId: string, body: string): void {
   writeFileSync(runFilePath(stateDir, runId, 'cwd'), scratch)
 }
 
-/** Invoke one verb against a state directory. */
 function runVerb(stateDir: string, args: readonly string[]): { code: number; stdout: string; stderr: string } {
   const result = spawnSync('sh', [launcherScriptPath(stateDir), ...args], {
     env: { ...process.env, TASK_BOARD_SSH_STATE: stateDir },
@@ -51,7 +38,6 @@ function runVerb(stateDir: string, args: readonly string[]): { code: number; std
   return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr }
 }
 
-/** Invoke the tail verb and keep its output as bytes. */
 function tailBytes(stateDir: string, runId: string, offset: number): Buffer {
   const result = spawnSync('sh', [launcherScriptPath(stateDir), 'tail', runId, String(offset)], {
     env: { ...process.env, TASK_BOARD_SSH_STATE: stateDir },
@@ -59,18 +45,20 @@ function tailBytes(stateDir: string, runId: string, offset: number): Buffer {
   return result.stdout ?? Buffer.alloc(0)
 }
 
-/** Whether a process group still has a member. */
 function groupAlive(pid: number): boolean {
   return spawnSync('sh', ['-c', 'kill -s 0 -- -' + String(pid)], { encoding: 'utf8' }).status === 0
 }
 
-/** Record a pid so the cleanup can reach it even when a spec fails halfway. */
+/**
+ * Remember a pid so cleanup can terminate it even after a failed assertion.
+ */
 function remember(pid: number | undefined): void {
   if (pid !== undefined) startedGroups.push(pid)
 }
 
 describe.skipIf(noPosixHost)('launcher start', () => {
   it('operator starting the same run twice gets one agent, not two', async () => {
+    // Given a run whose agent writes one line and then stays alive
     // Given a run whose agent writes one line and then stays alive
     const stateDir = installedState('start-twice')
     prepareRun(stateDir, 'run-1', 'echo up\nsleep 30\n')
@@ -79,14 +67,12 @@ describe.skipIf(noPosixHost)('launcher start', () => {
     const first = runVerb(stateDir, ['start', 'run-1'])
     const second = runVerb(stateDir, ['start', 'run-1'])
 
-    // Then the second call reports the same process and says it started nothing
     const firstStatus = parseLauncherStatus(first.stdout)
     const secondStatus = parseLauncherStatus(second.stdout)
     remember(firstStatus.pid)
     expect(firstStatus.started).toBe(true)
     expect(secondStatus).toEqual({ state: 'running', pid: firstStatus.pid, bytes: secondStatus.bytes, started: false })
 
-    // Then the agent ran once, which the log proves
     await vi.waitFor(() => {
       expect(readFileSync(runFilePath(stateDir, 'run-1', 'stdout.log'), 'utf8')).toContain('up')
     }, { timeout: 10_000, interval: 20 })

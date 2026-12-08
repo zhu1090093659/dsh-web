@@ -1,31 +1,20 @@
-/**
- * The spawn-to-call correlation behind a subagent thread: which tool call a
- * `subagent/catalog` entry belongs to, decided from the spawn's own result in
- * the two shapes this harness writes, with the per-step single call kept as the
- * fallback, and the same rule answering a baseline and a live subscription.
- * @module tests/subagent-spawn
- */
 
 import { describe, expect, it } from 'vitest'
 import { CAP_SESSION_SNAPSHOT_SINCE, CAP_SESSION_SNAPSHOT_TRIM, CAP_SUBAGENT_THREAD } from '../src/core/protocol.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness, type WireFrame } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time: 100 + seq, data } }
 }
 
-/** One follow opening frame. */
 function baseline(records: unknown[], cursor: number): unknown {
   return { type: 'snapshot', header: {}, cursor, hasMore: false, projections: {}, records }
 }
 
-/** One durable `tool/call`. */
 function toolCall(seq: number, callId: string, name = 'subagent', step = 1): unknown {
   return record('tool/call', seq, { turn: 1, step, callId, name, arguments: '{}' })
 }
 
-/** One durable `tool/result` whose text is the tool's own output. */
 function toolResult(seq: number, callId: string, text: string, step = 1): unknown {
   return record('tool/result', seq, {
     turn: 1,
@@ -34,26 +23,22 @@ function toolResult(seq: number, callId: string, text: string, step = 1): unknow
   })
 }
 
-/** One durable `subagent/catalog`, with the payload a real host writes. */
 function catalog(seq: number, childId: string): unknown {
   return record('subagent/catalog', seq, { version: 0, childId, childCreatedAt: 1792368065776, mode: 'continuable', label: 'Thread probe' })
 }
 
-/** The activation handle a PTC `run_code` program returns for a spent `subagent` call. */
 function activationHandle(...childIds: readonly string[]): string {
   const handles: Record<string, unknown> = {}
   for (const [index, childId] of childIds.entries()) handles[`slot${index}`] = { kind: 'activation', subagentId: childId }
   return JSON.stringify(handles)
 }
 
-/** One snapshot entry as it crossed the wire. */
 interface WireEntry {
   readonly seq: number
   readonly type: string
   readonly data: Record<string, unknown>
 }
 
-/** Open one session whose baseline is the given records, declaring the trim and thread channels. */
 async function snapshotOf(records: unknown[], cap: readonly string[] = [CAP_SESSION_SNAPSHOT_TRIM, CAP_SUBAGENT_THREAD]): Promise<WireEntry[]> {
   const harness = makeConnection({ paired: true })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [...cap] }))
@@ -66,7 +51,6 @@ async function snapshotOf(records: unknown[], cap: readonly string[] = [CAP_SESS
   return answer.turns.flatMap(turn => turn.entries)
 }
 
-/** Open one live session, then push the same records through its stream. */
 async function liveOf(records: unknown[]): Promise<{ harness: ConnectionHarness; stream: ControllableStream }> {
   const harness = makeConnection({ paired: true })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [CAP_SUBAGENT_THREAD] }))
@@ -82,7 +66,6 @@ async function liveOf(records: unknown[]): Promise<{ harness: ConnectionHarness;
   return { harness, stream }
 }
 
-/** Every `subagent` delta the live connection published, in arrival order. */
 function subagentDeltas(harness: ConnectionHarness): Record<string, unknown>[] {
   return harness.transport
     .frames()
@@ -91,7 +74,6 @@ function subagentDeltas(harness: ConnectionHarness): Record<string, unknown>[] {
     .filter(payload => payload.kind === 'subagent')
 }
 
-/** The catalog entry of one snapshot answer. */
 function catalogEntryOf(entries: readonly WireEntry[], childId: string): WireEntry | undefined {
   return entries.find(entry => entry.type === 'subagent/catalog' && entry.data.childId === childId)
 }

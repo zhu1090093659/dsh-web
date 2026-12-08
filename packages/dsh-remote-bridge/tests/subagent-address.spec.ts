@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** One follow opening frame. */
 function baseline(records: unknown[], cursor: number): unknown {
   return { type: 'snapshot', header: {}, cursor, hasMore: false, projections: {}, records }
 }
@@ -24,7 +22,6 @@ interface WireTurn {
   readonly entries: WireEntry[]
 }
 
-/** One turn holding a rendered message, so the projection has something to carry. */
 function oneTurn(text: string): unknown[] {
   return [
     record('turn/start', 1, 100, { turn: 1 }),
@@ -33,28 +30,21 @@ function oneTurn(text: string): unknown[] {
   ]
 }
 
-/** One roster row naming a delegated child's durable parent. */
 function childRow(childSessionId: string, parentSessionId: string): Record<string, unknown> {
   return { sessionId: childSessionId, updatedAt: 1, running: false, blank: false, origin: 'subagent', parentSessionId }
 }
 
 /**
- * One roster row for the ordinary session a child hangs off. A child is
- * followable only while its parent is a session this roster authorizes.
+ * A child is followable only while its parent is a session this roster authorizes.
  */
 function parentRow(parentSessionId: string): Record<string, unknown> {
   return { sessionId: parentSessionId, updatedAt: 1, running: false, blank: false }
 }
 
-/** The refusal the harness raises for a delegated child asked as an ordinary session. */
 function agentBusy(): Error {
   return Object.assign(new Error('subagent Sessions require their durable parent address'), { code: 'session/agent-busy' })
 }
 
-/**
- * A gateway that answers one child the way the harness does: an ordinary address
- * is refused with `session/agent-busy`, the durable parent address is served.
- */
 function harnessForChild(harness: ConnectionHarness, childSessionId: string, parentSessionId: string): ControllableStream {
   const follow = new ControllableStream()
   harness.gateway.handler = async call =>
@@ -67,7 +57,6 @@ function harnessForChild(harness: ConnectionHarness, childSessionId: string, par
   return follow
 }
 
-/** Snapshot one session over a harness, returning the request id's answer. */
 async function snapshotOf(harness: ConnectionHarness, id: number, sessionId: string) {
   return await harness.connection.handleText(requestFrame(id, 'session.snapshot', { sessionId }))
 }

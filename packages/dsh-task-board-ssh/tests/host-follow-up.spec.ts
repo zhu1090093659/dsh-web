@@ -1,12 +1,3 @@
-/**
- * Follow-up and rework on a remote card: the same session continued, or a fresh
- * run that carries what the previous one reported.
- *
- * The instruction travels into the card's own payload and back out through the
- * board's rerun action, so these cases also prove the seam the proposal names:
- * the launch interceptor decides, the adapter chooses between resuming and
- * degrading, and the execution record says which of the two happened.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { SSH_DEGRADED_SUMMARY_MARKER } from '../src/host/prompt.ts'
@@ -22,13 +13,11 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-/** The SSH payload the board stored for one card. */
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])
   return parsed.ok ? parsed.value : undefined
 }
 
-/** The one call that wrote a run's files, whichever run it was for. */
 function runFileWrite(ssh: ScriptedSsh, from = 0): string {
   const calls = ssh.calls.filter(call => call.command.includes("cmd.sh'"))
   const found = calls[calls.length - 1]
@@ -36,11 +25,6 @@ function runFileWrite(ssh: ScriptedSsh, from = 0): string {
   return found?.command ?? ''
 }
 
-/**
- * Mount the provider with one card that already ran once and settled.
- * @param options - the agent overrides this deployment serves.
- * @returns the mount, the host, the card and the run it settled.
- */
 async function settledCard(options: { agentCommands?: { dsh?: { command: string; resumeCommand?: string } } } = {}) {
   const ssh = createScriptedSsh()
   const board = createBoard({ sessions: false })
@@ -96,7 +80,6 @@ describe('an instruction for a settled remote card', () => {
     expect(written).not.toContain('cannot be resumed')
     expect(board.task(taskId)?.status).toBe('running')
 
-    // When that run finishes
     const secondRun = payloadOf(board, taskId)?.activeRun?.runId ?? ''
     ssh.finish(secondRun, { output: dshOutput({ sessionId: 'sess-A', text: 'changelog written' }) })
     await vi.waitFor(async () => {
@@ -104,7 +87,6 @@ describe('an instruction for a settled remote card', () => {
       expect(board.task(taskId)?.status).toBe('done')
     })
 
-    // Then the card carries two external records, the second one about this run
     const executions = executionsOf(board.task(taskId))
     expect(executions).toHaveLength(2)
     expect(executions[1]?.initiatedBy).toBe('ssh:' + secondRun)
@@ -132,7 +114,6 @@ describe('an instruction for a settled remote card', () => {
     expect(written).toContain('first pass')
     expect(written).toContain('also write the changelog')
 
-    // When that run finishes
     const secondRun = payloadOf(board, taskId)?.activeRun?.runId ?? ''
     ssh.finish(secondRun, { output: dshOutput({ sessionId: 'sess-B', text: 'changelog written' }) })
     await vi.waitFor(async () => {
@@ -140,7 +121,6 @@ describe('an instruction for a settled remote card', () => {
       expect(board.task(taskId)?.status).toBe('done')
     })
 
-    // Then the record says it was the fresh run, not a continuation
     const executions = executionsOf(board.task(taskId))
     expect(executions).toHaveLength(2)
     expect(executions[1]?.summary?.text?.startsWith(SSH_DEGRADED_SUMMARY_MARKER)).toBe(true)
@@ -197,25 +177,21 @@ describe('an instruction for a settled remote card', () => {
       payload: { text: 'then run the smoke tests' },
     }) as { ok: boolean; message?: string }
 
-    // Then it is queued, and the card says so
     expect(reply.ok).toBe(true)
     expect(reply.message).toBe('queued behind the run in flight')
     const status = await runTool(mounted, 'task_board_ssh_status', { taskId })
     expect((status.status as { pending?: string }).pending).toBe('follow-up')
     expect(ssh.commands('start')).toHaveLength(1)
 
-    // When the run in flight settles
     ssh.finish(firstRun, { output: dshOutput({ sessionId: 'sess-A', text: 'first pass' }) })
     await vi.waitFor(async () => {
       await mounted.tick()
       expect(ssh.commands('start')).toHaveLength(2)
     })
 
-    // Then the queued instruction continues the session the finished run reported
     const written = runFileWrite(ssh)
     expect(written).toContain('sess-A')
     expect(written).toContain('then run the smoke tests')
-    // The count belongs to the run the instruction was queued against.
     expect(payloadOf(board, taskId)?.history[0]?.followUps).toBe(1)
   })
 

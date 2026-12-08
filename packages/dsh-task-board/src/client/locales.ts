@@ -1,11 +1,4 @@
-/**
- * Task-board copy: zh-first dictionaries with an English fallback, selected
- * by the document language. Kept dependency-free (no dsh locale service) so
- * the DOM-injected entry row and the standalone board tree share one tiny
- * lookup.
- */
 
-/** zh dictionary (key-set source of truth). */
 export const zh = {
   'entry.label': '任务看板',
   'activity.title': '任务看板',
@@ -60,7 +53,6 @@ export const zh = {
   'new.aiParseFailed': '解析失败：{error}',
   'board.retryHost': '重试连接 Host',
   'board.hostMeta': 'Host 时区 {timeZone} · revision {revision}',
-  // 新建/编辑对话框的区域分组：折叠后每个区域仍以一行摘要显示当前配置。
   'new.section.parse': 'AI 解析',
   'new.section.content': '任务内容',
   'new.section.labels': '标签',
@@ -227,7 +219,6 @@ export const zh = {
   'detail.schedule.duration.hours': '{count} 小时',
   'detail.schedule.duration.minutes': '{count} 分钟',
   'detail.schedule.duration.seconds': '{count} 秒',
-  // 调度方式：单次计划与循环规则是两类计划，不是同一 cron 的日期限定写法。
   'detail.schedule.mode': '调度方式',
   'detail.schedule.mode.cron': '循环',
   'detail.schedule.mode.once': '单次',
@@ -247,7 +238,6 @@ export const zh = {
   'detail.schedule.cancel': '关闭调度',
   'detail.schedule.summary.off': '未启用',
   'detail.schedule.summary.on': '已启用 · 下次 {next}',
-  // 折叠行只留下次时刻；规则本身（cron 或单次时刻）走行的 title 提示。
   'detail.schedule.summary.onFull': '已启用 · {plan} · 下次 {next}',
   'detail.schedule.summary.planOnce': '单次 {time}',
   'detail.schedule.summary.planCron': '循环 {cron}',
@@ -301,7 +291,6 @@ export const zh = {
   'detail.settings.summary.reuseSession': '同一对话继续',
   'exec.hint': '执行时生效：工作区决定执行会话落在哪个工作区；Agent 预设决定会话的组合（工具面与提示词段）；权限经 /permission 命令应用到会话。留空则继承部署默认。',
   'exec.hint.short': '留空继承部署默认，执行时生效',
-  // 插件设置卡片（settings.plugin.item 席位）。
   'settings.title': '任务看板',
   'settings.description': '任务编排与 agent 播报。',
   'settings.enabled': '总开关',
@@ -357,7 +346,6 @@ export const zh = {
   'settings.cardDefaultPermissionHintBrief': '留空为不设置。高于会话基线的默认值执行前仍需人工确认。',
   'settings.cardDefaultModelHint': '留空为宿主默认（agent-default-model）。对话框里的显式选择优先于源卡/父卡已钉住的值，后者优先于这里的默认值；自己选了模型的调用方不借用任何默认档位。',
   'settings.cardDefaultModelHintBrief': '留空即宿主默认模型，对话框里的显式选择始终优先。',
-  // 子任务（父子关系、执行时由父卡派发、关联/解除关联）。
   'detail.parent': '父任务',
   'detail.parent.open': '打开父任务',
   'detail.subtasks': '子任务',
@@ -408,7 +396,6 @@ export const zh = {
   'settings.enabledTopic': '基础',
 } satisfies Record<string, string>
 
-/** en dictionary, complete against the zh key set. */
 export const en: Record<keyof typeof zh, string> = {
   'entry.label': 'Task Board',
   'activity.title': 'Task Board',
@@ -463,7 +450,6 @@ export const en: Record<keyof typeof zh, string> = {
   'new.aiParseFailed': 'Parsing failed: {error}',
   'board.retryHost': 'Retry Host connection',
   'board.hostMeta': 'Host time zone {timeZone} · revision {revision}',
-  // Create/edit dialog regions: a collapsed region still shows a one-line summary of its values.
   'new.section.parse': 'AI Parse',
   'new.section.content': 'Task Content',
   'new.section.labels': 'Tags',
@@ -630,8 +616,6 @@ export const en: Record<keyof typeof zh, string> = {
   'detail.schedule.duration.hours': '{count}h',
   'detail.schedule.duration.minutes': '{count}m',
   'detail.schedule.duration.seconds': '{count}s',
-  // Scheduling mode: a one-shot and a recurring rule are two kinds of plan,
-  // not the same cron expression restricted to a date.
   'detail.schedule.mode': 'Mode',
   'detail.schedule.mode.cron': 'Recurring',
   'detail.schedule.mode.once': 'Once',
@@ -704,7 +688,6 @@ export const en: Record<keyof typeof zh, string> = {
   'detail.settings.summary.reuseSession': 'Same conversation',
   'exec.hint': 'Applied when the task runs: the workspace decides where the execution session lands; the agent preset composes the session (tool face and prompt sections); the permission is applied through the /permission command. Blank inherits the deployment default.',
   'exec.hint.short': 'Blank inherits the deployment default; applied at run time',
-  // Plugin settings card (the `settings.plugin.item` seat).
   'settings.title': 'Task Board',
   'settings.description': 'Task orchestration and agent announcement.',
   'settings.enabled': 'Master switch',
@@ -760,7 +743,6 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.cardDefaultPermissionHintBrief': 'Blank sets nothing. A default above the session baseline still needs a human confirmation.',
   'settings.cardDefaultModelHint': 'Blank is the host default (agent-default-model). An explicit choice in the dialog wins over the value carried over from the source card or parent, which wins over this default; a caller that pins a model of its own borrows no default reasoning level.',
   'settings.cardDefaultModelHintBrief': 'Blank is the host default model, and an explicit dialog choice always wins over it.',
-  // Subtasks (parent/child links, dispatched by the parent card at run time, link/detach).
   'detail.parent': 'Parent task',
   'detail.parent.open': 'Open parent task',
   'detail.subtasks': 'Subtasks',
@@ -811,36 +793,22 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.enabledTopic': 'Basics',
 }
 
-/** The dictionary key union. */
 
-/** The dictionary key union. */
 export type TaskBoardKey = keyof typeof zh
 
-/** The settings-card slice of the task-board dictionary. */
 export type SettingsCardKey = TaskBoardKey
 
-/** Active dictionary, picked by the document language at call time. */
 export function dictionary(): Record<TaskBoardKey, string> {
-  // Chinese keeps the Chinese table; every other UI language falls back to English.
   const lang = (typeof document !== 'undefined' && document.documentElement.lang !== '' ? document.documentElement.lang : 'zh').toLowerCase()
   return lang.startsWith('zh') ? zh : en
 }
 
-/**
- * SDK translate seat wired by the browser apply() once ctx.locale is bound
- * (setRuntimeTranslate). When present it reads the ACTIVE locale at call
- * time, so plain-DOM surfaces (sidebar row, toggles) follow a runtime
- * language switch; the document-language pick above stays only as the
- * unwired fallback (locale service absent, module-scope early callers).
- */
 let runtimeT: ((key: TaskBoardKey, params?: Record<string, string>) => string) | undefined
 
-/** Wire the SDK translate seat; pass undefined to restore the document-language pick. */
 export function setRuntimeTranslate(t: ((key: TaskBoardKey, params?: Record<string, string>) => string) | undefined): void {
   runtimeT = t
 }
 
-/** Translate a key with optional {name} template params. */
 export function t(key: TaskBoardKey, params?: Record<string, string>): string {
   if (runtimeT !== undefined) return runtimeT(key, params)
   let text: string = dictionary()[key]

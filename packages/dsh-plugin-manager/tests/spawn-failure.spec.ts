@@ -1,18 +1,3 @@
-/**
- * Issue #1857: a spawn that fails must degrade the plugin feature, never the dsh host
- * process.
- *
- * Two facts are pinned here. First, the Windows command processor is resolved from
- * the environment instead of from PATH, so a host whose PATH carries no
- * `%SystemRoot%\system32` (a packaged Desktop launch, a service, a stripped
- * environment) still finds the cmd.exe that is present on disk. Second, every child
- * this package spawns is settled on a spawn failure: a ChildProcess without an
- * `error` listener raises an uncaught exception, which kills the host, and a caller
- * that waits only for `close` waits forever when the failure never produces one.
- *
- * The failures below come from spawning names that cannot exist, so they are
- * deterministic and independent of the host PATH.
- */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,10 +15,8 @@ import { createOutputCapture } from '../src/host/console-output.ts'
 import type { ProfileFacts } from '../src/host/profile.ts'
 import { startRelaunchHelper } from '../src/host/restart.ts'
 
-/** A CLI name no PATH can resolve, so spawning it always fails with ENOENT. */
 const MISSING_BINARY = 'dsh-missing-cli-1857'
 
-/** Uncaught exceptions seen during the current test; a spawn failure must add none. */
 const uncaught: string[] = []
 const recordUncaught = (error: unknown): void => {
   uncaught.push(error instanceof Error ? error.message : String(error))
@@ -65,6 +48,7 @@ describe('windowsCmdPath', () => {
     const env = { comspec: 'D:\\Tools\\cmd.exe' }
 
     // When it is resolved, Then the value still wins over the system root
+    // When it is resolved, Then the value still wins over the system root
     expect(windowsCmdPath(env)).toBe('D:\\Tools\\cmd.exe')
   })
 
@@ -81,7 +65,6 @@ describe('windowsCmdPath', () => {
 
   it('operator gets a windir-derived cmd.exe when SystemRoot is missing', () => {
     // Given an environment that spells the system root only as windir
-
     // When the command processor is resolved
     const resolved = windowsCmdPath({ windir: 'D:\\Windows' })
 
@@ -91,6 +74,7 @@ describe('windowsCmdPath', () => {
 
   it('operator gets the conventional Windows cmd.exe when the environment names no root', () => {
     // Given an environment stripped of every Windows path variable
+    // When the command processor is resolved, Then the conventional location is used
     // When the command processor is resolved, Then the conventional location is used
     expect(windowsCmdPath({ PATH: 'D:\\Tools' })).toBe('C:\\Windows\\System32\\cmd.exe')
   })
@@ -123,21 +107,18 @@ describe('spawn failure settlement', () => {
 
   it('operator waiting only for close is settled instead of hanging forever', async () => {
     // Given a guarded child for a name that cannot be spawned, and the pre-fix
-    // caller shape: one listener, on close
     const child = guardSpawnFailure(spawnDsh(MISSING_BINARY, ['--version'], {}))
 
     // When that caller waits
     const code = await new Promise<number | null>(resolve => { child.on('close', resolve) })
 
     // Then it is settled with the guard's own failure exit rather than never
-    // resolving, and the spawn error never reached the host uncaught
     expect(code).toBe(SPAWN_FAILURE_EXIT_CODE)
     expect(uncaught).toEqual([])
   })
 
   it('operator still gets a channel verdict when the probe CLI cannot be spawned', async () => {
     // Given a boot-dump probe whose CLI does not exist, run through the real spawn
-
     // When the official installer channels are detected
     const official = await detectOfficialChannels(MISSING_BINARY, 'web', {}, spawnDsh)
 
@@ -147,7 +128,6 @@ describe('spawn failure settlement', () => {
   })
 })
 
-/** An empty temp profile: the gateway reads it before it spawns anything. */
 function makeProfile(): { facts: ProfileFacts; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-manager-spawn-failure-'))
   const profileDir = join(dir, 'profiles', 'web')

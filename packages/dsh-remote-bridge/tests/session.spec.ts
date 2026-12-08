@@ -2,24 +2,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_FRAME_BYTES } from '../src/core/envelope.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** One assistant-stream chunk frame. */
 function chunk(index: number, body: unknown): unknown {
   return { type: 'assistant-stream', frame: { type: 'chunk', attemptId: 'a-1', revision: 1, index, time: 10 + index, chunk: body } }
 }
 
-/** One entry of a snapshot turn as the wire carries it. */
 interface WireEntry {
   readonly seq: number
   readonly type: string
   readonly data: unknown
 }
 
-/** One snapshot turn as the wire carries it. */
 interface WireTurn {
   readonly seq: number
   readonly endSeq: number
@@ -27,10 +23,6 @@ interface WireTurn {
   readonly entries: WireEntry[]
 }
 
-/**
- * One closed turn mixing the entries a client renders with the harness's own
- * bookkeeping records — the shape that made a phone's baseline unopenable.
- */
 function mixedTurn(): unknown[] {
   return [
     record('turn/start', 1, 100, { turn: 1 }),
@@ -43,7 +35,6 @@ function mixedTurn(): unknown[] {
   ]
 }
 
-/** Feed one follow baseline to a connection and await its snapshot answer. */
 async function snapshot(harness: ConnectionHarness, id: number, records: unknown[], cursor: number): Promise<void> {
   const follow = new ControllableStream()
   harness.gateway.follow = call => follow.attach(call.signal).iterable()
@@ -52,17 +43,14 @@ async function snapshot(harness: ConnectionHarness, id: number, records: unknown
   await pending
 }
 
-/** One snapshot answer's turns. */
 function turnsOf(harness: ConnectionHarness, id: number): WireTurn[] {
   return (answerOf(harness, id).r as { turns: WireTurn[] }).turns
 }
 
-/** One snapshot answer's durable cursor. */
 function lastSeqOf(harness: ConnectionHarness, id: number): number {
   return (answerOf(harness, id).r as { lastSeq: number }).lastSeq
 }
 
-/** One response frame's exact text, as it crossed the wire. */
 function rawAnswer(harness: ConnectionHarness, id: number): string {
   const text = harness.transport.sent.find(entry => {
     const frame = JSON.parse(entry) as { t?: string; id?: number }
@@ -150,7 +138,6 @@ describe('session methods over protocol v1', () => {
     // When the session runs a turn on that very stream
     opening.push(record('turn/start', 466, 200, { turn: 1 }))
     await settle()
-    // And the user asks for the snapshot again
     const second = harness.connection.handleText(requestFrame(22, 'session.snapshot', { sessionId: 's-1' }))
     reopened.push({
       type: 'snapshot',
@@ -427,7 +414,6 @@ describe('session methods over protocol v1', () => {
     expect(turns[0]?.entries.map(entry => entry.type)).toEqual(['user/message', 'assistant/message', 'tool/call'])
     expect(turns[0]?.entries.map(entry => entry.seq)).toEqual([2, 4, 6])
     expect(turns[0]?.entries[2]?.data).toEqual({ callId: 'c-1', name: 'read', arguments: '{"path":"a"}' })
-    // And the turn's own boundaries and the durable cursor stay the projection's own numbers
     expect([turns[0]?.seq, turns[0]?.endSeq, turns[0]?.reason]).toEqual([1, 7, 'completed'])
     expect(lastSeqOf(harness, 31)).toBe(7)
   })

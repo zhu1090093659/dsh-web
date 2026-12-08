@@ -1,8 +1,8 @@
-/**
- * Agent tools: the DSH-native counterpart of ssh-skill's CLI. Every tool
- * talks to the same engine the web UI uses, so a host configured in the GUI
- * is immediately operable by any agent, and vice versa.
- */
+
+
+
+
+
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -10,16 +10,12 @@ import type { SshEngine } from './engine.ts'
 import { hasClusterSelector } from './engine/cluster.ts'
 import type { ClusterResult, ExecResult, SshAuthKind, SshHostSummary, TunnelInfo } from './protocol.ts'
 
-/** One text content block (the only render shape these tools emit). */
+
 function text(value: string): ContentBlock[] {
   return [{ type: 'text', text: value }]
 }
 
-/**
- * One host row for the agent surface. The ProxyCommand STRING is deliberately
- * projected to a boolean: the command may embed credentials for a bastion
- * client, and the model only needs to know that the host goes through one.
- */
+/** Agent host row; ProxyCommand is reduced to a boolean because its text may embed credentials. */
 export interface AgentHostRow {
   alias: string
   host: string
@@ -38,13 +34,13 @@ export interface AgentHostRow {
   updatedAt: number
 }
 
-/** Project one summary onto the agent-facing row shape. */
+
 export function toAgentHostRow(host: SshHostSummary): AgentHostRow {
   const { proxyCommand, ...rest } = host
   return { ...rest, proxyCommandConfigured: proxyCommand !== undefined }
 }
 
-/** Host table render shared by list surfaces. */
+
 function renderHosts(hosts: AgentHostRow[]): string {
   if (hosts.length === 0) return 'no hosts configured'
   const rows = hosts.map(host => [
@@ -54,8 +50,7 @@ function renderHosts(hosts: AgentHostRow[]): string {
     host.user,
     host.auth,
     host.proxyJump.length > 0 ? 'jump:' + host.proxyJump.join(',') : host.proxyCommandConfigured ? 'proxy-command' : '-',
-    // Forwarding is a security-relevant opt-in (the remote can sign with this
-    // machine's agent), so the model must see it in the table, not only in JSON.
+    // Show the security-relevant forwarding opt-in in the model-facing table.
     host.forwardAgent ? 'yes' : '-',
     host.environment ?? '-',
     (host.tags.length > 0 ? host.tags.join(',') : '-'),
@@ -64,7 +59,7 @@ function renderHosts(hosts: AgentHostRow[]): string {
   return ['alias | host | port | user | auth | proxy | forward | environment | tags | description', '--- | --- | --- | --- | --- | --- | --- | --- | --- | ---', ...rows].join('\n')
 }
 
-/** Render one exec result (mirrors the bash-tool exit-code convention). */
+/** Render one exec result using the bash-tool exit-code convention. */
 function renderExec(result: ExecResult): string {
   const marker = result.timedOut
     ? '[timed out]'
@@ -77,7 +72,7 @@ function renderExec(result: ExecResult): string {
   return parts.join('\n')
 }
 
-/** Render cluster outcomes compactly. */
+
 function renderCluster(results: ClusterResult[]): string {
   if (results.length === 0) return 'no hosts matched'
   return results.map(result => {
@@ -87,12 +82,12 @@ function renderCluster(results: ClusterResult[]): string {
   }).join('\n')
 }
 
-/** One tunnel line. */
+
 function renderTunnel(tunnel: TunnelInfo): string {
   return `${tunnel.id} ${tunnel.alias} 127.0.0.1:${tunnel.localPort} -> ${tunnel.remoteHost}:${tunnel.remotePort} [${tunnel.state}]`
 }
 
-/** The host-list tool. */
+
 export function sshListTool(engine: SshEngine) {
   return defineTool({
     name: 'ssh_list',
@@ -135,7 +130,7 @@ export function sshListTool(engine: SshEngine) {
       },
       render: (_args, value: { hosts?: AgentHostRow[] }) => text(renderHosts(value.hosts ?? [])),
     },
-    // Reads the local host registry only: safe to overlap with sibling calls.
+    // Host-registry reads are local and safe to overlap with sibling calls.
     isConcurrencySafe: () => true,
     async execute(args) {
       return { hosts: engine.list(args.query).map(toAgentHostRow) }
@@ -143,7 +138,7 @@ export function sshListTool(engine: SshEngine) {
   })
 }
 
-/** The command-execution tool. */
+
 export function sshExecTool(engine: SshEngine) {
   return defineTool({
     name: 'ssh_exec',
@@ -172,8 +167,7 @@ export function sshExecTool(engine: SshEngine) {
     },
     async execute(args, exec) {
       try {
-        // Forward the caller's cancellation: aborting closes the remote channel
-        // instead of leaving the command running on the host.
+        // Forward cancellation so abort closes the remote channel instead of leaving the command running.
         return await engine.exec(args.alias, args.command, args.timeoutMs, exec.signal)
       } catch (error) {
         return {
@@ -190,7 +184,7 @@ export function sshExecTool(engine: SshEngine) {
   })
 }
 
-/** The upload tool. */
+
 export function sshUploadTool(engine: SshEngine) {
   return defineTool({
     name: 'ssh_upload',
@@ -226,7 +220,7 @@ export function sshUploadTool(engine: SshEngine) {
   })
 }
 
-/** The download tool. */
+
 export function sshDownloadTool(engine: SshEngine) {
   return defineTool({
     name: 'ssh_download',
@@ -261,7 +255,7 @@ export function sshDownloadTool(engine: SshEngine) {
   })
 }
 
-/** The tunnel tool. */
+
 export function sshTunnelTool(engine: SshEngine) {
   return defineTool({
     name: 'ssh_tunnel',
@@ -360,7 +354,7 @@ export function sshTunnelTool(engine: SshEngine) {
   })
 }
 
-/** The cluster tool. */
+
 export function sshClusterTool(engine: SshEngine) {
   return defineTool({
     name: 'ssh_cluster',
@@ -403,7 +397,7 @@ export function sshClusterTool(engine: SshEngine) {
     },
     async execute(args, exec) {
       if (!hasClusterSelector(args)) throw new Error('ssh_cluster requires aliases, environment, or tags to limit the target set')
-      // Cancellation reaches every host's in-flight command.
+      // Forward cancellation to every host's in-flight command.
       return { results: await engine.cluster({ ...args, signal: exec.signal }) }
     },
   })

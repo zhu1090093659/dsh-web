@@ -1,32 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness, type WireFrame } from './support/harness.ts'
 
-/** One follow record as DSH writes it. */
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
 }
 
-/** One follow opening frame. */
 function baseline(records: unknown[], cursor: number): unknown {
   return { type: 'snapshot', header: {}, cursor, hasMore: false, projections: {}, records }
 }
 
-/** One roster row for an ordinary session. */
 function rootRow(sessionId: string): Record<string, unknown> {
   return { sessionId, updatedAt: 1, running: false, blank: false }
 }
 
-/** One roster row naming a delegated child's durable parent. */
 function childRow(childSessionId: string, parentSessionId: string): Record<string, unknown> {
   return { sessionId: childSessionId, updatedAt: 1, running: false, blank: false, origin: 'subagent', parentSessionId }
 }
 
-/** The refusal the harness raises for a delegated child asked as an ordinary session. */
 function agentBusy(): Error {
   return Object.assign(new Error('subagent Sessions require their durable parent address'), { code: 'session/agent-busy' })
 }
 
-/** One controllable follow stream per session id, pre-created so a test can push before the request arrives. */
 function streamsOf(harness: ConnectionHarness, ids: readonly string[]): Map<string, ControllableStream> {
   const streams = new Map<string, ControllableStream>()
   for (const id of ids) streams.set(id, new ControllableStream())
@@ -41,12 +35,10 @@ function streamsOf(harness: ConnectionHarness, ids: readonly string[]): Map<stri
   return streams
 }
 
-/** Answer one roster read with the given rows. */
 function rosterOf(harness: ConnectionHarness, rows: readonly Record<string, unknown>[]): void {
   harness.gateway.handler = async call => call.method === 'list' ? { items: [...rows] } : { accepted: true }
 }
 
-/** Push one opening baseline into a session's stream, then open that session and await the answer. */
 async function openSession(
   harness: ConnectionHarness,
   streams: Map<string, ControllableStream>,
@@ -62,7 +54,6 @@ async function openSession(
   return stream
 }
 
-/** Every `session.delta` the connection published, in arrival order. */
 function deltas(harness: ConnectionHarness): Record<string, unknown>[] {
   return harness.transport
     .frames()
@@ -70,18 +61,15 @@ function deltas(harness: ConnectionHarness): Record<string, unknown>[] {
     .map(frame => frame.p as Record<string, unknown>)
 }
 
-/** The last delta of one kind, or undefined when none was published. */
 function lastDeltaOf(harness: ConnectionHarness, kind: string): Record<string, unknown> | undefined {
   return deltas(harness).findLast(delta => delta.kind === kind)
 }
 
-/** Publish one durable event into an open session's stream and let the drain loop run. */
 async function pushEvent(stream: ControllableStream, type: string, seq: number, data: unknown): Promise<void> {
   stream.push(record(type, seq, 100 + seq, data))
   await settle()
 }
 
-/** One durable `user/message` carrying the host's own source record. */
 function userMessage(id: string, source: Record<string, unknown>, text = 'hi'): unknown {
   return { id, role: 'user', source, content: [{ type: 'text', text }] }
 }
@@ -192,10 +180,10 @@ describe('subagent threads over protocol v1', () => {
     const streams = streamsOf(harness, ['s-1'])
     const stream = await openSession(harness, streams, 2, 's-1')
     // When the host issues the spawning call and then registers the child
+    // When the host issues the spawning call and then registers the child
     await pushEvent(stream, 'step/start', 20, { turn: 1, step: 1 })
     await pushEvent(stream, 'tool/call', 21, { turn: 1, step: 1, callId: 'call-spawn', name: 'subagent', arguments: '{}' })
     await pushEvent(stream, 'subagent/catalog', 22, { version: 0, childId: 'child-9', childCreatedAt: 5, mode: 'continuable', label: 'Thread probe' })
-    // Then one delta names the child, its label and mode, and the call that spawned it
     expect(lastDeltaOf(harness, 'subagent')).toEqual({
       sessionId: 's-1',
       kind: 'subagent',
@@ -341,9 +329,8 @@ describe('subagent threads over protocol v1', () => {
     const harness = makeConnection({ paired: true })
     // When the handshake is answered
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, minor: 1, client: 'ios/0.1' }))
+    // Assert the minimum minor for this channel, not the current protocol minor, so later extensions can raise it.
     // Then it reports the capabilities this bridge serves, and a minor version
-    // that carries this channel. Later extensions raise the minor further, so
-    // this asserts what the thread channel needs instead of freezing the number.
     const payload = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     expect(payload.minor).toBeGreaterThanOrEqual(2)
     expect(payload.capabilities).toContain('subagent.thread.v1')

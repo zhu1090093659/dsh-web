@@ -26,7 +26,6 @@ import {
 } from '../market/worker/src/relay.js'
 
 // The account cooldown is isolate-local module state, so one case's 429 must not
-// decide another case's upstream calls: every case starts with an open gate.
 beforeEach(() => resetCfApiCooldown())
 
 const ID = 'abcd1234abcd1234'
@@ -85,10 +84,8 @@ function leaseDb(seed = {}) {
   const rateLimit = new Map()
   const batches = []
   // Every relay_leases row the worker asked this double to write, in order: a
-  // case reads the row the statement bound rather than the map it landed in.
   const leaseWrites = []
   // Every account-budget statement the worker sends, so a case can count the
-  // units it spent rather than infer them from the calls that followed.
   const budget = { spends: 0, windowStart: undefined }
   function applyRateLimit(args) {
     const key = args[0] + '|' + args[1]
@@ -105,13 +102,10 @@ function leaseDb(seed = {}) {
       plugin_version: args[5],
       state: 'active',
       // The upsert never names the column in its DO UPDATE half, so an operator's
-      // flip survives a claim; a fresh row records the mode this claim resolved.
       mode: previous ? previous.mode : args[10],
       created_at: previous ? previous.created_at : args[6],
       last_seen_at: args[6],
       // The convergence cache the claim fast path reads back: converged_at and
-      // token_at are separate clocks, so the double stores each from its own
-      // bound argument rather than assuming they move together.
       converged_at: args[7],
       token_cache: args[8],
       token_at: args[9],
@@ -431,7 +425,6 @@ test('a bridged lease claims without touching the cloudflare account', async () 
 test('a quick claim still converges the tunnel, its ingress, the CNAME and the token', async () => {
   const api = cloudflare()
   // The quick transport is the deployment-wide rollback now, so a case that wants
-  // it asks for it explicitly; a fresh row records whatever this claim ran in.
   const response = await claim({ DB: leaseDb(), CF_RELAY_API: api, RELAY_MODE: 'quick' })
   assert.equal(response.status, 200)
   assert.deepEqual(api.names(), [
@@ -552,7 +545,6 @@ test('claim answers the named mode when the control plane flips the switch', asy
 test('a new lease defaults to the bridge transport and creates nothing in the account', async () => {
   const db = leaseDb()
   const api = cloudflare()
-  // No RELAY_MODE: the deployment default answers this one.
   const response = await claim({ DB: db, CF_RELAY_API: api })
   assert.equal(response.status, 200)
   const body = await response.json()
@@ -568,7 +560,6 @@ test('a new lease defaults to the bridge transport and creates nothing in the ac
 })
 
 test('a bridge claim commits one lease row with NULL convergence and token columns', async () => {
-  // The regression this case guards: bridgedLease once answered a shape that
   // omitted target and token, so the upsert bound `undefined`, D1 refused the
   // whole batch and every claim answered 503 storage-unavailable. The double
   // above refuses a binding the way D1 does, so that shape fails here.
@@ -1019,7 +1010,6 @@ test('a bridged claim still succeeds while the account is cooling down', async (
   assert.equal(arming.calls, 1, 'the cooldown is armed by a real 429, not by a flag')
   const outcome = await withCfStub(RATE_LIMITED_REPLY, async (calls) => {
     // No RELAY_MODE here: the row's own 'bridge' is what this case is about, and
-    // the deployment-wide switch would override it.
     const response = await claim({ DB: db, ...CF_SECRETS, RELAY_MODE: undefined })
     return { status: response.status, body: await response.json(), calls: calls.length }
   })
@@ -1133,7 +1123,6 @@ test('a spent account budget refuses the cron GC before it dials', async () => {
 })
 
 test('the rate-limit GC drops windows past the retention and keeps the current ones', async (t) => {
-  // The cutoff is computed inside pruneRelay, so a clock that advances between
   // this line and that call turns the assertion below into a millisecond race.
   t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 })
   const now = Date.now()

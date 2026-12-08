@@ -16,7 +16,7 @@
  *   node scripts/verify-docs.mjs --write <name...>  # re-record pairing hashes after
  *                                                    confirming both sides agree
  */
-import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,9 +32,33 @@ const failures = []
 const rows = []
 function fail(msg) { failures.push(msg) }
 
-/** Git blob hash of a working-tree file (content-addressed, no staging needed). */
+const fileBufferCache = new Map()
+const fileTextCache = new Map()
+const headingSlugsCache = new Map()
+
+function readBufferCached(file) {
+  let buf = fileBufferCache.get(file)
+  if (buf === undefined) {
+    buf = readFileSync(file)
+    fileBufferCache.set(file, buf)
+  }
+  return buf
+}
+
+function readTextCached(file) {
+  let text = fileTextCache.get(file)
+  if (text === undefined) {
+    text = readBufferCached(file).toString('utf8')
+    fileTextCache.set(file, text)
+  }
+  return text
+}
+
+/** Git blob hash of a working-tree file normalized to LF to match `git hash-object` under `* text=auto eol=lf`. */
 function blobHash(file) {
-  return execFileSync('git', ['hash-object', file], { cwd: root }).toString().trim()
+  const text = readTextCached(file).replace(/\r\n/g, '\n')
+  const buf = Buffer.from(text, 'utf8')
+  return createHash('sha1').update(`blob ${buf.byteLength}\0`).update(buf).digest('hex')
 }
 
 /** Parse a pairing record into { README.md: hash, README.zh.md: hash }. */
@@ -92,18 +116,21 @@ function sigEqual(a, b) {
     && JSON.stringify(a.lists) === JSON.stringify(b.lists)
 }
 
-/** GitHub-ish heading slug for #anchor checks. */
 function slugify(heading) {
   return heading.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-')
 }
 
 function headingSlugs(file) {
+  const cached = headingSlugsCache.get(file)
+  if (cached !== undefined) return cached
   const slugs = new Set()
-  if (!existsSync(file)) return slugs
-  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^#{1,6}\s+(.*)$/)
-    if (m) slugs.add(slugify(m[1]))
+  if (existsSync(file)) {
+    for (const line of readTextCached(file).split(/\r?\n/)) {
+      const m = line.match(/^#{1,6}\s+(.*)$/)
+      if (m) slugs.add(slugify(m[1]))
+    }
   }
+  headingSlugsCache.set(file, slugs)
   return slugs
 }
 
@@ -119,8 +146,9 @@ function isExternal(url) {
 export { signature, sigEqual, slugify, isExternal }
 if (import.meta.main) {
   /* ---------- 1 + 2 + 4. README triplets, pairing, heading levels ---------- */
+  const pkgDirs = packageDirs()
   const pairs = []
-  for (const dir of packageDirs()) {
+  for (const dir of pkgDirs) {
     const rel = relative(root, dir)
     const en = resolve(dir, 'README.md')
     const zh = resolve(dir, 'README.zh.md')
@@ -145,8 +173,8 @@ if (import.meta.main) {
       rows.push((synced ? 'ok   ' : 'sync?') + ' ' + p.rel)
       continue
     }
-    const enText = readFileSync(p.en, 'utf8')
-    const zhText = readFileSync(p.zh, 'utf8')
+    const enText = readTextCached(p.en)
+    const zhText = readTextCached(p.zh)
     if (record['README.md'] !== hEn) fail(p.rel + ': README.md changed since the pairing record - update the other side, then run `node scripts/verify-docs.mjs --write ' + p.rel + '`')
     if (record['README.zh.md'] !== hZh) fail(p.rel + ': README.zh.md changed since the pairing record - update the other side, then re-record')
     if (!/^English \| \[中文\]\(README\.zh\.md\)/m.test(enText)) fail(p.rel + ': README.md missing `English | [中文](README.zh.md)` switcher after H1')
@@ -167,7 +195,6 @@ if (import.meta.main) {
     rows.push('ok    ' + p.rel)
   }
   
-  /* ---------- 3. Markdown links ---------- */
   const docFiles = ['AGENTS.md', 'packages/AGENTS.md', 'docs/AGENTS.md', 'CONTRIBUTING.md']
   for (const p of pairs) docFiles.push(relative(root, p.en), relative(root, p.zh))
   for (const name of readdirSync(resolve(root, 'docs'))) {
@@ -176,9 +203,8 @@ if (import.meta.main) {
   for (const relPath of docFiles) {
     const file = resolve(root, relPath)
     if (!existsSync(file)) { fail(relPath + ': checked file missing'); continue }
-    const rawLines = readFileSync(file, 'utf8').split(/\r?\n/)
+    const rawLines = readTextCached(file).split(/\r?\n/)
     const lines = []
-    // Strip fenced code blocks and inline code so example links inside them are
     // not treated as real references (e.g. the switcher samples in docs/i18n.md).
     let inFence = false
     for (const line of rawLines) {
@@ -207,8 +233,7 @@ if (import.meta.main) {
     }
   }
   
-  /* ---------- 5. No scaffold placeholders ---------- */
-  for (const dir of packageDirs()) {
+  for (const dir of pkgDirs) {
     const pkg = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'))
     if (pkg.description && /<edit me/i.test(pkg.description)) fail(relative(root, dir) + ': package.json description still contains a scaffold placeholder')
   }

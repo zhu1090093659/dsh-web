@@ -1,16 +1,6 @@
 // @vitest-environment jsdom
-/**
- * The agents settings card: the one field it exposes, the write that field
- * stages, and the states it must survive.
- *
- * The card face is driven with a fixed snapshot plus recording actions; the
- * save path runs through the real controller over a fake configuration form, so
- * the operation a save hands the Host is read where the Host receives it.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-// Type-only: pulls the client entry's SlotMap merge (the 'web-ui.plugin.item'
-// entry the card's PropsRuntime names) into this program without executing it.
 import type {} from '../src/client/index.ts'
 import {
   AgentsSettingsCard,
@@ -24,13 +14,10 @@ import { click, mount, unmountAll } from './render.tsx'
 
 afterEach(() => { unmountAll() })
 
-/** One untouched field the card renders. */
 const field: FieldState = { text: '', overridden: false, invalid: false }
 
-/** The field id the announcement switch owns. */
 const ANNOUNCE_FIELD_ID = 'settings-agents-announce'
 
-/** One complete card snapshot; callers override what one case exercises. */
 function baseState(overrides: Partial<AgentsSettingsCardState> = {}): AgentsSettingsCardState {
   return {
     available: true,
@@ -45,14 +32,12 @@ function baseState(overrides: Partial<AgentsSettingsCardState> = {}): AgentsSett
   }
 }
 
-/** The one element matching a selector, failing loudly when it is absent. */
 function must(container: ParentNode, selector: string): Element {
   const found = container.querySelector(selector)
   if (found === null) throw new Error('no element matching ' + selector)
   return found
 }
 
-/** Render the card against a fixed snapshot; spies stand in for the actions. */
 function renderCard(state: AgentsSettingsCardState) {
   const edit = vi.fn()
   const resetField = vi.fn()
@@ -65,17 +50,14 @@ function renderCard(state: AgentsSettingsCardState) {
     discard: vi.fn(),
   } as unknown as AgentsSettingsCardProps
   const view = mount(<AgentsSettingsCard {...props} />)
-  // The card arrives collapsed; open the disclosure the way the operator does.
   click(must(view.container, 'li > button[aria-expanded]'))
   return { edit, resetField, view }
 }
 
-/** The decorative mark the card header leads with, in the rendered card. */
 function cardMark(container: ParentNode): Element {
   return must(container, 'li > button[aria-expanded] > span[aria-hidden="true"]')
 }
 
-/** The endpoints of every absolute M/L segment of one edge path. */
 function parseLinks(d: string): Array<[[number, number], [number, number]]> {
   const segment = /M\s*([\d.]+)\s+([\d.]+)\s+L\s*([\d.]+)\s+([\d.]+)/g
   return Array.from(d.matchAll(segment)).map(match => {
@@ -84,34 +66,28 @@ function parseLinks(d: string): Array<[[number, number], [number, number]]> {
   })
 }
 
-/** Whether a point sits on (or inside) one node's disc, within a half-pixel of slack. */
 function onFace(node: { x: number; y: number; r: number }, point: [number, number]): boolean {
   return Math.hypot(point[0] - node.x, point[1] - node.y) <= node.r + 0.5
 }
 
-/** The option buttons one segmented field shows. */
 function segmentOptions(id: string): HTMLButtonElement[] {
   const group = document.getElementById(id)
   if (group === null) throw new Error('field ' + id + ' is not rendered')
   return Array.from(group.querySelectorAll('button'))
 }
 
-/** The labels of one field's options, as the operator reads them. */
 function optionLabels(id: string): Array<string | null> {
   return segmentOptions(id).map(node => node.textContent)
 }
 
-/** Press the option of one boolean field that carries a label. */
 function pickOption(id: string, label: string): void {
   const option = segmentOptions(id).find(node => node.textContent === label)
   if (option === undefined) throw new Error('field ' + id + ' offers no ' + label + ' option')
   click(option)
 }
 
-/** One write a save staged, as the Host receives it. */
 type FormOp = { op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] }
 
-/** A configuration-form double holding one namespace section in memory. */
 function fakeForm(init: { user?: Record<string, unknown>; writable?: boolean } = {}) {
   let user: Record<string, unknown> = { ...init.user }
   let snapshot = {
@@ -150,7 +126,6 @@ function fakeForm(init: { user?: Record<string, unknown>; writable?: boolean } =
   return { form, writes, releases: () => releases }
 }
 
-/** Let the staged save run to settlement. */
 async function settle(): Promise<void> {
   for (let tick = 0; tick < 4; tick += 1) await Promise.resolve()
 }

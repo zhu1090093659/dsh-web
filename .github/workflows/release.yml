@@ -1,20 +1,7 @@
 name: Release
 
-# Tag-triggered release pipeline: pushing a vX.Y.Z tag is the single release
-# switch. The workflow verifies every package version equals the tag version
-# (the tag is the version source of truth) and runs the full gate. The npm
-# publish lane sits behind the NPM_PUBLISH_ENABLED switch (workflow env
-# below): while it is 'false', a tag push stops at the mount smoke plus the
-# GitHub Release and nothing reaches npm.
-#
-# The lane is enabled: the @deepseek-ai/* alpha.2 cohort the family tracks
-# is published to npm (alpha dist-tag), so the family's @deepseek-ai/*
-# dependency ranges resolve from the registry. With NPM_PUBLISH_ENABLED
-# 'true', a tag push publishes every family package in dependency order and
-# runs the post-publish strict-registry smoke assertion.
-#
-# Publishing requires the repository secret NPM_TOKEN (npm automation token
-# for the @linxin666 scope).
+# A vX.Y.Z tag is the release switch: package versions must equal the tag and the full gate runs.
+# NPM_PUBLISH_ENABLED controls npm publication; publishing requires the repository secret NPM_TOKEN.
 
 on:
   push:
@@ -22,13 +9,9 @@ on:
       - 'v*'
 
 env:
-  # Single switch for the npm publish lane. Decision record:
-  # .agents/notes/implemented/process/2026-08-28-pause-release-npm-publish-unstable-dsh-alpha.md
+  # Decision record: .agents/notes/implemented/process/2026-08-28-pause-release-npm-publish-unstable-dsh-alpha.md
   NPM_PUBLISH_ENABLED: 'true'
-  # The DSH CLI verify-release installs, in one place inside this workflow: it
-  # is the only thing that installs the CLI now, so the pin lives here rather
-  # than in a package.json dependency (a workspace devDependency cannot run in
-  # this tree; see the install step).
+  # The verify-release lane is the only DSH CLI installer, so this workflow owns the pin.
   DSH_CLI_VERSION: 0.2.3-alpha.4
 
 permissions:
@@ -42,16 +25,14 @@ jobs:
   publish:
     name: Build, test, gated npm publish
     runs-on: ubuntu-latest
-    # Gates, publish, then the registry assertion, which waits out a registry
-    # staging promotion (about thirty minutes worst case, v0.4.4).
+    # Gate, publish, then wait for registry propagation before the consumer assertion.
     timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
-          # Full history so scripts/release-notes.mjs can walk back to the
-          # previous v* tag and build the release notes commit range.
+          # Full history lets scripts/release-notes.mjs find the previous v* tag.
           fetch-depth: 0
 
       - name: Lint GitHub Actions workflows
@@ -66,11 +47,7 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
 
-      # --ignore-scripts: the consistency checks compare COMMITTED bundle
-      # artifacts against the committed sources; a fresh build embeds the
-      # checkout's absolute path into every bundle (CSS-module hashes and
-      # \0dsh-css region markers), so rebuilt bytes differ per machine. The
-      # explicit Build step still verifies everything builds.
+      # Disable scripts: consistency compares committed bundles, and rebuilding would make their bytes machine-dependent.
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -78,9 +55,7 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
-      # Same pre-build consistency position as ci.yml: both checks compare
-      # COMMITTED artifacts against the committed sources, so they have to run
-      # before Build replaces the working tree with freshly built bytes.
+      # Run committed-artifact consistency checks before Build replaces them.
       - name: Shared host copy consistency
         run: pnpm sync-shared:check
 
@@ -99,15 +74,11 @@ jobs:
       - name: Aggregate package consistency
         run: pnpm aggregate:check
 
-      # Publish-safety gate (issue #70 class): no published lib bundle may
-      # import a devDependencies-only package. Runs in CI on every PR; the
-      # tag pipeline must enforce it too, before anything reaches npm.
+      # Block publication when a bundle imports a devDependencies-only package.
       - name: Runtime dependency guard
         run: pnpm runtime-deps:check
 
-      # The three text-scan rule gates ci.yml runs. Without them the one lane
-      # that publishes could ship a tree the pull-request gate would have
-      # rejected (emoji, test-discipline and bilingual-dictionary rules).
+      # Enforce the same text rules as pull requests before publishing.
       - name: Emoji rule
         run: pnpm emoji:check
 
@@ -124,16 +95,8 @@ jobs:
       - name: Verify package versions match the tag
         run: node scripts/verify-version.mjs "${{ steps.tag.outputs.version }}"
 
-      # Generated before publish: a notes failure must abort the run
-      # before anything reaches npm (a failed publish cannot be re-run
-      # for an already-published version).
-      #
-      # Bilingual convention (v0.2.6+): the maintainer commits the split-view
-      # notes at docs/release-notes/<tag>.md together with the release
-      # commit; the pipeline prefers that file. The notes show Chinese by
-      # default with the English version behind a <details> toggle. The
-      # scripts/release-notes.mjs draft (authored subjects in both views) is
-      # only a fallback when the committed file is missing.
+      # Generate notes before publish because an already-published version cannot be retried.
+      # Prefer committed bilingual docs/release-notes/<tag>.md; generated notes are the fallback.
       - name: Generate release notes
         run: |
           NOTES_FILE="docs/release-notes/${GITHUB_REF_NAME}.md"
@@ -143,9 +106,6 @@ jobs:
             node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           fi
 
-      # Hand the notes to the release job (job 2): they must exist before
-      # anything downstream runs (a notes failure aborts the run), and the
-      # release job consumes them after the mount smoke.
       - name: Upload release notes artifact
         uses: actions/upload-artifact@v4
         with:
@@ -153,10 +113,7 @@ jobs:
           path: ${{ runner.temp }}/release-notes.md
           if-no-files-found: error
 
-      # Publish with the explicit "latest" dist-tag so that installing the
-      # package without a version (or with @latest) always resolves to the
-      # newest release, never a stale earlier one. Gated on the
-      # NPM_PUBLISH_ENABLED switch.
+      # Publish under latest so unversioned installs resolve to this release.
       - name: Publish packages to npm
         if: env.NPM_PUBLISH_ENABLED == 'true'
         env:
@@ -165,20 +122,12 @@ jobs:
           echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > ~/.npmrc
           pnpm -r publish --no-git-checks --access public --registry=https://registry.npmjs.org/ --tag latest
 
-      # pnpm's per-package success lines are not a trust boundary: the
-      # registry can lag minutes behind a publish (v0.3.18) or lose a version
-      # silently, and the mount smoke's auto rewrite would paper over a
-      # missing family dependency with a workspace tarball. Assert every
-      # family version resolves from the registry, retrying propagation lag,
-      # before the mount smoke and the GitHub Release run.
+      # Registry propagation can lag or lose a version; assert every family version resolves before smoke and release.
       - name: Verify published versions on the registry
         if: env.NPM_PUBLISH_ENABLED == 'true'
         run: node scripts/verify-registry.mjs "${{ steps.tag.outputs.version }}"
 
-      # Dual-publish the final legacy aggregate name for the transition
-      # window. The legacy tarball is derived from the fresh current package,
-      # carries the old browser loader id, and announces dsh.migrate so the
-      # plugin-manager and Doctor can migrate existing profiles automatically.
+      # Dual-publish the legacy aggregate for migration; it keeps the old loader id and announces dsh.migrate.
       - name: Publish legacy aggregate package
         if: env.NPM_PUBLISH_ENABLED == 'true'
         env:
@@ -187,10 +136,7 @@ jobs:
           echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > ~/.npmrc
           node scripts/publish-legacy-aggregate.mjs "${{ steps.tag.outputs.version }}"
 
-      # The GitHub Release is created by the verify-release job only after
-      # the mount smoke passes; a failed smoke leaves the tag without a
-      # release for inspection instead of shipping a bad consumer path
-      # silently.
+      # Create the GitHub Release only after the mount smoke passes.
 
   verify-release:
     name: Mount smoke + GitHub Release
@@ -200,7 +146,6 @@ jobs:
     env:
       DSH_TELEMETRY_DISABLED: '1'
     steps:
-      # Same elastic checkout as static-checks: 3-minute first attempt, one 5-minute retry.
       - name: Checkout
         id: checkout
         uses: actions/checkout@v5
@@ -228,25 +173,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Pin the DSH CLI the lane mounts into; the profile's bundle stack
-      # (dsh-base / dsh-web-app) resolves from this installation, and
-      # env.DSH_CLI_VERSION above is the pin's single home inside this
-      # workflow. Two alternatives were measured and rejected (PR #1864): a
-      # cached prefix install cost 41-44s cold against 32s for this global
-      # install, and a PR-scoped cache never restores on a first run; the CLI
-      # as a workspace devDependency does not run in this tree at all
-      # (dsh-app-boot declares @deepseek-ai/cordis-plugin-group as a peer while
-      # the workspace sets autoInstallPeers: false), and npm's global install
-      # resolves that peer.
+      # Install the pinned CLI globally because the workspace cannot run it as a devDependency.
       - name: Install dsh CLI (pinned)
         run: npm install -g "@deepseek-ai/dsh@$DSH_CLI_VERSION"
 
-      # scripts/e2e-mount.sh resolves `dsh` through PATH and falls back to
-      # `npx -y --package @deepseek-ai/dsh`, which would silently test an
-      # unpinned CLI. Assert a CLI resolves AND reports the pinned version: the
-      # global install path is runner-dependent, so the version is the check
-      # that cannot pass on the wrong CLI. Measured 2026-10-14 on the pinned
-      # install: `dsh --version` prints exactly the version, with no prefix.
+      # Assert the resolved CLI reports the pinned version; PATH resolution is runner-dependent.
       - name: Verify the pinned dsh CLI resolves
         run: |
           resolved="$(command -v dsh || true)"
@@ -278,13 +209,7 @@ jobs:
         timeout-minutes: 10
         run: pnpm exec playwright install chromium
 
-      # The auto rewrite in scripts/e2e-mount-rewrite keeps the consumer
-      # assertion honest in both states: with the npm lane enabled every
-      # family dependency is published, so the tarball stays on the registry
-      # path (npm-strict consumer install); with the lane paused every packed
-      # version is unpublished, so each family dependency is packed from the
-      # workspace and installed as a file: tarball — the smoke then validates
-      # this tag's own builds.
+      # With publishing enabled the smoke stays on registry packages; when paused it packs workspace family tarballs.
       - name: Mount + headless-render smoke
         run: bash scripts/e2e-mount.sh
 

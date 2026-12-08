@@ -1,130 +1,67 @@
-/**
- * Pure domain types and validation for the GitHub task-board integration.
- *
- * Framework-free and shared by both halves of this bundle: the host half reads
- * and writes the payload the board stores opaquely under this extension's id,
- * and the browser half renders the same shape. Nothing here imports a board
- * module — the identity of a card is this provider's own data, carried inside
- * the board's opaque `integrations` container under the key `github`.
- *
- * @module dsh-task-board-github/core/types
- */
+/** Provider metadata is opaque to the board and stored under the `github` integration key. */
 import { normalizeIssueAnalysis, type IssueAnalysis } from './prompt.ts'
 import type { TaskStatus } from './task-record.ts'
 
-/**
- * Stable extension id. It is the key this provider's payload is stored under in
- * the board's integrations container, the id its browser half dispatches under,
- * and the id both halves share without importing the other's half.
- */
+/** The stable id keys board payloads and dispatches from both halves. */
 export const GITHUB_EXTENSION_ID = 'github'
 
-/**
- * Longest comment body the extension will transmit to an issue.
- *
- * GitHub's own limit is 65536 characters; this is deliberately lower. A
- * comment that long is a transcript, not a report, and the agent should hand
- * back a verdict with a link instead.
- */
+/** Stay below GitHub's comment limit so agents return verdicts instead of transcripts. */
 export const GITHUB_COMMENT_MAX_CHARS = 16_000
 
-/** A model-written issue analysis as stored on a card, with its provenance. */
 export interface GitHubPromptAnalysis extends IssueAnalysis {
-  /** Fingerprint of the issue title and body the analysis was written from. */
   sourceHash: string
-  /** Qualified provider/model route that wrote it. */
   model: string
-  /** Instant it was written (ms epoch). */
   generatedAt: number
 }
 
-/** First-class pull request metadata stored on a task. */
 export interface GitHubPullRequestMetadata {
-  /** Pull request number on GitHub. */
   number: number
-  /** HTML URL of the pull request. */
   url: string
-  /** Settled or current lifecycle state. */
   state: 'open' | 'closed' | 'merged'
-  /** Whether the PR was created as a draft. */
   draft?: boolean
-  /** Head branch name. */
   headBranch?: string
-  /** Base target branch name. */
   baseBranch?: string
-  /** Instant when the PR was merged (ms epoch). */
   mergedAt?: number
 }
 
-/** Local synchronization state for one remote close cycle. */
 export interface GitHubRemoteCloseSync {
-  /**
-   * auto-done: this provider moved the card to done for the current close.
-   * overridden: a local move wins until the issue reopens and closes again.
-   * deferred: a running execution must settle before any close migration.
-   * settled: the deferred execution settled; the next sync may migrate it.
+    /**
+   * auto-done: provider moved the card for this close.
+   * overridden: a local move wins until the next close cycle.
+   * deferred: wait for a running execution.
+   * settled: the deferred execution finished; the next sync may migrate.
    */
   state: 'auto-done' | 'overridden' | 'deferred' | 'settled'
-  /** Open execution whose settlement the close migration waits for. */
   executionId?: string
-  /** Column captured immediately after that execution settled. */
   settledStatus?: TaskStatus
 }
 
-/** External provider metadata attached to a task synchronized with GitHub. */
 export interface GitHubTaskMetadata {
   provider: 'github'
-  /** Repository owner (organization or user). */
   owner: string
-  /** Repository name. */
   repository: string
-  /** Issue number. */
   issueNumber: number
-  /** GraphQL Node ID (optional, for stable node queries). */
   issueNodeId?: string
-  /** HTML URL of the issue. */
   issueUrl: string
-  /** Remote issue title from last sync. */
   remoteTitle?: string
-  /** Remote issue body from last sync. */
   remoteBody?: string
-  /** Remote issue state ('open' | 'closed'). */
   remoteState?: 'open' | 'closed'
-  /** Provenance and deferral state for the current remote close cycle. */
   remoteClose?: GitHubRemoteCloseSync
-  /**
-   * Remote GitHub labels on the issue: separate from TaskTag,
-   * not subject to 8-tag limit, never injected as promptPrefix.
-   */
+    /** Provider labels are separate from native tags and never enter promptPrefix. */
   remoteLabels: string[]
-  /** Clock instant of last successful sync (ms epoch). */
   lastSyncedAt?: number
-  /** Clock instant when the remote issue was last updated on GitHub (ms epoch). */
   lastRemoteUpdatedAt?: number
-  /** Last sync or PR creation failure message, if any. */
   lastSyncError?: string
-  /** Associated pull request metadata. */
   pullRequest?: GitHubPullRequestMetadata
-  /**
-   * True when the issue currently lacks the inclusion label on GitHub;
-   * hides the card from active board columns without deleting history.
-   */
+    /** Missing inclusion hides the card without deleting its history. */
   deactivated?: boolean
-  /**
-   * Fingerprint of the execution prompt the provider last generated for this
-   * card. A card whose prompt no longer matches it was edited by somebody, and
-   * synchronization keeps that prompt instead of regenerating it.
-   */
+    /** A mismatched prompt fingerprint means synchronization must preserve the edited prompt. */
   promptHash?: string
-  /** The model-written analysis the generated prompt includes while it is fresh. */
   analysis?: GitHubPromptAnalysis
-  /** Instant an analysis request started, while one is in flight. */
   analysisPendingSince?: number
-  /** Why the last analysis request failed, until the next one starts. */
   analysisError?: string
 }
 
-/** Configured state labels for projecting task status into GitHub labels. */
 export interface GitHubStateLabels {
   backlog?: string
   todo?: string
@@ -133,58 +70,31 @@ export interface GitHubStateLabels {
   failed?: string
 }
 
-/** Configuration for one GitHub repository synchronized with the board. */
 export interface GitHubRepoConfig {
-  /** Repository owner. */
   owner: string
-  /** Repository name. */
   repository: string
-  /** Label that designates an issue for import (default: 'dsh'). */
   inclusionLabel?: string
-  /**
-   * GitHub login whose assigned issues are included as well — {@link ME_ASSIGNEE}
-   * for the account the host is authenticated as. An issue is on the board when
-   * it carries the inclusion label OR is assigned to this login.
-   */
+    /** `@me` selects the authenticated account; assignment is an alternative inclusion channel. */
   assignee?: string
-  /**
-   * Whether issues with no assignee at all are included. Off by default, so a
-   * repository keeps importing only the issues its other channels select until
-   * this is turned on deliberately.
-   */
+    /** Unassigned inclusion matches only issues with no assignee. */
   includeUnassigned?: boolean
-  /** Prefix for DSH-owned labels (default: 'dsh:'). */
   managedLabelPrefix?: string
-  /** Status-to-label mappings. */
   stateLabels?: GitHubStateLabels
-  /** Label indicating a PR is active (default: 'dsh:phase:pr'). */
   prPhaseLabel?: string
-  /** Background polling interval in ms; 0 or undefined to disable (default: 300_000). */
   pollingIntervalMs?: number
-  /** Whether automatic PR creation upon task completion is enabled (default: false). */
   prCreationEnabled?: boolean
-  /** Whether created PRs should be draft (default: 'draft'). */
   draftPrPolicy?: 'draft' | 'ready'
-  /** Whether merging the PR should close the linked issue (default: true). */
   closeIssueOnMerge?: boolean
-  /** Default base branch for PR creation (default: 'main'). */
   baseBranch?: string
-  /**
-   * Qualified provider/model the issue analysis of this repository's cards
-   * uses when a request names none (default: the card's pinned model, then the
-   * host default).
-   */
+    /** Empty falls back to the card route, then the Host default. */
   analysisModel?: string
 }
 
-/** Resolved repository configuration with defaults applied. */
 export interface ResolvedGitHubRepoConfig {
   readonly owner: string
   readonly repository: string
   readonly inclusionLabel: string
-  /** Resolved inclusion assignee (lowercased login), or undefined when none is configured. */
   readonly assignee?: string
-  /** Whether issues carrying no assignee at all are included. */
   readonly includeUnassigned: boolean
   readonly managedLabelPrefix: string
   readonly stateLabels: Required<GitHubStateLabels>
@@ -194,20 +104,17 @@ export interface ResolvedGitHubRepoConfig {
   readonly draftPrPolicy: 'draft' | 'ready'
   readonly closeIssueOnMerge: boolean
   readonly baseBranch: string
-  /** Analysis model route, or undefined when none is configured. */
   readonly analysisModel?: string
 }
 
 export const DEFAULT_INCLUSION_LABEL = 'dsh'
 
-/** Assignee value meaning "the account this host is authenticated as". */
 export const ME_ASSIGNEE = '@me'
 export const DEFAULT_MANAGED_LABEL_PREFIX = 'dsh:'
 export const DEFAULT_PR_PHASE_LABEL = 'dsh:phase:pr'
 export const DEFAULT_POLLING_INTERVAL_MS = 300_000
 export const DEFAULT_BASE_BRANCH = 'main'
 
-/** Resolve a repository configuration by filling canonical defaults. */
 export function resolveRepoConfig(raw: GitHubRepoConfig): ResolvedGitHubRepoConfig {
   const prefix = (raw.managedLabelPrefix ?? DEFAULT_MANAGED_LABEL_PREFIX).trim()
   return {
@@ -236,20 +143,11 @@ export function resolveRepoConfig(raw: GitHubRepoConfig): ResolvedGitHubRepoConf
   }
 }
 
-/**
- * Resolve one configured assignee to the form the inclusion rule compares:
- * trimmed and lowercased, with {@link ME_ASSIGNEE} kept as it is so the host
- * can substitute the authenticated login before syncing. Absent or empty means
- * "no assignee channel".
- * @param value - the configured value.
- * @returns the resolved value, or undefined when the channel is off.
- */
 export function assigneeOf(value: string | undefined): string | undefined {
   const trimmed = (value ?? '').trim()
   return trimmed === '' ? undefined : trimmed.toLowerCase()
 }
 
-/** Validate whether a value is a structural GitHubTaskMetadata object. */
 export function isGitHubTaskMetadata(value: unknown): value is GitHubTaskMetadata {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const gh = value as Record<string, unknown>
@@ -270,17 +168,7 @@ export function isGitHubTaskMetadata(value: unknown): value is GitHubTaskMetadat
   return true
 }
 
-/**
- * Validate and repair this provider's own payload.
- *
- * The board stores the payload opaquely, so it may come back from an older
- * write, a hand-edited ledger, or a future version that added a field. A value
- * that does not match this provider's shape is treated as absent rather than
- * crashing the provider; a matching value is rebuilt field by field so unknown
- * keys and non-finite stamps never reach the caller.
- * @param value - candidate payload.
- * @returns the repaired metadata, or undefined when it is not this shape.
- */
+/** Repair old, hand-edited, or newer payloads field by field; unknown shapes read as absent. */
 function normalizeRemoteClose(value: unknown): GitHubTaskMetadata['remoteClose'] {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const candidate = value as Record<string, unknown>
@@ -341,12 +229,7 @@ export function normalizeGitHubMetadata(value: unknown): GitHubTaskMetadata | un
   }
 }
 
-/**
- * Repair one stored analysis: the analysis fields are re-bounded, and the
- * provenance fields must all be present or the whole entry reads as absent.
- * @param value - candidate stored analysis.
- * @returns the repaired analysis, or undefined.
- */
+/** Provenance fields must all be present or the stored analysis reads as absent. */
 export function normalizeStoredAnalysis(value: unknown): GitHubPromptAnalysis | undefined {
   const analysis = normalizeIssueAnalysis(value)
   if (analysis === undefined) return undefined
@@ -357,18 +240,12 @@ export function normalizeStoredAnalysis(value: unknown): GitHubPromptAnalysis | 
   return { ...analysis, sourceHash: raw.sourceHash, model: raw.model, generatedAt: raw.generatedAt }
 }
 
-/**
- * Read a task's GitHub metadata out of the board's opaque integrations container.
- * @param task - the task to read.
- * @returns the repaired metadata, or undefined when the task carries none.
- */
 export function readTaskGitHubMetadata(
   task: { integrations?: Record<string, unknown> } | undefined,
 ): GitHubTaskMetadata | undefined {
   return normalizeGitHubMetadata(task?.integrations?.github)
 }
 
-/** Wire payload for a GitHub issue returned by the GitHub REST API. */
 export interface GitHubIssuePayload {
   number: number
   node_id?: string
@@ -377,22 +254,17 @@ export interface GitHubIssuePayload {
   state: 'open' | 'closed'
   html_url: string
   labels: Array<{ name: string } | string>
-  /** Users the issue is assigned to, as the REST listing returns them. */
   assignees?: Array<{ login?: string } | string> | null
   updated_at: string
   pull_request?: unknown
 }
 
-/** Wire payload for one issue comment returned by the GitHub REST API. */
 export interface GitHubCommentPayload {
   id: number
-  /** HTML URL of the comment, safe to hand back to the agent. */
   html_url: string
-  /** Comment body as stored on GitHub. */
   body?: string | null
 }
 
-/** Wire payload for a GitHub pull request returned by the GitHub REST API. */
 export interface GitHubPullRequestPayload {
   number: number
   html_url: string

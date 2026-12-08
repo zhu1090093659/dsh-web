@@ -1,14 +1,3 @@
-/**
- * The two rendering seats of the team provider: the task-detail section and the
- * card decoration.
- *
- * Both read the published summary the Host pushes through the board mirror; the
- * card payload itself (the issue id, attempt id and lease) is read off the card
- * the seat was handed, so a mirror card is recognizable even before the first
- * summary arrives.
- *
- * @module dsh-task-board-team/client/team/sections
- */
 import type { CSSProperties, ReactElement } from 'react'
 import type { TaskBoardCardDecorationProps, TaskBoardDetailSectionProps } from '../../core/contract.ts'
 import { readTaskIssueLink, type TeamIssueLink } from '../../core/identity.ts'
@@ -17,7 +6,6 @@ import { t, type TeamKey } from '../locales.ts'
 import { useTeamSummary } from './summary.ts'
 import styles from './team.module.css'
 
-/** Hub status the badge renders; the key set is the protocol's own status column. */
 const STATUS_KEYS: Record<string, TeamKey> = {
   todo: 'status.todo',
   assigned: 'status.assigned',
@@ -29,22 +17,12 @@ const STATUS_KEYS: Record<string, TeamKey> = {
   failed: 'status.failed',
 }
 
-/**
- * Translate one hub status.
- * @param status - the collaboration status the hub reported.
- * @returns the localized label, or the raw status for a value this build predates.
- */
 export function statusLabel(status: string | undefined): string {
   if (status === undefined) return t('detail.empty')
   const key = STATUS_KEYS[status]
   return key === undefined ? status : t(key)
 }
 
-/**
- * The hub status badge of one mirrored card.
- * @param props - the card the board renders.
- * @returns the badge, or nothing for a card that mirrors no issue.
- */
 export function TeamCardDecoration({ task }: TaskBoardCardDecorationProps): ReactElement | null {
   useTeamSummary()
   const link = readTaskIssueLink(task as never)
@@ -60,7 +38,6 @@ export function TeamCardDecoration({ task }: TaskBoardCardDecorationProps): Reac
   )
 }
 
-/** One line of the detail block: label and value. */
 function Field({ label, value }: { label: string; value: string }): ReactElement {
   return (
     <div className={styles.row}>
@@ -70,7 +47,6 @@ function Field({ label, value }: { label: string; value: string }): ReactElement
   )
 }
 
-/** The comments and activity one card carries, newest last. */
 function Streams({ view }: { view: TeamCardView | undefined }): ReactElement {
   const comments = view?.comments ?? []
   const activity = view?.activity ?? []
@@ -110,11 +86,6 @@ function Streams({ view }: { view: TeamCardView | undefined }): ReactElement {
   )
 }
 
-/**
- * The team section of one card's detail view.
- * @param props - the card the board renders, plus the action dispatcher.
- * @returns the section, or nothing for a card that mirrors no issue.
- */
 export function TeamDetailSection({ task }: TaskBoardDetailSectionProps): ReactElement | null {
   const summary = useTeamSummary()
   const link = readTaskIssueLink(task as never)
@@ -149,11 +120,6 @@ export function TeamDetailSection({ task }: TaskBoardDetailSectionProps): ReactE
   )
 }
 
-/**
- * Render the issue identity of one linkage.
- * @param link - the card's linkage back to the hub.
- * @returns the label, e.g. "issue #12".
- */
 export function issueLabel(link: TeamIssueLink): string {
   return link.issueNumber === undefined ? link.issueId : 'issue #' + String(link.issueNumber)
 }

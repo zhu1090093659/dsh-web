@@ -1,14 +1,3 @@
-/**
- * Copy of the team provider's browser half.
- *
- * The Chinese dictionary is the key source: every other locale tracks exactly
- * these keys (the repository gate enforces parity), and no user-facing string is
- * written inline in a component. The third language is carried centrally by
- * dsh-i18n, which is why this module ships zh and en only.
- *
- * @module dsh-task-board-team/client/locales
- */
-
 export const zh = {
   'section.title': '团队协作',
   'section.description': '把云端 team-hub 指派给本机 dsh-agents 成员的 issue 领成看板镜像卡并在本机执行',
@@ -147,22 +136,12 @@ export const en: Record<TeamKey, string> = {
   'unavailable': 'The team configuration of this extension is not available',
 }
 
-/** The translate seat the seats use when the client locale service is absent. */
 let translate: (key: TeamKey) => string = key => zh[key]
 
-/**
- * Install the runtime translate seat.
- * @param bound - the locale-bound lookup of this namespace.
- */
 export function setRuntimeTranslate(bound: (key: TeamKey) => string): void {
   translate = bound
 }
 
-/**
- * Translate one key of this namespace.
- * @param key - dictionary key.
- * @returns the localized string.
- */
 export function t(key: TeamKey): string {
   return translate(key)
 }

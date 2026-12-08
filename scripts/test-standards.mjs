@@ -62,7 +62,6 @@ const BASELINE_PATH = join(dirname(SCRIPT_PATH), 'test-standards-baseline.json')
 /** Trailing (per line) or leading-block (per file) waiver marker. */
 export const ALLOW_MARKER = 'test-standards-allow:'
 
-/** Test-file names the gate audits, matching every runner in this repository. */
 const TEST_FILE_RE = /\.(?:spec|test)\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 
 /** Directories that never hold first-party tests. */
@@ -76,7 +75,6 @@ const SKIP_DIRS = new Set([
   'satellites',
 ])
 
-/** Vendored subtrees whose tests are not ours to standardize. */
 const SKIP_PREFIXES = ['market/shell/']
 
 /** Rule ids in report order. */
@@ -98,7 +96,6 @@ export const RULES = [
 const BUSINESS_LANE_RE = /^(?:packages|tests)\//
 const SCRIPT_LANE_RULES = ['no-arbitrary-sleep', 'no-ad-hoc-mock', 'call-count-only-assertion', 'tautological-assertion']
 
-/** Every rule applies to a business-behavior test file. */
 export function isBusinessLane(relPath) {
   return BUSINESS_LANE_RE.test(relPath)
 }
@@ -109,10 +106,8 @@ const LINE_RULES = [
   { id: 'tautological-assertion', re: /\.(?:toBeDefined|toBeTruthy|toBeFalsy)\s*\(\s*\)|\.not\.(?:toBeNull|toBeUndefined|toBeDefined)\s*\(\s*\)/ },
 ]
 
-/** Matchers that assert a collaborator interaction rather than a domain value. */
 const CALL_COUNT_MATCHERS = new Set(['toHaveBeenCalled', 'toHaveBeenCalledTimes'])
 
-/** Matchers that assert a domain value, a payload or an observable outcome. */
 const VALUE_MATCHERS = new Set([
   'toBe', 'toEqual', 'toStrictEqual', 'toMatchObject', 'toMatch', 'toContain',
   'toContainEqual', 'toHaveLength', 'toBeCloseTo', 'toBeGreaterThan',
@@ -130,13 +125,10 @@ const EXPECT_RE = /\bexpect\s*\(/
 const BDD_ROLE_RE = /^\s*(?:user|customer|admin|guest|operator|visitor|tenant|member)\b/i
 const GWT_MARKERS = [/\bGiven\b/i, /\bWhen\b/i, /\bThen\b/i]
 
-/** Test-call heads: it/test with optional modifiers (it.each(cases)(...)). */
 const TEST_CALL_RE = /\b(it|test)\b((?:\.[A-Za-z]+)*)\s*\(/g
 
-/** Modifiers that announce a suite or a hook, not a test. */
 const SUITE_MODIFIERS_RE = /\.(?:describe|use|before|after|step|extend|configure|slow|fixme)/
 
-// ------------------------------------------------------------------ scanner
 
 /**
  * Split a source into three parallel, same-length views:
@@ -311,14 +303,12 @@ function scanTemplateExpression(source, start, code, masked) {
   return i
 }
 
-/** Offsets of every line start, for index to line-number conversion. */
 export function lineStarts(source) {
   const starts = [0]
   for (let i = 0; i < source.length; i++) if (source[i] === '\n') starts.push(i + 1)
   return starts
 }
 
-/** 1-based line number of a byte offset. */
 export function lineOf(starts, index) {
   let lo = 0
   let hi = starts.length - 1
@@ -330,7 +320,6 @@ export function lineOf(starts, index) {
   return lo + 1
 }
 
-/** Index of the bracket closing the one at open, or -1. */
 export function matchPair(text, open) {
   const opener = text[open]
   const closer = opener === '(' ? ')' : opener === '{' ? '}' : opener === '[' ? ']' : null
@@ -428,7 +417,6 @@ export function linesWithMarker(rawLines) {
   return waived
 }
 
-/** Matcher names used inside a test body. */
 export function matchersIn(bodyMasked) {
   const found = new Set()
   MATCHER_RE.lastIndex = 0
@@ -439,7 +427,6 @@ export function matchersIn(bodyMasked) {
   return found
 }
 
-/** Audit one source file; returns rule -> violations plus the tests found. */
 export function scanFile(source, options = {}) {
   const rules = options.rules ?? RULES
   const bdd = rules.includes('bdd-title') && rules.includes('given-when-then')
@@ -484,7 +471,6 @@ export function scanFile(source, options = {}) {
   return { violations, tests }
 }
 
-// ------------------------------------------------------------- filesystem
 
 function walk(dir, out) {
   let entries
@@ -507,14 +493,12 @@ function walk(dir, out) {
   return out
 }
 
-/** All audited test files, optionally filtered by path substrings. */
 export function collectTestFiles(filters = []) {
   const files = walk(ROOT, []).sort()
   if (filters.length === 0) return files
   return files.filter((file) => filters.some((filter) => file === filter || file.includes(filter)))
 }
 
-/** file -> rule -> count, plus up to three samples per file and rule. */
 export function auditFiles(files, readSource) {
   const counts = {}
   const samples = {}
@@ -564,7 +548,6 @@ function readBaseline() {
   return JSON.parse(readFileSync(BASELINE_PATH, 'utf8'))
 }
 
-/** Recorded counts, pruning rules that reach zero and files that become clean. */
 export function normalizeCounts(counts) {
   const files = {}
   for (const file of Object.keys(counts).sort()) {

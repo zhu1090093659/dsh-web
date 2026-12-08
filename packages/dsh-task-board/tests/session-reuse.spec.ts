@@ -42,8 +42,7 @@ describe('reusableSessionId (#1419)', () => {
   })
 
   it('reuses the newest settled session while the current run is still open (#1587)', () => {
-    // The launch path calls this AFTER startExecution appended this run's own
-    // open record, so the array tail is always an unsettled row at that point.
+    // The launch path reads this after appending the current open execution, so the tail is always unsettled.
     const launching = task({
       reuseSession: true,
       executions: [

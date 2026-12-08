@@ -1,10 +1,6 @@
 /**
- * The /api/dsh-ssh route family: host CRUD, exec, cluster, SFTP transfer
- * (NDJSON progress stream for uploads, binary stream for downloads), remote
- * listing, tunnels, and the WebSocket PTY terminal upgrade. Every route
- * carries a loopback-only trust fence (plus browser same-origin markers) —
- * these endpoints execute commands on remote servers, so LAN-exposed dsh web
- * deployments must not serve them.
+ * Every route executes remote operations and must pass Host connection trust
+ * or the strict loopback and same-origin fence.
  */
 
 import { closeSync, createReadStream, createWriteStream, mkdirSync, openSync } from 'node:fs'
@@ -24,23 +20,20 @@ import { connectionAdmits, type HostConnectionReader } from './connection-trust.
 import { SSH_API, type HostPayload, type SshKeyPayload, type TerminalServerFrame } from './protocol.ts'
 import type { HostStore } from './store.ts'
 
-/** Cap on declared upload bodies (staged to disk before SFTP). */
+/** Upload and download bodies are staged to disk around SFTP transfers. */
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024
+const MAX_DOWNLOAD_BYTES = MAX_UPLOAD_BYTES
 
-/**
- * One noServer WebSocket server for terminal upgrades: the browser half uses
- * a standards-compliant WebSocket, so the host must speak real RFC 6455
- * frames (the webserver hands us the raw upgraded socket).
- */
+/** The webserver hands over a raw upgraded socket, so terminal upgrades require real RFC 6455 framing. */
 const terminalWss = new WebSocketServer({ noServer: true })
 
-/** URL query helper (first value, decoded). */
+
 function queryParam(url: URL, name: string): string | undefined {
   const value = url.searchParams.get(name)
   return value === null ? undefined : value
 }
 
-/** Strip control characters, quotes, and backslashes from a Content-Disposition filename. */
+
 function safeAttachmentFilename(raw: string): string {
   let clean = ''
   for (let i = 0; i < raw.length; i += 1) {
@@ -51,38 +44,38 @@ function safeAttachmentFilename(raw: string): string {
   return clean === '' ? 'download' : clean
 }
 
-/** Route family dependencies. */
+
 export interface SshRoutesDeps {
-  /** The host store (CRUD). */
+
   store: HostStore
-  /** The engine (ops). */
+
   engine: SshEngine
-  /** Optional Host connection trust decision, read afresh for each request. */
+  /** Host connection trust decision, read afresh for every request. */
   connection?: HostConnectionReader
-  /** Temp dir for upload/download staging (tests inject a sandbox). */
+
   stagingDir?: string
-/** Upload byte cap override (tests); defaults to MAX_UPLOAD_BYTES. */
-maxUploadBytes?: number
+
+  maxUploadBytes?: number
+
+  maxDownloadBytes?: number
 }
 
-/**
- * Build every /api/dsh-ssh route (exact paths) plus the terminal upgrade.
- * @param deps - store, engine, staging dir.
- * @returns routes and the upgrade route.
- */
+
+
+
+
+
 export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: WebUpgradeRoute; terminalSessions: TerminalSessionRegistry } {
   const { store, engine } = deps
   const staging = deps.stagingDir ?? join(tmpdir(), 'dsh-ssh-uploads')
-const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
-  // The upload route stages request bodies here; it must exist before the
-  // first request (a missing dir would hang the first upload forever).
-  // 0700 keeps in-flight transfers unreadable to other local users (the
-  // staged files below are 0600; downloads are pre-created 0600 as well).
+  const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
+  const maxDownloadBytes = deps.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES
+  // Create the staging directory before the first upload and keep in-flight transfers owner-only.
   mkdirSync(staging, { recursive: true, mode: 0o700 })
 
   const allowed = (req: IncomingMessage): boolean => connectionAdmits(deps.connection?.(), req) || isLoopbackRequest(req)
 
-  /** Guard helper: Host connection trust or loopback fence + method check. */
+  /** Require Host connection trust or the loopback fence, then the expected method. */
   const guard = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
     if (!allowed(req)) {
       writeJson(res, 403, { error: 'forbidden: loopback-only' })
@@ -96,13 +89,12 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
   }
 
   const routes: WebRoute[] = [
-    // ------------------------------------------------------------ hosts
+
     {
       kind: 'exact',
       path: SSH_API.hosts,
       handler: async (req, res) => {
-        // One handler per path (the webserver keyed route registry rejects
-        // duplicate (kind, path)); dispatch by HTTP method here.
+        // The keyed route registry rejects duplicate paths, so dispatch HTTP methods inside one handler.
         const method = req.method ?? 'GET'
         if (!allowed(req)) {
           writeJson(res, 403, { error: 'forbidden: loopback-only' })
@@ -110,7 +102,11 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         }
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (method === 'GET') {
-          writeJson(res, 200, { hosts: store.list(queryParam(url, 'query')).map(entry => store.summarizePanel(entry)) })
+          try {
+            writeJson(res, 200, { hosts: store.list(queryParam(url, 'query')).map(entry => store.summarizePanel(entry)) })
+          } catch (error) {
+            writeJson(res, 503, { error: error instanceof Error ? error.message : String(error) })
+          }
           return
         }
         if (method === 'POST') {
@@ -145,11 +141,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
           try {
             const resolved = store.resolveManagedKey(body as unknown as Partial<HostPayload>)
             const entry = store.update(alias, resolved)
-            // Connection-relevant changes invalidate the pooled connection:
-            // without this the pool would keep running commands on the old
-            // host/credentials until the idle sweep (up to 30 min later).
-            // Check the resolved patch so a managedKeyId-only update (which
-            // resolves into `resolved.auth`) invalidates the pool too.
+            // Invalidate on every resolved connection change, including managed-key auth, so stale credentials cannot serve later commands.
             const patch = resolved as Record<string, unknown>
             if (['host', 'port', 'user', 'auth', 'proxyJump', 'proxyCommand', 'forwardAgent'].some(key => patch[key] !== undefined)) {
               engine.dropAlias(alias)
@@ -183,7 +175,11 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
           return
         }
         if (method === 'GET') {
-          writeJson(res, 200, { keys: store.listKeys() })
+          try {
+            writeJson(res, 200, { keys: store.listKeys() })
+          } catch (error) {
+            writeJson(res, 503, { error: error instanceof Error ? error.message : String(error) })
+          }
           return
         }
         const url = new URL(req.url ?? '/', 'http://localhost')
@@ -242,7 +238,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         }
       },
     },
-    // ------------------------------------------------------------ ops
+
     {
       kind: 'exact',
       path: SSH_API.test,
@@ -308,7 +304,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         }
       },
     },
-    // ------------------------------------------------------------- ls
+
     {
       kind: 'exact',
       path: SSH_API.ls,
@@ -328,7 +324,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         }
       },
     },
-    // --------------------------------------------------------- tunnel
+
     {
       kind: 'exact',
       path: SSH_API.tunnel,
@@ -376,7 +372,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         writeJson(res, 400, { error: `unknown action '${action}'` })
       },
     },
-    // --------------------------------------------------------- upload
+
     {
       kind: 'exact',
       path: SSH_API.upload,
@@ -402,24 +398,19 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         const emit = (line: unknown): void => {
           try { res.write(JSON.stringify(line) + '\n') } catch { /* client gone */ }
         }
-        // Ensure the private staging directory still exists (e.g. after a /tmp sweep).
+        // Recreate the private staging directory if a temporary-directory sweep removed it.
         mkdirSync(staging, { recursive: true, mode: 0o700 })
-        // Stage the uploaded bytes, then SFTP them out with progress frames.
+
         const tmp = join(staging, `upload-${randomBytes(6).toString('hex')}`)
         const sink = createWriteStream(tmp, { mode: 0o600 })
         let settled = false
-        // End the response only after the tmp file is gone, and unlink only
-        // after the sink is fully closed: destroying a WriteStream whose
-        // fs.open is still pending lets the open RE-CREATE the file after
-        // an early unlink, leaving staging populated (this raced the
-        // response end and made the byte-cap test flaky).
+        // Close the sink before unlinking; destroying it while open is pending can recreate the file after cleanup.
         const cleanup = (): void => {
           void unlink(tmp).catch(() => undefined).finally(() => {
             try { res.end() } catch { /* closed */ }
           })
         }
-        // Every terminal path (sink error, client abort, response loss) must
-        // emit a result frame, end the response, and remove the tmp file.
+        // Every failure path must emit a result, end the response, and remove the staged file.
         const fail = (error: unknown): void => {
           if (settled) return
           settled = true
@@ -441,9 +432,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         req.on('aborted', () => fail('upload aborted by the client'))
         res.on('error', () => fail('response stream closed'))
         res.on('close', () => { if (!res.writableEnded) fail('connection closed') })
-        // The content-length pre-check above can be bypassed by chunked or
-        // header-less requests: count the bytes as they actually arrive and
-        // abort the moment the cap is exceeded.
+        // Chunked requests can bypass Content-Length, so enforce the cap on bytes as they arrive.
         let received = 0
         let capped = false
         req.on('data', (chunk: Buffer) => {
@@ -451,10 +440,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
           if (received > maxUploadBytes && !capped) {
             capped = true
             fail('upload body too large')
-            // Keep the socket alive until the response flush finishes:
-            // destroying the request here races res.end() and the client
-            // sees a hang-up instead of the result frame. Drain the rest of
-            // the body so the socket can close cleanly afterwards.
+            // Keep the socket alive through response flush, then drain the body so the client receives the result frame.
             res.on('finish', () => { try { req.destroy() } catch { /* closed */ } })
             req.resume()
           }
@@ -475,7 +461,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         })
       },
     },
-    // ------------------------------------------------------- download
+
     {
       kind: 'exact',
       path: SSH_API.download,
@@ -491,10 +477,13 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
         const tmp = join(staging, `download-${randomBytes(6).toString('hex')}`)
         try {
           mkdirSync(staging, { recursive: true, mode: 0o700 })
-          // Pre-create with 0600: ssh2's fastGet opens the destination with
-          // umask-default permissions and a pre-created file keeps the mode.
-          closeSync(openSync(tmp, 'w', 0o600))
-          const outcome = await engine.download(alias, remotePath, tmp)
+          // Exclusive 0600 pre-create prevents symlink clobber and avoids umask-default permissions from fastGet.
+          closeSync(openSync(tmp, 'wx', 0o600))
+          const outcome = await engine.download(alias, remotePath, tmp, undefined, maxDownloadBytes)
+          if (outcome.bytes > maxDownloadBytes) {
+            writeJson(res, 413, { error: `download exceeds maximum size (${maxDownloadBytes} bytes)` })
+            return
+          }
           if (req.destroyed || res.destroyed) return
           res.writeHead(200, {
             'content-type': 'application/octet-stream',
@@ -536,10 +525,10 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
           })
         } catch (error) {
           if (!res.headersSent) {
-            writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+            const status = (error as NodeJS.ErrnoException | undefined)?.code === 'ERR_DOWNLOAD_TOO_LARGE' ? 413 : 400
+            writeJson(res, status, { error: error instanceof Error ? error.message : String(error) })
           } else {
-            // Mid-stream failure after headers: destroy so the browser does
-            // not hang waiting for the promised content-length bytes.
+            // Destroy after headers so the browser does not wait forever for promised bytes.
             res.destroy()
           }
         } finally {
@@ -549,10 +538,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
     },
   ]
 
-  // ---------------------------------------------- terminal (upgrade)
-  // The shell outlives the view that opened it: a session is created once and
-  // any later socket attaches by id, so a panel switch or a dropped socket
-  // does not tear the remote shell down (engine/terminal-sessions.ts).
+  // Host sessions outlive their views; later sockets attach by id instead of opening another shell.
   const terminalSessions = new TerminalSessionRegistry({
     openShell: (alias, size, onKeyboardInteractive) => engine.openShell(alias, size, onKeyboardInteractive),
   })
@@ -581,8 +567,7 @@ const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
       terminalWss.handleUpgrade(req, socket, head, (ws) => {
         if (sessionId !== undefined) {
           if (terminalSessions.attach(ws, sessionId, size)) return
-          // The session was reaped or the host restarted: tell the view so it
-          // can fall back to a fresh connect instead of sitting blank.
+          // Tell the view an expired session is gone so it can start a fresh connection.
           const expired: TerminalServerFrame = { type: 'exit', code: null, error: 'terminal session expired' }
           try { ws.send(JSON.stringify(expired)) } catch { /* socket raced away */ }
           try { ws.close(1000) } catch { /* already closed */ }

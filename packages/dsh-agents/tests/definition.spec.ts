@@ -1,7 +1,3 @@
-/**
- * Owns the pure definition rules: id stability, the full-draft replacement, and
- * the served ordering.
- */
 import { describe, expect, it } from 'vitest'
 import { applyMemberDraft, applyTeamDraft, createMember, createTeam, findMember, findTeam, sortTeams, touchTeam } from '../src/core/definition.ts'
 import type { TeamDefinition } from '../src/protocol.ts'

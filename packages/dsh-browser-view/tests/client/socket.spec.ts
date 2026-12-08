@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Wire client: URL derivation, backoff, event narrowing, stale-frame dropping
- * and reconnection. A fake transport constructor stands in for the network, so
- * no socket is ever opened.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { BROWSER_VIEW_SOCKET_PATH } from '../../src/core/protocol.ts'
 import type { BrowserViewSocketHandlers, BrowserViewWebSocketLike } from '../../src/client/socket.ts'
@@ -16,16 +11,11 @@ import {
   reconnectDelay,
 } from '../../src/client/socket.ts'
 
-/** Transport double recording everything the client does to it. */
 class FakeTransport implements BrowserViewWebSocketLike {
-  /** Every instance created, in order (the class is a constructor seam). */
   static readonly instances: FakeTransport[] = []
 
-  /** URL the client asked for. */
   readonly url: string
-  /** Raw payloads the client sent. */
   readonly sent: string[] = []
-  /** Whether the client closed this transport. */
   closed = false
 
   onopen: ((event: unknown) => void) | null = null
@@ -46,28 +36,23 @@ class FakeTransport implements BrowserViewWebSocketLike {
     this.closed = true
   }
 
-  /** Simulate a completed handshake. */
   fireOpen(): void {
     this.onopen?.({})
   }
 
-  /** Simulate an inbound frame. */
   fireMessage(value: unknown): void {
     this.onmessage?.({ data: value })
   }
 
-  /** Simulate the host going away. */
   fireClose(): void {
     this.onclose?.({})
   }
 
-  /** Decoded commands, in send order. */
   commands(): unknown[] {
     return this.sent.map((raw) => JSON.parse(raw) as unknown)
   }
 }
 
-/** Collected handler calls. */
 interface Recorded {
   readonly handlers: BrowserViewSocketHandlers
   readonly frames: Array<{ tabId: string; seq: number }>
@@ -77,7 +62,6 @@ interface Recorded {
   readonly statuses: string[]
 }
 
-/** Build a handler set that records every callback. */
 function record(): Recorded {
   const frames: Array<{ tabId: string; seq: number }> = []
   const actions: Array<{ tool: string; summary: string }> = []
@@ -94,7 +78,6 @@ function record(): Recorded {
   return { handlers, frames, actions, errors, states, statuses }
 }
 
-/** Timer seam that runs callbacks only when the test advances them. */
 function manualTimers(): {
   readonly setTimer: (handler: () => void, ms: number) => unknown
   readonly clearTimer: (handle: unknown) => void
@@ -120,7 +103,6 @@ function manualTimers(): {
   }
 }
 
-/** Reset the constructor double between cases. */
 function resetTransports(): void {
   FakeTransport.instances.length = 0
 }
@@ -381,8 +363,6 @@ describe('browser view socket lifecycle', () => {
     second.fireOpen()
     expect(second.commands()).toEqual([{ v: 1, kind: 'attach' }])
 
-    // A successful open resets the attempt counter, so the next failure waits
-    // the base delay again instead of inheriting the previous escalation.
     second.fireClose()
     expect(timers.pending()[0].ms).toBe(RECONNECT_BASE_MS)
   })

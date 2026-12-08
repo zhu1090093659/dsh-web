@@ -1,11 +1,6 @@
 /**
- * The transcript reading of one `ui_present` call (§35.10, §35.11), driven as
- * pure functions: which source a stage reads, what a card refuses, and the exact
- * document handed to the frame.
- *
- * The argument view is stubbed as the documented `PartialArguments` face — a lazy
- * `text`/`value` reader — because the three shapes a row can meet (lazy view,
- * finished JSON text, parsed payload) are the contract, not one SDK class.
+ * The PartialArguments double covers all three row inputs: lazy view, finished
+ * JSON text, and parsed payload.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -25,10 +20,8 @@ import {
 } from '../src/client/ui-card.ts'
 
 const PAGE = '<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>'
-/** The cap in §35.2, restated here so the boundary is asserted from the wire's side. */
 const HTML_MAX_BYTES = 262_144
 
-/** The lazy argument view a toolview receives: read by field, totals never throw. */
 function lazyView(fields: Record<string, unknown>): unknown {
   return {
     text: (key: string): string | undefined => (typeof fields[key] === 'string' ? fields[key] as string : undefined),

@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * resolveTerminalFontFamily unit tests (issue #577): the settings override
- * wins, then --dsh-ssh-terminal-font, then the official --ds-font-family-code
- * token, then the built-in fallback stack; blank values never win.
- */
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveTerminalFontFamily, TERMINAL_FONT_FALLBACK } from '../src/client/panel/helpers.ts'

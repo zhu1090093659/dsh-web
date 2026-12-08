@@ -1,35 +1,20 @@
-/**
- * The browser-side controller: owns the API client and the store, runs the
- * chunked batch pipelines (family-partitioned for delete), computes the
- * confirm-dialog delete plan with the same core rules the host enforces, and
- * drives preview/auto-preview fetches.
- * @module @linxin666/dsh-session-archive/client/archive-controller
- */
 
 import type { ArchiveSessionRow, BatchResponse, DeletePlanView, OpResult } from '../core/types.ts'
 import { clientProtectedReason, planDelete } from '../core/cascade.ts'
 import { createArchiveApi, type ArchiveApi } from './api.ts'
 import { createArchiveStore, type ArchiveStoreInstance, type BatchKind } from './archive-store.ts'
 
-/** Max sessions per HTTP chunk: bounded work per request, no per-row spam. */
 const CHUNK_SIZE = 200
 
 export interface ArchiveControllerDeps {
   api?: ArchiveApi
   store?: ArchiveStoreInstance
-  /**
-   * The client sessions face: the main-view Session resolver and the feed
-   * refresh. The Client Session Controller carries no global selection since
-   * 0.1.6-alpha.2, so the wiring resolves the main-view Session and this port
-   * takes the resolved id rather than the catalog shape.
-   */
   sessions?: {
     current?: () => string | undefined
     refresh?: () => Promise<void>
   }
 }
 
-/** Partition delete targets into family-intact chunks of at most CHUNK_SIZE. */
 export function chunkDeleteTargets(rows: readonly ArchiveSessionRow[], targets: readonly string[]): string[][] {
   const childIds = new Map<string, readonly string[]>()
   for (const row of rows) childIds.set(row.id, row.childIds)
@@ -67,7 +52,6 @@ export function chunkDeleteTargets(rows: readonly ArchiveSessionRow[], targets: 
   return chunks
 }
 
-/** Plain fixed-size chunking for archive/unarchive. */
 export function chunkPlain(ids: readonly string[], size = CHUNK_SIZE): string[][] {
   const chunks: string[][] = []
   for (let index = 0; index < ids.length; index += size) chunks.push(ids.slice(index, index + size))
@@ -85,7 +69,6 @@ export class ArchiveController {
     this.sessions = deps.sessions
   }
 
-  /** The main-view Session id from the sessions face, when available. */
   getCurrentSessionId(): string | undefined {
     try {
       return this.sessions?.current?.()
@@ -120,7 +103,6 @@ export class ArchiveController {
     return clientProtectedReason(rows, this.currentSessionId())
   }
 
-  /** The delete plan the confirm dialog shows, from the current snapshot. */
   planDeleteFor(directIds: readonly string[]): { plan: DeletePlanView; totalBytes: number } {
     const inventory = this.store.getSnapshot().inventory
     const rows = inventory?.rows ?? []
@@ -142,7 +124,6 @@ export class ArchiveController {
     })
   }
 
-  /** Execute one batch kind over explicit ids, updating progress per chunk. */
   async runBatch(kind: BatchKind, directIds: readonly string[]): Promise<void> {
     const inventory = this.store.getSnapshot().inventory
     const rows = inventory?.rows ?? []
@@ -189,18 +170,14 @@ export class ArchiveController {
       actions.finishBatch(failure, freed)
       await this.load()
       if (kind === 'delete' || kind === 'unarchive') {
-        // The official sidebar/segment surfaces key off the sessions feed and
-        // workspace archive set; a refresh keeps them in step after our writes.
         try {
           await this.sessions?.refresh?.()
         } catch {
-          // Feed refresh is best-effort.
         }
       }
     }
   }
 
-  /** Retry only the failed ids of the last batch, same kind. */
   async retryFailed(): Promise<void> {
     const batch = this.store.getSnapshot().batch
     if (batch === null || batch.running) return
@@ -235,7 +212,6 @@ export class ArchiveController {
     try {
       await this.api.autoRun(kind, this.currentSessionId())
     } catch {
-      // Busy/HTTP failures surface through the refreshed run stats.
     }
     await this.load()
     await this.refreshAutoPreview()

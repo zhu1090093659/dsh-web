@@ -1,6 +1,6 @@
 {
   "name": "@linxin666/dsh-session-archive",
-  "version": "0.4.23",
+  "version": "0.4.24",
   "icon": "icon.svg",
   "description": "Session archive management for DSH Web: centralized inventory, batch archive/restore, physical delete with family cascade, and optional auto-archive / auto-cleanup policies.",
   "type": "module",
@@ -54,9 +54,9 @@
     "locale"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json && tsdown",
+    "build": "tsgo -b tsconfig.build.json && tsdown",
     "watch": "tsdown --watch",
-    "prepare": "tsc -p tsconfig.build.json && tsdown",
+    "prepare": "tsgo -b tsconfig.build.json && tsdown",
     "test": "vitest run",
     "typecheck": "tsgo --noEmit && tsgo -p tsconfig.test.json --pretty false"
   },

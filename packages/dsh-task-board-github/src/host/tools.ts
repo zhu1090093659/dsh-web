@@ -1,13 +1,4 @@
-/**
- * Model-visible tools the GitHub extension contributes to the task board.
- *
- * This file lives with the provider: the board's own agent-tools module never
- * learns GitHub vocabulary. The tools register through the extension
- * capability face, so they follow the same board-enabled x extension-enabled
- * gate as every other provider surface.
- *
- * @module dsh-task-board-github/host/tools
- */
+/** Provider-owned tools register through the board face and follow both switches. */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { addRepository, removeRepository, updateRepository, type RepositoryOptions } from '../core/setup.ts'
@@ -30,18 +21,7 @@ function refused(code: string, message: string): Json {
   return json({ ok: false, code, message })
 }
 
-/**
- * Project the remote issue half of one card's metadata.
- *
- * The optional members are added by conditional spread rather than assigned as
- * an undefined value. A tool result has to be lossless JSON: the host runtime
- * snapshots a successful value before the model sees it and rejects any member
- * whose value is undefined, while JSON.stringify merely drops such a member
- * silently. Returning the whole metadata object instead would sidestep that
- * check but hand a list call fields it never promised.
- * @param gh - the repaired metadata of a linked card.
- * @returns the remote issue members this projection carries.
- */
+/** Omit absent members because the Host rejects tool values that are not lossless JSON. */
 function githubIssueSummary(gh: GitHubTaskMetadata): Record<string, unknown> {
   return {
     owner: gh.owner,
@@ -69,7 +49,6 @@ function githubTaskSummary(task: TaskRecord): Record<string, unknown> {
   }
 }
 
-/** Every GitHub tool, bound to the running sync service. */
 export function buildGitHubTools(service: GitHubSyncService): ToolDefinition[] {
   return [
     buildListTool(service),
@@ -82,19 +61,7 @@ export function buildGitHubTools(service: GitHubSyncService): ToolDefinition[] {
   ]
 }
 
-/**
- * The configuration tools: what lets a model set this extension up end to end
- * — credential, repositories and a live connection test — without a user
- * editing a profile patch by hand.
- *
- * They render the same setup surface the settings card and the host routes
- * use, so a model and a person writing the same configuration produce the same
- * stored value. The token is written once and never read back: no tool result
- * and no summary carries its value, only whether one is configured, where it
- * came from and whether it is writable.
- * @param setup - the shared setup surface; absent registers no setup tool.
- * @returns the setup tools, or none.
- */
+/** Configuration tools share the setup surface and never read a token value back. */
 export function buildSetupTools(setup: GitHubSetup | undefined): ToolDefinition[] {
   if (setup === undefined) return []
   return [buildSetupTool(setup), buildRepositoriesTool(setup)]
@@ -164,8 +131,7 @@ function buildRepositoriesTool(setup: GitHubSetup): ToolDefinition {
       const input = typeof args.repository === 'string' ? args.repository : ''
       const options: RepositoryOptions = {}
       if (typeof args.inclusionLabel === 'string' && args.inclusionLabel.trim() !== '') options.inclusionLabel = args.inclusionLabel.trim()
-      // An explicit empty string is meaningful here: it turns the assignee
-      // channel off without dropping the repository.
+            // Explicit empty text disables the assignee channel without dropping the repository.
       if (typeof args.assignee === 'string') options.assignee = args.assignee.trim()
       if (typeof args.includeUnassigned === 'boolean') options.includeUnassigned = args.includeUnassigned
       if (typeof args.baseBranch === 'string' && args.baseBranch.trim() !== '') options.baseBranch = args.baseBranch.trim()
@@ -174,8 +140,6 @@ function buildRepositoriesTool(setup: GitHubSetup): ToolDefinition {
         options.pollingIntervalMs = Math.floor(args.pollingIntervalMs)
       }
       if (typeof args.analysisModel === 'string') options.analysisModel = args.analysisModel.trim()
-      // The same pure edits the settings card runs, so a model and a person
-      // adding "deepseek-ai/dsh" produce one stored value.
       const edit = args.action === 'add'
         ? addRepository(current, input, options)
         : args.action === 'remove'
@@ -195,7 +159,6 @@ function buildRepositoriesTool(setup: GitHubSetup): ToolDefinition {
   })
 }
 
-/** Phrase one setup failure for a model reading a tool result. */
 function describeSetupError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -222,7 +185,7 @@ function buildListTool(service: GitHubSyncService): ToolDefinition {
       })
       return json({ tasks: filtered.map(task => githubTaskSummary(task)) })
     },
-    // Pure projection of the in-memory index: safe to overlap with sibling calls.
+        // The projection reads the in-memory index only, so sibling calls may overlap.
     isConcurrencySafe: () => true,
   })
 }
@@ -275,7 +238,6 @@ function buildGetTool(service: GitHubSyncService): ToolDefinition {
         },
       })
     },
-    // Reads the in-memory index and fixture metadata only.
     isConcurrencySafe: () => true,
   })
 }
@@ -419,6 +381,9 @@ function buildLinkPrTool(service: GitHubSyncService): ToolDefinition {
       const task = service.host.tasks.get(args.taskId)
       if (readTaskGitHubMetadata(task) === undefined) {
         return refused('not-github-task', 'task is not linked to a GitHub issue')
+      }
+      if (!Number.isInteger(args.pullRequestNumber) || args.pullRequestNumber < 1) {
+        return refused('invalid-pr-number', 'pullRequestNumber must be a positive integer')
       }
       try {
         const pr = await service.linkPullRequest(args.taskId, args.pullRequestNumber)

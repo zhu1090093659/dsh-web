@@ -15,7 +15,6 @@ import {
 } from '../presets/liangshen/tool-catalog.mjs'
 import * as toolActivate from '../presets/liangshen/tool-activate.mjs'
 
-/** Minimal Cordis service satisfying SystemPrompt's `sessionProjections` dependency. */
 class StubSessionProjections extends Service {
   constructor(ctx: Context) {
     super(ctx, 'sessionProjections', true)
@@ -26,7 +25,6 @@ class StubSessionProjections extends Service {
   }
 }
 
-/** Minimal TypeScript PTC runtime satisfying PtcToolRegistry's `ptcRuntime` dependency. */
 class StubPtcRuntime extends Service {
   readonly language = 'typescript' as const
   readonly programFormat = 'function-body' as const
@@ -44,7 +42,6 @@ class StubPtcRuntime extends Service {
   async release(): Promise<void> {}
 }
 
-/** Build one minimal valid 0.2.3-alpha.3 ToolDefinition for integration tests. */
 function makeTool(
   name: string,
   description: string,
@@ -88,7 +85,6 @@ interface TestAgent {
   }
 }
 
-/** Create a fake Agent carrying a real Cordis scope under `parentCtx`. */
 function makeAgent(
   id: string,
   parentCtx: Context,
@@ -109,7 +105,6 @@ function makeAgent(
   return { agent, dispose: scope.dispose }
 }
 
-/** Run `agent/pre-step` and return any catalog message text appended for the turn. */
 async function readCatalogFromPreStep(ctx: Context, agent: TestAgent): Promise<string | undefined> {
   const decision = await (ctx as any).waterfall(
     scopeTarget(ctx.tools, agent),
@@ -197,12 +192,10 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
     await root.plugin(nativeToolRegistry)
 
     try {
-      // And global host builtins plus a paged SSH tool family
       root.tools.register(makeTool('read', 'Read one file'))
       root.tools.register(makeTool('ssh_exec', 'Execute command over SSH'))
       root.tools.register(makeTool('ssh_list', 'List configured SSH hosts'))
 
-      // And a preset scope mounting tool-catalog (native) and tool-activate
       const presetKey = { preset: 'liangshen-native' }
       const presetScope = createScope(root, presetKey)
       await presetScope.ctx.plugin(toolCatalog as any, { presentation: 'native' })
@@ -228,7 +221,6 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
         expect(catalog1).toContain('<inactive_namespaces>')
         expect(catalog1).toContain('`ssh` (2 tools')
 
-        // When the model activates the ssh namespace and post-execute refreshes paging
         const activateTool = agent.ctx.get('tools')!.get('tool_activate', agent)
         expect(activateTool?.name).toBe('tool_activate')
         const activationResult = await activateTool!.execute({ namespace: 'ssh' }, { agent, callId: 'call-1' } as any)
@@ -242,7 +234,6 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
           async () => ({ kind: 'accept' }),
         )
 
-        // Then the next step declares ssh_exec and ssh_list and the catalog moves ssh to activated
         const step2 = ToolStep.capture(agent.ctx.get('tools')!, agent as any)
         await root.systemPrompt.assemble({
           scope: agent,
@@ -276,7 +267,6 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
       root.tools.register(makeTool('task_board_list', 'List cards on the task board'))
       root.tools.register(makeTool('task_board_create', 'Create a card on the task board'))
 
-      // And a preset scope selecting PtcToolRegistry (run_code) alongside tool-catalog (ptc) and tool-activate
       const presetKey = { preset: 'liangshen-ptc' }
       const presetScope = createScope(root, presetKey)
       await presetScope.ctx.plugin(ptcToolRegistry, {})
@@ -303,7 +293,6 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
         expect(sdkSection1?.text).not.toContain('task_board_list:')
         expect(sdkSection1?.text).not.toContain('task_board_create:')
 
-        // And the catalog reconstructed from tools:sdk lists resident tools, the PTC contract, and paged task_board
         expect(catalog1).toContain('- `read({ input: string })`:')
         expect(catalog1).toContain('- `tool_activate({ namespace: string })`:')
         expect(catalog1).not.toContain('`task_board_list(')
@@ -311,7 +300,6 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
         expect(catalog1).toContain('`task_board` (2 tools')
         expect(catalog1).toContain('`run_code` is the only tool that can be called directly')
 
-        // When tool_activate runs inside the PTC session and post-execute refreshes paging
         agent.session.push({ type: 'tool/ptc-dispatch', data: { name: 'tool_activate', callId: 'call-ptc-1', arguments: { namespace: 'task_board' }, isError: false } })
         await (root as any).waterfall(
           scopeTarget(root.tools, agent),
@@ -321,7 +309,6 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
           async () => ({ kind: 'accept' }),
         )
 
-        // Then the next PTC step's tools:sdk and catalog both expose task_board_list and task_board_create
         const step2 = ToolStep.capture(agent.ctx.get('tools')!, agent as any)
         const assembled2 = await root.systemPrompt.assemble({
           scope: agent,

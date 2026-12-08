@@ -1,8 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Claim audit UI (issue #6): the task detail shows the freeze source session
- * and each execution row shows the initiator session id.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -68,12 +64,10 @@ function render(element: React.ReactElement): HTMLElement {
 describe('claim audit UI (issue #6)', () => {
   it('shows the freeze source session and the execution initiator in the detail view', () => {
     const container = render(<TaskDetail controller={controller()} task={card()} />)
-    // The history is folded by default; the initiator lives inside it.
     openFormSection(container, t('detail.execution'))
     const freeze = container.querySelector('[data-dsh-part="freeze"]')
     expect(freeze).not.toBeNull()
     expect(freeze!.textContent).toContain('session-source')
-    // The last execution list on the page is the history; assert any row text.
     expect(container.textContent).toContain('session-claimer')
   })
 })

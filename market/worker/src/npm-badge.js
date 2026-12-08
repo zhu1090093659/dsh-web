@@ -1,27 +1,15 @@
 /**
- * Shields.io endpoint badges for the dsh-web npm family. The aggregate
- * package was renamed from @linxin666/dsh-web-ui-all to @linxin666/dsh-web-all
- * (dual-published for two releases, then the legacy name is deprecated), so
- * badge numbers must cover both names — shields' native npm badges cannot sum
- * packages and 404 on the new name until its first publish.
- *
- * The cumulative total badge sums every channel the family is installed from:
- * the npm official registry, the npmmirror registry that serves most domestic
- * traffic, and this repository's GitHub release assets. Sources are read at
- * request time and cached per isolate; a failed channel is skipped so the
- * badge still shows the remaining sum, and only a total absence of data
- * degrades to the grey "unavailable" badge.
+ * Shields.io endpoint badges for the dsh-web npm family. The aggregate package
+ * was renamed, so totals cover both names and every install channel: npm,
+ * npmmirror and GitHub release assets. A failed channel is skipped; only a
+ * total absence of data degrades to the grey badge.
  */
 
 const PACKAGES = ['@linxin666/dsh-web-all', '@linxin666/dsh-web-ui-all']
 /**
- * Every package name ever published under the family scope: current plugins,
- * both aggregate names, and the retired ones (pre-rename or removed). Summing
- * counts aggregate dependency pulls too, which is the standard "total npm
- * downloads" badge convention. New published family packages must be added
- * here. A cold total compute costs packages x windows x 2 registry requests
- * plus one GitHub page request (51 today); the isolate caches and shields'
- * 30-minute badge cache keep that at roughly one burst per colo per hour.
+ * Every package name ever published under the family scope, including the two
+ * aggregate names. New packages must be added here. A cold total costs
+ * packages x windows x 2 registry requests plus one GitHub page request.
  */
 const FAMILY_PACKAGES = [
   '@linxin666/dsh-web-all', '@linxin666/dsh-web-ui-all',
@@ -69,7 +57,6 @@ function formatDownloads(n) {
   return String(n) + '/month'
 }
 
-/** Compact all-time count, e.g. 12.3k / 1.4m. */
 export function formatTotal(n) {
   const trim = (v) => String(Math.round(v * 10) / 10)
   if (n >= 1e6) return trim(n / 1e6) + 'm'
@@ -77,7 +64,6 @@ export function formatTotal(n) {
   return String(n)
 }
 
-/** Last-30d npm download count for exactly one package, or null when npm has no data. */
 async function packageDownloads(pkg) {
   const data = await fetchJson('https://api.npmjs.org/downloads/point/last-month/' + encodeURIComponent(pkg))
   return data && Number.isFinite(data.downloads) ? data.downloads : null
@@ -94,7 +80,7 @@ export function rangeWindows(today) {
   const end = Date.parse(today + 'T00:00:00Z')
   let start = Date.parse(FAMILY_EPOCH + 'T00:00:00Z')
   const windows = []
-  while (start < end) {
+  while (start <= end) {
     const stop = Math.min(start + (RANGE_WINDOW_DAYS - 1) * DAY, end)
     windows.push([new Date(start).toISOString().slice(0, 10), new Date(stop).toISOString().slice(0, 10)])
     start = stop + DAY
@@ -102,7 +88,6 @@ export function rangeWindows(today) {
   return windows
 }
 
-/** All-time download sum for one package on one registry, or null when the registry answers nothing usable for any window. */
 async function registryPackageTotal(host, pkg) {
   const enc = encodeURIComponent(pkg)
   let sum = null
@@ -114,7 +99,6 @@ async function registryPackageTotal(host, pkg) {
   return sum
 }
 
-/** All-time family sum on one registry; null only when no package answered. */
 async function registryFamilyTotal(host) {
   const sums = await Promise.all(FAMILY_PACKAGES.map((pkg) => registryPackageTotal(host, pkg)))
   let total = null
@@ -136,7 +120,9 @@ async function githubReleasesTotal(env) {
   const now = Date.now()
   if (now - githubCache.at < GITHUB_TTL_MS) return githubCache.total
   const token = env && typeof env.GITHUB_TOKEN === 'string' ? env.GITHUB_TOKEN : ''
-  const headers = token ? { authorization: 'Bearer ' + token } : undefined
+  const headers = token
+    ? { authorization: 'Bearer ' + token, 'user-agent': 'dsh-market-worker' }
+    : { 'user-agent': 'dsh-market-worker' }
   let sum = 0
   let ok = false
   for (let page = 1; page <= 10; page++) {
@@ -152,7 +138,6 @@ async function githubReleasesTotal(env) {
   return githubCache.total
 }
 
-/** All-time cumulative downloads across the family, all channels combined; null only when no channel answered. */
 async function totalDownloads(env) {
   const now = Date.now()
   if (now - totalCache.at < TTL_MS && totalCache.total !== null) return totalCache.total
@@ -169,7 +154,6 @@ async function totalDownloads(env) {
   return total
 }
 
-/** Compare two clean vX.Y.Z versions; returns positive when a > b. */
 function compareVersions(a, b) {
   const pa = String(a).replace(/^v/, '').split('.').map((s) => Number.parseInt(s, 10) || 0)
   const pb = String(b).replace(/^v/, '').split('.').map((s) => Number.parseInt(s, 10) || 0)
@@ -197,13 +181,7 @@ async function totals() {
   return cache
 }
 
-/** kind is 'downloads' | 'version' | 'total'; json is the worker's JSON responder. */
-/**
- * Batch last-30d npm downloads for every plugin in the served manifest.
- * The manifest-derived package list is the allowlist: no query parameter ever
- * drives an upstream lookup. Unpublishable or unlisted packages stay null,
- * and the whole batch cache-lines on the manifest generation.
- */
+/** Batch downloads for every package in the served manifest, which is the allowlist. */
 export async function handleNpmDownloads(env, json) {
   const read = async (path) => {
     const res = await env.ASSETS.fetch(new URL(path, 'https://dsh-market.com/'))

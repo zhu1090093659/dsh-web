@@ -1,19 +1,3 @@
-/**
- * The one fact the phone's task/team join stands on: a mirror card's team payload
- * crosses the bridge unchanged.
- *
- * `RemoteKit` (the iOS remote) keys a board card to its hub issue. Before this
- * suite the only identifier that reached the phone was the first prompt line
- * `buildMirrorDraft` writes; the provider's own payload
- * (`integrations['task-board-team']`, holding `issueId`, `issueNumber`,
- * `leaseExpiresAt`, `agentId` and `hubStatus`) was already in the ledger but no
- * one had shown it survives the trip. This suite drives the REAL board — its
- * ledger file, its Host service — and the REAL `board.snapshot` handler, so the
- * assertion is about the bytes a paired phone receives rather than about a double
- * of them.
- *
- * @module dsh-task-board-remote/tests/board-mirror-link
- */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,7 +12,6 @@ import { METHOD_BOARD_SNAPSHOT } from '../src/protocol.ts'
 
 const NOW = 1_793_321_200_000
 
-/** The card a claimed hub issue becomes, with the provider's own payload on it. */
 const payload = {
   issueId: 'issue_01j7b5w8m4f9q2e3r6t1y8u4ib',
   issueNumber: 11,
@@ -75,7 +58,6 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/** The real board over a ledger file that already holds the two cards. */
 function boardOver(cards: readonly Record<string, unknown>[]): { face: BoardFace; dispose: () => void } {
   const root = tempRoot()
   writeFileSync(join(root, 'ledger-v2.json'), JSON.stringify({
@@ -85,8 +67,7 @@ function boardOver(cards: readonly Record<string, unknown>[]): { face: BoardFace
     scheduler: {},
   }), 'utf8')
   const ledger = new HostTaskLedger(root, () => NOW)
-  // The runner is the one collaborator a read-only suite never reaches, so it is
-  // the narrowest stand-in; the ledger and the service under test are the real ones.
+  // Only the unreachable runner is replaced; the ledger and host service stay real.
   const gateway = { invoke: async () => ({}) } as unknown as ConstructorParameters<typeof TaskBoardHostService>[0]
   const service = new TaskBoardHostService(gateway, {
     ledger,
@@ -100,7 +81,6 @@ function boardOver(cards: readonly Record<string, unknown>[]): { face: BoardFace
   }
 }
 
-/** The answer one `board.snapshot` call carries, or undefined when it refused. */
 function snapshotOf(board: BoardFace): Record<string, unknown> {
   const methods = createBoardMethods({ board: () => board })
   const call = { connectionId: 'connection-1' } as unknown as BoardCall
@@ -129,8 +109,7 @@ describe('a mirror card reaches the phone with its provider payload', () => {
         agentId: payload.agentId,
         hubStatus: payload.hubStatus,
       })
-      // The first prompt line still travels, and is still the whole of what a
-      // client written before the payload could read.
+      // Older clients still identify the mirror through this prompt line.
       expect(String(mirror?.prompt)).toContain(`Team issue ${payload.issueId} (issue #11)`)
     } finally {
       dispose()

@@ -1,6 +1,6 @@
 {
   "name": "dsh-web",
-  "version": "0.4.23",
+  "version": "0.4.24",
   "private": true,
   "description": "DeepSeek Harness Web GUI 插件全家桶。皮肤、宠物与社区插件索引已拆分为独立仓库（dsh-skins / dsh-pet / dsh-community-plugins），本仓通过 npm 包内置它们。",
   "dsh": {
@@ -14,18 +14,18 @@
     "locale"
   ],
   "dependencies": {
-    "@linxin666/dsh-web-all": "^0.4.23"
+    "@linxin666/dsh-web-all": "^0.4.24"
   },
   "scripts": {
-    "build": "node scripts/host-sdk-link.mjs --check && pnpm -r build",
+    "build": "node scripts/host-sdk-link.mjs --check && node scripts/sync-shared.mjs && pnpm -r build",
     "deps:install": "node scripts/install-deps.mjs",
     "dev:watch": "node scripts/dev-watch.mjs",
     "host-sdk:check": "node scripts/host-sdk-link.mjs --check",
     "host-sdk:link": "node scripts/host-sdk-link.mjs",
-    "test": "node scripts/host-sdk-link.mjs --check && pnpm -r test",
+    "test": "node scripts/host-sdk-link.mjs --check && node scripts/sync-shared.mjs && pnpm -r test",
     "test:standards": "node scripts/test-standards.mjs --check",
     "test:standards:write": "node scripts/test-standards.mjs --write-baseline",
-    "typecheck": "node scripts/host-sdk-link.mjs --check && pnpm -r typecheck",
+    "typecheck": "node scripts/host-sdk-link.mjs --check && node scripts/sync-shared.mjs && pnpm -r typecheck",
     "aggregate:check": "node scripts/aggregate.mjs --check",
     "runtime-deps:check": "node scripts/runtime-deps-check.mjs",
     "libs:check": "node scripts/lib-artifact-check.mjs",

@@ -1,9 +1,3 @@
-/**
- * Route-family tests: the loopback fence on both the status route and the
- * socket upgrade, the first-frame protocol gate, and the rule that a malformed
- * frame after the handshake costs an error event rather than the stream.
- */
-
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket } from 'ws'
@@ -24,16 +18,12 @@ import type { BrowserViewBackend, BrowserViewSink } from '../../src/host/service
 import { waitForSignal, waitUntil } from '../helpers/wait.ts'
 
 /**
- * Read the admission policy a route declares. The SDK cohort this package
- * compiles against does not type the field; hosts that enforce it do read it.
- * @param route - one registered route or upgrade.
- * @returns the declared policy, or undefined when the route declares none.
+ * The compiled SDK does not type route admission, but enforcing Hosts read it.
  */
 function authOf(route: object): unknown {
   return (route as { readonly auth?: unknown }).auth
 }
 
-/** A backend that records what reached it and answers like the real one. */
 class StubBackend implements BrowserViewBackend {
   readonly sinks: BrowserViewSink[] = []
   readonly commands: BrowserViewCommand[] = []
@@ -53,19 +43,16 @@ class StubBackend implements BrowserViewBackend {
     this.commands.push(command)
   }
 
-  /** Events a sink received, for assertions that do not go through a socket. */
   sentTo(index: number): BrowserViewEvent[] {
     void index
     return this.events
   }
 
-  /** Swallow events in the pure-gate tests where nothing listens on a socket. */
   record(event: BrowserViewEvent): void {
     this.events.push(event)
   }
 }
 
-/** A sink that only records, for the pure gate tests. */
 function recordingSink(): { events: BrowserViewEvent[]; sink: BrowserViewSink } {
   const events: BrowserViewEvent[] = []
   return {
@@ -278,8 +265,7 @@ describe('loopback fence over a real server', () => {
       socket.on('error', (error: Error) => reject(error))
     })
     socket.send(JSON.stringify({ v: 9, kind: 'attach' }))
-    // Waiting on the close event, bounded: a socket that never closes fails
-    // with a named error instead of a fixed sleep standing in for the wait.
+    // Wait for close with a named timeout instead of a fixed sleep.
     const code = await waitForSignal<number>('the host to close the upgrade', (settle) => {
       socket.on('close', (closeCode: number) => settle(closeCode))
     })
@@ -301,8 +287,6 @@ describe('loopback fence over a real server', () => {
     socket.send(JSON.stringify({ v: 1, kind: 'request-frame' }))
     await waitUntil('the backend to receive the request-frame command', () => backend.commands.some(command => command.kind === 'request-frame'))
     socket.send(JSON.stringify({ v: 1, kind: 'nonsense' }))
-    // Resolving on the error event rather than after a pause: the collected
-    // list is handed over the moment the gate answers the unknown command.
     const errors = await waitForSignal<BrowserViewEvent[]>('the gate to answer the unknown command', (settle) => {
       const collected: BrowserViewEvent[] = []
       socket.on('message', (data: WebSocket.RawData) => {
@@ -312,7 +296,6 @@ describe('loopback fence over a real server', () => {
       })
     })
     socket.terminate()
-    // The unknown command never reaches the backend: the gate answers it first.
     expect(backend.commands.slice(-2).map(command => command.kind)).toEqual(['attach', 'request-frame'])
     expect(errors.at(-1)).toMatchObject({ kind: 'error', code: 'invalid-command' })
   })

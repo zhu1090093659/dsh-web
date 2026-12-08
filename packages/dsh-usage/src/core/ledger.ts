@@ -1,13 +1,8 @@
-/**
- * The usage ledger: a pure fold from session usage facts into a per-day,
- * per-provider, per-model totals document, plus its JSON serialization.
- * Host-side state lives only in the document; the service owns persistence.
- * @module @linxin666/dsh-usage/core/ledger
- */
+
 
 import { addTotals, emptyTotals, type UsageLedgerDocument, type UsageProviderSummary, type UsageTokenTotals } from './types.ts'
 
-/** Local-date key (`YYYY-MM-DD`) for an epoch ms timestamp. */
+
 export function localDateKey(ms: number): string {
   const date = new Date(ms)
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -15,39 +10,24 @@ export function localDateKey(ms: number): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-/**
- * Whether `key` is a real local-date key (`YYYY-MM-DD`). The shape check is
- * round-tripped: an impossible date (9999-99-99) parses to NaN and a rollover
- * (2026-02-30) lands on another day, so both would otherwise fold into a bogus,
- * never-pruned bucket. Shared by the persisted-document reader and the day
- * route's query gate.
- */
+
 export function isLedgerDateKey(key: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false
   const atMs = new Date(key + 'T12:00:00').getTime()
   return Number.isFinite(atMs) && localDateKey(atMs) === key
 }
 
-/** An empty ledger document. */
+
 export function createLedgerDocument(): UsageLedgerDocument {
   return { version: 1, days: {} }
 }
 
-/**
- * Bucket keys come from untrusted directions (persisted JSON, provider and
- * model ids out of session events), so they must never collide with
- * `Object.prototype` plumbing: assigning `day['__proto__']` or reading
- * `day['constructor']` would pollute every object in the host process.
- */
+
 function isSafeBucketKey(key: string): boolean {
   return key !== '__proto__' && key !== 'constructor' && key !== 'prototype'
 }
 
-/**
- * Fold one usage report into the ledger in place. `provider` is the route key
- * and `model` the provider-owned model id the step ran under. Reports keyed
- * by prototype-plumbing names are dropped.
- */
+
 export function foldUsage(
   doc: UsageLedgerDocument,
   atMs: number,
@@ -67,20 +47,15 @@ export function foldUsage(
   doc.days[dayKey] = day
 }
 
-/** Total tokens of a bucket (billed input + output; reasoning is inside output). */
+
 export function totalTokens(totals: Readonly<UsageTokenTotals>): number {
   return totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens
 }
 
-/** How many model rows one summarized provider keeps. */
+
 export const SUMMARY_MODEL_CAP = 12
 
-/**
- * Aggregate whole per-day maps (each `provider -> model -> totals`) into the
- * per-provider/per-model summary the overview serves for one day or a range:
- * disjoint bucket sums per provider, per-model rows heaviest first, and the
- * grand total. Pure: reads its inputs, allocates fresh buckets.
- */
+
 export function summarizeDays(days: ReadonlyArray<Record<string, Record<string, UsageTokenTotals>>>): {
   totals: UsageTokenTotals
   providers: UsageProviderSummary[]
@@ -116,15 +91,12 @@ export function summarizeDays(days: ReadonlyArray<Record<string, Record<string, 
   return { totals, providers }
 }
 
-/** All local-date keys in the ledger, ascending. */
+
 export function ledgerDayKeys(doc: Readonly<UsageLedgerDocument>): string[] {
   return Object.keys(doc.days).sort()
 }
 
-/**
- * Drop every day older than `retainDays` local days before `todayKey`, in
- * place. Returns the number of pruned days.
- */
+
 export function pruneLedger(doc: UsageLedgerDocument, todayKey: string, retainDays: number): number {
   const cutoff = new Date(todayKey + 'T00:00:00')
   cutoff.setDate(cutoff.getDate() - retainDays)
@@ -154,11 +126,7 @@ function reviveTotals(value: unknown): UsageTokenTotals | undefined {
   }
 }
 
-/**
- * Parse a ledger document from untrusted JSON: unknown shapes resolve to an
- * empty document, malformed entries are dropped, numbers are coerced to
- * finite values. Never throws.
- */
+
 export function deserializeLedger(value: unknown): UsageLedgerDocument {
   const doc = createLedgerDocument()
   if (typeof value !== 'object' || value === null) return doc

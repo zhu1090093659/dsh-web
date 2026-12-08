@@ -9,17 +9,14 @@ import { PROMPT_ATTACHMENT_MAX_BYTES } from '../src/core/connection.ts'
 import { SessionPermissions, type PermissionFaces, type PresetOptionFace } from '../src/core/session-permissions.ts'
 import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness } from './support/harness.ts'
 
-/** One durable session event as DSH writes it. */
 function record(type: string, seq: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time: 100 + seq, data } }
 }
 
-/** One assistant-stream chunk frame. */
 function chunk(index: number, body: unknown): unknown {
   return { type: 'assistant-stream', frame: { type: 'chunk', attemptId: 'a-1', revision: 1, index, time: 10 + index, chunk: body } }
 }
 
-/** Subscribe one connection to `s-1` through a stream the test drives. */
 async function subscribe(harness: ConnectionHarness, id: number): Promise<ControllableStream> {
   const follow = new ControllableStream()
   harness.gateway.follow = call => follow.attach(call.signal).iterable()
@@ -29,7 +26,6 @@ async function subscribe(harness: ConnectionHarness, id: number): Promise<Contro
   return follow
 }
 
-/** @returns every `session.delta` payload this connection published, in order. */
 function deltasOf(harness: ConnectionHarness): Record<string, unknown>[] {
   return harness.transport
     .ofType('ev')
@@ -37,39 +33,30 @@ function deltasOf(harness: ConnectionHarness): Record<string, unknown>[] {
     .map(frame => frame.p as Record<string, unknown>)
 }
 
-/** The preset table the permission doubles serve unless a test says otherwise. */
 const PRESET_TABLE: readonly PresetOptionFace[] = [
   { value: 'workspace-write', name: 'Workspace Write' },
   { value: 'danger-full-access', name: 'Full access', description: 'no confirmation steps' },
   { value: 'custom', name: 'Custom' },
 ]
 
-/** One knob double: the session's own override plus the deployment default. */
 interface KnobSpec {
   readonly override?: string
   readonly fallback?: string
 }
 
-/** What a permission double is built with. */
 interface PermissionDoubleSpec {
-  /** The preset the service reports as current; a test may switch it through `set`. */
   readonly preset?: string
-  /** Ids the session store reports as live; defaults to `s-1`. */
   readonly live?: readonly string[]
   readonly sandbox?: KnobSpec
   readonly approval?: KnobSpec
 }
 
-/** The faces one {@link SessionPermissions} is built from, plus the switch log. */
 interface PermissionDouble {
   readonly faces: PermissionFaces
-  /** Every `set` call the service received, in order. */
   readonly switched: { readonly session: unknown; readonly id: string }[]
-  /** The preset the double currently reports. */
   readonly state: { preset: string }
 }
 
-/** Build the permission services a host would mount, over one fixed table. */
 function permissionDouble(spec: PermissionDoubleSpec = {}): PermissionDouble {
   const live = spec.live ?? ['s-1']
   const state = { preset: spec.preset ?? 'workspace-write' }
@@ -105,7 +92,6 @@ function permissionDouble(spec: PermissionDoubleSpec = {}): PermissionDouble {
   return { faces, switched, state }
 }
 
-/** One connection over a permission double. */
 function connectionWith(double: PermissionDouble, paired = true): ConnectionHarness {
   return makeConnection({ paired, permissions: new SessionPermissions(() => double.faces, () => {}) })
 }
@@ -310,7 +296,6 @@ describe('protocol v1 composer parity: prompt attachments', () => {
       ],
     }))
     // Then the refusal names that attachment and its exact size, and the host
-    // was neither prompted nor even subscribed to: no partial send exists
     const answer = answerOf(harness, 31)
     expect(answer.e?.code).toBe('invalid-args')
     expect(answer.e?.msg).toContain('huge.png')
@@ -379,7 +364,6 @@ describe('protocol v1 composer parity: permissions', () => {
     // When the user asks for the modes
     await harness.connection.handleText(requestFrame(50, 'session.permissions', { sessionId: 's-1' }))
     // Then current is that preset with its label, and the switchable options never
-    // include the derived custom value
     expect(answerOf(harness, 50).r).toEqual({
       current: { id: 'danger-full-access', name: 'Full access' },
       options: [
@@ -392,7 +376,6 @@ describe('protocol v1 composer parity: permissions', () => {
 
   it('user reads a custom permission and the answer carries both real knob values', async () => {
     // Given a session whose knobs match no preset, with overrides that differ
-    // from both deployment defaults
     const double = permissionDouble({
       preset: 'custom',
       sandbox: { override: 'read-only', fallback: 'workspace-write' },
@@ -481,7 +464,6 @@ describe('protocol v1 composer parity: permissions', () => {
 })
 
 describe('protocol v1 composer parity: models', () => {
-  /** One catalog answer, with a default the session may not be using. */
   const CATALOG = {
     default: { provider: 'p-1', model: 'default-model' },
     routableProviders: ['p-1'],
@@ -574,7 +556,6 @@ describe('protocol v1 composer parity: models', () => {
 })
 
 describe('protocol v1 composer parity: model efforts', () => {
-  /** One catalog whose models publish their own efforts, beside a default nobody has chosen. */
   const EFFORT_CATALOG = {
     default: { provider: 'p-1', model: 'default-model' },
     routableProviders: ['p-1'],
@@ -589,7 +570,6 @@ describe('protocol v1 composer parity: model efforts', () => {
     failures: [],
   }
 
-  /** One session on the catalog default, so the fold is a fact each test can name. */
   const ON_DEFAULT = { asOfSeq: 9, values: { modelSelection: { lastUsed: null, next: { provider: 'p-1', model: 'default-model' } } } }
 
   let directory: string
@@ -604,7 +584,6 @@ describe('protocol v1 composer parity: model efforts', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
-  /** One connection over the catalog above, sharing the given preference table. */
   function connectionOver(table: ModelEffortPreferences, onDefault = true): ConnectionHarness {
     const harness = makeConnection({ paired: true, modelEfforts: table })
     harness.gateway.handler = async call => {
@@ -680,7 +659,6 @@ describe('protocol v1 composer parity: model efforts', () => {
     expect(ids('deepseek-official', 'reasoner')).toEqual(['high'])
     expect(ids('p-1', 'other')).toEqual(['off', 'high'])
 
-    // And backend validation in session.setEffort still honours the raw catalog's off effort
     await harness.connection.handleText(requestFrame(702, 'session.setEffort', {
       sessionId: 's-1',
       provider: 'deepseek-official',
@@ -713,7 +691,6 @@ describe('protocol v1 composer parity: model efforts', () => {
       version: 1,
       efforts: [{ provider: 'p-1', model: 'next-model', effort: 'high' }],
     })
-    // And the next read of the catalog publishes it, with the fold still the default
     await harness.connection.handleText(requestFrame(72, 'session.models', { sessionId: 's-1' }))
     const answer = answerOf(harness, 72).r as { current: unknown; groups: { models: Record<string, unknown>[] }[] }
     expect(answer.current).toEqual({ provider: 'p-1', model: 'default-model' })
@@ -753,9 +730,7 @@ describe('protocol v1 composer parity: model efforts', () => {
     expect(harness.gateway.lastArgs('session', 'selectModel')).toEqual({
       request: { sessionId: 's-1', provider: 'p-1', model: 'next-model', reasoningEffort: 'high' },
     })
-    // When the user switches to a model this host remembers nothing for
     await harness.connection.handleText(requestFrame(75, 'session.setModel', { sessionId: 's-1', provider: 'p-1', model: 'default-model' }))
-    // Then no effort key is invented
     expect(harness.gateway.lastArgs('session', 'selectModel')).toEqual({
       request: { sessionId: 's-1', provider: 'p-1', model: 'default-model' },
     })
@@ -766,9 +741,9 @@ describe('protocol v1 composer parity: model efforts', () => {
     const table = new ModelEffortPreferences({ file })
     const harness = connectionOver(table)
     // When the user names a model the catalog does not carry, then a level that model does not offer
+    // When the user names a model the catalog does not carry, then a level that model does not offer
     await harness.connection.handleText(requestFrame(76, 'session.setEffort', { sessionId: 's-1', provider: 'p-1', model: 'ghost-model', effort: 'high' }))
     await harness.connection.handleText(requestFrame(77, 'session.setEffort', { sessionId: 's-1', provider: 'p-1', model: 'default-model', effort: 'medium' }))
-    // Then both are argument refusals, nothing was selected, and no table exists
     expect(answerOf(harness, 76).e?.code).toBe('invalid-args')
     expect(answerOf(harness, 77).e?.code).toBe('invalid-args')
     expect(table.effortOf('p-1', 'ghost-model')).toBeUndefined()
@@ -867,7 +842,6 @@ describe('protocol v1 composer parity: model efforts', () => {
     const harness = makeConnection({ paired: true, modelEfforts: table })
     harness.gateway.handler = async call => {
       if (call.namespace === 'models' && call.method === 'catalog') {
-        // The user drags the slider for the very model this switch is deciding about
         await table.save('p-1', 'next-model', 'medium')
         return {
           ...EFFORT_CATALOG,
@@ -882,7 +856,6 @@ describe('protocol v1 composer parity: model efforts', () => {
     expect(table.effortOf('p-1', 'next-model')).toBe('medium')
     expect(JSON.parse(await readFile(file, 'utf8')).efforts).toEqual([{ provider: 'p-1', model: 'next-model', effort: 'medium' }])
     expect(logs.filter(line => line.includes('dropped p-1/next-model'))).toHaveLength(0)
-    // And this switch carried no level, because the one it read had gone stale
     expect(harness.gateway.lastArgs('session', 'selectModel')).toEqual({
       request: { sessionId: 's-1', provider: 'p-1', model: 'next-model' },
     })
@@ -936,13 +909,7 @@ describe('protocol v1 composer parity: method set', () => {
       'session.setEffort',
     ])
     expect(KNOWN_METHODS.has(METHOD_APPROVAL_RESOLVE)).toBe(true)
-    // The question channel, the job channel, the deep-history channel and the
-    // question list each added exactly one more method to the frozen set, the
-    // agent channel two, the usage channel two, the session-admin channel six, the
-    // usage stats channel one, the interactive-reply channel two (ui.event and
-    // ui.list), the effort preference one (session.setEffort), and the second
-    // meeting point one (relay.grant, which only a host configured with that
-    // meeting point serves); none renamed or removed one.
+    // Channels may append methods, but none may rename or remove an existing method.
     expect(KNOWN_METHODS.size).toBe(44)
   })
 })

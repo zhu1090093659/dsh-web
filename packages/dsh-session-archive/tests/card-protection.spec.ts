@@ -16,7 +16,6 @@ import { setRuntimeTranslate, t } from '../src/client/locales.ts'
 import type { SessionArchiveConfig } from '../src/core/config.ts'
 import type { ArchiveSessionRow, InventoryView } from '../src/core/types.ts'
 
-/** Ready config form; the panel binds subscribe/getSnapshot before subscribing. */
 class ReadyConfigForm implements ConfigForm<SessionArchiveConfig> {
   private readonly snapshot: ConfigFormSnapshot<SessionArchiveConfig>
 
@@ -87,7 +86,6 @@ function stubApi(): ArchiveApi {
   }
 }
 
-/** The same rows as an older host serves them: no host-protection field at all. */
 function withoutHostFacts(rows: readonly ArchiveSessionRow[]): ArchiveSessionRow[] {
   return rows.map((entry) => {
     const copy = { ...entry }
@@ -96,11 +94,6 @@ function withoutHostFacts(rows: readonly ArchiveSessionRow[]): ArchiveSessionRow
   })
 }
 
-/**
- * Render the card against the given rows.
- * @param currentSessionId - the session the browser half reports as being viewed.
- * @param rows - the inventory rows to serve for this mount.
- */
 async function mountCard(
   currentSessionId: string | undefined = 'session-current',
   rows: readonly ArchiveSessionRow[] = ROWS,
@@ -120,19 +113,16 @@ async function mountCard(
   return { container, controller }
 }
 
-/** The row element for one session id. */
 function rowOf(container: HTMLElement, id: string): HTMLElement {
   const match = [...container.querySelectorAll<HTMLElement>('[data-dsh-part="row"]')]
     .find((element) => element.textContent?.includes(id) === true)
   return match as HTMLElement
 }
 
-/** The per-row delete affordance. */
 function rowDeleteButton(container: HTMLElement, id: string): HTMLButtonElement {
   return rowOf(container, id).querySelector('button[class*="linkDanger"]') as HTMLButtonElement
 }
 
-/** The batch delete affordance in the selection bar. */
 function batchDeleteButton(container: HTMLElement): HTMLButtonElement {
   return [...container.querySelectorAll('button')]
     .find((button) => button.textContent === t('arch.batch.delete')) as HTMLButtonElement
@@ -167,7 +157,6 @@ describe('dsh-session-archive protected rows (issue #2022)', () => {
       expect(button.getAttribute('title')).toBe(t(`arch.reason.${reason}`))
     }
 
-    // And the ordinary row stays deletable, with no excuse attached
     const plain = rowDeleteButton(container, 'session-plain')
     expect(plain.disabled).toBe(false)
     expect(plain.getAttribute('title')).toBeNull()
@@ -184,7 +173,6 @@ describe('dsh-session-archive protected rows (issue #2022)', () => {
     // Then the batch affordance stays available, because the host would still delete one row
     expect(batchDeleteButton(container).getAttribute('title')).toBeNull()
 
-    // And the confirm dialog states exactly how many sessions the host will skip
     fireEvent.click(batchDeleteButton(container))
     await waitFor(() => expect(container.textContent).toContain(t('arch.confirm.skipped', { n: 1 })))
     expect(container.textContent).toContain(t('arch.confirm.total', { n: 1 }))
@@ -211,7 +199,6 @@ describe('dsh-session-archive protected rows (issue #2022)', () => {
     // Then the running row is still refused
     expect(rowDeleteButton(container, 'session-running').disabled).toBe(true)
     expect(rowDeleteButton(container, 'session-running').getAttribute('title')).toBe(t('arch.reason.running'))
-    // And the rows whose only protection would be a host fact degrade to deletable
     expect(rowDeleteButton(container, 'session-attached').disabled).toBe(false)
     expect(rowDeleteButton(container, 'session-inflight').disabled).toBe(false)
   })

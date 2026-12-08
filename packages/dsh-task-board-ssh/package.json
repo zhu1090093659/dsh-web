@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-client-ui-task-board-ssh",
   "description": "Task board provider that runs a pinned card as a headless agent session on a remote host reached through dsh-ssh, with a POSIX launcher that survives the local host going away.",
-  "version": "0.4.23",
+  "version": "0.4.24",
   "icon": "icon.svg",
   "type": "module",
   "engines": {
@@ -41,7 +41,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b tsconfig.build.json && tsdown",
+    "build": "tsgo -b tsconfig.build.json && tsdown",
     "bundle": "tsdown",
     "watch": "tsdown --watch",
     "typecheck": "tsgo --noEmit",

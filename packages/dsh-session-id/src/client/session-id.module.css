@@ -1,9 +1,8 @@
-/* Session-id seat + panel (design tokens only — no literal colors).
+/* Session-id seat and panel use design tokens only.
    The footer trigger is the 36px icon circle shared by row and rail; the
    panel is a centered modal (mask + card) following the remote-web-ui panel
    contract. */
 
-/* ── Sidebar foot trigger ── */
 
 .trigger {
   position: relative;
@@ -19,8 +18,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
-  /* Last in the shared footer-action seat: beside the update/remote stack in
-     both wide (row) and rail (stacked column) modes. */
+  /* Last in the shared footer-action seat, beside the update/remote stack. */
   order: 1;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
@@ -39,22 +37,13 @@
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2), 0 0 0 4px var(--dsw-alias-brand-primary);
 }
 
-/* ── Rail seat geometry (official-shell compatibility) ──
-
-   The shell renders `sidebar.footer.action` as a centered horizontal row.
-   With two occupied columns (this trigger + remote-web-ui's update/remote
-   stack) the row is 72px wide and overflows the 56px rail, clipping both
-   sides. When this trigger sits in the rail, stack the seat vertically so
-   every occupant keeps the 36px rail column the shell uses elsewhere. The
-   selectors carry no class names (they stay global under CSS Modules) and
-   match only the container that actually holds this trigger. */
+/* Rail seat geometry: stack occupants so the 56px rail keeps each 36px column. */
 [class*='footerActions']:has([data-dsh-plugin='session-id'][data-wide='rail']) {
   flex-direction: column;
   align-items: center;
   gap: 4px;
 }
 
-/* ── Centered modal panel ── */
 
 .overlay {
   position: fixed;
@@ -259,7 +248,7 @@
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2), 0 0 0 4px var(--dsw-alias-brand-primary);
 }
 
-/* Small inline icon sizing via height is unreliable; size the svg explicitly. */
+/* Size the inline svg explicitly; height alone is unreliable. */
 .icon {
   width: 16px;
   height: 16px;
@@ -270,7 +259,6 @@
   height: 12px;
 }
 
-/* ── Official Session Panel environment row ── */
 
 .envContent {
   display: inline-flex;

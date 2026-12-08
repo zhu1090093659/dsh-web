@@ -1,12 +1,9 @@
-/**
- * Cluster execution: run one command concurrently across selected hosts; the
- * caller must provide at least one non-empty aliases / environment / tags filter.
- */
+/** Cluster execution requires at least one non-empty target filter. */
 
 import type { ClusterResult } from '../protocol.ts'
 import { execCommand, type PoolEngine } from './connection-pool.ts'
 
-/** Target selector fields shared by cluster engine, routes, and agent tool. */
+
 export interface ClusterSelector {
   aliases?: string[]
   environment?: string
@@ -21,7 +18,7 @@ function normalizeStringList(values: unknown): string[] | undefined {
     .filter(value => value !== '')
 }
 
-/** Whether at least one trimmed non-empty cluster target filter is present. */
+
 export function hasClusterSelector(options: ClusterSelector): boolean {
   const aliases = normalizeStringList(options.aliases)
   if (aliases !== undefined && aliases.length > 0) return true
@@ -34,11 +31,11 @@ interface ClusterOptions extends ClusterSelector {
   command: string
   timeoutMs?: number
   maxWorkers?: number
-  /** Caller cancellation, forwarded to every host's command. */
+  /** Forward caller cancellation to every host command. */
   signal?: AbortSignal
 }
 
-/** Run one command against many hosts concurrently. */
+
 export async function cluster(engine: PoolEngine, options: ClusterOptions): Promise<ClusterResult[]> {
   const aliases = normalizeStringList(options.aliases)
   const environment = typeof options.environment === 'string' && options.environment.trim() !== ''
@@ -57,7 +54,6 @@ export async function cluster(engine: PoolEngine, options: ClusterOptions): Prom
     targets = targets.filter(entry => entry.environment === environment)
   }
   if (tags !== undefined && tags.length > 0) {
-    // ALL semantics (matches the ssh_cluster tool description).
     targets = targets.filter(entry => tags.every(tag => entry.tags.includes(tag)))
   }
   if (targets.length === 0) return []

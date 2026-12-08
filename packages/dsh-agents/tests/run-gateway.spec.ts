@@ -1,13 +1,3 @@
-/**
- * Two run seams' wire contracts: the `session.create` body, and the record the
- * command dispatcher answers a permission switch with.
- *
- * A squad that pins no workspace must reach the Host as a request that carries
- * no workspaceId key at all. An explicit `undefined` or an empty string would be
- * a statement about a workspace rather than the absence of a pin, and a body with
- * the key present is what makes a Host compose the session somewhere the user
- * never chose.
- */
 import { describe, expect, it } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createHostRunGateway, type CommandDispatcherFace, type TypertGatewayFace } from '../src/host/run-gateway.ts'
@@ -18,7 +8,6 @@ interface Recorded {
   args: Record<string, unknown>
 }
 
-/** A typert gateway that records every invocation and answers one session id. */
 function recordingGateway(): { calls: Recorded[]; face: TypertGatewayFace } {
   const calls: Recorded[] = []
   const face: TypertGatewayFace = {
@@ -54,7 +43,6 @@ describe('the session.create request a run sends', () => {
 })
 
 describe('the permission command a run applies', () => {
-  /** A dispatcher that answers one prepared settle record and records the line it ran. */
   function dispatcher(answer: { commandId: string; result: { kind: string; text?: string } } | undefined): {
     lines: string[]
     face: CommandDispatcherFace

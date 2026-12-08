@@ -1,10 +1,4 @@
-/**
- * Lever copy: zh-first dictionary with an English counterpart. The zh side is
- * the key-set source of truth; `packages/dsh-i18n` mirrors the keys into the
- * centralized ru dictionary and `pnpm i18n:check` enforces the parity.
- */
 
-/** Lever copy, key source of truth. */
 export const zh = {
   'lever.a11y': '梁神模式拨杆',
   'lever.name': '梁神模式',
@@ -52,7 +46,6 @@ export const zh = {
   'presentation.native': 'native',
 }
 
-/** English counterpart; the key set mirrors {@link zh} exactly. */
 export const en: Record<keyof typeof zh, string> = {
   'lever.a11y': 'LiangShen mode lever',
   'lever.name': 'LiangShen mode',
@@ -100,5 +93,4 @@ export const en: Record<keyof typeof zh, string> = {
   'presentation.native': 'native',
 }
 
-/** Every key in the locale catalog. */
 export type LiangShenKey = keyof typeof zh

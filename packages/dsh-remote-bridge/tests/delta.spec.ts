@@ -3,20 +3,16 @@ import { ROSTER_DELTA_MAX_ROWS } from '../src/core/delta.ts'
 import { SessionMeta } from '../src/core/session-meta.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
-/** The capability a client declares to be answered increments (protocol v1 §15). */
 const DECLARES_DELTA = 'delta.v1'
 
-/** One row of the gateway's roster answer, as the host writes it. */
 function summary(sessionId: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return { sessionId, updatedAt: 5, running: false, blank: false, agentAvailable: true, ...extra }
 }
 
-/** The gateway's answer for one roster of ids. */
 function roster(ids: readonly string[], extra: (id: string) => Record<string, unknown> = () => ({})): { items: Record<string, unknown>[] } {
   return { items: ids.map(id => summary(id, extra(id))) }
 }
 
-/** One roster answer, as the wire carried it. */
 interface RosterAnswer {
   readonly mode: string
   readonly token: string
@@ -25,7 +21,6 @@ interface RosterAnswer {
   readonly removed?: readonly string[]
 }
 
-/** A paired connection over a roster whose archive set a test rewrites between listings. */
 async function archiveConnection(): Promise<{ readonly harness: ConnectionHarness; readonly set: (ids: readonly string[]) => void }> {
   let archived: readonly string[] = []
   const meta = new SessionMeta(() => ({ archive: { archivedSessionIds: archived } }), () => 1_792_000_000_000, () => {})
@@ -34,21 +29,18 @@ async function archiveConnection(): Promise<{ readonly harness: ConnectionHarnes
   return { harness, set: ids => { archived = ids } }
 }
 
-/** A paired connection that declared `delta.v1`, so its answers may be increments. */
 async function deltaConnection(): Promise<ConnectionHarness> {
   const harness = makeConnection({ paired: true })
   await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: [DECLARES_DELTA] }))
   return harness
 }
 
-/** Ask one connection for the roster, listing what the gateway answers last. */
 async function list(harness: ConnectionHarness, id: number, items: readonly string[], since?: string): Promise<RosterAnswer> {
   harness.gateway.handler = async () => roster(items)
   await harness.connection.handleText(requestFrame(id, 'session.list', since === undefined ? {} : { since }))
   return answerOf(harness, id).r as RosterAnswer
 }
 
-/** @returns the ids one answer names as changed, or as the whole set. */
 function idsOf(answer: RosterAnswer): string[] {
   const rows = answer.mode === 'reset' ? answer.sessions ?? [] : answer.changed ?? []
   return rows.map(row => row.id)
@@ -64,7 +56,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     expect(answer.mode).toBe('reset')
     expect(idsOf(answer)).toEqual(['s-1', 's-2'])
     expect(answer.token).not.toBe('')
-    // And the token is opaque: it names a boot, a window secret and a revision
     expect(answer.token).toMatch(/^d1\.[0-9a-f]{16}\.[0-9a-f]{16}\.\d+$/)
   })
 
@@ -78,7 +69,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     expect(second.mode).toBe('delta')
     expect(second.changed).toEqual([])
     expect(second.removed).toEqual([])
-    // And the token advanced, so the next answer can be diffed against this one
     expect(second.token).not.toBe(first.token)
   })
 
@@ -92,7 +82,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     })
     await harness.connection.handleText(requestFrame(3, 'session.list', { since: first.token }))
     // Then exactly that row is the increment: the comparison is of the row, not
-    // of a field the host happens to call a change signal
     const answer = answerOf(harness, 3).r as RosterAnswer
     expect(answer.mode).toBe('delta')
     expect(idsOf(answer)).toEqual(['s-2'])
@@ -121,7 +110,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     set(['s-2'])
     const second = await list(harness, 3, ['s-1', 's-2', 's-3'], first.token)
     // Then the increment names that id as a removal: the row is neither sent nor
-    // silently forgotten, which is what a client holding it needs to let it go
     expect(second.mode).toBe('delta')
     expect(second.removed).toEqual(['s-2'])
     expect(second.changed).toEqual([])
@@ -154,7 +142,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     expect(answer.mode).toBe('reset')
     expect(idsOf(answer)).toEqual(['s-1'])
     expect(answer.token).not.toBe(issued.token)
-    // And the first connection's own token still works, so nothing was reset
     const again = await list(first, 3, ['s-1'], issued.token)
     expect(again.mode).toBe('delta')
   })
@@ -184,7 +171,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     expect(first.mode).toBe('reset')
     expect(idsOf(first)).toHaveLength(ROSTER_DELTA_MAX_ROWS + 1)
     expect(first.token).toBe('')
-    // And a second call cannot be an increment either
     const second = await list(harness, 3, ids, first.token)
     expect(second.mode).toBe('reset')
     expect(second.token).toBe('')
@@ -204,9 +190,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     // Then the answer is still an increment carrying those six rows
     expect(boundary.mode).toBe('delta')
     expect(boundary.changed).toHaveLength(6)
-    // When seven of ten change against a base of ten, the answer flips to a
-    // reset: past that share, the delta carries most of the body already
-    // Then the whole roster is the answer
     const other = await deltaConnection()
     const base = await list(other, 2, ids)
     other.gateway.handler = async () => ({
@@ -225,7 +208,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     const first = await list(harness, 2, ['s-1'])
     const second = await list(harness, 3, ['s-1'], first.token)
     // Then both answers are resets carrying nothing to continue from: the keys
-    // are additive, and no state is retained for a client that cannot use it
     expect(first.mode).toBe('reset')
     expect(first.token).toBe('')
     expect(second.mode).toBe('reset')
@@ -239,7 +221,6 @@ describe('session.list byte-level increments over protocol v1', () => {
     // When the connection is torn down
     harness.connection.dispose()
     // Then the token it was given names nothing: a fresh connection is answered
-    // a reset, and this one answers nothing at all afterwards
     const fresh = await deltaConnection()
     const answer = await list(fresh, 2, ['s-1'], first.token)
     expect(answer.mode).toBe('reset')

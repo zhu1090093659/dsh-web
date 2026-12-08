@@ -1,26 +1,13 @@
-/**
- * Session island activity source for `dsh-task-board`.
- *
- * Reports ongoing task-board executions tied to a Session (either the Session
- * executing a card or the Session that initiated that card's execution) to the
- * official `sessionActivities` service and contributes a matching 16px glyph
- * to `conversation.session.panel.activity.icon`. Reads exclusively from the
- * live {@link BoardController} mirror so observing a Session costs zero extra
- * network traffic.
- */
 import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { BoardController } from '../core/controller.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import { t } from './locales.ts'
 
-/** Stable source id shared with the keyed `conversation.session.panel.activity.icon` entry. */
 export const TASK_BOARD_ACTIVITY_ID = 'dsh-task-board'
 
-/** Official `SessionActivityStatus` subset reported to `sessionActivities`. */
 export type TaskBoardActivityStatus = 'queued' | 'running' | 'stopping' | 'done' | 'failed' | 'inactive'
 
-/** One reported activity unit matching `@deepseek-ai/dsh-client-ui-session-panel`. */
 export interface TaskBoardSessionActivity {
   readonly id: string
   readonly status: TaskBoardActivityStatus
@@ -54,11 +41,6 @@ function sameActivities(
     && left.every((item, index) => item.id === right[index]?.id && item.status === right[index]?.status)
 }
 
-/**
- * Derive the ongoing task activities linked to one Session id.
- * A card counts when it has an unsettled execution (`endedAt === undefined`)
- * whose own `sessionId` or `initiatedBy` matches `sessionId`.
- */
 export function taskActivitiesForSession(
   tasks: readonly TaskRecord[],
   sessionId: string,
@@ -73,7 +55,6 @@ export function taskActivitiesForSession(
   return active.length === 0 ? EMPTY_ACTIVITIES : active
 }
 
-/** 16px task-board glyph rendered in the Session island header toggle. */
 export function TaskBoardActivityIcon(): ReactNode {
   return createElement(
     'svg',
@@ -93,10 +74,6 @@ export function TaskBoardActivityIcon(): ReactNode {
   )
 }
 
-/**
- * Register the optional `sessionActivities` source and matching island icon.
- * Returns a disposer releasing both when the board UI unmounts or disables.
- */
 export function registerTaskBoardSessionActivity(
   ctx: ClientContext,
   controller: Pick<BoardController, 'getSnapshot' | 'subscribe'>,

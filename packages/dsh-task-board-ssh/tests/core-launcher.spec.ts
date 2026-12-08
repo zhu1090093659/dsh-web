@@ -1,8 +1,3 @@
-/**
- * The remote launcher as text and as command construction: the script parses as
- * POSIX sh, installing it is idempotent, every verb's call is quoted, and the
- * one status line each verb prints is read back without throwing.
- */
 import { execFileSync } from 'node:child_process'
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -99,8 +94,6 @@ describe.skipIf(noPosixHost)('launcher script text', () => {
     execFileSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8' })
 
     // Then the launcher path is a real file holding the script, and the old
-    // target is untouched: a wrapper that opened the previous file keeps its
-    // bytes instead of reading a truncated script
     expect(lstatSync(scriptPath).isSymbolicLink()).toBe(false)
     expect(readFileSync(scriptPath, 'utf8')).toBe(LAUNCHER_SCRIPT)
     expect(readFileSync(marker, 'utf8')).toBe('not the launcher')

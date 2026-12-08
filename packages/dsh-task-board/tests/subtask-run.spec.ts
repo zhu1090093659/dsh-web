@@ -1,11 +1,3 @@
-/**
- * Run shape and settlement at the Host ledger boundary: one run request opens
- * one execution for the card it names (its subtasks are dispatched by that
- * card's own session, never by the Host), the lineage/depth/permission gates
- * hold, and a run group the Host opened before this behavior changed still
- * folds. A parent that settles hands its verdict to the subtasks nobody wrote
- * back.
- */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +21,6 @@ function tempRoot(): string {
   return root
 }
 
-/** Seed one root with two idle subtasks through the real create action. */
 function seedTree(ledger: HostTaskLedger): void {
   ledger.applyRequest('seed-root', { kind: 'create', id: 'root', input: { title: 'root', description: '', prompt: 'root' } })
   ledger.applyRequest('seed-a', { kind: 'create', id: 'a', input: { title: 'a', description: '', prompt: 'a', parentId: 'root' } })
@@ -44,25 +35,15 @@ function find(ledger: HostTaskLedger, id: string): TaskRecord | undefined {
   return ledger.state().tasks.find(task => task.id === id)
 }
 
-/** One persisted task row, for a document the Host reads but never wrote. */
 function rawTask(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { id, title: id, description: '', prompt: id, status: 'todo', createdAt: NOW, updatedAt: NOW, executions: [], ...overrides }
 }
 
-/**
- * One persisted execution row. It carries a session id by default: an open
- * execution without one is exactly what the restart recovery cancels at boot,
- * which only the recovery case wants.
- */
 function rawExecution(id: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { id, sessionId: 'session-' + id, startedAt: NOW, ...overrides }
 }
 
-/**
- * Write a ledger document by hand. Historical multi-member run groups cannot be
- * produced by the current run path any more, so the folding they still need is
- * exercised from a document the previous behavior left behind.
- */
+// The current run path cannot create legacy multi-member groups, so folding needs a hand-written ledger.
 function writeDocument(dir: string, tasks: readonly unknown[]): void {
   writeFileSync(join(dir, 'ledger-v2.json'), JSON.stringify({
     schemaVersion: TASK_BOARD_SCHEMA_VERSION,
@@ -83,7 +64,6 @@ describe('one run opens one execution', () => {
     const result = ledger.applyRequest('run-1', { kind: 'run', taskId: 'root' })
 
     // Then only the parent is opened, under a run group no other card joins: the
-    // ledger holds exactly one execution, the parent's, and it is in that group
     const runs = result.runs ?? []
     expect(runs.map(run => run.task.id)).toEqual(['root'])
     expect(ledger.state().tasks.flatMap(task => task.executions.map(entry => [task.id, entry.runGroupId])))
@@ -102,7 +82,6 @@ describe('one run opens one execution', () => {
     const result = ledger.applyRequest('run-a', { kind: 'run', taskId: 'a' })
 
     // Then the subtask is the root of its own run, alone in its run group, and
-    // the parent card is untouched: the ledger's only execution is this card's
     const runs = result.runs ?? []
     expect(runs.map(run => run.task.id)).toEqual(['a'])
     expect(ledger.state().tasks.flatMap(task => task.executions.map(entry => [task.id, entry.runGroupId])))
@@ -125,7 +104,6 @@ describe('one run opens one execution', () => {
     ledger.settle('root', rootExecution, 'succeeded')
 
     // Then the parent is done at once, and its subtasks never got a session of
-    // their own: they carry the inherited conclusion instead
     expect(find(ledger, 'root')?.status).toBe('done')
     for (const id of ['a', 'b']) {
       expect(find(ledger, id)?.executions).toHaveLength(1)
@@ -144,7 +122,6 @@ describe('one run opens one execution', () => {
     const result = ledger.applyRequest('run-root', { kind: 'run', taskId: 'root' })
 
     // Then the parent's run is the parent alone and the running subtask keeps
-    // its one execution
     expect((result.runs ?? []).map(run => run.task.id)).toEqual(['root'])
     expect(find(ledger, 'a')?.executions).toHaveLength(1)
     expect(find(ledger, 'a')?.status).toBe('running')
@@ -202,11 +179,11 @@ describe('lineage gates at the Host boundary', () => {
     ledger.applyRequest('create-free', { kind: 'create', id: 'free', input: { title: 'free', description: '', prompt: 'free' } })
 
     // When the user links the free task and then detaches it
+    // When the user links the free task and then detaches it
     const linked = ledger.applyRequest('link-1', { kind: 'set-parent', taskId: 'free', parentId: 'root' })
     expect(linked.state.tasks.find(task => task.id === 'free')?.parentId).toBe('root')
     const detached = ledger.applyRequest('link-2', { kind: 'set-parent', taskId: 'free', parentId: null })
 
-    // Then the link is gone again
     expect(detached.state.tasks.find(task => task.id === 'free')?.parentId).toBeUndefined()
   })
 
@@ -272,7 +249,6 @@ describe('the permission gate judges the card being run', () => {
     const runs = ledger.applyRequest('run-1', { kind: 'run', taskId: 'root' }).runs ?? []
 
     // Then the parent runs under its own binding, and the subtask pin is that
-    // card's gate only: running the subtask itself is still refused
     expect(runs.map(run => run.task.id)).toEqual(['root'])
     expect(find(ledger, 'child')?.executions).toHaveLength(0)
     expect(() => ledger.applyRequest('run-child', { kind: 'run', taskId: 'child' }))
@@ -281,7 +257,6 @@ describe('the permission gate judges the card being run', () => {
 
   it('operator running a subtask whose inherited binding is unconfirmed is refused by name', () => {
     // Given a parent pinned above the session default and not confirmed, and a
-    // subtask that inherits its binding
     const ledger = new HostTaskLedger(tempRoot(), () => NOW, { sessionDefaultPermission: 'read-only' })
     ledger.applyRequest('create-root', {
       kind: 'create', id: 'root', input: { title: 'root', description: '', prompt: 'root', permission: 'danger-full-access' },
@@ -292,7 +267,6 @@ describe('the permission gate judges the card being run', () => {
     // Then its inherited binding is refused through the subtask's own gate
     expect(() => ledger.applyRequest('run-child', { kind: 'run', taskId: 'child' }))
       .toThrow(/inherits an above-default permission/)
-    // ...while the parent names its own pin instead
     expect(() => ledger.applyRequest('run-root', { kind: 'run', taskId: 'root' }))
       .toThrow(/confirm the card's permission binding first/)
   })
@@ -301,7 +275,6 @@ describe('the permission gate judges the card being run', () => {
 describe('run groups the Host opened before the single-session shape', () => {
   it('operator sees a historical team run close on its Lead verdict when no member reports one', () => {
     // Given a stored team run whose Lead turn already settled while its members
-    // are still open
     const dir = tempRoot()
     writeDocument(dir, [
       rawTask('root', { teamRun: true, status: 'running', executions: [rawExecution('lead', { runGroupId: 'g-team' })] }),
@@ -328,7 +301,6 @@ describe('run groups the Host opened before the single-session shape', () => {
       rawTask('b', { parentId: 'root', status: 'running', executions: [rawExecution('b-run', { runGroupId: 'g-team' })] }),
     ])
 
-    // When the board is reopened
     const reopened = new HostTaskLedger(dir, () => NOW)
 
     // Then the decided run is folded instead of holding the running column
@@ -352,7 +324,6 @@ describe('run groups the Host opened before the single-session shape', () => {
     ledger.applyRequest('settle-1', { kind: 'settle', taskId: 'root' }, 'session-operator')
 
     // Then nothing is left running, the verdict is cancelled rather than
-    // succeeded, the manual reason is recorded, and the cards can run again
     const tasks = ledger.state().tasks
     expect(tasks.every(task => task.status !== 'running')).toBe(true)
     expect(find(ledger, 'root')?.status).toBe('todo')
@@ -370,7 +341,6 @@ describe('run groups the Host opened before the single-session shape', () => {
     const ledger = new HostTaskLedger(dir, () => NOW)
 
     // Then the interrupted start is cancelled back into the todo column rather
-    // than re-sent to the Host
     expect(find(ledger, 'root')?.status).toBe('todo')
     expect(find(ledger, 'root')?.executions.at(-1)?.result).toBe('cancelled')
     expect(find(ledger, 'root')?.executions.at(-1)?.error).toContain('host restarted')
@@ -390,7 +360,6 @@ describe('the verdict a parent leaves behind', () => {
     ledger.settle('root', rootExecution, 'succeeded')
 
     // Then every outstanding subtask carries a record that says the conclusion
-    // came from the parent run
     for (const id of ['a', 'b']) {
       const subtask = find(ledger, id)
       expect(subtask?.status).toBe('done')
@@ -400,10 +369,8 @@ describe('the verdict a parent leaves behind', () => {
       expect(subtask?.executions[0].error).toContain('结论继承自父卡')
     }
 
-    // When the board runs its settlement pass again
     ledger.finalizeReadyRuns()
 
-    // Then nothing was written a second time
     expect(find(ledger, 'a')?.executions).toHaveLength(1)
     expect(find(ledger, 'b')?.executions).toHaveLength(1)
   })
@@ -458,7 +425,6 @@ describe('the verdict a parent leaves behind', () => {
     ledger.settle('root', rootExecution, 'cancelled', 'stopped')
 
     // Then a cancelled run judged nothing about the subtasks: they keep their
-    // column and no record of their own
     expect(find(ledger, 'a')?.status).toBe('todo')
     expect(find(ledger, 'a')?.executions).toHaveLength(0)
     expect(find(ledger, 'b')?.executions).toHaveLength(0)
@@ -518,7 +484,6 @@ describe('the execution prompt shape', () => {
     })
 
     // Then the prompt says no extra session is opened, names every card with its
-    // column, and states the dispatch and write-back duties
     expect(composed).toContain('不会为它们额外开启会话')
     expect(composed).toContain('收集公开数据')
     expect(composed).toContain('任务 a')
@@ -570,7 +535,6 @@ describe('the execution prompt shape', () => {
     expect(scheduled).toContain('Asia/Shanghai')
     expect(scheduled).toContain('0 9 * * *')
     expect(scheduled).toContain('do it')
-    // A manual run carries no scheduling section at all.
     expect(promptText(root)).toBe('do it')
   })
 })

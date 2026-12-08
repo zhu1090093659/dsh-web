@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 /**
  * Snapshot the official shell's custom-property surface (--dsw-* tokens) into
  * satellites/dsh-skins/contracts/official-tokens-v1.json
@@ -33,7 +34,6 @@
  * release, for example). --check prints the pending diff and exits non-zero
  * instead of writing.
  */
-
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, relative, resolve } from 'node:path'
@@ -120,7 +120,6 @@ function collectFiles(target) {
   const files = []
   for (const entry of readdirSync(target).sort()) {
     const child = join(target, entry)
-    // Official packages are fully materialized; skipping symlinks keeps the
     // walk loop-free and deterministic.
     if (lstatSync(child).isSymbolicLink()) continue
     if (statSync(child).isDirectory()) files.push(...collectFiles(child))

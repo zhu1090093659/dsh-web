@@ -1,9 +1,3 @@
-/**
- * Controller use-case unit tests: the extracted create/update/delete/schedule
- * domain transitions in isolation (no store/exec/sessions faces), plus a
- * smoke check that BoardController routes through them with the same external
- * contract.
- */
 import { describe, expect, it } from 'vitest'
 import { BoardController, selectedTaskOf } from '../src/core/controller.ts'
 import { nextRunAtMs } from '../src/core/schedule.ts'
@@ -16,7 +10,6 @@ import { applyUpdateTask, canEditTaskContent, hasContentPatch } from '../src/cor
 
 const NOW = 1_700_000_000_000
 
-/** A ready-made ledger seed for transition tests. */
 function seed(n = 0): TaskRecord[] {
   return Array.from({ length: n }, (_, index) =>
     createTask({ title: `t${index}`, description: '', prompt: '' }, NOW, `id-${index}`))
@@ -191,7 +184,6 @@ describe('use-case: schedule', () => {
   })
 })
 
-/** Minimal sessions/exec faces for a controller smoke test. */
 class FakeSessions {
   opened: string | undefined = undefined
   openCalls: string[] = []

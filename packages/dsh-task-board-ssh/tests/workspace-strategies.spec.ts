@@ -1,16 +1,3 @@
-/**
- * The three workspace strategies driven for real.
- *
- * No git call is mocked: every fixture repository is a real repository in a
- * temporary directory, and the "remote host" is a `dshSsh` face that runs each
- * command through `sh -c` on this machine and copies files for a transfer. That
- * is enough to exercise what the strategies actually promise — the cache, the
- * per-run worktree, the branch, the bundle round trip, and the fact that the
- * local repository comes out of it untouched.
- *
- * The waits are none: `prepare` and `collect` settle when their commands
- * settle, so nothing here polls a timer.
- */
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -35,10 +22,11 @@ import { noPosixHost } from './support/posix-host.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'dsh-task-board-ssh-workspace-'))
 
-/** Host alias every fixture run addresses. */
 const HOST = 'workspace-fixture'
 
-/** Identity the fixture commits use, so no global git config decides anything. */
+/**
+ * Fixed identity prevents global git configuration from changing fixtures.
+ */
 const IDENTITY = [
   '-c',
   'user.name=workspace fixture',
@@ -52,21 +40,13 @@ afterAll(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
-/** One command the fake host ran. */
 interface RecordedCommand {
-  /** Alias the command addressed. */
   alias: string
-  /** Command line, as the strategy built it. */
   command: string
 }
 
 /**
- * A `dshSsh` face whose host is this machine.
- *
- * `exec` hands the command line to a real `sh`, which is what a remote host
- * does: a value the strategies failed to quote would split or execute here.
- * `upload` and `download` copy files, so a transfer has to name a path that
- * exists rather than merely return a byte count.
+ * Real sh execution catches quoting failures; file copies require existing transfer paths.
  */
 function localSsh(): DshSshService & { readonly log: RecordedCommand[] } {
   const log: RecordedCommand[] = []
@@ -100,28 +80,23 @@ function localSsh(): DshSshService & { readonly log: RecordedCommand[] } {
   }
 }
 
-/** Run one git command against a fixture repository and return its raw output. */
 function fixtureGit(repository: string, ...args: string[]): string {
-  // stderr is captured rather than forwarded: a fixture fetch narrates the refs
-  // it wrote, and that narration belongs in a failure message, not in the log.
+  // Capture fixture fetch narration for failure messages instead of forwarding it.
   return execFileSync('git', ['-C', repository, ...args], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 }
 
-/** Run one git command and keep its exit code, for "this must be absent" checks. */
 function fixtureGitCode(repository: string, ...args: string[]): number {
   return spawnSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).status ?? -1
 }
 
-/** Commit what is staged in one fixture repository, and return the new commit. */
 function fixtureCommit(repository: string, message: string): string {
   execFileSync('git', ['-C', repository, ...IDENTITY, 'commit', '-q', '-m', message], { encoding: 'utf8' })
   return fixtureGit(repository, 'rev-parse', 'HEAD').trim()
 }
 
-/** Create an empty work tree repository with a branch and a local identity. */
 function createRepository(path: string): string {
   execFileSync('git', ['init', '-q', '-b', 'main', path], { encoding: 'utf8' })
   for (const [key, value] of [['user.name', 'workspace fixture'], ['user.email', 'workspace@example.test']] as const) {
@@ -130,7 +105,6 @@ function createRepository(path: string): string {
   return path
 }
 
-/** Create a repository whose main branch carries one file. */
 function seedRepository(path: string, fileName = 'README.md', content = 'fixture\n'): string {
   const repository = createRepository(path)
   writeFileSync(join(repository, fileName), content)
@@ -139,13 +113,11 @@ function seedRepository(path: string, fileName = 'README.md', content = 'fixture
   return repository
 }
 
-/** Clone one fixture repository into the bare repository a url source points at. */
 function createBareRemote(source: string, path: string): string {
   execFileSync('git', ['clone', '-q', '--bare', source, path], { encoding: 'utf8' })
   return path
 }
 
-/** One run addressed at the fixture host. */
 function makeRun(options: {
   runId: string
   stateDir: string
@@ -165,23 +137,19 @@ function makeRun(options: {
   }
 }
 
-/** Every file under one directory, recursively, relative to it. */
 function listFiles(root: string): string[] {
   return existsSync(root) ? readdirSync(root, { recursive: true, encoding: 'utf8' }) : []
 }
 
-/** The one bare cache a fixture host holds for a source. */
 function onlyCacheDir(stateDir: string): string {
   const entries = readdirSync(join(stateDir, 'repos'))
   return join(stateDir, 'repos', entries[0] as string)
 }
 
-/** Local scratch directories one run left behind, named after it. */
 function scratchDirs(runId: string): string[] {
   return readdirSync(tmpdir()).filter(name => name.startsWith(`dsh-task-board-ssh-${runId}-`))
 }
 
-/** Wait for one promise and return what it rejected with. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   return await promise.then(() => undefined, (error: unknown) => error)
 }
@@ -200,10 +168,8 @@ describe.skipIf(noPosixHost)('in-place workspace', () => {
     // Then the pinned directory is the working directory, unchanged
     expect(prepared).toEqual({ cwd: pinned })
 
-    // When it is collected
     const collected = await strategy.collect(run)
 
-    // Then there is nothing to bring back: in-place work stays where it was made
     expect(collected).toEqual({})
   })
 
@@ -272,17 +238,14 @@ describe.skipIf(noPosixHost)('git workspace from a url', () => {
     expect(fixtureGit(prepared.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('dsh-task/run-url-1')
     expect(readFileSync(join(prepared.cwd, 'README.md'), 'utf8')).toBe('one\n')
 
-    // When the run commits there
     writeFileSync(join(prepared.cwd, 'result.txt'), 'from the run\n')
     fixtureGit(prepared.cwd, 'add', 'result.txt')
     const committed = fixtureCommit(prepared.cwd, 'run result')
 
-    // Then collect pushes the run branch to that repository
     await expect(strategy.collect(run)).resolves.toEqual({ branch: 'dsh-task/run-url-1' })
     expect(fixtureGit(origin, 'rev-parse', 'refs/heads/dsh-task/run-url-1').trim()).toBe(committed)
     expect(fixtureGit(origin, 'show', 'dsh-task/run-url-1:result.txt')).toBe('from the run\n')
 
-    // Then every command addressed the run's host alias
     expect(ssh.log.length).toBeGreaterThan(0)
     expect(ssh.log.every(entry => entry.alias === HOST)).toBe(true)
   })
@@ -309,14 +272,11 @@ describe.skipIf(noPosixHost)('git workspace from a url', () => {
     expect(fixtureGit(prepared.cwd, 'rev-parse', 'HEAD').trim()).toBe(committed)
     expect(fixtureGit(prepared.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('dsh-task/run-url-idem')
 
-    // When collect runs a second time
     const secondCollection = await strategy.collect(run)
 
-    // Then it reports what it reported the first time, and the branch still holds the commit
     expect(secondCollection).toEqual(firstCollection)
     expect(fixtureGit(origin, 'rev-parse', 'refs/heads/dsh-task/run-url-idem').trim()).toBe(committed)
 
-    // Then one cache serves the run and nothing temporary is left behind
     expect(readdirSync(join(stateDir, 'repos'))).toHaveLength(1)
     expect(listFiles(stateDir).filter(file => file.endsWith('.bundle'))).toEqual([])
     expect(scratchDirs('run-url-idem')).toEqual([])
@@ -386,13 +346,11 @@ describe.skipIf(noPosixHost)('git workspace from a url', () => {
     expect(fixtureGit(prepared.cwd, 'rev-parse', 'HEAD').trim()).toBe(base)
     expect(fixtureGit(prepared.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe(`dsh-task/${runId}`)
 
-    // When the run commits and is collected
     writeFileSync(join(prepared.cwd, 'result.txt'), 'quoted round trip\n')
     fixtureGit(prepared.cwd, 'add', 'result.txt')
     const committed = fixtureCommit(prepared.cwd, 'run result')
     await strategy.collect(run)
 
-    // Then the branch name survived both shells and the push
     expect(fixtureGit(origin, 'rev-parse', `refs/heads/dsh-task/${runId}`).trim()).toBe(committed)
     expect(fixtureGit(origin, 'show', `dsh-task/${runId}:result.txt`)).toBe('quoted round trip\n')
   })
@@ -444,17 +402,14 @@ describe.skipIf(noPosixHost)('git workspace from the local workspace', () => {
     expect(existsSync(join(prepared.cwd, 'notes.txt'))).toBe(false)
     expect(prepared.untrackedFiles).toBe(1)
 
-    // When the run commits on the host
     writeFileSync(join(prepared.cwd, 'app.txt'), 'first\ndirty\nresult\n')
     fixtureGit(prepared.cwd, 'add', 'app.txt')
     const committed = fixtureCommit(prepared.cwd, 'run result')
 
-    // Then collect fetches the result branch into the local repository
     await expect(strategy.collect(run)).resolves.toEqual({ branch: 'dsh-task/run-local-1' })
     expect(fixtureGit(repository, 'rev-parse', 'refs/heads/dsh-task/run-local-1').trim()).toBe(committed)
     expect(fixtureGit(repository, 'show', 'dsh-task/run-local-1:app.txt')).toBe('first\ndirty\nresult\n')
 
-    // Then the local working tree, index, branch and stash list are exactly what they were
     expect(fixtureGit(repository, 'status', '--porcelain')).toBe(before.status)
     expect(fixtureGit(repository, 'stash', 'list')).toBe(before.stash)
     expect(fixtureGit(repository, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(before.branch)
@@ -484,15 +439,12 @@ describe.skipIf(noPosixHost)('git workspace from the local workspace', () => {
     expect(again.untrackedFiles).toBe(0)
     expect(fixtureGit(prepared.cwd, 'rev-parse', 'HEAD').trim()).toBe(committed)
 
-    // When collect runs a second time
     const secondCollection = await strategy.collect(run)
 
-    // Then it reports the same branch, at the same commit, off the same base
     expect(secondCollection).toEqual(firstCollection)
     expect(fixtureGit(repository, 'rev-parse', 'refs/heads/dsh-task/run-local-idem').trim()).toBe(committed)
     expect(fixtureGit(onlyCacheDir(stateDir), 'rev-parse', baseRef).trim()).toBe(baseAfterFirstPrepare)
 
-    // Then no bundle survived on the host and no scratch directory on this machine
     expect(listFiles(stateDir).filter(file => file.endsWith('.bundle'))).toEqual([])
     expect(scratchDirs('run-local-idem')).toEqual([])
   })
@@ -537,21 +489,17 @@ describe.skipIf(noPosixHost)('git workspace from the local workspace', () => {
     expect(fixtureGit(prepA.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('dsh-task/run-conc-a')
     expect(fixtureGit(prepB.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('dsh-task/run-conc-b')
 
-    // When a follow-up run reuses runA's worktree after runA committed work
     writeFileSync(join(prepA.cwd, 'step1.txt'), 'from run A\n')
     fixtureGit(prepA.cwd, 'add', 'step1.txt')
     fixtureCommit(prepA.cwd, 'step 1')
     const followUp = makeRun({ runId: 'run-conc-a-2', stateDir, source: target.source, reuseWorktreeRunId: 'run-conc-a' })
     const prepFollow = await strategy.prepare(followUp)
 
-    // Then it lands in runA's existing worktree with step1.txt preserved
     expect(prepFollow.cwd).toBe(prepA.cwd)
     expect(readFileSync(join(prepFollow.cwd, 'step1.txt'), 'utf8')).toBe('from run A\n')
 
-    // When cleanup runs for runA
     await strategy.cleanup?.(runA)
 
-    // Then runA's worktree directory is removed
     expect(existsSync(prepA.cwd)).toBe(false)
   })
 
@@ -590,13 +538,11 @@ describe.skipIf(noPosixHost)('git workspace from the local workspace', () => {
     expect(prepared.cwd).toBe(join(stateDir, 'workspaces', runId))
     expect(readFileSync(join(prepared.cwd, 'app.txt'), 'utf8')).toBe('first\ndirty\n')
 
-    // When the run commits and is collected
     writeFileSync(join(prepared.cwd, 'app.txt'), 'first\ndirty\nquoted\n')
     fixtureGit(prepared.cwd, 'add', 'app.txt')
     const committed = fixtureCommit(prepared.cwd, 'run result')
     await strategy.collect(run)
 
-    // Then the branch reached the local repository under the same name
     expect(fixtureGit(repository, 'rev-parse', `refs/heads/dsh-task/${runId}`).trim()).toBe(committed)
   })
 
@@ -639,13 +585,11 @@ describe.skipIf(noPosixHost)('dash-leading card values', () => {
     expect(existsSync(marker)).toBe(true)
     rmSync(marker)
 
-    // When a card pins that address and its run is prepared
     const source = { kind: 'url', url: address } as const
     const strategy = createSshWorkspaceStrategy({ kind: 'git', source })
     const stateDir = join(scratch, 'injection-state')
     const failure = await rejection(strategy.prepare(makeRun({ runId: 'run-injection', stateDir, source })))
 
-    // Then git read it as a repository word, refused it as one, and ran nothing
     expect(failure).toBeInstanceOf(SshWorkspaceError)
     expect((failure as Error).message).toContain(address)
     expect(existsSync(marker)).toBe(false)
@@ -664,8 +608,6 @@ describe.skipIf(noPosixHost)('dash-leading card values', () => {
     const runId = 'run-publish-injection'
     const run = makeRun({ runId, stateDir, source })
 
-    // Given the cache an earlier prepare created, holding the run's branch one
-    // commit past its base: the run's work is in the cache, its fetch never ran
     await rejection(strategy.prepare(run))
     const cache = onlyCacheDir(stateDir)
     const seed = seedRepository(join(scratch, 'publish-injection-seed'))
@@ -683,11 +625,8 @@ describe.skipIf(noPosixHost)('dash-leading card values', () => {
     // Then git swallowed it as an option: the refspec became the repository instead
     expect(unguarded.stderr).not.toContain(address)
 
-    // When the run is collected
     const failure = await rejection(strategy.collect(run))
 
-    // Then it was the repository word: git refused it as a path, ran nothing,
-    // and the refspec stayed a value rather than becoming a repository
     const message = (failure as Error).message
     expect(failure).toBeInstanceOf(SshWorkspaceError)
     expect(message).toContain(`'${address}'`)
@@ -713,13 +652,11 @@ describe.skipIf(noPosixHost)('dash-leading card values', () => {
     expect(prepared).toEqual({ cwd: join(stateDir, 'workspaces', runId) })
     expect(fixtureGit(prepared.cwd, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe(`dsh-task/${runId}`)
 
-    // When the run commits and is collected
     writeFileSync(join(prepared.cwd, 'result.txt'), 'dash\n')
     fixtureGit(prepared.cwd, 'add', 'result.txt')
     const committed = fixtureCommit(prepared.cwd, 'run result')
     await strategy.collect(run)
 
-    // Then the branch reached the repository under that same name
     expect(fixtureGit(origin, 'rev-parse', `refs/heads/dsh-task/${runId}`).trim()).toBe(committed)
   })
 })

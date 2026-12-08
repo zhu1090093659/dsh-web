@@ -1,10 +1,4 @@
 // @vitest-environment jsdom
-/**
- * TunnelsTab tests: the extracted TUNNEL_POLL_MS constant, the pure diff
- * helper that makes a poll tick with no real change keep the previous state
- * reference, and a light render test proving the mount-time interval ticks
- * on that constant and is cleared on unmount.
- */
 
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'

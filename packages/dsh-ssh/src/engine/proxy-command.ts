@@ -1,31 +1,27 @@
 /**
- * OpenSSH-compatible ProxyCommand transport: run the command with the user's
- * shell and expose its stdio as a Duplex that ssh2 accepts as `sock`.
- *
- * The command comes verbatim from the user's own 0600 store file and runs with
- * the DSH host process's privileges — the same trust the `ssh(1)` client gives
- * the identical line in `~/.ssh/config`.
+ * Run the user's ProxyCommand with Host privileges and expose its stdio as the
+ * ssh2 transport, matching ssh(1)'s trust for the same configuration line.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
 import { Duplex } from 'node:stream'
 
-/** Token source for one host: the values %h / %p / %r / %n expand to. */
+
 export interface ProxyTarget {
   host: string
   port: number
   user: string
-  /** The name the user addresses this host by (OpenSSH's %n). */
+  /** Host alias used by OpenSSH's `%n` token. */
   alias: string
 }
 
-/** Captured stderr budget carried into the failure message (characters). */
+
 const MAX_STDERR = 4096
 
-/** How long a killed proxy command may linger before SIGKILL (ms). */
+
 const KILL_GRACE_MS = 2_000
 
-/** Expand the OpenSSH ProxyCommand tokens; unknown %X sequences stay verbatim. */
+/** Expand ProxyCommand tokens; unknown `%X` sequences remain verbatim. */
 export function expandProxyTokens(command: string, target: ProxyTarget): string {
   return command.replace(/%[hprn%]/g, token => {
     switch (token) {
@@ -38,19 +34,15 @@ export function expandProxyTokens(command: string, target: ProxyTarget): string 
   })
 }
 
-/** One spawn specification: the user's shell plus the platform quoting. */
+
 interface SpawnSpec {
   file: string
   args: string[]
-  /** cmd.exe needs the command quoted verbatim (Node's own shell recipe). */
+  /** cmd.exe requires the command as one verbatim argument, matching Node's shell recipe. */
   windowsVerbatimArguments?: boolean
 }
 
-/**
- * The shell OpenSSH itself would use on this platform: the user's shell with
- * `-c` on POSIX, cmd.exe on Windows (where the whole command must stay one
- * verbatim argument, exactly as Node's own `shell: true` does it).
- */
+/** Use the user's shell with `-c` on POSIX and cmd.exe with verbatim arguments on Windows. */
 function spawnSpec(command: string): SpawnSpec {
   if (process.platform === 'win32') {
     return {
@@ -62,21 +54,18 @@ function spawnSpec(command: string): SpawnSpec {
   return { file: process.env.SHELL ?? '/bin/sh', args: ['-c', command] }
 }
 
-/** One running proxy command: its transport plus the process behind it. */
+
 export interface ProxyCommandProcess {
-  /** The duplex transport handed to ssh2 as `sock`. */
+
   stream: Duplex
-  /** The spawned shell; killing the stream kills it (and its process group). */
+  /** Spawned shell; ending the transport kills it and, on POSIX, its process group. */
   child: ChildProcess
 }
 
 /**
- * Start one ProxyCommand and bridge its stdio into a Duplex.
- *
- * Failure modes are reported through the stream: a spawn error, or an exit
- * before the SSH handshake finished, destroys it with the exit status and the
- * tail of the command's stderr instead of letting ssh2 wait for its own
- * `readyTimeout`.
+ * Bridge the command's stdio into a Duplex. Destroy it with exit status and
+ * stderr tail on spawn failure or pre-handshake exit instead of waiting for
+ * ssh2's ready timeout.
  */
 export function startProxyCommand(rawCommand: string, target: ProxyTarget): ProxyCommandProcess {
   const command = expandProxyTokens(rawCommand, target)
@@ -85,8 +74,7 @@ export function startProxyCommand(rawCommand: string, target: ProxyTarget): Prox
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     ...(spec.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
-    // POSIX only: own process group, so a chained client
-    // (`ssh -W %h:%p bastion`) dies with the transport instead of leaking.
+    // A POSIX process group makes chained clients die with the transport instead of leaking.
     ...(process.platform === 'win32' ? {} : { detached: true }),
   })
 
@@ -190,9 +178,7 @@ export function startProxyCommand(rawCommand: string, target: ProxyTarget): Prox
     },
   })
 
-  // ssh2 attaches its own error handling once it owns the socket; this listener
-  // only guarantees an 'error' emitted before that never reaches the host
-  // process as an unhandled event.
+  // Keep a pre-ownership error listener so an early stream error cannot become unhandled.
   stream.on('error', () => { /* surfaced through the ssh2 client */ })
 
   let failed = false
@@ -202,11 +188,7 @@ export function startProxyCommand(rawCommand: string, target: ProxyTarget): Prox
     stream.destroy(error)
   }
 
-  // The transport only reports a clean EOF once BOTH the stdout pipe ended and
-  // the process exited successfully: a command that dies (bastion client down,
-  // typo, refused connection) must surface its own exit status and stderr
-  // instead of the generic "connection lost before handshake" ssh2 produces
-  // for a socket that simply closed.
+  // Report clean EOF only after stdout ends and the process exits successfully; otherwise surface its status and stderr.
   let stdoutEnded = false
   const finishIfClean = (): void => {
     if (exited && stdoutEnded && !failed && !stream.destroyed) stream.push(null)
@@ -224,8 +206,7 @@ export function startProxyCommand(rawCommand: string, target: ProxyTarget): Prox
   })
   let stdinErrorPending = false
   child.stdin?.on('error', (error: Error) => {
-    // A broken pipe (EPIPE) on stdin occurs naturally when the proxy command
-    // exits early or closes its standard input. Prevent unhandled EventEmitter errors.
+    // Early proxy exit can close stdin and emit EPIPE; keep it from becoming unhandled.
     if ((child.exitCode !== null && child.exitCode !== 0) || child.signalCode !== null) {
       fail(formatExitError(child.exitCode, child.signalCode, stderr))
       return

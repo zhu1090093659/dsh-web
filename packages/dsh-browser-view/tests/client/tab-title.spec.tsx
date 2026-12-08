@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The right-sidebar chip's contents: the plugin's own name before a page is
- * streamed, the streamed page's title once the body publishes one, and the
- * localized copy following a language switch in both cases.
- */
 import { afterEach, describe, expect, it } from 'vitest'
 import { BrowserViewTabTitle } from '../../src/client/tab-title.tsx'
 import { createLiveTitleStore } from '../../src/client/live-title.ts'
@@ -11,7 +6,6 @@ import { en, zh } from '../../src/client/locales.ts'
 import { actOn, render, type RenderedTree } from './render.tsx'
 import { translate } from './translate.ts'
 
-/** Mounted tree shared by one case. */
 let tree: RenderedTree | null = null
 
 afterEach(() => {
@@ -20,7 +14,6 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-/** Read the chip's visible text. */
 function chipText(container: HTMLElement): string {
   return container.querySelector('[data-dsh-part="tab-title"]')?.textContent ?? ''
 }

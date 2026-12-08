@@ -118,7 +118,6 @@ test('lockfile purity rejects family keys off the cohort version', () => {
 })
 
 // The workspace override ledger is the only way a family key may sit off the
-// floor, so these cases fix what an override excuses and what it cannot.
 const OVERRIDE_LOCK = [
   "lockfileVersion: '9.0'",
   'importers:',

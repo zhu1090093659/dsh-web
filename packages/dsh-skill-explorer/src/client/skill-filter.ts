@@ -1,37 +1,18 @@
-/**
- * Skill center list filtering (pure, browser half): the search box, the
- * workspace picker and the source / status / mark facets are axes over the
- * same grouped payload, so the matching rules live here and stay
- * unit-testable without a DOM.
- */
 
 import type { GroupPayload, SkillEntry } from './api.ts'
 
-/** A row characteristic the list can narrow to. */
 export type SkillMark = 'linked' | 'provider-file' | 'no-file'
 
-/** Enabled/disabled facet; 'all' keeps both. */
 export type SkillStatus = 'all' | 'enabled' | 'disabled'
 
-/** The list tab's filter state. */
 export interface SkillListFilter {
-  /** Selected workspace root, or 'all' for no workspace restriction. */
   workspace: string
-  /** Raw search text; trimmed and lowercased before matching. */
   query: string
-  /** Source group keys to include; empty or absent includes every group. */
   levels?: readonly string[]
-  /** Enabled/disabled facet; absent means both. */
   status?: SkillStatus
-  /** Marks to include (any of); empty or absent includes every row. */
   marks?: readonly SkillMark[]
 }
 
-/**
- * Match rank of one skill against a lowercased needle: 0 when the name hits,
- * 1 when only the description hits, undefined when neither does. An empty
- * needle matches everything at rank 0.
- */
 export function matchRank(skill: SkillEntry, needle: string): 0 | 1 | undefined {
   if (needle === '') return 0
   if (skill.name.toLowerCase().includes(needle)) return 0
@@ -55,47 +36,22 @@ export function marksOf(skill: SkillEntry): SkillMark[] {
   return marks
 }
 
-/**
- * Whether a skill survives the mark facet. An empty selection keeps every row;
- * a non-empty one keeps a row carrying ANY selected mark, the same union
- * semantics the source facet uses, so ticking two boxes widens the result
- * instead of emptying it.
- */
 function inMarks(skill: SkillEntry, marks: readonly SkillMark[] | undefined): boolean {
   if (marks === undefined || marks.length === 0) return true
   const carried = marksOf(skill)
   return marks.some(mark => carried.includes(mark))
 }
 
-/**
- * Whether a skill survives the enabled/disabled facet. This reads the model's
- * automatic-invocation state (the same value the row's switch shows), not the
- * user-invocable policy, so "disabled" means exactly what the switch reads.
- */
 function inStatus(skill: SkillEntry, status: SkillStatus | undefined): boolean {
   if (status === undefined || status === 'all') return true
   return status === 'enabled' ? skill.modelInvocable : !skill.modelInvocable
 }
 
-/**
- * Whether a skill survives the workspace axis. Skills without a workspace
- * root are global and stay visible in every selection; that is the pre-search
- * behavior and the search must not change it.
- */
 function inWorkspace(skill: SkillEntry, workspace: string): boolean {
   if (workspace === 'all') return true
   return skill.workspaceRoot === undefined || skill.workspaceRoot === workspace
 }
 
-/**
- * Apply every axis to a payload's groups: the source facet drops whole groups,
- * then the workspace, status, mark and query axes narrow each one (name hits
- * ranked before description hits, stable within a rank). Empty groups are
- * dropped so the caller renders only what has content.
- * @param groups - host payload groups in host order.
- * @param filter - workspace + query + optional source / status / mark facets.
- * @returns the visible groups; the input is never mutated.
- */
 export function selectGroups(groups: readonly GroupPayload[], filter: SkillListFilter): GroupPayload[] {
   const needle = filter.query.trim().toLowerCase()
   const levels = filter.levels ?? []
@@ -108,7 +64,6 @@ export function selectGroups(groups: readonly GroupPayload[], filter: SkillListF
           && inMarks(skill, filter.marks))
         .map(skill => ({ skill, rank: matchRank(skill, needle) }))
         .filter((row): row is { skill: SkillEntry; rank: 0 | 1 } => row.rank !== undefined)
-      // Array.prototype.sort is stable, so equal ranks keep the host's order.
       if (needle !== '') ranked.sort((left, right) => left.rank - right.rank)
       return { ...group, skills: ranked.map(row => row.skill) }
     })

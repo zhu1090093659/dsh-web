@@ -1,11 +1,3 @@
-/**
- * The AI issue analysis, end to end on the host half: the one-shot model call,
- * its defensive reply parsing and typed failures, and the service lifecycle
- * that stores the analysis on the card and regenerates the prompt with it.
- *
- * The model is an injected stand-in for the host's `llm` service (no module
- * patching): it streams the reply a case scripts, or a finish with an error.
- */
 import { describe, expect, it } from 'vitest'
 import type { LlmRuntime, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
@@ -33,7 +25,6 @@ const REPLY = JSON.stringify({
   notes: '',
 })
 
-/** A model service stand-in that streams one scripted reply and records what it was asked. */
 function fakeLlm(script: { reply?: string; failure?: string; hang?: boolean }): { llm: LlmRuntime; calls: Array<{ provider: string; model: string; text: string }> } {
   const calls: Array<{ provider: string; model: string; text: string }> = []
   const stream = (options: { provider: string; model: string; messages: Array<{ content: Array<{ text?: string }> }>; signal?: AbortSignal }): AsyncIterable<StreamChunk> => {
@@ -55,7 +46,6 @@ function fakeLlm(script: { reply?: string; failure?: string; hang?: boolean }): 
   return { llm: { stream } as unknown as LlmRuntime, calls }
 }
 
-/** Admit a stub provider and hand back the capability face the board gives it. */
 function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   let face: TaskBoardExtensionHost | undefined
   const stub: TaskBoardExtension = { id: 'github', apiVersion: 1, start: host => { face = host } }
@@ -64,7 +54,6 @@ function faceOf(board: FakeBoard): TaskBoardExtensionHost {
   return face
 }
 
-/** A synchronized board with one issue card, and the service over it. */
 async function syncedCard(analyzer: IssueAnalyzer | undefined, options: { defaultModel?: string; repository?: GitHubRepoConfig } = {}): Promise<{ board: FakeBoard; service: GitHubSyncService; backend: FakeGitHubBackend; card: () => TaskRecord }> {
   const board = new FakeBoard()
   const backend = new FakeGitHubBackend()
@@ -99,7 +88,6 @@ describe('GitHub issue analysis', () => {
     expect(analysis.goal).toBe('Make the picker follow the host capability.')
     expect(analysis.steps).toEqual(['Inspect pickDir', 'Return unavailable on browse hosts'])
     expect(analysis.notes).toBeUndefined()
-    // And the issue reached the model as delimited data it cannot close early
     expect(calls[0]).toMatchObject({ provider: 'deepseek', model: 'chat' })
     expect(calls[0]?.text.split('</issue>')).toHaveLength(2)
     expect(calls[0]?.text).toContain('</ issue>')
@@ -145,13 +133,11 @@ describe('GitHub issue analysis', () => {
 
     // Then the host default route was used
     expect(calls[0]).toMatchObject({ provider: 'deepseek', model: 'chat' })
-    // And the analysis is stored with its provenance, the pending marker gone
     const metadata = readTaskGitHubMetadata(card())
     expect(metadata?.analysis?.model).toBe('deepseek/chat')
     expect(metadata?.analysis?.goal).toBe('Make the picker follow the host capability.')
     expect(metadata?.analysisPendingSince).toBeUndefined()
     expect(metadata?.analysisError).toBeUndefined()
-    // And the prompt now carries the analysis section ahead of the verbatim body
     const prompt = card().prompt
     expect(prompt).toContain('任务分析')
     expect(prompt.indexOf('任务分析')).toBeLessThan(prompt.indexOf('ISSUE 原文 开始'))
@@ -199,10 +185,8 @@ describe('GitHub issue analysis', () => {
     expect(() => service.beginAnalysis(card().id)).toThrow(AnalysisRequestError)
     expect(card().prompt).toBe('My own instructions.')
 
-    // When the overwrite is confirmed
     await service.beginAnalysis(card().id, { overwrite: true })
 
-    // Then the prompt is regenerated with the analysis
     expect(card().prompt).toContain('任务分析')
   })
 

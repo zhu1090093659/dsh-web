@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The lever view: the arm, the accessible switch semantics, the gesture verbs,
- * and the jackpot burst. The component is pure, so these tests drive it with a
- * fake face and assert the DOM and the calls it makes.
- */
 
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { act } from 'react'
@@ -207,16 +202,12 @@ describe('LiangShenLever', () => {
     // Then it does not overwrite the existing hero chip
     expect(seatLabel.textContent).toBe('Command Code')
 
-    // When toggled to on
     act(() => { store.set({ ...store.getSnapshot(), state: 'on' }) })
 
-    // Then the hero chip reflects LiangShen mode
     expect(seatLabel.textContent).toBe('lever.name')
 
-    // When toggled back to off
     act(() => { store.set({ ...store.getSnapshot(), state: 'off', restoreLabel: 'Command Code' }) })
 
-    // Then the hero chip reflects the restored preset
     expect(seatLabel.textContent).toBe('Command Code')
   })
 })

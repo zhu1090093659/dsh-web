@@ -1,7 +1,3 @@
-/**
- * Canonical tests for the shared pairing trust fence (shared/host/pair-access.ts);
- * each consuming package keeps a small wrapper spec for its own wiring.
- */
 import type { IncomingMessage } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import { isPairedOrLoopbackAllowed } from '../host/pair-access.ts'
@@ -64,9 +60,6 @@ describe('isPairedOrLoopbackAllowed', () => {
   })
 
   it('refuses instead of throwing when the property lookup throws (un-injected cordis service)', () => {
-    // cordis answers a property read of an un-injected service by throwing; the
-    // fence must treat that as "no pairing service", never leak it to the route
-    // handler where it becomes an empty-body 400 (#1942).
     const ctx = Object.defineProperty({}, 'remoteWebUiPairing', {
       get(): never {
         throw new Error('cannot get property "remoteWebUiPairing" without inject')

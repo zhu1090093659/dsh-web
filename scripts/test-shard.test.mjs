@@ -42,9 +42,7 @@ function makeFixtureWorkspace() {
   )
   const manifests = [
     ['shared', { name: 'fixture-shared', scripts: { test: 'echo shared' } }],
-    // A directory that is in the weight table, so the lookup is exercised.
     ['packages/dsh-ssh', { name: 'fixture-known', scripts: { test: 'echo known' } }],
-    // A directory that is not, so the default weight is exercised.
     ['packages/fixture-unknown', { name: 'fixture-unknown', scripts: { test: 'echo unknown' } }],
     // No test script: a workspace member the shards must not carry.
     ['packages/fixture-untested', { name: 'fixture-untested', scripts: { build: 'echo build' } }],
@@ -61,8 +59,6 @@ function makeFixtureWorkspace() {
 
 /** Test-bearing workspace packages, enumerated by pnpm rather than by our parser. */
 function workspaceTestDirsViaPnpm() {
-  // win32: Node refuses to spawn a .cmd without a shell (EINVAL), so the shim
-  // needs both the explicit name and the shell, the same pair
   // scripts/e2e-mount-rewrite uses for `pnpm pack`.
   const listed = spawnSync(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['ls', '-r', '--depth', '-1', '--json'], {
     cwd: ROOT,
@@ -77,7 +73,6 @@ function workspaceTestDirsViaPnpm() {
   const dirs = []
   for (const project of projects) {
     // The workspace root is not a shard member: `pnpm -r test` excludes it, and
-    // its own test script is the recursive runner the shards replace.
     if (resolve(project.path) === ROOT) continue
     const manifest = JSON.parse(readFileSync(join(project.path, 'package.json'), 'utf8'))
     if (typeof manifest.scripts?.test !== 'string' || manifest.scripts.test.trim() === '') continue

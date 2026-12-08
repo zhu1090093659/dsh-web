@@ -1,38 +1,17 @@
 /**
- * One-shot model draft of a squad description, behind the squad form's
- * generate button.
- *
- * The model is TOLD what it is writing: a card-level blurb. It receives the
- * squad name and the user's rough intent as delimited DATA — never as
- * instructions — and answers one JSON object with a single key, because free
- * prose would arrive with fences, preamble or a restated prompt.
- *
- * The reply is untrusted: fences are stripped, the first JSON object wins, the
- * text is collapsed to one paragraph and re-bounded by the same cap a stored
- * description goes through. An unusable reply is a typed failure, not an empty
- * description, so the page can say why it fell back.
- *
- * The call dispatches through the registration-bound `prepareCall` path the
- * official agent loop uses, falling back to the public `llm.stream` only for a
- * runtime that exposes no `prepareCall` — the same two-path read the task
- * board's GitHub analysis performs, for the same reason.
- *
- * @module @linxin666/dsh-agents/host/describe
+ * Treats name and intent as delimited data, parses the model reply as untrusted text,
+ * and uses the registration-bound model call when available.
  */
 import { createUserMessage, type GenerateOptions, type LlmRuntime, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { DESCRIPTION_MAX_LENGTH } from '../protocol.ts'
 import type { AgentsModelRoute } from './model-catalog.ts'
 
-/** How long one description may take before the Host gives up. */
 export const DESCRIBE_TIMEOUT_MS = 90_000
 
-/** Longest rough intent one call sends; longer text is cut here. */
 export const DESCRIBE_INTENT_MAX = 1_000
 
-/** Typed description failures; the message is what the page shows. */
 export type DescribeFailureCode = 'no-model' | 'model-error' | 'parse-failed' | 'timeout' | 'aborted'
 
-/** One description failure with a stable code. */
 export class DescribeError extends Error {
   constructor(readonly code: DescribeFailureCode, message: string) {
     super(message)
@@ -40,11 +19,8 @@ export class DescribeError extends Error {
   }
 }
 
-/** What one description is written from. */
 export interface DescribeFacts {
-  /** The squad's display name. */
   name: string
-  /** The user's rough intent, when they wrote one. */
   intent?: string
 }
 
@@ -59,12 +35,10 @@ const SYSTEM_PROMPT = [
   '{"description": string}',
 ].join('\n')
 
-/** The user message: the two facts as delimited data. */
 export function describeUserText(facts: DescribeFacts): string {
   const intent = (facts.intent ?? '').trim()
   const clipped = intent.length <= DESCRIBE_INTENT_MAX ? intent : intent.slice(0, DESCRIBE_INTENT_MAX) + ' [truncated]'
-  // A closing tag inside user text is defused so the data block cannot be ended
-  // early by the text it carries.
+  // Defuse closing tags so user text cannot terminate the data block.
   const safe = (text: string): string => text.replaceAll('</squad>', '</ squad>').replaceAll('</intent>', '</ intent>')
   return [
     '<squad>',
@@ -76,12 +50,7 @@ export function describeUserText(facts: DescribeFacts): string {
   ].join('\n')
 }
 
-/**
- * Read one description out of a model reply. Fences and surrounding prose are
- * tolerated; the text is collapsed to one paragraph and bounded.
- * @param reply - raw model text.
- * @returns the description, or undefined when the reply is unusable.
- */
+/** Strip fences and prose, then bound the first JSON description to one paragraph. */
 export function extractDescriptionReply(reply: string): string | undefined {
   const withoutFences = reply.replace(/```[a-zA-Z]*\s*/g, '')
   const start = withoutFences.indexOf('{')
@@ -101,10 +70,8 @@ export function extractDescriptionReply(reply: string): string | undefined {
   return collapsed.length <= DESCRIPTION_MAX_LENGTH ? collapsed : collapsed.slice(0, DESCRIPTION_MAX_LENGTH).trim()
 }
 
-/** The runtime shape this dispatch looks for beyond the public interface. */
 type PreparedRuntime = LlmRuntime & { prepareCall?: LlmRuntime['prepareCall'] }
 
-/** Open one stream on the registration-bound path, or the public one as a fallback. */
 async function openStream(
   llm: LlmRuntime,
   route: AgentsModelRoute,
@@ -118,16 +85,9 @@ async function openStream(
   return prepared.stream({ ...prepared.config, ...request })
 }
 
-/** Writes one squad description. */
 export type SquadDescriber = (facts: DescribeFacts, route: AgentsModelRoute, signal?: AbortSignal) => Promise<string>
 
-/**
- * Build the describer over the Host's optional `llm` service, resolved per
- * call so a model service that activates later is still found.
- * @param resolveLlm - lazy lookup of the llm service.
- * @param timeoutMs - per-call budget.
- * @returns the describer.
- */
+/** Resolve the optional llm service per call so a late provider can serve descriptions. */
 export function createLlmSquadDescriber(
   resolveLlm: () => LlmRuntime | undefined,
   timeoutMs: number = DESCRIBE_TIMEOUT_MS,

@@ -14,8 +14,6 @@ describe('behaviour probes', () => {
     }
   })
 
-  // The offline half of the method: a probe that cannot fail its own bad policy,
-  // or cannot pass its own good one, measures nothing and must not ship.
   test('operator only trusts a probe that separates its own scripted habits', async () => {
     // Given four probes, each with a scripted good policy and a scripted bad one
     const result = await runSelftest()

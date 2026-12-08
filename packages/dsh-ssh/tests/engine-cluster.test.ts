@@ -1,8 +1,3 @@
-/**
- * Cluster module unit test: filters, concurrency and per-host error
- * capture, with the execCommand dependency mocked so no SSH server is
- * needed.
- */
 
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { Mock } from 'vitest'

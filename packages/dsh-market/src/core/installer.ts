@@ -1,52 +1,12 @@
-/**
- * Market asset installer core: builds the download plan from the public
- * dsh-market.com manifest and writes it into the DSH home asset
- * directories ($DSH_HOME/skins/<id>, $DSH_HOME/pets/<id>,
- * $DSH_HOME/agent-presets/<id>).
- *
- * A `preset` install lands in the preset LIBRARY ($DSH_HOME/agent-presets/<id>):
- * a downloaded composition stays inert on disk until the preset center
- * declares it to the agent-preset registry, because a preset is code.
- *
- * Security model (host half):
- *  - the manifest is fetched from MARKET_ORIGIN only;
- *  - every relative path comes from that manifest and is validated against
- *    a conservative allowlist (no '..', no absolute paths, no empty parts);
- *  - the download URL is rebuilt from the validated rel, never taken from
- *    the client (the client only sends the asset id);
- *  - the manifest and every downloaded file are size-capped (1 MiB manifest,
- *    2000 files per asset, 200 MiB per file) and every fetch has a bounded
- *    per-attempt timeout (120 s by default) with exponential backoff, so a
- *    hostile manifest cannot exhaust host memory or disk while a slow or
- *    transiently unavailable origin still has a real chance to answer
- *    (issues #1941);
- *  - writes are staged in a hidden sibling of the destination — the parent
- *    directory's '.' + <id> + '.install-<suffix>' — and renamed into place
- *    only after every file downloaded successfully, so a failed install never
- *    leaves a half-written asset directory. Staging and destination share one
- *    directory, so the rename stays an atomic same-volume move. Consumers that
- *    skip dot entries — the pet registry and the preset library do — never
- *    list it; the skin center lists every directory and refuses one whose
- *    skin.json is missing or whose manifest id differs from the directory
- *    name, so its refusal is that consistency check, not a name filter (issue
- *    #1952);
- *  - an existing directory is replaced only with force (the UI confirms);
- *  - every install records dsh-market.provenance.json (sha256 of each
- *    installed file, pinned to MARKET_ORIGIN), so consumers like the skin
- *    center can tell official-market content — same-review code built from
- *    the dsh-web repository — apart from hand-dropped directories
- *    (issue #1073).
- * @module @linxin666/dsh-client-ui-market/core
- */
 
 import { createHash } from 'node:crypto'
 import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, sep } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { withIdentityEncoding } from '../http.ts'
 
 export const MARKET_ORIGIN = 'https://dsh-market.com'
 
-/** Provenance manifest written into every installed asset directory. */
 export const PROVENANCE_FILENAME = 'dsh-market.provenance.json'
 
 /**
@@ -60,12 +20,10 @@ export interface InstallProvenance {
   kind: MarketKind
   id: string
   installedAt: string
-  /** Market manifest version at install time, when the manifest carried one. */
   assetVersion?: string
   files: Record<string, string>
 }
 
-/** Manifest response size cap (bytes). */
 export const MANIFEST_MAX_BYTES = 1024 * 1024
 
 /**
@@ -77,7 +35,6 @@ export const MANIFEST_MAX_BYTES = 1024 * 1024
  */
 export const MAX_FILES_PER_ASSET = 2000
 
-/** Per-file download size cap (bytes). */
 export const FILE_MAX_BYTES = 200 * 1024 * 1024
 
 /**
@@ -87,22 +44,18 @@ export const FILE_MAX_BYTES = 200 * 1024 * 1024
  */
 export const FETCH_TIMEOUT_MS = 120_000
 
-/** Extra attempts per request after the first (one try plus two retries). */
 export const DEFAULT_INSTALL_RETRIES = 2
 
-/** Base delay (ms) of the exponential backoff between attempts. */
 export const RETRY_BASE_DELAY_MS = 500
 
 export type MarketKind = 'skin' | 'pet' | 'preset'
 
-/** DSH home directory per asset kind (presets land in the inert library). */
 const KIND_DIR: Record<MarketKind, string> = {
   skin: 'skins',
   pet: 'pets',
   preset: 'agent-presets',
 }
 
-/** Manifest basename per asset kind (dsh-market.com/manifest/<name>.json). */
 const KIND_MANIFEST: Record<MarketKind, string> = {
   skin: 'skins',
   pet: 'pets',
@@ -128,27 +81,22 @@ export interface MarketManifest {
 }
 
 export interface DownloadPlanEntry {
-  /** Path relative to the asset directory (e.g. assets/whale-art.webp). */
   rel: string
-  /** Absolute download URL on the market origin. */
   url: string
 }
 
 const SAFE_REL_RE = /^[A-Za-z0-9._][A-Za-z0-9._\-/]{0,199}$/
 
-/** Whether one manifest-relative path passes the conservative allowlist. */
 export function isSafeRel(rel: string): boolean {
   if (typeof rel !== 'string' || !SAFE_REL_RE.test(rel)) return false
   if (rel.includes('..') || rel.includes('//') || rel.startsWith('/') || rel.endsWith('/')) return false
-  return true
+  return !rel.split('/').some((seg) => seg === '.' || seg === '')
 }
 
-/** The market asset base URL for one kind/id (skins/<id>/, pets/<id>/, presets/<id>/). */
 export function assetBase(kind: MarketKind, id: string): string {
   return `${MARKET_ORIGIN}/assets/${KIND_MANIFEST[kind]}/${encodeURIComponent(id)}/`
 }
 
-/** Build the validated download plan from a manifest file list. */
 export function planDownload(kind: MarketKind, id: string, files: readonly string[]): DownloadPlanEntry[] {
   if (!id || !KIND_ID_RE[kind].test(id)) {
     throw new Error(`invalid asset id: ${id}`)
@@ -171,27 +119,18 @@ export function planDownload(kind: MarketKind, id: string, files: readonly strin
   return plan
 }
 
-/** The destination directory for one asset (dsh home + kind directory + id). */
 export function targetDir(dshHome: string, kind: MarketKind, id: string): string {
   return join(dshHome, KIND_DIR[kind], id)
 }
 
 export interface InstallOptions {
-  /** Root of the DSH user home ($DSH_HOME or ~/.dsh). */
   dshHome: string
-  /** True to replace an existing directory (UI confirms first). */
   force?: boolean
-  /** fetch impl (test seam). */
   fetchImpl?: typeof fetch
-  /** Manifest size cap in bytes (default MANIFEST_MAX_BYTES). */
   manifestMaxBytes?: number
-  /** Per-file size cap in bytes (default FILE_MAX_BYTES). */
   fileMaxBytes?: number
-  /** Per-attempt timeout in ms (default FETCH_TIMEOUT_MS). */
   fetchTimeoutMs?: number
-  /** Extra attempts per request after the first (default DEFAULT_INSTALL_RETRIES). */
   retries?: number
-  /** Base delay of the retry backoff in ms (default RETRY_BASE_DELAY_MS). */
   retryDelayMs?: number
 }
 
@@ -204,7 +143,6 @@ export interface InstallResult {
 }
 
 export class MarketInstallError extends Error {
-  /** `blocked` is a Cloudflare challenge: retrying cannot clear it. */
   readonly code: 'manifest' | 'download' | 'conflict' | 'write' | 'blocked'
   constructor(code: 'manifest' | 'download' | 'conflict' | 'write' | 'blocked', message: string) {
     super(message)
@@ -217,7 +155,6 @@ function isAbortError(err: unknown): boolean {
   return name === 'AbortError' || name === 'TimeoutError'
 }
 
-/** HTTP statuses worth another attempt: the origin is overloaded or transiently unavailable. */
 function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500
 }
@@ -235,7 +172,6 @@ function isCloudflareChallenge(res: Response): boolean {
   return (res.status === 403 || res.status === 503) && server.toLowerCase().includes('cloudflare')
 }
 
-/** Wait between two attempts; injected so a test can drive the backoff. */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => { setTimeout(resolve, ms) })
 }
@@ -345,7 +281,7 @@ async function readBodyLimited(
     }
     throw err
   } finally {
-    try { await reader.cancel() } catch { /* best effort */ }
+    try { await reader.cancel() } catch {  }
   }
   return Buffer.concat(chunks, total)
 }
@@ -408,15 +344,54 @@ export async function installAsset(
   )
   try {
     mkdirSync(tmp, { recursive: true })
+    const hashList: string[] = Array.from({ length: plan.length }, () => '')
+    const createdDirs = new Set<string>()
+    const concurrency = Math.min(12, Math.max(1, plan.length))
+    let nextIndex = 0
+    let failed = false
+    let firstError: unknown
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (failed) return
+        const index = nextIndex
+        nextIndex += 1
+        if (index >= plan.length) return
+        const entry = plan[index]!
+        try {
+          const res = await fetchAsset(entry.url, fetchImpl, 'download', entry.url, fetchTimeoutMs, retries, retryDelayMs)
+          if (failed) {
+            await res.body?.cancel().catch(() => undefined)
+            return
+          }
+          const buf = await readBodyLimited(res, fileMaxBytes, 'download', entry.url, fetchTimeoutMs)
+          if (failed) return
+          const segments = entry.rel.split('/')
+          const target = join(tmp, ...segments)
+          if (segments.length > 1) {
+            const dirPath = join(tmp, ...segments.slice(0, -1))
+            if (!createdDirs.has(dirPath)) {
+              await mkdir(dirPath, { recursive: true })
+              createdDirs.add(dirPath)
+            }
+          }
+          if (failed) return
+          await writeFile(target, buf)
+          hashList[index] = createHash('sha256').update(buf).digest('hex')
+        } catch (err) {
+          if (!failed) {
+            failed = true
+            firstError = err
+          }
+          return
+        }
+      }
+    }
+    // Drain every worker before cleanup so in-flight writes cannot recreate tmp or trigger Windows EBUSY on rmSync.
+    await Promise.allSettled(Array.from({ length: concurrency }, () => worker()))
+    if (failed) throw firstError
     const hashes: Record<string, string> = {}
-    for (const entry of plan) {
-      const res = await fetchAsset(entry.url, fetchImpl, 'download', entry.url, fetchTimeoutMs, retries, retryDelayMs)
-      const buf = await readBodyLimited(res, fileMaxBytes, 'download', entry.url, fetchTimeoutMs)
-      const target = join(tmp, ...entry.rel.split('/'))
-      const guard = entry.rel.split('/').slice(0, -1).join(sep)
-      if (guard) mkdirSync(join(tmp, guard), { recursive: true })
-      writeFileSync(target, buf)
-      hashes[entry.rel] = createHash('sha256').update(buf).digest('hex')
+    for (let i = 0; i < plan.length; i += 1) {
+      hashes[plan[i]!.rel] = hashList[i]!
     }
     const provenance: InstallProvenance = {
       version: 1,
@@ -434,13 +409,12 @@ export async function installAsset(
     try {
       renameSync(tmp, dest)
     } catch {
-      // Brief fallback retry for Windows filesystem handle release
-      const start = Date.now()
-      while (Date.now() - start < 50) { /* spin */ }
+      // Yield the event loop briefly for Windows handle release instead of busy-spinning.
+      await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
       renameSync(tmp, dest)
     }
   } catch (err) {
-    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }) } catch { /* best effort */ }
+    try { rmSync(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }) } catch {  }
     if (err instanceof MarketInstallError) throw err
     throw new MarketInstallError('write', err instanceof Error ? err.message : String(err))
   }

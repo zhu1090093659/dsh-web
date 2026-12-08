@@ -1,24 +1,11 @@
 /**
- * Client settings-form binding on the 0.1.7 cohort.
- *
- * A settings form is addressed by profile entry id there, while this card knows
- * only its family namespace: the family binder (dsh-web-settings) is what
- * resolves one onto the other, and the shared configuration forms service is
- * the fallback for a page that serves no binder.
- *
- * The regression this file pins: the fallback used to bind the bare namespace
- * whenever the describe mirror held nothing yet, which is the normal state at
- * plugin activation. The Host serves no entry under that id, so every save
- * answered "No configurable plugin entry liangshen" and the card kept the draft
- * with its "the deployment did not accept these values" notice. A one-shot guess
- * cannot be right for every deployment either (a standalone install's row id is
- * the namespace), so the fallback rebinds when the mirror answers.
+ * The describe mirror answers asynchronously, so the fallback must rebind when
+ * it learns the served profile entry id; a one-shot namespace guess can dead-end saves.
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { bindSettingsForm } from '../src/client/index.ts'
 
-/** One fake form the shared forms service hands out, recording the writes it sees. */
 function fakeForm<T>(value: T) {
   const listeners = new Set<() => void>()
   const sets: Array<[string, unknown]> = []
@@ -44,11 +31,6 @@ function fakeForm<T>(value: T) {
   }
 }
 
-/**
- * A client context double: the family binder is absent (the fallback path), and
- * the shared mirror answers whatever the test published last.
- * @param initialRows - the namespace rows the mirror holds; undefined models an unanswered mirror.
- */
 function context(initialRows?: string[]) {
   const requests: string[] = []
   const forms = new Map<string, ReturnType<typeof fakeForm>>()
@@ -84,7 +66,6 @@ function context(initialRows?: string[]) {
   return {
     ctx,
     requests,
-    /** Publish a new mirror answer, the way the shared mirror does on a document update. */
     answer: (next: string[]) => {
       rows.current = next
       for (const listener of [...mirrorListeners]) listener()
@@ -117,8 +98,8 @@ describe('liangshen settings binding', () => {
     bindSettingsForm(ctx as never)
     expect(requests).toEqual(['web-ui-liangshen'])
     // When the mirror then answers with this profile's own standalone row
+    // When the mirror then answers with this profile's own standalone row
     answer(['ui-liangshen'])
-    // Then the form is rebound onto that row instead of keeping a dead entry id
     expect(requests).toEqual(['web-ui-liangshen', 'ui-liangshen'])
   })
 

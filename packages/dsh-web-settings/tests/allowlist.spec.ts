@@ -1,8 +1,4 @@
 /**
- * Allowlist parsing and composition: the settings.yaml web_settings_namespaces
- * key (list and map shapes), package-name aliasing, and the registered-set
- * intersection that keeps the bridge from surfacing anything unknown.
- *
  * test-standards-allow: allowlist parsing unit tests over synthetic YAML fixtures
  */
 
@@ -100,9 +96,6 @@ describe('resolveNamespaceEntry', () => {
   })
 
   it('resolves a full npm name through its bare package segment', () => {
-    // The profile row is the only place a package name survives on 0.1.7, and
-    // it spells the package scoped (`@linxin666/dsh-client-ui-x`) or as the
-    // aggregate's subplugin (`@linxin666/dsh-web-all/x`).
     expect(resolveNamespaceEntry('@linxin666/dsh-client-ui-task-board')).toBe('task-board')
     expect(resolveNamespaceEntry('@linxin666/dsh-web-all/task-board')).toBe('task-board')
     expect(resolveNamespaceEntry('@linxin666/dsh-client-ui-task-board-ssh')).toBe('task-board-ssh')
@@ -165,9 +158,6 @@ describe('composeAllowlist', () => {
   ]
 
   it('falls back to the family list when the user configured none', () => {
-    // The retired remote-web-ui family is out of the fallback list even though
-    // its namespace is still registered (standalone installs keep it): the
-    // bundle no longer mounts it, so nothing should surface its form by default.
     expect(composeAllowlist([], registered)).toEqual([
       'community-plugins',
       'dsh-ssh',

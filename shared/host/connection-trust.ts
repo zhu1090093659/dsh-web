@@ -1,18 +1,14 @@
 /**
- * Optional bridge to the Host connection trust decision (`admit(request)`). A
- * missing or throwing bridge is not an admission: callers must retain their
- * existing loopback or pairing fence.
+ * Bridges to the Host admission decision; a missing or throwing bridge fails closed so callers retain their own fence.
  */
 
 import type { IncomingMessage } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 
-/** Structural host connection face (`admit(request)` on DSH 0.2.3-alpha.2+). */
 export interface HostConnectionService {
   admit?: (request: IncomingMessage) => { readonly peer?: unknown; readonly rejection?: unknown }
 }
 
-/** Lazily read the service captured in the plugin's dependency scope. */
 export type HostConnectionReader = () => HostConnectionService | undefined
 
 function resolveConnection(ctx: Context): HostConnectionService | undefined {
@@ -28,7 +24,6 @@ function resolveConnection(ctx: Context): HostConnectionService | undefined {
   }
 }
 
-/** Whether the Host's own authenticated/trusted-host decision admits a request. */
 export function connectionAdmits(connection: HostConnectionService | undefined, request: IncomingMessage): boolean {
   if (connection === undefined || typeof connection.admit !== 'function') return false
   try {
@@ -40,9 +35,8 @@ export function connectionAdmits(connection: HostConnectionService | undefined, 
 }
 
 /**
- * Capture connection in a scope that also injects connection.authentication:
- * admit(request) resolves that service through the calling fiber. The returned
- * reader falls back to a bare optional lookup on cohorts without that service.
+ * Captures connection in a scope that injects connection.authentication, because admit(request) resolves it through the calling fiber.
+ * Falls back to an optional bare lookup when that service is absent.
  */
 export function captureConnection(ctx: Context, effectName: string): HostConnectionReader {
   let captured: HostConnectionService | undefined

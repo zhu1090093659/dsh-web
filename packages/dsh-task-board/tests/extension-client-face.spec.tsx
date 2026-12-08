@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-/**
- * The board's browser-half extension capability face, driven by a fake provider
- * through the real {@link TaskBoardClientService} and a real board controller
- * over a fake same-origin channel. No provider vocabulary is involved: the
- * point is that an arbitrary provider gets dispatch, visibility, subscription
- * and release semantics from the contract alone.
- */
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,18 +22,12 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-/** Sessions face the board needs but this suite never navigates. */
 class FakeSessions implements SessionsControllerFace {
   current(): string | undefined { return undefined }
   open(): void {}
   subscribe(): () => void { return () => {} }
 }
 
-/**
- * The board's same-origin channel, standing in for the Host. It records every
- * action, refuses a configured set of extension ids the way the host registry
- * would, and answers with one immutable snapshot.
- */
 class FakeHostChannel implements TaskBoardTransport {
   readonly actions: TaskBoardAction[] = []
   readonly unknownExtensions = new Set(['ghost'])
@@ -76,7 +63,6 @@ class FakeHostChannel implements TaskBoardTransport {
   }
 }
 
-/** One card with an optional provider payload. */
 function card(id: string, title: string, integrations?: Record<string, Record<string, unknown>>): TaskRecord {
   return createTask(
     { title, description: '', prompt: 'p', ...(integrations === undefined ? {} : { integrations }) },
@@ -85,7 +71,6 @@ function card(id: string, title: string, integrations?: Record<string, Record<st
   )
 }
 
-/** A board controller bootstrapped from the fake channel, plus its client face. */
 async function makeFace(tasks: readonly TaskRecord[], extensions: Record<string, unknown> = { fake: { provider: 'fake', version: 1 } }): Promise<{
   channel: FakeHostChannel
   controller: BoardController
@@ -105,7 +90,6 @@ async function makeFace(tasks: readonly TaskRecord[], extensions: Record<string,
   return { channel, controller, service }
 }
 
-/** Render one element into a fresh container. */
 function render(element: React.ReactElement): HTMLElement {
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -115,7 +99,6 @@ function render(element: React.ReactElement): HTMLElement {
   return container
 }
 
-/** The visible text of one rendered container. */
 function textOf(container: HTMLElement): string {
   return container.textContent ?? ''
 }
@@ -127,13 +110,10 @@ describe('client extension capability face', () => {
     const payload = { cursor: 3, nested: { tags: ['alpha', 'beta'] }, cleared: undefined }
 
     // When the provider dispatches an opaque action and then an action for an
-    // extension the board has not registered
+    // When the provider dispatches an opaque action and then an action for an
     const accepted = await service.dispatch({ extensionId: 'fake', action: 'sync', taskId: 't1', payload })
     const refused = await service.dispatch({ extensionId: 'ghost', action: 'sync' })
 
-    // Then the action travelled the same-origin channel byte-for-byte, the
-    // unknown provider was refused with the host's reason, and the client never
-    // interpreted the payload
     expect(accepted).toBe(true)
     expect(channel.actions[0]).toEqual({
       kind: 'extension-action',
@@ -170,28 +150,22 @@ describe('client extension capability face', () => {
       offA = service.registerVisibility(task => (task.integrations?.providerA as { hidden?: unknown } | undefined)?.hidden !== true)
     })
 
-    // Then only that provider's card leaves the board
     expect(textOf(container)).toContain('Visible card')
     expect(textOf(container)).not.toContain('Hidden by A')
     expect(textOf(container)).toContain('Hidden by B')
 
-    // When a second provider registers an unrelated predicate
     let offB: () => void = () => {}
     act(() => {
       offB = service.registerVisibility(task => (task.integrations?.providerB as { hidden?: unknown } | undefined)?.hidden !== true)
     })
 
-    // Then the two predicates stack: each hides its own cards, both hide the
-    // card they share, and the unmarked card stays
     expect(textOf(container)).toContain('Visible card')
     expect(textOf(container)).not.toContain('Hidden by A')
     expect(textOf(container)).not.toContain('Hidden by B')
     expect(textOf(container)).not.toContain('Hidden by both')
 
-    // When the first provider withdraws its predicate
     act(() => { offA() })
 
-    // Then only the second provider's rule remains
     expect(textOf(container)).toContain('Hidden by A')
     expect(textOf(container)).not.toContain('Hidden by B')
     act(() => { offB() })
@@ -209,19 +183,16 @@ describe('client extension capability face', () => {
     service.registerVisibility(() => true)
 
     // Then every delivery carried the task mirror, the enabled flag and the
-    // published provider summary, and snapshot() agrees with the last delivery
     const last = received.at(-1) as TaskBoardClientMirror
     expect(last.enabled).toBe(true)
     expect(last.tasks.map(task => task.id)).toEqual(['t1', 't2'])
     expect(last.extensions).toEqual({ fake: { provider: 'fake', version: 1 } })
     expect(service.snapshot()).toEqual(last)
 
-    // When the subscription is released and the board changes again
     off()
     const delivered = received.length
     service.setEnabled(false)
 
-    // Then no further delivery arrives
     expect(received).toHaveLength(delivered)
     controller.dispose()
   })
@@ -299,7 +270,6 @@ describe('client extension capability face', () => {
     expect(textOf(container)).toContain('本地任务')
     expect(textOf(container)).not.toContain('fallback/source')
 
-    // When the first provider withdraws, the next selector takes ownership
     act(() => { offSource() })
     expect(textOf(container)).toContain('fallback/source')
     act(() => { offFallback() })

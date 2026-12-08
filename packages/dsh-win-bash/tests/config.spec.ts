@@ -1,7 +1,3 @@
-/**
- * Plugin configuration: what a profile row may supply and what happens when
- * it supplies something the shell's budgets cannot honor.
- */
 import { describe, expect, it } from 'vitest'
 import {
   CONFIG_DEFAULTS,
@@ -47,7 +43,6 @@ describe('configuration resolution', () => {
     const config = resolveConfig(undefined)
     // When the config is resolved,
     // Then replacement ships ON: a session with two shells and no stated
-    // preference is the state this key exists to remove.
     expect(config.replacePwsh).toBe(DEFAULT_REPLACE_PWSH)
     expect(config.replacePwsh).toBe(true)
   })
@@ -65,7 +60,6 @@ describe('configuration resolution', () => {
     const config = resolveConfig(undefined)
     // When the config is resolved,
     // Then the capability ships ON, matching the host's own bash tool; whether
-    // it is actually advertised still depends on a composed job registry.
     expect(config.enableRunInBackground).toBe(DEFAULT_ENABLE_RUN_IN_BACKGROUND)
     expect(config.enableRunInBackground).toBe(true)
   })

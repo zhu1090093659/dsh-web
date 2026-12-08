@@ -1,9 +1,3 @@
-/* The `ui.present` transcript card: a header line, the page in a controlled
-   frame, and the one sentence telling the operator where an answer happens.
-   Colour comes only from the theme's semantic aliases; geometry and type resolve
-   through the scale below, so no element carries a one-off literal (KFL R4
-   centralizes the value, A3 keeps one spacing rhythm, H5 holds the card to two
-   type sizes: 13 for the header title and the page, 12 for state and notice). */
 
 .card,
 .row {
@@ -19,8 +13,7 @@
   --card-default-height: 320px;
 }
 
-/* The header keeps one box across both states: the badge sits at the trailing
-   edge, so a title that grows or disappears never moves it. */
+/* Keep the badge at the trailing edge so title changes never move it. */
 .card {
   display: flex;
   flex-direction: column;
@@ -60,9 +53,7 @@
   line-height: var(--card-state-line);
 }
 
-/* The frame is a block of its own: its height is measured inside the sandboxed
-   document and applied here, and the presenter's suggestion only covers the
-   first paint. */
+/* The sandboxed document reports its measured height; the presenter value only sizes the first paint. */
 .frame {
   display: block;
   width: 100%;
@@ -80,8 +71,6 @@
   line-height: var(--card-state-line);
 }
 
-/* The neutral line of a call that carries no page: the keyed entry owns this
-   row, so it keeps a plain sentence rather than leaving the cell blank. */
 .row {
   margin: var(--card-space-1) 0;
 }

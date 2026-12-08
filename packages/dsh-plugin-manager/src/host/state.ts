@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { InstalledPluginChild, InstalledPluginItem } from '../core/protocol.ts'
 import type { LayerSnapshot } from '../core/patch-diff.ts'
-import { bareRowEnabled, bareRowId, claimedIdsOf, insertRowsOf, parsePatch, rowDefaultEnabledOf } from './rows.ts'
+import { bareRowEnabled, bareRowId, claimedIdsOf, inspectBundlePatch, parsePatch } from './rows.ts'
 import { readProfileManifest, stripBom, type ProfileFacts } from './profile.ts'
 
 // Keep the writer's own rows mounted; web-ui-compat stays optional because family rows mount their own packages.
@@ -45,8 +45,7 @@ export async function claimedEntryRowsOf(facts: ProfileFacts, name: string): Pro
   const patchPath = join(modulePathOf(facts.profileDir, name), 'cordis.patch.yml')
   try {
     const text = stripBom(await readFile(patchPath, 'utf8'))
-    const rows = insertRowsOf(text)
-    const defaults = rowDefaultEnabledOf(text)
+    const { insertRows: rows, defaults } = inspectBundlePatch(text)
     const claimed = rows.filter((row): row is { id: string; name?: string } => row.id !== undefined)
     if (claimed.length > 0) {
       return claimed.map(row => ({ id: row.id, name: row.name ?? name, baseEnabled: defaults.get(row.id) ?? true }))
@@ -81,11 +80,12 @@ export async function buildPluginRow(
       bundlePatch = '[]'
     }
   }
-  const insertRows = insertRowsOf(bundlePatch)
+  const inspected = inspectBundlePatch(bundlePatch)
+  const insertRows = inspected.insertRows
     .filter((row): row is { id: string; name?: string; plugin?: string } => row.id !== undefined)
   const entryIds = insertRows.length > 0 ? insertRows.map(row => row.id) : [name]
   // Loader precedence is user override, bundle default, then enabled.
-  const bundleDefaults = rowDefaultEnabledOf(bundlePatch)
+  const bundleDefaults = inspected.defaults
   const enabled = entryIds.every(id => rowEnabled.get(id) ?? bundleDefaults.get(id) ?? true)
   // Aggregate children remain individually switchable even though uninstall is whole-package.
   const children: InstalledPluginChild[] | undefined = insertRows.length > 1

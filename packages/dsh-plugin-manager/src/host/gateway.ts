@@ -16,13 +16,18 @@ import { createOutputCapture, type OutputCapture } from './console-output.ts'
 
 const ADD_TIMEOUT_MS = 6 * 60_000
 const REMOVE_TIMEOUT_MS = 2 * 60_000
+const DETECT_CHANNELS_TIMEOUT_MS = 30_000
 const MAX_OUTPUT_BYTES = 32_000
+const MAX_DUMP_CONFIG_BYTES = 512_000
 const MAX_FINISHED_JOBS = 100
 
-// The official CLI forwards to pnpm through cmd.exe on Windows, so shell metacharacters must not reach its arguments.
+// The official CLI forwards to pnpm through cmd.exe on Windows, so shell metacharacters and leading option dashes must not reach its arguments.
 const UNSAFE_SPEC_CHARS = /[&|<>"'`%!\n\r\0]/
 
 export function unsafeSpecReason(spec: string): string | undefined {
+  if (spec.trimStart().startsWith('-')) {
+    return 'plugin-manager: spec 不能以 - 开头（防止命令行选项注入），已拒绝'
+  }
   return UNSAFE_SPEC_CHARS.test(spec)
     ? 'plugin-manager: spec 含有危险的 shell 元字符或控制字符，已拒绝'
     : undefined
@@ -423,11 +428,11 @@ export async function detectOfficialChannels(
   env: NodeJS.ProcessEnv = process.env,
   spawnImpl: typeof spawnDsh = spawnDsh,
 ): Promise<boolean> {
-  const output = createOutputCapture(MAX_OUTPUT_BYTES)
+  const output = createOutputCapture(MAX_DUMP_CONFIG_BYTES)
   const child = spawnImpl(binary, ['--profile', profileName, '--dump-config'], env)
   child.stdout?.on('data', (chunk: Buffer) => { capture(chunk, output) })
   child.stderr?.on('data', (chunk: Buffer) => { capture(chunk, output) })
-  const code = await awaitCliExit(child, output)
+  const code = await awaitCliExit(child, output, DETECT_CHANNELS_TIMEOUT_MS)
   if (code !== 0) return false
   return OFFICIAL_INSTALLER_PATTERN.test(output.read())
 }
@@ -555,6 +560,7 @@ export class CliGateway {
       spawnImpl?: typeof spawnDsh
       findBinary?: (env: NodeJS.ProcessEnv) => string | null
       nativeManager?: () => NativePluginManager | undefined
+      writePatch?: typeof writePatchAtomic
     } = {},
   ) {}
 
@@ -592,13 +598,18 @@ export class CliGateway {
     return this.nativeManager() !== undefined
   }
 
-  private async runCli(binary: string, args: string[], timeoutMs: number): Promise<{ code: number | null; output: string }> {
-    const output = createOutputCapture(MAX_OUTPUT_BYTES)
+  private async runCli(
+    binary: string,
+    args: string[],
+    timeoutMs: number,
+    maxOutputBytes: number = MAX_OUTPUT_BYTES,
+  ): Promise<{ code: number | null; output: string; trimmed: boolean }> {
+    const output = createOutputCapture(maxOutputBytes)
     const child = this.spawnCli(binary, args)
     child.stdout?.on('data', (chunk: Buffer) => { capture(chunk, output) })
     child.stderr?.on('data', (chunk: Buffer) => { capture(chunk, output) })
     const code = await awaitCliExit(child, output, timeoutMs)
-    return { code, output: output.read().trim() }
+    return { code, output: output.read().trim(), trimmed: output.trimmed() }
   }
 
   private restoreSpec(name: string, spec: string): string {
@@ -709,6 +720,7 @@ export class CliGateway {
       binary,
       ['--profile', this.facts.profileName, '--dump-config'],
       90_000,
+      MAX_DUMP_CONFIG_BYTES,
     )
     if (verify.code !== 0) {
       if (await this.rollbackMigration(job, sourceId, targetId, oldSpec, oldIndex, targetPreviouslyInstalled)) {
@@ -716,8 +728,8 @@ export class CliGateway {
       }
       return
     }
-    // Retired aggregate rows leave user overrides orphaned after migration.
-    if (await this.pruneOrphanOverrides(job, verify.output) === undefined) return
+    // Retired aggregate rows leave user overrides orphaned after migration; skip pruning on truncated dumps.
+    if (!verify.trimmed && await this.pruneOrphanOverrides(job, verify.output) === undefined) return
     const manifest = await readProfileManifest(this.facts.packageJsonPath)
     const updated = await buildPluginRow(
       this.facts,
@@ -1333,10 +1345,10 @@ export class CliGateway {
         return
       }
       job.plugin = updated
-      const dump = await this.verifyBoot(job, before, after, conflicts)
+      const boot = await this.verifyBoot(job, before, after, conflicts)
       if (job.phase === 'error') return
-      // The composed target profile decides which override ids still exist after an update.
-      if (await this.pruneOrphanOverrides(job, dump) === undefined) return
+      // The composed target profile decides which override ids still exist after an update; skip truncated dumps.
+      if (boot !== undefined && !boot.trimmed && await this.pruneOrphanOverrides(job, boot.dump) === undefined) return
     } else {
       // A removal is done only when the dependency disappeared from the profile.
       const removed = before.dependencies.find(candidate => !after.dependencies.includes(candidate))
@@ -1391,12 +1403,12 @@ export class CliGateway {
     const binary = this.binary()
     if (binary === null) return undefined
     try {
-      const output = createOutputCapture(MAX_OUTPUT_BYTES)
+      const output = createOutputCapture(MAX_DUMP_CONFIG_BYTES)
       const child = this.spawnCli(binary, ['--profile', this.facts.profileName, '--dump-config'])
       child.stdout?.on('data', (chunk: Buffer) => { capture(chunk, output) })
       child.stderr?.on('data', (chunk: Buffer) => { capture(chunk, output) })
       const code = await awaitCliExit(child, output, 90_000)
-      return code === 0 ? output.read() : undefined
+      return code === 0 && !output.trimmed() ? output.read() : undefined
     } catch {
       return undefined
     }
@@ -1472,6 +1484,10 @@ export class CliGateway {
 
   // Include semantics skip rows whose name differs from the inserted entry, so renamed packages leave dead overrides.
   async repairProfileRowNames(): Promise<Array<{ id: string; from: string; to: string }>> {
+    return await this.withMutationLock(() => this.repairProfileRowNamesLocked())
+  }
+
+  private async repairProfileRowNamesLocked(): Promise<Array<{ id: string; from: string; to: string }>> {
     const names = await this.liveEntryNames()
     if (names === undefined || names.size === 0) return []
     let text: string
@@ -1488,7 +1504,7 @@ export class CliGateway {
       return []
     }
     if (repaired.repaired.length === 0) return []
-    await writePatchAtomic(this.facts.patchPath, repaired.text)
+    await (this.deps.writePatch ?? writePatchAtomic)(this.facts.patchPath, repaired.text)
     return repaired.repaired
   }
 
@@ -1496,7 +1512,7 @@ export class CliGateway {
   private async pruneOrphanOverrides(job: GatewayJob, dumpText?: string): Promise<string[] | undefined> {
     // Repair renamed rows before pruning so a live row is not mistaken for an orphan.
     try {
-      const repaired = await this.repairProfileRowNames()
+      const repaired = await this.repairProfileRowNamesLocked()
       if (repaired.length > 0) {
         console.warn('[plugin-manager] 已修复 profile 中失效的行名：' + repaired.map(row => `${row.id}（${row.from} → ${row.to}）`).join('、'))
       }
@@ -1523,7 +1539,7 @@ export class CliGateway {
     }
     if (pruned.pruned.length === 0) return []
     try {
-      await writePatchAtomic(this.facts.patchPath, pruned.text)
+      await (this.deps.writePatch ?? writePatchAtomic)(this.facts.patchPath, pruned.text)
       return pruned.pruned
     } catch (error) {
       job.phase = 'error'
@@ -1617,17 +1633,22 @@ export class CliGateway {
   }
 
   // Boot preflight composes without binding a port; implicate the new plugin before rolling it back.
-  private async verifyBoot(job: GatewayJob, before: CapturedState, after: CapturedState, conflicts: LayerChange[]): Promise<string | undefined> {
+  private async verifyBoot(
+    job: GatewayJob,
+    before: CapturedState,
+    after: CapturedState,
+    conflicts: LayerChange[],
+  ): Promise<{ dump: string; trimmed: boolean } | undefined> {
     const binary = this.binary()
     if (binary === null) return undefined
     const name = this.newDependency(before, after)
-    const verifyOutput = createOutputCapture(MAX_OUTPUT_BYTES)
+    const verifyOutput = createOutputCapture(MAX_DUMP_CONFIG_BYTES)
     const child = this.spawnCli(binary, ['--profile', this.facts.profileName, '--dump-config'])
     child.stdout?.on('data', (chunk: Buffer) => { capture(chunk, verifyOutput) })
     child.stderr?.on('data', (chunk: Buffer) => { capture(chunk, verifyOutput) })
     const code = await awaitCliExit(child, verifyOutput, 90_000)
     const dump = verifyOutput.read()
-    if (code === 0) return dump
+    if (code === 0) return { dump, trimmed: verifyOutput.trimmed() }
     const tail = dump.trim()
     if (name === undefined) {
       job.phase = 'error'

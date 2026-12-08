@@ -7,6 +7,8 @@ export interface OutputCapture {
   push(chunk: Uint8Array): void
   /** Decodes the captured bytes; repeated reads return the same text. */
   read(): string
+  /** Reports whether earlier bytes were dropped to stay within maxBytes. */
+  trimmed(): boolean
 }
 
 function replacementCount(text: string): number {
@@ -66,6 +68,9 @@ export function createOutputCapture(maxBytes: number): OutputCapture {
     read(): string {
       const text = decodeConsoleBytes(buffer)
       return trimmed && text.startsWith('\uFFFD') ? text.slice(1) : text
+    },
+    trimmed(): boolean {
+      return trimmed
     },
   }
 }

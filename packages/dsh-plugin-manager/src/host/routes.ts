@@ -60,9 +60,42 @@ function captureProbe(chunk: Buffer, buffer: OutputCapture): void {
   buffer.push(chunk)
 }
 
+const REGISTRY_FETCH_CONCURRENCY = 6
+
+export function isValidNpmPackageName(name: string): boolean {
+  if (name.length === 0 || name.length > 214) return false
+  if (name.startsWith('.') || name.startsWith('_') || name.startsWith('-')) return false
+  if (name.includes('..') || name.includes('\\')) return false
+  return /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/i.test(name)
+}
+
+async function prefetchManifests(
+  names: readonly string[],
+  fetchManifest: (name: string) => Promise<RegistryVersionManifest | undefined>,
+): Promise<Map<string, RegistryVersionManifest | undefined>> {
+  const unique = [...new Set(names.filter(isValidNpmPackageName))]
+  const results = new Map<string, RegistryVersionManifest | undefined>()
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(REGISTRY_FETCH_CONCURRENCY, unique.length) }, async () => {
+    while (cursor < unique.length) {
+      const current = unique[cursor]
+      cursor += 1
+      if (current === undefined) break
+      const manifest = await fetchManifest(current).catch(() => undefined)
+      results.set(current, manifest)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
 // /<name>/latest carries version and compatibility metadata in one request.
 async function fetchRegistryManifest(name: string): Promise<RegistryVersionManifest | undefined> {
-  const encoded = name.startsWith('@') ? name.replace('/', '%2F') : name
+  if (!isValidNpmPackageName(name)) return undefined
+  const slash = name.indexOf('/')
+  const encoded = name.startsWith('@') && slash > 1
+    ? `@${encodeURIComponent(name.slice(1, slash))}%2F${encodeURIComponent(name.slice(slash + 1))}`
+    : encodeURIComponent(name)
   const response = await fetch(`https://registry.npmjs.org/${encoded}/latest`, withIdentityEncoding({
     signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
   }))
@@ -133,20 +166,19 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     if (installed !== undefined) return Promise.resolve(installed)
     const now = Date.now()
     if (dshVersion !== undefined && now - dshVersionAt < VERSION_PROBE_TTL_MS) return Promise.resolve(dshVersion)
+    if (dshVersionPending !== undefined) return dshVersionPending
     if (dshVersionAt !== 0 && now - dshVersionAt < VERSION_PROBE_COOLDOWN_MS) return Promise.resolve(undefined)
-    if (dshVersionPending === undefined) {
-      dshVersionAt = now
-      dshVersionPending = probeDshVersion(deps.cliAvailable)
-        .catch(() => undefined)
-        .then(version => {
-          dshVersionPending = undefined
-          if (version !== undefined) {
-            dshVersion = version
-            dshVersionAt = now
-          }
-          return version
-        })
-    }
+    dshVersionAt = now
+    dshVersionPending = probeDshVersion(deps.cliAvailable)
+      .catch(() => undefined)
+      .then(version => {
+        dshVersionPending = undefined
+        if (version !== undefined) {
+          dshVersion = version
+          dshVersionAt = now
+        }
+        return version
+      })
     return dshVersionPending
   }
 
@@ -198,7 +230,7 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     // Pin bare registry names because pnpm's minimumReleaseAge can silently resolve an older release.
     let installSpec = spec.trim()
     const name = barePackageName(installSpec)
-    if (name !== undefined && isDirectRegistrySpec(installSpec)) {
+    if (name !== undefined && isDirectRegistrySpec(installSpec) && isValidNpmPackageName(name)) {
       const manifest = await fetchManifest(name).catch(() => undefined)
       if (manifest?.version !== undefined && manifest.version !== '') {
         const pinned = `${name}@${manifest.version}`
@@ -214,17 +246,28 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
   }
 
   // Single and batch updates share this resolver so each row gets identical refusal rules.
-  const planUpdate = async (target: string): Promise<
+  const planUpdate = async (
+    target: string,
+    cached?: {
+      snapshot: Awaited<ReturnType<typeof snapshotGateway>>
+      manifests: ReadonlyMap<string, RegistryVersionManifest | undefined>
+    },
+  ): Promise<
     | { status: number, error: string }
     | { status: 200, kind: 'update', version: string }
     | { status: 200, kind: 'migrate', targetId: string, targetVersion: string, targetSpec: string }
   > => {
-    const patchText = await readPatchText(facts.patchPath)
-    const row = (await snapshotGateway(facts, patchText)).plugins.find(plugin => plugin.id === target)
+    const readManifest = async (name: string): Promise<RegistryVersionManifest | undefined> => {
+      if (!isValidNpmPackageName(name)) return undefined
+      if (cached?.manifests.has(name)) return cached.manifests.get(name)
+      return await fetchManifest(name).catch(() => undefined)
+    }
+    const snapshot = cached?.snapshot ?? await snapshotGateway(facts, await readPatchText(facts.patchPath))
+    const row = snapshot.plugins.find(plugin => plugin.id === target)
     if (row === undefined) return { status: 404, error: `plugin-manager: plugin ${target} is not installed` }
     const migration = legacyMigrationFor(target)
     if (migration !== undefined) {
-      const targetManifest = await fetchManifest(migration.to).catch(() => undefined)
+      const targetManifest = await readManifest(migration.to)
       if (targetManifest === undefined || targetManifest.version === '') {
         return { status: 502, error: `plugin-manager: cannot resolve the migration target ${migration.to}` }
       }
@@ -251,7 +294,7 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     if (row.source.kind !== 'npm' || !isDirectRegistrySpec(row.source.spec)) {
       return { status: 400, error: `plugin-manager: ${target} is not a direct npm registry plugin` }
     }
-    const manifest = await fetchManifest(target).catch(() => undefined)
+    const manifest = await readManifest(target)
     if (manifest === undefined) return { status: 502, error: `plugin-manager: cannot resolve the latest version for ${target}` }
     const latest = manifest.version
     if (latest === '') return { status: 502, error: `plugin-manager: cannot resolve the latest version for ${target}` }
@@ -337,10 +380,25 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
       writeJson(res, 500, { error: 'plugin-manager: dsh CLI not found on PATH' })
       return
     }
+    // Prefetch registry manifests outside the mutation lock with bounded concurrency.
+    const preSnapshot = await snapshotGateway(facts, await readPatchText(facts.patchPath))
+    const prefetchNames: string[] = []
+    for (const target of targets) {
+      const row = preSnapshot.plugins.find(plugin => plugin.id === target)
+      if (row === undefined) continue
+      const migration = legacyMigrationFor(target)
+      if (migration !== undefined) {
+        prefetchNames.push(migration.to)
+      } else if (row.source.kind === 'npm' && isDirectRegistrySpec(row.source.spec)) {
+        prefetchNames.push(target)
+      }
+    }
+    const manifests = await prefetchManifests(prefetchNames, fetchManifest)
     const entries = await gateway.withMutationLock(async () => {
+      const snapshot = await snapshotGateway(facts, await readPatchText(facts.patchPath))
       const plan: GatewayUpdateEntry[] = []
       for (const target of targets) {
-        const row = await planUpdate(target)
+        const row = await planUpdate(target, { snapshot, manifests })
         if ('error' in row) plan.push({ kind: 'refused', id: target, error: row.error })
         else if (row.kind === 'migrate') {
           plan.push({
@@ -481,11 +539,18 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
   const checkUpdatesHandler = async (_req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const patchText = await readPatchText(facts.patchPath)
     const snapshot = await snapshotGateway(facts, patchText)
+    const prefetchNames: string[] = []
+    for (const plugin of snapshot.plugins) {
+      const migration = legacyMigrationFor(plugin.id)
+      if (migration !== undefined) prefetchNames.push(migration.to)
+      else if (plugin.source.kind === 'npm' && isDirectRegistrySpec(plugin.source.spec)) prefetchNames.push(plugin.id)
+    }
+    const manifests = await prefetchManifests(prefetchNames, fetchManifest)
     const updates: Array<{ id: string; current: string; latest: string; kind?: 'update' | 'migrate'; target?: string; targetVersion?: string; requiresDsh?: string; compatible?: boolean; hostVersion?: string }> = []
     for (const plugin of snapshot.plugins) {
       const migration = legacyMigrationFor(plugin.id)
       if (migration !== undefined) {
-        const targetManifest = await fetchManifest(migration.to).catch(() => undefined)
+        const targetManifest = manifests.get(migration.to)
         if (targetManifest === undefined || targetManifest.version === '') continue
         const update: {
           id: string
@@ -517,7 +582,7 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
         continue
       }
       if (plugin.source.kind !== 'npm' || !isDirectRegistrySpec(plugin.source.spec)) continue
-      const manifest = await fetchManifest(plugin.id).catch(() => undefined)
+      const manifest = manifests.get(plugin.id)
       if (manifest === undefined || manifest.version === plugin.version) continue
       const update: { id: string; current: string; latest: string; requiresDsh?: string; compatible?: boolean; hostVersion?: string } =
         { id: plugin.id, current: plugin.version, latest: manifest.version }

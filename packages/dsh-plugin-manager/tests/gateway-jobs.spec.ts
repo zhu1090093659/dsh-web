@@ -1925,12 +1925,22 @@ describe('CliGateway orphan row-override pruning', () => {
   })
 
   it('operator: fails the update when the pruned layer cannot be written, leaving the backup', async () => {
-    // Given a profile whose layer cannot be rewritten (a directory occupies
+    // Given a profile whose layer cannot be rewritten after backing up
     const { facts, dir } = makeProfile({ 'dsh-memoir': { version: '1.0.0' } })
     tempDirs.push(dir)
     writeFileSync(facts.patchPath, USER_LAYER)
-    mkdirSync(`${facts.patchPath}.tmp`)
-    const gateway = updateGateway(facts, () => ({ code: 0, output: COMPOSED_DUMP }))
+    const gateway = new CliGateway(facts, {} as NodeJS.ProcessEnv, {
+      spawnImpl: fakeSpawn((args) => {
+        if (args.includes('--dump-config')) return { code: 0, output: COMPOSED_DUMP }
+        if (args[0] === 'plugin' && args[3] === 'add') installPackage(facts.profileDir, 'dsh-memoir', { version: '1.1.0' })
+        return { code: 0 }
+      }, []) as never,
+      findBinary: () => '/fake/dsh',
+      writePatch: async (patchPath) => {
+        writeFileSync(`${patchPath}.bak-plugin-manager`, readFileSync(patchPath, 'utf8'))
+        throw new Error('EACCES: permission denied')
+      },
+    })
 
     // When the update runs
     const { jobId } = gateway.update('dsh-memoir', '1.1.0')

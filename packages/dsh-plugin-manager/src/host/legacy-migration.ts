@@ -17,10 +17,6 @@ export function isLegacyAggregate(name: string): boolean {
   return name === LEGACY_AGGREGATE
 }
 
-export function isCurrentAggregate(name: string): boolean {
-  return name === CURRENT_AGGREGATE
-}
-
 export function legacyMigrationFor(name: string): LegacyAggregateMigration | undefined {
   return isLegacyAggregate(name) ? LEGACY_AGGREGATE_MIGRATION : undefined
 }

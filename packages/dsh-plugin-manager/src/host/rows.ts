@@ -1,13 +1,20 @@
 // YAML round-tripping preserves unrelated rows and comments; the !!js tag keeps loader expressions literal.
 
-import { copyFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { copyFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { isMap, isScalar, isSeq, parseDocument, type Document, type ScalarTag, type YAMLMap, type YAMLSeq } from 'yaml'
 
-// Back up once, then write a temporary file and rename it over the target.
+// Back up once, then write a unique temporary file and rename it over the target.
 export async function writePatchAtomic(patchPath: string, text: string): Promise<void> {
   await copyFile(patchPath, `${patchPath}.bak-plugin-manager`).catch(() => {})
-  await writeFile(`${patchPath}.tmp`, text, { mode: 0o600 })
-  await rename(`${patchPath}.tmp`, patchPath)
+  const tmpPath = `${patchPath}.${String(process.pid)}.${randomUUID().slice(0, 8)}.tmp`
+  try {
+    await writeFile(tmpPath, text, { mode: 0o600 })
+    await rename(tmpPath, patchPath)
+  } catch (error) {
+    await unlink(tmpPath).catch(() => {})
+    throw error
+  }
 }
 
 export const JS_EXPRESSION_TAG: ScalarTag = {
@@ -59,10 +66,12 @@ export function bareRowEnabled(item: unknown): boolean {
   return !(isScalar(disabled) && disabled.value === true)
 }
 
-// An unmentioned id has no layer opinion; absence is not enabled.
-export function rowDefaultEnabledOf(patchText: string): Map<string, boolean> {
+// Parse a bundle patch once when both inserted row metadata and default enabled states are needed.
+export function inspectBundlePatch(patchText: string): { insertRows: InsertRow[]; defaults: Map<string, boolean> } {
+  const insertRows: InsertRow[] = []
   const defaults = new Map<string, boolean>()
-  if (patchText.trim() === '' || patchText.trim() === '[]') return defaults
+  const trimmed = patchText.trim()
+  if (trimmed === '' || trimmed === '[]') return { insertRows, defaults }
   try {
     const { root } = parsePatch(patchText, 'bundle patch')
     for (const item of root.items) {
@@ -71,10 +80,19 @@ export function rowDefaultEnabledOf(patchText: string): Map<string, boolean> {
       if (isSeq(insert)) {
         for (const entry of insert.items) {
           if (!isMap(entry)) continue
-          const id = entry.get('id', true)
-          if (!(isScalar(id) && typeof id.value === 'string')) continue
+          const idNode = entry.get('id', true)
+          const nameNode = entry.get('name', true)
+          const configNode = entry.get('config', true)
+          const pluginNode = isMap(configNode) ? configNode.get('plugin', true) : undefined
+          const id = isScalar(idNode) && typeof idNode.value === 'string' ? idNode.value : undefined
+          insertRows.push({
+            id,
+            name: isScalar(nameNode) && typeof nameNode.value === 'string' ? nameNode.value : undefined,
+            plugin: isScalar(pluginNode) && typeof pluginNode.value === 'string' ? pluginNode.value : undefined,
+          })
+          if (id === undefined) continue
           const disabled = entry.get('disabled', true)
-          if (isScalar(disabled) && typeof disabled.value === 'boolean') defaults.set(id.value, disabled.value !== true)
+          if (isScalar(disabled) && typeof disabled.value === 'boolean') defaults.set(id, disabled.value !== true)
         }
         continue
       }
@@ -83,10 +101,15 @@ export function rowDefaultEnabledOf(patchText: string): Map<string, boolean> {
       const disabled = item.get('disabled', true)
       if (isScalar(disabled) && typeof disabled.value === 'boolean') defaults.set(id, disabled.value !== true)
     }
-    return defaults
+    return { insertRows, defaults }
   } catch {
-    return defaults
+    return { insertRows: [], defaults: new Map<string, boolean>() }
   }
+}
+
+// An unmentioned id has no layer opinion; absence is not enabled.
+export function rowDefaultEnabledOf(patchText: string): Map<string, boolean> {
+  return inspectBundlePatch(patchText).defaults
 }
 
 export function findBareRow(root: YAMLSeq, id: string): { row: YAMLMap; index: number } | undefined {
@@ -166,31 +189,7 @@ export interface InsertRow {
 
 // The inserted row name is both the loader import target and the include-semantics match key.
 export function insertRowsOf(patchText: string): InsertRow[] {
-  if (patchText.trim() === '' || patchText.trim() === '[]') return []
-  try {
-    const { root } = parsePatch(patchText, 'bundle patch')
-    const rows: InsertRow[] = []
-    for (const item of root.items) {
-      if (!isMap(item)) continue
-      const insert = item.get('insert', true)
-      if (!isSeq(insert)) continue
-      for (const entry of insert.items) {
-        if (!isMap(entry)) continue
-        const id = entry.get('id', true)
-        const name = entry.get('name', true)
-        const config = entry.get('config', true)
-        const plugin = isMap(config) ? config.get('plugin', true) : undefined
-        rows.push({
-          id: isScalar(id) && typeof id.value === 'string' ? id.value : undefined,
-          name: isScalar(name) && typeof name.value === 'string' ? name.value : undefined,
-          plugin: isScalar(plugin) && typeof plugin.value === 'string' ? plugin.value : undefined,
-        })
-      }
-    }
-    return rows
-  } catch {
-    return []
-  }
+  return inspectBundlePatch(patchText).insertRows
 }
 
 export function findInsertRow(root: YAMLSeq, id: string): YAMLMap | undefined {

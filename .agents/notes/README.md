@@ -98,3 +98,5 @@ Maintain a continuous self-reinforcing loop from one-off engineering decisions t
 1. **Discover Patterns**: Distill non-trivial architecture or operational decisions made in daily coding into Agent Notes (`proposed` $\rightarrow$ `implemented`).
 2. **Solidify as Skills**: When an operation or workflow pattern repeats across tasks (such as release flows or SDK adaptation), codify the best practices into reusable skills under `.agents/skills/<skill-name>/SKILL.md`.
 3. **Solidify as Gates**: When rules can be mechanically and deterministically validated, convert them into automated scripts under `scripts/` or pre-push checks, ensuring governance is enforced by the software factory infrastructure.
+
+> Historical unreferenced notes under `implemented/` were pruned from the working tree to reduce tracked bulk; recover any prior record via `git show 627547245:<path>`.

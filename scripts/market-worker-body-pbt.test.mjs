@@ -1,8 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { gzipSync } from 'node:zlib'
 import { readJsonCapped } from '../market/worker/src/body.js'
 import { isKnownAsset } from '../market/worker/src/asset-allowlist.js'
 import { submissionRows } from '../market/worker/src/telemetry.js'
+import { normalizeWireEncoding } from '../market/worker/src/relay-encoding.js'
+import { rangeWindows } from '../market/worker/src/npm-badge.js'
+import apiDocHtml from '../market/worker/src/api-doc.js'
 import worker from '../market/worker/src/index.js'
 
 function mulberry32(seed) {
@@ -107,4 +111,79 @@ test('worker rejects JSON null bodies with 400 and encoded %2e%2e traversal in s
   )
   assert.equal(trav.status, 404)
   assert.equal(assetFetched, false)
+})
+
+test('normalizeWireEncoding preserves origin cache-control, passes binary gzip through, and handles 1-byte 0x1f split chunks', async () => {
+  const payload = 'hello-relay-encoding-world-'.repeat(20)
+  const gz = new Uint8Array(gzipSync(Buffer.from(payload, 'utf8')))
+
+  // 1) Split first chunk as a single 0x1f byte followed by the rest, preserving private, no-store.
+  const splitStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(gz.subarray(0, 1))
+      controller.enqueue(gz.subarray(1))
+      controller.close()
+    },
+  })
+  const splitRes = await normalizeWireEncoding(new Response(splitStream, {
+    status: 200,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' },
+  }))
+  assert.equal(await splitRes.text(), payload)
+  assert.equal(splitRes.headers.get('cache-control'), 'private, no-store, no-transform')
+  assert.equal(splitRes.headers.get('content-encoding'), null)
+
+  // 2) Existing no-transform is not duplicated.
+  const dedupRes = await normalizeWireEncoding(new Response(gz, {
+    status: 200,
+    headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cache-control': 'public, no-transform, max-age=60' },
+  }))
+  assert.equal(await dedupRes.text(), payload)
+  assert.equal(dedupRes.headers.get('cache-control'), 'public, no-transform, max-age=60')
+
+  // 3) Unencoded gzip download attachments and binary content-types stay byte-identical.
+  const passthroughHeaders = [
+    { 'content-type': 'application/gzip' },
+    { 'content-type': 'application/x-gzip' },
+    { 'content-type': 'application/octet-stream' },
+    { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="archive.tar.gz"' },
+  ]
+  for (const headers of passthroughHeaders) {
+    const out = await normalizeWireEncoding(new Response(gz, { status: 200, headers }))
+    const bytes = new Uint8Array(await out.arrayBuffer())
+    assert.deepEqual(bytes, gz)
+  }
+})
+
+test('npm-badge rangeWindows tiles contiguously without gaps or overlap and includes today on window boundaries', () => {
+  const DAY = 86_400_000
+  const rand = mulberry32(0xbad9e1)
+  const boundarySamples = ['2026-01-01', '2026-12-31', '2027-01-01', '2028-02-29', '2029-01-01', '2030-12-31']
+  for (let i = 0; i < 300; i += 1) {
+    const offset = Math.floor(rand() * 1826)
+    boundarySamples.push(new Date(Date.UTC(2026, 0, 1) + offset * DAY).toISOString().slice(0, 10))
+  }
+  const firstEpoch = rangeWindows('2030-12-31')[0][0]
+  const epochMs = Date.parse(firstEpoch + 'T00:00:00Z')
+  for (const today of boundarySamples) {
+    const todayMs = Date.parse(today + 'T00:00:00Z')
+    const wins = rangeWindows(today)
+    if (todayMs < epochMs) {
+      assert.equal(wins.length, 0)
+      continue
+    }
+    assert.ok(wins.length >= 1, `expected at least one window for ${today}`)
+    assert.equal(wins[0][0], firstEpoch)
+    assert.equal(wins[wins.length - 1][1], today)
+    for (let i = 0; i < wins.length; i += 1) {
+      const s = Date.parse(wins[i][0] + 'T00:00:00Z')
+      const e = Date.parse(wins[i][1] + 'T00:00:00Z')
+      assert.ok(s <= e, `window inverted for ${today}`)
+      if (i > 0) {
+        const prevEnd = Date.parse(wins[i - 1][1] + 'T00:00:00Z')
+        assert.equal(s, prevEnd + DAY, `gap or overlap before ${wins[i][0]} for ${today}`)
+      }
+    }
+  }
+  assert.match(apiDocHtml, /<thead>[\s\S]*<\/thead>\s*<tbody>[\s\S]*<\/tbody>/)
 })

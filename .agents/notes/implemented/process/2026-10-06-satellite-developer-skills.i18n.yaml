@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-10-06-satellite-developer-skills.md: 4630b74b40ecf1a44488d51d38b893a6eaf3ba4c
-2026-10-06-satellite-developer-skills.zh.md: ba1e53a861cc2f5b9156cbc6c45aa961b397b900

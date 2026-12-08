@@ -1,7 +1,7 @@
 # 多代理并行开发资源纪律（multi-agent-resources）
 
 多子代理并行工作流（如 /code-optimization 的 wave 实施）与本机 DSH Web GUI 共享同一台机器的 CPU 与内存。
-本文定义这类工作流的资源上限与复用规则；实测依据见 [archive 测量报告](archive/perf-measurement-multi-agent-gui-lag-20260823.md)。
+本文定义这类工作流的资源上限与复用规则（2026-08-23 原始测量快照保留于 git 历史 `docs/archive/perf-measurement-multi-agent-gui-lag-20260823.md`）。
 
 ## 适用范围
 

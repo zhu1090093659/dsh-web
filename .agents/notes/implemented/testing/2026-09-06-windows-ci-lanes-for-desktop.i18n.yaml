@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-09-06-windows-ci-lanes-for-desktop.md: 876a47c8835ea3f1a26aaa06632c1ad3f75a8711
-2026-09-06-windows-ci-lanes-for-desktop.zh.md: 62f7591d37af25aed80c6249fbfbf3868487feb4

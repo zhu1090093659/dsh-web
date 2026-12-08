@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-11-20-ssh-managed-keys.md: 15131c718a527c090ef5a8ea77082cf6c470eb6b
-2026-11-20-ssh-managed-keys.zh.md: b727fa662bb9b4615fb77ad1b2b3c85e7e00977c

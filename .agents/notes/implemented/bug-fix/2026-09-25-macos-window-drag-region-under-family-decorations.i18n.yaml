@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-09-25-macos-window-drag-region-under-family-decorations.md: e47a167ec5961d1b0f342681109e4ae664abd21f
-2026-09-25-macos-window-drag-region-under-family-decorations.zh.md: d3bbc436961435a7607ab85d8d896c52249e8ecb

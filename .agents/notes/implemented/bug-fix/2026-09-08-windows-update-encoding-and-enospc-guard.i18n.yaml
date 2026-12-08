@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-09-08-windows-update-encoding-and-enospc-guard.md: ae27a984d9d9f834b3676cd335a9d15e615782f8
-2026-09-08-windows-update-encoding-and-enospc-guard.zh.md: 363c5e21e87134c6073094db6045a28cfa05e995

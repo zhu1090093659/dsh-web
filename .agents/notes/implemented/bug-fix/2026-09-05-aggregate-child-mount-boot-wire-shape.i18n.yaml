@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-.agents/notes/implemented/bug-fix/2026-09-05-aggregate-child-mount-boot-wire-shape.md: 4de406e6ffd865bb5643ab1ffe734e87165ac37f
-.agents/notes/implemented/bug-fix/2026-09-05-aggregate-child-mount-boot-wire-shape.zh.md: c1417fd414fc921da98818568ec9fe43893530cc

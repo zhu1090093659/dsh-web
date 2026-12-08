@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-08-27-pet-frames2d-canvas-bitmap-buffer.md: aa5a1eadaec890caba7a7534b930c5de7747fe2d
-2026-08-27-pet-frames2d-canvas-bitmap-buffer.zh.md: 503da12b74e2a9d93e14c0aa784ff5ad869be3af

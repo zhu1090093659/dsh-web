@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-09-27-plugin-manager-app-owned-install-path.md: f0b64983b5fa26121bed165aea721f7c8436686d
-2026-09-27-plugin-manager-app-owned-install-path.zh.md: 9b4e7299008f29d19e32e79f404965b86d1c5dc8

@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-08-27-better-session-replaces-chat-recovery.md: d235b567b1bd7101cdd9bf3ea3d5ce57a20a572a
-2026-08-27-better-session-replaces-chat-recovery.zh.md: f7136a93a134e367df3be31b3f4af4b5e7e1da25

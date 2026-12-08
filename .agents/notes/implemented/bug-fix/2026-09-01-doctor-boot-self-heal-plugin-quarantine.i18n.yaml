@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-09-01-doctor-boot-self-heal-plugin-quarantine.md: 977996d09289b3a09b867248e1c41a3b61924818
-2026-09-01-doctor-boot-self-heal-plugin-quarantine.zh.md: 2ca507468b30a3aea059390176a4f27e9f0be8c2

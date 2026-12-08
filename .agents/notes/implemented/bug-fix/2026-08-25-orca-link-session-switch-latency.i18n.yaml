@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
-# side as of the last confirmed-consistent state. Both languages carry equal authority;
-# after editing either side, bring the other along and re-record with git hash-object.
-2026-08-25-orca-link-session-switch-latency.md: 7886c15915cd2e6b2098b6d1c97ad701e5ac2ebc
-2026-08-25-orca-link-session-switch-latency.zh.md: 366b274db4ccca581f4f01ed48c0b25425fe733c

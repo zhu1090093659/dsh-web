@@ -107,13 +107,13 @@ describe('GitHub repository parser and prompt delimiter properties', () => {
       const expectAllowed = (to.protocol === 'http:' || to.protocol === 'https:')
         && !(from.protocol === 'https:' && to.protocol === 'http:')
       expect(allowed).toBe(expectAllowed)
-      const lowerKeys = Object.keys(cleaned).map(k => k.toLowerCase())
+      const lowerKeys = new Set(Object.keys(cleaned).map(k => k.toLowerCase()))
       if (from.origin === to.origin) {
         expect(cleaned).toEqual(headers)
       } else {
-        expect(lowerKeys.includes('authorization')).toBe(false)
-        expect(lowerKeys.includes('cookie')).toBe(false)
-        expect(lowerKeys.includes('proxy-authorization')).toBe(false)
+        expect(lowerKeys.has('authorization')).toBe(false)
+        expect(lowerKeys.has('cookie')).toBe(false)
+        expect(lowerKeys.has('proxy-authorization')).toBe(false)
         expect(cleaned.Accept).toBe('application/vnd.github+json')
         expect(cleaned['User-Agent']).toBe('dsh-task-board-github')
       }

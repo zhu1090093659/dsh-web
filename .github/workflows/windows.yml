@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Materialize shared module copies
+        run: pnpm sync-shared
+
       - name: Remote bridge tests
         run: pnpm --filter @linxin666/dsh-remote-bridge test
 

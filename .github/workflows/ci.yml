@@ -126,6 +126,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Materialize shared module copies
+        run: pnpm sync-shared
+
       - name: Build aggregate bundle for shell tests
         run: pnpm --filter @linxin666/dsh-web-all build
 

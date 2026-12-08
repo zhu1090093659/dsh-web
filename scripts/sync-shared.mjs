@@ -231,24 +231,6 @@ const MANIFEST = [
       'packages/dsh-task-board/src/client/body-mutations.ts',
     ],
   },
-  {
-    // Child-process output capture: byte accumulation with a single decode so
-    // a Windows console's code page (CP936/GBK) never becomes replacement
-    file: 'console-output.ts',
-    source: 'shared/host/console-output.ts',
-    targets: [
-      'packages/dsh-plugin-manager/src/host/console-output.ts',
-    ],
-  },
-  {
-    // Leaving the caller's async context: a Host mutation inside
-    // see the module header - so the remote-web-ui LAN-bind write and the
-    file: 'detached-work.ts',
-    source: 'shared/host/detached-work.ts',
-    targets: [
-      'packages/dsh-plugin-manager/src/host/detached-work.ts',
-    ],
-  },
 ]
 
 export function copyEntries(root = REPO_ROOT) {
@@ -278,28 +260,45 @@ export function stripHeader(rendered, file, sourceRel) {
   return rendered.slice(header.length + 1)
 }
 
+async function loadRenderedByTarget(root) {
+  const sourceCache = new Map()
+  const uniqueSources = [...new Set(MANIFEST.map(entry => entry.source))]
+  await Promise.all(uniqueSources.map(async (sourceRel) => {
+    sourceCache.set(sourceRel, await readFile(join(root, sourceRel), 'utf8'))
+  }))
+  return copyEntries(root).map((entry) => {
+    const sourceText = sourceCache.get(entry.sourceRel)
+    return { ...entry, sourceText, rendered: renderCopy(sourceText, entry.file, entry.sourceRel) }
+  })
+}
+
 export async function applySync(root = REPO_ROOT) {
+  const items = await loadRenderedByTarget(root)
   let written = 0
-  for (const { source, target, file, sourceRel } of copyEntries(root)) {
-    const sourceText = await readFile(source, 'utf8')
-    const rendered = renderCopy(sourceText, file, sourceRel)
+  await Promise.all(items.map(async ({ target, rendered }) => {
+    try {
+      const existing = await readFile(target, 'utf8')
+      if (existing === rendered) return
+    } catch {
+      // Missing target: fall through to create it.
+    }
     await mkdir(dirname(target), { recursive: true })
     await writeFile(target, rendered)
     written += 1
-  }
+  }))
   return written
 }
 
 export async function checkSync(root = REPO_ROOT) {
+  const items = await loadRenderedByTarget(root)
   const drift = []
-  for (const { source, target, file, sourceRel } of copyEntries(root)) {
-    const sourceText = await readFile(source, 'utf8')
+  await Promise.all(items.map(async ({ target, file, sourceRel, sourceText }) => {
     let rendered
     try {
       rendered = await readFile(target, 'utf8')
     } catch {
       drift.push({ target, reason: 'missing' })
-      continue
+      return
     }
     const stripped = stripHeader(rendered, file, sourceRel)
     if (stripped === undefined) {
@@ -307,8 +306,8 @@ export async function checkSync(root = REPO_ROOT) {
     } else if (stripped !== sourceText) {
       drift.push({ target, reason: 'content drifted from shared source' })
     }
-  }
-  return drift
+  }))
+  return drift.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
 }
 
 async function main() {

@@ -136,10 +136,10 @@ minimumReleaseAgeExclude:
   # The aggregate pins this exact version; later publishes keep the cooldown guard.
   - '@mlgbnb/dsh-archive-manager@1.0.7'
   # Satellite pins move immediately after publication; bypass only these exact versions.
-  - '@linxin666/dsh-client-ui-community-plugins@0.4.23'
-  - '@linxin666/dsh-client-ui-skin-center@0.4.23'
-  - '@linxin666/dsh-pet@0.4.23'
-  - '@linxin666/dsh-client-ui-preset-center@0.4.23'
+  - '@linxin666/dsh-client-ui-community-plugins@0.4.24'
+  - '@linxin666/dsh-client-ui-skin-center@0.4.24'
+  - '@linxin666/dsh-pet@0.4.24'
+  - '@linxin666/dsh-client-ui-preset-center@0.4.24'
   - '@oxlint/binding-android-arm-eabi@1.88.0'
   - '@oxlint/binding-android-arm64@1.88.0'
   - '@oxlint/binding-darwin-arm64@1.88.0'

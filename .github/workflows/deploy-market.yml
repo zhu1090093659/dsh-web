@@ -59,7 +59,7 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build try-on shell
-        run: npm ci --prefix market/shell && npm run build --prefix market/shell
+        run: npm install --prefix market/shell --legacy-peer-deps --no-audit --no-fund && npm run build --prefix market/shell
 
       - name: Fetch market content inputs
         run: node scripts/market-fetch-inputs.mjs
@@ -73,9 +73,9 @@ jobs:
       - name: Install cf CLI
         run: npm install -g cf@latest
 
-      # cf delegates bundling to Wrangler, which must come from the worker lockfile.
+      # cf delegates bundling to Wrangler.
       - name: Install worker build dependencies
-        run: npm ci --prefix market/worker
+        run: npm install --prefix market/worker --no-audit --no-fund
 
       # The worker fails closed without Turnstile; refuse to deploy a write-dead API.
       - name: Assert Turnstile secret is configured

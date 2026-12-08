@@ -40,6 +40,7 @@
  * Usage: node scripts/market-build [--check]
  */
 const fs = require('node:fs')
+const fsp = fs.promises
 const path = require('node:path')
 const { createRequire } = require('node:module')
 const { pathToFileURL } = require('node:url')
@@ -601,7 +602,30 @@ function buildGeneratedTextFiles(files, skins, pets, plugins, presets, picks, tr
   return out
 }
 
-function emit(outDir, files, binary, skins, pets, plugins, presets, picks, transformSkinCss) {
+const IO_CONCURRENCY = 24
+const ZIP_CONCURRENCY = 8
+
+async function runPool(items, concurrency, fn) {
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++
+      await fn(items[idx], idx)
+    }
+  })
+  await Promise.all(workers)
+}
+
+function makeDirEnsurer() {
+  const seen = new Set()
+  return (dir) => {
+    if (seen.has(dir)) return
+    fs.mkdirSync(dir, { recursive: true })
+    seen.add(dir)
+  }
+}
+
+async function emit(outDir, files, binary, skins, pets, plugins, presets, picks, transformSkinCss) {
   let preservedTryon = null
   const tryonPath = path.join(outDir, 'tryon')
   const canRebuildTryon = fs.existsSync(TRYON_SHELL_DIR) && fs.existsSync(path.join(TRYON_SHELL_DIR, 'index.html'))
@@ -618,47 +642,47 @@ function emit(outDir, files, binary, skins, pets, plugins, presets, picks, trans
     fs.renameSync(preservedTryon, tryonPath)
   }
 
+  const ensureDir = makeDirEnsurer()
   const generatedText = buildGeneratedTextFiles(files, skins, pets, plugins, presets, picks, transformSkinCss)
-  for (const [rel, text] of generatedText) {
-    const abs = path.join(outDir, rel)
-    fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.writeFileSync(abs, text)
-  }
-  for (const [rel, srcAbs] of binary) {
-    if (!rel.startsWith('assets/')) continue
-    const abs = path.join(outDir, rel)
-    fs.mkdirSync(path.dirname(abs), { recursive: true })
-    fs.copyFileSync(srcAbs, abs)
-  }
+  const textEntries = [...generatedText.entries()]
+  for (const [rel] of textEntries) ensureDir(path.dirname(path.join(outDir, rel)))
+  const binaryEntries = [...binary.entries()].filter(([rel]) => rel.startsWith('assets/'))
+  for (const [rel] of binaryEntries) ensureDir(path.dirname(path.join(outDir, rel)))
 
-  for (const { dir, name, item } of skins) {
+  await runPool(textEntries, IO_CONCURRENCY, ([rel, text]) => fsp.writeFile(path.join(outDir, rel), text))
+  await runPool(binaryEntries, IO_CONCURRENCY, ([rel, srcAbs]) => fsp.copyFile(srcAbs, path.join(outDir, rel)))
+
+  const skinsZipDir = path.join(outDir, 'assets', 'skins')
+  ensureDir(skinsZipDir)
+  const oversizeLogs = Array.from({ length: skins.length }, () => '')
+  await runPool(skins, ZIP_CONCURRENCY, async ({ dir, name, item }, idx) => {
     const rels = Array.isArray(item.files) ? item.files : listFiles(dir)
     let estimatedBytes = 22
     let exceeds = false
     for (const rel of rels) {
-      const size = fs.statSync(path.join(dir, rel)).size
+      const size = (await fsp.stat(path.join(dir, rel))).size
       estimatedBytes += 76 + Buffer.byteLength(name + '/' + rel, 'utf8') * 2 + size
       if (estimatedBytes > MAX_SERVED_ASSET_BYTES) { exceeds = true; break }
     }
-    const zipDest = path.join(outDir, 'assets', 'skins', name + '.zip')
+    const zipDest = path.join(skinsZipDir, name + '.zip')
     if (exceeds) {
-      fs.rmSync(zipDest, { force: true })
-      console.log('market-build: ' + name + ' ships without a zip (over the ' + MAX_SERVED_ASSET_BYTES / 1024 / 1024 + ' MiB served-asset cap)')
-      continue
+      await fsp.rm(zipDest, { force: true })
+      oversizeLogs[idx] = 'market-build: ' + name + ' ships without a zip (over the ' + MAX_SERVED_ASSET_BYTES / 1024 / 1024 + ' MiB served-asset cap)'
+      return
     }
-    const entries = rels.map((rel) => ({
+    const entries = await Promise.all(rels.map(async (rel) => ({
       name: name + '/' + rel,
-      data: fs.readFileSync(path.join(dir, rel)),
-    }))
+      data: await fsp.readFile(path.join(dir, rel)),
+    })))
     const archive = zipSkinArchive(entries)
     if (!archive) {
-      fs.rmSync(zipDest, { force: true })
-      console.log('market-build: ' + name + ' ships without a zip (over the ' + MAX_SERVED_ASSET_BYTES / 1024 / 1024 + ' MiB served-asset cap)')
-      continue
+      await fsp.rm(zipDest, { force: true })
+      oversizeLogs[idx] = 'market-build: ' + name + ' ships without a zip (over the ' + MAX_SERVED_ASSET_BYTES / 1024 / 1024 + ' MiB served-asset cap)'
+      return
     }
-    fs.mkdirSync(path.dirname(zipDest), { recursive: true })
-    fs.writeFileSync(zipDest, archive)
-  }
+    await fsp.writeFile(zipDest, archive)
+  })
+  for (const line of oversizeLogs) if (line) console.log(line)
 }
 
 function walkFiles(dir, base) {
@@ -681,10 +705,14 @@ function sha256File(file) {
   return sha256Buffer(fs.readFileSync(file))
 }
 
-function filesIdentical(srcAbs, distAbs, distSize) {
-  if (!fs.existsSync(srcAbs) || distSize === undefined) return false
-  if (fs.statSync(srcAbs).size !== distSize) return false
-  return fs.readFileSync(srcAbs).equals(fs.readFileSync(distAbs))
+async function filesIdenticalAsync(srcAbs, distAbs, distStat) {
+  if (distStat === undefined) return false
+  let srcStat
+  try { srcStat = await fsp.stat(srcAbs) } catch { return false }
+  if (srcStat.size !== distStat.size) return false
+  if (srcStat.ino !== 0 && srcStat.dev === distStat.dev && srcStat.ino === distStat.ino) return true
+  const [a, b] = await Promise.all([fsp.readFile(srcAbs), fsp.readFile(distAbs)])
+  return a.equals(b)
 }
 
 
@@ -735,7 +763,7 @@ function emitTryon(outDir, skins) {
 }
 
 /** Verify a committed tryon/ against its own hash manifest. */
-function verifyTryonManifest(outDir) {
+async function verifyTryonManifest(outDir) {
   const tryonDir = path.join(outDir, 'tryon')
   const manifestFile = path.join(tryonDir, '.tryon-hashes.json')
   if (!fs.existsSync(manifestFile)) fail('market/dist/tryon/.tryon-hashes.json missing; run scripts/market-build')
@@ -743,11 +771,15 @@ function verifyTryonManifest(outDir) {
   const files = manifest.files || {}
   const missing = []
   const changed = []
-  for (const rel of Object.keys(files)) {
-    const abs = path.join(tryonDir, rel)
-    if (!fs.existsSync(abs)) { missing.push(rel); continue }
-    if (sha256File(abs) !== files[rel]) changed.push(rel)
-  }
+  await runPool(Object.keys(files), IO_CONCURRENCY, async (rel) => {
+    let abs
+    try { abs = assertInside(tryonDir, rel, 'tryon hash entry') } catch { changed.push(rel); return }
+    let buf
+    try { buf = await fsp.readFile(abs) } catch { missing.push(rel); return }
+    if (sha256Buffer(buf) !== files[rel]) changed.push(rel)
+  })
+  missing.sort()
+  changed.sort()
   const extra = walkFiles(tryonDir).filter((rel) => rel !== '.tryon-hashes.json' && !(rel in files))
   if (missing.length || changed.length || extra.length) {
     fail('market/dist/tryon stale — run scripts/market-build (build market/shell first): ' +
@@ -830,73 +862,83 @@ async function main() {
     const canRebuildTryon = fs.existsSync(path.join(TRYON_SHELL_DIR, 'index.html'))
     const generatedText = buildGeneratedTextFiles(files, skins, pets, plugins, presets, picks, transformSkinCss)
     if (!canRebuildTryon) {
-      verifyTryonManifest(DIST_DIR)
+      await verifyTryonManifest(DIST_DIR)
     }
 
     const skippedZips = new Set(skins.map(({ name }) => 'assets/skins/' + name + '.zip'))
     const includeInComparison = (rel) => canRebuildTryon || (rel !== 'tryon' && !rel.startsWith('tryon/') && !skippedZips.has(rel))
 
-    const distSizes = new Map()
+    const distFiles = walkFiles(DIST_DIR)
+    const distStats = new Map()
     const oversized = []
-    for (const rel of walkFiles(DIST_DIR)) {
-      const size = fs.statSync(path.join(DIST_DIR, rel)).size
-      distSizes.set(rel, size)
-      if (size > MAX_SERVED_ASSET_BYTES) oversized.push(rel)
-    }
+    await runPool(distFiles, IO_CONCURRENCY, async (rel) => {
+      const st = await fsp.stat(path.join(DIST_DIR, rel))
+      distStats.set(rel, st)
+      if (st.size > MAX_SERVED_ASSET_BYTES) oversized.push(rel)
+    })
 
     const expectedKeys = new Set()
     const diffs = []
 
-    for (const [rel, text] of generatedText) {
-      if (!includeInComparison(rel)) continue
-      expectedKeys.add(rel)
+    const textToCompare = [...generatedText.entries()].filter(([rel]) => includeInComparison(rel))
+    for (const [rel] of textToCompare) expectedKeys.add(rel)
+    await runPool(textToCompare, IO_CONCURRENCY, async ([rel, text]) => {
       const buf = Buffer.from(text, 'utf8')
-      const distAbs = path.join(DIST_DIR, rel)
-      const size = distSizes.get(rel)
-      if (size !== buf.length || !buf.equals(fs.readFileSync(distAbs))) {
+      const st = distStats.get(rel)
+      if (st === undefined || st.size !== buf.length || !buf.equals(await fsp.readFile(path.join(DIST_DIR, rel)))) {
         diffs.push(rel)
       }
-    }
+    })
 
-    for (const [rel, srcAbs] of binary) {
-      if (!rel.startsWith('assets/') || !includeInComparison(rel)) continue
-      expectedKeys.add(rel)
-      if (!filesIdentical(srcAbs, path.join(DIST_DIR, rel), distSizes.get(rel))) {
+    const binToCompare = [...binary.entries()].filter(([rel]) => rel.startsWith('assets/') && includeInComparison(rel))
+    for (const [rel] of binToCompare) expectedKeys.add(rel)
+    await runPool(binToCompare, IO_CONCURRENCY, async ([rel, srcAbs]) => {
+      if (!(await filesIdenticalAsync(srcAbs, path.join(DIST_DIR, rel), distStats.get(rel)))) {
         diffs.push(rel)
       }
-    }
+    })
 
     if (canRebuildTryon) {
-      for (const { dir, name, item } of skins) {
+      await runPool(skins, ZIP_CONCURRENCY, async ({ dir, name, item }) => {
         const rels = Array.isArray(item.files) ? item.files : listFiles(dir)
-        const entries = rels.map((rel) => ({ name: name + '/' + rel, data: fs.readFileSync(path.join(dir, rel)) }))
+        let estimatedBytes = 22
+        for (const rel of rels) {
+          const size = (await fsp.stat(path.join(dir, rel))).size
+          estimatedBytes += 76 + Buffer.byteLength(name + '/' + rel, 'utf8') * 2 + size
+          if (estimatedBytes > MAX_SERVED_ASSET_BYTES) return
+        }
+        const entries = await Promise.all(rels.map(async (rel) => ({
+          name: name + '/' + rel,
+          data: await fsp.readFile(path.join(dir, rel)),
+        })))
         const archive = zipSkinArchive(entries)
-        if (!archive) continue
+        if (!archive) return
         const rel = 'assets/skins/' + name + '.zip'
         expectedKeys.add(rel)
-        const size = distSizes.get(rel)
-        if (size !== archive.length || !archive.equals(fs.readFileSync(path.join(DIST_DIR, rel)))) {
+        const st = distStats.get(rel)
+        if (st === undefined || st.size !== archive.length || !archive.equals(await fsp.readFile(path.join(DIST_DIR, rel)))) {
           diffs.push(rel)
         }
-      }
+      })
       const tmp = path.join(ROOT, '.market-check-tmp')
       fs.rmSync(tmp, { recursive: true, force: true })
       fs.mkdirSync(tmp, { recursive: true })
       try {
         emitTryon(tmp, skins)
-        for (const rel of walkFiles(tmp)) {
-          expectedKeys.add(rel)
-          if (!filesIdentical(path.join(tmp, rel), path.join(DIST_DIR, rel), distSizes.get(rel))) {
+        const tryonRels = walkFiles(tmp)
+        for (const rel of tryonRels) expectedKeys.add(rel)
+        await runPool(tryonRels, IO_CONCURRENCY, async (rel) => {
+          if (!(await filesIdenticalAsync(path.join(tmp, rel), path.join(DIST_DIR, rel), distStats.get(rel)))) {
             diffs.push(rel)
           }
-        }
+        })
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true })
       }
     }
 
     let comparedCount = 0
-    for (const rel of distSizes.keys()) {
+    for (const rel of distStats.keys()) {
       if (!includeInComparison(rel)) continue
       comparedCount += 1
       if (!expectedKeys.has(rel)) diffs.push(rel)
@@ -907,13 +949,14 @@ async function main() {
       fail(`market/dist stale — run scripts/market-build: ${diffs.join(', ')}`)
     }
     if (oversized.length) {
+      oversized.sort()
       fail(`market/dist carries files above the ${MAX_SERVED_ASSET_BYTES / 1024 / 1024} MiB served-asset cap that Workers rejects — rebuild: ${oversized.join(', ')}`)
     }
     console.log('market-build: dist up to date (' + comparedCount + ' files)')
     return
   }
 
-  emit(DIST_DIR, files, binary, skins, pets, plugins, presets, picks, transformSkinCss)
+  await emit(DIST_DIR, files, binary, skins, pets, plugins, presets, picks, transformSkinCss)
   emitTryon(DIST_DIR, skins)
   console.log(`market-build: wrote ${walkFiles(DIST_DIR).length} files (${skins.length} skins, ${pets.length} pets, ${plugins.length} plugins, ${presets.length} presets, ${picks.length} editor picks)`)
 }

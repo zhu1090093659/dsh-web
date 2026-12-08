@@ -46,8 +46,8 @@ test-results/
 # cf CLI 的构建与类型产物（cf build 输出与 cf workers types 生成，不入库）
 .cloudflare/
 
-# 构建产物（tsdown 输出）
-packages/dsh-usage/lib/
+# 构建产物（tsdown 输出；由 pnpm build / prepare 确定性生成，不入库）
+packages/*/lib/
 
 # local wrangler dev secrets (market worker)
 .dev.vars

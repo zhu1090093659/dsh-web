@@ -24,9 +24,9 @@
  * Usage: node scripts/runtime-deps-check.mjs
  * Tests: node --test scripts/runtime-deps-check.test.mjs
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { parse } from 'es-module-lexer/js'
 
@@ -85,6 +85,25 @@ function trackedPackageFiles() {
 
 const isCli = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url
 
+function walkDiskLibFiles(pkgDir) {
+  const libDir = join(ROOT, pkgDir, 'lib')
+  if (!existsSync(libDir)) return []
+  const out = []
+  const walk = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name === 'types') continue
+        walk(full)
+      } else if (entry.isFile() && /\.(?:js|cjs|mjs)$/.test(entry.name)) {
+        out.push(relative(ROOT, full).split(sep).join('/'))
+      }
+    }
+  }
+  walk(libDir)
+  return out.sort()
+}
+
 if (isCli) {
   const byDir = trackedPackageFiles()
   let failed = 0
@@ -94,8 +113,7 @@ if (isCli) {
     const pkgPath = join(ROOT, dir, 'package.json')
     if (!existsSync(pkgPath)) continue
     const pkgJson = JSON.parse(readFileSync(pkgPath, 'utf8'))
-    const libPrefix = `${dir}/lib/`
-    const libFiles = files.filter((f) => f.startsWith(libPrefix) && /\.(?:js|cjs|mjs)$/.test(f))
+    const libFiles = walkDiskLibFiles(dir)
     if (libFiles.length === 0) continue
     scanned += 1
     const sources = Object.fromEntries(libFiles.map((f) => [f, readFileSync(join(ROOT, f), 'utf8')]))

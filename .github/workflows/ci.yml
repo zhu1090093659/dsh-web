@@ -126,10 +126,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Build aggregate bundle for shell tests
+        run: pnpm --filter @linxin666/dsh-web-all build
+
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
         run: node scripts/test-shard.mjs ${{ matrix.shard }} 4
 
-  # Never build here: libs:check compares committed bundles with their sources, and a build would mask stale artifacts.
+  # Build is run before runtime-deps/script gates because lib/ outputs are git-ignored.
   consistency:
     name: Consistency gates
     runs-on: ubuntu-latest
@@ -162,6 +165,9 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build packages for runtime and bundle contract checks
+        run: pnpm build
 
       - name: Shared host copy consistency
         run: pnpm sync-shared:check

@@ -220,7 +220,7 @@ describe('a background call with a registry', () => {
       { command: 'echo bg', workdir: 'C:/work', run_in_background: true })
     // Then the command reached the process as its stdin batch, with the
     const stdin = subprocess.spawns[0].spec.stdio.stdin as { data: string }
-    expect(stdin.data).toContain("cd 'C:/work'")
+    expect(stdin.data).toContain("cd -- 'C:/work'")
     expect(stdin.data).toContain('echo bg')
   })
 

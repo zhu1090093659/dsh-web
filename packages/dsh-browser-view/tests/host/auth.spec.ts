@@ -99,6 +99,7 @@ describe('auth top-up', () => {
         ? { url: 'http://127.0.0.1:3080/', title: 'DeepSeek Harness', text: 'Conversations' }
         : { url, title: '401', text: AUTH_PAGE_TEXT },
       mintTicket: withTicket,
+      hostOrigin: 'http://127.0.0.1:3080',
     })
 
     const navigated = await browser.service.navigate('session-a', 'http://127.0.0.1:3080/')
@@ -167,6 +168,7 @@ describe('auth top-up', () => {
     const browser = createAuthBrowser({
       resolve: url => ({ url, title: '401', text: AUTH_PAGE_TEXT }),
       mintTicket: withTicket,
+      hostOrigin: 'http://127.0.0.1:3080',
     })
 
     const first = await browser.service.navigate('session-a', 'http://127.0.0.1:3080/')
@@ -280,6 +282,7 @@ describe('auth top-up', () => {
     const browser = createAuthBrowser({
       resolve: url => ({ url, title: '401', text: AUTH_PAGE_TEXT }),
       mintTicket: () => { throw new Error('the connection service is shutting down') },
+      hostOrigin: 'http://127.0.0.1:3080',
     })
 
     const navigated = await browser.service.navigate('session-a', 'http://127.0.0.1:3080/')
@@ -287,6 +290,20 @@ describe('auth top-up', () => {
     expect(browser.tickets()).toEqual(['http://127.0.0.1:3080/'])
     expect(browser.navigations()).toHaveLength(1)
     expect(navigated.tab.title).toBe('401')
+  })
+
+  it('operator opening a different loopback port that impersonates the DSH auth challenge never leaks a host token', async () => {
+    // Given an unrelated local service on port 8080 echoing the exact DSH auth challenge text
+    const browser = createAuthBrowser({
+      resolve: url => ({ url, title: '401', text: AUTH_PAGE_TEXT }),
+      mintTicket: withTicket,
+      hostOrigin: 'http://127.0.0.1:3080',
+    })
+    // When the operator navigates to port 8080
+    await browser.service.navigate('session-a', 'http://127.0.0.1:8080/')
+    // Then no host token is minted or sent to the foreign loopback listener
+    expect(browser.tickets()).toEqual([])
+    expect(browser.navigations()).toEqual(['http://127.0.0.1:8080/'])
   })
 })
 

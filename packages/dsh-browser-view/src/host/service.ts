@@ -528,9 +528,10 @@ export class BrowserViewService implements BrowserViewBackend {
       )
       const text = result.result?.value
       if (typeof text !== 'string') return false
-      if (isAuthChallengeText(text)) return true
       const origin = this.hostOrigin?.()
-      if (origin === undefined || !isSameLoopbackOrigin(url, origin) || !isHostRootUrl(url)) return false
+      if (origin === undefined || !isSameLoopbackOrigin(url, origin)) return false
+      if (isAuthChallengeText(text)) return true
+      if (!isHostRootUrl(url)) return false
       if (isAdmissionRejectionText(text)) return true
       const login = await scope.transport.send<{ result?: { value?: unknown } }>(
         'Runtime.evaluate',

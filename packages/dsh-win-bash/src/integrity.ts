@@ -22,13 +22,14 @@ const MANDATORY_LABEL_ACE = /\(ML;[^)]*;([^;)]+)\)/gi
 
 /** A missing SACL is Medium by default; the reader represents an unreadable descriptor as unknown. */
 export function parseIntegritySddl(sddl: string): IntegrityLabel {
-  // Scan only the SACL so control ACE flags cannot masquerade as mandatory labels.
-  const sacl = /S:([^\r\n]*)/.exec(sddl)?.[1] ?? ''
-  for (const match of sacl.matchAll(MANDATORY_LABEL_ACE)) {
-    const sid = (match[1] ?? '').trim().toUpperCase()
-    if (sid === 'LW') return 'low-or-untrusted'
-    const numeric = /^S-1-16-(\d+)$/.exec(sid)
-    if (numeric !== null && Number(numeric[1]) < MEDIUM_INTEGRITY_RID) return 'low-or-untrusted'
+  // Match only SDDL SACL blocks (S:<flags>(...)) so Windows drive prefixes like S:\dir\bash.exe cannot shadow the SACL line.
+  for (const saclMatch of sddl.matchAll(/S:[A-Z]*\([^\r\n]*/g)) {
+    for (const match of saclMatch[0].matchAll(MANDATORY_LABEL_ACE)) {
+      const sid = (match[1] ?? '').trim().toUpperCase()
+      if (sid === 'LW') return 'low-or-untrusted'
+      const numeric = /^S-1-16-(\d+)$/.exec(sid)
+      if (numeric !== null && Number(numeric[1]) < MEDIUM_INTEGRITY_RID) return 'low-or-untrusted'
+    }
   }
   return 'medium-or-higher'
 }

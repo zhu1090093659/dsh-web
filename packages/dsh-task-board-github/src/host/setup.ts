@@ -70,6 +70,19 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
 
   const repositories = (): GitHubRepoConfig[] => options.repositories().map(config => ({ ...config }))
 
+  const redactProxyUrl = (raw: string): string => {
+    if (raw === '') return ''
+    try {
+      const parsed = new URL(raw)
+      if (parsed.username === '' && parsed.password === '') return raw
+      parsed.username = ''
+      parsed.password = ''
+      return parsed.href
+    } catch {
+      return raw
+    }
+  }
+
   const proxy = (): GitHubProxyStatus => {
     const mode = options.proxyMode?.() ?? 'auto'
     const url = options.proxyUrl?.() ?? ''
@@ -81,8 +94,8 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
     })
     return {
       mode,
-      url,
-      ...(resolved.url === undefined ? {} : { effective: resolved.url }),
+      url: redactProxyUrl(url),
+      ...(resolved.url === undefined ? {} : { effective: redactProxyUrl(resolved.url) }),
       ...(resolved.source === undefined ? {} : { source: resolved.source }),
     }
   }
@@ -129,7 +142,7 @@ export function createGitHubSetup(options: GitHubSetupOptions): GitHubSetup {
   const test = async (target?: GitHubSetupTarget): Promise<GitHubConnectionReport> => {
     const status = await credential()
     const targets = selectTargets(options.repositories(), target)
-    if (targets.length === 1 && target?.owner !== undefined && repositoryMissing(options.repositories(), target)) {
+    if (targets.length === 0 && target?.owner !== undefined && repositoryMissing(options.repositories(), target)) {
             // Report an unconfigured one-off repository as a check instead of refusing the whole test.
       targets.push({ owner: target.owner, repository: target.repository ?? '' })
     }

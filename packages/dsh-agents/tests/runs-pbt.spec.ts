@@ -1,6 +1,8 @@
+import type { IncomingMessage } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { forAll, type Prng } from '../../../shared/testing/pbt.ts'
 import { latestRunFor, newestSquadRun, runKindOf, runTimeIso, runTimeLabel, squadRunsOf } from '../src/client/runs.ts'
+import { isTrustedAgentsRequest } from '../src/host/routes.ts'
 import type { RunRecord } from '../src/protocol.ts'
 
 const TEAMS = ['team-a', 'team-b', 'team-c']
@@ -73,5 +75,30 @@ describe('agents run history and timestamp formatting properties', () => {
       expect(runTimeLabel(run)).toBe('')
     }, { seed: 0xa9e002, runs: 100 })
     expect(report.passed).toBe(100)
+  })
+
+  it('guest sending forwarded headers, non-loopback host, or forged dsh-auth cookie is always refused by agents routes', () => {
+    // Given loopback-socket requests poisoned with proxy headers, non-loopback Host, or unverified dsh-auth- cookies
+    const proxyHeaders = ['x-forwarded-for', 'forwarded', 'cf-connecting-ip', 'x-real-ip', 'true-client-ip']
+    const badHosts = ['evil.example:3000', 'evil@localhost:3000', '127.0.0.1:3000/x', '127.256.0.1:3000', '']
+    const arbReq = {
+      generate(rng: Prng) {
+        const mode = rng.int(0, 2)
+        if (mode === 0) {
+          const hdr = rng.pick(proxyHeaders)
+          return { socket: { remoteAddress: '127.0.0.1' }, headers: { host: '127.0.0.1:3000', 'sec-fetch-site': 'same-origin', [hdr]: '203.0.113.9' } }
+        }
+        if (mode === 1) {
+          return { socket: { remoteAddress: '127.0.0.1' }, headers: { host: rng.pick(badHosts), 'sec-fetch-site': 'same-origin' } }
+        }
+        return { socket: { remoteAddress: '127.0.0.1' }, headers: { host: '127.0.0.1:3000', cookie: `dsh-auth-forged=${rng.int(1, 9999)}` } }
+      },
+    }
+    // When isTrustedAgentsRequest evaluates each request
+    const report = forAll(arbReq, (req) => {
+      // Then every untrusted request is rejected
+      expect(isTrustedAgentsRequest(req as unknown as IncomingMessage)).toBe(false)
+    }, { seed: 0xa9e003, runs: 200 })
+    expect(report.passed).toBe(200)
   })
 })

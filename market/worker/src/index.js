@@ -420,6 +420,7 @@ export default {
       const read = await readJsonCapped(request, WRITE_BODY_MAX_BYTES)
       if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
       const body = read.value
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid-params' }, 400)
       const kind = typeof body.kind === 'string' ? body.kind : ''
       const assetId = typeof body.asset_id === 'string' ? body.asset_id : ''
       const fp = typeof body.device_fp === 'string' ? body.device_fp : ''
@@ -442,6 +443,7 @@ export default {
       const read = await readJsonCapped(request, WRITE_BODY_MAX_BYTES)
       if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
       const body = read.value
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid-params' }, 400)
       const kind = typeof body.kind === 'string' ? body.kind : ''
       const fp = typeof body.device_fp === 'string' ? body.device_fp : ''
       const installId = typeof body.install_id === 'string' ? body.install_id : ''
@@ -484,6 +486,7 @@ export default {
       const read = await readJsonCapped(request, WRITE_BODY_MAX_BYTES)
       if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
       const body = read.value
+      if (body === null || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid-params' }, 400)
       const kind = typeof body.kind === 'string' ? body.kind : ''
       const assetId = typeof body.asset_id === 'string' ? body.asset_id : ''
       const fp = typeof body.device_fp === 'string' ? body.device_fp : ''
@@ -511,7 +514,18 @@ export default {
         : sub === 'patches' ? 'patches.css'
           : sub === 'hooks.mjs' ? 'hooks.mjs'
             : /^(assets|preview)\//.test(sub) ? sub : null
-      if (SKIN_RE.test(skinId) && rel !== null && !rel.includes('..')) {
+      const isSafeDecodedRel = (raw) => {
+        if (raw === null || raw === '') return false
+        for (const seg of raw.split('/')) {
+          if (seg === '') return false
+          let dec
+          try { dec = decodeURIComponent(seg) } catch { return false }
+          if (dec === '' || dec === '.' || dec === '..' || dec.includes('/') || dec.includes('\\')) return false
+          for (let i = 0; i < dec.length; i += 1) if (dec.charCodeAt(i) < 0x20) return false
+        }
+        return true
+      }
+      if (SKIN_RE.test(skinId) && isSafeDecodedRel(rel)) {
         const assetPath = sub === 'stylesheet' || sub === 'patches'
           ? '/tryon-assets/skins/' + encodeURIComponent(skinId) + '/' + rel
           : '/assets/skins/' + encodeURIComponent(skinId) + '/' + rel

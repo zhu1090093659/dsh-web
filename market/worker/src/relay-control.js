@@ -449,10 +449,12 @@ export async function handleRelayClaim(request, env) {
 
   const now = Date.now()
   let lease
+  let reusedConvergence = false
   try {
     if (mode === 'bridge') {
       lease = bridgedLease(id)
     } else if (isCachedConvergence(existing, id, port)) {
+      reusedConvergence = true
       // Steady state: the row already describes the account, so the claim costs no
       // account call instead of the previous four.
       lease = cachedLease(existing)
@@ -478,28 +480,33 @@ export async function handleRelayClaim(request, env) {
   const pluginVersion = typeof body.plugin === 'object' && body.plugin !== null && typeof body.plugin.version === 'string'
     ? body.plugin.version
     : null
-  // Bridged claims record no convergence, so a later flip back to tunnels must
-  // re-converge rather than reuse a hostname no tunnel was written for.
-  const convergedAt = mode === 'bridge' ? null : now
+  // Preserve existing.converged_at on cache hits so periodic claims cannot defer re-convergence forever.
+  const convergedAt = mode === 'bridge' ? null : (reusedConvergence ? existing.converged_at : now)
   // The token clock comes from the path that produced it; a cache-hit claim
   // carries the stamp it read.
   const tokenAt = lease.tokenAt ?? null
+  const writeStmt = env.DB.prepare(
+    // Conditional UPSERT preserves mode and rejects concurrent secret_hash takeover atomically.
+    'INSERT INTO relay_leases (id, secret_hash, tunnel_id, hostname, origin_port, plugin_version, state, created_at, last_seen_at, converged_at, token_cache, token_at, mode) '
+    + 'VALUES (?1, ?2, ?3, ?4, ?5, ?6, \'active\', ?7, ?7, ?8, ?9, ?10, ?11) '
+    + 'ON CONFLICT(id) DO UPDATE SET tunnel_id = excluded.tunnel_id, hostname = excluded.hostname, '
+    + 'origin_port = excluded.origin_port, plugin_version = excluded.plugin_version, state = \'active\', last_seen_at = excluded.last_seen_at, '
+    + 'converged_at = excluded.converged_at, token_cache = excluded.token_cache, token_at = excluded.token_at '
+    + 'WHERE relay_leases.secret_hash = excluded.secret_hash',
+  ).bind(id, secretHash, lease.tunnelId, lease.hostname, port, pluginVersion, now, convergedAt, lease.token, tokenAt, mode)
+  let batchResults
   try {
-    await env.DB.batch([
+    batchResults = await env.DB.batch([
       spendStatement(env, perIp),
       spendStatement(env, perId),
-      env.DB.prepare(
-        // New rows record the resolved mode explicitly, so a claim does not depend on
-        // the migration. The upsert never updates mode, preserving an operator's flip.
-        'INSERT INTO relay_leases (id, secret_hash, tunnel_id, hostname, origin_port, plugin_version, state, created_at, last_seen_at, converged_at, token_cache, token_at, mode) '
-        + 'VALUES (?1, ?2, ?3, ?4, ?5, ?6, \'active\', ?7, ?7, ?8, ?9, ?10, ?11) '
-        + 'ON CONFLICT(id) DO UPDATE SET secret_hash = excluded.secret_hash, tunnel_id = excluded.tunnel_id, hostname = excluded.hostname, '
-        + 'origin_port = excluded.origin_port, plugin_version = excluded.plugin_version, state = \'active\', last_seen_at = excluded.last_seen_at, '
-        + 'converged_at = excluded.converged_at, token_cache = excluded.token_cache, token_at = excluded.token_at'
-      ).bind(id, secretHash, lease.tunnelId, lease.hostname, port, pluginVersion, now, convergedAt, lease.token, tokenAt, mode),
+      writeStmt,
     ])
   } catch {
     return json({ ok: false, error: 'storage-unavailable' }, 503)
+  }
+  const writeMeta = Array.isArray(batchResults) ? batchResults[2]?.meta : undefined
+  if (writeMeta && typeof writeMeta.changes === 'number' && writeMeta.changes === 0) {
+    return json({ ok: false, error: 'auth-failed' }, 403)
   }
   // Bridged claims omit both tunnel fields; callers read the hostname and bridge
   // grant and must tolerate their absence.

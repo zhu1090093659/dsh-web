@@ -6,6 +6,7 @@
  * frozen JSON contract; only browser navigation gets the offline page.
  */
 
+import { readJsonCapped } from './body.js'
 import { normalizeWireEncoding } from './relay-encoding.js'
 import { relayFailure } from './relay-failure.js'
 import {
@@ -112,11 +113,11 @@ export function retryAfterMsOf(windowStart) {
 /** Registration: PUT replaces the target for an existing id, POST mints one. */
 export async function handleRelayRegister(request, env) {
   if (request.method !== 'PUT') return json({ ok: false, error: 'method-not-allowed' }, 405)
-  let body
-  try {
-    body = await request.json()
-  } catch {
-    return json({ ok: false, error: 'invalid-json' }, 400)
+  const read = await readJsonCapped(request, 8192)
+  if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
+  const body = read.value
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return json({ ok: false, error: 'invalid-params' }, 400)
   }
   const id = typeof body.id === 'string' ? body.id : ''
   const secret = typeof body.secret === 'string' ? body.secret : ''
@@ -148,13 +149,20 @@ export async function handleRelayRegister(request, env) {
 
   const perIp = rateLimitStatements(env, 'ip:' + ip, REGISTER_MAX_PER_IP)
   const perId = rateLimitStatements(env, 'id:' + id, REGISTER_MAX_PER_ID)
-  const upsert = env.DB.prepare(
-    'INSERT INTO relay_registrations (id, secret_hash, target, registered_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT(id) DO UPDATE SET target = excluded.target, last_seen_at = excluded.last_seen_at'
+  const writeStmt = env.DB.prepare(
+    'INSERT INTO relay_registrations (id, secret_hash, target, registered_at, last_seen_at) VALUES (?1, ?2, ?3, ?4, ?4) '
+    + 'ON CONFLICT(id) DO UPDATE SET target = excluded.target, last_seen_at = excluded.last_seen_at '
+    + 'WHERE relay_registrations.secret_hash = excluded.secret_hash',
   ).bind(id, secretHash, target, now)
+  let batchResults
   try {
-    await env.DB.batch([perIp.statements[0], perIp.statements[1], perId.statements[1], upsert])
+    batchResults = await env.DB.batch([perIp.statements[0], perIp.statements[1], perId.statements[1], writeStmt])
   } catch {
     return relayFailure('relay-storage-unavailable', { legacy: 'storage-unavailable' })
+  }
+  const writeMeta = Array.isArray(batchResults) ? batchResults[3]?.meta : undefined
+  if (writeMeta && typeof writeMeta.changes === 'number' && writeMeta.changes === 0) {
+    return json({ ok: false, error: 'auth-failed' }, 403)
   }
   // The batch cannot conditionally reject, so enforce the budgets after the
   // commit: over-budget writes are harmless overwrites of the same row.
@@ -178,11 +186,11 @@ export async function handleRelayRegister(request, env) {
 
 export async function handleRelayUnregister(request, env) {
   if (request.method !== 'POST') return json({ ok: false, error: 'method-not-allowed' }, 405)
-  let body
-  try {
-    body = await request.json()
-  } catch {
-    return json({ ok: false, error: 'invalid-json' }, 400)
+  const read = await readJsonCapped(request, 8192)
+  if (!read.ok) return json({ ok: false, error: read.error }, read.error === 'payload-too-large' ? 413 : 400)
+  const body = read.value
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return json({ ok: false, error: 'invalid-params' }, 400)
   }
   const id = typeof body.id === 'string' ? body.id : ''
   const secret = typeof body.secret === 'string' ? body.secret : ''

@@ -27,9 +27,6 @@ const JSON_HEADERS: OutgoingHttpHeaders = {
   'cache-control': 'no-store',
 }
 
-/** Signed browser-auth cookie prefix; only a local application can hold it. */
-const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
-
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, JSON_HEADERS)
   res.end(JSON.stringify(body))
@@ -39,32 +36,56 @@ function refuse(res: ServerResponse, status: number, code: AgentsErrorBody['code
   writeJson(res, status, { ok: false, code, error: message } satisfies AgentsErrorBody)
 }
 
+const PROXY_HEADERS = ['x-forwarded-for', 'forwarded', 'cf-connecting-ip', 'x-real-ip', 'true-client-ip'] as const
+
+function isProxiedRequest(req: IncomingMessage): boolean {
+  return PROXY_HEADERS.some(name => req.headers[name] !== undefined)
+}
+
+function isLoopbackHostHeader(host: string | undefined): string | undefined {
+  if (typeof host !== 'string' || host === '') return undefined
+  if (/[\s/@?#\\]/.test(host)) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(`http://${host}`)
+  } catch {
+    return undefined
+  }
+  if (parsed.username !== '' || parsed.password !== '' || parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') {
+    return undefined
+  }
+  const h = parsed.hostname
+  const loopback = h === 'localhost' || h === '::1' || h === '[::1]'
+    || (/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(h) && h.split('.').every(part => Number(part) <= 255))
+  return loopback ? parsed.host : undefined
+}
+
 export function isLoopbackAddress(address: string | undefined): boolean {
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+  if (address === '::1' || address === '::ffff:127.0.0.1') return true
+  if (typeof address !== 'string') return false
+  const ipv4 = address.startsWith('::ffff:') ? address.slice(7) : address
+  return /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(ipv4) && ipv4.split('.').every(part => Number(part) <= 255)
 }
 
-function carriesBrowserAuthCookie(header: string | undefined): boolean {
-  if (header === undefined) return false
-  return header.split(';').some(segment => segment.trim().startsWith(BROWSER_AUTH_COOKIE_PREFIX))
-}
-
-/** The browser signal is a tripwire; the loopback socket check is authoritative. */
+/** The browser signal is a tripwire; the unproxied loopback socket and host checks are authoritative. */
 export function hasBrowserSameOriginMarker(req: IncomingMessage): boolean {
-  if (req.headers['sec-fetch-site'] === 'same-origin') return true
+  const canonicalHost = isLoopbackHostHeader(req.headers.host)
   const origin = req.headers.origin
-  const host = req.headers.host
-  if (typeof origin === 'string' && typeof host === 'string') {
+  if (typeof origin === 'string') {
+    if (canonicalHost === undefined) return false
     try {
-      return new URL(origin).host === host
+      return new URL(origin).host === canonicalHost
     } catch {
       return false
     }
   }
-  return carriesBrowserAuthCookie(req.headers.cookie)
+  return req.headers['sec-fetch-site'] === 'same-origin'
 }
 
 export function isTrustedAgentsRequest(req: IncomingMessage): boolean {
   if (req.headers['sec-fetch-site'] === 'cross-site') return false
+  if (isProxiedRequest(req)) return false
+  if (isLoopbackHostHeader(req.headers.host) === undefined) return false
   if (!hasBrowserSameOriginMarker(req)) return false
   return isLoopbackAddress(req.socket.remoteAddress)
 }
@@ -91,7 +112,10 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+class AlreadyRespondedError extends Error {}
+
 export function replyFailure(res: ServerResponse, error: unknown): void {
+  if (error instanceof AlreadyRespondedError || res.writableEnded || res.headersSent) return
   if (isAgentsError(error)) return refuse(res, statusForCode(error.code), error.code, error.message)
   refuse(res, 500, 'internal-error', 'the dsh-agents host failed to serve this request')
 }
@@ -106,7 +130,7 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
   const post = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
     if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
       refuse(res, 415, 'json-required', 'this route accepts application/json only')
-      return undefined
+      throw new AlreadyRespondedError()
     }
     return await readJson(req)
   }

@@ -136,16 +136,19 @@ export class GitHubApiClient {
     const bound = this.requestTimeoutMs
     if (!(bound > 0)) return await this.fetchImpl(input, init)
     const controller = new AbortController()
-    const timer = setTimeout(() => { controller.abort() }, bound)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
         this.fetchImpl(input, { ...init, signal: controller.signal }),
         new Promise<never>((_resolve, reject) => {
-          setTimeout(() => { reject(new GitHubTimeoutError(bound, input)) }, bound)
+          timer = setTimeout(() => {
+            controller.abort()
+            reject(new GitHubTimeoutError(bound, input))
+          }, bound)
         }),
       ])
     } finally {
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
     }
   }
 

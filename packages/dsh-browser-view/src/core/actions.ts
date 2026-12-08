@@ -165,7 +165,7 @@ const KEYS: Readonly<Record<string, KeyDefinition>> = {
 }
 
 export function keyDefinition(key: string): KeyDefinition {
-  const named = KEYS[key]
+  const named = Object.hasOwn(KEYS, key) ? KEYS[key] : undefined
   if (named !== undefined) return named
   if ([...key].length === 1) {
     // Printable characters use a char event with text, matching a real keystroke.

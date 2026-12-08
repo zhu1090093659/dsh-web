@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -117,6 +117,65 @@ describe('task-board DAG, wire secrecy, and single-writer lock properties (F05/F
       expect(errorMessage).toMatch(/ledger lock was lost/)
     } finally {
       ledger.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('operator starting two hosts against a dead lock never unlinks a lock while a sibling holds .reclaim', () => {
+    // Given a directory with a dead-PID lock and a fresh .reclaim mutex held by a concurrent host
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-tb-reclaim-pbt-'))
+    const lockFile = join(dir, 'ledger-v2.lock')
+    const reclaimFile = `${lockFile}.reclaim`
+    const payload = JSON.stringify({ pid: 999999, token: 'winner-or-stale', startedAt: 1 })
+    writeFileSync(lockFile, payload)
+    writeFileSync(reclaimFile, '')
+    try {
+      // When a competing HostTaskLedger tries to acquire the lock using real current wall time
+      let errorMessage = ''
+      try {
+        const contender = new HostTaskLedger(dir, () => Date.now(), {
+          processProbe: { isAlive: () => false, startTimeMs: () => undefined },
+        })
+        contender.dispose()
+      } catch (err) {
+        errorMessage = err instanceof Error ? err.message : String(err)
+      }
+      // Then acquisition is cleanly refused and the existing lock file bytes stay untouched
+      expect(errorMessage).toMatch(/ledger lock could not be acquired/)
+      expect(readFileSync(lockFile, 'utf8')).toBe(payload)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('operator sees CAS raw recheck preserve a concurrent winner lock written between read and reclaim', () => {
+    // Given a dead-PID lock that gets replaced by a live winner while the contender probes liveness
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-tb-cas-pbt-'))
+    const lockFile = join(dir, 'ledger-v2.lock')
+    const stalePayload = JSON.stringify({ pid: 999998, token: 'dead-token', startedAt: 1 })
+    const winnerPayload = JSON.stringify({ pid: process.pid, token: 'live-winner-token', startedAt: Date.now() })
+    writeFileSync(lockFile, stalePayload)
+    try {
+      // When the winner replaces the lock file mid-probe before contender enters reclaimStaleLock
+      let errorMessage = ''
+      try {
+        const contender = new HostTaskLedger(dir, () => Date.now(), {
+          processProbe: {
+            isAlive: () => {
+              writeFileSync(lockFile, winnerPayload)
+              return false
+            },
+            startTimeMs: () => undefined,
+          },
+        })
+        contender.dispose()
+      } catch (err) {
+        errorMessage = err instanceof Error ? err.message : String(err)
+      }
+      // Then contender refuses instead of unlinking the concurrent winner's fresh lock
+      expect(errorMessage).toMatch(/ledger lock could not be acquired/)
+      expect(readFileSync(lockFile, 'utf8')).toBe(winnerPayload)
+    } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })

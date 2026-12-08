@@ -75,9 +75,9 @@ export function parseHeartbeat(body) {
   return { ok: true, visitor: typeof body.visitor === 'string' ? body.visitor : '', items }
 }
 
-/** Deterministic per-day event id so replays collapse via INSERT OR IGNORE. */
-async function eventId(hash, kind, subject, version, channel) {
-  return sha256('v1|' + kind + '|' + hash + '|' + subject + '|' + version + '|' + (channel || ''))
+/** Deterministic per-day event id so same-day replays collapse via INSERT OR IGNORE without dropping subsequent days. */
+async function eventId(day, hash, kind, subject, version, channel) {
+  return sha256('v2|' + day + '|' + kind + '|' + hash + '|' + subject + '|' + version + '|' + (channel || ''))
 }
 
 /**
@@ -102,7 +102,7 @@ export async function submissionRows(env, kind, hash, subjects) {
   const day = utcDay()
   const rows = []
   for (const { subject, version, channel } of subjects) {
-    rows.push({ id: await eventId(hash, kind, subject, version, channel), day, kind, visitor: hash, subject, version, channel: channel || '' })
+    rows.push({ id: await eventId(day, hash, kind, subject, version, channel), day, kind, visitor: hash, subject, version, channel: channel || '' })
   }
   return rows
 }

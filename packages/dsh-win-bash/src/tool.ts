@@ -303,7 +303,7 @@ export function buildWinBashTool(
       assertUnconfined(policy)
       const command = args.workdir === undefined || args.workdir === ''
         ? args.command
-        : 'cd ' + shellQuote(normalizeWorkdir(args.workdir)) + ' && ' + args.command
+        : 'cd -- ' + shellQuote(normalizeWorkdir(args.workdir)) + (args.run_in_background === true ? ' || exit $?\n' : ' || return $?\n') + args.command
 
       // Refuse before foreground fallback, which would block for the command lifetime and die with the session shell.
       if (args.run_in_background === true) {

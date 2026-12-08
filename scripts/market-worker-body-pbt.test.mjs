@@ -153,6 +153,22 @@ test('normalizeWireEncoding preserves origin cache-control, passes binary gzip t
     const bytes = new Uint8Array(await out.arrayBuffer())
     assert.deepEqual(bytes, gz)
   }
+
+  // 4) Transport-gzipped .tar.gz download peels exactly one layer and strips content-encoding/content-length.
+  const doubleGz = new Uint8Array(gzipSync(gz))
+  const wrappedRes = await normalizeWireEncoding(new Response(doubleGz, {
+    status: 200,
+    headers: {
+      'content-type': 'application/gzip',
+      'content-encoding': 'gzip',
+      'content-length': String(doubleGz.byteLength),
+      'cache-control': 'private, max-age=60',
+    },
+  }))
+  assert.deepEqual(new Uint8Array(await wrappedRes.arrayBuffer()), gz)
+  assert.equal(wrappedRes.headers.get('content-encoding'), null)
+  assert.equal(wrappedRes.headers.get('content-length'), null)
+  assert.equal(wrappedRes.headers.get('cache-control'), 'private, max-age=60, no-transform')
 })
 
 test('npm-badge rangeWindows tiles contiguously without gaps or overlap and includes today on window boundaries', () => {

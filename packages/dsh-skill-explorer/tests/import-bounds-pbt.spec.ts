@@ -70,4 +70,23 @@ describe('skill-explorer zip import bounds properties (P0 zip-bomb guard)', () =
     // Then bounded inflate refuses every bomb without expanding unchecked into RAM
     expect(report.passed).toBe(20)
   })
+
+  it('operator importing a zip containing a 0-byte deflated file succeeds while rejecting a spoofed 0-byte header with non-empty data', () => {
+    // Given a legitimate empty deflated entry and a malicious non-empty entry declaring uncompressedSize 0
+    const emptyZip = buildSingleEntryZip('demo-skill/.gitkeep', Buffer.alloc(0), 0)
+    const spoofedZip = buildSingleEntryZip('demo-skill/evil.txt', Buffer.from('x', 'utf8'), 0)
+
+    // When calling readZipEntries on both archives
+    const entries = readZipEntries(emptyZip)
+    let spoofThrew = false
+    try {
+      readZipEntries(spoofedZip)
+    } catch (err) {
+      spoofThrew = err instanceof ImportRequestError
+    }
+
+    // Then the empty deflated entry unpacks cleanly and the spoofed 0-byte entry is rejected
+    expect(entries).toEqual([{ path: 'demo-skill/.gitkeep', data: Buffer.alloc(0) }])
+    expect(spoofThrew).toBe(true)
+  })
 })

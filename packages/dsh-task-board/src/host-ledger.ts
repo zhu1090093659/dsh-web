@@ -245,12 +245,15 @@ function processStartTimeMs(pid: number): number | undefined {
 function ownProcessStartTimeMs(): number | undefined {
   if (!ownStartTimeResolved) {
     ownStartTimeResolved = true
-    // On Linux /proc/self/stat is sub-millisecond and exact. On Windows/macOS avoid spawning
-    // powershell/ps (~800ms) on every host boot; Date.now() - uptime*1000 stays within ~50ms of OS
-    // process creation and is stamped as 'legacy' (2000ms tolerance) for cross-process probes.
+    // On Linux /proc/self/stat is sub-millisecond and exact. On freshly booted Windows/macOS processes
+    // (uptime < 60s), avoid spawning powershell/ps (~800ms); fall back to OS probe on long-running hosts
+    // where sleep or NTP jumps could push Date.now() - uptime past the 2000ms legacy tolerance.
+    const uptimeSec = process.uptime()
     ownStartTime = process.platform === 'linux'
       ? linuxStartTimeMs(process.pid)
-      : Math.round(Date.now() - process.uptime() * 1000)
+      : uptimeSec < 60
+        ? Math.round(Date.now() - uptimeSec * 1000)
+        : (processStartTimeMs(process.pid) ?? Math.round(Date.now() - uptimeSec * 1000))
   }
   return ownStartTime
 }

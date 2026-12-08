@@ -86,14 +86,18 @@ export async function download(
       throw new Error('\'' + remotePath + '\' is a directory — directory download is not supported yet (download individual files)')
     }
     if (maxBytes !== undefined && typeof stat.size === 'number' && stat.size > maxBytes) {
-      throw new Error(`remote file exceeds maximum download size (${stat.size} > ${maxBytes} bytes)`)
+      const err = new Error(`remote file exceeds maximum download size (${stat.size} > ${maxBytes} bytes)`) as NodeJS.ErrnoException
+      err.code = 'ERR_DOWNLOAD_TOO_LARGE'
+      throw err
     }
     const local = resolvePath(localPath)
     if (!existsSync(dirname(local))) mkdirSync(dirname(local), { recursive: true })
     await fastGet(sftp, remotePath, local, engine.opts.sftpConcurrency, onProgress)
     const bytes = statSync(local).size
     if (maxBytes !== undefined && bytes > maxBytes) {
-      throw new Error(`downloaded file exceeds maximum download size (${bytes} > ${maxBytes} bytes)`)
+      const err = new Error(`downloaded file exceeds maximum download size (${bytes} > ${maxBytes} bytes)`) as NodeJS.ErrnoException
+      err.code = 'ERR_DOWNLOAD_TOO_LARGE'
+      throw err
     }
     return { bytes }
   }))

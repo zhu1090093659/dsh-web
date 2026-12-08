@@ -54,9 +54,10 @@ function readTextCached(file) {
   return text
 }
 
-/** Git blob hash of a working-tree file (equivalent to `git hash-object`, without spawning git). */
+/** Git blob hash of a working-tree file normalized to LF to match `git hash-object` under `* text=auto eol=lf`. */
 function blobHash(file) {
-  const buf = readBufferCached(file)
+  const text = readTextCached(file).replace(/\r\n/g, '\n')
+  const buf = Buffer.from(text, 'utf8')
   return createHash('sha1').update(`blob ${buf.byteLength}\0`).update(buf).digest('hex')
 }
 

@@ -61,9 +61,10 @@ function isLoopbackHostHeader(host: string | undefined): string | undefined {
 }
 
 export function isLoopbackAddress(address: string | undefined): boolean {
-  if (address === '::1' || address === '::ffff:127.0.0.1') return true
   if (typeof address !== 'string') return false
-  const ipv4 = address.startsWith('::ffff:') ? address.slice(7) : address
+  const lower = address.toLowerCase()
+  if (lower === '::1' || lower === '::ffff:127.0.0.1') return true
+  const ipv4 = lower.startsWith('::ffff:') ? lower.slice(7) : lower
   return /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(ipv4) && ipv4.split('.').every(part => Number(part) <= 255)
 }
 

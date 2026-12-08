@@ -156,6 +156,13 @@ export class DeviceRoster {
   #loaded: Promise<void> | undefined
   #hasPersisted = false
   #writeQueue: Promise<void> = Promise.resolve()
+  #mutationQueue: Promise<void> = Promise.resolve()
+
+  #enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.#mutationQueue.then(task, task)
+    this.#mutationQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
 
   constructor(options: DeviceRosterOptions) {
     this.#file = options.file
@@ -169,12 +176,14 @@ export class DeviceRoster {
     return this.#loaded
   }
 
-  async reload(): Promise<void> {
-    await this.#writeQueue
-    this.#devices.clear()
-    this.#hasPersisted = false
-    this.#loaded = this.#read()
-    return this.#loaded
+  reload(): Promise<void> {
+    return this.#enqueue(async () => {
+      await this.#writeQueue
+      this.#devices.clear()
+      this.#hasPersisted = false
+      this.#loaded = this.#read()
+      await this.#loaded
+    })
   }
 
   devices(): readonly DeviceRecord[] {
@@ -198,55 +207,58 @@ export class DeviceRoster {
     return record
   }
 
-  async revoke(deviceId: string): Promise<boolean> {
-    await this.#syncExternalRemovals()
-    let removed = false
-    for (const [hash, row] of this.#devices) {
-      if (row.deviceId !== deviceId) continue
-      this.#devices.delete(hash)
-      removed = true
-    }
-    if (removed) await this.#persist()
-    return removed
+  revoke(deviceId: string): Promise<boolean> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      let removed = false
+      for (const [hash, row] of this.#devices) {
+        if (row.deviceId !== deviceId) continue
+        this.#devices.delete(hash)
+        removed = true
+      }
+      if (removed) await this.#persist()
+      return removed
+    })
   }
 
-  async enroll(pubKey: string): Promise<EnrollmentResult | undefined> {
-    if (!isP256Spki(pubKey)) return undefined
+  enroll(pubKey: string): Promise<EnrollmentResult | undefined> {
+    if (!isP256Spki(pubKey)) return Promise.resolve(undefined)
     const fingerprint = fingerprintOfSpki(pubKey)
-    if (fingerprint === undefined) return undefined
-    // Re-pairing rotates the credential for the same public key instead of creating a second device.
-    const sameDevice = [...this.#devices.values()].filter(row => row.fingerprint === fingerprint)
-    for (const row of sameDevice) this.#devices.delete(row.tokenHash)
-    const survivor = survivorOf(sameDevice)
-    const now = this.#now()
-    const deviceId = `dev_${randomBase64Url(DEVICE_ID_BYTES)}`
-    const token = base64UrlEncode(randomBytes(DEVICE_TOKEN_BYTES))
-    const hash = tokenHash(token)
-    if (survivor === undefined) {
-      this.#devices.set(hash, { deviceId, pubKey, fingerprint, createdAt: now, lastSeenAt: now, tokenHash: hash })
+    if (fingerprint === undefined) return Promise.resolve(undefined)
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      // Re-pairing rotates the credential for the same public key instead of creating a second device.
+      const sameDevice = [...this.#devices.values()].filter(row => row.fingerprint === fingerprint)
+      for (const row of sameDevice) this.#devices.delete(row.tokenHash)
+      const survivor = survivorOf(sameDevice)
+      const now = this.#now()
+      const deviceId = `dev_${randomBase64Url(DEVICE_ID_BYTES)}`
+      const token = base64UrlEncode(randomBytes(DEVICE_TOKEN_BYTES))
+      const hash = tokenHash(token)
+      if (survivor === undefined) {
+        this.#devices.set(hash, { deviceId, pubKey, fingerprint, createdAt: now, lastSeenAt: now, tokenHash: hash })
+        await this.#persist()
+        return { deviceId, deviceToken: token }
+      }
+      const { tokenHash: _retired, ...kept } = survivor
+      this.#devices.set(hash, { ...kept, lastSeenAt: now, tokenHash: hash })
       await this.#persist()
-      return { deviceId, deviceToken: token }
-    }
-
-
-
-    const { tokenHash: _retired, ...kept } = survivor
-    this.#devices.set(hash, { ...kept, lastSeenAt: now, tokenHash: hash })
-    await this.#persist()
-    return { deviceId: kept.deviceId, deviceToken: token }
+      return { deviceId: kept.deviceId, deviceToken: token }
+    })
   }
 
-
-  async touch(deviceId: string): Promise<void> {
-    await this.#syncExternalRemovals()
-    let touched: StoredDevice | undefined
-    for (const row of this.#devices.values()) {
-      if (row.deviceId !== deviceId) continue
-      touched = { ...row, lastSeenAt: this.#now() }
-      this.#devices.set(row.tokenHash, touched)
-      break
-    }
-    if (touched !== undefined) await this.#persist()
+  touch(deviceId: string): Promise<void> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      let touched: StoredDevice | undefined
+      for (const row of this.#devices.values()) {
+        if (row.deviceId !== deviceId) continue
+        touched = { ...row, lastSeenAt: this.#now() }
+        this.#devices.set(row.tokenHash, touched)
+        break
+      }
+      if (touched !== undefined) await this.#persist()
+    })
   }
 
   // Replace the registration wholesale so token rotation cannot leave a retired token reachable.
@@ -260,15 +272,17 @@ export class DeviceRoster {
 
 
 
-  async registerPush(deviceId: string, registration: PushRegistration): Promise<boolean> {
-    await this.#syncExternalRemovals()
-    for (const [hash, row] of this.#devices) {
-      if (row.deviceId !== deviceId) continue
-      this.#devices.set(hash, { ...row, push: registration })
-      await this.#persist()
-      return true
-    }
-    return false
+  registerPush(deviceId: string, registration: PushRegistration): Promise<boolean> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      for (const [hash, row] of this.#devices) {
+        if (row.deviceId !== deviceId) continue
+        this.#devices.set(hash, { ...row, push: registration })
+        await this.#persist()
+        return true
+      }
+      return false
+    })
   }
 
 
@@ -282,19 +296,19 @@ export class DeviceRoster {
 
 
 
-  async setRelayGrant(deviceId: string, grant: string): Promise<boolean> {
-    await this.#syncExternalRemovals()
-    // Store epoch seconds to match the protocol's other timestamps.
-
-
-    const receivedAt = Math.floor(this.#now() / 1000)
-    for (const [hash, row] of this.#devices) {
-      if (row.deviceId !== deviceId) continue
-      this.#devices.set(hash, { ...row, relay: { grant, receivedAt } })
-      await this.#persist()
-      return true
-    }
-    return false
+  setRelayGrant(deviceId: string, grant: string): Promise<boolean> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      // Store epoch seconds to match the protocol's other timestamps.
+      const receivedAt = Math.floor(this.#now() / 1000)
+      for (const [hash, row] of this.#devices) {
+        if (row.deviceId !== deviceId) continue
+        this.#devices.set(hash, { ...row, relay: { grant, receivedAt } })
+        await this.#persist()
+        return true
+      }
+      return false
+    })
   }
 
 
@@ -330,20 +344,22 @@ export class DeviceRoster {
 
 
 
-  async removeLiveActivityToken(activityId: string, token: string): Promise<boolean> {
-    await this.#syncExternalRemovals()
-    for (const [hash, row] of this.#devices) {
-      const registration = row.push
-      if (registration === undefined) continue
-      const held = registration.liveActivityTokens
-      if (held === undefined) continue
-      const kept = held.filter(entry => !(entry.activityId === activityId && entry.token === token))
-      if (kept.length === held.length) continue
-      this.#devices.set(hash, { ...row, push: { ...registration, liveActivityTokens: kept } })
-      await this.#persist()
-      return true
-    }
-    return false
+  removeLiveActivityToken(activityId: string, token: string): Promise<boolean> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      for (const [hash, row] of this.#devices) {
+        const registration = row.push
+        if (registration === undefined) continue
+        const held = registration.liveActivityTokens
+        if (held === undefined) continue
+        const kept = held.filter(entry => !(entry.activityId === activityId && entry.token === token))
+        if (kept.length === held.length) continue
+        this.#devices.set(hash, { ...row, push: { ...registration, liveActivityTokens: kept } })
+        await this.#persist()
+        return true
+      }
+      return false
+    })
   }
 
   // A rejected install token invalidates its Live Activity tokens, but a push failure must not revoke the pairing.
@@ -359,19 +375,20 @@ export class DeviceRoster {
 
 
 
-  async removePush(deviceToken: string): Promise<boolean> {
-    await this.#syncExternalRemovals()
-    for (const [hash, row] of this.#devices) {
-      const registration = row.push
-      if (registration === undefined || registration.deviceToken !== deviceToken) continue
-      // Keep the relay grant when retiring a dead APNs registration.
-
-      const { push: _dropped, ...rest } = row
-      this.#devices.set(hash, rest)
-      await this.#persist()
-      return true
-    }
-    return false
+  removePush(deviceToken: string): Promise<boolean> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      for (const [hash, row] of this.#devices) {
+        const registration = row.push
+        if (registration === undefined || registration.deviceToken !== deviceToken) continue
+        // Keep the relay grant when retiring a dead APNs registration.
+        const { push: _dropped, ...rest } = row
+        this.#devices.set(hash, rest)
+        await this.#persist()
+        return true
+      }
+      return false
+    })
   }
 
 

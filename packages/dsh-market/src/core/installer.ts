@@ -349,6 +349,7 @@ export async function installAsset(
     const concurrency = Math.min(12, Math.max(1, plan.length))
     let nextIndex = 0
     let failed = false
+    let firstError: unknown
     const worker = async (): Promise<void> => {
       for (;;) {
         if (failed) return
@@ -358,7 +359,12 @@ export async function installAsset(
         const entry = plan[index]!
         try {
           const res = await fetchAsset(entry.url, fetchImpl, 'download', entry.url, fetchTimeoutMs, retries, retryDelayMs)
+          if (failed) {
+            await res.body?.cancel().catch(() => undefined)
+            return
+          }
           const buf = await readBodyLimited(res, fileMaxBytes, 'download', entry.url, fetchTimeoutMs)
+          if (failed) return
           const segments = entry.rel.split('/')
           const target = join(tmp, ...segments)
           if (segments.length > 1) {
@@ -368,15 +374,21 @@ export async function installAsset(
               createdDirs.add(dirPath)
             }
           }
+          if (failed) return
           await writeFile(target, buf)
           hashList[index] = createHash('sha256').update(buf).digest('hex')
         } catch (err) {
-          failed = true
-          throw err
+          if (!failed) {
+            failed = true
+            firstError = err
+          }
+          return
         }
       }
     }
-    await Promise.all(Array.from({ length: concurrency }, () => worker()))
+    // Drain every worker before cleanup so in-flight writes cannot recreate tmp or trigger Windows EBUSY on rmSync.
+    await Promise.allSettled(Array.from({ length: concurrency }, () => worker()))
+    if (failed) throw firstError
     const hashes: Record<string, string> = {}
     for (let i = 0; i < plan.length; i += 1) {
       hashes[plan[i]!.rel] = hashList[i]!

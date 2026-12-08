@@ -200,7 +200,7 @@ export class BrowserViewService implements BrowserViewBackend {
   private displayedTabId: string | null = null
   private selectionPinned = false
   private opening: Promise<BrowserSession> | undefined
-  private readonly openingTabs = new Map<string, Promise<BrowserTabView>>()
+  private readonly openingTabs = new Map<string | undefined, Promise<BrowserTabView>>()
   private lastError: string | undefined
   private generation = 0
   private disposed = false
@@ -452,11 +452,10 @@ export class BrowserViewService implements BrowserViewBackend {
       }
     }
     // Concurrent first calls for the same session share one tab instead of racing Target.createTarget.
-    const openingKey = sessionId ?? '__default__'
-    let pending = this.openingTabs.get(openingKey)
+    let pending = this.openingTabs.get(sessionId)
     if (pending === undefined) {
-      pending = this.createBoundTab(sessionId).finally(() => { this.openingTabs.delete(openingKey) })
-      this.openingTabs.set(openingKey, pending)
+      pending = this.createBoundTab(sessionId).finally(() => { this.openingTabs.delete(sessionId) })
+      this.openingTabs.set(sessionId, pending)
     }
     return await pending
   }

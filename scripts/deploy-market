@@ -391,11 +391,11 @@ function assertTurnstilePairing(secret) {
 
 
 async function main() {
-  // 1) 产物一致性（CI 只部署已提交产物）
+  // 1) 产物一致性（部署前校验本地构建产物与 pinned 输入一致）
   const check = spawnSync('node', [path.join(ROOT, 'scripts', 'market-build'), '--check'], {
     cwd: ROOT, stdio: 'inherit',
   })
-  if (check.status !== 0) fail('market-build --check failed — rebuild and commit market/dist first')
+  if (check.status !== 0) fail('market-build --check failed — run `pnpm market:build` first')
 
   // 2) D1 migration（幂等）
   await cf(['d1', 'migrations', 'apply', D1_DATABASE_ID, '--dir', 'migrations'])

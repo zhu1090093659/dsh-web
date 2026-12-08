@@ -266,7 +266,8 @@ function materializeDeduplicatedLicenses(repoRoot, inputPath, destDir) {
   if (!existsSync(manifestPath)) return
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   if (manifest === null || typeof manifest !== 'object') return
-  const prefix = `${inputPath.replace(/\/+$/, '')}/`
+  const segments = inputPath.replace(/^\/+|\/+$/g, '').split('/').filter(segment => segment !== '' && segment !== '.')
+  const prefix = segments.length === 0 ? '' : `${segments.join('/')}/`
   const cache = new Map()
   for (const [targetRel, sourceRel] of Object.entries(manifest)) {
     if (!isSafeManifestRel(targetRel) || !isSafeManifestRel(sourceRel)) continue
@@ -276,7 +277,9 @@ function materializeDeduplicatedLicenses(repoRoot, inputPath, destDir) {
     let bytes = cache.get(sourceRel)
     if (bytes === undefined) {
       const src = join(repoRoot, sourceRel)
-      if (!existsSync(src)) continue
+      if (!existsSync(src)) {
+        throw new Error(`missing canonical license file referenced by manifest: ${sourceRel}`)
+      }
       bytes = readFileSync(src)
       cache.set(sourceRel, bytes)
     }
@@ -299,7 +302,7 @@ export async function fetchInput(input, cache) {
     if (input.worktree !== null) {
       rmSync(input.dir, { recursive: true, force: true })
       cpSync(input.worktree, input.dir, { recursive: true, filter: source => basename(source) !== '.git' })
-      const depth = input.path.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean).length
+      const depth = input.path.replace(/^\/+|\/+$/g, '').split('/').filter(segment => segment !== '' && segment !== '.').length
       let repoRoot = input.worktree
       for (let i = 0; i < depth; i += 1) repoRoot = dirname(repoRoot)
       materializeDeduplicatedLicenses(repoRoot, input.path, input.dir)

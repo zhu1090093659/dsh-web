@@ -25,22 +25,27 @@ export interface BoardMethodsOptions {
   readonly board: () => BoardFace | undefined
 }
 
-// Store in-flight promises so concurrent retries share one host action.
+// Store in-flight promises with their action fingerprint so concurrent retries share one host action and eviction stays atomic.
+interface ReplayEntry {
+  readonly fingerprint: string
+  readonly answer: Promise<BoardMethodResult>
+}
+
 class ReplayLog {
   readonly #limit: number
-  readonly #entries = new Map<string, Promise<BoardMethodResult>>()
+  readonly #entries = new Map<string, ReplayEntry>()
 
   constructor(limit: number) {
     this.#limit = limit
   }
 
-  get(key: string): Promise<BoardMethodResult> | undefined {
+  get(key: string): ReplayEntry | undefined {
     return this.#entries.get(key)
   }
 
-  set(key: string, answer: Promise<BoardMethodResult>): void {
+  set(key: string, fingerprint: string, answer: Promise<BoardMethodResult>): void {
     this.#entries.delete(key)
-    this.#entries.set(key, answer)
+    this.#entries.set(key, { fingerprint, answer })
     while (this.#entries.size > this.#limit) {
       const oldest = this.#entries.keys().next()
       if (oldest.done === true) break
@@ -50,7 +55,7 @@ class ReplayLog {
 
   // An unavailable attempt applied nothing, so its key must remain retryable.
   forget(key: string, answer: Promise<BoardMethodResult>): void {
-    if (this.#entries.get(key) === answer) this.#entries.delete(key)
+    if (this.#entries.get(key)?.answer === answer) this.#entries.delete(key)
   }
 }
 
@@ -195,35 +200,21 @@ async function applyAnswer(
     return invalid('board.apply action must be JSON-serializable')
   }
   const key = `${call.connectionId}\u0000${requestId}`
-  const existingFp = replayFingerprints.get(replay)?.get(key)
   const replayed = replay.get(key)
   if (replayed !== undefined) {
-    if (existingFp !== undefined && existingFp !== fingerprint) {
+    if (replayed.fingerprint !== fingerprint) {
       return invalid('requestId was already used for a different action')
     }
-    return await replayed
-  }
-  let fpMap = replayFingerprints.get(replay)
-  if (fpMap === undefined) {
-    fpMap = new Map()
-    replayFingerprints.set(replay, fpMap)
-  }
-  fpMap.set(key, fingerprint)
-  if (fpMap.size > REPLAY_LIMIT) {
-    const oldest = fpMap.keys().next()
-    if (!oldest.done) fpMap.delete(oldest.value)
+    return await replayed.answer
   }
   const attempt = applyOnce(board, requestId, action)
-  replay.set(key, attempt)
+  replay.set(key, fingerprint, attempt)
   const answer = await attempt
   if (answer.ok !== true && answer.code === CODE_BOARD_UNAVAILABLE) {
     replay.forget(key, attempt)
-    fpMap.delete(key)
   }
   return answer
 }
-
-const replayFingerprints = new WeakMap<ReplayLog, Map<string, string>>()
 
 export function createBoardMethods(options: BoardMethodsOptions): Readonly<Record<string, BoardMethodHandler>> {
   const replay = new ReplayLog(REPLAY_LIMIT)

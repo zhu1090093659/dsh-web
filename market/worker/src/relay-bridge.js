@@ -113,6 +113,30 @@ function decodeChunk(bytes) {
   return { kind: bytes[0], id: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(1), payload: bytes.subarray(5) }
 }
 
+const UTF8_ENCODER = new TextEncoder()
+
+function truncateCloseReason(reason, maxBytes = 123) {
+  const bytes = UTF8_ENCODER.encode(reason)
+  if (bytes.byteLength <= maxBytes) return reason
+  let end = maxBytes
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1
+  return new TextDecoder().decode(bytes.subarray(0, end))
+}
+
+function closeSocketSafely(socket, rawCode, rawReason) {
+  const validCode = Number.isInteger(rawCode) && (rawCode === 1000 || (rawCode >= 3000 && rawCode <= 4999)) ? rawCode : 1000
+  const reason = truncateCloseReason(rawReason)
+  try {
+    socket.close(validCode, reason)
+  } catch {
+    try {
+      socket.close()
+    } catch {
+      // The phone side already went away.
+    }
+  }
+}
+
 /** One serial queue per socket: frames of one stream must not be reordered by an
  * async reader, so they are chained rather than fired concurrently. */
 class SerialQueue {
@@ -291,12 +315,18 @@ export class RelayBridge {
       const status = settled === timedOut ? 504 : 502
       return new Response('relay bridge: ' + result.message, { status, headers: NO_STORE })
     }
-    // 204 and 304 may not carry a body at all, so no stream, no controller.
-    if (result.status === 204 || result.status === 304) {
+    // 204, 205 and 304 may not carry a body at all, so no stream, no controller.
+    if (result.status === 204 || result.status === 205 || result.status === 304) {
       this.http.delete(id)
-      const headers = new Headers(result.headers)
-      headers.set(RELAY_TRANSPORT_HEADER, 'bridge')
-      return new Response(null, { status: result.status, statusText: result.statusText, headers })
+      this.clearStallWatch(entry)
+      try {
+        const headers = new Headers(result.headers)
+        headers.set(RELAY_TRANSPORT_HEADER, 'bridge')
+        return new Response(null, { status: result.status, statusText: result.statusText, headers })
+      } catch {
+        this.sendControl(connector, { t: 'close', id, reason: 'invalid-response' })
+        return new Response('relay bridge: invalid upstream response', { status: 502, headers: NO_STORE })
+      }
     }
     const stream = new ReadableStream({
       start: (controller) => {
@@ -597,11 +627,7 @@ export class RelayBridge {
         const peer = this.sockets.get(id)
         if (peer === undefined || peer.connector !== connector) return
         this.sockets.delete(id)
-        try {
-          peer.socket.close(typeof frame.code === 'number' ? frame.code : 1000, String(frame.reason ?? ''))
-        } catch {
-          // The phone side already went away.
-        }
+        closeSocketSafely(peer.socket, typeof frame.code === 'number' ? frame.code : 1000, String(frame.reason ?? ''))
         return
       }
       case 'close': {
@@ -609,11 +635,7 @@ export class RelayBridge {
         if (peer !== undefined) {
           if (peer.connector !== connector) return
           this.sockets.delete(id)
-          try {
-            peer.socket.close(1000, String(frame.reason ?? 'connector-cancelled'))
-          } catch {
-            // Same as above.
-          }
+          closeSocketSafely(peer.socket, 1000, String(frame.reason ?? 'connector-cancelled'))
           return
         }
         const entry = this.http.get(id)

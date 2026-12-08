@@ -194,7 +194,8 @@ export function readZipEntries(archive: Buffer): ArchiveEntry[] {
     } else {
       const cap = Math.min(uncompressedSize, remainingBudget)
       try {
-        data = inflateRawSync(compressed, { maxOutputLength: cap })
+        // zlib requires maxOutputLength >= 1; 0-byte deflate entries are checked against uncompressedSize and remainingBudget below.
+        data = inflateRawSync(compressed, { maxOutputLength: Math.max(1, cap) })
       } catch (err) {
         if ((err as NodeJS.ErrnoException | undefined)?.code === 'ERR_BUFFER_TOO_LARGE') {
           throw new ImportRequestError(

@@ -525,7 +525,8 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
           })
         } catch (error) {
           if (!res.headersSent) {
-            writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+            const status = (error as NodeJS.ErrnoException | undefined)?.code === 'ERR_DOWNLOAD_TOO_LARGE' ? 413 : 400
+            writeJson(res, status, { error: error instanceof Error ? error.message : String(error) })
           } else {
             // Destroy after headers so the browser does not wait forever for promised bytes.
             res.destroy()

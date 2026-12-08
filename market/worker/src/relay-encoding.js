@@ -170,10 +170,9 @@ export async function normalizeWireEncoding(response) {
   if (layers === 0) {
     return new Response(replayStream(reader, bytes), { status: response.status, statusText: response.statusText, headers: response.headers })
   }
-  // Deeper than this hop peels. The origin's own declaration still describes
-  // one decodable layer, so it stays in force rather than being dropped here.
-  if (startsWithGzip(bytes)) {
-    console.warn(JSON.stringify({ relay: 'encoding-layers', layers: MAX_GZIP_LAYERS }))
+  // Deeper than this hop peels (skip when binary/gzip downloads intentionally peel only the declared transport layer).
+  if (!skipMagicSniff && startsWithGzip(bytes)) {
+    console.warn(JSON.stringify({ relay: 'encoding-layers', layers }))
     return new Response(replayStream(reader, bytes), { status: response.status, statusText: response.statusText, headers: response.headers })
   }
   return new Response(replayStream(reader, bytes), { status: response.status, statusText: response.statusText, headers: identityHeaders(response) })

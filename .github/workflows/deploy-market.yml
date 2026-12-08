@@ -52,11 +52,14 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: 24.9.0
+          node-version: 24.22.3
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Materialize synced shared copies
+        run: pnpm sync-shared
 
       - name: Build try-on shell
         run: npm install --prefix market/shell --legacy-peer-deps --no-audit --no-fund && npm run build --prefix market/shell

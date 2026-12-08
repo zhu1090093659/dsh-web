@@ -55,7 +55,7 @@
   "scripts": {
     "build": "tsgo -b tsconfig.build.json && tsdown",
     "watch": "tsdown --watch",
-    "prepare": "tsc -p tsconfig.build.json && tsdown",
+    "prepare": "tsgo -b tsconfig.build.json && tsdown",
     "test": "vitest run",
     "typecheck": "tsgo --noEmit && tsgo -p tsconfig.test.json --pretty false"
   },

@@ -128,6 +128,10 @@ if (isCli) {
       }
     }
   }
+  if (scanned === 0) {
+    console.error('\n0 built packages found — run `pnpm build` before running runtime-deps:check')
+    process.exit(1)
+  }
   if (failed > 0) {
     console.error(`\n${failed} package(s) FAILED runtime dependency check`)
     process.exit(1)

@@ -78,12 +78,18 @@ export const WIRE_TABLE: readonly WireRow[] = [
   { namespace: 'pluginManager', method: 'listPlugins', wire: 'none' },
 ]
 
-const WIRE_INDEX = new Map<string, WireRow>(
-  WIRE_TABLE.map(row => [`${row.namespace}\0${row.method}`, row]),
-)
+const WIRE_INDEX = new Map<string, Map<string, WireRow>>()
+for (const row of WIRE_TABLE) {
+  let byMethod = WIRE_INDEX.get(row.namespace)
+  if (byMethod === undefined) {
+    byMethod = new Map()
+    WIRE_INDEX.set(row.namespace, byMethod)
+  }
+  byMethod.set(row.method, row)
+}
 
 export function wireRowFor(namespace: string, method: string): WireRow | undefined {
-  return WIRE_INDEX.get(`${namespace}\0${method}`)
+  return WIRE_INDEX.get(namespace)?.get(method)
 }
 
 export function wireArgs(namespace: string, method: string, request: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {

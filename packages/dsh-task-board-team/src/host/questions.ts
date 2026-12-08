@@ -17,8 +17,6 @@ import { findTaskBySession, readTaskIssueLink } from '../core/identity.ts'
 import type { TaskBoardExtensionHost, TaskBoardLinkedTask } from '../core/contract.ts'
 import type { HostTimerFace } from '../core/timers.ts'
 
-export const DEFAULT_QUESTION_WAIT_MS = 0
-
 export interface PendingQuestionView {
   id: string
   taskId: string
@@ -107,7 +105,11 @@ export class QuestionRouter {
       ? (): void => {}
       : this.#options.timers.timeout(() => { void this.#expireLocally(id) }, waitMs)
     const abort = (): void => { void this.#withdraw(id) }
-    request.signal?.addEventListener('abort', abort, { once: true })
+    if (request.signal?.aborted) {
+      abort()
+    } else {
+      request.signal?.addEventListener('abort', abort, { once: true })
+    }
 
     const settled = await answer
     cancelWait()

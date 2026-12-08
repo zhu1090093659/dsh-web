@@ -147,6 +147,7 @@ export class TeamSyncService {
   #presetPin: 'unknown' | 'supported' | 'missing' = 'unknown'
   #lastSweepAt: number | undefined
   #pendingSweep: (() => void) | undefined
+  #sweepInFlight = false
   readonly #claiming = new Set<string>()
   readonly #agentConflicts = new Map<string, string>()
   readonly #settledThisPass = new Set<string>()
@@ -170,6 +171,12 @@ export class TeamSyncService {
   }
 
   publishNow(): void {
+    this.#publish()
+  }
+
+  handleTaskDeleted(taskId: string): void {
+    this.#releaseLease(taskId)
+    this.#cards.delete(taskId)
     this.#publish()
   }
 
@@ -354,40 +361,48 @@ export class TeamSyncService {
   }
 
   async #runSweep(): Promise<number> {
-    if (this.#hostId === undefined) return 0
-    this.#lastSweepAt = this.#options.now()
-    this.#settledThisPass.clear()
-    await this.#retryPendingSettlements()
-    // Without any runnable workspace, claim nothing rather than hold hub leases for cards that cannot start.
-    if (this.#agents.length > 0 && !this.#agents.some(agent => this.#workspaceFor(agent) !== '')) {
-      this.#raiseProblem(WORKSPACE_PROBLEM)
-      this.#publish()
-      return 0
-    }
-    this.#dropProblem(WORKSPACE_PROBLEM)
-    let issues: readonly HubIssue[]
+    if (!this.#started || this.#hostId === undefined || this.#sweepInFlight) return 0
+    this.#sweepInFlight = true
     try {
-      issues = await this.#options.hub.listClaimableIssues(this.#hostId)
-    } catch (error) {
-      this.#lastError = describe(error)
-      this.#publish()
-      return 0
-    }
-    let claimed = 0
-    for (const issue of issues) {
-      // Recheck the bound agent locally; the hub filter alone must not move work to the wrong machine.
-      const agent = this.#agentFor(issue)
-      if (agent === undefined) continue
-      if (this.#workspaceFor(agent) === '') continue
+      this.#lastSweepAt = this.#options.now()
+      this.#settledThisPass.clear()
+      await this.#retryPendingSettlements()
+      if (!this.#started) return 0
+      // Without any runnable workspace, claim nothing rather than hold hub leases for cards that cannot start.
+      if (this.#agents.length > 0 && !this.#agents.some(agent => this.#workspaceFor(agent) !== '')) {
+        this.#raiseProblem(WORKSPACE_PROBLEM)
+        this.#publish()
+        return 0
+      }
+      this.#dropProblem(WORKSPACE_PROBLEM)
+      let issues: readonly HubIssue[]
       try {
-        if (await this.#claimIssue(issue, agent)) claimed += 1
+        issues = await this.#options.hub.listClaimableIssues(this.#hostId)
       } catch (error) {
         this.#lastError = describe(error)
-        this.#options.log?.('claim failed for ' + issue.id, error)
+        this.#publish()
+        return 0
       }
+      if (!this.#started) return 0
+      let claimed = 0
+      for (const issue of issues) {
+        if (!this.#started) break
+        // Recheck the bound agent locally; the hub filter alone must not move work to the wrong machine.
+        const agent = this.#agentFor(issue)
+        if (agent === undefined) continue
+        if (this.#workspaceFor(agent) === '') continue
+        try {
+          if (await this.#claimIssue(issue, agent)) claimed += 1
+        } catch (error) {
+          this.#lastError = describe(error)
+          this.#options.log?.('claim failed for ' + issue.id, error)
+        }
+      }
+      this.#publish()
+      return claimed
+    } finally {
+      this.#sweepInFlight = false
     }
-    this.#publish()
-    return claimed
   }
 
   boundAgents(): readonly BoundAgent[] {
@@ -396,6 +411,7 @@ export class TeamSyncService {
 
   async #bootstrap(): Promise<void> {
     const resolved = await this.#options.resolveAgents()
+    if (!this.#started) return
     // Members without a preset stay unregistered so execution cannot fall back to a deployment default.
     const runnable = resolved.agents.filter(agent => agent.preset !== undefined && agent.preset !== '')
     const skipped = resolved.agents
@@ -410,12 +426,15 @@ export class TeamSyncService {
       return
     }
     await this.#register()
+    if (!this.#started) return
     if (this.#hostId === undefined) {
+      this.#scheduleReconnect()
       this.#publish()
       return
     }
     this.#startHeartbeat()
     await this.#openChannel()
+    if (!this.#started) return
     await this.#runSweep()
   }
 
@@ -461,10 +480,12 @@ export class TeamSyncService {
       const hostId = this.#hostId
       if (hostId === undefined) return
       void this.#options.hub.heartbeat(hostId).then(() => {
+        if (!this.#started) return
         this.#lastHeartbeatAt = this.#options.now()
         if (this.#connection === 'reconnecting') this.#connection = 'online'
         this.#publish()
       }).catch((error: unknown) => {
+        if (!this.#started) return
         this.#lastError = describe(error)
         this.#options.log?.('heartbeat failed', error)
         this.#publish()
@@ -487,6 +508,10 @@ export class TeamSyncService {
       this.#options.log?.('team channel could not open', error)
       socket = undefined
     }
+    if (!this.#started) {
+      socket?.close()
+      return
+    }
     if (socket === undefined) {
       this.#lastError = 'the team channel is unavailable; reconnecting'
       this.#scheduleReconnect()
@@ -500,6 +525,7 @@ export class TeamSyncService {
   }
 
   #scheduleReconnect(): void {
+    if (!this.#started) return
     this.#stopReconnect?.()
     this.#connection = 'reconnecting'
     this.#reconnects += 1
@@ -507,13 +533,21 @@ export class TeamSyncService {
     this.#reconnectAttempt += 1
     this.#stopReconnect = this.#options.timers.timeout(() => {
       this.#stopReconnect = undefined
+      if (!this.#started) return
       // Re-register before opening the channel because a restarted hub no longer knows this Host.
       void this.#register().then(async () => {
+        if (!this.#started) return
+        if (this.#hostId === undefined) {
+          this.#scheduleReconnect()
+          return
+        }
+        if (this.#stopHeartbeat === undefined) this.#startHeartbeat()
         await this.#openChannel()
+        if (!this.#started) return
         await this.#runSweep()
       }).catch((error: unknown) => {
         this.#options.log?.('reconnect failed', error)
-        this.#scheduleReconnect()
+        if (this.#started) this.#scheduleReconnect()
       })
     }, delay)
   }
@@ -787,9 +821,12 @@ export class TeamSyncService {
   #ensureLease(task: TaskRecord, issueId: string, leaseToken: string): void {
     this.#releaseLease(task.id)
     const renew = (): void => {
+      if (!this.#started || this.#leases.get(task.id) !== cancel) return
       void this.#options.hub.renewLease(issueId, leaseToken).then(renewed => {
+        if (!this.#started || this.#leases.get(task.id) !== cancel) return
         this.#writeLink(task.id, { leaseExpiresAt: renewed.lease_expires_at })
       }).catch((error: unknown) => {
+        if (!this.#started || this.#leases.get(task.id) !== cancel) return
         // Stop renewing when the hub reports the lease expired.
         if (error instanceof HubError && error.code === 'LEASE_EXPIRED') {
           this.#releaseLease(task.id)
@@ -799,7 +836,8 @@ export class TeamSyncService {
         this.#options.log?.('lease renewal failed for ' + issueId, error)
       })
     }
-    this.#leases.set(task.id, this.#options.timers.interval(renew, LEASE_RENEW_INTERVAL_MS))
+    const cancel = this.#options.timers.interval(renew, LEASE_RENEW_INTERVAL_MS)
+    this.#leases.set(task.id, cancel)
     renew()
   }
 

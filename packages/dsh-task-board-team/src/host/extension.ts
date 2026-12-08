@@ -79,6 +79,9 @@ export function createTeamExtension(options: TeamExtensionOptions): TaskBoardExt
     disposers.push(host.events.onExecutionSettled(event => {
       void live.handleExecutionSettled(event).catch(error => { log('settlement write-back failed', error) })
     }))
+    if (typeof host.events.onTaskDeleted === 'function') {
+      disposers.push(host.events.onTaskDeleted(event => { live.handleTaskDeleted(event.taskId) }))
+    }
     for (const tool of buildTeamTools(live)) {
       try {
         disposers.push(host.registerTool(tool))

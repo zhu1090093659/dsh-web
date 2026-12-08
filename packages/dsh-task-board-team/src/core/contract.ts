@@ -13,8 +13,6 @@ export const TASK_BOARD_DETAIL_SECTION = 'task-board.detail.section'
 export const TASK_BOARD_SETTINGS_SECTION = 'task-board.settings.section'
 export const TASK_BOARD_CARD_DECORATION = 'task-board.card.decoration'
 
-export const TASK_BOARD_MESSAGE_MAX_LENGTH = 4_000
-
 /** Opaque payload stored by the board without interpretation. */
 export type TaskBoardExtensionPayload = Record<string, unknown>
 

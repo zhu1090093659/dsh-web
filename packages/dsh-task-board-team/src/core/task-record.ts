@@ -31,11 +31,3 @@ export interface TaskRecord {
   /** Opaque provider payloads keyed by extension id. */
   integrations?: Record<string, unknown>
 }
-
-export function isOpenTask(task: TaskRecord): boolean {
-  return task.archivedAt === undefined && task.status !== 'done' && task.status !== 'failed'
-}
-
-export function hasOpenExecution(task: TaskRecord): boolean {
-  return task.executions.some(execution => execution.result === undefined)
-}

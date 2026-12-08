@@ -8,11 +8,7 @@ export const HUB_API_PREFIX = '/api/v1'
 
 export const HEARTBEAT_INTERVAL_MS = 15_000
 
-export const LEASE_DURATION_MS = 60_000
-
 export const LEASE_RENEW_INTERVAL_MS = 20_000
-
-export const QUESTION_TTL_MS = 86_400_000
 
 export const EXECUTION_SUMMARY_LIMIT = 4_000
 

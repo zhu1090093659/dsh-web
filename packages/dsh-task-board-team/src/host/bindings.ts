@@ -53,7 +53,7 @@ export function resolveDshHome(env: NodeJS.ProcessEnv = process.env, home: strin
   const raw = env.DSH_HOME
   if (raw !== undefined && raw.trim() !== '') {
     const value = raw.trim()
-    if (value.startsWith('~')) return join(home, value.slice(1))
+    if (value === '~' || value.startsWith('~/') || value.startsWith('~\\')) return join(home, value.slice(1))
     return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) ? value : join(process.cwd(), value)
   }
   return join(home, '.dsh')

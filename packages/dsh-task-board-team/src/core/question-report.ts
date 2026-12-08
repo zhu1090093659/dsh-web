@@ -1,5 +1,4 @@
 /** Only the first Host question is reported; its id maps the hub answer back to the original batch. */
-import { QUESTION_TTL_MS } from './hub-protocol.ts'
 
 export interface QuestionOption {
   readonly label: string
@@ -80,10 +79,6 @@ export const QUESTION_REPORT_MAX_LENGTH = 4_000
 
 export function isReportable(item: QuestionItem): boolean {
   return item.question.trim() !== '' && item.question.length <= QUESTION_REPORT_MAX_LENGTH
-}
-
-export function questionExpiry(askedAt: number): number {
-  return askedAt + QUESTION_TTL_MS
 }
 declare module '@deepseek-ai/cordis' {
   interface Events {

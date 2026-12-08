@@ -3,7 +3,6 @@ import {
   HUB_API_PREFIX,
   HUB_PROTOCOL_HEADER,
   HUB_PROTOCOL_VERSION,
-  type HubActivity,
   type HubAgentDefinition,
   type HubAgentRecord,
   type HubClaim,
@@ -22,7 +21,7 @@ export interface HubResponse {
 
 export type HubFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<HubResponse>
 
 export class HubError extends Error {
@@ -129,6 +128,12 @@ export class HubClient {
     const raw = this.#options.hubUrl().trim()
     const team = this.#options.teamId().trim()
     if (raw === '' || team === '') return { ok: false }
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false }
+    } catch {
+      return { ok: false }
+    }
     return { ok: true, url: raw.replace(/\/+$/, '') + HUB_API_PREFIX + '/teams/' + encodeURIComponent(team) }
   }
 
@@ -169,7 +174,7 @@ export class HubClient {
     const injected = this.#options.fetch
     if (injected !== undefined) return injected
     return async (url, init) => {
-      const response = await fetch(url, init)
+      const response = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(30_000) })
       return {
         ok: response.ok,
         status: response.status,
@@ -184,14 +189,4 @@ export interface ActivityEntry {
   type: string
   text: string
   createdAt: number
-}
-
-/** Render the parsed activity payload; payload_json exists only in D1 storage. */
-export function projectActivity(activity: HubActivity): ActivityEntry {
-  return {
-    id: activity.id,
-    type: activity.activity_type,
-    text: Object.keys(activity.payload).length === 0 ? activity.activity_type : JSON.stringify(activity.payload),
-    createdAt: activity.created_at,
-  }
 }

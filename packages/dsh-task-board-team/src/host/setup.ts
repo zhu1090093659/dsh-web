@@ -125,6 +125,7 @@ export class TeamSetup {
     const current = this.#options.current()
     const token = await describeHostToken(this.#options.ctx, current.tokenRef)
     this.#token = token
+    const face = resolveSettingsFace(this.#options.ctx)
     return {
       hubUrl: current.hubUrl,
       teamId: current.teamId,
@@ -132,7 +133,7 @@ export class TeamSetup {
       hostname: current.hostname,
       questionWaitMinutes: current.questionWaitMinutes ?? 0,
       token,
-      writable: resolveSettingsFace(this.#options.ctx)?.writable !== false,
+      writable: face !== undefined && face.writable !== false,
       ...(this.#options.provider() === undefined ? {} : { provider: this.#options.provider() as TeamExtensionSummary }),
     }
   }
@@ -145,7 +146,8 @@ export class TeamSetup {
     if (patch.hostname !== undefined) operations.push({ op: 'set', path: ['hostname'], value: patch.hostname.trim() })
     if (patch.agents !== undefined) operations.push({ op: 'set', path: ['agents'], value: normalizeBindings(patch.agents) })
     if (patch.questionWaitMinutes !== undefined) {
-      operations.push({ op: 'set', path: ['questionWaitMinutes'], value: Math.max(0, Math.trunc(patch.questionWaitMinutes)) })
+      const minutes = Number.isFinite(patch.questionWaitMinutes) ? Math.max(0, Math.trunc(patch.questionWaitMinutes)) : 0
+      operations.push({ op: 'set', path: ['questionWaitMinutes'], value: minutes })
     }
     if (operations.length > 0) {
       const face = resolveSettingsFace(this.#options.ctx)

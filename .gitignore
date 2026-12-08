@@ -153,6 +153,7 @@ packages/*/lib/
 /packages/dsh-task-board-team/src/client/SegmentGroup.tsx
 /packages/dsh-task-board-team/src/client/settings-card.module.css
 /packages/dsh-task-board-team/src/client/settings-form.ts
+/packages/dsh-task-board-team/src/mount-once.ts
 /packages/dsh-task-board/src/client/PluginSettingsCard.tsx
 /packages/dsh-task-board/src/client/RangeBubble.tsx
 /packages/dsh-task-board/src/client/SegmentGroup.tsx

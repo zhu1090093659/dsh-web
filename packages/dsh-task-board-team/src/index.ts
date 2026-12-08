@@ -16,6 +16,7 @@ import { createTeamExtension } from './host/extension.ts'
 import { HubClient } from './host/hub-client.ts'
 import { normalizeBindings, TeamSetup } from './host/setup.ts'
 import type { TeamExtensionSummary, TeamSyncService } from './host/service.ts'
+import { mountOnce } from './mount-once.ts'
 
 export const PACKAGE_NAME = '@linxin666/dsh-client-ui-task-board-team'
 
@@ -25,9 +26,6 @@ const SECTION_ORDER = 260
 export const TEAM_TOOL_NAME = 'team_comment'
 
 export const TEAM_GUIDANCE = '本机已安装 dsh-task-board-team 扩展（DSH Web GUI 任务看板的团队协作提供方）：把云端 team-hub 上指派给本机 dsh-agents 成员的 issue 领取为看板镜像卡并在本机执行，执行结算写回 hub，执行会话里的 ask_user_question 会转给团队审阅人回答；另注册 team_comment 工具供模型发表评论，评论里 @ 到本机 Agent 时会作为后续消息投递进会话。工具权限审批一律只在本机处理，绝不进入 hub。用户提到「团队任务 / team-hub / 领取团队 issue / 给团队留言」时即指本扩展，请据此协作。'
-
-/** Process-wide key that prevents duplicate registration from multiple install sources. */
-const MOUNTED_KEY = Symbol.for('dsh-task-board-team:mounted')
 
 export interface TeamAgentBindingInput {
   memberId: string
@@ -107,6 +105,7 @@ export function resolveProviderSettings(config?: Config, hostname = ''): TeamPro
     ...(typeof entry?.name === 'string' && entry.name !== '' ? { name: entry.name } : {}),
   }))
   const configured = readConfigField(config?.hostname, '').trim()
+  const rawWait = readConfigField(config?.questionWaitMinutes, 0)
   return {
     enabled: readConfigField(config?.enabled, true),
     announceToAgent: readConfigField(config?.announceToAgent, DEFAULT_ANNOUNCE_TO_AGENT),
@@ -116,7 +115,7 @@ export function resolveProviderSettings(config?: Config, hostname = ''): TeamPro
     hostTokenRef: readConfigField(config?.hostTokenRef, DEFAULT_TOKEN_REF).trim(),
     agents: normalizeBindings(bindings),
     hostname: configured === '' ? hostname : configured,
-    questionWaitMinutes: Math.max(0, Math.trunc(readConfigField(config?.questionWaitMinutes, 0))),
+    questionWaitMinutes: typeof rawWait === 'number' && Number.isFinite(rawWait) ? Math.max(0, Math.trunc(rawWait)) : 0,
   }
 }
 
@@ -159,20 +158,6 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-export function mountOnce<T extends (ctx: Context, config?: Config) => void>(key: symbol, apply: T): T {
-  return ((ctx: Context, config?: Config) => {
-    const global = globalThis as unknown as Record<symbol, unknown>
-    if (global[key] === true) return
-    global[key] = true
-    try {
-      apply(ctx, config)
-    } catch (error) {
-      global[key] = false
-      throw error
-    }
-  }) as T
-}
-
 async function resolveBoundAgents(settings: TeamProviderSettings): Promise<{ agents: BoundAgent[]; problems: string[] }> {
   const view = await readAgentsLedger(agentsLedgerPath())
   const resolved = resolveBindings(settings.agents, view)
@@ -181,7 +166,7 @@ async function resolveBoundAgents(settings: TeamProviderSettings): Promise<{ age
     problems: [...(view.problem === undefined ? [] : [view.problem]), ...resolved.problems],
   }
 }
-export const apply = mountOnce(MOUNTED_KEY, applyImpl)
+export const apply = mountOnce(PACKAGE_NAME, applyImpl)
 
 /** Mount inside a taskBoard dependency scope because plugin load order is not owned by this package. */
 function applyImpl(ctx: Context, config?: Config): void {
@@ -329,7 +314,18 @@ function applyImpl(ctx: Context, config?: Config): void {
   }
 
   ctx.on('loader/volatile-update', () => { requestSync() })
-  ctx.on('credentials/reference-updated', () => { requestSync() })
+  ctx.on('credentials/reference-updated', () => {
+    void setup.refreshToken().then(() => {
+      if (disposed) return
+      liveService?.publishNow()
+      if (liveService !== undefined && liveService.summary().connection.state !== 'online') {
+        mounted = undefined
+      }
+      requestSync()
+    }).catch(() => {
+      if (!disposed) requestSync()
+    })
+  })
 
   installTeamWaterfall(ctx, () => liveService?.questions)
 

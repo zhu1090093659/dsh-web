@@ -321,6 +321,142 @@ describe('automatic cycles', () => {
     expect(service.ledgerSnapshot().entries['session-stale']?.source).toBe('auto')
   })
 
+  it('user keeps a pinned idle session out of automatic archiving', async () => {
+    // Given one pinned and one unpinned idle session
+    const now = Date.now()
+    const host = createFakeHost({
+      feedItems: [
+        { sessionId: 'session-pinned', updatedAt: now - 50 * DAY },
+        { sessionId: 'session-idle', updatedAt: now - 40 * DAY },
+      ],
+      persistedIds: ['session-pinned', 'session-idle'],
+      pinnedSessionIds: ['session-pinned'],
+    })
+    const service = await settledService(host, { autoArchiveEnabled: true, autoArchiveDays: 7 })
+
+    // When the automatic preview and archive cycle run
+    const preview = await service.autoPreview()
+    const stats = await service.runAutoCycle('archive')
+
+    // Then only the unpinned peer is archived and the pin survives
+    expect(preview.archiveCandidates.map((entry) => entry.id)).toEqual(['session-idle'])
+    expect(stats).toMatchObject({ total: 1, ok: 1, skipped: 0, failed: 0 })
+    expect(host.registry.archivedSessionIds).toEqual(['session-idle'])
+    expect(host.registry.pinnedSessionIds).toEqual(['session-pinned'])
+    expect(service.ledgerSnapshot().entries['session-pinned']).toBeUndefined()
+    expect(service.ledgerSnapshot().entries['session-idle']?.source).toBe('auto')
+  })
+
+  it('user keeps a session pinned before its automatic archive write', async () => {
+    // Given two idle sessions and a registry that pins the second before archiving the first
+    const now = Date.now()
+    const host = createFakeHost({
+      feedItems: [
+        { sessionId: 'session-first', updatedAt: now - 50 * DAY },
+        { sessionId: 'session-second', updatedAt: now - 40 * DAY },
+      ],
+      persistedIds: ['session-first', 'session-second'],
+      beforeArchiveSession: (id, state) => {
+        if (id === 'session-first') state.pinnedSessionIds = ['session-second']
+      },
+    })
+    const service = await settledService(host, { autoArchiveEnabled: true, autoArchiveDays: 7 })
+
+    // When the automatic archive cycle runs
+    const stats = await service.runAutoCycle('archive')
+
+    // Then the newly pinned target is skipped without a ledger entry
+    expect(stats).toMatchObject({ total: 2, ok: 1, skipped: 1, failed: 0 })
+    expect(stats.entries).toEqual([{ id: 'session-second', status: 'skipped', reason: 'pinned' }])
+    expect(host.registry.archivedSessionIds).toEqual(['session-first'])
+    expect(host.registry.pinnedSessionIds).toEqual(['session-second'])
+    expect(service.ledgerSnapshot().entries['session-second']).toBeUndefined()
+  })
+
+  it('operator gets a failed cycle when the pin set cannot be read', async () => {
+    // Given an idle session and a registry whose pin getter fails
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-stale', updatedAt: Date.now() - 40 * DAY }],
+      persistedIds: ['session-stale'],
+    })
+    Object.defineProperty(host.registry, 'pinnedSessionIds', {
+      get() {
+        throw new Error('workspace pin state unavailable')
+      },
+    })
+    const service = await settledService(host, { autoArchiveEnabled: true, autoArchiveDays: 7 })
+
+    // When the automatic preview and archive cycle run
+    const preview = await service.autoPreview()
+    const stats = await service.runAutoCycle('archive')
+
+    // Then no candidate is offered and nothing is archived
+    expect(preview.archiveCandidates).toEqual([])
+    expect(stats).toMatchObject({ total: 0, ok: 0, skipped: 0, failed: 1 })
+    expect(host.registry.archivedSessionIds).toEqual([])
+  })
+
+  it('operator gets a failed cycle when the workspace registry has no pin seam', async () => {
+    // Given an idle session and a registry without the authoritative pin seam
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-stale', updatedAt: Date.now() - 40 * DAY }],
+      persistedIds: ['session-stale'],
+    })
+    delete (host.registry as unknown as { pinnedSessionIds?: string[] }).pinnedSessionIds
+    const service = await settledService(host, { autoArchiveEnabled: true, autoArchiveDays: 7 })
+
+    // When the automatic preview and archive cycle run
+    const preview = await service.autoPreview()
+    const stats = await service.runAutoCycle('archive')
+
+    // Then no candidate is offered and nothing is archived
+    expect(preview.archiveCandidates).toEqual([])
+    expect(stats).toMatchObject({ total: 0, ok: 0, skipped: 0, failed: 1 })
+    expect(host.registry.archivedSessionIds).toEqual([])
+  })
+
+  it('user keeps a pinned session through the public automatic archive entry', async () => {
+    // Given a pinned idle session
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-pinned', updatedAt: Date.now() - 40 * DAY }],
+      persistedIds: ['session-pinned'],
+      pinnedSessionIds: ['session-pinned'],
+    })
+    const service = await settledService(host, { autoArchiveEnabled: true, autoArchiveDays: 7 })
+
+    // When the public archive entry is called with the automatic source
+    const response = await service.archive(['session-pinned'], 'auto')
+
+    // Then the same pin guard skips the target without changing archive or pin state
+    expect(response.results).toEqual([{ id: 'session-pinned', status: 'skipped', reason: 'pinned' }])
+    expect(host.registry.archivedSessionIds).toEqual([])
+    expect(host.registry.pinnedSessionIds).toEqual(['session-pinned'])
+    expect(service.ledgerSnapshot().entries['session-pinned']).toBeUndefined()
+  })
+
+  it('operator gets a failed public automatic archive when the pin seam is missing', async () => {
+    // Given an idle session and a registry without the authoritative pin seam
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-stale', updatedAt: Date.now() - 40 * DAY }],
+      persistedIds: ['session-stale'],
+    })
+    delete (host.registry as unknown as { pinnedSessionIds?: string[] }).pinnedSessionIds
+    const service = await settledService(host, { autoArchiveEnabled: true, autoArchiveDays: 7 })
+
+    // When the public archive entry is called with the automatic source
+    const response = await service.archive(['session-stale'], 'auto')
+
+    // Then the shared guard fails closed without archiving
+    expect(response.results).toEqual([{
+      id: 'session-stale',
+      status: 'failed',
+      reason: 'error',
+      detail: 'workspace pin state unavailable',
+    }])
+    expect(host.registry.archivedSessionIds).toEqual([])
+    expect(service.ledgerSnapshot().entries['session-stale']).toBeUndefined()
+  })
+
   it('auto-deletes only expired known-time archives and never a session archived in the same cycle', async () => {
     const now = Date.now()
     const host = createFakeHost({

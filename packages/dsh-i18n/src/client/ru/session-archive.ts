@@ -91,6 +91,7 @@ export const ru: Record<string, string> = {
   'arch.reason.not-found': 'Сессия не найдена',
   'arch.reason.already-archived': 'Сессия уже в архиве',
   'arch.reason.not-archived': 'Сессия не в архиве',
+  'arch.reason.pinned': 'Сессия закреплена и исключена из автоматического архивирования',
   'arch.reason.family-protected': 'В семействе есть защищённый член; пропущено всё семейство',
   'arch.reason.unreadable': 'Данные сессии нечитаемы',
   'arch.reason.missing-seam': 'Текущая среда SDK не поддерживает операцию',

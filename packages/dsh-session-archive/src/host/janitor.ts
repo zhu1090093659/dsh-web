@@ -255,6 +255,26 @@ export class ArchiveService {
     return map
   }
 
+  private pinnedSessionIds(): Set<string> | undefined {
+    try {
+      const registry = this.ctx.workspaceRegistry as unknown as { pinnedSessionIds?: readonly string[] } | undefined
+      if (registry === undefined || !('pinnedSessionIds' in registry)) return undefined
+      const pinned = registry.pinnedSessionIds
+      if (!Array.isArray(pinned)) return undefined
+      return new Set(pinned.map((id) => canonicalSessionId(id)))
+    } catch {
+      return undefined
+    }
+  }
+
+  private automaticPinBlock(id: string): OpResult | undefined {
+    const pinned = this.pinnedSessionIds()
+    if (pinned === undefined) {
+      return { id, status: 'failed', reason: 'error', detail: 'workspace pin state unavailable' }
+    }
+    return pinned.has(id) ? { id, status: 'skipped', reason: 'pinned' } : undefined
+  }
+
   private protectedReason(currentSessionId: string | undefined, rows?: readonly ArchiveSessionRow[]): Map<string, string> {
     const map = new Map<string, string>()
     // Live-store members are held open by the running harness process even
@@ -341,6 +361,11 @@ export class ArchiveService {
           continue
         }
         if (source === 'auto') {
+          const pinBlock = this.automaticPinBlock(id)
+          if (pinBlock !== undefined) {
+            results.push(pinBlock)
+            continue
+          }
           const protectedMap = this.protectedReason(currentSessionId, built.rows)
           const reason = protectedMap.get(id)
           if (reason !== undefined) {
@@ -586,8 +611,13 @@ export class ArchiveService {
     const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
     const now = Date.now()
     const protectedSet = new Set(this.protectedReason(undefined, built.rows).keys())
-    const archiveCandidates = this.config.autoArchiveEnabled
-      ? autoArchiveCandidates(built.rows, { days: this.config.autoArchiveDays, now, protectedIds: protectedSet })
+    const pinned = this.pinnedSessionIds()
+    const archiveProtectedSet = new Set(protectedSet)
+    if (pinned !== undefined) {
+      for (const id of pinned) archiveProtectedSet.add(id)
+    }
+    const archiveCandidates = this.config.autoArchiveEnabled && pinned !== undefined
+      ? autoArchiveCandidates(built.rows, { days: this.config.autoArchiveDays, now, protectedIds: archiveProtectedSet })
       : []
     const seedRows = this.config.recordManualArchive
       ? projectObservedArchives(built.rows, new Set(observedArchiveIds(built.rows)), now)
@@ -620,6 +650,18 @@ export class ArchiveService {
         if (kind === 'archive') {
           const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
           const protectedSet = new Set(this.protectedReason(currentSessionId, built.rows).keys())
+          const pinned = this.pinnedSessionIds()
+          if (pinned === undefined) {
+            const stats: RunStats = {
+              at: startedAt,
+              total: 0, ok: 0, skipped: 0, failed: 1,
+              entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: 'workspace pin state unavailable' }],
+            }
+            this.autoState.lastArchiveRun = stats
+            await this.flushState()
+            return stats
+          }
+          for (const id of pinned) protectedSet.add(id)
           const candidates = autoArchiveCandidates(built.rows, { days: this.config.autoArchiveDays, now: startedAt, protectedIds: protectedSet })
           const response = await this.archiveInternal(candidates.map((entry) => entry.id), 'auto', built.nativeIds)
           const stats = this.statsFrom(response.results, startedAt)
@@ -663,6 +705,13 @@ export class ArchiveService {
     const results: OpResult[] = []
     const now = Date.now()
     for (const id of ids) {
+      if (source === 'auto') {
+        const pinBlock = this.automaticPinBlock(id)
+        if (pinBlock !== undefined) {
+          results.push(pinBlock)
+          continue
+        }
+      }
       this.busy.add(id)
       try {
         await archiveSession(this.ctx, nativeIds[id] ?? id)

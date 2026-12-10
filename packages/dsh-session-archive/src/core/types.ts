@@ -9,6 +9,7 @@ export type OpReason =
   | 'not-found'
   | 'already-archived'
   | 'not-archived'
+  | 'pinned'
   | 'family-protected'
   | 'unreadable'
   | 'missing-seam'

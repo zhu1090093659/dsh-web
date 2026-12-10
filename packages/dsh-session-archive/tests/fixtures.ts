@@ -26,6 +26,7 @@ export interface FakeRegistryState {
   initialized: boolean
   workspaceIds: string[]
   archivedSessionIds: string[]
+  pinnedSessionIds: string[]
 }
 
 export interface FakeHost {
@@ -39,6 +40,7 @@ export interface FakeHost {
     workspaces: FixtureWorkspace[]
     list(): FixtureWorkspace[]
     get archivedSessionIds(): string[]
+    get pinnedSessionIds(): string[]
     archiveSession(id: string): Promise<void>
     unarchiveSession(id: string): Promise<void>
     mutatedWorkspaces: string[]
@@ -54,6 +56,8 @@ export function createFakeHost(options: {
   persistedIds?: string[]
   brokenIds?: string[]
   archivedSessionIds?: string[]
+  pinnedSessionIds?: string[]
+  beforeArchiveSession?: (id: string, state: FakeRegistryState) => void
   dirs?: string[]
 } = {}): FakeHost {
   const home = mkdtempSync(join(tmpdir(), 'dsh-session-archive-'))
@@ -76,6 +80,7 @@ export function createFakeHost(options: {
     initialized: true,
     workspaceIds: (options.workspaces ?? []).map((workspace) => workspace.id),
     archivedSessionIds: [...(options.archivedSessionIds ?? [])],
+    pinnedSessionIds: [...(options.pinnedSessionIds ?? [])],
   }
   const workspaces = (options.workspaces ?? []).map((workspace) => {
     const record: FixtureWorkspace & {
@@ -105,7 +110,11 @@ export function createFakeHost(options: {
     get archivedSessionIds(): string[] {
       return [...state.archivedSessionIds]
     },
+    get pinnedSessionIds(): string[] {
+      return [...state.pinnedSessionIds]
+    },
     async archiveSession(id: string): Promise<void> {
+      options.beforeArchiveSession?.(id, state)
       if (!known(id)) throw new Error(`WorkspaceUnknownSessionError: ${id}`)
       if (!state.archivedSessionIds.includes(id)) state.archivedSessionIds = [...state.archivedSessionIds, id]
     },

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-10-session-archive-protects-pinned-sessions.md: d2a9036e666a36c619e9917cf673a0fea284aea6
+2026-12-10-session-archive-protects-pinned-sessions.zh.md: 71e76db2887bdf1ac6dd13bb5c19c1bfb0241b82

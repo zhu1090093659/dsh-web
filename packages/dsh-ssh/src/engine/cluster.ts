@@ -46,7 +46,7 @@ export async function cluster(engine: PoolEngine, options: ClusterOptions): Prom
     throw new Error('ssh_cluster requires aliases, environment, or tags to limit the target set')
   }
 
-  let targets = engine.store.list()
+  let targets = engine.store.listSummaries()
   if (aliases !== undefined && aliases.length > 0) {
     targets = targets.filter(entry => aliases.includes(entry.alias))
   }

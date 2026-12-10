@@ -62,13 +62,12 @@ export class SshEngine {
 
   /** Secret-free host list, optionally filtered by query. */
   list(query?: string): SshHostSummary[] {
-    return this.store.list(query).map(entry => this.store.summarize(entry))
+    return this.store.listSummaries(query)
   }
 
 
   find(alias: string): SshHostSummary | undefined {
-    const entry = this.store.find(alias)
-    return entry === undefined ? undefined : this.store.summarize(entry)
+    return this.store.findSummary(alias)
   }
 
 

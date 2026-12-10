@@ -25,7 +25,7 @@ function fakeRecord(client: Client, overrides: Partial<PoolRecord> = {}): PoolRe
 
 function fakeEngine(entries: unknown[] = []): PoolEngine {
   return {
-    store: { list: () => entries, find: () => undefined } as unknown as HostStore,
+    store: { listSummaries: () => entries, find: () => undefined } as unknown as HostStore,
     opts: { ...DEFAULTS },
     pool: new Map<string, PoolRecord>(),
     acquireQueue: new Map<string, Promise<PoolRecord>>(),

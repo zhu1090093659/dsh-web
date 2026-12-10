@@ -19,7 +19,7 @@ const execCommandMock = execCommand as unknown as Mock
 
 function fakeEngine(entries: unknown[]): PoolEngine {
   return {
-    store: { list: () => entries } as unknown as HostStore,
+    store: { listSummaries: () => entries } as unknown as HostStore,
     opts: { ...DEFAULTS },
     pool: new Map() as never,
     acquireQueue: new Map() as never,

@@ -37,7 +37,7 @@ export function isSecretEnvelope(value: unknown): value is SecretEnvelope {
 
 function systemSecretKeyStore(): SecretKeyStore {
   let entry: Entry | undefined
-  // Construct lazily so a keychain-less host can still start and list non-secret host metadata.
+  // Construct lazily so metadata-only readers never touch the platform keychain.
   const open = (): Entry => {
     entry ??= new Entry(KEYRING_SERVICE, KEYRING_ACCOUNT, process.platform === 'linux'
       ? { linux: { store: 'secret-service' } }
@@ -50,9 +50,12 @@ function systemSecretKeyStore(): SecretKeyStore {
   }
 }
 
-function keyringFailure(action: string, error: unknown): Error {
+export function keyringFailure(action: string, error: unknown, platform: string = process.platform): Error {
   const message = error instanceof Error ? error.message : String(error)
-  return new Error(`system keychain ${action} failed: ${message}`)
+  const hint = platform === 'linux'
+    ? '; dsh-ssh needs the Linux Secret Service for stored credentials (host metadata remains readable)'
+    : ''
+  return new Error(`system keychain ${action} failed: ${message}${hint}`)
 }
 
 export class KeyringSecretVault implements SecretVault {

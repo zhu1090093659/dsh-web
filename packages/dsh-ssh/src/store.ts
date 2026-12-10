@@ -200,6 +200,16 @@ export class HostStore {
       || entry.tags.some(tag => tag.toLowerCase().includes(needle)))
   }
 
+  /** Secret-free host list that never opens the keychain, decrypts, or migrates the store. */
+  listSummaries(query?: string): SshHostSummary[] {
+    return this.storedHosts(query).map(entry => this.summarize(entry))
+  }
+
+  /** Browser-only host list with the same keychain-free guarantee as listSummaries. */
+  listPanelSummaries(query?: string): SshPanelHostSummary[] {
+    return this.storedHosts(query).map(entry => this.summarizePanel(entry))
+  }
+
   /** Presence check that never decrypts, so plugin activation does not depend on keychain availability. */
   hasStoredHosts(): boolean {
     try {
@@ -215,8 +225,14 @@ export class HostStore {
     return this.load().hosts.find(entry => entry.alias === alias)
   }
 
+  /** Secret-free host lookup that never opens the keychain, decrypts, or migrates the store. */
+  findSummary(alias: string): SshHostSummary | undefined {
+    const entry = this.readStored()?.hosts.find(candidate => candidate.alias === alias)
+    return entry === undefined ? undefined : this.summarize(entry)
+  }
+
   /** Secret-free projection for browser and agent surfaces. */
-  summarize(entry: SshHostEntry): SshHostSummary {
+  summarize(entry: SshHostEntry | StoredHostEntry): SshHostSummary {
     let keyReady = true
     if (entry.auth.kind === 'key') {
       keyReady = entry.auth.privateKey !== undefined
@@ -248,7 +264,7 @@ export class HostStore {
   }
 
   /** Browser-only projection exposing the stored key path for managed-key matching. */
-  summarizePanel(entry: SshHostEntry): SshPanelHostSummary {
+  summarizePanel(entry: SshHostEntry | StoredHostEntry): SshPanelHostSummary {
     return {
       ...this.summarize(entry),
       ...(entry.auth.kind === 'key' && entry.auth.keyPath !== undefined && entry.auth.keyPath !== ''
@@ -392,7 +408,8 @@ export class HostStore {
 
 
   listKeys(): SshKeySummary[] {
-    const file = this.load()
+    const file = this.readStored()
+    if (file === undefined) return []
     const keys = file.keys ?? []
     return keys.map(key => this.summarizeKey(key, file))
   }
@@ -504,8 +521,9 @@ export class HostStore {
     } as T
   }
 
-  private summarizeKey(key: SshKeyEntry, file: StoreFile): SshKeySummary {
+  private summarizeKey(key: SshKeyEntry | StoredKeyEntry, file: StoreFile | StoredStoreFile): SshKeySummary {
     const resolvedPath = key.path === undefined ? undefined : expandHome(key.path)
+    const source = key.source ?? 'path'
     const usedBy = file.hosts
       .filter(host => host.auth.kind === 'key' && (host.auth.managedKeyId === key.id
         || (resolvedPath !== undefined && host.auth.keyPath !== undefined && host.auth.keyPath !== '' && expandHome(host.auth.keyPath) === resolvedPath)))
@@ -513,12 +531,12 @@ export class HostStore {
     return {
       id: key.id,
       name: key.name,
-      source: key.source,
+      source,
       ...(key.path !== undefined ? { path: key.path } : {}),
-      hasPrivateKey: key.source === 'inline' && key.privateKey !== undefined,
+      hasPrivateKey: source === 'inline' && key.privateKey !== undefined,
       hasPassphrase: key.passphrase !== undefined && key.passphrase !== '',
       note: key.note,
-      exists: key.source === 'inline' ? key.privateKey !== undefined : resolvedPath !== undefined && existsSync(resolvedPath),
+      exists: source === 'inline' ? key.privateKey !== undefined : resolvedPath !== undefined && existsSync(resolvedPath),
       usedBy,
       createdAt: key.createdAt,
       updatedAt: key.updatedAt,
@@ -620,20 +638,8 @@ export class HostStore {
     if (this.cache !== undefined && this.cache.mtimeMs === stats.mtimeMs && this.cache.size === stats.size) {
       return this.cache.file
     }
-    let parsed: StoredStoreFile
-    try {
-      parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoredStoreFile
-      if (typeof parsed !== 'object' || parsed === null || !Array.isArray(parsed.hosts)) {
-        throw new Error('store file shape invalid')
-      }
-    } catch {
-      // Preserve a corrupt store for recovery instead of overwriting it with an empty list.
-      this.cache = undefined
-      try {
-        renameSync(this.path, `${this.path}.corrupt-${Date.now()}`)
-      } catch { /* best effort */ }
-      return { version: FORMAT_VERSION, hosts: [] }
-    }
+    const parsed = this.readStored()
+    if (parsed === undefined) return { version: FORMAT_VERSION, hosts: [] }
     const hydrated = this.hydrate(parsed)
     if (hydrated.legacy) {
       // A failed migration must not silently keep serving plaintext credentials.
@@ -643,6 +649,33 @@ export class HostStore {
     }
     this.cache = { mtimeMs: stats.mtimeMs, size: stats.size, file: hydrated.file }
     return hydrated.file
+  }
+
+  private readStored(): StoredStoreFile | undefined {
+    try {
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoredStoreFile
+      if (typeof parsed !== 'object' || parsed === null || !Array.isArray(parsed.hosts)) {
+        throw new Error('store file shape invalid')
+      }
+      return parsed
+    } catch {
+      // Preserve a corrupt store for recovery instead of overwriting it with an empty list.
+      this.cache = undefined
+      try {
+        renameSync(this.path, `${this.path}.corrupt-${Date.now()}`)
+      } catch { /* best effort */ }
+      return undefined
+    }
+  }
+
+  private storedHosts(query?: string): StoredHostEntry[] {
+    const hosts = this.readStored()?.hosts ?? []
+    const needle = query?.trim().toLowerCase()
+    if (needle === undefined || needle === '') return [...hosts]
+    return hosts.filter(entry => entry.alias.toLowerCase().includes(needle)
+      || (entry.description ?? '').toLowerCase().includes(needle)
+      || entry.host.toLowerCase().includes(needle)
+      || entry.tags.some(tag => tag.toLowerCase().includes(needle)))
   }
 
   private save(file: StoreFile): void {

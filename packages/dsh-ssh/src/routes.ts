@@ -103,7 +103,7 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (method === 'GET') {
           try {
-            writeJson(res, 200, { hosts: store.list(queryParam(url, 'query')).map(entry => store.summarizePanel(entry)) })
+            writeJson(res, 200, { hosts: store.listPanelSummaries(queryParam(url, 'query')) })
           } catch (error) {
             writeJson(res, 503, { error: error instanceof Error ? error.message : String(error) })
           }

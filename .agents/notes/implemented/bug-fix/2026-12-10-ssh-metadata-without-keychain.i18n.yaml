@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-10-ssh-metadata-without-keychain.md: 0e1b55ba53975b3641be7b05d6b2d914ba470a3e
+2026-12-10-ssh-metadata-without-keychain.zh.md: 9e3eb4604c17b958ad1fdd38d4b04f742fdcf2d5

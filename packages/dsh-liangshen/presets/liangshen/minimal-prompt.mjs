@@ -634,7 +634,7 @@ export function apply(ctx, config) {
             // Count top-level calls and settled PTC dispatches; an errored dispatch touched nothing.
             if (ev?.type !== 'tool/call' && ev?.type !== 'tool/ptc-dispatch') continue
             if (!ev.data || ev.data.isError === true) continue
-            if (ev.data.environment !== undefined) continue
+            if (ev.data.host !== undefined) continue
             let args = ev.data.arguments
             if (typeof args === 'string') {
               try { args = JSON.parse(args) } catch {}
@@ -728,7 +728,7 @@ export function apply(ctx, config) {
   ctx.on('tools/result', (exec, result) => {
     if (instructionSource !== 'system-prompt') return
     if (result?.isError || !exec?.agent || exec?.signal?.aborted) return
-    if (exec.environment !== undefined) return
+    if (exec.host !== undefined) return
     const paths = filePathsFromExecution(exec)
     if (paths.length === 0) return
 

@@ -22,7 +22,7 @@ function byteLength(text: string): number {
 export function buildTeamTools(service: TeamSyncService): ToolDefinition[] {
   return [defineTool({
     name: 'team_comment',
-    environment: 'independent',
+    host: 'independent',
     description: 'Post one comment on the team issue behind a task board card. Use it to report progress, ask a question that does not need to block, or explain a decision to the human reviewer. Accepts taskId (the card you are working on) or issueId. The body is Markdown, must stay under the byte cap and must not carry secrets.',
     parameters: {
       taskId: { type: 'string', description: 'Task board card id that mirrors a team issue.' },

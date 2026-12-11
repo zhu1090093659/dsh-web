@@ -67,8 +67,8 @@ export function renderLedgerField(facts) {
 export function apply(ctx) {
   ctx.tools.register({
     name: FACT_LEDGER_TOOL,
-    // This log-only tool stays callable inside remote SSH execution environments.
-    environment: 'independent',
+    // This log-only tool stays callable inside remote SSH execution hosts.
+    host: 'independent',
     description: [
       'Pin one key fact into this session working context — the line the runtime projects next to the newest message every step. Use it for the facts a long session must not lose: a hard user constraint, a confirmed architecture decision, a path that already failed.',
       `A fact is one short line (<= ${MAX_FACT_CHARS} chars); at most ${MAX_FACTS} stay pinned, the oldest dropping off. Pass the same text again to no-op; pass the revoke field with a fact tag (or its exact text) to unpin everything under it.`,

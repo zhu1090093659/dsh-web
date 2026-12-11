@@ -40,6 +40,12 @@ describe('task-board session island activity source', () => {
 
     const registered: Array<{ id: string; title: () => string; observe: (id: unknown) => { getSnapshot(): unknown; subscribe(fn: () => void): () => void } }> = []
     const unregistered = vi.fn()
+    const panelRegistered: Array<{
+      id: string
+      title: () => string
+      observe: (id: unknown) => { getSnapshot(): ReadonlyArray<{ id: string; status: string; text: string }> }
+    }> = []
+    const unregisteredPanel = vi.fn()
     const iconKeys: string[] = []
     const root = new Context()
     class StubSessionActivities extends Service {
@@ -50,6 +56,14 @@ describe('task-board session island activity source', () => {
       }
     }
     await root.plugin(StubSessionActivities)
+    class StubSessionPanelActivities extends Service {
+      constructor(ctx: Context) { super(ctx, 'sessionPanelActivities') }
+      register(source: (typeof panelRegistered)[number]) {
+        panelRegistered.push(source)
+        return unregisteredPanel
+      }
+    }
+    await root.plugin(StubSessionPanelActivities)
     ;(root as unknown as { slots: unknown }).slots = {
       inject: (_name: string, register: () => () => void) => register(),
       register: (opts: { key: string }, component: () => unknown) => {
@@ -67,6 +81,11 @@ describe('task-board session island activity source', () => {
       expect(registered).toHaveLength(1)
       expect(registered[0].id).toBe(TASK_BOARD_ACTIVITY_ID)
       expect(registered[0].title().length).toBeGreaterThan(0)
+      expect(panelRegistered).toHaveLength(1)
+      expect(panelRegistered[0].observe('s-1').getSnapshot()).toEqual([
+        { id: 't-exec', status: 'running', text: 'Task t-exec' },
+        { id: 't-init', status: 'running', text: 'Task t-init' },
+      ])
 
       const obs = registered[0].observe('s-1')
       const onNotify = vi.fn()
@@ -89,10 +108,15 @@ describe('task-board session island activity source', () => {
       expect(obs.getSnapshot()).toEqual([{ id: 't-exec', status: 'running' }])
       expect(taskActivitiesForSession(tasks, 's-none')).toEqual([])
 
+      const panelObs = panelRegistered[0].observe('s-1')
+      tasks = [{ ...tasks[0], title: 'Renamed task' }]
+      expect(panelObs.getSnapshot()).toEqual([{ id: 't-exec', status: 'running', text: 'Renamed task' }])
+
       unsub()
       dispose()
       await Promise.resolve()
       expect(unregistered).toHaveBeenCalledTimes(1)
+      expect(unregisteredPanel).toHaveBeenCalledTimes(1)
     } finally {
       await root.fiber.dispose()
     }

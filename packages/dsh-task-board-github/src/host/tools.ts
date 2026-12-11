@@ -70,7 +70,7 @@ export function buildSetupTools(setup: GitHubSetup | undefined): ToolDefinition[
 function buildSetupTool(setup: GitHubSetup): ToolDefinition {
   return defineTool({
     name: 'task_board_github_setup',
-    environment: 'independent',
+    host: 'independent',
     description: 'Configure the task board GitHub Issues integration: read the setup status, store or clear the GitHub token, and run a live connection test against GitHub. The token is stored host-side in the harness credential store and is never returned by any tool. Because a token passed as an argument becomes part of this conversation, prefer asking the user to paste it in the extension settings card when they can reach it.',
     parameters: {
       action: { type: 'string', required: true, enum: ['status', 'set-token', 'clear-token', 'test'], description: 'status reads the current configuration; set-token stores the token; clear-token removes it; test calls GitHub.' },
@@ -111,7 +111,7 @@ function buildSetupTool(setup: GitHubSetup): ToolDefinition {
 function buildRepositoriesTool(setup: GitHubSetup): ToolDefinition {
   return defineTool({
     name: 'task_board_github_repositories',
-    environment: 'independent',
+    host: 'independent',
     description: 'Read and edit the repositories the GitHub Issues integration synchronizes with the task board. An issue is included when it carries the inclusion label or is assigned to the configured assignee. A repository is written to the plugin configuration as soon as the call returns, so no restart is needed.',
     parameters: {
       action: { type: 'string', required: true, enum: ['list', 'add', 'remove', 'update'], description: 'list reads the configured repositories; add, remove and update rewrite the list.' },
@@ -167,7 +167,7 @@ function describeSetupError(error: unknown): string {
 function buildListTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_list',
-    environment: 'independent',
+    host: 'independent',
     description: 'List task board cards associated with GitHub issues, with their remote issue state, remote labels, and pull request metadata.',
     parameters: {
       owner: { type: 'string', description: 'Filter by repository owner.' },
@@ -193,7 +193,7 @@ function buildListTool(service: GitHubSyncService): ToolDefinition {
 function buildGetTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_get',
-    environment: 'independent',
+    host: 'independent',
     description: 'Get full GitHub integration details for a task board card, including remote issue title, body, labels, pull request details, and synchronization state.',
     parameters: {
       taskId: { type: 'string', description: 'Task ID on the board.' },
@@ -245,7 +245,7 @@ function buildGetTool(service: GitHubSyncService): ToolDefinition {
 function buildRefreshTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_refresh',
-    environment: 'independent',
+    host: 'independent',
     description: 'Trigger synchronization between GitHub issues/pull requests and the task board for a task, a repository, or all configured repositories.',
     parameters: {
       taskId: { type: 'string', description: 'Specific task ID to refresh.' },
@@ -280,7 +280,7 @@ function buildRefreshTool(service: GitHubSyncService): ToolDefinition {
 function buildCreatePrTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_create_pr',
-    environment: 'independent',
+    host: 'independent',
     description: 'Create a GitHub Pull Request for a task board card linked to a GitHub issue. Verifies that the head branch exists on remote, creates the PR, records PR metadata, and adds the PR phase label to the issue. Does not run shell commands.',
     parameters: {
       taskId: { type: 'string', required: true, description: 'Task ID linked to a GitHub issue.' },
@@ -320,7 +320,7 @@ function buildCreatePrTool(service: GitHubSyncService): ToolDefinition {
 function buildCommentTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_comment',
-    environment: 'independent',
+    host: 'independent',
     description: 'Post one comment on the GitHub issue behind a task board card. Use it to report what was done, link the pull request, or state why the task was closed without a fix. The body is Markdown and must stay under the length limit. Does not run shell commands.',
     parameters: {
       taskId: { type: 'string', required: true, description: 'Task ID linked to a GitHub issue.' },
@@ -342,7 +342,7 @@ function buildCommentTool(service: GitHubSyncService): ToolDefinition {
 function buildCloseIssueTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_close_issue',
-    environment: 'independent',
+    host: 'independent',
     description: 'Close the GitHub issue behind a task board card, once the work has actually landed. Refused unless the card has a linked pull request that is MERGED: a passing local run is not a reviewed change. Does not run shell commands.',
     parameters: {
       taskId: { type: 'string', required: true, description: 'Task ID linked to a GitHub issue.' },
@@ -370,7 +370,7 @@ function buildCloseIssueTool(service: GitHubSyncService): ToolDefinition {
 function buildLinkPrTool(service: GitHubSyncService): ToolDefinition {
   return defineTool({
     name: 'task_board_github_link_pr',
-    environment: 'independent',
+    host: 'independent',
     description: 'Link an existing GitHub Pull Request to a task board card linked to a GitHub issue, updating PR metadata and managed phase labels.',
     parameters: {
       taskId: { type: 'string', required: true, description: 'Task ID linked to a GitHub issue.' },

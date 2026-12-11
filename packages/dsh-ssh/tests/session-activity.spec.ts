@@ -12,6 +12,12 @@ describe('dsh-ssh session island activity source', () => {
     const controller = new PanelController()
     const registered: Array<{ id: string; title: () => string; observe: (id: unknown) => { getSnapshot(): unknown; subscribe(fn: () => void): () => void } }> = []
     const unregistered = vi.fn()
+    const panelRegistered: Array<{
+      id: string
+      title: () => string
+      observe: (id: unknown) => { getSnapshot(): ReadonlyArray<{ id: string; status: string; text: string }> }
+    }> = []
+    const unregisteredPanel = vi.fn()
     const iconKeys: string[] = []
     const root = new Context()
     class StubSessionActivities extends Service {
@@ -22,6 +28,14 @@ describe('dsh-ssh session island activity source', () => {
       }
     }
     await root.plugin(StubSessionActivities)
+    class StubSessionPanelActivities extends Service {
+      constructor(ctx: Context) { super(ctx, 'sessionPanelActivities') }
+      register(source: (typeof panelRegistered)[number]) {
+        panelRegistered.push(source)
+        return unregisteredPanel
+      }
+    }
+    await root.plugin(StubSessionPanelActivities)
     ;(root as unknown as { slots: unknown }).slots = {
       inject: (_name: string, register: () => () => void) => register(),
       register: (opts: { key: string }, component: () => unknown) => {
@@ -39,6 +53,7 @@ describe('dsh-ssh session island activity source', () => {
       expect(registered).toHaveLength(1)
       expect(registered[0].id).toBe(SSH_ACTIVITY_ID)
       expect(registered[0].title().length).toBeGreaterThan(0)
+      expect(panelRegistered).toHaveLength(1)
 
       const obs = registered[0].observe('s-1')
       const onChange = vi.fn()
@@ -57,9 +72,20 @@ describe('dsh-ssh session island activity source', () => {
         { id: `terminal:${tabId}`, status: 'running' },
         { id: 'tunnel:tun-1', status: 'running' },
       ])
+      expect(panelRegistered[0].observe('s-1').getSnapshot()).toEqual([
+        { id: `terminal:${tabId}`, status: 'running', text: 'prod' },
+        { id: 'tunnel:tun-1', status: 'running', text: 'prod' },
+      ])
       expect(obs.getSnapshot()).toBe(active)
       expect(onChange).toHaveBeenCalled()
 
+      controller.setActiveTunnels([
+        { id: 'tun-1', alias: 'renamed', localPort: 8080, remoteHost: '127.0.0.1', remotePort: 80, state: 'forwarding', startedAt: 1 },
+      ])
+      expect(panelRegistered[0].observe('s-1').getSnapshot()).toEqual([
+        { id: `terminal:${tabId}`, status: 'running', text: 'prod' },
+        { id: 'tunnel:tun-1', status: 'running', text: 'renamed' },
+      ])
 
       controller.failTerminalTab(tabId, 'closed')
       controller.setActiveTunnels([])
@@ -69,6 +95,7 @@ describe('dsh-ssh session island activity source', () => {
       dispose()
       await Promise.resolve()
       expect(unregistered).toHaveBeenCalledTimes(1)
+      expect(unregisteredPanel).toHaveBeenCalledTimes(1)
     } finally {
       await root.fiber.dispose()
     }

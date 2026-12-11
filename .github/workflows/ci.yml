@@ -17,7 +17,7 @@ concurrency:
 
 # The mount lane is the only DSH CLI installer, so this workflow owns the pin.
 env:
-  DSH_CLI_VERSION: 0.2.3-alpha.4
+  DSH_CLI_VERSION: 0.3.0-alpha.1
 
 # Four independent lanes feed the required "CI checks" fan-in: static-checks, unit-tests, consistency and team-hub.
 # Separate jobs preserve independent timeouts and step-level failure names.

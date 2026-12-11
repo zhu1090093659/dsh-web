@@ -1,18 +1,18 @@
 /**
- * Forward `exec.environment` calls to the optional host registry without importing its package.
+ * Forward `exec.host` calls to the optional execution-host registry without importing its package.
  * Remote POSIX calls use the resolved sandbox policy; local Windows MSYS2 calls remain danger-full-access only.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import { remoteSandboxPolicy, type SandboxExecutionPolicy, type SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { EnvironmentUnavailableError, ToolArgsError, type ToolEnvironmentTarget } from '@deepseek-ai/dsh-tools'
+import { HostUnavailableError, ToolArgsError, type ToolHostTarget } from '@deepseek-ai/dsh-tools'
 import { BACKGROUND_JOB_KIND, type JobHandleLike, type JobHooksLike, type JobOutcomeLike, type JobRegistryLike } from './background.ts'
 import { TIMEOUT_EXIT_CODE } from './shell.ts'
 
 /** Cancellation confirmed every remote process stopped. */
-const ENVIRONMENT_RUN_STOPPED = 'ENVIRONMENT_RUN_STOPPED'
+const EXEC_HOST_RUN_STOPPED = 'EXEC_HOST_RUN_STOPPED'
 /** The connection ended before the daemon reported an outcome. */
-const ENVIRONMENT_OUTCOME_UNKNOWN = 'ENVIRONMENT_OUTCOME_UNKNOWN'
+const EXEC_HOST_OUTCOME_UNKNOWN = 'EXEC_HOST_OUTCOME_UNKNOWN'
 const SIGNAL_EXIT_CODE = 128
 
 const SANDBOX_MODES: ReadonlySet<string> = new Set(['read-only', 'workspace-write', 'danger-full-access'])
@@ -219,7 +219,7 @@ export async function remoteEnvironmentBash(
 function readEnvironmentRegistry(ctx: Context): EnvironmentRegistryLike | undefined {
   let candidate: unknown
   try {
-    candidate = (ctx as unknown as { get(key: string): unknown }).get('environments')
+    candidate = (ctx as unknown as { get(key: string): unknown }).get('execHosts')
   } catch {
     return undefined
   }
@@ -241,12 +241,12 @@ function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function refusalError(outcome: Exclude<RemoteBashOutcome, { kind: 'exited' }>, environmentId: string): Error {
+function refusalError(outcome: Exclude<RemoteBashOutcome, { kind: 'exited' }>, hostId: string): Error {
   if (outcome.kind === 'workdir') {
-    return new ToolArgsError([`workdir "${outcome.cwd}" is not a directory in environment "${environmentId}"`])
+    return new ToolArgsError([`workdir "${outcome.cwd}" is not a directory in execution host "${hostId}"`])
   }
   const err = new Error(
-    `REMOTE_SHELL_UNSUPPORTED: win_bash forwards remote calls only to POSIX environments; environment "${environmentId}" runs on ${outcome.platform}.`,
+    `REMOTE_SHELL_UNSUPPORTED: win_bash forwards remote calls only to POSIX execution hosts; execution host "${hostId}" runs on ${outcome.platform}.`,
   )
   ;(err as { code?: string }).code = 'REMOTE_SHELL_UNSUPPORTED'
   return err
@@ -260,7 +260,7 @@ function formatExitedStderr(stderr: string, exitCode: number | null, signal: str
 
 export interface RemoteWinBashRunner {
   runForeground(input: {
-    readonly target: ToolEnvironmentTarget
+    readonly target: ToolHostTarget
     readonly signal: AbortSignal
     readonly command: string
     readonly workdir: string | undefined
@@ -273,7 +273,7 @@ export interface RemoteWinBashRunner {
   startBackground(input: {
     readonly jobs: JobRegistryLike
     readonly owner: string | undefined
-    readonly target: ToolEnvironmentTarget
+    readonly target: ToolHostTarget
     readonly command: string
     readonly workdir: string | undefined
     readonly maxStdoutBytes: number
@@ -301,25 +301,25 @@ export function createRemoteWinBashRunner(ctx: Context): RemoteWinBashRunner {
 
   const injectFn = (ctx as unknown as { inject?: (deps: readonly string[], cb: (scope: Context) => void) => unknown }).inject
   if (typeof injectFn === 'function') {
-    injectFn.call(ctx, ['environments'], (scoped) => {
+    injectFn.call(ctx, ['execHosts'], (scoped) => {
       const reg = readEnvironmentRegistry(scoped)
       if (reg === undefined) return
       defineFor(reg)
       activeRegistry = reg
       scoped.effect(() => () => {
         if (activeRegistry === reg) activeRegistry = undefined
-      }, 'dsh-win-bash: remote environment runner')
+      }, 'dsh-win-bash: remote execution-host runner')
     })
   }
 
-  const resolve = (target: ToolEnvironmentTarget) => {
+  const resolve = (target: ToolHostTarget) => {
     const registry = activeRegistry ?? readEnvironmentRegistry(ctx)
-    if (registry === undefined) throw new EnvironmentUnavailableError(target.id)
+    if (registry === undefined) throw new HostUnavailableError(target.id)
     return defineFor(registry)
   }
 
   const invoke = async (
-    target: ToolEnvironmentTarget,
+    target: ToolHostTarget,
     signal: AbortSignal,
     request: RemoteBashRequest,
     policy: SandboxExecutionPolicy,
@@ -364,7 +364,7 @@ export function createRemoteWinBashRunner(ctx: Context): RemoteWinBashRunner {
         if (input.signal.aborted || !timeout.signal.aborted) throw error
         return {
           stdout: '',
-          stderr: `[timed out after ${input.timeoutMs}ms in remote environment "${input.target.id}"]`,
+          stderr: `[timed out after ${input.timeoutMs}ms in remote execution host "${input.target.id}"]`,
           exitCode: TIMEOUT_EXIT_CODE,
           stdoutTruncated: true,
           stderrTruncated: false,
@@ -424,11 +424,11 @@ export function createRemoteWinBashRunner(ctx: Context): RemoteWinBashRunner {
               )
             } catch (error) {
               const code = errorCodeOf(error)
-              if (code === ENVIRONMENT_RUN_STOPPED || (controller.signal.aborted && error === controller.signal.reason)) {
-                return { status: 'killed', detail: `stopped in environment "${input.target.id}"` }
+              if (code === EXEC_HOST_RUN_STOPPED || (controller.signal.aborted && error === controller.signal.reason)) {
+                return { status: 'killed', detail: `stopped in execution host "${input.target.id}"` }
               }
               const message = errorMessageOf(error)
-              if (code === ENVIRONMENT_OUTCOME_UNKNOWN) {
+              if (code === EXEC_HOST_OUTCOME_UNKNOWN) {
                 const when = controller.signal.aborted
                   ? 'before it confirmed that the command stopped'
                   : 'before the command finished'
@@ -458,7 +458,7 @@ export function createRemoteWinBashRunner(ctx: Context): RemoteWinBashRunner {
               return {
                 status: 'killed',
                 detail: outcome.signal === null
-                  ? `stopped in environment "${input.target.id}"`
+                  ? `stopped in execution host "${input.target.id}"`
                   : `terminated by signal ${outcome.signal}`,
               }
             }

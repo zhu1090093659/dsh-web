@@ -96,7 +96,7 @@ describe('visible tool guidance', () => {
   })
 })
 
-describe('ssh tool environment declarations', () => {
+describe('ssh tool execution-host declarations', () => {
   it('user in a remote session reaches ssh_list, ssh_exec, and ssh_cluster while local-path and loopback tools stay local-only', () => {
     // Given the full SSH tool suite
     const stubEngine = {} as never
@@ -108,9 +108,9 @@ describe('ssh tool environment declarations', () => {
       sshDownloadTool(stubEngine),
       sshTunnelTool(stubEngine),
     ]
-    const byName = new Map(tools.map(tool => [tool.name, tool.environment]))
+    const byName = new Map(tools.map(tool => [tool.name, tool.host]))
 
-    // When each tool's environment mode is inspected
+    // When each tool's execution-host mode is inspected
     // Then host-config lookup is independent, alias-targeted commands are explicit,
     expect(byName.get('ssh_list')).toBe('independent')
     expect(byName.get('ssh_exec')).toBe('explicit')

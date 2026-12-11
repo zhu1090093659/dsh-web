@@ -12,7 +12,7 @@ env:
   # Decision record: .agents/notes/implemented/process/2026-08-28-pause-release-npm-publish-unstable-dsh-alpha.md
   NPM_PUBLISH_ENABLED: 'true'
   # The verify-release lane is the only DSH CLI installer, so this workflow owns the pin.
-  DSH_CLI_VERSION: 0.2.3-alpha.4
+  DSH_CLI_VERSION: 0.3.0-alpha.1
 
 permissions:
   contents: write

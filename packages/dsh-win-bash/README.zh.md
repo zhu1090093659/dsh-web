@@ -180,18 +180,18 @@ shell 工具：受限会话里的 pwsh 会被保留在工具面上（见 `src/pw
 
 本工具不提供单次调用提权参数。
 
-### 远端执行环境（`0.2.3-alpha.4+`）
+### 远端执行宿主（`0.3.0-alpha.1+`）
 
-`win_bash` 声明 `environment: 'bound'`。当调用指向远端执行环境（`exec.environment !== undefined`）
+`win_bash` 声明 `host: 'bound'`。当调用指向远端执行宿主（`exec.host !== undefined`）
 时，工具**不会**触碰本地 MSYS2 进程：它会解析调用会话的有效沙箱策略，经
-`remoteSandboxPolicy` 转换后，通过可选的 `ctx.environments` 服务将命令作为自包含的
+`remoteSandboxPolicy` 转换后，通过可选的 `ctx.execHosts` 服务将命令作为自包含的
 `/usr/bin/env bash -c` 调用转发至远端 daemon（同时支持前台与经 `ctx.jobs` 管理的
-`run_in_background` 后台作业）。由于 Windows MSYS2 受限令牌限制不适用于远端 POSIX 主机，
+`run_in_background` 后台作业）。由于 Windows MSYS2 受限令牌限制不适用于远端 POSIX 宿主，
 `read-only`、`workspace-write` 与 `danger-full-access` 三种模式都会透传并由远端 daemon
 强制执行（远端无法沙箱隔离时 fail-closed 拒绝）。远端调用采用一次性 `bash -c` 语义（不跨调用
-保持 `cd`/环境变量，与 `@deepseek-ai/dsh-tool-bash` 一致）。未挂载 `ctx.environments` 时抛
-`EnvironmentUnavailableError`；远端 `win32` 目标以 `REMOTE_SHELL_UNSUPPORTED` 拒绝；无效远端
-`workdir` 抛 `ToolArgsError`。本地调用（`exec.environment === undefined`）保持上文仅限
+保持 `cd`/环境变量，与 `@deepseek-ai/dsh-tool-bash` 一致）。未挂载 `ctx.execHosts` 时抛
+`HostUnavailableError`；远端 `win32` 目标以 `REMOTE_SHELL_UNSUPPORTED` 拒绝；无效远端
+`workdir` 抛 `ToolArgsError`。本地调用（`exec.host === undefined`）保持上文仅限
 `danger-full-access` 的私有持久 MSYS2 契约不变。
 
 ## 载荷

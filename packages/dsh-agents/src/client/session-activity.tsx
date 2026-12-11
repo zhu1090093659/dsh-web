@@ -27,6 +27,21 @@ interface SessionActivitiesFace {
   }): () => void
 }
 
+interface SessionPanelActivitiesFace {
+  register(source: {
+    readonly id: string
+    readonly title: () => string
+    readonly observe: (sessionId: unknown) => {
+      getSnapshot(): ReadonlyArray<{
+        readonly id: string
+        readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
+        readonly text: string
+      }>
+      subscribe(listener: () => void): () => void
+    }
+  }): () => void
+}
+
 interface ActivitySlotsFace {
   inject(name: string, register: () => () => void): () => void
   register(options: { name: string; key: string }, component: () => ReactNode): () => void
@@ -40,6 +55,30 @@ function sameActivities(
 ): boolean {
   return left.length === right.length
     && left.every((item, index) => item.id === right[index]?.id && item.status === right[index]?.status)
+}
+
+function panelActivities(source: ObservableActivities) {
+  let previous = EMPTY_ACTIVITIES
+  let mapped: ReadonlyArray<{
+    readonly id: string
+    readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
+    readonly text: string
+  }> = []
+  return {
+    getSnapshot: () => {
+      const next = source.getSnapshot()
+      if (next !== previous) {
+        previous = next
+        mapped = next.map(item => ({
+          ...item,
+          status: item.status === 'queued' ? 'waiting' : item.status === 'stopping' ? 'running' : item.status,
+          text: item.id,
+        }))
+      }
+      return mapped
+    },
+    subscribe: source.subscribe,
+  }
 }
 
 export function squadActivitiesForSession(
@@ -199,6 +238,31 @@ export function AgentsActivityIcon(): ReactNode {
   )
 }
 
+function observeAgents(mirror: SquadRunMirror, sessionId: unknown, loadRuns?: () => Promise<readonly RunRecord[]>): ObservableActivities {
+  const key = String(sessionId)
+  let cachedRuns: readonly RunRecord[] | undefined
+  let cachedById: Readonly<Record<string, { readonly running?: boolean } | undefined>> | undefined
+  let cached: readonly AgentsSessionActivity[] = EMPTY_ACTIVITIES
+  return {
+    getSnapshot: () => {
+      const runs = mirror.getRuns()
+      const byId = mirror.getSessionById()
+      if (runs !== cachedRuns || byId !== cachedById) {
+        cachedRuns = runs
+        cachedById = byId
+        const next = squadActivitiesForSession(runs, key, byId)
+        if (!sameActivities(cached, next)) cached = next
+      }
+      return cached
+    },
+    subscribe: (listener) => {
+      const off = mirror.subscribe(listener)
+      if (loadRuns !== undefined) mirror.ensurePrimed(loadRuns)
+      return off
+    },
+  }
+}
+
 export function registerAgentsSessionActivity(
   ctx: ClientContext,
   mirror: SquadRunMirror,
@@ -230,30 +294,7 @@ export function registerAgentsSessionActivity(
         stopSource = service.registerSource({
           id: AGENTS_ACTIVITY_ID,
           title: () => t('activity.title'),
-          observe: (sessionId) => {
-            const key = String(sessionId)
-            let cachedRuns: readonly RunRecord[] | undefined
-            let cachedById: Readonly<Record<string, { readonly running?: boolean } | undefined>> | undefined
-            let cached: readonly AgentsSessionActivity[] = EMPTY_ACTIVITIES
-            return {
-              getSnapshot: () => {
-                const runs = mirror.getRuns()
-                const byId = mirror.getSessionById()
-                if (runs !== cachedRuns || byId !== cachedById) {
-                  cachedRuns = runs
-                  cachedById = byId
-                  const next = squadActivitiesForSession(runs, key, byId)
-                  if (!sameActivities(cached, next)) cached = next
-                }
-                return cached
-              },
-              subscribe: (listener) => {
-                const off = mirror.subscribe(listener)
-                if (loadRuns !== undefined) mirror.ensurePrimed(loadRuns)
-                return off
-              },
-            }
-          },
+          observe: sessionId => observeAgents(mirror, sessionId, loadRuns),
         })
         return releaseSource
       }, 'dsh-agents: session activity source')
@@ -261,6 +302,30 @@ export function registerAgentsSessionActivity(
     disposers.push(() => {
       releaseSource()
       void activitiesFork?.dispose?.()
+    })
+
+    let stopPanelSource: (() => void) | undefined
+    const releasePanelSource = (): void => {
+      const stop = stopPanelSource
+      stopPanelSource = undefined
+      stop?.()
+    }
+    const panelFork = injectFn.call(ctx, ['sessionPanelActivities'], (scope) => {
+      const service = (scope as unknown as { get?(name: string): unknown }).get?.('sessionPanelActivities') as SessionPanelActivitiesFace | undefined
+      if (typeof service?.register !== 'function') return
+      scope.effect(() => {
+        releasePanelSource()
+        stopPanelSource = service.register({
+          id: AGENTS_ACTIVITY_ID,
+          title: () => t('activity.title'),
+          observe: sessionId => panelActivities(observeAgents(mirror, sessionId, loadRuns)),
+        })
+        return releasePanelSource
+      }, 'dsh-agents: session panel activity')
+    })
+    disposers.push(() => {
+      releasePanelSource()
+      void panelFork?.dispose?.()
     })
   }
 

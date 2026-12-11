@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { EnvironmentUnavailableError, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import { HostUnavailableError, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { resolveConfig } from '../src/config.ts'
 import { buildWinBashTool } from '../src/tool.ts'
 import {
@@ -65,7 +65,7 @@ function makeRegistry(envCtx: RemoteEnvironmentContextLike): {
 }
 
 describe('win_bash remote execution environment forwarding', () => {
-  it('user runs a foreground command in a confined remote POSIX environment without hitting local MSYS refusal', async () => {
+  it('user runs a foreground command in a confined remote POSIX execution host without hitting local MSYS refusal', async () => {
     // Given a workspace-write session and a registered remote Linux environment
     const root = new Context()
     const envCtx = makeEnvContext()
@@ -77,7 +77,7 @@ describe('win_bash remote execution environment forwarding', () => {
       }
     }
     class StubEnvironments extends Service {
-      constructor(ctx: Context) { super(ctx, 'environments') }
+      constructor(ctx: Context) { super(ctx, 'execHosts') }
       handle = registry.handle
       capabilities = registry.capabilities
       define = registry.define
@@ -90,14 +90,14 @@ describe('win_bash remote execution environment forwarding', () => {
     const tool = buildWinBashTool(root, resolveConfig(undefined), { bash: 'C:\\fake\\bash.exe', bin: 'C:\\fake' }, shells)
 
     try {
-      expect(tool.environment).toBe('bound')
+      expect(tool.host).toBe('bound')
 
-      // When calling win_bash with exec.environment targeting the remote Linux host
+      // When calling win_bash with exec.host targeting the remote Linux host
       const result = await tool.execute(
         { command: 'uname -s', workdir: 'sub' },
         {
           agent: { id: 'a-1', session: { header: {} } } as never,
-          environment: { id: 'linux-dev', cwd: '/srv/app' },
+          host: { id: 'linux-dev', cwd: '/srv/app' },
           signal: new AbortController().signal,
         } as never,
       ) as { stdout: string; stderr: string; exitCode: number }
@@ -120,8 +120,8 @@ describe('win_bash remote execution environment forwarding', () => {
     }
   })
 
-  it('user receives EnvironmentUnavailableError when calling win_bash remotely without ctx.environments', async () => {
-    // Given a host with sandboxPolicy but no environments service
+  it('user receives HostUnavailableError when calling win_bash remotely without ctx.execHosts', async () => {
+    // Given a host with sandboxPolicy but no execution-host service
     const root = new Context()
     class StubSandboxPolicy extends Service {
       constructor(ctx: Context) { super(ctx, 'sandboxPolicy') }
@@ -134,15 +134,15 @@ describe('win_bash remote execution environment forwarding', () => {
 
     try {
       // When calling win_bash with a remote target
-      // Then EnvironmentUnavailableError is thrown naming the target environment
+      // Then HostUnavailableError is thrown naming the target execution host
       await expect(tool.execute(
         { command: 'pwd' },
         {
           agent: { id: 'a-1', session: { header: { cwd: 'C:\\local\\repo' } } } as never,
-          environment: { id: 'missing-box', cwd: '/srv/app' },
+          host: { id: 'missing-box', cwd: '/srv/app' },
           signal: new AbortController().signal,
         } as never,
-      )).rejects.toBeInstanceOf(EnvironmentUnavailableError)
+      )).rejects.toBeInstanceOf(HostUnavailableError)
     } finally {
       await root.fiber.dispose()
     }
@@ -170,7 +170,7 @@ describe('win_bash remote execution environment forwarding', () => {
       fs: { stat: async () => { throw new Error('ENOENT') } },
     }))
     class StubEnvironments extends Service {
-      constructor(ctx: Context) { super(ctx, 'environments') }
+      constructor(ctx: Context) { super(ctx, 'execHosts') }
       handle = registry.handle
       capabilities = registry.capabilities
       define = registry.define
@@ -179,13 +179,13 @@ describe('win_bash remote execution environment forwarding', () => {
     const tool = buildWinBashTool(root, resolveConfig(undefined), { bash: 'C:\\fake\\bash.exe', bin: 'C:\\fake' }, {} as ShellRegistry)
 
     try {
-      // When targeting a missing directory in a remote POSIX environment
+      // When targeting a missing directory in a remote POSIX execution host
       // Then ToolArgsError is thrown
       await expect(tool.execute(
         { command: 'ls', workdir: '/does/not/exist' },
         {
           agent: { id: 'a-1', session: { header: {} } } as never,
-          environment: { id: 'linux-dev', cwd: '/srv/app' },
+          host: { id: 'linux-dev', cwd: '/srv/app' },
           signal: new AbortController().signal,
         } as never,
       )).rejects.toBeInstanceOf(ToolArgsError)
@@ -195,7 +195,7 @@ describe('win_bash remote execution environment forwarding', () => {
   })
 
   it('user starts a background remote win_bash job and receives appended stdout on completion', async () => {
-    // Given a host with sandboxPolicy, jobs registry, and environments service
+    // Given a host with sandboxPolicy, jobs registry, and execution-host service
     const root = new Context()
     const appended: Array<{ text: string; channel?: string }> = []
     let hooks: JobHooksLike | undefined
@@ -228,7 +228,7 @@ describe('win_bash remote execution environment forwarding', () => {
       start = jobs.start
     }
     class StubEnvironments extends Service {
-      constructor(ctx: Context) { super(ctx, 'environments') }
+      constructor(ctx: Context) { super(ctx, 'execHosts') }
       handle = registry.handle
       capabilities = registry.capabilities
       define = registry.define
@@ -239,12 +239,12 @@ describe('win_bash remote execution environment forwarding', () => {
     const tool = buildWinBashTool(root, resolveConfig(undefined), { bash: 'C:\\fake\\bash.exe', bin: 'C:\\fake' }, {} as ShellRegistry)
 
     try {
-      // When launching with run_in_background: true against a remote environment
+      // When launching with run_in_background: true against a remote execution host
       const started = await tool.execute(
         { command: 'sleep 0 && echo bg-done', run_in_background: true },
         {
           agent: { id: 'a-1', session: { header: {} } } as never,
-          environment: { id: 'linux-dev', cwd: '/srv/app' },
+          host: { id: 'linux-dev', cwd: '/srv/app' },
           signal: new AbortController().signal,
         } as never,
       ) as { jobId?: string }

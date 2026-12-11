@@ -180,7 +180,7 @@ export function buildWinBashTool(
   const remote = createRemoteWinBashRunner(ctx)
   return defineTool({
     name: WIN_BASH_TOOL,
-    environment: 'bound',
+    host: 'bound',
     description: config.description,
     parameters: {
       command: {
@@ -252,8 +252,8 @@ export function buildWinBashTool(
       }
       const timeoutMs = clampTimeout(args.timeoutMs, config.timeoutMs)
 
-      // Remote POSIX environments enforce their own sandbox policy, unlike the Windows MSYS2 payload.
-      if (exec.environment !== undefined) {
+      // Remote POSIX execution hosts enforce their own sandbox policy, unlike the Windows MSYS2 payload.
+      if (exec.host !== undefined) {
         const workdir = args.workdir === undefined || args.workdir === '' ? undefined : args.workdir
         if (args.run_in_background === true) {
           if (!config.enableRunInBackground) {
@@ -274,7 +274,7 @@ export function buildWinBashTool(
           const jobId = remote.startBackground({
             jobs: registry,
             owner: agent.id,
-            target: exec.environment,
+            target: exec.host,
             command: args.command,
             workdir,
             maxStdoutBytes: BACKGROUND_STDOUT_BYTES,
@@ -284,7 +284,7 @@ export function buildWinBashTool(
           return { stdout: '', stderr: '', exitCode: 0, jobId }
         }
         return await remote.runForeground({
-          target: exec.environment,
+          target: exec.host,
           signal: exec.signal,
           command: args.command,
           workdir,

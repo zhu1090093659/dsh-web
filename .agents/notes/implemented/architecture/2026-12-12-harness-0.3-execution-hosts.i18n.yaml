@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-12-harness-0.3-execution-hosts.md: 6bbe1dedfe21ab60dcd71664a1ee31943e7fc17c
+2026-12-12-harness-0.3-execution-hosts.zh.md: 3f0a7ee5e9b7dd3a253efa8197d82b627d0f9a14

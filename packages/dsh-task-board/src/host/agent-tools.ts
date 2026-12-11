@@ -249,7 +249,7 @@ export function buildTaskBoardTools(host: TaskBoardToolHost): ToolDefinition[] {
 function buildSetParentTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_set_parent',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Attach an existing task under a parent (making it a subtask) or detach it back to the root board by setting its parentId.',
       'Pass an empty parentId to detach.',
@@ -281,7 +281,7 @@ function buildSetParentTool(host: TaskBoardToolHost): ToolDefinition {
 function buildRunTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_run',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Run a task on the board now, or re-run a settled one.',
       'Running a card opens ONE session for that card: no session is opened for its subtasks, and the card agent dispatches them itself with subagent. A card whose subtasks are still unfinished runs under the liangshen agent preset and is told which cards to pick up.',
@@ -338,7 +338,7 @@ function buildRunTool(host: TaskBoardToolHost): ToolDefinition {
 function buildManageTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_manage',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Move, archive, restore, delete, or settle one task board card.',
       'move-backlog, move-todo, move-running, move-done and move-failed are the manual column moves and cover every column; a card the runner is executing (one with an open execution) cannot be moved.',
@@ -436,7 +436,7 @@ function buildManageTool(host: TaskBoardToolHost): ToolDefinition {
 function buildScheduleTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_schedule',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Arm, change, or disarm a task scheduled runs. Two kinds of plan exist: a recurring 5-field cron rule (day-of-month and day-of-week follow Vixie semantics: both restricted means OR, otherwise AND), and a one-shot that runs once at a future instant.',
       'For a one-shot pass mode "once" with at (the planned instant, ms since epoch UTC). For a recurring rule pass mode "cron" (or omit mode) with a cron expression, optionally capped by maxRuns (a positive whole number of scheduled executions; omit for unlimited, pass 0 to clear a cap).',
@@ -494,7 +494,7 @@ function buildScheduleTool(host: TaskBoardToolHost): ToolDefinition {
 function buildListTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_list',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'List tasks on the DSH task board (the Host-authoritative ledger behind the Web GUI task board).',
       'Filters: status column, parentId (direct subtasks), rootsOnly, tag, free-text query, and archived inclusion.',
@@ -542,7 +542,7 @@ function buildListTool(host: TaskBoardToolHost): ToolDefinition {
 function buildGetTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_get',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Read one task board card in full: prompt, description, labels, column, parent link, direct subtasks, execution targets, schedule, permission gate state, and the last ten execution attempts with their session ids and outcomes.',
       'Use it before running or editing a card, after a run to read the settled outcome, and to read each subtask card before dispatching it with subagent.',
@@ -565,7 +565,7 @@ function buildGetTool(host: TaskBoardToolHost): ToolDefinition {
 function buildCreateTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_create',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Create a task on the DSH task board, or a subtask by passing parentId.',
       'A subtask inherits every execution target it does not override (workspace, agent preset, permission, model, reasoning effort) from its parent, and inherits the parent human permission confirmation together with an inherited binding.',
@@ -654,7 +654,7 @@ function buildCreateTool(host: TaskBoardToolHost): ToolDefinition {
 function buildUpdateTool(host: TaskBoardToolHost): ToolDefinition {
   return defineTool({
     name: 'task_board_update',
-    environment: 'independent',
+    host: 'independent',
     description: [
       'Edit a task board card: title, description, prompt, labels, and the execution targets (workspace, agent preset, permission, model, reasoning effort, session reuse).',
       'Only the fields you pass change; pass an empty string to clear a target, or an empty labels array to clear the labels.',

@@ -30,6 +30,21 @@ interface SessionActivitiesFace {
   }): () => void
 }
 
+interface SessionPanelActivitiesFace {
+  register(source: {
+    readonly id: string
+    readonly title: () => string
+    readonly observe: (sessionId: unknown) => {
+      getSnapshot(): ReadonlyArray<{
+        readonly id: string
+        readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
+        readonly text: string
+      }>
+      subscribe(listener: () => void): () => void
+    }
+  }): () => void
+}
+
 interface ActivitySlotsFace {
   inject(name: string, register: () => () => void): () => void
   register(options: { name: string; key: string }, component: () => ReactNode): () => void
@@ -47,6 +62,42 @@ function sameActivities(
 
 
 
+
+function panelActivities(
+  source: ObservableActivities,
+  tabs: () => readonly TerminalTabRecord[],
+  tunnels: () => readonly TunnelInfo[],
+) {
+  let previous = EMPTY_ACTIVITIES
+  let previousTabs: readonly TerminalTabRecord[] | undefined
+  let previousTunnels: readonly TunnelInfo[] | undefined
+  let mapped: ReadonlyArray<{
+    readonly id: string
+    readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
+    readonly text: string
+  }> = []
+  return {
+    getSnapshot: () => {
+      const next = source.getSnapshot()
+      const currentTabs = tabs()
+      const currentTunnels = tunnels()
+      if (next !== previous || currentTabs !== previousTabs || currentTunnels !== previousTunnels) {
+        previous = next
+        previousTabs = currentTabs
+        previousTunnels = currentTunnels
+        mapped = next.map(item => ({
+          ...item,
+          status: item.status === 'queued' ? 'waiting' : item.status === 'stopping' ? 'running' : item.status,
+          text: item.id.startsWith('terminal:')
+            ? currentTabs.find(tab => `terminal:${tab.id}` === item.id)?.alias ?? item.id
+            : currentTunnels.find(tunnel => `tunnel:${tunnel.id}` === item.id)?.alias ?? item.id,
+        }))
+      }
+      return mapped
+    },
+    subscribe: source.subscribe,
+  }
+}
 
 export function sshActivitiesFrom(
   tabs: readonly TerminalTabRecord[],
@@ -87,6 +138,26 @@ export function SshActivityIcon(): ReactNode {
   )
 }
 
+function observeSsh(controller: Pick<PanelController, 'getSnapshot' | 'getActiveTunnels' | 'subscribe'>): ObservableActivities {
+  let cachedTabs: readonly TerminalTabRecord[] | undefined
+  let cachedTunnels: readonly TunnelInfo[] | undefined
+  let cached: readonly SshSessionActivity[] = EMPTY_ACTIVITIES
+  return {
+    getSnapshot: () => {
+      const tabs = controller.getSnapshot().terminalTabs
+      const tunnels = controller.getActiveTunnels()
+      if (tabs !== cachedTabs || tunnels !== cachedTunnels) {
+        cachedTabs = tabs
+        cachedTunnels = tunnels
+        const next = sshActivitiesFrom(tabs, tunnels)
+        if (!sameActivities(cached, next)) cached = next
+      }
+      return cached
+    },
+    subscribe: listener => controller.subscribe(listener),
+  }
+}
+
 /** Register the optional activity source and icon; the disposer releases both. */
 export function registerSshSessionActivity(
   ctx: ClientContext,
@@ -110,25 +181,7 @@ export function registerSshSessionActivity(
         stopSource = service.registerSource({
           id: SSH_ACTIVITY_ID,
           title: () => tt('activity.title'),
-          observe: () => {
-            let cachedTabs: readonly TerminalTabRecord[] | undefined
-            let cachedTunnels: readonly TunnelInfo[] | undefined
-            let cached: readonly SshSessionActivity[] = EMPTY_ACTIVITIES
-            return {
-              getSnapshot: () => {
-                const tabs = controller.getSnapshot().terminalTabs
-                const tunnels = controller.getActiveTunnels()
-                if (tabs !== cachedTabs || tunnels !== cachedTunnels) {
-                  cachedTabs = tabs
-                  cachedTunnels = tunnels
-                  const next = sshActivitiesFrom(tabs, tunnels)
-                  if (!sameActivities(cached, next)) cached = next
-                }
-                return cached
-              },
-              subscribe: listener => controller.subscribe(listener),
-            }
-          },
+          observe: () => observeSsh(controller),
         })
         return releaseSource
       }, 'dsh-ssh: session activity source')
@@ -136,6 +189,30 @@ export function registerSshSessionActivity(
     disposers.push(() => {
       releaseSource()
       void fork?.dispose?.()
+    })
+
+    let stopPanelSource: (() => void) | undefined
+    const releasePanelSource = (): void => {
+      const stop = stopPanelSource
+      stopPanelSource = undefined
+      stop?.()
+    }
+    const panelFork = injectFn.call(ctx, ['sessionPanelActivities'], (scope) => {
+      const service = (scope as unknown as { get?(name: string): unknown }).get?.('sessionPanelActivities') as SessionPanelActivitiesFace | undefined
+      if (typeof service?.register !== 'function') return
+      scope.effect(() => {
+        releasePanelSource()
+        stopPanelSource = service.register({
+          id: SSH_ACTIVITY_ID,
+          title: () => tt('activity.title'),
+          observe: () => panelActivities(observeSsh(controller), () => controller.getSnapshot().terminalTabs, () => controller.getActiveTunnels()),
+        })
+        return releasePanelSource
+      }, 'dsh-ssh: session panel activity')
+    })
+    disposers.push(() => {
+      releasePanelSource()
+      void panelFork?.dispose?.()
     })
   }
 

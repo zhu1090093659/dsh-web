@@ -121,7 +121,7 @@ export function buildAgentsTools(host: AgentsToolHost): ToolDefinition[] {
 function buildListTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_list',
-    environment: 'independent',
+    host: 'independent',
     description: 'List every squad definition this Host holds, with its roster and the pins each member carries. Read-only and free. Use squads_read for one squad\'s full definition, including the member briefs it does not repeat here.',
     parameters: {},
     output: { schema: { type: 'json' }, render: renderJson },
@@ -139,7 +139,7 @@ function buildListTool(host: AgentsToolHost): ToolDefinition {
 function buildReadTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_read',
-    environment: 'independent',
+    host: 'independent',
     description: 'Read one squad definition in full: identity, workspace and lead preset, timestamps, and every member with its brief. Read-only and free. Call it before a partial update, so the fields the update omits are known rather than assumed.',
     parameters: {
       squadId: { type: 'string', description: 'Squad id, as squads_list reports it. Required.' },
@@ -162,7 +162,7 @@ function buildReadTool(host: AgentsToolHost): ToolDefinition {
 function buildCreateTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_create',
-    environment: 'independent',
+    host: 'independent',
     description: 'Create one squad definition, optionally with its members in the same call. A squad is a reusable roster, not a running team: nothing executes until squads_run_member or squads_run_squad is called. The whole request is validated before the ledger is written, so a rejected member never leaves a half-built squad behind.',
     parameters: {
       name: { type: 'string', required: true, description: 'Squad name; it must not be blank and prefixes the title of every session the squad launches.' },
@@ -219,7 +219,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
 function buildUpdateTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_update',
-    environment: 'independent',
+    host: 'independent',
     description: 'Change one squad definition. A partial merge: a field this call omits keeps the value the squad already has, and an empty string clears an optional one. The name cannot be blank. Members are edited through squad_member_add, squad_member_update and squad_member_remove, never here.',
     parameters: {
       squadId: { type: 'string', description: 'Squad id to change. Required.' },
@@ -257,7 +257,7 @@ function buildUpdateTool(host: AgentsToolHost): ToolDefinition {
 function buildDeleteTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_delete',
-    environment: 'independent',
+    host: 'independent',
     description: 'Delete one squad definition with every member it holds. Destructive and irreversible: pass confirm: true only after the user confirmed it. Run history stays, because it records sessions this Host opened rather than part of the definition. The reply names what was deleted.',
     parameters: {
       squadId: { type: 'string', description: 'Squad id to delete. Required.' },
@@ -283,7 +283,7 @@ function buildDeleteTool(host: AgentsToolHost): ToolDefinition {
 function buildMemberAddTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squad_member_add',
-    environment: 'independent',
+    host: 'independent',
     description: 'Add one member definition to a squad. Nothing executes here: the member becomes reachable through squads_run_member, and a whole-squad run composes the Lead from the squad Lead preset, not from this member. The reply carries the saved squad and the new member with the id the Host minted.',
     parameters: {
       squadId: { type: 'string', description: 'Squad to add the member to. Required.' },
@@ -328,7 +328,7 @@ function buildMemberAddTool(host: AgentsToolHost): ToolDefinition {
 function buildMemberUpdateTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squad_member_update',
-    environment: 'independent',
+    host: 'independent',
     description: 'Change one member definition of one squad. A partial merge: a field this call omits keeps the value the member already has, and an empty string clears an optional one (including the permission pin). The name cannot be blank. A member cannot be moved to another squad; delete it and add it there instead.',
     parameters: {
       squadId: { type: 'string', description: 'Squad the member belongs to. Required.' },
@@ -376,7 +376,7 @@ function buildMemberUpdateTool(host: AgentsToolHost): ToolDefinition {
 function buildMemberRemoveTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squad_member_remove',
-    environment: 'independent',
+    host: 'independent',
     description: 'Delete one member definition from one squad. Destructive and irreversible: pass confirm: true only after the user confirmed it. The squad itself stays, and so does its run history. The reply names the deleted member.',
     parameters: {
       squadId: { type: 'string', description: 'Squad the member belongs to. Required.' },
@@ -405,7 +405,7 @@ function buildMemberRemoveTool(host: AgentsToolHost): ToolDefinition {
 function buildRunMemberTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_run_member',
-    environment: 'independent',
+    host: 'independent',
     description: 'Launch one real DSH session for one member of one squad, and record the run. This is not free: it creates a session and spends API quota. It fails closed before any session exists when the pinned workspace or agent preset cannot be resolved on this Host, or when the member pins an unusable model route; a squad that pins no workspace runs in the Host default session directory. The member brief reaches the session through its system prompt, so firstMessage is only ever the first user message.',
     parameters: {
       squadId: { type: 'string', description: 'Squad the member belongs to. Required.' },
@@ -432,7 +432,7 @@ function buildRunMemberTool(host: AgentsToolHost): ToolDefinition {
 function buildRunSquadTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_run_squad',
-    environment: 'independent',
+    host: 'independent',
     description: 'Launch the Lead session of one whole squad, and record the run. This is not free: it creates a session and spends API quota, and the Lead then works through the teams it composes. The goal travels through the squad system-prompt context, never as a first message, so the Lead reads it as its own charter; a run without one leaves the Lead without a stated goal. The same definition and workspace checks refuse the run before any session exists, and a squad that pins no workspace runs in the Host default session directory.',
     parameters: {
       squadId: { type: 'string', description: 'Squad to lead. Required.' },

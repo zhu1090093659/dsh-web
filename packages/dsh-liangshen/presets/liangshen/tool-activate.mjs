@@ -116,8 +116,8 @@ export function apply(ctx, config) {
 
   ctx.tools.register({
     name: 'tool_activate',
-    // This log-only meta-tool stays callable inside remote SSH execution environments.
-    environment: 'independent',
+    // This log-only meta-tool stays callable inside remote SSH execution hosts.
+    host: 'independent',
     description: [
       `Load one paged tool namespace back into this session's reach — onto the wire, and the generated SDK along with it. The session catalog summarizes the paged namespaces; activating one makes its tools callable from the next request on.`,
       `At most ${maxActiveNamespaces} namespaces stay active at once: activating beyond the cap evicts the least recently used namespace back to the catalog summary.`,

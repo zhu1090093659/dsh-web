@@ -159,6 +159,8 @@ nodeLinker: hoisted
 autoInstallPeers: false
 
 allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': true
+  koffi: true
   node-pty: true
   protobufjs: true
   cloudflared: true
@@ -168,6 +170,14 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@linxin666/*'
 EOF
+
+# Native optional packages outside this host's platform are not inputs of this smoke.
+node -e 'const fs = require("fs"); const libc = process.report.getReport().header.glibcVersionRuntime ? "glibc" : "unknown"; fs.appendFileSync(process.argv[1], `\nsupportedArchitectures:\n  os:\n    - ${process.platform}\n  cpu:\n    - ${process.arch}\n  libc:\n    - ${libc}\n`)' "$PROFILE_DIR/pnpm-workspace.yaml"
+
+DSH_COHORT="$(node --input-type=module -e 'import semver from "semver"; import { readFileSync } from "node:fs"; const manifest = JSON.parse(readFileSync(process.argv[1], "utf8")); const version = semver.minVersion(manifest.dsh?.engines?.dsh ?? ""); if (!version) throw new Error("dsh.engines.dsh has no minimum version"); process.stdout.write(version.version)' "$WEB_UI_ALL_DIR/package.json")"
+say "安装官方基础包 @deepseek-ai/dsh-base / dsh-web-app@${DSH_COHORT}..."
+$DSH_CMD plugin --profile web add "@deepseek-ai/dsh-base@${DSH_COHORT}"
+$DSH_CMD plugin --profile web add "@deepseek-ai/dsh-web-app@${DSH_COHORT}"
 
 TARBALL_URL="$(node -e 'const { pathToFileURL } = require("node:url"); console.log(pathToFileURL(process.argv[1]).href)' "$TARBALL")"
 say "执行 dsh plugin --profile web add $TARBALL_URL ..."
@@ -211,5 +221,9 @@ say "dsh web 就绪：${URL}（pid ${SERVER_PID}）"
 say "运行 Playwright 无头渲染 lane..."
 DSH_E2E_URL="$URL" DSH_E2E_WORKSPACE="$WORKSPACE_DIR" \
   pnpm exec playwright test
+
+if ! node -e 'const fs = require("fs"); const log = fs.readFileSync(process.argv[1], "utf8"); process.exit(/entries? did not activate|failed to import|: never started/.test(log) ? 1 : 0)' "$WEB_LOG"; then
+  die "宿主日志包含插件导入或激活失败；完整日志：$WEB_LOG"
+fi
 
 say "通过：聚合包挂载到真实 DSH 后无头渲染未崩溃，不内置的 better-sidebar 与被排除的 archive-manager 均缺席"

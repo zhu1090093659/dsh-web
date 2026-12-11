@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
-import { ToolsService, type ToolDefinition, type ToolEnvironmentTarget, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { ToolsService, type ToolDefinition, type ToolHostTarget, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import * as nativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 
@@ -12,7 +12,7 @@ import * as factLedger from '../presets/liangshen/fact-ledger.mjs'
 import * as minimalPrompt from '../presets/liangshen/minimal-prompt.mjs'
 import * as toolActivate from '../presets/liangshen/tool-activate.mjs'
 
-const REMOTE_TARGET: ToolEnvironmentTarget = { id: 'dev-box', cwd: '/srv/remote-app' }
+const REMOTE_TARGET: ToolHostTarget = { id: 'dev-box', cwd: '/srv/remote-app' }
 
 class StubSessionProjections extends Service {
   constructor(ctx: Context) {
@@ -38,7 +38,7 @@ function makeLocalTool(name: string): ToolDefinition {
   }
 }
 
-describe('LiangShen preset alpha.4 tool environment compatibility', () => {
+describe('LiangShen preset execution-host compatibility', () => {
   it('user running a remote session calls tool_activate and fact_register without environment refusal', async () => {
     // Given a real DSH 0.2.3-alpha.4 ToolsService and invocation pipeline
     const root = new Context()
@@ -56,13 +56,13 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
       const localDef = root.tools.get('ssh_exec')
 
       // When reading their environment declarations
-      // Then both session-log meta-tools declare environment: 'independent'
-      expect(activateDef?.environment).toBe('independent')
-      expect(factDef?.environment).toBe('independent')
-      expect(localDef?.environment).toBeUndefined()
+      // Then both session-log meta-tools declare host: 'independent'
+      expect(activateDef?.host).toBe('independent')
+      expect(factDef?.host).toBe('independent')
+      expect(localDef?.host).toBeUndefined()
 
       const pipeline = new ToolExecutionPipeline(root, { get: name => root.tools.get(name) })
-      const parent = { token: Symbol('outer-run-code') as ToolExecutionToken, environment: REMOTE_TARGET }
+      const parent = { token: Symbol('outer-run-code') as ToolExecutionToken, host: REMOTE_TARGET }
       const signal = new AbortController().signal
       const fakeAgent = {
         ctx: root,
@@ -149,7 +149,7 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
           name: 'read',
           arguments: { file_path: 'nested/file.ts' },
           agent,
-          environment: REMOTE_TARGET,
+          host: REMOTE_TARGET,
           signal: new AbortController().signal,
         },
         { isError: false, content: [] },
@@ -232,7 +232,7 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
             data: {
               name: 'apply_patch',
               arguments: { input: '*** Begin Patch\n*** Add File: pkg-fake/remote-replay.ts\n+x\n*** End Patch' },
-              environment: REMOTE_TARGET,
+              host: REMOTE_TARGET,
               isError: false,
             },
           },
@@ -258,7 +258,7 @@ describe('LiangShen preset alpha.4 tool environment compatibility', () => {
           name: 'apply_patch',
           arguments: { input: patchInput },
           agent,
-          environment: REMOTE_TARGET,
+          host: REMOTE_TARGET,
           signal: new AbortController().signal,
         },
         { isError: false, content: [] },

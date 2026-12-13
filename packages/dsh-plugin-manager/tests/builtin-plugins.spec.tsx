@@ -68,6 +68,7 @@ function tookEffect(answer: unknown): boolean {
 interface Deployment {
   readonly remote: RemoteSnapshot
   readonly calls: { entryId: string; enabled: boolean }[]
+  readonly listBundlesCalls: readonly (readonly unknown[])[]
   reads(): number
 }
 
@@ -83,6 +84,7 @@ function deployment(config: {
 }): Deployment {
   let entries = config.entries
   const calls: { entryId: string; enabled: boolean }[] = []
+  const listBundlesCalls: unknown[][] = []
   let reads = 0
 
   const inventory: InventoryFace = {
@@ -102,7 +104,13 @@ function deployment(config: {
   }
   const manager: ManagerFace = {
     listPlugins: async () => config.plugins ?? { ok: true, value: entries.map(entry => ({ entryId: entry.entryId })) },
-    listBundles: async () => config.bundles ?? { ok: true, value: [{ name: 'dsh-web-app', rows: [{ entryId: 'ui-settings-general' }] }] },
+    listBundles: async (...args) => {
+      listBundlesCalls.push(args)
+      if (args.length !== 1) {
+        throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
+      }
+      return config.bundles ?? { ok: true, value: [{ name: 'dsh-web-app', rows: [{ entryId: 'ui-settings-general' }] }] }
+    },
     setPluginEnabled: async (entryId, enabled) => {
       calls.push({ entryId, enabled })
       const answer = config.change ?? { changed: true, application: 'applied' }
@@ -118,6 +126,7 @@ function deployment(config: {
       manager: config.noManager === true ? null : manager,
     },
     calls,
+    listBundlesCalls,
     reads: () => reads,
   }
 }
@@ -150,6 +159,21 @@ describe('built-in plugin rows', () => {
       .toEqual(['computer-use', 'computer-use-cua-driver-native', 'plugin-inventory'])
     expect(switches()).toHaveLength(3)
     expect(switches()[0]?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('user sees bundle rows filtered without fallback notice when listBundles enforces 1-arg Typert arity', async () => {
+    // Given a strict manager remote requiring the 1-arg listBundles(options) Typert contract
+    const under = deployment({ entries: [BUNDLE_ROW, COMPUTER_USE] })
+
+    // When the group renders
+    await renderGroup(under)
+
+    // Then listBundles received exactly one empty options object and bundle rows are confirmed filtered out
+    expect(under.listBundlesCalls).toEqual([[{}]])
+    expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-bundles-confirmed')).not.toBe('false')
+    expect(document.body.textContent).not.toContain(en.builtinBundlesUnconfirmed)
+    expect([...document.querySelectorAll('[data-dsh-part="builtin-row"]')].map(node => node.getAttribute('data-entry-id')))
+      .toEqual(['computer-use'])
   })
 
   it('user reads a row by the title its package publishes, with the module under it', async () => {

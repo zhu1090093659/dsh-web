@@ -146,7 +146,7 @@ async function readGroup(remote: RemoteSnapshot): Promise<GroupState> {
     const manager: ManagerFace | null = remote.manager
     const [plugins, bundles] = await Promise.all([
       manager === null ? Promise.resolve(undefined) : readList<readonly PluginFacts[]>(() => manager.listPlugins()),
-      manager === null ? Promise.resolve(undefined) : readList<readonly BundleFacts[]>(() => manager.listBundles()),
+      manager === null ? Promise.resolve(undefined) : readList<readonly BundleFacts[]>(() => manager.listBundles({})),
     ])
     const selection = selectBuiltinEntries(inventory, bundles, plugins)
     return {

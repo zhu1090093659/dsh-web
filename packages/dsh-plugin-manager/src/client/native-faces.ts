@@ -8,7 +8,8 @@ export interface InventoryFace {
 
 export interface ManagerFace {
   listPlugins(): Promise<unknown>
-  listBundles(): Promise<unknown>
+  // Typert's pluginManager/listBundles enforces 1-arg arity at invocation time.
+  listBundles(options: Record<string, unknown>): Promise<unknown>
   setPluginEnabled(entryId: string, enabled: boolean): Promise<unknown>
 }
 

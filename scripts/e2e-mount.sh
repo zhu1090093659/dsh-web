@@ -168,6 +168,7 @@ allowBuilds:
   ssh2: true
 
 minimumReleaseAgeExclude:
+  - '@deepseek-ai/*'
   - '@linxin666/*'
 EOF
 

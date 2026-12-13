@@ -160,6 +160,22 @@ describe('aggregate responsive compat contract', () => {
     expect(mobile).toContain('padding-bottom: env(safe-area-inset-bottom)')
   })
 
+  it('user on a phone gets the details pane only in explicit rightbar fullscreen (#2126)', () => {
+    // Given the official layout renamed the collapsed state from
+    // data-details-collapsed to data-rightbar-collapsed and marks the mobile
+    // overlay with data-rightbar-fullscreen, when the details pane is closed
+    // then it must not become a transparent full-viewport hit layer.
+    expect(RESPONSIVE_CSS).not.toContain('data-details-collapsed')
+    const collapsed = RESPONSIVE_CSS.match(/\[data-dsh-frame\]\[data-rightbar-collapsed\]:not\(\[data-rightbar-fullscreen\]\) \[data-pane="details"\]\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(collapsed).toContain('display: none')
+    const fullscreen = RESPONSIVE_CSS.match(/\[data-dsh-frame\]\[data-rightbar-fullscreen\] \[data-pane="details"\]\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(fullscreen).toContain('display: block')
+    expect(fullscreen).toContain('position: absolute')
+    expect(fullscreen).toContain('inset: 0')
+    expect(fullscreen).toContain('z-index: 1000')
+    expect(fullscreen).toContain('width: 100%')
+  })
+
   it('uses stable semantic hooks and a bounded mobile breakpoint', () => {
     expect(RESPONSIVE_CSS).toContain('[data-dsh-frame]')
     expect(RESPONSIVE_CSS).toContain('[data-pane="sidebar"]')

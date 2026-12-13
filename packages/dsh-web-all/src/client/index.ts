@@ -211,16 +211,20 @@ html[data-platform="darwin"] body > :is(
   :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-pane="details"] {
     display: none;
   }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame]:not([data-details-collapsed]) [data-pane="details"] {
+  /* The official layout renamed the rightbar state to data-rightbar-collapsed
+     and marks the mobile overlay with data-rightbar-fullscreen (#2126). The
+     details pane may cover the conversation only in that explicit fullscreen
+     state; otherwise it stays hidden and cannot swallow pointer events. */
+  :where(html:not([data-windows-titlebar])) [data-dsh-frame][data-rightbar-collapsed]:not([data-rightbar-fullscreen]) [data-pane="details"] {
+    display: none;
+  }
+  :where(html:not([data-windows-titlebar])) [data-dsh-frame][data-rightbar-fullscreen] [data-pane="details"] {
     display: block;
     position: absolute;
     inset: 0;
     z-index: 1000;
     width: 100%;
     background: var(--dsw-alias-bg-base);
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame][data-details-collapsed] [data-pane="details"] {
-    display: none;
   }
   :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="composer"] {
     max-width: 100%;

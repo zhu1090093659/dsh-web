@@ -470,6 +470,8 @@
   width: 30px;
   height: 16px;
   border-radius: 99px;
+  /* Keep the switch a pill under the theme's global superellipse corner-shape. */
+  corner-shape: round;
   background: var(--dsw-alias-border-l2);
   position: relative;
   transition: background 0.18s ease;
@@ -483,6 +485,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-bg-base);
   transition: left 0.18s ease;
 }

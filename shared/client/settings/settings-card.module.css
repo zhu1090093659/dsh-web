@@ -679,6 +679,8 @@
   width: 36px;
   height: 20px;
   border-radius: 999px;
+  /* The theme applies a global superellipse corner-shape; switches stay pills. */
+  corner-shape: round;
   /* An alpha hairline leaves the off rail nearly invisible on card surfaces. */
   background: var(--dsw-alias-label-dimmed);
   transition: background-color 0.18s ease;
@@ -693,6 +695,7 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--dsw-alias-bg-layer-3);
   box-shadow: 0 1px 2px rgb(20 20 19 / 18%);
   translate: 0 0;

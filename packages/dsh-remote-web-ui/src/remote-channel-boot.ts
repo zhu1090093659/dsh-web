@@ -85,6 +85,7 @@ export function buildRemoteChannelBootScript(rules: RemoteChannelRules = REMOTE_
     'if(p.indexOf(R.sidebarPrefix)===0||p==="/sidebar")return true;' +
     'if(p.indexOf(R.gitPrefix)===0||p==="/git")return true;' +
     'if(p.indexOf(R.petPrefix)===0||p==="/pet")return true;' +
+    'if(p!==R.pluginsPrefix&&p.indexOf(R.pluginsPrefix)===0)return true;' +
     'return false}' +
     'function sw(p){return R.wsPaths.indexOf(p)!==-1}' +
     'function rp(p){return R.remotePrefix+p}' +
@@ -153,7 +154,6 @@ export function buildRemoteChannelBootScript(rules: RemoteChannelRules = REMOTE_
     'return new OE(nx,cfg)}' +
     'return new OE(url,cfg)};' +
     'w.EventSource.prototype=OE.prototype}' +
-    // Resource src accessors (img/script/iframe), mirroring patchSrcAccessor.
     'var restores=[];' +
     'function patchSrc(C){' +
     'if(C===undefined)return;' +
@@ -163,6 +163,7 @@ export function buildRemoteChannelBootScript(rules: RemoteChannelRules = REMOTE_
     'Object.defineProperty(C.prototype,"src",{configurable:true,enumerable:d.enumerable!==false,get:d.get,set:function(v){os.call(this,rr(String(v)))}});' +
     'restores.push(function(){Object.defineProperty(C.prototype,"src",d)})}' +
     'patchSrc(w.HTMLImageElement);patchSrc(w.HTMLScriptElement);patchSrc(w.HTMLIFrameElement);' +
+    'patchSrc(w.HTMLMediaElement);patchSrc(w.HTMLSourceElement);' +
     // Background uploads must stay on the patched main-thread fetch
     // (issue #1580). Without this hook @deepseek-ai/dsh-client-file-upload
     // runs its carrier in a Web Worker, whose own globals no main-thread

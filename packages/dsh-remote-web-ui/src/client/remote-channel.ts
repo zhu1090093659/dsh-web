@@ -14,8 +14,8 @@
  * - the family settings bridge (`/api/dsh-web-ui-settings/*`) stays
  *   loopback-only (same plane as SDK settings.*);
  * - `/api/*` (SDK methods and `/api/<plugin>/...` plugin namespaces),
- *   `/sidebar/*`, `/git/*`, and `/pet/*` ride the channel;
- * - fetch, EventSource, WebSocket, and img/script/iframe `src` are patched;
+ *   `/sidebar/*`, `/git/*`, `/pet/*`, and `/plugins/<name>/*` ride the channel;
+ * - fetch, EventSource, WebSocket, and resource `src` are patched;
  *   everything else calls the original unchanged.
  *
  * Pure helpers are exported for unit tests; `installRemoteChannel` patches
@@ -96,7 +96,7 @@ export const isLoopbackHostname = isLoopbackName
 
 /**
  * Whether one same-origin path must ride the gated channel (fetch, EventSource,
- * img/script/iframe src).
+ * resource src).
  * @param pathname - the request URL pathname.
  */
 export function shouldRewriteFetchPath(pathname: string): boolean {
@@ -107,6 +107,8 @@ export function shouldRewriteFetchPath(pathname: string): boolean {
   if (pathname.startsWith(RULES.sidebarPrefix) || pathname === '/sidebar') return true
   if (pathname.startsWith(RULES.gitPrefix) || pathname === '/git') return true
   if (pathname.startsWith(RULES.petPrefix) || pathname === '/pet') return true
+  // The anonymous combo loader uses `/plugins/??...` with no name in the pathname.
+  if (pathname !== RULES.pluginsPrefix && pathname.startsWith(RULES.pluginsPrefix)) return true
   return false
 }
 
@@ -156,6 +158,8 @@ export interface ChannelWindow {
   HTMLImageElement?: SrcConstructor
   HTMLScriptElement?: SrcConstructor
   HTMLIFrameElement?: SrcConstructor
+  HTMLMediaElement?: SrcConstructor
+  HTMLSourceElement?: SrcConstructor
   location: { origin: string; href: string }
   sessionStorage?: { getItem(key: string): string | null }
 }
@@ -317,6 +321,8 @@ export function installRemoteChannel(window: ChannelWindow, options: RemoteChann
     patchSrcAccessor(window.HTMLImageElement, rewrite),
     patchSrcAccessor(window.HTMLScriptElement, rewrite),
     patchSrcAccessor(window.HTMLIFrameElement, rewrite),
+    patchSrcAccessor(window.HTMLMediaElement, rewrite),
+    patchSrcAccessor(window.HTMLSourceElement, rewrite),
   ]
 
   window.fetch = patchedFetch

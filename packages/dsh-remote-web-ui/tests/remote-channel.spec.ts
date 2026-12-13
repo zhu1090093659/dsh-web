@@ -39,6 +39,10 @@ describe('rewrite rules', () => {
     expect(shouldRewriteFetchPath('/sidebar/api/fs.tree')).toBe(true)
     expect(shouldRewriteFetchPath('/git/api/status')).toBe(true)
     expect(shouldRewriteFetchPath('/pet/whale/sprite.webp')).toBe(true)
+    expect(shouldRewriteFetchPath('/plugins/example/status')).toBe(true)
+    expect(shouldRewriteFetchPath('/plugins/')).toBe(false)
+    expect(shouldRewriteFetchPath('/plugins-other/example/status')).toBe(false)
+    expect(shouldRewriteFetchPath('/remote/plugins/example/status')).toBe(false)
     expect(shouldRewriteFetchPath('/m/api/session.list')).toBe(false)
     expect(shouldRewriteFetchPath('/assets/index.js')).toBe(false)
     expect(rewritePath('/api/session.list')).toBe(`${REMOTE_API_PREFIX}/session.list`)
@@ -57,6 +61,7 @@ describe('rewrite rules', () => {
     expect(shouldRewriteWsPath('/sidebar/ws/agent-opens')).toBe(true)
     expect(shouldRewriteWsPath('/api/dsh-ssh/terminal')).toBe(true)
     expect(shouldRewriteWsPath('/api/session.list')).toBe(false)
+    expect(shouldRewriteWsPath('/plugins/example/events')).toBe(false)
     expect(shouldRewriteWsPath('/m/api/remote.mux')).toBe(false)
   })
 

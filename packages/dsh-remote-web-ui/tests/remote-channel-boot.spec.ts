@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 /**
  * Boot-patch tests (issue #987): the parse-time inline script must decide
  * rewrites exactly like the browser patch (client/remote-channel.ts), seat
@@ -10,7 +12,7 @@ import { renderIndexInjections } from '@deepseek-ai/dsh-host-webserver'
 
 import { BOOT_WATCHDOG_KEY, buildRemoteChannelBootScript, REMOTE_CHANNEL_BOOT_SCRIPT } from '../src/remote-channel-boot.ts'
 import { REMOTE_CHANNEL_BOOT_GLOBAL, REMOTE_HOST_GRANT_GLOBAL, isLocalPage, type RemoteChannelBootSeat } from '../src/remote-channel-rules.ts'
-import { shouldRewriteFetchPath, shouldRewriteWsPath } from '../src/client/remote-channel.ts'
+import { installRemoteChannel, shouldRewriteFetchPath, shouldRewriteWsPath } from '../src/client/remote-channel.ts'
 
 const PATH_MATRIX = [
   '/api/session.list',
@@ -24,6 +26,10 @@ const PATH_MATRIX = [
   '/git',
   '/pet/whale/sprite.webp',
   '/pet',
+  '/plugins/example/status',
+  '/plugins/??example/client.js',
+  '/plugins-other/example/status',
+  '/remote/plugins/example/status',
   '/assets/index.js',
 ]
 
@@ -205,11 +211,53 @@ describe('remote channel boot patch (issue #987)', () => {
     }
     win.calls.forEach((called, i) => {
       const path = PATH_MATRIX[i]
-      const expected = shouldRewriteFetchPath(path)
+      const expected = shouldRewriteFetchPath(new URL(path, win.location.href).pathname)
         ? `http://192.168.1.20:3080/remote${path}`
         : `http://192.168.1.20:3080${path}`
       expect(called, path).toBe(expected)
     })
+  })
+
+  it.each(['boot', 'client'])('user on a paired browser loads plugin data, streams and media through the %s channel', async (phase) => {
+    // Given the DOM accessors used by plugin media players.
+    const streams: string[] = []
+    function FakeEventSource(url: string | URL): void {
+      streams.push(String(url))
+    }
+    const win = Object.assign(makeWindow(), {
+      WebSocket, HTMLImageElement, HTMLMediaElement, HTMLSourceElement,
+      EventSource: FakeEventSource as unknown as typeof EventSource,
+    })
+    const path = '/plugins/example/media?clip=2#t=3'
+    const elements = [new Image(), new Audio(), document.createElement('video'), document.createElement('source')]
+    const { origin } = win.location
+    if (phase === 'boot') boot(win)
+    const restore = phase === 'boot' ? win[REMOTE_CHANNEL_BOOT_GLOBAL]!.restore : installRemoteChannel(win)
+    try {
+      // When a plugin requests data, a stream and media on a paired origin.
+      await win.fetch('/plugins/example/status')
+      await win.fetch('/plugins/example/pool', { method: 'POST' })
+      await win.fetch('https://other.example/plugins/example/status')
+      new win.EventSource('/plugins/example/events')
+      for (const element of elements) element.src = path
+      // Then only same-origin plugin traffic uses the gate.
+      expect(win.calls).toEqual([
+        `${origin}/remote/plugins/example/status`, `${origin}/remote/plugins/example/pool`,
+        'https://other.example/plugins/example/status',
+      ])
+      expect(streams).toEqual([`${origin}/remote/plugins/example/events`])
+      for (const element of elements) {
+        expect(element.getAttribute('src')).toBe(`/remote${path}`)
+        element.src = `https://other.example${path}`
+        expect(element.getAttribute('src')).toBe(`https://other.example${path}`)
+      }
+    } finally {
+      restore()
+    }
+    for (const element of elements) {
+      element.src = path
+      expect(element.getAttribute('src')).toBe(path)
+    }
   })
 
   it('rewrites WebSocket paths exactly like the browser patch', () => {

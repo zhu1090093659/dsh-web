@@ -3,6 +3,9 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 
 export const HOST_PWSH_TOOL = 'pwsh'
 
+/** Program transports: the kernel PTC root uses run_code; third-party Code Mode roots may use code_run. */
+const PTC_RUN_TOOLS: readonly string[] = ['run_code', 'code_run']
+
 export const SERVING_MODE: SandboxMode = 'danger-full-access'
 
 const SANDBOX_MODES: ReadonlySet<SandboxMode> = new Set(['read-only', 'workspace-write', 'danger-full-access'])
@@ -79,14 +82,16 @@ function servingVerdict(read: SessionPolicyReader | undefined, session: unknown)
   }
 }
 
-/** Under a PTC root getAll() exposes run_code only, so denied names are read directly to verify callable bindings. */
+/** Under a PTC root getAll() may expose only the program transport plus a native whitelist, so denied names are read directly to verify callable bindings. */
 function visibleNames(ctx: Context, agent: unknown, denied: readonly string[]): readonly string[] | undefined {
   const service = readService(ctx, 'tools') as SurfaceReader | undefined
   if (service === null || typeof service !== 'object') return undefined
   if (typeof service.get === 'function') {
-    try {
-      if (service.get('run_code', agent) !== undefined) return [...denied]
-    } catch {
+    for (const runTool of PTC_RUN_TOOLS) {
+      try {
+        if (service.get(runTool, agent) !== undefined) return [...denied]
+      } catch {
+      }
     }
   }
   if (typeof service.getAll === 'function') {

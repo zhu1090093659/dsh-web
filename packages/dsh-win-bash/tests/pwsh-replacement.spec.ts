@@ -606,6 +606,35 @@ describe('the replacement works with DSH 0.2.3-alpha.3 tool-registry-roots', () 
     expect(state.names).toEqual(['win_bash'])
   })
 
+  it('operator on a third-party Code Mode root exposing code_run still gets pwsh denied', () => {
+    // Given a Windows deployment whose third-party Code Mode root exposes
+    // code_run plus a native whitelist, but no pwsh through getAll(),
+    const { agent, state } = session(['code_run', 'cache_warmup_result', 'structured_output'])
+    const context = {
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      get: (service: string) => {
+        if (service === 'tools') {
+          return {
+            get: (name: string) => (state.names.includes(name) ? { name } : undefined),
+            getAll: () => state.names.map(name => ({ name })),
+          }
+        }
+        if (service === 'sandboxPolicy') {
+          return { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: process.cwd() }) }
+        }
+        if (service === 'agents') return { list: () => [agent] }
+        return undefined
+      },
+      on: () => () => {},
+      effect: (body: () => unknown) => body(),
+    } as unknown as Context
+    // When the replacement installs on win32,
+    installPwshReplacement(context, { platform: 'win32' })
+    // Then the program transport is recognized and pwsh is denied on the scope,
+    // so program bindings drop it even though getAll() never listed it.
+    expect(state.restrictions).toEqual([['pwsh']])
+  })
+
   it('operator on a 0.2.3-alpha.3 PTC root where getAll() returns only run_code still gets pwsh denied', () => {
     // Given a Windows deployment on a PTC root exposing only run_code through get()/getAll(),
     const { agent, state } = session(['run_code'])

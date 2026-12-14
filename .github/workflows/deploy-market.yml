@@ -62,7 +62,7 @@ jobs:
         run: pnpm sync-shared
 
       - name: Build try-on shell
-        run: npm install --prefix market/shell --legacy-peer-deps --no-audit --no-fund && npm run build --prefix market/shell
+        run: npm ci --prefix market/shell --legacy-peer-deps --no-audit --no-fund && npm run build --prefix market/shell
 
       - name: Fetch market content inputs
         run: node scripts/market-fetch-inputs.mjs

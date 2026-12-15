@@ -212,7 +212,7 @@ which ARE confined, so a restricted session keeps a route rather than losing one
 
 This tool offers no per-call escalation argument.
 
-### Remote execution hosts (`0.3.0-rc.1+`)
+### Remote execution hosts (`0.3.0-rc.2+`)
 
 `win_bash` declares `host: 'bound'`. When a session targets a remote execution host
 (`exec.host !== undefined`), the tool does **not** touch the local MSYS2 shell: it

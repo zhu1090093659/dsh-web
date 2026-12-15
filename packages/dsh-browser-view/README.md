@@ -15,7 +15,10 @@ This package is an external plugin for DeepSeek Harness (DSH), structured as a c
 ## What it does
 
 - **A live tab, not a screenshot poll**: CDP `Page.startScreencast` frames arrive over one WebSocket and are painted as they come. The tab shows the active page, its URL and title, and what the agent last did.
-- **Eleven agent tools**: `browser_navigate`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_snapshot`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_tabs`, `browser_close`.
+- **Sixteen agent tools**: `browser_navigate`, `browser_click`, `browser_hover`, `browser_type`, `browser_press`, `browser_scroll`, `browser_snapshot`, `browser_find`, `browser_wait`, `browser_evaluate`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_network_request`, `browser_tabs`, `browser_close`.
+- **Cheaper, safer agent loop**: a snapshot carries a revision, accepts `query` and `max_nodes`, and returns a delta when the prior `since_revision` is supplied; `browser_find` returns matching nodes only, `browser_wait` waits for text, selector, URL or a selector state, and `browser_evaluate` runs a bounded expression. Click, type, hover, press and scroll return a compact post-action observation delta. A ref points at the element recorded by its snapshot and fails after replacement instead of clicking another node; actions wait for a visible, enabled and uncovered target before dispatch.
+- **Deeper diagnostics on demand**: `browser_console` records source position and stack when Chrome supplies them; `browser_network_request` returns request and response headers, request body, a bounded response body, timing and transfer size for an index from `browser_network`.
+- **Per-session browser contexts**: in the default isolated mode each DSH session gets its own CDP browser context for cookies and storage, sees only its own tabs, and cannot name another session's tab. Real-browser mode is still explicitly shared across the host.
 - **Evidence in the conversation**: every `browser_screenshot` result carries the image, so the transcript keeps the picture the agent acted on instead of only a sentence about it.
 - **Isolated by default**: the plugin launches its own Chromium with a throwaway profile, so the browser you are signed into is not touched while the mode below stays off.
 - **Your own browser on request**: with `realBrowserEnabled` set, the plugin attaches over CDP to a browser you started with remote debugging. Each DSH session on this host can enumerate, read, navigate, click and type in every tab that browser has — tabs that existed before the attach and tabs opened afterwards — and the sign-ins already in that profile work, because the pages run in it and no cookie is imported.
@@ -102,7 +105,7 @@ Sign in to the sites the agent should see inside that profile once; the plugin d
 - Frames are produced when the page changes, so a static page holds the last frame instead of streaming duplicates.
 - Switching chips keeps the body mounted (`keepMounted`), so the socket survives; the frame still waits for the next change.
 - The token top-up only covers the site root, because DSH answers the challenge with a 303 to `./` for `GET /` alone.
-- One browser per host; tabs are isolated CDP targets, not separate profiles.
+- One Chromium process per host; isolated-mode sessions get separate CDP browser contexts, while tabs adopted from a real browser remain shared across the host.
 - Chrome must be installed at a standard location (or named by `CHROME_PATH`) for the isolated mode, which is the only mode that launches a browser.
 - In the default isolated mode the viewport is pinned at 1280x800, so a `clip` must fall inside it: a region outside it is refused rather than scrolled into place. In real-browser mode the bound is the tab's own layout viewport.
 

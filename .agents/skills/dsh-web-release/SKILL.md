@@ -176,6 +176,10 @@ pnpm-lock.yaml 不记录家族包的 version，无需为它们改动；家族包
 （`^X.Y.Z`，见 [root alias caret Note](../../notes/implemented/architecture/2026-09-29-root-alias-caret-aggregate-range.md)），
 基线搬动后锁文件的 specifier 要一起刷新。卫星包不是 workspace 包，它们的精确依赖与锁文件条目在第 2 节随对齐一起更新。
 
+`market/shell` 是独立 npm 工程，不在根 pnpm 工作区内，根 `pnpm-lock.yaml` 不覆盖它。发版 bump 本身通常只改家族包版本，不要求改动试穿壳锁文件；但凡本次更新改动 `market/shell/package.json` 的依赖、开发依赖、可选依赖或 `overrides`（包括升级 SDK、同步 vendored 上游试穿壳、增加或固定传递依赖），就必须同步更新并提交 `market/shell/package-lock.json`，不能只更新被 git 忽略的 `node_modules` 或手改锁文件。
+
+试穿壳依赖更新的顺序：先改 `market/shell/package.json`；运行 `npm install --prefix market/shell --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund` 刷新锁文件；再用部署同款命令 `npm ci --prefix market/shell --legacy-peer-deps --no-audit --no-fund && npm run build --prefix market/shell` 验证干净安装与构建，最后把 manifest 与锁文件一起提交。若同步上游时锁文件缺失或需要整体重解，先把新 manifest 放进仅含该文件的干净目录生成完整锁，再放回 `market/shell/package-lock.json`，不要沿用旧 `node_modules` 的已装版本。部署工作流使用 `npm ci`，manifest 与锁文件不同步时会直接失败，不得用 `npm install` 或删除锁文件绕过。
+
 ## 2. 卫星仓同版本发版（先于本仓）
 
 从下一版本起，四个卫星仓与本仓发布同一个 `X.Y.Z`，且**卫星先发、本仓后发**：聚合包把卫星作为 npm 外部行依赖（精确版本手写在 `packages/dsh-web-all/package.json`），本仓 CI 的 `pnpm install --frozen-lockfile` 只能解析 registry 上已存在的版本。卫星此前的 `0.3.25` 版本线不追溯，对齐从 `TARGET_VERSION` 一次性完成。

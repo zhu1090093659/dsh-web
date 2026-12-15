@@ -128,6 +128,7 @@ describe('network table', () => {
       status: 201,
       mimeType: 'application/json',
       at: 1_000,
+      requestId: 'req-1',
     }])
   })
 
@@ -490,3 +491,90 @@ describe('idle tabs', () => {
   })
 })
 
+
+describe('session browser contexts', () => {
+  it('operator creates one browser context per session and creates that session tab inside it', async () => {
+    // Given a tab manager with session isolation enabled and a browser that can create contexts
+    // When two tabs are created for one session and one for another
+    // Then two contexts exist and the targets use their session's context id
+    const transport = new FakeTransport()
+    let contexts = 0
+    let tabs = 0
+    let attached = 0
+    transport.responses.set('Target.createBrowserContext', () => ({ browserContextId: `ctx-${++contexts}` }))
+    transport.responses.set('Target.createTarget', () => ({ targetId: `tab-${++tabs}` }))
+    transport.responses.set('Target.attachToTarget', () => ({ sessionId: `session-${++attached}` }))
+    const manager = new TabManager({ transport, isolateSessions: true })
+    await manager.createTab({ sessionId: 'session-a' })
+    await manager.createTab({ sessionId: 'session-a' })
+    await manager.createTab({ sessionId: 'session-b' })
+    expect(transport.callsOf('Target.createBrowserContext')).toHaveLength(2)
+    expect(transport.callsOf('Target.createTarget').map(call => call.params.browserContextId)).toEqual(['ctx-1', 'ctx-1', 'ctx-2'])
+  })
+
+  it('operator fails to create a session context instead of silently sharing the default context', async () => {
+    // Given a browser that cannot create a context
+    // When the first isolated session tab is requested
+    // Then the call rejects and no target is created
+    const transport = new FakeTransport()
+    transport.responses.set('Target.createBrowserContext', () => { throw new Error('contexts unavailable') })
+    const manager = new TabManager({ transport, isolateSessions: true })
+    await expect(manager.createTab({ sessionId: 'session-a' })).rejects.toThrow(/contexts unavailable/)
+    expect(transport.callsOf('Target.createTarget')).toHaveLength(0)
+  })
+})
+
+describe('diagnostic details', () => {
+  it('operator reads a console stack and sees one-based source coordinates and frame text', async () => {
+    // Given a console event whose first stack frame is app.js line 9 column 1
+    // When the console is read
+    // Then the entry carries source, one-based line and column, and a readable stack
+    const { transport, manager } = await openManager()
+    transport.emit('Runtime.consoleAPICalled', {
+      type: 'error',
+      args: [{ value: 'boom' }],
+      stackTrace: { callFrames: [{ url: 'https://a.test/app.js', lineNumber: 9, columnNumber: 1, functionName: 'run' }] },
+    }, 'session-1')
+    const entry = manager.consoleEntries('tab-1')[0]
+    expect(entry?.source).toBe('https://a.test/app.js')
+    expect(entry?.line).toBe(10)
+    expect(entry?.column).toBe(2)
+    expect(entry?.stack).toContain('run https://a.test/app.js:10:2')
+  })
+
+  it('operator reads one network detail with request and response metadata and a bounded body', async () => {
+    // Given a request carrying headers and post data and a response with headers and a body
+    // When its detail is read by index
+    // Then headers, body, timing data and the transfer size are present
+    const { transport, manager } = await openManager()
+    transport.responses.set('Network.getResponseBody', { body: '{"ok":true}', base64Encoded: false })
+    transport.emit('Network.requestWillBeSent', {
+      requestId: 'req-d', type: 'XHR',
+      request: { url: 'https://a.test/api', method: 'POST', headers: { 'content-type': 'application/json' }, postData: '{"x":1}' },
+    }, 'session-1')
+    transport.emit('Network.responseReceived', { requestId: 'req-d', response: { status: 200, mimeType: 'application/json', headers: { 'x-trace': 'abc' } } }, 'session-1')
+    transport.emit('Network.loadingFinished', { requestId: 'req-d', encodedDataLength: 123 }, 'session-1')
+    const detail = await manager.networkDetail('tab-1', 1)
+    expect(detail.requestHeaders).toEqual({ 'content-type': 'application/json' })
+    expect(detail.postData).toBe('{"x":1}')
+    expect(detail.responseHeaders).toEqual({ 'x-trace': 'abc' })
+    expect(detail.responseBody).toBe('{"ok":true}')
+    expect(detail.encodedDataLength).toBe(123)
+  })
+})
+
+describe('session browser context cleanup', () => {
+  it('operator closes the last session tab and its browser context is disposed', async () => {
+    // Given an isolated session with one tab
+    // When that tab is closed
+    // Then the one context is disposed
+    const transport = new FakeTransport()
+    transport.responses.set('Target.createBrowserContext', { browserContextId: 'ctx-1' })
+    transport.responses.set('Target.createTarget', { targetId: 'tab-1' })
+    transport.responses.set('Target.attachToTarget', { sessionId: 'session-1' })
+    const manager = new TabManager({ transport, isolateSessions: true })
+    await manager.createTab({ sessionId: 'session-a' })
+    await manager.closeTab('tab-1')
+    expect(transport.callsOf('Target.disposeBrowserContext').map(call => call.params.browserContextId)).toEqual(['ctx-1'])
+  })
+})

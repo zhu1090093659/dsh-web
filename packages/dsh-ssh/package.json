@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-ssh",
   "description": "Remote SSH operations for the dsh web GUI: host config store (~/.dsh/dsh-ssh.json, import from ~/.ssh/config), a persistent ssh2 connection pool with jump-host support, exec / PTY web terminal / SFTP transfer / local port-forward tunnels / cluster execution, plus agent tools (ssh_list, ssh_exec, ssh_upload, ssh_download, ssh_tunnel, ssh_cluster). Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
-  "version": "0.4.26",
+  "version": "0.4.27",
   "icon": "icon.svg",
   "type": "module",
   "packageManager": "pnpm@11.7.0",
@@ -26,7 +26,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.3.0-rc.1"
+      "dsh": ">=0.3.0-rc.2"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -58,26 +58,26 @@
     "ws": "^8.18.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.3.0-rc.1",
+    "@deepseek-ai/dsh": ">=0.3.0-rc.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-client-connection": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-scope": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-settings": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-system-prompt": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-timeout": "^0.3.0-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-connection": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-scope": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-settings": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-timeout": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.2",
     "@types/react-dom": "~19.3.0",

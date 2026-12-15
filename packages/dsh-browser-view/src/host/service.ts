@@ -7,7 +7,9 @@ import { CdpClient } from '../core/cdp.ts'
 import type { CdpConnectOptions, CdpTransport } from '../core/cdp.ts'
 import { ChromeProcess } from '../core/chrome.ts'
 import { TabManager, type ScreencastFrame } from '../core/tabs.ts'
-import { buildSnapshot, type SnapshotResult } from '../core/snapshot.ts'
+import { buildSnapshot, diffSnapshots, type SnapshotResult } from '../core/snapshot.ts'
+import { evaluatePage } from '../core/evaluate.ts'
+import { waitForCondition, type WaitCondition, type WaitResult } from '../core/waits.ts'
 import { planScreenshot, type ScreenshotPlan, type ScreenshotRequest } from '../core/screenshot.ts'
 import {
   DOCUMENT_TEXT_EXPRESSION,
@@ -21,6 +23,7 @@ import {
 import { fetchCdpVersion, parseCdpEndpoint, realBrowserConnectionError } from './cdp-endpoint.ts'
 import {
   clickElement,
+  hoverElement,
   navigateTo,
   pressKey,
   scrollBy,
@@ -31,8 +34,12 @@ import {
 import {
   DEFAULT_JPEG_QUALITY,
   DEFAULT_VIEWPORT,
+  SNAPSHOT_FIND_LIMIT,
+  SNAPSHOT_NODE_LIMIT,
+  type BrowserActionObservation,
   type BrowserActionTrace,
   type BrowserConsoleEntry,
+  type BrowserNetworkDetail,
   type BrowserNetworkEntry,
   type BrowserPanelState,
   type BrowserSnapshot,
@@ -105,6 +112,7 @@ async function openIsolatedSession(options: OpenSessionOptions): Promise<Browser
     viewport: options.viewport,
     onFrame: options.onFrame,
     onTabsChanged: options.onTabsChanged,
+    isolateSessions: true,
   })
   return {
     mode: 'isolated',
@@ -190,6 +198,7 @@ export class BrowserViewService implements BrowserViewBackend {
   private readonly sweepIntervalMs: number
   private idleTimer: ReturnType<typeof setInterval> | undefined
   private readonly sinks = new Set<BrowserViewSink>()
+  private readonly sinkSessions = new WeakMap<BrowserViewSink, string | undefined>()
   private readonly bindings = new Map<string, string>()
   private readonly authTopUpSpent = new Set<string>()
   private session: BrowserSession | undefined
@@ -204,6 +213,7 @@ export class BrowserViewService implements BrowserViewBackend {
   private lastError: string | undefined
   private generation = 0
   private disposed = false
+  private operationTail: Promise<void> = Promise.resolve()
 
   constructor(options: BrowserViewServiceOptions = {}) {
     this.jpegQuality = options.jpegQuality ?? DEFAULT_JPEG_QUALITY
@@ -230,12 +240,17 @@ export class BrowserViewService implements BrowserViewBackend {
     return this.session !== undefined && !this.session.transport.closed
   }
 
-  state(): BrowserPanelState {
+  state(sessionId?: string): BrowserPanelState {
     const config = this.resolveConfig()
     const live = this.session !== undefined && !this.session.transport.closed ? this.session : undefined
+    const all = live?.tabs.list() ?? []
+    const tabs = live?.tabs.isolatesSessions === true
+      ? (sessionId === undefined ? [] : all.filter(tab => tab.sessionId === sessionId))
+      : all
+    const shown = this.displayedOrDefault()
     const state: BrowserPanelState = {
-      tabs: live?.tabs.list() ?? [],
-      activeTabId: live === undefined ? null : this.displayedOrDefault(),
+      tabs,
+      activeTabId: live === undefined ? null : tabs.some(tab => tab.id === shown) ? shown : tabs.at(-1)?.id ?? null,
       running: live !== undefined,
       mode: config.mode,
     }
@@ -267,8 +282,9 @@ export class BrowserViewService implements BrowserViewBackend {
       switch (command.kind) {
         case 'attach': {
           // Attaching observes only; creating a tab would replace the agent's page with a blank one.
+          this.sinkSessions.set(sink, command.sessionId)
           this.followPanelSession(command.sessionId)
-          sink.send({ v: 1, kind: 'hello', state: this.state() })
+          sink.send({ v: 1, kind: 'hello', state: this.state(command.sessionId) })
           await this.startStreaming()
           return
         }
@@ -403,6 +419,9 @@ export class BrowserViewService implements BrowserViewBackend {
     if (tabId !== undefined && tabId !== '') {
       const found = tabs.list().find(tab => tab.id === tabId)
       if (found === undefined) throw new Error(`unknown tab "${tabId}"; call browser_tabs to see the open tabs`)
+      if (tabs.isolatesSessions && sessionId !== undefined && found.sessionId !== undefined && found.sessionId !== sessionId) {
+        throw new Error(`tab "${tabId}" belongs to another session and is not visible in this session`)
+      }
       if (sessionId !== undefined) this.bindings.set(sessionId, found.id)
       this.focusFollowed(found.id)
       return found
@@ -427,7 +446,7 @@ export class BrowserViewService implements BrowserViewBackend {
         return found
       }
     }
-    return await this.ensureTab(sessionId)
+    return await this.doEnsureTab(sessionId)
   }
 
   private ownedByOtherSession(tabId: string, sessionId: string | undefined): boolean {
@@ -548,19 +567,27 @@ export class BrowserViewService implements BrowserViewBackend {
     }
   }
 
-  async click(sessionId: string | undefined, target: ElementTarget, tabId?: string): Promise<ActionOutcome> {
+  async click(sessionId: string | undefined, target: ElementTarget, tabId?: string, timeoutMs?: number): Promise<ActionOutcome> {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
-      const outcome = await clickElement(this.scope(), tab.id, target)
-      return this.trace('click', outcome)
+      const outcome = await clickElement(this.scope(), tab.id, target, timeoutMs)
+      return this.trace('click', await this.observeAfterAction(tab.id, outcome))
     })
   }
 
-  async type(sessionId: string | undefined, text: string, target: ElementTarget = {}, tabId?: string): Promise<ActionOutcome> {
+  async hover(sessionId: string | undefined, target: ElementTarget, tabId?: string, timeoutMs?: number): Promise<ActionOutcome> {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
-      const outcome = await typeText(this.scope(), tab.id, text, target)
-      return this.trace('type', outcome)
+      const outcome = await hoverElement(this.scope(), tab.id, target, timeoutMs)
+      return this.trace('hover', await this.observeAfterAction(tab.id, outcome))
+    })
+  }
+
+  async type(sessionId: string | undefined, text: string, target: ElementTarget = {}, tabId?: string, timeoutMs?: number): Promise<ActionOutcome> {
+    return await this.runWithSession(async () => {
+      const tab = await this.doTabFor(sessionId, tabId)
+      const outcome = await typeText(this.scope(), tab.id, text, target, timeoutMs)
+      return this.trace('type', await this.observeAfterAction(tab.id, outcome))
     })
   }
 
@@ -568,7 +595,7 @@ export class BrowserViewService implements BrowserViewBackend {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
       const outcome = await pressKey(this.scope(), tab.id, key)
-      return this.trace('press', outcome)
+      return this.trace('press', await this.observeAfterAction(tab.id, outcome))
     })
   }
 
@@ -576,22 +603,83 @@ export class BrowserViewService implements BrowserViewBackend {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
       const outcome = await scrollBy(this.scope(), tab.id, delta)
-      return this.trace('scroll', outcome)
+      return this.trace('scroll', await this.observeAfterAction(tab.id, outcome))
     })
   }
 
-  async snapshot(sessionId: string | undefined, tabId?: string): Promise<BrowserSnapshot> {
+  async snapshot(
+    sessionId: string | undefined,
+    tabId?: string,
+    options: { maxNodes?: number; query?: string; sinceRevision?: number } = {},
+  ): Promise<BrowserSnapshot> {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
       const tabs = this.scope().tabs
+      const previous = tabs.lastSnapshot(tab.id)
+      const limit = Math.min(SNAPSHOT_NODE_LIMIT, Math.max(1, Math.floor(options.maxNodes ?? SNAPSHOT_NODE_LIMIT)))
       const result: SnapshotResult = await buildSnapshot(this.transport(), tab.id, tabs.sessionOf(tab.id), {
         url: tab.url,
         title: tab.title,
+        limit,
       })
       // Record refs before returning because the next call usually clicks one.
-      tabs.setSnapshotRefs(tab.id, result.refs)
-      return result.snapshot
+      const revision = tabs.recordSnapshot(tab.id, result.snapshot, result.refs)
+      const snapshot: BrowserSnapshot = { ...result.snapshot, revision }
+      if (options.sinceRevision !== undefined && previous?.revision === options.sinceRevision) {
+        snapshot.delta = diffSnapshots(previous, result.snapshot)
+      }
+      const query = options.query?.trim().toLowerCase()
+      if (query !== undefined && query !== '') {
+        snapshot.nodes = result.snapshot.nodes.filter(node =>
+          [node.role, node.name, node.text, node.value, node.description].some(value => value?.toLowerCase().includes(query)))
+      }
+      return snapshot
     })
+  }
+
+  async find(sessionId: string | undefined, query: string, tabId?: string, limit = SNAPSHOT_FIND_LIMIT): Promise<BrowserSnapshot> {
+    const needle = query.trim().toLowerCase()
+    if (needle === '') throw new Error('browser_find needs a non-empty query')
+    return await this.runWithSession(async () => {
+      const tab = await this.doTabFor(sessionId, tabId)
+      const tabs = this.scope().tabs
+      const result = await buildSnapshot(this.transport(), tab.id, tabs.sessionOf(tab.id), { url: tab.url, title: tab.title })
+      const revision = tabs.recordSnapshot(tab.id, result.snapshot, result.refs)
+      const matches = result.snapshot.nodes.filter(node =>
+        [node.role, node.name, node.text, node.value, node.description].some(value => value?.toLowerCase().includes(needle)))
+      const capped = Math.max(1, Math.floor(limit))
+      return { ...result.snapshot, revision, nodes: matches.slice(0, capped), truncated: result.snapshot.truncated || matches.length > capped }
+    })
+  }
+
+  async wait(sessionId: string | undefined, condition: WaitCondition, tabId?: string, options: { timeoutMs?: number; pollMs?: number } = {}): Promise<WaitResult> {
+    const tab = await this.tabFor(sessionId, tabId)
+    return await waitForCondition(this.scope(), tab.id, condition, options)
+  }
+
+  async evaluate(sessionId: string | undefined, expression: string, tabId?: string, maxChars?: number): Promise<{ tabId: string; valueText: string; valueType: string; truncated: boolean }> {
+    return await this.runWithSession(async () => {
+      const tab = await this.doTabFor(sessionId, tabId)
+      return await evaluatePage(this.scope(), tab.id, expression, maxChars)
+    })
+  }
+
+  private async observeAfterAction(tabId: string, outcome: ActionOutcome): Promise<ActionOutcome> {
+    try {
+      const tabs = this.scope().tabs
+      const previous = tabs.lastSnapshot(tabId)
+      const result = await buildSnapshot(this.transport(), tabId, tabs.sessionOf(tabId), {})
+      const revision = tabs.recordSnapshot(tabId, result.snapshot, result.refs)
+      const observation: BrowserActionObservation = {
+        revision,
+        url: result.snapshot.url,
+        title: result.snapshot.title,
+        ...previous === undefined ? {} : { delta: diffSnapshots(previous, result.snapshot) },
+      }
+      return { ...outcome, observation }
+    } catch {
+      return outcome
+    }
   }
 
   async screenshot(
@@ -634,15 +722,22 @@ export class BrowserViewService implements BrowserViewBackend {
     return { tabId: tab.id, entries: entries.slice(Math.max(0, entries.length - safeLimit)) }
   }
 
-  async network(sessionId: string | undefined, limit = 100, tabId?: string): Promise<{ tabId: string; entries: BrowserNetworkEntry[] }> {
+  async network(sessionId: string | undefined, limit = 100, tabId?: string): Promise<{ tabId: string; entries: Array<BrowserNetworkEntry & { index: number }> }> {
     const tab = await this.tabFor(sessionId, tabId)
     const tabs = await this.requireTabs()
     const entries = tabs.networkEntries(tab.id)
     const safeLimit = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 100
-    return { tabId: tab.id, entries: entries.slice(Math.max(0, entries.length - safeLimit)) }
+    const start = Math.max(0, entries.length - safeLimit)
+    return { tabId: tab.id, entries: entries.slice(start).map((entry, offset) => ({ ...entry, index: start + offset + 1 })) }
   }
 
-  async listTabs(): Promise<{ tabs: BrowserTabView[]; activeTabId: string | null }> {
+  async networkDetail(sessionId: string | undefined, index: number, tabId?: string): Promise<BrowserNetworkDetail> {
+    const tab = await this.tabFor(sessionId, tabId)
+    const tabs = await this.requireTabs()
+    return await tabs.networkDetail(tab.id, index)
+  }
+
+  async listTabs(sessionId?: string): Promise<{ tabs: BrowserTabView[]; activeTabId: string | null }> {
     if (this.session === undefined || this.session.transport.closed) {
       // Listing must not launch a browser; drop a dead session before reporting state.
       if (this.resolveConfig().mode !== 'cdp') {
@@ -657,13 +752,19 @@ export class BrowserViewService implements BrowserViewBackend {
     }
     const session = this.session
     if (session === undefined) return { tabs: [], activeTabId: null }
-    return { tabs: session.tabs.list(), activeTabId: this.displayedOrDefault() }
+    const tabs = session.tabs.isolatesSessions && sessionId !== undefined
+      ? session.tabs.list().filter(tab => tab.sessionId === sessionId)
+      : session.tabs.list()
+    return { tabs, activeTabId: this.displayedOrDefault() }
   }
 
   broadcast(event: BrowserViewEvent): void {
     for (const sink of [...this.sinks]) {
       try {
-        sink.send(event)
+        const payload = event.kind === 'state' && this.session?.tabs.isolatesSessions === true
+          ? { ...event, state: this.state(this.sinkSessions.get(sink)) }
+          : event
+        sink.send(payload)
       } catch {
         this.sinks.delete(sink)
       }
@@ -769,6 +870,12 @@ export class BrowserViewService implements BrowserViewBackend {
    * Recycle a session whose reused transport closes mid-command and replay once.
    */
   private async runWithSession<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.operationTail.then(() => this.runWithSessionOnce(operation))
+    this.operationTail = run.then(() => undefined, () => undefined)
+    return await run
+  }
+
+  private async runWithSessionOnce<T>(operation: () => Promise<T>): Promise<T> {
     const session = await this.requireSession()
     try {
       return await operation()

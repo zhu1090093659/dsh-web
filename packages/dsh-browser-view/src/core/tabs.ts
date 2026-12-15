@@ -9,7 +9,9 @@ import {
   DEFAULT_VIEWPORT,
   EVENT_RING_SIZE,
   type BrowserConsoleEntry,
+  type BrowserNetworkDetail,
   type BrowserNetworkEntry,
+  type BrowserSnapshot,
   type BrowserTabView,
 } from './protocol.ts'
 import type { CdpScreenshotParams } from './screenshot.ts'
@@ -32,6 +34,16 @@ export interface TabManagerOptions {
   onTabsChanged?: () => void
   discoverTargets?: boolean
   pinViewport?: boolean
+  /** Give each owning DSH session its own CDP browser context when supported. */
+  isolateSessions?: boolean
+}
+
+export interface SnapshotRefRecord {
+  selector: string
+  ref: number
+  revision: number
+  tag?: string
+  name?: string
 }
 
 interface TabRecord {
@@ -51,9 +63,12 @@ interface TabRecord {
   console: BrowserConsoleEntry[]
   network: BrowserNetworkEntry[]
   pendingRequests: Map<string, BrowserNetworkEntry>
+  networkDetails: Map<string, BrowserNetworkDetail>
   screencastRunning: boolean
   frameSeq: number
-  refs: Map<number, string>
+  refs: Map<number, SnapshotRefRecord>
+  snapshotRevision: number
+  lastSnapshot?: BrowserSnapshot
 }
 
 interface TargetInfoParams {
@@ -72,25 +87,62 @@ interface ScreencastFrameParams {
 interface ConsoleCalledParams {
   type?: unknown
   args?: Array<{ value?: unknown; description?: unknown; unserializableValue?: unknown; type?: unknown }>
+  stackTrace?: { callFrames?: Array<{ url?: unknown; lineNumber?: unknown; columnNumber?: unknown; functionName?: unknown }> }
 }
 
 interface LogEntryParams {
-  entry?: { level?: unknown; text?: unknown }
+  entry?: { level?: unknown; text?: unknown; url?: unknown; lineNumber?: unknown; stackTrace?: { callFrames?: Array<{ url?: unknown; lineNumber?: unknown; columnNumber?: unknown; functionName?: unknown }> } }
+}
+
+function stackFields(frames: Array<{ url?: unknown; lineNumber?: unknown; columnNumber?: unknown; functionName?: unknown }> | undefined): Partial<BrowserConsoleEntry> {
+  if (!Array.isArray(frames) || frames.length === 0) return {}
+  const text = frames.slice(0, 12).map(frame => {
+    const url = typeof frame.url === 'string' ? frame.url : '<anonymous>'
+    const line = typeof frame.lineNumber === 'number' ? frame.lineNumber + 1 : 0
+    const column = typeof frame.columnNumber === 'number' ? frame.columnNumber + 1 : 0
+    const name = typeof frame.functionName === 'string' && frame.functionName !== '' ? `${frame.functionName} ` : ''
+    return `${name}${url}:${line}:${column}`
+  }).join('\n')
+  const first = frames[0]!
+  return {
+    source: typeof first.url === 'string' ? first.url : undefined,
+    line: typeof first.lineNumber === 'number' ? first.lineNumber + 1 : undefined,
+    column: typeof first.columnNumber === 'number' ? first.columnNumber + 1 : undefined,
+    stack: text,
+  }
 }
 
 interface RequestWillBeSentParams {
   requestId?: unknown
-  request?: { url?: unknown; method?: unknown }
+  type?: unknown
+  request?: { url?: unknown; method?: unknown; headers?: unknown; postData?: unknown }
 }
 
 interface ResponseReceivedParams {
   requestId?: unknown
-  response?: { status?: unknown; mimeType?: unknown }
+  response?: { status?: unknown; mimeType?: unknown; headers?: unknown; protocol?: unknown }
 }
 
 interface LoadingFailedParams {
   requestId?: unknown
   errorText?: unknown
+}
+
+interface LoadingFinishedParams {
+  requestId?: unknown
+  encodedDataLength?: unknown
+}
+
+function headerRecord(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const entries = Object.entries(value as Record<string, unknown>)
+  if (entries.length === 0) return undefined
+  return Object.fromEntries(entries.filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+}
+
+function textLimit(value: unknown, limit = 20_000): string | undefined {
+  if (typeof value !== 'string' || value === '') return undefined
+  return value.length > limit ? value.slice(0, limit) + '...(truncated)' : value
 }
 
 interface FrameNavigatedParams {
@@ -129,6 +181,8 @@ export class TabManager {
   private readonly now: () => number
   private readonly discoversTargets: boolean
   private readonly pinViewports: boolean
+  private readonly isolateSessions: boolean
+  private readonly sessionContexts = new Map<string, Promise<string | undefined>>()
   private onFrame: ((frame: ScreencastFrame) => void) | undefined
   private onTabsChanged: (() => void) | undefined
   private readonly tabs = new Map<string, TabRecord>()
@@ -146,9 +200,14 @@ export class TabManager {
     this.now = options.now ?? Date.now
     this.discoversTargets = options.discoverTargets ?? false
     this.pinViewports = options.pinViewport ?? true
+    this.isolateSessions = options.isolateSessions ?? false
     this.onFrame = options.onFrame
     this.onTabsChanged = options.onTabsChanged
     this.subscribe()
+  }
+
+  get isolatesSessions(): boolean {
+    return this.isolateSessions
   }
 
   setFrameSink(sink: ((frame: ScreencastFrame) => void) | undefined): void {
@@ -206,7 +265,10 @@ export class TabManager {
   }
 
   async createTab(options: { url?: string; sessionId?: string } = {}): Promise<BrowserTabView> {
-    const created = await this.transport.send<{ targetId?: string }>('Target.createTarget', { url: 'about:blank' })
+    const contextId = await this.sessionContextFor(options.sessionId)
+    const targetParams: Record<string, unknown> = { url: 'about:blank' }
+    if (contextId !== undefined) targetParams.browserContextId = contextId
+    const created = await this.transport.send<{ targetId?: string }>('Target.createTarget', targetParams)
     const targetId = created.targetId
     if (typeof targetId !== 'string' || targetId === '') throw new Error('the browser did not return a target id for the new tab')
     const record = await this.attachTarget({ targetId, type: 'page', url: 'about:blank', title: '' }, 'created')
@@ -216,6 +278,27 @@ export class TabManager {
     if (options.url !== undefined && options.url !== '') await this.navigate(targetId, options.url)
     this.onTabsChanged?.()
     return this.view(record)
+  }
+
+  private async sessionContextFor(sessionId: string | undefined): Promise<string | undefined> {
+    if (!this.isolateSessions || sessionId === undefined) return undefined
+    let pending = this.sessionContexts.get(sessionId)
+    if (pending === undefined) {
+      pending = this.transport.send<{ browserContextId?: string }>('Target.createBrowserContext', {})
+        .then(result => {
+          if (typeof result.browserContextId !== 'string' || result.browserContextId === '') {
+            this.sessionContexts.delete(sessionId)
+            throw new Error('the browser did not return a browserContextId for this session')
+          }
+          return result.browserContextId
+        })
+        .catch(error => {
+          this.sessionContexts.delete(sessionId)
+          throw error
+        })
+      this.sessionContexts.set(sessionId, pending)
+    }
+    return await pending
   }
 
   async discoverExistingTabs(): Promise<void> {
@@ -277,9 +360,11 @@ export class TabManager {
       console: [],
       network: [],
       pendingRequests: new Map(),
+      networkDetails: new Map(),
       screencastRunning: false,
       frameSeq: 0,
       refs: new Map(),
+      snapshotRevision: 0,
     }
     this.tabs.set(targetId, record)
     this.bySession.set(sessionId, record)
@@ -360,7 +445,22 @@ export class TabManager {
     this.tabs.delete(record.id)
     this.bySession.delete(record.sessionId)
     if (this.active === record.id) this.active = [...this.tabs.keys()].at(-1) ?? null
+    if (this.isolateSessions && record.ownerSessionId !== undefined && ![...this.tabs.values()].some(tab => tab.ownerSessionId === record.ownerSessionId)) {
+      await this.releaseSessionContext(record.ownerSessionId)
+    }
     this.onTabsChanged?.()
+  }
+
+  private async releaseSessionContext(sessionId: string): Promise<void> {
+    const pending = this.sessionContexts.get(sessionId)
+    if (pending === undefined) return
+    this.sessionContexts.delete(sessionId)
+    try {
+      const contextId = await pending
+      if (contextId !== undefined) await this.transport.send('Target.disposeBrowserContext', { browserContextId: contextId })
+    } catch {
+      // A failed context creation already surfaced at createTab time; nothing left to dispose here.
+    }
   }
 
   async startScreencast(tabId: string): Promise<void> {
@@ -456,21 +556,62 @@ export class TabManager {
     return this.requireRecord(tabId).network.map(entry => ({ ...entry }))
   }
 
+  async networkDetail(tabId: string, index: number): Promise<BrowserNetworkDetail> {
+    const record = this.requireRecord(tabId)
+    const entry = record.network[index - 1]
+    if (entry === undefined) throw new Error(`network request ${index} is not in the current list; call browser_network first`)
+    const detail = entry.requestId === undefined ? undefined : record.networkDetails.get(entry.requestId)
+    if (detail === undefined || entry.requestId === undefined) throw new Error(`network request ${index} is no longer available; call browser_network again`)
+    try {
+      const body = await this.transport.send<{ body?: unknown; base64Encoded?: unknown }>('Network.getResponseBody', { requestId: entry.requestId }, record.sessionId)
+      if (typeof body.body === 'string') {
+        detail.responseBody = textLimit(body.body, 40_000)
+        detail.responseBodyBase64 = body.base64Encoded === true
+      }
+    } catch {
+      // Responses with no readable body (preflight, cache hit) still return their headers and timing.
+    }
+    return { ...detail }
+  }
+
   /**
    * Replace the prior ref map: refs are meaningful only for the observation that
    * produced them, and retaining generations would let a click target a stale node.
    */
-  setSnapshotRefs(tabId: string, refs: Map<number, string>): void {
-    this.requireRecord(tabId).refs = refs
+  setSnapshotRefs(tabId: string, refs: ReadonlyMap<number, string | SnapshotRefRecord>): number {
+    const record = this.requireRecord(tabId)
+    const revision = record.snapshotRevision + 1
+    record.snapshotRevision = revision
+    record.refs = new Map()
+    for (const [ref, value] of refs) {
+      record.refs.set(ref, typeof value === 'string'
+        ? { selector: value, ref, revision }
+        : { ...value, ref, revision })
+    }
+    return revision
+  }
+
+  recordSnapshot(tabId: string, snapshot: BrowserSnapshot, refs: ReadonlyMap<number, string | SnapshotRefRecord>): number {
+    const revision = this.setSnapshotRefs(tabId, refs)
+    this.requireRecord(tabId).lastSnapshot = { ...snapshot, revision }
+    return revision
+  }
+
+  lastSnapshot(tabId: string): BrowserSnapshot | undefined {
+    return this.requireRecord(tabId).lastSnapshot
+  }
+
+  refFor(tabId: string, ref: number): SnapshotRefRecord {
+    const record = this.requireRecord(tabId)
+    const found = record.refs.get(ref)
+    if (found === undefined) {
+      throw new Error(`ref ${ref} is unknown; call browser_snapshot first and use a ref from that observation`)
+    }
+    return found
   }
 
   selectorForRef(tabId: string, ref: number): string {
-    const record = this.requireRecord(tabId)
-    const selector = record.refs.get(ref)
-    if (selector === undefined) {
-      throw new Error(`ref ${ref} is unknown; call browser_snapshot first and use a ref from that observation`)
-    }
-    return selector
+    return this.refFor(tabId, ref).selector
   }
 
   async dispose(): Promise<void> {
@@ -515,6 +656,9 @@ export class TabManager {
     record.console.length = 0
     record.network.length = 0
     record.pendingRequests.clear()
+    record.networkDetails.clear()
+    record.refs.clear()
+    record.lastSnapshot = undefined
   }
 
   private async refreshDocumentInfo(record: TabRecord): Promise<void> {
@@ -598,7 +742,7 @@ export class TabManager {
       const shaped = params as ConsoleCalledParams
       const level = typeof shaped.type === 'string' ? shaped.type : 'log'
       const text = (shaped.args ?? []).map(describeConsoleArg).join(' ')
-      pushBounded(record.console, { level, text, at: this.now() }, this.ringSize)
+      pushBounded(record.console, { level, text, at: this.now(), ...stackFields(shaped.stackTrace?.callFrames) }, this.ringSize)
     }))
 
     this.unsubscribers.push(this.transport.on('Log.entryAdded', (params, sessionId) => {
@@ -607,7 +751,12 @@ export class TabManager {
       const entry = (params as LogEntryParams).entry
       if (entry === undefined || typeof entry.text !== 'string') return
       const level = typeof entry.level === 'string' ? entry.level : 'info'
-      pushBounded(record.console, { level, text: entry.text, at: this.now() }, this.ringSize)
+      const stack = stackFields(entry.stackTrace?.callFrames)
+      if (stack.source === undefined && typeof entry.url === 'string') {
+        stack.source = entry.url
+        if (typeof entry.lineNumber === 'number') stack.line = entry.lineNumber + 1
+      }
+      pushBounded(record.console, { level, text: entry.text, at: this.now(), ...stack }, this.ringSize)
     }))
 
     this.unsubscribers.push(this.transport.on('Network.requestWillBeSent', (params, sessionId) => {
@@ -616,16 +765,28 @@ export class TabManager {
       const shaped = params as RequestWillBeSentParams
       const request = shaped.request
       if (request === undefined || typeof request.url !== 'string') return
+      const requestId = typeof shaped.requestId === 'string' ? shaped.requestId : undefined
       const entry: BrowserNetworkEntry = {
         url: request.url,
         method: typeof request.method === 'string' ? request.method : 'GET',
         status: 0,
         at: this.now(),
+        ...requestId === undefined ? {} : { requestId },
+        ...typeof shaped.type === 'string' ? { resourceType: shaped.type } : {},
       }
+      const oldest = record.network.length >= this.ringSize ? record.network[0] : undefined
       pushBounded(record.network, entry, this.ringSize)
+      if (record.network.length === 0) record.networkDetails.clear()
+      else if (oldest?.requestId !== undefined && !record.network.includes(oldest)) record.networkDetails.delete(oldest.requestId)
       // Track only requests still in the ring so a late response cannot resurrect an evicted entry.
-      if (record.network.includes(entry) && typeof shaped.requestId === 'string') {
-        record.pendingRequests.set(shaped.requestId, entry)
+      if (record.network.includes(entry) && requestId !== undefined) {
+        record.pendingRequests.set(requestId, entry)
+        const detail: BrowserNetworkDetail = { ...entry }
+        const headers = headerRecord(request.headers)
+        if (headers !== undefined) detail.requestHeaders = headers
+        const postData = textLimit(request.postData)
+        if (postData !== undefined) detail.postData = postData
+        record.networkDetails.set(requestId, detail)
       }
     }))
 
@@ -641,6 +802,23 @@ export class TabManager {
       if (response === undefined) return
       if (typeof response.status === 'number') entry.status = response.status
       if (typeof response.mimeType === 'string') entry.mimeType = response.mimeType
+      const detail = record.networkDetails.get(shaped.requestId)
+      if (detail !== undefined) {
+        Object.assign(detail, entry)
+        const headers = headerRecord(response.headers)
+        if (headers !== undefined) detail.responseHeaders = headers
+        detail.durationMs = Math.max(0, this.now() - entry.at)
+      }
+    }))
+
+    this.unsubscribers.push(this.transport.on('Network.loadingFinished', (params, sessionId) => {
+      const record = bySession(sessionId)
+      if (record === undefined) return
+      const shaped = params as LoadingFinishedParams
+      if (typeof shaped.requestId !== 'string') return
+      const detail = record.networkDetails.get(shaped.requestId)
+      if (detail === undefined) return
+      if (typeof shaped.encodedDataLength === 'number') detail.encodedDataLength = shaped.encodedDataLength
     }))
 
     this.unsubscribers.push(this.transport.on('Network.loadingFailed', (params, sessionId) => {
@@ -651,7 +829,11 @@ export class TabManager {
       const entry = record.pendingRequests.get(shaped.requestId)
       if (entry === undefined) return
       record.pendingRequests.delete(shaped.requestId)
-      if (typeof shaped.errorText === 'string') entry.failure = shaped.errorText
+      if (typeof shaped.errorText === 'string') {
+        entry.failure = shaped.errorText
+        const detail = record.networkDetails.get(shaped.requestId)
+        if (detail !== undefined) detail.failure = shaped.errorText
+      }
     }))
 
     this.unsubscribers.push(this.transport.on('Page.screencastFrame', (params, sessionId) => {

@@ -4,6 +4,7 @@
  */
 
 import type { CdpTransport } from './cdp.ts'
+import { ACTION_WAIT_TIMEOUT_MS, type BrowserActionObservation } from './protocol.ts'
 import type { TabManager } from './tabs.ts'
 
 export interface ActionScope {
@@ -14,6 +15,7 @@ export interface ActionScope {
 export interface ActionOutcome {
   tabId: string
   summary: string
+  observation?: BrowserActionObservation
 }
 
 export interface ElementTarget {
@@ -30,6 +32,10 @@ interface ElementProbe {
   tag?: string
   name?: string
   reason?: string
+  connected?: boolean
+  disabled?: boolean
+  covered?: boolean
+  editable?: boolean
 }
 
 async function evaluateJson(
@@ -48,21 +54,43 @@ async function evaluateJson(
   return result.result?.value
 }
 
-async function probeElement(transport: CdpTransport, sessionId: string, selector: string): Promise<ElementProbe> {
+async function probeElement(
+  transport: CdpTransport,
+  sessionId: string,
+  selector: string,
+  ref?: number,
+  requireEditable = false,
+): Promise<ElementProbe> {
+  const useRef = ref !== undefined
+  const refLiteral = useRef ? String(ref) : 'null'
   const expression = `(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
-    if (el === null) return { ok: false, reason: 'no element matches the selector' };
+    const ref = ${refLiteral};
+    const registry = globalThis[Symbol.for('dsh.browser-view.snapshot.nodes')];
+    let el = null;
+    if (ref !== null) {
+      el = registry && Array.isArray(registry.nodes) ? registry.nodes[ref] : null;
+      if (!el || el.isConnected === false) return { ok: false, connected: false, reason: 'the element this ref identified is gone; call browser_snapshot again' };
+    } else {
+      el = document.querySelector(${JSON.stringify(selector)});
+      if (el === null) return { ok: false, reason: 'no element matches the selector' };
+    }
     el.scrollIntoView({ block: 'center', inline: 'center' });
     const rect = el.getBoundingClientRect();
+    const x = Math.round(rect.left + rect.width / 2);
+    const y = Math.round(rect.top + rect.height / 2);
     const label = el.getAttribute('aria-label') || el.getAttribute('title') || (el.textContent || '').trim().slice(0, 60);
-    return {
-      ok: rect.width > 0 && rect.height > 0,
-      x: Math.round(rect.left + rect.width / 2),
-      y: Math.round(rect.top + rect.height / 2),
-      tag: el.tagName.toLowerCase(),
-      name: label,
-      reason: rect.width > 0 && rect.height > 0 ? undefined : 'the element has no visible box',
-    };
+    const visible = rect.width > 0 && rect.height > 0;
+    const disabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true' || (el.closest && el.closest('[inert]') !== null);
+    const editable = !(el.readOnly === true || el.getAttribute('aria-readonly') === 'true' || el.disabled === true);
+    const top = visible ? document.elementFromPoint(x, y) : null;
+    const covered = visible && top !== null && top !== el && !(el.contains && el.contains(top));
+    const ok = visible && !disabled && !covered && (!${requireEditable} || editable);
+    let reason;
+    if (!visible) reason = 'the element has no visible box';
+    else if (disabled) reason = 'the element is disabled or inert';
+    else if (covered) reason = 'another element covers the click point';
+    else if (${requireEditable} && !editable) reason = 'the element is not editable';
+    return { ok, x, y, tag: el.tagName.toLowerCase(), name: label, reason, connected: true, disabled, covered, editable };
   })()`
   const raw = await evaluateJson(transport, sessionId, expression)
   if (typeof raw !== 'object' || raw === null) return { ok: false, reason: 'the page could not describe the element' }
@@ -75,25 +103,54 @@ function describeProbe(probe: ElementProbe): string {
   return name === '' ? tag : `${tag} "${name}"`
 }
 
+const ACTION_WAIT_POLL_MS = 50
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+async function probeUntilActionable(
+  scope: ActionScope,
+  tabId: string,
+  selector: string,
+  options: { ref?: number; requireEditable?: boolean; timeoutMs?: number } = {},
+): Promise<ElementProbe> {
+  const timeoutMs = Math.max(0, options.timeoutMs ?? ACTION_WAIT_TIMEOUT_MS)
+  const deadline = Date.now() + timeoutMs
+  let probe = await probeElement(scope.transport, scope.tabs.sessionOf(tabId), selector, options.ref, options.requireEditable === true)
+  while (probe.ok !== true && Date.now() < deadline) {
+    await sleep(Math.min(ACTION_WAIT_POLL_MS, Math.max(1, deadline - Date.now())))
+    probe = await probeElement(scope.transport, scope.tabs.sessionOf(tabId), selector, options.ref, options.requireEditable === true)
+  }
+  if (probe.ok === true && probe.x !== undefined && probe.y !== undefined) return probe
+  const reason = probe.reason ?? 'unknown reason'
+  if (options.ref !== undefined) {
+    throw new Error(`ref ${options.ref} is not actionable (${reason}); call browser_snapshot again`)
+  }
+  throw new Error(`selector "${selector}" is not actionable after ${timeoutMs} ms (${reason})`)
+}
+
 async function resolvePoint(
   scope: ActionScope,
   tabId: string,
   target: ElementTarget,
+  options: { requireEditable?: boolean; timeoutMs?: number } = {},
 ): Promise<{ x: number; y: number; description: string }> {
   if (target.ref !== undefined) {
-    const selector = scope.tabs.selectorForRef(tabId, target.ref)
-    const probe = await probeElement(scope.transport, scope.tabs.sessionOf(tabId), selector)
-    if (probe.ok !== true || probe.x === undefined || probe.y === undefined) {
-      throw new Error(`ref ${target.ref} no longer resolves in the page (${probe.reason ?? 'unknown reason'}); call browser_snapshot again`)
-    }
-    return { x: probe.x, y: probe.y, description: `ref ${target.ref} (${describeProbe(probe)})` }
+    const record = scope.tabs.refFor(tabId, target.ref)
+    const probe = await probeUntilActionable(scope, tabId, record.selector, {
+      ref: target.ref,
+      requireEditable: options.requireEditable,
+      timeoutMs: options.timeoutMs,
+    })
+    return { x: probe.x!, y: probe.y!, description: `ref ${target.ref} (${describeProbe(probe)})` }
   }
   if (target.selector !== undefined && target.selector !== '') {
-    const probe = await probeElement(scope.transport, scope.tabs.sessionOf(tabId), target.selector)
-    if (probe.ok !== true || probe.x === undefined || probe.y === undefined) {
-      throw new Error(`selector "${target.selector}" did not resolve (${probe.reason ?? 'unknown reason'})`)
-    }
-    return { x: probe.x, y: probe.y, description: `${target.selector} (${describeProbe(probe)})` }
+    const probe = await probeUntilActionable(scope, tabId, target.selector, {
+      requireEditable: options.requireEditable,
+      timeoutMs: options.timeoutMs,
+    })
+    return { x: probe.x!, y: probe.y!, description: `${target.selector} (${describeProbe(probe)})` }
   }
   if (target.x !== undefined && target.y !== undefined) {
     return { x: target.x, y: target.y, description: `viewport ${target.x},${target.y}` }
@@ -114,11 +171,18 @@ export async function navigateTo(scope: ActionScope, tabId: string, url: string)
   return { tabId, summary: `Navigated to ${tab.url === '' ? url : tab.url}` }
 }
 
-export async function clickElement(scope: ActionScope, tabId: string, target: ElementTarget): Promise<ActionOutcome> {
-  const point = await resolvePoint(scope, tabId, target)
+export async function clickElement(scope: ActionScope, tabId: string, target: ElementTarget, timeoutMs?: number): Promise<ActionOutcome> {
+  const point = await resolvePoint(scope, tabId, target, { timeoutMs })
   await clickAt(scope.transport, scope.tabs.sessionOf(tabId), point.x, point.y)
   await scope.tabs.refreshFrame(tabId)
   return { tabId, summary: `Clicked ${point.description}` }
+}
+
+export async function hoverElement(scope: ActionScope, tabId: string, target: ElementTarget, timeoutMs?: number): Promise<ActionOutcome> {
+  const point = await resolvePoint(scope, tabId, target, { timeoutMs })
+  await scope.transport.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 }, scope.tabs.sessionOf(tabId))
+  await scope.tabs.refreshFrame(tabId)
+  return { tabId, summary: `Hovered ${point.description}` }
 }
 
 export async function typeText(
@@ -126,11 +190,12 @@ export async function typeText(
   tabId: string,
   text: string,
   target: ElementTarget = {},
+  timeoutMs?: number,
 ): Promise<ActionOutcome> {
   const sessionId = scope.tabs.sessionOf(tabId)
   let where = 'the focused element'
   if (target.ref !== undefined || (target.selector !== undefined && target.selector !== '')) {
-    const point = await resolvePoint(scope, tabId, target)
+    const point = await resolvePoint(scope, tabId, target, { requireEditable: true, timeoutMs })
     await clickAt(scope.transport, sessionId, point.x, point.y)
     where = point.description
   }

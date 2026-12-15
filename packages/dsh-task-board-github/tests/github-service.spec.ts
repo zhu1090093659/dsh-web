@@ -65,6 +65,39 @@ describe('GitHub sync service', () => {
     expect(cards(board)[0]?.id).toBe(task.id)
   })
 
+  it('operator syncing an unchanged repository does not rewrite linked cards or their sync time', async () => {
+    // Given two linked cards from a completed sync
+    const board = new FakeBoard()
+    const backend = new FakeGitHubBackend()
+    backend.issues = [issueFixture(10, ['dsh']), issueFixture(11, ['dsh'])]
+    let now = 100
+    const service = makeService(board, backend, { now: () => now })
+    await service.syncRepository('deepseek-ai', 'dsh')
+    for (const [id, task] of [...board.records]) board.records.set(id, JSON.parse(JSON.stringify(task)) as TaskRecord)
+    const before = cards(board).map(task => task.updatedAt)
+    expect(board.integrationWrites).toBe(0)
+
+    // When the same remote state is polled again
+    now = 200
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // Then no unchanged card is written and its last sync time does not move
+    expect(board.integrationWrites).toBe(0)
+    expect(cards(board).map(task => task.updatedAt)).toEqual(before)
+    expect(cards(board).map(task => readTaskGitHubMetadata(task)?.lastSyncedAt)).toEqual([100, 100])
+
+    // When one issue actually changes
+    backend.issues[0]!.title = 'Changed title'
+    now = 300
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // Then only that card is written
+    expect(board.integrationWrites).toBe(1)
+    const changed = cards(board).find(task => readTaskGitHubMetadata(task)?.issueNumber === 10)
+    expect(readTaskGitHubMetadata(changed)?.remoteTitle).toBe('Changed title')
+    expect(readTaskGitHubMetadata(changed)?.lastSyncedAt).toBe(300)
+  })
+
   it('operator assigning an issue to the authenticated account imports it with no inclusion label', async () => {
     // Given a repository that also includes the account's assigned issues, a
     const board = new FakeBoard()

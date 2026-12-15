@@ -410,6 +410,22 @@ export class GitHubSyncService {
         // Explicit undefined values let the merge clear deactivated, error, and close-cycle fields.
     const payload = this.payloadOf(next)
     const metadata = readTaskGitHubMetadata(next)
+    // An unchanged issue differs only in updatedAt and lastSyncedAt. Skipping that
+    // write avoids a full ledger commit and a revision/SSE round for every linked issue.
+    if (previous !== undefined && payload !== undefined) {
+      const previousPayload = this.payloadOf(previous)
+      if (previousPayload !== undefined) {
+        const comparable = {
+          ...next,
+          updatedAt: previous.updatedAt,
+          integrations: { ...next.integrations, github: { ...payload, lastSyncedAt: previousPayload.lastSyncedAt } },
+        }
+        if (JSON.stringify(comparable) === JSON.stringify(previous)) {
+          this.remember(next.id, metadata)
+          return
+        }
+      }
+    }
     if (previous === undefined) {
       const workspaceId = this.workspaceIdFor(metadata?.repository ?? '')
       const created = this.host.tasks.create(

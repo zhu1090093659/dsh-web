@@ -60,6 +60,7 @@ export class FakeBoard {
   readonly settlements: TaskBoardExecutionSettledEvent[] = []
   readonly deletions: TaskBoardTaskDeletedEvent[] = []
   failNextIntegrationWrite = false
+  integrationWrites = 0
   readonly toolNames: string[] = []
   readonly toolRegistrations: string[] = []
 
@@ -268,6 +269,7 @@ export class FakeBoard {
   }
 
   private writeIntegration(extensionId: string, taskId: string, payload: TaskBoardExtensionPayload): void {
+    this.integrationWrites += 1
     if (this.failNextIntegrationWrite) {
       this.failNextIntegrationWrite = false
       throw new Error('injected integration write failure')

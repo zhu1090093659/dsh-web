@@ -8,7 +8,7 @@ import {
   reconcileIssueWithTask,
   resolveStatusFromLabels,
 } from '../src/core/projection.ts'
-import { fingerprint } from '../src/core/prompt.ts'
+import { fingerprint, issueSourceHash } from '../src/core/prompt.ts'
 import {
   normalizeGitHubMetadata,
   readTaskGitHubMetadata,
@@ -240,6 +240,31 @@ describe('GitHub projection and label management', () => {
     expect(readTaskGitHubMetadata(reconciled)?.remoteTitle).toBe('New Remote Title')
     expect(readTaskGitHubMetadata(reconciled)?.issueNumber).toBe(101)
     expect(readTaskGitHubMetadata(reconciled)?.lastSyncedAt).toBe(20)
+  })
+
+  it('operator syncing again keeps the stored model analysis after the prompt is rendered from it', () => {
+    // Given a synchronized card carrying a fresh analysis
+    const first = reconcileIssueWithTask(plainTask('task-1'), remoteIssue(), 10, sampleConfig)
+    const analysis = {
+      goal: 'Keep the analysis',
+      steps: ['Read the file'],
+      acceptance: ['It stays'],
+      needsCodeChange: true,
+      sourceHash: issueSourceHash('Issue 101', 'Body'),
+      model: 'test/model',
+      generatedAt: 5,
+    }
+    const existing = {
+      ...first,
+      integrations: { ...first.integrations, github: { ...first.integrations?.github as Record<string, unknown>, analysis } },
+    }
+
+    // When the same issue is reconciled again
+    const next = reconcileIssueWithTask(existing, remoteIssue(), 20, sampleConfig)
+
+    // Then the analysis survives and the next prompt still carries it
+    expect(readTaskGitHubMetadata(next)?.analysis).toEqual(analysis)
+    expect(next.prompt).toContain('Keep the analysis')
   })
 
   it('operator removing the inclusion label keeps the task and its identity until it returns', () => {

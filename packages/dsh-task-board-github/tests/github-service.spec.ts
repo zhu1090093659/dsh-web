@@ -73,7 +73,12 @@ describe('GitHub sync service', () => {
     let now = 100
     const service = makeService(board, backend, { now: () => now })
     await service.syncRepository('deepseek-ai', 'dsh')
-    for (const [id, task] of [...board.records]) board.records.set(id, JSON.parse(JSON.stringify(task)) as TaskRecord)
+    for (const [id, task] of [...board.records]) {
+      const copy = JSON.parse(JSON.stringify(task)) as TaskRecord
+      const integrations = copy.integrations as Record<string, unknown>
+      const github = integrations.github as Record<string, unknown>
+      board.records.set(id, { ...copy, integrations: { ...integrations, github: Object.fromEntries(Object.entries(github).reverse()) } })
+    }
     const before = cards(board).map(task => task.updatedAt)
     expect(board.integrationWrites).toBe(0)
 
@@ -96,6 +101,43 @@ describe('GitHub sync service', () => {
     const changed = cards(board).find(task => readTaskGitHubMetadata(task)?.issueNumber === 10)
     expect(readTaskGitHubMetadata(changed)?.remoteTitle).toBe('Changed title')
     expect(readTaskGitHubMetadata(changed)?.lastSyncedAt).toBe(300)
+
+    // And the following poll is quiet again
+    await service.syncRepository('deepseek-ai', 'dsh')
+    expect(board.integrationWrites).toBe(1)
+  })
+
+  it('operator sees a completed card stay untouched when its remote issue changes', async () => {
+    // Given a done card from an earlier sync
+    const board = new FakeBoard()
+    const backend = new FakeGitHubBackend()
+    backend.issues = [issueFixture(12, ['dsh'], 'Done issue')]
+    let now = 100
+    const service = makeService(board, backend, { now: () => now })
+    await service.syncRepository('deepseek-ai', 'dsh')
+    const completed = cards(board)[0]!
+    board.records.set(completed.id, { ...completed, status: 'done' })
+    const before = JSON.stringify(board.records.get(completed.id))
+
+    // When the issue later changes on GitHub
+    backend.issues[0]!.title = 'Changed after completion'
+    backend.issues[0]!.state = 'closed'
+    now = 200
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // Then the completed card is neither written nor stamped with a newer sync time
+    expect(board.integrationWrites).toBe(0)
+    expect(JSON.stringify(board.records.get(completed.id))).toBe(before)
+
+    // And a failing pass and a manual refresh leave it alone too
+    backend.networkFailure = true
+    now = 300
+    const failed = await service.syncRepository('deepseek-ai', 'dsh')
+    expect(failed.errors.length).toBeGreaterThan(0)
+    expect(board.integrationWrites).toBe(0)
+    expect(JSON.stringify(board.records.get(completed.id))).toBe(before)
+    expect((await service.syncTask(completed.id)).ok).toBe(true)
+    expect(JSON.stringify(board.records.get(completed.id))).toBe(before)
   })
 
   it('operator assigning an issue to the authenticated account imports it with no inclusion label', async () => {

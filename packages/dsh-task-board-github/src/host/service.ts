@@ -2,6 +2,7 @@
  * The board remains the ledger authority; this provider owns its payload, identity cache, and outbound HTTP.
  * A cache miss rebuilds identities from the board instead of trusting stale state.
  */
+import { isDeepStrictEqual } from 'node:util'
 import type { HostTimerFace } from '../core/timers.ts'
 import type { ExecutionRecord, TaskRecord, TaskStatus } from '../core/task-record.ts'
 import type { TaskBoardExtensionHost } from '../core/contract.ts'
@@ -410,8 +411,8 @@ export class GitHubSyncService {
         // Explicit undefined values let the merge clear deactivated, error, and close-cycle fields.
     const payload = this.payloadOf(next)
     const metadata = readTaskGitHubMetadata(next)
-    // An unchanged issue differs only in updatedAt and lastSyncedAt. Skipping that
-    // write avoids a full ledger commit and a revision/SSE round for every linked issue.
+    // An unchanged issue differs only in updatedAt and lastSyncedAt. Compare the
+    // parsed values so the insertion order of an older ledger cannot make equal data look new.
     if (previous !== undefined && payload !== undefined) {
       const previousPayload = this.payloadOf(previous)
       if (previousPayload !== undefined) {
@@ -420,7 +421,7 @@ export class GitHubSyncService {
           updatedAt: previous.updatedAt,
           integrations: { ...next.integrations, github: { ...payload, lastSyncedAt: previousPayload.lastSyncedAt } },
         }
-        if (JSON.stringify(comparable) === JSON.stringify(previous)) {
+        if (isDeepStrictEqual(JSON.parse(JSON.stringify(comparable)), JSON.parse(JSON.stringify(previous)))) {
           this.remember(next.id, metadata)
           return
         }
@@ -601,6 +602,13 @@ export class GitHubSyncService {
         const hasInclusion = isIssueIncluded(issue, effective)
         const existing = this.findByGitHubIdentity(effective.owner, effective.repository, issue.number, false)
 
+        // A completed card keeps its final state; syncing it again only rewrites the ledger.
+        if (existing?.status === 'done') {
+          activeIssueNumbers.add(issue.number)
+          synced += 1
+          continue
+        }
+
         if (hasInclusion) {
           activeIssueNumbers.add(issue.number)
           if (existing !== undefined) {
@@ -626,6 +634,7 @@ export class GitHubSyncService {
       }
 
       for (const task of this.host.tasks.list()) {
+        if (task.status === 'done') continue
         const gh = this.metadataOf(task)
         if (
           gh !== undefined
@@ -650,6 +659,7 @@ export class GitHubSyncService {
       const msg = error instanceof Error ? error.message : String(error)
       errors.push(msg)
       for (const task of this.host.tasks.list()) {
+        if (task.status === 'done') continue
         const gh = this.metadataOf(task)
         if (
           gh !== undefined
@@ -670,6 +680,7 @@ export class GitHubSyncService {
     if (task === undefined || metadata === undefined) {
       return { ok: false, error: 'task is not linked to GitHub' }
     }
+    if (task.status === 'done') return { ok: true, task }
     const config = this.findRepoConfig(metadata.owner, metadata.repository)
     if (config === undefined) {
       return { ok: false, error: `repository ${metadata.owner}/${metadata.repository} is not configured` }

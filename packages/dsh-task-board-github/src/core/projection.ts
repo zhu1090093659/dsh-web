@@ -218,6 +218,9 @@ export function reconcileIssueWithTask(
         lastSyncError: undefined,
         pullRequest: previous?.pullRequest,
         deactivated: hasInclusion ? undefined : true,
+        analysis: previous?.analysis,
+        analysisPendingSince: previous?.analysisPendingSince,
+        analysisError: previous?.analysisError,
                 // An edited prompt has no fingerprint, so later syncs continue to preserve it.
         promptHash: edited ? undefined : generated.promptHash,
       },

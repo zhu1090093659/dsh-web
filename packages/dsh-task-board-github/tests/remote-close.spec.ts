@@ -59,7 +59,7 @@ describe('GitHub remote close synchronization', () => {
     expect(board.statusChanges).toEqual([])
   })
 
-  it('operator closing and reopening an existing issue sees only the automatic completion reversed', async () => {
+  it('operator reopening a completed issue leaves its completed card frozen', async () => {
     // Given an existing open card
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
@@ -79,12 +79,14 @@ describe('GitHub remote close synchronization', () => {
     await service.syncRepository('deepseek-ai', 'dsh')
     expect(board.statusChanges).toHaveLength(moveCount)
 
+    const frozen = JSON.stringify(board.records.get(task.id))
     backend.issues[0]!.state = 'open'
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    expect(board.records.get(task.id)?.status).toBe('todo')
-    expect(readTaskGitHubMetadata(board.records.get(task.id))?.remoteClose).toBeUndefined()
-    expect(board.statusChanges.at(-1)).toMatchObject({ status: 'todo', initiator: 'github:remote-reopen' })
+    expect(board.records.get(task.id)?.status).toBe('done')
+    expect(readTaskGitHubMetadata(board.records.get(task.id))?.remoteClose?.state).toBe('auto-done')
+    expect(board.statusChanges).toHaveLength(moveCount)
+    expect(JSON.stringify(board.records.get(task.id))).toBe(frozen)
   })
 
   it('operator who completed a card locally keeps it done when the issue closes and reopens', async () => {
@@ -165,7 +167,7 @@ describe('GitHub remote close synchronization', () => {
 
     await service.syncRepository('deepseek-ai', 'dsh')
     expect(board.records.get(imported.id)?.status).toBe('done')
-    expect(readTaskGitHubMetadata(board.records.get(imported.id))?.remoteClose?.state).toBe('auto-done')
+    expect(readTaskGitHubMetadata(board.records.get(imported.id))?.remoteClose?.state).toBe(outcome === 'succeeded' ? 'settled' : 'auto-done')
   })
 
   it('operator moving a deferred card after settlement keeps the local move', async () => {

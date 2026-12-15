@@ -14,6 +14,18 @@ export const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const
 
 export const SNAPSHOT_NODE_LIMIT = 4000
 
+export const SNAPSHOT_FIND_LIMIT = 50
+
+export const ACTION_WAIT_TIMEOUT_MS = 2_000
+
+export const WAIT_DEFAULT_TIMEOUT_MS = 5_000
+
+export const WAIT_MAX_TIMEOUT_MS = 30_000
+
+export const EVALUATE_MAX_CHARS = 20_000
+
+export const SNAPSHOT_NODE_REGISTRY_KEY = 'dsh.browser-view.snapshot.nodes'
+
 export const EVENT_RING_SIZE = 500
 
 export interface BrowserTabView {
@@ -68,6 +80,12 @@ export interface BrowserConsoleEntry {
   level: string
   text: string
   at: number
+  /** Source location of the first stack frame, when Chrome supplied one. */
+  source?: string
+  /** Zero-based source coordinates: Chrome reports columns zero-based as well. */
+  line?: number
+  column?: number
+  stack?: string
 }
 
 export interface BrowserNetworkEntry {
@@ -78,6 +96,19 @@ export interface BrowserNetworkEntry {
   mimeType?: string
   failure?: string
   at: number
+  /** Stable id for the lifetime of this tab; accepted by browser_network_request. */
+  requestId?: string
+  resourceType?: string
+}
+
+export interface BrowserNetworkDetail extends BrowserNetworkEntry {
+  requestHeaders?: Record<string, string>
+  postData?: string
+  responseHeaders?: Record<string, string>
+  responseBody?: string
+  responseBodyBase64?: boolean
+  durationMs?: number
+  encodedDataLength?: number
 }
 
 export interface BrowserSnapshotNode {
@@ -88,9 +119,22 @@ export interface BrowserSnapshotNode {
   classes?: string[]
   role?: string
   name?: string
+  description?: string
   text?: string
+  value?: string
+  /** Compact ARIA-style states such as disabled, checked, expanded, required. */
+  states?: string[]
+  /** Whether the node is generally operable by a pointer or keyboard. */
+  interactive?: boolean
   box?: { x: number; y: number; width: number; height: number }
   depth: number
+}
+
+export interface BrowserSnapshotDelta {
+  added: BrowserSnapshotNode[]
+  changed: BrowserSnapshotNode[]
+  removedRefs: number[]
+  unchanged: number
 }
 
 export interface BrowserSnapshot {
@@ -99,6 +143,16 @@ export interface BrowserSnapshot {
   title: string
   nodes: BrowserSnapshotNode[]
   truncated: boolean
+  /** Monotonic observation number for this tab; pass it back as since_revision. */
+  revision?: number
+  delta?: BrowserSnapshotDelta
+}
+
+export interface BrowserActionObservation {
+  revision: number
+  url: string
+  title: string
+  delta?: BrowserSnapshotDelta
 }
 
 export function isBrowserViewCommand(value: unknown): value is BrowserViewCommand {

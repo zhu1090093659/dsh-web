@@ -22,6 +22,8 @@ export interface FakeBrowser {
 
 export interface FakeBrowserOptions {
   failLaunch?: () => Error | undefined
+  /** Mirror production isolated mode: one CDP browser context per DSH session. */
+  isolateSessions?: boolean
   now?: () => number
   idleCloseDays?: () => number
   /** Pin the viewport like an isolated session; false models an adopted tab. */
@@ -37,6 +39,10 @@ export function createFakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser
 
   transport.responses.set('Target.createTarget', () => ({ targetId: `tab-${++tabCounter}` }))
   transport.responses.set('Target.attachToTarget', () => ({ sessionId: `session-${tabCounter}` }))
+  let contextCounter = 0
+  if (options.isolateSessions === true) {
+    transport.responses.set('Target.createBrowserContext', () => ({ browserContextId: `ctx-${++contextCounter}` }))
+  }
   transport.responses.set('Page.captureScreenshot', { data: 'JPEG-BYTES' })
   const layoutViewport = options.layoutViewport ?? { width: 1600, height: 1000 }
   transport.responses.set('Page.getLayoutMetrics', {
@@ -70,6 +76,7 @@ export function createFakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser
         viewport: opts.viewport,
         now: options.now ?? (() => 500),
         pinViewport: options.pinViewport ?? true,
+        isolateSessions: options.isolateSessions ?? false,
         onFrame: opts.onFrame,
         onTabsChanged: opts.onTabsChanged,
       })

@@ -15,7 +15,10 @@
 ## 它能做什么
 
 - **实时标签页，不是定时截图**：CDP `Page.startScreencast` 的帧经一条 WebSocket 送来，来一帧画一帧。标签页显示当前页面、URL 与标题，以及 agent 最近做了什么。
-- **十一个 agent 工具**：`browser_navigate`、`browser_click`、`browser_type`、`browser_press`、`browser_scroll`、`browser_snapshot`、`browser_screenshot`、`browser_console`、`browser_network`、`browser_tabs`、`browser_close`。
+- **十六个 agent 工具**：`browser_navigate`、`browser_click`、`browser_hover`、`browser_type`、`browser_press`、`browser_scroll`、`browser_snapshot`、`browser_find`、`browser_wait`、`browser_evaluate`、`browser_screenshot`、`browser_console`、`browser_network`、`browser_network_request`、`browser_tabs`、`browser_close`。
+- **更省更稳的 agent 循环**：快照带修订号，接受 `query` 与 `max_nodes`，带上一次 `since_revision` 时返回差异；`browser_find` 只返回匹配节点，`browser_wait` 等待文本、选择器、URL 或选择器状态，`browser_evaluate` 执行有界表达式。点击、输入、悬停、按键和滚动返回紧凑的动作后观察差异。ref 指向快照记录的同一个元素，元素被替换后明确失败而不会改点另一个节点；动作前等待目标可见、启用且未被遮挡。
+- **按需读取更深的诊断**：Chrome 提供时，`browser_console` 记录来源位置与堆栈；`browser_network_request` 按 `browser_network` 的索引返回请求与响应头、请求体、有界响应体、耗时和传输大小。
+- **每会话独立的浏览器上下文**：默认隔离模式下每个 DSH 会话各有自己的 CDP browser context（cookie 与存储），只看到自己的标签页，也不能点名操作其他会话的标签页。真实浏览器模式仍是显式的全宿主共享。
 - **证据留在对话里**：每次 `browser_screenshot` 的结果都带图，于是对话记录保留的是 agent 真正看到的那一屏，而不只是一句转述。
 - **默认隔离**：插件自己拉起 Chromium，用一次性 profile；只要下面那个模式关着，它就不碰你已经登录的浏览器。
 - **按需接管你自己的浏览器**：把 `realBrowserEnabled` 打开后，插件经 CDP 接管你用远程调试启动的浏览器。本机每个 DSH 会话都能枚举、读取、导航、点击与输入它现有的全部标签页，以及之后新开的标签页；那个 profile 里已有的登录态直接可用，因为页面就跑在里面，插件不导入任何 cookie。
@@ -102,7 +105,7 @@ agent 工具调用 ──► 宿主半区 ──► CDP ──► 它自己的 C
 - 帧在页面变化时才产生，静态页面停留在最后一帧，而不是重复推流。
 - 切换 chip 时内容保持挂载（`keepMounted`），socket 不会断；画面仍等下一次变化。
 - 补票只覆盖站点根地址，因为 DSH 只在 `GET /` 时以 303 回应鉴权提示。
-- 一个宿主一个浏览器；标签页是相互隔离的 CDP target，不是独立 profile。
+- 一个宿主一个 Chromium 进程；隔离模式下每个会话有独立的 CDP browser context，真实浏览器接管的标签页仍由全宿主共享。
 - 隔离模式需要 Chrome 装在标准位置（或用 `CHROME_PATH` 指定）；它也是唯一会拉起浏览器的模式。
 - 默认的隔离模式下视口被钉在 1280x800，因此 `clip` 必须落在视口内；视口外的区域直接报错，而不是滚过去再截。接管模式下边界是该标签页自己的布局视口。
 

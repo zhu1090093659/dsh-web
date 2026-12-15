@@ -7,7 +7,7 @@
  */
 
 import type { CdpTransport } from './cdp.ts'
-import { SNAPSHOT_NODE_LIMIT, type BrowserSnapshot, type BrowserSnapshotNode } from './protocol.ts'
+import { SNAPSHOT_NODE_LIMIT, type BrowserSnapshot, type BrowserSnapshotDelta, type BrowserSnapshotNode } from './protocol.ts'
 
 export interface RawSnapshotNode {
   tag: string
@@ -15,7 +15,11 @@ export interface RawSnapshotNode {
   classes?: string[]
   role?: string
   name?: string
+  description?: string
   text?: string
+  value?: string
+  states?: string[]
+  interactive?: boolean
   box?: { x: number; y: number; width: number; height: number }
   depth: number
   selector: string
@@ -58,7 +62,11 @@ export function assembleSnapshot(input: {
     if (raw.classes !== undefined && raw.classes.length > 0) node.classes = [...raw.classes]
     if (raw.role !== undefined && raw.role !== '') node.role = raw.role
     if (raw.name !== undefined && raw.name !== '') node.name = raw.name
+    if (raw.description !== undefined && raw.description !== '') node.description = raw.description
     if (raw.text !== undefined && raw.text !== '') node.text = raw.text
+    if (raw.value !== undefined && raw.value !== '') node.value = raw.value
+    if (raw.states !== undefined && raw.states.length > 0) node.states = [...raw.states]
+    if (raw.interactive === true) node.interactive = true
     if (raw.box !== undefined) node.box = { ...raw.box }
     nodes.push(node)
     refs.set(ref, raw.selector)
@@ -73,6 +81,45 @@ export function assembleSnapshot(input: {
     },
     refs,
   }
+}
+
+function snapshotNodeKey(node: BrowserSnapshotNode): string {
+  if (node.id !== undefined && node.id !== '') return `id:${node.tag}#${node.id}`
+  return `${node.tag}|${node.role ?? ''}|${node.name ?? ''}|${node.text ?? ''}`
+}
+
+function snapshotNodeShape(node: BrowserSnapshotNode): string {
+  return JSON.stringify([node.tag, node.role, node.name, node.description, node.text, node.value, node.states, node.interactive, node.box, node.depth])
+}
+
+/**
+ * Diff two full observations without pretending refs are portable. Callers
+ * should use the new node objects (and their refs) from this delta.
+ */
+export function diffSnapshots(previous: BrowserSnapshot, next: BrowserSnapshot): BrowserSnapshotDelta {
+  const buckets = new Map<string, BrowserSnapshotNode[]>()
+  for (const node of previous.nodes) {
+    const key = snapshotNodeKey(node)
+    const bucket = buckets.get(key)
+    if (bucket === undefined) buckets.set(key, [node])
+    else bucket.push(node)
+  }
+  const added: BrowserSnapshotNode[] = []
+  const changed: BrowserSnapshotNode[] = []
+  let unchanged = 0
+  for (const node of next.nodes) {
+    const bucket = buckets.get(snapshotNodeKey(node))
+    const match = bucket?.shift()
+    if (match === undefined) {
+      added.push(node)
+      continue
+    }
+    if (snapshotNodeShape(match) === snapshotNodeShape(node)) unchanged += 1
+    else changed.push(node)
+  }
+  const removedRefs: number[] = []
+  for (const bucket of buckets.values()) for (const node of bucket) removedRefs.push(node.ref)
+  return { added, changed, removedRefs, unchanged }
 }
 
 /**
@@ -92,6 +139,7 @@ export function buildSnapshotExpression(limit: number = SNAPSHOT_NODE_LIMIT): st
     h5: 'heading', h6: 'heading', p: 'paragraph', label: 'label', dialog: 'dialog',
   };
   const nodes = [];
+  const elementRefs = [];
   let truncated = false;
   const clip = (value, max) => {
     const text = String(value == null ? '' : value).replace(/\\s+/g, ' ').trim();
@@ -119,11 +167,53 @@ export function buildSnapshotExpression(limit: number = SNAPSHOT_NODE_LIMIT): st
   const nameOf = (el, tag) => {
     const aria = el.getAttribute && el.getAttribute('aria-label');
     if (aria) return clip(aria, 80);
+    const labelledBy = el.getAttribute && el.getAttribute('aria-labelledby');
+    if (labelledBy) {
+      const labelled = labelledBy.split(/\\s+/).map((id) => {
+        const owner = document.getElementById(id);
+        return owner ? owner.textContent || '' : '';
+      }).join(' ').trim();
+      if (labelled) return clip(labelled, 80);
+    }
     if (tag === 'img' && el.getAttribute('alt')) return clip(el.getAttribute('alt'), 80);
     if (el.getAttribute && el.getAttribute('title')) return clip(el.getAttribute('title'), 80);
     if (el.labels && el.labels.length > 0) return clip(el.labels[0].textContent, 80);
+    if (el.getAttribute && el.getAttribute('placeholder')) return clip(el.getAttribute('placeholder'), 80);
     if (el.children.length === 0) return clip(el.textContent, 80);
     return undefined;
+  };
+  const roleOf = (el, tag) => {
+    const explicit = (el.getAttribute('role') || '').trim();
+    if (explicit) return explicit;
+    if (tag === 'input') {
+      const inputType = (el.getAttribute('type') || 'text').toLowerCase();
+      const inputRoles = { checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox', button: 'button', submit: 'button', reset: 'button' };
+      return inputRoles[inputType] || ROLES.input;
+    }
+    if (tag === 'a' && el.hasAttribute && el.hasAttribute('href')) return 'link';
+    return ROLES[tag] || '';
+  };
+  const statesOf = (el) => {
+    const states = [];
+    const attr = (name) => el.getAttribute && el.getAttribute(name);
+    const aria = (name) => attr('aria-' + name);
+    if (el.disabled === true || aria('disabled') === 'true') states.push('disabled');
+    if (el.readOnly === true || aria('readonly') === 'true') states.push('readonly');
+    if (el.required === true || aria('required') === 'true') states.push('required');
+    if (aria('invalid') === 'true') states.push('invalid');
+    if ((el.type === 'checkbox' || el.type === 'radio') && typeof el.checked === 'boolean') states.push(el.checked ? 'checked' : 'unchecked');
+    const expanded = aria('expanded');
+    if (expanded === 'true') states.push('expanded');
+    if (expanded === 'false') states.push('collapsed');
+    if (aria('pressed') === 'true') states.push('pressed');
+    if (aria('selected') === 'true' || el.selected === true) states.push('selected');
+    return states;
+  };
+  const interactiveOf = (el, tag, role) => {
+    if (['button', 'link', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox', 'option', 'slider', 'spinbutton'].includes(role)) return true;
+    if (['button', 'input', 'select', 'textarea', 'summary'].includes(tag)) return true;
+    if (el.isContentEditable === true) return true;
+    return typeof el.tabIndex === 'number' && el.tabIndex >= 0;
   };
   const walk = (el, depth) => {
     if (nodes.length >= LIMIT) { truncated = true; return; }
@@ -136,25 +226,36 @@ export function buildSnapshotExpression(limit: number = SNAPSHOT_NODE_LIMIT): st
       if (el.id) node.id = el.id;
       const classes = (el.getAttribute('class') || '').split(/\\s+/).filter(Boolean).slice(0, 8);
       if (classes.length > 0) node.classes = classes;
-      const role = (el.getAttribute('role') || ROLES[tag] || '').trim();
+      const role = roleOf(el, tag);
       if (role) node.role = role;
       const name = nameOf(el, tag);
       if (name) node.name = name;
+      const description = (el.getAttribute('aria-description') || '').trim();
+      if (description) node.description = clip(description, 160);
       if (el.children.length === 0) {
         const text = clip(el.textContent, 160);
         if (text) node.text = text;
       }
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        const inputType = (el.getAttribute('type') || '').toLowerCase();
+        if (inputType !== 'password' && typeof el.value === 'string' && el.value !== '') node.value = clip(el.value, 160);
+      }
+      const states = statesOf(el);
+      if (states.length > 0) node.states = states;
+      if (interactiveOf(el, tag, role)) node.interactive = true;
       node.box = {
         x: Math.round(rect.left), y: Math.round(rect.top),
         width: Math.round(rect.width), height: Math.round(rect.height),
       };
       nodes.push(node);
+      elementRefs.push(el);
     }
     if (nodes.length >= LIMIT) { truncated = true; return; }
     for (let index = 0; index < el.children.length; index += 1) walk(el.children[index], depth + 1);
   };
   const root = document.body || document.documentElement;
   if (root) walk(root, 0);
+  globalThis[Symbol.for('dsh.browser-view.snapshot.nodes')] = { nodes: elementRefs };
   return { url: location.href, title: document.title, nodes: nodes, truncated: truncated };
 })()`
 }

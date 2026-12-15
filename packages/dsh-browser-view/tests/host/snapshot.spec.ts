@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+// @ts-expect-error jsdom ships no declarations to this package
+import { JSDOM } from 'jsdom'
 import { SNAPSHOT_NODE_LIMIT } from '../../src/core/protocol.ts'
 import type { RawSnapshotNode } from '../../src/core/snapshot.ts'
-import { assembleSnapshot, buildSnapshot, buildSnapshotExpression } from '../../src/core/snapshot.ts'
+import { assembleSnapshot, buildSnapshot, buildSnapshotExpression, diffSnapshots } from '../../src/core/snapshot.ts'
 import { FakeTransport } from '../helpers/fake-cdp.ts'
 
 const RAW: RawSnapshotNode[] = [
@@ -146,5 +148,69 @@ describe('buildSnapshot', () => {
     const transport = new FakeTransport()
     transport.responses.set('Runtime.evaluate', { result: { value: 'nope' } })
     await expect(buildSnapshot(transport, 'tab-1', 'session-1')).rejects.toThrow(/readable DOM snapshot/)
+  })
+})
+
+describe('semantic snapshot fields', () => {
+  it('operator snapshots a checked required checkbox with its value, states and interactive flag', () => {
+    // Given a raw node carrying description, value, states and interactive
+    // When the snapshot is assembled
+    // Then the optional semantic fields survive and the old shape is unchanged
+    const { snapshot } = assembleSnapshot({ tabId: 'tab-1', url: 'https://a.test/', title: 'A', raw: [
+      { tag: 'input', depth: 0, selector: 'input', role: 'checkbox', name: 'Agree', description: 'Terms', value: 'yes', states: ['checked', 'required'], interactive: true },
+    ] })
+    expect(snapshot.nodes[0]).toMatchObject({ role: 'checkbox', name: 'Agree', description: 'Terms', value: 'yes', states: ['checked', 'required'], interactive: true })
+  })
+
+  it('operator snapshots the grader page expression with the node registry and state helpers', () => {
+    // Given the generated snapshot expression
+    // When its source is read
+    // Then it uses a per-document node registry and no stale selector fallback replaces a ref
+    const expression = buildSnapshotExpression(10)
+    expect(expression).toContain("Symbol.for('dsh.browser-view.snapshot.nodes')")
+    expect(expression).toContain('statesOf')
+    expect(expression).toContain('interactiveOf')
+  })
+})
+
+describe('diffSnapshots', () => {
+  it('operator compares two observations and sees added, changed, removed and unchanged nodes', () => {
+    // Given a before observation and a following one with one of each kind of change
+    // When they are diffed
+    // Then added and changed carry new refs and the removed old ref is reported
+    const before = assembleSnapshot({ tabId: 'tab-1', url: 'a', title: 'A', raw: [
+      { tag: 'h1', depth: 0, selector: 'h1', name: 'Hello' },
+      { tag: 'button', depth: 0, selector: '#old', name: 'Save' },
+      { tag: 'p', depth: 0, selector: '#gone', text: 'Old' },
+    ] }).snapshot
+    before.revision = 1
+    const after = assembleSnapshot({ tabId: 'tab-1', url: 'a', title: 'A', raw: [
+      { tag: 'h1', depth: 0, selector: 'h1', name: 'Hello' },
+      { tag: 'button', depth: 0, selector: '#new', name: 'Save', states: ['disabled'] },
+      { tag: 'p', depth: 0, selector: 'p', text: 'Added' },
+    ] }).snapshot
+    const delta = diffSnapshots(before, after)
+    expect(delta.unchanged).toBe(1)
+    expect(delta.changed).toHaveLength(1)
+    expect(delta.added).toHaveLength(1)
+    expect(delta.removedRefs).toEqual([2])
+  })
+})
+
+describe('semantic snapshot in a DOM', () => {
+  it('operator snapshots a checked disabled checkbox and a button with semantic states and registry identities', () => {
+    // Given a DOM with a checked disabled checkbox and a button
+    // When the generated expression runs in that document
+    // Then role, states and interactive are present and the registry points at the live elements
+    const dom = new JSDOM('<!doctype html><body><input type="checkbox" checked disabled aria-label="Agree"><button>Go</button></body>', { runScripts: 'dangerously' })
+    dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 80, bottom: 20, width: 80, height: 20, toJSON: () => ({}) }) as DOMRect
+    const result = dom.window.eval(buildSnapshotExpression(20)) as { nodes: Array<{ tag: string; role?: string; states?: string[]; interactive?: boolean }> }
+    const inputIndex = result.nodes.findIndex(node => node.tag === 'input')
+    const input = result.nodes[inputIndex]
+    expect(input?.role).toBe('checkbox')
+    expect(input?.states).toEqual(expect.arrayContaining(['disabled', 'checked']))
+    expect(input?.interactive).toBe(true)
+    const live = dom.window.eval(`globalThis[Symbol.for('dsh.browser-view.snapshot.nodes')].nodes[${inputIndex}]`) as Element
+    expect(live.tagName.toLowerCase()).toBe('input')
   })
 })

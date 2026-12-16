@@ -4,7 +4,7 @@
  */
 
 import type { CdpTransport } from './cdp.ts'
-import { ACTION_WAIT_TIMEOUT_MS, type BrowserActionObservation } from './protocol.ts'
+import { ACTION_WAIT_TIMEOUT_MS, type BrowserActionBox, type BrowserActionFeedback, type BrowserActionObservation, type BrowserActionPoint } from './protocol.ts'
 import type { TabManager } from './tabs.ts'
 
 export interface ActionScope {
@@ -16,6 +16,7 @@ export interface ActionOutcome {
   tabId: string
   summary: string
   observation?: BrowserActionObservation
+  feedback?: BrowserActionFeedback
 }
 
 export interface ElementTarget {
@@ -36,6 +37,7 @@ interface ElementProbe {
   disabled?: boolean
   covered?: boolean
   editable?: boolean
+  box?: BrowserActionBox
 }
 
 async function evaluateJson(
@@ -79,6 +81,7 @@ async function probeElement(
     const x = Math.round(rect.left + rect.width / 2);
     const y = Math.round(rect.top + rect.height / 2);
     const label = el.getAttribute('aria-label') || el.getAttribute('title') || (el.textContent || '').trim().slice(0, 60);
+    const box = { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) };
     const visible = rect.width > 0 && rect.height > 0;
     const disabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true' || (el.closest && el.closest('[inert]') !== null);
     const editable = !(el.readOnly === true || el.getAttribute('aria-readonly') === 'true' || el.disabled === true);
@@ -90,7 +93,7 @@ async function probeElement(
     else if (disabled) reason = 'the element is disabled or inert';
     else if (covered) reason = 'another element covers the click point';
     else if (${requireEditable} && !editable) reason = 'the element is not editable';
-    return { ok, x, y, tag: el.tagName.toLowerCase(), name: label, reason, connected: true, disabled, covered, editable };
+    return { ok, x, y, tag: el.tagName.toLowerCase(), name: label, reason, connected: true, disabled, covered, editable, box };
   })()`
   const raw = await evaluateJson(transport, sessionId, expression)
   if (typeof raw !== 'object' || raw === null) return { ok: false, reason: 'the page could not describe the element' }
@@ -135,7 +138,7 @@ async function resolvePoint(
   tabId: string,
   target: ElementTarget,
   options: { requireEditable?: boolean; timeoutMs?: number } = {},
-): Promise<{ x: number; y: number; description: string }> {
+): Promise<{ x: number; y: number; description: string; box?: BrowserActionBox }> {
   if (target.ref !== undefined) {
     const record = scope.tabs.refFor(tabId, target.ref)
     const probe = await probeUntilActionable(scope, tabId, record.selector, {
@@ -143,19 +146,39 @@ async function resolvePoint(
       requireEditable: options.requireEditable,
       timeoutMs: options.timeoutMs,
     })
-    return { x: probe.x!, y: probe.y!, description: `ref ${target.ref} (${describeProbe(probe)})` }
+    return { x: probe.x!, y: probe.y!, description: `ref ${target.ref} (${describeProbe(probe)})`, ...(probe.box === undefined ? {} : { box: probe.box }) }
   }
   if (target.selector !== undefined && target.selector !== '') {
     const probe = await probeUntilActionable(scope, tabId, target.selector, {
       requireEditable: options.requireEditable,
       timeoutMs: options.timeoutMs,
     })
-    return { x: probe.x!, y: probe.y!, description: `${target.selector} (${describeProbe(probe)})` }
+    return { x: probe.x!, y: probe.y!, description: `${target.selector} (${describeProbe(probe)})`, ...(probe.box === undefined ? {} : { box: probe.box }) }
   }
   if (target.x !== undefined && target.y !== undefined) {
     return { x: target.x, y: target.y, description: `viewport ${target.x},${target.y}` }
   }
   throw new Error('click needs one of: ref (from browser_snapshot), selector, or both x and y')
+}
+
+function actionFeedback(
+  scope: ActionScope,
+  tabId: string,
+  gesture: BrowserActionFeedback['gesture'],
+  geometry: { pointer?: BrowserActionPoint; target?: BrowserActionBox } = {},
+): BrowserActionFeedback {
+  const url = scope.tabs.list().find(tab => tab.id === tabId)?.url
+  return {
+    tabId,
+    gesture,
+    ...(url === undefined || url === '' ? {} : { url }),
+    ...(geometry.pointer === undefined ? {} : { pointer: geometry.pointer }),
+    ...(geometry.target === undefined ? {} : { target: geometry.target }),
+  }
+}
+
+function targetGeometry(point: { x: number; y: number; box?: BrowserActionBox }): { pointer: BrowserActionPoint; target?: BrowserActionBox } {
+  return { pointer: { x: point.x, y: point.y }, ...(point.box === undefined ? {} : { target: point.box }) }
 }
 
 async function clickAt(transport: CdpTransport, sessionId: string, x: number, y: number): Promise<void> {
@@ -173,16 +196,18 @@ export async function navigateTo(scope: ActionScope, tabId: string, url: string)
 
 export async function clickElement(scope: ActionScope, tabId: string, target: ElementTarget, timeoutMs?: number): Promise<ActionOutcome> {
   const point = await resolvePoint(scope, tabId, target, { timeoutMs })
+  const feedback = actionFeedback(scope, tabId, 'click', targetGeometry(point))
   await clickAt(scope.transport, scope.tabs.sessionOf(tabId), point.x, point.y)
   await scope.tabs.refreshFrame(tabId)
-  return { tabId, summary: `Clicked ${point.description}` }
+  return { tabId, summary: `Clicked ${point.description}`, feedback }
 }
 
 export async function hoverElement(scope: ActionScope, tabId: string, target: ElementTarget, timeoutMs?: number): Promise<ActionOutcome> {
   const point = await resolvePoint(scope, tabId, target, { timeoutMs })
+  const feedback = actionFeedback(scope, tabId, 'hover', targetGeometry(point))
   await scope.transport.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y, button: 'none', buttons: 0 }, scope.tabs.sessionOf(tabId))
   await scope.tabs.refreshFrame(tabId)
-  return { tabId, summary: `Hovered ${point.description}` }
+  return { tabId, summary: `Hovered ${point.description}`, feedback }
 }
 
 export async function typeText(
@@ -194,15 +219,17 @@ export async function typeText(
 ): Promise<ActionOutcome> {
   const sessionId = scope.tabs.sessionOf(tabId)
   let where = 'the focused element'
+  let feedback = actionFeedback(scope, tabId, 'type')
   if (target.ref !== undefined || (target.selector !== undefined && target.selector !== '')) {
     const point = await resolvePoint(scope, tabId, target, { requireEditable: true, timeoutMs })
+    feedback = actionFeedback(scope, tabId, 'type', targetGeometry(point))
     await clickAt(scope.transport, sessionId, point.x, point.y)
     where = point.description
   }
   await scope.transport.send('Input.insertText', { text }, sessionId)
   await scope.tabs.refreshFrame(tabId)
   const count = [...text].length
-  return { tabId, summary: `Typed ${count} character${count === 1 ? '' : 's'} into ${where}` }
+  return { tabId, summary: `Typed ${count} character${count === 1 ? '' : 's'} into ${where}`, feedback }
 }
 
 interface KeyDefinition {
@@ -242,6 +269,7 @@ export function keyDefinition(key: string): KeyDefinition {
 export async function pressKey(scope: ActionScope, tabId: string, key: string): Promise<ActionOutcome> {
   const definition = keyDefinition(key)
   const sessionId = scope.tabs.sessionOf(tabId)
+  const feedback = actionFeedback(scope, tabId, 'press')
   await scope.transport.send('Input.dispatchKeyEvent', {
     type: 'keyDown',
     key: definition.key,
@@ -267,7 +295,7 @@ export async function pressKey(scope: ActionScope, tabId: string, key: string): 
     nativeVirtualKeyCode: definition.windowsVirtualKeyCode,
   }, sessionId)
   await scope.tabs.refreshFrame(tabId)
-  return { tabId, summary: `Pressed ${key}` }
+  return { tabId, summary: `Pressed ${key}`, feedback }
 }
 
 export async function scrollBy(
@@ -282,6 +310,7 @@ export async function scrollBy(
   }
   const x = Math.round(delta.x ?? 640)
   const y = Math.round(delta.y ?? 400)
+  const feedback = actionFeedback(scope, tabId, 'scroll', { pointer: { x, y } })
   await scope.transport.send('Input.dispatchMouseEvent', {
     type: 'mouseWheel',
     x,
@@ -293,5 +322,5 @@ export async function scrollBy(
   const directions: string[] = []
   if (deltaY !== 0) directions.push(`${deltaY > 0 ? 'down' : 'up'} ${Math.abs(deltaY)} px`)
   if (deltaX !== 0) directions.push(`${deltaX > 0 ? 'right' : 'left'} ${Math.abs(deltaX)} px`)
-  return { tabId, summary: `Scrolled ${directions.join(' and ')}` }
+  return { tabId, summary: `Scrolled ${directions.join(' and ')}`, feedback }
 }

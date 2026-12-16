@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BrowserViewPanel } from '../../src/client/panel.tsx'
+import { ACTION_FEEDBACK_TTL_MS } from '../../src/client/action-overlay.ts'
 import { createLiveTitleStore } from '../../src/client/live-title.ts'
 import { en, zh } from '../../src/client/locales.ts'
 import { BROWSER_VIEW_API_VERSION } from '../../src/core/protocol.ts'
@@ -144,6 +145,203 @@ describe('browser view tab body', () => {
     expect(trace?.textContent).toContain('Clicked the submit button')
   })
 
+  it('user watches a click land on the streaming frame with a target box, ripple and virtual pointer at the host coordinates', () => {
+    // Given a mounted panel streaming a 1280x800 frame for tab-1
+    // When the host pushes a click trace with pointer 640,400 and target 320,160 sized 320x80
+    // Then the decorative overlay names the click gesture, the target occupies 25%,20%,25%,10%, the pointer aims at 50%,50% and a click ripple is drawn
+    const mounted = mountPanel()
+    actOn(() => {
+      sockets.latest().pushState(stateWithTab)
+      sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'AAAA' })
+      sockets.latest().pushAction({
+        tool: 'click',
+        summary: 'Clicked ref 2 (button "Pay")',
+        at: 100,
+        feedback: {
+          tabId: 'tab-1',
+          gesture: 'click',
+          url: stateWithTab.tabs[0].url,
+          pointer: { x: 640, y: 400 },
+          target: { x: 320, y: 160, width: 320, height: 80 },
+        },
+      })
+    })
+
+    const overlay = mounted.container.querySelector('[data-browser-view-feedback="click"]')
+    expect(overlay?.getAttribute('aria-hidden')).toBe('true')
+    const target = overlay?.querySelector('[data-browser-view-target]') as HTMLElement | null
+    expect(target?.style.left).toBe('25%')
+    expect(target?.style.top).toBe('20%')
+    expect(target?.style.width).toBe('25%')
+    expect(target?.style.height).toBe('10%')
+    const pointer = overlay?.querySelector('[data-browser-view-pointer]') as HTMLElement | null
+    expect(pointer?.style.getPropertyValue('--bv-pointer-to-x')).toBe('50%')
+    expect(pointer?.style.getPropertyValue('--bv-pointer-to-y')).toBe('50%')
+    expect(pointer?.style.getPropertyValue('--bv-pointer-from-x')).not.toBe('50%')
+    expect(overlay?.querySelectorAll('svg path')).toHaveLength(1)
+    expect(overlay?.querySelectorAll('span')).toHaveLength(4)
+  })
+
+  it('user presses a key and the frame lights without a pointer or target box', () => {
+    // Given a mounted panel streaming tab-1
+    // When the host pushes a keyboard-only press trace
+    // Then the frame overlay exists for the press gesture but draws no target, pointer or click ripple
+    const mounted = mountPanel()
+    actOn(() => {
+      sockets.latest().pushState(stateWithTab)
+      sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'AAAA' })
+      sockets.latest().pushAction({
+        tool: 'press',
+        summary: 'Pressed Enter',
+        at: 100,
+        feedback: { tabId: 'tab-1', gesture: 'press', url: stateWithTab.tabs[0].url },
+      })
+    })
+
+    const overlay = mounted.container.querySelector('[data-browser-view-feedback="press"]')
+    expect(overlay?.getAttribute('data-browser-view-feedback')).toBe('press')
+    expect(overlay?.querySelector('[data-browser-view-target]')).toBeNull()
+    expect(overlay?.querySelector('[data-browser-view-pointer]')).toBeNull()
+  })
+
+  it('user navigates after a click and stale pointer geometry is cleared before another page action', () => {
+    // Given a mounted panel showing a click overlay on tab-1
+    // When a trace for another tab arrives and then tab-1 reports its new URL
+    // Then the foreign trace is ignored and the navigation removes the old page's overlay
+    const mounted = mountPanel()
+    actOn(() => {
+      sockets.latest().pushState(stateWithTab)
+      sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'AAAA' })
+      sockets.latest().pushAction({
+        tool: 'click',
+        summary: 'Clicked link',
+        at: 100,
+        feedback: { tabId: 'tab-1', gesture: 'click', pointer: { x: 100, y: 100 } },
+      })
+    })
+    expect(mounted.container.querySelectorAll('[data-browser-view-feedback="click"]')).toHaveLength(1)
+
+    actOn(() => {
+      sockets.latest().pushAction({
+        tool: 'hover',
+        summary: 'Hovered elsewhere',
+        at: 101,
+        feedback: { tabId: 'tab-2', gesture: 'hover', pointer: { x: 10, y: 10 } },
+      })
+    })
+    expect(mounted.container.querySelectorAll('[data-browser-view-feedback="click"]')).toHaveLength(1)
+    expect(mounted.container.querySelector('[data-browser-view-feedback="hover"]')).toBeNull()
+
+    actOn(() => {
+      sockets.latest().pushState({
+        ...stateWithTab,
+        tabs: [{ ...stateWithTab.tabs[0], url: 'https://example.test/receipt' }],
+      })
+    })
+    expect(mounted.container.querySelector('[data-browser-view-feedback]')).toBeNull()
+
+    actOn(() => {
+      sockets.latest().pushAction({
+        tool: 'click',
+        summary: 'Clicked before navigation',
+        at: 102,
+        feedback: { tabId: 'tab-1', gesture: 'click', url: 'https://example.test/checkout', pointer: { x: 100, y: 100 } },
+      })
+    })
+    expect(mounted.container.querySelector('[data-browser-view-feedback]')).toBeNull()
+  })
+
+  it('user waits after an action and the overlay removes itself while the trace stays visible', () => {
+    // Given a mounted panel with fake timers and a click overlay
+    // When the feedback lifetime elapses
+    // Then the pointer overlay disappears and the action trace remains in the footer
+    vi.useFakeTimers()
+    try {
+      const mounted = mountPanel()
+      actOn(() => {
+        sockets.latest().pushState(stateWithTab)
+        sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'AAAA' })
+        sockets.latest().pushAction({
+          tool: 'click',
+          summary: 'Clicked once',
+          at: 100,
+          feedback: { tabId: 'tab-1', gesture: 'click', pointer: { x: 100, y: 100 } },
+        })
+      })
+      expect(mounted.container.querySelectorAll('[data-browser-view-feedback="click"]')).toHaveLength(1)
+
+      actOn(() => { vi.advanceTimersByTime(ACTION_FEEDBACK_TTL_MS - 1) })
+      expect(mounted.container.querySelectorAll('[data-browser-view-feedback="click"]')).toHaveLength(1)
+
+      actOn(() => { vi.advanceTimersByTime(1) })
+      expect(mounted.container.querySelector('[data-browser-view-feedback]')).toBeNull()
+      expect(mounted.container.querySelector('[data-dsh-part="trace"]')?.textContent).toContain('Clicked once')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user triggers a second action before the first lifetime ends and the old timer cannot clear the new feedback', () => {
+    // Given fake timers and a first click overlay
+    // When a second click replaces it 1500ms later
+    // Then the overlay survives the first deadline and clears at the second action's own deadline
+    vi.useFakeTimers()
+    try {
+      const mounted = mountPanel()
+      actOn(() => {
+        sockets.latest().pushState(stateWithTab)
+        sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'AAAA' })
+        sockets.latest().pushAction({
+          tool: 'click',
+          summary: 'Clicked first',
+          at: 100,
+          feedback: { tabId: 'tab-1', gesture: 'click', pointer: { x: 100, y: 100 } },
+        })
+      })
+      actOn(() => { vi.advanceTimersByTime(1500) })
+      actOn(() => {
+        sockets.latest().pushAction({
+          tool: 'click',
+          summary: 'Clicked second',
+          at: 101,
+          feedback: { tabId: 'tab-1', gesture: 'click', pointer: { x: 200, y: 100 } },
+        })
+      })
+      const pointer = (): HTMLElement | null => mounted.container.querySelector('[data-browser-view-pointer]')
+      expect(pointer()?.style.getPropertyValue('--bv-pointer-to-x')).toBe('15.625%')
+
+      actOn(() => { vi.advanceTimersByTime(700) })
+      expect(mounted.container.querySelectorAll('[data-browser-view-pointer]')).toHaveLength(1)
+
+      actOn(() => { vi.advanceTimersByTime(1500) })
+      expect(mounted.container.querySelector('[data-browser-view-feedback]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user loses the socket connection and the stale action overlay disappears at once', () => {
+    // Given a painted click overlay on the open socket
+    // When the client reports reconnecting
+    // Then the overlay is removed before any new frame arrives
+    const mounted = mountPanel()
+    actOn(() => {
+      sockets.latest().pushStatus('open')
+      sockets.latest().pushState(stateWithTab)
+      sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'AAAA' })
+      sockets.latest().pushAction({
+        tool: 'click',
+        summary: 'Clicked once',
+        at: 100,
+        feedback: { tabId: 'tab-1', gesture: 'click', pointer: { x: 100, y: 100 } },
+      })
+    })
+    expect(mounted.container.querySelectorAll('[data-browser-view-feedback="click"]')).toHaveLength(1)
+
+    actOn(() => { sockets.latest().pushStatus('reconnecting') })
+    expect(mounted.container.querySelector('[data-browser-view-feedback]')).toBeNull()
+  })
+
   it('user reads the current URL of the streaming tab in a read-only address field', () => {
     // Given a mounted body and one page opened by the agent
     // When the state push names that page
@@ -279,13 +477,21 @@ describe('browser view tab body', () => {
     actOn(() => {
       sockets.latest().pushState({ ...stateWithTab, mode: 'isolated' })
       sockets.latest().pushFrame({ tabId: 'tab-1', seq: 1, width: 1280, height: 800, data: 'OLD-FRAME' })
+      sockets.latest().pushAction({
+        tool: 'click',
+        summary: 'Clicked once',
+        at: 100,
+        feedback: { tabId: 'tab-1', gesture: 'click', pointer: { x: 100, y: 100 } },
+      })
     })
     expect(mounted.container.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,OLD-FRAME')
+    expect(mounted.container.querySelectorAll('[data-browser-view-feedback="click"]')).toHaveLength(1)
 
     actOn(() => {
       sockets.latest().pushState({ ...stateWithTab, mode: 'cdp', cdpEndpoint: 'http://127.0.0.1:9222' })
     })
     expect(mounted.container.querySelector('img')).toBeNull()
+    expect(mounted.container.querySelector('[data-browser-view-feedback]')).toBeNull()
 
     actOn(() => {
       sockets.latest().pushFrame({ tabId: 'tab-1', seq: 2, width: 1440, height: 900, data: 'NEW-FRAME' })

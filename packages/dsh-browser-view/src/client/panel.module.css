@@ -198,12 +198,246 @@
   background: var(--dsw-alias-bg-base);
 }
 
+.stage {
+  position: relative;
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin: auto;
+  overflow: hidden;
+  line-height: 0;
+  border-radius: 4px;
+  isolation: isolate;
+}
+
 .frame {
   display: block;
   max-width: 100%;
   height: auto;
-  margin: auto;
   object-fit: contain;
+}
+
+.stageActive::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 2px #6aa7ff,
+    inset 0 0 20px rgba(67, 142, 255, 0.42),
+    inset 0 0 2px 1px rgba(255, 255, 255, 0.72);
+  animation: bvFrameGlow 2200ms cubic-bezier(0.22, 0.8, 0.32, 1) both;
+}
+
+.actionOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.targetHighlight {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 2;
+  border: 2px solid #6aa7ff;
+  border-radius: 6px;
+  background: rgba(76, 139, 255, 0.12);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.86),
+    0 0 0 3px rgba(45, 117, 255, 0.28),
+    0 0 18px rgba(68, 139, 255, 0.62),
+    inset 0 0 14px rgba(88, 153, 255, 0.22);
+  transform-origin: center;
+  animation: bvTargetReveal 2100ms cubic-bezier(0.2, 0.75, 0.3, 1) both;
+}
+
+.virtualPointer {
+  position: absolute;
+  left: var(--bv-pointer-to-x);
+  top: var(--bv-pointer-to-y);
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  margin-top: -2.5px;
+  margin-left: -4px;
+  animation:
+    bvPointerTravel 380ms cubic-bezier(0.16, 0.84, 0.34, 1) both,
+    bvPointerLeave 2200ms linear both;
+  will-change: left, top, opacity;
+}
+
+.pointerArrow {
+  display: block;
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+  fill: #f8fbff;
+  stroke: #1b63f0;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  filter:
+    drop-shadow(0 1px 1px rgba(4, 16, 40, 0.55))
+    drop-shadow(0 0 5px rgba(67, 142, 255, 0.8));
+  transform-origin: 4px 3px;
+}
+
+.actionOverlay[data-browser-view-feedback='click'] .pointerArrow {
+  animation: bvPointerPress 620ms ease-out 360ms both;
+}
+
+.pointerPulse {
+  position: absolute;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  margin-left: -12px;
+  border: 2px solid rgba(106, 167, 255, 0.92);
+  border-radius: 50%;
+  box-shadow:
+    0 0 12px rgba(67, 142, 255, 0.72),
+    inset 0 0 8px rgba(67, 142, 255, 0.36);
+  opacity: 0.85;
+  animation: bvPointerPulse 900ms ease-out 340ms both;
+}
+
+.clickRipple {
+  position: absolute;
+  z-index: 3;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  margin-left: -9px;
+  border: 2px solid rgba(255, 255, 255, 0.96);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px rgba(48, 121, 255, 0.9),
+    0 0 16px rgba(69, 140, 255, 0.82);
+  opacity: 0.85;
+  animation: bvClickRipple 650ms ease-out 360ms both;
+}
+
+@keyframes bvFrameGlow {
+  0% {
+    opacity: 0;
+  }
+
+  10%,
+  76% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes bvTargetReveal {
+  0% {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+
+  12% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  82% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(0.992);
+  }
+}
+
+@keyframes bvPointerTravel {
+  from {
+    left: var(--bv-pointer-from-x);
+    top: var(--bv-pointer-from-y);
+  }
+
+  to {
+    left: var(--bv-pointer-to-x);
+    top: var(--bv-pointer-to-y);
+  }
+}
+
+@keyframes bvPointerLeave {
+  0%,
+  84% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes bvPointerPress {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  42% {
+    transform: scale(0.8) translateY(1px);
+  }
+
+  68% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes bvPointerPulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+
+  28% {
+    opacity: 0.9;
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+@keyframes bvClickRipple {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.3);
+  }
+
+  55% {
+    opacity: 0.72;
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(2.7);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stageActive::after,
+  .targetHighlight,
+  .virtualPointer,
+  .pointerArrow,
+  .actionOverlay[data-browser-view-feedback='click'] .pointerArrow,
+  .pointerPulse,
+  .clickRipple {
+    animation: none;
+  }
 }
 
 .empty,

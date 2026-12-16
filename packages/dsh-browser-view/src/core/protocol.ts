@@ -48,10 +48,33 @@ export interface BrowserPanelState {
   message?: string
 }
 
+export type BrowserActionGesture = 'click' | 'hover' | 'type' | 'scroll' | 'press'
+
+export interface BrowserActionPoint {
+  x: number
+  y: number
+}
+
+export interface BrowserActionBox extends BrowserActionPoint {
+  width: number
+  height: number
+}
+
+/** Ephemeral geometry for the panel overlay; never returned to the model. */
+export interface BrowserActionFeedback {
+  tabId: string
+  gesture: BrowserActionGesture
+  /** Page URL when the action was resolved, so a navigated frame hides stale geometry. */
+  url?: string
+  pointer?: BrowserActionPoint
+  target?: BrowserActionBox
+}
+
 export interface BrowserActionTrace {
   tool: string
   summary: string
   at: number
+  feedback?: BrowserActionFeedback
 }
 
 export type BrowserViewEvent =

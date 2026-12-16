@@ -345,6 +345,54 @@ describe('action traces', () => {
     })
   })
 
+  it('operator clicks a ref and the panel trace carries the pointer and target box that were actually used', async () => {
+    // Given an attached panel and a snapshot whose fake element resolves at viewport 12,34 inside a 4,24 box of 16x20
+    // When the agent clicks that ref
+    // Then the host outcome and its action trace carry the same gesture, page URL, pointer and target geometry without changing the tool summary
+    const browser = createFakeBrowser()
+    const { sink, events } = recordingSink()
+    browser.service.attach(sink)
+    await browser.service.snapshot('session-a')
+    const outcome = await browser.service.click('session-a', { ref: 0 })
+    const feedback = {
+      tabId: 'tab-1',
+      gesture: 'click',
+      url: 'https://a.test/',
+      pointer: { x: 12, y: 34 },
+      target: { x: 4, y: 24, width: 16, height: 20 },
+    }
+    expect(outcome.summary).toContain('Clicked ref 0')
+    expect(outcome.feedback).toEqual(feedback)
+    const traces = events.filter(event => event.kind === 'action')
+    expect(traces).toHaveLength(1)
+    expect(traces[0]).toMatchObject({ trace: { tool: 'click', feedback } })
+  })
+
+  it('operator scrolls, presses or clicks viewport coordinates and feedback keeps only the geometry that exists', async () => {
+    // Given an attached panel on one page
+    // When the agent scrolls at 100,200, presses Enter and clicks viewport 30,40
+    // Then scroll and click carry a pointer, press has neither pointer nor target, and only element clicks have a target box
+    const browser = createFakeBrowser()
+    const { sink, events } = recordingSink()
+    browser.service.attach(sink)
+
+    const scrolled = await browser.service.scroll('session-a', { deltaY: 400, x: 100, y: 200 })
+    expect(scrolled.feedback).toEqual({
+      tabId: 'tab-1', gesture: 'scroll', url: 'https://a.test/', pointer: { x: 100, y: 200 },
+    })
+
+    const pressed = await browser.service.press('session-a', 'Enter')
+    expect(pressed.feedback).toEqual({ tabId: 'tab-1', gesture: 'press', url: 'https://a.test/' })
+
+    const pointed = await browser.service.click('session-a', { x: 30, y: 40 })
+    expect(pointed.feedback).toEqual({
+      tabId: 'tab-1', gesture: 'click', url: 'https://a.test/', pointer: { x: 30, y: 40 },
+    })
+
+    const traces = events.filter(event => event.kind === 'action').map(event => event.trace)
+    expect(traces.map(trace => trace.feedback?.gesture)).toEqual(['scroll', 'press', 'click'])
+  })
+
   it('operator clicks and the panel receives a fresh frame so it cannot show the old state', async () => {
     // Given an attached panel
     // When a click by selector resolves

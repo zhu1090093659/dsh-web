@@ -51,7 +51,7 @@ export function createFakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser
   transport.responses.set('Runtime.evaluate', (params: Record<string, unknown>) => {
     const expression = String(params.expression ?? '')
     if (expression.includes('document.querySelector')) {
-      return { result: { value: { ok: true, x: 12, y: 34, tag: 'button', name: 'Go' } } }
+      return { result: { value: { ok: true, x: 12, y: 34, tag: 'button', name: 'Go', box: { x: 4, y: 24, width: 16, height: 20 } } } }
     }
     if (expression.includes('JSON.stringify({ url')) {
       return { result: { value: JSON.stringify({ url: 'https://a.test/', title: 'A' }) } }

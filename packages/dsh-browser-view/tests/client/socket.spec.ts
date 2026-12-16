@@ -239,6 +239,45 @@ describe('browser view event narrowing', () => {
     const error = parseBrowserViewEvent({ v: 1, kind: 'error', code: 'boom', message: 'nope' })
     expect(error).toEqual({ v: 1, kind: 'error', code: 'boom', message: 'nope' })
   })
+
+  it('user receives action feedback with pointer and target geometry and the client keeps every coordinate', () => {
+    // Given an action trace whose optional feedback names the tab, click gesture, page, pointer and target box
+    // When the client parses the wire payload
+    // Then the complete feedback survives unchanged for the overlay
+    const feedback = {
+      tabId: 'tab-1',
+      gesture: 'click',
+      url: 'https://example.test/checkout',
+      pointer: { x: 120, y: 80 },
+      target: { x: 100, y: 60, width: 40, height: 40 },
+    }
+    expect(parseBrowserViewEvent({
+      v: 1,
+      kind: 'action',
+      trace: { tool: 'click', summary: 'Clicked', at: 12, feedback },
+    })).toEqual({
+      v: 1,
+      kind: 'action',
+      trace: { tool: 'click', summary: 'Clicked', at: 12, feedback },
+    })
+  })
+
+  it('user receives malformed action feedback and the client ignores the geometry while keeping the text trace', () => {
+    // Given traces with an unknown gesture, a non-finite coordinate, a negative box and a non-string page URL
+    // When the client parses each payload
+    // Then each still yields the valid action trace with no feedback instead of drawing guessed geometry
+    const trace = { tool: 'click', summary: 'Clicked', at: 12 }
+    for (const feedback of [
+      { tabId: 'tab-1', gesture: 'teleport' },
+      { tabId: 'tab-1', gesture: 'click', pointer: { x: Number.NaN, y: 4 } },
+      { tabId: 'tab-1', gesture: 'click', target: { x: 1, y: 2, width: -3, height: 4 } },
+      { tabId: 'tab-1', gesture: 'click', url: 42 },
+    ]) {
+      expect(parseBrowserViewEvent({ v: 1, kind: 'action', trace: { ...trace, feedback } })).toEqual({
+        v: 1, kind: 'action', trace,
+      })
+    }
+  })
 })
 
 describe('browser view socket lifecycle', () => {

@@ -994,7 +994,7 @@ export class BrowserViewService implements BrowserViewBackend {
   }
 
   private trace(tool: string, outcome: ActionOutcome): ActionOutcome {
-    const trace: BrowserActionTrace = { tool, summary: outcome.summary, at: this.now() }
+    const trace: BrowserActionTrace = { tool, summary: outcome.summary, at: this.now(), ...(outcome.feedback === undefined ? {} : { feedback: outcome.feedback }) }
     this.broadcast({ v: 1, kind: 'action', trace })
     this.broadcast({ v: 1, kind: 'state', state: this.state() })
     return outcome

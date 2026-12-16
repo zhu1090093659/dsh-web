@@ -3,6 +3,9 @@ import {
   BROWSER_VIEW_SOCKET_PATH,
 } from '../core/protocol.ts'
 import type {
+  BrowserActionBox,
+  BrowserActionFeedback,
+  BrowserActionPoint,
   BrowserActionTrace,
   BrowserPanelState,
   BrowserTabView,
@@ -139,6 +142,53 @@ function readPanelState(value: unknown): BrowserPanelState | null {
   }
 }
 
+const ACTION_GESTURES: ReadonlySet<BrowserActionFeedback['gesture']> = new Set(['click', 'hover', 'type', 'scroll', 'press'])
+
+function readActionPoint(value: unknown): BrowserActionPoint | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.x !== 'number' || !Number.isFinite(candidate.x)) return null
+  if (typeof candidate.y !== 'number' || !Number.isFinite(candidate.y)) return null
+  return { x: candidate.x, y: candidate.y }
+}
+
+function readActionBox(value: unknown): BrowserActionBox | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.width !== 'number' || !Number.isFinite(candidate.width) || candidate.width < 0) return null
+  if (typeof candidate.height !== 'number' || !Number.isFinite(candidate.height) || candidate.height < 0) return null
+  const point = readActionPoint(candidate)
+  if (point === null) return null
+  return { ...point, width: candidate.width, height: candidate.height }
+}
+
+function readActionFeedback(value: unknown): BrowserActionFeedback | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Record<string, unknown>
+  if (typeof candidate.tabId !== 'string') return null
+  if (typeof candidate.gesture !== 'string' || !ACTION_GESTURES.has(candidate.gesture as BrowserActionFeedback['gesture'])) return null
+  if (candidate.url !== undefined && typeof candidate.url !== 'string') return null
+  let pointer: BrowserActionPoint | undefined
+  if (candidate.pointer !== undefined) {
+    const parsed = readActionPoint(candidate.pointer)
+    if (parsed === null) return null
+    pointer = parsed
+  }
+  let target: BrowserActionBox | undefined
+  if (candidate.target !== undefined) {
+    const parsed = readActionBox(candidate.target)
+    if (parsed === null) return null
+    target = parsed
+  }
+  return {
+    tabId: candidate.tabId,
+    gesture: candidate.gesture as BrowserActionFeedback['gesture'],
+    ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
+    ...(pointer === undefined ? {} : { pointer }),
+    ...(target === undefined ? {} : { target }),
+  }
+}
+
 /**
  * Drop unknown kinds and wrong field types instead of partially applying a
  * payload the panel cannot render.
@@ -183,10 +233,15 @@ export function parseBrowserViewEvent(value: unknown): BrowserViewEvent | null {
       if (typeof trace !== 'object' || trace === null) return null
       const row = trace as Record<string, unknown>
       if (typeof row.tool !== 'string' || typeof row.summary !== 'string' || typeof row.at !== 'number') return null
+      let feedback: BrowserActionFeedback | undefined
+      if (row.feedback !== undefined) {
+        // Presentation geometry is optional and must never hide a valid text trace.
+        feedback = readActionFeedback(row.feedback) ?? undefined
+      }
       return {
         v: BROWSER_VIEW_API_VERSION,
         kind: 'action',
-        trace: { tool: row.tool, summary: row.summary, at: row.at },
+        trace: { tool: row.tool, summary: row.summary, at: row.at, ...(feedback === undefined ? {} : { feedback }) },
       }
     }
     case 'error': {

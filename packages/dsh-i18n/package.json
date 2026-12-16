@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-i18n",
   "description": "DSH web GUI family dictionary pack: centrally carries the ru dictionaries for every family plugin namespace while DSH owns the Russian language and shell translations (missing keys fall back to English through the SDK chain).",
-  "version": "0.4.27",
+  "version": "0.4.28",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -22,7 +22,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.3.0-rc.2"
+      "dsh": ">=0.3.0-rc.3"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -40,11 +40,11 @@
     "typecheck": "tsgo --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.3.0-rc.2"
+    "@deepseek-ai/dsh": ">=0.3.0-rc.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
     "tsdown": "0.22.2",
     "typescript": "~5.7.2",
     "vite-tsconfig-paths": "^6.1.1",

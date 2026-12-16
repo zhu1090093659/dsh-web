@@ -376,7 +376,7 @@ dsh-web is engineered for seamless operation across diverse operating systems, c
 | Dimension | Supported Matrix & Specifications |
 | --- | --- |
 | Host Runtime | DeepSeek Harness CLI (`dsh web`), Official Desktop Client (DeepSeek Harness Desktop) |
-| DSH Versions | Minimum 0.3.0-rc.2 (dsh-web-all bundle mount verified) |
+| DSH Versions | Minimum 0.3.0-rc.3 (dsh-web-all bundle mount verified) |
 | Operating Systems | macOS (Apple Silicon M-series & Intel), Windows 10/11 (including WSL2), Linux (Ubuntu, Debian, Fedora, Arch, CentOS, etc.) |
 | Browsers & Devices | Desktop Chrome, Edge, Safari, Firefox; Mobile iOS Safari, Android Chrome, and modern mobile browsers |
 | Network Topologies | Localhost (127.0.0.1), Local Area Network (LAN), Secure WAN Tunnels (Cloudflare Tunnel, Tailscale, FRP, Nginx reverse proxies) |

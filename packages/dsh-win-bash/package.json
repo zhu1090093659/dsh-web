@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-win-bash",
   "description": "Pinned private bash for Windows x64 DSH sessions: one persistent bash process per session behind the win_bash tool, carrying a digested Git for Windows MinGit payload and no PATH fallback.",
-  "version": "0.4.27",
+  "version": "0.4.28",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -18,7 +18,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.3.0-rc.2"
+      "dsh": ">=0.3.0-rc.3"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -31,15 +31,15 @@
     "typecheck": "tsgo --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.3.0-rc.2"
+    "@deepseek-ai/dsh": ">=0.3.0-rc.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/dsh-agent": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-sandbox": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-subprocess": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2",
-    "@deepseek-ai/schemastery": "~3.20.0",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-agent": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-sandbox": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-subprocess": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.3",
+    "@deepseek-ai/schemastery": "~3.20.1",
     "@types/node": "^22.20.0",
     "tsdown": "0.22.2",
     "typescript": "~5.7.2",

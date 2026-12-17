@@ -464,7 +464,7 @@ export function RemoteComposer({
       setPopover('files')
       return
     }
-    if (popover === 'commands' || popover === 'files') {
+    if (popover !== 'none') {
       setPopover('none')
       setAtContext(null)
     }
@@ -544,6 +544,9 @@ export function RemoteComposer({
           const target = event.target as HTMLElement | null
           if (target !== null && target.closest('button, [role="menu"], [role="listbox"], textarea') === null) {
             event.preventDefault()
+            if (popover === 'permission' || popover === 'model') {
+              setPopover('none')
+            }
             textareaRef.current?.focus()
           }
         }}
@@ -553,7 +556,7 @@ export function RemoteComposer({
             <div className={css.composerPopup} role="listbox" data-ssh-composer-popup={popover}>
               {popover === 'commands' ? (
                 slashCommands.length === 0 ? (
-                  <div className={css.menuEmpty}>{tt('projects.composer.filesEmpty')}</div>
+                  <div className={css.menuEmpty}>{tt('projects.composer.commandsEmpty')}</div>
                 ) : (
                   slashCommands.map((cmd, idx) => (
                     <button
@@ -607,6 +610,12 @@ export function RemoteComposer({
             value={active.draftPrompt}
             placeholder={tt('projects.session.promptPlaceholder', { alias: active.alias, project: active.projectTitle })}
             disabled={locked}
+            onMouseDown={() => {
+              if (popover === 'permission' || popover === 'model') setPopover('none')
+            }}
+            onFocus={() => {
+              if (popover === 'permission' || popover === 'model') setPopover('none')
+            }}
             onChange={(e) => { handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length) }}
             onKeyDown={handleKeyDown}
           />

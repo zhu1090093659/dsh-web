@@ -289,16 +289,25 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
     footnotes: footnotesLabel,
   }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotesLabel])
 
+  const sessionKey = active === null
+    ? ''
+    : `${active.alias}\0${active.projectPath}\0${active.sessionId ?? 'draft'}`
   const lastSeq = active?.latestSeq
   const streamLen = active?.streamingTurn?.text.length ?? 0
+  const streamReasoningLen = active?.streamingTurn?.reasoning.length ?? 0
+  const streamToolCount = active?.streamingTurn?.tools.length ?? 0
   const itemCount = active?.items.length ?? 0
   const isRunning = active?.streamingTurn !== null || Boolean(active?.running)
+
+  useEffect(() => {
+    nearBottomRef.current = true
+  }, [sessionKey])
 
   useEffect(() => {
     const el = scrollRef.current
     if (el === null || !nearBottomRef.current) return
     el.scrollTop = el.scrollHeight
-  }, [lastSeq, streamLen, itemCount, isRunning])
+  }, [sessionKey, lastSeq, streamLen, streamReasoningLen, streamToolCount, itemCount, isRunning])
 
   if (active === null) {
     return (

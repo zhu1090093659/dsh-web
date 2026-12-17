@@ -521,6 +521,7 @@ try {
       let curModel = null;
       let inEfforts = false;
       let effortsIndent = -1;
+      let effortItemIndent = -1;
 
       const flushModel = () => {
         if (curModel && curModel.id && currentProvider) {
@@ -535,6 +536,7 @@ try {
         }
         curModel = null;
         inEfforts = false;
+        effortItemIndent = -1;
       };
 
       for (const rawLine of lines) {
@@ -560,7 +562,7 @@ try {
             const mEff = trimmed.match(/^reasoningEffort\s*:\s*(.+)$/);
             if (mProv) foundDefault.provider = unquoteYaml(mProv[1]);
             if (mMod) foundDefault.model = unquoteYaml(mMod[1]);
-            if (mEff) foundDefault.reasoningEffort = unquoteYaml(mEff[1]);
+            if (mEff) foundDefault.reasoningEffort = unquoteYaml(mEff[1]).toLowerCase();
             continue;
           }
         }
@@ -613,10 +615,17 @@ try {
           }
           if (inEfforts && indent <= effortsIndent) {
             inEfforts = false;
+            effortItemIndent = -1;
           }
           if (inEfforts && curModel) {
-            const em = trimmed.match(/^(?:-\s+)?([a-z0-9_-]+)(?:\s*:|$)/i);
-            if (em && !curModel.efforts.includes(em[1])) curModel.efforts.push(em[1]);
+            if (effortItemIndent < 0) effortItemIndent = indent;
+            if (indent === effortItemIndent) {
+              const em = trimmed.match(/^(?:-\s+)?([a-z0-9_-]+)(?:\s*:|$)/i);
+              if (em) {
+                const eff = em[1].toLowerCase();
+                if (!curModel.efforts.includes(eff)) curModel.efforts.push(eff);
+              }
+            }
             continue;
           }
           if (trimmed.startsWith('- id:')) {
@@ -633,11 +642,12 @@ try {
             } else if (trimmed === 'reasoningEfforts:') {
               inEfforts = true;
               effortsIndent = indent;
+              effortItemIndent = -1;
             } else if (trimmed.startsWith('reasoningEfforts:')) {
               const arrMatch = trimmed.match(/\[([^\]]+)\]/);
               if (arrMatch) {
                 for (const part of arrMatch[1].split(',')) {
-                  const v = unquoteYaml(part);
+                  const v = unquoteYaml(part).toLowerCase();
                   if (v && !curModel.efforts.includes(v)) curModel.efforts.push(v);
                 }
               }
@@ -921,22 +931,32 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       });
       if (!bt.text && !br && bTools.length === 0) continue;
       const u = data.usage && typeof data.usage === 'object' ? data.usage : null;
+      let msgInputTokens = undefined;
       if (u) {
-        const uIn = typeof u.uncachedInputTokens === 'number' ? u.uncachedInputTokens : (typeof u.inputTokens === 'number' ? u.inputTokens : 0);
-        const uOut = typeof u.outputTokens === 'number' ? u.outputTokens : 0;
         const uCr = typeof u.cacheReadTokens === 'number' ? u.cacheReadTokens : (typeof u.cachedInputTokens === 'number' ? u.cachedInputTokens : 0);
         const uCw = typeof u.cacheWriteTokens === 'number' ? u.cacheWriteTokens : 0;
+        const rawTotalIn = typeof u.inputTokens === 'number' ? u.inputTokens : (typeof u.prompt_tokens === 'number' ? u.prompt_tokens : undefined);
+        const uIn = typeof u.uncachedInputTokens === 'number'
+          ? u.uncachedInputTokens
+          : (rawTotalIn !== undefined ? Math.max(0, rawTotalIn - uCr - uCw) : 0);
+        const uOut = typeof u.outputTokens === 'number' ? u.outputTokens : (typeof u.completion_tokens === 'number' ? u.completion_tokens : 0);
         uncachedInputTokens += uIn;
         outputTokens += uOut;
         cacheReadTokens += uCr;
         cacheWriteTokens += uCw;
         currentTurnOutput += uOut;
-        const ctxCandidate = typeof u.inputTokens === 'number' ? u.inputTokens : (uIn + uCr + uCw);
-        if (ctxCandidate > 0) lastContextTokens = ctxCandidate;
+        const totalIn = rawTotalIn !== undefined ? rawTotalIn : (uIn + uCr + uCw);
+        if (totalIn > 0) {
+          lastContextTokens = totalIn;
+          msgInputTokens = totalIn;
+        }
       }
-      const usage = u && (typeof u.inputTokens === 'number' || typeof u.outputTokens === 'number') ? {
-        ...(typeof u.inputTokens === 'number' ? { inputTokens: u.inputTokens } : {}),
-        ...(typeof u.outputTokens === 'number' ? { outputTokens: u.outputTokens } : {}),
+      const msgOutputTokens = u && typeof u.outputTokens === 'number'
+        ? u.outputTokens
+        : (u && typeof u.completion_tokens === 'number' ? u.completion_tokens : undefined);
+      const usage = u && (msgInputTokens !== undefined || msgOutputTokens !== undefined || typeof u.reasoningTokens === 'number') ? {
+        ...(msgInputTokens !== undefined ? { inputTokens: msgInputTokens } : {}),
+        ...(msgOutputTokens !== undefined ? { outputTokens: msgOutputTokens } : {}),
         ...(typeof u.reasoningTokens === 'number' ? { reasoningTokens: u.reasoningTokens } : {}),
       } : undefined;
       const assistantItem = {
@@ -1184,6 +1204,7 @@ export interface RemoteProjectFilesInput {
 export interface RemoteProjectFilesOutput {
   ok: boolean
   files?: RemoteProjectFileMatch[]
+  truncated?: boolean
   error?: string
 }
 
@@ -1216,8 +1237,8 @@ try {
   const input = __INPUT__;
   const root = expandHome(input.cwd);
   const q = (input.query || '').trim().toLowerCase();
-  const limit = Math.max(1, Math.min(80, Number(input.limit || 40)));
-  const maxVisit = 1600;
+  const limit = Math.max(1, Math.min(1600, Number(input.limit || 40)));
+  const maxVisit = q ? 6000 : 1600;
   const maxDepth = 5;
   const matches = [];
   const queue = [{ dir: root, rel: '', depth: 0 }];
@@ -1254,7 +1275,7 @@ try {
   }
 
   matches.sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path));
-  emit({ ok: true, files: matches.slice(0, limit).map(m => ({ path: m.path, kind: m.kind })) });
+  emit({ ok: true, files: matches.slice(0, limit).map(m => ({ path: m.path, kind: m.kind })), truncated: visited >= maxVisit || matches.length > limit });
 } catch (err) {
   emit({ ok: false, error: err && err.message ? err.message : String(err) });
 }

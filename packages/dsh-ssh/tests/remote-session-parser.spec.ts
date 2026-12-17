@@ -323,6 +323,28 @@ describe('remote session parser and wire framing', () => {
       lastOutputTokens: 360,
       lastDurationMs: 4000,
     })
+    const assistantMsg = parsed.items.find(i => i.kind === 'assistant')
+    expect(assistantMsg?.usage?.inputTokens).toBe(10100)
+    expect(assistantMsg?.usage?.outputTokens).toBe(360)
+
+    // And legacy { inputTokens, cachedInputTokens } subtracts cached reads instead of double-counting
+    const legacyParsed = parseSessionJsonl([
+      JSON.stringify({ type: 'session', version: 4, id: 'sess-legacy-usage', createdAt: 1797000000000, cwd: '/srv/app' }),
+      JSON.stringify({
+        type: 'assistant/message',
+        seq: 1,
+        time: 1797000001000,
+        data: {
+          turn: 1,
+          usage: { inputTokens: 10000, cachedInputTokens: 9500, outputTokens: 300 },
+          message: { role: 'assistant', content: 'Cached reply' },
+        },
+      }),
+    ].join('\n'))
+    expect(legacyParsed.stats?.uncachedInputTokens).toBe(500)
+    expect(legacyParsed.stats?.cacheReadTokens).toBe(9500)
+    expect(legacyParsed.stats?.contextTokens).toBe(10000)
+    expect(legacyParsed.items[0]?.usage?.inputTokens).toBe(10000)
   })
 
   it('operator overriding model, provider, and reasoning effort on a remote turn passes an ephemeral --patch YAML and cleans it up', () => {

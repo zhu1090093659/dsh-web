@@ -586,14 +586,24 @@ it('operator watching an untitled active session receives tool-result backfills 
         '          - id: deepseek-pro',
         '            name: DeepSeek Pro',
         '            contextWindow: 262144',
+        '            reasoningEfforts:',
+        '              low:',
+        '                budgetTokens: 1024',
+        '              High:',
+        '                budgetTokens: 4096',
       ].join('\n') + '\n',
       'utf8',
     )
     mkdirSync(join(projectDir, 'src', 'utils'), { recursive: true })
+    mkdirSync(join(projectDir, 'packages', 'core', 'src'), { recursive: true })
     mkdirSync(join(projectDir, 'node_modules', 'pkg'), { recursive: true })
     mkdirSync(join(projectDir, '.git'), { recursive: true })
+    for (let i = 0; i < 95; i += 1) {
+      writeFileSync(join(projectDir, `root_${String(i).padStart(2, '0')}.txt`), 'x\n', 'utf8')
+    }
     writeFileSync(join(projectDir, 'src', 'app.ts'), 'export const app = 1\n', 'utf8')
     writeFileSync(join(projectDir, 'src', 'utils', 'format.ts'), 'export const fmt = 1\n', 'utf8')
+    writeFileSync(join(projectDir, 'packages', 'core', 'src', 'needle_target.ts'), 'export const target = 1\n', 'utf8')
     writeFileSync(join(projectDir, 'README.md'), '# Demo\n', 'utf8')
     writeFileSync(join(projectDir, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n', 'utf8')
     writeFileSync(join(projectDir, '.git', 'config'), '[core]\n', 'utf8')
@@ -613,6 +623,7 @@ it('operator watching an untitled active session receives tool-result backfills 
     const callsAfterSync = execCalls
     const files1 = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: 'app', limit: 20 })
     const files2 = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: 'app', limit: 20 })
+    const deepNeedle = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: 'needle_target', limit: 20 })
     const allFiles = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: '', limit: 20 })
 
     // Then non-secret model catalog & defaultModel are discovered, secrets never appear, and ignored dirs stay hidden
@@ -622,11 +633,14 @@ it('operator watching an untitled active session receives tool-result backfills 
       reasoningEffort: 'max',
     })
     expect(snap.models?.some(m => m.id === 'deepseek-flash' && m.contextWindow === 131072 && m.reasoningEfforts?.includes('max'))).toBe(true)
-    expect(snap.models?.some(m => m.id === 'deepseek-pro' && m.contextWindow === 262144)).toBe(true)
+    const proModel = snap.models?.find(m => m.id === 'deepseek-pro')
+    expect(proModel?.contextWindow).toBe(262144)
+    expect(proModel?.reasoningEfforts).toEqual(['low', 'high'])
     const serialized = JSON.stringify(snap)
     expect(serialized).not.toContain('sk-super-secret-value-do-not-leak')
     expect(serialized).not.toContain('ghp_secret_token_never_expose')
     expect(files1.some(f => f.path === 'src/app.ts' && f.kind === 'file')).toBe(true)
+    expect(deepNeedle.some(f => f.path === 'packages/core/src/needle_target.ts' && f.kind === 'file')).toBe(true)
     expect(files2).toEqual(files1)
     expect(execCalls).toBe(callsAfterSync + 1)
     expect(allFiles.some(f => f.path.includes('node_modules') || f.path.includes('.git'))).toBe(false)

@@ -156,7 +156,12 @@ function extractTextParts(content: unknown): {
 function extractUsage(raw: unknown): RemoteSessionTokenUsage | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const rec = raw as Record<string, unknown>
-  const inputTokens = readNumber(rec.inputTokens ?? rec.prompt_tokens)
+  const rawTotalIn = readNumber(rec.inputTokens ?? rec.prompt_tokens)
+  const uIn = readNumber(rec.uncachedInputTokens) ?? 0
+  const uCr = readNumber(rec.cacheReadTokens ?? rec.cachedInputTokens) ?? 0
+  const uCw = readNumber(rec.cacheWriteTokens) ?? 0
+  const derivedIn = uIn + uCr + uCw
+  const inputTokens = rawTotalIn ?? (derivedIn > 0 ? derivedIn : undefined)
   const outputTokens = readNumber(rec.outputTokens ?? rec.completion_tokens)
   const reasoningTokens = readNumber(rec.reasoningTokens)
   if (inputTokens === undefined && outputTokens === undefined && reasoningTokens === undefined) {
@@ -323,16 +328,18 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         ? data.usage as Record<string, unknown>
         : undefined
       if (rawUsage !== undefined) {
-        const uIn = readNumber(rawUsage.uncachedInputTokens) ?? readNumber(rawUsage.inputTokens) ?? 0
-        const uOut = readNumber(rawUsage.outputTokens) ?? 0
         const uCacheRead = readNumber(rawUsage.cacheReadTokens) ?? readNumber(rawUsage.cachedInputTokens) ?? 0
         const uCacheWrite = readNumber(rawUsage.cacheWriteTokens) ?? 0
+        const rawTotalIn = readNumber(rawUsage.inputTokens) ?? readNumber(rawUsage.prompt_tokens)
+        const uIn = readNumber(rawUsage.uncachedInputTokens)
+          ?? (rawTotalIn !== undefined ? Math.max(0, rawTotalIn - uCacheRead - uCacheWrite) : 0)
+        const uOut = readNumber(rawUsage.outputTokens) ?? readNumber(rawUsage.completion_tokens) ?? 0
         uncachedInputTokens += uIn
         outputTokens += uOut
         cacheReadTokens += uCacheRead
         cacheWriteTokens += uCacheWrite
         currentTurnOutputTokens += uOut
-        const ctxCandidate = readNumber(rawUsage.inputTokens) ?? (uIn + uCacheRead + uCacheWrite)
+        const ctxCandidate = rawTotalIn ?? (uIn + uCacheRead + uCacheWrite)
         if (ctxCandidate > 0) lastContextTokens = ctxCandidate
       }
       const msgModel = readString(msg.model) ?? model

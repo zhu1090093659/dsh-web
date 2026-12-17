@@ -829,7 +829,27 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     await act(async () => { addBtn.click() })
     const cmdPopupText = host.querySelector('[data-ssh-composer-popup="commands"]')?.textContent ?? ''
 
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    const setTextareaValue = (val: string): void => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, val)
+      textarea.setSelectionRange(val.length, val.length)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+
+    // Verify unmatched slash command displays dedicated commandsEmpty copy (not filesEmpty)
+    await act(async () => { setTextareaValue('/zzznoexist') })
+    const noCmdText = host.querySelector('[data-ssh-composer-popup="commands"]')?.textContent ?? ''
+    await act(async () => { setTextareaValue('') })
+
+    // Verify permission popover dismisses when clicking the textarea, then re-open and pick workspace-write
     const permBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-permission]')!
+    await act(async () => { permBtn.click() })
+    const permMenuRoleBeforeBlur = host.querySelector('[data-ssh-permission-menu]')?.getAttribute('role')
+    await act(async () => {
+      textarea.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    })
+    const permMenuRoleAfterBlur = host.querySelector('[data-ssh-permission-menu]')?.getAttribute('role') ?? null
     await act(async () => { permBtn.click() })
     const permMenu = host.querySelector('[data-ssh-permission-menu]')!
     const permItems = [...permMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
@@ -846,18 +866,14 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       .find(b => b.textContent === 'High')!
     await act(async () => { effortBtn.click() })
 
-    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-      setter.call(textarea, 'inspect @app')
-      textarea.setSelectionRange(12, 12)
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const fileOption = await vi.waitFor(() => {
-      const el = host.querySelector<HTMLButtonElement>('[data-ssh-composer-popup="files"] button[role="option"]')
-      if (el === null) throw new Error('waiting for @ file autocomplete options')
-      return el
-    })
+    vi.useFakeTimers()
+    try {
+      await act(async () => { setTextareaValue('inspect @app') })
+      await act(async () => { await vi.advanceTimersByTimeAsync(120) })
+    } finally {
+      vi.useRealTimers()
+    }
+    const fileOption = host.querySelector<HTMLButtonElement>('[data-ssh-composer-popup="files"] button[role="option"]')!
     await act(async () => { fileOption.click() })
 
     const sendBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-send]')!
@@ -872,6 +888,9 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(dockEl.textContent).toContain('22%')
     expect(cmdPopupText).toContain('/new')
     expect(cmdPopupText).toContain('/terminal')
+    expect(noCmdText === '未找到匹配的指令' || noCmdText === 'No matching commands').toBe(true)
+    expect(permMenuRoleBeforeBlur).toBe('menu')
+    expect(permMenuRoleAfterBlur).toBeNull()
     expect(modelBtn.textContent).toContain('Gemini 4 Neon · AnyRouter')
     expect(modelBtn.textContent).toContain('High')
     expect(sentTurn?.type === 'send' && sentTurn.prompt).toBe('inspect @src/app.ts')

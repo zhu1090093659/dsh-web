@@ -1415,6 +1415,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
+const cp = require('node:child_process');
 
 function emit(obj) {
   process.stdout.write('DSH_SSH_RP_V1:raw:' + JSON.stringify(obj) + '\n');
@@ -1443,17 +1444,37 @@ function detectRasterMime(buf) {
   return null;
 }
 
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function tryDecompressZstd(rawBuf) {
+  if (typeof zlib.zstdDecompressSync === 'function') {
+    return zlib.zstdDecompressSync(rawBuf);
+  }
+  const r = cp.spawnSync('zstd', ['-dc'], { input: rawBuf, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status === 0 && Buffer.isBuffer(r.stdout)) return r.stdout;
+  throw new Error('zstd decompression unavailable');
+}
+
 function findSessionFile(sessionsDir, sessionId) {
+  let rootReal;
+  try { rootReal = fs.realpathSync(sessionsDir); } catch { return null; }
   let wsDirs;
-  try { wsDirs = fs.readdirSync(sessionsDir, { withFileTypes: true }); } catch { return null; }
+  try { wsDirs = fs.readdirSync(rootReal, { withFileTypes: true }); } catch { return null; }
   for (const ws of wsDirs) {
     if (!ws.isDirectory()) continue;
-    const base = path.join(sessionsDir, ws.name, sessionId);
+    const base = path.join(rootReal, ws.name, sessionId);
     for (const name of ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.jsonl']) {
       const candidate = path.join(base, name);
       try {
-        const st = fs.statSync(candidate);
-        if (st.isFile()) return { filePath: candidate, compressed: name.endsWith('.zstd') };
+        const realCand = fs.realpathSync(candidate);
+        if (!isInside(rootReal, realCand)) continue;
+        const st = fs.statSync(realCand);
+        if (st.isFile() && st.size <= 64 * 1024 * 1024) {
+          return { filePath: realCand, compressed: name.endsWith('.zstd') };
+        }
       } catch {}
     }
   }
@@ -1489,7 +1510,7 @@ function readBufferFile(filePath, maxBytes) {
 
 try {
   const input = __INPUT__;
-  const dshHome = expandHome(input.dshHome || '~/.dsh');
+  const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || '~/.dsh');
   const maxBytes = Math.max(64 * 1024, Math.min(12 * 1024 * 1024, Number(input.maxBytes || 12 * 1024 * 1024)));
 
   if (input.source === 'attachment') {
@@ -1522,7 +1543,7 @@ try {
       emit({ ok: false, status: 404, error: 'session not found' });
     } else {
       const rawBuf = fs.readFileSync(found.filePath);
-      const text = (found.compressed ? zlib.zstdDecompressSync(rawBuf) : rawBuf).toString('utf8');
+      const text = (found.compressed ? tryDecompressZstd(rawBuf) : rawBuf).toString('utf8');
       const targetSeq = Number(input.seq);
       const targetIdx = Number(input.partIndex);
       let b64 = null;
@@ -1545,7 +1566,7 @@ try {
           || (srcObj && typeof srcObj.data === 'string' && srcObj.data)
           || (iuObj && typeof iuObj.url === 'string' ? iuObj.url : (typeof part.image_url === 'string' ? part.image_url : (typeof part.url === 'string' ? part.url : null)));
         if (typeof rawData === 'string' && rawData) {
-          const comma = rawData.startsWith('data:') ? rawData.indexOf(',') : -1;
+          const comma = /^data:/i.test(rawData) ? rawData.indexOf(',') : -1;
           b64 = comma >= 0 ? rawData.slice(comma + 1) : rawData;
         }
         break;

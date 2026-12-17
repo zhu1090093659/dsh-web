@@ -201,6 +201,7 @@ export class RemoteProjectsManager {
   private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
   private imageLruBytes = 0
   private readonly inFlightImage = new Map<string, Promise<RemoteImagePayload>>()
+  private readonly imageAliasEpoch = new Map<string, number>()
   private disposed = false
 
   constructor(engine: SshEngine, options: RemoteProjectsManagerOptions = {}) {
@@ -286,6 +287,7 @@ export class RemoteProjectsManager {
     for (const key of [...this.projectFilesCache.keys()]) {
       if (key.startsWith(`${alias}\0`)) this.projectFilesCache.delete(key)
     }
+    this.imageAliasEpoch.set(alias, (this.imageAliasEpoch.get(alias) ?? 0) + 1)
     for (const [key, entry] of this.imageLru) {
       if (key.startsWith(`${alias}\0`)) {
         this.imageLruBytes -= entry.payload.data.byteLength
@@ -981,6 +983,7 @@ export class RemoteProjectsManager {
     const existing = this.inFlightImage.get(cacheKey)
     if (existing !== undefined) return existing
 
+    const startEpoch = this.imageAliasEpoch.get(alias) ?? 0
     const task = (async (): Promise<RemoteImagePayload> => {
       const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
         stdin,
@@ -1004,7 +1007,9 @@ export class RemoteProjectsManager {
         throw new RemoteImageError(415, 'unsupported non-raster image content')
       }
       const payload: RemoteImagePayload = { mediaType: verifiedMime, data, immutable }
-      this.storeImageLru(cacheKey, payload)
+      if (!this.disposed && (this.imageAliasEpoch.get(alias) ?? 0) === startEpoch) {
+        this.storeImageLru(cacheKey, payload)
+      }
       return payload
     })()
 

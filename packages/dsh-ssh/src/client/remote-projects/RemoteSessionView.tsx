@@ -343,10 +343,16 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
       if (trimmed === '' || trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
         return undefined
       }
-      if (!/\.(?:png|jpe?g|webp|gif)$/i.test(trimmed)) return undefined
+      let decoded = trimmed
+      try {
+        decoded = decodeURIComponent(trimmed)
+      } catch {
+        decoded = trimmed
+      }
+      if (!/\.(?:png|jpe?g|webp|gif)$/i.test(decoded)) return undefined
       return buildRemoteImageUrl({
         alias: activeAlias,
-        image: { source: 'path', path: trimmed },
+        image: { source: 'path', path: decoded },
         cwd: activeCwd,
       })
     },
@@ -507,7 +513,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
 
           {active.items.map(item => (
             <SessionItemCard
-              key={item.seq}
+              key={`${sessionKey}:${item.seq}`}
               alias={active.alias}
               sessionId={active.sessionId}
               cwd={active.cwd || active.projectPath}

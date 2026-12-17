@@ -229,6 +229,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             'cache-control': payload.immutable ? 'private, max-age=3600, immutable' : 'private, max-age=60',
             'x-content-type-options': 'nosniff',
             'content-security-policy': "default-src 'none'; sandbox",
+            'referrer-policy': 'no-referrer',
           })
           res.end(payload.data)
         } catch (error) {

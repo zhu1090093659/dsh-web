@@ -135,6 +135,7 @@ function RemoteImageItem({
           alt={label}
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
           className={status === 'loading' ? css.imageElPending : css.imageEl}
           style={fit !== undefined ? { objectPosition: fit.objectPosition } : undefined}
           onLoad={(event) => {
@@ -194,7 +195,7 @@ export function RemoteImageGallery({
     >
       {images.map((image, idx) => (
         <RemoteImageItem
-          key={`${image.source}:${image.attachmentId ?? image.path ?? image.url ?? `${image.seq ?? ''}-${image.partIndex ?? idx}`}-${idx}`}
+          key={`${alias}:${sessionId ?? ''}:${image.source}:${image.attachmentId ?? image.path ?? image.url ?? `${image.seq ?? ''}-${image.partIndex ?? idx}`}-${idx}`}
           alias={alias}
           sessionId={sessionId}
           cwd={cwd}

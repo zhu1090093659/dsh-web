@@ -252,7 +252,7 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
     const text = catalogText((await preStep(harness, agent)).messages)
-    expect(text).toContain('presents these tools through `run_code`')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
     expect(text).toContain('- `bash({ command: string, timeoutMs?: number })`')
   })
 
@@ -261,8 +261,8 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
     const text = catalogText((await preStep(harness, agent)).messages)
-    expect(text).toContain('presents these tools through `run_code`')
-    expect(text).toContain('Compose one program per intent instead of one tool call per step')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
+    expect(text).toContain('Batch independent reads in one program')
     expect(text).toContain('only tool that can be called directly')
     expect(text).toContain('- `bash({ command: string, timeoutMs?: number })`')
     expect(text).not.toContain('- `run_code(')
@@ -286,7 +286,7 @@ describe('liangshen-tool-catalog', () => {
     const harness = register({ presentation: 'both' })
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
-    expect(catalogText((await preStep(harness, agent)).messages)).toContain('presents these tools through `run_code`')
+    expect(catalogText((await preStep(harness, agent)).messages)).toContain('`run_code` is the only tool that can be called directly')
     expect(harness.warnings.filter(w => w.includes("the 'both' presentation was removed in 0.2.1; mapping 'both' -> 'ptc'"))).toHaveLength(1)
   })
 
@@ -294,7 +294,7 @@ describe('liangshen-tool-catalog', () => {
     const ptc = register({ ptcPresentation: true })
     const ptcAgent = agentOf([], undefined, ptc)
     await assemble(ptc, ptcAgent)
-    expect(catalogText((await preStep(ptc, ptcAgent)).messages)).toContain('presents these tools through `run_code`')
+    expect(catalogText((await preStep(ptc, ptcAgent)).messages)).toContain('`run_code` is the only tool that can be called directly')
     expect(ptc.warnings.filter(w => w.includes('ptcPresentation key is deprecated'))).toHaveLength(1)
 
     const native = register({ ptcPresentation: false })
@@ -618,7 +618,7 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf([], undefined, harness)
     await assemble(harness, agent)
     const text = catalogText((await preStep(harness, agent)).messages)
-    expect(text).toContain('presents these tools through `run_code`')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
     expect(text).toContain('- `bash')
   })
 
@@ -633,7 +633,7 @@ describe('liangshen-tool-catalog', () => {
     const text = catalogText((await preStep(harness, agent)).messages)
     expect(text).not.toContain('No tools are currently available in this session.')
     expect(text).toContain('- `bash')
-    expect(text).toContain('presents these tools through `run_code`')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
   })
 
   test('reads the surface fresh on every assembly instead of keeping a stale catalog', async () => {
@@ -792,8 +792,7 @@ describe('liangshen-tool-catalog', () => {
     expect(list).toContain('This is the complete current list and replaces any earlier available-tools list in this session.')
     expect(list).not.toContain('run_code')
     expect(renderCatalogText([], 'native')).toContain('No tools are currently available in this session.')
-    expect(renderCatalogText([], 'ptc')).toContain('presents these tools through `run_code`')
-    expect(renderCatalogText([], 'ptc')).toContain('Compose one program per intent')
+    expect(renderCatalogText([], 'ptc')).toContain('Root programs run serially')
     expect(renderCatalogText([], 'native')).not.toContain('Promise.all')
     const entries = catalogEntries([{ name: 'run_code', signature: '()', description: 'Run a program.' }], 200)
     expect(entries).toEqual([])
@@ -808,18 +807,19 @@ describe('liangshen-tool-catalog', () => {
     expect(paged).toContain('This is the current on-wire list')
   })
 
-  test('operator reads the ptc program contract as the run_code usage note', () => {
-    // Given the collapsed wire, When the contract renders, Then it teaches the
-    // Given the collapsed wire, When the contract renders, Then it teaches the
-    // Given the collapsed wire, When the contract renders, Then it teaches the
-    const text = renderCatalogText([], 'ptc')
-    expect(text).toContain('The session presents these tools through `run_code`')
-    expect(text).toContain('Compose one program per intent instead of one tool call per step')
-    expect(text).toContain('`await tools.<name>({ ... })`')
-    expect(text).toContain('`Promise.all`')
-    expect(text).toContain('`ToolCallError`')
-    expect(text).toContain('`run_code` is the only tool that can be called directly once it is on the wire')
-    expect(text).toContain('the page is a page on the whole surface, not only on the wire')
+  test('operator sees batching and partial result guidance for the active presentation', () => {
+    // Given the same tools, when presentation changes, then only the PTC guide uses the program SDK.
+    const entries = catalogEntries([{ name: 'read', description: 'Read one file.' }], 200)
+    const native = renderCatalogText(entries, 'native')
+    const ptc = renderCatalogText(entries, 'ptc')
+    expect(native).toContain('independent read-only calls together in the same turn')
+    expect(native).not.toMatch(/run_code|Promise\.all|await tools\./)
+    expect(ptc).toContain('`run_code` is the only tool that can be called directly')
+    expect(ptc).toContain('`await tools.<name>({ ... })`')
+    expect(ptc).toContain('`Promise.all`')
+    expect(ptc).toContain('`Promise.allSettled`')
+    expect(ptc).toContain('`inspect(...)`')
+    expect(ptc).not.toMatch(/console\.log|top-level .*return/)
   })
 
   test('operator sees the ptc contract statement stay byte-stable', () => {
@@ -829,7 +829,7 @@ describe('liangshen-tool-catalog', () => {
     const first = renderCatalogText([], 'ptc')
     expect(renderCatalogText([], 'ptc')).toBe(first)
     expect(first).toContain('only tool that can be called directly')
-    expect(first).toContain('Compose one program per intent')
+    expect(first).toContain('Root programs run serially')
   })
 
   test('operator sees the two shell curated lines stay silent about run_code', () => {
@@ -860,6 +860,9 @@ describe('liangshen-tool-catalog', () => {
 
     expect(native).not.toContain('unreachable from inside a program too')
     expect(ptc).not.toContain('This presentation carries no program transport')
+    expect(native).toContain('`tool_activate({ namespace: "github" })`')
+    expect(ptc).toContain('`await tools.tool_activate({ namespace: "github" })`')
+    expect(ptc).toContain('available on the next request')
 
     expect(renderCatalogText([], 'native')).not.toContain('This presentation carries no program transport')
     expect(renderCatalogText([], 'ptc')).not.toContain('unreachable from inside a program')
@@ -1007,7 +1010,7 @@ describe('liangshen-tool-catalog', () => {
     const agent = agentOf()
     await assemble(harness, agent)
     const text = catalogText((await preStep(harness, agent)).messages)
-    expect(text).toContain('presents these tools through `run_code`')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
     expect(text).toContain('- `bash')
     expect(text).not.toContain('interface ToolArgsMap')
     expect(text).not.toContain('interface ToolOutputMap')

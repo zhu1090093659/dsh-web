@@ -20,6 +20,45 @@ describe('parseFrontmatter', () => {
     expect(fm.userInvocable).toBe(false)
   })
 
+  it('user gets the full plain description and usage guidance across indented lines', () => {
+    // Given text starting both below a key and on the same line as a key
+    const source = [
+      '---',
+      'description: # summary',
+      '  React composition patterns',
+      '  that scale.',
+      'whenToUse: Refactoring',
+      '  reusable components.',
+      'disable-model-invocation: true',
+      'input:',
+      '  hint: Component name',
+      '---',
+    ].join('\r\n')
+
+    // When the skill metadata is read
+    const fm = parseFrontmatter(source)
+
+    // Then each scalar stops at the next top-level field
+    expect(fm).toEqual({
+      description: 'React composition patterns that scale.',
+      whenToUse: 'Refactoring reusable components.',
+      disableModelInvocation: true,
+      hint: 'Component name',
+    })
+  })
+
+  it.each(['  \n  # no text', '  en: text', '  - text'])('user gets no description from a non-scalar value %s', (value) => {
+    // Given a comment, mapping or list before another field
+    const source = ['---', 'description:', value, 'whenToUse: edit', '---'].join('\n')
+
+    // When the skill metadata is read
+    const fm = parseFrontmatter(source)
+
+    // Then the required description is still missing
+    expect(fm.description).toBeUndefined()
+    expect(fm.whenToUse).toBe('edit')
+  })
+
   it('folds block scalars (| and >) into single lines', () => {
     const fm = parseFrontmatter([
       '---',

@@ -191,7 +191,7 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
 
     // Then the routes, their terminal upgrade and the tools are registered, and the prompt stays clean
     expect(host.recorded.routes.length).toBeGreaterThan(0)
-    expect(host.recorded.upgrades).toBe(1)
+    expect(host.recorded.upgrades).toBe(2)
     expect(host.recorded.tools).toEqual([
       'ssh_list', 'ssh_exec', 'ssh_upload', 'ssh_download', 'ssh_tunnel', 'ssh_cluster',
     ])

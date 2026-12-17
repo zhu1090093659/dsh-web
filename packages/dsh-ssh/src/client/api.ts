@@ -17,6 +17,15 @@ import {
   type TerminalServerFrame,
   type TestResult,
   type TransferProgress,
+  type RemoteDeviceConfig,
+  type RemoteDeviceConfigPatch,
+  type RemoteDeviceSnapshot,
+  type RemoteProjectFileMatch,
+  type RemoteProjectsClientFrame,
+  type RemoteProjectsConfig,
+  type RemoteProjectsServerFrame,
+  type RemoteSessionImage,
+  type RemoteSessionPage,
   type TransferStreamLine,
   type TunnelInfo,
 } from '../protocol.ts'
@@ -96,22 +105,75 @@ interface PageLocation {
  * network page never uses a published base, so paired remote traffic stays on
  * its gated origin.
  */
-export function terminalSocketUrl(
+function buildSocketUrl(
+  path: string,
   location: PageLocation,
   search: string,
   streamBaseUrl?: string | undefined,
 ): string | undefined {
   if (WEB_PAGE_PROTOCOLS.has(location.protocol)) {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-    return scheme + '://' + location.host + SSH_API.terminal + search
+    return scheme + '://' + location.host + path + search
   }
-
-
-
   const base = hostAuthorityOf(streamBaseUrl)
   if (base === undefined) return undefined
   const scheme = base.protocol === 'https:' ? 'wss' : 'ws'
-  return scheme + '://' + base.authority + SSH_API.terminal + search
+  return scheme + '://' + base.authority + path + search
+}
+
+export function terminalSocketUrl(
+  location: PageLocation,
+  search: string,
+  streamBaseUrl?: string | undefined,
+): string | undefined {
+  return buildSocketUrl(SSH_API.terminal, location, search, streamBaseUrl)
+}
+
+export function projectsStreamSocketUrl(
+  location: PageLocation,
+  streamBaseUrl?: string | undefined,
+): string | undefined {
+  return buildSocketUrl(SSH_API.projectsStream, location, '', streamBaseUrl)
+}
+
+/** Resolve an absolute same-origin or transport-base URL for lazily loading a remote session image. */
+export function buildRemoteImageUrl(params: {
+  alias: string
+  image: RemoteSessionImage
+  sessionId?: string | null
+  cwd?: string
+}): string | undefined {
+  const { alias, image, sessionId, cwd } = params
+  if (image.source === 'url') {
+    return image.url
+  }
+  const searchParams: Record<string, string | number | undefined> = {
+    alias,
+    source: image.source,
+  }
+  if (image.source === 'attachment') {
+    if (!image.attachmentId) return undefined
+    searchParams.attachmentId = image.attachmentId
+  } else if (image.source === 'inline') {
+    if (!sessionId || image.seq === undefined || image.partIndex === undefined) return undefined
+    searchParams.sessionId = sessionId
+    searchParams.seq = image.seq
+    searchParams.partIndex = image.partIndex
+  } else if (image.source === 'path') {
+    if (!image.path) return undefined
+    searchParams.path = image.path
+    if (cwd) searchParams.cwd = cwd
+  }
+  const relative = SSH_API.projectsImage + query(searchParams)
+  const loc = typeof window !== 'undefined' ? window.location : undefined
+  if (loc !== undefined && WEB_PAGE_PROTOCOLS.has(loc.protocol) && loc.host !== '') {
+    return `${loc.protocol}//${loc.host}${relative}`
+  }
+  const base = hostAuthorityOf(transportStreamBaseUrl())
+  if (base !== undefined) {
+    return `${base.protocol}//${base.authority}${relative}`
+  }
+  return relative
 }
 
 /** Accept only an http(s) origin without userinfo; other schemes cannot carry the socket. */
@@ -192,6 +254,16 @@ export interface TerminalConnection {
   close(): void
 }
 
+
+
+export interface RemoteProjectsStreamConnection {
+  onOpen: (() => void) | undefined
+  onFrame: ((frame: RemoteProjectsServerFrame) => void) | undefined
+  onClose: ((reason?: string) => void) | undefined
+  send(frame: RemoteProjectsClientFrame): boolean
+  isOpen(): boolean
+  close(): void
+}
 
 export class SshApi {
 
@@ -641,5 +713,171 @@ export class SshApi {
     socket.onclose = () => { if (!leaving) notifyExit(null, 'connection closed') }
     socket.onerror = () => { if (!leaving) notifyExit(null, 'connection error') }
     return connection
+  }
+
+  async listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }> {
+    const response = await fetch(SSH_API.projects)
+    return readJson<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }>(response)
+  }
+
+  async syncRemoteProjects(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<{
+    devices: RemoteDeviceSnapshot[]
+    device?: RemoteDeviceSnapshot
+  }> {
+    const response = await fetch(SSH_API.projectsSync, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(options),
+    })
+    return readJson<{ devices: RemoteDeviceSnapshot[]; device?: RemoteDeviceSnapshot }>(response)
+  }
+
+  async patchRemoteDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }> {
+    const response = await fetch(SSH_API.projectsConfig, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+    return readJson<{ device: RemoteDeviceConfig; devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }>(response)
+  }
+
+  async addRemotePinnedProject(alias: string, path: string, title?: string): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }> {
+    const response = await fetch(SSH_API.projectsConfig, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'add-pinned', alias, path, ...(title !== undefined ? { title } : {}) }),
+    })
+    return readJson<{ device: RemoteDeviceConfig; devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }>(response)
+  }
+
+  async removeRemotePinnedProject(alias: string, path: string): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }> {
+    const response = await fetch(SSH_API.projectsConfig, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'remove-pinned', alias, path }),
+    })
+    return readJson<{ device: RemoteDeviceConfig; devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }>(response)
+  }
+
+  async readRemoteSession(params: {
+    alias: string
+    sessionId: string
+    limit?: number
+    beforeSeq?: number
+    afterSeq?: number
+    fileVersion?: string
+  }): Promise<RemoteSessionPage> {
+    const response = await fetch(
+      SSH_API.projectsSession + query({
+        alias: params.alias,
+        sessionId: params.sessionId,
+        limit: params.limit,
+        beforeSeq: params.beforeSeq,
+        afterSeq: params.afterSeq,
+        fileVersion: params.fileVersion,
+      }),
+    )
+    const body = await readJson<{ page: RemoteSessionPage }>(response)
+    return body.page
+  }
+
+  async listRemoteProjectFiles(params: {
+    alias: string
+    cwd: string
+    query?: string
+    limit?: number
+  }): Promise<RemoteProjectFileMatch[]> {
+    const response = await fetch(
+      SSH_API.projectsFiles + query({
+        alias: params.alias,
+        cwd: params.cwd,
+        q: params.query,
+        limit: params.limit,
+      }),
+    )
+    const body = await readJson<{ files: RemoteProjectFileMatch[] }>(response)
+    return body.files
+  }
+
+  openRemoteProjectsStream(): RemoteProjectsStreamConnection {
+    const target = projectsStreamSocketUrl(window.location, transportStreamBaseUrl())
+    if (target === undefined) {
+      const dead: RemoteProjectsStreamConnection = {
+        onOpen: undefined,
+        onFrame: undefined,
+        onClose: undefined,
+        send: () => false,
+        isOpen: () => false,
+        close: () => undefined,
+      }
+      queueMicrotask(() => { dead.onClose?.(tt('terminal.noWebSocket')) })
+      return dead
+    }
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(target)
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      const dead: RemoteProjectsStreamConnection = {
+        onOpen: undefined,
+        onFrame: undefined,
+        onClose: undefined,
+        send: () => false,
+        isOpen: () => false,
+        close: () => undefined,
+      }
+      queueMicrotask(() => { dead.onClose?.(msg) })
+      return dead
+    }
+    let closed = false
+    const notifyClose = (reason?: string): void => {
+      if (closed) return
+      closed = true
+      conn.onClose?.(reason)
+    }
+    const conn: RemoteProjectsStreamConnection = {
+      onOpen: undefined,
+      onFrame: undefined,
+      onClose: undefined,
+      send: (frame) => {
+        if (socket.readyState !== WebSocket.OPEN) return false
+        try {
+          socket.send(JSON.stringify(frame))
+          return true
+        } catch {
+          return false
+        }
+      },
+      isOpen: () => socket.readyState === WebSocket.OPEN,
+      close: () => {
+        closed = true
+        try { socket.close() } catch { /* already closed */ }
+      },
+    }
+    socket.onopen = () => { if (!closed) conn.onOpen?.() }
+    socket.onmessage = (event: MessageEvent<string>) => {
+      if (closed) return
+      try {
+        const frame = JSON.parse(event.data) as RemoteProjectsServerFrame
+        conn.onFrame?.(frame)
+      } catch {
+        // Ignore malformed frame.
+      }
+    }
+    socket.onclose = () => { notifyClose('connection closed') }
+    socket.onerror = () => { notifyClose('connection error') }
+    return conn
   }
 }

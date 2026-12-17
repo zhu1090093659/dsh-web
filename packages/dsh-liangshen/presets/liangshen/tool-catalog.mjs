@@ -274,16 +274,8 @@ export function catalogEntries(schemas, maxLength, options) {
 }
 
 const PTC_PROGRAM_LINES = [
-  'The session presents these tools through `run_code`, which takes `code` — the body of an async TypeScript function (top-level `await` and `return` both work; only erasable syntax runs, no `enum` or namespaces) — and `description`, a short summary of the program. Compose one program per intent instead of one tool call per step:',
-  '',
-  '- reach a tool as `await tools.<name>({ ... })` — quoted access for exotic names, `tools["my-tool"]({ ... })`;',
-  '- overlap independent read-only calls under `Promise.all` (safe calls run concurrently, mutating calls run alone in submission order) and sequence dependent work with `await`;',
-  '- a failed call rejects with `ToolCallError`, whose `toolName` and human-readable message identify it — `try/catch` it to continue;',
-  '- only what you `return` or `console.log` becomes program output; every other intermediate result stays out of the conversation, so extract just what the next decision needs, and an image a tool returns is attached after the run.',
-  '',
-  '`run_code` is the only tool that can be called directly once it is on the wire: every tool listed above is reached from inside the program.',
-  '',
-  'A namespace this session has not activated with `tool_activate({ namespace: "..." })` is not listed above and cannot be reached from inside a program either: the page is a page on the whole surface, not only on the wire, and the paged-out list below names exactly what is withheld. Activating one puts its tools back into this list and back into a program from the next request on.',
+  '`run_code` is the only tool that can be called directly. Follow its SDK for syntax. Call listed tools with `await tools.<name>({ ... })` and show selected results with `inspect(...)`.',
+  'Root programs run serially. Batch independent reads in one program with `Promise.all`. Use `Promise.allSettled` when partial results matter. Check rejected calls and retry only the missing work.',
 ]
 
 /** Native lists wire tools; PTC lists SDK-reachable tools plus the program contract. */
@@ -314,17 +306,19 @@ export function renderCatalogText(entries, presentation = 'native', inactive = [
   const inactiveReachability = presentation === 'ptc'
     ? 'The page covers the whole surface here, not the wire alone: these namespaces are unreachable from inside a program too until they are activated.'
     : 'This presentation carries no program transport, so the wire is the only surface these namespaces can be reached through.'
+  const activate = presentation === 'ptc' ? 'await tools.tool_activate' : 'tool_activate'
   const inactiveBlock = inactive.length === 0 ? [] : [
     '',
     'These tool namespaces are registered but currently paged out of the wire:',
     inactiveReachability,
+    'Activate only the namespaces you need. Their tools become available on the next request.',
     '<inactive_namespaces>',
-    ...inactive.map(ns => `- \`${ns.namespace}\` (${ns.count} tool${ns.count === 1 ? '' : 's'}${ns.sample === '' ? '' : `, e.g. \`${ns.sample}\``}): ${ns.description} Call \`tool_activate({ namespace: "${ns.namespace}" })\` to activate it.`),
+    ...inactive.map(ns => `- \`${ns.namespace}\` (${ns.count} tool${ns.count === 1 ? '' : 's'}${ns.sample === '' ? '' : `, e.g. \`${ns.sample}\``}): ${ns.description} Call \`${activate}({ namespace: ${JSON.stringify(ns.namespace)} })\` to activate it.`),
     '</inactive_namespaces>',
   ]
   const presentationLines = presentation === 'ptc'
     ? ['', ...PTC_PROGRAM_LINES]
-    : []
+    : ['', 'Call the listed tools directly. Submit independent read-only calls together in the same turn. Check each result before dependent work.']
   return [
     '<system-reminder>',
     'The following tools are available in this session:',

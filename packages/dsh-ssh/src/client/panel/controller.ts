@@ -8,7 +8,7 @@ import type { TerminalConnection } from '../api.ts'
 import type { TunnelInfo } from '../../protocol.ts'
 
 
-export type SshTab = 'hosts' | 'keys' | 'terminal' | 'transfer' | 'tunnels' | 'cluster'
+export type SshTab = 'hosts' | 'projects' | 'keys' | 'terminal' | 'transfer' | 'tunnels' | 'cluster'
 
 
 export const SSH_PANEL_ID = 'ssh'

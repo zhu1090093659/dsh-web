@@ -106,7 +106,9 @@ export function aggregateGroups(runs) {
       cacheReadTokens: sumOf(entries, (run) => run.usage?.cacheReadTokens),
       totalTokens: sumOf(entries, (run) => run.usage?.totalTokens),
       durationMs: sumOf(entries, (run) => run.durationMs),
+      toolRounds: entries.every((run) => Number.isFinite(run.toolRounds)) ? sumOf(entries, (run) => run.toolRounds) : null,
       toolCalls: sumOf(entries, (run) => run.toolCalls),
+      ptcDispatches: sumIfPresent(entries, (run) => run.ptcDispatches),
       toolErrors: sumOf(entries, (run) => run.toolErrors),
       modelToolErrors: sumIfPresent(entries, (run) => run.modelToolErrors),
       transportFailures: sumIfPresent(entries, (run) => run.transportFailures),
@@ -263,8 +265,8 @@ export function renderMarkdown(report) {
   }
   lines.push('## Group results')
   lines.push('')
-  lines.push('| Group | Sessions | Graded | Passed | Success rate (95% CI) | Infra failures | Timeouts | Input tokens | Output tokens | Cache read | Tool calls | Model tool errors | Transport failures | Research calls | Inspections before first write (mean) | Interventions | Cost CNY |')
-  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+  lines.push('| Group | Sessions | Graded | Passed | Success rate (95% CI) | Infra failures | Timeouts | Input tokens | Output tokens | Cache read | Time (s) | Tool rounds | Wire calls | PTC dispatches | Model tool errors | Transport failures | Research calls | Inspections before first write (mean) | Interventions | Cost CNY |')
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
   for (const group of GROUP_ORDER) {
     const stats = report.groups[group]
     if (stats === undefined) continue
@@ -279,7 +281,10 @@ export function renderMarkdown(report) {
       stats.uncachedInputTokens,
       stats.outputTokens,
       stats.cacheReadTokens,
+      (stats.durationMs / 1000).toFixed(1),
+      stats.toolRounds ?? 'n/a',
       stats.toolCalls,
+      stats.ptcDispatches ?? 'n/a',
       stats.modelToolErrors ?? 'n/a',
       stats.transportFailures ?? 'n/a',
       stats.researchCalls ?? 'n/a',

@@ -1,0 +1,420 @@
+/**
+ * HTTP and WebSocket routes for multi-device remote project aggregation and
+ * high-efficiency incremental session content streaming.
+ */
+
+import { randomBytes } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { WebSocket, WebSocketServer } from 'ws'
+import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
+import { readJsonBody, writeJson } from '../http.ts'
+import {
+  SSH_API,
+  type RemoteDeviceConfigPatch,
+  type RemoteProjectsClientFrame,
+  type RemoteProjectsServerFrame,
+} from '../protocol.ts'
+import { RemoteImageError, type RemoteProjectsManager } from './manager.ts'
+
+export interface RemoteProjectsRoutesDeps {
+  manager: RemoteProjectsManager
+  allowed: (req: IncomingMessage) => boolean
+}
+
+function queryParam(url: URL, name: string): string | undefined {
+  const value = url.searchParams.get(name)
+  return value === null || value === '' ? undefined : value
+}
+
+function queryInt(url: URL, name: string): number | undefined {
+  const raw = queryParam(url, name)
+  if (raw === undefined) return undefined
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+function safeSend(ws: WebSocket, frame: RemoteProjectsServerFrame): void {
+  if (ws.readyState !== ws.OPEN) return
+  try {
+    ws.send(JSON.stringify(frame))
+  } catch {
+    // Socket closed mid-write.
+  }
+}
+
+export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
+  routes: WebRoute[]
+  upgrade: WebUpgradeRoute
+  closeAllClients: () => void
+} {
+  const { manager, allowed } = deps
+
+  const guard = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
+    if (!allowed(req)) {
+      writeJson(res, 403, { error: 'forbidden: loopback-only' })
+      return false
+    }
+    if (req.method !== method) {
+      writeJson(res, 405, { error: `method not allowed: ${req.method}` })
+      return false
+    }
+    return true
+  }
+
+  const routes: WebRoute[] = [
+    {
+      kind: 'exact',
+      path: SSH_API.projects,
+      handler: (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        writeJson(res, 200, {
+          devices: manager.listDevices(),
+          config: manager.getConfig(),
+        })
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsConfig,
+      handler: async (req, res) => {
+        if (!allowed(req)) {
+          writeJson(res, 403, { error: 'forbidden: loopback-only' })
+          return
+        }
+        const method = req.method ?? 'GET'
+        if (method === 'GET') {
+          writeJson(res, 200, { config: manager.getConfig() })
+          return
+        }
+        if (method !== 'PATCH' && method !== 'POST') {
+          writeJson(res, 405, { error: `method not allowed: ${method}` })
+          return
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown> | null
+        if (body === null) {
+          writeJson(res, 400, { error: 'invalid JSON body' })
+          return
+        }
+        try {
+          const action = typeof body.action === 'string' ? body.action : undefined
+          if (action === 'add-pinned') {
+            const alias = typeof body.alias === 'string' ? body.alias : ''
+            const path = typeof body.path === 'string' ? body.path : ''
+            const title = typeof body.title === 'string' ? body.title : undefined
+            const device = manager.addPinnedProject(alias, path, title)
+            writeJson(res, 200, { device, devices: manager.listDevices(), config: manager.getConfig() })
+            return
+          }
+          if (action === 'remove-pinned') {
+            const alias = typeof body.alias === 'string' ? body.alias : ''
+            const path = typeof body.path === 'string' ? body.path : ''
+            const device = manager.removePinnedProject(alias, path)
+            writeJson(res, 200, { device, devices: manager.listDevices(), config: manager.getConfig() })
+            return
+          }
+          const device = manager.patchDeviceConfig(body as unknown as RemoteDeviceConfigPatch)
+          writeJson(res, 200, { device, devices: manager.listDevices(), config: manager.getConfig() })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsSync,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = (await readJsonBody(req)) as Record<string, unknown> | null
+        const force = body?.force === true
+        const alias = typeof body?.alias === 'string' && body.alias.trim() !== ''
+          ? body.alias.trim()
+          : undefined
+        const aliases = Array.isArray(body?.aliases)
+          ? body.aliases.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+          : undefined
+        try {
+          if (alias !== undefined) {
+            const device = await manager.syncDevice(alias, { force })
+            writeJson(res, 200, { device, devices: manager.listDevices() })
+            return
+          }
+          const devices = await manager.syncAll({ aliases, force })
+          writeJson(res, 200, { devices })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsSession,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const sessionId = queryParam(url, 'sessionId')
+        if (alias === undefined || sessionId === undefined) {
+          writeJson(res, 400, { error: 'alias and sessionId query parameters are required' })
+          return
+        }
+        try {
+          const page = await manager.readSession({
+            alias,
+            sessionId,
+            limit: queryInt(url, 'limit'),
+            beforeSeq: queryInt(url, 'beforeSeq'),
+            afterSeq: queryInt(url, 'afterSeq'),
+            previousFileVersion: queryParam(url, 'fileVersion'),
+          })
+          writeJson(res, 200, { page })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsFiles,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const cwd = queryParam(url, 'cwd')
+        if (alias === undefined || cwd === undefined) {
+          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
+          return
+        }
+        try {
+          const files = await manager.listProjectFiles({
+            alias,
+            cwd,
+            query: queryParam(url, 'q'),
+            limit: queryInt(url, 'limit'),
+          })
+          writeJson(res, 200, { files })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsImage,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const source = queryParam(url, 'source')
+        if (alias === undefined || (source !== 'attachment' && source !== 'inline' && source !== 'path')) {
+          writeJson(res, 400, { error: 'alias and valid source (attachment|inline|path) are required' })
+          return
+        }
+        try {
+          const payload = await manager.readSessionImage({
+            alias,
+            source,
+            attachmentId: queryParam(url, 'attachmentId'),
+            sessionId: queryParam(url, 'sessionId'),
+            seq: queryInt(url, 'seq'),
+            partIndex: queryInt(url, 'partIndex'),
+            path: queryParam(url, 'path'),
+            cwd: queryParam(url, 'cwd'),
+          })
+          res.writeHead(200, {
+            'content-type': payload.mediaType,
+            'content-length': String(payload.data.byteLength),
+            'cache-control': payload.immutable ? 'private, max-age=3600, immutable' : 'private, max-age=60',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': "default-src 'none'; sandbox",
+            'referrer-policy': 'no-referrer',
+          })
+          res.end(payload.data)
+        } catch (error) {
+          const status = error instanceof RemoteImageError ? error.status : 500
+          writeJson(res, status, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+  ]
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
+  const upgrade: WebUpgradeRoute = {
+    path: SSH_API.projectsStream,
+    handler: (req, socket, head) => {
+      if (!allowed(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const connId = randomBytes(6).toString('hex')
+        const ownedWatches = new Set<string>()
+        const ownedRuns = new Set<string>()
+        let closed = false
+
+        const send = (frame: RemoteProjectsServerFrame): void => {
+          if (frame.type === 'turn_started') {
+            if (closed || ws.readyState !== WebSocket.OPEN) {
+              manager.cancelTurn(frame.runId)
+              return
+            }
+            ownedRuns.add(frame.runId)
+          }
+          if (frame.type === 'turn_done') ownedRuns.delete(frame.runId)
+          safeSend(ws, frame)
+        }
+
+        const cleanup = (): void => {
+          closed = true
+          for (const key of ownedWatches) manager.stopWatch(key)
+          ownedWatches.clear()
+          for (const runId of ownedRuns) manager.cancelTurn(runId)
+          ownedRuns.clear()
+        }
+
+        ws.on('close', cleanup)
+        ws.on('error', cleanup)
+
+        ws.on('message', (raw) => {
+          let frame: RemoteProjectsClientFrame
+          try {
+            frame = JSON.parse(String(raw)) as RemoteProjectsClientFrame
+          } catch {
+            safeSend(ws, { type: 'error', error: 'invalid JSON frame' })
+            return
+          }
+          if (typeof frame !== 'object' || frame === null || typeof frame.type !== 'string') {
+            safeSend(ws, { type: 'error', error: 'malformed frame' })
+            return
+          }
+
+          if (frame.type === 'ping') {
+            safeSend(ws, { type: 'pong' })
+            return
+          }
+
+          if (frame.type === 'subscribe') {
+            if (typeof frame.alias !== 'string' || typeof frame.sessionId !== 'string') {
+              safeSend(ws, { type: 'error', error: 'subscribe requires alias and sessionId' })
+              return
+            }
+            if (closed || ws.readyState !== WebSocket.OPEN) return
+            const watchKey = `${connId}:${frame.alias}:${frame.sessionId}`
+            ownedWatches.add(watchKey)
+            void manager.startWatch(
+              watchKey,
+              {
+                alias: frame.alias,
+                sessionId: frame.sessionId,
+                afterSeq: frame.afterSeq,
+                fileVersion: frame.fileVersion,
+                limit: frame.limit,
+              },
+              send,
+            ).then(() => {
+              if (closed || ws.readyState !== WebSocket.OPEN) {
+                manager.stopWatch(watchKey)
+                ownedWatches.delete(watchKey)
+              }
+            }).catch((error) => {
+              safeSend(ws, {
+                type: 'error',
+                error: error instanceof Error ? error.message : String(error),
+              })
+            })
+            return
+          }
+
+          if (frame.type === 'unsubscribe') {
+            if (typeof frame.alias !== 'string' || typeof frame.sessionId !== 'string') {
+              safeSend(ws, { type: 'error', error: 'unsubscribe requires alias and sessionId' })
+              return
+            }
+            const watchKey = `${connId}:${frame.alias}:${frame.sessionId}`
+            manager.stopWatch(watchKey)
+            ownedWatches.delete(watchKey)
+            return
+          }
+
+          if (frame.type === 'send') {
+            const rawFrame = frame as unknown as Record<string, unknown>
+            const requestId = typeof rawFrame.requestId === 'string' ? rawFrame.requestId.trim() : ''
+            const alias = typeof rawFrame.alias === 'string' ? rawFrame.alias.trim() : ''
+            const cwd = typeof rawFrame.cwd === 'string' ? rawFrame.cwd.trim() : ''
+            const prompt = typeof rawFrame.prompt === 'string' ? rawFrame.prompt.trim() : ''
+            const sessionId = rawFrame.sessionId
+            const permissionMode = rawFrame.permissionMode
+            const provider = rawFrame.provider
+            const model = rawFrame.model
+            const reasoningEffort = rawFrame.reasoningEffort
+            if (
+              requestId === ''
+              || alias === ''
+              || cwd === ''
+              || prompt === ''
+              || (sessionId !== undefined && typeof sessionId !== 'string')
+              || (permissionMode !== undefined && typeof permissionMode !== 'string')
+              || (provider !== undefined && typeof provider !== 'string')
+              || (model !== undefined && typeof model !== 'string')
+              || (reasoningEffort !== undefined && typeof reasoningEffort !== 'string')
+            ) {
+              safeSend(ws, {
+                type: 'error',
+                ...(requestId !== '' ? { requestId } : {}),
+                error: 'send requires non-empty requestId, alias, cwd, and prompt strings',
+              })
+              return
+            }
+            if (closed || ws.readyState !== WebSocket.OPEN) return
+            void manager.runRemoteTurn(
+              {
+                requestId,
+                alias,
+                cwd,
+                sessionId,
+                prompt,
+                permissionMode,
+                provider,
+                model,
+                reasoningEffort,
+              },
+              send,
+            ).catch((error) => {
+              safeSend(ws, {
+                type: 'error',
+                requestId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+            })
+            return
+          }
+
+          if (frame.type === 'cancel') {
+            if (typeof frame.runId === 'string' && ownedRuns.has(frame.runId)) {
+              manager.cancelTurn(frame.runId)
+            }
+          }
+        })
+      })
+    },
+  }
+
+  const closeAllClients = (): void => {
+    for (const client of wss.clients) {
+      try {
+        client.close(1001, 'dsh-ssh disabled')
+      } catch {
+        // socket already closing or terminated
+      }
+    }
+  }
+
+  return {
+    routes: routes.map((route): WebRoute => ({ ...route, auth: 'anonymous' })),
+    upgrade: { ...upgrade, auth: 'anonymous' },
+    closeAllClients,
+  }
+}

@@ -1,0 +1,1692 @@
+/**
+ * Safe remote probe & execution builders for multi-device DSH project aggregation.
+ * Scripts and structured JSON inputs travel over stdin (`node -`), avoiding shell
+ * interpolation and ARG_MAX limits; stdout uses a framed envelope (`DSH_SSH_RP_V1:`)
+ * with automatic gzip compression so login banners never corrupt responses.
+ */
+
+import { gunzipSync } from 'node:zlib'
+import type {
+  RemoteModelOption,
+  RemoteModelSelection,
+  RemotePinnedProject,
+  RemoteProjectFileMatch,
+  RemoteProjectSummary,
+  RemoteSessionPage,
+  RemoteSessionStats,
+  RemoteSessionSummary,
+} from '../protocol.ts'
+
+export const ENVELOPE_PREFIX = 'DSH_SSH_RP_V1:'
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+const ALLOWED_PERMISSION_MODES = new Set(['read-only', 'workspace-write', 'danger-full-access'])
+const MODEL_TOKEN_RE = /^[A-Za-z0-9._:/@-]{1,160}$/
+const EFFORT_TOKEN_RE = /^[a-z0-9_-]{1,32}$/
+const ATTACHMENT_ID_RE = /^sha256:[a-f0-9]{64}$/
+const RASTER_PATH_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i
+
+export function validateAttachmentId(id: string): string {
+  const trimmed = id.trim()
+  if (!ATTACHMENT_ID_RE.test(trimmed)) {
+    throw new Error('invalid attachmentId')
+  }
+  return trimmed
+}
+
+export function validateRasterImagePath(rawPath: string): string {
+  const safe = validateRemotePath(rawPath, 'path')
+  if (!RASTER_PATH_EXT_RE.test(safe)) {
+    throw new Error('unsupported image extension')
+  }
+  return safe
+}
+
+export function validateModelToken(value: string, label: string): string {
+  const trimmed = value.trim()
+  if (!MODEL_TOKEN_RE.test(trimmed)) {
+    throw new Error(`invalid ${label}`)
+  }
+  return trimmed
+}
+
+export function validateReasoningEffort(value?: string): string | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  const trimmed = value.trim()
+  if (!EFFORT_TOKEN_RE.test(trimmed)) {
+    throw new Error(`invalid reasoningEffort: ${value}`)
+  }
+  return trimmed
+}
+
+export function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+export function validateSessionId(sessionId: string): string {
+  const trimmed = sessionId.trim()
+  if (!SESSION_ID_RE.test(trimmed) || trimmed.includes('..')) {
+    throw new Error(`invalid sessionId: ${sessionId}`)
+  }
+  return trimmed
+}
+
+export function validateRemotePath(remotePath: string, label = 'path'): string {
+  const trimmed = remotePath.trim()
+  if (trimmed === '' || hasControlChar(trimmed)) {
+    throw new Error(`invalid ${label}`)
+  }
+  return trimmed
+}
+
+export function validatePermissionMode(mode?: string): string | undefined {
+  if (mode === undefined || mode === '') return undefined
+  if (!ALLOWED_PERMISSION_MODES.has(mode)) {
+    throw new Error(`unsupported permissionMode: ${mode}`)
+  }
+  return mode
+}
+
+/**
+ * Augments PATH for non-interactive SSH exec channels where shell rc files do not run.
+ */
+const REMOTE_PATH_SETUP = [
+  'export PATH="$HOME/.local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+  'if ! command -v node >/dev/null 2>&1; then',
+  '  for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin; do',
+  '    [ -x "$_d/node" ] && PATH="$_d:$PATH"',
+  '  done',
+  'fi',
+].join('\n')
+
+export const REMOTE_NODE_COMMAND = `sh -c ${shellQuote(`${REMOTE_PATH_SETUP}\nexec node -`)}`
+
+export interface DecodedEnvelope<T> {
+  payload: T
+  compressed: boolean
+  wireBytes: number
+}
+
+export function decodeFramedEnvelope<T>(stdout: Buffer): DecodedEnvelope<T> {
+  const text = stdout.toString('utf8')
+  const lines = text.split('\n')
+  let markerLine: string | undefined
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const candidate = lines[i]?.trim()
+    if (candidate !== undefined && candidate.startsWith(ENVELOPE_PREFIX)) {
+      markerLine = candidate
+      break
+    }
+  }
+  if (markerLine === undefined) {
+    throw new Error('remote probe returned no valid DSH_SSH_RP_V1 envelope')
+  }
+  const rest = markerLine.slice(ENVELOPE_PREFIX.length)
+  const wireBytes = Buffer.byteLength(markerLine, 'utf8')
+  if (rest.startsWith('gz:')) {
+    const raw = Buffer.from(rest.slice(3), 'base64')
+    const json = gunzipSync(raw).toString('utf8')
+    return { payload: JSON.parse(json) as T, compressed: true, wireBytes }
+  }
+  if (rest.startsWith('raw:')) {
+    return { payload: JSON.parse(rest.slice(4)) as T, compressed: false, wireBytes }
+  }
+  throw new Error('remote probe envelope encoding is unsupported')
+}
+
+export interface RemoteIndexProbeInput {
+  dshHome?: string
+  dshBin?: string
+  previousFingerprint?: string
+  pinnedProjects: RemotePinnedProject[]
+  maxSessionsPerProject?: number
+}
+
+export interface RemoteIndexProbeOutput {
+  ok: boolean
+  unchanged?: boolean
+  fingerprint?: string
+  hostname?: string
+  platform?: string
+  dshHome?: string
+  dshAvailable?: boolean
+  dshPath?: string
+  models?: RemoteModelOption[]
+  defaultModel?: RemoteModelSelection
+  projects?: RemoteProjectSummary[]
+  ungroupedSessions?: RemoteSessionSummary[]
+  error?: string
+}
+
+const INDEX_PROBE_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+const crypto = require('node:crypto');
+
+function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
+  }
+}
+
+function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+function findDshBin(customBin) {
+  if (customBin) {
+    const p = expandHome(customBin);
+    try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* fall through */ }
+  }
+  const envPath = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of envPath) {
+    const candidate = path.join(dir, 'dsh');
+    try { fs.accessSync(candidate, fs.constants.X_OK); return candidate; } catch {}
+  }
+  return undefined;
+}
+
+function safeStat(p) {
+  try { return fs.statSync(p); } catch { return null; }
+}
+
+function pickSessionFile(sessionDir) {
+  let entries;
+  try { entries = fs.readdirSync(sessionDir); } catch { return null; }
+  const jsonl = entries.filter(f => /^session\.v\d+\.jsonl(?:\.zstd)?$/.test(f) || f.endsWith('.jsonl') || f.endsWith('.jsonl.zstd'));
+  if (jsonl.length === 0) return null;
+  jsonl.sort().reverse();
+  const full = path.join(sessionDir, jsonl[0]);
+  const st = safeStat(full);
+  if (!st || !st.isFile()) return null;
+  return { filePath: full, size: st.size, mtimeMs: Math.trunc(st.mtimeMs) };
+}
+
+function readHeaderFallback(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath);
+    let text;
+    if (filePath.endsWith('.zstd') && typeof zlib.zstdDecompressSync === 'function') {
+      text = zlib.zstdDecompressSync(raw).toString('utf8');
+    } else if (!filePath.endsWith('.zstd')) {
+      text = raw.toString('utf8');
+    } else {
+      return null;
+    }
+    const nl = text.indexOf('\n');
+    const first = nl >= 0 ? text.slice(0, nl) : text;
+    const h = JSON.parse(first);
+    if (h && h.type === 'session') return h;
+  } catch {}
+  return null;
+}
+
+try {
+  const input = __INPUT__;
+  const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
+  const maxSessions = Math.max(5, Math.min(200, Number(input.maxSessionsPerProject || 60)));
+  const wsPath = path.join(dshHome, 'storages', 'workspace.json');
+  const projCacheDir = path.join(dshHome, 'storages', 'session_projcache', 'sessions');
+  const sessionsRoot = path.join(dshHome, 'sessions');
+
+  const fpParts = [];
+  const wsStat = safeStat(wsPath);
+  if (wsStat) fpParts.push('ws:' + Math.trunc(wsStat.mtimeMs) + ':' + wsStat.size);
+  else fpParts.push('ws:none');
+
+  const pinnedKey = (input.pinnedProjects || []).map(p => p.path + '=' + (p.title || '')).sort().join('|');
+  fpParts.push('pin:' + pinnedKey);
+
+  const projCacheFiles = new Map();
+  const pcStat = safeStat(projCacheDir);
+  if (pcStat && pcStat.isDirectory()) {
+    try {
+      const names = fs.readdirSync(projCacheDir).sort();
+      for (const name of names) {
+        if (!name.endsWith('.json')) continue;
+        const full = path.join(projCacheDir, name);
+        const st = safeStat(full);
+        if (!st || !st.isFile()) continue;
+        const sid = name.slice(0, -5);
+        projCacheFiles.set(sid, { full, mtimeMs: Math.trunc(st.mtimeMs), size: st.size });
+        fpParts.push('pc:' + sid + ':' + Math.trunc(st.mtimeMs) + ':' + st.size);
+      }
+    } catch {}
+  }
+
+  const diskSessionFiles = new Map();
+  const srStat = safeStat(sessionsRoot);
+  if (srStat && srStat.isDirectory()) {
+    try {
+      const wsDirs = fs.readdirSync(sessionsRoot).sort();
+      for (const wd of wsDirs) {
+        if (wd.startsWith('.')) continue;
+        const wdPath = path.join(sessionsRoot, wd);
+        const wdSt = safeStat(wdPath);
+        if (!wdSt || !wdSt.isDirectory()) continue;
+        let sDirs = [];
+        try { sDirs = fs.readdirSync(wdPath).sort(); } catch { continue; }
+        for (const sd of sDirs) {
+          const sdPath = path.join(wdPath, sd);
+          const sdSt = safeStat(sdPath);
+          if (!sdSt || !sdSt.isDirectory()) continue;
+          const picked = pickSessionFile(sdPath);
+          if (!picked) continue;
+          diskSessionFiles.set(sd, picked);
+          fpParts.push('sf:' + sd + ':' + picked.mtimeMs + ':' + picked.size);
+        }
+      }
+    } catch {}
+  }
+
+  const modelConfigPaths = [
+    path.join(dshHome, 'settings.yaml'),
+    path.join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'),
+    path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'),
+    path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml'),
+  ];
+  for (const cfgPath of modelConfigPaths) {
+    try {
+      const st = fs.statSync(cfgPath);
+      fpParts.push('mc:' + path.basename(path.dirname(cfgPath)) + '/' + path.basename(cfgPath) + ':' + Math.trunc(st.mtimeMs) + ':' + st.size);
+    } catch {}
+  }
+
+  const fingerprint = crypto.createHash('sha1').update(fpParts.join('\n')).digest('hex').slice(0, 16);
+  if (input.previousFingerprint && input.previousFingerprint === fingerprint) {
+    emit({ ok: true, unchanged: true, fingerprint });
+    process.exit(0);
+  }
+
+  const dshPath = findDshBin(input.dshBin);
+
+  let wsJson = null;
+  if (wsStat) {
+    try { wsJson = JSON.parse(fs.readFileSync(wsPath, 'utf8')); } catch {}
+  }
+
+  const globalState = (wsJson && wsJson.global) || {};
+  const wsTable = (wsJson && wsJson.tables && wsJson.tables.workspaces) || {};
+  const workspaceOrder = Array.isArray(globalState.workspaceIds) ? globalState.workspaceIds : Object.keys(wsTable);
+  const pinnedSet = new Set(Array.isArray(globalState.pinnedSessionIds) ? globalState.pinnedSessionIds : []);
+  const archivedSet = new Set(Array.isArray(globalState.archivedSessionIds) ? globalState.archivedSessionIds : []);
+
+  const sessionMap = new Map();
+  const allSessionIds = new Set([...projCacheFiles.keys(), ...diskSessionFiles.keys()]);
+  for (const wid of workspaceOrder) {
+    const w = wsTable[wid];
+    if (w && Array.isArray(w.sessionIds)) {
+      for (const sid of w.sessionIds) allSessionIds.add(sid);
+    }
+  }
+
+  for (const sid of allSessionIds) {
+    const pc = projCacheFiles.get(sid);
+    const sf = diskSessionFiles.get(sid);
+    let cwd = '';
+    let title = '';
+    let createdAt = sf ? sf.mtimeMs : 0;
+    let updatedAt = sf ? sf.mtimeMs : 0;
+    let blank = false;
+    let running = false;
+    let turns = 0;
+    let steps = 0;
+    let model;
+    let provider;
+    let latestSeq;
+
+    if (pc) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(pc.full, 'utf8'));
+        const rec = parsed && parsed.record;
+        if (rec) {
+          const id = rec.identity || {};
+          const rows = rec.rows || {};
+          if (typeof id.cwd === 'string') cwd = id.cwd;
+          if (typeof id.createdAt === 'number') createdAt = id.createdAt;
+          if (rows.workingDirectory && typeof rows.workingDirectory.val === 'string') {
+            cwd = rows.workingDirectory.val;
+          }
+          if (rows.title && typeof rows.title.val === 'string') {
+            title = rows.title.val.trim();
+          } else if (rows.titleSnapshot && rows.titleSnapshot.val && typeof rows.titleSnapshot.val.title === 'string') {
+            title = rows.titleSnapshot.val.title.trim();
+          }
+          if (rows.sessionListMetadata && rows.sessionListMetadata.val) {
+            const meta = rows.sessionListMetadata.val;
+            if (typeof meta.blank === 'boolean') blank = meta.blank;
+            if (typeof meta.lastPromptAt === 'number' && meta.lastPromptAt > updatedAt) updatedAt = meta.lastPromptAt;
+          }
+          if (rows.turnBoundary) {
+            if (typeof rows.turnBoundary.seq === 'number') latestSeq = rows.turnBoundary.seq;
+            if (rows.turnBoundary.val && rows.turnBoundary.val.openTurnStartSeq !== null && rows.turnBoundary.val.openTurnStartSeq !== undefined) {
+              running = true;
+            }
+          }
+          if (rows.sessionStats && rows.sessionStats.val) {
+            if (typeof rows.sessionStats.val.turns === 'number') turns = rows.sessionStats.val.turns;
+            if (typeof rows.sessionStats.val.steps === 'number') steps = rows.sessionStats.val.steps;
+          }
+          if (rows.modelSelection && rows.modelSelection.val && rows.modelSelection.val.lastUsed) {
+            const lu = rows.modelSelection.val.lastUsed;
+            if (typeof lu.model === 'string') model = lu.model;
+            if (typeof lu.provider === 'string') provider = lu.provider;
+          }
+          if (pc.mtimeMs > updatedAt) updatedAt = pc.mtimeMs;
+        }
+      } catch {}
+    } else if (sf && sf.size <= 512 * 1024) {
+      const h = readHeaderFallback(sf.filePath);
+      if (h) {
+        if (typeof h.cwd === 'string') cwd = h.cwd;
+        if (typeof h.createdAt === 'number') createdAt = h.createdAt;
+      }
+    }
+
+    if (sf && sf.mtimeMs > updatedAt) updatedAt = sf.mtimeMs;
+    if (createdAt === 0) createdAt = updatedAt;
+
+    sessionMap.set(sid, {
+      id: sid,
+      cwd,
+      title,
+      createdAt,
+      updatedAt,
+      pinned: pinnedSet.has(sid),
+      archived: archivedSet.has(sid),
+      blank,
+      running,
+      turns,
+      steps,
+      ...(model ? { model } : {}),
+      ...(provider ? { provider } : {}),
+      ...(sf ? { filePath: sf.filePath, fileSize: sf.size, fileMtimeMs: sf.mtimeMs } : {}),
+      ...(latestSeq !== undefined ? { latestSeq } : {}),
+    });
+  }
+
+  const projects = [];
+  const projectsByPath = new Map();
+  const accountedSessions = new Set();
+
+  for (const wid of workspaceOrder) {
+    const w = wsTable[wid];
+    if (!w || typeof w.path !== 'string') continue;
+    const sList = [];
+    const seenIds = new Set();
+    if (Array.isArray(w.sessionIds)) {
+      for (const sid of w.sessionIds) {
+        if (seenIds.has(sid)) continue;
+        seenIds.add(sid);
+        const s = sessionMap.get(sid);
+        if (!s) continue;
+        accountedSessions.add(sid);
+        sList.push({ ...s, workspaceId: wid, cwd: s.cwd || w.path });
+      }
+    }
+    const proj = {
+      id: wid,
+      alias: '',
+      path: w.path,
+      title: (typeof w.title === 'string' && w.title.trim()) ? w.title.trim() : (path.basename(w.path) || w.path),
+      ...(typeof w.createdAt === 'string' ? { createdAt: w.createdAt } : {}),
+      ...(typeof w.updatedAt === 'string' ? { updatedAt: w.updatedAt } : {}),
+      manual: false,
+      sessions: sList,
+    };
+    projects.push(proj);
+    projectsByPath.set(w.path, proj);
+  }
+
+  for (const pinned of (input.pinnedProjects || [])) {
+    if (!pinned || typeof pinned.path !== 'string') continue;
+    if (projectsByPath.has(pinned.path)) continue;
+    const proj = {
+      id: 'pinned:' + crypto.createHash('sha1').update(pinned.path).digest('hex').slice(0, 12),
+      alias: '',
+      path: pinned.path,
+      title: pinned.title || path.basename(pinned.path) || pinned.path,
+      manual: true,
+      sessions: [],
+    };
+    projects.push(proj);
+    projectsByPath.set(pinned.path, proj);
+  }
+
+  const ungroupedSessions = [];
+  for (const [sid, s] of sessionMap.entries()) {
+    if (accountedSessions.has(sid)) continue;
+    if (s.cwd && projectsByPath.has(s.cwd)) {
+      const proj = projectsByPath.get(s.cwd);
+      proj.sessions.push({ ...s, workspaceId: proj.id });
+    } else {
+      ungroupedSessions.push(s);
+    }
+  }
+
+  const sortSessions = (arr) => arr
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    })
+    .slice(0, maxSessions);
+
+  for (const proj of projects) {
+    proj.sessions = sortSessions(proj.sessions);
+  }
+
+  function unquoteYaml(raw) {
+    const t = String(raw || '').replace(/\s+#.*$/, '').trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      return t.slice(1, -1);
+    }
+    return t;
+  }
+
+  function scanModelCatalog(homeDir, sessionsMap) {
+    const modelMap = new Map();
+    let defaultModel = null;
+    const addModel = (entry) => {
+      if (!entry || !entry.provider || !entry.id) return;
+      const key = entry.provider + '\0' + entry.id;
+      const prev = modelMap.get(key);
+      if (!prev) {
+        modelMap.set(key, {
+          provider: entry.provider,
+          ...(entry.providerName ? { providerName: entry.providerName } : {}),
+          id: entry.id,
+          name: entry.name || entry.id,
+          ...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
+          ...(entry.reasoningEfforts && entry.reasoningEfforts.length > 0 ? { reasoningEfforts: entry.reasoningEfforts } : {}),
+        });
+      } else {
+        if (!prev.providerName && entry.providerName) prev.providerName = entry.providerName;
+        if (prev.name === prev.id && entry.name) prev.name = entry.name;
+        if (!prev.contextWindow && entry.contextWindow) prev.contextWindow = entry.contextWindow;
+        if ((!prev.reasoningEfforts || prev.reasoningEfforts.length === 0) && entry.reasoningEfforts && entry.reasoningEfforts.length > 0) {
+          prev.reasoningEfforts = entry.reasoningEfforts;
+        }
+      }
+    };
+
+    const parseSafeYamlFile = (filePath) => {
+      let text;
+      try { text = fs.readFileSync(filePath, 'utf8'); } catch { return; }
+      const lines = text.split('\n');
+      let inDefaultBlock = false;
+      let defaultIndent = -1;
+      const foundDefault = {};
+      let currentProvider = '';
+      let currentProviderIndent = -1;
+      let currentProviderDisplay = '';
+      let inModels = false;
+      let modelsIndent = -1;
+      let curModel = null;
+      let inEfforts = false;
+      let effortsIndent = -1;
+      let effortItemIndent = -1;
+
+      const flushModel = () => {
+        if (curModel && curModel.id && currentProvider) {
+          addModel({
+            provider: currentProvider,
+            providerName: currentProviderDisplay || undefined,
+            id: curModel.id,
+            name: curModel.name || curModel.id,
+            contextWindow: curModel.contextWindow,
+            reasoningEfforts: curModel.efforts,
+          });
+        }
+        curModel = null;
+        inEfforts = false;
+        effortItemIndent = -1;
+      };
+
+      for (const rawLine of lines) {
+        if (/^\s*$/.test(rawLine) || /^\s*#/.test(rawLine)) continue;
+        const indent = rawLine.length - rawLine.trimStart().length;
+        const trimmed = rawLine.trim();
+
+        // Skip sensitive lines completely so credentials are never parsed or retained.
+        if (/^(?:apiKey|token|secret|password|authorization|headers)\s*:/i.test(trimmed)) continue;
+
+        if (trimmed.startsWith('- id: agent-default-model') || trimmed === 'agent-default-model:') {
+          flushModel();
+          inDefaultBlock = true;
+          defaultIndent = indent;
+          continue;
+        }
+        if (inDefaultBlock) {
+          if (indent <= defaultIndent && (trimmed.startsWith('- ') || /^[A-Za-z0-9_-]+\s*:/.test(trimmed))) {
+            inDefaultBlock = false;
+          } else {
+            const mProv = trimmed.match(/^provider\s*:\s*(.+)$/);
+            const mMod = trimmed.match(/^model\s*:\s*(.+)$/);
+            const mEff = trimmed.match(/^reasoningEffort\s*:\s*(.+)$/);
+            if (mProv) foundDefault.provider = unquoteYaml(mProv[1]);
+            if (mMod) foundDefault.model = unquoteYaml(mMod[1]);
+            if (mEff) foundDefault.reasoningEffort = unquoteYaml(mEff[1]).toLowerCase();
+            continue;
+          }
+        }
+
+        if (trimmed.startsWith('- id: llm-deepseek')) {
+          flushModel();
+          currentProvider = 'deepseek-account';
+          currentProviderDisplay = 'DeepSeek';
+          currentProviderIndent = indent;
+          inModels = false;
+          continue;
+        }
+        if (trimmed === 'providers:') {
+          flushModel();
+          currentProvider = '';
+          currentProviderDisplay = '';
+          currentProviderIndent = indent;
+          inModels = false;
+          continue;
+        }
+        if (currentProviderIndent >= 0 && indent <= currentProviderIndent && trimmed.startsWith('- ')) {
+          flushModel();
+          currentProvider = '';
+          currentProviderDisplay = '';
+          currentProviderIndent = -1;
+          inModels = false;
+        }
+        if (currentProviderIndent >= 0 && indent === currentProviderIndent + 2 && /^[A-Za-z0-9._-]+\s*:$/.test(trimmed) && !['config:', 'models:', 'providers:', 'reasoningEfforts:'].includes(trimmed)) {
+          flushModel();
+          currentProvider = trimmed.slice(0, -1);
+          currentProviderDisplay = '';
+          inModels = false;
+          continue;
+        }
+        if (currentProvider && trimmed.startsWith('displayName:')) {
+          currentProviderDisplay = unquoteYaml(trimmed.slice('displayName:'.length));
+          continue;
+        }
+        if (currentProvider && trimmed === 'models:') {
+          flushModel();
+          inModels = true;
+          modelsIndent = indent;
+          continue;
+        }
+        if (inModels) {
+          if (indent <= modelsIndent) {
+            flushModel();
+            inModels = false;
+            continue;
+          }
+          if (inEfforts && indent <= effortsIndent) {
+            inEfforts = false;
+            effortItemIndent = -1;
+          }
+          if (inEfforts && curModel) {
+            if (effortItemIndent < 0) effortItemIndent = indent;
+            if (indent === effortItemIndent) {
+              const em = trimmed.match(/^(?:-\s+)?([a-z0-9_-]+)(?:\s*:|$)/i);
+              if (em) {
+                const eff = em[1].toLowerCase();
+                if (!curModel.efforts.includes(eff)) curModel.efforts.push(eff);
+              }
+            }
+            continue;
+          }
+          if (trimmed.startsWith('- id:')) {
+            flushModel();
+            curModel = { id: unquoteYaml(trimmed.slice('- id:'.length)), name: '', efforts: [] };
+            continue;
+          }
+          if (curModel) {
+            if (trimmed.startsWith('name:')) {
+              curModel.name = unquoteYaml(trimmed.slice('name:'.length));
+            } else if (trimmed.startsWith('contextWindow:')) {
+              const n = Number(unquoteYaml(trimmed.slice('contextWindow:'.length)));
+              if (Number.isFinite(n) && n > 0) curModel.contextWindow = n;
+            } else if (trimmed === 'reasoningEfforts:') {
+              inEfforts = true;
+              effortsIndent = indent;
+              effortItemIndent = -1;
+            } else if (trimmed.startsWith('reasoningEfforts:')) {
+              const arrMatch = trimmed.match(/\[([^\]]+)\]/);
+              if (arrMatch) {
+                for (const part of arrMatch[1].split(',')) {
+                  const v = unquoteYaml(part).toLowerCase();
+                  if (v && !curModel.efforts.includes(v)) curModel.efforts.push(v);
+                }
+              }
+            }
+          }
+        }
+      }
+      flushModel();
+      if (!defaultModel && foundDefault.provider && foundDefault.model) {
+        defaultModel = {
+          provider: foundDefault.provider,
+          model: foundDefault.model,
+          ...(foundDefault.reasoningEffort ? { reasoningEffort: foundDefault.reasoningEffort } : {}),
+        };
+      }
+    };
+
+    const probeOrder = [
+      path.join(homeDir, 'profiles', 'headless', 'cordis.patch.yml'),
+      path.join(homeDir, 'profiles', 'desktop', 'cordis.patch.yml'),
+      path.join(homeDir, 'profiles', 'web', 'cordis.patch.yml'),
+      path.join(homeDir, 'settings.yaml'),
+    ];
+    for (const f of probeOrder) parseSafeYamlFile(f);
+    if (defaultModel) {
+      addModel({ provider: defaultModel.provider, id: defaultModel.model, name: defaultModel.model });
+    }
+    for (const s of sessionsMap.values()) {
+      if (s.provider && s.model) {
+        addModel({ provider: s.provider, id: s.model, name: s.model });
+      }
+    }
+    return { models: Array.from(modelMap.values()), defaultModel };
+  }
+
+  const catalog = scanModelCatalog(dshHome, sessionMap);
+
+  emit({
+    ok: true,
+    unchanged: false,
+    fingerprint,
+    hostname: os.hostname(),
+    platform: process.platform,
+    dshHome,
+    dshAvailable: Boolean(dshPath),
+    ...(dshPath ? { dshPath } : {}),
+    ...(catalog.models.length > 0 ? { models: catalog.models } : {}),
+    ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
+    projects,
+    ungroupedSessions: sortSessions(ungroupedSessions),
+  });
+} catch (err) {
+  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildIndexProbeStdin(input: RemoteIndexProbeInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};\n${INDEX_PROBE_BODY}`
+}
+
+export interface RemoteSessionReadInput {
+  dshHome?: string
+  sessionId: string
+  filePath?: string
+  previousFileVersion?: string
+  limit: number
+  beforeSeq?: number
+  afterSeq?: number
+  maxToolChars: number
+  maxTextChars: number
+  maxRawBytes: number
+  maxProjectedFileBytes?: number
+}
+
+export interface RemoteSessionReadOutput {
+  ok: boolean
+  unchanged?: boolean
+  mode?: 'remote-projected' | 'raw-zstd'
+  fileVersion?: string
+  cwd?: string
+  title?: string
+  model?: string
+  provider?: string
+  reasoningEffort?: string
+  permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+  stats?: RemoteSessionStats
+  running?: boolean
+  items?: RemoteSessionPage['items']
+  earliestSeq?: number | null
+  latestSeq?: number | null
+  hasMoreBefore?: boolean
+  totalItems?: number
+  rawBase64?: string
+  error?: string
+}
+
+const SESSION_READ_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+const cp = require('node:child_process');
+
+function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
+  }
+}
+
+function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function locateSessionFile(sessionsRoot, sessionId, hintPath) {
+  let rootReal;
+  try { rootReal = fs.realpathSync(sessionsRoot); } catch { return null; }
+
+  if (hintPath) {
+    try {
+      const candidate = fs.realpathSync(hintPath);
+      if (isInside(rootReal, candidate) && path.basename(path.dirname(candidate)) === sessionId) {
+        const st = fs.statSync(candidate);
+        if (st.isFile()) return { path: candidate, stat: st };
+      }
+    } catch {}
+  }
+
+  let wsDirs = [];
+  try { wsDirs = fs.readdirSync(rootReal); } catch { return null; }
+  for (const wd of wsDirs) {
+    if (wd.startsWith('.')) continue;
+    const sDir = path.join(rootReal, wd, sessionId);
+    let entries;
+    try { entries = fs.readdirSync(sDir); } catch { continue; }
+    const jsonl = entries.filter(f => /^session\.v\d+\.jsonl(?:\.zstd)?$/.test(f) || f.endsWith('.jsonl') || f.endsWith('.jsonl.zstd'));
+    if (jsonl.length === 0) continue;
+    jsonl.sort().reverse();
+    const candidate = fs.realpathSync(path.join(sDir, jsonl[0]));
+    if (!isInside(rootReal, candidate)) continue;
+    const st = fs.statSync(candidate);
+    if (st.isFile()) return { path: candidate, stat: st };
+  }
+  return null;
+}
+
+function tryDecompress(raw, filePath) {
+  const isZstd = raw.length >= 4 && raw[0] === 0x28 && raw[1] === 0xb5 && raw[2] === 0x2f && raw[3] === 0xfd;
+  if (!isZstd) {
+    const isGz = raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b;
+    return isGz ? zlib.gunzipSync(raw).toString('utf8') : raw.toString('utf8');
+  }
+  if (typeof zlib.zstdDecompressSync === 'function') {
+    return zlib.zstdDecompressSync(raw).toString('utf8');
+  }
+  try {
+    return cp.execFileSync('zstd', ['-dc', filePath], { maxBuffer: 96 * 1024 * 1024 }).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function truncateText(text, maxChars) {
+  const totalBytes = Buffer.byteLength(text, 'utf8');
+  if (text.length <= maxChars) return { text, truncated: false, totalBytes };
+  return { text: text.slice(0, maxChars), truncated: true, totalBytes };
+}
+
+function stringifyArgs(v) {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'string') return v;
+  try { return JSON.stringify(v); } catch { return String(v); }
+}
+
+const ATT_ID_RE = /^sha256:[a-f0-9]{64}$/;
+const IMG_MIME_SET = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const DATA_IMG_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,[A-Za-z0-9+/=\s]+$/i;
+const RASTER_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
+
+function normImgMime(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const low = raw.trim().toLowerCase();
+  if (low === 'image/jpg') return 'image/jpeg';
+  return IMG_MIME_SET.has(low) ? low : undefined;
+}
+
+function safeHttpImgUrl(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const tr = raw.trim();
+  if (!/^https?:\/\//i.test(tr)) return undefined;
+  try {
+    const u = new URL(tr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+    return u.toString();
+  } catch { return undefined; }
+}
+
+function extractImageRef(part, eventSeq, partIndex) {
+  const att = part.attachment && typeof part.attachment === 'object' ? part.attachment : null;
+  const attId = (att && typeof att.attachmentId === 'string' ? att.attachmentId : (typeof part.attachmentId === 'string' ? part.attachmentId : ''));
+  if (attId && ATT_ID_RE.test(attId)) {
+    const mediaType = normImgMime((att && (att.mediaType || att.mimeType)) || part.mediaType);
+    const width = typeof (att ? att.width : part.width) === 'number' ? (att ? att.width : part.width) : undefined;
+    const height = typeof (att ? att.height : part.height) === 'number' ? (att ? att.height : part.height) : undefined;
+    const bytes = typeof (att ? att.bytes : part.bytes) === 'number' ? (att ? att.bytes : part.bytes) : undefined;
+    const name = typeof (att ? att.name : part.name) === 'string' ? (att ? att.name : part.name) : undefined;
+    return {
+      source: 'attachment',
+      attachmentId: attId,
+      ...(mediaType ? { mediaType } : {}),
+      ...(width && width > 0 ? { width } : {}),
+      ...(height && height > 0 ? { height } : {}),
+      ...(bytes && bytes > 0 ? { bytes } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+  const srcObj = part.source && typeof part.source === 'object' ? part.source : null;
+  const iuObj = part.image_url && typeof part.image_url === 'object' ? part.image_url : null;
+  const urlCand = (iuObj && typeof iuObj.url === 'string' ? iuObj.url : (typeof part.image_url === 'string' ? part.image_url : (typeof part.url === 'string' ? part.url : undefined)));
+  const dataCand = (typeof part.data === 'string' && part.data)
+    || (srcObj && typeof srcObj.data === 'string' && srcObj.data)
+    || (urlCand && DATA_IMG_RE.test(urlCand) ? urlCand : undefined);
+  if (dataCand && eventSeq !== undefined) {
+    const m = DATA_IMG_RE.exec(dataCand);
+    const mediaType = normImgMime((m && m[1]) || part.mediaType || part.mimeType || (srcObj && (srcObj.media_type || srcObj.mediaType)));
+    const name = typeof part.name === 'string' && part.name ? part.name : undefined;
+    return {
+      source: 'inline',
+      seq: eventSeq,
+      partIndex,
+      ...(mediaType ? { mediaType } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+  const httpUrl = safeHttpImgUrl(urlCand);
+  if (httpUrl) {
+    const name = typeof part.name === 'string' && part.name ? part.name : undefined;
+    return { source: 'url', url: httpUrl, ...(name ? { name } : {}) };
+  }
+  if (typeof part.path === 'string' && part.path && RASTER_EXT_RE.test(part.path)) {
+    const name = typeof part.name === 'string' && part.name ? part.name : undefined;
+    return { source: 'path', path: part.path, ...(name ? { name } : {}) };
+  }
+  return undefined;
+}
+
+function extractParts(content, eventSeq) {
+  if (typeof content === 'string') return { text: content, reasoning: '', toolCalls: [], images: [] };
+  if (!Array.isArray(content)) return { text: '', reasoning: '', toolCalls: [], images: [] };
+  const tp = [], rp = [], tc = [], imgs = [];
+  for (let idx = 0; idx < content.length; idx++) {
+    const part = content[idx];
+    if (typeof part === 'string') { tp.push(part); continue; }
+    if (!part || typeof part !== 'object') continue;
+    const k = part.type;
+    if (k === 'text' || k === 'output_text' || k === 'input_text') {
+      if (typeof part.text === 'string' && part.text) tp.push(part.text);
+    } else if (k === 'reasoning' || k === 'thinking') {
+      const r = typeof part.text === 'string' ? part.text : (typeof part.thinking === 'string' ? part.thinking : '');
+      if (r) rp.push(r);
+    } else if (k === 'tool-call' || k === 'tool_call' || k === 'tool_use') {
+      const cid = (typeof part.id === 'string' && part.id) || (typeof part.callId === 'string' && part.callId) || ('call-' + tc.length);
+      const args = stringifyArgs(part.arguments !== undefined ? part.arguments : part.input);
+      tc.push({ callId: cid, name: typeof part.name === 'string' ? part.name : 'tool', ...(args !== undefined ? { arguments: args } : {}) });
+    } else if (k === 'image' || k === 'image_url') {
+      const imgRef = extractImageRef(part, eventSeq, idx);
+      if (imgRef) imgs.push(imgRef);
+      else tp.push('[image]');
+    } else if (k === 'file' || k === 'attachment') {
+      tp.push('[file: ' + (part.name || part.path || 'attachment') + ']');
+    }
+  }
+  return { text: tp.join('\n'), reasoning: rp.join('\n'), toolCalls: tc, images: imgs };
+}
+
+function projectJsonl(text, maxToolChars, maxTextChars) {
+  let cwd, title, model, provider, reasoningEffort, permissionMode, openTurn = false, latestEventSeq = null;
+  let turns = 0, steps = 0, uncachedInputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0;
+  let lastContextTokens, currentTurnStart, currentTurnOutput = 0, lastDurationMs, lastOutputTokens;
+  const items = [];
+  const toolIndex = new Map();
+  const toolOwner = new Map();
+  const bumpItemSeq = (owner, eventSeq) => {
+    if (!owner || eventSeq === undefined) return;
+    const prev = owner.updatedSeq !== undefined ? owner.updatedSeq : owner.seq;
+    if (eventSeq > prev) owner.updatedSeq = eventSeq;
+  };
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (!l) continue;
+    let e;
+    try { e = JSON.parse(l); } catch { continue; }
+    if (!e || typeof e !== 'object') continue;
+    const type = e.type;
+    if (type === 'session') {
+      if (typeof e.cwd === 'string') cwd = e.cwd;
+      continue;
+    }
+    const seq = typeof e.seq === 'number' && Number.isFinite(e.seq) ? e.seq : undefined;
+    if (seq !== undefined) latestEventSeq = latestEventSeq === null ? seq : Math.max(latestEventSeq, seq);
+    const time = typeof e.time === 'number' && Number.isFinite(e.time) ? e.time : 0;
+    const data = e.data && typeof e.data === 'object' ? e.data : {};
+
+    if (type === 'session/title') {
+      if (typeof data.title === 'string' && data.title.trim()) title = data.title.trim();
+    } else if (type === 'working-directory/change' || type === 'workspace-root/change') {
+      const nc = typeof data.cwd === 'string' ? data.cwd : data.path;
+      if (typeof nc === 'string' && nc) cwd = nc;
+    } else if (type === 'model/selection') {
+      if (typeof data.model === 'string') model = data.model;
+      if (typeof data.provider === 'string') provider = data.provider;
+      if (typeof data.reasoningEffort === 'string') reasoningEffort = data.reasoningEffort;
+    } else if (type === 'permission/preset' || type === 'sandbox/mode') {
+      const p = typeof data.preset === 'string' ? data.preset : (typeof data.mode === 'string' ? data.mode : data.value);
+      if (p === 'workspace-write' || p === 'danger-full-access' || p === 'read-only') permissionMode = p;
+    } else if (type === 'turn/start') {
+      openTurn = true;
+      turns += 1;
+      currentTurnStart = time > 0 ? time : undefined;
+      currentTurnOutput = 0;
+    } else if (type === 'step/start') {
+      steps += 1;
+    } else if (type === 'turn/end') {
+      openTurn = false;
+      if (currentTurnStart !== undefined && time >= currentTurnStart) {
+        lastDurationMs = Math.max(1, time - currentTurnStart);
+        if (currentTurnOutput > 0) lastOutputTokens = currentTurnOutput;
+      }
+    } else if (type === 'user/message') {
+      const ex = extractParts(data.content !== undefined ? data.content : (data.message && data.message.content), seq);
+      const b = truncateText(ex.text, maxTextChars);
+      if (!b.text && ex.images.length === 0) continue;
+      items.push({
+        seq: seq !== undefined ? seq : items.length,
+        time,
+        kind: 'user',
+        text: b.text,
+        ...(ex.images.length > 0 ? { images: ex.images } : {}),
+        ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}),
+      });
+    } else if (type === 'assistant/message') {
+      const msg = data.message && typeof data.message === 'object' ? data.message : data;
+      const ex = extractParts(msg.content, seq);
+      const rRaw = ex.reasoning || (typeof msg.reasoning === 'string' ? msg.reasoning : (typeof msg.reasoning_content === 'string' ? msg.reasoning_content : ''));
+      const bt = truncateText(ex.text, maxTextChars);
+      const br = rRaw ? truncateText(rRaw, maxTextChars).text : undefined;
+      const bTools = ex.toolCalls.map(tc => {
+        const ab = tc.arguments !== undefined ? truncateText(tc.arguments, maxToolChars) : undefined;
+        const call = { callId: tc.callId, name: tc.name, ...(ab !== undefined ? { arguments: ab.text } : {}) };
+        if (call.callId) toolIndex.set(call.callId, call);
+        return call;
+      });
+      if (!bt.text && !br && bTools.length === 0 && ex.images.length === 0) continue;
+      const u = data.usage && typeof data.usage === 'object' ? data.usage : null;
+      let msgInputTokens = undefined;
+      if (u) {
+        const uCr = typeof u.cacheReadTokens === 'number' ? u.cacheReadTokens : (typeof u.cachedInputTokens === 'number' ? u.cachedInputTokens : 0);
+        const uCw = typeof u.cacheWriteTokens === 'number' ? u.cacheWriteTokens : 0;
+        const rawTotalIn = typeof u.inputTokens === 'number' ? u.inputTokens : (typeof u.prompt_tokens === 'number' ? u.prompt_tokens : undefined);
+        const uIn = typeof u.uncachedInputTokens === 'number'
+          ? u.uncachedInputTokens
+          : (rawTotalIn !== undefined ? Math.max(0, rawTotalIn - uCr - uCw) : 0);
+        const uOut = typeof u.outputTokens === 'number' ? u.outputTokens : (typeof u.completion_tokens === 'number' ? u.completion_tokens : 0);
+        uncachedInputTokens += uIn;
+        outputTokens += uOut;
+        cacheReadTokens += uCr;
+        cacheWriteTokens += uCw;
+        currentTurnOutput += uOut;
+        const totalIn = rawTotalIn !== undefined ? rawTotalIn : (uIn + uCr + uCw);
+        if (totalIn > 0) {
+          lastContextTokens = totalIn;
+          msgInputTokens = totalIn;
+        }
+      }
+      const msgOutputTokens = u && typeof u.outputTokens === 'number'
+        ? u.outputTokens
+        : (u && typeof u.completion_tokens === 'number' ? u.completion_tokens : undefined);
+      const usage = u && (msgInputTokens !== undefined || msgOutputTokens !== undefined || typeof u.reasoningTokens === 'number') ? {
+        ...(msgInputTokens !== undefined ? { inputTokens: msgInputTokens } : {}),
+        ...(msgOutputTokens !== undefined ? { outputTokens: msgOutputTokens } : {}),
+        ...(typeof u.reasoningTokens === 'number' ? { reasoningTokens: u.reasoningTokens } : {}),
+      } : undefined;
+      const assistantItem = {
+        seq: seq !== undefined ? seq : items.length,
+        time,
+        kind: 'assistant',
+        ...(typeof data.turn === 'number' ? { turn: data.turn } : {}),
+        text: bt.text,
+        ...(ex.images.length > 0 ? { images: ex.images } : {}),
+        ...(br ? { reasoning: br } : {}),
+        ...(bTools.length > 0 ? { toolCalls: bTools } : {}),
+        ...(typeof msg.model === 'string' ? { model: msg.model } : (model ? { model } : {})),
+        ...(typeof msg.provider === 'string' ? { provider: msg.provider } : (provider ? { provider } : {})),
+        ...(usage ? { usage } : {}),
+        ...(bt.truncated ? { truncated: true, totalBytes: bt.totalBytes } : {}),
+      };
+      items.push(assistantItem);
+      for (const tc of bTools) {
+        if (tc.callId) toolOwner.set(tc.callId, assistantItem);
+      }
+    } else if (type === 'tool/call') {
+      const cid = typeof data.callId === 'string' ? data.callId : '';
+      const args = stringifyArgs(data.arguments);
+      const ab = args !== undefined ? truncateText(args, maxToolChars) : undefined;
+      if (cid && toolIndex.has(cid)) {
+        const ex = toolIndex.get(cid);
+        if (ex.arguments === undefined && ab !== undefined) {
+          ex.arguments = ab.text;
+          bumpItemSeq(toolOwner.get(cid), seq);
+        }
+        continue;
+      }
+      const call = { callId: cid || ('call-' + (seq !== undefined ? seq : items.length)), name: typeof data.name === 'string' ? data.name : 'tool', ...(ab !== undefined ? { arguments: ab.text } : {}) };
+      if (call.callId) toolIndex.set(call.callId, call);
+      const prev = items[items.length - 1];
+      if (prev && prev.kind === 'assistant' && (typeof data.turn !== 'number' || prev.turn === data.turn)) {
+        prev.toolCalls = (prev.toolCalls || []).concat([call]);
+        if (call.callId) toolOwner.set(call.callId, prev);
+        bumpItemSeq(prev, seq);
+      } else {
+        const toolItem = { seq: seq !== undefined ? seq : items.length, time, kind: 'assistant', ...(typeof data.turn === 'number' ? { turn: data.turn } : {}), text: '', toolCalls: [call] };
+        items.push(toolItem);
+        if (call.callId) toolOwner.set(call.callId, toolItem);
+      }
+    } else if (type === 'tool/result') {
+      const msg = data.message && typeof data.message === 'object' ? data.message : {};
+      const src = msg.source && typeof msg.source === 'object' ? msg.source : {};
+      const cid = (typeof msg.toolCallId === 'string' && msg.toolCallId) || (typeof src.callId === 'string' && src.callId) || (typeof data.callId === 'string' && data.callId) || '';
+      const ex = extractParts(msg.content, seq);
+      const errText = typeof data.error === 'string' ? data.error : (data.error && typeof data.error.message === 'string' ? data.error.message : undefined);
+      const b = truncateText(ex.text || errText || '', maxToolChars);
+      if (cid && toolIndex.has(cid)) {
+        const t = toolIndex.get(cid);
+        t.output = b.text;
+        t.outputTruncated = b.truncated;
+        t.outputTotalBytes = b.totalBytes;
+        if (ex.images.length > 0) t.images = ex.images;
+        if (msg.isError || errText !== undefined) t.isError = true;
+        if (errText !== undefined) t.error = errText;
+        bumpItemSeq(toolOwner.get(cid), seq);
+      }
+    } else if (type === 'compaction/summary') {
+      const ex = extractParts(data.summary);
+      const b = truncateText(ex.text, maxTextChars);
+      if (b.text) {
+        items.push({ seq: seq !== undefined ? seq : items.length, time, kind: 'compaction', text: b.text, ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}) });
+      }
+    }
+  }
+  const effectiveTurns = turns > 0 ? turns : items.filter(x => x.kind === 'user').length;
+  const effectiveSteps = steps > 0 ? steps : items.filter(x => x.kind === 'assistant').length;
+  const stats = (effectiveTurns > 0 || effectiveSteps > 0 || uncachedInputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0) ? {
+    turns: effectiveTurns,
+    steps: effectiveSteps,
+    uncachedInputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    ...(lastContextTokens !== undefined ? { contextTokens: lastContextTokens } : {}),
+    ...(lastDurationMs !== undefined ? { lastDurationMs } : {}),
+    ...(lastOutputTokens !== undefined ? { lastOutputTokens } : {}),
+  } : undefined;
+  return { cwd, title, model, provider, reasoningEffort, permissionMode, stats, running: openTurn, items, latestEventSeq };
+}
+
+function readProjCacheMeta(dshHome, sessionId) {
+  try {
+    const p = path.join(dshHome, 'storages', 'session_projcache', 'sessions', sessionId + '.json');
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const rows = raw && raw.record && raw.record.rows ? raw.record.rows : null;
+    if (!rows) return null;
+    const out = {};
+    if (rows.permissions && rows.permissions.val && typeof rows.permissions.val.preset === 'string') {
+      out.permissionMode = rows.permissions.val.preset;
+    } else if (rows.sandboxMode && typeof rows.sandboxMode.val === 'string') {
+      out.permissionMode = rows.sandboxMode.val;
+    }
+    const ms = rows.modelSelection && rows.modelSelection.val ? (rows.modelSelection.val.pending || rows.modelSelection.val.lastUsed) : null;
+    if (ms && typeof ms === 'object') {
+      if (typeof ms.provider === 'string') out.provider = ms.provider;
+      if (typeof ms.model === 'string') out.model = ms.model;
+      if (typeof ms.reasoningEffort === 'string') out.reasoningEffort = ms.reasoningEffort;
+    }
+    if (rows.contextPressure && rows.contextPressure.val) {
+      if (typeof rows.contextPressure.val.surfaceTokens === 'number') out.contextTokens = rows.contextPressure.val.surfaceTokens;
+      if (typeof rows.contextPressure.val.contextWindow === 'number') out.contextWindow = rows.contextPressure.val.contextWindow;
+    }
+    if (rows.tokenUsage && rows.tokenUsage.val && rows.tokenUsage.val.totals) {
+      out.tokenTotals = rows.tokenUsage.val.totals;
+    }
+    if (rows.turnBoundary && rows.turnBoundary.val && typeof rows.turnBoundary.val.lastTurn === 'number') {
+      out.turns = rows.turnBoundary.val.lastTurn;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+try {
+  const input = __INPUT__;
+  const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
+  const sessionsRoot = path.join(dshHome, 'sessions');
+  const found = locateSessionFile(sessionsRoot, input.sessionId, input.filePath);
+  if (!found) {
+    emit({ ok: false, error: 'remote session not found: ' + input.sessionId });
+    process.exit(0);
+  }
+  const fileVersion = Math.trunc(found.stat.mtimeMs) + ':' + found.stat.size;
+  if (input.previousFileVersion && input.previousFileVersion === fileVersion && input.afterSeq !== undefined) {
+    emit({ ok: true, unchanged: true, fileVersion });
+    process.exit(0);
+  }
+  const maxProjectedRead = Math.max(input.maxRawBytes, Number(input.maxProjectedFileBytes || (64 * 1024 * 1024)));
+  if (found.stat.size > maxProjectedRead) {
+    emit({ ok: false, error: 'remote session file exceeds read cap (' + found.stat.size + ' bytes)' });
+    process.exit(0);
+  }
+  const raw = fs.readFileSync(found.path);
+  const text = tryDecompress(raw, found.path);
+  if (text === null) {
+    if (found.stat.size > input.maxRawBytes) {
+      emit({ ok: false, error: 'remote session file exceeds raw transfer cap (' + found.stat.size + ' bytes)' });
+      process.exit(0);
+    }
+    emit({ ok: true, unchanged: false, mode: 'raw-zstd', fileVersion, rawBase64: raw.toString('base64') });
+    process.exit(0);
+  }
+
+  const parsed = projectJsonl(text, input.maxToolChars, input.maxTextChars);
+  const limit = Math.max(1, Math.min(200, Number(input.limit || 40)));
+  const all = parsed.items;
+  let sliced;
+  let hasMoreBefore = false;
+  let latestSeq = null;
+  if (input.afterSeq !== undefined) {
+    const delta = all.filter(it => (it.updatedSeq !== undefined ? it.updatedSeq : it.seq) > input.afterSeq);
+    sliced = delta.length > limit ? delta.slice(delta.length - limit) : delta;
+    latestSeq = parsed.latestEventSeq !== null ? Math.max(parsed.latestEventSeq, input.afterSeq) : input.afterSeq;
+    for (const it of sliced) {
+      latestSeq = Math.max(latestSeq, it.updatedSeq !== undefined ? it.updatedSeq : it.seq);
+    }
+  } else {
+    let end = all.length;
+    if (input.beforeSeq !== undefined) {
+      end = 0;
+      while (end < all.length && all[end].seq < input.beforeSeq) end++;
+    }
+    const start = Math.max(0, end - limit);
+    sliced = all.slice(start, end);
+    hasMoreBefore = start > 0;
+    let winMax = null;
+    for (const it of sliced) {
+      const eff = it.updatedSeq !== undefined ? it.updatedSeq : it.seq;
+      winMax = winMax === null ? eff : Math.max(winMax, eff);
+    }
+    if (input.beforeSeq !== undefined) {
+      latestSeq = winMax;
+    } else if (parsed.latestEventSeq !== null) {
+      latestSeq = winMax !== null ? Math.max(parsed.latestEventSeq, winMax) : parsed.latestEventSeq;
+    } else {
+      latestSeq = winMax;
+    }
+  }
+
+  const pcMeta = readProjCacheMeta(dshHome, input.sessionId);
+  const validPerm = (v) => (v === 'workspace-write' || v === 'danger-full-access' || v === 'read-only') ? v : undefined;
+  const finalPermissionMode = validPerm(parsed.permissionMode) || validPerm(pcMeta && pcMeta.permissionMode);
+  const finalModel = parsed.model || (pcMeta && pcMeta.model);
+  const finalProvider = parsed.provider || (pcMeta && pcMeta.provider);
+  const finalEffort = parsed.reasoningEffort || (pcMeta && pcMeta.reasoningEffort);
+  let finalStats = parsed.stats ? { ...parsed.stats } : undefined;
+  if (pcMeta) {
+    if (!finalStats) {
+      finalStats = { turns: pcMeta.turns || 0, steps: 0, uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    }
+    if (pcMeta.turns && pcMeta.turns > finalStats.turns) finalStats.turns = pcMeta.turns;
+    if (pcMeta.contextTokens !== undefined) finalStats.contextTokens = pcMeta.contextTokens;
+    if (pcMeta.contextWindow !== undefined) finalStats.contextWindow = pcMeta.contextWindow;
+    if (pcMeta.tokenTotals) {
+      const tt = pcMeta.tokenTotals;
+      const pcTotal = (tt.uncachedInputTokens || 0) + (tt.outputTokens || 0) + (tt.cacheReadTokens || 0) + (tt.cacheWriteTokens || 0);
+      const parsedTotal = finalStats.uncachedInputTokens + finalStats.outputTokens + finalStats.cacheReadTokens + finalStats.cacheWriteTokens;
+      if (pcTotal > parsedTotal) {
+        finalStats.uncachedInputTokens = tt.uncachedInputTokens || 0;
+        finalStats.outputTokens = tt.outputTokens || 0;
+        finalStats.cacheReadTokens = tt.cacheReadTokens || 0;
+        finalStats.cacheWriteTokens = tt.cacheWriteTokens || 0;
+      }
+    }
+  }
+
+  emit({
+    ok: true,
+    unchanged: false,
+    mode: 'remote-projected',
+    fileVersion,
+    cwd: parsed.cwd,
+    title: parsed.title,
+    model: finalModel,
+    provider: finalProvider,
+    ...(finalEffort ? { reasoningEffort: finalEffort } : {}),
+    ...(finalPermissionMode ? { permissionMode: finalPermissionMode } : {}),
+    ...(finalStats ? { stats: finalStats } : {}),
+    running: parsed.running,
+    items: sliced,
+    earliestSeq: sliced.length > 0 ? sliced[0].seq : null,
+    latestSeq,
+    hasMoreBefore,
+    totalItems: all.length,
+  });
+} catch (err) {
+  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildSessionReadStdin(input: RemoteSessionReadInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};\n${SESSION_READ_BODY}`
+}
+
+export interface RemoteProjectFilesInput {
+  cwd: string
+  query?: string
+  limit?: number
+}
+
+export interface RemoteProjectFilesOutput {
+  ok: boolean
+  files?: RemoteProjectFileMatch[]
+  truncated?: boolean
+  error?: string
+}
+
+const PROJECT_FILES_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+
+function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
+  }
+}
+
+function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+const IGNORE_DIRS = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', '.cache', '.turbo', 'coverage']);
+
+try {
+  const input = __INPUT__;
+  const root = expandHome(input.cwd);
+  const q = (input.query || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(1600, Number(input.limit || 40)));
+  const maxVisit = q ? 6000 : 1600;
+  const maxDepth = 5;
+  const matches = [];
+  const queue = [{ dir: root, rel: '', depth: 0 }];
+  let visited = 0;
+
+  while (queue.length > 0 && visited < maxVisit) {
+    const cur = queue.shift();
+    let entries;
+    try { entries = fs.readdirSync(cur.dir, { withFileTypes: true }); } catch { continue; }
+    entries.sort((a, b) => {
+      const ah = a.name.startsWith('.');
+      const bh = b.name.startsWith('.');
+      if (ah !== bh) return ah ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const ent of entries) {
+      if (visited >= maxVisit) break;
+      const name = ent.name;
+      if (ent.isDirectory() && IGNORE_DIRS.has(name)) continue;
+      const rel = cur.rel ? (cur.rel + '/' + name) : name;
+      visited += 1;
+      const kind = ent.isDirectory() ? 'dir' : 'file';
+      const lower = rel.toLowerCase();
+      if (!q || lower.includes(q)) {
+        const score = !q
+          ? (cur.depth * 10 + (kind === 'file' ? 0 : 1))
+          : (name.toLowerCase().startsWith(q) ? 0 : lower.startsWith(q) ? 1 : name.toLowerCase().includes(q) ? 2 : 3);
+        matches.push({ path: rel, kind, score });
+      }
+      if (ent.isDirectory() && cur.depth < maxDepth && !name.startsWith('.')) {
+        queue.push({ dir: path.join(cur.dir, name), rel, depth: cur.depth + 1 });
+      }
+    }
+  }
+
+  matches.sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path));
+  emit({ ok: true, files: matches.slice(0, limit).map(m => ({ path: m.path, kind: m.kind })), truncated: visited >= maxVisit || matches.length > limit });
+} catch (err) {
+  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildProjectFilesStdin(input: RemoteProjectFilesInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};
+${PROJECT_FILES_BODY}`
+}
+
+export interface RemoteImageReadInput {
+  source: 'attachment' | 'inline' | 'path'
+  dshHome?: string
+  attachmentId?: string
+  sessionId?: string
+  seq?: number
+  partIndex?: number
+  path?: string
+  cwd?: string
+  maxBytes?: number
+}
+
+export interface RemoteImageReadOutput {
+  ok: boolean
+  status?: number
+  mediaType?: string
+  base64?: string
+  bytes?: number
+  error?: string
+}
+
+const IMAGE_READ_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+const cp = require('node:child_process');
+
+function emit(obj) {
+  process.stdout.write('DSH_SSH_RP_V1:raw:' + JSON.stringify(obj) + '\n');
+}
+
+function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+function detectRasterMime(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  const hdr6 = buf.subarray(0, 6).toString('ascii');
+  if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'image/gif';
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) return 'image/webp';
+  return null;
+}
+
+function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function tryDecompressZstd(rawBuf) {
+  if (typeof zlib.zstdDecompressSync === 'function') {
+    return zlib.zstdDecompressSync(rawBuf);
+  }
+  const r = cp.spawnSync('zstd', ['-dc'], { input: rawBuf, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status === 0 && Buffer.isBuffer(r.stdout)) return r.stdout;
+  throw new Error('zstd decompression unavailable');
+}
+
+function findSessionFile(sessionsDir, sessionId) {
+  let rootReal;
+  try { rootReal = fs.realpathSync(sessionsDir); } catch { return null; }
+  let wsDirs;
+  try { wsDirs = fs.readdirSync(rootReal, { withFileTypes: true }); } catch { return null; }
+  for (const ws of wsDirs) {
+    if (!ws.isDirectory()) continue;
+    const base = path.join(rootReal, ws.name, sessionId);
+    for (const name of ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.jsonl']) {
+      const candidate = path.join(base, name);
+      try {
+        const realCand = fs.realpathSync(candidate);
+        if (!isInside(rootReal, realCand)) continue;
+        const st = fs.statSync(realCand);
+        if (st.isFile() && st.size <= 64 * 1024 * 1024) {
+          return { filePath: realCand, compressed: name.endsWith('.zstd') };
+        }
+      } catch {}
+    }
+  }
+  return null;
+}
+
+function readBufferFile(filePath, maxBytes) {
+  let st;
+  try { st = fs.statSync(filePath); } catch {
+    emit({ ok: false, status: 404, error: 'image not found' });
+    return;
+  }
+  if (!st.isFile()) {
+    emit({ ok: false, status: 404, error: 'image not found' });
+    return;
+  }
+  if (st.size <= 0) {
+    emit({ ok: false, status: 415, error: 'image file is empty' });
+    return;
+  }
+  if (st.size > maxBytes) {
+    emit({ ok: false, status: 413, error: 'image exceeds size limit' });
+    return;
+  }
+  const buf = fs.readFileSync(filePath);
+  const mime = detectRasterMime(buf);
+  if (!mime) {
+    emit({ ok: false, status: 415, error: 'unsupported non-raster image content' });
+    return;
+  }
+  emit({ ok: true, mediaType: mime, bytes: buf.length, base64: buf.toString('base64') });
+}
+
+try {
+  const input = __INPUT__;
+  const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || '~/.dsh');
+  const maxBytes = Math.max(64 * 1024, Math.min(12 * 1024 * 1024, Number(input.maxBytes || 12 * 1024 * 1024)));
+
+  if (input.source === 'attachment') {
+    const m = /^sha256:([a-f0-9]{64})$/.exec(String(input.attachmentId || ''));
+    if (!m) {
+      emit({ ok: false, status: 400, error: 'invalid attachmentId' });
+    } else {
+      const hex = m[1];
+      const objPath = path.join(dshHome, 'attachments', 'v1', 'objects', hex.slice(0, 2), hex);
+      readBufferFile(objPath, maxBytes);
+    }
+  } else if (input.source === 'path') {
+    const rawPath = String(input.path || '');
+    if (!/\.(?:png|jpe?g|webp|gif)$/i.test(rawPath)) {
+      emit({ ok: false, status: 400, error: 'unsupported image extension' });
+    } else {
+      const expanded = expandHome(rawPath);
+      const resolved = path.isAbsolute(expanded)
+        ? expanded
+        : (input.cwd ? path.resolve(expandHome(input.cwd), expanded) : null);
+      if (!resolved) {
+        emit({ ok: false, status: 400, error: 'cwd required for relative image path' });
+      } else {
+        readBufferFile(resolved, maxBytes);
+      }
+    }
+  } else if (input.source === 'inline') {
+    const found = findSessionFile(path.join(dshHome, 'sessions'), String(input.sessionId || ''));
+    if (!found) {
+      emit({ ok: false, status: 404, error: 'session not found' });
+    } else {
+      const rawBuf = fs.readFileSync(found.filePath);
+      const text = (found.compressed ? tryDecompressZstd(rawBuf) : rawBuf).toString('utf8');
+      const targetSeq = Number(input.seq);
+      const targetIdx = Number(input.partIndex);
+      let b64 = null;
+      for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let ev;
+        try { ev = JSON.parse(trimmed); } catch { continue; }
+        if (!ev || ev.seq !== targetSeq) continue;
+        const data = ev.data && typeof ev.data === 'object' ? ev.data : {};
+        const content = Array.isArray(data.content)
+          ? data.content
+          : (data.message && Array.isArray(data.message.content) ? data.message.content : null);
+        if (!content || targetIdx < 0 || targetIdx >= content.length) break;
+        const part = content[targetIdx];
+        if (!part || typeof part !== 'object') break;
+        const srcObj = part.source && typeof part.source === 'object' ? part.source : null;
+        const iuObj = part.image_url && typeof part.image_url === 'object' ? part.image_url : null;
+        const rawData = (typeof part.data === 'string' && part.data)
+          || (srcObj && typeof srcObj.data === 'string' && srcObj.data)
+          || (iuObj && typeof iuObj.url === 'string' ? iuObj.url : (typeof part.image_url === 'string' ? part.image_url : (typeof part.url === 'string' ? part.url : null)));
+        if (typeof rawData === 'string' && rawData) {
+          const comma = /^data:/i.test(rawData) ? rawData.indexOf(',') : -1;
+          b64 = comma >= 0 ? rawData.slice(comma + 1) : rawData;
+        }
+        break;
+      }
+      if (!b64) {
+        emit({ ok: false, status: 404, error: 'inline image not found' });
+      } else {
+        const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
+        if (buf.length > maxBytes) {
+          emit({ ok: false, status: 413, error: 'image exceeds size limit' });
+        } else {
+          const mime = detectRasterMime(buf);
+          if (!mime) {
+            emit({ ok: false, status: 415, error: 'unsupported non-raster image content' });
+          } else {
+            emit({ ok: true, mediaType: mime, bytes: buf.length, base64: buf.toString('base64') });
+          }
+        }
+      }
+    }
+  } else {
+    emit({ ok: false, status: 400, error: 'unsupported image source' });
+  }
+} catch (err) {
+  emit({ ok: false, status: 500, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildImageReadStdin(input: RemoteImageReadInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};
+${IMAGE_READ_BODY}`
+}
+
+export interface RemoteTurnCommandInput {
+  cwd: string
+  sessionId?: string
+  dshBin?: string
+  dshHome?: string
+  permissionMode?: string
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+}
+
+const REMOTE_TURN_SHELL_BODY = [
+  REMOTE_PATH_SETUP,
+  '_dsh_expand_home() {',
+  '  case "$1" in',
+  '    "~") printf "%s" "$HOME" ;;',
+  '    "~/"*) printf "%s/%s" "$HOME" "${1#"~/"}" ;;',
+  '    *) printf "%s" "$1" ;;',
+  '  esac',
+  '}',
+  '_cwd=$(_dsh_expand_home "$1")',
+  '_dsh_home=$(_dsh_expand_home "$2")',
+  '_dsh_bin=$(_dsh_expand_home "$3")',
+  '_provider="$4"',
+  '_model="$5"',
+  '_effort="$6"',
+  'shift 6',
+  'cd "$_cwd" || exit 1',
+  'if [ -n "$_dsh_home" ]; then export DSH_HOME="$_dsh_home"; fi',
+  'if [ -n "$_provider" ] && [ -n "$_model" ]; then',
+  '  _patch_dir=""',
+  '  _child=""',
+  '  _cleanup() {',
+  '    if [ -n "$_child" ]; then kill "$_child" 2>/dev/null || true; fi',
+  '    if [ -n "$_patch_dir" ]; then rm -rf "$_patch_dir" 2>/dev/null || true; fi',
+  '  }',
+  '  trap _cleanup INT TERM HUP EXIT',
+  '  _patch_dir=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/dsh-rp-model.XXXXXX") || exit 1',
+  '  _patch="$_patch_dir/model.yml"',
+  '  {',
+  '    printf -- "- id: agent-default-model\\n"',
+  '    printf -- "  name: \\"@deepseek-ai/dsh-agent-default-model\\"\\n"',
+  '    printf -- "  config:\\n"',
+  '    printf -- "    provider: \\"%s\\"\\n" "$_provider"',
+  '    printf -- "    model: \\"%s\\"\\n" "$_model"',
+  '    if [ -n "$_effort" ]; then printf -- "    reasoningEffort: \\"%s\\"\\n" "$_effort"; fi',
+  '  } > "$_patch"',
+  '  exec 3<&0',
+  '  "$_dsh_bin" headless --patch "$_patch" --json "$@" - <&3 &',
+  '  _child=$!',
+  '  wait "$_child"',
+  '  _rc=$?',
+  '  _child=""',
+  '  rm -rf "$_patch_dir" 2>/dev/null || true',
+  '  _patch_dir=""',
+  '  exit "$_rc"',
+  'fi',
+  'exec "$_dsh_bin" headless --json "$@" -',
+].join('\n')
+
+export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
+  const cwd = validateRemotePath(input.cwd, 'cwd')
+  const sessionId = input.sessionId !== undefined && input.sessionId !== ''
+    ? validateSessionId(input.sessionId)
+    : undefined
+  const permissionMode = validatePermissionMode(input.permissionMode)
+  const dshBin = input.dshBin !== undefined && input.dshBin.trim() !== ''
+    ? validateRemotePath(input.dshBin, 'dshBin')
+    : 'dsh'
+  const dshHome = input.dshHome !== undefined && input.dshHome.trim() !== ''
+    ? validateRemotePath(input.dshHome, 'dshHome')
+    : ''
+  const provider = input.provider !== undefined && input.provider.trim() !== ''
+    ? validateModelToken(input.provider, 'provider')
+    : ''
+  const model = input.model !== undefined && input.model.trim() !== ''
+    ? validateModelToken(input.model, 'model')
+    : ''
+  const reasoningEffort = validateReasoningEffort(input.reasoningEffort) ?? ''
+
+  const argv: string[] = [cwd, dshHome, dshBin, provider, model, reasoningEffort]
+  if (sessionId !== undefined) {
+    argv.push('--session-id', sessionId)
+  }
+  if (permissionMode !== undefined) {
+    argv.push('--permission-mode', permissionMode)
+  }
+
+  return `sh -c ${shellQuote(REMOTE_TURN_SHELL_BODY)} _ ${argv.map(shellQuote).join(' ')}`
+}

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-17-skill-explorer-multiline-descriptions.md: cf399927854f4a8d8e4cfe965d3ac8723eccd240
+2026-12-17-skill-explorer-multiline-descriptions.zh.md: 062cf8f08795d0e5c8d3f4f9b3639c65f2bbcfda

@@ -35,9 +35,25 @@ dsh-web is an all-in-one modular plugin ecosystem and AI agent workbench for Dee
 
 <div align="center">
 
-[What It Is](#what-it-is) · [Official Desktop Client](#official-desktop-client) · [Workshop](#workshop-dsh-marketcom) · [Feature Plugins](#feature-plugins) · [Skins](#skins) · [Quick Start](#quick-start) · [Compatibility](#compatibility-and-environments) · [FAQ](#faq) · [Known Limitations](#known-limitations) · [Community](#community) · [Business Cooperation](#business-cooperation)
+[Sponsor](#sponsor) · [What It Is](#what-it-is) · [Official Desktop Client](#official-desktop-client) · [Workshop](#workshop-dsh-marketcom) · [Feature Plugins](#feature-plugins) · [Skins](#skins) · [Quick Start](#quick-start) · [Compatibility](#compatibility-and-environments) · [FAQ](#faq) · [Known Limitations](#known-limitations) · [Community](#community) · [Business Cooperation](#business-cooperation)
 
 </div>
+
+## Sponsor
+
+<p align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=dsh-web&amp;ad_group_id=readme">
+    <img src="docs/sponsors/modelgo-banner.en.png" alt="ModelGo sponsor banner: One API key, every top model" width="100%">
+  </a>
+</p>
+
+[ModelGo](https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-web&ad_group_id=readme) is an all-in-one AI model platform. Access leading models from Claude, GPT, Gemini, and DeepSeek, plus the latest image, audio, and video models—all with a single API key. Compatible with both OpenAI and Anthropic APIs, ModelGo integrates seamlessly with tools like Claude Code, Codex, and Cursor.
+
+Enjoy 99.99% service availability and 24/7 technical support. Track every API charge, monitor usage through a visual dashboard, and manage budgets and spending limits.
+
+**[Sign up](https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-web&ad_group_id=readme) to get 50% off the latest DeepSeek V4.1 Flash 1214, plus up to $25 in bonus credits with your first top-up.**
+
+---
 
 ## What It Is
 
@@ -57,7 +73,7 @@ dsh-web mounts directly into `dsh web` via official profiles without modifying D
 | Live Browser View & Web Automation | No visual agent-driven browser viewport | Right-docked CDP live screencast tab + isolated Chromium by default or real signed-in browser attach + 11 `browser_*` interaction and lossless region-screenshot tools |
 | Autonomous Task Board | None | Host-authoritative Schema v7 5-column board + subtask trees with autonomous parent dispatch + multimodal card attachments + offline cron/one-shot scheduling & sleep inhibition + GitHub / Team Hub / mobile remote / SSH remote extensions + 8 model-callable tools |
 | Mobile Phone App Remote Access | Localhost browser only | Instant QR pairing for native phone apps, protocol v1 WebSocket streaming, public relay/tunnels & LAN ingress |
-| Remote Server Operations | None | Web-based SSH terminal (xterm.js), SFTP file transfer, tunnels & cluster commands |
+| Remote Server Operations | None | Multi-device remote project aggregation & incremental session sync, web-based SSH terminal (xterm.js), SFTP file transfer, tunnels & cluster commands |
 | Token Usage & Cost Monitor | None | Daily token consumption breakdowns, multi-provider balance tracking, plan quota reset monitoring & Token Bank |
 | Session Search & Archive Lifecycle | Flat list accumulation | Full-text session search with multi-filter queries, batch archiving, cascade pruning & automated retention policies |
 | Themes, Skins & Visuals | Single default theme | Built-in Blue Fantasy immersive dark eye-care theme, plus Wallpaper Engine live backgrounds & desktop pets on Workshop |
@@ -71,7 +87,7 @@ dsh-web mounts directly into `dsh web` via official profiles without modifying D
 | Assemble reusable specialist AI members and agent squads to launch individual member sessions or whole-squad Agent Teams runs | Agent Squads: reusable member definitions (preset/permission/model/effort/brief), whole-squad runs with live state projection, and 10 model tools | [Agent Squads & Team Runs](packages/dsh-agents/README.md) |
 | Watch an agent-driven Chromium live beside the chat to run web UI tests, inspect DOM snapshots, or attach to a signed-in browser | Live Browser View: right-docked CDP screencast, isolated Chromium or real-browser attach, and 11 interaction & lossless region-screenshot tools | [Live Browser View & CDP Control](packages/dsh-browser-view/README.md) |
 | Remote access and control of DeepSeek Harness from mobile phone apps via protocol v1 | Mobile App Remote Access: protocol v1 WebSocket, session streaming, ingress gateway & WAN/LAN ingress | [Mobile App Remote Access](packages/dsh-remote-bridge/README.md) |
-| Delegate Linux server DevOps, SFTP file transfers, SSH terminal interactions, or incident response to AI agents | SSH Remote Ops: web terminal (xterm.js), visual SFTP transfers, port forwarding tunnels, cluster commands | [SSH terminal, file transfer, and tunnels](packages/dsh-ssh/README.md) |
+| Aggregate DSH projects and sessions from multiple SSH devices into the local sidebar, or delegate Linux server DevOps, SFTP transfers & SSH terminal workflows to AI agents | SSH Remote Ops & Multi-Device Project Aggregation: sidebar device selector dropdown, multi-device project aggregation & incremental session streaming, Web terminal (xterm.js), SFTP, port forwarding, cluster commands & 6 Agent tools | [SSH Remote Ops](packages/dsh-ssh/README.md) |
 | Monitor DeepSeek API and LLM token usage metrics, query provider account balances, and track subscription quotas | Usage Statistics: daily token breakdown, balance queries, bill estimation & Token Bank | [Usage statistics and Token Bank](packages/dsh-usage/README.md) |
 | Accumulated chat history is hard to search, requiring full-text multi-filter queries, batch archiving, and lifecycle pruning | Session Archive Manager: multi-filter search, batch archiving, cascade pruning & automated lifecycle policies | [Full session archive management](packages/dsh-session-archive/README.md) |
 | Customize interface aesthetics with dark eye-care themes, Wallpaper Engine live backgrounds, and desktop pets | Workshop & Skin Center: built-in Blue Fantasy dark theme, plus vast skins, live wallpapers & pets | [Explore the DSH Workshop](https://dsh-market.com) |
@@ -160,10 +176,11 @@ The network protocol surface exposes only one WebSocket endpoint at `/ios/v1`. B
 
 [The iOS app is in beta. Come talk to us on Discord](https://discord.gg/JdKTTdpUH).
 
-### SSH Remote Ops (Web Terminal, SFTP Transfer & Cluster Commands)
+### SSH Remote Ops (Multi-Device Project Aggregation, Web Terminal, SFTP & Cluster Commands)
 
 Open the remote operations panel from the "SSH" sidebar icon (see [dsh-ssh README](packages/dsh-ssh/README.md)). Supports private key files, managed key references, and password authentication, and imports existing host definitions from `~/.ssh/config` with one click; configurations persist securely in `~/.dsh/dsh-ssh.json` and expose the `dshSsh` service to sibling extensions such as `dsh-task-board-ssh`. Available capabilities include:
 
+- **Multi-Device Remote Project Aggregation & Session Streaming**: Injects device selector dropdowns into the left sidebar and New Session hero to aggregate remote DSH workspaces and sessions from multiple SSH hosts into the local sidebar; streams session content with remote projection + gzip compression, tail-window pagination (`beforeSeq`), `afterSeq` incremental sync, bounded local LRU caching, and live `dsh headless --json` interactive turns;
 - **Web Terminal**: Full-featured interactive terminal powered by xterm.js with real-time output and responsive window resizing;
 - **File Transfer**: Built-in SFTP file manager with visual upload and download progress bars and directory browsing;
 - **Port Forwarding**: Local tunnels routing to remote internal services (such as databases or internal APIs), binding exclusively to 127.0.0.1;
@@ -314,7 +331,7 @@ All plugins are published under the `@linxin666/dsh-*` npm scope (covering all 2
 | [@linxin666/dsh-agents](https://www.npmjs.com/package/@linxin666/dsh-agents) | [README](packages/dsh-agents/README.md) | Agent squads: reusable squad and member definitions, whole-squad Agent Teams runs with live projection, and 10 model-facing tools |
 | [@linxin666/dsh-client-ui-browser-view](https://www.npmjs.com/package/@linxin666/dsh-client-ui-browser-view) | [README](packages/dsh-browser-view/README.md) | Live browser view: right-docked CDP screencast tab, isolated Chromium or real signed-in browser attach, and 11 interaction & lossless region-screenshot tools |
 | [@linxin666/dsh-remote-bridge](https://www.npmjs.com/package/@linxin666/dsh-remote-bridge) | [README](packages/dsh-remote-bridge/README.md) | Mobile app remote access: protocol v1 host adaptor, native client WebSocket, ingress gate & public relay/tunnel/LAN ingress |
-| [@linxin666/dsh-ssh](https://www.npmjs.com/package/@linxin666/dsh-ssh) | [README](packages/dsh-ssh/README.md) | SSH operations: web terminal, SFTP transfers, port-forward tunnels, cluster execution, and 6 `ssh_*` agent tools |
+| [@linxin666/dsh-ssh](https://www.npmjs.com/package/@linxin666/dsh-ssh) | [README](packages/dsh-ssh/README.md) | SSH operations & multi-device project aggregation: sidebar device selector, aggregated remote projects with incremental session streaming, web terminal, SFTP, tunnels, cluster execution, and 6 `ssh_*` agent tools |
 | [@linxin666/dsh-usage](https://www.npmjs.com/package/@linxin666/dsh-usage) | [README](packages/dsh-usage/README.md) | Usage statistics: daily token consumption breakdown, provider balance alerts, coding-plan quota tracking, and Token Bank |
 | [@linxin666/dsh-session-archive](https://www.npmjs.com/package/@linxin666/dsh-session-archive) | [README](packages/dsh-session-archive/README.md) | Session archive manager: multi-filter session search, batch archive/restore, cascade physical pruning, and automated lifecycle policies |
 | [@linxin666/dsh-client-ui-diagrams](https://www.npmjs.com/package/@linxin666/dsh-client-ui-diagrams) | [README](packages/dsh-diagrams/README.md) | Diagrams: renders fenced `mermaid` code blocks in place as SVG across chat transcripts and document previews |

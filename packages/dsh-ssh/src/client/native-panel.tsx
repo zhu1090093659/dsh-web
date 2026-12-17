@@ -28,6 +28,7 @@ import type { SshApi } from './api.ts'
 import { SSH_PANEL_ID, type PanelController } from './panel/controller.ts'
 import { tt, type TerminalFontSource } from './panel/helpers.ts'
 import { SshPanel } from './panel/SshPanel.tsx'
+import type { RemoteProjectsController } from './remote-projects/controller.ts'
 import {
   DIRECTORY_BROWSER_DIALOG_FACTORY,
   hasDirectoryBrowserFactory,
@@ -68,12 +69,13 @@ export function SshPanelIcon({ size }: { size: number; active: boolean }): React
 }
 
 /** The layout mounts this page only while selected; the wrapper keeps the skin semantic anchor. */
-export function SshPanelPage({ controller, api, terminalFont, renderFactorySlot, hasDirectoryDialog }: {
+export function SshPanelPage({ controller, api, terminalFont, renderFactorySlot, hasDirectoryDialog, remoteProjects }: {
   controller: PanelController
   api: SshApi
   terminalFont?: TerminalFontSource
   renderFactorySlot?: RenderFactorySlotFn
   hasDirectoryDialog?: () => boolean
+  remoteProjects?: RemoteProjectsController
 }): React.ReactElement {
   const canRenderDialog = renderFactorySlot !== undefined && (hasDirectoryDialog === undefined || hasDirectoryDialog())
   const renderDirectoryDialog = canRenderDialog
@@ -96,6 +98,7 @@ export function SshPanelPage({ controller, api, terminalFont, renderFactorySlot,
         api={api}
         terminalFont={terminalFont}
         renderDirectoryDialog={renderDirectoryDialog}
+        remoteProjects={remoteProjects}
       />
     </div>
   )
@@ -107,6 +110,7 @@ interface PanelFace {
   api: SshApi
   terminalFont?: TerminalFontSource
   hasDirectoryDialog: () => boolean
+  remoteProjects?: RemoteProjectsController
 }
 
 /**
@@ -119,6 +123,7 @@ export function registerSshPanel(
   controller: PanelController,
   api: SshApi,
   terminalFont?: TerminalFontSource,
+  remoteProjects?: RemoteProjectsController,
 ): () => void {
   const slots = ctx.slots as {
     inject(key: string, callback: () => () => void): () => void
@@ -142,6 +147,7 @@ export function registerSshPanel(
       api,
       terminalFont,
       hasDirectoryDialog: () => hasDirectoryBrowserFactory(slots),
+      remoteProjects,
     }),
   }, SshPanelPage as never)))
 

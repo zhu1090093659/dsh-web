@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-liangshen?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -15,19 +15,19 @@
   <em>极简 Persona 系统提示词 · run_code 程序化工具传输 · 按需工具族温和分页 · 关键事实登记簿</em>
 </p>
 
-把梁神模式做成 DSH 全家桶里的一键安装插件：Host 半区在激活时把内置 preset 直接声明给 harness 的 agent-preset registry（声明即启用），新建会话即可在预设选择器中选择「梁神模式」，浏览器半区还在新建会话页的模型选择器旁提供一台老虎机拨杆来开关该模式。该 preset 让系统提示词保持极简 persona——外加本模式的固定工作纪律与会话工作区目录——AGENTS.md 类工作区指令交由 harness 以自己的 user 角色消息送达；工具面则从第一条用户消息起作为持久 user 消息注入在用户消息之后——形状与 harness 注入 skill 目录一致，且只宣告该次请求实际开放的工具。wire 在整个会话中保持由 `presentation` 选定的同一种呈现（出厂默认 `presentation: 'ptc'`）：wire 收拢为唯一的 `run_code` 传输工具，其余工具经生成的 SDK 在程序内调用；未挂载 code runtime 的部署回退为原生呈现并一次性告警，而不是宣告一个该请求无法承载的传输工具。被按需分页扣留的匹配工具族（出厂默认 `['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`，宿主内建工具全部常驻）在激活前不可达：它们以命名空间摘要出现在目录里，`ptc` 下同时不出现在生成的 SDK 中——分页是注册表级限制，不只是 wire 过滤。`tool_activate` 把一个命名空间挂回整个可达面，并配合关键事实登记簿守护长会话上下文。全部通过官方 NPM SDK 实现，不修改 DSH 源码。
+梁神模式是 DeepSeek Harness（DSH）的智能体预设。启用插件后，在新会话选择预设，或使用模型选择器旁的拨杆。预设提供精简工作纪律、按需工具目录和长任务事实登记簿。插件使用官方 SDK，模型、思考强度与权限仍由宿主管理。
 
 ## 原理
 
-DeepSeek V4.1 Flash 的后训练直接对齐其原生 DSML 工具调用面，官方脚手架横评中代码 Agent 基准上原生极简面领先于程序化（PTC）面（DeepSWE v1.1：72.6% 对 67.6%；Terminal-Bench 2.1：90.6% 对 85.8%）。而真实工程会话依赖 MCP 服务与插件生态——封闭的 4 工具极简面在物理上够不到它们，无边界平铺的全量清单又会把会话内容埋在工具定义之下。
+[DeepSeek V4.1 Flash 1214](https://api-docs.deepseek.com/zh-cn/news/news261214/) 通过合并独立调用减少等待。官方 API 使用 `deepseek-flash` 即可访问更新，其他端点的模型版本请向提供方核实。预设保留你配置的模型路由。
 
-梁神模式因此在整个会话中保持由 `presentation` 选定的同一种呈现。出厂默认为 `ptc`：wire 收拢为唯一的 `run_code` 传输工具，其余工具经生成的 SDK 在程序内调用——静态上下文最省，但官方横评把该面排在原生面之后（原生面在 DeepSWE v1.1 与 Terminal-Bench 2.1 上均领先 PTC：72.6% 对 67.6%、90.6% 对 85.8%）；`native`（仅组装出的原生清单、无程序化传输）保留为一行切换的选项。官方 SDK 已删除 `both` 呈现，本插件不做兼容映射：旧配置里仍写着 `both` 的 profile 会被直接拒绝注册，迁移路径是把它改为 `ptc` 或 `native`。实测一个未分页的梁神系会话系统提示词达 104,945 字符，其中 PTC 的 `interface ToolArgsMap` 段占 73,675 字符（约 70%，最重的 `task_board_*` 约 5.6k tokens、`browser_*` 约 3k、`squads_*` 与 `squad_*` 合计约 2.2k）。被分页模式匹配的高扇出工具族（出厂默认 `['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`，宿主内建工具全部常驻）因此先以命名空间摘要宣告，`tool_activate` 激活前既不在 wire 上、`ptc` 下也不在生成的 SDK 中（分页施加在程序分派所依据的注册表上），静态 Schema 面由此保持小巧。本模式不承诺基准领先，只保证「目录宣告的面」与「请求 wire 实际携带的面」永不矛盾。
+一次会话使用一种呈现方式。默认的 `ptc` 把独立读取合并到一个 `run_code` 程序中。`native` 允许模型在同一轮发出多个独立的只读调用。两种模式都要求按顺序执行写入、有依赖的操作和界面交互。实际并发度由宿主策略决定。仍配置 `both` 的用户请明确选择 `ptc` 或 `native`。参见[评测与设计依据](../../.agents/notes/implemented/architecture/2026-12-17-liangshen-tool-rounds.md)。
 
 ## 工作机制
 
-1. `minimal-prompt` 把每次组装出的提示词收窄到 persona 一段——一行 persona、本模式的固定工作纪律（同一假设的思考推演不超过两轮，缺少事实时立即闭合思考并调用检查工具而非空想；思考只决定下一步具体操作，不预演完整代码实现；多处独立检查或搜索在单轮内并发发射多个工具调用；Shell 为无状态进程，跨调用目录不保留，子目录操作使用复合命令或显式 workdir；正确性一律在执行阶段以工具实际输出验证；YAGNI 与 PDCA；不写冗余注释）、以及一行从会话头读取的方位信息 `Your working directory is <cwd>.`——因此 harness identity、web surface、工具用法、文件引用与结构化输出等 section 默认不会到达模型；plan mode 的 `plan:policy` 保留（作为 plan mode 唯一的执行依据，其退出工具在任何模式下都保持注册），启用官方 MCP `toolLoading: 'on-demand'` 时同时保留官方 `mcp:<server>:tools` 摘要段；
+1. `minimal-prompt` 保留角色、工作纪律和 `Your working directory is <cwd>.`。遇到不确定的信息时，模型应做有针对性的检查，保留有用结果，验证用户要求并说明遗留问题。重试有副作用的操作前先检查当前状态。过滤器默认保留计划策略，在 PTC 下保留 SDK 指令，并保留按需加载的 MCP 服务摘要 `mcp:<server>:tools`。
 2. AGENTS.md 类工作区指令经 `instructionSource` 送达模型：默认（`host`）下 preset 不追加任何自有段，也不改动宿主自己的送达，工作区指令以宿主的 user 角色消息抵达——一条持久基线，加上触碰目录后的增量、替换与移除；`system-prompt` 下它们直接进入系统提示词本身：组装时 `minimal-prompt` 读取 harness 的基线链（`$DSH_HOME/AGENTS.md`，再从项目根到会话 cwd 沿途的 `AGENTS.md` / `CLAUDE.md` 及其 `.local` 覆盖层），把内容作为一段 `workspace-instructions` 追加在稳定前缀之后，受字节预算约束——放不下时先省略最宽的文件、最后才截断最具体的文件；读取在每次组装时都发生，文件改动无需持久消息即可在下次请求生效，harness 自己的 agent-instructions 注入则被丢弃以免与提示词重复。工作区子目录动态规则后续将支持注册文件工具（含 `str_replace_editor`）及 `run_code` 内子调用触达的目录；不解析任意 bash/program 代码，不保证 shell 自行文件访问的自动发现；
-3. wire 在整个会话中保持由 `presentation` 选定的同一种呈现：`ptc`（出厂默认）把 wire 收拢为 `run_code`、其余工具经生成的 SDK 调用；`native` 携带组装出的原生清单；`ptc` 需要挂载的 code runtime；没有时无法挂载 PTC 执行器，会话直接运行原生工具面。旧键 `ptcPresentation` 映射到 `ptc`/`native` 并发出弃用告警，已退役的 `anchorTools` 首回合收窄不再生效——设置它会收到告警；
+3. `presentation` 决定工具调用方式。`ptc` 下目录建议用 `Promise.all` 合并独立读取，需保留部分成功结果时用 `Promise.allSettled`，通过 `inspect(...)` 展示选定结果。程序语法以宿主提供的 SDK 为准。`native` 下模型直接调用工具。以分页的 `browser` 为例，在程序里使用 `await tools.tool_activate({ namespace: "browser" })`，原生模式下直接调用 `tool_activate({ namespace: "browser" })`。激活成功后从下一次请求起可用。
 4. `tool-catalog` 把工具清单作为持久 user 消息追加在用户消息之后，保留完整输入输出关键参数语义（`descriptionMaxLength: 200` 仅限制一行摘要长度）。插件为该预设挂载的每个宿主内置工具配有一行手写短描述：被策展的工具直接使用整行策展文，长度截断不会切掉说明工具用途的那句话，`descriptionMaxLength` 只作为未被策展工具的兜底。目录只宣告该次请求实际开放的工具——原生清单，或 `ptc` 下经 SDK 可达的投影——并在分页开启时为被扣留的命名空间附上一行摘要；`ptc` 下这些摘要代表真正不可达的命名空间——既不在该请求的 `tools:sdk` 段中，也不能在 `run_code` 程序内调用——直到 `tool_activate`；只在工具面变化、或已发布副本离开可见面（压缩、恢复）时重发；
 5. 按需工具族温和分页出厂开启（`pagedToolPatterns: ['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`）：MCP 桥接与六个挂载的插件工具族默认扣留在 wire、生成的 SDK 与 `run_code` 程序分派之外，在目录中以一行命名空间摘要宣告；宿主内建工具（shell、文件系统/read/write/edit/`str_replace_editor`、`glob`/`grep`、后台作业、`skill`、`ask_user_question`、`todo_write`、`web_search`、子代理委派、plan、goal、`fact_register`、`tool_activate` 与 MCP 资源读取工具）全部常驻。当某个 MCP server 启用官方 `toolLoading: 'on-demand'` 时，其 `mcp__<server>__load_tools` 加载器及已加载工具保持常驻，不再被 `mcp__*` 二次分页。每个模式的字面头部决定 `patternNamespace` 如何推导命名空间：头部以 `__` 结尾时视为 MCP 桥接，取余下工具名的第一个 `__` 分段（`mcp__codegraph__codegraph_explore` -> `codegraph`）；其余头部直接命名插件工具族并去掉至多一个结尾 `_`（`task_board_*` -> `task_board`，`squad*` -> `squad`，使 `squads_*` 与 `squad_member_*` 归入同一命名空间）。调用 `tool_activate({ namespace })` 后，该命名空间从下一个请求起重新可达；同时最多保持三个活跃的分页命名空间（`maxActiveNamespaces`，默认 `3`），激活或对已激活命名空间内工具的非报错调用都会刷新新近度，激活第四个时将最近最少使用的逐回摘要状态，激活状态从持久会话事件流重建，压缩与恢复均可还原；可选 `idleReclaimSteps`（默认 `0` = 关闭）让连续 N 步没有成功激活或调用的命名空间过期，但过期只在应用点生效——下一次 `tool_activate` 激活或 `compaction/end` 压缩边界——这些时机请求的前缀本就要重建，因此收回不新增任何前缀缓存重建；应用前命名空间仍常驻可达，任何成功调用都会刷新新近度并取消过期；
 6. 最小版 working-context 行——plan-mode 状态、已激活的分页命名空间、进行中的 todo、以及关键事实登记簿——只在其来源可读时注入到最新消息尾部，让当前状态落在模型的局部注意力窗口内；运行时上下文（sandbox 与 approval 快照）与 skill 目录按 Standard 模式正常注入；
@@ -60,7 +60,7 @@ DeepSeek V4.1 Flash 的后训练直接对齐其原生 DSML 工具调用面，官
 
 | 键 | 默认值 | 行为 |
 | --- | --- | --- |
-| `keepPlanPolicy` | `true` | 在只有一行 persona 的系统提示词中保留 plan mode 的 `plan:policy` 段。置 `false` 得到严格的一行表面，此时 plan mode 背后没有任何策略文本。 |
+| `keepPlanPolicy` | `true` | 计划模式下保留 `plan:policy`。关闭后即使计划工具仍可用，也会移除计划指令。 |
 | `keepSections` | `[]` | 合并进 fail-closed 白名单的额外提示词段名，例如 `['mnemon:strategy', 'mnemon:routing']`。空默认让既有段选择逐字节不变。每项必须是非空字符串；配置的名字未在某次组装中命中时会发出一次可见告警，不再静默无效。 |
 | `instructionSource` | `host` | 工作区指令送达模型的方式。`host`（默认）不追加任何自有段，也不改动宿主的 agent-instructions 注入，工作区指令以宿主自己的 user 角色消息送达：一条持久基线，加上触碰目录后的增量、替换与移除；`system-prompt` 在组装时读取 AGENTS.md 链并追加进系统提示词（harness 自己的注入被丢弃）；`hint` 把首次注入替换为一次性的、非命令式的参考文件提示，后续注入丢弃。 |
 | `instructionMaxBytes` | `65536` | 渲染后的 workspace-instructions 段的字节预算，仅在 `system-prompt` 模式下生效：最宽的文件先被省略，最具体的文件最后被截断。 |
@@ -92,7 +92,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 
 导出 session JSONL，检查 `request/header`：
 
-- `instructionSource: host` 下第一份 header 的 `system` 应恰好是 persona 块（极简 persona、工作纪律清单、工作区目录行 `Your working directory is <cwd>.`）加上 plan mode 开启时的策略段——AGENTS.md 链则以宿主自己的 user 角色消息抵达；`instructionSource: system-prompt` 下 `system` 改为多出一段 `workspace-instructions`；
+- `instructionSource: host` 下检查 `system` 中的角色、工作纪律、目录行、启用时的调度规则、计划模式下的策略和 PTC 请求中的 SDK。工作区指令由宿主通过用户消息送达。`system-prompt` 下另检查 `workspace-instructions` 段。
 - 每份 header 在整个会话中保持同一种呈现：默认 `presentation: 'ptc'` 下 wire 收拢为 `run_code`，任何回合边界都不会再展开 wire；
 - 放行的消息里应有一条来自 `liangshen-tool-catalog` 的 `plugin` 消息，位于用户消息之后，按参数签名恰好列出该次请求常驻开放的宿主内建工具；被分页扣留的 MCP 服务与插件工具族（`browser`、`task_board`、`team`、`squad`、`ui`、`ssh`）以一行摘要出现在 `<inactive_namespaces>` 下；
 - `ptc` 下未激活的命名空间既不出现在该请求的 `tools:sdk` 段中，也不能在 `run_code` 程序内调用——**从第一个请求起**成立，而不是晚一个请求；
@@ -111,6 +111,8 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
    - **统计显著性提升**：必须在固定 route 与源码 hash 记录的隔离环境中进行多轮对比评测，综合评估任务完成率、工具失败率、规则违反率、人工介入次数与耗时/token 开销。单次或少数 smoke 运行不构成效果提升的证据。
 2. **行为探测**：`tools/probes/` 下四个小型的确定性环境，一个对应本模式本该有的一种行为——对欠明确的规则取最严解读、把每周期额度花在不可能失败的检查上、让低优先级积压一路升级、心算调用预算直到没有东西可提交。每个都带 oracle（`grade.mjs`）与两条脚本策略（`strategies.mjs`）；`node tools/probe-selftest.mjs` 把两条策略跑过同一个环境，只有「好策略通过、坏策略失败、点名的指标朝既定方向移动」才通过，因此无法区分的探测在任何模型被收费之前就被免费抓住。语料是 `tools/tasks/liangshen-v41-probes.json`：任务用 `from`（一个目录加支撑文件，物化进任务工作区）与 `metrics`（与 `check` 同样的程序形态，打印一个 JSON 行为数字对象，由报告聚合成与通过率并列的分组表）。探测跑用 `--route provider/model[/effort]` 指定 route；默认仍是固定 route，好让聚合对比仍按每份报告一条 route 来读。
 3. **评测工具**：隔离 runner 位于 `packages/dsh-liangshen/tools/benchmark-live-run.mjs`：它把被评测 preset 物化到临时目录，并通过 variant patch 在本轮自己的 agent-preset registry 中声明它，把会话持久化改写到本次运行目录，并为每次运行记录基线（仓库提交、出厂 preset hash、DSH 版本、固定 route、任务版本）。候选矩阵隔离 persona 与呈现策略两个因素：`B`（出厂默认）、`P`（候选 persona）、`N`（候选 persona，全程原生清单）、以及 `M`（内置包官方 Minimal preset，仅作外部参照而非单因素对照）；随着 SDK 删除 `both` 呈现，测量该呈现的对照臂 `T` 一并退役。单次 smoke 用 `node tools/benchmark-live-run.mjs --variant B`，按种子任务集跑有界矩阵用 `node tools/benchmark-live-run.mjs --tasks tools/tasks/liangshen-v41-flash.json --groups B,P,N,M --repeat 3 --max-sessions 60 --budget-cny 10 --prices tools/prices/deepseek-flash.json`，再用 `node tools/benchmark-report.mjs .benchmark-results` 汇总结果目录：按组给出成功率与 Wilson 区间、按任务配对差值与置信区间、token 合计、按价格书币种计的费用、分列的模型工具错误与传输失败、研究调用次数与首次写入前的检查次数、单独列出的基础设施失败以及记录的基线。费用以 CNY 计，因为该路由以 CNY 计费，`tools/prices/deepseek-flash.json` 承载已发布的非高峰价：高峰时段运行的实际成本是该记录的两倍。无法计价的预算会被拒绝而不是被静默解除。错误码以 `WEB_*` 开头的工具结果计为传输失败，因此无法访问主机的环境绝不会被读成模型靠猜。smoke 只验证协议与费用估算，不构成通用编码能力提升的证据。
+
+一次工具轮次指至少有一次顶层工具调用的模型步骤。同一步中的三个原生读取计一轮、三次顶层调用。一个 `run_code` 内部的三个读取计一轮、一次顶层调用和三次已结束的 PTC 内部执行。报告还列出累计耗时秒数。无法确定步骤边界时轮次显示 `n/a`。只看次数无法证明操作在时间上重叠或任务提速。
 
 ## 配置
 
@@ -137,7 +139,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - 被分页扣留的工具（出厂模式 `['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`，宿主内建工具全部常驻）在模型经 `tool_activate({ namespace })` 激活其命名空间（`__` 结尾头部取余下首个 `__` 段作为 MCP 服务名，其余头部去掉至多一个结尾 `_` 作为插件工具族名）之前不进 wire；同时最多三个分页命名空间保持激活，激活或调用已激活命名空间内的工具都会刷新新近度，激活第四个会把最近最少使用的逐回摘要状态，激活状态在压缩与恢复后从持久事件流重建。`ptc` 下分页同时限制作用域的工具注册表，未激活的命名空间既不进 `tools:sdk`，在 `run_code` 程序内同样不可达；可选 `idleReclaimSteps`（默认 `0` = 关闭）开启延迟空闲收回：连续 N 步无成功激活或调用的命名空间过期，但只在下一次激活或压缩边界应用，不新增前缀缓存重建；应用前仍常驻可达，成功调用即续命，过期与收回同样从持久事件流重放；
 - working-context 行只在其来源（plan-mode 状态、已激活的分页命名空间、进行中的 todo）可读时注入，否则省略；
 - 工具结果超过 4096 字符即被修剪，保留 2048 字符头部与 1024 字符尾部（守护稀疏索引槽位的同时保住错误尾部与退出码），避免超大输出挤占上下文；
-- `run_code` 需要挂载的 PTC runtime（随包发布的 web 与 headless 组合以 `ptc-runtime` 行挂载 `@deepseek-ai/dsh-ptc-runtime-node`）；没有时无法挂载 PTC 执行器，会话运行原生工具面；
+- `run_code` 依赖宿主的 PTC 运行时。缺少运行时的部署请选 `native`。工具目录可以省略程序指引，但启用的 PTC 注册表可能无法启动。
 - spawn 委派行已开启子 agent 模型选择（`modelSelection: true` 与 `modelDiscovery: true`），因此设置界面的子智能体模型选择开关在本预设下生效：模型在 `subagent` 上看到 `provider` / `model` / `reasoning_effort` 参数与 `list_subagent_models` 发现工具，显式路由会按会话的允许清单校验（没有已记录的策略时退回父会话当前路由）；该行同时保留拆分前的写法 `modelSelectionSettings: true`：`devDependencies` 里钉的 SDK 只认这一个键，而本仓库运行所对的 harness checkout 已不再声明它，两代各读自己认识的键，另一个保持惰性；
 - 同一组合 scope 内只允许一行委派工具开启发现：上游 `modelDiscovery` 以固定工具名在该行所合入的 scope 中注册 `list_subagent_models`，而注册表拒绝同一 scope 内同名工具的第二次注册，因此第二个开启行会让整个会话创建失败而不是多出一份能力。fork 行因此不带它（官方 Standard、PTC、Cordis 预设同样如此，且它们连路由字段也不开），组合测试按结构统计发现工具的所有者；
 - `subagent-routes` 行是子路由守卫。一旦会话记录了允许路由清单，本行所管辖的每次委派都必须落到已授权路由上：`subagent` 上显式的 `provider`/`model` 对，或 `subagent_fork` 上调用方自己的路由——后者的继承路由正是因为工具无法自选才需要校验。拒绝时会列出可用路由；在只继承的工具上点名路由会作为越权重路由被拒；没挂路由字段的工具不索要它给不出的参数，而是按子代理将要继承的路由校验。守卫对任何读不到的事实一律放行（未记录策略、无会话注册表、无注册表探针），因此答不出来的宿主保持 harness 原本的委派行为；行上的 `enabled: false` 可整体关闭；
@@ -148,7 +150,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - preset 与 shell 访问具有相同信任等级，安装前可自行审阅 `presets/liangshen/`；
 - 插件不发起网络请求，也不增加遥测；
 - 不要在已经产生内容的会话中途切换 preset；
-- 需要 DSH 0.2.3-alpha.4+（preset 机制、`system-prompt/assemble` 瀑布、persona 的 `prefix` schema，以及 `tool-registry-roots` / `PtcToolRegistry`）。
+- 需要 DSH 0.3.0-rc.3 或更高版本。
 
 ## 许可
 

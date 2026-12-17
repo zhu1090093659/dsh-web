@@ -174,7 +174,8 @@ function applyImpl(ctx: Context, config: ResolvedConfig | undefined, store: Host
   const connection = captureConnection(ctx, 'dsh-ssh: connection trust')
 
 
-  const { routes, upgrade, terminalSessions } = makeRoutes({ store, engine, connection })
+  const { routes, upgrade, projectsUpgrade, closeProjectsStream, terminalSessions, remoteProjects } = makeRoutes({ store, engine, connection })
+  ctx.effect(() => () => { remoteProjects.dispose() }, 'dsh-ssh: remote projects')
   let disposeRoutes: (() => void) | undefined
 
 
@@ -234,11 +235,15 @@ function applyImpl(ctx: Context, config: ResolvedConfig | undefined, store: Host
         () => {
           const disposers = routes.map(route => ctx.webServer.register(route))
           const upgradeDisposer = ctx.webServer.registerUpgrade(upgrade)
+          const projectsUpgradeDisposer = ctx.webServer.registerUpgrade(projectsUpgrade)
           return () => {
             for (const dispose of disposers) dispose()
             upgradeDisposer()
-            // Ending routes must also end the terminal sessions they exposed.
+            projectsUpgradeDisposer()
+            // Ending routes must also end the terminal sessions and remote watchers they exposed.
             terminalSessions.dispose()
+            remoteProjects.stopAllStreams()
+            closeProjectsStream()
           }
         },
         'dsh-ssh: routes',

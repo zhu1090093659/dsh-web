@@ -272,9 +272,287 @@ export const SSH_API = {
   ls: SSH_API_BASE + '/ls',
   tunnel: SSH_API_BASE + '/tunnel',
   terminal: SSH_API_BASE + '/terminal',
+  projectsConfig: SSH_API_BASE + '/projects/config',
+  projects: SSH_API_BASE + '/projects',
+  projectsSync: SSH_API_BASE + '/projects/sync',
+  projectsSession: SSH_API_BASE + '/projects/session',
+  projectsFiles: SSH_API_BASE + '/projects/files',
+  projectsImage: SSH_API_BASE + '/projects/image',
+  projectsStream: SSH_API_BASE + '/projects/stream',
 } as const
 
 
 export type TransferStreamLine =
   | { type: 'progress'; progress: TransferProgress }
   | { type: 'result'; ok: boolean; transferredBytes?: number; error?: string }
+
+export interface RemotePinnedProject {
+  path: string
+  title?: string
+}
+
+export interface RemoteDeviceConfig {
+  alias: string
+  enabled: boolean
+  dshHome?: string
+  dshBin?: string
+  pinnedProjects: RemotePinnedProject[]
+}
+
+export interface RemoteProjectsConfig {
+  version: 1
+  devices: RemoteDeviceConfig[]
+}
+
+export interface RemoteDeviceConfigPatch {
+  alias: string
+  enabled?: boolean
+  dshHome?: string | null
+  dshBin?: string | null
+  pinnedProjects?: RemotePinnedProject[]
+}
+
+export interface RemoteSessionSummary {
+  id: string
+  workspaceId?: string
+  cwd: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  pinned: boolean
+  archived: boolean
+  blank: boolean
+  running: boolean
+  turns: number
+  steps: number
+  model?: string
+  provider?: string
+  filePath?: string
+  fileSize?: number
+  fileMtimeMs?: number
+  latestSeq?: number
+}
+
+export interface RemoteProjectSummary {
+  id: string
+  alias: string
+  path: string
+  title: string
+  createdAt?: string
+  updatedAt?: string
+  manual: boolean
+  sessions: RemoteSessionSummary[]
+}
+
+export type RemoteDeviceStatus = 'idle' | 'syncing' | 'online' | 'offline' | 'error'
+
+export interface RemoteDeviceSnapshot {
+  alias: string
+  host: string
+  user: string
+  port: number
+  enabled: boolean
+  status: RemoteDeviceStatus
+  hostname?: string
+  platform?: string
+  dshHome?: string
+  dshAvailable: boolean
+  dshPath?: string
+  fingerprint?: string
+  fetchedAt?: number
+  latencyMs?: number
+  stale: boolean
+  error?: string
+  nextRetryAt?: number
+  models?: RemoteModelOption[]
+  defaultModel?: RemoteModelSelection
+  projects: RemoteProjectSummary[]
+  ungroupedSessions: RemoteSessionSummary[]
+}
+
+export interface RemoteModelOption {
+  provider: string
+  providerName?: string
+  id: string
+  name: string
+  contextWindow?: number
+  reasoningEfforts?: string[]
+}
+
+export interface RemoteModelSelection {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+export interface RemoteSessionStats {
+  turns: number
+  steps: number
+  uncachedInputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  contextTokens?: number
+  contextWindow?: number
+  lastDurationMs?: number
+  lastOutputTokens?: number
+}
+
+export interface RemoteProjectFileMatch {
+  path: string
+  kind: 'file' | 'dir'
+}
+
+export type RemoteSessionImageSource = 'attachment' | 'inline' | 'path' | 'url'
+
+/** Lightweight image reference extracted from a remote session message or tool result (never embeds raw bytes). */
+export interface RemoteSessionImage {
+  source: RemoteSessionImageSource
+  /** Durable DSH attachment digest (`sha256:<64hex>`) when `source === 'attachment'`. */
+  attachmentId?: string
+  /** Owning event seq and content part index when `source === 'inline'`. */
+  seq?: number
+  partIndex?: number
+  /** Remote filesystem path when `source === 'path'`. */
+  path?: string
+  /** Sanitized HTTP(S) URL when `source === 'url'`. */
+  url?: string
+  /** Verified or declared raster MIME type (image/png, image/jpeg, image/webp, image/gif). */
+  mediaType?: string
+  width?: number
+  height?: number
+  bytes?: number
+  name?: string
+}
+
+export interface RemoteSessionToolCall {
+  callId: string
+  name: string
+  arguments?: string
+  output?: string
+  outputTruncated?: boolean
+  outputTotalBytes?: number
+  images?: RemoteSessionImage[]
+  isError?: boolean
+  error?: string
+}
+
+export interface RemoteSessionTokenUsage {
+  inputTokens?: number
+  outputTokens?: number
+  reasoningTokens?: number
+}
+
+export type RemoteSessionItemKind = 'user' | 'assistant' | 'compaction' | 'notice'
+
+export interface RemoteSessionItem {
+  seq: number
+  updatedSeq?: number
+  time: number
+  kind: RemoteSessionItemKind
+  turn?: number
+  text: string
+  images?: RemoteSessionImage[]
+  reasoning?: string
+  toolCalls?: RemoteSessionToolCall[]
+  model?: string
+  provider?: string
+  usage?: RemoteSessionTokenUsage
+  truncated?: boolean
+  totalBytes?: number
+}
+
+export type RemoteSessionTransportMode =
+  | 'remote-projected'
+  | 'local-projected'
+  | 'cache'
+  | 'unchanged'
+
+export interface RemoteSessionTransportMeta {
+  mode: RemoteSessionTransportMode
+  compressed: boolean
+  wireBytes: number
+  durationMs: number
+}
+
+export interface RemoteSessionPage {
+  alias: string
+  sessionId: string
+  cwd?: string
+  title?: string
+  fileVersion?: string
+  unchanged: boolean
+  items: RemoteSessionItem[]
+  earliestSeq: number | null
+  latestSeq: number | null
+  hasMoreBefore: boolean
+  totalItems: number
+  running: boolean
+  model?: string
+  provider?: string
+  reasoningEffort?: string
+  permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+  stats?: RemoteSessionStats
+  transport: RemoteSessionTransportMeta
+}
+
+export type RemoteTurnLiveEvent =
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'delta'; text: string; reasoning?: string }
+  | { kind: 'tool_start'; callId?: string; name: string; arguments?: string }
+  | { kind: 'tool_end'; callId?: string; name: string; output?: string; isError?: boolean }
+  | { kind: 'status'; text: string }
+
+export type RemoteProjectsClientFrame =
+  | { type: 'subscribe'; alias: string; sessionId: string; afterSeq?: number; fileVersion?: string; limit?: number }
+  | { type: 'unsubscribe'; alias: string; sessionId: string }
+  | {
+      type: 'send'
+      requestId: string
+      alias: string
+      cwd: string
+      sessionId?: string
+      prompt: string
+      permissionMode?: string
+      provider?: string
+      model?: string
+      reasoningEffort?: string
+    }
+  | { type: 'cancel'; runId: string }
+  | { type: 'ping' }
+
+export type RemoteProjectsServerFrame =
+  | { type: 'snapshot'; page: RemoteSessionPage }
+  | {
+      type: 'delta'
+      alias: string
+      sessionId: string
+      items: RemoteSessionItem[]
+      latestSeq: number | null
+      fileVersion?: string
+      running: boolean
+      title?: string
+      model?: string
+      provider?: string
+      reasoningEffort?: string
+      permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      stats?: RemoteSessionStats
+      transport: RemoteSessionTransportMeta
+    }
+  | { type: 'turn_started'; requestId: string; runId: string; alias: string; cwd: string; sessionId?: string }
+  | { type: 'turn_event'; runId: string; alias: string; sessionId?: string; event: RemoteTurnLiveEvent }
+  | {
+      type: 'turn_done'
+      runId: string
+      requestId: string
+      alias: string
+      sessionId?: string
+      ok: boolean
+      finalText?: string
+      error?: string
+      cancelled?: boolean
+      durationMs: number
+    }
+  | { type: 'status'; alias: string; sessionId: string; state: 'watching' | 'paused' | 'error'; error?: string }
+  | { type: 'error'; requestId?: string; error: string }
+  | { type: 'pong' }

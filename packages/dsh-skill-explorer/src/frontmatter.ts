@@ -54,23 +54,25 @@ export function parseFrontmatter(content: string): Frontmatter {
       if (nested.recordInput !== undefined) out.recordInput = nested.recordInput
       continue
     }
-    if (rest === '') continue
-    if (/^[|>][-+]?$/.test(rest)) {
-      const collected: string[] = []
+    const block = /^[|>][-+]?$/.test(rest)
+    if (key === 'description' || key === 'whenToUse' || (key === 'name' && block)) {
+      const collected = block || rest === '' || rest.startsWith('#') ? [] : [rest]
       for (let j = i + 1; j < lines.length; j += 1) {
         const line = lines[j]
-        if (line === '' || /^\s/.test(line)) collected.push(line.trim())
-        else break
+        if (line !== '' && !/^\s/.test(line)) break
+        const value = line.trim()
+        if (!block) {
+          if (value === '' || value.startsWith('#')) continue
+          if (collected.length === 0 && /^(?:-|\S+:)(?:\s|$)/.test(value)) break
+        }
+        collected.push(value)
       }
       const text = collected.join(' ').trim()
-      if (key === 'name') out.name = text || undefined
-      else if (key === 'description') out.description = text || undefined
-      else if (key === 'whenToUse') out.whenToUse = text || undefined
+      if (text !== '') out[key] = block ? text : unquote(text)
       continue
     }
+    if (rest === '' || block) continue
     if (key === 'name') out.name = unquote(rest)
-    else if (key === 'description') out.description = unquote(rest)
-    else if (key === 'whenToUse') out.whenToUse = unquote(rest)
     else if (key === 'disable-model-invocation') out.disableModelInvocation = parseYamlBool(rest)
     else if (key === 'user-invocable') out.userInvocable = parseYamlBool(rest)
     else if (key === 'recordInput') out.recordInput = parseYamlBool(rest)

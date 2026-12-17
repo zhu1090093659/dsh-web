@@ -62,7 +62,7 @@ describe('SshPanel L2 semantic attributes (#506)', () => {
     await act(async () => { root.render(<SshPanel controller={fakeController()} api={fakeApi()} />) })
 
     const tabs = container.querySelectorAll('[role="tab"]')
-    expect(tabs.length).toBe(6)
+    expect(tabs.length).toBe(7)
     for (const tab of tabs) {
       expect(tab.getAttribute('data-dsh-part')).toBe('tab')
     }

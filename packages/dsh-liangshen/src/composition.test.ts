@@ -94,7 +94,7 @@ describe('readCompositionRows', () => {
     const prefix = persona['prefix']
     expect(typeof prefix).toBe('string')
     expect(prefix as string).toContain('You are a helpful software engineer assistant.')
-    expect(prefix as string).toContain('Thinking Disruption: Never reason through the same hypothesis more than twice')
+    expect(prefix as string).toContain('Batch independent read-only work')
     expect(prefix as string).not.toContain('- id: minimal-prompt')
   })
 

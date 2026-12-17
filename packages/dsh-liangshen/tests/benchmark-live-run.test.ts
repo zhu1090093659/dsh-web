@@ -73,7 +73,7 @@ describe('benchmark variant materialization', () => {
     const text = composition('B')
     expect(text).toMatch(/^\s*presentation: 'ptc'$/m)
     expect(text).toContain('You are a helpful software engineer assistant.')
-    expect(text).toContain('Thinking Disruption')
+    expect(text).toContain('Batch independent read-only work')
   })
 
   it('applies the candidate persona without touching the presentation config', () => {
@@ -83,8 +83,7 @@ describe('benchmark variant materialization', () => {
       if (line === '') continue
       expect(text).toContain(line)
     }
-    expect(text).not.toContain('Thinking Disruption')
-    expect(text).not.toContain('Do not mentally pre-rehearse full code implementations')
+    expect(text).not.toContain('Batch independent read-only work')
   })
 
   it('switches group N to the native presentation', () => {
@@ -418,6 +417,26 @@ describe('benchmark live harness session evidence', () => {
     expect(evidence.researchCallsByName).toEqual({ web_search: 1, web_fetch: 0 })
   })
 
+  it('operator counts native batches and PTC actions once per model step', () => {
+    // Given two tool steps and a final response, when summarized, then dispatches add work within a round.
+    const path = log([
+      { type: 'step/start' },
+      { type: 'tool/call', data: { name: 'read' } },
+      { type: 'tool/call', data: { name: 'grep' } },
+      { type: 'step/start' },
+      { type: 'tool/call', data: { name: 'run_code' } },
+      { type: 'tool/ptc-dispatch-start', data: { name: 'web_search' } },
+      { type: 'tool/ptc-dispatch', data: { name: 'web_search' } },
+      { type: 'tool/ptc-dispatch', data: { name: 'edit' } },
+      { type: 'tool/ptc-dispatch', data: { name: 'ask_user_question' } },
+      { type: 'step/start' },
+    ])
+    expect(summarizeSession(path)).toMatchObject({
+      toolRounds: 2, toolCalls: 3, ptcDispatches: 3, researchCalls: 1,
+      firstWriteIndex: 3, inspectionsBeforeFirstWrite: 3, humanInterventions: 1,
+    })
+  })
+
   it('operator counts every call as an inspection when the run never wrote', () => {
     // Given a session that only read, When it is summarized, Then the guardrail
     // Given a session that only read, When it is summarized, Then the guardrail
@@ -428,6 +447,7 @@ describe('benchmark live harness session evidence', () => {
     ])
     const evidence = summarizeSession(path)
     expect(evidence.firstWriteIndex).toBe(-1)
+    expect(evidence.toolRounds).toBeNull()
     expect(evidence.inspectionsBeforeFirstWrite).toBe(2)
   })
 

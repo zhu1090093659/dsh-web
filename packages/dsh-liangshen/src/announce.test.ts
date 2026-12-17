@@ -123,6 +123,8 @@ describe('dsh-liangshen announcement (issue #839)', () => {
     expect(host.sections.length).toBe(1)
     expect(host.sections[0]?.name).toBe('plugin:dsh-liangshen')
     expect(host.sections[0]?.text).toBe(mod.LIANGSHEN_GUIDANCE)
+    expect(host.sections[0]?.text).toContain('以当前工具目录和宿主 SDK 为准')
+    expect(host.sections[0]?.text).not.toMatch(/反思熔断|最多2-3轮/)
   })
 
   it('operator keeps every prompt clean under the default config', async () => {

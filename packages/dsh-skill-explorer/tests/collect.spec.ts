@@ -114,6 +114,39 @@ describe('collectSkills', () => {
     expect(skills.length).toBe(8)
   })
 
+  it('user sees a skill with an indented plain description in the user root (#2134)', async () => {
+    // Given a user skill with no block marker and no registry entry
+    const home = join(TMP, 'multiline-home')
+    const path = join(home, 'skills', 'vercel-composition-patterns', 'SKILL.md')
+    write(path, [
+      '---',
+      'name: vercel-composition-patterns',
+      'description:',
+      '  React composition patterns that scale.',
+      '  Use when designing reusable APIs.',
+      'license: MIT',
+      '---',
+    ].join('\n'))
+
+    // When the filesystem is scanned
+    const { skills } = await collectSkills({
+      cwd: home,
+      dshHome: home,
+      agentsHome: join(home, 'agents'),
+      registry: { snapshot: async () => ({ skills: [], complete: true }) },
+    })
+
+    // Then the panel lists the editable skill with its complete description
+    expect(skills).toMatchObject([{
+      name: 'vercel-composition-patterns',
+      description: 'React composition patterns that scale. Use when designing reusable APIs.',
+      level: 'user-dsh',
+      fileState: 'editable',
+      modelInvocable: true,
+      path,
+    }])
+  })
+
   it('degrades when the registry snapshot throws', async () => {
     const broken = { snapshot: async () => { throw new Error('registry boom') } }
     const { skills, complete } = await collectSkills({

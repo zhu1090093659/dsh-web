@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-client-ui-browser-view",
   "description": "Right-docked live browser view for the DSH Web GUI: a CDP-driven Chromium the agent operates, an animated action overlay on the screencast panel, and screenshots attached to every tool result.",
-  "version": "0.4.28",
+  "version": "0.4.29",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",

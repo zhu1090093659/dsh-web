@@ -277,6 +277,7 @@ export const SSH_API = {
   projectsSync: SSH_API_BASE + '/projects/sync',
   projectsSession: SSH_API_BASE + '/projects/session',
   projectsFiles: SSH_API_BASE + '/projects/files',
+  projectsImage: SSH_API_BASE + '/projects/image',
   projectsStream: SSH_API_BASE + '/projects/stream',
 } as const
 
@@ -402,6 +403,28 @@ export interface RemoteProjectFileMatch {
   kind: 'file' | 'dir'
 }
 
+export type RemoteSessionImageSource = 'attachment' | 'inline' | 'path' | 'url'
+
+/** Lightweight image reference extracted from a remote session message or tool result (never embeds raw bytes). */
+export interface RemoteSessionImage {
+  source: RemoteSessionImageSource
+  /** Durable DSH attachment digest (`sha256:<64hex>`) when `source === 'attachment'`. */
+  attachmentId?: string
+  /** Owning event seq and content part index when `source === 'inline'`. */
+  seq?: number
+  partIndex?: number
+  /** Remote filesystem path when `source === 'path'`. */
+  path?: string
+  /** Sanitized HTTP(S) URL when `source === 'url'`. */
+  url?: string
+  /** Verified or declared raster MIME type (image/png, image/jpeg, image/webp, image/gif). */
+  mediaType?: string
+  width?: number
+  height?: number
+  bytes?: number
+  name?: string
+}
+
 export interface RemoteSessionToolCall {
   callId: string
   name: string
@@ -409,6 +432,7 @@ export interface RemoteSessionToolCall {
   output?: string
   outputTruncated?: boolean
   outputTotalBytes?: number
+  images?: RemoteSessionImage[]
   isError?: boolean
   error?: string
 }
@@ -428,6 +452,7 @@ export interface RemoteSessionItem {
   kind: RemoteSessionItemKind
   turn?: number
   text: string
+  images?: RemoteSessionImage[]
   reasoning?: string
   toolCalls?: RemoteSessionToolCall[]
   model?: string

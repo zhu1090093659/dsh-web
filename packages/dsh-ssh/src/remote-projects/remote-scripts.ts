@@ -29,6 +29,24 @@ function hasControlChar(value: string): boolean {
 const ALLOWED_PERMISSION_MODES = new Set(['read-only', 'workspace-write', 'danger-full-access'])
 const MODEL_TOKEN_RE = /^[A-Za-z0-9._:/@-]{1,160}$/
 const EFFORT_TOKEN_RE = /^[a-z0-9_-]{1,32}$/
+const ATTACHMENT_ID_RE = /^sha256:[a-f0-9]{64}$/
+const RASTER_PATH_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i
+
+export function validateAttachmentId(id: string): string {
+  const trimmed = id.trim()
+  if (!ATTACHMENT_ID_RE.test(trimmed)) {
+    throw new Error('invalid attachmentId')
+  }
+  return trimmed
+}
+
+export function validateRasterImagePath(rawPath: string): string {
+  const safe = validateRemotePath(rawPath, 'path')
+  if (!RASTER_PATH_EXT_RE.test(safe)) {
+    throw new Error('unsupported image extension')
+  }
+  return safe
+}
 
 export function validateModelToken(value: string, label: string): string {
   const trimmed = value.trim()
@@ -833,11 +851,84 @@ function stringifyArgs(v) {
   try { return JSON.stringify(v); } catch { return String(v); }
 }
 
-function extractParts(content) {
-  if (typeof content === 'string') return { text: content, reasoning: '', toolCalls: [] };
-  if (!Array.isArray(content)) return { text: '', reasoning: '', toolCalls: [] };
-  const tp = [], rp = [], tc = [];
-  for (const part of content) {
+const ATT_ID_RE = /^sha256:[a-f0-9]{64}$/;
+const IMG_MIME_SET = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const DATA_IMG_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,[A-Za-z0-9+/=\s]+$/i;
+const RASTER_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
+
+function normImgMime(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const low = raw.trim().toLowerCase();
+  if (low === 'image/jpg') return 'image/jpeg';
+  return IMG_MIME_SET.has(low) ? low : undefined;
+}
+
+function safeHttpImgUrl(raw) {
+  if (typeof raw !== 'string') return undefined;
+  const tr = raw.trim();
+  if (!/^https?:\/\//i.test(tr)) return undefined;
+  try {
+    const u = new URL(tr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+    return u.toString();
+  } catch { return undefined; }
+}
+
+function extractImageRef(part, eventSeq, partIndex) {
+  const att = part.attachment && typeof part.attachment === 'object' ? part.attachment : null;
+  const attId = (att && typeof att.attachmentId === 'string' ? att.attachmentId : (typeof part.attachmentId === 'string' ? part.attachmentId : ''));
+  if (attId && ATT_ID_RE.test(attId)) {
+    const mediaType = normImgMime((att && (att.mediaType || att.mimeType)) || part.mediaType);
+    const width = typeof (att ? att.width : part.width) === 'number' ? (att ? att.width : part.width) : undefined;
+    const height = typeof (att ? att.height : part.height) === 'number' ? (att ? att.height : part.height) : undefined;
+    const bytes = typeof (att ? att.bytes : part.bytes) === 'number' ? (att ? att.bytes : part.bytes) : undefined;
+    const name = typeof (att ? att.name : part.name) === 'string' ? (att ? att.name : part.name) : undefined;
+    return {
+      source: 'attachment',
+      attachmentId: attId,
+      ...(mediaType ? { mediaType } : {}),
+      ...(width && width > 0 ? { width } : {}),
+      ...(height && height > 0 ? { height } : {}),
+      ...(bytes && bytes > 0 ? { bytes } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+  const srcObj = part.source && typeof part.source === 'object' ? part.source : null;
+  const iuObj = part.image_url && typeof part.image_url === 'object' ? part.image_url : null;
+  const urlCand = (iuObj && typeof iuObj.url === 'string' ? iuObj.url : (typeof part.image_url === 'string' ? part.image_url : (typeof part.url === 'string' ? part.url : undefined)));
+  const dataCand = (typeof part.data === 'string' && part.data)
+    || (srcObj && typeof srcObj.data === 'string' && srcObj.data)
+    || (urlCand && DATA_IMG_RE.test(urlCand) ? urlCand : undefined);
+  if (dataCand && eventSeq !== undefined) {
+    const m = DATA_IMG_RE.exec(dataCand);
+    const mediaType = normImgMime((m && m[1]) || part.mediaType || part.mimeType || (srcObj && (srcObj.media_type || srcObj.mediaType)));
+    const name = typeof part.name === 'string' && part.name ? part.name : undefined;
+    return {
+      source: 'inline',
+      seq: eventSeq,
+      partIndex,
+      ...(mediaType ? { mediaType } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+  const httpUrl = safeHttpImgUrl(urlCand);
+  if (httpUrl) {
+    const name = typeof part.name === 'string' && part.name ? part.name : undefined;
+    return { source: 'url', url: httpUrl, ...(name ? { name } : {}) };
+  }
+  if (typeof part.path === 'string' && part.path && RASTER_EXT_RE.test(part.path)) {
+    const name = typeof part.name === 'string' && part.name ? part.name : undefined;
+    return { source: 'path', path: part.path, ...(name ? { name } : {}) };
+  }
+  return undefined;
+}
+
+function extractParts(content, eventSeq) {
+  if (typeof content === 'string') return { text: content, reasoning: '', toolCalls: [], images: [] };
+  if (!Array.isArray(content)) return { text: '', reasoning: '', toolCalls: [], images: [] };
+  const tp = [], rp = [], tc = [], imgs = [];
+  for (let idx = 0; idx < content.length; idx++) {
+    const part = content[idx];
     if (typeof part === 'string') { tp.push(part); continue; }
     if (!part || typeof part !== 'object') continue;
     const k = part.type;
@@ -851,12 +942,14 @@ function extractParts(content) {
       const args = stringifyArgs(part.arguments !== undefined ? part.arguments : part.input);
       tc.push({ callId: cid, name: typeof part.name === 'string' ? part.name : 'tool', ...(args !== undefined ? { arguments: args } : {}) });
     } else if (k === 'image' || k === 'image_url') {
-      tp.push('[image]');
+      const imgRef = extractImageRef(part, eventSeq, idx);
+      if (imgRef) imgs.push(imgRef);
+      else tp.push('[image]');
     } else if (k === 'file' || k === 'attachment') {
       tp.push('[file: ' + (part.name || part.path || 'attachment') + ']');
     }
   }
-  return { text: tp.join('\n'), reasoning: rp.join('\n'), toolCalls: tc };
+  return { text: tp.join('\n'), reasoning: rp.join('\n'), toolCalls: tc, images: imgs };
 }
 
 function projectJsonl(text, maxToolChars, maxTextChars) {
@@ -914,12 +1007,20 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         if (currentTurnOutput > 0) lastOutputTokens = currentTurnOutput;
       }
     } else if (type === 'user/message') {
-      const ex = extractParts(data.content !== undefined ? data.content : (data.message && data.message.content));
+      const ex = extractParts(data.content !== undefined ? data.content : (data.message && data.message.content), seq);
       const b = truncateText(ex.text, maxTextChars);
-      items.push({ seq: seq !== undefined ? seq : items.length, time, kind: 'user', text: b.text, ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}) });
+      if (!b.text && ex.images.length === 0) continue;
+      items.push({
+        seq: seq !== undefined ? seq : items.length,
+        time,
+        kind: 'user',
+        text: b.text,
+        ...(ex.images.length > 0 ? { images: ex.images } : {}),
+        ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}),
+      });
     } else if (type === 'assistant/message') {
       const msg = data.message && typeof data.message === 'object' ? data.message : data;
-      const ex = extractParts(msg.content);
+      const ex = extractParts(msg.content, seq);
       const rRaw = ex.reasoning || (typeof msg.reasoning === 'string' ? msg.reasoning : (typeof msg.reasoning_content === 'string' ? msg.reasoning_content : ''));
       const bt = truncateText(ex.text, maxTextChars);
       const br = rRaw ? truncateText(rRaw, maxTextChars).text : undefined;
@@ -929,7 +1030,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         if (call.callId) toolIndex.set(call.callId, call);
         return call;
       });
-      if (!bt.text && !br && bTools.length === 0) continue;
+      if (!bt.text && !br && bTools.length === 0 && ex.images.length === 0) continue;
       const u = data.usage && typeof data.usage === 'object' ? data.usage : null;
       let msgInputTokens = undefined;
       if (u) {
@@ -965,6 +1066,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         kind: 'assistant',
         ...(typeof data.turn === 'number' ? { turn: data.turn } : {}),
         text: bt.text,
+        ...(ex.images.length > 0 ? { images: ex.images } : {}),
         ...(br ? { reasoning: br } : {}),
         ...(bTools.length > 0 ? { toolCalls: bTools } : {}),
         ...(typeof msg.model === 'string' ? { model: msg.model } : (model ? { model } : {})),
@@ -1004,7 +1106,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       const msg = data.message && typeof data.message === 'object' ? data.message : {};
       const src = msg.source && typeof msg.source === 'object' ? msg.source : {};
       const cid = (typeof msg.toolCallId === 'string' && msg.toolCallId) || (typeof src.callId === 'string' && src.callId) || (typeof data.callId === 'string' && data.callId) || '';
-      const ex = extractParts(msg.content);
+      const ex = extractParts(msg.content, seq);
       const errText = typeof data.error === 'string' ? data.error : (data.error && typeof data.error.message === 'string' ? data.error.message : undefined);
       const b = truncateText(ex.text || errText || '', maxToolChars);
       if (cid && toolIndex.has(cid)) {
@@ -1012,6 +1114,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         t.output = b.text;
         t.outputTruncated = b.truncated;
         t.outputTotalBytes = b.totalBytes;
+        if (ex.images.length > 0) t.images = ex.images;
         if (msg.isError || errText !== undefined) t.isError = true;
         if (errText !== undefined) t.error = errText;
         bumpItemSeq(toolOwner.get(cid), seq);
@@ -1284,6 +1387,196 @@ try {
 export function buildProjectFilesStdin(input: RemoteProjectFilesInput): string {
   return `const __INPUT__ = ${JSON.stringify(input)};
 ${PROJECT_FILES_BODY}`
+}
+
+export interface RemoteImageReadInput {
+  source: 'attachment' | 'inline' | 'path'
+  dshHome?: string
+  attachmentId?: string
+  sessionId?: string
+  seq?: number
+  partIndex?: number
+  path?: string
+  cwd?: string
+  maxBytes?: number
+}
+
+export interface RemoteImageReadOutput {
+  ok: boolean
+  status?: number
+  mediaType?: string
+  base64?: string
+  bytes?: number
+  error?: string
+}
+
+const IMAGE_READ_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+
+function emit(obj) {
+  process.stdout.write('DSH_SSH_RP_V1:raw:' + JSON.stringify(obj) + '\n');
+}
+
+function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+function detectRasterMime(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) return 'image/png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  const hdr6 = buf.subarray(0, 6).toString('ascii');
+  if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'image/gif';
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) return 'image/webp';
+  return null;
+}
+
+function findSessionFile(sessionsDir, sessionId) {
+  let wsDirs;
+  try { wsDirs = fs.readdirSync(sessionsDir, { withFileTypes: true }); } catch { return null; }
+  for (const ws of wsDirs) {
+    if (!ws.isDirectory()) continue;
+    const base = path.join(sessionsDir, ws.name, sessionId);
+    for (const name of ['session.v4.jsonl.zstd', 'session.v4.jsonl', 'session.jsonl']) {
+      const candidate = path.join(base, name);
+      try {
+        const st = fs.statSync(candidate);
+        if (st.isFile()) return { filePath: candidate, compressed: name.endsWith('.zstd') };
+      } catch {}
+    }
+  }
+  return null;
+}
+
+function readBufferFile(filePath, maxBytes) {
+  let st;
+  try { st = fs.statSync(filePath); } catch {
+    emit({ ok: false, status: 404, error: 'image not found' });
+    return;
+  }
+  if (!st.isFile()) {
+    emit({ ok: false, status: 404, error: 'image not found' });
+    return;
+  }
+  if (st.size <= 0) {
+    emit({ ok: false, status: 415, error: 'image file is empty' });
+    return;
+  }
+  if (st.size > maxBytes) {
+    emit({ ok: false, status: 413, error: 'image exceeds size limit' });
+    return;
+  }
+  const buf = fs.readFileSync(filePath);
+  const mime = detectRasterMime(buf);
+  if (!mime) {
+    emit({ ok: false, status: 415, error: 'unsupported non-raster image content' });
+    return;
+  }
+  emit({ ok: true, mediaType: mime, bytes: buf.length, base64: buf.toString('base64') });
+}
+
+try {
+  const input = __INPUT__;
+  const dshHome = expandHome(input.dshHome || '~/.dsh');
+  const maxBytes = Math.max(64 * 1024, Math.min(12 * 1024 * 1024, Number(input.maxBytes || 12 * 1024 * 1024)));
+
+  if (input.source === 'attachment') {
+    const m = /^sha256:([a-f0-9]{64})$/.exec(String(input.attachmentId || ''));
+    if (!m) {
+      emit({ ok: false, status: 400, error: 'invalid attachmentId' });
+    } else {
+      const hex = m[1];
+      const objPath = path.join(dshHome, 'attachments', 'v1', 'objects', hex.slice(0, 2), hex);
+      readBufferFile(objPath, maxBytes);
+    }
+  } else if (input.source === 'path') {
+    const rawPath = String(input.path || '');
+    if (!/\.(?:png|jpe?g|webp|gif)$/i.test(rawPath)) {
+      emit({ ok: false, status: 400, error: 'unsupported image extension' });
+    } else {
+      const expanded = expandHome(rawPath);
+      const resolved = path.isAbsolute(expanded)
+        ? expanded
+        : (input.cwd ? path.resolve(expandHome(input.cwd), expanded) : null);
+      if (!resolved) {
+        emit({ ok: false, status: 400, error: 'cwd required for relative image path' });
+      } else {
+        readBufferFile(resolved, maxBytes);
+      }
+    }
+  } else if (input.source === 'inline') {
+    const found = findSessionFile(path.join(dshHome, 'sessions'), String(input.sessionId || ''));
+    if (!found) {
+      emit({ ok: false, status: 404, error: 'session not found' });
+    } else {
+      const rawBuf = fs.readFileSync(found.filePath);
+      const text = (found.compressed ? zlib.zstdDecompressSync(rawBuf) : rawBuf).toString('utf8');
+      const targetSeq = Number(input.seq);
+      const targetIdx = Number(input.partIndex);
+      let b64 = null;
+      for (const line of text.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        let ev;
+        try { ev = JSON.parse(trimmed); } catch { continue; }
+        if (!ev || ev.seq !== targetSeq) continue;
+        const data = ev.data && typeof ev.data === 'object' ? ev.data : {};
+        const content = Array.isArray(data.content)
+          ? data.content
+          : (data.message && Array.isArray(data.message.content) ? data.message.content : null);
+        if (!content || targetIdx < 0 || targetIdx >= content.length) break;
+        const part = content[targetIdx];
+        if (!part || typeof part !== 'object') break;
+        const srcObj = part.source && typeof part.source === 'object' ? part.source : null;
+        const iuObj = part.image_url && typeof part.image_url === 'object' ? part.image_url : null;
+        const rawData = (typeof part.data === 'string' && part.data)
+          || (srcObj && typeof srcObj.data === 'string' && srcObj.data)
+          || (iuObj && typeof iuObj.url === 'string' ? iuObj.url : (typeof part.image_url === 'string' ? part.image_url : (typeof part.url === 'string' ? part.url : null)));
+        if (typeof rawData === 'string' && rawData) {
+          const comma = rawData.startsWith('data:') ? rawData.indexOf(',') : -1;
+          b64 = comma >= 0 ? rawData.slice(comma + 1) : rawData;
+        }
+        break;
+      }
+      if (!b64) {
+        emit({ ok: false, status: 404, error: 'inline image not found' });
+      } else {
+        const buf = Buffer.from(b64.replace(/\s+/g, ''), 'base64');
+        if (buf.length > maxBytes) {
+          emit({ ok: false, status: 413, error: 'image exceeds size limit' });
+        } else {
+          const mime = detectRasterMime(buf);
+          if (!mime) {
+            emit({ ok: false, status: 415, error: 'unsupported non-raster image content' });
+          } else {
+            emit({ ok: true, mediaType: mime, bytes: buf.length, base64: buf.toString('base64') });
+          }
+        }
+      }
+    }
+  } else {
+    emit({ ok: false, status: 400, error: 'unsupported image source' });
+  }
+} catch (err) {
+  emit({ ok: false, status: 500, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildImageReadStdin(input: RemoteImageReadInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};
+${IMAGE_READ_BODY}`
 }
 
 export interface RemoteTurnCommandInput {

@@ -328,6 +328,37 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(lastCmd).toContain('high')
   })
 
+    it('operator requesting /projects/image receives verified PNG bytes with sandbox headers and rejects unsafe paths', async () => {
+    // Given a real PNG object stored in the remote host attachments/v1/objects directory
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=', 'base64')
+    const attHex = '850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf'
+    const attDir = join(remoteDsh, 'attachments', 'v1', 'objects', attHex.slice(0, 2))
+    mkdirSync(attDir, { recursive: true })
+    writeFileSync(join(attDir, attHex), pngBytes)
+
+    // When fetching the attachment via GET /api/dsh-ssh/projects/image and probing an invalid path
+    const fetchRaw = (reqPath: string) => new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>((resolve, reject) => {
+      const req = httpRequest({ host: '127.0.0.1', port, method: 'GET', path: reqPath }, (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }))
+      })
+      req.on('error', reject)
+      req.end()
+    })
+    const okRes = await fetchRaw(`${SSH_API.projectsImage}?alias=devbox&source=attachment&attachmentId=${encodeURIComponent(`sha256:${attHex}`)}`)
+    const badRes = await fetchRaw(`${SSH_API.projectsImage}?alias=devbox&source=path&path=%2Fetc%2Fpasswd`)
+
+    // Then the valid image streams with raster Content-Type, nosniff, sandbox CSP, immutable cache, and bad path gets 400
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers['content-type']).toBe('image/png')
+    expect(okRes.headers['x-content-type-options']).toBe('nosniff')
+    expect(okRes.headers['content-security-policy']).toBe("default-src 'none'; sandbox")
+    expect(String(okRes.headers['cache-control'])).toContain('immutable')
+    expect(okRes.body.equals(pngBytes)).toBe(true)
+    expect(badRes.status).toBe(400)
+  })
+
   it('operator sending malformed WS frames receives structured error, PATCH host invalidates cached snapshot, and route teardown closes open WS clients', async () => {
     // Given an open WebSocket client and a previously synced cached snapshot for devbox
     const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)

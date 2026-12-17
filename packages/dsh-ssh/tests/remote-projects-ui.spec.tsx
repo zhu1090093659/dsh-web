@@ -899,4 +899,138 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(sentTurn?.type === 'send' && sentTurn.model).toBe('gemini-4-neon')
     expect(sentTurn?.type === 'send' && sentTurn.reasoningEffort).toBe('high')
   })
+
+  it('operator viewing remote messages with images sees native thumbnails, lightbox preview, retry on error, and Markdown local-path images', async () => {
+    // Given a remote session with an image-only user message, a 2-image user gallery, a Markdown local-path image, and a tool screenshot
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => {
+      root.render(<RemoteSessionView controller={ctrl} />)
+    })
+
+    // When opening the session and receiving a snapshot containing all image variants
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+    })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Image preview test',
+      })
+    })
+    await act(async () => {
+      api.stream.emitOpen()
+      api.stream.emitFrame({
+        type: 'snapshot',
+        page: {
+          alias: 'macbook',
+          sessionId: 'sess-mac-1',
+          cwd: '/Users/zcl/code/app',
+          title: 'Image preview test',
+          fileVersion: '300:600',
+          unchanged: false,
+          items: [
+            {
+              seq: 1,
+              time: 1797000001000,
+              kind: 'user',
+              text: '',
+              images: [
+                {
+                  source: 'attachment',
+                  attachmentId: 'sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf',
+                  mediaType: 'image/webp',
+                  width: 1526,
+                  height: 364,
+                  name: 'wide-shot.png',
+                },
+              ],
+            },
+            {
+              seq: 2,
+              time: 1797000002000,
+              kind: 'user',
+              text: 'two shots',
+              images: [
+                { source: 'attachment', attachmentId: 'sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf', name: 'a.png' },
+                { source: 'inline', seq: 2, partIndex: 1, mediaType: 'image/png', name: 'b.png' },
+              ],
+            },
+            {
+              seq: 3,
+              time: 1797000003000,
+              kind: 'assistant',
+              text: 'Here is the diagram:\n\n![arch](docs/arch.png)',
+              toolCalls: [
+                {
+                  callId: 'call_cap',
+                  name: 'cua_capture',
+                  output: 'ok',
+                  images: [
+                    { source: 'attachment', attachmentId: 'sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf', width: 120, height: 120, name: 'tool.png' },
+                  ],
+                },
+              ],
+            },
+          ],
+          earliestSeq: 1,
+          latestSeq: 3,
+          hasMoreBefore: false,
+          totalItems: 3,
+          running: false,
+          transport: { mode: 'remote-projected', compressed: true, wireBytes: 420, durationMs: 8 },
+        },
+      })
+    })
+
+    const userRows = [...host.querySelectorAll('[data-ssh-session-item-kind="user"]')]
+    const firstUserBubble = userRows[0]?.querySelector('[class*="userBubble"]')
+    const firstThumbBtn = userRows[0]!.querySelector<HTMLButtonElement>('[data-ssh-remote-image]')!
+    const firstImg = firstThumbBtn.querySelector<HTMLImageElement>('img')!
+    const multiTiles = [...(userRows[1]?.querySelectorAll('[data-ssh-remote-image]') ?? [])]
+    const mdImg = host.querySelector<HTMLImageElement>('[data-ssh-session-item-kind="assistant"] img[alt="arch"]')!
+    const toolImg = host.querySelector<HTMLImageElement>('[data-ssh-session-item-kind="assistant"] [data-ssh-image-gallery] img')!
+
+    // Simulate successful image load and click to open ImageLightbox
+    await act(async () => {
+      firstImg.dispatchEvent(new Event('load'))
+    })
+    await act(async () => {
+      firstThumbBtn.click()
+    })
+    const lightboxDialog = document.body.querySelector('[role="dialog"]')
+
+    // Simulate failed load on second gallery first tile and verify retry button appears
+    const tileImg = multiTiles[0]!.querySelector<HTMLImageElement>('img')!
+    await act(async () => {
+      tileImg.dispatchEvent(new Event('error'))
+    })
+    const retryBtn = userRows[1]?.querySelector<HTMLButtonElement>('[data-ssh-image-error]')
+
+    // Then image-only user message hides text bubble, renders 240x60 singleFit attachment URL, opens ImageLightbox, tiles multi-images, retries errors, and rewrites Markdown local-path images
+    expect(firstUserBubble).toBeNull()
+    expect(userRows[0]?.textContent ?? '').not.toContain('[image]')
+    expect(firstThumbBtn.style.width).toBe('240px')
+    expect(firstThumbBtn.style.height).toBe('60px')
+    expect(firstImg.getAttribute('src')).toContain('/api/dsh-ssh/projects/image')
+    expect(firstImg.getAttribute('src')).toContain('source=attachment')
+    expect(multiTiles.length).toBe(2)
+    expect(multiTiles[0]?.getAttribute('data-variant')).toBe('tile')
+    expect(lightboxDialog?.getAttribute('role')).toBe('dialog')
+    expect(retryBtn?.tagName).toBe('BUTTON')
+    expect(mdImg.getAttribute('src')).toContain('source=path')
+    expect(mdImg.getAttribute('src')).toContain('docs%2Farch.png')
+    expect(toolImg.getAttribute('src')).toContain('source=attachment')
+  })
 })

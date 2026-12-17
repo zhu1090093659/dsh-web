@@ -18,11 +18,14 @@ import {
   TextShimmer,
   UserMessageBubble,
   type MarkdownLabels,
+  type MarkdownPathImages,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteSessionItem, RemoteSessionTransportMeta } from '../../protocol.ts'
+import { buildRemoteImageUrl } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteProjectsController, StreamingTurnState } from './controller.ts'
 import { RemoteComposer } from './RemoteComposer.tsx'
+import { RemoteImageGallery } from './RemoteImageGallery.tsx'
 import css from './remote-projects.module.css'
 
 function formatBytes(bytes: number): string {
@@ -82,24 +85,45 @@ function LiveRunningStatus({ startTime }: { startTime: number | undefined }): Re
 }
 
 function SessionItemCard({
+  alias,
+  sessionId,
+  cwd,
   item,
   markdownLabels,
+  pathImages,
 }: {
+  alias: string
+  sessionId: string | null
+  cwd: string
   item: RemoteSessionItem
   markdownLabels: MarkdownLabels
+  pathImages: MarkdownPathImages
 }): ReactNode {
   if (item.kind === 'user') {
+    const hasImages = item.images !== undefined && item.images.length > 0
+    const showBubble = item.text !== '' || Boolean(item.truncated)
     return (
       <div className={css.userRow} data-ssh-session-item-kind="user">
         <div className={css.userStack}>
-          <UserMessageBubble className={css.userBubble}>
-            {item.text}
-            {item.truncated && item.totalBytes !== undefined && (
-              <div className={css.msgMeta}>
-                {tt('projects.session.truncated', { size: formatBytes(item.totalBytes) })}
-              </div>
-            )}
-          </UserMessageBubble>
+          {hasImages && (
+            <RemoteImageGallery
+              alias={alias}
+              sessionId={sessionId}
+              cwd={cwd}
+              images={item.images!}
+              align="end"
+            />
+          )}
+          {showBubble && (
+            <UserMessageBubble className={css.userBubble}>
+              {item.text}
+              {item.truncated && item.totalBytes !== undefined && (
+                <div className={css.msgMeta}>
+                  {tt('projects.session.truncated', { size: formatBytes(item.totalBytes) })}
+                </div>
+              )}
+            </UserMessageBubble>
+          )}
         </div>
       </div>
     )
@@ -129,41 +153,62 @@ function SessionItemCard({
         </details>
       )}
 
+      {item.images !== undefined && item.images.length > 0 && (
+        <RemoteImageGallery
+          alias={alias}
+          sessionId={sessionId}
+          cwd={cwd}
+          images={item.images}
+          align="start"
+        />
+      )}
+
       {item.text !== '' && (
         <div className={css.assistantMarkdown}>
-          <MarkdownText text={item.text} labels={markdownLabels} />
+          <MarkdownText text={item.text} labels={markdownLabels} pathImages={pathImages} />
         </div>
       )}
 
       {item.toolCalls !== undefined && item.toolCalls.length > 0 && (
         <div className={css.toolList}>
           {item.toolCalls.map((tool, index) => (
-            <details key={`${tool.callId}-${index}`} className={css.disclosure}>
-              <summary className={tool.isError ? css.toolError : undefined}>
-                {tool.name}
-                {tool.isError ? ` (${tt('projects.session.toolError')})` : ''}
-                {tool.outputTruncated && tool.outputTotalBytes !== undefined
-                  ? ` - ${formatBytes(tool.outputTotalBytes)}`
-                  : ''}
-              </summary>
-              {tool.arguments !== undefined && tool.arguments !== '' && (
-                <>
-                  <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
-                  <pre className={css.codeBlock}>{tool.arguments}</pre>
-                </>
+            <div key={`${tool.callId}-${index}`} className={css.toolEntry}>
+              <details className={css.disclosure}>
+                <summary className={tool.isError ? css.toolError : undefined}>
+                  {tool.name}
+                  {tool.isError ? ` (${tt('projects.session.toolError')})` : ''}
+                  {tool.outputTruncated && tool.outputTotalBytes !== undefined
+                    ? ` - ${formatBytes(tool.outputTotalBytes)}`
+                    : ''}
+                </summary>
+                {tool.arguments !== undefined && tool.arguments !== '' && (
+                  <>
+                    <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
+                    <pre className={css.codeBlock}>{tool.arguments}</pre>
+                  </>
+                )}
+                {tool.output !== undefined && tool.output !== '' && (
+                  <>
+                    <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
+                    <pre className={css.codeBlock}>
+                      {tool.output}
+                      {tool.outputTruncated && tool.outputTotalBytes !== undefined
+                        ? `\n... ${tt('projects.session.truncated', { size: formatBytes(tool.outputTotalBytes) })}`
+                        : ''}
+                    </pre>
+                  </>
+                )}
+              </details>
+              {tool.images !== undefined && tool.images.length > 0 && (
+                <RemoteImageGallery
+                  alias={alias}
+                  sessionId={sessionId}
+                  cwd={cwd}
+                  images={tool.images}
+                  align="start"
+                />
               )}
-              {tool.output !== undefined && tool.output !== '' && (
-                <>
-                  <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
-                  <pre className={css.codeBlock}>
-                    {tool.output}
-                    {tool.outputTruncated && tool.outputTotalBytes !== undefined
-                      ? `\n... ${tt('projects.session.truncated', { size: formatBytes(tool.outputTotalBytes) })}`
-                      : ''}
-                  </pre>
-                </>
-              )}
-            </details>
+            </div>
           ))}
         </div>
       )}
@@ -288,6 +333,24 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
     },
     footnotes: footnotesLabel,
   }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotesLabel])
+
+  const activeAlias = active?.alias ?? ''
+  const activeCwd = active?.cwd || active?.projectPath || ''
+  const pathImages = useMemo<MarkdownPathImages>(() => ({
+    resolve: (rawValue: string): string | undefined => {
+      if (activeAlias === '') return undefined
+      const trimmed = rawValue.trim()
+      if (trimmed === '' || trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+        return undefined
+      }
+      if (!/\.(?:png|jpe?g|webp|gif)$/i.test(trimmed)) return undefined
+      return buildRemoteImageUrl({
+        alias: activeAlias,
+        image: { source: 'path', path: trimmed },
+        cwd: activeCwd,
+      })
+    },
+  }), [activeAlias, activeCwd])
 
   const sessionKey = active === null
     ? ''
@@ -443,7 +506,15 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
           )}
 
           {active.items.map(item => (
-            <SessionItemCard key={item.seq} item={item} markdownLabels={markdownLabels} />
+            <SessionItemCard
+              key={item.seq}
+              alias={active.alias}
+              sessionId={active.sessionId}
+              cwd={active.cwd || active.projectPath}
+              item={item}
+              markdownLabels={markdownLabels}
+              pathImages={pathImages}
+            />
           ))}
 
           {active.streamingTurn !== null && (

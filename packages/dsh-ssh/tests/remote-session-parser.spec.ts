@@ -416,4 +416,104 @@ describe('remote session parser and wire framing', () => {
       rmSync(fakeHome, { recursive: true, force: true })
     }
   })
+
+  it('operator opening a session with DSH attachment images, inline data images, and tool-result screenshots gets structured image refs instead of [image]', () => {
+    // Given a v4 session containing an image-only user attachment, an inline base64 user image, an unsafe url, and a tool result screenshot
+    const raw = [
+      JSON.stringify({ type: 'session', version: 4, id: 'sess-img-1', createdAt: 1797000000000, cwd: '/srv/app' }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 1,
+        time: 1797000001000,
+        data: {
+          content: [
+            {
+              type: 'image',
+              attachment: {
+                attachmentId: 'sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf',
+                mediaType: 'image/webp',
+                width: 1526,
+                height: 364,
+                bytes: 13042,
+                name: 'shot.png',
+              },
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 2,
+        time: 1797000002000,
+        data: {
+          content: [
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=' } },
+            { type: 'image_url', image_url: { url: 'javascript:alert(1)' } },
+            { type: 'text', text: 'check this' },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: 'assistant/message',
+        seq: 3,
+        time: 1797000003000,
+        data: {
+          turn: 1,
+          message: {
+            role: 'assistant',
+            content: [{ type: 'tool-call', id: 'call_shot', name: 'cua_screenshot', arguments: '{}' }],
+          },
+        },
+      }),
+      JSON.stringify({
+        type: 'tool/result',
+        seq: 4,
+        time: 1797000004000,
+        data: {
+          message: {
+            role: 'tool',
+            toolCallId: 'call_shot',
+            content: [
+              { type: 'text', text: 'captured' },
+              {
+                type: 'image',
+                attachment: {
+                  attachmentId: 'sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf',
+                  mediaType: 'image/png',
+                  width: 800,
+                  height: 600,
+                  name: 'desktop.png',
+                },
+              },
+            ],
+          },
+        },
+      }),
+    ].join('\n')
+
+    // When parsing the session log
+    const parsed = parseSessionJsonl(raw)
+
+    // Then attachment/inline/tool images are structured without leaking base64 or [image] text for valid images
+    expect(parsed.items[0]?.text).toBe('')
+    expect(parsed.items[0]?.images).toEqual([
+      {
+        source: 'attachment',
+        attachmentId: 'sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf',
+        mediaType: 'image/webp',
+        width: 1526,
+        height: 364,
+        bytes: 13042,
+        name: 'shot.png',
+      },
+    ])
+    expect(parsed.items[1]?.images).toEqual([
+      { source: 'inline', seq: 2, partIndex: 0, mediaType: 'image/png' },
+    ])
+    expect(JSON.stringify(parsed.items[1])).not.toContain('iVBORw0KGgoAAAANSUhE')
+    expect(parsed.items[1]?.text).toContain('[image]')
+    expect(parsed.items[1]?.text).toContain('check this')
+    expect(parsed.items[2]?.toolCalls?.[0]?.images?.[0]?.attachmentId).toBe('sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf')
+    expect(parsed.items[2]?.updatedSeq).toBe(4)
+  })
 })

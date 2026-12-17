@@ -14,7 +14,7 @@ import {
   type RemoteProjectsClientFrame,
   type RemoteProjectsServerFrame,
 } from '../protocol.ts'
-import type { RemoteProjectsManager } from './manager.ts'
+import { RemoteImageError, type RemoteProjectsManager } from './manager.ts'
 
 export interface RemoteProjectsRoutesDeps {
   manager: RemoteProjectsManager
@@ -197,6 +197,43 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           writeJson(res, 200, { files })
         } catch (error) {
           writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsImage,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const source = queryParam(url, 'source')
+        if (alias === undefined || (source !== 'attachment' && source !== 'inline' && source !== 'path')) {
+          writeJson(res, 400, { error: 'alias and valid source (attachment|inline|path) are required' })
+          return
+        }
+        try {
+          const payload = await manager.readSessionImage({
+            alias,
+            source,
+            attachmentId: queryParam(url, 'attachmentId'),
+            sessionId: queryParam(url, 'sessionId'),
+            seq: queryInt(url, 'seq'),
+            partIndex: queryInt(url, 'partIndex'),
+            path: queryParam(url, 'path'),
+            cwd: queryParam(url, 'cwd'),
+          })
+          res.writeHead(200, {
+            'content-type': payload.mediaType,
+            'content-length': String(payload.data.byteLength),
+            'cache-control': payload.immutable ? 'private, max-age=3600, immutable' : 'private, max-age=60',
+            'x-content-type-options': 'nosniff',
+            'content-security-policy': "default-src 'none'; sandbox",
+          })
+          res.end(payload.data)
+        } catch (error) {
+          const status = error instanceof RemoteImageError ? error.status : 500
+          writeJson(res, status, { error: error instanceof Error ? error.message : String(error) })
         }
       },
     },

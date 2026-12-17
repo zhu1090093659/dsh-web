@@ -646,4 +646,73 @@ it('operator watching an untitled active session receives tool-result backfills 
     expect(allFiles.some(f => f.path.includes('node_modules') || f.path.includes('.git'))).toBe(false)
     manager.dispose()
   })
+
+  it('operator loading remote attachment, inline, and path images gets LRU-cached verified raster bytes while invalid or non-raster targets fail', async () => {
+    // Given a remote DSH home with a v1 attachment object, an inline PNG session, a project PNG, and a disguised SVG file
+    const remoteDsh = makeTempDir('dsh-rp-img-remote-')
+    const localState = makeTempDir('dsh-rp-img-local-')
+    const projectDir = makeTempDir('dsh-rp-img-proj-')
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=', 'base64')
+    const attHex = '850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf'
+    const attDir = join(remoteDsh, 'attachments', 'v1', 'objects', attHex.slice(0, 2))
+    mkdirSync(attDir, { recursive: true })
+    writeFileSync(join(attDir, attHex), pngBytes)
+
+    const sessionId = 'sess-inline-img'
+    const sessionDir = join(remoteDsh, 'sessions', '--proj--', sessionId)
+    mkdirSync(sessionDir, { recursive: true })
+    const events = [
+      JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1797000000000, cwd: projectDir }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 1,
+        time: 1797000001000,
+        data: {
+          content: [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=' }],
+        },
+      }),
+    ].join('\n')
+    writeFileSync(join(sessionDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(events, 'utf8')))
+
+    mkdirSync(join(projectDir, 'shots'), { recursive: true })
+    writeFileSync(join(projectDir, 'shots', 'ui.png'), pngBytes)
+    writeFileSync(join(projectDir, 'shots', 'evil.png'), '<svg onload="alert(1)"></svg>', 'utf8')
+
+    let execCount = 0
+    const engine = new FakeSshEngine([hostSummary('lab-img')], async (_alias, _cmd, opts) => {
+      execCount += 1
+      return runLocalNodeScript(opts?.stdin ?? '')
+    })
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab-img', enabled: true, dshHome: remoteDsh })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+
+    // When fetching attachment twice (verifying LRU cache), inline image, path image, and rejecting unsafe inputs
+    const att1 = await manager.readSessionImage({ alias: 'lab-img', source: 'attachment', attachmentId: `sha256:${attHex}` })
+    const att2 = await manager.readSessionImage({ alias: 'lab-img', source: 'attachment', attachmentId: `sha256:${attHex}` })
+    const execAfterAtt = execCount
+    const inlineImg = await manager.readSessionImage({ alias: 'lab-img', source: 'inline', sessionId, seq: 1, partIndex: 0 })
+    const pathImg = await manager.readSessionImage({ alias: 'lab-img', source: 'path', path: 'shots/ui.png', cwd: projectDir })
+
+    // Then verified PNG bytes return cleanly, attachment hit LRU cache, and unsafe/non-raster targets reject
+    expect(att1.mediaType).toBe('image/png')
+    expect(att1.immutable).toBe(true)
+    expect(att1.data.equals(pngBytes)).toBe(true)
+    expect(att2.data.equals(pngBytes)).toBe(true)
+    expect(execAfterAtt).toBe(1)
+    expect(inlineImg.mediaType).toBe('image/png')
+    expect(inlineImg.data.equals(pngBytes)).toBe(true)
+    expect(pathImg.mediaType).toBe('image/png')
+    expect(pathImg.data.equals(pngBytes)).toBe(true)
+    await expect(
+      manager.readSessionImage({ alias: 'lab-img', source: 'attachment', attachmentId: '../etc/passwd' }),
+    ).rejects.toThrow(/invalid attachmentId/i)
+    await expect(
+      manager.readSessionImage({ alias: 'lab-img', source: 'path', path: '/etc/passwd' }),
+    ).rejects.toThrow(/unsupported image extension/i)
+    await expect(
+      manager.readSessionImage({ alias: 'lab-img', source: 'path', path: 'shots/evil.png', cwd: projectDir }),
+    ).rejects.toThrow(/non-raster/i)
+    manager.dispose()
+  })
 })

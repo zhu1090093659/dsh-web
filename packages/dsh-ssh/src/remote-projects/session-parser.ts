@@ -5,6 +5,7 @@
 
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 import type {
+  RemoteSessionImage,
   RemoteSessionItem,
   RemoteSessionPage,
   RemoteSessionStats,
@@ -101,22 +102,134 @@ function stringifyArguments(value: unknown): string | undefined {
   }
 }
 
-function extractTextParts(content: unknown): {
+const ATTACHMENT_ID_RE = /^sha256:[a-f0-9]{64}$/
+const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+const DATA_IMAGE_URI_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,[A-Za-z0-9+/=\s]+$/i
+const RASTER_PATH_RE = /\.(?:png|jpe?g|webp|gif)$/i
+
+function normalizeImageMime(raw?: string): string | undefined {
+  if (raw === undefined) return undefined
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'image/jpg') return 'image/jpeg'
+  return ALLOWED_IMAGE_MIME.has(lower) ? lower : undefined
+}
+
+function sanitizeHttpImageUrl(raw?: string): string | undefined {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    return parsed.toString()
+  } catch {
+    return undefined
+  }
+}
+
+function extractImagePart(
+  rec: Record<string, unknown>,
+  eventSeq: number | undefined,
+  partIndex: number,
+): RemoteSessionImage | undefined {
+  // 1. DSH v4 durable attachment reference
+  const att = typeof rec.attachment === 'object' && rec.attachment !== null
+    ? rec.attachment as Record<string, unknown>
+    : undefined
+  const attId = readString(att?.attachmentId) ?? readString(rec.attachmentId)
+  if (attId !== undefined && ATTACHMENT_ID_RE.test(attId)) {
+    const mediaType = normalizeImageMime(readString(att?.mediaType) ?? readString(att?.mimeType) ?? readString(rec.mediaType))
+    const width = readNumber(att?.width ?? rec.width)
+    const height = readNumber(att?.height ?? rec.height)
+    const bytes = readNumber(att?.bytes ?? rec.bytes)
+    const name = readString(att?.name ?? rec.name)
+    return {
+      source: 'attachment',
+      attachmentId: attId,
+      ...(mediaType !== undefined ? { mediaType } : {}),
+      ...(width !== undefined && width > 0 ? { width } : {}),
+      ...(height !== undefined && height > 0 ? { height } : {}),
+      ...(bytes !== undefined && bytes > 0 ? { bytes } : {}),
+      ...(name !== undefined && name !== '' ? { name } : {}),
+    }
+  }
+
+  // 2. Inline base64 / data URI (Anthropic source, pi-ai data, OpenAI image_url data URI)
+  const srcObj = typeof rec.source === 'object' && rec.source !== null
+    ? rec.source as Record<string, unknown>
+    : undefined
+  const imgUrlObj = typeof rec.image_url === 'object' && rec.image_url !== null
+    ? rec.image_url as Record<string, unknown>
+    : undefined
+  const urlCandidate = readString(imgUrlObj?.url)
+    ?? (typeof rec.image_url === 'string' ? rec.image_url : undefined)
+    ?? readString(rec.url)
+  const dataCandidate = readString(rec.data)
+    ?? readString(srcObj?.data)
+    ?? (urlCandidate !== undefined && DATA_IMAGE_URI_RE.test(urlCandidate) ? urlCandidate : undefined)
+  if (dataCandidate !== undefined && dataCandidate.length > 0 && eventSeq !== undefined) {
+    const dataUriMatch = DATA_IMAGE_URI_RE.exec(dataCandidate)
+    const mediaType = normalizeImageMime(
+      dataUriMatch?.[1]
+      ?? readString(rec.mediaType)
+      ?? readString(rec.mimeType)
+      ?? readString(srcObj?.media_type)
+      ?? readString(srcObj?.mediaType),
+    )
+    const name = readString(rec.name)
+    return {
+      source: 'inline',
+      seq: eventSeq,
+      partIndex,
+      ...(mediaType !== undefined ? { mediaType } : {}),
+      ...(name !== undefined && name !== '' ? { name } : {}),
+    }
+  }
+
+  // 3. External HTTP(S) image URL
+  const httpUrl = sanitizeHttpImageUrl(urlCandidate)
+  if (httpUrl !== undefined) {
+    const name = readString(rec.name)
+    return {
+      source: 'url',
+      url: httpUrl,
+      ...(name !== undefined && name !== '' ? { name } : {}),
+    }
+  }
+
+  // 4. Remote filesystem path pointing to a raster image
+  const imgPath = readString(rec.path)
+  if (imgPath !== undefined && imgPath !== '' && RASTER_PATH_RE.test(imgPath)) {
+    const name = readString(rec.name)
+    return {
+      source: 'path',
+      path: imgPath,
+      ...(name !== undefined && name !== '' ? { name } : {}),
+    }
+  }
+
+  return undefined
+}
+
+function extractTextParts(content: unknown, eventSeq?: number): {
   text: string
   reasoning: string
   toolCalls: RemoteSessionToolCall[]
+  images: RemoteSessionImage[]
 } {
   if (typeof content === 'string') {
-    return { text: content, reasoning: '', toolCalls: [] }
+    return { text: content, reasoning: '', toolCalls: [], images: [] }
   }
   if (!Array.isArray(content)) {
-    return { text: '', reasoning: '', toolCalls: [] }
+    return { text: '', reasoning: '', toolCalls: [], images: [] }
   }
   const textParts: string[] = []
   const reasoningParts: string[] = []
   const toolCalls: RemoteSessionToolCall[] = []
+  const images: RemoteSessionImage[] = []
 
-  for (const part of content) {
+  for (let partIndex = 0; partIndex < content.length; partIndex += 1) {
+    const part = content[partIndex]
     if (typeof part === 'string') {
       textParts.push(part)
       continue
@@ -140,7 +253,12 @@ function extractTextParts(content: unknown): {
         ...(args !== undefined ? { arguments: args } : {}),
       })
     } else if (kind === 'image' || kind === 'image_url') {
-      textParts.push('[image]')
+      const img = extractImagePart(rec, eventSeq, partIndex)
+      if (img !== undefined) {
+        images.push(img)
+      } else {
+        textParts.push('[image]')
+      }
     } else if (kind === 'file' || kind === 'attachment') {
       const fname = readString(rec.name) ?? readString(rec.path) ?? 'attachment'
       textParts.push(`[file: ${fname}]`)
@@ -150,6 +268,7 @@ function extractTextParts(content: unknown): {
     text: textParts.join('\n'),
     reasoning: reasoningParts.join('\n'),
     toolCalls,
+    images,
   }
 }
 
@@ -289,13 +408,15 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     }
 
     if (type === 'user/message') {
-      const extracted = extractTextParts(data.content ?? (data.message as Record<string, unknown> | undefined)?.content)
+      const extracted = extractTextParts(data.content ?? (data.message as Record<string, unknown> | undefined)?.content, seq)
       const bounded = truncateText(extracted.text, maxTextChars)
+      if (bounded.text === '' && extracted.images.length === 0) continue
       items.push({
         seq: seq ?? items.length,
         time,
         kind: 'user',
         text: bounded.text,
+        ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
         ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
       })
       continue
@@ -305,7 +426,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const msg = (typeof data.message === 'object' && data.message !== null
         ? data.message
         : data) as Record<string, unknown>
-      const extracted = extractTextParts(msg.content)
+      const extracted = extractTextParts(msg.content, seq)
       const reasoning = extracted.reasoning !== ''
         ? extracted.reasoning
         : (readString(msg.reasoning) ?? readString(msg.reasoning_content) ?? '')
@@ -345,7 +466,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const msgModel = readString(msg.model) ?? model
       const msgProvider = readString(msg.provider) ?? provider
 
-      if (boundedText.text === '' && boundedReasoning === undefined && boundedTools.length === 0) {
+      if (boundedText.text === '' && boundedReasoning === undefined && boundedTools.length === 0 && extracted.images.length === 0) {
         continue
       }
 
@@ -355,6 +476,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         kind: 'assistant',
         ...(turn !== undefined ? { turn } : {}),
         text: boundedText.text,
+        ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
         ...(boundedReasoning !== undefined ? { reasoning: boundedReasoning } : {}),
         ...(boundedTools.length > 0 ? { toolCalls: boundedTools } : {}),
         ...(msgModel !== undefined ? { model: msgModel } : {}),
@@ -417,7 +539,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         ? msg.source
         : {}) as Record<string, unknown>
       const callId = readString(msg.toolCallId) ?? readString(src.callId) ?? readString(data.callId) ?? ''
-      const extracted = extractTextParts(msg.content)
+      const extracted = extractTextParts(msg.content, seq)
       const errText = readString(data.error) ?? (typeof data.error === 'object' && data.error !== null
         ? readString((data.error as Record<string, unknown>).message)
         : undefined)
@@ -430,6 +552,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         target.output = bounded.text
         target.outputTruncated = bounded.truncated
         target.outputTotalBytes = bounded.totalBytes
+        if (extracted.images.length > 0) target.images = extracted.images
         if (isError) target.isError = true
         if (errText !== undefined) target.error = errText
         bumpItemSeq(toolOwner.get(callId), seq)

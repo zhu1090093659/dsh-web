@@ -187,8 +187,8 @@ describe('GitHub projection and label management', () => {
     expect(task.description).toBe('Detailed description of fix')
     expect(task.prompt).toContain('GitHub issue deepseek-ai/dsh#42')
     expect(task.prompt).toContain('task_board_github_comment')
-    expect(task.prompt).toContain('ISSUE 原文 开始')
-    expect(task.prompt).toContain('Detailed description of fix')
+    expect(task.prompt).toContain('https://github.com/deepseek-ai/dsh/issues/42')
+    expect(task.prompt).not.toContain('Detailed description of fix')
     expect(task.status).toBe('todo')
     expect(task.integrations?.github).toEqual({
       provider: 'github',
@@ -236,7 +236,8 @@ describe('GitHub projection and label management', () => {
     expect(reconciled.title).toBe('New Remote Title')
     expect(reconciled.description).toBe('New Remote Body')
     expect(reconciled.prompt).toContain('GitHub issue deepseek-ai/dsh#101')
-    expect(reconciled.prompt).toContain('New Remote Body')
+    expect(reconciled.prompt).toContain('- 标题：New Remote Title')
+    expect(reconciled.prompt).not.toContain('New Remote Body')
     expect(readTaskGitHubMetadata(reconciled)?.remoteTitle).toBe('New Remote Title')
     expect(readTaskGitHubMetadata(reconciled)?.issueNumber).toBe(101)
     expect(readTaskGitHubMetadata(reconciled)?.lastSyncedAt).toBe(20)

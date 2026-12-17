@@ -79,6 +79,21 @@ describe('clamped detail markdown', () => {
     expect(toggle.textContent).toBe('展开全文')
   })
 
+  it('user expanding a long text gets it scrolling inside a cap instead of growing the panel', async () => {
+    // Given content taller than the clamp
+    stubContentHeight(5000)
+    const { container } = await renderClamp('a very long text')
+    const body = (): HTMLElement => container.querySelector('[data-clamped]') as HTMLElement
+
+    // When the reader expands it
+    expect(body().getAttribute('data-expanded')).toBe('false')
+    await act(async () => { toggleOf(container)!.click() })
+
+    // Then the body is marked expanded for the scrolling cap, and the collapse toggle stays offered
+    expect(body().getAttribute('data-expanded')).toBe('true')
+    expect(toggleOf(container)?.textContent).toBe('收起')
+  })
+
   it('user opening a different task starts clamped again even after expanding', async () => {
     // Given an expanded long text
     stubContentHeight(500)

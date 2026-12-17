@@ -16,7 +16,8 @@ export function ClampedMarkdown({ source }: { source: string }) {
     const node = bodyRef.current
     if (node === null) return
     const measure = (): void => {
-      const declared = Number.parseFloat(getComputedStyle(node).maxHeight)
+      // Expanded text scrolls inside its own cap, so overflow is always judged against the collapsed clamp.
+      const declared = expanded ? Number.NaN : Number.parseFloat(getComputedStyle(node).maxHeight)
       const clamp = Number.isFinite(declared) ? declared : CLAMP_FALLBACK_PX
       setOverflowing(node.scrollHeight > clamp + 1)
     }
@@ -30,7 +31,7 @@ export function ClampedMarkdown({ source }: { source: string }) {
   const clamped = overflowing && !expanded
   return (
     <>
-      <div ref={bodyRef} className={css.clampBody} data-clamped={clamped}>
+      <div ref={bodyRef} className={css.clampBody} data-clamped={clamped} data-expanded={overflowing && expanded}>
         <TaskMarkdown source={source} />
       </div>
       {overflowing && (

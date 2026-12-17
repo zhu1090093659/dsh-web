@@ -106,7 +106,7 @@ describe('detail panel hierarchy', () => {
 
     // Then the two tracks exist, in reading order, and each owns its half
     expect([...columns].map(column => column.getAttribute('data-detail-column'))).toEqual(['content', 'execution'])
-    expect(columns[0]!.textContent).toContain('do the thing')
+    expect(columns[0]!.textContent).toContain('body')
     expect(columns[1]!.textContent).toContain('执行记录')
     expect(columns[1]!.textContent).toContain('执行设置')
     expect(columns[0]!.textContent).not.toContain('执行设置')
@@ -153,6 +153,57 @@ describe('detail panel hierarchy', () => {
   })
 })
 
+describe('description and prompt tabs', () => {
+  function tabs(container: HTMLElement): HTMLButtonElement[] {
+    return [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+  }
+
+  it('user reading a card sees the description first and switches to the prompt in place', () => {
+    // Given a card with both a description and a run prompt
+    const { container } = renderDetail(card())
+    const panel = (): HTMLElement => container.querySelector('[role="tabpanel"]') as HTMLElement
+
+    // When the panel renders
+    // Then the two texts share one tab strip, with the description selected and only it painted
+    expect(tabs(container).map(tab => tab.textContent)).toEqual([t('detail.description'), t('detail.prompt')])
+    expect(tabs(container).map(tab => tab.getAttribute('aria-selected'))).toEqual(['true', 'false'])
+    expect(panel().textContent).toContain('body')
+    expect(panel().textContent).not.toContain('do the thing')
+    expect(panel().getAttribute('aria-labelledby')).toBe(tabs(container)[0]!.id)
+
+    // When the reader picks the prompt tab
+    act(() => { tabs(container)[1]!.click() })
+
+    // Then the prompt replaces the description in the same place
+    expect(tabs(container).map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true'])
+    expect(panel().textContent).toContain('do the thing')
+    expect(panel().textContent).not.toContain('body')
+  })
+
+  it('user moving through the tab strip with arrow keys lands focus on the selected tab', () => {
+    // Given the tab strip with the description selected
+    const { container } = renderDetail(card())
+
+    // When ArrowRight is pressed on the description tab
+    pressKey(tabs(container)[0]!, 'ArrowRight')
+
+    // Then the prompt tab is selected and focused, and the roving tab stop follows it
+    expect(tabs(container)[1]!.getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tabs(container)[1])
+    expect(tabs(container).map(tab => tab.tabIndex)).toEqual([-1, 0])
+  })
+
+  it('user opening a card without a description lands on the prompt', () => {
+    // Given a card whose description is empty
+    const { container } = renderDetail(card({ description: '' }))
+
+    // When the panel renders
+    // Then the prompt tab is the one selected
+    expect(tabs(container)[1]!.getAttribute('aria-selected')).toBe('true')
+    expect((container.querySelector('[role="tabpanel"]') as HTMLElement).textContent).toContain('do the thing')
+  })
+})
+
 describe('status moves behind one menu', () => {
   it('user moving a card opens one menu instead of five same-weight buttons and picks a column', () => {
     // Given a card in the to-do column
@@ -162,7 +213,8 @@ describe('status moves behind one menu', () => {
     // When the panel renders
     const trigger = buttonOf(container, '移动到…')
 
-    // Then the five moves are no longer five buttons on the panel
+    // Then the five moves are one menu in the header, next to the status they change
+    expect(container.querySelector('header')!.contains(trigger)).toBe(true)
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(container.querySelector('[role="menu"]')).toBeNull()
@@ -211,7 +263,7 @@ describe('status moves behind one menu', () => {
 })
 
 describe('detail footer actions', () => {
-  it('user gets three footer actions in primary order with delete away from the primary action', () => {
+  it('user gets the two footer actions after the creation stamp, with the primary action last', () => {
     // Given a card that has settled
     const { container } = renderDetail(card({ executions: [run('e1', 1_000)], status: 'done' }))
 
@@ -219,17 +271,13 @@ describe('detail footer actions', () => {
     const footer = container.querySelector('footer')
     const labels = [...footer!.querySelectorAll('button')].map(button => button.textContent?.trim())
 
-    // Then it holds exactly the three actions, in the order primary actions read
-    expect(labels).toEqual(['编辑', '重新执行', '删除'])
-
+    // Then it holds only edit and run, the stamp reads first, and the destructive action is gone from it
+    expect(labels).toEqual(['编辑', '重新执行'])
     const children = [...footer!.children]
-    const primaryAt = children.findIndex(node => node.tagName === 'BUTTON' && node.textContent?.trim() === '重新执行')
-    expect(children.filter(node => node.tagName === 'BUTTON')).toHaveLength(3)
     const stampAt = children.findIndex(node => node.textContent?.includes('创建于'))
-    const deleteAt = children.findIndex(node => node.tagName === 'BUTTON' && node.textContent?.trim() === '删除')
-    expect(primaryAt).toBeGreaterThan(-1)
-    expect(stampAt).toBeGreaterThan(primaryAt)
-    expect(deleteAt).toBeGreaterThan(stampAt)
+    const primaryAt = children.findIndex(node => node.tagName === 'BUTTON' && node.textContent?.trim() === '重新执行')
+    expect(stampAt).toBe(0)
+    expect(primaryAt).toBe(children.length - 1)
   })
 
   it('user finding the secondary actions uses the header menu instead of extra footer buttons', () => {
@@ -243,10 +291,27 @@ describe('detail footer actions', () => {
     // Then duplicate and archive are one press away, and out of the footer
     expect(container.querySelector('footer')!.textContent).not.toContain('归档')
     act(() => { trigger.click() })
-    expect([...container.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['修改并新建副本', '编辑标签', '归档'])
+    const items = [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(items.map(item => item.textContent)).toEqual(['修改并新建副本', '编辑标签', '归档', '删除'])
+    expect(items.at(-1)!.getAttribute('data-danger')).toBe('true')
 
     act(() => { buttonOf(container.querySelector('[role="menu"]') as HTMLElement, '归档').click() })
     expect(board.archiveTask).toHaveBeenCalledWith(task.id)
+  })
+
+  it('user deleting from the header menu still has to confirm', () => {
+    // Given an archived card, whose header menu only offers deletion
+    const task = card({ archivedAt: 5_000 })
+    const { container, controller: board } = renderDetail(task)
+
+    // When delete is picked from the menu
+    act(() => { buttonOf(container.querySelector('header') as HTMLElement, '更多操作').click() })
+    expect([...container.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['删除'])
+    act(() => { buttonOf(container.querySelector('[role="menu"]') as HTMLElement, '删除').click() })
+
+    // Then a confirmation stands between the press and the deletion
+    expect(board.deleteTask).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain(t('delete.title'))
   })
 
   it('user scrolling a long card to its end reads the last block clear of the action bar', () => {

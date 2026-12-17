@@ -140,8 +140,8 @@ describe('GitHub issue analysis', () => {
     expect(metadata?.analysisError).toBeUndefined()
     const prompt = card().prompt
     expect(prompt).toContain('任务分析')
-    expect(prompt.indexOf('任务分析')).toBeLessThan(prompt.indexOf('ISSUE 原文 开始'))
-    expect(prompt).toContain('The picker must ask the host.')
+    expect(prompt.indexOf('## 任务分析')).toBeGreaterThan(prompt.indexOf('## 完成标准'))
+    expect(prompt).not.toContain('The picker must ask the host.')
   })
 
   it('operator picks the model route: request, then repository, then card, then host default', async () => {
@@ -238,8 +238,8 @@ describe('GitHub issue analysis', () => {
     backend.issues[0]!.body = 'A different request.'
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then the prompt follows the new body without the stale analysis, which is kept for the record
-    expect(card().prompt).toContain('A different request.')
+    // Then the prompt drops the stale analysis, which is kept for the record, and still links rather than embeds the body
+    expect(card().prompt).not.toContain('A different request.')
     expect(card().prompt).not.toContain('任务分析')
     expect(readTaskGitHubMetadata(card())?.analysis?.goal).toBe('Make the picker follow the host capability.')
   })

@@ -705,7 +705,7 @@ export class RemoteProjectsController {
       this.pendingFrames = this.pendingFrames.filter(
         f => !(f.type === 'subscribe' && f.alias === active.alias && f.sessionId === active.sessionId),
       )
-      if (this.stream !== null && this.streamReady && this.stream.isOpen()) {
+      if ((wasPanelActive || active.watchState !== 'idle') && this.stream !== null && this.streamReady && this.stream.isOpen()) {
         this.stream.send({ type: 'unsubscribe', alias: active.alias, sessionId: active.sessionId })
       }
       if (active.streamingTurn === null) {
@@ -890,7 +890,44 @@ export class RemoteProjectsController {
       watchState: this.panelActive ? 'watching' : 'idle',
       transport: page.transport,
     }
+    this.syncSessionMetaInDevices(page.alias, page.sessionId, {
+      running: this.activeSession.running,
+      title: page.title,
+    })
     this.commit()
+  }
+
+  private syncSessionMetaInDevices(
+    alias: string,
+    sessionId: string,
+    patch: { running: boolean; title?: string },
+  ): void {
+    let anyChanged = false
+    const nextDevices = this.devices.map(dev => {
+      if (dev.alias !== alias) return dev
+      let devChanged = false
+      const updateList = (list: RemoteDeviceSnapshot['ungroupedSessions']) => {
+        let listChanged = false
+        const mapped = list.map(s => {
+          if (s.id !== sessionId) return s
+          const nextTitle = patch.title !== undefined && patch.title.trim() !== '' ? patch.title : s.title
+          if (s.running === patch.running && s.title === nextTitle) return s
+          listChanged = true
+          return { ...s, running: patch.running, title: nextTitle }
+        })
+        if (listChanged) devChanged = true
+        return listChanged ? mapped : list
+      }
+      const nextProjects = dev.projects.map(proj => {
+        const nextSessions = updateList(proj.sessions)
+        return nextSessions === proj.sessions ? proj : { ...proj, sessions: nextSessions }
+      })
+      const nextUngrouped = updateList(dev.ungroupedSessions)
+      if (!devChanged) return dev
+      anyChanged = true
+      return { ...dev, projects: nextProjects, ungroupedSessions: nextUngrouped }
+    })
+    if (anyChanged) this.devices = nextDevices
   }
 
   private async finalizeCompletedTurn(alias: string, sessionId: string, requestId: string): Promise<void> {
@@ -948,6 +985,10 @@ export class RemoteProjectsController {
         watchState: 'watching',
         transport: frame.transport,
       }
+      this.syncSessionMetaInDevices(frame.alias, frame.sessionId, {
+        running: this.activeSession.running,
+        title: frame.title,
+      })
       this.commit()
       return
     }

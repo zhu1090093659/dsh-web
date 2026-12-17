@@ -457,10 +457,26 @@ it('operator leaving a remote session or filtering devices updates local region 
     await act(async () => { ctrl.selectDevice('all') })
     await act(async () => { await Promise.resolve() })
 
-    await act(async () => { ctrl.syncPanelSelection(null) })
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'delta',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        items: [],
+        latestSeq: 10,
+        running: false,
+        title: 'Updated live title',
+        transport: { mode: 'remote-projected', compressed: true, wireBytes: 90, durationMs: 5 },
+      })
+      ctrl.backToLocalConversation()
+      ctrl.syncPanelSelection(null)
+    })
 
-    // Then unsubscribe was emitted and panelActive dropped to false clearing sidebar selection highlight
-    expect(api.stream.sent.some(f => f.type === 'unsubscribe' && f.sessionId === 'sess-mac-1')).toBe(true)
+    // Then sidebar session metadata synced live, exactly one unsubscribe was emitted, and panelActive cleared highlight
+    const updatedSummary = ctrl.getSnapshot().devices[0]?.projects[0]?.sessions.find(s => s.id === 'sess-mac-1')
+    expect(updatedSummary?.running).toBe(false)
+    expect(updatedSummary?.title).toBe('Updated live title')
+    expect(api.stream.sent.filter(f => f.type === 'unsubscribe' && f.sessionId === 'sess-mac-1')).toHaveLength(1)
     expect(ctrl.getSnapshot().panelActive).toBe(false)
 
     await act(async () => { unmountSidebar() })
@@ -682,6 +698,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     })
     const sendBtn = [...host.querySelectorAll<HTMLButtonElement>('button')]
       .find(b => b.textContent === '发送' || b.textContent === 'Send')!
+    const composerTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!
 
     // Then Hero menu fits well inside 1440px, project title & path render on separate spans, +1 badge hides outside 'all', and Send is disabled without remote dsh
     expect(menuLeft + menuWidth).toBeLessThanOrEqual(1440 - 12)
@@ -691,5 +708,6 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(badgeInAll).toContain('+1')
     expect(badgeInLocal).not.toContain('+1')
     expect(sendBtn.disabled).toBe(true)
+    expect(composerTextarea.disabled).toBe(true)
   })
 })

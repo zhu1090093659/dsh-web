@@ -414,7 +414,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
             className={css.composerInput}
             value={active.draftPrompt}
             placeholder={tt('projects.session.promptPlaceholder', { alias: active.alias, project: active.projectTitle })}
-            disabled={active.streamingTurn !== null}
+            disabled={active.streamingTurn !== null || dshUnavailable}
             onChange={(e) => { controller.setDraftPrompt(e.target.value) }}
             onKeyDown={handleKeyDown}
           />

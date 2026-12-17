@@ -1,12 +1,28 @@
 /**
- * Central main-column view for browsing, paginating, live-watching, and continuing
- * conversations that live on remote SSH devices.
+ * Central view for a remote SSH project's DSH session, rendered with native DSH
+ * primitives (MarkdownText, UserMessageBubble, TextShimmer, FishLogo) and the
+ * native-style capsule RemoteComposer for full local-parity comfort and fluidity.
  */
 
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import {
+  FishLogo,
+  MarkdownText,
+  TextShimmer,
+  UserMessageBubble,
+  type MarkdownLabels,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteSessionItem, RemoteSessionTransportMeta } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteProjectsController, StreamingTurnState } from './controller.ts'
+import { RemoteComposer } from './RemoteComposer.tsx'
 import css from './remote-projects.module.css'
 
 function formatBytes(bytes: number): string {
@@ -15,12 +31,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function formatTransportSummary(meta: RemoteSessionTransportMeta | undefined): string | undefined {
+function formatTransportSummary(meta?: RemoteSessionTransportMeta): string | undefined {
   if (meta === undefined) return undefined
   const parts: string[] = [meta.mode]
   if (meta.compressed) parts.push('gzip')
   if (meta.wireBytes > 0) parts.push(formatBytes(meta.wireBytes))
-  parts.push(`${meta.durationMs}ms`)
+  if (meta.durationMs > 0) parts.push(`${meta.durationMs}ms`)
   return parts.join(' / ')
 }
 
@@ -33,81 +49,72 @@ function formatTimestamp(ms: number): string {
   }
 }
 
-interface CodeBlockProps {
-  lang: string
-  code: string
+function formatElapsedDuration(ms: number): string {
+  const totalSec = Math.max(1, Math.floor(ms / 1000))
+  const min = Math.floor(totalSec / 60)
+  const sec = totalSec % 60
+  if (min > 0) return tt('projects.session.durationMinSec', { min, sec })
+  return tt('projects.session.durationSec', { sec })
 }
 
-function CodeBlock({ lang, code }: CodeBlockProps): ReactNode {
-  const [copied, setCopied] = useState(false)
-  const copy = (): void => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true)
-      setTimeout(() => { setCopied(false) }, 1500)
-    }).catch(() => undefined)
-  }
+function LiveRunningStatus({ startTime }: { startTime: number | undefined }): ReactNode {
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    if (startTime === undefined) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [startTime])
+
+  const label = startTime === undefined
+    ? tt('projects.session.deepDiving')
+    : tt('projects.session.deepDivingFor', { duration: formatElapsedDuration(Math.max(1000, now - startTime)) })
+
   return (
-    <div className={css.disclosure}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
-        <span style={{ color: 'var(--dsw-alias-label-tertiary)' }}>{lang || 'code'}</span>
-        <button type="button" className={css.linkBtn} onClick={copy}>
-          {copied ? tt('projects.session.copied') : tt('projects.session.copy')}
-        </button>
-      </div>
-      <pre className={css.codeBlock}>{code}</pre>
+    <div className={css.runningStrip} role="status" aria-live="polite" data-ssh-running-status="">
+      <span className={css.runningGlyph} aria-hidden="true">
+        <FishLogo size={16} />
+      </span>
+      <TextShimmer className={css.runningLabel}>{label}</TextShimmer>
     </div>
   )
 }
 
-/** Lightweight XSS-safe Markdown block renderer for fenced code and prose without extra SDK runtime deps. */
-function RichMessageText({ text }: { text: string }): ReactNode {
-  const blocks: Array<{ kind: 'code'; lang: string; content: string } | { kind: 'text'; content: string }> = []
-  const fenceRe = /```([A-Za-z0-9_+-]*)\n([\s\S]*?)```/g
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = fenceRe.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      const before = text.slice(lastIndex, match.index).trim()
-      if (before !== '') blocks.push({ kind: 'text', content: before })
-    }
-    blocks.push({ kind: 'code', lang: match[1] ?? '', content: (match[2] ?? '').replace(/\n$/, '') })
-    lastIndex = match.index + match[0].length
-  }
-  const tail = text.slice(lastIndex).trim()
-  if (tail !== '') blocks.push({ kind: 'text', content: tail })
-
-  if (blocks.length === 0) return null
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {blocks.map((block, index) => (
-        block.kind === 'code'
-          ? <CodeBlock key={index} lang={block.lang} code={block.content} />
-          : <div key={index} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{block.content}</div>
-      ))}
-    </div>
-  )
-}
-
-function SessionItemCard({ item }: { item: RemoteSessionItem }): ReactNode {
+function SessionItemCard({
+  item,
+  markdownLabels,
+}: {
+  item: RemoteSessionItem
+  markdownLabels: MarkdownLabels
+}): ReactNode {
   if (item.kind === 'user') {
     return (
-      <div className={css.msgUser} data-ssh-session-item-kind="user">
-        {item.text}
-        {item.truncated && item.totalBytes !== undefined && (
-          <div className={css.msgMeta}>
-            {tt('projects.session.truncated', { size: formatBytes(item.totalBytes) })}
-          </div>
-        )}
+      <div className={css.userRow} data-ssh-session-item-kind="user">
+        <div className={css.userStack}>
+          <UserMessageBubble className={css.userBubble}>
+            {item.text}
+            {item.truncated && item.totalBytes !== undefined && (
+              <div className={css.msgMeta}>
+                {tt('projects.session.truncated', { size: formatBytes(item.totalBytes) })}
+              </div>
+            )}
+          </UserMessageBubble>
+        </div>
       </div>
     )
   }
 
   if (item.kind === 'compaction') {
     return (
-      <details className={css.msgCompaction} data-ssh-session-item-kind="compaction">
-        <summary>{tt('projects.session.compaction')}</summary>
-        <div style={{ marginTop: 6 }}><RichMessageText text={item.text} /></div>
-      </details>
+      <div className={css.msgCompaction} data-ssh-session-item-kind="compaction">
+        <details>
+          <summary>{tt('projects.session.compaction')}</summary>
+          <div className={css.compactionBody}>
+            <MarkdownText text={item.text} labels={markdownLabels} variant="compact" />
+          </div>
+        </details>
+      </div>
     )
   }
 
@@ -116,11 +123,17 @@ function SessionItemCard({ item }: { item: RemoteSessionItem }): ReactNode {
       {item.reasoning !== undefined && item.reasoning !== '' && (
         <details className={css.disclosure}>
           <summary>{tt('projects.session.reasoning')}</summary>
-          <pre className={css.codeBlock}>{item.reasoning}</pre>
+          <div className={css.disclosureBody}>
+            <MarkdownText text={item.reasoning} labels={markdownLabels} variant="compact" />
+          </div>
         </details>
       )}
 
-      {item.text !== '' && <RichMessageText text={item.text} />}
+      {item.text !== '' && (
+        <div className={css.assistantMarkdown}>
+          <MarkdownText text={item.text} labels={markdownLabels} />
+        </div>
+      )}
 
       {item.toolCalls !== undefined && item.toolCalls.length > 0 && (
         <div className={css.toolList}>
@@ -171,25 +184,34 @@ function SessionItemCard({ item }: { item: RemoteSessionItem }): ReactNode {
   )
 }
 
-function StreamingTurnCard({ turn }: { turn: StreamingTurnState }): ReactNode {
+function StreamingTurnCard({
+  turn,
+  markdownLabels,
+}: {
+  turn: StreamingTurnState
+  markdownLabels: MarkdownLabels
+}): ReactNode {
   return (
     <>
-      <div className={css.msgUser} data-ssh-session-item-kind="user-pending">
-        {turn.prompt}
+      <div className={css.userRow} data-ssh-session-item-kind="user-pending">
+        <div className={css.userStack}>
+          <UserMessageBubble className={css.userBubble}>
+            {turn.prompt}
+          </UserMessageBubble>
+        </div>
       </div>
       <div className={css.msgAssistant} data-ssh-session-item-kind="assistant-streaming">
         {turn.reasoning !== '' && (
           <details className={css.disclosure} open>
             <summary>{tt('projects.session.reasoning')}</summary>
-            <pre className={css.codeBlock}>{turn.reasoning}</pre>
+            <div className={css.disclosureBody}>
+              <MarkdownText text={turn.reasoning} streaming labels={markdownLabels} variant="compact" />
+            </div>
           </details>
         )}
-        {turn.text !== '' ? (
-          <RichMessageText text={turn.text} />
-        ) : (
-          <div className={css.msgMeta}>
-            <span className={`${css.dot} ${css.dotSyncing}`} aria-hidden="true" />
-            <span>{tt('projects.session.streaming')}</span>
+        {turn.text !== '' && (
+          <div className={css.assistantMarkdown}>
+            <MarkdownText text={turn.text} streaming labels={markdownLabels} />
           </div>
         )}
         {turn.tools.length > 0 && (
@@ -246,15 +268,46 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const nearBottomRef = useRef(true)
 
+  const copyLabel = tt('projects.session.copy')
+  const copiedLabel = tt('projects.session.copied')
+  const codeLabel = tt('projects.session.codeTitle')
+  const wrapLabel = tt('projects.session.codeWrap')
+  const unwrapLabel = tt('projects.session.codeUnwrap')
+  const footnotesLabel = tt('projects.session.footnotes')
+
+  // Reference-stable MarkdownLabels keeps MarkdownText's incremental streaming cache intact.
+  const markdownLabels = useMemo<MarkdownLabels>(() => ({
+    code: {
+      copyLabel,
+      copiedLabel,
+      toolbarLabels: {
+        codeLabel,
+        wrapLabel,
+        unwrapLabel,
+      },
+    },
+    footnotes: footnotesLabel,
+  }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotesLabel])
+
+  const sessionKey = active === null
+    ? ''
+    : `${active.alias}\0${active.projectPath}\0${active.sessionId ?? 'draft'}`
   const lastSeq = active?.latestSeq
   const streamLen = active?.streamingTurn?.text.length ?? 0
+  const streamReasoningLen = active?.streamingTurn?.reasoning.length ?? 0
+  const streamToolCount = active?.streamingTurn?.tools.length ?? 0
   const itemCount = active?.items.length ?? 0
+  const isRunning = active?.streamingTurn !== null || Boolean(active?.running)
+
+  useEffect(() => {
+    nearBottomRef.current = true
+  }, [sessionKey])
 
   useEffect(() => {
     const el = scrollRef.current
     if (el === null || !nearBottomRef.current) return
     el.scrollTop = el.scrollHeight
-  }, [lastSeq, streamLen, itemCount])
+  }, [sessionKey, lastSeq, streamLen, streamReasoningLen, streamToolCount, itemCount, isRunning])
 
   if (active === null) {
     return (
@@ -263,10 +316,11 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
           <h3>{tt('projects.session.emptyTitle')}</h3>
           <button
             type="button"
-            className={css.btn}
+            className={`${css.btn} ${css.backBtn}`}
             onClick={() => { controller.backToLocalConversation() }}
           >
-            {tt('panel.backToConversation')}
+            <span aria-hidden="true">‹</span>
+            <span>{tt('panel.backToConversation')}</span>
           </button>
         </div>
       </div>
@@ -291,13 +345,6 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
     if (el !== null) {
       const diff = el.scrollHeight - prevHeight
       if (diff > 0) el.scrollTop += diff
-    }
-  }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault()
-      if (!dshUnavailable) controller.sendPrompt()
     }
   }
 
@@ -396,66 +443,25 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
           )}
 
           {active.items.map(item => (
-            <SessionItemCard key={item.seq} item={item} />
+            <SessionItemCard key={item.seq} item={item} markdownLabels={markdownLabels} />
           ))}
 
           {active.streamingTurn !== null && (
-            <StreamingTurnCard turn={active.streamingTurn} />
+            <StreamingTurnCard turn={active.streamingTurn} markdownLabels={markdownLabels} />
+          )}
+
+          {(active.streamingTurn !== null || active.running) && (
+            <LiveRunningStatus startTime={active.streamingTurn?.startedAt ?? active.turnStartedAt} />
           )}
         </div>
       </div>
 
-      <div className={css.composerWrap}>
-        <div className={css.composerCard}>
-          {dshUnavailable && (
-            <div className={css.msgMeta}>{tt('projects.session.noRemoteDsh')}</div>
-          )}
-          <textarea
-            className={css.composerInput}
-            value={active.draftPrompt}
-            placeholder={tt('projects.session.promptPlaceholder', { alias: active.alias, project: active.projectTitle })}
-            disabled={active.streamingTurn !== null || dshUnavailable}
-            onChange={(e) => { controller.setDraftPrompt(e.target.value) }}
-            onKeyDown={handleKeyDown}
-          />
-          <div className={css.composerFooter}>
-            <select
-              className={css.select}
-              aria-label={tt('projects.session.permissionMode')}
-              value={active.permissionMode}
-              disabled={active.streamingTurn !== null || dshUnavailable}
-              onChange={(e) => {
-                controller.setPermissionMode(e.target.value as 'workspace-write' | 'danger-full-access' | 'read-only')
-              }}
-            >
-              <option value="workspace-write">{tt('projects.permission.workspaceWrite')}</option>
-              <option value="danger-full-access">{tt('projects.permission.fullAccess')}</option>
-              <option value="read-only">{tt('projects.permission.readOnly')}</option>
-            </select>
-
-            <div className={css.composerActions}>
-              {active.streamingTurn !== null ? (
-                <button
-                  type="button"
-                  className={`${css.btn} ${css.btnDanger}`}
-                  onClick={() => { controller.cancelActiveTurn() }}
-                >
-                  {tt('projects.session.stop')}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={`${css.btn} ${css.btnPrimary}`}
-                  disabled={dshUnavailable || active.draftPrompt.trim() === ''}
-                  onClick={() => { controller.sendPrompt() }}
-                >
-                  {tt('projects.session.send')}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <RemoteComposer
+        controller={controller}
+        active={active}
+        device={deviceSnap}
+        dshUnavailable={dshUnavailable}
+      />
     </div>
   )
 }

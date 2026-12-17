@@ -67,6 +67,7 @@
     "@deepseek-ai/dsh-client-connection": "^0.3.0-rc.3",
     "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
     "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-primitives": "^0.3.0-rc.3",
     "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.3",
     "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.3",
     "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.3",

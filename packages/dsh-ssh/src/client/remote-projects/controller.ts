@@ -7,11 +7,14 @@ import type {
   RemoteDeviceConfig,
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
+  RemoteModelSelection,
+  RemoteProjectFileMatch,
   RemoteProjectsClientFrame,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
   RemoteSessionItem,
   RemoteSessionPage,
+  RemoteSessionStats,
   RemoteSessionTransportMeta,
 } from '../../protocol.ts'
 import type { RemoteProjectsStreamConnection } from '../api.ts'
@@ -53,6 +56,12 @@ export interface RemoteProjectsApi {
     afterSeq?: number
     fileVersion?: string
   }): Promise<RemoteSessionPage>
+  listRemoteProjectFiles?(params: {
+    alias: string
+    cwd: string
+    query?: string
+    limit?: number
+  }): Promise<RemoteProjectFileMatch[]>
   openRemoteProjectsStream(): RemoteProjectsStreamConnection
 }
 
@@ -84,6 +93,11 @@ export interface ActiveRemoteSession {
   cwd: string
   model?: string
   provider?: string
+  reasoningEffort?: string
+  modelOverride?: RemoteModelSelection
+  permissionOverridden?: boolean
+  stats?: RemoteSessionStats
+  turnStartedAt?: number
   fileVersion?: string
   running: boolean
   items: RemoteSessionItem[]
@@ -450,6 +464,7 @@ export class RemoteProjectsController {
 
     const sameSession = prev !== null && prev.alias === target.alias && prev.sessionId === target.sessionId
     if (!sameSession) {
+      const dev = this.devices.find(d => d.alias === target.alias)
       this.panelActive = true
       this.pausedByVisibility = false
       this.activeSession = {
@@ -459,6 +474,9 @@ export class RemoteProjectsController {
         sessionId: target.sessionId,
         title: target.sessionTitle?.trim() || target.sessionId,
         cwd: target.projectPath,
+        provider: dev?.defaultModel?.provider,
+        model: dev?.defaultModel?.model,
+        reasoningEffort: dev?.defaultModel?.reasoningEffort,
         running: false,
         items: [],
         earliestSeq: null,
@@ -494,6 +512,7 @@ export class RemoteProjectsController {
     if (prev !== null && prev.sessionId !== null) {
       this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
     }
+    const dev = this.devices.find(d => d.alias === target.alias)
     this.panelActive = true
     this.pausedByVisibility = false
     this.activeSession = {
@@ -503,6 +522,9 @@ export class RemoteProjectsController {
       sessionId: null,
       title: '',
       cwd: target.projectPath,
+      provider: dev?.defaultModel?.provider,
+      model: dev?.defaultModel?.model,
+      reasoningEffort: dev?.defaultModel?.reasoningEffort,
       running: false,
       items: [],
       earliestSeq: null,
@@ -533,8 +555,49 @@ export class RemoteProjectsController {
 
   setPermissionMode(mode: 'workspace-write' | 'danger-full-access' | 'read-only'): void {
     if (this.activeSession === null) return
-    this.activeSession = { ...this.activeSession, permissionMode: mode }
+    this.activeSession = { ...this.activeSession, permissionMode: mode, permissionOverridden: true }
     this.commit()
+  }
+
+  setModelSelection(selection: RemoteModelSelection | undefined): void {
+    if (this.activeSession === null) return
+    if (selection === undefined) {
+      const dev = this.devices.find(d => d.alias === this.activeSession?.alias)
+      this.activeSession = {
+        ...this.activeSession,
+        modelOverride: undefined,
+        provider: dev?.defaultModel?.provider ?? this.activeSession.provider,
+        model: dev?.defaultModel?.model ?? this.activeSession.model,
+        reasoningEffort: dev?.defaultModel?.reasoningEffort,
+      }
+      this.commit()
+      return
+    }
+    this.activeSession = {
+      ...this.activeSession,
+      provider: selection.provider,
+      model: selection.model,
+      reasoningEffort: selection.reasoningEffort,
+      modelOverride: selection,
+    }
+    this.commit()
+  }
+
+  async searchProjectFiles(query: string): Promise<RemoteProjectFileMatch[]> {
+    const active = this.activeSession
+    if (active === null || typeof this.api.listRemoteProjectFiles !== 'function') return []
+    const cwd = active.cwd || active.projectPath
+    if (!cwd) return []
+    try {
+      return await this.api.listRemoteProjectFiles({
+        alias: active.alias,
+        cwd,
+        query,
+        limit: 40,
+      })
+    } catch {
+      return []
+    }
   }
 
   async refreshActiveSession(): Promise<void> {
@@ -608,11 +671,13 @@ export class RemoteProjectsController {
 
     this.requestCounter += 1
     const requestId = `req-${this.requestCounter}`
+    const nowMs = Date.now()
     this.activeSession = {
       ...active,
       draftPrompt: '',
       error: null,
       running: true,
+      turnStartedAt: nowMs,
       streamingTurn: {
         requestId,
         runId: null,
@@ -620,11 +685,12 @@ export class RemoteProjectsController {
         text: '',
         reasoning: '',
         tools: [],
-        startedAt: Date.now(),
+        startedAt: nowMs,
       },
     }
     this.commit()
 
+    const override = active.modelOverride
     this.ensureStreamOpen()
     this.sendOrQueue({
       type: 'send',
@@ -634,6 +700,11 @@ export class RemoteProjectsController {
       ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
       prompt,
       permissionMode: active.permissionMode,
+      ...(override !== undefined ? {
+        provider: override.provider,
+        model: override.model,
+        ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
+      } : {}),
     })
   }
 
@@ -871,14 +942,19 @@ export class RemoteProjectsController {
       ? active.hasMoreBefore
       : (hasEarlierLocal ? active.hasMoreBefore : page.hasMoreBefore)
     const nextStreaming = options.clearStreamingTurn ? null : active.streamingTurn
+    const nextRunning = nextStreaming !== null ? true : page.running
     this.activeSession = {
       ...active,
       title: page.title ?? active.title,
       cwd: page.cwd ?? active.cwd,
-      model: page.model ?? active.model,
-      provider: page.provider ?? active.provider,
+      model: active.modelOverride ? active.modelOverride.model : (page.model ?? active.model),
+      provider: active.modelOverride ? active.modelOverride.provider : (page.provider ?? active.provider),
+      reasoningEffort: active.modelOverride ? active.modelOverride.reasoningEffort : (page.reasoningEffort ?? active.reasoningEffort),
+      permissionMode: active.permissionOverridden ? active.permissionMode : (page.permissionMode ?? active.permissionMode),
+      stats: page.stats ?? active.stats,
+      turnStartedAt: nextRunning ? (active.turnStartedAt ?? Date.now()) : undefined,
       fileVersion: page.fileVersion ?? active.fileVersion,
-      running: nextStreaming !== null ? true : page.running,
+      running: nextRunning,
       streamingTurn: nextStreaming,
       items,
       earliestSeq: items.length > 0 ? items[0]!.seq : page.earliestSeq,
@@ -972,11 +1048,18 @@ export class RemoteProjectsController {
     if (frame.type === 'delta') {
       if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
       const merged = mergeSessionItems(active.items, frame.items)
+      const nextRunning = active.streamingTurn !== null ? true : frame.running
       this.activeSession = {
         ...active,
         title: frame.title ?? active.title,
+        model: active.modelOverride ? active.modelOverride.model : (frame.model ?? active.model),
+        provider: active.modelOverride ? active.modelOverride.provider : (frame.provider ?? active.provider),
+        reasoningEffort: active.modelOverride ? active.modelOverride.reasoningEffort : (frame.reasoningEffort ?? active.reasoningEffort),
+        permissionMode: active.permissionOverridden ? active.permissionMode : (frame.permissionMode ?? active.permissionMode),
+        stats: frame.stats ?? active.stats,
+        turnStartedAt: nextRunning ? (active.turnStartedAt ?? Date.now()) : undefined,
         fileVersion: frame.fileVersion ?? active.fileVersion,
-        running: active.streamingTurn !== null ? true : frame.running,
+        running: nextRunning,
         items: merged,
         earliestSeq: merged.length > 0 ? merged[0]!.seq : active.earliestSeq,
         latestSeq: frame.latestSeq ?? (merged.length > 0 ? merged[merged.length - 1]!.seq : active.latestSeq),

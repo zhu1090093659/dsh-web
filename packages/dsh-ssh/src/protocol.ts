@@ -276,6 +276,7 @@ export const SSH_API = {
   projects: SSH_API_BASE + '/projects',
   projectsSync: SSH_API_BASE + '/projects/sync',
   projectsSession: SSH_API_BASE + '/projects/session',
+  projectsFiles: SSH_API_BASE + '/projects/files',
   projectsStream: SSH_API_BASE + '/projects/stream',
 } as const
 
@@ -362,8 +363,43 @@ export interface RemoteDeviceSnapshot {
   stale: boolean
   error?: string
   nextRetryAt?: number
+  models?: RemoteModelOption[]
+  defaultModel?: RemoteModelSelection
   projects: RemoteProjectSummary[]
   ungroupedSessions: RemoteSessionSummary[]
+}
+
+export interface RemoteModelOption {
+  provider: string
+  providerName?: string
+  id: string
+  name: string
+  contextWindow?: number
+  reasoningEfforts?: string[]
+}
+
+export interface RemoteModelSelection {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
+export interface RemoteSessionStats {
+  turns: number
+  steps: number
+  uncachedInputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  contextTokens?: number
+  contextWindow?: number
+  lastDurationMs?: number
+  lastOutputTokens?: number
+}
+
+export interface RemoteProjectFileMatch {
+  path: string
+  kind: 'file' | 'dir'
 }
 
 export interface RemoteSessionToolCall {
@@ -429,6 +465,9 @@ export interface RemoteSessionPage {
   running: boolean
   model?: string
   provider?: string
+  reasoningEffort?: string
+  permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+  stats?: RemoteSessionStats
   transport: RemoteSessionTransportMeta
 }
 
@@ -450,6 +489,9 @@ export type RemoteProjectsClientFrame =
       sessionId?: string
       prompt: string
       permissionMode?: string
+      provider?: string
+      model?: string
+      reasoningEffort?: string
     }
   | { type: 'cancel'; runId: string }
   | { type: 'ping' }
@@ -465,6 +507,11 @@ export type RemoteProjectsServerFrame =
       fileVersion?: string
       running: boolean
       title?: string
+      model?: string
+      provider?: string
+      reasoningEffort?: string
+      permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      stats?: RemoteSessionStats
       transport: RemoteSessionTransportMeta
     }
   | { type: 'turn_started'; requestId: string; runId: string; alias: string; cwd: string; sessionId?: string }

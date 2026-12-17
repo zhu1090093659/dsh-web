@@ -24,6 +24,7 @@ import {
   type RemoteProjectsClientFrame,
   type RemoteProjectsConfig,
   type RemoteProjectsServerFrame,
+  type RemoteSessionImage,
   type RemoteSessionPage,
   type TransferStreamLine,
   type TunnelInfo,
@@ -133,6 +134,46 @@ export function projectsStreamSocketUrl(
   streamBaseUrl?: string | undefined,
 ): string | undefined {
   return buildSocketUrl(SSH_API.projectsStream, location, '', streamBaseUrl)
+}
+
+/** Resolve an absolute same-origin or transport-base URL for lazily loading a remote session image. */
+export function buildRemoteImageUrl(params: {
+  alias: string
+  image: RemoteSessionImage
+  sessionId?: string | null
+  cwd?: string
+}): string | undefined {
+  const { alias, image, sessionId, cwd } = params
+  if (image.source === 'url') {
+    return image.url
+  }
+  const searchParams: Record<string, string | number | undefined> = {
+    alias,
+    source: image.source,
+  }
+  if (image.source === 'attachment') {
+    if (!image.attachmentId) return undefined
+    searchParams.attachmentId = image.attachmentId
+  } else if (image.source === 'inline') {
+    if (!sessionId || image.seq === undefined || image.partIndex === undefined) return undefined
+    searchParams.sessionId = sessionId
+    searchParams.seq = image.seq
+    searchParams.partIndex = image.partIndex
+  } else if (image.source === 'path') {
+    if (!image.path) return undefined
+    searchParams.path = image.path
+    if (cwd) searchParams.cwd = cwd
+  }
+  const relative = SSH_API.projectsImage + query(searchParams)
+  const loc = typeof window !== 'undefined' ? window.location : undefined
+  if (loc !== undefined && WEB_PAGE_PROTOCOLS.has(loc.protocol) && loc.host !== '') {
+    return `${loc.protocol}//${loc.host}${relative}`
+  }
+  const base = hostAuthorityOf(transportStreamBaseUrl())
+  if (base !== undefined) {
+    return `${base.protocol}//${base.authority}${relative}`
+  }
+  return relative
 }
 
 /** Accept only an http(s) origin without userinfo; other schemes cannot carry the socket. */

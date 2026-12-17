@@ -18,14 +18,18 @@ import type {
 } from '../protocol.ts'
 import { RemoteProjectsConfigStore } from './config-store.ts'
 import {
+  buildImageReadStdin,
   buildIndexProbeStdin,
   buildProjectFilesStdin,
   buildRemoteTurnCommand,
   buildSessionReadStdin,
   decodeFramedEnvelope,
   REMOTE_NODE_COMMAND,
+  validateAttachmentId,
+  validateRasterImagePath,
   validateRemotePath,
   validateSessionId,
+  type RemoteImageReadOutput,
   type RemoteIndexProbeOutput,
   type RemoteProjectFilesOutput,
   type RemoteSessionReadOutput,
@@ -56,6 +60,41 @@ export interface RemoteProjectsManagerOptions {
   backoffBaseMs?: number
   backoffMaxMs?: number
   now?: () => number
+}
+
+const MAX_REMOTE_IMAGE_BYTES = 12 * 1024 * 1024
+const MAX_IMAGE_LRU_BYTES = 24 * 1024 * 1024
+const MAX_IMAGE_LRU_ENTRIES = 64
+
+export interface RemoteImagePayload {
+  mediaType: string
+  data: Buffer
+  immutable: boolean
+}
+
+export class RemoteImageError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'RemoteImageError'
+    this.status = status
+  }
+}
+
+function sniffRasterMime(buf: Buffer): string | undefined {
+  if (buf.length < 12) return undefined
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) return 'image/png'
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  const hdr6 = buf.subarray(0, 6).toString('ascii')
+  if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'image/gif'
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) return 'image/webp'
+  return undefined
 }
 
 interface BackoffState {
@@ -159,6 +198,10 @@ export class RemoteProjectsManager {
   private readonly watches = new Map<string, WatchEntry>()
   private readonly activeTurns = new Map<string, ActiveTurnEntry>()
   private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[]; truncated: boolean }>()
+  private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
+  private imageLruBytes = 0
+  private readonly inFlightImage = new Map<string, Promise<RemoteImagePayload>>()
+  private readonly imageAliasEpoch = new Map<string, number>()
   private disposed = false
 
   constructor(engine: SshEngine, options: RemoteProjectsManagerOptions = {}) {
@@ -243,6 +286,13 @@ export class RemoteProjectsManager {
     }
     for (const key of [...this.projectFilesCache.keys()]) {
       if (key.startsWith(`${alias}\0`)) this.projectFilesCache.delete(key)
+    }
+    this.imageAliasEpoch.set(alias, (this.imageAliasEpoch.get(alias) ?? 0) + 1)
+    for (const [key, entry] of this.imageLru) {
+      if (key.startsWith(`${alias}\0`)) {
+        this.imageLruBytes -= entry.payload.data.byteLength
+        this.imageLru.delete(key)
+      }
     }
     for (const [key, watch] of this.watches) {
       if (watch.alias === alias) {
@@ -838,6 +888,159 @@ export class RemoteProjectsManager {
   }
 
   /**
+   * Lazily fetch one verified raster image from a remote host with single-flight dedupe
+   * and bounded in-memory binary LRU caching.
+   */
+  async readSessionImage(options: {
+    alias: string
+    source: 'attachment' | 'inline' | 'path'
+    attachmentId?: string
+    sessionId?: string
+    seq?: number
+    partIndex?: number
+    path?: string
+    cwd?: string
+  }): Promise<RemoteImagePayload> {
+    const alias = options.alias.trim()
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new RemoteImageError(404, `unknown ssh host '${alias}'`)
+    const cfg = this.configStore.getDevice(alias)
+    const dshHome = cfg?.dshHome
+
+    let cacheKey: string
+    let stdin: string
+    let immutable = false
+    if (options.source === 'attachment') {
+      if (options.attachmentId === undefined) throw new RemoteImageError(400, 'attachmentId is required')
+      let attachmentId: string
+      try {
+        attachmentId = validateAttachmentId(options.attachmentId)
+      } catch (err) {
+        throw new RemoteImageError(400, err instanceof Error ? err.message : 'invalid attachmentId')
+      }
+      immutable = true
+      cacheKey = `${alias}\0att\0${attachmentId}`
+      stdin = buildImageReadStdin({
+        source: 'attachment',
+        ...(dshHome !== undefined ? { dshHome } : {}),
+        attachmentId,
+        maxBytes: MAX_REMOTE_IMAGE_BYTES,
+      })
+    } else if (options.source === 'inline') {
+      if (options.sessionId === undefined || options.seq === undefined || options.partIndex === undefined) {
+        throw new RemoteImageError(400, 'sessionId, seq, and partIndex are required')
+      }
+      if (!Number.isInteger(options.seq) || options.seq < 0 || !Number.isInteger(options.partIndex) || options.partIndex < 0) {
+        throw new RemoteImageError(400, 'seq and partIndex must be non-negative integers')
+      }
+      let sessionId: string
+      try {
+        sessionId = validateSessionId(options.sessionId)
+      } catch (err) {
+        throw new RemoteImageError(400, err instanceof Error ? err.message : 'invalid sessionId')
+      }
+      cacheKey = `${alias}\0inline\0${sessionId}\0${options.seq}\0${options.partIndex}`
+      stdin = buildImageReadStdin({
+        source: 'inline',
+        ...(dshHome !== undefined ? { dshHome } : {}),
+        sessionId,
+        seq: options.seq,
+        partIndex: options.partIndex,
+        maxBytes: MAX_REMOTE_IMAGE_BYTES,
+      })
+    } else if (options.source === 'path') {
+      if (options.path === undefined) throw new RemoteImageError(400, 'path is required')
+      let safePath: string
+      let safeCwd: string | undefined
+      try {
+        safePath = validateRasterImagePath(options.path)
+        if (options.cwd !== undefined && options.cwd.trim() !== '') {
+          safeCwd = validateRemotePath(options.cwd, 'cwd')
+        }
+      } catch (err) {
+        throw new RemoteImageError(400, err instanceof Error ? err.message : 'invalid image path')
+      }
+      cacheKey = `${alias}\0path\0${safeCwd ?? ''}\0${safePath}`
+      stdin = buildImageReadStdin({
+        source: 'path',
+        ...(dshHome !== undefined ? { dshHome } : {}),
+        path: safePath,
+        ...(safeCwd !== undefined ? { cwd: safeCwd } : {}),
+        maxBytes: MAX_REMOTE_IMAGE_BYTES,
+      })
+    } else {
+      throw new RemoteImageError(400, 'unsupported image source')
+    }
+
+    const ttlMs = immutable ? 10 * 60_000 : 2 * 60_000
+    const cached = this.imageLru.get(cacheKey)
+    if (cached !== undefined && this.now() - cached.fetchedAt < ttlMs) {
+      this.imageLru.delete(cacheKey)
+      this.imageLru.set(cacheKey, cached)
+      return cached.payload
+    }
+
+    const existing = this.inFlightImage.get(cacheKey)
+    if (existing !== undefined) return existing
+
+    const startEpoch = this.imageAliasEpoch.get(alias) ?? 0
+    const task = (async (): Promise<RemoteImagePayload> => {
+      const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+        stdin,
+        timeoutMs: 15_000,
+        maxStdoutBytes: 20 * 1024 * 1024,
+        attempts: 1,
+      })
+      if (!execResult.success) {
+        throw new RemoteImageError(502, execResult.error ?? (execResult.stderr.trim() || 'remote image read failed'))
+      }
+      const decoded = decodeFramedEnvelope<RemoteImageReadOutput>(execResult.stdout)
+      if (!decoded.payload.ok || typeof decoded.payload.base64 !== 'string') {
+        throw new RemoteImageError(decoded.payload.status ?? 404, decoded.payload.error ?? 'remote image unavailable')
+      }
+      const data = Buffer.from(decoded.payload.base64, 'base64')
+      if (data.byteLength > MAX_REMOTE_IMAGE_BYTES) {
+        throw new RemoteImageError(413, 'image exceeds size limit')
+      }
+      const verifiedMime = sniffRasterMime(data)
+      if (verifiedMime === undefined) {
+        throw new RemoteImageError(415, 'unsupported non-raster image content')
+      }
+      const payload: RemoteImagePayload = { mediaType: verifiedMime, data, immutable }
+      if (!this.disposed && (this.imageAliasEpoch.get(alias) ?? 0) === startEpoch) {
+        this.storeImageLru(cacheKey, payload)
+      }
+      return payload
+    })()
+
+    this.inFlightImage.set(cacheKey, task)
+    try {
+      return await task
+    } finally {
+      this.inFlightImage.delete(cacheKey)
+    }
+  }
+
+  private storeImageLru(key: string, payload: RemoteImagePayload): void {
+    const prev = this.imageLru.get(key)
+    if (prev !== undefined) {
+      this.imageLruBytes -= prev.payload.data.byteLength
+      this.imageLru.delete(key)
+    }
+    const bytes = payload.data.byteLength
+    if (bytes > MAX_IMAGE_LRU_BYTES) return
+    while (this.imageLru.size >= MAX_IMAGE_LRU_ENTRIES || this.imageLruBytes + bytes > MAX_IMAGE_LRU_BYTES) {
+      const oldestKey = this.imageLru.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.imageLru.get(oldestKey)
+      if (oldest !== undefined) this.imageLruBytes -= oldest.payload.data.byteLength
+      this.imageLru.delete(oldestKey)
+    }
+    this.imageLru.set(key, { fetchedAt: this.now(), payload })
+    this.imageLruBytes += bytes
+  }
+
+  /**
    * Subscribe a client channel to incremental delta updates for one remote session.
    * Uses adaptive polling intervals and fileVersion + afterSeq checks to minimize SSH traffic.
    */
@@ -1221,5 +1424,8 @@ export class RemoteProjectsManager {
     this.stopAllStreams()
     this.parsedLru.clear()
     this.parsedLruBytes = 0
+    this.imageLru.clear()
+    this.imageLruBytes = 0
+    this.inFlightImage.clear()
   }
 }

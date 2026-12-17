@@ -1,0 +1,713 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { afterEach, describe, expect, it } from 'vitest'
+import type {
+  RemoteDeviceConfig,
+  RemoteDeviceConfigPatch,
+  RemoteDeviceSnapshot,
+  RemoteProjectsClientFrame,
+  RemoteProjectsConfig,
+  RemoteProjectsServerFrame,
+  RemoteSessionPage,
+} from '../src/protocol.ts'
+import type { RemoteProjectsStreamConnection, SshApi } from '../src/client/api.ts'
+import {
+  RemoteProjectsController,
+  SSH_REMOTE_SESSION_PANEL_ID,
+  type RemoteProjectsApi,
+} from '../src/client/remote-projects/controller.ts'
+import { HeroDeviceOption, SidebarDeviceAction } from '../src/client/remote-projects/DeviceSelector.tsx'
+import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
+import {
+  HERO_DEVICE_SLOT_ID,
+  registerRemoteProjectsSurfaces,
+  SIDEBAR_DEVICE_SLOT_ID,
+} from '../src/client/remote-projects/register.tsx'
+import {
+  mountSidebarRemoteProjects,
+  SIDEBAR_REMOTE_PROJECTS_HOST_ATTR,
+} from '../src/client/remote-projects/sidebar-mount.tsx'
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const roots: Root[] = []
+const controllers: RemoteProjectsController[] = []
+
+afterEach(() => {
+  for (const ctrl of controllers.splice(0)) ctrl.dispose()
+  for (const root of roots.splice(0)) {
+    act(() => { root.unmount() })
+  }
+  document.body.replaceChildren()
+  globalThis.localStorage?.clear()
+})
+
+class FakeStream implements RemoteProjectsStreamConnection {
+  onOpen: (() => void) | undefined
+  onFrame: ((frame: RemoteProjectsServerFrame) => void) | undefined
+  onClose: ((reason?: string) => void) | undefined
+  sent: RemoteProjectsClientFrame[] = []
+  open = true
+  closed = false
+
+  emitOpen(): void {
+    this.open = true
+    this.onOpen?.()
+  }
+
+  emitFrame(frame: RemoteProjectsServerFrame): void {
+    this.onFrame?.(frame)
+  }
+
+  send(frame: RemoteProjectsClientFrame): boolean {
+    if (!this.open || this.closed) return false
+    this.sent.push(frame)
+    return true
+  }
+
+  isOpen(): boolean {
+    return this.open && !this.closed
+  }
+
+  close(): void {
+    this.closed = true
+    this.open = false
+  }
+}
+
+class FakeRemoteProjectsApi implements RemoteProjectsApi {
+  devices: RemoteDeviceSnapshot[]
+  config: RemoteProjectsConfig
+  stream = new FakeStream()
+  earlierPage: RemoteSessionPage
+
+  constructor() {
+    this.config = {
+      version: 1,
+      devices: [{ alias: 'macbook', enabled: true, pinnedProjects: [] }],
+    }
+    this.devices = [
+      {
+        alias: 'macbook',
+        host: '192.168.31.20',
+        user: 'zcl',
+        port: 22,
+        enabled: true,
+        status: 'online',
+        dshAvailable: true,
+        stale: false,
+        latencyMs: 32,
+        projects: [
+          {
+            id: 'ws-mac-1',
+            alias: 'macbook',
+            path: '/Users/zcl/code/app',
+            title: 'mac-app',
+            manual: false,
+            sessions: [
+              {
+                id: 'sess-mac-1',
+                workspaceId: 'ws-mac-1',
+                cwd: '/Users/zcl/code/app',
+                title: 'Optimize build speed',
+                createdAt: 1797000000000,
+                updatedAt: Date.now() - 120_000,
+                pinned: false,
+                archived: false,
+                blank: false,
+                running: false,
+                turns: 2,
+                steps: 3,
+              },
+            ],
+          },
+        ],
+        ungroupedSessions: [],
+      },
+      {
+        alias: 'gpu-box',
+        host: '10.0.0.5',
+        user: 'zcl',
+        port: 22,
+        enabled: false,
+        status: 'idle',
+        dshAvailable: true,
+        stale: true,
+        projects: [],
+        ungroupedSessions: [],
+      },
+    ]
+    this.earlierPage = {
+      alias: 'macbook',
+      sessionId: 'sess-mac-1',
+      cwd: '/Users/zcl/code/app',
+      title: 'Optimize build speed',
+      fileVersion: '100:200',
+      unchanged: false,
+      items: [{ seq: 1, time: 1797000001000, kind: 'user', text: 'Earlier prompt' }],
+      earliestSeq: 1,
+      latestSeq: 1,
+      hasMoreBefore: false,
+      totalItems: 3,
+      running: false,
+      transport: { mode: 'cache', compressed: false, wireBytes: 0, durationMs: 0 },
+    }
+  }
+
+  async listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }> {
+    return { devices: this.devices, config: this.config }
+  }
+
+  async syncRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+    return { devices: this.devices }
+  }
+
+  async patchRemoteDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }> {
+    this.devices = this.devices.map(d => d.alias === patch.alias ? { ...d, enabled: Boolean(patch.enabled ?? d.enabled) } : d)
+    const device: RemoteDeviceConfig = { alias: patch.alias, enabled: Boolean(patch.enabled), pinnedProjects: [] }
+    return { device, devices: this.devices, config: this.config }
+  }
+
+  async addRemotePinnedProject(alias: string, path: string, title?: string) {
+    const device: RemoteDeviceConfig = { alias, enabled: true, pinnedProjects: [{ path, title }] }
+    return { device, devices: this.devices, config: this.config }
+  }
+
+  async removeRemotePinnedProject(alias: string) {
+    const device: RemoteDeviceConfig = { alias, enabled: true, pinnedProjects: [] }
+    return { device, devices: this.devices, config: this.config }
+  }
+
+  async readRemoteSession(_params?: { alias: string; sessionId: string; limit?: number; beforeSeq?: number; afterSeq?: number; fileVersion?: string }): Promise<RemoteSessionPage> {
+    return this.earlierPage
+  }
+
+  openRemoteProjectsStream(): RemoteProjectsStreamConnection {
+    return this.stream
+  }
+}
+
+describe('remote projects UI slots, device dropdown, sidebar tree, and session view', () => {
+  it('operator mounting the plugin registers sidebar device selector, hero option, and central remote session view in the real SlotCore', () => {
+    // Given a real SlotCore declaring sidebar.session.action, conversation.hero.options, and main
+    const core = new SlotCore()
+    core.register(
+      {
+        name: 'root',
+        children: {
+          'sidebar.session.action': { kind: 'hoc', scope: 'root' },
+          'conversation.hero.options': { kind: 'list', scope: 'session' },
+          main: { kind: 'keyed', scope: 'root' },
+        },
+      } as never,
+      (() => null) as never,
+    )
+    const ctx = {
+      slots: {
+        inject: (_key: string, cb: () => () => void) => cb(),
+        register: (opts: Record<string, unknown>, comp: unknown) => core.register(opts as never, comp as never),
+      },
+    } as unknown as ClientContext
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+
+    // When registering remote project surfaces and later disposing them
+    const dispose = registerRemoteProjectsSurfaces(ctx, ctrl, api as unknown as SshApi)
+    const hocEntries = core.entries('sidebar.session.action')
+    const heroEntries = core.entries('conversation.hero.options')
+    const mainEntries = core.entries('main')
+
+    // Then all three official slots hold the expected entries and clear completely on dispose
+    expect(hocEntries).toHaveLength(1)
+    expect(hocEntries[0]!.options.id).toBe(SIDEBAR_DEVICE_SLOT_ID)
+    expect(heroEntries).toHaveLength(1)
+    expect(heroEntries[0]!.options.id).toBe(HERO_DEVICE_SLOT_ID)
+    expect(mainEntries.some(e => e.options.key === SSH_REMOTE_SESSION_PANEL_ID)).toBe(true)
+
+    dispose()
+    expect(core.entries('sidebar.session.action')).toHaveLength(0)
+    expect(core.entries('conversation.hero.options')).toHaveLength(0)
+    expect(core.entries('main')).toHaveLength(0)
+  })
+
+  it('operator opening the sidebar device dropdown switches scope, pins a remote device, and hides cleanly in collapsed rail mode', async () => {
+    // Given a SidebarDeviceAction mounted in wide mode with two configured SSH devices
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+
+    await act(async () => {
+      root.render(
+        <SidebarDeviceAction wide={true} controller={ctrl}>
+          <button type="button" data-new-session="">New Session</button>
+        </SidebarDeviceAction>,
+      )
+    })
+
+    // When clicking the device selector trigger, pinning gpu-box, and selecting macbook
+    const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+    await act(async () => { trigger.click() })
+
+    const menu = document.body.querySelector('[data-ssh-device-menu]')!
+    expect(menu.getAttribute('role')).toBe('menu')
+    const pinButtons = menu.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
+    expect(pinButtons.length).toBe(2)
+    await act(async () => { pinButtons[1]!.click() })
+
+    const macItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+      .find(b => b.textContent?.includes('macbook'))!
+    await act(async () => { macItem.click() })
+
+    // Then the controller reflects macbook as selected device and gpu-box as enabled, and rail mode passes only children through
+    expect(ctrl.getSnapshot().selectedDevice).toBe('macbook')
+    expect(ctrl.getSnapshot().devices.find(d => d.alias === 'gpu-box')?.enabled).toBe(true)
+
+    await act(async () => {
+      root.render(
+        <SidebarDeviceAction wide={false} controller={ctrl}>
+          <button type="button" data-new-session="">New Session</button>
+        </SidebarDeviceAction>,
+      )
+    })
+    expect(container.querySelector('[data-ssh-device-selector]')).toBeNull()
+    expect(container.querySelector('[data-new-session]')?.textContent).toBe('New Session')
+  })
+
+  it('operator clicking a remote session in the sidebar tree opens the central remote session view, loads earlier history, and streams a prompt', async () => {
+    // Given a sidebar scrollport host and central RemoteSessionView backed by the shared controller
+    const api = new FakeRemoteProjectsApi()
+    const selectedPanels: Array<string | null> = []
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: (id) => { selectedPanels.push(id) },
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    document.body.appendChild(scrollport)
+    let unmountSidebar!: () => void
+    await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+
+    const viewHost = document.createElement('div')
+    document.body.appendChild(viewHost)
+    const viewRoot = createRoot(viewHost)
+    roots.push(viewRoot)
+    await act(async () => {
+      viewRoot.render(<RemoteSessionView controller={ctrl} />)
+    })
+
+    // When clicking the discovered remote session row and receiving the WS snapshot + loading earlier messages + sending a follow-up prompt
+    await act(async () => { await ctrl.ensureLoaded() })
+    const hostEl = scrollport.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)
+    expect(hostEl?.getAttribute('data-dsh-plugin')).toBe('ssh')
+    const sessionBtn = scrollport.querySelector<HTMLButtonElement>('[data-ssh-remote-session="macbook:sess-mac-1"]')!
+    expect(sessionBtn.textContent).toContain('Optimize build speed')
+
+    await act(async () => { sessionBtn.click() })
+    await act(async () => {
+      api.stream.emitOpen()
+      api.stream.emitFrame({
+        type: 'snapshot',
+        page: {
+          alias: 'macbook',
+          sessionId: 'sess-mac-1',
+          cwd: '/Users/zcl/code/app',
+          title: 'Optimize build speed',
+          fileVersion: '100:200',
+          unchanged: false,
+          items: [
+            { seq: 2, time: 1797000002000, kind: 'user', text: 'Latest question' },
+            { seq: 3, time: 1797000003000, kind: 'assistant', text: 'Latest answer' },
+          ],
+          earliestSeq: 2,
+          latestSeq: 3,
+          hasMoreBefore: true,
+          totalItems: 3,
+          running: false,
+          transport: { mode: 'remote-projected', compressed: true, wireBytes: 340, durationMs: 28 },
+        },
+      })
+    })
+
+    const loadMoreBtn = [...viewHost.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.includes('更早') || b.textContent?.includes('earlier'))!
+    expect(loadMoreBtn.tagName).toBe('BUTTON')
+    await act(async () => { loadMoreBtn.click() })
+
+    await act(async () => { ctrl.sendPrompt('Run tests on mac') })
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_started',
+        requestId: 'req-1',
+        runId: 'run-77',
+        alias: 'macbook',
+        cwd: '/Users/zcl/code/app',
+        sessionId: 'sess-mac-1',
+      })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-77',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        event: { kind: 'delta', text: 'Tests passing!' },
+      })
+    })
+
+    // Then the central panel opened, earlier messages prepended in order, and streaming output rendered live
+    expect(selectedPanels).toContain(SSH_REMOTE_SESSION_PANEL_ID)
+    expect(ctrl.getSnapshot().activeSession?.items.map(i => i.seq)).toEqual([1, 2, 3])
+    expect(viewHost.textContent).toContain('Earlier prompt')
+    expect(viewHost.textContent).toContain('Latest answer')
+    expect(viewHost.textContent).toContain('Tests passing!')
+
+    await act(async () => { unmountSidebar() })
+    expect(scrollport.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)).toBeNull()
+  })
+
+  it('operator picking a remote project from the New Session hero dropdown starts a draft remote session', async () => {
+    // Given a HeroDeviceOption rendered beside the local workspace selector
+    const api = new FakeRemoteProjectsApi()
+    const selectedPanels: Array<string | null> = []
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: (id) => { selectedPanels.push(id) },
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+
+    await act(async () => { root.render(<HeroDeviceOption controller={ctrl} />) })
+
+    // When opening the hero dropdown, expanding macbook, and picking mac-app
+    const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-hero-device]')!
+    await act(async () => { trigger.click() })
+    const menu = document.body.querySelector('[data-ssh-hero-device-menu]')!
+    const macBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.includes('macbook'))!
+    await act(async () => { macBtn.click() })
+    const projBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.includes('mac-app'))!
+    await act(async () => { projBtn.click() })
+
+    // Then a fresh draft session targeting macbook and /Users/zcl/code/app is opened in the central view
+    expect(selectedPanels).toContain(SSH_REMOTE_SESSION_PANEL_ID)
+    expect(ctrl.getSnapshot().activeSession?.alias).toBe('macbook')
+    expect(ctrl.getSnapshot().activeSession?.projectPath).toBe('/Users/zcl/code/app')
+    expect(ctrl.getSnapshot().activeSession?.sessionId).toBeNull()
+  })
+
+it('operator leaving a remote session or filtering devices updates local region visibility, unsubscribes WS, and clears highlight', async () => {
+    // Given an active remote session mounted with the left sidebar tree and sibling local workspace region
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    const localRegion = document.createElement('div')
+    localRegion.className = 'mock_regionArea'
+    scrollport.appendChild(localRegion)
+    document.body.appendChild(scrollport)
+
+    let unmountSidebar: () => void = () => undefined
+    await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Fix login redirect',
+      })
+      api.stream.emitOpen()
+    })
+
+    // When filtering to single remote device, then local only, then all, then leaving the remote session panel
+    await act(async () => { ctrl.selectDevice('macbook') })
+    await act(async () => { await Promise.resolve() })
+    expect(localRegion.style.display).toBe('none')
+
+    await act(async () => { ctrl.selectDevice('local') })
+    await act(async () => { await Promise.resolve() })
+    expect(localRegion.style.display).toBe('')
+    expect(scrollport.querySelector('[data-ssh-remote-projects-tree]')).toBeNull()
+
+    await act(async () => { ctrl.selectDevice('all') })
+    await act(async () => { await Promise.resolve() })
+
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'delta',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        items: [],
+        latestSeq: 10,
+        running: false,
+        title: 'Updated live title',
+        transport: { mode: 'remote-projected', compressed: true, wireBytes: 90, durationMs: 5 },
+      })
+      ctrl.backToLocalConversation()
+      ctrl.syncPanelSelection(null)
+    })
+
+    // Then sidebar session metadata synced live, exactly one unsubscribe was emitted, and panelActive cleared highlight
+    const updatedSummary = ctrl.getSnapshot().devices[0]?.projects[0]?.sessions.find(s => s.id === 'sess-mac-1')
+    expect(updatedSummary?.running).toBe(false)
+    expect(updatedSummary?.title).toBe('Updated live title')
+    expect(api.stream.sent.filter(f => f.type === 'unsubscribe' && f.sessionId === 'sess-mac-1')).toHaveLength(1)
+    expect(ctrl.getSnapshot().panelActive).toBe(false)
+
+    await act(async () => { unmountSidebar() })
+  })
+
+  it('operator completing a first remote turn sees no empty flash, single snapshot read, and preserved hasMoreBefore after manual refresh', async () => {
+    // Given a draft remote session whose first turn completes via WS and an API tracking readRemoteSession calls
+    const api = new FakeRemoteProjectsApi()
+    let readCalls = 0
+    let resolveRead: ((page: RemoteSessionPage) => void) | undefined
+    const origRead = api.readRemoteSession.bind(api)
+    api.readRemoteSession = async (params) => {
+      readCalls += 1
+      if (params?.beforeSeq !== undefined) return origRead(params)
+      return new Promise<RemoteSessionPage>((resolve) => { resolveRead = resolve })
+    }
+
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+
+    await act(async () => {
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      api.stream.emitOpen()
+      ctrl.sendPrompt('hello remote')
+    })
+
+    // When turn_done arrives before the persisted snapshot fetch resolves
+    await act(async () => {
+      api.stream.emitFrame({ type: 'turn_started', requestId: 'req-1', runId: 'run-1', alias: 'macbook', cwd: '/Users/zcl/code/app' })
+      api.stream.emitFrame({ type: 'turn_done', requestId: 'req-1', runId: 'run-1', alias: 'macbook', sessionId: 'sess-new-1', ok: true, durationMs: 40 })
+    })
+
+    // Then streamingTurn remains rendered (no empty-state flash) and only one snapshot fetch is in flight
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn?.requestId).toBe('req-1')
+    expect(readCalls).toBe(1)
+
+    await act(async () => {
+      resolveRead?.({
+        alias: 'macbook',
+        sessionId: 'sess-new-1',
+        fileVersion: '200:100',
+        unchanged: false,
+        items: [
+          { seq: 2, time: 1797000002000, kind: 'user', text: 'hello remote' },
+          { seq: 3, time: 1797000003000, kind: 'assistant', text: 'hi back' },
+        ],
+        earliestSeq: 2,
+        latestSeq: 3,
+        hasMoreBefore: true,
+        totalItems: 3,
+        running: false,
+        transport: { mode: 'remote-projected', compressed: true, wireBytes: 128, durationMs: 8 },
+      })
+      await Promise.resolve()
+    })
+
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn).toBeNull()
+    expect(ctrl.getSnapshot().activeSession?.items.map(i => i.seq)).toEqual([2, 3])
+
+    // And after loading earlier messages (reaching seq 1, hasMoreBefore=false), a manual refresh keeps hasMoreBefore=false
+    await act(async () => { await ctrl.loadEarlierMessages() })
+    expect(ctrl.getSnapshot().activeSession?.hasMoreBefore).toBe(false)
+
+    const refreshPromise = ctrl.refreshActiveSession()
+    await act(async () => {
+      resolveRead?.({
+        alias: 'macbook',
+        sessionId: 'sess-new-1',
+        fileVersion: '201:120',
+        unchanged: false,
+        items: [
+          { seq: 2, time: 1797000002000, kind: 'user', text: 'hello remote' },
+          { seq: 3, time: 1797000003000, kind: 'assistant', text: 'hi back' },
+        ],
+        earliestSeq: 2,
+        latestSeq: 3,
+        hasMoreBefore: true,
+        totalItems: 3,
+        running: false,
+        transport: { mode: 'remote-projected', compressed: true, wireBytes: 128, durationMs: 8 },
+      })
+      await refreshPromise
+    })
+    expect(ctrl.getSnapshot().activeSession?.hasMoreBefore).toBe(false)
+  })
+
+  it('operator opening Add Remote Project dialog while sidebar is collapsed browses absolute HOME paths and closes with Escape', async () => {
+    // Given a collapsed sidebar (no [data-sidebar-scrollport] in DOM) and a remote host returning $HOME and mixed dotfiles
+    const api = new FakeRemoteProjectsApi() as FakeRemoteProjectsApi & {
+      exec: (alias: string, cmd: string) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+      ls: (alias: string, path: string) => Promise<Array<{ name: string; type: 'dir' | 'file'; size: number; mtime: number }>>
+    }
+    const lsPaths: string[] = []
+    api.exec = async () => ({ exitCode: 0, stdout: '/Users/zcl', stderr: '' })
+    api.ls = async (_alias, path) => {
+      lsPaths.push(path)
+      return [
+        { name: '.cache', type: 'dir', size: 0, mtime: 0 },
+        { name: 'code', type: 'dir', size: 0, mtime: 0 },
+        { name: '.ssh', type: 'dir', size: 0, mtime: 0 },
+        { name: 'alpha', type: 'dir', size: 0, mtime: 0 },
+      ]
+    }
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+
+    let unmountMount: () => void = () => undefined
+    await act(async () => { unmountMount = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+
+    // When opening the dialog from SSH panel while sidebar scrollport does not exist, browsing empty path, and pressing Escape
+    await act(async () => { ctrl.openAddProjectDialog('macbook') })
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const browseBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent?.includes('浏览目录') || b.textContent?.includes('Browse'))!
+    await act(async () => { browseBtn.click(); await Promise.resolve(); await Promise.resolve() })
+
+    const dirButtons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+      .map(b => b.textContent?.trim() ?? '')
+      .filter(t => ['alpha', 'code', '.cache', '.ssh'].includes(t))
+
+    // Then ls received absolute /Users/zcl (never '.'), non-dotfiles appear before dotfiles, and Escape dismisses the dialog
+    expect(lsPaths).toEqual(['/Users/zcl'])
+    expect(dirButtons).toEqual(['alpha', 'code', '.cache', '.ssh'])
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+
+    await act(async () => { unmountMount() })
+  })
+
+it('operator opening the Hero device menu near the right viewport edge gets a clamped two-line menu, scoped badge count, and disabled send when remote dsh is missing', async () => {
+    // Given a 1440px viewport with the Hero trigger near x=1168 and a remote device lacking dsh
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
+
+    const api = new FakeRemoteProjectsApi()
+    api.devices[0] = {
+      ...api.devices[0]!,
+      stale: false,
+      dshAvailable: false,
+      projects: [
+        {
+          id: 'ws-long',
+          alias: 'macbook',
+          path: '/tmp/very-long-workspace-root-directory/sub/demo-app',
+          title: 'demo-app',
+          manual: false,
+          sessions: [],
+        },
+      ],
+    }
+
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+
+    await act(async () => {
+      root.render(
+        <div>
+          <SidebarDeviceAction wide={true} controller={ctrl}><button type="button">New</button></SidebarDeviceAction>
+          <HeroDeviceOption controller={ctrl} />
+          <RemoteSessionView controller={ctrl} />
+        </div>,
+      )
+    })
+
+    // When opening Hero menu anchored at x=1168, expanding macbook, switching sidebar filter to local, and opening draft session
+    const heroBtn = host.querySelector<HTMLButtonElement>('[data-ssh-hero-device]')!
+    heroBtn.getBoundingClientRect = () => ({
+      left: 1168,
+      right: 1244,
+      top: 420,
+      bottom: 452,
+      width: 76,
+      height: 32,
+      x: 1168,
+      y: 420,
+      toJSON: () => ({}),
+    })
+    await act(async () => { heroBtn.click() })
+    const heroMenu = document.body.querySelector<HTMLDivElement>('[data-ssh-hero-device-menu]')!
+    const menuLeft = Number.parseFloat(heroMenu.style.left)
+    const menuWidth = Number.parseFloat(heroMenu.style.width)
+
+    const macItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.includes('macbook'))!
+    await act(async () => { macItem.click() })
+    const projItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.includes('demo-app'))!
+
+    const sidebarTrigger = host.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
+    const badgeInAll = sidebarTrigger.textContent ?? ''
+    await act(async () => { ctrl.selectDevice('local') })
+    const badgeInLocal = sidebarTrigger.textContent ?? ''
+
+    await act(async () => {
+      ctrl.startNewRemoteSession({
+        alias: 'macbook',
+        projectPath: '/tmp/very-long-workspace-root-directory/sub/demo-app',
+        projectTitle: 'demo-app',
+      })
+      ctrl.setDraftPrompt('test command')
+    })
+    const sendBtn = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find(b => b.textContent === '发送' || b.textContent === 'Send')!
+    const composerTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+
+    // Then Hero menu fits well inside 1440px, project title & path render on separate spans, +1 badge hides outside 'all', and Send is disabled without remote dsh
+    expect(menuLeft + menuWidth).toBeLessThanOrEqual(1440 - 12)
+    expect(projItem.children.length).toBe(2)
+    expect(projItem.children[0]?.textContent).toBe('demo-app')
+    expect(projItem.children[1]?.textContent).toBe('/tmp/very-long-workspace-root-directory/sub/demo-app')
+    expect(badgeInAll).toContain('+1')
+    expect(badgeInLocal).not.toContain('+1')
+    expect(sendBtn.disabled).toBe(true)
+    expect(composerTextarea.disabled).toBe(true)
+  })
+})

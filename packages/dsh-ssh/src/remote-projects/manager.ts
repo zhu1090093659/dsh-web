@@ -1,0 +1,1107 @@
+/**
+ * Orchestrates multi-device remote project discovery, high-efficiency session
+ * content retrieval, LRU projection caching, adaptive incremental watchers, and
+ * live interactive remote turns over the shared SshEngine connection pool.
+ */
+
+import { randomBytes } from 'node:crypto'
+import type { SshEngine } from '../engine.ts'
+import type {
+  RemoteDeviceConfig,
+  RemoteDeviceConfigPatch,
+  RemoteDeviceSnapshot,
+  RemoteProjectsConfig,
+  RemoteProjectsServerFrame,
+  RemoteSessionPage,
+  SshHostSummary,
+} from '../protocol.ts'
+import { RemoteProjectsConfigStore } from './config-store.ts'
+import {
+  buildIndexProbeStdin,
+  buildRemoteTurnCommand,
+  buildSessionReadStdin,
+  decodeFramedEnvelope,
+  REMOTE_NODE_COMMAND,
+  validateRemotePath,
+  validateSessionId,
+  type RemoteIndexProbeOutput,
+  type RemoteSessionReadOutput,
+} from './remote-scripts.ts'
+import {
+  clampPageLimit,
+  decompressSessionBytes,
+  DEFAULT_MAX_TEXT_CHARS,
+  DEFAULT_MAX_TOOL_CHARS,
+  parseHeadlessEventLine,
+  parseSessionJsonl,
+  sliceSessionPage,
+  type ParsedSessionLog,
+} from './session-parser.ts'
+
+export interface RemoteProjectsManagerOptions {
+  store?: RemoteProjectsConfigStore
+  maxConcurrentSyncs?: number
+  syncTimeoutMs?: number
+  sessionTimeoutMs?: number
+  turnIdleTimeoutMs?: number
+  maxConcurrentTurns?: number
+  maxRawSessionBytes?: number
+  lruMaxEntries?: number
+  lruMaxBytes?: number
+  watchActiveIntervalMs?: number
+  watchIdleIntervalMs?: number
+  backoffBaseMs?: number
+  backoffMaxMs?: number
+  now?: () => number
+}
+
+interface BackoffState {
+  failures: number
+  nextRetryAt: number
+}
+
+interface CachedParsedSession {
+  key: string
+  fileVersion: string
+  parsed: ParsedSessionLog
+  approxBytes: number
+  touchedAt: number
+}
+
+interface WatchEntry {
+  key: string
+  alias: string
+  sessionId: string
+  filePath?: string
+  fileVersion?: string
+  latestSeq: number | null
+  running: boolean
+  title?: string
+  consecutiveErrors: number
+  timer?: ReturnType<typeof setTimeout>
+  inFlight: boolean
+  disposed: boolean
+  send: (frame: RemoteProjectsServerFrame) => void
+}
+
+const PERMANENT_WATCH_ERROR_RE = /remote session not found|unknown ssh host/i
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return promise
+  if (signal.aborted) {
+    return Promise.reject(new Error('operation aborted'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new Error('operation aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
+
+interface ActiveTurnEntry {
+  runId: string
+  alias: string
+  abort: AbortController
+}
+
+const DEFAULT_MAX_CONCURRENT_SYNCS = 3
+const DEFAULT_SYNC_TIMEOUT_MS = 12_000
+const DEFAULT_SESSION_TIMEOUT_MS = 20_000
+const DEFAULT_TURN_IDLE_TIMEOUT_MS = 180_000
+const DEFAULT_MAX_CONCURRENT_TURNS = 8
+const DEFAULT_MAX_RAW_SESSION_BYTES = 6 * 1024 * 1024
+const DEFAULT_LRU_MAX_ENTRIES = 24
+const DEFAULT_LRU_MAX_BYTES = 24 * 1024 * 1024
+const DEFAULT_WATCH_ACTIVE_MS = 1_500
+const DEFAULT_WATCH_IDLE_MS = 5_000
+const DEFAULT_BACKOFF_BASE_MS = 5_000
+const DEFAULT_BACKOFF_MAX_MS = 120_000
+const MAX_LINE_BUFFER_BYTES = 512 * 1024
+
+export class RemoteProjectsManager {
+  readonly engine: SshEngine
+  readonly configStore: RemoteProjectsConfigStore
+
+  private readonly maxConcurrentSyncs: number
+  private readonly syncTimeoutMs: number
+  private readonly sessionTimeoutMs: number
+  private readonly turnIdleTimeoutMs: number
+  private readonly maxConcurrentTurns: number
+  private readonly maxRawSessionBytes: number
+  private readonly lruMaxEntries: number
+  private readonly lruMaxBytes: number
+  private readonly watchActiveIntervalMs: number
+  private readonly watchIdleIntervalMs: number
+  private readonly backoffBaseMs: number
+  private readonly backoffMaxMs: number
+  private readonly now: () => number
+
+  private readonly snapshots = new Map<string, RemoteDeviceSnapshot>()
+  private readonly backoff = new Map<string, BackoffState>()
+  private readonly inFlightSync = new Map<string, Promise<RemoteDeviceSnapshot>>()
+  private readonly inFlightSession = new Map<string, Promise<RemoteSessionPage>>()
+  private readonly parsedLru = new Map<string, CachedParsedSession>()
+  private parsedLruBytes = 0
+  private readonly watches = new Map<string, WatchEntry>()
+  private readonly activeTurns = new Map<string, ActiveTurnEntry>()
+  private disposed = false
+
+  constructor(engine: SshEngine, options: RemoteProjectsManagerOptions = {}) {
+    this.engine = engine
+    this.configStore = options.store ?? new RemoteProjectsConfigStore()
+    this.maxConcurrentSyncs = Math.max(1, options.maxConcurrentSyncs ?? DEFAULT_MAX_CONCURRENT_SYNCS)
+    this.syncTimeoutMs = options.syncTimeoutMs ?? DEFAULT_SYNC_TIMEOUT_MS
+    this.sessionTimeoutMs = options.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS
+    this.turnIdleTimeoutMs = options.turnIdleTimeoutMs ?? DEFAULT_TURN_IDLE_TIMEOUT_MS
+    this.maxConcurrentTurns = Math.max(1, options.maxConcurrentTurns ?? DEFAULT_MAX_CONCURRENT_TURNS)
+    this.maxRawSessionBytes = options.maxRawSessionBytes ?? DEFAULT_MAX_RAW_SESSION_BYTES
+    this.lruMaxEntries = Math.max(1, options.lruMaxEntries ?? DEFAULT_LRU_MAX_ENTRIES)
+    this.lruMaxBytes = Math.max(1024, options.lruMaxBytes ?? DEFAULT_LRU_MAX_BYTES)
+    this.watchActiveIntervalMs = options.watchActiveIntervalMs ?? DEFAULT_WATCH_ACTIVE_MS
+    this.watchIdleIntervalMs = options.watchIdleIntervalMs ?? DEFAULT_WATCH_IDLE_MS
+    this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS
+    this.backoffMaxMs = options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS
+    this.now = options.now ?? (() => Date.now())
+
+    for (const cached of this.configStore.readCache()) {
+      this.snapshots.set(cached.alias, cached)
+    }
+  }
+
+  getConfig(): RemoteProjectsConfig {
+    return this.configStore.readConfig()
+  }
+
+  patchDeviceConfig(patch: RemoteDeviceConfigPatch): RemoteDeviceConfig {
+    const updated = this.configStore.patchDevice(patch)
+    const prev = this.snapshots.get(updated.alias)
+    if (prev !== undefined) {
+      this.snapshots.set(updated.alias, {
+        ...prev,
+        enabled: updated.enabled,
+        stale: true,
+        fingerprint: undefined,
+      })
+    }
+    this.backoff.delete(updated.alias)
+    return updated
+  }
+
+  addPinnedProject(alias: string, path: string, title?: string): RemoteDeviceConfig {
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const updated = this.configStore.addPinnedProject(alias, path, title)
+    const prev = this.snapshots.get(alias)
+    if (prev !== undefined) {
+      this.snapshots.set(alias, { ...prev, enabled: true, stale: true, fingerprint: undefined })
+    }
+    return updated
+  }
+
+  removePinnedProject(alias: string, path: string): RemoteDeviceConfig {
+    const updated = this.configStore.removePinnedProject(alias, path)
+    const prev = this.snapshots.get(alias)
+    if (prev !== undefined) {
+      this.snapshots.set(alias, { ...prev, stale: true, fingerprint: undefined })
+    }
+    return updated
+  }
+
+  /**
+   * Clear volatile cached state, LRU entries, active watches, and turns for an alias
+   * while preserving its saved aggregation configuration (used when SSH host connection fields change).
+   */
+  invalidateAlias(alias: string): void {
+    this.snapshots.delete(alias)
+    this.backoff.delete(alias)
+    this.inFlightSync.delete(alias)
+    for (const key of [...this.inFlightSession.keys()]) {
+      if (key.startsWith(`${alias}\0`)) {
+        this.inFlightSession.delete(key)
+      }
+    }
+    for (const [key, entry] of this.parsedLru) {
+      if (key.startsWith(`${alias}\0`)) {
+        this.parsedLruBytes -= entry.approxBytes
+        this.parsedLru.delete(key)
+      }
+    }
+    for (const [key, watch] of this.watches) {
+      if (watch.alias === alias) {
+        this.stopWatch(key)
+      }
+    }
+    for (const [runId, turn] of this.activeTurns) {
+      if (turn.alias === alias) {
+        turn.abort.abort()
+        this.activeTurns.delete(runId)
+      }
+    }
+    this.configStore.writeCache([...this.snapshots.values()])
+  }
+
+  dropAlias(alias: string): void {
+    this.invalidateAlias(alias)
+    this.configStore.removeAlias(alias)
+  }
+
+  /** Return all configured SSH hosts merged with cached project snapshots without blocking on SSH. */
+  listDevices(): RemoteDeviceSnapshot[] {
+    const hosts = this.engine.list()
+    const config = this.configStore.readConfig()
+    const configByAlias = new Map(config.devices.map(d => [d.alias, d]))
+
+    return hosts.map(host => this.mergeSnapshot(host, configByAlias.get(host.alias)))
+  }
+
+  private mergeSnapshot(host: SshHostSummary, cfg?: RemoteDeviceConfig): RemoteDeviceSnapshot {
+    const existing = this.snapshots.get(host.alias)
+    const enabled = cfg?.enabled ?? false
+    const bo = this.backoff.get(host.alias)
+    const inFlight = this.inFlightSync.has(host.alias)
+
+    if (existing !== undefined) {
+      return {
+        ...existing,
+        host: host.host,
+        user: host.user,
+        port: host.port,
+        enabled,
+        status: inFlight ? 'syncing' : existing.status,
+        ...(bo !== undefined && bo.nextRetryAt > this.now() ? { nextRetryAt: bo.nextRetryAt } : { nextRetryAt: undefined }),
+      }
+    }
+
+    return {
+      alias: host.alias,
+      host: host.host,
+      user: host.user,
+      port: host.port,
+      enabled,
+      status: inFlight ? 'syncing' : 'idle',
+      dshAvailable: false,
+      stale: true,
+      projects: (cfg?.pinnedProjects ?? []).map(p => ({
+        id: `pinned:${p.path}`,
+        alias: host.alias,
+        path: p.path,
+        title: p.title ?? (p.path.replace(/\/+$/, '').split('/').pop() || p.path),
+        manual: true,
+        sessions: [],
+      })),
+      ungroupedSessions: [],
+    }
+  }
+
+  /**
+   * Sync one remote device (single-flight coalesced, fingerprint-checked, circuit-breaker guarded).
+   */
+  async syncDevice(alias: string, options: { force?: boolean; signal?: AbortSignal } = {}): Promise<RemoteDeviceSnapshot> {
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cfg = this.configStore.getDevice(alias)
+
+    if (options.force) {
+      this.backoff.delete(alias)
+    } else {
+      const bo = this.backoff.get(alias)
+      if (bo !== undefined && bo.nextRetryAt > this.now()) {
+        return this.mergeSnapshot(host, cfg)
+      }
+    }
+
+    if (options.signal?.aborted) {
+      throw new Error('operation aborted')
+    }
+
+    const active = this.inFlightSync.get(alias)
+    if (active !== undefined) return raceAbort(active, options.signal)
+
+    const task = this.executeDeviceSync(host, cfg, Boolean(options.force))
+      .finally(() => {
+        this.inFlightSync.delete(alias)
+      })
+    this.inFlightSync.set(alias, task)
+    return raceAbort(task, options.signal)
+  }
+
+  /**
+   * Sync all enabled devices (or explicit aliases) with bounded concurrency so a
+   * slow or offline host never starves healthy devices.
+   */
+  async syncAll(options: { aliases?: string[]; force?: boolean; signal?: AbortSignal } = {}): Promise<RemoteDeviceSnapshot[]> {
+    const hosts = this.engine.list()
+    const config = this.configStore.readConfig()
+    const enabledSet = new Set(config.devices.filter(d => d.enabled).map(d => d.alias))
+
+    const targetAliases = options.aliases !== undefined && options.aliases.length > 0
+      ? options.aliases.filter(a => hosts.some(h => h.alias === a))
+      : hosts.filter(h => enabledSet.has(h.alias)).map(h => h.alias)
+
+    if (targetAliases.length === 0) return this.listDevices()
+
+    let cursor = 0
+    const workerCount = Math.min(this.maxConcurrentSyncs, targetAliases.length)
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < targetAliases.length) {
+        if (this.disposed || options.signal?.aborted) return
+        const alias = targetAliases[cursor]!
+        cursor += 1
+        try {
+          await this.syncDevice(alias, { force: options.force, signal: options.signal })
+        } catch {
+          // Per-host errors are already recorded on the host snapshot.
+        }
+      }
+    })
+    await Promise.all(workers)
+    return this.listDevices()
+  }
+
+  private async executeDeviceSync(
+    host: SshHostSummary,
+    cfg: RemoteDeviceConfig,
+    force: boolean,
+    signal?: AbortSignal,
+  ): Promise<RemoteDeviceSnapshot> {
+    const started = this.now()
+    const prev = this.snapshots.get(host.alias)
+    const stdin = buildIndexProbeStdin({
+      dshHome: cfg.dshHome,
+      dshBin: cfg.dshBin,
+      previousFingerprint: force ? undefined : prev?.fingerprint,
+      pinnedProjects: cfg.pinnedProjects,
+      maxSessionsPerProject: 60,
+    })
+
+    try {
+      const execResult = await this.engine.execStream(host.alias, REMOTE_NODE_COMMAND, {
+        stdin,
+        timeoutMs: this.syncTimeoutMs,
+        maxStdoutBytes: 4 * 1024 * 1024,
+        attempts: 2,
+        signal,
+      })
+
+      if (!execResult.success) {
+        const errMsg = execResult.error
+          ?? (execResult.stderr.trim() || `remote probe exited with code ${execResult.exitCode}`)
+        return this.recordSyncFailure(host, cfg, errMsg, this.now() - started)
+      }
+
+      const decoded = decodeFramedEnvelope<RemoteIndexProbeOutput>(execResult.stdout)
+      const payload = decoded.payload
+      if (!payload.ok) {
+        return this.recordSyncFailure(host, cfg, payload.error ?? 'remote probe returned failure', this.now() - started)
+      }
+
+      this.backoff.delete(host.alias)
+      const fetchedAt = this.now()
+      const latencyMs = Math.max(0, fetchedAt - started)
+
+      if (payload.unchanged && prev !== undefined) {
+        const refreshed: RemoteDeviceSnapshot = {
+          ...prev,
+          host: host.host,
+          user: host.user,
+          port: host.port,
+          enabled: cfg.enabled,
+          status: 'online',
+          fetchedAt,
+          latencyMs,
+          stale: false,
+          error: undefined,
+          nextRetryAt: undefined,
+        }
+        this.snapshots.set(host.alias, refreshed)
+        return refreshed
+      }
+
+      const projects = (payload.projects ?? []).map(p => ({ ...p, alias: host.alias }))
+      const snapshot: RemoteDeviceSnapshot = {
+        alias: host.alias,
+        host: host.host,
+        user: host.user,
+        port: host.port,
+        enabled: cfg.enabled,
+        status: 'online',
+        hostname: payload.hostname,
+        platform: payload.platform,
+        dshHome: payload.dshHome,
+        dshAvailable: Boolean(payload.dshAvailable),
+        dshPath: payload.dshPath,
+        fingerprint: payload.fingerprint,
+        fetchedAt,
+        latencyMs,
+        stale: false,
+        projects,
+        ungroupedSessions: payload.ungroupedSessions ?? [],
+      }
+      this.snapshots.set(host.alias, snapshot)
+      this.persistCache()
+      return snapshot
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return this.recordSyncFailure(host, cfg, message, this.now() - started)
+    }
+  }
+
+  private recordSyncFailure(
+    host: SshHostSummary,
+    cfg: RemoteDeviceConfig,
+    error: string,
+    latencyMs: number,
+  ): RemoteDeviceSnapshot {
+    const prevBo = this.backoff.get(host.alias)
+    const failures = (prevBo?.failures ?? 0) + 1
+    const delay = Math.min(this.backoffMaxMs, this.backoffBaseMs * Math.pow(3, failures - 1))
+    const nextRetryAt = this.now() + delay
+    this.backoff.set(host.alias, { failures, nextRetryAt })
+
+    const prev = this.snapshots.get(host.alias)
+    const isOffline = /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|timed out|All configured authentication/i.test(error)
+    const snapshot: RemoteDeviceSnapshot = {
+      alias: host.alias,
+      host: host.host,
+      user: host.user,
+      port: host.port,
+      enabled: cfg.enabled,
+      status: isOffline ? 'offline' : 'error',
+      hostname: prev?.hostname,
+      platform: prev?.platform,
+      dshHome: prev?.dshHome,
+      dshAvailable: prev?.dshAvailable ?? false,
+      dshPath: prev?.dshPath,
+      fingerprint: prev?.fingerprint,
+      fetchedAt: prev?.fetchedAt,
+      latencyMs: Math.max(0, latencyMs),
+      stale: true,
+      error,
+      nextRetryAt,
+      projects: prev?.projects ?? [],
+      ungroupedSessions: prev?.ungroupedSessions ?? [],
+    }
+    this.snapshots.set(host.alias, snapshot)
+    return snapshot
+  }
+
+  private persistCache(): void {
+    const all = [...this.snapshots.values()].filter(s => s.enabled || s.projects.length > 0)
+    this.configStore.writeCache(all)
+  }
+
+  private findKnownSessionFilePath(alias: string, sessionId: string): string | undefined {
+    const snap = this.snapshots.get(alias)
+    if (snap === undefined) return undefined
+    for (const proj of snap.projects) {
+      const match = proj.sessions.find(s => s.id === sessionId)
+      if (match?.filePath !== undefined) return match.filePath
+    }
+    const ungrouped = snap.ungroupedSessions.find(s => s.id === sessionId)
+    return ungrouped?.filePath
+  }
+
+  private lruKey(alias: string, sessionId: string): string {
+    return `${alias}\0${sessionId}`
+  }
+
+  private getLru(alias: string, sessionId: string): CachedParsedSession | undefined {
+    const key = this.lruKey(alias, sessionId)
+    const entry = this.parsedLru.get(key)
+    if (entry === undefined) return undefined
+    // Refresh recency order.
+    this.parsedLru.delete(key)
+    entry.touchedAt = this.now()
+    this.parsedLru.set(key, entry)
+    return entry
+  }
+
+  private putLru(alias: string, sessionId: string, fileVersion: string, parsed: ParsedSessionLog, approxBytes: number): void {
+    const key = this.lruKey(alias, sessionId)
+    const prev = this.parsedLru.get(key)
+    if (prev !== undefined) {
+      this.parsedLruBytes -= prev.approxBytes
+      this.parsedLru.delete(key)
+    }
+    if (approxBytes > this.lruMaxBytes) return
+    while (this.parsedLru.size >= this.lruMaxEntries || this.parsedLruBytes + approxBytes > this.lruMaxBytes) {
+      const oldestKey = this.parsedLru.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.parsedLru.get(oldestKey)
+      this.parsedLru.delete(oldestKey)
+      if (oldest !== undefined) this.parsedLruBytes -= oldest.approxBytes
+    }
+    this.parsedLru.set(key, { key, fileVersion, parsed, approxBytes, touchedAt: this.now() })
+    this.parsedLruBytes += approxBytes
+  }
+
+  /**
+   * Read a paginated window or incremental delta of a remote session.
+   * Uses remote projection + gzip compression on Node 24/zstd hosts, falling back
+   * cleanly to compressed raw-zstd transfer + local LRU-cached projection on older remotes.
+   */
+  async readSession(options: {
+    alias: string
+    sessionId: string
+    filePath?: string
+    limit?: number
+    beforeSeq?: number
+    afterSeq?: number
+    previousFileVersion?: string
+    signal?: AbortSignal
+  }): Promise<RemoteSessionPage> {
+    const alias = options.alias.trim()
+    const sessionId = validateSessionId(options.sessionId)
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const limit = clampPageLimit(options.limit)
+
+    if (options.signal?.aborted) {
+      throw new Error('operation aborted')
+    }
+
+    const dedupeKey = [
+      alias,
+      sessionId,
+      options.beforeSeq ?? '',
+      options.afterSeq ?? '',
+      options.previousFileVersion ?? '',
+      limit,
+    ].join('\0')
+    const existing = this.inFlightSession.get(dedupeKey)
+    if (existing !== undefined) return raceAbort(existing, options.signal)
+
+    // Serve earlier-page pagination directly from local LRU cache when we already have this version.
+    if (options.beforeSeq !== undefined && options.previousFileVersion !== undefined) {
+      const cached = this.getLru(alias, sessionId)
+      if (cached !== undefined && cached.fileVersion === options.previousFileVersion) {
+        return sliceSessionPage(cached.parsed, {
+          alias,
+          sessionId,
+          fileVersion: cached.fileVersion,
+          limit,
+          beforeSeq: options.beforeSeq,
+          transport: { mode: 'cache', compressed: false, wireBytes: 0, durationMs: 0 },
+        })
+      }
+    }
+
+    const task = this.executeSessionRead(alias, sessionId, {
+      filePath: options.filePath ?? this.findKnownSessionFilePath(alias, sessionId),
+      limit,
+      beforeSeq: options.beforeSeq,
+      afterSeq: options.afterSeq,
+      previousFileVersion: options.previousFileVersion,
+    }).finally(() => {
+      this.inFlightSession.delete(dedupeKey)
+    })
+
+    this.inFlightSession.set(dedupeKey, task)
+    return raceAbort(task, options.signal)
+  }
+
+  private async executeSessionRead(
+    alias: string,
+    sessionId: string,
+    options: {
+      filePath?: string
+      limit: number
+      beforeSeq?: number
+      afterSeq?: number
+      previousFileVersion?: string
+      signal?: AbortSignal
+    },
+  ): Promise<RemoteSessionPage> {
+    const started = this.now()
+    const cfg = this.configStore.getDevice(alias)
+    const stdin = buildSessionReadStdin({
+      dshHome: cfg.dshHome,
+      sessionId,
+      filePath: options.filePath,
+      previousFileVersion: options.previousFileVersion,
+      limit: options.limit,
+      beforeSeq: options.beforeSeq,
+      afterSeq: options.afterSeq,
+      maxToolChars: DEFAULT_MAX_TOOL_CHARS,
+      maxTextChars: DEFAULT_MAX_TEXT_CHARS,
+      maxRawBytes: this.maxRawSessionBytes,
+    })
+
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: this.sessionTimeoutMs,
+      maxStdoutBytes: Math.ceil(this.maxRawSessionBytes * 1.5) + 256 * 1024,
+      attempts: 2,
+      signal: options.signal,
+    })
+
+    if (!execResult.success) {
+      throw new Error(
+        execResult.error
+        ?? (execResult.stderr.trim() || `remote session read exited with code ${execResult.exitCode}`),
+      )
+    }
+
+    const decoded = decodeFramedEnvelope<RemoteSessionReadOutput>(execResult.stdout)
+    const payload = decoded.payload
+    const durationMs = Math.max(0, this.now() - started)
+    if (!payload.ok) {
+      throw new Error(payload.error ?? 'remote session read failed')
+    }
+
+    if (payload.unchanged) {
+      return {
+        alias,
+        sessionId,
+        fileVersion: payload.fileVersion ?? options.previousFileVersion,
+        unchanged: true,
+        items: [],
+        earliestSeq: null,
+        latestSeq: options.afterSeq ?? null,
+        hasMoreBefore: false,
+        totalItems: 0,
+        running: false,
+        transport: {
+          mode: 'unchanged',
+          compressed: decoded.compressed,
+          wireBytes: decoded.wireBytes,
+          durationMs,
+        },
+      }
+    }
+
+    if (payload.mode === 'raw-zstd' && typeof payload.rawBase64 === 'string') {
+      const rawBuf = Buffer.from(payload.rawBase64, 'base64')
+      const text = decompressSessionBytes(rawBuf)
+      const parsed = parseSessionJsonl(text, {
+        maxToolChars: DEFAULT_MAX_TOOL_CHARS,
+        maxTextChars: DEFAULT_MAX_TEXT_CHARS,
+      })
+      const fileVersion = payload.fileVersion ?? `${this.now()}:${rawBuf.length}`
+      this.putLru(alias, sessionId, fileVersion, parsed, Buffer.byteLength(text, 'utf8'))
+      return sliceSessionPage(parsed, {
+        alias,
+        sessionId,
+        fileVersion,
+        limit: options.limit,
+        beforeSeq: options.beforeSeq,
+        afterSeq: options.afterSeq,
+        transport: {
+          mode: 'local-projected',
+          compressed: true,
+          wireBytes: decoded.wireBytes,
+          durationMs,
+        },
+      })
+    }
+
+    return {
+      alias,
+      sessionId,
+      cwd: payload.cwd,
+      title: payload.title,
+      fileVersion: payload.fileVersion,
+      unchanged: false,
+      items: payload.items ?? [],
+      earliestSeq: payload.earliestSeq ?? null,
+      latestSeq: payload.latestSeq ?? null,
+      hasMoreBefore: Boolean(payload.hasMoreBefore),
+      totalItems: payload.totalItems ?? (payload.items?.length ?? 0),
+      running: Boolean(payload.running),
+      model: payload.model,
+      provider: payload.provider,
+      transport: {
+        mode: 'remote-projected',
+        compressed: decoded.compressed,
+        wireBytes: decoded.wireBytes,
+        durationMs,
+      },
+    }
+  }
+
+  /**
+   * Subscribe a client channel to incremental delta updates for one remote session.
+   * Uses adaptive polling intervals and fileVersion + afterSeq checks to minimize SSH traffic.
+   */
+  async startWatch(
+    watchKey: string,
+    params: { alias: string; sessionId: string; afterSeq?: number; fileVersion?: string; limit?: number },
+    send: (frame: RemoteProjectsServerFrame) => void,
+  ): Promise<void> {
+    this.stopWatch(watchKey)
+    if (this.disposed) return
+
+    const alias = params.alias.trim()
+    const sessionId = validateSessionId(params.sessionId)
+    const entry: WatchEntry = {
+      key: watchKey,
+      alias,
+      sessionId,
+      filePath: this.findKnownSessionFilePath(alias, sessionId),
+      fileVersion: params.fileVersion,
+      latestSeq: params.afterSeq ?? null,
+      running: false,
+      consecutiveErrors: 0,
+      inFlight: false,
+      disposed: false,
+      send,
+    }
+    this.watches.set(watchKey, entry)
+
+    try {
+      const page = await this.readSession({
+        alias,
+        sessionId,
+        filePath: entry.filePath,
+        limit: params.limit,
+        afterSeq: params.afterSeq,
+        previousFileVersion: params.fileVersion,
+      })
+      if (entry.disposed) return
+      entry.consecutiveErrors = 0
+      entry.fileVersion = page.fileVersion ?? entry.fileVersion
+      if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
+      const runningChanged = page.running !== entry.running
+      const titleChanged = page.title !== undefined && page.title !== entry.title
+      entry.running = page.running
+      if (page.title !== undefined) entry.title = page.title
+
+      if (params.afterSeq !== undefined) {
+        if (!page.unchanged && (page.items.length > 0 || runningChanged || titleChanged)) {
+          send({
+            type: 'delta',
+            alias,
+            sessionId,
+            items: page.items,
+            latestSeq: page.latestSeq,
+            fileVersion: page.fileVersion,
+            running: page.running,
+            title: page.title,
+            transport: page.transport,
+          })
+        }
+      } else {
+        send({ type: 'snapshot', page })
+      }
+      send({ type: 'status', alias, sessionId, state: 'watching' })
+      this.scheduleWatchPoll(entry)
+    } catch (error) {
+      if (entry.disposed) return
+      const msg = error instanceof Error ? error.message : String(error)
+      send({ type: 'status', alias, sessionId, state: 'error', error: msg })
+      if (PERMANENT_WATCH_ERROR_RE.test(msg)) {
+        this.stopWatch(watchKey)
+        return
+      }
+      entry.consecutiveErrors += 1
+      this.scheduleWatchPoll(entry)
+    }
+  }
+
+  stopWatch(watchKey: string): void {
+    const entry = this.watches.get(watchKey)
+    if (entry === undefined) return
+    entry.disposed = true
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer)
+      entry.timer = undefined
+    }
+    this.watches.delete(watchKey)
+  }
+
+  private scheduleWatchPoll(entry: WatchEntry): void {
+    if (entry.disposed || this.disposed) return
+    const delay = entry.consecutiveErrors > 0
+      ? Math.min(this.backoffMaxMs, this.backoffBaseMs * 2 ** (entry.consecutiveErrors - 1))
+      : (entry.running ? this.watchActiveIntervalMs : this.watchIdleIntervalMs)
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined
+      void this.pollWatch(entry)
+    }, delay)
+    entry.timer.unref?.()
+  }
+
+  private async pollWatch(entry: WatchEntry): Promise<void> {
+    if (entry.disposed || this.disposed || entry.inFlight) return
+    entry.inFlight = true
+    try {
+      const page = await this.readSession({
+        alias: entry.alias,
+        sessionId: entry.sessionId,
+        filePath: entry.filePath,
+        afterSeq: entry.latestSeq ?? -1,
+        previousFileVersion: entry.fileVersion,
+        limit: 80,
+      })
+      if (entry.disposed) return
+      if (entry.consecutiveErrors > 0) {
+        entry.consecutiveErrors = 0
+        entry.send({ type: 'status', alias: entry.alias, sessionId: entry.sessionId, state: 'watching' })
+      }
+      if (!page.unchanged) {
+        entry.fileVersion = page.fileVersion ?? entry.fileVersion
+        if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
+        const runningChanged = page.running !== entry.running
+        const titleChanged = page.title !== undefined && page.title !== entry.title
+        entry.running = page.running
+        if (page.title !== undefined) entry.title = page.title
+        if (page.items.length > 0 || runningChanged || titleChanged) {
+          entry.send({
+            type: 'delta',
+            alias: entry.alias,
+            sessionId: entry.sessionId,
+            items: page.items,
+            latestSeq: page.latestSeq,
+            fileVersion: page.fileVersion,
+            running: page.running,
+            title: page.title,
+            transport: page.transport,
+          })
+        }
+      }
+    } catch (error) {
+      if (entry.disposed) return
+      const msg = error instanceof Error ? error.message : String(error)
+      entry.send({ type: 'status', alias: entry.alias, sessionId: entry.sessionId, state: 'error', error: msg })
+      if (PERMANENT_WATCH_ERROR_RE.test(msg)) {
+        this.stopWatch(entry.key)
+        return
+      }
+      entry.consecutiveErrors += 1
+    } finally {
+      entry.inFlight = false
+      if (!entry.disposed && !this.disposed) {
+        this.scheduleWatchPoll(entry)
+      }
+    }
+  }
+
+  /**
+   * Launch an interactive turn on a remote host via `dsh headless --json`,
+   * streaming NDJSON live events back over the WebSocket with clean cancellation.
+   */
+  async runRemoteTurn(
+    params: {
+      requestId: string
+      alias: string
+      cwd: string
+      sessionId?: string
+      prompt: string
+      permissionMode?: string
+    },
+    send: (frame: RemoteProjectsServerFrame) => void,
+  ): Promise<void> {
+    if (this.disposed) {
+      send({ type: 'error', requestId: params.requestId, error: 'remote projects manager is disposed' })
+      return
+    }
+    if (this.activeTurns.size >= this.maxConcurrentTurns) {
+      send({ type: 'error', requestId: params.requestId, error: 'too many concurrent remote turns in flight' })
+      return
+    }
+
+    const alias = params.alias.trim()
+    const host = this.engine.find(alias)
+    if (host === undefined) {
+      send({ type: 'error', requestId: params.requestId, error: `unknown ssh host '${alias}'` })
+      return
+    }
+
+    const prompt = params.prompt.trim()
+    if (prompt === '') {
+      send({ type: 'error', requestId: params.requestId, error: 'prompt cannot be empty' })
+      return
+    }
+
+    let command: string
+    let cleanCwd: string
+    let cleanSessionId: string | undefined
+    try {
+      cleanCwd = validateRemotePath(params.cwd, 'cwd')
+      cleanSessionId = params.sessionId !== undefined && params.sessionId !== ''
+        ? validateSessionId(params.sessionId)
+        : undefined
+      const cfg = this.configStore.getDevice(alias)
+      command = buildRemoteTurnCommand({
+        cwd: cleanCwd,
+        sessionId: cleanSessionId,
+        dshBin: cfg.dshBin,
+        dshHome: cfg.dshHome,
+        permissionMode: params.permissionMode,
+      })
+    } catch (error) {
+      send({
+        type: 'error',
+        requestId: params.requestId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+
+    const runId = `rturn-${randomBytes(6).toString('hex')}`
+    const abort = new AbortController()
+    this.activeTurns.set(runId, { runId, alias, abort })
+    const started = this.now()
+
+    send({
+      type: 'turn_started',
+      requestId: params.requestId,
+      runId,
+      alias,
+      cwd: cleanCwd,
+      ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+    })
+
+    let resolvedSessionId = cleanSessionId
+    let finalOutcome: { ok: boolean; text?: string; error?: string } | undefined
+    let lineRemainder = ''
+
+    const flushLine = (line: string): void => {
+      const decoded = parseHeadlessEventLine(line)
+      if (decoded === undefined) return
+      if (decoded.sessionId !== undefined) resolvedSessionId = decoded.sessionId
+      if (decoded.event !== undefined) {
+        send({
+          type: 'turn_event',
+          runId,
+          alias,
+          ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+          event: decoded.event,
+        })
+      }
+      if (decoded.final !== undefined) {
+        finalOutcome = decoded.final
+      }
+    }
+
+    try {
+      const result = await this.engine.execStream(alias, command, {
+        stdin: prompt + '\n',
+        timeoutMs: 0,
+        idleTimeoutMs: this.turnIdleTimeoutMs,
+        collectStdout: false,
+        attempts: 1,
+        signal: abort.signal,
+        onStdout: (chunk) => {
+          lineRemainder += chunk.toString('utf8')
+          if (Buffer.byteLength(lineRemainder, 'utf8') > MAX_LINE_BUFFER_BYTES) {
+            lineRemainder = lineRemainder.slice(-MAX_LINE_BUFFER_BYTES)
+          }
+          let nl = lineRemainder.indexOf('\n')
+          while (nl >= 0) {
+            const line = lineRemainder.slice(0, nl)
+            lineRemainder = lineRemainder.slice(nl + 1)
+            flushLine(line)
+            nl = lineRemainder.indexOf('\n')
+          }
+        },
+      })
+
+      if (lineRemainder.trim() !== '') {
+        flushLine(lineRemainder)
+        lineRemainder = ''
+      }
+
+      // Invalidate cached fingerprint so the updated/new remote session appears promptly in sidebar.
+      const prevSnap = this.snapshots.get(alias)
+      if (prevSnap !== undefined) {
+        this.snapshots.set(alias, { ...prevSnap, fingerprint: undefined, stale: true })
+      }
+
+      const durationMs = Math.max(0, this.now() - started)
+      if (result.cancelled) {
+        send({
+          type: 'turn_done',
+          runId,
+          requestId: params.requestId,
+          alias,
+          ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+          ok: false,
+          cancelled: true,
+          error: 'remote turn cancelled',
+          durationMs,
+        })
+        return
+      }
+
+      if (finalOutcome !== undefined) {
+        send({
+          type: 'turn_done',
+          runId,
+          requestId: params.requestId,
+          alias,
+          ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+          ok: finalOutcome.ok,
+          ...(finalOutcome.text !== undefined ? { finalText: finalOutcome.text } : {}),
+          ...(finalOutcome.error !== undefined ? { error: finalOutcome.error } : {}),
+          durationMs,
+        })
+        return
+      }
+
+      const ok = result.success
+      const errText = ok
+        ? undefined
+        : (result.error ?? (result.stderr.trim() || `remote dsh exited with code ${result.exitCode}`))
+      send({
+        type: 'turn_done',
+        runId,
+        requestId: params.requestId,
+        alias,
+        ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+        ok,
+        ...(errText !== undefined ? { error: errText } : {}),
+        durationMs,
+      })
+    } catch (error) {
+      send({
+        type: 'turn_done',
+        runId,
+        requestId: params.requestId,
+        alias,
+        ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        durationMs: Math.max(0, this.now() - started),
+      })
+    } finally {
+      this.activeTurns.delete(runId)
+    }
+  }
+
+  cancelTurn(runId: string): boolean {
+    const active = this.activeTurns.get(runId)
+    if (active === undefined) return false
+    active.abort.abort()
+    this.activeTurns.delete(runId)
+    return true
+  }
+
+  stopAllStreams(): void {
+    for (const key of [...this.watches.keys()]) {
+      this.stopWatch(key)
+    }
+    for (const [, turn] of this.activeTurns) {
+      turn.abort.abort()
+    }
+    this.activeTurns.clear()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.stopAllStreams()
+    this.parsedLru.clear()
+    this.parsedLruBytes = 0
+  }
+}

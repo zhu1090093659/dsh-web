@@ -5,14 +5,14 @@ English | [中文](README.zh.md)
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-ssh?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
 
 <p align="center">
   <strong>Remote Linux Server Operations & Web SSH Suite for DeepSeek Harness (DSH)</strong><br>
-  <em>xterm.js Web Terminal · Visual SFTP Transfer · Port Forwarding Tunnels · Cluster Execution · 6 Agent Tools</em>
+  <em>Multi-Device Remote Project Aggregation · xterm.js Web Terminal · Visual SFTP Transfer · Port Forwarding Tunnels · Cluster Execution · 6 Agent Tools</em>
 </p>
 
 A dedicated remote Linux server operations and cluster management plugin for DeepSeek Harness (DSH) Web GUI and official desktop client: in-process persistent connection pool, Web GUI host inventory management, xterm.js terminal, visual SFTP file transfer, port forwarding tunnels, and 6 dedicated agent tools implemented on top of official NPM SDKs without modifying DSH core source code.
@@ -21,6 +21,7 @@ A dedicated remote Linux server operations and cluster management plugin for Dee
 
 | Capability | Description |
 | --- | --- |
+| Remote project aggregation | Aggregate remote DSH workspaces and sessions from multiple SSH devices into the local left sidebar; injects device selector dropdowns into the sidebar New Session row (`sidebar.session.action`) and New Session hero (`conversation.hero.options`); streams remote session history with remote projection, gzip compression, `beforeSeq` pagination, `afterSeq` incremental sync, local LRU caching, and live `dsh headless --json` turn execution over WebSocket |
 | Host management | CRUD, search, connection test; collapsible grouping by environment / tags with per-group batch test; config stored in `~/.dsh/dsh-ssh.json` with credentials encrypted at rest; supports key / password / ssh-agent auth (OpenSSH agent, with Pageant still selectable on Windows), passphrase keys, imported private keys, ProxyJump jump hosts (multi-level) and OpenSSH `ProxyCommand` transports (bastion clients) |
 | Managed keys | The Keys tab registers a name, an absolute local private-key path or an imported private-key body, an optional passphrase and a note. Rows show the source, readiness and referencing hosts. The host form offers managed keys plus a custom-path option, auto-matches legacy hand-written paths, and resolves an explicitly selected key's material Host-side without returning the passphrase or key body to the browser. Path-backed keys are statted only; imported bodies are encrypted at rest |
 | Config import | One-click parse of a standard `~/.ssh/config` (Host/HostName/User/Port/IdentityFile/IdentityAgent/ForwardAgent/ProxyJump/ProxyCommand, `Include` files, blocks without HostName); `ForwardAgent yes|true|on` imports as enabled and `no|false|off` (or no directive) as disabled; skipped blocks are listed with their reason (wildcard pattern, existing alias, Match block, invalid fields) |
@@ -96,6 +97,16 @@ pnpm --filter @linxin666/dsh-ssh test    # unit tests: store + engine (embedded 
 pnpm --filter @linxin666/dsh-ssh build   # tsc types + tsdown dual-half artifacts
 ```
 
+## Multi-Device Remote Project Aggregation
+
+Aggregate DSH workspaces and sessions from multiple SSH devices directly into the local left sidebar:
+
+- **Device selector dropdowns**: injected into the sidebar New Session row (`sidebar.session.action`) to filter between All Devices, Local, or a specific SSH host (with inline sidebar aggregation pinning), and into the New Session hero (`conversation.hero.options`) to launch a new conversation directly on a remote device and project.
+- **Aggregated left-sidebar project tree**: lists discovered remote DSH workspaces (`workspace.json` + `session_projcache`) and manually pinned remote directories alongside local workspaces, with quick refresh and new-session triggers.
+- **High-efficiency session content streaming**: projects and filters conversation events on the remote host with gzip wire compression, windowed tail pagination (`beforeSeq`), incremental cursor sync (`afterSeq` + `mtime:size` version checks), bounded local LRU caching, single-flight request coalescing, bounded multi-host fan-out concurrency, and per-host exponential backoff circuit breaking.
+- **Live remote turns**: continue or start remote sessions via `dsh headless --json` streamed over the authenticated WebSocket channel (`/api/dsh-ssh/projects/stream`) with clean abort/cancellation.
+- **Configuration & warm cache**: non-secret aggregation preferences live in `~/.dsh/dsh-ssh-projects.json` (0600) and warm-start metadata snapshots in `~/.dsh/dsh-ssh-projects-cache.json` (0600); no credentials or message bodies are cached on disk.
+
 ## Known limitations
 
 - Editing or deleting a managed key changes only its managed record. Existing host key material, imported bodies and private-key files are never rewritten or deleted; confirmations name every referencing host, and a host whose path no longer matches remains a custom-path entry.
@@ -108,6 +119,7 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc types + tsdown dual-half artifact
 - The ssh_config import expands `Include` (globs, `~`, several pathnames, relative to the config directory) but not environment variables or `%` tokens, and a multi-pattern `Host a b` line still imports only its first pattern.
 - Resume (broken-transfer continuation) is not implemented yet.
 - The transfer of Agent tools is a host-machine local path (same semantics as ssh-skill).
+- Multi-device remote project aggregation targets POSIX-compatible remote hosts with `/bin/sh` and `node` in `PATH` (or nvm/fnm/volta/Homebrew standard locations) and reads JSONL session logs (`session.v*.jsonl` / `.jsonl.zstd`); remote hosts using SQLite-only session storage (`sessions.sqlite`) or Windows OpenSSH targets are not yet supported.
 - On a host without a usable system keychain, inventory reads remain available. Writes that must preserve or encrypt credential material still require the keychain; secret-free writes can succeed, but the plugin does not rewrite a legacy plaintext store in that state.
 
 ## Telemetry

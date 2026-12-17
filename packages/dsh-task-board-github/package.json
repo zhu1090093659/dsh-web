@@ -25,7 +25,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.3.0-rc.3"
+      "dsh": ">=0.3.0-rc.4"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -49,7 +49,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.3.0-rc.3",
+    "@deepseek-ai/dsh": ">=0.3.0-rc.4",
     "react": "^19.3.1"
   },
   "dependencies": {
@@ -57,15 +57,15 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-store": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.3",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-store": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-credentials": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.4",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.2",
     "@types/react-dom": "~19.3.0",

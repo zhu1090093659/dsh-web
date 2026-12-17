@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CompositionError,
   applyPresetOverrides,
+  omitUnavailablePresetRows,
   parsePagedToolPatterns,
   readCompositionRows,
   readPresetDefinition,
@@ -401,5 +402,24 @@ describe('readPresetDefinition', () => {
     // Given a path holding no preset files, When the operator reads a
     // declaration from it, Then the failure names the unreadable file.
     expect(() => readPresetDefinition('nope', join(process.cwd(), 'presets', 'nope'))).toThrow(/unreadable/)
+  })
+})
+
+describe('optional orchestration rows', () => {
+  it('operator keeps workflow and ralph on hosts that still provide them', () => {
+    // Given a host with every optional package, When rows are reconciled,
+    // Then the complete composition survives.
+    expect(omitUnavailablePresetRows(rows(), () => true)).toEqual(rows())
+  })
+
+  it('operator omits workflow and ralph recursively after the host removes them', () => {
+    // Given a host without the optional orchestration packages, When rows are
+    // reconciled, Then their nested rows disappear without touching delegation.
+    const pruned = omitUnavailablePresetRows(rows(), () => false)
+    const serialized = JSON.stringify(pruned)
+    expect(serialized).not.toContain('@deepseek-ai/dsh-workflow-ptc')
+    expect(serialized).not.toContain('@deepseek-ai/dsh-tool-workflow')
+    expect(serialized).not.toContain('@deepseek-ai/dsh-tool-ralph')
+    expect(serialized).toContain('@deepseek-ai/dsh-tool-subagent')
   })
 })

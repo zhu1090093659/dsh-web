@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-17-liangshen-tool-rounds.md: 04f0d733c1ec6a48c86521e7141c93be7fe44a9b
+2026-12-17-liangshen-tool-rounds.zh.md: 2dfe0e2b2448cd26daa2245704dd89e0614def32

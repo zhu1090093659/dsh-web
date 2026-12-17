@@ -328,21 +328,38 @@ export function summarizeSession(logPath) {
   })
 
   const toolCallsByName = {}
+  const researchCallsByName = { web_search: 0, web_fetch: 0 }
+  let humanInterventions = 0
+  let inspectionsBeforeFirstWrite = 0
+  let firstWriteIndex = -1
+  let toolCalls = 0
+  let ptcDispatches = 0
+  let toolRounds = 0
+  let stepHasCall
   for (const event of events) {
-    if (event.type !== 'tool/call') continue
-    const toolName = event.data?.name
-    if (typeof toolName === 'string' && toolName !== '') {
-      toolCallsByName[toolName] = (toolCallsByName[toolName] ?? 0) + 1
+    if (event.type === 'step/start') stepHasCall = false
+    if (event.type === 'step/end') stepHasCall = undefined
+    const name = event.data?.name
+    if (event.type === 'tool/call') {
+      toolCalls++
+      if (stepHasCall === undefined) toolRounds = null
+      else if (!stepHasCall && toolRounds !== null) toolRounds++
+      stepHasCall = true
+      if (typeof name !== 'string' || name === '') continue
+      toolCallsByName[name] = (toolCallsByName[name] ?? 0) + 1
+      if (name === 'run_code') continue
+    } else if (event.type === 'tool/ptc-dispatch') {
+      ptcDispatches++
+      if (typeof name !== 'string' || name === '') continue
+    } else continue
+
+    if (name === 'web_search' || name === 'web_fetch') researchCallsByName[name]++
+    if (name === 'ask_user_question') humanInterventions++
+    if (firstWriteIndex === -1) {
+      if (WRITE_TOOL_NAMES.has(name)) firstWriteIndex = inspectionsBeforeFirstWrite
+      else inspectionsBeforeFirstWrite++
     }
   }
-
-  const researchCallsByName = {}
-  for (const name of ['web_search', 'web_fetch']) {
-    researchCallsByName[name] = toolCallsByName[name] ?? 0
-  }
-  const callOrder = events.filter((event) => event.type === 'tool/call').map((event) => event.data?.name)
-  const firstWriteIndex = callOrder.findIndex((name) => WRITE_TOOL_NAMES.has(name))
-  const inspectionsBeforeFirstWrite = firstWriteIndex === -1 ? callOrder.length : firstWriteIndex
 
   const toolFailureCodes = {}
   for (const event of events) {
@@ -358,8 +375,9 @@ export function summarizeSession(logPath) {
     requests,
     prompts,
     usage: summarizeUsage(events),
-    ptcDispatches: events.filter((event) => event.type === 'tool/ptc-dispatch').length,
-    toolCalls: events.filter((event) => event.type === 'tool/call').length,
+    toolRounds,
+    ptcDispatches,
+    toolCalls,
     toolCallsByName,
     toolErrors: toolResults.filter((event) => event.data?.error !== undefined).length,
     // Transport failures are the subset of tool errors not caused by the model.
@@ -371,7 +389,7 @@ export function summarizeSession(logPath) {
     firstWriteIndex,
     inspectionsBeforeFirstWrite,
     approvalsAsked: events.filter((event) => event.type === 'approval/asked').length,
-    humanInterventions: toolCallsByName.ask_user_question ?? 0,
+    humanInterventions,
   }
 }
 
@@ -388,6 +406,7 @@ const EMPTY_EVIDENCE = {
     totalTokens: 0,
     uncachedInputTokens: 0,
   },
+  toolRounds: null,
   ptcDispatches: 0,
   toolCalls: 0,
   toolCallsByName: {},

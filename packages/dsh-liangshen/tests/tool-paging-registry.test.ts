@@ -187,10 +187,10 @@ describe('gentle paging under the collapsed ptc wire', () => {
     const text = await h.catalog(agent)
     expect(text).not.toContain('- `mcp__github__create_issue')
     expect(text).toContain('<inactive_namespaces>')
-    expect(text).toContain('Call `tool_activate({ namespace: "github" })`')
-    expect(text).toContain('Call `tool_activate({ namespace: "codegraph" })`')
-    expect(text).toContain('presents these tools through `run_code`')
-    expect(text).toContain('cannot be reached from inside a program either')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "github" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "codegraph" })`')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
+    expect(text).toContain('unreachable from inside a program too until they are activated')
   })
 
   it('operator activates a namespace through the post-call hook, onto the program surface and into the SDK projection', async () => {
@@ -213,8 +213,8 @@ describe('gentle paging under the collapsed ptc wire', () => {
     const text = await h.catalog(agent)
     expect(text).toContain('- namespace `github` (activated):')
     expect(text).toContain('  - `mcp__github__create_issue')
-    expect(text).toContain('Call `tool_activate({ namespace: "codegraph" })`')
-    expect(text).not.toContain('Call `tool_activate({ namespace: "github" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "codegraph" })`')
+    expect(text).not.toContain('Call `await tools.tool_activate({ namespace: "github" })`')
   })
 
   it('operator sees the evicted namespace withheld again once a fourth activation pages it out', async () => {
@@ -235,7 +235,7 @@ describe('gentle paging under the collapsed ptc wire', () => {
     expect(h.tools.get('mcp__docker__ps', agent)).toBeDefined()
 
     const text = await h.catalog(agent)
-    expect(text).toContain('Call `tool_activate({ namespace: "github" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "github" })`')
     expect(text).not.toContain('- `mcp__github__create_issue')
   })
 
@@ -264,7 +264,7 @@ describe('gentle paging under the collapsed ptc wire', () => {
     expect(h.tools.get('mcp__github__create_issue', agent)).toBeUndefined()
     const text = await h.catalog(agent)
     expect(text).toContain('The page covers the whole surface here')
-    expect(text).toContain('presents these tools through `run_code`')
+    expect(text).toContain('`run_code` is the only tool that can be called directly')
   })
 
   it('does not accumulate restrictions across syncs', async () => {
@@ -331,7 +331,7 @@ describe('gentle paging under the collapsed ptc wire', () => {
     const remaining = [...inactiveNamespaces(surface, DEFAULT_PAGED_TOOL_PATTERNS, active).keys()]
     expect(remaining).toContain('github')
     for (const namespace of remaining) {
-      expect(text).toContain(`Call \`tool_activate({ namespace: "${namespace}" })\``)
+      expect(text).toContain(`Call \`await tools.tool_activate({ namespace: "${namespace}" })\``)
     }
   })
 
@@ -415,9 +415,9 @@ describe('plugin tool families under the shipped patterns', () => {
 
     const text = await h.catalog(agent)
     for (const namespace of ['browser', 'squad', 'ssh', 'task_board', 'team', 'ui']) {
-      expect(text).toContain(`Call \`tool_activate({ namespace: "${namespace}" })\``)
+      expect(text).toContain(`Call \`await tools.tool_activate({ namespace: "${namespace}" })\``)
     }
-    expect(text).toContain('- `squad` (2 tools, e.g. `squad_member_add`): Add a squad member. Call `tool_activate({ namespace: "squad" })`')
+    expect(text).toContain('- `squad` (2 tools, e.g. `squad_member_add`): Add a squad member. Call `await tools.tool_activate({ namespace: "squad" })`')
     expect(text).not.toContain('- `task_board_list')
   })
 
@@ -436,8 +436,8 @@ describe('plugin tool families under the shipped patterns', () => {
 
     const text = await h.catalog(agent)
     expect(text).toContain('- namespace `task_board` (activated):')
-    expect(text).not.toContain('Call `tool_activate({ namespace: "task_board" })`')
-    expect(text).toContain('Call `tool_activate({ namespace: "squad" })`')
+    expect(text).not.toContain('Call `await tools.tool_activate({ namespace: "task_board" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "squad" })`')
   })
 
   it('operator sees the oldest plugin family paged out once a fourth is activated', async () => {
@@ -459,7 +459,7 @@ describe('plugin tool families under the shipped patterns', () => {
     expect(h.tools.get('ssh_exec', agent)?.name).toBe('ssh_exec')
 
     const text = await h.catalog(agent)
-    expect(text).toContain('Call `tool_activate({ namespace: "task_board" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "task_board" })`')
     expect(text).not.toContain('- `task_board_list')
   })
 
@@ -483,8 +483,8 @@ describe('plugin tool families under the shipped patterns', () => {
     expect(h.tools.get('squads_create', agent)).toBeUndefined()
 
     const text = await h.catalog(agent)
-    expect(text).toContain('Call `tool_activate({ namespace: "squad" })`')
-    expect(text).not.toContain('Call `tool_activate({ namespace: "task_board" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "squad" })`')
+    expect(text).not.toContain('Call `await tools.tool_activate({ namespace: "task_board" })`')
   })
 
   it('operator gets MCP servers and plugin families paged side by side, each under its own name', async () => {
@@ -501,9 +501,9 @@ describe('plugin tool families under the shipped patterns', () => {
     expect(h.tools.get('task_board_list', agent)).toBeUndefined()
 
     const text = await h.catalog(agent)
-    expect(text).toContain('Call `tool_activate({ namespace: "codegraph" })`')
-    expect(text).toContain('Call `tool_activate({ namespace: "task_board" })`')
-    expect(text).toContain('Call `tool_activate({ namespace: "squad" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "codegraph" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "task_board" })`')
+    expect(text).toContain('Call `await tools.tool_activate({ namespace: "squad" })`')
   })
 
   it('operator keeps every host builtin resident in both presentations', async () => {

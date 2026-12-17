@@ -161,6 +161,15 @@ describe('benchmark report statistics', () => {
     expect(() => buildReport(dir, 'B')).toThrow(/mixes runs from different baselines/)
   })
 
+  it('operator compares elapsed time and tool rounds without guessing missing steps', () => {
+    // Given mixed coverage, when grouping runs, then only fully observed groups report tool rounds.
+    const current = run({ toolRounds: 1, ptcDispatches: 3 })
+    expect(aggregateGroups([current, current]).B).toMatchObject({
+      durationMs: 2000, toolRounds: 2, toolCalls: 4, ptcDispatches: 6,
+    })
+    expect(aggregateGroups([current, run()]).B.toolRounds).toBeNull()
+  })
+
   it('renders the timeouts column and the treatment notes a reader needs', () => {
     const markdown = renderMarkdown({
       generatedAt: '2026-09-13T00:00:00.000Z',
@@ -173,6 +182,7 @@ describe('benchmark report statistics', () => {
     })
     expect(markdown).toContain('# LiangShen V4.1 Flash comparison report')
     expect(markdown).toContain('Timeouts')
+    expect(markdown).toContain('Time (s) | Tool rounds | Wire calls | PTC dispatches')
     expect(markdown).toContain('interval not estimable')
     expect(markdown).toContain('A task timeout counts as a task failure')
     expect(markdown).toContain('rejects a directory whose runs disagree')

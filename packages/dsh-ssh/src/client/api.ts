@@ -20,6 +20,7 @@ import {
   type RemoteDeviceConfig,
   type RemoteDeviceConfigPatch,
   type RemoteDeviceSnapshot,
+  type RemoteProjectFileMatch,
   type RemoteProjectsClientFrame,
   type RemoteProjectsConfig,
   type RemoteProjectsServerFrame,
@@ -749,6 +750,24 @@ export class SshApi {
     )
     const body = await readJson<{ page: RemoteSessionPage }>(response)
     return body.page
+  }
+
+  async listRemoteProjectFiles(params: {
+    alias: string
+    cwd: string
+    query?: string
+    limit?: number
+  }): Promise<RemoteProjectFileMatch[]> {
+    const response = await fetch(
+      SSH_API.projectsFiles + query({
+        alias: params.alias,
+        cwd: params.cwd,
+        q: params.query,
+        limit: params.limit,
+      }),
+    )
+    const body = await readJson<{ files: RemoteProjectFileMatch[] }>(response)
+    return body.files
   }
 
   openRemoteProjectsStream(): RemoteProjectsStreamConnection {

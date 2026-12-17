@@ -10,6 +10,7 @@ import type {
   RemoteDeviceConfig,
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
+  RemoteProjectFileMatch,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
   RemoteSessionPage,
@@ -18,6 +19,7 @@ import type {
 import { RemoteProjectsConfigStore } from './config-store.ts'
 import {
   buildIndexProbeStdin,
+  buildProjectFilesStdin,
   buildRemoteTurnCommand,
   buildSessionReadStdin,
   decodeFramedEnvelope,
@@ -25,6 +27,7 @@ import {
   validateRemotePath,
   validateSessionId,
   type RemoteIndexProbeOutput,
+  type RemoteProjectFilesOutput,
   type RemoteSessionReadOutput,
 } from './remote-scripts.ts'
 import {
@@ -155,6 +158,7 @@ export class RemoteProjectsManager {
   private parsedLruBytes = 0
   private readonly watches = new Map<string, WatchEntry>()
   private readonly activeTurns = new Map<string, ActiveTurnEntry>()
+  private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[] }>()
   private disposed = false
 
   constructor(engine: SshEngine, options: RemoteProjectsManagerOptions = {}) {
@@ -236,6 +240,9 @@ export class RemoteProjectsManager {
         this.parsedLruBytes -= entry.approxBytes
         this.parsedLru.delete(key)
       }
+    }
+    for (const key of [...this.projectFilesCache.keys()]) {
+      if (key.startsWith(`${alias}\0`)) this.projectFilesCache.delete(key)
     }
     for (const [key, watch] of this.watches) {
       if (watch.alias === alias) {
@@ -441,6 +448,8 @@ export class RemoteProjectsManager {
         dshHome: payload.dshHome,
         dshAvailable: Boolean(payload.dshAvailable),
         dshPath: payload.dshPath,
+        ...(payload.models !== undefined ? { models: payload.models } : {}),
+        ...(payload.defaultModel !== undefined ? { defaultModel: payload.defaultModel } : {}),
         fingerprint: payload.fingerprint,
         fetchedAt,
         latencyMs,
@@ -721,6 +730,9 @@ export class RemoteProjectsManager {
       running: Boolean(payload.running),
       model: payload.model,
       provider: payload.provider,
+      ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
+      ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
+      ...(payload.stats !== undefined ? { stats: payload.stats } : {}),
       transport: {
         mode: 'remote-projected',
         compressed: decoded.compressed,
@@ -728,6 +740,53 @@ export class RemoteProjectsManager {
         durationMs,
       },
     }
+  }
+
+  /** Fast bounded remote project file search for @ mention autocomplete in the composer. */
+  async listProjectFiles(options: {
+    alias: string
+    cwd: string
+    query?: string
+    limit?: number
+  }): Promise<RemoteProjectFileMatch[]> {
+    const alias = options.alias.trim()
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cwd = validateRemotePath(options.cwd, 'cwd')
+    const query = (options.query ?? '').trim()
+    const limit = Math.max(1, Math.min(80, options.limit ?? 40))
+
+    const cacheKey = `${alias}\0${cwd}`
+    const cached = this.projectFilesCache.get(cacheKey)
+    if (cached !== undefined && this.now() - cached.fetchedAt < 15_000) {
+      if (query === '') return cached.files.slice(0, limit)
+      const q = query.toLowerCase()
+      return cached.files.filter(f => f.path.toLowerCase().includes(q)).slice(0, limit)
+    }
+
+    const stdin = buildProjectFilesStdin({ cwd, query: '', limit: 80 })
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: 8_000,
+      maxStdoutBytes: 512 * 1024,
+      attempts: 1,
+    })
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? (execResult.stderr.trim() || 'remote project file listing failed'))
+    }
+    const decoded = decodeFramedEnvelope<RemoteProjectFilesOutput>(execResult.stdout)
+    if (!decoded.payload.ok) {
+      throw new Error(decoded.payload.error ?? 'remote project file listing failed')
+    }
+    const files = decoded.payload.files ?? []
+    this.projectFilesCache.set(cacheKey, { fetchedAt: this.now(), files })
+    if (this.projectFilesCache.size > 32) {
+      const oldestKey = this.projectFilesCache.keys().next().value
+      if (oldestKey !== undefined) this.projectFilesCache.delete(oldestKey)
+    }
+    if (query === '') return files.slice(0, limit)
+    const q = query.toLowerCase()
+    return files.filter(f => f.path.toLowerCase().includes(q)).slice(0, limit)
   }
 
   /**
@@ -866,6 +925,11 @@ export class RemoteProjectsManager {
             fileVersion: page.fileVersion,
             running: page.running,
             title: page.title,
+            ...(page.model !== undefined ? { model: page.model } : {}),
+            ...(page.provider !== undefined ? { provider: page.provider } : {}),
+            ...(page.reasoningEffort !== undefined ? { reasoningEffort: page.reasoningEffort } : {}),
+            ...(page.permissionMode !== undefined ? { permissionMode: page.permissionMode } : {}),
+            ...(page.stats !== undefined ? { stats: page.stats } : {}),
             transport: page.transport,
           })
         }
@@ -899,6 +963,9 @@ export class RemoteProjectsManager {
       sessionId?: string
       prompt: string
       permissionMode?: string
+      provider?: string
+      model?: string
+      reasoningEffort?: string
     },
     send: (frame: RemoteProjectsServerFrame) => void,
   ): Promise<void> {
@@ -939,6 +1006,9 @@ export class RemoteProjectsManager {
         dshBin: cfg.dshBin,
         dshHome: cfg.dshHome,
         permissionMode: params.permissionMode,
+        provider: params.provider,
+        model: params.model,
+        reasoningEffort: params.reasoningEffort,
       })
     } catch (error) {
       send({

@@ -550,4 +550,86 @@ it('operator watching an untitled active session receives tool-result backfills 
     manager2.dispose()
     manager.dispose()
   })
+
+  it('operator syncing a remote device discovers non-secret model catalog and lists bounded project files for @ autocomplete', async () => {
+    // Given a remote DSH home with cordis.patch.yml containing models + secrets, and a project tree with ignored dirs
+    const remoteDsh = makeTempDir('dsh-rp-models-remote-')
+    const localState = makeTempDir('dsh-rp-models-local-')
+    const projectDir = makeTempDir('dsh-rp-files-proj-')
+    seedFakeRemoteDshHome(remoteDsh)
+    const webProfileDir = join(remoteDsh, 'profiles', 'web')
+    mkdirSync(webProfileDir, { recursive: true })
+    writeFileSync(
+      join(webProfileDir, 'cordis.patch.yml'),
+      [
+        '- id: agent-default-model',
+        '  config:',
+        '    provider: deepseek-account',
+        '    model: deepseek-flash',
+        '    reasoningEffort: max',
+        '- id: llm-custom',
+        '  config:',
+        '    providers:',
+        '      deepseek-account:',
+        '        displayName: DeepSeek Account',
+        '        apiKey: sk-super-secret-value-do-not-leak',
+        '        token: ghp_secret_token_never_expose',
+        '        models:',
+        '          - id: deepseek-flash',
+        '            name: DeepSeek Flash',
+        '            contextWindow: 131072',
+        '            reasoningEfforts:',
+        '              - low',
+        '              - medium',
+        '              - high',
+        '              - max',
+        '          - id: deepseek-pro',
+        '            name: DeepSeek Pro',
+        '            contextWindow: 262144',
+      ].join('\n') + '\n',
+      'utf8',
+    )
+    mkdirSync(join(projectDir, 'src', 'utils'), { recursive: true })
+    mkdirSync(join(projectDir, 'node_modules', 'pkg'), { recursive: true })
+    mkdirSync(join(projectDir, '.git'), { recursive: true })
+    writeFileSync(join(projectDir, 'src', 'app.ts'), 'export const app = 1\n', 'utf8')
+    writeFileSync(join(projectDir, 'src', 'utils', 'format.ts'), 'export const fmt = 1\n', 'utf8')
+    writeFileSync(join(projectDir, 'README.md'), '# Demo\n', 'utf8')
+    writeFileSync(join(projectDir, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n', 'utf8')
+    writeFileSync(join(projectDir, '.git', 'config'), '[core]\n', 'utf8')
+
+    const hosts = [hostSummary('lab-models')]
+    let execCalls = 0
+    const engine = new FakeSshEngine(hosts, async (_alias, _cmd, opts) => {
+      execCalls += 1
+      return runLocalNodeScript(opts?.stdin ?? '')
+    })
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab-models', enabled: true, dshHome: remoteDsh })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+
+    // When syncing the device and searching project files twice for the same query
+    const snap = await manager.syncDevice('lab-models', { force: true })
+    const callsAfterSync = execCalls
+    const files1 = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: 'app', limit: 20 })
+    const files2 = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: 'app', limit: 20 })
+    const allFiles = await manager.listProjectFiles({ alias: 'lab-models', cwd: projectDir, query: '', limit: 20 })
+
+    // Then non-secret model catalog & defaultModel are discovered, secrets never appear, and ignored dirs stay hidden
+    expect(snap.defaultModel).toEqual({
+      provider: 'deepseek-account',
+      model: 'deepseek-flash',
+      reasoningEffort: 'max',
+    })
+    expect(snap.models?.some(m => m.id === 'deepseek-flash' && m.contextWindow === 131072 && m.reasoningEfforts?.includes('max'))).toBe(true)
+    expect(snap.models?.some(m => m.id === 'deepseek-pro' && m.contextWindow === 262144)).toBe(true)
+    const serialized = JSON.stringify(snap)
+    expect(serialized).not.toContain('sk-super-secret-value-do-not-leak')
+    expect(serialized).not.toContain('ghp_secret_token_never_expose')
+    expect(files1.some(f => f.path === 'src/app.ts' && f.kind === 'file')).toBe(true)
+    expect(files2).toEqual(files1)
+    expect(execCalls).toBe(callsAfterSync + 1)
+    expect(allFiles.some(f => f.path.includes('node_modules') || f.path.includes('.git'))).toBe(false)
+    manager.dispose()
+  })
 })

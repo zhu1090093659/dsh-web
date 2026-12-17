@@ -175,6 +175,31 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
         }
       },
     },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsFiles,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const cwd = queryParam(url, 'cwd')
+        if (alias === undefined || cwd === undefined) {
+          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
+          return
+        }
+        try {
+          const files = await manager.listProjectFiles({
+            alias,
+            cwd,
+            query: queryParam(url, 'q'),
+            limit: queryInt(url, 'limit'),
+          })
+          writeJson(res, 200, { files })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
   ]
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
@@ -284,6 +309,9 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             const prompt = typeof rawFrame.prompt === 'string' ? rawFrame.prompt.trim() : ''
             const sessionId = rawFrame.sessionId
             const permissionMode = rawFrame.permissionMode
+            const provider = rawFrame.provider
+            const model = rawFrame.model
+            const reasoningEffort = rawFrame.reasoningEffort
             if (
               requestId === ''
               || alias === ''
@@ -291,6 +319,9 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               || prompt === ''
               || (sessionId !== undefined && typeof sessionId !== 'string')
               || (permissionMode !== undefined && typeof permissionMode !== 'string')
+              || (provider !== undefined && typeof provider !== 'string')
+              || (model !== undefined && typeof model !== 'string')
+              || (reasoningEffort !== undefined && typeof reasoningEffort !== 'string')
             ) {
               safeSend(ws, {
                 type: 'error',
@@ -308,6 +339,9 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
                 sessionId,
                 prompt,
                 permissionMode,
+                provider,
+                model,
+                reasoningEffort,
               },
               send,
             ).catch((error) => {

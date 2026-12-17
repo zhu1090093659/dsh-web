@@ -83,6 +83,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
   let manager: RemoteProjectsManager
   let closeProjectsStream: () => void = () => undefined
   const sessionId = 'session-ws-01'
+  const headlessCommands: string[] = []
 
   const fakeHosts: SshHostSummary[] = [{
     alias: 'devbox',
@@ -127,6 +128,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
       dropAlias: () => undefined,
       execStream: async (_alias: string, cmd: string, opts?: StreamExecOptions): Promise<StreamExecResult> => {
         if (cmd.includes('headless')) {
+          headlessCommands.push(cmd)
           const out = [
             JSON.stringify({ type: 'session', sessionId }),
             JSON.stringify({ type: 'text_delta', text: 'live reply' }),
@@ -269,7 +271,64 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(received.some(f => f.type === 'turn_done' && f.ok && f.finalText === 'live reply')).toBe(true)
   })
 
-it('operator sending malformed WS frames receives structured error, PATCH host invalidates cached snapshot, and route teardown closes open WS clients', async () => {
+  it('operator querying /projects/files and sending a WS turn with model override gets file matches and forwards --patch', async () => {
+    // Given a temp project folder and an open WebSocket connection to /projects/stream
+    const projDir = join(rootDir, 'files-proj')
+    mkdirSync(join(projDir, 'src'), { recursive: true })
+    writeFileSync(join(projDir, 'src', 'index.ts'), 'export const ok = true\n', 'utf8')
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
+    const received: RemoteProjectsServerFrame[] = []
+    let notifyFrame: (() => void) | undefined
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      while (!predicate()) {
+        await new Promise<void>(resolve => { notifyFrame = resolve })
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve())
+      ws.once('error', reject)
+    })
+    ws.on('message', (raw) => {
+      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+      const fn = notifyFrame
+      notifyFrame = undefined
+      fn?.()
+    })
+
+    // When fetching /projects/files and sending a WS turn specifying provider, model, and reasoningEffort
+    const filesRes = await httpJson(
+      port,
+      'GET',
+      `${SSH_API.projectsFiles}?alias=devbox&cwd=${encodeURIComponent(projDir)}&q=index`,
+    )
+    ws.send(JSON.stringify({
+      type: 'send',
+      requestId: 'req-model-override-1',
+      alias: 'devbox',
+      cwd: projDir,
+      sessionId,
+      prompt: 'review index',
+      permissionMode: 'workspace-write',
+      provider: 'anthropic',
+      model: 'claude-4',
+      reasoningEffort: 'high',
+    }))
+    await waitFor(() => received.some(f => f.type === 'turn_done' && f.requestId === 'req-model-override-1'))
+    ws.close()
+
+    // Then /projects/files returns src/index.ts and the executed headless command carries --patch with model override
+    expect(filesRes.status).toBe(200)
+    const files = filesRes.body.files as Array<{ path: string; kind: string }>
+    expect(files.some(f => f.path === 'src/index.ts' && f.kind === 'file')).toBe(true)
+    const lastCmd = headlessCommands[headlessCommands.length - 1] ?? ''
+    expect(lastCmd).toContain('--patch')
+    expect(lastCmd).toContain("'--permission-mode' 'workspace-write'")
+    expect(lastCmd).toContain('claude-4')
+    expect(lastCmd).toContain('anthropic')
+    expect(lastCmd).toContain('high')
+  })
+
+  it('operator sending malformed WS frames receives structured error, PATCH host invalidates cached snapshot, and route teardown closes open WS clients', async () => {
     // Given an open WebSocket client and a previously synced cached snapshot for devbox
     const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
     const received: RemoteProjectsServerFrame[] = []

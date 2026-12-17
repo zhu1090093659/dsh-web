@@ -7,6 +7,7 @@ import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 import type {
   RemoteSessionItem,
   RemoteSessionPage,
+  RemoteSessionStats,
   RemoteSessionTokenUsage,
   RemoteSessionToolCall,
   RemoteSessionTransportMeta,
@@ -23,12 +24,17 @@ export interface ParseSessionOptions {
   maxTextChars?: number
 }
 
+export type RemotePermissionPreset = 'workspace-write' | 'danger-full-access' | 'read-only'
+
 export interface ParsedSessionLog {
   sessionId?: string
   cwd?: string
   title?: string
   model?: string
   provider?: string
+  reasoningEffort?: string
+  permissionMode?: RemotePermissionPreset
+  stats?: RemoteSessionStats
   running: boolean
   items: RemoteSessionItem[]
   latestEventSeq: number | null
@@ -172,8 +178,21 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
   let title: string | undefined
   let model: string | undefined
   let provider: string | undefined
+  let reasoningEffort: string | undefined
+  let permissionMode: RemotePermissionPreset | undefined
   let openTurn = false
   let latestEventSeq: number | null = null
+  let turns = 0
+  let steps = 0
+  let uncachedInputTokens = 0
+  let outputTokens = 0
+  let cacheReadTokens = 0
+  let cacheWriteTokens = 0
+  let lastContextTokens: number | undefined
+  let currentTurnStartTime: number | undefined
+  let currentTurnOutputTokens = 0
+  let lastDurationMs: number | undefined
+  let lastOutputTokens: number | undefined
 
   const items: RemoteSessionItem[] = []
   const toolIndex = new Map<string, RemoteSessionToolCall>()
@@ -230,16 +249,37 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     if (type === 'model/selection') {
       model = readString(data.model) ?? model
       provider = readString(data.provider) ?? provider
+      reasoningEffort = readString(data.reasoningEffort) ?? reasoningEffort
+      continue
+    }
+
+    if (type === 'permission/preset' || type === 'sandbox/mode') {
+      const preset = readString(data.preset) ?? readString(data.mode) ?? readString(data.value)
+      if (preset === 'workspace-write' || preset === 'danger-full-access' || preset === 'read-only') {
+        permissionMode = preset
+      }
       continue
     }
 
     if (type === 'turn/start') {
       openTurn = true
+      turns += 1
+      currentTurnStartTime = time > 0 ? time : undefined
+      currentTurnOutputTokens = 0
+      continue
+    }
+
+    if (type === 'step/start') {
+      steps += 1
       continue
     }
 
     if (type === 'turn/end') {
       openTurn = false
+      if (currentTurnStartTime !== undefined && time >= currentTurnStartTime) {
+        lastDurationMs = Math.max(1, time - currentTurnStartTime)
+        if (currentTurnOutputTokens > 0) lastOutputTokens = currentTurnOutputTokens
+      }
       continue
     }
 
@@ -279,6 +319,22 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
 
       const turn = readNumber(data.turn)
       const usage = extractUsage(data.usage)
+      const rawUsage = typeof data.usage === 'object' && data.usage !== null
+        ? data.usage as Record<string, unknown>
+        : undefined
+      if (rawUsage !== undefined) {
+        const uIn = readNumber(rawUsage.uncachedInputTokens) ?? readNumber(rawUsage.inputTokens) ?? 0
+        const uOut = readNumber(rawUsage.outputTokens) ?? 0
+        const uCacheRead = readNumber(rawUsage.cacheReadTokens) ?? readNumber(rawUsage.cachedInputTokens) ?? 0
+        const uCacheWrite = readNumber(rawUsage.cacheWriteTokens) ?? 0
+        uncachedInputTokens += uIn
+        outputTokens += uOut
+        cacheReadTokens += uCacheRead
+        cacheWriteTokens += uCacheWrite
+        currentTurnOutputTokens += uOut
+        const ctxCandidate = readNumber(rawUsage.inputTokens) ?? (uIn + uCacheRead + uCacheWrite)
+        if (ctxCandidate > 0) lastContextTokens = ctxCandidate
+      }
       const msgModel = readString(msg.model) ?? model
       const msgProvider = readString(msg.provider) ?? provider
 
@@ -389,12 +445,33 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     }
   }
 
+  const effectiveTurns = turns > 0 ? turns : items.filter(i => i.kind === 'user').length
+  const effectiveSteps = steps > 0 ? steps : items.filter(i => i.kind === 'assistant').length
+  const stats: RemoteSessionStats | undefined = (
+    effectiveTurns > 0 || effectiveSteps > 0 || uncachedInputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0
+  )
+    ? {
+        turns: effectiveTurns,
+        steps: effectiveSteps,
+        uncachedInputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        ...(lastContextTokens !== undefined ? { contextTokens: lastContextTokens } : {}),
+        ...(lastDurationMs !== undefined ? { lastDurationMs } : {}),
+        ...(lastOutputTokens !== undefined ? { lastOutputTokens } : {}),
+      }
+    : undefined
+
   return {
     sessionId,
     cwd,
     title,
     model,
     provider,
+    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(stats !== undefined ? { stats } : {}),
     running: openTurn,
     items,
     latestEventSeq,
@@ -434,6 +511,9 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
       running: parsed.running,
       model: parsed.model,
       provider: parsed.provider,
+      ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
+      ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
+      ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
       transport: options.transport,
     }
   }
@@ -474,6 +554,9 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
     running: parsed.running,
     model: parsed.model,
     provider: parsed.provider,
+    ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
+    ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
+    ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
     transport: options.transport,
   }
 }

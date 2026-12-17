@@ -6,7 +6,16 @@
  */
 
 import { gunzipSync } from 'node:zlib'
-import type { RemotePinnedProject, RemoteProjectSummary, RemoteSessionPage, RemoteSessionSummary } from '../protocol.ts'
+import type {
+  RemoteModelOption,
+  RemoteModelSelection,
+  RemotePinnedProject,
+  RemoteProjectFileMatch,
+  RemoteProjectSummary,
+  RemoteSessionPage,
+  RemoteSessionStats,
+  RemoteSessionSummary,
+} from '../protocol.ts'
 
 export const ENVELOPE_PREFIX = 'DSH_SSH_RP_V1:'
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -18,6 +27,25 @@ function hasControlChar(value: string): boolean {
   return false
 }
 const ALLOWED_PERMISSION_MODES = new Set(['read-only', 'workspace-write', 'danger-full-access'])
+const MODEL_TOKEN_RE = /^[A-Za-z0-9._:/@-]{1,160}$/
+const EFFORT_TOKEN_RE = /^[a-z0-9_-]{1,32}$/
+
+export function validateModelToken(value: string, label: string): string {
+  const trimmed = value.trim()
+  if (!MODEL_TOKEN_RE.test(trimmed)) {
+    throw new Error(`invalid ${label}`)
+  }
+  return trimmed
+}
+
+export function validateReasoningEffort(value?: string): string | undefined {
+  if (value === undefined || value.trim() === '') return undefined
+  const trimmed = value.trim()
+  if (!EFFORT_TOKEN_RE.test(trimmed)) {
+    throw new Error(`invalid reasoningEffort: ${value}`)
+  }
+  return trimmed
+}
 
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`
@@ -111,6 +139,8 @@ export interface RemoteIndexProbeOutput {
   dshHome?: string
   dshAvailable?: boolean
   dshPath?: string
+  models?: RemoteModelOption[]
+  defaultModel?: RemoteModelSelection
   projects?: RemoteProjectSummary[]
   ungroupedSessions?: RemoteSessionSummary[]
   error?: string
@@ -243,6 +273,19 @@ try {
           fpParts.push('sf:' + sd + ':' + picked.mtimeMs + ':' + picked.size);
         }
       }
+    } catch {}
+  }
+
+  const modelConfigPaths = [
+    path.join(dshHome, 'settings.yaml'),
+    path.join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'),
+    path.join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml'),
+    path.join(dshHome, 'profiles', 'web', 'cordis.patch.yml'),
+  ];
+  for (const cfgPath of modelConfigPaths) {
+    try {
+      const st = fs.statSync(cfgPath);
+      fpParts.push('mc:' + path.basename(path.dirname(cfgPath)) + '/' + path.basename(cfgPath) + ':' + Math.trunc(st.mtimeMs) + ':' + st.size);
     } catch {}
   }
 
@@ -429,6 +472,209 @@ try {
     proj.sessions = sortSessions(proj.sessions);
   }
 
+  function unquoteYaml(raw) {
+    const t = String(raw || '').replace(/\s+#.*$/, '').trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      return t.slice(1, -1);
+    }
+    return t;
+  }
+
+  function scanModelCatalog(homeDir, sessionsMap) {
+    const modelMap = new Map();
+    let defaultModel = null;
+    const addModel = (entry) => {
+      if (!entry || !entry.provider || !entry.id) return;
+      const key = entry.provider + '\0' + entry.id;
+      const prev = modelMap.get(key);
+      if (!prev) {
+        modelMap.set(key, {
+          provider: entry.provider,
+          ...(entry.providerName ? { providerName: entry.providerName } : {}),
+          id: entry.id,
+          name: entry.name || entry.id,
+          ...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
+          ...(entry.reasoningEfforts && entry.reasoningEfforts.length > 0 ? { reasoningEfforts: entry.reasoningEfforts } : {}),
+        });
+      } else {
+        if (!prev.providerName && entry.providerName) prev.providerName = entry.providerName;
+        if (prev.name === prev.id && entry.name) prev.name = entry.name;
+        if (!prev.contextWindow && entry.contextWindow) prev.contextWindow = entry.contextWindow;
+        if ((!prev.reasoningEfforts || prev.reasoningEfforts.length === 0) && entry.reasoningEfforts && entry.reasoningEfforts.length > 0) {
+          prev.reasoningEfforts = entry.reasoningEfforts;
+        }
+      }
+    };
+
+    const parseSafeYamlFile = (filePath) => {
+      let text;
+      try { text = fs.readFileSync(filePath, 'utf8'); } catch { return; }
+      const lines = text.split('\n');
+      let inDefaultBlock = false;
+      let defaultIndent = -1;
+      const foundDefault = {};
+      let currentProvider = '';
+      let currentProviderIndent = -1;
+      let currentProviderDisplay = '';
+      let inModels = false;
+      let modelsIndent = -1;
+      let curModel = null;
+      let inEfforts = false;
+      let effortsIndent = -1;
+
+      const flushModel = () => {
+        if (curModel && curModel.id && currentProvider) {
+          addModel({
+            provider: currentProvider,
+            providerName: currentProviderDisplay || undefined,
+            id: curModel.id,
+            name: curModel.name || curModel.id,
+            contextWindow: curModel.contextWindow,
+            reasoningEfforts: curModel.efforts,
+          });
+        }
+        curModel = null;
+        inEfforts = false;
+      };
+
+      for (const rawLine of lines) {
+        if (/^\s*$/.test(rawLine) || /^\s*#/.test(rawLine)) continue;
+        const indent = rawLine.length - rawLine.trimStart().length;
+        const trimmed = rawLine.trim();
+
+        // Skip sensitive lines completely so credentials are never parsed or retained.
+        if (/^(?:apiKey|token|secret|password|authorization|headers)\s*:/i.test(trimmed)) continue;
+
+        if (trimmed.startsWith('- id: agent-default-model') || trimmed === 'agent-default-model:') {
+          flushModel();
+          inDefaultBlock = true;
+          defaultIndent = indent;
+          continue;
+        }
+        if (inDefaultBlock) {
+          if (indent <= defaultIndent && (trimmed.startsWith('- ') || /^[A-Za-z0-9_-]+\s*:/.test(trimmed))) {
+            inDefaultBlock = false;
+          } else {
+            const mProv = trimmed.match(/^provider\s*:\s*(.+)$/);
+            const mMod = trimmed.match(/^model\s*:\s*(.+)$/);
+            const mEff = trimmed.match(/^reasoningEffort\s*:\s*(.+)$/);
+            if (mProv) foundDefault.provider = unquoteYaml(mProv[1]);
+            if (mMod) foundDefault.model = unquoteYaml(mMod[1]);
+            if (mEff) foundDefault.reasoningEffort = unquoteYaml(mEff[1]);
+            continue;
+          }
+        }
+
+        if (trimmed.startsWith('- id: llm-deepseek')) {
+          flushModel();
+          currentProvider = 'deepseek-account';
+          currentProviderDisplay = 'DeepSeek';
+          currentProviderIndent = indent;
+          inModels = false;
+          continue;
+        }
+        if (trimmed === 'providers:') {
+          flushModel();
+          currentProvider = '';
+          currentProviderDisplay = '';
+          currentProviderIndent = indent;
+          inModels = false;
+          continue;
+        }
+        if (currentProviderIndent >= 0 && indent <= currentProviderIndent && trimmed.startsWith('- ')) {
+          flushModel();
+          currentProvider = '';
+          currentProviderDisplay = '';
+          currentProviderIndent = -1;
+          inModels = false;
+        }
+        if (currentProviderIndent >= 0 && indent === currentProviderIndent + 2 && /^[A-Za-z0-9._-]+\s*:$/.test(trimmed) && !['config:', 'models:', 'providers:', 'reasoningEfforts:'].includes(trimmed)) {
+          flushModel();
+          currentProvider = trimmed.slice(0, -1);
+          currentProviderDisplay = '';
+          inModels = false;
+          continue;
+        }
+        if (currentProvider && trimmed.startsWith('displayName:')) {
+          currentProviderDisplay = unquoteYaml(trimmed.slice('displayName:'.length));
+          continue;
+        }
+        if (currentProvider && trimmed === 'models:') {
+          flushModel();
+          inModels = true;
+          modelsIndent = indent;
+          continue;
+        }
+        if (inModels) {
+          if (indent <= modelsIndent) {
+            flushModel();
+            inModels = false;
+            continue;
+          }
+          if (inEfforts && indent <= effortsIndent) {
+            inEfforts = false;
+          }
+          if (inEfforts && curModel) {
+            const em = trimmed.match(/^(?:-\s+)?([a-z0-9_-]+)(?:\s*:|$)/i);
+            if (em && !curModel.efforts.includes(em[1])) curModel.efforts.push(em[1]);
+            continue;
+          }
+          if (trimmed.startsWith('- id:')) {
+            flushModel();
+            curModel = { id: unquoteYaml(trimmed.slice('- id:'.length)), name: '', efforts: [] };
+            continue;
+          }
+          if (curModel) {
+            if (trimmed.startsWith('name:')) {
+              curModel.name = unquoteYaml(trimmed.slice('name:'.length));
+            } else if (trimmed.startsWith('contextWindow:')) {
+              const n = Number(unquoteYaml(trimmed.slice('contextWindow:'.length)));
+              if (Number.isFinite(n) && n > 0) curModel.contextWindow = n;
+            } else if (trimmed === 'reasoningEfforts:') {
+              inEfforts = true;
+              effortsIndent = indent;
+            } else if (trimmed.startsWith('reasoningEfforts:')) {
+              const arrMatch = trimmed.match(/\[([^\]]+)\]/);
+              if (arrMatch) {
+                for (const part of arrMatch[1].split(',')) {
+                  const v = unquoteYaml(part);
+                  if (v && !curModel.efforts.includes(v)) curModel.efforts.push(v);
+                }
+              }
+            }
+          }
+        }
+      }
+      flushModel();
+      if (!defaultModel && foundDefault.provider && foundDefault.model) {
+        defaultModel = {
+          provider: foundDefault.provider,
+          model: foundDefault.model,
+          ...(foundDefault.reasoningEffort ? { reasoningEffort: foundDefault.reasoningEffort } : {}),
+        };
+      }
+    };
+
+    const probeOrder = [
+      path.join(homeDir, 'profiles', 'headless', 'cordis.patch.yml'),
+      path.join(homeDir, 'profiles', 'desktop', 'cordis.patch.yml'),
+      path.join(homeDir, 'profiles', 'web', 'cordis.patch.yml'),
+      path.join(homeDir, 'settings.yaml'),
+    ];
+    for (const f of probeOrder) parseSafeYamlFile(f);
+    if (defaultModel) {
+      addModel({ provider: defaultModel.provider, id: defaultModel.model, name: defaultModel.model });
+    }
+    for (const s of sessionsMap.values()) {
+      if (s.provider && s.model) {
+        addModel({ provider: s.provider, id: s.model, name: s.model });
+      }
+    }
+    return { models: Array.from(modelMap.values()), defaultModel };
+  }
+
+  const catalog = scanModelCatalog(dshHome, sessionMap);
+
   emit({
     ok: true,
     unchanged: false,
@@ -438,6 +684,8 @@ try {
     dshHome,
     dshAvailable: Boolean(dshPath),
     ...(dshPath ? { dshPath } : {}),
+    ...(catalog.models.length > 0 ? { models: catalog.models } : {}),
+    ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
     projects,
     ungroupedSessions: sortSessions(ungroupedSessions),
   });
@@ -473,6 +721,9 @@ export interface RemoteSessionReadOutput {
   title?: string
   model?: string
   provider?: string
+  reasoningEffort?: string
+  permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+  stats?: RemoteSessionStats
   running?: boolean
   items?: RemoteSessionPage['items']
   earliestSeq?: number | null
@@ -599,7 +850,9 @@ function extractParts(content) {
 }
 
 function projectJsonl(text, maxToolChars, maxTextChars) {
-  let cwd, title, model, provider, openTurn = false, latestEventSeq = null;
+  let cwd, title, model, provider, reasoningEffort, permissionMode, openTurn = false, latestEventSeq = null;
+  let turns = 0, steps = 0, uncachedInputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0;
+  let lastContextTokens, currentTurnStart, currentTurnOutput = 0, lastDurationMs, lastOutputTokens;
   const items = [];
   const toolIndex = new Map();
   const toolOwner = new Map();
@@ -633,10 +886,23 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
     } else if (type === 'model/selection') {
       if (typeof data.model === 'string') model = data.model;
       if (typeof data.provider === 'string') provider = data.provider;
+      if (typeof data.reasoningEffort === 'string') reasoningEffort = data.reasoningEffort;
+    } else if (type === 'permission/preset' || type === 'sandbox/mode') {
+      const p = typeof data.preset === 'string' ? data.preset : (typeof data.mode === 'string' ? data.mode : data.value);
+      if (p === 'workspace-write' || p === 'danger-full-access' || p === 'read-only') permissionMode = p;
     } else if (type === 'turn/start') {
       openTurn = true;
+      turns += 1;
+      currentTurnStart = time > 0 ? time : undefined;
+      currentTurnOutput = 0;
+    } else if (type === 'step/start') {
+      steps += 1;
     } else if (type === 'turn/end') {
       openTurn = false;
+      if (currentTurnStart !== undefined && time >= currentTurnStart) {
+        lastDurationMs = Math.max(1, time - currentTurnStart);
+        if (currentTurnOutput > 0) lastOutputTokens = currentTurnOutput;
+      }
     } else if (type === 'user/message') {
       const ex = extractParts(data.content !== undefined ? data.content : (data.message && data.message.content));
       const b = truncateText(ex.text, maxTextChars);
@@ -655,6 +921,19 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       });
       if (!bt.text && !br && bTools.length === 0) continue;
       const u = data.usage && typeof data.usage === 'object' ? data.usage : null;
+      if (u) {
+        const uIn = typeof u.uncachedInputTokens === 'number' ? u.uncachedInputTokens : (typeof u.inputTokens === 'number' ? u.inputTokens : 0);
+        const uOut = typeof u.outputTokens === 'number' ? u.outputTokens : 0;
+        const uCr = typeof u.cacheReadTokens === 'number' ? u.cacheReadTokens : (typeof u.cachedInputTokens === 'number' ? u.cachedInputTokens : 0);
+        const uCw = typeof u.cacheWriteTokens === 'number' ? u.cacheWriteTokens : 0;
+        uncachedInputTokens += uIn;
+        outputTokens += uOut;
+        cacheReadTokens += uCr;
+        cacheWriteTokens += uCw;
+        currentTurnOutput += uOut;
+        const ctxCandidate = typeof u.inputTokens === 'number' ? u.inputTokens : (uIn + uCr + uCw);
+        if (ctxCandidate > 0) lastContextTokens = ctxCandidate;
+      }
       const usage = u && (typeof u.inputTokens === 'number' || typeof u.outputTokens === 'number') ? {
         ...(typeof u.inputTokens === 'number' ? { inputTokens: u.inputTokens } : {}),
         ...(typeof u.outputTokens === 'number' ? { outputTokens: u.outputTokens } : {}),
@@ -725,7 +1004,54 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       }
     }
   }
-  return { cwd, title, model, provider, running: openTurn, items, latestEventSeq };
+  const effectiveTurns = turns > 0 ? turns : items.filter(x => x.kind === 'user').length;
+  const effectiveSteps = steps > 0 ? steps : items.filter(x => x.kind === 'assistant').length;
+  const stats = (effectiveTurns > 0 || effectiveSteps > 0 || uncachedInputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0) ? {
+    turns: effectiveTurns,
+    steps: effectiveSteps,
+    uncachedInputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    ...(lastContextTokens !== undefined ? { contextTokens: lastContextTokens } : {}),
+    ...(lastDurationMs !== undefined ? { lastDurationMs } : {}),
+    ...(lastOutputTokens !== undefined ? { lastOutputTokens } : {}),
+  } : undefined;
+  return { cwd, title, model, provider, reasoningEffort, permissionMode, stats, running: openTurn, items, latestEventSeq };
+}
+
+function readProjCacheMeta(dshHome, sessionId) {
+  try {
+    const p = path.join(dshHome, 'storages', 'session_projcache', 'sessions', sessionId + '.json');
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const rows = raw && raw.record && raw.record.rows ? raw.record.rows : null;
+    if (!rows) return null;
+    const out = {};
+    if (rows.permissions && rows.permissions.val && typeof rows.permissions.val.preset === 'string') {
+      out.permissionMode = rows.permissions.val.preset;
+    } else if (rows.sandboxMode && typeof rows.sandboxMode.val === 'string') {
+      out.permissionMode = rows.sandboxMode.val;
+    }
+    const ms = rows.modelSelection && rows.modelSelection.val ? (rows.modelSelection.val.pending || rows.modelSelection.val.lastUsed) : null;
+    if (ms && typeof ms === 'object') {
+      if (typeof ms.provider === 'string') out.provider = ms.provider;
+      if (typeof ms.model === 'string') out.model = ms.model;
+      if (typeof ms.reasoningEffort === 'string') out.reasoningEffort = ms.reasoningEffort;
+    }
+    if (rows.contextPressure && rows.contextPressure.val) {
+      if (typeof rows.contextPressure.val.surfaceTokens === 'number') out.contextTokens = rows.contextPressure.val.surfaceTokens;
+      if (typeof rows.contextPressure.val.contextWindow === 'number') out.contextWindow = rows.contextPressure.val.contextWindow;
+    }
+    if (rows.tokenUsage && rows.tokenUsage.val && rows.tokenUsage.val.totals) {
+      out.tokenTotals = rows.tokenUsage.val.totals;
+    }
+    if (rows.turnBoundary && rows.turnBoundary.val && typeof rows.turnBoundary.val.lastTurn === 'number') {
+      out.turns = rows.turnBoundary.val.lastTurn;
+    }
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 try {
@@ -794,6 +1120,33 @@ try {
     }
   }
 
+  const pcMeta = readProjCacheMeta(dshHome, input.sessionId);
+  const validPerm = (v) => (v === 'workspace-write' || v === 'danger-full-access' || v === 'read-only') ? v : undefined;
+  const finalPermissionMode = validPerm(parsed.permissionMode) || validPerm(pcMeta && pcMeta.permissionMode);
+  const finalModel = parsed.model || (pcMeta && pcMeta.model);
+  const finalProvider = parsed.provider || (pcMeta && pcMeta.provider);
+  const finalEffort = parsed.reasoningEffort || (pcMeta && pcMeta.reasoningEffort);
+  let finalStats = parsed.stats ? { ...parsed.stats } : undefined;
+  if (pcMeta) {
+    if (!finalStats) {
+      finalStats = { turns: pcMeta.turns || 0, steps: 0, uncachedInputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    }
+    if (pcMeta.turns && pcMeta.turns > finalStats.turns) finalStats.turns = pcMeta.turns;
+    if (pcMeta.contextTokens !== undefined) finalStats.contextTokens = pcMeta.contextTokens;
+    if (pcMeta.contextWindow !== undefined) finalStats.contextWindow = pcMeta.contextWindow;
+    if (pcMeta.tokenTotals) {
+      const tt = pcMeta.tokenTotals;
+      const pcTotal = (tt.uncachedInputTokens || 0) + (tt.outputTokens || 0) + (tt.cacheReadTokens || 0) + (tt.cacheWriteTokens || 0);
+      const parsedTotal = finalStats.uncachedInputTokens + finalStats.outputTokens + finalStats.cacheReadTokens + finalStats.cacheWriteTokens;
+      if (pcTotal > parsedTotal) {
+        finalStats.uncachedInputTokens = tt.uncachedInputTokens || 0;
+        finalStats.outputTokens = tt.outputTokens || 0;
+        finalStats.cacheReadTokens = tt.cacheReadTokens || 0;
+        finalStats.cacheWriteTokens = tt.cacheWriteTokens || 0;
+      }
+    }
+  }
+
   emit({
     ok: true,
     unchanged: false,
@@ -801,8 +1154,11 @@ try {
     fileVersion,
     cwd: parsed.cwd,
     title: parsed.title,
-    model: parsed.model,
-    provider: parsed.provider,
+    model: finalModel,
+    provider: finalProvider,
+    ...(finalEffort ? { reasoningEffort: finalEffort } : {}),
+    ...(finalPermissionMode ? { permissionMode: finalPermissionMode } : {}),
+    ...(finalStats ? { stats: finalStats } : {}),
     running: parsed.running,
     items: sliced,
     earliestSeq: sliced.length > 0 ? sliced[0].seq : null,
@@ -819,12 +1175,105 @@ export function buildSessionReadStdin(input: RemoteSessionReadInput): string {
   return `const __INPUT__ = ${JSON.stringify(input)};\n${SESSION_READ_BODY}`
 }
 
+export interface RemoteProjectFilesInput {
+  cwd: string
+  query?: string
+  limit?: number
+}
+
+export interface RemoteProjectFilesOutput {
+  ok: boolean
+  files?: RemoteProjectFileMatch[]
+  error?: string
+}
+
+const PROJECT_FILES_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+
+function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
+  }
+}
+
+function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+const IGNORE_DIRS = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', '.cache', '.turbo', 'coverage']);
+
+try {
+  const input = __INPUT__;
+  const root = expandHome(input.cwd);
+  const q = (input.query || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(80, Number(input.limit || 40)));
+  const maxVisit = 1600;
+  const maxDepth = 5;
+  const matches = [];
+  const queue = [{ dir: root, rel: '', depth: 0 }];
+  let visited = 0;
+
+  while (queue.length > 0 && visited < maxVisit) {
+    const cur = queue.shift();
+    let entries;
+    try { entries = fs.readdirSync(cur.dir, { withFileTypes: true }); } catch { continue; }
+    entries.sort((a, b) => {
+      const ah = a.name.startsWith('.');
+      const bh = b.name.startsWith('.');
+      if (ah !== bh) return ah ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const ent of entries) {
+      if (visited >= maxVisit) break;
+      const name = ent.name;
+      if (ent.isDirectory() && IGNORE_DIRS.has(name)) continue;
+      const rel = cur.rel ? (cur.rel + '/' + name) : name;
+      visited += 1;
+      const kind = ent.isDirectory() ? 'dir' : 'file';
+      const lower = rel.toLowerCase();
+      if (!q || lower.includes(q)) {
+        const score = !q
+          ? (cur.depth * 10 + (kind === 'file' ? 0 : 1))
+          : (name.toLowerCase().startsWith(q) ? 0 : lower.startsWith(q) ? 1 : name.toLowerCase().includes(q) ? 2 : 3);
+        matches.push({ path: rel, kind, score });
+      }
+      if (ent.isDirectory() && cur.depth < maxDepth && !name.startsWith('.')) {
+        queue.push({ dir: path.join(cur.dir, name), rel, depth: cur.depth + 1 });
+      }
+    }
+  }
+
+  matches.sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path));
+  emit({ ok: true, files: matches.slice(0, limit).map(m => ({ path: m.path, kind: m.kind })) });
+} catch (err) {
+  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildProjectFilesStdin(input: RemoteProjectFilesInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};
+${PROJECT_FILES_BODY}`
+}
+
 export interface RemoteTurnCommandInput {
   cwd: string
   sessionId?: string
   dshBin?: string
   dshHome?: string
   permissionMode?: string
+  provider?: string
+  model?: string
+  reasoningEffort?: string
 }
 
 const REMOTE_TURN_SHELL_BODY = [
@@ -839,9 +1288,40 @@ const REMOTE_TURN_SHELL_BODY = [
   '_cwd=$(_dsh_expand_home "$1")',
   '_dsh_home=$(_dsh_expand_home "$2")',
   '_dsh_bin=$(_dsh_expand_home "$3")',
-  'shift 3',
+  '_provider="$4"',
+  '_model="$5"',
+  '_effort="$6"',
+  'shift 6',
   'cd "$_cwd" || exit 1',
   'if [ -n "$_dsh_home" ]; then export DSH_HOME="$_dsh_home"; fi',
+  'if [ -n "$_provider" ] && [ -n "$_model" ]; then',
+  '  _patch_dir=""',
+  '  _child=""',
+  '  _cleanup() {',
+  '    if [ -n "$_child" ]; then kill "$_child" 2>/dev/null || true; fi',
+  '    if [ -n "$_patch_dir" ]; then rm -rf "$_patch_dir" 2>/dev/null || true; fi',
+  '  }',
+  '  trap _cleanup INT TERM HUP EXIT',
+  '  _patch_dir=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/dsh-rp-model.XXXXXX") || exit 1',
+  '  _patch="$_patch_dir/model.yml"',
+  '  {',
+  '    printf -- "- id: agent-default-model\\n"',
+  '    printf -- "  name: \\"@deepseek-ai/dsh-agent-default-model\\"\\n"',
+  '    printf -- "  config:\\n"',
+  '    printf -- "    provider: \\"%s\\"\\n" "$_provider"',
+  '    printf -- "    model: \\"%s\\"\\n" "$_model"',
+  '    if [ -n "$_effort" ]; then printf -- "    reasoningEffort: \\"%s\\"\\n" "$_effort"; fi',
+  '  } > "$_patch"',
+  '  exec 3<&0',
+  '  "$_dsh_bin" headless --patch "$_patch" --json "$@" - <&3 &',
+  '  _child=$!',
+  '  wait "$_child"',
+  '  _rc=$?',
+  '  _child=""',
+  '  rm -rf "$_patch_dir" 2>/dev/null || true',
+  '  _patch_dir=""',
+  '  exit "$_rc"',
+  'fi',
   'exec "$_dsh_bin" headless --json "$@" -',
 ].join('\n')
 
@@ -857,8 +1337,15 @@ export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
   const dshHome = input.dshHome !== undefined && input.dshHome.trim() !== ''
     ? validateRemotePath(input.dshHome, 'dshHome')
     : ''
+  const provider = input.provider !== undefined && input.provider.trim() !== ''
+    ? validateModelToken(input.provider, 'provider')
+    : ''
+  const model = input.model !== undefined && input.model.trim() !== ''
+    ? validateModelToken(input.model, 'model')
+    : ''
+  const reasoningEffort = validateReasoningEffort(input.reasoningEffort) ?? ''
 
-  const argv: string[] = [cwd, dshHome, dshBin]
+  const argv: string[] = [cwd, dshHome, dshBin, provider, model, reasoningEffort]
   if (sessionId !== undefined) {
     argv.push('--session-id', sessionId)
   }

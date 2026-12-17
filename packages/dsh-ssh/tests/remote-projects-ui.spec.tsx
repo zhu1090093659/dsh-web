@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   RemoteDeviceConfig,
   RemoteDeviceConfigPatch,
@@ -189,6 +189,16 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
     return this.earlierPage
   }
 
+  projectFiles: Array<{ path: string; kind: 'file' | 'dir' }> = [
+    { path: 'src/app.ts', kind: 'file' },
+    { path: 'docs', kind: 'dir' },
+  ]
+
+  async listRemoteProjectFiles(params: { alias: string; cwd: string; query?: string; limit?: number }) {
+    const q = (params.query ?? '').toLowerCase()
+    return this.projectFiles.filter(f => q === '' || f.path.toLowerCase().includes(q))
+  }
+
   openRemoteProjectsStream(): RemoteProjectsStreamConnection {
     return this.stream
   }
@@ -319,7 +329,6 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
 
     await act(async () => { sessionBtn.click() })
     await act(async () => {
-      api.stream.emitOpen()
       api.stream.emitFrame({
         type: 'snapshot',
         page: {
@@ -696,8 +705,9 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       })
       ctrl.setDraftPrompt('test command')
     })
-    const sendBtn = [...host.querySelectorAll<HTMLButtonElement>('button')]
-      .find(b => b.textContent === '发送' || b.textContent === 'Send')!
+    const sendBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-send]')!
+    const permBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-permission]')!
+    const modelBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-model]')!
     const composerTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!
 
     // Then Hero menu fits well inside 1440px, project title & path render on separate spans, +1 badge hides outside 'all', and Send is disabled without remote dsh
@@ -708,6 +718,166 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(badgeInAll).toContain('+1')
     expect(badgeInLocal).not.toContain('+1')
     expect(sendBtn.disabled).toBe(true)
+    expect(permBtn.disabled).toBe(true)
+    expect(modelBtn.disabled).toBe(true)
     expect(composerTextarea.disabled).toBe(true)
+  })
+
+  it('operator using the native-style remote composer sees Markdown rendering, permission/model/effort popovers, @ files, / commands, and telemetry dock', async () => {
+    // Given a remote device with model catalog, a Markdown assistant message, and session telemetry stats
+    const api = new FakeRemoteProjectsApi()
+    api.devices[0] = {
+      ...api.devices[0]!,
+      defaultModel: { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'max' },
+      models: [
+        {
+          provider: 'deepseek-account',
+          providerName: 'Ollama Cloud',
+          id: 'deepseek-flash',
+          name: 'DeepSeek V4.1 Flash',
+          contextWindow: 128000,
+          reasoningEfforts: ['low', 'medium', 'high', 'max'],
+        },
+        {
+          provider: 'anthropic',
+          providerName: 'AnyRouter',
+          id: 'gemini-4-neon',
+          name: 'Gemini 4 Neon',
+          contextWindow: 200000,
+          reasoningEfforts: ['medium', 'high', 'xhigh'],
+        },
+      ],
+    }
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => {
+      root.render(<RemoteSessionView controller={ctrl} />)
+    })
+
+    // When loading remote devices, opening the remote session, receiving Markdown + stats snapshot, interacting with popovers, @ files, and sending
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+    })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+    })
+    await act(async () => {
+      api.stream.emitOpen()
+      api.stream.emitFrame({
+        type: 'snapshot',
+        page: {
+          alias: 'macbook',
+          sessionId: 'sess-mac-1',
+          cwd: '/Users/zcl/code/app',
+          title: 'Optimize build speed',
+          model: 'deepseek-flash',
+          provider: 'deepseek-account',
+          reasoningEffort: 'max',
+          permissionMode: 'danger-full-access',
+          fileVersion: '200:400',
+          unchanged: false,
+          items: [
+            { seq: 1, time: 1797000001000, kind: 'user', text: 'check boundaries' },
+            {
+              seq: 2,
+              time: 1797000002000,
+              kind: 'assistant',
+              text: '**发现的边界与问题**\n- `systemInput=false`',
+              model: 'deepseek-flash',
+            },
+          ],
+          earliestSeq: 1,
+          latestSeq: 2,
+          hasMoreBefore: false,
+          totalItems: 2,
+          running: false,
+          stats: {
+            turns: 3,
+            steps: 66,
+            uncachedInputTokens: 100000,
+            outputTokens: 50000,
+            cacheReadTokens: 9350000,
+            cacheWriteTokens: 0,
+            lastOutputTokens: 302,
+            lastDurationMs: 1000,
+            contextTokens: 28000,
+            contextWindow: 128000,
+          },
+          transport: { mode: 'remote-projected', compressed: true, wireBytes: 512, durationMs: 12 },
+        },
+      })
+    })
+
+    const strongEl = host.querySelector('[data-ssh-session-item-kind="assistant"] strong')
+    const codeEl = host.querySelector('[data-ssh-session-item-kind="assistant"] code')
+    const dockEl = host.querySelector('[data-ssh-composer-dock]')!
+
+    const addBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-add]')!
+    await act(async () => { addBtn.click() })
+    const cmdPopupText = host.querySelector('[data-ssh-composer-popup="commands"]')?.textContent ?? ''
+
+    const permBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-permission]')!
+    await act(async () => { permBtn.click() })
+    const permMenu = host.querySelector('[data-ssh-permission-menu]')!
+    const permItems = [...permMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+    await act(async () => { permItems[0]?.click() })
+
+    const modelBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-model]')!
+    await act(async () => { modelBtn.click() })
+    const modelMenu = host.querySelector('[data-ssh-model-menu]')!
+    const geminiBtn = [...modelMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+      .find(b => b.textContent?.includes('Gemini 4 Neon'))!
+    await act(async () => { geminiBtn.click() })
+    await act(async () => { modelBtn.click() })
+    const effortBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-ssh-model-menu] button')]
+      .find(b => b.textContent === 'High')!
+    await act(async () => { effortBtn.click() })
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, 'inspect @app')
+      textarea.setSelectionRange(12, 12)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const fileOption = await vi.waitFor(() => {
+      const el = host.querySelector<HTMLButtonElement>('[data-ssh-composer-popup="files"] button[role="option"]')
+      if (el === null) throw new Error('waiting for @ file autocomplete options')
+      return el
+    })
+    await act(async () => { fileOption.click() })
+
+    const sendBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-send]')!
+    await act(async () => { sendBtn.click() })
+    const sentTurn = api.stream.sent.find(f => f.type === 'send')
+
+    // Then Markdown, telemetry stats, popovers, @ mention insertion, and model/effort/permission forwarding all work
+    expect(strongEl?.textContent).toBe('发现的边界与问题')
+    expect(codeEl?.textContent).toBe('systemInput=false')
+    expect(dockEl.textContent).toContain('302 tok/s')
+    expect(dockEl.textContent).toContain('99%')
+    expect(dockEl.textContent).toContain('22%')
+    expect(cmdPopupText).toContain('/new')
+    expect(cmdPopupText).toContain('/terminal')
+    expect(modelBtn.textContent).toContain('Gemini 4 Neon · AnyRouter')
+    expect(modelBtn.textContent).toContain('High')
+    expect(sentTurn?.type === 'send' && sentTurn.prompt).toBe('inspect @src/app.ts')
+    expect(sentTurn?.type === 'send' && sentTurn.permissionMode).toBe('workspace-write')
+    expect(sentTurn?.type === 'send' && sentTurn.provider).toBe('anthropic')
+    expect(sentTurn?.type === 'send' && sentTurn.model).toBe('gemini-4-neon')
+    expect(sentTurn?.type === 'send' && sentTurn.reasoningEffort).toBe('high')
   })
 })

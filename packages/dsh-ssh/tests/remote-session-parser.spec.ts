@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync, zstdCompressSync } from 'node:zlib'
@@ -269,6 +269,127 @@ describe('remote session parser and wire framing', () => {
       expect(output).toBe(
         `PWD=${projDir}|DSH_HOME=${join(fakeHome, '.dsh-custom')}|ARGS=headless --json --session-id sess-tilde-1 -`,
       )
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true })
+    }
+  })
+
+  it('operator inspecting a remote session with model selection, permission preset, and usage gets reasoningEffort, permissionMode, and folded stats', () => {
+    // Given a session JSONL recording model selection, permission preset, turns, steps, and cached token usage
+    const raw = [
+      JSON.stringify({ type: 'session', version: 4, id: 'sess-stats-1', createdAt: 1797000000000, cwd: '/srv/app' }),
+      JSON.stringify({ type: 'permission/preset', seq: 1, time: 1797000001000, data: { mode: 'workspace-write' } }),
+      JSON.stringify({ type: 'model/selection', seq: 2, time: 1797000002000, data: { provider: 'anthropic', model: 'gemini-4-neon', reasoningEffort: 'xhigh' } }),
+      JSON.stringify({ type: 'turn/start', seq: 3, time: 1797000003000, data: { turn: 1 } }),
+      JSON.stringify({ type: 'step/start', seq: 4, time: 1797000004000, data: { turn: 1, step: 1 } }),
+      JSON.stringify({ type: 'user/message', seq: 5, time: 1797000005000, data: { content: 'Analyze latency' } }),
+      JSON.stringify({
+        type: 'assistant/message',
+        seq: 6,
+        time: 1797000006000,
+        data: {
+          turn: 1,
+          provider: 'anthropic',
+          model: 'gemini-4-neon',
+          durationMs: 1200,
+          usage: {
+            uncachedInputTokens: 200,
+            outputTokens: 360,
+            cacheReadTokens: 9800,
+            cacheWriteTokens: 100,
+          },
+          message: { role: 'assistant', content: 'Latency breakdown ready.' },
+        },
+      }),
+      JSON.stringify({ type: 'turn/end', seq: 7, time: 1797000007000, data: { turn: 1 } }),
+    ].join('\n')
+
+    // When parsing the session JSONL
+    const parsed = parseSessionJsonl(raw)
+
+    // Then reasoningEffort, permissionMode, and folded RemoteSessionStats match the session history
+    expect(parsed.provider).toBe('anthropic')
+    expect(parsed.model).toBe('gemini-4-neon')
+    expect(parsed.reasoningEffort).toBe('xhigh')
+    expect(parsed.permissionMode).toBe('workspace-write')
+    expect(parsed.stats).toEqual({
+      turns: 1,
+      steps: 1,
+      uncachedInputTokens: 200,
+      outputTokens: 360,
+      cacheReadTokens: 9800,
+      cacheWriteTokens: 100,
+      contextTokens: 10100,
+      lastOutputTokens: 360,
+      lastDurationMs: 4000,
+    })
+  })
+
+  it('operator overriding model, provider, and reasoning effort on a remote turn passes an ephemeral --patch YAML and cleans it up', () => {
+    // Given a fake HOME with a project directory and a mock dsh binary that prints --patch contents and stdin
+    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-patch-test-'))
+    try {
+      const projDir = join(fakeHome, 'repo')
+      const binDir = join(fakeHome, 'bin')
+      mkdirSync(projDir, { recursive: true })
+      mkdirSync(binDir, { recursive: true })
+      const fakeDsh = join(binDir, 'dsh')
+      writeFileSync(
+        fakeDsh,
+        [
+          '#!/bin/sh',
+          'PATCH=""',
+          'ARGS="$*"',
+          'while [ $# -gt 0 ]; do',
+          '  if [ "$1" = "--patch" ]; then shift; PATCH="$1"; fi',
+          '  shift',
+          'done',
+          'PROMPT="$(cat)"',
+          'printf "ARGS=%s\nPATCH_PATH=%s\nPROMPT=%s\n---PATCH---\n" "$ARGS" "$PATCH" "$PROMPT"',
+          'cat "$PATCH"',
+        ].join('\n') + '\n',
+        'utf8',
+      )
+      chmodSync(fakeDsh, 0o755)
+
+      // When running buildRemoteTurnCommand with model, provider, reasoningEffort, and permissionMode under /bin/sh
+      const cmd = buildRemoteTurnCommand({
+        cwd: projDir,
+        dshHome: join(fakeHome, '.dsh'),
+        dshBin: fakeDsh,
+        sessionId: 'sess-patch-1',
+        permissionMode: 'danger-full-access',
+        provider: 'anthropic',
+        model: 'gemini-4-neon',
+        reasoningEffort: 'xhigh',
+      })
+      const output = execFileSync('/bin/sh', ['-c', cmd], {
+        env: { ...process.env, HOME: fakeHome },
+        input: 'ship native composer\n',
+        encoding: 'utf8',
+      })
+      const patchPathMatch = output.match(/^PATCH_PATH=(.+)$/m)
+      const patchPath = patchPathMatch?.[1] ?? ''
+
+      // Then dsh receives --permission-mode, --patch YAML, and original stdin, and the temp patch is removed on exit
+      expect(output).toContain('--permission-mode danger-full-access')
+      expect(output).toContain('PROMPT=ship native composer')
+      expect(output).toContain('id: agent-default-model')
+      expect(output).toContain('provider: "anthropic"')
+      expect(output).toContain('model: "gemini-4-neon"')
+      expect(output).toContain('reasoningEffort: "xhigh"')
+      expect(patchPath).not.toBe('')
+      expect(existsSync(patchPath)).toBe(false)
+
+      // And unsafe shell metacharacters in provider/model/effort are rejected before command construction
+      expect(() => buildRemoteTurnCommand({
+        cwd: projDir,
+        model: 'bad;rm -rf /',
+      })).toThrow(/invalid model/i)
+      expect(() => buildRemoteTurnCommand({
+        cwd: projDir,
+        reasoningEffort: 'high;rm -rf /',
+      })).toThrow(/invalid reasoningEffort/i)
     } finally {
       rmSync(fakeHome, { recursive: true, force: true })
     }

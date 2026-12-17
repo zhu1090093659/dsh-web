@@ -111,6 +111,7 @@ export interface RemoteProjectsSnapshot {
   expandedDevices: ReadonlySet<string>
   expandedProjects: ReadonlySet<string>
   showArchived: boolean
+  panelActive: boolean
   activeSession: ActiveRemoteSession | null
   addProjectDialogOpen: boolean
   addProjectDefaultAlias: string | null
@@ -166,6 +167,8 @@ export class RemoteProjectsController {
   private expandedProjects = new Set<string>()
   private initializedExpansion = new Set<string>()
   private showArchived = false
+  private panelActive = false
+  private pausedByVisibility = false
   private activeSession: ActiveRemoteSession | null = null
   private addProjectDialogOpen = false
   private addProjectDefaultAlias: string | null = null
@@ -191,8 +194,20 @@ export class RemoteProjectsController {
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       this.visibilityListener = () => {
         if (this.disposed) return
-        if (document.visibilityState === 'visible' && this.activeSession?.sessionId) {
-          this.ensureStreamAndSubscribe()
+        if (document.visibilityState === 'hidden') {
+          if (this.panelActive && this.activeSession?.sessionId) {
+            this.pausedByVisibility = true
+            this.pauseActiveWatch()
+          }
+          return
+        }
+        if (document.visibilityState === 'visible') {
+          if (this.panelActive && this.activeSession?.sessionId && (this.pausedByVisibility || this.activeSession.watchState !== 'watching')) {
+            this.pausedByVisibility = false
+            this.ensureStreamAndSubscribe()
+          } else {
+            this.pausedByVisibility = false
+          }
         }
       }
       document.addEventListener('visibilitychange', this.visibilityListener)
@@ -217,6 +232,7 @@ export class RemoteProjectsController {
       expandedDevices: new Set(this.expandedDevices),
       expandedProjects: new Set(this.expandedProjects),
       showArchived: this.showArchived,
+      panelActive: this.panelActive,
       activeSession: this.activeSession,
       addProjectDialogOpen: this.addProjectDialogOpen,
       addProjectDefaultAlias: this.addProjectDefaultAlias,
@@ -434,6 +450,8 @@ export class RemoteProjectsController {
 
     const sameSession = prev !== null && prev.alias === target.alias && prev.sessionId === target.sessionId
     if (!sameSession) {
+      this.panelActive = true
+      this.pausedByVisibility = false
       this.activeSession = {
         alias: target.alias,
         projectPath: target.projectPath,
@@ -458,6 +476,9 @@ export class RemoteProjectsController {
       this.commit()
       this.ensureStreamAndSubscribe()
     } else {
+      this.panelActive = true
+      this.pausedByVisibility = false
+      this.commit()
       this.ensureStreamAndSubscribe()
     }
 
@@ -473,6 +494,8 @@ export class RemoteProjectsController {
     if (prev !== null && prev.sessionId !== null) {
       this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
     }
+    this.panelActive = true
+    this.pausedByVisibility = false
     this.activeSession = {
       alias: target.alias,
       projectPath: target.projectPath,
@@ -628,7 +651,76 @@ export class RemoteProjectsController {
     this.nav.openSshPanel('terminal', alias)
   }
 
+  /** Reconcile shell active-panel selection so leaving the remote session stops background SSH watches. */
+  syncPanelSelection(activePanelId: string | null): void {
+    const nextActive = activePanelId === SSH_REMOTE_SESSION_PANEL_ID
+    if (nextActive) {
+      if (!this.panelActive) {
+        this.panelActive = true
+        this.pausedByVisibility = false
+        this.commit()
+        if (this.activeSession?.sessionId && this.activeSession.watchState !== 'watching') {
+          this.ensureStreamAndSubscribe()
+        }
+      }
+      return
+    }
+    this.leaveRemoteSessionPanel()
+  }
+
+  private pauseActiveWatch(): void {
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = undefined
+    }
+    const active = this.activeSession
+    if (active !== null && active.sessionId !== null) {
+      this.pendingFrames = this.pendingFrames.filter(
+        f => !(f.type === 'subscribe' && f.alias === active.alias && f.sessionId === active.sessionId),
+      )
+      if (this.stream !== null && this.streamReady && this.stream.isOpen()) {
+        this.stream.send({ type: 'unsubscribe', alias: active.alias, sessionId: active.sessionId })
+      }
+      if (active.streamingTurn === null) {
+        this.stopHeartbeat()
+        if (active.watchState !== 'idle') {
+          this.activeSession = { ...active, watchState: 'idle' }
+          this.commit()
+        }
+      }
+    }
+  }
+
+  private leaveRemoteSessionPanel(): void {
+    const wasPanelActive = this.panelActive
+    this.panelActive = false
+    this.pausedByVisibility = false
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = undefined
+    }
+    const active = this.activeSession
+    let changed = wasPanelActive
+    if (active !== null && active.sessionId !== null) {
+      this.pendingFrames = this.pendingFrames.filter(
+        f => !(f.type === 'subscribe' && f.alias === active.alias && f.sessionId === active.sessionId),
+      )
+      if (this.stream !== null && this.streamReady && this.stream.isOpen()) {
+        this.stream.send({ type: 'unsubscribe', alias: active.alias, sessionId: active.sessionId })
+      }
+      if (active.streamingTurn === null) {
+        this.stopHeartbeat()
+        if (active.watchState !== 'idle') {
+          this.activeSession = { ...active, watchState: 'idle' }
+          changed = true
+        }
+      }
+    }
+    if (changed) this.commit()
+  }
+
   backToLocalConversation(): void {
+    this.leaveRemoteSessionPanel()
     try {
       this.nav.selectPanel(null)
     } catch {
@@ -639,6 +731,7 @@ export class RemoteProjectsController {
   private ensureStreamAndSubscribe(): void {
     const active = this.activeSession
     if (active === null || active.sessionId === null || this.disposed) return
+    if (!this.panelActive || this.pausedByVisibility) return
     this.ensureStreamOpen()
     const frame: RemoteProjectsClientFrame = {
       type: 'subscribe',
@@ -670,9 +763,14 @@ export class RemoteProjectsController {
       this.startHeartbeat()
       const queued = this.pendingFrames.splice(0)
       for (const frame of queued) conn.send(frame)
-      // Re-subscribe active session on reconnect if not already queued.
+      // Re-subscribe active session on reconnect only when this panel is visible and active.
       const active = this.activeSession
-      if (active?.sessionId && !queued.some(f => f.type === 'subscribe' && f.sessionId === active.sessionId)) {
+      if (
+        this.panelActive
+        && !this.pausedByVisibility
+        && active?.sessionId
+        && !queued.some(f => f.type === 'subscribe' && f.sessionId === active.sessionId)
+      ) {
         conn.send({
           type: 'subscribe',
           alias: active.alias,
@@ -714,7 +812,7 @@ export class RemoteProjectsController {
           }
         }
         this.commit()
-        if (this.activeSession.sessionId !== null) {
+        if (this.panelActive && !this.pausedByVisibility && this.activeSession.sessionId !== null) {
           this.scheduleReconnect()
         }
       }
@@ -757,15 +855,22 @@ export class RemoteProjectsController {
     const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts - 1))
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
-      if (this.disposed || this.activeSession?.sessionId === null) return
+      if (this.disposed || !this.panelActive || this.pausedByVisibility || this.activeSession?.sessionId === null) return
       this.ensureStreamAndSubscribe()
     }, delay)
   }
 
-  private applySnapshotPage(page: RemoteSessionPage): void {
+  private applySnapshotPage(page: RemoteSessionPage, options: { clearStreamingTurn?: boolean } = {}): void {
     const active = this.activeSession
     if (active === null || active.alias !== page.alias || active.sessionId !== page.sessionId) return
     const items = page.unchanged ? active.items : mergeSessionItems(active.items, page.items)
+    const hasEarlierLocal = active.earliestSeq !== null
+      && page.earliestSeq !== null
+      && active.earliestSeq < page.earliestSeq
+    const hasMoreBefore = page.unchanged
+      ? active.hasMoreBefore
+      : (hasEarlierLocal ? active.hasMoreBefore : page.hasMoreBefore)
+    const nextStreaming = options.clearStreamingTurn ? null : active.streamingTurn
     this.activeSession = {
       ...active,
       title: page.title ?? active.title,
@@ -773,18 +878,47 @@ export class RemoteProjectsController {
       model: page.model ?? active.model,
       provider: page.provider ?? active.provider,
       fileVersion: page.fileVersion ?? active.fileVersion,
-      running: active.streamingTurn !== null ? true : page.running,
+      running: nextStreaming !== null ? true : page.running,
+      streamingTurn: nextStreaming,
       items,
       earliestSeq: items.length > 0 ? items[0]!.seq : page.earliestSeq,
       latestSeq: page.latestSeq ?? (items.length > 0 ? items[items.length - 1]!.seq : active.latestSeq),
-      hasMoreBefore: page.unchanged ? active.hasMoreBefore : page.hasMoreBefore,
-      totalItems: page.unchanged ? active.totalItems : page.totalItems,
+      hasMoreBefore,
+      totalItems: page.unchanged ? active.totalItems : Math.max(page.totalItems, items.length),
       loading: false,
       error: null,
-      watchState: 'watching',
+      watchState: this.panelActive ? 'watching' : 'idle',
       transport: page.transport,
     }
     this.commit()
+  }
+
+  private async finalizeCompletedTurn(alias: string, sessionId: string, requestId: string): Promise<void> {
+    try {
+      const page = await this.api.readRemoteSession({ alias, sessionId, limit: 40 })
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== alias || cur.sessionId !== sessionId) return
+      const shouldClear = cur.streamingTurn?.requestId === requestId
+      this.applySnapshotPage(page, { clearStreamingTurn: shouldClear })
+      if (this.panelActive && !this.pausedByVisibility) {
+        this.ensureStreamAndSubscribe()
+      }
+    } catch (error) {
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== alias || cur.sessionId !== sessionId) return
+      if (cur.streamingTurn?.requestId === requestId) {
+        this.activeSession = {
+          ...cur,
+          running: false,
+          streamingTurn: null,
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
+        this.commit()
+      }
+    }
   }
 
   private handleServerFrame(frame: RemoteProjectsServerFrame): void {
@@ -878,7 +1012,7 @@ export class RemoteProjectsController {
             ...turn.tools,
             {
               callId: ev.callId,
-              name: ev.name,
+              name: ev.name || 'tool',
               output: ev.output,
               isError: ev.isError,
               done: true,
@@ -906,20 +1040,31 @@ export class RemoteProjectsController {
         return
       }
       const nextSessionId = frame.sessionId ?? active.sessionId
-      this.activeSession = {
-        ...active,
-        sessionId: nextSessionId,
-        title: active.title || (nextSessionId ?? ''),
-        running: false,
-        streamingTurn: null,
-        error: frame.ok ? null : (frame.error ?? 'remote turn failed'),
-      }
-      this.commit()
+      const turnRequestId = active.streamingTurn.requestId
 
-      // Pull durable persisted state from remote session and refresh device project tree.
-      if (nextSessionId !== null) {
-        this.ensureStreamAndSubscribe()
-        void this.refreshActiveSession()
+      if (frame.ok && nextSessionId !== null) {
+        // Keep streamingTurn visible until the durable snapshot arrives (no empty-state flash, single fetch).
+        this.activeSession = {
+          ...active,
+          sessionId: nextSessionId,
+          title: active.title || nextSessionId,
+          error: null,
+        }
+        this.commit()
+        void this.finalizeCompletedTurn(active.alias, nextSessionId, turnRequestId)
+      } else {
+        this.activeSession = {
+          ...active,
+          sessionId: nextSessionId,
+          title: active.title || (nextSessionId ?? ''),
+          running: false,
+          streamingTurn: null,
+          error: frame.ok ? null : (frame.error ?? 'remote turn failed'),
+        }
+        this.commit()
+        if (nextSessionId !== null && this.panelActive && !this.pausedByVisibility) {
+          this.ensureStreamAndSubscribe()
+        }
       }
       void this.syncDevices({ alias: active.alias, force: true })
       return

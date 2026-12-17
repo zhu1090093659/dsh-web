@@ -134,15 +134,21 @@ function SessionItemCard({ item }: { item: RemoteSessionItem }): ReactNode {
                   : ''}
               </summary>
               {tool.arguments !== undefined && tool.arguments !== '' && (
-                <pre className={css.codeBlock}>{tool.arguments}</pre>
+                <>
+                  <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
+                  <pre className={css.codeBlock}>{tool.arguments}</pre>
+                </>
               )}
               {tool.output !== undefined && tool.output !== '' && (
-                <pre className={css.codeBlock}>
-                  {tool.output}
-                  {tool.outputTruncated && tool.outputTotalBytes !== undefined
-                    ? `\n... ${tt('projects.session.truncated', { size: formatBytes(tool.outputTotalBytes) })}`
-                    : ''}
-                </pre>
+                <>
+                  <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
+                  <pre className={css.codeBlock}>
+                    {tool.output}
+                    {tool.outputTruncated && tool.outputTotalBytes !== undefined
+                      ? `\n... ${tt('projects.session.truncated', { size: formatBytes(tool.outputTotalBytes) })}`
+                      : ''}
+                  </pre>
+                </>
               )}
             </details>
           ))}
@@ -194,10 +200,16 @@ function StreamingTurnCard({ turn }: { turn: StreamingTurnState }): ReactNode {
                   {tool.name} {tool.done ? '' : `(${tt('projects.status.syncing')})`}
                 </summary>
                 {tool.arguments !== undefined && tool.arguments !== '' && (
-                  <pre className={css.codeBlock}>{tool.arguments}</pre>
+                  <>
+                    <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
+                    <pre className={css.codeBlock}>{tool.arguments}</pre>
+                  </>
                 )}
                 {tool.output !== undefined && tool.output !== '' && (
-                  <pre className={css.codeBlock}>{tool.output}</pre>
+                  <>
+                    <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
+                    <pre className={css.codeBlock}>{tool.output}</pre>
+                  </>
                 )}
               </details>
             ))}
@@ -285,7 +297,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
-      controller.sendPrompt()
+      if (!dshUnavailable) controller.sendPrompt()
     }
   }
 
@@ -294,17 +306,18 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
       <header className={css.remoteHeader}>
         <button
           type="button"
-          className={css.btn}
+          className={`${css.btn} ${css.backBtn}`}
+          aria-label={tt('panel.backToConversation')}
           data-dsh-center-view-back=""
           onClick={() => { controller.backToLocalConversation() }}
         >
-          {tt('panel.backToConversation')}
+          <span aria-hidden="true">‹</span>
+          <span>{tt('panel.backToConversation')}</span>
         </button>
 
         <div className={css.remoteHeaderMeta}>
           <div className={css.remoteTitleRow}>
             <span className={css.deviceChip}>
-              <span className={syncStatus.dotClass} aria-hidden="true" />
               <span>{active.alias}</span>
             </span>
             <h2 className={css.remoteTitle}>
@@ -410,20 +423,17 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
               className={css.select}
               aria-label={tt('projects.session.permissionMode')}
               value={active.permissionMode}
-              disabled={active.streamingTurn !== null}
+              disabled={active.streamingTurn !== null || dshUnavailable}
               onChange={(e) => {
                 controller.setPermissionMode(e.target.value as 'workspace-write' | 'danger-full-access' | 'read-only')
               }}
             >
-              <option value="workspace-write">workspace-write</option>
-              <option value="danger-full-access">danger-full-access</option>
-              <option value="read-only">read-only</option>
+              <option value="workspace-write">{tt('projects.permission.workspaceWrite')}</option>
+              <option value="danger-full-access">{tt('projects.permission.fullAccess')}</option>
+              <option value="read-only">{tt('projects.permission.readOnly')}</option>
             </select>
 
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {transportText !== undefined && (
-                <span className={css.msgMeta}>{transportText}</span>
-              )}
+            <div className={css.composerActions}>
               {active.streamingTurn !== null ? (
                 <button
                   type="button"
@@ -436,7 +446,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
                 <button
                   type="button"
                   className={`${css.btn} ${css.btnPrimary}`}
-                  disabled={active.draftPrompt.trim() === ''}
+                  disabled={dshUnavailable || active.draftPrompt.trim() === ''}
                   onClick={() => { controller.sendPrompt() }}
                 >
                   {tt('projects.session.send')}

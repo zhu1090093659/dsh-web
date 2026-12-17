@@ -81,6 +81,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
   let server: Server
   let port = 0
   let manager: RemoteProjectsManager
+  let closeProjectsStream: () => void = () => undefined
   const sessionId = 'session-ws-01'
 
   const fakeHosts: SshHostSummary[] = [{
@@ -142,12 +143,21 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     const configStore = new RemoteProjectsConfigStore(join(rootDir, 'projects.json'), join(rootDir, 'cache.json'))
     manager = new RemoteProjectsManager(stubEngine, { store: configStore, watchIdleIntervalMs: 60_000 })
 
+    hostStore.create({
+      alias: 'devbox',
+      host: '10.0.0.8',
+      port: 22,
+      user: 'zcl',
+      auth: { kind: 'agent' },
+    })
+
     const built = makeRoutes({
       store: hostStore,
       engine: stubEngine,
       stagingDir: join(rootDir, 'staging'),
       remoteProjects: manager,
     })
+    closeProjectsStream = built.closeProjectsStream
 
     const byPath = new Map(built.routes.map(r => [r.path, r.handler]))
     server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -257,5 +267,48 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(snap?.type === 'snapshot' && snap.page.items.length).toBe(2)
     expect(received.some(f => f.type === 'turn_event' && f.event.kind === 'delta' && f.event.text === 'live reply')).toBe(true)
     expect(received.some(f => f.type === 'turn_done' && f.ok && f.finalText === 'live reply')).toBe(true)
+  })
+
+it('operator sending malformed WS frames receives structured error, PATCH host invalidates cached snapshot, and route teardown closes open WS clients', async () => {
+    // Given an open WebSocket client and a previously synced cached snapshot for devbox
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
+    const received: RemoteProjectsServerFrame[] = []
+    let notifyFrame: (() => void) | undefined
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      while (!predicate()) {
+        await new Promise<void>(resolve => { notifyFrame = resolve })
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve())
+      ws.once('error', reject)
+    })
+    ws.on('message', (raw) => {
+      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+      const fn = notifyFrame
+      notifyFrame = undefined
+      fn?.()
+    })
+
+    // When sending an incomplete send frame, patching host connection fields, and invoking closeProjectsStream
+    ws.send(JSON.stringify({ type: 'send', requestId: 'bad-req-1', alias: 'devbox' }))
+    await waitFor(() => received.some(f => f.type === 'error' && f.requestId === 'bad-req-1'))
+
+    const patchRes = await httpJson(port, 'PATCH', `${SSH_API.hosts}?alias=devbox`, { host: '10.0.0.21' })
+    const afterList = await httpJson(port, 'GET', SSH_API.projects)
+    const closedPromise = new Promise<number>(resolve => {
+      ws.once('close', code => { resolve(code) })
+    })
+    closeProjectsStream()
+    const closeCode = await closedPromise
+
+    // Then malformed send returns an error frame, PATCH invalidates devbox snapshot while preserving enabled config, and WS closes with 1001
+    expect(received.some(f => f.type === 'error' && f.requestId === 'bad-req-1')).toBe(true)
+    expect(patchRes.status).toBe(200)
+    const devices = afterList.body.devices as Array<{ alias: string; enabled: boolean; status: string }>
+    const dev = devices.find(d => d.alias === 'devbox')
+    expect(dev?.enabled).toBe(true)
+    expect(dev?.status).toBe('idle')
+    expect(closeCode).toBe(1001)
   })
 })

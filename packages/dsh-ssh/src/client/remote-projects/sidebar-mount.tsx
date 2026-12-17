@@ -9,10 +9,32 @@ import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { SshApi } from '../api.ts'
 import type { RemoteProjectsController } from './controller.ts'
-import { SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
+import { AddRemoteProjectDialogHost, SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
 
 export const SIDEBAR_REMOTE_PROJECTS_HOST_ATTR = 'data-dsh-ssh-remote-projects-host'
 const SCROLLPORT_SELECTOR = '[data-sidebar-scrollport]'
+const FILTER_HIDDEN_ATTR = 'data-dsh-ssh-hidden-by-filter'
+
+function findLocalRegion(scrollport: HTMLElement, exclude: HTMLElement | null): HTMLElement | null {
+  for (const child of Array.from(scrollport.children)) {
+    if (child === exclude || !(child instanceof HTMLElement)) continue
+    if (
+      child.querySelector('[data-dsh-slot="sidebar.region"]') !== null
+      || /regionArea/.test(child.className)
+    ) {
+      return child
+    }
+  }
+  return null
+}
+
+function restoreHiddenLocalRegions(): void {
+  if (typeof document === 'undefined') return
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(`[${FILTER_HIDDEN_ATTR}]`))) {
+    el.removeAttribute(FILTER_HIDDEN_ATTR)
+    el.style.removeProperty('display')
+  }
+}
 
 export function mountSidebarRemoteProjects(
   controller: RemoteProjectsController,
@@ -24,13 +46,50 @@ export function mountSidebarRemoteProjects(
 
   let container: HTMLDivElement | null = null
   let root: Root | null = null
+  let dialogContainer: HTMLDivElement | null = document.createElement('div')
+  dialogContainer.setAttribute('data-dsh-ssh-dialog-host', '')
+  dialogContainer.setAttribute('data-dsh-plugin', 'ssh')
+  document.body.appendChild(dialogContainer)
+  let dialogRoot: Root | null = createRoot(dialogContainer)
+  dialogRoot.render(createElement(AddRemoteProjectDialogHost, { controller, api }))
+
   let disposed = false
   let scheduled = false
+
+  const applyFilterLayout = (scrollport: HTMLElement): void => {
+    const selected = controller.getSnapshot().selectedDevice
+    const singleRemote = selected !== 'all' && selected !== 'local'
+    const localRegion = findLocalRegion(scrollport, container)
+
+    if (localRegion !== null) {
+      if (singleRemote) {
+        if (!localRegion.hasAttribute(FILTER_HIDDEN_ATTR)) {
+          localRegion.setAttribute(FILTER_HIDDEN_ATTR, 'true')
+        }
+        if (localRegion.style.display !== 'none') {
+          localRegion.style.display = 'none'
+        }
+      } else if (localRegion.hasAttribute(FILTER_HIDDEN_ATTR)) {
+        localRegion.removeAttribute(FILTER_HIDDEN_ATTR)
+        localRegion.style.removeProperty('display')
+      }
+    }
+
+    if (container !== null) {
+      if (selected === 'local') {
+        container.style.display = 'none'
+      } else {
+        container.style.removeProperty('display')
+        container.style.gridRow = singleRemote ? '4' : '5'
+      }
+    }
+  }
 
   const ensureSeated = (): void => {
     if (disposed) return
     const scrollport = document.querySelector<HTMLElement>(SCROLLPORT_SELECTOR)
     if (scrollport === null) {
+      restoreHiddenLocalRegions()
       if (container !== null && container.parentElement !== null) {
         container.parentElement.removeChild(container)
       }
@@ -50,6 +109,7 @@ export function mountSidebarRemoteProjects(
     if (container.parentElement !== scrollport || scrollport.lastElementChild !== container) {
       scrollport.appendChild(container)
     }
+    applyFilterLayout(scrollport)
   }
 
   const scheduleCheck = (): void => {
@@ -63,6 +123,7 @@ export function mountSidebarRemoteProjects(
 
   ensureSeated()
 
+  const unsubscribeController = controller.subscribe(scheduleCheck)
   const observer = typeof MutationObserver !== 'undefined'
     ? new MutationObserver(scheduleCheck)
     : null
@@ -75,7 +136,9 @@ export function mountSidebarRemoteProjects(
 
   return () => {
     disposed = true
+    unsubscribeController()
     observer?.disconnect()
+    restoreHiddenLocalRegions()
     if (root !== null) {
       const r = root
       root = null
@@ -84,6 +147,15 @@ export function mountSidebarRemoteProjects(
     if (container !== null) {
       container.remove()
       container = null
+    }
+    if (dialogRoot !== null) {
+      const dr = dialogRoot
+      dialogRoot = null
+      try { dr.unmount() } catch { /* ignore unmount race */ }
+    }
+    if (dialogContainer !== null) {
+      dialogContainer.remove()
+      dialogContainer = null
     }
   }
 }

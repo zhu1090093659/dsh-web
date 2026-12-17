@@ -177,6 +177,12 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
 
   const items: RemoteSessionItem[] = []
   const toolIndex = new Map<string, RemoteSessionToolCall>()
+  const toolOwner = new Map<string, RemoteSessionItem>()
+  const bumpItemSeq = (owner: RemoteSessionItem | undefined, eventSeq: number | undefined): void => {
+    if (owner === undefined || eventSeq === undefined) return
+    const prev = owner.updatedSeq ?? owner.seq
+    if (eventSeq > prev) owner.updatedSeq = eventSeq
+  }
 
   const lines = text.split('\n')
   for (let i = 0; i < lines.length; i += 1) {
@@ -280,7 +286,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         continue
       }
 
-      items.push({
+      const assistantItem: RemoteSessionItem = {
         seq: seq ?? items.length,
         time,
         kind: 'assistant',
@@ -292,7 +298,11 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         ...(msgProvider !== undefined ? { provider: msgProvider } : {}),
         ...(usage !== undefined ? { usage } : {}),
         ...(boundedText.truncated ? { truncated: true, totalBytes: boundedText.totalBytes } : {}),
-      })
+      }
+      items.push(assistantItem)
+      for (const call of boundedTools) {
+        if (call.callId !== '') toolOwner.set(call.callId, assistantItem)
+      }
       continue
     }
 
@@ -305,6 +315,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         const existing = toolIndex.get(callId)!
         if (existing.arguments === undefined && argBound !== undefined) {
           existing.arguments = argBound.text
+          bumpItemSeq(toolOwner.get(callId), seq)
         }
         continue
       }
@@ -318,15 +329,19 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const turn = readNumber(data.turn)
       if (prev !== undefined && prev.kind === 'assistant' && (turn === undefined || prev.turn === turn)) {
         prev.toolCalls = [...(prev.toolCalls ?? []), call]
+        if (call.callId !== '') toolOwner.set(call.callId, prev)
+        bumpItemSeq(prev, seq)
       } else {
-        items.push({
+        const toolItem: RemoteSessionItem = {
           seq: seq ?? items.length,
           time,
           kind: 'assistant',
           ...(turn !== undefined ? { turn } : {}),
           text: '',
           toolCalls: [call],
-        })
+        }
+        items.push(toolItem)
+        if (call.callId !== '') toolOwner.set(call.callId, toolItem)
       }
       continue
     }
@@ -354,6 +369,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         target.outputTotalBytes = bounded.totalBytes
         if (isError) target.isError = true
         if (errText !== undefined) target.error = errText
+        bumpItemSeq(toolOwner.get(callId), seq)
       }
       continue
     }
@@ -397,8 +413,12 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
 
   if (options.afterSeq !== undefined) {
     const afterSeq = options.afterSeq
-    const delta = all.filter(item => item.seq > afterSeq)
+    const delta = all.filter(item => (item.updatedSeq ?? item.seq) > afterSeq)
     const clipped = delta.length > limit ? delta.slice(delta.length - limit) : delta
+    let latestSeq = parsed.latestEventSeq !== null ? Math.max(parsed.latestEventSeq, afterSeq) : afterSeq
+    for (const item of clipped) {
+      latestSeq = Math.max(latestSeq, item.updatedSeq ?? item.seq)
+    }
     return {
       alias: options.alias,
       sessionId: options.sessionId,
@@ -408,7 +428,7 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
       unchanged: false,
       items: clipped,
       earliestSeq: clipped.length > 0 ? clipped[0]!.seq : null,
-      latestSeq: clipped.length > 0 ? clipped[clipped.length - 1]!.seq : (parsed.latestEventSeq ?? afterSeq),
+      latestSeq,
       hasMoreBefore: false,
       totalItems,
       running: parsed.running,
@@ -428,6 +448,16 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
   }
   const start = Math.max(0, endExclusive - limit)
   const windowItems = all.slice(start, endExclusive)
+  let windowLatestSeq: number | null = null
+  for (const item of windowItems) {
+    const eff = item.updatedSeq ?? item.seq
+    windowLatestSeq = windowLatestSeq === null ? eff : Math.max(windowLatestSeq, eff)
+  }
+  const latestSeq = options.beforeSeq !== undefined
+    ? windowLatestSeq
+    : (parsed.latestEventSeq !== null
+        ? (windowLatestSeq !== null ? Math.max(parsed.latestEventSeq, windowLatestSeq) : parsed.latestEventSeq)
+        : windowLatestSeq)
 
   return {
     alias: options.alias,
@@ -438,9 +468,7 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
     unchanged: false,
     items: windowItems,
     earliestSeq: windowItems.length > 0 ? windowItems[0]!.seq : null,
-    latestSeq: windowItems.length > 0
-      ? windowItems[windowItems.length - 1]!.seq
-      : (parsed.latestEventSeq ?? null),
+    latestSeq,
     hasMoreBefore: start > 0,
     totalItems,
     running: parsed.running,
@@ -510,9 +538,12 @@ export function parseHeadlessEventLine(rawLine: string): DecodedHeadlessLine | u
   }
 
   if (type === 'tool_call' || type === 'tool_start' || type === 'tool/call') {
-    const name = readString(obj.name) ?? readString((obj.tool as Record<string, unknown> | undefined)?.name) ?? 'tool'
+    const toolObj = typeof obj.tool === 'object' && obj.tool !== null
+      ? obj.tool as Record<string, unknown>
+      : undefined
+    const name = readString(obj.name) ?? readString(obj.tool) ?? readString(toolObj?.name) ?? 'tool'
     const callId = readString(obj.callId) ?? readString(obj.id)
-    const args = stringifyArguments(obj.arguments ?? obj.input)
+    const args = stringifyArguments(obj.arguments !== undefined ? obj.arguments : obj.input)
     return {
       ...(sessionId !== undefined ? { sessionId } : {}),
       event: {
@@ -525,10 +556,19 @@ export function parseHeadlessEventLine(rawLine: string): DecodedHeadlessLine | u
   }
 
   if (type === 'tool_result' || type === 'tool_end' || type === 'tool/result') {
-    const name = readString(obj.name) ?? 'tool'
+    const toolObj = typeof obj.tool === 'object' && obj.tool !== null
+      ? obj.tool as Record<string, unknown>
+      : undefined
+    const name = readString(obj.name) ?? readString(obj.tool) ?? readString(toolObj?.name) ?? ''
     const callId = readString(obj.callId) ?? readString(obj.id)
-    const output = readString(obj.output) ?? extractTextParts(obj.content).text
-    const isError = Boolean(obj.isError) || obj.error !== undefined
+    const errText = readString(obj.error) ?? (typeof obj.error === 'object' && obj.error !== null
+      ? readString((obj.error as Record<string, unknown>).message)
+      : undefined)
+    const rawOutput = readString(obj.result)
+      ?? readString(obj.output)
+      ?? extractTextParts(obj.content).text
+    const output = rawOutput !== '' ? rawOutput : (errText ?? '')
+    const isError = readString(obj.status) === 'error' || Boolean(obj.isError) || obj.error !== undefined
     return {
       ...(sessionId !== undefined ? { sessionId } : {}),
       event: {
@@ -542,24 +582,57 @@ export function parseHeadlessEventLine(rawLine: string): DecodedHeadlessLine | u
   }
 
   if (type === 'final') {
-    const reason = (typeof obj.reason === 'object' && obj.reason !== null
-      ? obj.reason
-      : {}) as Record<string, unknown>
-    const kind = readString(reason.kind)
     const text = readString(obj.text) ?? ''
-    if (kind === undefined || kind === 'completed') {
+    if (obj.reason === null) {
       return {
         ...(sessionId !== undefined ? { sessionId } : {}),
-        final: { ok: true, text },
+        final: { ok: false, text, error: 'remote turn did not complete' },
       }
     }
-    const errObj = typeof reason.error === 'object' && reason.error !== null
-      ? reason.error as Record<string, unknown>
-      : undefined
-    const error = readString(errObj?.message) ?? readString(reason.error) ?? readString(reason.message) ?? kind
+    if (typeof obj.reason === 'string') {
+      if (obj.reason === 'completed') {
+        return {
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          final: { ok: true, text },
+        }
+      }
+      return {
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        final: { ok: false, text, error: obj.reason },
+      }
+    }
+    if (typeof obj.reason === 'object' && obj.reason !== undefined) {
+      const reason = obj.reason as Record<string, unknown>
+      const kind = readString(reason.kind)
+      if (kind === 'completed') {
+        return {
+          ...(sessionId !== undefined ? { sessionId } : {}),
+          final: { ok: true, text },
+        }
+      }
+      const errObj = typeof reason.error === 'object' && reason.error !== null
+        ? reason.error as Record<string, unknown>
+        : undefined
+      const error = readString(errObj?.message)
+        ?? readString(reason.error)
+        ?? readString(reason.message)
+        ?? kind
+        ?? 'remote turn did not complete'
+      return {
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        final: { ok: false, text, error },
+      }
+    }
+    const errText = readString(obj.error)
+    if (errText !== undefined) {
+      return {
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        final: { ok: false, text, error: errText },
+      }
+    }
     return {
       ...(sessionId !== undefined ? { sessionId } : {}),
-      final: { ok: false, text, error },
+      final: { ok: true, text },
     }
   }
 

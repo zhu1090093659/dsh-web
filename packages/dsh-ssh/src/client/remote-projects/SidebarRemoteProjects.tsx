@@ -75,6 +75,44 @@ function formatRelativeTime(timestampMs: number): string {
   return tt('projects.time.days', { count: diffDay })
 }
 
+function normalizeAbsolutePosixPath(raw: string): string {
+  const parts = raw.split('/')
+  const stack: string[] = []
+  for (const part of parts) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      stack.pop()
+    } else {
+      stack.push(part)
+    }
+  }
+  return '/' + stack.join('/')
+}
+
+function sortDirEntries(list: RemoteDirEntry[]): RemoteDirEntry[] {
+  return list
+    .filter(e => e.type === 'dir' && e.name !== '.' && e.name !== '..')
+    .sort((a, b) => {
+      const aHidden = a.name.startsWith('.')
+      const bHidden = b.name.startsWith('.')
+      if (aHidden !== bHidden) return aHidden ? 1 : -1
+      return a.name.localeCompare(b.name)
+    })
+}
+
+function deriveDeviceHomeFallback(device: RemoteDeviceSnapshot | undefined): string {
+  const dshHome = device?.dshHome?.trim()
+  if (dshHome !== undefined && dshHome.startsWith('/')) {
+    const clean = normalizeAbsolutePosixPath(dshHome)
+    if (clean.endsWith('/.dsh') && clean.length > 5) {
+      return clean.slice(0, -5) || '/'
+    }
+    const idx = clean.lastIndexOf('/')
+    if (idx > 0) return clean.slice(0, idx)
+  }
+  return '/'
+}
+
 interface AddRemoteProjectDialogProps {
   controller: RemoteProjectsController
   api: SshApi
@@ -85,6 +123,7 @@ interface AddRemoteProjectDialogProps {
 function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddRemoteProjectDialogProps): ReactNode {
   const [alias, setAlias] = useState(defaultAlias ?? devices[0]?.alias ?? '')
   const [pathInput, setPathInput] = useState('')
+  const [browsedDir, setBrowsedDir] = useState<string | null>(null)
   const [titleInput, setTitleInput] = useState('')
   const [browsing, setBrowsing] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
@@ -92,15 +131,62 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
 
-  const browseDir = async (dirPath: string): Promise<void> => {
+  useEffect(() => {
+    if (alias === '' && devices.length > 0) {
+      setAlias(defaultAlias ?? devices[0]!.alias)
+    }
+  }, [alias, defaultAlias, devices])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        controller.closeAddProjectDialog()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => { document.removeEventListener('keydown', onKeyDown, true) }
+  }, [controller])
+
+  const resolveRemoteHome = async (targetAlias: string): Promise<string> => {
+    const device = devices.find(d => d.alias === targetAlias)
+    if (typeof api.exec === 'function') {
+      try {
+        const res = await api.exec(targetAlias, 'printf "%s" "$HOME"', 5000)
+        const out = res.stdout.trim()
+        if (res.exitCode === 0 && out.startsWith('/')) {
+          return normalizeAbsolutePosixPath(out)
+        }
+      } catch {
+        // Fall back to dshHome parent or root.
+      }
+    }
+    return deriveDeviceHomeFallback(device)
+  }
+
+  const browseDir = async (rawInput: string): Promise<void> => {
     if (!alias) return
     setBrowsing(true)
     setBrowseError(null)
     try {
-      const list = await api.ls(alias, dirPath)
-      const dirs = list.filter(e => e.type === 'dir').sort((a, b) => a.name.localeCompare(b.name))
+      const trimmed = rawInput.trim()
+      let targetDir: string
+      if (trimmed === '' || trimmed === '.' || trimmed === '~') {
+        targetDir = await resolveRemoteHome(alias)
+      } else if (trimmed.startsWith('~/')) {
+        const home = await resolveRemoteHome(alias)
+        targetDir = normalizeAbsolutePosixPath(`${home}/${trimmed.slice(2)}`)
+      } else if (trimmed.startsWith('/')) {
+        targetDir = normalizeAbsolutePosixPath(trimmed)
+      } else {
+        const base = browsedDir ?? await resolveRemoteHome(alias)
+        targetDir = normalizeAbsolutePosixPath(`${base}/${trimmed}`)
+      }
+      const list = await api.ls(alias, targetDir)
+      const dirs = sortDirEntries(list)
       setEntries(dirs)
-      setPathInput(dirPath)
+      setBrowsedDir(targetDir)
+      setPathInput(targetDir)
     } catch (error) {
       setBrowseError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -113,7 +199,9 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
     setSaving(true)
     setSaveError(null)
     try {
-      await controller.addPinnedProject(alias, pathInput.trim(), titleInput.trim() || undefined)
+      const raw = pathInput.trim()
+      const finalPath = raw.startsWith('/') ? normalizeAbsolutePosixPath(raw) : raw
+      await controller.addPinnedProject(alias, finalPath, titleInput.trim() || undefined)
       controller.closeAddProjectDialog()
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error))
@@ -122,10 +210,10 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
   }
 
   const parentDir = (): string => {
-    const trimmed = pathInput.trim().replace(/\/+$/, '')
-    if (!trimmed || trimmed === '/') return '/'
-    const idx = trimmed.lastIndexOf('/')
-    return idx <= 0 ? '/' : trimmed.slice(0, idx)
+    const current = browsedDir ?? (pathInput.trim().startsWith('/') ? normalizeAbsolutePosixPath(pathInput.trim()) : '/')
+    if (current === '/') return '/'
+    const idx = current.lastIndexOf('/')
+    return idx <= 0 ? '/' : current.slice(0, idx)
   }
 
   return createPortal(
@@ -151,6 +239,7 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
             onChange={(e) => {
               setAlias(e.target.value)
               setEntries([])
+              setBrowsedDir(null)
               setBrowseError(null)
             }}
           >
@@ -162,11 +251,10 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
 
         <div className={css.field}>
           <span className={css.fieldLabel}>{tt('projects.addDialog.path')}</span>
-          <div style={{ display: 'flex', gap: '6px' }}>
+          <div className={css.pathInputRow}>
             <input
               type="text"
-              className={css.input}
-              style={{ flex: 1 }}
+              className={`${css.input} ${css.pathInputFlex}`}
               value={pathInput}
               placeholder="/home/user/project"
               onChange={(e) => { setPathInput(e.target.value) }}
@@ -175,7 +263,7 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
               type="button"
               className={css.btn}
               disabled={!alias || browsing}
-              onClick={() => { void browseDir(pathInput.trim() || '.') }}
+              onClick={() => { void browseDir(pathInput) }}
             >
               {browsing ? tt('common.loading') : tt('projects.addDialog.browse')}
             </button>
@@ -186,7 +274,7 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
           <div className={css.errorBanner}>{browseError}</div>
         )}
 
-        {entries.length > 0 && (
+        {browsedDir !== null && (
           <div className={css.dirList}>
             <button
               type="button"
@@ -195,21 +283,24 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
             >
               ..
             </button>
-            {entries.map(entry => {
-              const base = pathInput.trim().replace(/\/+$/, '')
-              const next = base === '' || base === '.' ? entry.name : `${base === '/' ? '' : base}/${entry.name}`
-              return (
-                <button
-                  key={entry.name}
-                  type="button"
-                  className={css.dirRow}
-                  onClick={() => { void browseDir(next) }}
-                >
-                  <FolderIcon />
-                  <span>{entry.name}</span>
-                </button>
-              )
-            })}
+            {entries.length === 0 ? (
+              <div className={css.menuEmpty}>{tt('projects.addDialog.emptyDir')}</div>
+            ) : (
+              entries.map(entry => {
+                const next = normalizeAbsolutePosixPath(`${browsedDir === '/' ? '' : browsedDir}/${entry.name}`)
+                return (
+                  <button
+                    key={entry.name}
+                    type="button"
+                    className={css.dirRow}
+                    onClick={() => { void browseDir(next) }}
+                  >
+                    <FolderIcon />
+                    <span>{entry.name}</span>
+                  </button>
+                )
+              })
+            )}
           </div>
         )}
 
@@ -247,25 +338,50 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
   )
 }
 
-export interface SidebarRemoteProjectsProps {
+export interface AddRemoteProjectDialogHostProps {
   controller: RemoteProjectsController
   api: SshApi
 }
 
-export function SidebarRemoteProjects({ controller, api }: SidebarRemoteProjectsProps): ReactNode {
+/**
+ * Independent portal host for the Add Remote Project dialog so opening it from
+ * the SSH Panel or Hero works even when the left sidebar is collapsed.
+ */
+export function AddRemoteProjectDialogHost({ controller, api }: AddRemoteProjectDialogHostProps): ReactNode {
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  if (!snap.addProjectDialogOpen || typeof document === 'undefined') return null
+  return (
+    <AddRemoteProjectDialog
+      controller={controller}
+      api={api}
+      devices={snap.devices}
+      defaultAlias={snap.addProjectDefaultAlias}
+    />
+  )
+}
+
+export interface SidebarRemoteProjectsProps {
+  controller: RemoteProjectsController
+  api?: SshApi
+}
+
+export function SidebarRemoteProjects({ controller }: SidebarRemoteProjectsProps): ReactNode {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
 
   useEffect(() => {
     void controller.ensureLoaded()
   }, [controller])
 
-  const visibleDevices = snap.selectedDevice === 'local'
-    ? []
-    : snap.selectedDevice === 'all'
-      ? snap.devices.filter(d => d.enabled)
-      : snap.devices.filter(d => d.alias === snap.selectedDevice)
+  // Pure local mode hides the entire remote projects section cleanly.
+  if (snap.selectedDevice === 'local') {
+    return null
+  }
 
-  const enabledCount = snap.devices.filter(d => d.enabled).length
+  const visibleDevices = snap.selectedDevice === 'all'
+    ? snap.devices.filter(d => d.enabled)
+    : snap.devices.filter(d => d.alias === snap.selectedDevice)
+
+  const singleRemoteFilter = snap.selectedDevice !== 'all'
   const anySyncing = snap.syncingAliases.size > 0
 
   const renderSessionRow = (
@@ -273,7 +389,9 @@ export function SidebarRemoteProjects({ controller, api }: SidebarRemoteProjects
     proj: { path: string; title: string },
     session: RemoteSessionSummary,
   ): ReactNode => {
-    const isActive = snap.activeSession?.alias === dev.alias && snap.activeSession?.sessionId === session.id
+    const isActive = snap.panelActive
+      && snap.activeSession?.alias === dev.alias
+      && snap.activeSession?.sessionId === session.id
     const displayTitle = session.title.trim() || tt('projects.session.untitled')
     return (
       <button
@@ -365,65 +483,50 @@ export function SidebarRemoteProjects({ controller, api }: SidebarRemoteProjects
     )
   }
 
-  // In pure local filter mode with no enabled devices, stay completely out of the way.
-  if (snap.selectedDevice === 'local' && enabledCount === 0 && !snap.addProjectDialogOpen) {
-    return null
-  }
-
   return (
     <section
-      className={css.sidebarSection}
+      className={singleRemoteFilter ? `${css.sidebarSection} ${css.sidebarSectionSingle}` : css.sidebarSection}
       aria-label={tt('projects.sidebar.title')}
       data-dsh-plugin="ssh"
       data-ssh-remote-projects-tree=""
     >
       <div className={css.sidebarHeader}>
         <span className={css.sidebarHeading}>
-          {snap.selectedDevice === 'all' || snap.selectedDevice === 'local'
-            ? tt('projects.sidebar.title')
-            : snap.selectedDevice}
+          {singleRemoteFilter ? snap.selectedDevice : tt('projects.sidebar.title')}
         </span>
-        {snap.selectedDevice === 'local' ? (
+        <>
           <button
             type="button"
-            className={css.linkBtn}
-            onClick={() => { controller.selectDevice('all') }}
+            className={css.iconBtn}
+            title={tt('projects.action.addProject')}
+            aria-label={tt('projects.action.addProject')}
+            disabled={snap.devices.length === 0}
+            onClick={() => {
+              controller.openAddProjectDialog(singleRemoteFilter ? snap.selectedDevice : undefined)
+            }}
           >
-            {tt('projects.action.showAll')}
+            <PlusIcon />
           </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              className={css.iconBtn}
-              title={tt('projects.action.addProject')}
-              aria-label={tt('projects.action.addProject')}
-              disabled={snap.devices.length === 0}
-              onClick={() => { controller.openAddProjectDialog() }}
-            >
-              <PlusIcon />
-            </button>
-            <button
-              type="button"
-              className={css.iconBtn}
-              title={tt('projects.action.syncAll')}
-              aria-label={tt('projects.action.syncAll')}
-              disabled={anySyncing || visibleDevices.length === 0}
-              onClick={() => {
-                if (snap.selectedDevice !== 'all') {
-                  void controller.syncDevices({ alias: snap.selectedDevice, force: true })
-                } else {
-                  void controller.syncDevices({ force: true })
-                }
-              }}
-            >
-              <RefreshIcon />
-            </button>
-          </>
-        )}
+          <button
+            type="button"
+            className={css.iconBtn}
+            title={tt('projects.action.syncAll')}
+            aria-label={tt('projects.action.syncAll')}
+            disabled={anySyncing || visibleDevices.length === 0}
+            onClick={() => {
+              if (singleRemoteFilter) {
+                void controller.syncDevices({ alias: snap.selectedDevice, force: true })
+              } else {
+                void controller.syncDevices({ force: true })
+              }
+            }}
+          >
+            <RefreshIcon />
+          </button>
+        </>
       </div>
 
-      {snap.selectedDevice !== 'local' && visibleDevices.length === 0 && (
+      {visibleDevices.length === 0 && (
         <div className={css.sidebarEmpty}>
           <span>
             {snap.devices.length === 0
@@ -534,14 +637,6 @@ export function SidebarRemoteProjects({ controller, api }: SidebarRemoteProjects
         )
       })}
 
-      {snap.addProjectDialogOpen && typeof document !== 'undefined' && (
-        <AddRemoteProjectDialog
-          controller={controller}
-          api={api}
-          devices={snap.devices}
-          defaultAlias={snap.addProjectDefaultAlias}
-        />
-      )}
     </section>
   )
 }

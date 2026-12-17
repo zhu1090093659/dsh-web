@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-ssh?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -119,6 +119,7 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 - ssh_config 导入会展开 `Include`（glob、`~`、多路径、相对配置目录），但不支持环境变量与 `%` token；`Host a b` 这类多 pattern 行仍只导入第一个 pattern。
 - 断点续传（resume）暂未实现。
 - Agent 工具的传输为宿主机器本地路径（与 ssh-skill 相同的语义）。
+- 多设备远程项目聚合要求远端主机具备 POSIX `/bin/sh` 与可用的 `node` 运行时（位于 `PATH` 或 nvm/fnm/volta/Homebrew 常见路径），并读取 JSONL 会话日志（`session.v*.jsonl` / `.jsonl.zstd`）；暂不支持仅启用 SQLite 会话存储（`sessions.sqlite`）的远端或 Windows OpenSSH 主机。
 - 在没有可用系统钥匙串的宿主上，清单读取仍然可用。需要保留或加密凭据材料的写入仍要求钥匙串；不含凭据的写入可以成功，但该状态下插件不会改写旧版明文存储。
 
 ## 数据遥测

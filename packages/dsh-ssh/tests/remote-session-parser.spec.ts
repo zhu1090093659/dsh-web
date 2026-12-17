@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { gzipSync, zstdCompressSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import {
@@ -98,12 +102,13 @@ describe('remote session parser and wire framing', () => {
     const parsed = parseSessionJsonl(sampleV4Log())
     const transport = { mode: 'local-projected' as const, compressed: true, wireBytes: 512, durationMs: 12 }
 
-    // When slicing the latest 2 items, then requesting earlier items before earliestSeq, and requesting deltas after seq 5
+    // When slicing the latest 2 items, requesting earlier items, and requesting deltas across tool/result seq 6
     const tail = sliceSessionPage(parsed, { alias: 'devbox', sessionId: 'session-abc', limit: 2, transport })
     const earlier = sliceSessionPage(parsed, { alias: 'devbox', sessionId: 'session-abc', limit: 2, beforeSeq: tail.earliestSeq!, transport })
-    const delta = sliceSessionPage(parsed, { alias: 'devbox', sessionId: 'session-abc', limit: 10, afterSeq: 5, transport })
+    const deltaAt5 = sliceSessionPage(parsed, { alias: 'devbox', sessionId: 'session-abc', limit: 10, afterSeq: 5, transport })
+    const deltaAt6 = sliceSessionPage(parsed, { alias: 'devbox', sessionId: 'session-abc', limit: 10, afterSeq: 6, transport })
 
-    // Then each slice returns exact non-overlapping seq windows and accurate pagination flags
+    // Then each slice returns exact seq windows and includes item seq 5 when its tool/result updatedSeq is 6
     expect(tail.items.map(i => i.seq)).toEqual([8, 10])
     expect(tail.hasMoreBefore).toBe(true)
     expect(tail.earliestSeq).toBe(8)
@@ -112,7 +117,9 @@ describe('remote session parser and wire framing', () => {
     expect(earlier.items.map(i => i.seq)).toEqual([3, 5])
     expect(earlier.hasMoreBefore).toBe(false)
 
-    expect(delta.items.map(i => i.seq)).toEqual([8, 10])
+    expect(deltaAt5.items.map(i => i.seq)).toEqual([5, 8, 10])
+    expect(deltaAt5.items[0]?.updatedSeq).toBe(6)
+    expect(deltaAt6.items.map(i => i.seq)).toEqual([8, 10])
   })
 
   it('operator streaming a remote headless turn receives decoded session, delta, tool, and final events', () => {
@@ -169,12 +176,101 @@ describe('remote session parser and wire framing', () => {
     const badPath = () => validateRemotePath('/srv/ok\nrm -rf /')
     const badMode = () => validatePermissionMode('root-shell')
 
-    // Then safe inputs are POSIX-quoted and unsafe inputs throw before reaching SSH
-    expect(safeCmd).toContain("cd '/srv/my'\\''project'")
-    expect(safeCmd).toContain("--session-id 'session-123_abc'")
-    expect(safeCmd).toContain("--permission-mode 'workspace-write'")
+    // Then safe inputs are wrapped in POSIX sh -c with positional quoting and unsafe inputs throw before reaching SSH
+    expect(safeCmd.startsWith("sh -c '")).toBe(true)
+    expect(safeCmd).toContain("'/srv/my'\\''project'")
+    expect(safeCmd).toContain("'--session-id' 'session-123_abc'")
+    expect(safeCmd).toContain("'--permission-mode' 'workspace-write'")
     expect(badId).toThrow()
     expect(badPath).toThrow()
     expect(badMode).toThrow()
+  })
+
+  it('operator streaming real dsh headless json events receives actual tool names, tool results, error status, and null-reason failures', () => {
+    // Given real NDJSON event shapes emitted by @deepseek-ai/dsh-headless json-stream
+    const lines = [
+      JSON.stringify({ type: 'session', sessionId: 'sess-real-1', cwd: '/srv/app' }),
+      JSON.stringify({ type: 'thinking', text: 'Checking disk usage' }),
+      JSON.stringify({ type: 'tool_call', callId: 'call_42', tool: 'bash', input: { command: 'df -h' } }),
+      JSON.stringify({ type: 'tool_result', callId: 'call_42', status: 'completed', result: 'Filesystem /dev/sda1 42%' }),
+      JSON.stringify({ type: 'tool_call', callId: 'call_43', tool: 'read_file', input: { path: '/etc/shadow' } }),
+      JSON.stringify({ type: 'tool_result', callId: 'call_43', status: 'error', result: 'EACCES: permission denied' }),
+      JSON.stringify({ type: 'final', sessionId: 'sess-real-1', reason: null, text: '' }),
+    ]
+
+    // When decoding each real headless JSON line
+    const decoded = lines.map(parseHeadlessEventLine)
+
+    // Then tool names, outputs, error statuses, and null-reason incomplete turns decode accurately
+    expect(decoded[0]?.event).toEqual({ kind: 'session', sessionId: 'sess-real-1' })
+    expect(decoded[1]?.event).toEqual({ kind: 'delta', text: '', reasoning: 'Checking disk usage' })
+    expect(decoded[2]?.event).toEqual({
+      kind: 'tool_start',
+      callId: 'call_42',
+      name: 'bash',
+      arguments: '{"command":"df -h"}',
+    })
+    expect(decoded[3]?.event).toEqual({
+      kind: 'tool_end',
+      callId: 'call_42',
+      name: '',
+      output: 'Filesystem /dev/sda1 42%',
+    })
+    expect(decoded[4]?.event).toEqual({
+      kind: 'tool_start',
+      callId: 'call_43',
+      name: 'read_file',
+      arguments: '{"path":"/etc/shadow"}',
+    })
+    expect(decoded[5]?.event).toEqual({
+      kind: 'tool_end',
+      callId: 'call_43',
+      name: '',
+      output: 'EACCES: permission denied',
+      isError: true,
+    })
+    expect(decoded[6]?.final).toEqual({
+      ok: false,
+      text: '',
+      error: 'remote turn did not complete',
+    })
+  })
+
+  it('operator configuring tilde paths for remote dshHome, dshBin, and cwd gets safe HOME expansion under POSIX sh', () => {
+    // Given a fake HOME directory containing a project folder and a custom dsh wrapper binary
+    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-tilde-test-'))
+    try {
+      const projDir = join(fakeHome, 'my project')
+      const binDir = join(fakeHome, 'bin')
+      mkdirSync(projDir, { recursive: true })
+      mkdirSync(binDir, { recursive: true })
+      const fakeDsh = join(binDir, 'dsh')
+      writeFileSync(
+        fakeDsh,
+        '#!/bin/sh\nprintf "PWD=%s|DSH_HOME=%s|ARGS=%s" "$(pwd)" "$DSH_HOME" "$*"\n',
+        'utf8',
+      )
+      chmodSync(fakeDsh, 0o755)
+
+      // When executing buildRemoteTurnCommand with tilde paths via /bin/sh
+      const cmd = buildRemoteTurnCommand({
+        cwd: '~/my project',
+        dshHome: '~/.dsh-custom',
+        dshBin: '~/bin/dsh',
+        sessionId: 'sess-tilde-1',
+      })
+      const output = execFileSync('/bin/sh', ['-c', cmd], {
+        env: { ...process.env, HOME: fakeHome },
+        input: 'hello\n',
+        encoding: 'utf8',
+      })
+
+      // Then cwd, DSH_HOME, and dshBin all expand $HOME safely without breaking spaces
+      expect(output).toBe(
+        `PWD=${projDir}|DSH_HOME=${join(fakeHome, '.dsh-custom')}|ARGS=headless --json --session-id sess-tilde-1 -`,
+      )
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true })
+    }
   })
 })

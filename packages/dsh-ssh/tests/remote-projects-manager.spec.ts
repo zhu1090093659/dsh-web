@@ -414,4 +414,140 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     expect(cancelFrames.some(f => f.type === 'turn_done' && f.cancelled === true)).toBe(true)
     manager.dispose()
   })
+
+it('operator watching an untitled active session receives tool-result backfills and running=false transition deltas', async () => {
+    // Given a remote untitled session with an open turn and an assistant tool-call waiting for its result
+    const remoteDsh = makeTempDir('dsh-rp-watch-remote-')
+    const localState = makeTempDir('dsh-rp-watch-local-')
+    const sessionId = 'session-watch-untitled'
+    const sessionDir = join(remoteDsh, 'sessions', '--srv-app--', sessionId)
+    mkdirSync(sessionDir, { recursive: true })
+    const sessionPath = join(sessionDir, 'session.v4.jsonl.zstd')
+
+    const baseEvents = [
+      JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1797000000000, cwd: '/srv/app' }),
+      JSON.stringify({ type: 'turn/start', seq: 1, time: 1797000001000, data: { turn: 1 } }),
+      JSON.stringify({ type: 'user/message', seq: 2, time: 1797000002000, data: { content: 'run check' } }),
+      JSON.stringify({
+        type: 'assistant/message',
+        seq: 5,
+        time: 1797000005000,
+        data: {
+          turn: 1,
+          message: {
+            role: 'assistant',
+            content: [{ type: 'tool-call', id: 'call_1', name: 'bash', arguments: { command: 'uptime' } }],
+          },
+        },
+      }),
+    ]
+    writeFileSync(sessionPath, zstdCompressSync(Buffer.from(baseEvents.join('\n'), 'utf8')))
+
+    const hosts = [hostSummary('lab1')]
+    const engine = new FakeSshEngine(hosts, async (_alias, _cmd, opts) => runLocalNodeScript(opts?.stdin ?? ''))
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab1', enabled: true, dshHome: remoteDsh })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, {
+      store,
+      watchActiveIntervalMs: 30,
+      watchIdleIntervalMs: 30,
+    })
+
+    const received: RemoteProjectsServerFrame[] = []
+    let notify: (() => void) | undefined
+    const waitForFrame = async (predicate: () => boolean): Promise<void> => {
+      while (!predicate()) {
+        await new Promise<void>(resolve => { notify = resolve })
+      }
+    }
+
+    // When subscribing, then appending tool/result (seq 6) and later turn/end (seq 7)
+    await manager.startWatch('w1', { alias: 'lab1', sessionId, limit: 20 }, (frame) => {
+      received.push(frame)
+      const fn = notify
+      notify = undefined
+      fn?.()
+    })
+
+    const snap = received.find(f => f.type === 'snapshot')
+    expect(snap?.type === 'snapshot' && snap.page.running).toBe(true)
+    expect(snap?.type === 'snapshot' && snap.page.latestSeq).toBe(5)
+
+    const withToolResult = [
+      ...baseEvents,
+      JSON.stringify({
+        type: 'tool/result',
+        seq: 6,
+        time: 1797000006000,
+        data: { message: { role: 'tool', toolCallId: 'call_1', content: 'up 10 days' } },
+      }),
+    ]
+    writeFileSync(sessionPath, zstdCompressSync(Buffer.from(withToolResult.join('\n'), 'utf8')))
+    await waitForFrame(() => received.some(f => f.type === 'delta' && f.items.some(i => i.seq === 5)))
+
+    const withTurnEnd = [
+      ...withToolResult,
+      JSON.stringify({ type: 'turn/end', seq: 7, time: 1797000007000, data: { turn: 1 } }),
+    ]
+    writeFileSync(sessionPath, zstdCompressSync(Buffer.from(withTurnEnd.join('\n'), 'utf8')))
+    await waitForFrame(() => received.some(f => f.type === 'delta' && f.running === false))
+
+    // Then the first delta delivers backfilled tool output on seq 5 and the second delivers running=false
+    const toolDelta = received.find(f => f.type === 'delta' && f.items.some(i => i.seq === 5))
+    expect(toolDelta?.type === 'delta' && toolDelta.items[0]?.toolCalls?.[0]?.output).toBe('up 10 days')
+    expect(toolDelta?.type === 'delta' && toolDelta.latestSeq).toBe(6)
+    const endDelta = received.find(f => f.type === 'delta' && f.running === false)
+    expect(endDelta?.type === 'delta' && endDelta.latestSeq).toBe(7)
+
+    manager.dispose()
+  })
+
+  it('operator aborting one coalesced session read does not fail a sibling caller, and invalidateAlias resets volatile state while keeping config', async () => {
+    // Given two concurrent callers reading the same remote session while caller A aborts
+    const remoteDsh = makeTempDir('dsh-rp-iso-remote-')
+    const localState = makeTempDir('dsh-rp-iso-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    const hosts = [hostSummary('lab2')]
+    let releaseRead: (() => void) | undefined
+    let execCount = 0
+    const engine = new FakeSshEngine(hosts, async (_alias, _cmd, opts) => {
+      execCount += 1
+      await new Promise<void>(resolve => { releaseRead = resolve })
+      return runLocalNodeScript(opts?.stdin ?? '')
+    })
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab2', enabled: true, dshHome: remoteDsh, pinnedProjects: [{ path: '/srv/pinned' }] })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, {
+      store,
+      maxRawSessionBytes: 64,
+    })
+
+    // When caller A aborts while caller B awaits the shared remote-projected read (whose file exceeds maxRawSessionBytes)
+    const abortA = new AbortController()
+    const readA = manager.readSession({ alias: 'lab2', sessionId, signal: abortA.signal })
+    const readB = manager.readSession({ alias: 'lab2', sessionId })
+    abortA.abort()
+    releaseRead?.()
+
+    await expect(readA).rejects.toThrow('operation aborted')
+    const pageB = await readB
+    manager.invalidateAlias('lab2')
+    const afterInvalidate = manager.getConfig().devices.find(d => d.alias === 'lab2')
+
+    // Then caller B succeeds with remote projection (not blocked by 64B raw cap) and invalidateAlias retains saved config
+    expect(execCount).toBe(1)
+    expect(pageB.transport.mode).toBe('remote-projected')
+    expect(pageB.items.length).toBe(4)
+    expect(afterInvalidate?.enabled).toBe(true)
+    expect(afterInvalidate?.pinnedProjects).toEqual([{ path: '/srv/pinned' }])
+
+    // And watching a missing session emits error status and stops without lingering watch entry
+    const missingFrames: RemoteProjectsServerFrame[] = []
+    const fastEngine = new FakeSshEngine(hosts, async (_alias, _cmd, opts) => runLocalNodeScript(opts?.stdin ?? ''))
+    const manager2 = new RemoteProjectsManager(fastEngine as unknown as SshEngine, { store, watchIdleIntervalMs: 20 })
+    await manager2.startWatch('missing-1', { alias: 'lab2', sessionId: 'no-such-session' }, f => { missingFrames.push(f) })
+    expect(missingFrames.some(f => f.type === 'status' && f.state === 'error')).toBe(true)
+    manager2.dispose()
+    manager.dispose()
+  })
 })

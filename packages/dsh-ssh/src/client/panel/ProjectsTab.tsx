@@ -5,12 +5,34 @@
  */
 
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
+import type { RemoteDeviceSnapshot } from '../../protocol.ts'
 import { tt } from './helpers.ts'
 import type { RemoteProjectsController } from '../remote-projects/controller.ts'
 import css from './panel.module.css'
 
 export interface ProjectsTabProps {
   controller: RemoteProjectsController
+}
+
+function CloseIcon(): ReactNode {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function deviceStatusText(dev: RemoteDeviceSnapshot, syncing: boolean): string {
+  if (syncing || dev.status === 'syncing') return tt('projects.status.syncing')
+  if (dev.status === 'online') {
+    return tt('projects.panel.onlineMeta', {
+      projects: dev.projects.length,
+      latency: dev.latencyMs ?? 0,
+    })
+  }
+  if (dev.status === 'offline') return tt('projects.status.offline')
+  if (dev.status === 'error') return tt('projects.status.error')
+  return tt('projects.status.idle')
 }
 
 export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
@@ -46,12 +68,12 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, overflowY: 'auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <div style={{ fontSize: 13, color: 'var(--dsw-alias-label-secondary)' }}>
+    <div className={css.projectsRoot}>
+      <div className={css.projectsToolbar}>
+        <div className={css.projectsSummary}>
           {tt('projects.panel.summary')}
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className={css.projectsToolbarActions}>
           <button
             type="button"
             className={css.ghostButton}
@@ -72,51 +94,34 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
       </div>
 
       {snap.deviceError !== null && (
-        <div role="alert" style={{ color: 'var(--dsw-alias-state-error-primary)', fontSize: 12.5 }}>
+        <div role="alert" className={css.projectsAlert}>
           {snap.deviceError}
         </div>
       )}
 
       {snap.devices.length === 0 ? (
-        <div style={{ padding: 16, fontSize: 13, color: 'var(--dsw-alias-label-secondary)' }}>
+        <div className={css.projectsEmpty}>
           {tt('projects.device.noHosts')}
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className={css.projectsList}>
           {snap.devices.map(dev => {
             const syncing = snap.syncingAliases.has(dev.alias)
             const isEditing = editingAlias === dev.alias
             return (
-              <div
-                key={dev.alias}
-                style={{
-                  border: '1px solid var(--dsw-alias-border-l1)',
-                  borderRadius: 'var(--dsw-radius-sm, 8px)',
-                  padding: 12,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <div key={dev.alias} className={css.projectDeviceCard}>
+                <div className={css.projectDeviceHeader}>
+                  <div className={css.projectDeviceInfo}>
                     <strong>{dev.alias}</strong>
-                    <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>
+                    <span className={css.projectDeviceMeta}>
                       {dev.user}@{dev.host}:{dev.port}
                     </span>
-                    <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' }}>
-                      {syncing
-                        ? tt('projects.status.syncing')
-                        : dev.status === 'online'
-                          ? tt('projects.panel.onlineMeta', {
-                              projects: dev.projects.length,
-                              latency: dev.latencyMs ?? 0,
-                            })
-                          : dev.status}
+                    <span className={css.projectDeviceStatus}>
+                      {deviceStatusText(dev, syncing)}
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, cursor: 'pointer' }}>
+                  <div className={css.projectDeviceControls}>
+                    <label className={css.projectAggregateLabel}>
                       <input
                         type="checkbox"
                         checked={dev.enabled}
@@ -143,14 +148,14 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
                 </div>
 
                 {dev.error !== undefined && (
-                  <div style={{ fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' }}>
+                  <div className={css.projectDeviceError}>
                     {dev.error}
                   </div>
                 )}
 
                 {isEditing && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                  <div className={css.projectEditGrid}>
+                    <label className={css.projectEditField}>
                       <span>{tt('projects.panel.dshHome')}</span>
                       <input
                         type="text"
@@ -160,7 +165,7 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
                         onChange={(e) => { setDshHomeDraft(e.target.value) }}
                       />
                     </label>
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                    <label className={css.projectEditField}>
                       <span>{tt('projects.panel.dshBin')}</span>
                       <input
                         type="text"
@@ -182,23 +187,12 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
                 )}
 
                 {dev.projects.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <div className={css.projectChips}>
                     {dev.projects.map(proj => (
-                      <span
-                        key={proj.id}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '3px 8px',
-                          borderRadius: 'var(--dsw-radius-sm, 6px)',
-                          border: '1px solid var(--dsw-alias-border-l1)',
-                          fontSize: 12,
-                        }}
-                      >
+                      <span key={proj.id} className={css.projectChip}>
                         <button
                           type="button"
-                          style={{ border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0 }}
+                          className={css.projectChipBtn}
                           title={proj.path}
                           onClick={() => {
                             controller.startNewRemoteSession({
@@ -213,11 +207,12 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
                         {proj.manual && (
                           <button
                             type="button"
+                            className={css.projectChipRemove}
                             aria-label={tt('projects.panel.removePinned')}
-                            style={{ border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', cursor: 'pointer', padding: 0 }}
+                            title={tt('projects.panel.removePinned')}
                             onClick={() => { void controller.removePinnedProject(dev.alias, proj.path) }}
                           >
-                            x
+                            <CloseIcon />
                           </button>
                         )}
                       </span>

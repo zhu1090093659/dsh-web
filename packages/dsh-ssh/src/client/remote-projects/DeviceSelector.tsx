@@ -46,17 +46,26 @@ function statusDotClass(device: RemoteDeviceSnapshot | undefined, syncing: boole
   return `${css.dot} ${css.dotIdle}`
 }
 
-function computeMenuPosition(anchor: HTMLElement | null): { top: number; left: number; minWidth: number } {
+function computeMenuPosition(
+  anchor: HTMLElement | null,
+  options: { minWidth?: number; maxWidth?: number; align?: 'left' | 'right' } = {},
+): { top: number; left: number; width: number } {
+  const minW = options.minWidth ?? 256
+  const maxW = options.maxWidth ?? 320
   if (anchor === null || typeof window === 'undefined') {
-    return { top: 64, left: 16, minWidth: 248 }
+    return { top: 64, left: 16, width: minW }
   }
+  const margin = 12
+  const viewportCap = Math.max(220, window.innerWidth - margin * 2)
   const rect = anchor.getBoundingClientRect()
-  const menuWidth = Math.max(256, rect.width)
-  const maxLeft = Math.max(8, window.innerWidth - menuWidth - 12)
-  const left = Math.min(Math.max(8, rect.left), maxLeft)
-  const spaceBelow = window.innerHeight - rect.bottom - 12
-  const top = spaceBelow >= 200 ? rect.bottom + 6 : Math.max(12, rect.top - 260)
-  return { top, left, minWidth: menuWidth }
+  const width = Math.min(viewportCap, Math.min(maxW, Math.max(minW, Math.ceil(rect.width))))
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin)
+  const alignRight = options.align === 'right' || rect.left + width > window.innerWidth - margin
+  const preferredLeft = alignRight ? rect.right - width : rect.left
+  const left = Math.min(Math.max(margin, preferredLeft), maxLeft)
+  const spaceBelow = window.innerHeight - rect.bottom - margin
+  const top = spaceBelow >= 200 ? rect.bottom + 6 : Math.max(margin, rect.top - 260)
+  return { top, left, width }
 }
 
 function useDismissMenu(
@@ -128,7 +137,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
       ? (anySyncing ? `${css.dot} ${css.dotSyncing}` : `${css.dot} ${css.dotOnline}`)
       : statusDotClass(selectedSnapshot, snap.syncingAliases.has(snap.selectedDevice))
 
-  const pos = open ? computeMenuPosition(triggerRef.current) : null
+  const pos = open ? computeMenuPosition(triggerRef.current, { minWidth: 256, maxWidth: 300, align: 'left' }) : null
 
   return (
     <div className={css.actionWrap} data-dsh-plugin="ssh">
@@ -150,7 +159,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
         <ServerIcon />
         <span className={dotClass} aria-hidden="true" />
         <span className={css.triggerLabel}>{label}</span>
-        {enabledCount > 0 && (
+        {snap.selectedDevice === 'all' && enabledCount > 0 && (
           <span className={css.triggerCount}>+{enabledCount}</span>
         )}
         <ChevronIcon open={open} />
@@ -163,7 +172,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
           className={css.menuPortal}
           data-dsh-plugin="ssh"
           data-ssh-device-menu=""
-          style={{ top: pos.top, left: pos.left, minWidth: pos.minWidth }}
+          style={{ top: pos.top, left: pos.left, width: pos.width }}
         >
           <div className={css.menuSectionTitle}>{tt('projects.device.scopeTitle')}</div>
           <div className={css.menuItemRow}>
@@ -292,7 +301,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
 
   useDismissMenu(open, () => { setOpen(false) }, triggerRef, menuRef)
 
-  const pos = open ? computeMenuPosition(triggerRef.current) : null
+  const pos = open ? computeMenuPosition(triggerRef.current, { minWidth: 280, maxWidth: 320, align: 'right' }) : null
   const activeDevice = pickedAlias !== null ? snap.devices.find(d => d.alias === pickedAlias) : undefined
 
   return (
@@ -323,7 +332,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
           className={css.menuPortal}
           data-dsh-plugin="ssh"
           data-ssh-hero-device-menu=""
-          style={{ top: pos.top, left: pos.left, minWidth: 280 }}
+          style={{ top: pos.top, left: pos.left, width: pos.width }}
         >
           <div className={css.menuSectionTitle}>{tt('projects.hero.title')}</div>
           <div className={css.menuItemRow}>
@@ -378,7 +387,8 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
                             key={proj.id}
                             type="button"
                             role="menuitem"
-                            className={css.menuItem}
+                            className={`${css.menuItem} ${css.heroProjectItem}`}
+                            title={proj.path}
                             onClick={() => {
                               setOpen(false)
                               controller.startNewRemoteSession({
@@ -388,7 +398,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
                               })
                             }}
                           >
-                            <span className={css.menuItemLabel}>{proj.title}</span>
+                            <span className={css.heroProjectTitle}>{proj.title}</span>
                             <span className={css.heroProjectPath}>{proj.path}</span>
                           </button>
                         ))

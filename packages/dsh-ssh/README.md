@@ -5,7 +5,7 @@ English | [中文](README.zh.md)
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-ssh?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.3--alpha.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.3-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -119,6 +119,7 @@ Aggregate DSH workspaces and sessions from multiple SSH devices directly into th
 - The ssh_config import expands `Include` (globs, `~`, several pathnames, relative to the config directory) but not environment variables or `%` tokens, and a multi-pattern `Host a b` line still imports only its first pattern.
 - Resume (broken-transfer continuation) is not implemented yet.
 - The transfer of Agent tools is a host-machine local path (same semantics as ssh-skill).
+- Multi-device remote project aggregation targets POSIX-compatible remote hosts with `/bin/sh` and `node` in `PATH` (or nvm/fnm/volta/Homebrew standard locations) and reads JSONL session logs (`session.v*.jsonl` / `.jsonl.zstd`); remote hosts using SQLite-only session storage (`sessions.sqlite`) or Windows OpenSSH targets are not yet supported.
 - On a host without a usable system keychain, inventory reads remain available. Writes that must preserve or encrypt credential material still require the keychain; secret-free writes can succeed, but the plugin does not rewrite a legacy plaintext store in that state.
 
 ## Telemetry

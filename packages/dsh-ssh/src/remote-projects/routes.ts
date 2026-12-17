@@ -5,7 +5,7 @@
 
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { WebSocketServer, type WebSocket } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { readJsonBody, writeJson } from '../http.ts'
 import {
@@ -45,6 +45,7 @@ function safeSend(ws: WebSocket, frame: RemoteProjectsServerFrame): void {
 export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
   routes: WebRoute[]
   upgrade: WebUpgradeRoute
+  closeAllClients: () => void
 } {
   const { manager, allowed } = deps
 
@@ -189,14 +190,22 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
         const connId = randomBytes(6).toString('hex')
         const ownedWatches = new Set<string>()
         const ownedRuns = new Set<string>()
+        let closed = false
 
         const send = (frame: RemoteProjectsServerFrame): void => {
-          if (frame.type === 'turn_started') ownedRuns.add(frame.runId)
+          if (frame.type === 'turn_started') {
+            if (closed || ws.readyState !== WebSocket.OPEN) {
+              manager.cancelTurn(frame.runId)
+              return
+            }
+            ownedRuns.add(frame.runId)
+          }
           if (frame.type === 'turn_done') ownedRuns.delete(frame.runId)
           safeSend(ws, frame)
         }
 
         const cleanup = (): void => {
+          closed = true
           for (const key of ownedWatches) manager.stopWatch(key)
           ownedWatches.clear()
           for (const runId of ownedRuns) manager.cancelTurn(runId)
@@ -229,6 +238,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               safeSend(ws, { type: 'error', error: 'subscribe requires alias and sessionId' })
               return
             }
+            if (closed || ws.readyState !== WebSocket.OPEN) return
             const watchKey = `${connId}:${frame.alias}:${frame.sessionId}`
             ownedWatches.add(watchKey)
             void manager.startWatch(
@@ -241,7 +251,12 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
                 limit: frame.limit,
               },
               send,
-            ).catch((error) => {
+            ).then(() => {
+              if (closed || ws.readyState !== WebSocket.OPEN) {
+                manager.stopWatch(watchKey)
+                ownedWatches.delete(watchKey)
+              }
+            }).catch((error) => {
               safeSend(ws, {
                 type: 'error',
                 error: error instanceof Error ? error.message : String(error),
@@ -251,6 +266,10 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           }
 
           if (frame.type === 'unsubscribe') {
+            if (typeof frame.alias !== 'string' || typeof frame.sessionId !== 'string') {
+              safeSend(ws, { type: 'error', error: 'unsubscribe requires alias and sessionId' })
+              return
+            }
             const watchKey = `${connId}:${frame.alias}:${frame.sessionId}`
             manager.stopWatch(watchKey)
             ownedWatches.delete(watchKey)
@@ -258,17 +277,46 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           }
 
           if (frame.type === 'send') {
+            const rawFrame = frame as unknown as Record<string, unknown>
+            const requestId = typeof rawFrame.requestId === 'string' ? rawFrame.requestId.trim() : ''
+            const alias = typeof rawFrame.alias === 'string' ? rawFrame.alias.trim() : ''
+            const cwd = typeof rawFrame.cwd === 'string' ? rawFrame.cwd.trim() : ''
+            const prompt = typeof rawFrame.prompt === 'string' ? rawFrame.prompt.trim() : ''
+            const sessionId = rawFrame.sessionId
+            const permissionMode = rawFrame.permissionMode
+            if (
+              requestId === ''
+              || alias === ''
+              || cwd === ''
+              || prompt === ''
+              || (sessionId !== undefined && typeof sessionId !== 'string')
+              || (permissionMode !== undefined && typeof permissionMode !== 'string')
+            ) {
+              safeSend(ws, {
+                type: 'error',
+                ...(requestId !== '' ? { requestId } : {}),
+                error: 'send requires non-empty requestId, alias, cwd, and prompt strings',
+              })
+              return
+            }
+            if (closed || ws.readyState !== WebSocket.OPEN) return
             void manager.runRemoteTurn(
               {
-                requestId: frame.requestId,
-                alias: frame.alias,
-                cwd: frame.cwd,
-                sessionId: frame.sessionId,
-                prompt: frame.prompt,
-                permissionMode: frame.permissionMode,
+                requestId,
+                alias,
+                cwd,
+                sessionId,
+                prompt,
+                permissionMode,
               },
               send,
-            )
+            ).catch((error) => {
+              safeSend(ws, {
+                type: 'error',
+                requestId,
+                error: error instanceof Error ? error.message : String(error),
+              })
+            })
             return
           }
 
@@ -282,8 +330,19 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
     },
   }
 
+  const closeAllClients = (): void => {
+    for (const client of wss.clients) {
+      try {
+        client.close(1001, 'dsh-ssh disabled')
+      } catch {
+        // socket already closing or terminated
+      }
+    }
+  }
+
   return {
     routes: routes.map((route): WebRoute => ({ ...route, auth: 'anonymous' })),
     upgrade: { ...upgrade, auth: 'anonymous' },
+    closeAllClients,
   }
 }

@@ -982,3 +982,162 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+/* Multi-device remote projects configuration tab */
+.projectsRoot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.projectsToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.projectsSummary {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.projectsToolbarActions {
+  display: flex;
+  gap: 8px;
+}
+
+.projectsAlert {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12.5px;
+}
+
+.projectsEmpty {
+  padding: 16px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.projectsList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.projectDeviceCard {
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm, 8px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.projectDeviceHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.projectDeviceInfo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.projectDeviceMeta {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.projectDeviceStatus {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.projectDeviceControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.projectAggregateLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.projectDeviceError {
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.projectEditGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.projectEditField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.projectChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.projectChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-border-l1);
+  font-size: 12px;
+}
+
+.projectChipBtn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+}
+
+.projectChipBtn:hover {
+  text-decoration: underline;
+}
+
+.projectChipRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  padding: 0;
+}
+
+.projectChipRemove:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}

@@ -59,7 +59,7 @@ const REMOTE_PATH_SETUP = [
   'fi',
 ].join('\n')
 
-export const REMOTE_NODE_COMMAND = `${REMOTE_PATH_SETUP}\nexec node -`
+export const REMOTE_NODE_COMMAND = `sh -c ${shellQuote(`${REMOTE_PATH_SETUP}\nexec node -`)}`
 
 export interface DecodedEnvelope<T> {
   payload: T
@@ -461,6 +461,7 @@ export interface RemoteSessionReadInput {
   maxToolChars: number
   maxTextChars: number
   maxRawBytes: number
+  maxProjectedFileBytes?: number
 }
 
 export interface RemoteSessionReadOutput {
@@ -553,7 +554,7 @@ function tryDecompress(raw, filePath) {
     return zlib.zstdDecompressSync(raw).toString('utf8');
   }
   try {
-    return cp.execFileSync('zstd', ['-dc', filePath], { maxBuffer: 32 * 1024 * 1024 }).toString('utf8');
+    return cp.execFileSync('zstd', ['-dc', filePath], { maxBuffer: 96 * 1024 * 1024 }).toString('utf8');
   } catch {
     return null;
   }
@@ -601,6 +602,12 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
   let cwd, title, model, provider, openTurn = false, latestEventSeq = null;
   const items = [];
   const toolIndex = new Map();
+  const toolOwner = new Map();
+  const bumpItemSeq = (owner, eventSeq) => {
+    if (!owner || eventSeq === undefined) return;
+    const prev = owner.updatedSeq !== undefined ? owner.updatedSeq : owner.seq;
+    if (eventSeq > prev) owner.updatedSeq = eventSeq;
+  };
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i].trim();
@@ -653,7 +660,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         ...(typeof u.outputTokens === 'number' ? { outputTokens: u.outputTokens } : {}),
         ...(typeof u.reasoningTokens === 'number' ? { reasoningTokens: u.reasoningTokens } : {}),
       } : undefined;
-      items.push({
+      const assistantItem = {
         seq: seq !== undefined ? seq : items.length,
         time,
         kind: 'assistant',
@@ -665,14 +672,21 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         ...(typeof msg.provider === 'string' ? { provider: msg.provider } : (provider ? { provider } : {})),
         ...(usage ? { usage } : {}),
         ...(bt.truncated ? { truncated: true, totalBytes: bt.totalBytes } : {}),
-      });
+      };
+      items.push(assistantItem);
+      for (const tc of bTools) {
+        if (tc.callId) toolOwner.set(tc.callId, assistantItem);
+      }
     } else if (type === 'tool/call') {
       const cid = typeof data.callId === 'string' ? data.callId : '';
       const args = stringifyArgs(data.arguments);
       const ab = args !== undefined ? truncateText(args, maxToolChars) : undefined;
       if (cid && toolIndex.has(cid)) {
         const ex = toolIndex.get(cid);
-        if (ex.arguments === undefined && ab !== undefined) ex.arguments = ab.text;
+        if (ex.arguments === undefined && ab !== undefined) {
+          ex.arguments = ab.text;
+          bumpItemSeq(toolOwner.get(cid), seq);
+        }
         continue;
       }
       const call = { callId: cid || ('call-' + (seq !== undefined ? seq : items.length)), name: typeof data.name === 'string' ? data.name : 'tool', ...(ab !== undefined ? { arguments: ab.text } : {}) };
@@ -680,8 +694,12 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       const prev = items[items.length - 1];
       if (prev && prev.kind === 'assistant' && (typeof data.turn !== 'number' || prev.turn === data.turn)) {
         prev.toolCalls = (prev.toolCalls || []).concat([call]);
+        if (call.callId) toolOwner.set(call.callId, prev);
+        bumpItemSeq(prev, seq);
       } else {
-        items.push({ seq: seq !== undefined ? seq : items.length, time, kind: 'assistant', ...(typeof data.turn === 'number' ? { turn: data.turn } : {}), text: '', toolCalls: [call] });
+        const toolItem = { seq: seq !== undefined ? seq : items.length, time, kind: 'assistant', ...(typeof data.turn === 'number' ? { turn: data.turn } : {}), text: '', toolCalls: [call] };
+        items.push(toolItem);
+        if (call.callId) toolOwner.set(call.callId, toolItem);
       }
     } else if (type === 'tool/result') {
       const msg = data.message && typeof data.message === 'object' ? data.message : {};
@@ -697,6 +715,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         t.outputTotalBytes = b.totalBytes;
         if (msg.isError || errText !== undefined) t.isError = true;
         if (errText !== undefined) t.error = errText;
+        bumpItemSeq(toolOwner.get(cid), seq);
       }
     } else if (type === 'compaction/summary') {
       const ex = extractParts(data.summary);
@@ -723,13 +742,18 @@ try {
     emit({ ok: true, unchanged: true, fileVersion });
     process.exit(0);
   }
-  if (found.stat.size > input.maxRawBytes) {
-    emit({ ok: false, error: 'remote session file exceeds transfer cap (' + found.stat.size + ' bytes)' });
+  const maxProjectedRead = Math.max(input.maxRawBytes, Number(input.maxProjectedFileBytes || (64 * 1024 * 1024)));
+  if (found.stat.size > maxProjectedRead) {
+    emit({ ok: false, error: 'remote session file exceeds read cap (' + found.stat.size + ' bytes)' });
     process.exit(0);
   }
   const raw = fs.readFileSync(found.path);
   const text = tryDecompress(raw, found.path);
   if (text === null) {
+    if (found.stat.size > input.maxRawBytes) {
+      emit({ ok: false, error: 'remote session file exceeds raw transfer cap (' + found.stat.size + ' bytes)' });
+      process.exit(0);
+    }
     emit({ ok: true, unchanged: false, mode: 'raw-zstd', fileVersion, rawBase64: raw.toString('base64') });
     process.exit(0);
   }
@@ -739,9 +763,14 @@ try {
   const all = parsed.items;
   let sliced;
   let hasMoreBefore = false;
+  let latestSeq = null;
   if (input.afterSeq !== undefined) {
-    const delta = all.filter(it => it.seq > input.afterSeq);
+    const delta = all.filter(it => (it.updatedSeq !== undefined ? it.updatedSeq : it.seq) > input.afterSeq);
     sliced = delta.length > limit ? delta.slice(delta.length - limit) : delta;
+    latestSeq = parsed.latestEventSeq !== null ? Math.max(parsed.latestEventSeq, input.afterSeq) : input.afterSeq;
+    for (const it of sliced) {
+      latestSeq = Math.max(latestSeq, it.updatedSeq !== undefined ? it.updatedSeq : it.seq);
+    }
   } else {
     let end = all.length;
     if (input.beforeSeq !== undefined) {
@@ -751,6 +780,18 @@ try {
     const start = Math.max(0, end - limit);
     sliced = all.slice(start, end);
     hasMoreBefore = start > 0;
+    let winMax = null;
+    for (const it of sliced) {
+      const eff = it.updatedSeq !== undefined ? it.updatedSeq : it.seq;
+      winMax = winMax === null ? eff : Math.max(winMax, eff);
+    }
+    if (input.beforeSeq !== undefined) {
+      latestSeq = winMax;
+    } else if (parsed.latestEventSeq !== null) {
+      latestSeq = winMax !== null ? Math.max(parsed.latestEventSeq, winMax) : parsed.latestEventSeq;
+    } else {
+      latestSeq = winMax;
+    }
   }
 
   emit({
@@ -765,7 +806,7 @@ try {
     running: parsed.running,
     items: sliced,
     earliestSeq: sliced.length > 0 ? sliced[0].seq : null,
-    latestSeq: sliced.length > 0 ? sliced[sliced.length - 1].seq : (parsed.latestEventSeq !== null ? parsed.latestEventSeq : (input.afterSeq !== undefined ? input.afterSeq : null)),
+    latestSeq,
     hasMoreBefore,
     totalItems: all.length,
   });
@@ -786,6 +827,24 @@ export interface RemoteTurnCommandInput {
   permissionMode?: string
 }
 
+const REMOTE_TURN_SHELL_BODY = [
+  REMOTE_PATH_SETUP,
+  '_dsh_expand_home() {',
+  '  case "$1" in',
+  '    "~") printf "%s" "$HOME" ;;',
+  '    "~/"*) printf "%s/%s" "$HOME" "${1#"~/"}" ;;',
+  '    *) printf "%s" "$1" ;;',
+  '  esac',
+  '}',
+  '_cwd=$(_dsh_expand_home "$1")',
+  '_dsh_home=$(_dsh_expand_home "$2")',
+  '_dsh_bin=$(_dsh_expand_home "$3")',
+  'shift 3',
+  'cd "$_cwd" || exit 1',
+  'if [ -n "$_dsh_home" ]; then export DSH_HOME="$_dsh_home"; fi',
+  'exec "$_dsh_bin" headless --json "$@" -',
+].join('\n')
+
 export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
   const cwd = validateRemotePath(input.cwd, 'cwd')
   const sessionId = input.sessionId !== undefined && input.sessionId !== ''
@@ -793,21 +852,19 @@ export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
     : undefined
   const permissionMode = validatePermissionMode(input.permissionMode)
   const dshBin = input.dshBin !== undefined && input.dshBin.trim() !== ''
-    ? shellQuote(validateRemotePath(input.dshBin, 'dshBin'))
+    ? validateRemotePath(input.dshBin, 'dshBin')
     : 'dsh'
-
-  const envPrefix = input.dshHome !== undefined && input.dshHome.trim() !== ''
-    ? `DSH_HOME=${shellQuote(validateRemotePath(input.dshHome, 'dshHome'))} `
+  const dshHome = input.dshHome !== undefined && input.dshHome.trim() !== ''
+    ? validateRemotePath(input.dshHome, 'dshHome')
     : ''
 
-  const args = ['headless', '--json']
+  const argv: string[] = [cwd, dshHome, dshBin]
   if (sessionId !== undefined) {
-    args.push('--session-id', shellQuote(sessionId))
+    argv.push('--session-id', sessionId)
   }
   if (permissionMode !== undefined) {
-    args.push('--permission-mode', shellQuote(permissionMode))
+    argv.push('--permission-mode', permissionMode)
   }
-  args.push('-')
 
-  return `${REMOTE_PATH_SETUP}\ncd ${shellQuote(cwd)} && exec ${envPrefix}${dshBin} ${args.join(' ')}`
+  return `sh -c ${shellQuote(REMOTE_TURN_SHELL_BODY)} _ ${argv.map(shellQuote).join(' ')}`
 }

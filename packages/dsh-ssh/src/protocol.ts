@@ -387,6 +387,7 @@ export type RemoteSessionItemKind = 'user' | 'assistant' | 'compaction' | 'notic
 
 export interface RemoteSessionItem {
   seq: number
+  updatedSeq?: number
   time: number
   kind: RemoteSessionItemKind
   turn?: number

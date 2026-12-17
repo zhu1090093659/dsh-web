@@ -215,13 +215,14 @@
 }
 
 .pinToggleActive {
-  background: var(--dsw-alias-button-primary-fill, #2563eb);
-  border-color: var(--dsw-alias-button-primary-fill, #2563eb);
+  background: var(--dsw-alias-button-info-fill, #2563eb);
+  border-color: var(--dsw-alias-button-info-fill, #2563eb);
   color: var(--dsw-alias-label-primary-foreground, #ffffff);
 }
 
 .pinToggleActive:hover {
-  background: var(--dsw-alias-button-primary-hover, #1d4ed8);
+  background: var(--dsw-alias-button-info-hover, #1d4ed8);
+  border-color: var(--dsw-alias-button-info-hover, #1d4ed8);
 }
 
 .menuEmpty {
@@ -237,8 +238,28 @@
   gap: 2px;
 }
 
+.heroProjectItem {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.heroProjectTitle {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .heroProjectPath {
+  width: 100%;
+  min-width: 0;
   font-size: 11px;
+  line-height: 1.3;
   font-family: var(--ds-font-family-code, ui-monospace, monospace);
   color: var(--dsw-alias-label-tertiary, #888);
   overflow: hidden;
@@ -255,6 +276,12 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.sidebarSectionSingle {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: none;
 }
 
 .sidebarHeader {
@@ -593,15 +620,44 @@
   cursor: default;
 }
 
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .btnPrimary {
-  border-color: var(--dsw-alias-button-primary-fill, #2563eb);
-  background: var(--dsw-alias-button-primary-fill, #2563eb);
+  border-color: var(--dsw-alias-button-info-fill, #2563eb);
+  background: var(--dsw-alias-button-info-fill, #2563eb);
   color: var(--dsw-alias-label-primary-foreground, #ffffff);
 }
 
 .btnPrimary:hover:not(:disabled) {
-  background: var(--dsw-alias-button-primary-hover, #1d4ed8);
-  border-color: var(--dsw-alias-button-primary-hover, #1d4ed8);
+  background: var(--dsw-alias-button-info-hover, #1d4ed8);
+  border-color: var(--dsw-alias-button-info-hover, #1d4ed8);
+}
+
+.toolBlockLabel {
+  margin-top: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-tertiary, #888);
+}
+
+.pathInputRow {
+  display: flex;
+  gap: 6px;
+}
+
+.pathInputFlex {
+  flex: 1;
+  min-width: 0;
+}
+
+.composerActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .btnDanger {

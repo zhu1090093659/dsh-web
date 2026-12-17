@@ -23,7 +23,7 @@ import { SshApi } from './api.ts'
 import { en, zh, type SshKey } from './locales.ts'
 import { registerSshPanel } from './native-panel.tsx'
 import { registerSshSessionActivity } from './session-activity.tsx'
-import { RemoteProjectsController } from './remote-projects/controller.ts'
+import { RemoteProjectsController, SSH_REMOTE_SESSION_PANEL_ID } from './remote-projects/controller.ts'
 import { registerRemoteProjectsSurfaces } from './remote-projects/register.tsx'
 import { PanelController, SSH_PANEL_ID } from './panel/controller.ts'
 import type { TerminalFontSource } from './panel/helpers.ts'
@@ -132,6 +132,9 @@ export function apply(ctx: ClientContext): void {
       const sync = (): void => {
         const active = layoutFace.panelInfo!.getSnapshot().activePanelId
         controller.syncPanelSelection(active === SSH_PANEL_ID ? SSH_PANEL_ID : null)
+        remoteProjects.syncPanelSelection(
+          active === SSH_REMOTE_SESSION_PANEL_ID ? SSH_REMOTE_SESSION_PANEL_ID : null,
+        )
       }
       sync()
       disposers.push(layoutFace.panelInfo.subscribe(sync))

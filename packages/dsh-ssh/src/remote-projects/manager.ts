@@ -76,10 +76,37 @@ interface WatchEntry {
   fileVersion?: string
   latestSeq: number | null
   running: boolean
+  title?: string
+  consecutiveErrors: number
   timer?: ReturnType<typeof setTimeout>
   inFlight: boolean
   disposed: boolean
   send: (frame: RemoteProjectsServerFrame) => void
+}
+
+const PERMANENT_WATCH_ERROR_RE = /remote session not found|unknown ssh host/i
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return promise
+  if (signal.aborted) {
+    return Promise.reject(new Error('operation aborted'))
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(new Error('operation aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
 }
 
 interface ActiveTurnEntry {
@@ -191,10 +218,19 @@ export class RemoteProjectsManager {
     return updated
   }
 
-  dropAlias(alias: string): void {
+  /**
+   * Clear volatile cached state, LRU entries, active watches, and turns for an alias
+   * while preserving its saved aggregation configuration (used when SSH host connection fields change).
+   */
+  invalidateAlias(alias: string): void {
     this.snapshots.delete(alias)
     this.backoff.delete(alias)
-    this.configStore.removeAlias(alias)
+    this.inFlightSync.delete(alias)
+    for (const key of [...this.inFlightSession.keys()]) {
+      if (key.startsWith(`${alias}\0`)) {
+        this.inFlightSession.delete(key)
+      }
+    }
     for (const [key, entry] of this.parsedLru) {
       if (key.startsWith(`${alias}\0`)) {
         this.parsedLruBytes -= entry.approxBytes
@@ -212,6 +248,12 @@ export class RemoteProjectsManager {
         this.activeTurns.delete(runId)
       }
     }
+    this.configStore.writeCache([...this.snapshots.values()])
+  }
+
+  dropAlias(alias: string): void {
+    this.invalidateAlias(alias)
+    this.configStore.removeAlias(alias)
   }
 
   /** Return all configured SSH hosts merged with cached project snapshots without blocking on SSH. */
@@ -279,15 +321,19 @@ export class RemoteProjectsManager {
       }
     }
 
-    const active = this.inFlightSync.get(alias)
-    if (active !== undefined) return active
+    if (options.signal?.aborted) {
+      throw new Error('operation aborted')
+    }
 
-    const task = this.executeDeviceSync(host, cfg, Boolean(options.force), options.signal)
+    const active = this.inFlightSync.get(alias)
+    if (active !== undefined) return raceAbort(active, options.signal)
+
+    const task = this.executeDeviceSync(host, cfg, Boolean(options.force))
       .finally(() => {
         this.inFlightSync.delete(alias)
       })
     this.inFlightSync.set(alias, task)
-    return task
+    return raceAbort(task, options.signal)
   }
 
   /**
@@ -521,6 +567,10 @@ export class RemoteProjectsManager {
     if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
     const limit = clampPageLimit(options.limit)
 
+    if (options.signal?.aborted) {
+      throw new Error('operation aborted')
+    }
+
     const dedupeKey = [
       alias,
       sessionId,
@@ -530,7 +580,7 @@ export class RemoteProjectsManager {
       limit,
     ].join('\0')
     const existing = this.inFlightSession.get(dedupeKey)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) return raceAbort(existing, options.signal)
 
     // Serve earlier-page pagination directly from local LRU cache when we already have this version.
     if (options.beforeSeq !== undefined && options.previousFileVersion !== undefined) {
@@ -553,13 +603,12 @@ export class RemoteProjectsManager {
       beforeSeq: options.beforeSeq,
       afterSeq: options.afterSeq,
       previousFileVersion: options.previousFileVersion,
-      signal: options.signal,
     }).finally(() => {
       this.inFlightSession.delete(dedupeKey)
     })
 
     this.inFlightSession.set(dedupeKey, task)
-    return task
+    return raceAbort(task, options.signal)
   }
 
   private async executeSessionRead(
@@ -703,6 +752,7 @@ export class RemoteProjectsManager {
       fileVersion: params.fileVersion,
       latestSeq: params.afterSeq ?? null,
       running: false,
+      consecutiveErrors: 0,
       inFlight: false,
       disposed: false,
       send,
@@ -719,12 +769,16 @@ export class RemoteProjectsManager {
         previousFileVersion: params.fileVersion,
       })
       if (entry.disposed) return
+      entry.consecutiveErrors = 0
       entry.fileVersion = page.fileVersion ?? entry.fileVersion
       if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
+      const runningChanged = page.running !== entry.running
+      const titleChanged = page.title !== undefined && page.title !== entry.title
       entry.running = page.running
+      if (page.title !== undefined) entry.title = page.title
 
       if (params.afterSeq !== undefined) {
-        if (!page.unchanged && page.items.length > 0) {
+        if (!page.unchanged && (page.items.length > 0 || runningChanged || titleChanged)) {
           send({
             type: 'delta',
             alias,
@@ -746,6 +800,11 @@ export class RemoteProjectsManager {
       if (entry.disposed) return
       const msg = error instanceof Error ? error.message : String(error)
       send({ type: 'status', alias, sessionId, state: 'error', error: msg })
+      if (PERMANENT_WATCH_ERROR_RE.test(msg)) {
+        this.stopWatch(watchKey)
+        return
+      }
+      entry.consecutiveErrors += 1
       this.scheduleWatchPoll(entry)
     }
   }
@@ -763,7 +822,9 @@ export class RemoteProjectsManager {
 
   private scheduleWatchPoll(entry: WatchEntry): void {
     if (entry.disposed || this.disposed) return
-    const delay = entry.running ? this.watchActiveIntervalMs : this.watchIdleIntervalMs
+    const delay = entry.consecutiveErrors > 0
+      ? Math.min(this.backoffMaxMs, this.backoffBaseMs * 2 ** (entry.consecutiveErrors - 1))
+      : (entry.running ? this.watchActiveIntervalMs : this.watchIdleIntervalMs)
     entry.timer = setTimeout(() => {
       entry.timer = undefined
       void this.pollWatch(entry)
@@ -784,11 +845,18 @@ export class RemoteProjectsManager {
         limit: 80,
       })
       if (entry.disposed) return
+      if (entry.consecutiveErrors > 0) {
+        entry.consecutiveErrors = 0
+        entry.send({ type: 'status', alias: entry.alias, sessionId: entry.sessionId, state: 'watching' })
+      }
       if (!page.unchanged) {
         entry.fileVersion = page.fileVersion ?? entry.fileVersion
         if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
+        const runningChanged = page.running !== entry.running
+        const titleChanged = page.title !== undefined && page.title !== entry.title
         entry.running = page.running
-        if (page.items.length > 0 || page.title !== undefined) {
+        if (page.title !== undefined) entry.title = page.title
+        if (page.items.length > 0 || runningChanged || titleChanged) {
           entry.send({
             type: 'delta',
             alias: entry.alias,
@@ -806,6 +874,11 @@ export class RemoteProjectsManager {
       if (entry.disposed) return
       const msg = error instanceof Error ? error.message : String(error)
       entry.send({ type: 'status', alias: entry.alias, sessionId: entry.sessionId, state: 'error', error: msg })
+      if (PERMANENT_WATCH_ERROR_RE.test(msg)) {
+        this.stopWatch(entry.key)
+        return
+      }
+      entry.consecutiveErrors += 1
     } finally {
       entry.inFlight = false
       if (!entry.disposed && !this.disposed) {

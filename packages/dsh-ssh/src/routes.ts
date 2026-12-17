@@ -72,6 +72,7 @@ export function makeRoutes(deps: SshRoutesDeps): {
   routes: WebRoute[]
   upgrade: WebUpgradeRoute
   projectsUpgrade: WebUpgradeRoute
+  closeProjectsStream: () => void
   terminalSessions: TerminalSessionRegistry
   remoteProjects: RemoteProjectsManager
 } {
@@ -155,6 +156,7 @@ export function makeRoutes(deps: SshRoutesDeps): {
             const patch = resolved as Record<string, unknown>
             if (['host', 'port', 'user', 'auth', 'proxyJump', 'proxyCommand', 'forwardAgent'].some(key => patch[key] !== undefined)) {
               engine.dropAlias(alias)
+              remoteProjects.invalidateAlias(alias)
             }
             writeJson(res, 200, { host: store.summarizePanel(entry) })
           } catch (error) {
@@ -598,6 +600,7 @@ export function makeRoutes(deps: SshRoutesDeps): {
     ],
     upgrade: { ...upgrade, auth: 'anonymous' },
     projectsUpgrade: projectSurface.upgrade,
+    closeProjectsStream: projectSurface.closeAllClients,
     terminalSessions,
     remoteProjects,
   }

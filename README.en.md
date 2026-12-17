@@ -160,7 +160,7 @@ The network protocol surface exposes only one WebSocket endpoint at `/ios/v1`. B
 
 [The iOS app is in beta. Come talk to us on Discord](https://discord.gg/JdKTTdpUH).
 
-### SSH Remote Ops (Web Terminal, SFTP Transfer & Cluster Commands)
+### SSH Remote Ops (Multi-Device Project Aggregation, Web Terminal, SFTP & Cluster Commands)
 
 Open the remote operations panel from the "SSH" sidebar icon (see [dsh-ssh README](packages/dsh-ssh/README.md)). Supports private key files, managed key references, and password authentication, and imports existing host definitions from `~/.ssh/config` with one click; configurations persist securely in `~/.dsh/dsh-ssh.json` and expose the `dshSsh` service to sibling extensions such as `dsh-task-board-ssh`. Available capabilities include:
 
@@ -314,7 +314,7 @@ All plugins are published under the `@linxin666/dsh-*` npm scope (covering all 2
 | [@linxin666/dsh-agents](https://www.npmjs.com/package/@linxin666/dsh-agents) | [README](packages/dsh-agents/README.md) | Agent squads: reusable squad and member definitions, whole-squad Agent Teams runs with live projection, and 10 model-facing tools |
 | [@linxin666/dsh-client-ui-browser-view](https://www.npmjs.com/package/@linxin666/dsh-client-ui-browser-view) | [README](packages/dsh-browser-view/README.md) | Live browser view: right-docked CDP screencast tab, isolated Chromium or real signed-in browser attach, and 11 interaction & lossless region-screenshot tools |
 | [@linxin666/dsh-remote-bridge](https://www.npmjs.com/package/@linxin666/dsh-remote-bridge) | [README](packages/dsh-remote-bridge/README.md) | Mobile app remote access: protocol v1 host adaptor, native client WebSocket, ingress gate & public relay/tunnel/LAN ingress |
-| [@linxin666/dsh-ssh](https://www.npmjs.com/package/@linxin666/dsh-ssh) | [README](packages/dsh-ssh/README.md) | SSH operations: web terminal, SFTP transfers, port-forward tunnels, cluster execution, and 6 `ssh_*` agent tools |
+| [@linxin666/dsh-ssh](https://www.npmjs.com/package/@linxin666/dsh-ssh) | [README](packages/dsh-ssh/README.md) | SSH operations & multi-device project aggregation: sidebar device selector, aggregated remote projects with incremental session streaming, web terminal, SFTP, tunnels, cluster execution, and 6 `ssh_*` agent tools |
 | [@linxin666/dsh-usage](https://www.npmjs.com/package/@linxin666/dsh-usage) | [README](packages/dsh-usage/README.md) | Usage statistics: daily token consumption breakdown, provider balance alerts, coding-plan quota tracking, and Token Bank |
 | [@linxin666/dsh-session-archive](https://www.npmjs.com/package/@linxin666/dsh-session-archive) | [README](packages/dsh-session-archive/README.md) | Session archive manager: multi-filter session search, batch archive/restore, cascade physical pruning, and automated lifecycle policies |
 | [@linxin666/dsh-client-ui-diagrams](https://www.npmjs.com/package/@linxin666/dsh-client-ui-diagrams) | [README](packages/dsh-diagrams/README.md) | Diagrams: renders fenced `mermaid` code blocks in place as SVG across chat transcripts and document previews |

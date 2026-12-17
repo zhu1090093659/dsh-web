@@ -1,0 +1,427 @@
+/**
+ * Device selector dropdown entries injected into DSH's official slots:
+ * 1. `sidebar.session.action` (hoc): wraps New Session with a device filter & aggregation switcher.
+ * 2. `conversation.hero.options` (list): compact device/project picker on the New Session hero.
+ */
+
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
+import type { RemoteDeviceSnapshot } from '../../protocol.ts'
+import { tt } from '../panel/helpers.ts'
+import type { RemoteProjectsController } from './controller.ts'
+import css from './remote-projects.module.css'
+
+function ServerIcon(): ReactNode {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="4.2" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+      <rect x="2" y="9.3" width="12" height="4.2" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="4.5" cy="4.6" r="0.8" fill="currentColor" />
+      <circle cx="4.5" cy="11.4" r="0.8" fill="currentColor" />
+    </svg>
+  )
+}
+
+function ChevronIcon({ open }: { open: boolean }): ReactNode {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+      className={open ? `${css.chevron} ${css.chevronOpen}` : css.chevron}
+    >
+      <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function statusDotClass(device: RemoteDeviceSnapshot | undefined, syncing: boolean): string {
+  if (syncing) return `${css.dot} ${css.dotSyncing}`
+  if (device === undefined) return `${css.dot} ${css.dotOnline}`
+  if (device.status === 'online') return `${css.dot} ${css.dotOnline}`
+  if (device.status === 'syncing') return `${css.dot} ${css.dotSyncing}`
+  if (device.status === 'offline' || device.status === 'error') return `${css.dot} ${css.dotError}`
+  return `${css.dot} ${css.dotIdle}`
+}
+
+function computeMenuPosition(anchor: HTMLElement | null): { top: number; left: number; minWidth: number } {
+  if (anchor === null || typeof window === 'undefined') {
+    return { top: 64, left: 16, minWidth: 248 }
+  }
+  const rect = anchor.getBoundingClientRect()
+  const menuWidth = Math.max(256, rect.width)
+  const maxLeft = Math.max(8, window.innerWidth - menuWidth - 12)
+  const left = Math.min(Math.max(8, rect.left), maxLeft)
+  const spaceBelow = window.innerHeight - rect.bottom - 12
+  const top = spaceBelow >= 200 ? rect.bottom + 6 : Math.max(12, rect.top - 260)
+  return { top, left, minWidth: menuWidth }
+}
+
+function useDismissMenu(
+  open: boolean,
+  onClose: () => void,
+  triggerRef: React.RefObject<HTMLElement | null>,
+  menuRef: React.RefObject<HTMLElement | null>,
+): void {
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null
+      if (target === null) return
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      onClose()
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        onClose()
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open, onClose, triggerRef, menuRef])
+}
+
+export interface SidebarDeviceActionProps {
+  wide: boolean
+  children?: ReactNode
+  controller: RemoteProjectsController
+}
+
+export function SidebarDeviceAction({ wide, children, controller }: SidebarDeviceActionProps): ReactNode {
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    void controller.ensureLoaded()
+  }, [controller])
+
+  useDismissMenu(open, () => { setOpen(false) }, triggerRef, menuRef)
+
+  if (!wide) {
+    return <>{children}</>
+  }
+
+  const enabledCount = snap.devices.filter(d => d.enabled).length
+  const selectedSnapshot = snap.selectedDevice !== 'all' && snap.selectedDevice !== 'local'
+    ? snap.devices.find(d => d.alias === snap.selectedDevice)
+    : undefined
+  const anySyncing = snap.syncingAliases.size > 0
+  const label = snap.selectedDevice === 'all'
+    ? tt('projects.device.all')
+    : snap.selectedDevice === 'local'
+      ? tt('projects.device.local')
+      : snap.selectedDevice
+
+  const dotClass = snap.selectedDevice === 'local'
+    ? `${css.dot} ${css.dotOnline}`
+    : snap.selectedDevice === 'all'
+      ? (anySyncing ? `${css.dot} ${css.dotSyncing}` : `${css.dot} ${css.dotOnline}`)
+      : statusDotClass(selectedSnapshot, snap.syncingAliases.has(snap.selectedDevice))
+
+  const pos = open ? computeMenuPosition(triggerRef.current) : null
+
+  return (
+    <div className={css.actionWrap} data-dsh-plugin="ssh">
+      {children}
+      <button
+        ref={triggerRef}
+        type="button"
+        className={css.deviceTrigger}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={tt('projects.device.aria')}
+        data-ssh-device-selector=""
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) void controller.loadDevices({ syncStale: false })
+        }}
+      >
+        <ServerIcon />
+        <span className={dotClass} aria-hidden="true" />
+        <span className={css.triggerLabel}>{label}</span>
+        {enabledCount > 0 && (
+          <span className={css.triggerCount}>+{enabledCount}</span>
+        )}
+        <ChevronIcon open={open} />
+      </button>
+
+      {open && pos !== null && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={menuRef}
+          role="menu"
+          className={css.menuPortal}
+          data-dsh-plugin="ssh"
+          data-ssh-device-menu=""
+          style={{ top: pos.top, left: pos.left, minWidth: pos.minWidth }}
+        >
+          <div className={css.menuSectionTitle}>{tt('projects.device.scopeTitle')}</div>
+          <div className={css.menuItemRow}>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={snap.selectedDevice === 'all'}
+              className={snap.selectedDevice === 'all' ? `${css.menuItem} ${css.menuItemActive}` : css.menuItem}
+              onClick={() => { controller.selectDevice('all'); setOpen(false) }}
+            >
+              <span className={`${css.dot} ${css.dotOnline}`} aria-hidden="true" />
+              <span className={css.menuItemLabel}>{tt('projects.device.all')}</span>
+              <span className={css.menuItemMeta}>{enabledCount + 1}</span>
+            </button>
+          </div>
+          <div className={css.menuItemRow}>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={snap.selectedDevice === 'local'}
+              className={snap.selectedDevice === 'local' ? `${css.menuItem} ${css.menuItemActive}` : css.menuItem}
+              onClick={() => { controller.selectDevice('local'); setOpen(false) }}
+            >
+              <span className={`${css.dot} ${css.dotOnline}`} aria-hidden="true" />
+              <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
+            </button>
+          </div>
+
+          <div className={css.menuDivider} />
+          <div className={css.menuSectionTitle}>{tt('projects.device.remoteTitle')}</div>
+
+          {snap.devices.length === 0 ? (
+            <div className={css.menuEmpty}>{tt('projects.device.noHosts')}</div>
+          ) : (
+            snap.devices.map(dev => {
+              const syncing = snap.syncingAliases.has(dev.alias)
+              const active = snap.selectedDevice === dev.alias
+              return (
+                <div key={dev.alias} className={css.menuItemRow}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={active ? `${css.menuItem} ${css.menuItemActive}` : css.menuItem}
+                    onClick={() => { controller.selectDevice(dev.alias); setOpen(false) }}
+                  >
+                    <span className={statusDotClass(dev, syncing)} aria-hidden="true" />
+                    <span className={css.menuItemLabel}>{dev.alias}</span>
+                    <span className={css.menuItemMeta}>
+                      {syncing
+                        ? tt('projects.status.syncing')
+                        : (dev.projects.length > 0 ? String(dev.projects.length) : dev.host)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={dev.enabled ? `${css.pinToggle} ${css.pinToggleActive}` : css.pinToggle}
+                    aria-pressed={dev.enabled}
+                    title={dev.enabled ? tt('projects.device.unpin') : tt('projects.device.pin')}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void controller.toggleDeviceEnabled(dev.alias, !dev.enabled)
+                    }}
+                  >
+                    {dev.enabled ? tt('projects.device.pinned') : tt('projects.device.pinShort')}
+                  </button>
+                </div>
+              )
+            })
+          )}
+
+          <div className={css.menuDivider} />
+          <div className={css.menuItemRow}>
+            <button
+              type="button"
+              role="menuitem"
+              className={css.menuItem}
+              onClick={() => { void controller.syncDevices({ force: true }); setOpen(false) }}
+            >
+              <span className={css.menuItemLabel}>{tt('projects.action.syncAll')}</span>
+            </button>
+          </div>
+          {snap.devices.length > 0 && (
+            <div className={css.menuItemRow}>
+              <button
+                type="button"
+                role="menuitem"
+                className={css.menuItem}
+                onClick={() => { setOpen(false); controller.openAddProjectDialog() }}
+              >
+                <span className={css.menuItemLabel}>{tt('projects.action.addProject')}</span>
+              </button>
+            </div>
+          )}
+          <div className={css.menuItemRow}>
+            <button
+              type="button"
+              role="menuitem"
+              className={css.menuItem}
+              onClick={() => { setOpen(false); controller.openSshHostsManager('projects') }}
+            >
+              <span className={css.menuItemLabel}>{tt('projects.action.manageDevices')}</span>
+            </button>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
+
+export interface HeroDeviceOptionProps {
+  controller: RemoteProjectsController
+}
+
+export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNode {
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const [open, setOpen] = useState(false)
+  const [pickedAlias, setPickedAlias] = useState<string | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    void controller.ensureLoaded()
+  }, [controller])
+
+  useDismissMenu(open, () => { setOpen(false) }, triggerRef, menuRef)
+
+  const pos = open ? computeMenuPosition(triggerRef.current) : null
+  const activeDevice = pickedAlias !== null ? snap.devices.find(d => d.alias === pickedAlias) : undefined
+
+  return (
+    <span data-dsh-plugin="ssh">
+      <button
+        ref={triggerRef}
+        type="button"
+        className={css.heroTrigger}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={tt('projects.hero.aria')}
+        data-ssh-hero-device=""
+        onClick={() => {
+          const next = !open
+          setOpen(next)
+          if (next) void controller.loadDevices({ syncStale: false })
+        }}
+      >
+        <ServerIcon />
+        <span className={css.triggerLabel}>{tt('projects.device.local')}</span>
+        <ChevronIcon open={open} />
+      </button>
+
+      {open && pos !== null && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={menuRef}
+          role="menu"
+          className={css.menuPortal}
+          data-dsh-plugin="ssh"
+          data-ssh-hero-device-menu=""
+          style={{ top: pos.top, left: pos.left, minWidth: 280 }}
+        >
+          <div className={css.menuSectionTitle}>{tt('projects.hero.title')}</div>
+          <div className={css.menuItemRow}>
+            <button
+              type="button"
+              role="menuitem"
+              className={`${css.menuItem} ${css.menuItemActive}`}
+              onClick={() => { setOpen(false) }}
+            >
+              <span className={`${css.dot} ${css.dotOnline}`} aria-hidden="true" />
+              <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
+            </button>
+          </div>
+
+          <div className={css.menuDivider} />
+          {snap.devices.length === 0 ? (
+            <div className={css.menuEmpty}>{tt('projects.device.noHosts')}</div>
+          ) : (
+            snap.devices.map(dev => {
+              const syncing = snap.syncingAliases.has(dev.alias)
+              const expanded = activeDevice?.alias === dev.alias
+              return (
+                <div key={dev.alias}>
+                  <div className={css.menuItemRow}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={css.menuItem}
+                      onClick={() => {
+                        setPickedAlias(expanded ? null : dev.alias)
+                        if (dev.stale || dev.status === 'idle') {
+                          void controller.syncDevices({ alias: dev.alias, force: false })
+                        }
+                      }}
+                    >
+                      <span className={statusDotClass(dev, syncing)} aria-hidden="true" />
+                      <span className={css.menuItemLabel}>{dev.alias}</span>
+                      <span className={css.menuItemMeta}>
+                        {syncing ? tt('projects.status.syncing') : String(dev.projects.length)}
+                      </span>
+                    </button>
+                  </div>
+                  {expanded && (
+                    <div className={css.heroProjectList}>
+                      {dev.projects.length === 0 ? (
+                        <div className={css.menuEmpty}>
+                          {syncing ? tt('projects.status.syncing') : tt('projects.empty.noProjects')}
+                        </div>
+                      ) : (
+                        dev.projects.map(proj => (
+                          <button
+                            key={proj.id}
+                            type="button"
+                            role="menuitem"
+                            className={css.menuItem}
+                            onClick={() => {
+                              setOpen(false)
+                              controller.startNewRemoteSession({
+                                alias: dev.alias,
+                                projectPath: proj.path,
+                                projectTitle: proj.title,
+                              })
+                            }}
+                          >
+                            <span className={css.menuItemLabel}>{proj.title}</span>
+                            <span className={css.heroProjectPath}>{proj.path}</span>
+                          </button>
+                        ))
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={css.menuItem}
+                        onClick={() => {
+                          setOpen(false)
+                          controller.openAddProjectDialog(dev.alias)
+                        }}
+                      >
+                        <span className={css.menuItemLabel}>{tt('projects.action.addProject')}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })
+          )}
+          <div className={css.menuDivider} />
+          <button
+            type="button"
+            role="menuitem"
+            className={css.menuItem}
+            onClick={() => { setOpen(false); controller.openSshHostsManager('projects') }}
+          >
+            <span className={css.menuItemLabel}>{tt('projects.action.manageDevices')}</span>
+          </button>
+        </div>,
+        document.body,
+      )}
+    </span>
+  )
+}

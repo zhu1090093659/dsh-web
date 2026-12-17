@@ -1,0 +1,575 @@
+/**
+ * Pure DSH session log parser, decompressor, projector, paginator, and
+ * headless NDJSON stream event decoder.
+ */
+
+import { gunzipSync, zstdDecompressSync } from 'node:zlib'
+import type {
+  RemoteSessionItem,
+  RemoteSessionPage,
+  RemoteSessionTokenUsage,
+  RemoteSessionToolCall,
+  RemoteSessionTransportMeta,
+  RemoteTurnLiveEvent,
+} from '../protocol.ts'
+
+export const DEFAULT_SESSION_PAGE_LIMIT = 40
+export const MAX_SESSION_PAGE_LIMIT = 200
+export const DEFAULT_MAX_TOOL_CHARS = 4_096
+export const DEFAULT_MAX_TEXT_CHARS = 64_000
+
+export interface ParseSessionOptions {
+  maxToolChars?: number
+  maxTextChars?: number
+}
+
+export interface ParsedSessionLog {
+  sessionId?: string
+  cwd?: string
+  title?: string
+  model?: string
+  provider?: string
+  running: boolean
+  items: RemoteSessionItem[]
+  latestEventSeq: number | null
+}
+
+export interface SliceSessionOptions {
+  alias: string
+  sessionId: string
+  fileVersion?: string
+  limit?: number
+  beforeSeq?: number
+  afterSeq?: number
+  transport: RemoteSessionTransportMeta
+}
+
+export interface DecodedHeadlessLine {
+  sessionId?: string
+  event?: RemoteTurnLiveEvent
+  final?: { ok: boolean; text?: string; error?: string }
+}
+
+const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd] as const
+const GZIP_MAGIC = [0x1f, 0x8b] as const
+
+export function decompressSessionBytes(raw: Buffer): string {
+  if (raw.length >= 4
+    && raw[0] === ZSTD_MAGIC[0]
+    && raw[1] === ZSTD_MAGIC[1]
+    && raw[2] === ZSTD_MAGIC[2]
+    && raw[3] === ZSTD_MAGIC[3]) {
+    return zstdDecompressSync(raw).toString('utf8')
+  }
+  if (raw.length >= 2 && raw[0] === GZIP_MAGIC[0] && raw[1] === GZIP_MAGIC[1]) {
+    return gunzipSync(raw).toString('utf8')
+  }
+  return raw.toString('utf8')
+}
+
+function truncateText(text: string, maxChars: number): { text: string; truncated: boolean; totalBytes: number } {
+  const totalBytes = Buffer.byteLength(text, 'utf8')
+  if (text.length <= maxChars) return { text, truncated: false, totalBytes }
+  return {
+    text: text.slice(0, maxChars),
+    truncated: true,
+    totalBytes,
+  }
+}
+
+function readString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function stringifyArguments(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function extractTextParts(content: unknown): {
+  text: string
+  reasoning: string
+  toolCalls: RemoteSessionToolCall[]
+} {
+  if (typeof content === 'string') {
+    return { text: content, reasoning: '', toolCalls: [] }
+  }
+  if (!Array.isArray(content)) {
+    return { text: '', reasoning: '', toolCalls: [] }
+  }
+  const textParts: string[] = []
+  const reasoningParts: string[] = []
+  const toolCalls: RemoteSessionToolCall[] = []
+
+  for (const part of content) {
+    if (typeof part === 'string') {
+      textParts.push(part)
+      continue
+    }
+    if (typeof part !== 'object' || part === null) continue
+    const rec = part as Record<string, unknown>
+    const kind = readString(rec.type)
+    if (kind === 'text' || kind === 'output_text' || kind === 'input_text') {
+      const t = readString(rec.text)
+      if (t !== undefined && t !== '') textParts.push(t)
+    } else if (kind === 'reasoning' || kind === 'thinking') {
+      const r = readString(rec.text) ?? readString(rec.thinking)
+      if (r !== undefined && r !== '') reasoningParts.push(r)
+    } else if (kind === 'tool-call' || kind === 'tool_call' || kind === 'tool_use') {
+      const callId = readString(rec.id) ?? readString(rec.callId) ?? ''
+      const name = readString(rec.name) ?? 'tool'
+      const args = stringifyArguments(rec.arguments ?? rec.input)
+      toolCalls.push({
+        callId: callId !== '' ? callId : `call-${toolCalls.length}`,
+        name,
+        ...(args !== undefined ? { arguments: args } : {}),
+      })
+    } else if (kind === 'image' || kind === 'image_url') {
+      textParts.push('[image]')
+    } else if (kind === 'file' || kind === 'attachment') {
+      const fname = readString(rec.name) ?? readString(rec.path) ?? 'attachment'
+      textParts.push(`[file: ${fname}]`)
+    }
+  }
+  return {
+    text: textParts.join('\n'),
+    reasoning: reasoningParts.join('\n'),
+    toolCalls,
+  }
+}
+
+function extractUsage(raw: unknown): RemoteSessionTokenUsage | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const rec = raw as Record<string, unknown>
+  const inputTokens = readNumber(rec.inputTokens ?? rec.prompt_tokens)
+  const outputTokens = readNumber(rec.outputTokens ?? rec.completion_tokens)
+  const reasoningTokens = readNumber(rec.reasoningTokens)
+  if (inputTokens === undefined && outputTokens === undefined && reasoningTokens === undefined) {
+    return undefined
+  }
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+  }
+}
+
+export function parseSessionJsonl(text: string, options: ParseSessionOptions = {}): ParsedSessionLog {
+  const maxToolChars = options.maxToolChars ?? DEFAULT_MAX_TOOL_CHARS
+  const maxTextChars = options.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS
+
+  let sessionId: string | undefined
+  let cwd: string | undefined
+  let title: string | undefined
+  let model: string | undefined
+  let provider: string | undefined
+  let openTurn = false
+  let latestEventSeq: number | null = null
+
+  const items: RemoteSessionItem[] = []
+  const toolIndex = new Map<string, RemoteSessionToolCall>()
+
+  const lines = text.split('\n')
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i]?.trim()
+    if (rawLine === undefined || rawLine === '') continue
+    let entry: Record<string, unknown>
+    try {
+      const parsed = JSON.parse(rawLine)
+      if (typeof parsed !== 'object' || parsed === null) continue
+      entry = parsed as Record<string, unknown>
+    } catch {
+      continue
+    }
+
+    const type = readString(entry.type)
+    if (type === undefined) continue
+
+    if (type === 'session') {
+      sessionId = readString(entry.id) ?? sessionId
+      cwd = readString(entry.cwd) ?? cwd
+      continue
+    }
+
+    const seq = readNumber(entry.seq)
+    if (seq !== undefined) {
+      latestEventSeq = latestEventSeq === null ? seq : Math.max(latestEventSeq, seq)
+    }
+    const time = readNumber(entry.time) ?? 0
+    const data = (typeof entry.data === 'object' && entry.data !== null
+      ? entry.data
+      : {}) as Record<string, unknown>
+
+    if (type === 'session/title') {
+      const t = readString(data.title)?.trim()
+      if (t !== undefined && t !== '') title = t
+      continue
+    }
+
+    if (type === 'working-directory/change' || type === 'workspace-root/change') {
+      const nextCwd = readString(data.cwd) ?? readString(data.path)
+      if (nextCwd !== undefined && nextCwd !== '') cwd = nextCwd
+      continue
+    }
+
+    if (type === 'model/selection') {
+      model = readString(data.model) ?? model
+      provider = readString(data.provider) ?? provider
+      continue
+    }
+
+    if (type === 'turn/start') {
+      openTurn = true
+      continue
+    }
+
+    if (type === 'turn/end') {
+      openTurn = false
+      continue
+    }
+
+    if (type === 'user/message') {
+      const extracted = extractTextParts(data.content ?? (data.message as Record<string, unknown> | undefined)?.content)
+      const bounded = truncateText(extracted.text, maxTextChars)
+      items.push({
+        seq: seq ?? items.length,
+        time,
+        kind: 'user',
+        text: bounded.text,
+        ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
+      })
+      continue
+    }
+
+    if (type === 'assistant/message') {
+      const msg = (typeof data.message === 'object' && data.message !== null
+        ? data.message
+        : data) as Record<string, unknown>
+      const extracted = extractTextParts(msg.content)
+      const reasoning = extracted.reasoning !== ''
+        ? extracted.reasoning
+        : (readString(msg.reasoning) ?? readString(msg.reasoning_content) ?? '')
+      const boundedText = truncateText(extracted.text, maxTextChars)
+      const boundedReasoning = reasoning !== '' ? truncateText(reasoning, maxTextChars).text : undefined
+      const boundedTools: RemoteSessionToolCall[] = extracted.toolCalls.map(tc => {
+        const argBound = tc.arguments !== undefined ? truncateText(tc.arguments, maxToolChars) : undefined
+        const call: RemoteSessionToolCall = {
+          callId: tc.callId,
+          name: tc.name,
+          ...(argBound !== undefined ? { arguments: argBound.text } : {}),
+        }
+        if (call.callId !== '') toolIndex.set(call.callId, call)
+        return call
+      })
+
+      const turn = readNumber(data.turn)
+      const usage = extractUsage(data.usage)
+      const msgModel = readString(msg.model) ?? model
+      const msgProvider = readString(msg.provider) ?? provider
+
+      if (boundedText.text === '' && boundedReasoning === undefined && boundedTools.length === 0) {
+        continue
+      }
+
+      items.push({
+        seq: seq ?? items.length,
+        time,
+        kind: 'assistant',
+        ...(turn !== undefined ? { turn } : {}),
+        text: boundedText.text,
+        ...(boundedReasoning !== undefined ? { reasoning: boundedReasoning } : {}),
+        ...(boundedTools.length > 0 ? { toolCalls: boundedTools } : {}),
+        ...(msgModel !== undefined ? { model: msgModel } : {}),
+        ...(msgProvider !== undefined ? { provider: msgProvider } : {}),
+        ...(usage !== undefined ? { usage } : {}),
+        ...(boundedText.truncated ? { truncated: true, totalBytes: boundedText.totalBytes } : {}),
+      })
+      continue
+    }
+
+    if (type === 'tool/call') {
+      const callId = readString(data.callId) ?? ''
+      const name = readString(data.name) ?? 'tool'
+      const args = stringifyArguments(data.arguments)
+      const argBound = args !== undefined ? truncateText(args, maxToolChars) : undefined
+      if (callId !== '' && toolIndex.has(callId)) {
+        const existing = toolIndex.get(callId)!
+        if (existing.arguments === undefined && argBound !== undefined) {
+          existing.arguments = argBound.text
+        }
+        continue
+      }
+      const call: RemoteSessionToolCall = {
+        callId: callId !== '' ? callId : `call-${seq ?? items.length}`,
+        name,
+        ...(argBound !== undefined ? { arguments: argBound.text } : {}),
+      }
+      if (call.callId !== '') toolIndex.set(call.callId, call)
+      const prev = items[items.length - 1]
+      const turn = readNumber(data.turn)
+      if (prev !== undefined && prev.kind === 'assistant' && (turn === undefined || prev.turn === turn)) {
+        prev.toolCalls = [...(prev.toolCalls ?? []), call]
+      } else {
+        items.push({
+          seq: seq ?? items.length,
+          time,
+          kind: 'assistant',
+          ...(turn !== undefined ? { turn } : {}),
+          text: '',
+          toolCalls: [call],
+        })
+      }
+      continue
+    }
+
+    if (type === 'tool/result') {
+      const msg = (typeof data.message === 'object' && data.message !== null
+        ? data.message
+        : {}) as Record<string, unknown>
+      const src = (typeof msg.source === 'object' && msg.source !== null
+        ? msg.source
+        : {}) as Record<string, unknown>
+      const callId = readString(msg.toolCallId) ?? readString(src.callId) ?? readString(data.callId) ?? ''
+      const extracted = extractTextParts(msg.content)
+      const errText = readString(data.error) ?? (typeof data.error === 'object' && data.error !== null
+        ? readString((data.error as Record<string, unknown>).message)
+        : undefined)
+      const outputRaw = extracted.text !== '' ? extracted.text : (errText ?? '')
+      const bounded = truncateText(outputRaw, maxToolChars)
+      const isError = Boolean(msg.isError) || errText !== undefined
+
+      if (callId !== '' && toolIndex.has(callId)) {
+        const target = toolIndex.get(callId)!
+        target.output = bounded.text
+        target.outputTruncated = bounded.truncated
+        target.outputTotalBytes = bounded.totalBytes
+        if (isError) target.isError = true
+        if (errText !== undefined) target.error = errText
+      }
+      continue
+    }
+
+    if (type === 'compaction/summary') {
+      const extracted = extractTextParts(data.summary)
+      const bounded = truncateText(extracted.text, maxTextChars)
+      if (bounded.text !== '') {
+        items.push({
+          seq: seq ?? items.length,
+          time,
+          kind: 'compaction',
+          text: bounded.text,
+          ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
+        })
+      }
+    }
+  }
+
+  return {
+    sessionId,
+    cwd,
+    title,
+    model,
+    provider,
+    running: openTurn,
+    items,
+    latestEventSeq,
+  }
+}
+
+export function clampPageLimit(limit?: number): number {
+  if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_SESSION_PAGE_LIMIT
+  return Math.max(1, Math.min(MAX_SESSION_PAGE_LIMIT, Math.trunc(limit)))
+}
+
+export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSessionOptions): RemoteSessionPage {
+  const limit = clampPageLimit(options.limit)
+  const all = parsed.items
+  const totalItems = all.length
+
+  if (options.afterSeq !== undefined) {
+    const afterSeq = options.afterSeq
+    const delta = all.filter(item => item.seq > afterSeq)
+    const clipped = delta.length > limit ? delta.slice(delta.length - limit) : delta
+    return {
+      alias: options.alias,
+      sessionId: options.sessionId,
+      cwd: parsed.cwd,
+      title: parsed.title,
+      fileVersion: options.fileVersion,
+      unchanged: false,
+      items: clipped,
+      earliestSeq: clipped.length > 0 ? clipped[0]!.seq : null,
+      latestSeq: clipped.length > 0 ? clipped[clipped.length - 1]!.seq : (parsed.latestEventSeq ?? afterSeq),
+      hasMoreBefore: false,
+      totalItems,
+      running: parsed.running,
+      model: parsed.model,
+      provider: parsed.provider,
+      transport: options.transport,
+    }
+  }
+
+  let endExclusive = totalItems
+  if (options.beforeSeq !== undefined) {
+    const beforeSeq = options.beforeSeq
+    endExclusive = 0
+    while (endExclusive < totalItems && all[endExclusive]!.seq < beforeSeq) {
+      endExclusive += 1
+    }
+  }
+  const start = Math.max(0, endExclusive - limit)
+  const windowItems = all.slice(start, endExclusive)
+
+  return {
+    alias: options.alias,
+    sessionId: options.sessionId,
+    cwd: parsed.cwd,
+    title: parsed.title,
+    fileVersion: options.fileVersion,
+    unchanged: false,
+    items: windowItems,
+    earliestSeq: windowItems.length > 0 ? windowItems[0]!.seq : null,
+    latestSeq: windowItems.length > 0
+      ? windowItems[windowItems.length - 1]!.seq
+      : (parsed.latestEventSeq ?? null),
+    hasMoreBefore: start > 0,
+    totalItems,
+    running: parsed.running,
+    model: parsed.model,
+    provider: parsed.provider,
+    transport: options.transport,
+  }
+}
+
+export function parseHeadlessEventLine(rawLine: string): DecodedHeadlessLine | undefined {
+  const trimmed = rawLine.trim()
+  if (trimmed === '') return undefined
+  let obj: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (typeof parsed !== 'object' || parsed === null) return undefined
+    obj = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+
+  const type = readString(obj.type)
+  const sessionId = readString(obj.sessionId) ?? readString(obj.session_id)
+
+  if (type === 'session' || type === 'start' || type === 'started') {
+    return sessionId !== undefined
+      ? { sessionId, event: { kind: 'session', sessionId } }
+      : undefined
+  }
+
+  if (type === 'delta' || type === 'text_delta' || type === 'assistant_delta' || type === 'text') {
+    const text = readString(obj.text) ?? readString(obj.delta) ?? ''
+    const reasoning = readString(obj.reasoning) ?? readString(obj.thinking)
+    if (text === '' && (reasoning === undefined || reasoning === '')) return sessionId ? { sessionId } : undefined
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      event: {
+        kind: 'delta',
+        text,
+        ...(reasoning !== undefined ? { reasoning } : {}),
+      },
+    }
+  }
+
+  if (type === 'reasoning' || type === 'reasoning_delta' || type === 'thinking') {
+    const reasoning = readString(obj.text) ?? readString(obj.delta) ?? readString(obj.reasoning) ?? ''
+    if (reasoning === '') return undefined
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      event: { kind: 'delta', text: '', reasoning },
+    }
+  }
+
+  if (type === 'assistant' || type === 'assistant_message') {
+    const extracted = extractTextParts(obj.content ?? (obj.message as Record<string, unknown> | undefined)?.content)
+    const text = extracted.text !== '' ? extracted.text : (readString(obj.text) ?? '')
+    const reasoning = extracted.reasoning !== '' ? extracted.reasoning : readString(obj.reasoning)
+    if (text === '' && (reasoning === undefined || reasoning === '')) return undefined
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      event: {
+        kind: 'delta',
+        text,
+        ...(reasoning !== undefined ? { reasoning } : {}),
+      },
+    }
+  }
+
+  if (type === 'tool_call' || type === 'tool_start' || type === 'tool/call') {
+    const name = readString(obj.name) ?? readString((obj.tool as Record<string, unknown> | undefined)?.name) ?? 'tool'
+    const callId = readString(obj.callId) ?? readString(obj.id)
+    const args = stringifyArguments(obj.arguments ?? obj.input)
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      event: {
+        kind: 'tool_start',
+        ...(callId !== undefined ? { callId } : {}),
+        name,
+        ...(args !== undefined ? { arguments: args } : {}),
+      },
+    }
+  }
+
+  if (type === 'tool_result' || type === 'tool_end' || type === 'tool/result') {
+    const name = readString(obj.name) ?? 'tool'
+    const callId = readString(obj.callId) ?? readString(obj.id)
+    const output = readString(obj.output) ?? extractTextParts(obj.content).text
+    const isError = Boolean(obj.isError) || obj.error !== undefined
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      event: {
+        kind: 'tool_end',
+        ...(callId !== undefined ? { callId } : {}),
+        name,
+        ...(output !== '' ? { output: output.slice(0, DEFAULT_MAX_TOOL_CHARS) } : {}),
+        ...(isError ? { isError: true } : {}),
+      },
+    }
+  }
+
+  if (type === 'final') {
+    const reason = (typeof obj.reason === 'object' && obj.reason !== null
+      ? obj.reason
+      : {}) as Record<string, unknown>
+    const kind = readString(reason.kind)
+    const text = readString(obj.text) ?? ''
+    if (kind === undefined || kind === 'completed') {
+      return {
+        ...(sessionId !== undefined ? { sessionId } : {}),
+        final: { ok: true, text },
+      }
+    }
+    const errObj = typeof reason.error === 'object' && reason.error !== null
+      ? reason.error as Record<string, unknown>
+      : undefined
+    const error = readString(errObj?.message) ?? readString(reason.error) ?? readString(reason.message) ?? kind
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      final: { ok: false, text, error },
+    }
+  }
+
+  if (type === 'error') {
+    const error = readString(obj.message) ?? readString(obj.error) ?? 'remote headless run failed'
+    return {
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      final: { ok: false, error },
+    }
+  }
+
+  return sessionId !== undefined ? { sessionId } : undefined
+}

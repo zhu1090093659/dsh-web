@@ -1,0 +1,261 @@
+import { spawn } from 'node:child_process'
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
+import { WebSocket } from 'ws'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { SshEngine, StreamExecOptions, StreamExecResult } from '../src/engine.ts'
+import { SSH_API, type RemoteProjectsServerFrame, type SshHostSummary } from '../src/protocol.ts'
+import { RemoteProjectsConfigStore } from '../src/remote-projects/config-store.ts'
+import { RemoteProjectsManager } from '../src/remote-projects/manager.ts'
+import { makeRoutes } from '../src/routes.ts'
+import { HostStore } from '../src/store.ts'
+import { createTestSecretVault } from './helpers/secret-vault.ts'
+
+function runLocalNodeScript(stdin: string | Buffer): Promise<StreamExecResult> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now()
+    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    child.stdout.on('data', (c: Buffer) => out.push(c))
+    child.stderr.on('data', (c: Buffer) => err.push(c))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      resolve({
+        success: code === 0,
+        exitCode: code,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.concat(out),
+        stderr: Buffer.concat(err).toString('utf8'),
+        durationMs: Date.now() - started,
+        truncated: false,
+      })
+    })
+    child.stdin.end(stdin)
+  })
+}
+
+function httpJson(
+  port: number,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const payload = body !== undefined ? JSON.stringify(body) : undefined
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers: {
+          ...(payload !== undefined ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) as Record<string, unknown> : {} })
+        })
+      },
+    )
+    req.on('error', reject)
+    if (payload !== undefined) req.write(payload)
+    req.end()
+  })
+}
+
+describe('remote projects HTTP routes and WebSocket stream', () => {
+  let rootDir = ''
+  let remoteDsh = ''
+  let server: Server
+  let port = 0
+  let manager: RemoteProjectsManager
+  const sessionId = 'session-ws-01'
+
+  const fakeHosts: SshHostSummary[] = [{
+    alias: 'devbox',
+    host: '10.0.0.8',
+    port: 22,
+    user: 'zcl',
+    auth: 'key',
+    keyReady: true,
+    proxyJump: [],
+    forwardAgent: false,
+    tags: [],
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  }]
+
+  beforeAll(async () => {
+    rootDir = mkdtempSync(join(tmpdir(), 'dsh-rp-routes-'))
+    remoteDsh = join(rootDir, 'remote-dsh')
+    const storagesDir = join(remoteDsh, 'storages')
+    const sessionDir = join(remoteDsh, 'sessions', '--srv-api--', sessionId)
+    mkdirSync(storagesDir, { recursive: true })
+    mkdirSync(sessionDir, { recursive: true })
+    writeFileSync(join(storagesDir, 'workspace.json'), JSON.stringify({
+      unit: 'workspace',
+      global: { initialized: true, workspaceIds: ['w1'], archivedSessionIds: [], pinnedSessionIds: [] },
+      tables: {
+        workspaces: {
+          w1: { path: '/srv/api', title: 'api', sessionIds: [sessionId], createdAt: '2026-12-10T00:00:00Z', updatedAt: '2026-12-16T00:00:00Z' },
+        },
+      },
+    }))
+    const events = [
+      JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1797000000000, cwd: '/srv/api' }),
+      JSON.stringify({ type: 'user/message', seq: 1, time: 1797000001000, data: { content: 'ping from remote' } }),
+      JSON.stringify({ type: 'assistant/message', seq: 2, time: 1797000002000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'pong from remote' }] } } }),
+    ].join('\n')
+    writeFileSync(join(sessionDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(events, 'utf8')))
+
+    const stubEngine = {
+      list: () => fakeHosts,
+      find: (alias: string) => fakeHosts.find(h => h.alias === alias),
+      dropAlias: () => undefined,
+      execStream: async (_alias: string, cmd: string, opts?: StreamExecOptions): Promise<StreamExecResult> => {
+        if (cmd.includes('headless')) {
+          const out = [
+            JSON.stringify({ type: 'session', sessionId }),
+            JSON.stringify({ type: 'text_delta', text: 'live reply' }),
+            JSON.stringify({ type: 'final', sessionId, text: 'live reply', reason: { kind: 'completed' } }),
+          ].join('\n') + '\n'
+          opts?.onStdout?.(Buffer.from(out, 'utf8'))
+          return { success: true, exitCode: 0, timedOut: false, cancelled: false, stdout: Buffer.alloc(0), stderr: '', durationMs: 3, truncated: false }
+        }
+        return runLocalNodeScript(opts?.stdin ?? '')
+      },
+    } as unknown as SshEngine
+
+    const hostStore = new HostStore(join(rootDir, 'hosts.json'), undefined, createTestSecretVault())
+    const configStore = new RemoteProjectsConfigStore(join(rootDir, 'projects.json'), join(rootDir, 'cache.json'))
+    manager = new RemoteProjectsManager(stubEngine, { store: configStore, watchIdleIntervalMs: 60_000 })
+
+    const built = makeRoutes({
+      store: hostStore,
+      engine: stubEngine,
+      stagingDir: join(rootDir, 'staging'),
+      remoteProjects: manager,
+    })
+
+    const byPath = new Map(built.routes.map(r => [r.path, r.handler]))
+    server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      const handler = byPath.get(path)
+      if (handler === undefined) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      void Promise.resolve(handler(req, res))
+    })
+    server.on('upgrade', (req, socket, head) => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      if (path === built.projectsUpgrade.path) {
+        built.projectsUpgrade.handler(req, socket, head)
+        return
+      }
+      socket.destroy()
+    })
+
+    await new Promise<void>(resolve => {
+      server.listen(0, '127.0.0.1', () => {
+        port = (server.address() as AddressInfo).port
+        resolve()
+      })
+    })
+  })
+
+  afterAll(async () => {
+    manager.dispose()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    rmSync(rootDir, { recursive: true, force: true })
+  })
+
+  it('operator rejects cross-origin HTTP requests while serving config, sync, and session reads on loopback', async () => {
+    // Given a running loopback HTTP route table for remote projects
+    const evilOrigin = await httpJson(port, 'GET', SSH_API.projects, undefined, { origin: 'https://evil.example' })
+
+    // When configuring the host, syncing its projects, and reading the remote session over loopback
+    const patched = await httpJson(port, 'PATCH', SSH_API.projectsConfig, {
+      alias: 'devbox',
+      enabled: true,
+      dshHome: remoteDsh,
+    })
+    const synced = await httpJson(port, 'POST', SSH_API.projectsSync, { alias: 'devbox', force: true })
+    const sessionRes = await httpJson(
+      port,
+      'GET',
+      `${SSH_API.projectsSession}?alias=devbox&sessionId=${sessionId}&limit=10`,
+    )
+
+    // Then foreign origin is blocked with 403 while loopback endpoints return synced projects and session items
+    expect(evilOrigin.status).toBe(403)
+    expect(patched.status).toBe(200)
+    expect(synced.status).toBe(200)
+    const device = synced.body.device as { projects: Array<{ title: string }> }
+    expect(device.projects[0]?.title).toBe('api')
+
+    expect(sessionRes.status).toBe(200)
+    const page = sessionRes.body.page as { items: Array<{ text: string }> }
+    expect(page.items.map(i => i.text)).toEqual(['ping from remote', 'pong from remote'])
+  })
+
+  it('operator subscribing over WebSocket receives initial snapshot, pong heartbeat, and live turn stream frames', async () => {
+    // Given an authenticated loopback WebSocket connected to /api/dsh-ssh/projects/stream
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
+    const received: RemoteProjectsServerFrame[] = []
+    let notifyFrame: (() => void) | undefined
+
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      while (!predicate()) {
+        await new Promise<void>(resolve => { notifyFrame = resolve })
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve())
+      ws.once('error', reject)
+    })
+
+    ws.on('message', (raw) => {
+      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+      const fn = notifyFrame
+      notifyFrame = undefined
+      fn?.()
+    })
+
+    // When sending ping, subscribe, and an interactive remote turn prompt
+    ws.send(JSON.stringify({ type: 'ping' }))
+    ws.send(JSON.stringify({ type: 'subscribe', alias: 'devbox', sessionId, limit: 10 }))
+    await waitFor(() => received.some(f => f.type === 'pong') && received.some(f => f.type === 'snapshot'))
+
+    ws.send(JSON.stringify({
+      type: 'send',
+      requestId: 'req-ws-1',
+      alias: 'devbox',
+      cwd: '/srv/api',
+      sessionId,
+      prompt: 'check logs',
+    }))
+    await waitFor(() => received.some(f => f.type === 'turn_done' && f.requestId === 'req-ws-1'))
+    ws.close()
+
+    // Then the WebSocket delivers pong, the full session snapshot, streamed delta event, and completed turn_done
+    const snap = received.find(f => f.type === 'snapshot')
+    expect(snap?.type === 'snapshot' && snap.page.items.length).toBe(2)
+    expect(received.some(f => f.type === 'turn_event' && f.event.kind === 'delta' && f.event.text === 'live reply')).toBe(true)
+    expect(received.some(f => f.type === 'turn_done' && f.ok && f.finalText === 'live reply')).toBe(true)
+  })
+})

@@ -10,6 +10,8 @@ import { tt, type TerminalFontSource } from './helpers.ts'
 import { ClusterTab } from './ClusterTab.tsx'
 import { HostsTab } from './HostsTab.tsx'
 import { KeysTab } from './KeysTab.tsx'
+import { ProjectsTab } from './ProjectsTab.tsx'
+import type { RemoteProjectsController } from '../remote-projects/controller.ts'
 import { TerminalTab } from './TerminalTab.tsx'
 import { TransferTab } from './TransferTab.tsx'
 import { TunnelsTab } from './TunnelsTab.tsx'
@@ -26,11 +28,14 @@ export interface SshPanelProps {
   terminalFont?: TerminalFontSource
 
   renderDirectoryDialog?: RenderDirectoryDialog
+
+  remoteProjects?: RemoteProjectsController
 }
 
 /** Resolve labels at render time so the tab bar follows locale changes. */
 const TABS: ReadonlyArray<{ id: SshTab; label: () => string }> = [
   { id: 'hosts', label: () => tt('tab.hosts') },
+  { id: 'projects', label: () => tt('tab.projects') },
   { id: 'keys', label: () => tt('tab.keys') },
   { id: 'terminal', label: () => tt('tab.terminal') },
   { id: 'transfer', label: () => tt('tab.transfer') },
@@ -39,7 +44,7 @@ const TABS: ReadonlyArray<{ id: SshTab; label: () => string }> = [
 ]
 
 
-export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog }: SshPanelProps) {
+export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog, remoteProjects }: SshPanelProps) {
   const { panelOpen, activeTab } = useSyncExternalStore(
     useCallback(listener => controller.subscribe(listener), [controller]),
     useCallback(() => controller.getSnapshot(), [controller]),
@@ -70,6 +75,7 @@ export function SshPanel({ controller, api, terminalFont, renderDirectoryDialog 
       </div>
       <div className={css.panelContent}>
         {activeTab === 'hosts' && <HostsTab api={api} onConnect={alias => { controller.requestConnect(alias) }} />}
+        {activeTab === 'projects' && remoteProjects !== undefined && <ProjectsTab controller={remoteProjects} />}
         {activeTab === 'keys' && <KeysTab api={api} />}
         {activeTab === 'terminal' && (
           <TerminalTab api={api} controller={controller} terminalFont={terminalFont} />

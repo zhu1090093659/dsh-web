@@ -14,6 +14,8 @@ import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { SshEngine } from './engine.ts'
 import { hasClusterSelector } from './engine/cluster.ts'
 import { TerminalSessionRegistry } from './engine/terminal-sessions.ts'
+import { RemoteProjectsManager } from './remote-projects/manager.ts'
+import { makeRemoteProjectsRoutes } from './remote-projects/routes.ts'
 import { readJsonBody, writeJson } from './http.ts'
 import { isLoopbackRequest } from './loopback.ts'
 import { connectionAdmits, type HostConnectionReader } from './connection-trust.ts'
@@ -58,6 +60,7 @@ export interface SshRoutesDeps {
   maxUploadBytes?: number
 
   maxDownloadBytes?: number
+  remoteProjects?: RemoteProjectsManager
 }
 
 
@@ -65,8 +68,15 @@ export interface SshRoutesDeps {
 
 
 
-export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: WebUpgradeRoute; terminalSessions: TerminalSessionRegistry } {
+export function makeRoutes(deps: SshRoutesDeps): {
+  routes: WebRoute[]
+  upgrade: WebUpgradeRoute
+  projectsUpgrade: WebUpgradeRoute
+  terminalSessions: TerminalSessionRegistry
+  remoteProjects: RemoteProjectsManager
+} {
   const { store, engine } = deps
+  const remoteProjects = deps.remoteProjects ?? new RemoteProjectsManager(engine)
   const staging = deps.stagingDir ?? join(tmpdir(), 'dsh-ssh-uploads')
   const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
   const maxDownloadBytes = deps.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES
@@ -155,6 +165,7 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
         if (method === 'DELETE') {
           try {
             engine.dropAlias(alias)
+            remoteProjects.dropAlias(alias)
             store.delete(alias)
             writeJson(res, 200, { ok: true })
           } catch (error) {
@@ -578,9 +589,16 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
     },
   }
 
+  const projectSurface = makeRemoteProjectsRoutes({ manager: remoteProjects, allowed })
+
   return {
-    routes: routes.map((route): WebRoute => ({ ...route, auth: 'anonymous' })),
+    routes: [
+      ...routes.map((route): WebRoute => ({ ...route, auth: 'anonymous' })),
+      ...projectSurface.routes,
+    ],
     upgrade: { ...upgrade, auth: 'anonymous' },
+    projectsUpgrade: projectSurface.upgrade,
     terminalSessions,
+    remoteProjects,
   }
 }

@@ -1,0 +1,959 @@
+/**
+ * Client-side reactive controller for multi-device remote project aggregation,
+ * device selection, resumable incremental session streaming, and interactive remote turns.
+ */
+
+import type {
+  RemoteDeviceConfig,
+  RemoteDeviceConfigPatch,
+  RemoteDeviceSnapshot,
+  RemoteProjectsClientFrame,
+  RemoteProjectsConfig,
+  RemoteProjectsServerFrame,
+  RemoteSessionItem,
+  RemoteSessionPage,
+  RemoteSessionTransportMeta,
+} from '../../protocol.ts'
+import type { RemoteProjectsStreamConnection } from '../api.ts'
+
+export const SSH_REMOTE_SESSION_PANEL_ID = 'ssh-remote-session' as const
+const SELECTED_DEVICE_STORAGE_KEY = 'dsh-ssh:selected-device'
+const HEARTBEAT_INTERVAL_MS = 25_000
+const RECONNECT_BASE_MS = 1_000
+const RECONNECT_MAX_MS = 15_000
+
+export type DeviceFilter = 'all' | 'local' | string
+
+export interface RemoteProjectsApi {
+  listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }>
+  syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean }): Promise<{
+    devices: RemoteDeviceSnapshot[]
+    device?: RemoteDeviceSnapshot
+  }>
+  patchRemoteDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }>
+  addRemotePinnedProject(alias: string, path: string, title?: string): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }>
+  removeRemotePinnedProject(alias: string, path: string): Promise<{
+    device: RemoteDeviceConfig
+    devices: RemoteDeviceSnapshot[]
+    config: RemoteProjectsConfig
+  }>
+  readRemoteSession(params: {
+    alias: string
+    sessionId: string
+    limit?: number
+    beforeSeq?: number
+    afterSeq?: number
+    fileVersion?: string
+  }): Promise<RemoteSessionPage>
+  openRemoteProjectsStream(): RemoteProjectsStreamConnection
+}
+
+export interface StreamingToolState {
+  callId?: string
+  name: string
+  arguments?: string
+  output?: string
+  isError?: boolean
+  done: boolean
+}
+
+export interface StreamingTurnState {
+  requestId: string
+  runId: string | null
+  prompt: string
+  text: string
+  reasoning: string
+  tools: StreamingToolState[]
+  startedAt: number
+}
+
+export interface ActiveRemoteSession {
+  alias: string
+  projectPath: string
+  projectTitle: string
+  sessionId: string | null
+  title: string
+  cwd: string
+  model?: string
+  provider?: string
+  fileVersion?: string
+  running: boolean
+  items: RemoteSessionItem[]
+  earliestSeq: number | null
+  latestSeq: number | null
+  hasMoreBefore: boolean
+  totalItems: number
+  loading: boolean
+  loadingMore: boolean
+  error: string | null
+  watchState: 'idle' | 'connecting' | 'watching' | 'error'
+  transport?: RemoteSessionTransportMeta
+  streamingTurn: StreamingTurnState | null
+  draftPrompt: string
+  permissionMode: 'workspace-write' | 'danger-full-access' | 'read-only'
+}
+
+export interface RemoteProjectsSnapshot {
+  selectedDevice: DeviceFilter
+  devices: RemoteDeviceSnapshot[]
+  config: RemoteProjectsConfig
+  loadingDevices: boolean
+  syncingAliases: ReadonlySet<string>
+  deviceError: string | null
+  expandedDevices: ReadonlySet<string>
+  expandedProjects: ReadonlySet<string>
+  showArchived: boolean
+  activeSession: ActiveRemoteSession | null
+  addProjectDialogOpen: boolean
+  addProjectDefaultAlias: string | null
+}
+
+export interface RemoteProjectsNavigation {
+  selectPanel(panelId: string | null): void
+  openSshPanel(tab?: 'hosts' | 'projects' | 'terminal', alias?: string): void
+}
+
+function readStoredDeviceFilter(): DeviceFilter {
+  try {
+    const raw = globalThis.localStorage?.getItem(SELECTED_DEVICE_STORAGE_KEY)
+    if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
+  } catch {
+    // Storage unavailable in restricted contexts.
+  }
+  return 'all'
+}
+
+function writeStoredDeviceFilter(value: DeviceFilter): void {
+  try {
+    globalThis.localStorage?.setItem(SELECTED_DEVICE_STORAGE_KEY, value)
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+function mergeSessionItems(existing: readonly RemoteSessionItem[], incoming: readonly RemoteSessionItem[]): RemoteSessionItem[] {
+  if (incoming.length === 0) return [...existing]
+  const bySeq = new Map<number, RemoteSessionItem>()
+  for (const item of existing) bySeq.set(item.seq, item)
+  for (const item of incoming) bySeq.set(item.seq, item)
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+}
+
+function projectExpandKey(alias: string, projectId: string): string {
+  return `${alias}\0${projectId}`
+}
+
+export class RemoteProjectsController {
+  private readonly api: RemoteProjectsApi
+  private readonly nav: RemoteProjectsNavigation
+  private readonly listeners = new Set<() => void>()
+
+  private selectedDevice: DeviceFilter = readStoredDeviceFilter()
+  private devices: RemoteDeviceSnapshot[] = []
+  private config: RemoteProjectsConfig = { version: 1, devices: [] }
+  private loadingDevices = false
+  private syncingAliases = new Set<string>()
+  private deviceError: string | null = null
+  private expandedDevices = new Set<string>()
+  private expandedProjects = new Set<string>()
+  private initializedExpansion = new Set<string>()
+  private showArchived = false
+  private activeSession: ActiveRemoteSession | null = null
+  private addProjectDialogOpen = false
+  private addProjectDefaultAlias: string | null = null
+
+  private stream: RemoteProjectsStreamConnection | null = null
+  private streamReady = false
+  private pendingFrames: RemoteProjectsClientFrame[] = []
+  private reconnectAttempts = 0
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  private heartbeatTimer: ReturnType<typeof setInterval> | undefined
+  private requestCounter = 0
+  private disposed = false
+  private loadedOnce = false
+  private visibilityListener: (() => void) | undefined
+
+  private snapshot: RemoteProjectsSnapshot
+
+  constructor(api: RemoteProjectsApi, nav: RemoteProjectsNavigation) {
+    this.api = api
+    this.nav = nav
+    this.snapshot = this.buildSnapshot()
+
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      this.visibilityListener = () => {
+        if (this.disposed) return
+        if (document.visibilityState === 'visible' && this.activeSession?.sessionId) {
+          this.ensureStreamAndSubscribe()
+        }
+      }
+      document.addEventListener('visibilitychange', this.visibilityListener)
+    }
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  getSnapshot = (): RemoteProjectsSnapshot => this.snapshot
+
+  private buildSnapshot(): RemoteProjectsSnapshot {
+    return {
+      selectedDevice: this.selectedDevice,
+      devices: this.devices,
+      config: this.config,
+      loadingDevices: this.loadingDevices,
+      syncingAliases: new Set(this.syncingAliases),
+      deviceError: this.deviceError,
+      expandedDevices: new Set(this.expandedDevices),
+      expandedProjects: new Set(this.expandedProjects),
+      showArchived: this.showArchived,
+      activeSession: this.activeSession,
+      addProjectDialogOpen: this.addProjectDialogOpen,
+      addProjectDefaultAlias: this.addProjectDefaultAlias,
+    }
+  }
+
+  private commit(): void {
+    this.snapshot = this.buildSnapshot()
+    for (const fn of [...this.listeners]) fn()
+  }
+
+  private initializedProjectsForDevice = new Set<string>()
+
+  private applyDevices(devices: RemoteDeviceSnapshot[], config?: RemoteProjectsConfig): void {
+    this.devices = devices
+    if (config !== undefined) this.config = config
+    for (const dev of devices) {
+      if (!this.initializedExpansion.has(dev.alias)) {
+        this.initializedExpansion.add(dev.alias)
+        this.expandedDevices.add(dev.alias)
+      }
+      if (dev.projects.length > 0 && !this.initializedProjectsForDevice.has(dev.alias)) {
+        this.initializedProjectsForDevice.add(dev.alias)
+        for (const proj of dev.projects.slice(0, 4)) {
+          this.expandedProjects.add(projectExpandKey(dev.alias, proj.id))
+        }
+      }
+    }
+    // If selectedDevice references a removed host, fall back gracefully to 'all'.
+    if (this.selectedDevice !== 'all' && this.selectedDevice !== 'local') {
+      if (devices.length > 0 && !devices.some(d => d.alias === this.selectedDevice)) {
+        this.selectedDevice = 'all'
+        writeStoredDeviceFilter('all')
+      }
+    }
+  }
+
+  async ensureLoaded(): Promise<void> {
+    if (this.loadedOnce || this.loadingDevices || this.disposed) return
+    this.loadedOnce = true
+    await this.loadDevices({ syncStale: true })
+  }
+
+  async loadDevices(options: { syncStale?: boolean } = {}): Promise<void> {
+    if (this.disposed) return
+    this.loadingDevices = true
+    this.deviceError = null
+    this.commit()
+    try {
+      const res = await this.api.listRemoteProjects()
+      if (this.disposed) return
+      this.applyDevices(res.devices, res.config)
+      this.loadingDevices = false
+      this.commit()
+
+      if (options.syncStale) {
+        const toSync = res.devices
+          .filter(d => (d.enabled || d.alias === this.selectedDevice) && (d.stale || d.status === 'idle'))
+          .map(d => d.alias)
+        if (toSync.length > 0) {
+          void this.syncDevices({ aliases: toSync, force: false })
+        }
+      }
+    } catch (error) {
+      if (this.disposed) return
+      this.loadingDevices = false
+      this.deviceError = error instanceof Error ? error.message : String(error)
+      this.commit()
+    }
+  }
+
+  async syncDevices(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<void> {
+    if (this.disposed) return
+    const targets = options.alias !== undefined
+      ? [options.alias]
+      : (options.aliases !== undefined
+        ? options.aliases
+        : this.devices.filter(d => d.enabled).map(d => d.alias))
+
+    for (const alias of targets) this.syncingAliases.add(alias)
+    this.deviceError = null
+    this.commit()
+
+    try {
+      const res = await this.api.syncRemoteProjects(options)
+      if (this.disposed) return
+      this.applyDevices(res.devices)
+    } catch (error) {
+      if (this.disposed) return
+      this.deviceError = error instanceof Error ? error.message : String(error)
+    } finally {
+      for (const alias of targets) this.syncingAliases.delete(alias)
+      if (!this.disposed) this.commit()
+    }
+  }
+
+  selectDevice(device: DeviceFilter): void {
+    this.selectedDevice = device
+    writeStoredDeviceFilter(device)
+    if (device !== 'all' && device !== 'local') {
+      this.expandedDevices.add(device)
+      const snap = this.devices.find(d => d.alias === device)
+      if (snap !== undefined && (snap.stale || snap.status === 'idle')) {
+        void this.syncDevices({ alias: device, force: false })
+      }
+    }
+    this.commit()
+  }
+
+  async toggleDeviceEnabled(alias: string, enabled: boolean): Promise<void> {
+    if (this.disposed) return
+    this.deviceError = null
+    this.commit()
+    try {
+      const res = await this.api.patchRemoteDeviceConfig({ alias, enabled })
+      if (this.disposed) return
+      this.applyDevices(res.devices, res.config)
+      if (enabled) this.expandedDevices.add(alias)
+      this.commit()
+      if (enabled) {
+        await this.syncDevices({ alias, force: true })
+      }
+    } catch (error) {
+      if (this.disposed) return
+      this.deviceError = error instanceof Error ? error.message : String(error)
+      this.commit()
+    }
+  }
+
+  async patchDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<void> {
+    if (this.disposed) return
+    this.deviceError = null
+    this.commit()
+    try {
+      const res = await this.api.patchRemoteDeviceConfig(patch)
+      if (this.disposed) return
+      this.applyDevices(res.devices, res.config)
+      this.commit()
+      if (res.device.enabled) {
+        await this.syncDevices({ alias: res.device.alias, force: true })
+      }
+    } catch (error) {
+      if (this.disposed) return
+      this.deviceError = error instanceof Error ? error.message : String(error)
+      this.commit()
+    }
+  }
+
+  async addPinnedProject(alias: string, path: string, title?: string): Promise<void> {
+    const res = await this.api.addRemotePinnedProject(alias, path, title)
+    if (this.disposed) return
+    this.applyDevices(res.devices, res.config)
+    this.expandedDevices.add(alias)
+    this.commit()
+    await this.syncDevices({ alias, force: true })
+  }
+
+  async removePinnedProject(alias: string, path: string): Promise<void> {
+    const res = await this.api.removeRemotePinnedProject(alias, path)
+    if (this.disposed) return
+    this.applyDevices(res.devices, res.config)
+    this.commit()
+    await this.syncDevices({ alias, force: true })
+  }
+
+  toggleDeviceExpanded(alias: string): void {
+    if (this.expandedDevices.has(alias)) this.expandedDevices.delete(alias)
+    else this.expandedDevices.add(alias)
+    this.commit()
+  }
+
+  toggleProjectExpanded(alias: string, projectId: string): void {
+    const key = projectExpandKey(alias, projectId)
+    if (this.expandedProjects.has(key)) this.expandedProjects.delete(key)
+    else this.expandedProjects.add(key)
+    this.commit()
+  }
+
+  isProjectExpanded(alias: string, projectId: string): boolean {
+    return this.expandedProjects.has(projectExpandKey(alias, projectId))
+  }
+
+  toggleShowArchived(): void {
+    this.showArchived = !this.showArchived
+    this.commit()
+  }
+
+  openAddProjectDialog(defaultAlias?: string): void {
+    this.addProjectDialogOpen = true
+    this.addProjectDefaultAlias = defaultAlias ?? (
+      this.selectedDevice !== 'all' && this.selectedDevice !== 'local'
+        ? this.selectedDevice
+        : (this.devices[0]?.alias ?? null)
+    )
+    this.commit()
+  }
+
+  closeAddProjectDialog(): void {
+    if (!this.addProjectDialogOpen) return
+    this.addProjectDialogOpen = false
+    this.commit()
+  }
+
+  openRemoteSession(target: {
+    alias: string
+    projectPath: string
+    projectTitle: string
+    sessionId: string
+    sessionTitle?: string
+  }): void {
+    const prev = this.activeSession
+    if (prev !== null && prev.sessionId !== null && (prev.alias !== target.alias || prev.sessionId !== target.sessionId)) {
+      this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
+    }
+
+    const sameSession = prev !== null && prev.alias === target.alias && prev.sessionId === target.sessionId
+    if (!sameSession) {
+      this.activeSession = {
+        alias: target.alias,
+        projectPath: target.projectPath,
+        projectTitle: target.projectTitle,
+        sessionId: target.sessionId,
+        title: target.sessionTitle?.trim() || target.sessionId,
+        cwd: target.projectPath,
+        running: false,
+        items: [],
+        earliestSeq: null,
+        latestSeq: null,
+        hasMoreBefore: false,
+        totalItems: 0,
+        loading: true,
+        loadingMore: false,
+        error: null,
+        watchState: 'connecting',
+        streamingTurn: null,
+        draftPrompt: '',
+        permissionMode: prev?.permissionMode ?? 'workspace-write',
+      }
+      this.commit()
+      this.ensureStreamAndSubscribe()
+    } else {
+      this.ensureStreamAndSubscribe()
+    }
+
+    try {
+      this.nav.selectPanel(SSH_REMOTE_SESSION_PANEL_ID)
+    } catch {
+      // Layout service may not be ready in isolated unit tests.
+    }
+  }
+
+  startNewRemoteSession(target: { alias: string; projectPath: string; projectTitle: string }): void {
+    const prev = this.activeSession
+    if (prev !== null && prev.sessionId !== null) {
+      this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
+    }
+    this.activeSession = {
+      alias: target.alias,
+      projectPath: target.projectPath,
+      projectTitle: target.projectTitle,
+      sessionId: null,
+      title: '',
+      cwd: target.projectPath,
+      running: false,
+      items: [],
+      earliestSeq: null,
+      latestSeq: null,
+      hasMoreBefore: false,
+      totalItems: 0,
+      loading: false,
+      loadingMore: false,
+      error: null,
+      watchState: 'idle',
+      streamingTurn: null,
+      draftPrompt: '',
+      permissionMode: prev?.permissionMode ?? 'workspace-write',
+    }
+    this.commit()
+    try {
+      this.nav.selectPanel(SSH_REMOTE_SESSION_PANEL_ID)
+    } catch {
+      // Layout may not be mounted yet.
+    }
+  }
+
+  setDraftPrompt(text: string): void {
+    if (this.activeSession === null) return
+    this.activeSession = { ...this.activeSession, draftPrompt: text }
+    this.commit()
+  }
+
+  setPermissionMode(mode: 'workspace-write' | 'danger-full-access' | 'read-only'): void {
+    if (this.activeSession === null) return
+    this.activeSession = { ...this.activeSession, permissionMode: mode }
+    this.commit()
+  }
+
+  async refreshActiveSession(): Promise<void> {
+    const active = this.activeSession
+    if (active === null || active.sessionId === null || this.disposed) return
+    const { alias, sessionId } = active
+    this.activeSession = { ...active, loading: active.items.length === 0, error: null }
+    this.commit()
+    try {
+      const page = await this.api.readRemoteSession({ alias, sessionId, limit: 40 })
+      if (this.disposed) return
+      if (this.activeSession?.alias !== alias || this.activeSession?.sessionId !== sessionId) return
+      this.applySnapshotPage(page)
+    } catch (error) {
+      if (this.disposed) return
+      if (this.activeSession?.alias !== alias || this.activeSession?.sessionId !== sessionId) return
+      this.activeSession = {
+        ...this.activeSession,
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+      this.commit()
+    }
+  }
+
+  async loadEarlierMessages(): Promise<void> {
+    const active = this.activeSession
+    if (active === null || active.sessionId === null || active.loadingMore || !active.hasMoreBefore) return
+    if (active.earliestSeq === null) return
+    const { alias, sessionId, earliestSeq, fileVersion } = active
+    this.activeSession = { ...active, loadingMore: true, error: null }
+    this.commit()
+    try {
+      const page = await this.api.readRemoteSession({
+        alias,
+        sessionId,
+        limit: 40,
+        beforeSeq: earliestSeq,
+        fileVersion,
+      })
+      if (this.disposed) return
+      if (this.activeSession?.alias !== alias || this.activeSession?.sessionId !== sessionId) return
+      const merged = mergeSessionItems(page.items, this.activeSession.items)
+      this.activeSession = {
+        ...this.activeSession,
+        items: merged,
+        earliestSeq: merged.length > 0 ? merged[0]!.seq : this.activeSession.earliestSeq,
+        hasMoreBefore: page.hasMoreBefore,
+        totalItems: Math.max(this.activeSession.totalItems, page.totalItems),
+        transport: page.transport,
+        loadingMore: false,
+      }
+      this.commit()
+    } catch (error) {
+      if (this.disposed) return
+      if (this.activeSession?.alias !== alias || this.activeSession?.sessionId !== sessionId) return
+      this.activeSession = {
+        ...this.activeSession,
+        loadingMore: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+      this.commit()
+    }
+  }
+
+  sendPrompt(rawPrompt?: string): void {
+    const active = this.activeSession
+    if (active === null || active.streamingTurn !== null) return
+    const prompt = (rawPrompt ?? active.draftPrompt).trim()
+    if (prompt === '') return
+
+    this.requestCounter += 1
+    const requestId = `req-${this.requestCounter}`
+    this.activeSession = {
+      ...active,
+      draftPrompt: '',
+      error: null,
+      running: true,
+      streamingTurn: {
+        requestId,
+        runId: null,
+        prompt,
+        text: '',
+        reasoning: '',
+        tools: [],
+        startedAt: Date.now(),
+      },
+    }
+    this.commit()
+
+    this.ensureStreamOpen()
+    this.sendOrQueue({
+      type: 'send',
+      requestId,
+      alias: active.alias,
+      cwd: active.cwd || active.projectPath,
+      ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
+      prompt,
+      permissionMode: active.permissionMode,
+    })
+  }
+
+  cancelActiveTurn(): void {
+    const runId = this.activeSession?.streamingTurn?.runId
+    if (!runId) return
+    this.sendOrQueue({ type: 'cancel', runId })
+  }
+
+  openSshHostsManager(tab: 'hosts' | 'projects' = 'projects'): void {
+    this.nav.openSshPanel(tab)
+  }
+
+  openTerminalForDevice(alias: string): void {
+    this.nav.openSshPanel('terminal', alias)
+  }
+
+  backToLocalConversation(): void {
+    try {
+      this.nav.selectPanel(null)
+    } catch {
+      // Ignore if layout not ready.
+    }
+  }
+
+  private ensureStreamAndSubscribe(): void {
+    const active = this.activeSession
+    if (active === null || active.sessionId === null || this.disposed) return
+    this.ensureStreamOpen()
+    const frame: RemoteProjectsClientFrame = {
+      type: 'subscribe',
+      alias: active.alias,
+      sessionId: active.sessionId,
+      ...(active.items.length > 0 && active.latestSeq !== null ? { afterSeq: active.latestSeq } : {}),
+      ...(active.fileVersion !== undefined ? { fileVersion: active.fileVersion } : {}),
+      limit: 40,
+    }
+    this.sendOrQueue(frame)
+  }
+
+  private ensureStreamOpen(): void {
+    if (this.disposed) return
+    if (this.stream !== null) return
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = undefined
+    }
+
+    const conn = this.api.openRemoteProjectsStream()
+    this.stream = conn
+    this.streamReady = false
+
+    conn.onOpen = () => {
+      if (this.stream !== conn || this.disposed) return
+      this.streamReady = true
+      this.reconnectAttempts = 0
+      this.startHeartbeat()
+      const queued = this.pendingFrames.splice(0)
+      for (const frame of queued) conn.send(frame)
+      // Re-subscribe active session on reconnect if not already queued.
+      const active = this.activeSession
+      if (active?.sessionId && !queued.some(f => f.type === 'subscribe' && f.sessionId === active.sessionId)) {
+        conn.send({
+          type: 'subscribe',
+          alias: active.alias,
+          sessionId: active.sessionId,
+          ...(active.items.length > 0 && active.latestSeq !== null ? { afterSeq: active.latestSeq } : {}),
+          ...(active.fileVersion !== undefined ? { fileVersion: active.fileVersion } : {}),
+          limit: 40,
+        })
+      }
+    }
+
+    conn.onFrame = (frame) => {
+      if (this.stream !== conn || this.disposed) return
+      this.handleServerFrame(frame)
+    }
+
+    conn.onClose = (reason) => {
+      if (this.stream !== conn) return
+      this.stream = null
+      this.streamReady = false
+      this.stopHeartbeat()
+      if (this.disposed) return
+
+      if (this.activeSession !== null) {
+        const active = this.activeSession
+        if (active.streamingTurn !== null) {
+          this.activeSession = {
+            ...active,
+            running: false,
+            streamingTurn: null,
+            watchState: 'error',
+            error: reason ?? 'stream disconnected',
+          }
+        } else if (active.sessionId !== null) {
+          this.activeSession = {
+            ...active,
+            loading: false,
+            watchState: 'error',
+          }
+        }
+        this.commit()
+        if (this.activeSession.sessionId !== null) {
+          this.scheduleReconnect()
+        }
+      }
+    }
+  }
+
+  private sendOrQueue(frame: RemoteProjectsClientFrame): void {
+    if (this.stream !== null && this.streamReady && this.stream.isOpen()) {
+      this.stream.send(frame)
+      return
+    }
+    // Replace duplicate pending subscribe for the same session to avoid bursts.
+    if (frame.type === 'subscribe') {
+      this.pendingFrames = this.pendingFrames.filter(
+        f => !(f.type === 'subscribe' && f.alias === frame.alias && f.sessionId === frame.sessionId),
+      )
+    }
+    this.pendingFrames.push(frame)
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat()
+    this.heartbeatTimer = setInterval(() => {
+      if (this.stream !== null && this.streamReady && this.stream.isOpen()) {
+        this.stream.send({ type: 'ping' })
+      }
+    }, HEARTBEAT_INTERVAL_MS)
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer !== undefined) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = undefined
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.reconnectTimer !== undefined) return
+    this.reconnectAttempts += 1
+    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts - 1))
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined
+      if (this.disposed || this.activeSession?.sessionId === null) return
+      this.ensureStreamAndSubscribe()
+    }, delay)
+  }
+
+  private applySnapshotPage(page: RemoteSessionPage): void {
+    const active = this.activeSession
+    if (active === null || active.alias !== page.alias || active.sessionId !== page.sessionId) return
+    const items = page.unchanged ? active.items : mergeSessionItems(active.items, page.items)
+    this.activeSession = {
+      ...active,
+      title: page.title ?? active.title,
+      cwd: page.cwd ?? active.cwd,
+      model: page.model ?? active.model,
+      provider: page.provider ?? active.provider,
+      fileVersion: page.fileVersion ?? active.fileVersion,
+      running: active.streamingTurn !== null ? true : page.running,
+      items,
+      earliestSeq: items.length > 0 ? items[0]!.seq : page.earliestSeq,
+      latestSeq: page.latestSeq ?? (items.length > 0 ? items[items.length - 1]!.seq : active.latestSeq),
+      hasMoreBefore: page.unchanged ? active.hasMoreBefore : page.hasMoreBefore,
+      totalItems: page.unchanged ? active.totalItems : page.totalItems,
+      loading: false,
+      error: null,
+      watchState: 'watching',
+      transport: page.transport,
+    }
+    this.commit()
+  }
+
+  private handleServerFrame(frame: RemoteProjectsServerFrame): void {
+    if (frame.type === 'pong') return
+
+    const active = this.activeSession
+    if (active === null) return
+
+    if (frame.type === 'snapshot') {
+      this.applySnapshotPage(frame.page)
+      return
+    }
+
+    if (frame.type === 'delta') {
+      if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
+      const merged = mergeSessionItems(active.items, frame.items)
+      this.activeSession = {
+        ...active,
+        title: frame.title ?? active.title,
+        fileVersion: frame.fileVersion ?? active.fileVersion,
+        running: active.streamingTurn !== null ? true : frame.running,
+        items: merged,
+        earliestSeq: merged.length > 0 ? merged[0]!.seq : active.earliestSeq,
+        latestSeq: frame.latestSeq ?? (merged.length > 0 ? merged[merged.length - 1]!.seq : active.latestSeq),
+        totalItems: Math.max(active.totalItems, merged.length),
+        loading: false,
+        watchState: 'watching',
+        transport: frame.transport,
+      }
+      this.commit()
+      return
+    }
+
+    if (frame.type === 'status') {
+      if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
+      this.activeSession = {
+        ...active,
+        watchState: frame.state === 'paused' ? 'idle' : frame.state,
+        loading: frame.state === 'error' ? false : active.loading,
+        ...(frame.error !== undefined ? { error: frame.error } : {}),
+      }
+      this.commit()
+      return
+    }
+
+    if (frame.type === 'turn_started') {
+      if (active.streamingTurn?.requestId !== frame.requestId) return
+      this.activeSession = {
+        ...active,
+        sessionId: frame.sessionId ?? active.sessionId,
+        streamingTurn: { ...active.streamingTurn, runId: frame.runId },
+      }
+      this.commit()
+      return
+    }
+
+    if (frame.type === 'turn_event') {
+      if (active.streamingTurn?.runId !== frame.runId) return
+      const turn = active.streamingTurn
+      let nextSessionId = active.sessionId
+      let nextText = turn.text
+      let nextReasoning = turn.reasoning
+      let nextTools = turn.tools
+
+      const ev = frame.event
+      if (ev.kind === 'session') {
+        nextSessionId = ev.sessionId
+      } else if (ev.kind === 'delta') {
+        if (ev.text) nextText += ev.text
+        if (ev.reasoning) nextReasoning += ev.reasoning
+      } else if (ev.kind === 'tool_start') {
+        nextTools = [
+          ...turn.tools,
+          {
+            callId: ev.callId,
+            name: ev.name,
+            arguments: ev.arguments,
+            done: false,
+          },
+        ]
+      } else if (ev.kind === 'tool_end') {
+        const idx = ev.callId !== undefined
+          ? turn.tools.findIndex(t => t.callId === ev.callId)
+          : turn.tools.findIndex(t => !t.done && t.name === ev.name)
+        if (idx >= 0) {
+          nextTools = turn.tools.map((t, i) => i === idx
+            ? { ...t, output: ev.output, isError: ev.isError, done: true }
+            : t)
+        } else {
+          nextTools = [
+            ...turn.tools,
+            {
+              callId: ev.callId,
+              name: ev.name,
+              output: ev.output,
+              isError: ev.isError,
+              done: true,
+            },
+          ]
+        }
+      }
+
+      this.activeSession = {
+        ...active,
+        sessionId: frame.sessionId ?? nextSessionId,
+        streamingTurn: {
+          ...turn,
+          text: nextText,
+          reasoning: nextReasoning,
+          tools: nextTools,
+        },
+      }
+      this.commit()
+      return
+    }
+
+    if (frame.type === 'turn_done') {
+      if (active.streamingTurn?.requestId !== frame.requestId && active.streamingTurn?.runId !== frame.runId) {
+        return
+      }
+      const nextSessionId = frame.sessionId ?? active.sessionId
+      this.activeSession = {
+        ...active,
+        sessionId: nextSessionId,
+        title: active.title || (nextSessionId ?? ''),
+        running: false,
+        streamingTurn: null,
+        error: frame.ok ? null : (frame.error ?? 'remote turn failed'),
+      }
+      this.commit()
+
+      // Pull durable persisted state from remote session and refresh device project tree.
+      if (nextSessionId !== null) {
+        this.ensureStreamAndSubscribe()
+        void this.refreshActiveSession()
+      }
+      void this.syncDevices({ alias: active.alias, force: true })
+      return
+    }
+
+    if (frame.type === 'error') {
+      const clearTurn = frame.requestId !== undefined && active.streamingTurn?.requestId === frame.requestId
+      this.activeSession = {
+        ...active,
+        loading: false,
+        running: clearTurn ? false : active.running,
+        streamingTurn: clearTurn ? null : active.streamingTurn,
+        error: frame.error,
+      }
+      this.commit()
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.stopHeartbeat()
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = undefined
+    }
+    if (this.visibilityListener !== undefined && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener)
+      this.visibilityListener = undefined
+    }
+    if (this.stream !== null) {
+      this.stream.close()
+      this.stream = null
+    }
+    this.pendingFrames = []
+    this.listeners.clear()
+  }
+}

@@ -23,6 +23,8 @@ import { SshApi } from './api.ts'
 import { en, zh, type SshKey } from './locales.ts'
 import { registerSshPanel } from './native-panel.tsx'
 import { registerSshSessionActivity } from './session-activity.tsx'
+import { RemoteProjectsController } from './remote-projects/controller.ts'
+import { registerRemoteProjectsSurfaces } from './remote-projects/register.tsx'
 import { PanelController, SSH_PANEL_ID } from './panel/controller.ts'
 import type { TerminalFontSource } from './panel/helpers.ts'
 import { setRuntimeTranslate } from './panel/helpers.ts'
@@ -94,6 +96,21 @@ export function apply(ctx: ClientContext): void {
     },
   })
   const api = new SshApi()
+  const remoteProjects = new RemoteProjectsController(api, {
+    selectPanel: (panelId) => {
+      const layout = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { selectPanel?: (id: string | null) => void } | undefined
+      layout?.selectPanel?.(panelId)
+    },
+    openSshPanel: (tab = 'projects', alias) => {
+      if (tab === 'terminal' && alias !== undefined) {
+        controller.requestConnect(alias)
+        return
+      }
+      controller.setActiveTab(tab)
+      controller.open()
+    },
+  })
+  ctx.effect(() => () => { remoteProjects.dispose() }, 'dsh-ssh: remote projects controller')
   // Re-apply a live font change to open terminals without reconnecting.
   const settings = bindSettingsReader<SshClientSettings>(ctx, SETTINGS_NS, TERMINAL_FONT_FIELD)
   const terminalFont: TerminalFontSource = {
@@ -106,8 +123,9 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => () => { settings.dispose() }, 'dsh-ssh: settings binding')
   const disposers: Array<() => void> = []
   try {
-    disposers.push(registerSshPanel(ctx, controller, api, terminalFont))
+    disposers.push(registerSshPanel(ctx, controller, api, terminalFont, remoteProjects))
     disposers.push(registerSshSessionActivity(ctx, controller))
+    disposers.push(registerRemoteProjectsSurfaces(ctx, remoteProjects, api))
     // Reconcile shell panel selection so the controller follows another panel row.
     const layoutFace = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined
     if (layoutFace?.panelInfo !== undefined) {

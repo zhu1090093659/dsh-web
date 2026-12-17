@@ -114,6 +114,20 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   宿主侧仍由 connection 准入或 loopback 围栏裁决，远程页面不能自行绕过。决策与被取代的旧方案见
   `.agents/notes/implemented/bug-fix/2026-10-02-ssh-terminal-dials-shell-owned-host.md`。
 
+## 多设备远程项目聚合与会话回传
+- 聚合配置（`~/.dsh/dsh-ssh-projects.json`）与热启动元数据缓存（`~/.dsh/dsh-ssh-projects-cache.json`）
+  均以 0600 原子写入，只存非机密聚合开关、路径覆盖、手动固定目录与项目/会话元数据，绝不落盘凭据或会话正文，
+  也不改动 `SshHostSummary` 与跨插件服务 `dshSsh` 的字段契约。
+- 远端探测与会话读取通过 `SshEngine.execStream` 复用连接池，经 stdin 传脚本与 JSON 参数避免 shell 注入与
+  `ARG_MAX` 限制；会话读取先校 `realpath` 位于远端 `$DSH_HOME/sessions` 内并做 `fileVersion`/`afterSeq`
+  增量对比、远端投影 + gzip 压缩（缺失 zstd 时回退压缩流由本地 Host 解压并入有界 LRU 缓存）。
+- HTTP 路由（`/api/dsh-ssh/projects*`）与 WebSocket 升级（`/api/dsh-ssh/projects/stream`）与终端路由共用
+  同一 `allowed(req)` 准入与严格 loopback/同源围栏；路由停用时只停流（`stopAllStreams`），插件销毁时再
+  `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。
+- 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，
+  经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 挂载远程项目树
+  （折叠为 56px 轨道时自动退让，不改动官方 `WorkspaceBrowser` 内部）。
+
 ## 提交前检查
 
 ```sh

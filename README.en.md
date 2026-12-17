@@ -39,6 +39,8 @@ dsh-web is an all-in-one modular plugin ecosystem and AI agent workbench for Dee
 
 </div>
 
+<p align="center"><strong>Sponsor</strong></p>
+
 <p align="center">
   <a href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=dsh-web&amp;ad_group_id=readme">
     <img src="docs/sponsors/modelgo-banner.en.png" alt="ModelGo sponsor banner: One API key, every top model" width="100%">

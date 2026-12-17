@@ -39,6 +39,8 @@ dsh-web 是面向 DeepSeek Harness（DSH）Web GUI、DeepSeek 网页版与官方
 
 </div>
 
+<p align="center"><strong>赞助商</strong></p>
+
 <p align="center">
   <a href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=dsh-web&amp;ad_group_id=readme">
     <img src="docs/sponsors/modelgo-banner.zh.png" alt="ModelGo 赞助横幅：一个 API Key，畅用全球好模型" width="100%">

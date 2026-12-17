@@ -150,8 +150,14 @@ nav button.on::after {
   transition: border-color .2s, color .2s;
 }
 .sponsor-banner:hover { border-color: var(--line-strong); color: #e6eefb; }
+.sponsor-brand { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.sponsor-tag {
+  flex-shrink: 0; white-space: nowrap; padding: 2px 8px;
+  border: 1px solid var(--line-strong); border-radius: 999px;
+  font-size: 11px; line-height: 1.5; letter-spacing: .5px; color: var(--muted);
+}
 .sponsor-banner img { height: 30px; width: auto; flex-shrink: 0; }
-.sponsor-banner span { min-width: 0; }
+.sponsor-text { min-width: 0; }
 .intro h1 {
   font-family: var(--serif); font-weight: 400;
   font-size: clamp(32px, 3.5vw, 58px); line-height: 1.25;
@@ -430,7 +436,9 @@ dialog.mk-dialog::backdrop { background: #020712cc; backdrop-filter: blur(12px);
   nav button.on::after { bottom: 4px; }
   .intro { padding: 18px 0 20px; }
   .sponsor-banner { flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; font-size: 12px; }
-  .sponsor-banner img { height: 24px; }
+  .sponsor-brand { gap: 10px; }
+  .sponsor-tag { padding: 1px 7px; font-size: 10px; }
+  .sponsor-banner img { height: 22px; }
   .intro h1 { font-size: 29px; line-height: 1.45; letter-spacing: -.9px; max-width: 350px; margin-bottom: 9px; }
   .intro h1 span { display: block; }
   .intro p { font-size: 13px; line-height: 1.6; max-width: 320px; }
@@ -526,8 +534,11 @@ dialog.mk-dialog::backdrop { background: #020712cc; backdrop-filter: blur(12px);
 
 <main class="wrap">
   <a class="sponsor-banner" href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=banner&amp;campaign_id=dsh-web&amp;ad_group_id=banner" target="_blank" rel="noopener noreferrer sponsored">
-    <img src="assets/sponsors/modelgo-logo.svg" alt="ModelGo" width="293" height="59">
-    <span>ModelGo.AI｜一个 API Key，调用 Claude、GPT、Gemini、DeepSeek 等热门模型。注册立享 5 折 DeepSeek V4.1 Flash 1214 最新版，首充最高赠 25 美元！</span>
+    <span class="sponsor-brand">
+      <span class="sponsor-tag">赞助商</span>
+      <img src="assets/sponsors/modelgo-logo.svg" alt="ModelGo" width="293" height="59">
+    </span>
+    <span class="sponsor-text">ModelGo.AI｜一个 API Key，调用 Claude、GPT、Gemini、DeepSeek 等热门模型。注册立享 5 折 DeepSeek V4.1 Flash 1214 最新版，首充最高赠 25 美元！</span>
   </a>
 
   <section class="intro">

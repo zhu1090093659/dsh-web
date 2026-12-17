@@ -2,6 +2,18 @@
 
 中文 | [English](README.en.md)
 
+<p align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=dsh-web&amp;ad_group_id=readme">
+    <img src="docs/sponsors/modelgo-banner.zh.png" alt="ModelGo 赞助横幅：一个 API Key，畅用全球好模型" width="100%">
+  </a>
+</p>
+
+[ModelGo](https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-web&ad_group_id=readme) 是一站式 AI 模型聚合平台，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等热门模型和图片、语音、视频最新多模态模型。兼容 OpenAI 和 Anthropic 协议，无缝接入 Claude Code、Codex、Cursor 等工具。服务可用性 99.99%，并提供 7×24 小时技术支持。调用费用逐笔可查，提供可视化看板，支持预算与消费上限管理。
+
+**[注册](https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-web&ad_group_id=readme)即享 5 折 DeepSeek V4.1 Flash 1214 最新版，首次充值最高还可享 25 美元奖励。**
+
+---
+
 dsh-web 是面向 DeepSeek Harness（DSH）Web GUI、DeepSeek 网页版与官方桌面客户端（DeepSeek Desktop）的模块化插件生态与 AI 智能体开发工作台（涵盖 21 个主仓家族包与 4 个卫星仓包，共 25 个公开发布的 `@linxin666/dsh-*` 模块）。全面适配 DeepSeek V4.1 系列等前沿推理与编程大模型及多供应商生态，为开发者与重度用户提供自主任务自动化看板（父卡自治派发子任务与 Cron 定时调度）、梁神模式（极简 Persona、PTC 程序化工具传输与零缓存失效按需分页）、智能体小队（可复用成员定义与整队 Agent Teams 协同）、实时浏览器视图（右侧栏 CDP 实时投屏与网页交互自动化）、手机 App 远程访问、Web SSH 终端与 Linux 集群运维、全量会话检索与归档管理、Token 用量与成本监控（含 Token 银行），以及一站式主题皮肤与桌面宠物工坊（dsh-market.com）。用户既可以通过官方 profile 机制将插件全家桶一键挂载至已有的 `dsh web` 实例，也可以直接在官方 DeepSeek Harness 桌面客户端中开箱即用。
 
 <p align="center">

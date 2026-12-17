@@ -141,6 +141,17 @@ nav button.on::after {
 .mk-github-star { font-variant-numeric: tabular-nums; font-size: 12px; }
 
 .intro { padding: 14px 0; }
+.sponsor-banner {
+  display: flex; align-items: center; gap: 18px;
+  margin-top: 14px; padding: 11px 18px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: linear-gradient(90deg, #0e2033d9, #0b1724b8);
+  color: #c9d6e8; font-size: 14px; line-height: 1.55;
+  transition: border-color .2s, color .2s;
+}
+.sponsor-banner:hover { border-color: var(--line-strong); color: #e6eefb; }
+.sponsor-banner img { height: 30px; width: auto; flex-shrink: 0; }
+.sponsor-banner span { min-width: 0; }
 .intro h1 {
   font-family: var(--serif); font-weight: 400;
   font-size: clamp(32px, 3.5vw, 58px); line-height: 1.25;
@@ -418,6 +429,8 @@ dialog.mk-dialog::backdrop { background: #020712cc; backdrop-filter: blur(12px);
   nav button { font-size: 13px; min-width: 40px; }
   nav button.on::after { bottom: 4px; }
   .intro { padding: 18px 0 20px; }
+  .sponsor-banner { flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; font-size: 12px; }
+  .sponsor-banner img { height: 24px; }
   .intro h1 { font-size: 29px; line-height: 1.45; letter-spacing: -.9px; max-width: 350px; margin-bottom: 9px; }
   .intro h1 span { display: block; }
   .intro p { font-size: 13px; line-height: 1.6; max-width: 320px; }
@@ -512,6 +525,11 @@ dialog.mk-dialog::backdrop { background: #020712cc; backdrop-filter: blur(12px);
 </header>
 
 <main class="wrap">
+  <a class="sponsor-banner" href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=banner&amp;campaign_id=dsh-web&amp;ad_group_id=banner" target="_blank" rel="noopener noreferrer sponsored">
+    <img src="assets/sponsors/modelgo-logo.svg" alt="ModelGo" width="293" height="59">
+    <span>ModelGo.AI｜一个 API Key，调用 Claude、GPT、Gemini、DeepSeek 等热门模型。注册立享 5 折 DeepSeek V4.1 Flash 1214 最新版，首充最高赠 25 美元！</span>
+  </a>
+
   <section class="intro">
     <h1><span>让工具，</span><span>长成你喜欢的样子。</span></h1>
     <p>探索社区创作的皮肤、宠物、插件与预设。</p>

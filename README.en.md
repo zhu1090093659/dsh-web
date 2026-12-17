@@ -2,6 +2,20 @@
 
 [中文](README.md) | English
 
+<p align="center">
+  <a href="https://modelgo.ai/?utm_source=dsh-web&amp;utm_medium=sponsorship&amp;utm_content=readme&amp;campaign_id=dsh-web&amp;ad_group_id=readme">
+    <img src="docs/sponsors/modelgo-banner.en.png" alt="ModelGo sponsor banner: One API key, every top model" width="100%">
+  </a>
+</p>
+
+[ModelGo](https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-web&ad_group_id=readme) is an all-in-one AI model platform. Access leading models from Claude, GPT, Gemini, and DeepSeek, plus the latest image, audio, and video models—all with a single API key. Compatible with both OpenAI and Anthropic APIs, ModelGo integrates seamlessly with tools like Claude Code, Codex, and Cursor.
+
+Enjoy 99.99% service availability and 24/7 technical support. Track every API charge, monitor usage through a visual dashboard, and manage budgets and spending limits.
+
+**[Sign up](https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=readme&campaign_id=dsh-web&ad_group_id=readme) to get 50% off the latest DeepSeek V4.1 Flash 1214, plus up to $25 in bonus credits with your first top-up.**
+
+---
+
 dsh-web is an all-in-one modular plugin ecosystem and AI agent workbench for DeepSeek Harness (DSH) Web GUI, DeepSeek Web UI, and the official DeepSeek Desktop client (covering 21 in-repository family packages and 4 satellite packages, 25 public `@linxin666/dsh-*` npm modules in total). Built for frontier reasoning and coding models including the DeepSeek V4.1 series and multi-provider ecosystems, it equips developers and power users with autonomous task automation boards (autonomous parent subtask dispatch and cron background scheduling), LiangShen Mode (minimal persona, PTC programmatic tool transport, and zero-cache-invalidation on-demand paging), Agent Squads (reusable member rosters and whole-squad Agent Teams runs), Live Browser View (right-docked CDP screencast and web automation), mobile phone app remote access, web-based SSH terminal operations and Linux cluster management, full session search and archive management, token usage and API cost monitoring (including Token Bank), and a unified workshop for themes, skins, and desktop pets (`dsh-market.com`). Users can install the complete plugin bundle into an existing `dsh web` instance via the official profile mechanism, or install and run it directly in the official DeepSeek Harness desktop client.
 
 <p align="center">

@@ -23,6 +23,56 @@ export interface TaskBoardToolHost {
   apply(requestId: string, action: TaskBoardAction, initiator?: string, trigger?: TaskBoardLaunchTrigger): TaskBoardSnapshot | Promise<TaskBoardSnapshot>
   describeTask?(task: TaskRecord): Record<string, Record<string, unknown>> | undefined
   describeRun?(taskId: string): Record<string, Record<string, unknown>> | undefined
+  waitForSession?(taskId: string, executionId: string, timeoutMs: number): Promise<{ sessionId?: string; settled: boolean }>
+}
+
+const DEFAULT_SESSION_WAIT_MS = 10_000
+const MAX_SESSION_WAIT_MS = 60_000
+
+const TASK_SUMMARY_FIELDS = [
+  'id', 'title', 'status', 'description', 'parentId', 'subtaskCount', 'archivedAt', 'tags',
+  'workspaceId', 'mode', 'permission', 'model', 'reasoningEffort', 'reuseSession', 'teamRun',
+  'schedule', 'continuationCard', 'permissionConfirmedAt', 'permissionPending', 'remote',
+  'executionCount', 'latestExecution', 'createdAt', 'updatedAt',
+] as const
+
+const TASK_DETAIL_FIELDS = [
+  ...TASK_SUMMARY_FIELDS,
+  'prompt', 'depth', 'parent', 'freeze', 'handover', 'subtasks', 'executions',
+] as const
+
+interface TaskViewOptions {
+  description?: boolean
+  latestExecution?: boolean
+}
+
+interface TaskDetailOptions extends TaskViewOptions {
+  prompt?: boolean
+  subtasks?: boolean
+  executions?: boolean
+}
+
+function fieldProjection(raw: unknown, allowed: readonly string[]): { selected?: Set<string>; error?: string } {
+  if (raw === undefined) return {}
+  if (!Array.isArray(raw) || raw.some(item => typeof item !== 'string')) {
+    return { error: 'fields must be an array of field names' }
+  }
+  if (raw.length === 0) return { error: 'fields must name at least one field' }
+  const known = new Set<string>(allowed)
+  const invalid = raw.filter(name => !known.has(name))
+  if (invalid.length > 0) {
+    return { error: 'unknown field(s): ' + invalid.join(', ') + '; allowed fields: ' + allowed.join(', ') }
+  }
+  return { selected: new Set(raw as string[]) }
+}
+
+function projectTaskFields(view: Record<string, unknown>, selected: ReadonlySet<string> | undefined): Record<string, unknown> {
+  if (selected === undefined) return view
+  const projected: Record<string, unknown> = {}
+  for (const key of selected) {
+    if (has(view, key)) projected[key] = view[key]
+  }
+  return projected
 }
 
 function remoteView(views: Record<string, Record<string, unknown>> | undefined): { view: Record<string, unknown>; localPermission: boolean } | undefined {
@@ -128,6 +178,7 @@ function taskSummary(
   tasks: readonly TaskRecord[],
   sessionDefault: TaskPermission | undefined,
   host?: TaskBoardToolHost,
+  options: TaskViewOptions = {},
 ): Record<string, unknown> {
   const latest = task.executions.at(-1)
   const remote = remoteView(host?.describeTask?.(task))
@@ -136,7 +187,7 @@ function taskSummary(
     id: task.id,
     title: task.title,
     status: task.status,
-    description: task.description,
+    ...(options.description === false ? {} : { description: task.description }),
     ...(task.parentId === undefined ? {} : { parentId: task.parentId }),
     ...(subtaskCount === 0 ? {} : { subtaskCount }),
     ...(task.archivedAt === undefined ? {} : { archivedAt: task.archivedAt }),
@@ -156,7 +207,7 @@ function taskSummary(
       : {}),
     ...(remote === undefined ? {} : { remote: remote.view }),
     executionCount: task.executions.length,
-    ...(latest === undefined ? {} : { latestExecution: executionView(latest) }),
+    ...(latest === undefined || options.latestExecution === false ? {} : { latestExecution: executionView(latest) }),
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
   }
@@ -167,11 +218,16 @@ function taskDetail(
   tasks: readonly TaskRecord[],
   sessionDefault: TaskPermission | undefined,
   host?: TaskBoardToolHost,
+  options: TaskDetailOptions = {},
 ): Record<string, unknown> {
   const parent = task.parentId === undefined ? undefined : tasks.find(item => item.id === task.parentId)
+  const summaryOptions: TaskViewOptions = {
+    ...(options.description === undefined ? {} : { description: options.description }),
+    ...(options.latestExecution === undefined ? {} : { latestExecution: options.latestExecution }),
+  }
   return {
-    ...taskSummary(task, tasks, sessionDefault, host),
-    prompt: task.prompt,
+    ...taskSummary(task, tasks, sessionDefault, host, summaryOptions),
+    ...(options.prompt === false ? {} : { prompt: task.prompt }),
     depth: taskDepth(tasks, task.id),
     ...(parent === undefined ? {} : { parent: { id: parent.id, title: parent.title, status: parent.status } }),
     ...(task.freeze === undefined
@@ -197,8 +253,12 @@ function taskDetail(
           bundledAt: task.handover.bundledAt,
         },
       }),
-    subtasks: directSubtasks(tasks, task.id).map(child => taskSummary(child, tasks, sessionDefault, host)),
-    executions: task.executions.slice(-10).map(executionView),
+    ...(options.subtasks === false ? {} : {
+      subtasks: directSubtasks(tasks, task.id).map(child => taskSummary(child, tasks, sessionDefault, host, summaryOptions)),
+    }),
+    ...(options.executions === false ? {} : {
+      executions: task.executions.slice(-10).map(executionView),
+    }),
   }
 }
 
@@ -288,41 +348,70 @@ function buildRunTool(host: TaskBoardToolHost): ToolDefinition {
       'Clicking a subtask runs that subtask as its own root, again without opening anything for its descendants.',
       'A card whose effective permission is above the deployment session default is refused with confirmation-required until a HUMAN confirms the binding in the board UI; this tool cannot confirm it.',
       'A card whose run a provider takes over (for example a card pinned to a remote host) answers with that run handle at the top level - executionId, runId, logPath, target, estimatedDurationMs - and a note naming the call that blocks until it settles; a second run request against a card that already has a run in flight is refused with a stable code instead of overwriting it.',
-      'Executions consume real API quota. Sessions are created asynchronously, so read their ids and outcomes back with task_board_get.',
+      'Executions consume real API quota. The response waits for the Host to bind each local execution to its session and includes that non-empty sessionId in started when bound.',
+      'waitForSessionMs controls the wait (default 10000, 0 returns immediately, maximum 60000); a run still unbound at the deadline reports sessionPending:true with its executionId, and its settled outcome can be read later with task_board_get.',
     ].join(' '),
     parameters: {
       taskId: { type: 'string', required: true, description: 'The task to run; only this card gets a session, its unfinished subtasks are dispatched by that session own agent.' },
       rerun: { type: 'boolean', description: 'Re-run a settled task: reset its column to todo before starting (default false).' },
+      waitForSessionMs: { type: 'integer', description: 'How long to wait for each local execution to bind to a session before responding, in milliseconds (default 10000, 0 returns immediately, maximum 60000).' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec) {
       const before = host.snapshot()
+      const requestedWait = typeof args.waitForSessionMs === 'number' && Number.isFinite(args.waitForSessionMs)
+        ? Math.trunc(args.waitForSessionMs)
+        : DEFAULT_SESSION_WAIT_MS
+      const waitMs = Math.min(Math.max(requestedWait, 0), MAX_SESSION_WAIT_MS)
       try {
-        const snapshot = await host.apply(
+        let snapshot = await host.apply(
           crypto.randomUUID(),
           { kind: args.rerun === true ? 'rerun' : 'run', taskId: args.taskId },
           callingSessionId(exec),
           'tool',
         )
         const beforeById = new Map(before.tasks.map(task => [task.id, task]))
+        const opened = snapshot.tasks.flatMap(task => {
+          const previous = beforeById.get(task.id)?.executions ?? []
+          return openedExecutions(previous, task.executions).map(execution => ({ taskId: task.id, execution }))
+        })
+        const waiting = opened.filter(({ execution }) =>
+          (execution.sessionId === undefined || execution.sessionId === '') && execution.endedAt === undefined)
+        const waitForSession = host.waitForSession?.bind(host)
+        if (waitMs > 0 && waiting.length > 0 && waitForSession !== undefined) {
+          await Promise.all(waiting.map(({ taskId, execution }) => waitForSession(taskId, execution.id, waitMs)))
+          snapshot = host.snapshot()
+        }
         const started = snapshot.tasks.flatMap(task => {
           const previous = beforeById.get(task.id)?.executions ?? []
-          return openedExecutions(previous, task.executions).map(execution => ({
-            taskId: task.id,
-            title: task.title,
-            executionId: execution.id,
-            ...(execution.sessionId === undefined ? {} : { sessionId: execution.sessionId }),
-          }))
+          return openedExecutions(previous, task.executions).map(execution => {
+            const sessionId = typeof execution.sessionId === 'string' && execution.sessionId !== ''
+              ? execution.sessionId
+              : undefined
+            const sessionPending = sessionId === undefined && execution.endedAt === undefined
+            return {
+              taskId: task.id,
+              title: task.title,
+              executionId: execution.id,
+              ...(sessionId === undefined ? {} : { sessionId }),
+              ...(sessionPending ? { sessionPending: true } : {}),
+              ...(execution.result === undefined ? {} : { result: execution.result }),
+            }
+          })
         })
+        const pending = started.some(entry => entry.sessionPending === true)
         const root = snapshot.tasks.find(task => task.id === args.taskId)
         const handle = remoteView(host.describeRun?.(String(args.taskId)))?.view
         const waitHint = typeof handle?.next === 'string' ? handle.next : undefined
         return json({
           ok: true,
           started,
+          ...(pending ? { sessionPending: true } : {}),
           ...(handle === undefined ? {} : { run: handle, ...liftHandle(handle) }),
           ...(root === undefined ? {} : { task: taskSummary(root, snapshot.tasks, snapshot.sessionDefaultPermission, host) }),
-          note: waitHint ?? 'Executions run asynchronously; call task_board_get to read session ids and the settled outcome.',
+          note: waitHint ?? (pending
+            ? 'The run is recorded, but no session was bound within ' + waitMs.toString() + ' ms. Read the card later with task_board_get; started entries keep their executionId and gain sessionId once bound.'
+            : 'Session ids are included in started once bound. Read settled outcomes later with task_board_get.'),
         })
       } catch (error) {
         const message = messageOf(error)
@@ -499,6 +588,7 @@ function buildListTool(host: TaskBoardToolHost): ToolDefinition {
       'List tasks on the DSH task board (the Host-authoritative ledger behind the Web GUI task board).',
       'Filters: status column, parentId (direct subtasks), rootsOnly, tag, free-text query, and archived inclusion.',
       'Returns each task id, title, column, parent/subtask link, execution targets, schedule and latest run outcome (a card a provider runs remotely also carries a `remote` summary: host, agent, mode, whether a follow-up is possible), plus the board summary (revision, time zone, subtask depth limit, session-default permission).',
+      'Rows are full summaries by default for compatibility. Narrow wide queries with includeDescription:false, includeLatestExecution:false, or fields (a top-level field allowlist); fields is applied after those include switches and unknown field names are refused. limit still counts all matching cards and slices only the returned rows.',
       'Use task_board_get for one task in full, task_board_create to add work, and task_board_run to execute it.',
     ].join(' '),
     parameters: {
@@ -509,6 +599,13 @@ function buildListTool(host: TaskBoardToolHost): ToolDefinition {
       tag: { type: 'string', description: 'Only tasks carrying this label name.' },
       query: { type: 'string', description: 'Case-insensitive match against title, description, prompt, and label names.' },
       limit: { type: 'integer', description: 'Maximum rows to return (default 50, maximum 200).' },
+      includeDescription: { type: 'boolean', description: 'Include each card\'s full description (default true). Set false to keep long card bodies out of list responses.' },
+      includeLatestExecution: { type: 'boolean', description: 'Include latestExecution with its error and summary text (default true). Set false to omit the latest execution object while keeping executionCount.' },
+      fields: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional top-level task field allowlist applied after includeDescription/includeLatestExecution, for example ["id","title","status","updatedAt"]. Names are the keys shown on a default row. Only listed fields present on a row are returned; id is not implicit. Unknown names are refused with the allowed field list.',
+      },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     isConcurrencySafe: () => true,
@@ -516,6 +613,8 @@ function buildListTool(host: TaskBoardToolHost): ToolDefinition {
       const snapshot = host.snapshot()
       const needle = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
       const limit = Math.min(Math.max(typeof args.limit === 'number' ? Math.trunc(args.limit) : 50, 1), 200)
+      const projection = fieldProjection(args.fields, TASK_SUMMARY_FIELDS)
+      if (projection.error !== undefined) return refused('invalid-fields', projection.error)
       const matched = snapshot.tasks.filter(task => {
         if (args.includeArchived !== true && task.archivedAt !== undefined) return false
         if (args.status !== undefined && task.status !== args.status) return false
@@ -533,7 +632,13 @@ function buildListTool(host: TaskBoardToolHost): ToolDefinition {
         board: boardView(snapshot, snapshot.maxSubtaskDepth ?? DEFAULT_SUBTASK_DEPTH),
         total: matched.length,
         count: Math.min(matched.length, limit),
-        tasks: matched.slice(0, limit).map(task => taskSummary(task, snapshot.tasks, snapshot.sessionDefaultPermission, host)),
+        tasks: matched.slice(0, limit).map(task => projectTaskFields(
+          taskSummary(task, snapshot.tasks, snapshot.sessionDefaultPermission, host, {
+            description: args.includeDescription !== false,
+            latestExecution: args.includeLatestExecution !== false,
+          }),
+          projection.selected,
+        )),
       })
     },
   })
@@ -544,12 +649,23 @@ function buildGetTool(host: TaskBoardToolHost): ToolDefinition {
     name: 'task_board_get',
     host: 'independent',
     description: [
-      'Read one task board card in full: prompt, description, labels, column, parent link, direct subtasks, execution targets, schedule, permission gate state, and the last ten execution attempts with their session ids and outcomes.',
+      'Read one task board card. Without projection options it returns the full detail: prompt, description, labels, column, parent link, direct subtasks, execution targets, schedule, permission gate state, and the last ten execution attempts with their session ids and outcomes.',
+      'Narrow large cards with includePrompt:false, includeDescription:false, includeSubtasks:false, includeExecutions:false, includeLatestExecution:false, or fields (a top-level field allowlist applied after those include switches); unknown field names are refused.',
       'Use it before running or editing a card, after a run to read the settled outcome, and to read each subtask card before dispatching it with subagent.',
       'A card written before team runs were retired may still report teamRun: true; the field is history and never changes how the Host runs the card.',
     ].join(' '),
     parameters: {
       taskId: { type: 'string', required: true, description: 'Task id, as reported by task_board_list or task_board_create.' },
+      includePrompt: { type: 'boolean', description: 'Include the execution prompt (default true). Set false to omit it.' },
+      includeDescription: { type: 'boolean', description: 'Include the card description and descriptions of returned subtask summaries (default true). Set false to omit them.' },
+      includeSubtasks: { type: 'boolean', description: 'Include direct subtask summaries (default true). Set false to omit the subtasks array.' },
+      includeExecutions: { type: 'boolean', description: 'Include the last ten execution attempts with their errors and summaries (default true). Set false to omit the executions array.' },
+      includeLatestExecution: { type: 'boolean', description: 'Include latestExecution from the card summary (default true). Set false to omit it while keeping executionCount and, unless disabled, executions.' },
+      fields: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional top-level task field allowlist applied after the include switches, for example ["id","title","status","prompt"]. Names are the keys shown on a default task detail. Only listed fields present on the task are returned; id is not implicit. Unknown names are refused with the allowed field list.',
+      },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     isConcurrencySafe: () => true,
@@ -557,7 +673,16 @@ function buildGetTool(host: TaskBoardToolHost): ToolDefinition {
       const snapshot = host.snapshot()
       const task = snapshot.tasks.find(item => item.id === args.taskId)
       if (task === undefined) return refused('task-not-found', 'no task with id ' + args.taskId)
-      return json({ ok: true, task: taskDetail(task, snapshot.tasks, snapshot.sessionDefaultPermission, host) })
+      const projection = fieldProjection(args.fields, TASK_DETAIL_FIELDS)
+      if (projection.error !== undefined) return refused('invalid-fields', projection.error)
+      const detail = taskDetail(task, snapshot.tasks, snapshot.sessionDefaultPermission, host, {
+        description: args.includeDescription !== false,
+        latestExecution: args.includeLatestExecution !== false,
+        prompt: args.includePrompt !== false,
+        subtasks: args.includeSubtasks !== false,
+        executions: args.includeExecutions !== false,
+      })
+      return json({ ok: true, task: projectTaskFields(detail, projection.selected) })
     },
   })
 }
@@ -732,4 +857,3 @@ function buildUpdateTool(host: TaskBoardToolHost): ToolDefinition {
     },
   })
 }
-

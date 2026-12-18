@@ -404,6 +404,24 @@ export function readPresetDefinition(id: string, dir: string): PresetDefinition 
   }
 }
 
+const OPTIONAL_ORCHESTRATION_PACKAGES = new Set([
+  '@deepseek-ai/dsh-workflow-ptc',
+  '@deepseek-ai/dsh-tool-workflow',
+  '@deepseek-ai/dsh-tool-ralph',
+])
+
+/** Keep optional orchestration on hosts that provide it and omit it after upstream removal. */
+export function omitUnavailablePresetRows(
+  rows: PresetDefinition['plugins'],
+  available: (specifier: string) => boolean,
+): PresetDefinition['plugins'] {
+  return rows.flatMap((row) => {
+    if (typeof row.name === 'string' && OPTIONAL_ORCHESTRATION_PACKAGES.has(row.name) && !available(row.name)) return []
+    if (!Array.isArray(row.config)) return [row]
+    return [{ ...row, config: omitUnavailablePresetRows(row.config as PresetDefinition['plugins'], available) }]
+  })
+}
+
 /** Map plugin Config fields onto declared preset rows; absent values write no key. */
 export interface PresetOverrides {
   presentation?: string

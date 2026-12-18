@@ -176,6 +176,21 @@ describe('GitHub execution prompt panel', () => {
     expect(failed.textContent).toContain('quota exceeded')
   })
 
+  it('operator sees the optional analysis folded to one state line until it needs attention', () => {
+    // Given a card with no analysis yet, and one whose analysis failed
+    const quiet = render(<GitHubDetailSection task={issueCard()} dispatch={async () => true} />)
+    const failed = render(<GitHubDetailSection task={issueCard({ analysisError: 'quota exceeded' })} dispatch={async () => true} />)
+
+    // When both render
+    const fold = (container: HTMLElement): HTMLDetailsElement => container.querySelector('[data-dsh-part="github-prompt"]') as HTMLDetailsElement
+
+    // Then the quiet card stays folded with its state in the summary, and the failure opens itself
+    expect(fold(quiet).open).toBe(false)
+    expect(fold(quiet).querySelector('summary')?.textContent).toContain(zh['prompt.state.none'])
+    expect(fold(failed).open).toBe(true)
+    expect(fold(failed).getAttribute('data-prompt-tone')).toBe('failed')
+  })
+
   it('operator viewing a card that already ran sees the prompt frozen with no analysis controls', () => {
     // Given a card with an execution
     const task = issueCard({}, { executions: [{ id: 'exec-1', startedAt: 1 }] })

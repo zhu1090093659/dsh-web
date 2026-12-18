@@ -96,7 +96,7 @@ function renderDetail(task: TaskRecord, seats?: TaskBoardSeats): HTMLElement {
 function blockOrder(container: HTMLElement): string[] {
   const body = container.querySelector('[role="dialog"] .' + css.detailBody) as HTMLElement
   const labels: string[] = []
-  for (const node of body.querySelectorAll('h4, [class*="formSectionTitle"]')) {
+  for (const node of body.querySelectorAll('h4, [role="tab"], [class*="formSectionTitle"]')) {
     if (node.closest('[data-seat]') !== null) continue
     labels.push((node.textContent ?? '').trim())
   }
@@ -172,7 +172,6 @@ describe('provider seat in the detail panel', () => {
       t('detail.settings.run'),
       t('detail.schedule'),
       t('detail.execution'),
-      t('board.status'),
     ])
 
     const container = renderDetail(task)

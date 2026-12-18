@@ -32,6 +32,7 @@ interface ActionMenuItem {
   label: string
   disabled: boolean
   title?: string
+  danger?: boolean
   onSelect: () => void
 }
 
@@ -100,6 +101,7 @@ function ActionMenu({ label, items, disabled }: {
               type="button"
               role="menuitem"
               className={css.menuItem}
+              data-danger={item.danger === true ? 'true' : undefined}
               disabled={item.disabled}
               title={item.title}
               onClick={() => { close(true); item.onSelect() }}
@@ -155,6 +157,85 @@ function FoldSection({ title, summary, hint, children }: {
   )
 }
 
+type ContentTab = 'description' | 'prompt'
+
+/** Description and prompt often repeat each other (a synced issue body is both), so they share one place and one tab at a time. */
+function ContentTabs({ description, prompt }: { description: string; prompt: string }) {
+  const [tab, setTab] = useState<ContentTab>(description.trim() !== '' ? 'description' : 'prompt')
+  const [copied, setCopied] = useState(false)
+  const baseId = useId()
+  const tabs: readonly { id: ContentTab; label: string }[] = [
+    { id: 'description', label: t('detail.description') },
+    { id: 'prompt', label: t('detail.prompt') },
+  ]
+  const tabRefs = useRef<Partial<Record<ContentTab, HTMLButtonElement | null>>>({})
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => { setCopied(false) }, 1500)
+    return () => { clearTimeout(timer) }
+  }, [copied])
+  const select = (next: ContentTab, focus: boolean): void => {
+    setTab(next)
+    setCopied(false)
+    if (focus) tabRefs.current[next]?.focus()
+  }
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+  const source = tab === 'description' ? (description !== '' ? description : '—') : prompt
+  return (
+    <section className={css.detailSection} data-dsh-part="content-tabs">
+      <div className={css.contentTabBar}>
+        <div className={css.contentTabs} role="tablist" aria-label={t('detail.content')}>
+          {tabs.map(item => (
+            <button
+              key={item.id}
+              ref={node => { tabRefs.current[item.id] = node }}
+              type="button"
+              role="tab"
+              id={`${baseId}-${item.id}-tab`}
+              className={css.contentTab}
+              aria-selected={tab === item.id}
+              aria-controls={`${baseId}-panel`}
+              tabIndex={tab === item.id ? 0 : -1}
+              onClick={() => { select(item.id, false) }}
+              onKeyDown={event => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+                event.preventDefault()
+                const index = tabs.findIndex(entry => entry.id === item.id)
+                const nextIndex = event.key === 'Home' ? 0
+                  : event.key === 'End' ? tabs.length - 1
+                    : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length
+                select(tabs[nextIndex]!.id, true)
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        {tab === 'prompt' && clipboard !== undefined && (
+          <button
+            type="button"
+            className={css.linkButton}
+            onClick={() => {
+              void clipboard.writeText(prompt).then(() => { setCopied(true) }, () => { setCopied(false) })
+            }}
+          >
+            {copied ? t('detail.copied') : t('detail.copyPrompt')}
+          </button>
+        )}
+      </div>
+      <div
+        className={css.contentTabPanel}
+        role="tabpanel"
+        id={`${baseId}-panel`}
+        aria-labelledby={`${baseId}-${tab}-tab`}
+        data-content-tab={tab}
+      >
+        <ClampedMarkdown source={source} />
+      </div>
+    </section>
+  )
+}
+
 function ExecutionSettingsSection({ controller, task, pending, executionOptions }: {
   controller: BoardController
   task: TaskRecord
@@ -178,7 +259,7 @@ function ExecutionSettingsSection({ controller, task, pending, executionOptions 
   if (task.reuseSession === true) advancedOn.push(t('detail.settings.summary.reuseSession'))
   const advancedSummary = advancedOn.length === 0 ? t('detail.settings.summary.none') : advancedOn.join(' · ')
   return (
-    <section className={css.detailSection}>
+    <section className={`${css.detailSection} ${css.settingsGrid}`}>
       <h4>{t('detail.executionSettings')}</h4>
       <p className={css.detailText} title={t('exec.hint')}>{t('exec.hint.short')}</p>
       <label className={css.field}>
@@ -761,18 +842,37 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
       })
     }
   }
+  headerActions.push({
+    key: 'delete',
+    label: t('detail.delete'),
+    danger: true,
+    disabled: pending,
+    onSelect: () => { setConfirmDelete(true) },
+  })
 
   return (
     <div className={css.modalBackdrop} data-state={phase} onMouseDown={dialog.onMouseDown}>
       <div ref={dialog.attach} className={css.detail} role="dialog" aria-modal="true" aria-label={t('detail.title')} tabIndex={-1}>
         <header className={css.detailHeader}>
           <h2 className={css.detailTitle}>{current.title}</h2>
-          <span className={css.statusBadge} data-status={archived ? 'archived' : current.status}>
-            {archived ? t('board.archive') : t(STATUS_KEY[current.status])}
-          </span>
-          {headerActions.length > 0 && (
+          <div className={css.detailHeaderActions}>
+            <span className={css.statusBadge} data-status={archived ? 'archived' : current.status}>
+              {archived ? t('board.archive') : t(STATUS_KEY[current.status])}
+            </span>
+            {!archived && (
+              <ActionMenu
+                label={t('detail.moveTo')}
+                disabled={pending}
+                items={MANUAL_STATUSES.map(status => ({
+                  key: status,
+                  label: t(`status.move.${status}` as TaskBoardKey),
+                  disabled: !canMoveTask(current, status),
+                  onSelect: () => { controller.moveTask(current.id, status) },
+                }))}
+              />
+            )}
             <ActionMenu label={t('detail.more')} items={headerActions} disabled={pending} />
-          )}
+          </div>
           <button
             type="button"
             className={css.iconButton}
@@ -797,15 +897,11 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
           {}
           <div className={css.detailColumns} data-detail-layout="columns">
             <div className={css.detailColumn} data-detail-column="content">
-              <section className={css.detailSection}>
-                <h4>{t('detail.description')}</h4>
-                <ClampedMarkdown source={current.description !== '' ? current.description : '—'} />
-              </section>
-
-              <section className={css.detailSection}>
-                <h4>{t('detail.prompt')}</h4>
-                <ClampedMarkdown source={current.prompt !== '' ? current.prompt : current.title} />
-              </section>
+              <ContentTabs
+                key={current.id}
+                description={current.description}
+                prompt={current.prompt !== '' ? current.prompt : current.title}
+              />
 
               {current.tags !== undefined && current.tags.length > 0 && (
                 <section className={css.detailSection} data-dsh-part="tags">
@@ -942,27 +1038,15 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
                   )}
                 </FoldSection>
               </div>
-
-              {!archived && (
-                <section className={css.detailSection}>
-                  <h4>{t('board.status')}</h4>
-                  <ActionMenu
-                    label={t('detail.moveTo')}
-                    disabled={pending}
-                    items={MANUAL_STATUSES.map(status => ({
-                      key: status,
-                      label: t(`status.move.${status}` as TaskBoardKey),
-                      disabled: !canMoveTask(current, status),
-                      onSelect: () => { controller.moveTask(current.id, status) },
-                    }))}
-                  />
-                </section>
-              )}
             </div>
           </div>
         </div>
 
         <footer className={css.detailFooter}>
+          <span className={`${css.detailMeta} ${css.detailStamp}`}>
+            {t('board.created')} {formatTime(current.createdAt, timeZone)}
+            {archived && ` · ${t('detail.archivedAt', { time: formatTime(current.archivedAt!, timeZone) })}`}
+          </span>
           {!archived && pending && <span className={css.detailMeta}>{t('board.pending')}…</span>}
           {!archived && canEditTaskContent(current) && (
             <button
@@ -1003,18 +1087,6 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
               {t('detail.restore')}
             </button>
           )}
-          <span className={`${css.detailMeta} ${css.detailStamp}`}>
-            {t('board.created')} {formatTime(current.createdAt, timeZone)}
-            {archived && ` · ${t('detail.archivedAt', { time: formatTime(current.archivedAt!, timeZone) })}`}
-          </span>
-          <button
-            type="button"
-            className={css.dangerButton}
-            disabled={pending}
-            onClick={() => { setConfirmDelete(true) }}
-          >
-            {t('detail.delete')}
-          </button>
         </footer>
       </div>
 

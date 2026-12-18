@@ -4,14 +4,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import {
+  AgentPresets,
   BuiltinPlugins,
+  adaptiveBuiltinPageSize,
   type BuiltinPluginsProps,
 } from '../src/client/BuiltinPlugins.tsx'
-import {
-  BUILTIN_GROUP_MOUNT_SELECTOR,
-  builtinGroupSeat,
-  mountBuiltinPluginGroup,
-} from '../src/client/builtin-plugins-mount.tsx'
 import { en } from '../src/client/locales.ts'
 import type { AgentPreset, DisplayText, LoaderEntry } from '../src/core/builtin.ts'
 import type { InventoryFace, ManagerFace, RemoteSnapshot } from '../src/client/native-faces.ts'
@@ -781,168 +778,126 @@ describe('agent preset compositions', () => {
       ],
     },
   ]
+  const alternative: AgentPreset = {
+    id: 'alternative',
+    name: 'Alternative',
+    isDefault: false,
+    rows: [
+      { entryId: 'tool-a', moduleName: '@deepseek-ai/dsh-tool-a', meta: { title: 'Tool A' }, enabled: true, fiberPhase: 'active' },
+      { entryId: 'tool-b', moduleName: '@deepseek-ai/dsh-tool-b', enabled: false, fiberPhase: null },
+    ],
+  }
 
-  it('user reads the preset name, its collapsed row summary and no switch', async () => {
+  async function renderPresets(under: Deployment): Promise<void> {
+    render(<AgentPresets remote={under.remote} resolveText={resolveText} t={t} />)
+    await waitFor(() => {
+      expect(document.querySelector('[data-dsh-part="preset-group"]')?.getAttribute('data-builtin-state')).toBe('ready')
+    })
+  }
+
+  it('user reads the selected preset on the right while the plugin manager stays in its own view', async () => {
     // Given a composed preset roster
     const under = deployment({ entries: [COMPUTER_USE], presets })
 
-    // When the group renders
-    await renderGroup(under)
+    // When the preset tab renders
+    await renderPresets(under)
 
-    // Then the preset is compact until asked, and its rows are listed read-only
+    // Then the default choice is current, its summary and read-only rows appear on the right
     const group = document.querySelector('[data-dsh-part="preset-group"]')
-    const details = group?.querySelector('details')
-    const summary = details?.querySelector('summary')
-    expect(details?.open).toBe(false)
-    expect(summary?.textContent).toContain('Muxiang')
-    expect(summary?.textContent).toContain('Default')
-    expect(summary?.textContent).toContain('3 rows, 1 on')
+    const choice = document.querySelector<HTMLElement>('[data-dsh-part="preset"][data-preset-id="liangshen"]')
+    const detail = document.querySelector('[data-dsh-part="preset-detail"]')
+    expect(choice?.tagName).toBe('BUTTON')
+    expect(choice?.getAttribute('aria-current')).toBe('true')
+    expect(choice?.textContent).toContain('Muxiang')
+    expect(choice?.textContent).toContain('Default')
+    expect(choice?.textContent).toContain('3 rows, 1 on')
+    expect(detail?.textContent).toContain('Muxiang')
     expect(group?.querySelectorAll('[data-dsh-part="preset-row"]')).toHaveLength(3)
-    expect(group?.querySelector('button')).toBeNull()
+    expect(group?.querySelector('[role="switch"]')).toBeNull()
+    expect(document.querySelector('[data-dsh-part="builtin-group"]')).toBeNull()
   })
 
-  it('user sees a conditional row marked as conditional, with its expression', async () => {
+  it('user sees conditional and disabled rows marked with their actual state', async () => {
     // Given a row the composition enables behind a condition
     const under = deployment({ entries: [COMPUTER_USE], presets })
 
-    // When the group renders
-    await renderGroup(under)
+    // When the preset workspace renders
+    await renderPresets(under)
 
-    // Then that row is marked conditional and names the expression, not a state it does not have
+    // Then that row is marked as conditional and names its expression, not a state it does not have
     const conditional = document.querySelector('[data-preset-state="conditional"]')
     expect(conditional?.textContent).toContain("Conditional: process.platform === 'darwin'")
     expect(document.querySelectorAll('[data-preset-state="off"]')).toHaveLength(1)
   })
 
-  it('user sees why a preset composition cannot be read instead of an empty list', async () => {
+  it('user finds the default preset first with an enabled-row ratio indicator', async () => {
+    // Given a roster whose default follows another preset
+    const under = deployment({ entries: [COMPUTER_USE], presets: [alternative, ...presets] })
+
+    // When the workspace renders
+    await renderPresets(under)
+
+    // Then the default leads the left rail and its meter reports the enabled share
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-dsh-part="preset"]')]
+    expect(cards.map(card => card.getAttribute('data-preset-id'))).toEqual(['liangshen', 'alternative'])
+    const meter = cards[0]?.querySelector<HTMLElement>('[data-preset-ratio]')
+    expect(meter?.getAttribute('data-preset-ratio')).toBe('33')
+    expect(meter?.style.width).toBe('33%')
+    expect(document.querySelector('[data-preset-count]')?.textContent).toBe('2')
+  })
+
+  it('user switches the right-hand composition by choosing another preset on the left', async () => {
+    // Given two selectable presets with different row sets
+    const under = deployment({ entries: [COMPUTER_USE], presets: [alternative, ...presets] })
+    await renderPresets(under)
+    expect(document.querySelector('[data-dsh-part="preset-detail"]')?.textContent).toContain('Muxiang')
+
+    // When the person chooses the other preset
+    fireEvent.click(document.querySelector('[data-preset-id="alternative"]') as HTMLElement)
+
+    // Then only that choice is current and the right pane shows its readable plugin titles and modules
+    await waitFor(() => {
+      expect(document.querySelector('[data-dsh-part="preset-detail"]')?.textContent).toContain('Alternative')
+    })
+    const detail = document.querySelector('[data-dsh-part="preset-detail"]')
+    expect(detail?.textContent).toContain('Tool A')
+    expect(detail?.textContent).toContain('@deepseek-ai/dsh-tool-a')
+    expect(detail?.querySelectorAll('[data-dsh-part="preset-row"]')).toHaveLength(2)
+    expect(document.querySelector('[data-preset-id="alternative"]')?.getAttribute('aria-current')).toBe('true')
+    expect(document.querySelector('[data-preset-id="liangshen"]')?.getAttribute('aria-current')).toBeNull()
+  })
+
+  it('user sees why a selected preset composition cannot be read instead of an empty composition', async () => {
     // Given a preset whose composition is broken
     const under = deployment({
       entries: [COMPUTER_USE],
       presets: [{ id: 'broken', isDefault: false, broken: 'no rows', rows: [] }],
     })
 
-    // When the group renders
-    await renderGroup(under)
+    // When the workspace renders
+    await renderPresets(under)
 
-    // Then the group names the reason and lists no rows for it
-    const preset = document.querySelector('[data-dsh-part="preset"]')
-    expect(preset?.querySelector('details')?.open).toBe(true)
-    expect(preset?.textContent).toContain('This preset composition cannot be read: no rows')
+    // Then the selected choice is current and its detail pane explains why there are no rows
+    const choice = document.querySelector('[data-preset-id="broken"]')
+    const detail = document.querySelector('[data-dsh-part="preset-detail"]')
+    expect(choice?.getAttribute('aria-current')).toBe('true')
+    expect(detail?.querySelector('[role="alert"]')?.textContent).toContain('This preset composition cannot be read: no rows')
   })
 })
 
-function pluginPage(): { page: HTMLElement; panel: HTMLElement; group: HTMLElement } {
-  const page = document.createElement('section')
-  page.setAttribute('data-plugin-panel', '')
-  const panel = document.createElement('div')
-  panel.className = 'Page_module_installedPanel-hash'
-  const group = document.createElement('section')
-  group.setAttribute('data-plugin-group', 'bundles')
-  panel.append(group)
-  page.append(panel)
-  document.body.append(page)
-  return { page, panel, group }
-}
-
-function mountOptions(under: Deployment, subscribe?: (listener: () => void) => () => void) {
-  return {
-    props: () => ({ remote: under.remote, resolveText, t }),
-    ...subscribe === undefined ? {} : { subscribe },
-  }
-}
-
-describe('the group seat on the official page', () => {
-  it('user finds the group right after the installed panel', async () => {
-    // Given the official page on its list view
-    const { panel } = pluginPage()
-
-    // When the group mounts
-    const dispose = mountBuiltinPluginGroup(mountOptions(deployment({ entries: [COMPUTER_USE] })))
-
-    // Then its container is the installed panel's next sibling
-    const container = document.querySelector(BUILTIN_GROUP_MOUNT_SELECTOR)
-    expect(container?.previousElementSibling).toBe(panel)
-    await waitFor(() => {
-      expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-dsh-plugin')).toBe('plugin-manager')
-    })
-    dispose()
+describe('adaptive built-in page capacity', () => {
+  it('user gets whole extra rows of plugins on a roomy wide grid', () => {
+    // Given a five-column grid whose cards and gaps measure 98px against a desktop viewport
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 1080)).toBe(40)
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 1440)).toBe(60)
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 800)).toBe(25)
   })
 
-  it('user keeps exactly one group when the mount runs twice', async () => {
-    // Given one mounted group
-    pluginPage()
-    const under = deployment({ entries: [COMPUTER_USE] })
-    const first = mountBuiltinPluginGroup(mountOptions(under))
-    await waitFor(() => { expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-dsh-plugin')).toBe('plugin-manager') })
-
-    // When a duplicate apply mounts again
-    const second = mountBuiltinPluginGroup(mountOptions(under))
-
-    // Then the second mount is inert and its disposal leaves the first
-    expect(document.querySelectorAll(BUILTIN_GROUP_MOUNT_SELECTOR)).toHaveLength(1)
-    second()
-    expect(document.querySelectorAll(BUILTIN_GROUP_MOUNT_SELECTOR)).toHaveLength(1)
-    first()
-    expect(document.querySelectorAll(BUILTIN_GROUP_MOUNT_SELECTOR)).toHaveLength(0)
-  })
-
-  it('user keeps the group on the page when the page rebuilds its panel', async () => {
-    // Given a mounted group
-    const { page } = pluginPage()
-    const under = deployment({ entries: [COMPUTER_USE] })
-    const dispose = mountBuiltinPluginGroup(mountOptions(under))
-    await waitFor(() => { expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-dsh-plugin')).toBe('plugin-manager') })
-    const container = document.querySelector(BUILTIN_GROUP_MOUNT_SELECTOR)
-
-    // When the page re-renders the panel from scratch
-    const rebuilt = document.createElement('div')
-    rebuilt.className = 'Page_module_installedPanel-hash'
-    const group = document.createElement('section')
-    group.setAttribute('data-plugin-group', 'bundles')
-    rebuilt.append(group)
-    page.replaceChild(rebuilt, page.firstElementChild as HTMLElement)
-
-    // Then the container re-seats after the new panel
-    await waitFor(() => { expect(container?.previousElementSibling).toBe(rebuilt) })
-    dispose()
-  })
-
-  it('user sees no group on a view that renders no installed list', async () => {
-    // Given the page on a package detail view
-    const page = document.createElement('section')
-    page.setAttribute('data-plugin-panel', '')
-    document.body.append(page)
-
-    // When the group mounts
-    const dispose = mountBuiltinPluginGroup(mountOptions(deployment({ entries: [COMPUTER_USE] })))
-
-    // Then nothing is left on the page, and the seat resolves to nothing
-    expect(builtinGroupSeat()).toBeUndefined()
-    expect(document.querySelector(BUILTIN_GROUP_MOUNT_SELECTOR)).toBeNull()
-    dispose()
-  })
-
-  it('user sees the mounted group follow a language switch', async () => {
-    // Given a mount subscribed to locale changes
-    pluginPage()
-    const listeners = new Set<() => void>()
-    let label = 'Built-in plugins'
-    const dispose = mountBuiltinPluginGroup({
-      props: () => ({
-        remote: deployment({ entries: [] }).remote,
-        resolveText,
-        t: () => label,
-      }),
-      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
-    })
-    await waitFor(() => { expect(document.body.textContent).toContain('Built-in plugins') })
-
-    // When the active language moves
-    label = 'Встроенные плагины'
-    for (const listener of [...listeners]) listener()
-
-    // Then the mounted copy follows it
-    await waitFor(() => { expect(document.body.textContent).toContain('Встроенные плагины') })
-    dispose()
+  it('user keeps the familiar 20-item page when the window is compact or short', () => {
+    // Given narrow columns or a short viewport that cannot beat the baseline
+    expect(adaptiveBuiltinPageSize(3, 88, 10, 800)).toBe(20)
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 600)).toBe(20)
+    // And a missing layout measurement falls back to the baseline instead of an empty page
+    expect(adaptiveBuiltinPageSize(0, 0, 10, 1080)).toBe(20)
   })
 })

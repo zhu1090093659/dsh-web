@@ -35,7 +35,7 @@ afterEach(() => {
   else process.env.DSH_HOME = previousHome
 })
 
-function gateway(): TypertGateway {
+function gateway(onCreate?: (sessionId: string) => Promise<{ sessionId: string }>): TypertGateway {
   let created = 0
   return {
     invoke: async (request: { namespace: string; method: string }) => {
@@ -43,7 +43,8 @@ function gateway(): TypertGateway {
       if (request.method === 'list') return { items: [] }
       if (request.method === 'create') {
         created += 1
-        return { sessionId: 'session-' + String(created) }
+        const sessionId = 'session-' + String(created)
+        return onCreate === undefined ? { sessionId } : await onCreate(sessionId)
       }
       if (request.method === 'rename') return { title: 'renamed', seq: 1 }
       if (request.method === 'prompt') return { accepted: true }
@@ -58,14 +59,18 @@ interface Harness {
   tools: ToolDefinition[]
 }
 
-function harness(options: { sessionDefaultPermission?: TaskPermission; maxSubtaskDepth?: number } = {}): Harness {
+function harness(options: {
+  sessionDefaultPermission?: TaskPermission
+  maxSubtaskDepth?: number
+  createSession?: (sessionId: string) => Promise<{ sessionId: string }>
+} = {}): Harness {
   const root = mkdtempSync(join(tmpdir(), 'dsh-task-board-tools-'))
   roots.push(root)
   const ledger = new HostTaskLedger(root, () => NOW, {
     ...(options.maxSubtaskDepth === undefined ? {} : { maxSubtaskDepth: options.maxSubtaskDepth }),
     ...(options.sessionDefaultPermission === undefined ? {} : { sessionDefaultPermission: options.sessionDefaultPermission }),
   })
-  const host = new TaskBoardHostService(gateway(), {
+  const host = new TaskBoardHostService(gateway(options.createSession), {
     ledger,
     power: new PowerInhibitor({ platform: 'linux' }),
     now: () => NOW,
@@ -218,6 +223,97 @@ describe('task_board_list and task_board_get', () => {
     expect((detail.task as { prompt: string }).prompt).toBe('do root')
     expect(missing.ok).toBe(false)
     expect(missing.code).toBe('task-not-found')
+  })
+
+  it('operator narrows list rows with include switches and fields while limit still counts every match', async () => {
+    // Given a root card with a long body and a run, plus one subtask
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'root', description: 'long body', prompt: 'do root' })
+    const rootId = await onlyTaskId(live)
+    await call(live, 'task_board_create', { title: 'child', description: 'child body', parentId: rootId })
+    await call(live, 'task_board_run', { taskId: rootId })
+
+    // When the operator reads the default row, then switches the verbose sections off
+    const full = await call(live, 'task_board_list', { query: 'root' })
+    const fullRow = (full.tasks as Array<Record<string, unknown>>)[0]
+    const compact = await call(live, 'task_board_list', {
+      query: 'root',
+      includeDescription: false,
+      includeLatestExecution: false,
+    })
+    const compactRow = (compact.tasks as Array<Record<string, unknown>>)[0]
+
+    // Then the default stays compatible and only the requested sections disappear
+    expect(fullRow).toMatchObject({ description: 'long body' })
+    expect(fullRow?.latestExecution).toMatchObject({ sessionId: 'session-1' })
+    expect(compactRow).not.toHaveProperty('description')
+    expect(compactRow).not.toHaveProperty('latestExecution')
+    expect(compactRow?.executionCount).toBe(1)
+    expect(compactRow?.title).toBe('root')
+
+    // When the operator asks for an explicit field allowlist with a row limit
+    const projected = await call(live, 'task_board_list', { limit: 1, fields: ['id', 'title', 'status', 'updatedAt'] })
+    const suppressed = await call(live, 'task_board_list', { query: 'root', fields: ['id', 'description'], includeDescription: false })
+    const unknown = await call(live, 'task_board_list', { fields: ['id', 'notAField'] })
+    const empty = await call(live, 'task_board_list', { fields: [] })
+
+    // Then only requested fields come back, include switches still win, and limit semantics are unchanged
+    expect(projected.total).toBe(2)
+    expect(projected.count).toBe(1)
+    expect((projected.tasks as Array<Record<string, unknown>>)).toHaveLength(1)
+    expect(Object.keys((projected.tasks as Array<Record<string, unknown>>)[0] as object).sort()).toEqual(['id', 'status', 'title', 'updatedAt'])
+    expect(suppressed.tasks).toEqual([{ id: rootId }])
+    expect(unknown).toMatchObject({ ok: false, code: 'invalid-fields' })
+    expect(String(unknown.message)).toContain('notAField')
+    expect(empty).toMatchObject({ ok: false, code: 'invalid-fields' })
+  })
+
+  it('operator narrows card detail with include switches and an explicit fields allowlist', async () => {
+    // Given a root with a description, prompt, subtask, and one execution
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'root', description: 'long body', prompt: 'do root' })
+    const rootId = await onlyTaskId(live)
+    await call(live, 'task_board_create', { title: 'child', description: 'child body', prompt: 'do child', parentId: rootId })
+    await call(live, 'task_board_run', { taskId: rootId })
+
+    // When the operator reads the default detail, then omits each large section
+    const full = await call(live, 'task_board_get', { taskId: rootId })
+    const compact = await call(live, 'task_board_get', {
+      taskId: rootId,
+      includePrompt: false,
+      includeDescription: false,
+      includeSubtasks: false,
+      includeExecutions: false,
+      includeLatestExecution: false,
+    })
+    const fullTask = full.task as Record<string, unknown>
+    const compactTask = compact.task as Record<string, unknown>
+
+    // Then the default stays full while the compact form keeps only the card identity and metadata
+    expect(fullTask).toMatchObject({ prompt: 'do root', description: 'long body' })
+    expect(fullTask.subtasks).toHaveLength(1)
+    expect(fullTask.executions).toHaveLength(1)
+    for (const omitted of ['prompt', 'description', 'subtasks', 'executions', 'latestExecution']) {
+      expect(compactTask).not.toHaveProperty(omitted)
+    }
+    expect(compactTask.title).toBe('root')
+
+    // When the operator uses a fields allowlist alongside include switches
+    const projected = await call(live, 'task_board_get', { taskId: rootId, fields: ['id', 'title', 'prompt'] })
+    const suppressed = await call(live, 'task_board_get', { taskId: rootId, fields: ['id', 'title', 'prompt'], includePrompt: false })
+    const noDescription = await call(live, 'task_board_get', { taskId: rootId, includeDescription: false })
+    const noLatest = await call(live, 'task_board_get', { taskId: rootId, includeLatestExecution: false })
+    const unknown = await call(live, 'task_board_get', { taskId: rootId, fields: ['id', 'notAField'] })
+
+    // Then requested fields are projected, include switches still suppress sections, and unknown names are refused
+    expect(Object.keys(projected.task as object).sort()).toEqual(['id', 'prompt', 'title'])
+    expect(Object.keys(suppressed.task as object).sort()).toEqual(['id', 'title'])
+    expect(noDescription.task).not.toHaveProperty('description')
+    expect((noDescription.task as { subtasks: Array<Record<string, unknown>> }).subtasks[0]).not.toHaveProperty('description')
+    expect(noLatest.task).not.toHaveProperty('latestExecution')
+    expect((noLatest.task as { executions?: unknown[] }).executions).toHaveLength(1)
+    expect(unknown).toMatchObject({ ok: false, code: 'invalid-fields' })
+    expect(String(unknown.message)).toContain('notAField')
   })
 })
 
@@ -402,6 +498,95 @@ describe('task_board_run', () => {
     const detail = await call(live, 'task_board_get', { taskId })
     const executions = (detail.task as { executions: Array<{ initiatedBy?: string }> }).executions
     expect(executions[0]?.initiatedBy).toBe('session-claimer')
+  })
+
+  it('operator running a card waits for a delayed session binding and gets the non-empty session id in started', async () => {
+    // Given a Host whose session creation completes only when released
+    let openGate: (() => void) | undefined
+    let createStarted = false
+    const gate = new Promise<void>(resolve => { openGate = resolve })
+    const live = harness({
+      createSession: async sessionId => {
+        createStarted = true
+        await gate
+        return { sessionId: 'bound-' + sessionId }
+      },
+    })
+    await call(live, 'task_board_create', { title: 'delayed', prompt: 'do delayed' })
+    const taskId = await onlyTaskId(live)
+
+    // When the operator runs it while session creation is still pending
+    let returned = false
+    const pending = call(live, 'task_board_run', { taskId }).then(result => {
+      returned = true
+      return result
+    })
+    await vi.waitFor(() => { expect(createStarted).toBe(true) })
+    expect(returned).toBe(false)
+
+    // Then releasing the session lets the same run call answer with the bound id, without a get
+    openGate?.()
+    const run = await pending
+    const started = run.started as Array<Record<string, unknown>>
+    expect(run.ok).toBe(true)
+    expect(run.sessionPending).toBeUndefined()
+    expect(started).toHaveLength(1)
+    expect(started[0]).toMatchObject({ taskId, title: 'delayed', sessionId: 'bound-session-1' })
+    expect(typeof started[0]?.executionId).toBe('string')
+    expect((run.task as { latestExecution?: { sessionId?: string } }).latestExecution?.sessionId).toBe('bound-session-1')
+  })
+
+  it('operator bounding the wait gets a pending execution handle before a late session binds', async () => {
+    // Given a Host whose session creation stays pending beyond the requested wait
+    let openGate: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { openGate = resolve })
+    const live = harness({
+      createSession: async sessionId => {
+        await gate
+        return { sessionId }
+      },
+    })
+    await call(live, 'task_board_create', { title: 'slow', prompt: 'do slow' })
+    const taskId = await onlyTaskId(live)
+
+    // When the operator limits how long the run call waits for session creation
+    const run = await call(live, 'task_board_run', { taskId, waitForSessionMs: 10 })
+    const started = run.started as Array<Record<string, unknown>>
+
+    // Then the call returns an explicit pending handle with the execution id for later inspection
+    expect(run).toMatchObject({ ok: true, sessionPending: true })
+    expect(started).toHaveLength(1)
+    expect(started[0]).toMatchObject({ taskId, title: 'slow', sessionPending: true })
+    expect(started[0]?.sessionId).toBeUndefined()
+    expect(typeof started[0]?.executionId).toBe('string')
+    expect(String(run.note)).toContain('no session was bound')
+
+    // When the late session finally binds, the Host records its id on that same execution
+    openGate?.()
+    await vi.waitFor(() => {
+      const execution = live.host.snapshot().tasks.find(task => task.id === taskId)?.executions[0]
+      expect(execution?.id).toBe(started[0]?.executionId)
+      expect(execution?.sessionId).toBe('session-1')
+    })
+  })
+
+  it('operator running a card whose launch fails before session creation is released by settlement instead of waiting', async () => {
+    // Given a Host that fails session creation before returning an id
+    const live = harness({ createSession: async () => { throw new Error('session create failed') } })
+    await call(live, 'task_board_create', { title: 'doomed', prompt: 'cannot start' })
+    const taskId = await onlyTaskId(live)
+
+    // When the operator runs the card
+    const run = await call(live, 'task_board_run', { taskId })
+    const started = run.started as Array<Record<string, unknown>>
+
+    // Then the wait wakes on settlement and reports the failed execution without a pending session marker
+    expect(run.ok).toBe(true)
+    expect(run.sessionPending).toBeUndefined()
+    expect(started).toEqual([expect.objectContaining({ taskId, title: 'doomed', result: 'failed' })])
+    expect(started[0]).not.toHaveProperty('sessionId')
+    expect(started[0]).not.toHaveProperty('sessionPending')
+    expect((run.task as { status: string }).status).toBe('failed')
   })
 })
 

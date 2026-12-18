@@ -1144,6 +1144,7 @@
   position: relative;
   z-index: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 16px 24px;
@@ -1153,7 +1154,7 @@
 
 .detailTitle {
   margin: 0;
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
   font-size: 15px;
   font-weight: 700;
@@ -1372,6 +1373,91 @@
   align-self: flex-start;
 }
 
+/* Expanding never stretches the panel past what the dialog can show: the full text scrolls inside this cap. */
+.clampBody[data-expanded='true'] {
+  max-height: max(240px, calc(100vh - 440px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+/* Description and prompt share one tabbed surface. */
+.contentTabBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--dsw-alias-separator-primary);
+}
+
+.contentTabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.contentTab {
+  position: relative;
+  padding: 6px 10px;
+  margin-bottom: -1px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-tertiary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms var(--dsh-tb-ease), border-color 120ms var(--dsh-tb-ease);
+}
+
+.contentTab:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.contentTab[aria-selected='true'] {
+  color: var(--dsw-alias-label-primary);
+  border-bottom-color: var(--dsw-alias-state-business-primary);
+}
+
+.contentTab:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+  border-radius: 6px 6px 0 0;
+}
+
+.contentTabPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+/* Execution targets read as a compact label/value list instead of stacked fields. */
+.settingsGrid .field {
+  display: grid;
+  grid-template-columns: minmax(64px, 30%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.settingsGrid .field .fieldLabel {
+  font-weight: 500;
+}
+
+.settingsGrid .field .select {
+  width: 100%;
+  min-width: 0;
+}
+
+.settingsGrid > .detailText {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 
 .executionLog {
   display: flex;
@@ -1573,6 +1659,18 @@
   right: 0;
 }
 
+.detailHeaderActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.menuItem[data-danger='true'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .menuItem {
   display: flex;
   align-items: center;
@@ -1619,8 +1717,8 @@
 }
 
 .detailStamp {
-  margin-left: auto;
-  text-align: end;
+  margin-right: auto;
+  text-align: start;
 }
 
 /* Fold disclosure uses one reversed motion pair, and usePresence keeps the body mounted through exit. */
@@ -1933,7 +2031,7 @@
   .detailFooter > .detailMeta {
     flex: 1 0 100%;
     margin-left: 0;
-    text-align: end;
+    text-align: start;
   }
 
   .scheduleRow {

@@ -33,6 +33,17 @@ function pluginPage(): { page: HTMLElement; group: HTMLElement; head: HTMLElemen
   return { page, group, head }
 }
 
+function officialPluginPage(): { page: HTMLElement; host: HTMLElement } {
+  const page = document.createElement('section')
+  page.setAttribute('data-plugin-panel', '')
+  const host = document.createElement('div')
+  host.setAttribute('data-plugin-toolbar', '')
+  host.append(document.createElement('button'))
+  page.append(host)
+  document.body.append(page)
+  return { page, host }
+}
+
 const updateAll: PluginListToolbarProps['updateAll'] = async ids => ({
   applied: ids.map(id => ({ id, phase: 'done', landed: '1.0.0' }) as const),
   failed: [],
@@ -167,6 +178,58 @@ describe('toolbar placement', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('[data-update-toolbar]')?.textContent).toContain('Проверить обновления')
     })
+    dispose()
+  })
+
+  it('user finds the toolbar in the official toolbar on the new plugin page', async () => {
+    // Given the new plugin page with its own toolbar and no legacy installed group
+    const { host } = officialPluginPage()
+
+    // When the toolbar mounts
+    const dispose = mountPluginListToolbar(options())
+
+    // Then it joins the official toolbar as a trailing item, beside the official controls
+    const container = document.querySelector(TOOLBAR_MOUNT_SELECTOR)
+    expect(container?.parentElement).toBe(host)
+    expect(container?.getAttribute('data-dsh-plugin-manager-seat')).toBe('official-toolbar')
+    expect(host.firstElementChild?.tagName).toBe('BUTTON')
+    expect(host.lastElementChild).toBe(container)
+    expect((await mountedToolbar())?.getAttribute('data-dsh-part')).toBe('update-toolbar')
+    dispose()
+  })
+
+  it('user keeps the toolbar when the new plugin page rebuilds its official toolbar', async () => {
+    // Given a toolbar mounted in the new page's toolbar
+    const { page } = officialPluginPage()
+    const dispose = mountPluginListToolbar(options())
+    await mountedToolbar()
+    const container = document.querySelector(TOOLBAR_MOUNT_SELECTOR)
+
+    // When the page re-renders the toolbar from scratch
+    const rebuilt = document.createElement('div')
+    rebuilt.setAttribute('data-plugin-toolbar', '')
+    rebuilt.append(document.createElement('button'))
+    page.replaceChild(rebuilt, page.firstElementChild as HTMLElement)
+
+    // Then the same toolbar container moves into the replacement
+    await vi.waitFor(() => { expect(container?.parentElement).toBe(rebuilt) })
+    expect(document.querySelectorAll(TOOLBAR_MOUNT_SELECTOR)).toHaveLength(1)
+    dispose()
+  })
+
+  it('user loses the toolbar when the new plugin page removes its official toolbar', async () => {
+    // Given a toolbar mounted in the new page's toolbar
+    const { page, host } = officialPluginPage()
+    const dispose = mountPluginListToolbar(options())
+    await mountedToolbar()
+
+    // When the official page replaces its workspace with a non-list tab page
+    host.remove()
+
+    // Then the injected toolbar is removed too
+    await vi.waitFor(() => { expect(document.querySelector(TOOLBAR_MOUNT_SELECTOR)).toBeNull() })
+    expect(toolbarSeat()).toBeUndefined()
+    expect(page.querySelector(TOOLBAR_MOUNT_SELECTOR)).toBeNull()
     dispose()
   })
 })

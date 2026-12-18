@@ -239,7 +239,7 @@ describe('GitHub sync service', () => {
   })
 
   it('operator sees a card keep its execution prompt when the remote issue changes after the first run', async () => {
-    // Given an imported card whose prompt came from the issue body
+    // Given an imported card whose prompt was generated from the issue
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
     backend.issues = [issueFixture(50, ['dsh'], 'Initial Prompt Content')]
@@ -247,7 +247,7 @@ describe('GitHub sync service', () => {
     await service.syncRepository('deepseek-ai', 'dsh')
     const task = cards(board)[0]!
     const recorded = task.prompt
-    expect(recorded).toContain('Initial Prompt Content')
+    expect(recorded).toContain('- 标题：Issue 50')
 
     board.seed(withExecution(task, { id: 'exec-50', startedAt: 150 }))
 
@@ -260,7 +260,7 @@ describe('GitHub sync service', () => {
     // Then the board refused the content patch: the recorded prompt and title
     const stored = board.records.get(task.id)!
     expect(stored.prompt).toBe(recorded)
-    expect(stored.prompt).not.toContain('Changed Remote Body')
+    expect(stored.prompt).not.toContain('Changed Title')
     expect(stored.title).toBe('Issue 50')
     expect(readTaskGitHubMetadata(stored)?.remoteTitle).toBe('Changed Title')
     expect(readTaskGitHubMetadata(stored)?.remoteBody).toBe('Changed Remote Body')

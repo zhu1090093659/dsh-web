@@ -221,98 +221,103 @@ export function GitHubDetailSection({ task, dispatch }: TaskBoardDetailSectionPr
     }
   }
 
+  const issueHref = safeIssueHref(metadata.issueUrl)
+  const issueLabel = `${metadata.owner}/${metadata.repository} #${metadata.issueNumber}`
+  const pullRequest = metadata.pullRequest
+  const prHref = pullRequest === undefined ? undefined : safeIssueHref(pullRequest.url)
+
   return (
     <section className={css.detailSection} data-dsh-part="github-integration">
-      <h4>{t('detail.title')}</h4>
+      <div className={css.issueHeader}>
+        <h4>{t('detail.title')}</h4>
+        <button
+          type="button"
+          className={css.compactButton}
+          disabled={refreshing}
+          title={metadata.lastSyncedAt === undefined ? undefined : t('detail.syncedAt', { time: formatHostTimestamp(metadata.lastSyncedAt) })}
+          onClick={() => { void handleRefresh() }}
+        >
+          {refreshing ? t('detail.refreshing') : t('detail.refresh')}
+        </button>
+      </div>
       {metadata.deactivated === true && (
         <p className={css.formError}>{t('detail.deactivated')}</p>
       )}
-      <div className={css.detailText} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        {(() => {
-          const issueHref = safeIssueHref(metadata.issueUrl)
-          const label = `${metadata.owner}/${metadata.repository} #${metadata.issueNumber}`
-          return issueHref !== undefined ? (
+      <div className={css.issueCard}>
+        <div className={css.issueRow}>
+          {issueHref !== undefined ? (
             <a
               href={issueHref}
               target="_blank"
               rel="noopener noreferrer"
-              className={css.linkButton}
+              className={css.issueLink}
               data-dsh-part="github-link"
               title={issueHref}
             >
-              {label}
+              {issueLabel}
             </a>
           ) : (
-            <span className={css.linkButton} data-dsh-part="github-link">{label}</span>
-          )
-        })()}
-        <span className={css.statusBadge} data-status={metadata.remoteState === 'closed' ? 'done' : 'todo'}>
-          {t(`detail.state.${metadata.remoteState ?? 'open'}` as TaskBoardGithubKey)}
-        </span>
-      </div>
-
-      {metadata.remoteLabels.length > 0 && (
-        <div className={css.cardTags} style={{ marginTop: '6px' }}>
-          {metadata.remoteLabels.map(label => (
-            <span key={label} className={css.cardTag} data-dsh-part="github-label" title={label}>
-              {label}
-            </span>
-          ))}
+            <span className={css.issueLink} data-dsh-part="github-link">{issueLabel}</span>
+          )}
+          <span className={css.statusBadge} data-status={metadata.remoteState === 'closed' ? 'done' : 'todo'}>
+            {t(`detail.state.${metadata.remoteState ?? 'open'}` as TaskBoardGithubKey)}
+          </span>
         </div>
-      )}
 
-      {metadata.pullRequest !== undefined && (
-        <div className={css.detailText} data-dsh-part="github-pr" style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span>{t('detail.pr')}:</span>
-          {(() => {
-            const prHref = safeIssueHref(metadata.pullRequest.url)
-            const prLabel = t('detail.prNumber', { number: String(metadata.pullRequest.number) })
-            return prHref !== undefined ? (
-              <a href={prHref} target="_blank" rel="noopener noreferrer" className={css.linkButton} title={prHref}>
-                {prLabel}
+        {metadata.remoteLabels.length > 0 && (
+          <div className={css.cardTags}>
+            {metadata.remoteLabels.map(label => (
+              <span key={label} className={css.cardTag} data-dsh-part="github-label" title={label}>
+                {label}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {pullRequest !== undefined && (
+          <div className={css.issueRow} data-dsh-part="github-pr">
+            <span className={css.issueRowLabel}>{t('detail.pr')}</span>
+            {prHref !== undefined ? (
+              <a href={prHref} target="_blank" rel="noopener noreferrer" className={css.issueLink} title={prHref}>
+                {t('detail.prNumber', { number: String(pullRequest.number) })}
               </a>
             ) : (
-              <span className={css.linkButton}>{prLabel}</span>
-            )
-          })()}
-          <span className={css.statusBadge} data-status={metadata.pullRequest.state === 'merged' ? 'done' : metadata.pullRequest.state === 'closed' ? 'failed' : 'running'}>
-            {t(`detail.prState.${metadata.pullRequest.state}` as TaskBoardGithubKey)}
-          </span>
-          {metadata.pullRequest.draft && <span className={css.cardTag}>{t('detail.prDraft')}</span>}
-          {metadata.pullRequest.headBranch !== undefined && (
-            <span className={css.detailMeta}>
-              ({metadata.pullRequest.headBranch} → {metadata.pullRequest.baseBranch ?? 'main'})
+              <span className={css.issueLink}>{t('detail.prNumber', { number: String(pullRequest.number) })}</span>
+            )}
+            <span className={css.statusBadge} data-status={pullRequest.state === 'merged' ? 'done' : pullRequest.state === 'closed' ? 'failed' : 'running'}>
+              {t(`detail.prState.${pullRequest.state}` as TaskBoardGithubKey)}
             </span>
-          )}
-        </div>
-      )}
+            {pullRequest.draft && <span className={css.cardTag}>{t('detail.prDraft')}</span>}
+            {pullRequest.headBranch !== undefined && (
+              <span className={css.issueBranch}>
+                {pullRequest.headBranch} → {pullRequest.baseBranch ?? 'main'}
+              </span>
+            )}
+          </div>
+        )}
 
-      {metadata.lastSyncedAt !== undefined && (
-        <p className={css.detailMeta} style={{ marginTop: '6px' }}>
-          {t('detail.syncedAt', { time: formatHostTimestamp(metadata.lastSyncedAt) })}
-        </p>
-      )}
+        {metadata.lastSyncedAt !== undefined && (
+          <p className={css.issueMeta}>
+            {t('detail.syncedAt', { time: formatHostTimestamp(metadata.lastSyncedAt) })}
+          </p>
+        )}
+      </div>
 
       {metadata.lastSyncError !== undefined && metadata.lastSyncError !== '' && (
         <p className={css.formError}>{t('detail.syncError', { error: metadata.lastSyncError })}</p>
       )}
       {error !== undefined && <p className={css.formError}>{error}</p>}
 
-      <div className={css.moveRow} style={{ marginTop: '8px' }}>
-        <button type="button" className={css.ghostButton} disabled={refreshing} onClick={() => { void handleRefresh() }}>
-          {refreshing ? t('detail.refreshing') : t('detail.refresh')}
-        </button>
-        {metadata.pullRequest === undefined && (
-          <>
-            <button type="button" className={css.ghostButton} disabled={refreshing} onClick={() => setShowCreatePr(true)}>
-              {t('detail.createPr')}
-            </button>
-            <button type="button" className={css.ghostButton} disabled={refreshing} onClick={() => setShowLinkPr(true)}>
-              {t('detail.linkPr')}
-            </button>
-          </>
-        )}
-      </div>
+      {pullRequest === undefined && (
+        <div className={css.moveRow}>
+          <button type="button" className={css.compactButton} disabled={refreshing} onClick={() => setShowCreatePr(true)}>
+            {t('detail.createPr')}
+          </button>
+          <button type="button" className={css.compactButton} disabled={refreshing} onClick={() => setShowLinkPr(true)}>
+            {t('detail.linkPr')}
+          </button>
+        </div>
+      )}
 
       <GitHubPromptPanel task={task} metadata={metadata} dispatch={dispatch} />
 

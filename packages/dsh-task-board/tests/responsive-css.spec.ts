@@ -4,6 +4,16 @@ import { describe, expect, it } from 'vitest'
 const css = readFileSync(new URL('../src/client/board.module.css', import.meta.url), 'utf8')
 
 describe('board responsive css', () => {
+  it('user expanding a long detail text keeps the panel height and scrolls the text inside it', () => {
+    // Given the board stylesheet
+    // When the expanded clamp rule is read
+    const rule = /\.clampBody\[data-expanded='true'\] \{([^}]*)\}/.exec(css)?.[1] ?? ''
+
+    // Then the expanded body is bounded by the viewport and scrolls the rest
+    expect(rule).toMatch(/max-height: max\(240px, calc\(100vh - 440px\)\)/)
+    expect(rule).toContain('overflow-y: auto')
+  })
+
   it('keeps the columns container horizontally scrollable', () => {
     const columnsBlock = css.match(/\.columns\s*\{([^}]*)\}/)?.[1] ?? ''
     expect(columnsBlock).toContain('overflow-x: auto')

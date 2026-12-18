@@ -303,6 +303,39 @@ export class TaskBoardHostService {
     return this.extensions.describeRun(taskId)
   }
 
+  /** Resolves as soon as the execution has a session id, settles, or the bounded wait expires. */
+  waitForSession(taskId: string, executionId: string, timeoutMs: number): Promise<{ sessionId?: string; settled: boolean }> {
+    const read = (): { sessionId?: string; settled: boolean } | undefined => {
+      const execution = this.ledger.getTask(taskId)?.executions.find(entry => entry.id === executionId)
+      if (execution === undefined) return undefined
+      return {
+        ...(typeof execution.sessionId === 'string' && execution.sessionId !== '' ? { sessionId: execution.sessionId } : {}),
+        settled: execution.endedAt !== undefined,
+      }
+    }
+    const current = read()
+    if (current === undefined || current.sessionId !== undefined || current.settled || timeoutMs <= 0) {
+      return Promise.resolve(current ?? { settled: true })
+    }
+    return new Promise(resolve => {
+      let finished = false
+      let unsubscribe = (): void => {}
+      let cancelTimer = (): void => {}
+      const finish = (): void => {
+        if (finished) return
+        finished = true
+        unsubscribe()
+        cancelTimer()
+        resolve(read() ?? { settled: true })
+      }
+      unsubscribe = this.ledger.subscribe(() => {
+        const next = read()
+        if (next === undefined || next.sessionId !== undefined || next.settled) finish()
+      })
+      cancelTimer = this.timers.timeout(finish, timeoutMs)
+    })
+  }
+
   async modelCatalogOptions(): Promise<{ catalog: ModelCatalogView }> {
     const catalog = await this.modelCatalog()
     return { catalog: catalog ?? { groups: [] } }

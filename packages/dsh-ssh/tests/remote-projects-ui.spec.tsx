@@ -1918,6 +1918,166 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(host.querySelector('[data-ssh-right-context]')?.textContent).toContain('AGENTS.md')
   })
 
+  it('operator watching a running remote turn sees live tools inside the running process block without a premature usage footer', async () => {
+    // Given an open remote session with a running turn that has durable tool calls and live streaming activity
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      ctrl.setDraftPrompt('继续处理')
+      ctrl.sendPrompt()
+    })
+    const startedAt = 1797000010000
+    const runningPage: RemoteSessionPage = {
+      ...api.earlierPage,
+      items: [
+        { seq: 1, time: startedAt, kind: 'context', turn: 1, text: 'runtime context', context: { kind: 'runtime-context' } },
+        { seq: 2, time: startedAt, kind: 'user', turn: 1, text: '继续处理' },
+        {
+          seq: 3,
+          time: startedAt + 1000,
+          kind: 'assistant',
+          turn: 1,
+          text: '',
+          reasoning: 'Find node first',
+          usage: { inputTokens: 1000, outputTokens: 50, cacheReadTokens: 800 },
+          toolCalls: [{
+            callId: 'call-find',
+            name: 'bash',
+            arguments: JSON.stringify({ description: 'Find node on mini and inspect dsh dirs', command: 'ls' }),
+            output: 'ok',
+            time: startedAt + 1000,
+          }],
+        },
+      ],
+      turns: [{ turn: 1, startedAt }],
+      running: true,
+      earliestSeq: 1,
+      latestSeq: 3,
+      totalItems: 3,
+    }
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_started',
+        requestId: 'req-1',
+        runId: 'run-1',
+        alias: 'macbook',
+        cwd: '/Users/zcl/code/app',
+        sessionId: 'sess-mac-1',
+      })
+      api.stream.emitFrame({ type: 'snapshot', page: runningPage })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-1',
+        alias: 'macbook',
+        event: { kind: 'delta', text: '', reasoning: 'Find node first' },
+      })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-1',
+        alias: 'macbook',
+        event: { kind: 'delta', text: '', reasoning: 'Also install dsh CLI' },
+      })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-1',
+        alias: 'macbook',
+        event: {
+          kind: 'tool_start',
+          callId: 'call-find',
+          name: 'bash',
+          arguments: JSON.stringify({ description: 'Find node on mini and inspect dsh dirs', command: 'ls' }),
+        },
+      })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-1',
+        alias: 'macbook',
+        event: {
+          kind: 'tool_start',
+          callId: 'call-live',
+          name: 'bash',
+          arguments: JSON.stringify({ description: 'Install dsh CLI globally on mini', command: 'npm i -g dsh' }),
+        },
+      })
+      await Promise.resolve()
+    })
+
+    // Then the turn renders one expanded running process block that holds both durable and live activity
+    const turnProcess = host.querySelector<HTMLElement>('[data-ssh-turn-process]')
+    expect(turnProcess?.textContent).toContain('执行中')
+    expect(turnProcess?.textContent).toContain('Find node on mini and inspect dsh dirs')
+    expect(turnProcess?.textContent).toContain('Install dsh CLI globally on mini')
+    const processGroups = [...(turnProcess?.querySelectorAll('[data-ssh-process-group]') ?? [])]
+    expect(processGroups).toHaveLength(2)
+    expect(processGroups[1]?.textContent).toContain('Also install dsh CLI')
+    expect(processGroups[1]?.textContent).not.toContain('Find node on mini')
+    expect(processGroups[1]?.textContent).not.toContain('×2')
+    expect(host.querySelectorAll('[data-ssh-process-group]')).toHaveLength(2)
+    expect(host.querySelector('[data-ssh-session-item-kind="assistant-streaming"] [data-ssh-process-group]')).toBeNull()
+
+    // And the running turn has no completed-turn usage footer before its turn ends
+    expect(host.querySelector('[data-ssh-session-footer]')).toBeNull()
+
+    // When the turn finishes and the durable completed snapshot arrives
+    const completedPage: RemoteSessionPage = {
+      ...runningPage,
+      items: [
+        ...runningPage.items,
+        {
+          seq: 4,
+          time: startedAt + 5000,
+          kind: 'assistant',
+          turn: 1,
+          text: '安装完成',
+          usage: { inputTokens: 500, outputTokens: 20 },
+        },
+      ],
+      turns: [{ turn: 1, startedAt, endedAt: startedAt + 5000, reason: 'completed' }],
+      running: false,
+      latestSeq: 4,
+      totalItems: 4,
+    }
+    api.readRemoteSession = async () => completedPage
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_done',
+        runId: 'run-1',
+        requestId: 'req-1',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        ok: true,
+        durationMs: 5000,
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Then the turn settles with one footer and the streaming process is gone
+    expect(host.querySelector('[data-ssh-session-item-kind="assistant-streaming"]')).toBeNull()
+    expect(host.querySelectorAll('[data-ssh-session-footer]')).toHaveLength(1)
+    expect(host.querySelector('[data-ssh-session-footer]')?.textContent).toContain('用量')
+    expect(host.querySelectorAll('[data-ssh-process-group]')).toHaveLength(1)
+  })
+
   it('operator opening the remote side chat forks a side session on the owning host and renders its transcript', async () => {
     // Given an open remote session with a fake host that can fork side sessions
     const api = new FakeRemoteProjectsApi()

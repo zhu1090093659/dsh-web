@@ -685,18 +685,22 @@ function turnStateLabel(turn: RemoteSessionTurn | undefined, running: boolean, n
 }
 
 function TurnProcess({
-  groups, turn, running, alias, sessionId, cwd, markdownLabels, streaming = false, onOpenFile,
+  groups, liveMembers, turn, running, alias, sessionId, cwd, markdownLabels, streaming = false, onOpenFile,
 }: {
-  groups: ProcessMember[][]; turn?: RemoteSessionTurn; running: boolean; alias: string; sessionId: string | null
+  groups: ProcessMember[][]; liveMembers?: ProcessMember[]; turn?: RemoteSessionTurn; running: boolean
+  alias: string; sessionId: string | null
   cwd: string; markdownLabels: MarkdownLabels; streaming?: boolean; onOpenFile?: (path: string) => void
 }): ReactNode {
   const [open, setOpen] = useState(streaming)
   useEffect(() => { if (streaming) setOpen(true) }, [streaming])
   const summary = useMemo(() => {
-    const tools = groups.flat().filter(m => m.kind === 'tool' && m.tool !== undefined).map(m => m.tool!)
+    const tools = [...groups.flat(), ...(liveMembers ?? [])]
+      .filter(m => m.kind === 'tool' && m.tool !== undefined)
+      .map(m => m.tool!)
     return tools.length > 0 ? categorySummary(tools) : tt('projects.session.think')
-  }, [groups])
-  if (groups.length === 0) return null
+  }, [groups, liveMembers])
+  const hasLive = liveMembers !== undefined && liveMembers.length > 0
+  if (groups.length === 0 && !hasLive) return null
   const label = turnStateLabel(turn, running)
   return (
     <div className={css.turnProcess} data-ssh-turn-process="">
@@ -714,10 +718,20 @@ function TurnProcess({
             sessionId={sessionId}
             cwd={cwd}
             markdownLabels={markdownLabels}
-            streaming={streaming}
             onOpenFile={onOpenFile}
           />
         ))}
+        {hasLive && (
+          <ProcessGroup
+            members={liveMembers}
+            alias={alias}
+            sessionId={sessionId}
+            cwd={cwd}
+            markdownLabels={markdownLabels}
+            streaming
+            onOpenFile={onOpenFile}
+          />
+        )}
       </div>
     </div>
   )
@@ -802,16 +816,17 @@ function CommandRow({ command }: { command: RemoteSessionCommandInfo }): ReactNo
 }
 
 function TurnSection({
-  group, turnInfo, footers, alias, sessionId, cwd, markdownLabels, pathImages, fileMentions, running, onOpenFile,
+  group, turnInfo, footers, alias, sessionId, cwd, markdownLabels, pathImages, fileMentions, running, liveMembers, onOpenFile,
 }: {
   group: ItemGroup; turnInfo?: RemoteSessionTurn; footers: Map<number, TurnFooter>
   alias: string; sessionId: string | null; cwd: string; markdownLabels: MarkdownLabels
   pathImages: MarkdownPathImages; fileMentions: MarkdownFileMentions
-  running: boolean; onOpenFile: (path: string) => void
+  running: boolean; liveMembers?: ProcessMember[]; onOpenFile: (path: string) => void
 }): ReactNode {
   const assistantItems = group.items.filter(item => item.kind === 'assistant')
   const processGroups = assistantItems.map(item => itemMembers(item))
   const hasProcess = processGroups.some(members => members.length > 0)
+    || (liveMembers !== undefined && liveMembers.length > 0)
   let firstAssistantSeen = false
   return (
     <>
@@ -849,7 +864,7 @@ function TurnSection({
         if (item.kind !== 'assistant') return null
         const showProcess = !firstAssistantSeen && hasProcess
         const hasReply = item.text !== '' || (item.images !== undefined && item.images.length > 0)
-        const footer = footers.get(item.seq)
+        const footer = running ? undefined : footers.get(item.seq)
         if (!showProcess && !hasReply && footer === undefined) return null
         firstAssistantSeen = true
         return (
@@ -857,8 +872,10 @@ function TurnSection({
             {showProcess && (
               <TurnProcess
                 groups={processGroups.filter(members => members.length > 0)}
+                liveMembers={liveMembers}
                 turn={turnInfo}
                 running={running}
+                streaming={running && liveMembers !== undefined && liveMembers.length > 0}
                 alias={alias}
                 sessionId={sessionId}
                 cwd={cwd}
@@ -884,12 +901,7 @@ function TurnSection({
   )
 }
 
-function StreamingTurnCard({
-  turn, showPrompt, alias, sessionId, cwd, markdownLabels, onOpenFile,
-}: {
-  turn: StreamingTurnState; showPrompt: boolean; alias: string; sessionId: string | null; cwd: string
-  markdownLabels: MarkdownLabels; onOpenFile: (path: string) => void
-}): ReactNode {
+function streamingProcessMembers(turn: StreamingTurnState): ProcessMember[] {
   const members: ProcessMember[] = []
   if (turn.reasoning !== '') members.push({ key: 'stream:reasoning', kind: 'reasoning', reasoning: turn.reasoning })
   turn.tools.forEach((tool, index) => {
@@ -900,6 +912,16 @@ function StreamingTurnCard({
       pending: !tool.done,
     })
   })
+  return members
+}
+
+function StreamingTurnCard({
+  turn, showPrompt, showProcess, alias, sessionId, cwd, markdownLabels, onOpenFile,
+}: {
+  turn: StreamingTurnState; showPrompt: boolean; showProcess: boolean; alias: string; sessionId: string | null; cwd: string
+  markdownLabels: MarkdownLabels; onOpenFile: (path: string) => void
+}): ReactNode {
+  const members = streamingProcessMembers(turn)
   return (
     <>
       {showPrompt && (
@@ -917,7 +939,7 @@ function StreamingTurnCard({
         </div>
       )}
       <div className={css.msgAssistant} data-ssh-session-item-kind="assistant-streaming">
-        {members.length > 0 && (
+        {showProcess && members.length > 0 && (
           <ProcessGroup members={members} alias={alias} sessionId={sessionId} cwd={cwd} markdownLabels={markdownLabels} streaming onOpenFile={onOpenFile} />
         )}
         {turn.text !== '' && (
@@ -1066,6 +1088,67 @@ function streamingPromptDurable(active: ActiveRemoteSession): boolean {
   return false
 }
 
+function stripDurablePrefix(stream: string, durable: readonly string[]): string {
+  let rest = stream
+  for (const part of durable) {
+    const needle = part.trim()
+    if (needle === '') continue
+    let r = 0
+    let n = 0
+    while (n < needle.length && r < rest.length) {
+      const c = rest[r]!
+      const d = needle[n]!
+      if (c === d) {
+        r += 1
+        n += 1
+      } else if (/\s/.test(c)) {
+        r += 1
+      } else if (/\s/.test(d)) {
+        n += 1
+      } else {
+        break
+      }
+    }
+    if (n < needle.length) break
+    rest = rest.slice(r)
+  }
+  return rest.trim()
+}
+
+function reconcileStreamingTurn(turn: StreamingTurnState, items: readonly RemoteSessionItem[]): StreamingTurnState | null {
+  const durableToolIds = new Set<string>()
+  let latestAssistant: RemoteSessionItem | undefined
+  let lastUserSeq = -1
+  for (const item of items) {
+    if (item.kind === 'user') lastUserSeq = item.seq
+    if (item.kind === 'assistant') latestAssistant = item
+    for (const tool of item.toolCalls ?? []) {
+      if ((tool.callId ?? '') !== '') durableToolIds.add(tool.callId)
+      for (const sub of tool.subCalls ?? []) {
+        if ((sub.callId ?? '') !== '') durableToolIds.add(sub.callId)
+      }
+    }
+  }
+  const currentTurn = latestAssistant?.turn
+  const durableReasoning: string[] = []
+  const durableTexts: string[] = []
+  for (const item of items) {
+    if (item.kind !== 'assistant') continue
+    const current = currentTurn !== undefined ? item.turn === currentTurn : item.seq > lastUserSeq
+    if (!current) continue
+    if (item.reasoning !== undefined && item.reasoning.trim() !== '') durableReasoning.push(item.reasoning)
+    if (item.text.trim() !== '') durableTexts.push(item.text)
+  }
+  const tools = turn.tools.filter(tool => tool.callId === undefined || !durableToolIds.has(tool.callId))
+  const reasoning = stripDurablePrefix(turn.reasoning, durableReasoning)
+  const text = stripDurablePrefix(turn.text, durableTexts)
+  if (tools.length === 0 && reasoning === '' && text === '') return null
+  if (tools.length === turn.tools.length && reasoning === turn.reasoning.trim() && text === turn.text.trim()) {
+    return turn
+  }
+  return { ...turn, tools, reasoning, text }
+}
+
 function looksLikeFileMention(value: string): boolean {
   const trimmed = value.trim()
   if (trimmed === '' || trimmed.includes(' ')) return false
@@ -1136,6 +1219,16 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const items = active?.items
   const footers = useMemo(() => turnFooterMap(items ?? []), [items])
   const groups = useMemo(() => groupItems(items ?? []), [items])
+  const streamingTurn = useMemo(
+    () => active?.streamingTurn === null || active?.streamingTurn === undefined
+      ? null
+      : reconcileStreamingTurn(active.streamingTurn, items ?? []),
+    [active?.streamingTurn, items],
+  )
+  const liveMembers = useMemo(
+    () => streamingTurn === null ? [] : streamingProcessMembers(streamingTurn),
+    [streamingTurn],
+  )
   const turnInfoByNo = useMemo(() => {
     const map = new Map<number, RemoteSessionTurn>()
     for (const turn of active?.turns ?? []) map.set(turn.turn, turn)
@@ -1147,6 +1240,12 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const streamToolCount = active?.streamingTurn?.tools.length ?? 0
   const itemCount = active?.items.length ?? 0
   const isRunning = active?.streamingTurn !== null || Boolean(active?.running)
+  const lastGroup = groups[groups.length - 1]
+  const lastTurnRunning = isRunning && lastGroup !== undefined
+    && (lastGroup.turn !== undefined ? turnInfoByNo.get(lastGroup.turn)?.endedAt === undefined : true)
+  const mergeLiveIntoProcess = lastTurnRunning && lastGroup !== undefined
+    && liveMembers.length > 0
+    && lastGroup.items.some(item => item.kind === 'assistant')
 
   useEffect(() => { nearBottomRef.current = true }, [sessionKey])
   useEffect(() => {
@@ -1191,6 +1290,8 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   }
 
   const showPrompt = active.streamingTurn !== null && !streamingPromptDurable(active)
+  const showStreamingCard = showPrompt
+    || (streamingTurn !== null && (streamingTurn.text !== '' || (!mergeLiveIntoProcess && liveMembers.length > 0)))
 
   return (
     <div className={css.remoteView} data-dsh-plugin="ssh" data-ssh-remote-session-view="">
@@ -1325,15 +1426,17 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
                   markdownLabels={markdownLabels}
                   pathImages={pathImages}
                   fileMentions={fileMentions}
-                  running={isRunning && index === groups.length - 1 && (group.turn !== undefined ? turnInfoByNo.get(group.turn)?.endedAt === undefined : true)}
+                  running={lastTurnRunning && index === groups.length - 1}
+                  liveMembers={mergeLiveIntoProcess && index === groups.length - 1 ? liveMembers : undefined}
                   onOpenFile={openFile}
                 />
               ))}
 
-              {active.streamingTurn !== null && (
+              {active.streamingTurn !== null && showStreamingCard && (
                 <StreamingTurnCard
-                  turn={active.streamingTurn}
+                  turn={streamingTurn ?? { ...active.streamingTurn, text: '', reasoning: '', tools: [] }}
                   showPrompt={showPrompt}
+                  showProcess={streamingTurn !== null && !mergeLiveIntoProcess}
                   alias={active.alias}
                   sessionId={active.sessionId}
                   cwd={active.cwd || active.projectPath}

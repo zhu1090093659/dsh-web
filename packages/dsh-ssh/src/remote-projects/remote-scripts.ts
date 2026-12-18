@@ -96,13 +96,12 @@ export function validatePermissionMode(mode?: string): string | undefined {
 /**
  * Augments PATH for non-interactive SSH exec channels where shell rc files do not run.
  */
-const REMOTE_PATH_SETUP = [
-  'export PATH="$HOME/.local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"',
-  'if ! command -v node >/dev/null 2>&1; then',
-  '  for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin; do',
-  '    [ -x "$_d/node" ] && PATH="$_d:$PATH"',
-  '  done',
-  'fi',
+export const REMOTE_PATH_SETUP = [
+  'export PATH="$HOME/.local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.local/share/fnm/aliases/default/bin:$HOME/.npm-global/bin:$HOME/.local/share/pnpm:$HOME/.bun/bin:$HOME/.yarn/bin:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+  'for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin; do',
+  '  if [ -x "$_d/node" ] || [ -x "$_d/dsh" ]; then PATH="$_d:$PATH"; fi',
+  'done',
+  'export PATH',
 ].join('\n')
 
 export const REMOTE_NODE_COMMAND = `sh -c ${shellQuote(`${REMOTE_PATH_SETUP}\nexec node -`)}`

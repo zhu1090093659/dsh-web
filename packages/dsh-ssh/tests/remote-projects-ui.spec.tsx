@@ -24,7 +24,6 @@ import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionVi
 import {
   HERO_DEVICE_SLOT_ID,
   registerRemoteProjectsSurfaces,
-  SIDEBAR_DEVICE_SLOT_ID,
 } from '../src/client/remote-projects/register.tsx'
 import {
   mountSidebarRemoteProjects,
@@ -83,6 +82,7 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
   config: RemoteProjectsConfig
   stream = new FakeStream()
   earlierPage: RemoteSessionPage
+  syncRequests: Array<{ alias?: string; aliases?: string[]; force?: boolean }> = []
 
   constructor() {
     this.config = {
@@ -161,7 +161,8 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
     return { devices: this.devices, config: this.config }
   }
 
-  async syncRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+  async syncRemoteProjects(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+    this.syncRequests.push(options)
     return { devices: this.devices }
   }
 
@@ -205,13 +206,15 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
 }
 
 describe('remote projects UI slots, device dropdown, sidebar tree, and session view', () => {
-  it('operator mounting the plugin registers sidebar device selector, hero option, and central remote session view in the real SlotCore', () => {
-    // Given a real SlotCore declaring sidebar.session.action, conversation.hero.options, and main
+  it('operator mounting the plugin registers the hero option and central remote session view without adding global sidebar chrome', () => {
+    // Given a real SlotCore declaring the host sidebar action seats, conversation.hero.options, and main
     const core = new SlotCore()
     core.register(
       {
         name: 'root',
         children: {
+          'sidebar.workspaces.header.action': { kind: 'list', scope: 'root' },
+          'sidebar.footer.action': { kind: 'list', scope: 'root' },
           'sidebar.session.action': { kind: 'hoc', scope: 'root' },
           'conversation.hero.options': { kind: 'list', scope: 'session' },
           main: { kind: 'keyed', scope: 'root' },
@@ -231,25 +234,24 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
 
     // When registering remote project surfaces and later disposing them
     const dispose = registerRemoteProjectsSurfaces(ctx, ctrl, api as unknown as SshApi)
-    const hocEntries = core.entries('sidebar.session.action')
     const heroEntries = core.entries('conversation.hero.options')
     const mainEntries = core.entries('main')
 
-    // Then all three official slots hold the expected entries and clear completely on dispose
-    expect(hocEntries).toHaveLength(1)
-    expect(hocEntries[0]!.options.id).toBe(SIDEBAR_DEVICE_SLOT_ID)
+    // Then the device scope lives inside our remote-project region instead of occupying host navigation chrome
+    expect(core.entries('sidebar.workspaces.header.action')).toHaveLength(0)
+    expect(core.entries('sidebar.footer.action')).toHaveLength(0)
+    expect(core.entries('sidebar.session.action')).toHaveLength(0)
     expect(heroEntries).toHaveLength(1)
     expect(heroEntries[0]!.options.id).toBe(HERO_DEVICE_SLOT_ID)
     expect(mainEntries.some(e => e.options.key === SSH_REMOTE_SESSION_PANEL_ID)).toBe(true)
 
     dispose()
-    expect(core.entries('sidebar.session.action')).toHaveLength(0)
     expect(core.entries('conversation.hero.options')).toHaveLength(0)
     expect(core.entries('main')).toHaveLength(0)
   })
 
-  it('operator opening the sidebar device dropdown switches scope, pins a remote device, and hides cleanly in collapsed rail mode', async () => {
-    // Given a SidebarDeviceAction mounted in wide mode with two configured SSH devices
+  it('operator opening the remote-project header device menu switches scope and pins through the menu footer action', async () => {
+    // Given a remote-project header device action with two configured SSH devices
     const api = new FakeRemoteProjectsApi()
     const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
     controllers.push(ctrl)
@@ -259,41 +261,42 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     roots.push(root)
 
     await act(async () => {
-      root.render(
-        <SidebarDeviceAction wide={true} controller={ctrl}>
-          <button type="button" data-new-session="">New Session</button>
-        </SidebarDeviceAction>,
-      )
+      root.render(<SidebarDeviceAction controller={ctrl} />)
     })
 
-    // When clicking the device selector trigger, pinning gpu-box, and selecting macbook
+    // When selecting gpu-box on demand, then using the selected-device footer row in the menu to aggregate it, then selecting macbook
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
     await act(async () => { trigger.click() })
 
-    const menu = document.body.querySelector('[data-ssh-device-menu]')!
-    expect(menu.getAttribute('role')).toBe('menu')
-    const pinButtons = menu.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
-    expect(pinButtons.length).toBe(2)
-    await act(async () => { pinButtons[1]!.click() })
+    let menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu.querySelectorAll('button[role="menuitem"]').length).toBeGreaterThanOrEqual(5)
+    expect(menu.querySelector('button[aria-pressed]')).toBeNull()
+    const gpuItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.trim() === 'gpu-box')!
+    await act(async () => { gpuItem.click() })
+    expect(ctrl.getSnapshot().selectedDevice).toBe('gpu-box')
 
-    const macItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
-      .find(b => b.textContent?.includes('macbook'))!
-    await act(async () => { macItem.click() })
-
-    // Then the controller reflects macbook as selected device and gpu-box as enabled, and rail mode passes only children through
-    expect(ctrl.getSnapshot().selectedDevice).toBe('macbook')
+    await act(async () => { trigger.click() })
+    menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    const pinItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.includes('聚合到左侧栏'))!
+    expect(pinItem.textContent).toContain('聚合到左侧栏')
+    await act(async () => { pinItem.click(); await Promise.resolve(); await Promise.resolve() })
     expect(ctrl.getSnapshot().devices.find(d => d.alias === 'gpu-box')?.enabled).toBe(true)
 
-    await act(async () => {
-      root.render(
-        <SidebarDeviceAction wide={false} controller={ctrl}>
-          <button type="button" data-new-session="">New Session</button>
-        </SidebarDeviceAction>,
-      )
-    })
-    expect(container.querySelector('[data-ssh-device-selector]')).toBeNull()
-    expect(container.querySelector('[data-new-session]')?.textContent).toBe('New Session')
+    await act(async () => { trigger.click() })
+    menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    const macItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.trim() === 'macbook')!
+    await act(async () => { macItem.click() })
+
+    // Then macbook is selected and the header trigger exposes the new scope to assistive technology
+    expect(ctrl.getSnapshot().selectedDevice).toBe('macbook')
+    const headerAction = container.querySelector('[data-dsh-plugin="ssh"]')
+    expect(headerAction?.getAttribute('data-dsh-plugin')).toBe('ssh')
+    const headerTrigger = container.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')
+    expect(headerTrigger?.getAttribute('aria-label')).toContain('macbook')
   })
 
   it('operator clicking a remote session in the sidebar tree opens the central remote session view, loads earlier history, and streams a prompt', async () => {
@@ -407,13 +410,15 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     // When opening the hero dropdown, expanding macbook, and picking mac-app
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-hero-device]')!
     await act(async () => { trigger.click() })
-    const menu = document.body.querySelector('[data-ssh-hero-device-menu]')!
+    let menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
     const macBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
       .find(b => b.textContent?.includes('macbook'))!
     await act(async () => { macBtn.click() })
-    const projBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
-      .find(b => b.textContent?.includes('mac-app'))!
-    await act(async () => { projBtn.click() })
+    menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    const projTitleEl = menu.querySelector<HTMLElement>('[data-ssh-hero-project-title]')
+    const projBtn = projTitleEl === null ? null : projTitleEl.closest<HTMLButtonElement>('button')
+    expect(projBtn?.tagName).toBe('BUTTON')
+    await act(async () => { projBtn!.click() })
 
     // Then a fresh draft session targeting macbook and /Users/zcl/code/app is opened in the central view
     expect(selectedPanels).toContain(SSH_REMOTE_SESSION_PANEL_ID)
@@ -441,6 +446,7 @@ it('operator leaving a remote session or filtering devices updates local region 
     let unmountSidebar: () => void = () => undefined
     await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    expect(scrollport.querySelector('[data-ssh-remote-projects-tree] [data-ssh-device-selector]')?.getAttribute('aria-label')).toContain('全部设备')
 
     await act(async () => {
       ctrl.openRemoteSession({
@@ -461,7 +467,9 @@ it('operator leaving a remote session or filtering devices updates local region 
     await act(async () => { ctrl.selectDevice('local') })
     await act(async () => { await Promise.resolve() })
     expect(localRegion.style.display).toBe('')
-    expect(scrollport.querySelector('[data-ssh-remote-projects-tree]')).toBeNull()
+    const localScope = scrollport.querySelector('[data-ssh-remote-projects-tree] [data-ssh-device-selector]')
+    expect(localScope?.getAttribute('aria-label')).toContain('本机')
+    expect(scrollport.querySelector('[data-ssh-remote-session]')).toBeNull()
 
     await act(async () => { ctrl.selectDevice('all') })
     await act(async () => { await Promise.resolve() })
@@ -625,7 +633,7 @@ it('operator leaving a remote session or filtering devices updates local region 
     await act(async () => { unmountMount() })
   })
 
-it('operator opening the Hero device menu near the right viewport edge gets a clamped two-line menu, scoped badge count, and disabled send when remote dsh is missing', async () => {
+it('operator opening the Hero device menu near the right edge gets the official end-aligned menu and clear recovery controls when remote dsh is missing', async () => {
     // Given a 1440px viewport with the Hero trigger near x=1168 and a remote device lacking dsh
     Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
     Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
@@ -647,9 +655,10 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       ],
     }
 
+    const openedSshTabs: Array<string | undefined> = []
     const ctrl = new RemoteProjectsController(api, {
       selectPanel: () => undefined,
-      openSshPanel: () => undefined,
+      openSshPanel: (tab) => { openedSshTabs.push(tab) },
     })
     controllers.push(ctrl)
 
@@ -661,7 +670,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     await act(async () => {
       root.render(
         <div>
-          <SidebarDeviceAction wide={true} controller={ctrl}><button type="button">New</button></SidebarDeviceAction>
+          <SidebarDeviceAction controller={ctrl} />
           <HeroDeviceOption controller={ctrl} />
           <RemoteSessionView controller={ctrl} />
         </div>,
@@ -682,20 +691,18 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       toJSON: () => ({}),
     })
     await act(async () => { heroBtn.click() })
-    const heroMenu = document.body.querySelector<HTMLDivElement>('[data-ssh-hero-device-menu]')!
-    const menuLeft = Number.parseFloat(heroMenu.style.left)
-    const menuWidth = Number.parseFloat(heroMenu.style.width)
+    const heroMenu = document.body.querySelector<HTMLDivElement>('[role="menu"]')!
 
     const macItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
       .find(b => b.textContent?.includes('macbook'))!
     await act(async () => { macItem.click() })
-    const projItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
-      .find(b => b.textContent?.includes('demo-app'))!
+    const projTitle = heroMenu.querySelector<HTMLElement>('[data-ssh-hero-project-title]')!
+    const projPath = heroMenu.querySelector<HTMLElement>('[data-ssh-hero-project-path]')!
 
     const sidebarTrigger = host.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
-    const badgeInAll = sidebarTrigger.textContent ?? ''
+    const badgeInAll = sidebarTrigger.getAttribute('aria-label') ?? ''
     await act(async () => { ctrl.selectDevice('local') })
-    const badgeInLocal = sidebarTrigger.textContent ?? ''
+    const badgeInLocal = sidebarTrigger.getAttribute('aria-label') ?? ''
 
     await act(async () => {
       ctrl.startNewRemoteSession({
@@ -710,17 +717,26 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     const modelBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-model]')!
     const composerTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!
 
-    // Then Hero menu fits well inside 1440px, project title & path render on separate spans, +1 badge hides outside 'all', and Send is disabled without remote dsh
-    expect(menuLeft + menuWidth).toBeLessThanOrEqual(1440 - 12)
-    expect(projItem.children.length).toBe(2)
-    expect(projItem.children[0]?.textContent).toBe('demo-app')
-    expect(projItem.children[1]?.textContent).toBe('/tmp/very-long-workspace-root-directory/sub/demo-app')
-    expect(badgeInAll).toContain('+1')
-    expect(badgeInLocal).not.toContain('+1')
+    // Then the official end-anchored menu carries two-line project metadata, the header trigger stays neutral, and missing dsh offers recovery
+    expect(heroMenu.getAttribute('data-anchor-align')).toBe('end')
+    expect(heroMenu.getAttribute('data-anchor-side')).toBe('bottom')
+    expect(projTitle.textContent).toBe('demo-app')
+    expect(projPath.textContent).toBe('/tmp/very-long-workspace-root-directory/sub/demo-app')
+    expect(badgeInAll).toContain('全部设备')
+    expect(badgeInAll).not.toContain('+1')
+    expect(badgeInLocal).toContain('本机')
     expect(sendBtn.disabled).toBe(true)
     expect(permBtn.disabled).toBe(true)
     expect(modelBtn.disabled).toBe(true)
     expect(composerTextarea.disabled).toBe(true)
+    expect(composerTextarea.getAttribute('placeholder')).toContain('只读浏览')
+    expect(composerTextarea.getAttribute('placeholder')).not.toContain('发消息到')
+    const configureBtn = host.querySelector<HTMLButtonElement>('[data-ssh-configure-dsh]')!
+    const redetectBtn = host.querySelector<HTMLButtonElement>('[data-ssh-redetect-dsh]')!
+    await act(async () => { configureBtn.click() })
+    expect(openedSshTabs).toContain('projects')
+    await act(async () => { redetectBtn.click(); await Promise.resolve(); await Promise.resolve() })
+    expect(api.syncRequests).toContainEqual({ alias: 'macbook', force: true })
   })
 
   it('operator using the native-style remote composer sees Markdown rendering, permission/model/effort popovers, @ files, / commands, and telemetry dock', async () => {
@@ -1032,5 +1048,86 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(mdImg.getAttribute('src')).toContain('source=path')
     expect(mdImg.getAttribute('src')).toContain('docs%2Farch.png')
     expect(toolImg.getAttribute('src')).toContain('source=attachment')
+  })
+
+  it('operator sees every workspace, all sessions beyond five, and newly discovered projects expanded by default while manual collapse is preserved', async () => {
+    // Given one remote device with six workspaces, six sessions in its first workspace, and one ungrouped session
+    const api = new FakeRemoteProjectsApi()
+    const base = api.devices[0]!
+    const session = (id: string, title: string, cwd: string) => ({
+      id,
+      cwd,
+      title,
+      createdAt: Date.now() - 60_000,
+      updatedAt: Date.now() - 1_000,
+      pinned: false,
+      archived: false,
+      blank: false,
+      running: false,
+      turns: 1,
+      steps: 1,
+    })
+    const projects = Array.from({ length: 6 }, (_, index) => ({
+      id: `ws-${index}`,
+      alias: 'macbook',
+      path: `/srv/project-${index}`,
+      title: `Project ${index}`,
+      manual: false,
+      sessions: index === 0
+        ? Array.from({ length: 6 }, (__, n) => session(`s0-${n}`, `Session ${n}`, '/srv/project-0'))
+        : [session(`s${index}`, `Project ${index} session`, `/srv/project-${index}`)],
+    }))
+    api.devices = [{
+      ...base,
+      projects,
+      ungroupedSessions: [session('loose-1', 'Loose session', '/srv/loose')],
+    }, api.devices[1]!]
+
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    document.body.appendChild(scrollport)
+    let unmountSidebar: () => void = () => undefined
+    await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+
+    // Then every workspace (including ungrouped) is expanded and all six sessions are visible rather than capped at five
+    for (let index = 0; index < 6; index += 1) {
+      expect(ctrl.isProjectExpanded('macbook', `ws-${index}`)).toBe(true)
+    }
+    expect(ctrl.isProjectExpanded('macbook', '__ungrouped__')).toBe(true)
+    expect(scrollport.querySelector('[data-ssh-remote-project="macbook:/srv/project-0"] button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(scrollport.querySelectorAll('[data-ssh-remote-session^="macbook:s0-"]')).toHaveLength(6)
+
+    // When the operator collapses one workspace and a later sync discovers a seventh, only the new one auto-expands
+    await act(async () => { ctrl.toggleProjectExpanded('macbook', 'ws-1') })
+    expect(ctrl.isProjectExpanded('macbook', 'ws-1')).toBe(false)
+    const firstDevice = api.devices[0]!
+    api.devices = [{
+      ...firstDevice,
+      projects: [
+        ...firstDevice.projects,
+        {
+          id: 'ws-6',
+          alias: 'macbook',
+          path: '/srv/project-6',
+          title: 'Project 6',
+          manual: false,
+          sessions: [session('s6', 'Project 6 session', '/srv/project-6')],
+        },
+      ],
+    }, api.devices[1]!]
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+
+    // Then the manual collapse survives refresh while the newly discovered workspace defaults open
+    expect(ctrl.isProjectExpanded('macbook', 'ws-1')).toBe(false)
+    expect(ctrl.isProjectExpanded('macbook', 'ws-6')).toBe(true)
+    expect(scrollport.querySelector('[data-ssh-remote-session="macbook:s1"]')).toBeNull()
+    expect(scrollport.querySelector<HTMLButtonElement>('[data-ssh-remote-session="macbook:s6"]')?.textContent).toContain('Project 6 session')
+    await act(async () => { unmountSidebar() })
   })
 })

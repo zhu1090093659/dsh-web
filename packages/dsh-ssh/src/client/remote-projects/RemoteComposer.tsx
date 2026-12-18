@@ -528,12 +528,32 @@ export function RemoteComposer({
     : modelBaseName
   const effortLabel = formatEffortLabel(active.reasoningEffort)
   const canSend = !locked && active.draftPrompt.trim() !== ''
+  const redetecting = controller.getSnapshot().syncingAliases.has(active.alias)
 
   return (
     <div ref={rootRef} className={css.composerDockRoot} data-ssh-remote-composer="">
       {dshUnavailable && (
         <div className={css.composerNotice} role="status">
-          {tt('projects.session.noRemoteDsh')}
+          <span className={css.composerNoticeText}>{tt('projects.session.noRemoteDsh')}</span>
+          <span className={css.composerNoticeActions}>
+            <button
+              type="button"
+              className={css.composerNoticeAction}
+              data-ssh-configure-dsh=""
+              onClick={() => { controller.openSshHostsManager('projects') }}
+            >
+              {tt('projects.session.configureRemoteDsh')}
+            </button>
+            <button
+              type="button"
+              className={css.composerNoticeAction}
+              data-ssh-redetect-dsh=""
+              disabled={redetecting}
+              onClick={() => { void controller.syncDevices({ alias: active.alias, force: true }) }}
+            >
+              {redetecting ? tt('projects.status.syncing') : tt('projects.session.redetectRemoteDsh')}
+            </button>
+          </span>
         </div>
       )}
 
@@ -608,7 +628,9 @@ export function RemoteComposer({
             rows={1}
             className={css.composerTextarea}
             value={active.draftPrompt}
-            placeholder={tt('projects.session.promptPlaceholder', { alias: active.alias, project: active.projectTitle })}
+            placeholder={dshUnavailable
+              ? tt('projects.session.noRemoteDshPlaceholder')
+              : tt('projects.session.promptPlaceholder', { alias: active.alias, project: active.projectTitle })}
             disabled={locked}
             onMouseDown={() => {
               if (popover === 'permission' || popover === 'model') setPopover('none')

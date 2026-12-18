@@ -9,6 +9,7 @@ import type { RemoteDeviceSnapshot, RemoteDirEntry, RemoteProjectSummary, Remote
 import type { SshApi } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import type { RemoteProjectsController } from './controller.ts'
+import { SidebarDeviceAction } from './DeviceSelector.tsx'
 import css from './remote-projects.module.css'
 
 function FolderIcon(): ReactNode {
@@ -372,9 +373,22 @@ export function SidebarRemoteProjects({ controller }: SidebarRemoteProjectsProps
     void controller.ensureLoaded()
   }, [controller])
 
-  // Pure local mode hides the entire remote projects section cleanly.
+  // Local mode hides remote rows but keeps this section's scope control when remote hosts exist,
+  // so returning to a remote view never requires discovering a global navigation button.
   if (snap.selectedDevice === 'local') {
-    return null
+    if (snap.devices.length === 0) return null
+    return (
+      <section
+        className={`${css.sidebarSection} ${css.sidebarSectionSingle}`}
+        aria-label={tt('projects.sidebar.title')}
+        data-dsh-plugin="ssh"
+        data-ssh-remote-projects-tree=""
+      >
+        <div className={css.sidebarHeader}>
+          <SidebarDeviceAction controller={controller} />
+        </div>
+      </section>
+    )
   }
 
   const visibleDevices = snap.selectedDevice === 'all'
@@ -491,9 +505,7 @@ export function SidebarRemoteProjects({ controller }: SidebarRemoteProjectsProps
       data-ssh-remote-projects-tree=""
     >
       <div className={css.sidebarHeader}>
-        <span className={css.sidebarHeading}>
-          {singleRemoteFilter ? snap.selectedDevice : tt('projects.sidebar.title')}
-        </span>
+        <SidebarDeviceAction controller={controller} />
         <>
           <button
             type="button"

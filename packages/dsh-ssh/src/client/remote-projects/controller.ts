@@ -258,7 +258,7 @@ export class RemoteProjectsController {
     for (const fn of [...this.listeners]) fn()
   }
 
-  private initializedProjectsForDevice = new Set<string>()
+  private seenProjects = new Set<string>()
 
   private applyDevices(devices: RemoteDeviceSnapshot[], config?: RemoteProjectsConfig): void {
     this.devices = devices
@@ -268,11 +268,12 @@ export class RemoteProjectsController {
         this.initializedExpansion.add(dev.alias)
         this.expandedDevices.add(dev.alias)
       }
-      if (dev.projects.length > 0 && !this.initializedProjectsForDevice.has(dev.alias)) {
-        this.initializedProjectsForDevice.add(dev.alias)
-        for (const proj of dev.projects.slice(0, 4)) {
-          this.expandedProjects.add(projectExpandKey(dev.alias, proj.id))
-        }
+      const projectKeys = dev.projects.map(proj => projectExpandKey(dev.alias, proj.id))
+      if (dev.ungroupedSessions.length > 0) projectKeys.push(projectExpandKey(dev.alias, '__ungrouped__'))
+      for (const key of projectKeys) {
+        if (this.seenProjects.has(key)) continue
+        this.seenProjects.add(key)
+        this.expandedProjects.add(key)
       }
     }
     // If selectedDevice references a removed host, fall back gracefully to 'all'.

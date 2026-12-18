@@ -1,41 +1,58 @@
 /* Native-token styles for multi-device selector, sidebar remote projects, and remote session view. */
 
-.actionWrap {
+.scopeAction {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
+  align-items: center;
+  flex: 1;
   min-width: 0;
 }
 
-.deviceTrigger {
-  display: flex;
+.scopeMenuAnchor {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scopeTrigger {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 30px;
-  padding: 0 8px 0 10px;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 4px;
+  border: none;
   border-radius: var(--dsw-radius-sm, 6px);
-  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.22));
   background: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
   cursor: pointer;
-  min-width: 0;
-  box-sizing: border-box;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.deviceTrigger:hover {
+.scopeTrigger:hover,
+.scopeTrigger[aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
   color: var(--dsw-alias-label-primary, inherit);
 }
 
-.deviceTrigger[aria-expanded="true"] {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
-  color: var(--dsw-alias-label-primary, inherit);
+.scopeTrigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, #4d6bfe));
+  outline-offset: -2px;
+}
+
+.scopeLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heroDeviceMenuAnchor {
+  display: inline-flex;
+  max-width: 100%;
 }
 
 .heroTrigger {
@@ -70,13 +87,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
-}
-
-.triggerCount {
-  flex: none;
-  font-size: 11px;
-  color: var(--dsw-alias-label-tertiary, inherit);
-  padding: 0 4px;
 }
 
 .chevron {
@@ -119,23 +129,6 @@
   50% { opacity: 0.35; }
 }
 
-.menuPortal {
-  position: fixed;
-  z-index: 9000;
-  min-width: 248px;
-  max-width: 340px;
-  max-height: min(440px, calc(100vh - 24px));
-  overflow-y: auto;
-  padding: 6px;
-  border-radius: var(--dsw-radius-md, 10px);
-  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.22));
-  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-base, #ffffff));
-  color: var(--dsw-alias-label-primary, inherit);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
-  box-sizing: border-box;
-  font-family: var(--dsw-font-family, inherit);
-}
-
 .menuSectionTitle {
   font-size: 11px;
   font-weight: 600;
@@ -150,79 +143,10 @@
   background: var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.18));
 }
 
-.menuItemRow {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.menuItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: transparent;
-  color: var(--dsw-alias-label-primary, inherit);
-  font-family: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.menuItem:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
-}
-
-.menuItemActive {
-  background: var(--dsw-alias-interactive-bg-selected, rgba(128, 128, 128, 0.14));
-  font-weight: 600;
-}
-
-.menuItemLabel {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .menuItemMeta {
   flex: none;
   font-size: 11px;
   color: var(--dsw-alias-label-tertiary, #888);
-}
-
-.pinToggle {
-  flex: none;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: var(--dsw-radius-sm, 5px);
-  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.25));
-  background: transparent;
-  color: var(--dsw-alias-label-secondary, inherit);
-  font-family: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.pinToggle:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12));
-}
-
-.pinToggleActive {
-  background: var(--dsw-alias-button-info-fill, #2563eb);
-  border-color: var(--dsw-alias-button-info-fill, #2563eb);
-  color: var(--dsw-alias-label-primary-foreground, #ffffff);
-}
-
-.pinToggleActive:hover {
-  background: var(--dsw-alias-button-info-hover, #1d4ed8);
-  border-color: var(--dsw-alias-button-info-hover, #1d4ed8);
 }
 
 .menuEmpty {
@@ -231,17 +155,14 @@
   color: var(--dsw-alias-label-tertiary, #888);
 }
 
-.heroProjectList {
-  padding-left: 14px;
+.heroProjectOption {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.heroProjectItem {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
 }
 
 .heroProjectTitle {
@@ -955,16 +876,55 @@
 }
 
 .composerNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   width: 100%;
   max-width: min(calc(100% - 16px), var(--dsh-composer-card-max-width, 840px));
   margin-bottom: 8px;
   padding: 7px 12px;
   border-radius: var(--dsw-radius-sm, 8px);
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--dsw-alias-state-warning-primary, #d97706);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.22));
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+  color: var(--dsw-alias-label-secondary, inherit);
   font-size: 12.5px;
   line-height: 1.45;
   box-sizing: border-box;
+}
+
+.composerNoticeText {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.composerNoticeActions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.composerNoticeAction {
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  padding: 2px 6px;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.composerNoticeAction:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-selected, rgba(128, 128, 128, 0.14));
+}
+
+.composerNoticeAction:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .composerCapsule {

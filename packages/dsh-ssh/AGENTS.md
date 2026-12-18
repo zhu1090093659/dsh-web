@@ -124,9 +124,8 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
 - HTTP 路由（`/api/dsh-ssh/projects*`）与 WebSocket 升级（`/api/dsh-ssh/projects/stream`）与终端路由共用
   同一 `allowed(req)` 准入与严格 loopback/同源围栏；路由停用时只停流（`stopAllStreams`），插件销毁时再
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。
-- 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，
-  经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 挂载远程项目树
-  （折叠为 56px 轨道时自动退让，不改动官方 `WorkspaceBrowser` 内部）。
+- 浏览器半区不向 `sidebar.session.action`、`sidebar.footer.action` 或 `sidebar.workspaces.header.action` 注入设备按钮；设备范围控件由 `[data-sidebar-scrollport]` 内挂载的远程项目区域渲染为带当前范围标签与下拉箭头的标题控件，与新增项目、刷新同一行并占用自己的区域，使用主题 token 与官方 Menu 原语（不接管宿主按钮，也不在全局导航或底栏留下孤立图标）。本机模式隐藏远端项目行但保留该控件以便切回；折叠为窄轨时随远程项目树自动退让，不改动官方 `WorkspaceBrowser` 内部。经 `conversation.hero.options`（list）注入新建会话 Hero 的设备与项目选择器，经 `main`（key `ssh-remote-session`）承载远程会话视图。
+- 每台设备新发现的工作区及未分组会话默认展开，列表展示全部可见会话；用户手动折叠的项目在后续设备刷新中不得被自动重新展开。
 
 ## 提交前检查
 

@@ -1,6 +1,5 @@
 /**
  * Registers all multi-device remote project surfaces into DSH's official slots:
- * - `sidebar.session.action` (hoc): Device Selector dropdown beside New Session
  * - `conversation.hero.options` (list): Device/Project picker on the New Session hero
  * - `main` (keyed: 'ssh-remote-session'): Central Remote Session View
  * - Left sidebar `[data-sidebar-scrollport]` tree mount
@@ -11,7 +10,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SshApi } from '../api.ts'
 import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './controller.ts'
-import { HeroDeviceOption, SidebarDeviceAction } from './DeviceSelector.tsx'
+import { HeroDeviceOption } from './DeviceSelector.tsx'
 import { RemoteSessionView } from './RemoteSessionView.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
 
@@ -23,22 +22,12 @@ interface SlotsFace {
   register(options: Record<string, unknown>, component: unknown): () => void
 }
 
-interface SidebarActionRuntimeProps {
-  wide: boolean
-  children?: ReactNode
-  controller: RemoteProjectsController
-}
-
 interface HeroOptionRuntimeProps {
   controller: RemoteProjectsController
 }
 
 interface RemoteSessionPageRuntimeProps {
   controller: RemoteProjectsController
-}
-
-function SidebarDeviceActionSlot({ wide, children, controller }: SidebarActionRuntimeProps): ReactNode {
-  return <SidebarDeviceAction wide={wide} controller={controller}>{children}</SidebarDeviceAction>
 }
 
 function HeroDeviceOptionSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
@@ -58,13 +47,6 @@ export function registerRemoteProjectsSurfaces(
   const disposers: Array<() => void> = []
 
   if (typeof slots?.inject === 'function' && typeof slots?.register === 'function') {
-    disposers.push(slots.inject('sidebar.session.action', () => slots.register({
-      name: 'sidebar.session.action',
-      id: SIDEBAR_DEVICE_SLOT_ID,
-      order: 100,
-      inject: () => ({ controller }),
-    }, SidebarDeviceActionSlot as never)))
-
     disposers.push(slots.inject('conversation.hero.options', () => slots.register({
       name: 'conversation.hero.options',
       id: HERO_DEVICE_SLOT_ID,

@@ -99,7 +99,6 @@ function scriptedGateway() {
   const sessions = []
   let created = 0
   async function invoke(request) {
-    const body = (request.args.request ?? {})
     if (request.namespace === 'agentPresets' && request.method === 'list') return { presets: [{ id: 'liangshen' }, { id: 'review' }] }
     if (request.namespace === 'models' && request.method === 'catalog') return {}
     if (request.namespace !== 'session') throw new Error('unexpected namespace: ' + request.namespace)
@@ -316,7 +315,6 @@ export const scenarios = [
     run: async () => {
       githubChangedTick += 1
       for (const issue of githubSyncHarness.backend.issues) issue.updated_at = new Date(NOW + githubChangedTick * 60_000).toISOString()
-      for (const issue of githubSyncHarness.backend.issues) issue.title = issue.title
       await githubSyncHarness.service.syncRepository('deepseek-ai', 'dsh')
       return 300
     },

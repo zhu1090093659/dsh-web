@@ -87,8 +87,23 @@ Post-change measurements live in [after.json](after.json). Same-machine ratios a
 | `team.sweep.claim-race.1000` | 1063.58 ms | 9.22 ms | 115.36x |
 | `remote.snapshot.1000` | 4.97 ms | 4.52 ms | 1.10x |
 | `ssh.queue.admit.1000` | 1.33 ms | 1.04 ms | 1.29x |
+ | `store.parseRows.1000x20` | 4.03 ms | 2.44 ms | 1.65x |
+ | `ledger.load.1000x20` | 28.80 ms | 29.17 ms | 0.99x (noise) |
+ | `ledger.apply.update.1000` | 13.79 ms | 14.17 ms | 0.97x (noise) |
+ | `ledger.runtimeView.1000x20` | 2.83 ms | 2.58 ms | 1.10x |
+ | `wire.projection.1000` | 1.07 ms | 1.12 ms | 0.95x (noise) |
+ | `schedule.nextRun.200` | 3.09 ms | 3.27 ms | 0.94x (noise) |
+ | `client.recency.20k` | 30.99 ms | 31.95 ms | 0.97x (noise) |
+ | `client.source-group.5k` | 0.84 ms | 0.34 ms | 2.44x |
+ | `github.materialize.1000` | 3.47 ms | 3.56 ms | 0.97x |
+ | `github.reconcile.1000` | 4.43 ms | 4.61 ms | 0.96x |
+ | `github.sync.300.unchanged` | 10.21 ms | 10.33 ms | 0.99x |
+ | `github.sync.300.changed` | 13.10 ms | 13.37 ms | 0.98x |
+ | `team.sweep.claim-race.1000` | 1063.58 ms | 9.60 ms | 110.78x |
+ | `remote.snapshot.1000` | 4.97 ms | 4.55 ms | 1.09x |
+ | `ssh.queue.admit.1000` | 1.33 ms | 1.06 ms | 1.25x |
 
-Resident-index result: `TeamSyncService.sweep` used to rebuild and re-validate the whole linked-card list for every claimable issue (`O(I * T)` with payload validation per call). The sweep now builds one issueId -> taskId index from a single linked read per pass, and the extension registry no longer re-serializes ledger-validated payloads on `linked()`. On the 1,000-card claim-race fixture the full sweep drops from 1063.58 ms to 9.22 ms (115.36x). This is the real end-to-end path that meets the 100x target; all other scenarios report their measured ratios.
+Resident-index result: `TeamSyncService.sweep` used to rebuild and re-validate the whole linked-card list for every claimable issue (`O(I * T)` with payload validation per call). The sweep now builds one issueId -> taskId index from a single linked read per pass, and the extension registry no longer re-serializes ledger-validated payloads on `linked()`. On the 1,000-card claim-race fixture the full sweep drops from 1063.58 ms to 9.60 ms (110.78x). This is the real end-to-end path that meets the 100x target; all other scenarios report their measured ratios.
 
 ## Related goals
 

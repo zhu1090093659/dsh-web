@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   node scripts/verify-docs.mjs --write <dir>
-README.md: ee1ecd75e17032226d25762820e8cf435f5c016b
-README.zh.md: 53a2d0924619be28f8ef43bdd4a19225ce9ade69
+README.md: 2c3471d2b638bc32eb33a704894bbde8213c3fc1
+README.zh.md: a72b3368db0af9d8573ebfdec93be03db9c45c5c

@@ -8,6 +8,8 @@ import type {
   RemoteDeviceConfig,
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
+  RemoteProjectFileContent,
+  RemoteProjectGitState,
   RemoteProjectSkill,
   RemoteProjectsClientFrame,
   RemoteProjectsConfig,
@@ -215,6 +217,45 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
   async listRemoteProjectSkills(): Promise<RemoteProjectSkill[]> {
     if (this.skillsFail) throw new Error('skills probe failed')
     return this.projectSkills
+  }
+
+  directoryEntries: Array<{ name: string; type: 'dir' | 'file'; size: number; mtimeMs: number }> = [
+    { name: 'src', type: 'dir', size: 0, mtimeMs: 1700000000000 },
+    { name: 'README.md', type: 'file', size: 12, mtimeMs: 1700000000000 },
+  ]
+  fileContents = new Map<string, string>([['/Users/zcl/code/app/src/app.ts', 'export const ok = true\n']])
+  gitState: RemoteProjectGitState = {
+    repo: true,
+    branch: 'feature/remote-ui',
+    files: [{ path: 'src/app.ts', status: 'M', staged: false }],
+    diff: '@@ -1 +1 @@\n-export const ok = false\n+export const ok = true\n',
+    diffPath: 'src/app.ts',
+  }
+  sideSessionId = 'sess-side-1'
+  forkedSide: Array<{ alias: string; sessionId: string }> = []
+
+  async ls(_alias: string, path: string) {
+    if (path.endsWith('/src')) return [{ name: 'app.ts', type: 'file' as const, size: 20, mtimeMs: 1700000000000 }]
+    return this.directoryEntries
+  }
+
+  async readRemoteProjectFile(params: { alias: string; cwd: string; path: string }): Promise<RemoteProjectFileContent> {
+    const content = this.fileContents.get(params.path) ?? 'file content'
+    return { path: params.path, content, size: content.length }
+  }
+
+  async writeRemoteProjectFile(params: { alias: string; cwd: string; path: string; content: string }) {
+    this.fileContents.set(params.path, params.content)
+    return { path: params.path, size: params.content.length }
+  }
+
+  async readRemoteProjectGit(_params: { alias: string; cwd: string; path?: string }): Promise<RemoteProjectGitState> {
+    return this.gitState
+  }
+
+  async forkRemoteSideSession(params: { alias: string; sessionId: string }): Promise<string> {
+    this.forkedSide.push(params)
+    return this.sideSessionId
   }
 
   uploadedImages: Array<{ mediaType: string; name?: string; dataBase64: string }> = []
@@ -612,17 +653,17 @@ it('operator leaving a remote session or filtering devices updates local region 
     // Given a collapsed sidebar (no [data-sidebar-scrollport] in DOM) and a remote host returning $HOME and mixed dotfiles
     const api = new FakeRemoteProjectsApi() as FakeRemoteProjectsApi & {
       exec: (alias: string, cmd: string) => Promise<{ exitCode: number; stdout: string; stderr: string }>
-      ls: (alias: string, path: string) => Promise<Array<{ name: string; type: 'dir' | 'file'; size: number; mtime: number }>>
+      ls: (alias: string, path: string) => Promise<Array<{ name: string; type: 'dir' | 'file'; size: number; mtimeMs: number }>>
     }
     const lsPaths: string[] = []
     api.exec = async () => ({ exitCode: 0, stdout: '/Users/zcl', stderr: '' })
     api.ls = async (_alias, path) => {
       lsPaths.push(path)
       return [
-        { name: '.cache', type: 'dir', size: 0, mtime: 0 },
-        { name: 'code', type: 'dir', size: 0, mtime: 0 },
-        { name: '.ssh', type: 'dir', size: 0, mtime: 0 },
-        { name: 'alpha', type: 'dir', size: 0, mtime: 0 },
+        { name: '.cache', type: 'dir', size: 0, mtimeMs: 0 },
+        { name: 'code', type: 'dir', size: 0, mtimeMs: 0 },
+        { name: '.ssh', type: 'dir', size: 0, mtimeMs: 0 },
+        { name: 'alpha', type: 'dir', size: 0, mtimeMs: 0 },
       ]
     }
     const ctrl = new RemoteProjectsController(api, {
@@ -1744,5 +1785,174 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     await act(async () => { bashLeaf?.click() })
     expect(bashGroup.querySelector('pre')?.textContent).toBe('sed -n 1,5p a.ts')
     expect(bashGroup.textContent).not.toContain('"description"')
+  })
+
+  it('operator sending a remote turn does not see the optimistic prompt duplicated after the durable message arrives', async () => {
+    // Given an open remote session with an empty transcript
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      api.stream.emitFrame({ type: 'snapshot', page: { ...api.earlierPage, items: [], earliestSeq: null, latestSeq: null } })
+    })
+    await act(async () => {
+      ctrl.setDraftPrompt('hello world')
+      ctrl.sendPrompt()
+    })
+    // When the optimistic echo is followed by a durable user message
+    expect(host.querySelector('[data-ssh-session-item-kind="user-pending"]')?.textContent).toContain('hello world')
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'snapshot',
+        page: {
+          ...api.earlierPage,
+          items: [{ seq: 10, time: Date.now(), kind: 'user', turn: 1, text: 'hello world' }],
+          earliestSeq: 10,
+          latestSeq: 10,
+          running: true,
+        },
+      })
+    })
+    // Then only the durable user message remains visible
+    expect(host.querySelector('[data-ssh-session-item-kind="user-pending"]')).toBeNull()
+    const userRows = [...host.querySelectorAll('[data-ssh-session-item-kind="user"]')]
+    expect(userRows).toHaveLength(1)
+    expect(userRows[0]?.textContent).toContain('hello world')
+  })
+
+  it('operator opening remote header info and right sidebar sees environment, files, git, clues, and tasks', async () => {
+    // Given a remote session snapshot with turns, todos, stats, and context
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      api.stream.emitFrame({
+        type: 'snapshot',
+        page: {
+          ...api.earlierPage,
+          items: [
+            { seq: 1, time: 1797000001000, kind: 'context', text: 'AGENTS rules', context: { kind: 'agent-instructions', changes: [{ path: 'AGENTS.md' }] } },
+            { seq: 2, time: 1797000002000, kind: 'user', turn: 1, text: 'hello' },
+            { seq: 3, time: 1797000003000, kind: 'assistant', turn: 1, text: 'done' },
+          ],
+          turns: [{ turn: 1, startedAt: 1797000002000, endedAt: 1797000008000, reason: 'completed' }],
+          todos: [
+            { content: 'Render remote header', status: 'completed' },
+            { content: 'Restore right sidebar', status: 'in_progress' },
+          ],
+          stats: {
+            turns: 1, steps: 2, uncachedInputTokens: 100, outputTokens: 50, cacheReadTokens: 50, cacheWriteTokens: 0,
+            contextTokens: 120, contextWindow: 1000,
+          },
+        },
+      })
+    })
+    // When the operator opens the session panel and right sidebar
+    const sessionPanelButton = host.querySelector<HTMLButtonElement>('button[aria-label="会话面板"]')
+    expect(sessionPanelButton?.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => { sessionPanelButton?.click() })
+    const panel = host.querySelector('[data-ssh-session-panel]')
+    expect(panel?.textContent).toContain('/Users/zcl/code/app')
+    expect(panel?.textContent).toContain('1 轮 2 步')
+    const rightbarButton = host.querySelector<HTMLButtonElement>('button[aria-label="打开右侧边栏"]')
+    expect(rightbarButton?.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => { rightbarButton?.click() })
+    // Then the guide exposes every native-equivalent entry and its pages work
+    const sidebar = host.querySelector('[data-ssh-right-panel]')
+    expect(sidebar?.getAttribute('data-tab')).toBe('guide')
+    expect(sidebar?.querySelector('[data-ssh-right-entry="files"]')?.textContent).toContain('文件')
+    expect(sidebar?.querySelector('[data-ssh-right-entry="side"]')?.textContent).toContain('侧边对话')
+    expect(sidebar?.querySelector('[data-ssh-right-entry="git"]')?.textContent).toContain('Git')
+    expect(sidebar?.querySelector('[data-ssh-right-entry="context"]')?.textContent).toContain('线索收集')
+    expect(sidebar?.querySelector('[data-ssh-right-entry="tasks"]')?.textContent).toContain('任务管理')
+
+    await act(async () => { sidebar?.querySelector<HTMLButtonElement>('[data-ssh-right-entry="files"]')?.click() })
+    await act(async () => { await Promise.resolve() })
+    expect(host.querySelector('[data-ssh-right-files]')?.textContent).toContain('src')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="返回"]')?.click() })
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-ssh-right-entry="git"]')?.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(host.querySelector('[data-ssh-right-git]')?.textContent).toContain('feature/remote-ui')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-ssh-git-file]')?.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(host.querySelector('[data-ssh-git-diff]')?.textContent).toContain('export const ok = true')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="返回"]')?.click() })
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-ssh-right-entry="tasks"]')?.click() })
+    expect(host.querySelector('[data-ssh-right-tasks]')?.textContent).toContain('Restore right sidebar')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="返回"]')?.click() })
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-ssh-right-entry="context"]')?.click() })
+    expect(host.querySelector('[data-ssh-right-context]')?.textContent).toContain('AGENTS.md')
+  })
+
+  it('operator opening the remote side chat forks a side session on the owning host and renders its transcript', async () => {
+    // Given an open remote session with a fake host that can fork side sessions
+    const api = new FakeRemoteProjectsApi()
+    const streams = [api.stream, new FakeStream()]
+    let streamIndex = 0
+    api.openRemoteProjectsStream = () => streams[streamIndex++] ?? new FakeStream()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      api.stream.emitFrame({ type: 'snapshot', page: { ...api.earlierPage, items: [{ seq: 1, time: 1797000001000, kind: 'user', text: 'main question' }] } })
+    })
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="打开右侧边栏"]')?.click() })
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-ssh-right-entry="side"]')?.click() })
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve() })
+    // When the side chat entry forks and opens the side session
+    expect(api.forkedSide).toEqual([{ alias: 'macbook', sessionId: 'sess-mac-1' }])
+    // Then the child controller tracks the forked session and its transcript renders
+    expect(ctrl.getSideController()?.getSnapshot().activeSession?.sessionId).toBe('sess-side-1')
+    expect(host.querySelector('[data-ssh-side-chat]')?.hasAttribute('data-ssh-side-chat')).toBe(true)
   })
 })

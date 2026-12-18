@@ -35,6 +35,7 @@ interface SessionControllerFace {
   cancel?(request: { sessionId: string }): { accepted: true }
   updateQueue?(request: { sessionId: string; itemId: string; action: unknown }): Promise<unknown>
   state?(request: { sessionId: string }, signal: AbortSignal): Promise<{ running?: boolean }>
+  fork?(request: { sessionId: string; origin: 'side' }): Promise<{ sessionId: string }>
 }
 
 interface PermissionPresetsFace {
@@ -431,6 +432,21 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest):
         action: request.action,
       })
       writeLine(socket, { type: 'accepted-queue' })
+      socket.end()
+      return
+    }
+    if (request.op === 'fork-side') {
+      if (controller === undefined || typeof controller.fork !== 'function') {
+        throw new Error('remote host session controller unavailable')
+      }
+      if (typeof request.sessionId !== 'string' || request.sessionId === '') {
+        throw new Error('sessionId is required')
+      }
+      const forked = await controller.fork({ sessionId: request.sessionId, origin: 'side' })
+      if (typeof forked?.sessionId !== 'string' || forked.sessionId === '') {
+        throw new Error('remote host did not return a side session id')
+      }
+      writeLine(socket, { type: 'forked', sessionId: forked.sessionId })
       socket.end()
       return
     }

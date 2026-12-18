@@ -49,6 +49,7 @@ function createFakeHost(options: { running?: boolean } = {}) {
   const prompts: Array<Record<string, unknown>> = []
   const permissions: Array<{ session: unknown; preset: string }> = []
   const cancelled: string[] = []
+  const forks: Array<{ sessionId: string; origin: string }> = []
   const emitted: Array<Record<string, unknown>> = []
   const emit = (event: Record<string, unknown>): void => {
     emitted.push(event)
@@ -80,6 +81,10 @@ function createFakeHost(options: { running?: boolean } = {}) {
       cancelled.push(request.sessionId)
       return { accepted: true }
     },
+    async fork(request: { sessionId: string; origin: string }) {
+      forks.push(request)
+      return { sessionId: 'session-side-1' }
+    },
   }
   const ctx = {
     get(name: string) {
@@ -97,7 +102,7 @@ function createFakeHost(options: { running?: boolean } = {}) {
       return () => { set.delete(listener) }
     },
   }
-  return { ctx, prompts, permissions, cancelled, emitted }
+  return { ctx, prompts, permissions, cancelled, forks, emitted }
 }
 
 describe('host turn socket server', () => {
@@ -205,5 +210,27 @@ describe('host turn socket server', () => {
 
     // Then the response reports the host-created session id
     expect(responses[0]).toEqual({ type: 'accepted', sessionId: 'session-host-1', started: false })
+  })
+
+  it('operator starting a side conversation forks the remote session on the owning host', async () => {
+    // Given a running host bridge with a fake session controller that can fork
+    const dir = makeTempDir('dsh-host-turn-side-')
+    const socketPath = join(dir, 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ running: true })
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When the client asks the bridge to fork a side conversation
+    const responses = await requestLines(socketPath, {
+      op: 'fork-side',
+      requestId: 'req-side-1',
+      sessionId: 'session-host-1',
+    })
+
+    // Then the controller forks with side origin and returns the child session id
+    expect(responses[0]).toEqual({ type: 'forked', sessionId: 'session-side-1' })
+    expect(host.forks).toEqual([{ sessionId: 'session-host-1', origin: 'side' }])
   })
 })

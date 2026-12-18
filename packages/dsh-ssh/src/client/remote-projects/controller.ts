@@ -15,10 +15,14 @@ import type {
   RemoteProjectsClientFrame,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
+  RemoteProjectFileContent,
+  RemoteProjectGitState,
   RemoteSessionItem,
   RemoteSessionPage,
   RemoteSessionStats,
+  RemoteSessionTodo,
   RemoteSessionTransportMeta,
+  RemoteSessionTurn,
 } from '../../protocol.ts'
 import type { RemoteProjectsStreamConnection } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
@@ -77,7 +81,37 @@ export interface RemoteProjectsApi {
     name?: string
     dataBase64: string
   }): Promise<RemotePromptImageUploadReceipt>
+  sessionMeta?(paths: string[], alias?: string): Promise<{ device: string; branches: Record<string, string | null> }>
+  readRemoteProjectFile?(params: { alias: string; cwd: string; path: string }): Promise<RemoteProjectFileContent>
+  writeRemoteProjectFile?(params: { alias: string; cwd: string; path: string; content: string }): Promise<{ path: string; size: number }>
+  readRemoteProjectGit?(params: { alias: string; cwd: string; path?: string }): Promise<RemoteProjectGitState>
+  forkRemoteSideSession?(params: { alias: string; sessionId: string }): Promise<string>
+  ls?(alias: string, path: string): Promise<RemoteDirectoryEntry[]>
   openRemoteProjectsStream(): RemoteProjectsStreamConnection
+}
+
+export type RemoteRightPanelTab = 'guide' | 'files' | 'side' | 'git' | 'tasks' | 'context' | 'file'
+
+export interface RemoteDirectoryEntry {
+  name: string
+  type: 'dir' | 'file' | 'other'
+  size?: number
+  mtimeMs?: number
+}
+
+export interface RemoteRightPanelState {
+  open: boolean
+  tab: RemoteRightPanelTab
+  filePath: string | null
+  fileContent: string | null
+  fileBinary: boolean
+  fileTruncated: boolean
+  fileSize: number
+  fileDirty: boolean
+  git: RemoteProjectGitState | null
+  diffPath: string | null
+  loading: boolean
+  error: string | null
 }
 
 export interface StreamingToolState {
@@ -130,6 +164,11 @@ export interface ActiveRemoteSession {
   modelOverride?: RemoteModelSelection
   permissionOverridden?: boolean
   stats?: RemoteSessionStats
+  turns?: RemoteSessionTurn[]
+  todos?: RemoteSessionTodo[]
+  contextWindow?: number
+  branch?: string | null
+  rightPanel: RemoteRightPanelState
   turnStartedAt?: number
   fileVersion?: string
   running: boolean
@@ -201,9 +240,29 @@ function projectExpandKey(alias: string, projectId: string): string {
   return `${alias}\0${projectId}`
 }
 
+function createRightPanelState(): RemoteRightPanelState {
+  return {
+    open: false,
+    tab: 'guide',
+    filePath: null,
+    fileContent: null,
+    fileBinary: false,
+    fileTruncated: false,
+    fileSize: 0,
+    fileDirty: false,
+    git: null,
+    diffPath: null,
+    loading: false,
+    error: null,
+  }
+}
+
 export class RemoteProjectsController {
   private readonly api: RemoteProjectsApi
   private readonly nav: RemoteProjectsNavigation
+  private sideController: RemoteProjectsController | null = null
+  private sideSessionKey: string | null = null
+  private sideForkPromise: Promise<RemoteProjectsController> | null = null
   private readonly listeners = new Set<() => void>()
 
   private selectedDevice: DeviceFilter = readStoredDeviceFilter()
@@ -523,6 +582,7 @@ export class RemoteProjectsController {
 
     const sameSession = prev !== null && prev.alias === target.alias && prev.sessionId === target.sessionId
     if (!sameSession) {
+      this.resetSideController()
       const dev = this.devices.find(d => d.alias === target.alias)
       this.panelActive = true
       this.pausedByVisibility = false
@@ -551,6 +611,7 @@ export class RemoteProjectsController {
         draftPrompt: '',
         draftImages: [],
         permissionMode: prev?.permissionMode ?? 'workspace-write',
+        rightPanel: createRightPanelState(),
       }
       this.commit()
       this.ensureStreamAndSubscribe()
@@ -570,6 +631,7 @@ export class RemoteProjectsController {
 
   startNewRemoteSession(target: { alias: string; projectPath: string; projectTitle: string }): void {
     const prev = this.activeSession
+    this.resetSideController()
     if (prev !== null && prev.sessionId !== null) {
       this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
     }
@@ -601,6 +663,7 @@ export class RemoteProjectsController {
       draftPrompt: '',
       draftImages: [],
       permissionMode: prev?.permissionMode ?? 'workspace-write',
+      rightPanel: createRightPanelState(),
     }
     this.commit()
     try {
@@ -698,6 +761,236 @@ export class RemoteProjectsController {
     } catch {
       return []
     }
+  }
+
+  private patchRightPanel(patch: Partial<RemoteRightPanelState>): void {
+    const active = this.activeSession
+    if (active === null) return
+    this.activeSession = { ...active, rightPanel: { ...active.rightPanel, ...patch } }
+    this.commit()
+  }
+
+  toggleRightPanel(): void {
+    const active = this.activeSession
+    if (active === null) return
+    const open = !active.rightPanel.open
+    this.patchRightPanel({ open })
+    if (open && active.rightPanel.tab === 'git' && active.rightPanel.git === null) {
+      void this.refreshRightPanelGit()
+    }
+  }
+
+  openRightPanelTab(tab: RemoteRightPanelTab): void {
+    const active = this.activeSession
+    if (active === null) return
+    this.patchRightPanel({ open: true, tab, error: null })
+    if (tab === 'git') void this.refreshRightPanelGit()
+  }
+
+  backToRightPanelGuide(): void {
+    this.patchRightPanel({ tab: 'guide', error: null })
+  }
+
+  async listRemoteDirectory(path: string): Promise<RemoteDirectoryEntry[]> {
+    const active = this.activeSession
+    if (active === null || typeof this.api.ls !== 'function') return []
+    return this.api.ls(active.alias, path)
+  }
+
+  async openRemoteFile(path: string): Promise<void> {
+    const active = this.activeSession
+    if (active === null) return
+    const readFile = this.api.readRemoteProjectFile
+    if (typeof readFile !== 'function') {
+      this.patchRightPanel({ open: true, tab: 'file', filePath: path, error: null })
+      return
+    }
+    this.patchRightPanel({
+      open: true,
+      tab: 'file',
+      filePath: path,
+      fileContent: null,
+      fileBinary: false,
+      fileTruncated: false,
+      fileSize: 0,
+      fileDirty: false,
+      loading: true,
+      error: null,
+    })
+    try {
+      const file = await readFile.call(this.api, { alias: active.alias, cwd: active.cwd || active.projectPath, path })
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== active.alias || cur.rightPanel.filePath !== path) return
+      this.patchRightPanel({
+        filePath: file.path,
+        fileContent: file.content,
+        fileBinary: file.binary === true,
+        fileTruncated: file.truncated === true,
+        fileSize: file.size,
+        fileDirty: false,
+        loading: false,
+        error: null,
+      })
+    } catch (error) {
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== active.alias || cur.rightPanel.filePath !== path) return
+      this.patchRightPanel({
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  setRightPanelFileDraft(content: string): void {
+    this.patchRightPanel({ fileContent: content, fileDirty: true, error: null })
+  }
+
+  async saveRightPanelFile(): Promise<void> {
+    const active = this.activeSession
+    if (active === null || active.rightPanel.filePath === null || active.rightPanel.fileContent === null) return
+    const writeFile = this.api.writeRemoteProjectFile
+    if (typeof writeFile !== 'function') {
+      this.patchRightPanel({ error: tt('projects.rightPanel.saveUnavailable') })
+      return
+    }
+    const path = active.rightPanel.filePath
+    const content = active.rightPanel.fileContent
+    this.patchRightPanel({ loading: true, error: null })
+    try {
+      const result = await writeFile.call(this.api, {
+        alias: active.alias,
+        cwd: active.cwd || active.projectPath,
+        path,
+        content,
+      })
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== active.alias || cur.rightPanel.filePath !== path) return
+      this.patchRightPanel({ fileSize: result.size, fileDirty: false, loading: false, error: null })
+    } catch (error) {
+      if (this.disposed) return
+      this.patchRightPanel({
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  async refreshRightPanelGit(path?: string): Promise<void> {
+    const active = this.activeSession
+    if (active === null) return
+    const readGit = this.api.readRemoteProjectGit
+    if (typeof readGit !== 'function') {
+      this.patchRightPanel({ git: { repo: false, files: [] }, loading: false, error: null })
+      return
+    }
+    this.patchRightPanel({
+      loading: true,
+      error: null,
+      ...(path !== undefined ? { diffPath: path } : {}),
+    })
+    try {
+      const git = await readGit.call(this.api, {
+        alias: active.alias,
+        cwd: active.cwd || active.projectPath,
+        ...(path !== undefined ? { path } : {}),
+      })
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== active.alias) return
+      this.patchRightPanel({
+        git,
+        loading: false,
+        error: null,
+        ...(git.branch !== undefined ? { branch: git.branch } : {}),
+        ...(path !== undefined ? { diffPath: git.diffPath ?? path } : {}),
+      })
+    } catch (error) {
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== active.alias) return
+      this.patchRightPanel({
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  async refreshActiveBranch(): Promise<void> {
+    const active = this.activeSession
+    if (active === null || typeof this.api.sessionMeta !== 'function') return
+    const alias = active.alias
+    const cwd = active.cwd || active.projectPath
+    if (cwd === '') return
+    try {
+      const meta = await this.api.sessionMeta([cwd], alias)
+      if (this.disposed) return
+      const cur = this.activeSession
+      if (cur === null || cur.alias !== alias || (cur.cwd || cur.projectPath) !== cwd) return
+      const branch = meta.branches[cwd] ?? null
+      if (cur.branch === branch) return
+      this.activeSession = { ...cur, branch }
+      this.commit()
+    } catch {
+      // Branch metadata is optional decoration.
+    }
+  }
+
+  /** Lazily fork and open a remote side conversation inheriting the active session context. */
+  async ensureSideController(): Promise<RemoteProjectsController> {
+    const active = this.activeSession
+    if (active === null || active.sessionId === null) {
+      throw new Error(tt('projects.rightPanel.sideUnavailable'))
+    }
+    const key = `${active.alias}\0${active.sessionId}`
+    if (this.sideController !== null && this.sideSessionKey === key) return this.sideController
+    if (this.sideForkPromise !== null && this.sideSessionKey === key) return this.sideForkPromise
+    const fork = this.api.forkRemoteSideSession
+    if (typeof fork !== 'function') throw new Error(tt('projects.rightPanel.sideUnavailable'))
+    if (this.sideController !== null) {
+      this.sideController.dispose()
+      this.sideController = null
+    }
+    this.sideSessionKey = key
+    const promise = (async (): Promise<RemoteProjectsController> => {
+      const sessionId = await fork.call(this.api, { alias: active.alias, sessionId: active.sessionId! })
+      const child = new RemoteProjectsController(this.api, this.nav)
+      try {
+        await child.loadDevices({ syncStale: false })
+      } catch {
+        // Device metadata is optional for opening the side session.
+      }
+      child.openRemoteSession({
+        alias: active.alias,
+        projectPath: active.cwd || active.projectPath,
+        projectTitle: active.projectTitle,
+        sessionId,
+        sessionTitle: tt('projects.rightPanel.side'),
+      })
+      this.sideController = child
+      return child
+    })()
+    this.sideForkPromise = promise
+    try {
+      return await promise
+    } catch (error) {
+      this.sideSessionKey = null
+      throw error
+    } finally {
+      if (this.sideForkPromise === promise) this.sideForkPromise = null
+    }
+  }
+
+  getSideController(): RemoteProjectsController | null {
+    return this.sideController
+  }
+
+  private resetSideController(): void {
+    this.sideController?.dispose()
+    this.sideController = null
+    this.sideSessionKey = null
   }
 
   async refreshActiveSession(): Promise<void> {
@@ -1336,6 +1629,9 @@ export class RemoteProjectsController {
       reasoningEffort: active.modelOverride ? active.modelOverride.reasoningEffort : (page.reasoningEffort ?? active.reasoningEffort),
       permissionMode: active.permissionOverridden ? active.permissionMode : (page.permissionMode ?? active.permissionMode),
       stats: page.stats ?? active.stats,
+      ...(page.turns !== undefined ? { turns: page.turns } : {}),
+      ...(page.todos !== undefined ? { todos: page.todos } : {}),
+      ...(page.contextWindow !== undefined ? { contextWindow: page.contextWindow } : {}),
       turnStartedAt: nextRunning ? (active.turnStartedAt ?? Date.now()) : undefined,
       fileVersion: page.fileVersion ?? active.fileVersion,
       running: nextRunning,
@@ -1355,6 +1651,7 @@ export class RemoteProjectsController {
       title: page.title,
     })
     this.commit()
+    void this.refreshActiveBranch()
     this.maybeDispatchQueued()
   }
 
@@ -1443,6 +1740,9 @@ export class RemoteProjectsController {
         reasoningEffort: active.modelOverride ? active.modelOverride.reasoningEffort : (frame.reasoningEffort ?? active.reasoningEffort),
         permissionMode: active.permissionOverridden ? active.permissionMode : (frame.permissionMode ?? active.permissionMode),
         stats: frame.stats ?? active.stats,
+        ...(frame.turns !== undefined ? { turns: frame.turns } : {}),
+        ...(frame.todos !== undefined ? { todos: frame.todos } : {}),
+        ...(frame.contextWindow !== undefined ? { contextWindow: frame.contextWindow } : {}),
         turnStartedAt: nextRunning ? (active.turnStartedAt ?? Date.now()) : undefined,
         fileVersion: frame.fileVersion ?? active.fileVersion,
         running: nextRunning,
@@ -1638,6 +1938,7 @@ export class RemoteProjectsController {
 
   dispose(): void {
     this.disposed = true
+    this.resetSideController()
     this.stopHeartbeat()
     if (this.refreshTimer !== undefined) {
       clearInterval(this.refreshTimer)

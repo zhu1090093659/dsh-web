@@ -96,7 +96,7 @@ describe('remote session parser and wire framing', () => {
     const assistant = parsed.items[1]!
     expect(assistant.reasoning).toBe('Inspect uptime first.')
     expect(assistant.text).toBe('Running uptime check.')
-    expect(assistant.usage).toEqual({ inputTokens: 120, outputTokens: 45 })
+    expect(assistant.usage).toEqual({ inputTokens: 120, outputTokens: 45, totalTokens: 165, uncachedInputTokens: 120 })
     expect(assistant.toolCalls).toHaveLength(1)
     expect(assistant.toolCalls![0]!.name).toBe('bash')
     expect(assistant.toolCalls![0]!.outputTruncated).toBe(true)
@@ -675,6 +675,78 @@ describe('remote session parser and wire framing', () => {
     expect(parsed.items[1]?.text).toContain('check this')
     expect(parsed.items[2]?.toolCalls?.[0]?.images?.[0]?.attachmentId).toBe('sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf')
     expect(parsed.items[2]?.updatedSeq).toBe(4)
+  })
+
+  it('operator reading a modern remote log sees turn boundaries, todos, retry, command, usage buckets, and nested tool calls', () => {
+    // Given a modern remote session log with turn, todo, retry, command, and nested tool events
+    const raw = [
+      JSON.stringify({ type: 'session', version: 4, id: 'session-modern', createdAt: 1797000000000, cwd: '/srv/app' }),
+      JSON.stringify({ type: 'turn/start', seq: 1, time: 1797000001000, data: { turn: 1 } }),
+      JSON.stringify({ type: 'step/start', seq: 2, time: 1797000001100, data: { turn: 1, step: 1 } }),
+      JSON.stringify({ type: 'todo/write', seq: 3, time: 1797000001200, data: { todos: [
+        { content: 'first', status: 'completed' }, { content: 'second', status: 'in_progress' },
+      ] } }),
+      JSON.stringify({ type: 'user/message', seq: 4, time: 1797000001300, data: { content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } } }),
+      JSON.stringify({ type: 'assistant/message', seq: 5, time: 1797000002000, data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'thinking' },
+            { type: 'text', text: 'running' },
+            { type: 'tool-call', id: 'call_root', name: 'run_code', arguments: '{"code":"go"}' },
+          ],
+        },
+        usage: { inputTokens: 1000, uncachedInputTokens: 100, cacheReadTokens: 800, cacheWriteTokens: 100, outputTokens: 50, reasoningTokens: 10 },
+      } }),
+      JSON.stringify({ type: 'tool/call', seq: 6, time: 1797000002100, data: { turn: 1, step: 1, callId: 'call_root', name: 'run_code', arguments: '{"code":"go"}' } }),
+      JSON.stringify({ type: 'tool/ptc-dispatch-start', seq: 7, time: 1797000002200, data: { rootCallId: 'call_root', parentCallId: 'call_root', subCallId: 'sub-1', name: 'read', arguments: { file_path: 'a.ts' } } }),
+      JSON.stringify({ type: 'tool/ptc-dispatch', seq: 8, time: 1797000002300, data: { rootCallId: 'call_root', parentCallId: 'call_root', subCallId: 'sub-1', name: 'read', arguments: { file_path: 'a.ts' }, isError: false, content: [{ type: 'text', text: 'nested ok' }] } }),
+      JSON.stringify({ type: 'tool/result', seq: 9, time: 1797000002400, data: { message: { role: 'tool', toolCallId: 'call_root', content: [{ type: 'text', text: 'root ok' }] } } }),
+      JSON.stringify({ type: 'llm/retry', seq: 10, time: 1797000002500, data: { retryId: 'retry-1', turn: 1, step: 1, retry: 1, maxRetries: 3, delayMs: 500, provider: 'p', failure: { message: 'rate limited', code: '429' } } }),
+      JSON.stringify({ type: 'llm/retry-started', seq: 11, time: 1797000002800, data: { retryId: 'retry-1', turn: 1, step: 1, retry: 1 } }),
+      JSON.stringify({ type: 'command/run', seq: 12, time: 1797000002900, data: { commandId: 'cmd-1', name: 'compact', args: ' now', source: { kind: 'user' } } }),
+      JSON.stringify({ type: 'command/done', seq: 13, time: 1797000003000, data: { commandId: 'cmd-1', kind: 'success', text: 'compacted' } }),
+      JSON.stringify({ type: 'turn/end', seq: 14, time: 1797000004000, data: { turn: 1, reason: { kind: 'error', error: { message: 'boom', code: 'E_FAIL' } } } }),
+    ].join('\n')
+
+    // When the parser projects the log
+    const parsed = parseSessionJsonl(raw)
+    // Then the projected facts carry native turn, todo, retry, command, and usage detail
+    expect(parsed.turns).toEqual([{
+      turn: 1,
+      startedAt: 1797000001000,
+      endedAt: 1797000004000,
+      reason: 'error',
+      error: { message: 'boom', code: 'E_FAIL' },
+    }])
+    expect(parsed.todos).toEqual([
+      { content: 'first', status: 'completed' },
+      { content: 'second', status: 'in_progress' },
+    ])
+    const assistant = parsed.items.find(item => item.kind === 'assistant')!
+    expect(assistant.turn).toBe(1)
+    expect(assistant.step).toBe(1)
+    expect(assistant.usage).toEqual({
+      inputTokens: 1000,
+      outputTokens: 50,
+      reasoningTokens: 10,
+      uncachedInputTokens: 100,
+      cacheReadTokens: 800,
+      cacheWriteTokens: 100,
+      totalTokens: 1050,
+    })
+    const rootCall = assistant.toolCalls?.[0]
+    expect(rootCall).toMatchObject({ time: 1797000002100, done: true, output: 'root ok' })
+    expect(rootCall?.subCalls?.[0]).toMatchObject({ callId: 'sub-1', name: 'read', done: true, output: 'nested ok' })
+    expect(parsed.items.some(item => item.kind === 'retry' && item.retry?.state === 'started' && item.retry.message === 'rate limited')).toBe(true)
+    expect(parsed.items.some(item => item.kind === 'command' && item.command?.status === 'success' && item.command.output === 'compacted')).toBe(true)
+    expect(parsed.items.some(item => item.kind === 'turn-error' && item.error?.message === 'boom')).toBe(true)
+    expect(parsed.stats?.turns).toBe(1)
+    expect(parsed.stats?.steps).toBe(1)
+    expect(parsed.stats?.llmMs).toBeGreaterThan(0)
+    expect(parsed.stats?.toolMs).toBeGreaterThanOrEqual(0)
   })
 
   it('operator sending remote prompt images gets a headless launcher with model and plugin patches, manifest data, and temp cleanup', () => {

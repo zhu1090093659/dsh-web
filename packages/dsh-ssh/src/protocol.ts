@@ -278,6 +278,9 @@ export const SSH_API = {
   projectsSession: SSH_API_BASE + '/projects/session',
   projectsFiles: SSH_API_BASE + '/projects/files',
   projectsImage: SSH_API_BASE + '/projects/image',
+  projectsFileContent: SSH_API_BASE + '/projects/file',
+  projectsGit: SSH_API_BASE + '/projects/git',
+  projectsSide: SSH_API_BASE + '/projects/side',
   projectsStream: SSH_API_BASE + '/projects/stream',
   projectsSessionMeta: SSH_API_BASE + '/projects/session-meta',
   projectsSkills: SSH_API_BASE + '/projects/skills',
@@ -400,6 +403,10 @@ export interface RemoteSessionStats {
   contextWindow?: number
   lastDurationMs?: number
   lastOutputTokens?: number
+  llmMs?: number
+  toolMs?: number
+  decodeMs?: number
+  decodeTokens?: number
 }
 
 export interface RemoteProjectFileMatch {
@@ -454,6 +461,10 @@ export interface RemoteSessionImage {
 export interface RemoteSessionToolCall {
   callId: string
   name: string
+  time?: number
+  step?: number
+  done?: boolean
+  subCalls?: RemoteSessionToolCall[]
   arguments?: string
   output?: string
   outputTruncated?: boolean
@@ -467,6 +478,10 @@ export interface RemoteSessionTokenUsage {
   inputTokens?: number
   outputTokens?: number
   reasoningTokens?: number
+  uncachedInputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  totalTokens?: number
 }
 
 /** Request for the device label and git branch of one or more session working directories. */
@@ -484,7 +499,37 @@ export interface RemoteSessionMeta {
   branches: Record<string, string | null>
 }
 
-export type RemoteSessionItemKind = 'user' | 'assistant' | 'compaction' | 'notice' | 'context'
+export interface RemoteProjectFileContent {
+  path: string
+  content: string
+  size: number
+  binary?: boolean
+  truncated?: boolean
+}
+
+export interface RemoteProjectFileWriteResult {
+  path: string
+  size: number
+}
+
+export interface RemoteProjectGitFile {
+  path: string
+  status: string
+  staged: boolean
+}
+
+export interface RemoteProjectGitState {
+  repo: boolean
+  branch?: string
+  files: RemoteProjectGitFile[]
+  diff?: string
+  diffPath?: string
+  diffTruncated?: boolean
+}
+
+export type RemoteSessionItemKind =
+  | 'user' | 'assistant' | 'compaction' | 'notice' | 'context'
+  | 'turn-error' | 'turn-max-tokens' | 'retry' | 'command'
 
 export interface RemoteSessionContextChange {
   action?: string
@@ -501,13 +546,56 @@ export interface RemoteSessionContextInfo {
   summary?: string
 }
 
+/** One durable turn boundary in the remote session. */
+export interface RemoteSessionTurn {
+  turn: number
+  startedAt?: number
+  endedAt?: number
+  reason?: string
+  error?: { message: string; code?: string }
+}
+
+/** One item of the model-authored todo snapshot. */
+export interface RemoteSessionTodo {
+  content: string
+  status: 'pending' | 'in_progress' | 'completed'
+}
+
+/** Correlated model-retry attempt facts. */
+export interface RemoteSessionRetryInfo {
+  retryId: string
+  retry: number
+  maxRetries?: number
+  delayMs: number
+  message: string
+  code?: string
+  state: 'scheduled' | 'started' | 'cancelled'
+  provider?: string
+}
+
+/** One slash-command run and its outcome. */
+export interface RemoteSessionCommandInfo {
+  commandId: string
+  name: string
+  args?: string
+  status: 'running' | 'success' | 'error'
+  output?: string
+}
+
+export interface RemoteSessionErrorInfo {
+  message: string
+  code?: string
+}
+
 export interface RemoteSessionItem {
   seq: number
   updatedSeq?: number
   time: number
   kind: RemoteSessionItemKind
   turn?: number
+  step?: number
   text: string
+  sourceKind?: string
   context?: RemoteSessionContextInfo
   images?: RemoteSessionImage[]
   reasoning?: string
@@ -515,6 +603,10 @@ export interface RemoteSessionItem {
   model?: string
   provider?: string
   usage?: RemoteSessionTokenUsage
+  interrupted?: boolean
+  error?: RemoteSessionErrorInfo
+  retry?: RemoteSessionRetryInfo
+  command?: RemoteSessionCommandInfo
   truncated?: boolean
   totalBytes?: number
 }
@@ -550,6 +642,9 @@ export interface RemoteSessionPage {
   reasoningEffort?: string
   permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
   stats?: RemoteSessionStats
+  turns?: RemoteSessionTurn[]
+  todos?: RemoteSessionTodo[]
+  contextWindow?: number
   transport: RemoteSessionTransportMeta
 }
 
@@ -599,6 +694,9 @@ export type RemoteProjectsServerFrame =
       reasoningEffort?: string
       permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
       stats?: RemoteSessionStats
+      turns?: RemoteSessionTurn[]
+      todos?: RemoteSessionTodo[]
+      contextWindow?: number
       transport: RemoteSessionTransportMeta
     }
   | { type: 'turn_started'; requestId: string; runId: string; alias: string; cwd: string; sessionId?: string }

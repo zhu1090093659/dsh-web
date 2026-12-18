@@ -41,15 +41,23 @@ export interface HostTurnHelloRequest {
   op: 'hello'
 }
 
+export interface HostTurnForkSideRequest {
+  op: 'fork-side'
+  requestId: string
+  sessionId: string
+}
+
 export type HostTurnRequest =
   | HostTurnPromptRequest
   | HostTurnCancelRequest
   | HostTurnUpdateQueueRequest
+  | HostTurnForkSideRequest
   | HostTurnHelloRequest
 
 export type HostTurnResponse =
   | { type: 'ready'; pid: number }
   | { type: 'accepted'; sessionId: string; started: boolean }
+  | { type: 'forked'; sessionId: string }
   | { type: 'event'; event: RemoteTurnLiveEvent }
   | { type: 'done'; ok: boolean; cancelled?: boolean; error?: string }
   | { type: 'accepted-cancel' }

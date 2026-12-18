@@ -353,6 +353,103 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
     },
     {
       kind: 'exact',
+      path: SSH_API.projectsFileContent,
+      handler: async (req, res) => {
+        if (!allowed(req)) {
+          writeJson(res, 403, { error: 'forbidden: loopback-only' })
+          return
+        }
+        const method = req.method ?? 'GET'
+        try {
+          if (method === 'GET') {
+            const url = new URL(req.url ?? '/', 'http://localhost')
+            const alias = queryParam(url, 'alias')
+            const cwd = queryParam(url, 'cwd')
+            const path = queryParam(url, 'path')
+            if (alias === undefined || cwd === undefined || path === undefined) {
+              writeJson(res, 400, { error: 'alias, cwd, and path are required' })
+              return
+            }
+            const file = await manager.readProjectFile({ alias, cwd, path })
+            writeJson(res, 200, { file })
+            return
+          }
+          if (method === 'POST') {
+            const body = asJsonObject(await readJsonBody(req, { maxBytes: 1_500_000 }))
+            if (body === undefined
+              || typeof body.alias !== 'string'
+              || typeof body.cwd !== 'string'
+              || typeof body.path !== 'string'
+              || typeof body.content !== 'string') {
+              writeJson(res, 400, { error: 'alias, cwd, path, and content are required' })
+              return
+            }
+            const result = await manager.writeProjectFile({
+              alias: body.alias,
+              cwd: body.cwd,
+              path: body.path,
+              content: body.content,
+            })
+            writeJson(res, 200, { result })
+            return
+          }
+          writeJson(res, 405, { error: `method not allowed: ${method}` })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsGit,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const cwd = queryParam(url, 'cwd')
+        if (alias === undefined || cwd === undefined) {
+          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
+          return
+        }
+        try {
+          const git = await manager.readProjectGit({
+            alias,
+            cwd,
+            ...(queryParam(url, 'path') !== undefined ? { path: queryParam(url, 'path') } : {}),
+          })
+          writeJson(res, 200, { git })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsSide,
+      handler: async (req, res) => {
+        if (!allowed(req)) {
+          writeJson(res, 403, { error: 'forbidden: loopback-only' })
+          return
+        }
+        if ((req.method ?? '') !== 'POST') {
+          writeJson(res, 405, { error: 'method not allowed' })
+          return
+        }
+        try {
+          const body = asJsonObject(await readJsonBody(req))
+          if (body === undefined || typeof body.alias !== 'string' || typeof body.sessionId !== 'string') {
+            writeJson(res, 400, { error: 'alias and sessionId are required' })
+            return
+          }
+          const sessionId = await manager.forkRemoteSideSession(body.alias, body.sessionId)
+          writeJson(res, 200, { sessionId })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
       path: SSH_API.projectsImage,
       handler: async (req, res) => {
         if (!guard(req, res, 'GET')) return

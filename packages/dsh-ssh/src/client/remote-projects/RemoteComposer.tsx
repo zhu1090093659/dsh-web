@@ -248,10 +248,13 @@ function ComposerStatsDock({
   const cacheHitPct = totalInput > 0 && cacheRead > 0
     ? Math.round((cacheRead / totalInput) * 100)
     : null
-  const speedTps = stats.lastDurationMs !== undefined && stats.lastDurationMs >= 200
-    && stats.lastOutputTokens !== undefined && stats.lastOutputTokens > 0
-    ? Math.round((stats.lastOutputTokens * 1000) / stats.lastDurationMs)
-    : null
+  const speedTps = stats.decodeMs !== undefined && stats.decodeMs >= 200
+    && stats.decodeTokens !== undefined && stats.decodeTokens > 0
+    ? Math.round((stats.decodeTokens * 1000) / stats.decodeMs)
+    : stats.lastDurationMs !== undefined && stats.lastDurationMs >= 200
+      && stats.lastOutputTokens !== undefined && stats.lastOutputTokens > 0
+      ? Math.round((stats.lastOutputTokens * 1000) / stats.lastDurationMs)
+      : null
   const ctxWindow = stats.contextWindow ?? contextWindowFallback
   const showContext = stats.contextTokens !== undefined && stats.contextTokens > 0
     && ctxWindow !== undefined && ctxWindow > 0
@@ -1148,7 +1151,7 @@ export function RemoteComposer({
 
       <ComposerStatsDock
         stats={active.stats}
-        contextWindowFallback={matchedModel?.contextWindow}
+        contextWindowFallback={active.stats?.contextWindow ?? active.contextWindow ?? matchedModel?.contextWindow}
       />
     </div>
   )

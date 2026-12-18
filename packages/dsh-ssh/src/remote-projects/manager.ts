@@ -11,6 +11,9 @@ import type {
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
   RemoteProjectFileMatch,
+  RemoteProjectFileContent,
+  RemoteProjectFileWriteResult,
+  RemoteProjectGitState,
   RemoteProjectSkill,
   RemotePromptImageMediaType,
   RemotePromptImageUploadReceipt,
@@ -31,6 +34,8 @@ import {
   buildIndexProbeStdin,
   buildHostTurnSocketCommand,
   buildProjectFilesStdin,
+  buildProjectFileStdin,
+  buildProjectGitStdin,
   buildProjectSkillsStdin,
   buildRemoteImageTurnCommand,
   buildRemoteImageTurnStdin,
@@ -46,6 +51,8 @@ import {
   type RemoteImageReadOutput,
   type RemoteIndexProbeOutput,
   type RemoteProjectFilesOutput,
+  type RemoteProjectFileOutput,
+  type RemoteProjectGitOutput,
   type RemoteProjectSkillsOutput,
   type RemoteSessionMetaOutput,
   type RemoteSessionReadOutput,
@@ -169,6 +176,8 @@ interface WatchEntry {
   latestSeq: number | null
   running: boolean
   title?: string
+  turnsJson?: string
+  todosJson?: string
   consecutiveErrors: number
   timer?: ReturnType<typeof setTimeout>
   inFlight: boolean
@@ -852,6 +861,9 @@ export class RemoteProjectsManager {
       ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
       ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
       ...(payload.stats !== undefined ? { stats: payload.stats } : {}),
+      ...(payload.turns !== undefined ? { turns: payload.turns } : {}),
+      ...(payload.todos !== undefined ? { todos: payload.todos } : {}),
+      ...(payload.contextWindow !== undefined ? { contextWindow: payload.contextWindow } : {}),
       transport: {
         mode: 'remote-projected',
         compressed: decoded.compressed,
@@ -954,6 +966,103 @@ export class RemoteProjectsManager {
     const fetchedQuery = await fetchRemote(query, 80)
     cacheSet(queryKey, { fetchedAt: this.now(), files: fetchedQuery.files, truncated: fetchedQuery.truncated })
     return fetchedQuery.files.slice(0, limit)
+  }
+
+  /** Read one bounded text file from a remote project, restricted to the session working directory. */
+  async readProjectFile(options: {
+    alias: string
+    cwd: string
+    path: string
+  }): Promise<RemoteProjectFileContent> {
+    const alias = options.alias.trim()
+    if (this.engine.find(alias) === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cwd = validateRemotePath(options.cwd, 'cwd')
+    const filePath = validateRemotePath(options.path, 'path')
+    const stdin = buildProjectFileStdin({ cwd, path: filePath, maxBytes: 1024 * 1024 })
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: 8_000,
+      maxStdoutBytes: 4 * 1024 * 1024,
+      attempts: 1,
+    })
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? (execResult.stderr.trim() || 'remote file read failed'))
+    }
+    const decoded = decodeFramedEnvelope<RemoteProjectFileOutput>(execResult.stdout)
+    if (!decoded.payload.ok) {
+      throw new Error(decoded.payload.error ?? 'remote file read failed')
+    }
+    return {
+      path: decoded.payload.path ?? filePath,
+      content: typeof decoded.payload.content === 'string' ? decoded.payload.content : '',
+      size: decoded.payload.size ?? 0,
+      ...(decoded.payload.binary === true ? { binary: true } : {}),
+      ...(decoded.payload.truncated === true ? { truncated: true } : {}),
+    }
+  }
+
+  /** Write one bounded text file inside the remote project working directory. */
+  async writeProjectFile(options: {
+    alias: string
+    cwd: string
+    path: string
+    content: string
+  }): Promise<RemoteProjectFileWriteResult> {
+    const alias = options.alias.trim()
+    if (this.engine.find(alias) === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cwd = validateRemotePath(options.cwd, 'cwd')
+    const filePath = validateRemotePath(options.path, 'path')
+    const stdin = buildProjectFileStdin({
+      cwd,
+      path: filePath,
+      content: options.content,
+      write: true,
+      maxBytes: 1024 * 1024,
+    })
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: 8_000,
+      maxStdoutBytes: 512 * 1024,
+      attempts: 1,
+    })
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? (execResult.stderr.trim() || 'remote file write failed'))
+    }
+    const decoded = decodeFramedEnvelope<RemoteProjectFileOutput>(execResult.stdout)
+    if (!decoded.payload.ok) throw new Error(decoded.payload.error ?? 'remote file write failed')
+    return { path: decoded.payload.path ?? filePath, size: decoded.payload.size ?? 0 }
+  }
+
+  /** Read remote git status and, when a path is given, its bounded working diff. */
+  async readProjectGit(options: {
+    alias: string
+    cwd: string
+    path?: string
+  }): Promise<RemoteProjectGitState> {
+    const alias = options.alias.trim()
+    if (this.engine.find(alias) === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cwd = validateRemotePath(options.cwd, 'cwd')
+    const path = options.path !== undefined ? validateRemotePath(options.path, 'path') : undefined
+    const stdin = buildProjectGitStdin({ cwd, ...(path !== undefined ? { path } : {}) })
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: 12_000,
+      maxStdoutBytes: 2 * 1024 * 1024,
+      attempts: 1,
+    })
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? (execResult.stderr.trim() || 'remote git status failed'))
+    }
+    const decoded = decodeFramedEnvelope<RemoteProjectGitOutput>(execResult.stdout)
+    if (!decoded.payload.ok) throw new Error(decoded.payload.error ?? 'remote git status failed')
+    return {
+      repo: decoded.payload.repo === true,
+      ...(decoded.payload.branch !== undefined ? { branch: decoded.payload.branch } : {}),
+      files: Array.isArray(decoded.payload.files) ? decoded.payload.files : [],
+      ...(decoded.payload.diff !== undefined ? { diff: decoded.payload.diff } : {}),
+      ...(decoded.payload.diffPath !== undefined ? { diffPath: decoded.payload.diffPath } : {}),
+      ...(decoded.payload.diffTruncated === true ? { diffTruncated: true } : {}),
+    }
   }
 
   /** Discover the user-invocable skill catalog the remote project session can see. */
@@ -1235,11 +1344,17 @@ export class RemoteProjectsManager {
       if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
       const runningChanged = page.running !== entry.running
       const titleChanged = page.title !== undefined && page.title !== entry.title
+      const turnsJson = page.turns !== undefined ? JSON.stringify(page.turns) : undefined
+      const todosJson = page.todos !== undefined ? JSON.stringify(page.todos) : undefined
+      const turnsChanged = turnsJson !== undefined && turnsJson !== entry.turnsJson
+      const todosChanged = todosJson !== undefined && todosJson !== entry.todosJson
       entry.running = page.running
       if (page.title !== undefined) entry.title = page.title
+      if (turnsJson !== undefined) entry.turnsJson = turnsJson
+      if (todosJson !== undefined) entry.todosJson = todosJson
 
       if (params.afterSeq !== undefined) {
-        if (!page.unchanged && (page.items.length > 0 || runningChanged || titleChanged)) {
+        if (!page.unchanged && (page.items.length > 0 || runningChanged || titleChanged || turnsChanged || todosChanged)) {
           send({
             type: 'delta',
             alias,
@@ -1249,6 +1364,10 @@ export class RemoteProjectsManager {
             fileVersion: page.fileVersion,
             running: page.running,
             title: page.title,
+            ...(page.stats !== undefined ? { stats: page.stats } : {}),
+            ...(page.turns !== undefined ? { turns: page.turns } : {}),
+            ...(page.todos !== undefined ? { todos: page.todos } : {}),
+            ...(page.contextWindow !== undefined ? { contextWindow: page.contextWindow } : {}),
             transport: page.transport,
           })
         }
@@ -1315,9 +1434,15 @@ export class RemoteProjectsManager {
         if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
         const runningChanged = page.running !== entry.running
         const titleChanged = page.title !== undefined && page.title !== entry.title
+        const turnsJson = page.turns !== undefined ? JSON.stringify(page.turns) : undefined
+        const todosJson = page.todos !== undefined ? JSON.stringify(page.todos) : undefined
+        const turnsChanged = turnsJson !== undefined && turnsJson !== entry.turnsJson
+        const todosChanged = todosJson !== undefined && todosJson !== entry.todosJson
         entry.running = page.running
         if (page.title !== undefined) entry.title = page.title
-        if (page.items.length > 0 || runningChanged || titleChanged) {
+        if (turnsJson !== undefined) entry.turnsJson = turnsJson
+        if (todosJson !== undefined) entry.todosJson = todosJson
+        if (page.items.length > 0 || runningChanged || titleChanged || turnsChanged || todosChanged) {
           entry.send({
             type: 'delta',
             alias: entry.alias,
@@ -1332,6 +1457,9 @@ export class RemoteProjectsManager {
             ...(page.reasoningEffort !== undefined ? { reasoningEffort: page.reasoningEffort } : {}),
             ...(page.permissionMode !== undefined ? { permissionMode: page.permissionMode } : {}),
             ...(page.stats !== undefined ? { stats: page.stats } : {}),
+            ...(page.turns !== undefined ? { turns: page.turns } : {}),
+            ...(page.todos !== undefined ? { todos: page.todos } : {}),
+            ...(page.contextWindow !== undefined ? { contextWindow: page.contextWindow } : {}),
             transport: page.transport,
           })
         }
@@ -1891,6 +2019,39 @@ export class RemoteProjectsManager {
       if (response.type === 'error') throw new Error(response.error)
     }
     throw new Error('remote cancel returned no acknowledgement')
+  }
+
+  /** Fork a side conversation on the remote DSH host from an existing session. */
+  async forkRemoteSideSession(alias: string, sessionId: string): Promise<string> {
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cfg = this.configStore.getDevice(alias)
+    const request: HostTurnRequest = {
+      op: 'fork-side',
+      requestId: `side-${randomBytes(6).toString('hex')}`,
+      sessionId,
+    }
+    const result = await this.engine.execStream(alias, buildHostTurnSocketCommand({ dshHome: cfg.dshHome }), {
+      stdin: JSON.stringify(request) + '\n',
+      timeoutMs: 10_000,
+      attempts: 1,
+      collectStdout: true,
+    })
+    if (!result.success) {
+      const stderr = result.stderr.trim()
+      if (result.exitCode === 42 || stderr.includes('DSH_SSH_HOST_TURN_UNAVAILABLE:')) {
+        throw new Error('remote DSH host is not running')
+      }
+      throw new Error(result.error ?? (stderr || `remote side fork failed (exit ${result.exitCode})`))
+    }
+    const lines = result.stdout.toString('utf8').split('\n').map(line => line.trim()).filter(line => line !== '')
+    for (const line of lines) {
+      let response: HostTurnResponse
+      try { response = JSON.parse(line) as HostTurnResponse } catch { continue }
+      if (response.type === 'forked') return response.sessionId
+      if (response.type === 'error') throw new Error(response.error)
+    }
+    throw new Error('remote side fork returned no session id')
   }
 
   stopAllStreams(): void {

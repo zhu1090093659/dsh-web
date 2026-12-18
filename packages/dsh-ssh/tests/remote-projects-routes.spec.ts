@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -149,8 +149,11 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     }))
     const events = [
       JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1797000000000, cwd: '/srv/api' }),
-      JSON.stringify({ type: 'user/message', seq: 1, time: 1797000001000, data: { content: 'ping from remote' } }),
-      JSON.stringify({ type: 'assistant/message', seq: 2, time: 1797000002000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'pong from remote' }] } } }),
+      JSON.stringify({ type: 'turn/start', seq: 1, time: 1797000000900, data: { turn: 1 } }),
+      JSON.stringify({ type: 'user/message', seq: 2, time: 1797000001000, data: { content: 'ping from remote' } }),
+      JSON.stringify({ type: 'assistant/message', seq: 3, time: 1797000002000, data: { turn: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'pong from remote' }] } } }),
+      JSON.stringify({ type: 'todo/write', seq: 4, time: 1797000002500, data: { todos: [{ content: 'probe', status: 'completed' }] } }),
+      JSON.stringify({ type: 'turn/end', seq: 5, time: 1797000003000, data: { turn: 1, reason: { kind: 'completed' } } }),
     ].join('\n')
     writeFileSync(join(sessionDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(events, 'utf8')))
 
@@ -270,8 +273,69 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(device.projects[0]?.title).toBe('api')
 
     expect(sessionRes.status).toBe(200)
-    const page = sessionRes.body.page as { items: Array<{ text: string }> }
+    const page = sessionRes.body.page as {
+      items: Array<{ text: string }>
+      turns?: Array<{ turn: number; reason?: string }>
+      todos?: Array<{ content: string; status: string }>
+    }
     expect(page.items.map(i => i.text)).toEqual(['ping from remote', 'pong from remote'])
+    expect(page.turns).toEqual([{ turn: 1, startedAt: 1797000000900, endedAt: 1797000003000, reason: 'completed' }])
+    expect(page.todos).toEqual([{ content: 'probe', status: 'completed' }])
+  })
+
+  it('operator reading and editing remote project files and inspecting remote git changes stays inside the working directory', async () => {
+    // Given a local git repository standing in for a remote project
+    const projDir = join(rootDir, 'git-proj')
+    mkdirSync(join(projDir, 'src'), { recursive: true })
+    writeFileSync(join(projDir, 'src', 'a.ts'), 'export const value = 1\n', 'utf8')
+    execFileSync('git', ['init', '-q'], { cwd: projDir })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projDir })
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: projDir })
+    execFileSync('git', ['add', '.'], { cwd: projDir })
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: projDir })
+    writeFileSync(join(projDir, 'src', 'a.ts'), 'export const value = 2\n', 'utf8')
+
+    // When the operator reads, writes, escapes, and inspects git through the routes
+    const read = await httpJson(
+      port,
+      'GET',
+      `${SSH_API.projectsFileContent}?alias=devbox&cwd=${encodeURIComponent(projDir)}&path=${encodeURIComponent('src/a.ts')}`,
+    )
+    // Then file access stays inside the working directory and git returns the edit diff
+    expect(read.status).toBe(200)
+    expect((read.body.file as { content: string }).content).toBe('export const value = 2\n')
+
+    const write = await httpJson(port, 'POST', SSH_API.projectsFileContent, {
+      alias: 'devbox',
+      cwd: projDir,
+      path: 'src/a.ts',
+      content: 'export const value = 3\n',
+    })
+    expect(write.status).toBe(200)
+    expect((write.body.result as { size: number }).size).toBe('export const value = 3\n'.length)
+
+    const escaped = await httpJson(
+      port,
+      'GET',
+      `${SSH_API.projectsFileContent}?alias=devbox&cwd=${encodeURIComponent(projDir)}&path=${encodeURIComponent('../outside.ts')}`,
+    )
+    expect(escaped.status).toBe(400)
+
+    const git = await httpJson(
+      port,
+      'GET',
+      `${SSH_API.projectsGit}?alias=devbox&cwd=${encodeURIComponent(projDir)}&path=${encodeURIComponent('src/a.ts')}`,
+    )
+    expect(git.status).toBe(200)
+    const gitState = git.body.git as {
+      repo: boolean
+      branch?: string
+      files: Array<{ path: string; status: string }>
+      diff?: string
+    }
+    expect(gitState.repo).toBe(true)
+    expect(gitState.files.some(file => file.path === 'src/a.ts')).toBe(true)
+    expect(gitState.diff).toContain('export const value = 3')
   })
 
   it('operator subscribing over WebSocket receives initial snapshot, pong heartbeat, and live turn stream frames', async () => {

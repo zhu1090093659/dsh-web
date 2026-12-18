@@ -21,6 +21,9 @@ import {
   type RemoteDeviceConfigPatch,
   type RemoteDeviceSnapshot,
   type RemoteProjectFileMatch,
+  type RemoteProjectFileContent,
+  type RemoteProjectFileWriteResult,
+  type RemoteProjectGitState,
   type RemoteProjectSkill,
   type RemotePromptImageMediaType,
   type RemotePromptImageUploadReceipt,
@@ -830,6 +833,62 @@ export class SshApi {
     const response = await fetch(SSH_API.projectsSkills + query({ alias: params.alias, cwd: params.cwd }))
     const body = await readJson<{ skills: RemoteProjectSkill[] }>(response)
     return Array.isArray(body.skills) ? body.skills : []
+  }
+
+  async readRemoteProjectFile(params: {
+    alias: string
+    cwd: string
+    path: string
+  }): Promise<RemoteProjectFileContent> {
+    const response = await fetch(SSH_API.projectsFileContent + query({
+      alias: params.alias,
+      cwd: params.cwd,
+      path: params.path,
+    }))
+    const body = await readJson<{ file: RemoteProjectFileContent }>(response)
+    return body.file
+  }
+
+  async writeRemoteProjectFile(params: {
+    alias: string
+    cwd: string
+    path: string
+    content: string
+  }): Promise<RemoteProjectFileWriteResult> {
+    const response = await fetch(SSH_API.projectsFileContent, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+    const body = await readJson<{ result: RemoteProjectFileWriteResult }>(response)
+    return body.result
+  }
+
+  async readRemoteProjectGit(params: {
+    alias: string
+    cwd: string
+    path?: string
+  }): Promise<RemoteProjectGitState> {
+    const response = await fetch(SSH_API.projectsGit + query({
+      alias: params.alias,
+      cwd: params.cwd,
+      path: params.path,
+    }))
+    const body = await readJson<{ git: RemoteProjectGitState }>(response)
+    return body.git
+  }
+
+  async forkRemoteSideSession(params: {
+    alias: string
+    sessionId: string
+  }): Promise<string> {
+    const response = await fetch(SSH_API.projectsSide, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+    const body = await readJson<{ sessionId: string }>(response)
+    return body.sessionId
   }
 
   async uploadRemotePromptImage(params: {

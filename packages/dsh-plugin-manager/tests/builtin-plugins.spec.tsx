@@ -1002,7 +1002,7 @@ describe('installed plugin category navigation', () => {
     })
     expect(cards().slice(2).every(card => card.getAttribute('data-bundle-enabled') === 'no')).toBe(true)
 
-    // And search by a word from the description
+    // Then enabled-first sorting holds, and searching by a word from the description narrows the list
     const search = document.querySelector<HTMLInputElement>('input[type="search"]')
     if (search === null) throw new Error('search missing')
     fireEvent.change(search, { target: { value: 'markdown tools' } })

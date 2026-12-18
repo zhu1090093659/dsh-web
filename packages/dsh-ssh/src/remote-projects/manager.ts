@@ -2063,11 +2063,10 @@ export class RemoteProjectsManager {
     return true
   }
 
-  async cancelRemoteSession(alias: string, sessionId: string): Promise<boolean> {
+  private async hostTurnResponses(alias: string, request: HostTurnRequest, label: string): Promise<HostTurnResponse[]> {
     const host = this.engine.find(alias)
     if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
     const cfg = this.configStore.getDevice(alias)
-    const request: HostTurnRequest = { op: 'cancel', sessionId }
     const result = await this.engine.execStream(alias, buildHostTurnSocketCommand({ dshHome: cfg.dshHome }), {
       stdin: JSON.stringify(request) + '\n',
       timeoutMs: 10_000,
@@ -2079,12 +2078,20 @@ export class RemoteProjectsManager {
       if (result.exitCode === 42 || stderr.includes('DSH_SSH_HOST_TURN_UNAVAILABLE:')) {
         throw new Error('remote DSH host is not running')
       }
-      throw new Error(result.error ?? (stderr || `remote cancel failed (exit ${result.exitCode})`))
+      throw new Error(result.error ?? (stderr || `remote ${label} failed (exit ${result.exitCode})`))
     }
-    const lines = result.stdout.toString('utf8').split('\n').map(line => line.trim()).filter(line => line !== '')
-    for (const line of lines) {
-      let response: HostTurnResponse
-      try { response = JSON.parse(line) as HostTurnResponse } catch { continue }
+    const responses: HostTurnResponse[] = []
+    for (const line of result.stdout.toString('utf8').split('\n')) {
+      const trimmed = line.trim()
+      if (trimmed === '') continue
+      try { responses.push(JSON.parse(trimmed) as HostTurnResponse) } catch { /* skip banner lines */ }
+    }
+    return responses
+  }
+
+  async cancelRemoteSession(alias: string, sessionId: string): Promise<boolean> {
+    const request: HostTurnRequest = { op: 'cancel', sessionId }
+    for (const response of await this.hostTurnResponses(alias, request, 'cancel')) {
       if (response.type === 'accepted-cancel') return true
       if (response.type === 'error') throw new Error(response.error)
     }
@@ -2093,31 +2100,12 @@ export class RemoteProjectsManager {
 
   /** Fork a side conversation on the remote DSH host from an existing session. */
   async forkRemoteSideSession(alias: string, sessionId: string): Promise<string> {
-    const host = this.engine.find(alias)
-    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
-    const cfg = this.configStore.getDevice(alias)
     const request: HostTurnRequest = {
       op: 'fork-side',
       requestId: `side-${randomBytes(6).toString('hex')}`,
       sessionId,
     }
-    const result = await this.engine.execStream(alias, buildHostTurnSocketCommand({ dshHome: cfg.dshHome }), {
-      stdin: JSON.stringify(request) + '\n',
-      timeoutMs: 10_000,
-      attempts: 1,
-      collectStdout: true,
-    })
-    if (!result.success) {
-      const stderr = result.stderr.trim()
-      if (result.exitCode === 42 || stderr.includes('DSH_SSH_HOST_TURN_UNAVAILABLE:')) {
-        throw new Error('remote DSH host is not running')
-      }
-      throw new Error(result.error ?? (stderr || `remote side fork failed (exit ${result.exitCode})`))
-    }
-    const lines = result.stdout.toString('utf8').split('\n').map(line => line.trim()).filter(line => line !== '')
-    for (const line of lines) {
-      let response: HostTurnResponse
-      try { response = JSON.parse(line) as HostTurnResponse } catch { continue }
+    for (const response of await this.hostTurnResponses(alias, request, 'side fork')) {
       if (response.type === 'forked') return response.sessionId
       if (response.type === 'error') throw new Error(response.error)
     }

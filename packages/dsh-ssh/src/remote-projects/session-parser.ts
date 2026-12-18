@@ -1028,6 +1028,36 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
   const all = parsed.items
   const totalItems = all.length
 
+  const buildPage = (
+    items: RemoteSessionItem[],
+    earliestSeq: number | null,
+    latestSeq: number | null,
+    hasMoreBefore: boolean,
+  ): RemoteSessionPage => ({
+    alias: options.alias,
+    sessionId: options.sessionId,
+    cwd: parsed.cwd,
+    title: parsed.title,
+    fileVersion: options.fileVersion,
+    unchanged: false,
+    items,
+    earliestSeq,
+    latestSeq,
+    hasMoreBefore,
+    totalItems,
+    running: parsed.running,
+    model: parsed.model,
+    provider: parsed.provider,
+    ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
+    ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
+    ...(parsed.agentPreset !== undefined ? { agentPreset: parsed.agentPreset } : {}),
+    ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
+    turns: parsed.turns,
+    ...(parsed.todos !== undefined ? { todos: parsed.todos } : {}),
+    ...(parsed.contextWindow !== undefined ? { contextWindow: parsed.contextWindow } : {}),
+    transport: options.transport,
+  })
+
   if (options.afterSeq !== undefined) {
     const afterSeq = options.afterSeq
     const delta = all.filter(item => (item.updatedSeq ?? item.seq) > afterSeq)
@@ -1036,30 +1066,7 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
     for (const item of clipped) {
       latestSeq = Math.max(latestSeq, item.updatedSeq ?? item.seq)
     }
-    return {
-      alias: options.alias,
-      sessionId: options.sessionId,
-      cwd: parsed.cwd,
-      title: parsed.title,
-      fileVersion: options.fileVersion,
-      unchanged: false,
-      items: clipped,
-      earliestSeq: clipped.length > 0 ? clipped[0]!.seq : null,
-      latestSeq,
-      hasMoreBefore: false,
-      totalItems,
-      running: parsed.running,
-      model: parsed.model,
-      provider: parsed.provider,
-      ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
-      ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
-      ...(parsed.agentPreset !== undefined ? { agentPreset: parsed.agentPreset } : {}),
-      ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
-      turns: parsed.turns,
-      ...(parsed.todos !== undefined ? { todos: parsed.todos } : {}),
-      ...(parsed.contextWindow !== undefined ? { contextWindow: parsed.contextWindow } : {}),
-      transport: options.transport,
-    }
+    return buildPage(clipped, clipped.length > 0 ? clipped[0]!.seq : null, latestSeq, false)
   }
 
   let endExclusive = totalItems
@@ -1083,30 +1090,7 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
         ? (windowLatestSeq !== null ? Math.max(parsed.latestEventSeq, windowLatestSeq) : parsed.latestEventSeq)
         : windowLatestSeq)
 
-  return {
-    alias: options.alias,
-    sessionId: options.sessionId,
-    cwd: parsed.cwd,
-    title: parsed.title,
-    fileVersion: options.fileVersion,
-    unchanged: false,
-    items: windowItems,
-    earliestSeq: windowItems.length > 0 ? windowItems[0]!.seq : null,
-    latestSeq,
-    hasMoreBefore: start > 0,
-    totalItems,
-    running: parsed.running,
-    model: parsed.model,
-    provider: parsed.provider,
-    ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
-    ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
-    ...(parsed.agentPreset !== undefined ? { agentPreset: parsed.agentPreset } : {}),
-    ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
-    turns: parsed.turns,
-    ...(parsed.todos !== undefined ? { todos: parsed.todos } : {}),
-    ...(parsed.contextWindow !== undefined ? { contextWindow: parsed.contextWindow } : {}),
-    transport: options.transport,
-  }
+  return buildPage(windowItems, windowItems.length > 0 ? windowItems[0]!.seq : null, latestSeq, start > 0)
 }
 
 export function parseHeadlessEventLine(rawLine: string): DecodedHeadlessLine | undefined {

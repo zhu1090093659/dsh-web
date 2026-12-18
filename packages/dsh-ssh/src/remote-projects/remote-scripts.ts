@@ -29,6 +29,31 @@ import { buildImagePresetOverlaySource, buildPresetOverlayShellScript } from './
 const PRESET_OVERLAY_SHELL_SCRIPT = buildPresetOverlayShellScript()
 
 export const ENVELOPE_PREFIX = 'DSH_SSH_RP_V1:'
+const SCRIPT_EMIT = String.raw`function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
+  }
+}`
+const SCRIPT_EMIT_RAW = String.raw`function emit(obj) {
+  process.stdout.write('DSH_SSH_RP_V1:raw:' + JSON.stringify(obj) + '\n');
+}`
+const SCRIPT_EXPAND_HOME = String.raw`function expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}`
+const SCRIPT_IS_INSIDE = String.raw`function isInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}`
+const SCRIPT_PRELUDE_EMIT_HOME = SCRIPT_EMIT + '\n\n' + SCRIPT_EXPAND_HOME
+const SCRIPT_PRELUDE_EMIT_HOME_INSIDE = SCRIPT_PRELUDE_EMIT_HOME + '\n\n' + SCRIPT_IS_INSIDE
+const SCRIPT_PRELUDE_RAW_EMIT_HOME = SCRIPT_EMIT_RAW + '\n\n' + SCRIPT_EXPAND_HOME
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -195,22 +220,7 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 const net = require('node:net');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
+${SCRIPT_PRELUDE_EMIT_HOME}
 
 function findDshBin(customBin) {
   if (customBin) {
@@ -1035,22 +1045,7 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
+${SCRIPT_PRELUDE_EMIT_HOME}
 
 function parseFrontmatter(text) {
   const lines = text.split('\n');
@@ -1245,27 +1240,7 @@ const os = require('node:os');
 const zlib = require('node:zlib');
 const cp = require('node:child_process');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
-
-function isInside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
+${SCRIPT_PRELUDE_EMIT_HOME_INSIDE}
 
 function locateSessionFile(sessionsRoot, sessionId, hintPath) {
   let rootReal;
@@ -2314,22 +2289,7 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
+${SCRIPT_PRELUDE_EMIT_HOME}
 
 const IGNORE_DIRS = new Set(['.git', 'node_modules', '.pnpm-store', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', '.cache', '.turbo', 'coverage']);
 
@@ -2410,27 +2370,7 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
-
-function isInside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
+${SCRIPT_PRELUDE_EMIT_HOME_INSIDE}
 
 try {
   const input = __INPUT__;
@@ -2499,27 +2439,7 @@ const os = require('node:os');
 const cp = require('node:child_process');
 const zlib = require('node:zlib');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
-
-function isInside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
+${SCRIPT_PRELUDE_EMIT_HOME_INSIDE}
 
 function git(args, cwd, maxBuffer) {
   try {
@@ -2620,16 +2540,7 @@ const os = require('node:os');
 const zlib = require('node:zlib');
 const cp = require('node:child_process');
 
-function emit(obj) {
-  process.stdout.write('DSH_SSH_RP_V1:raw:' + JSON.stringify(obj) + '\n');
-}
-
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
+${SCRIPT_PRELUDE_RAW_EMIT_HOME}
 
 function detectRasterMime(buf) {
   if (!buf || buf.length < 12) return null;
@@ -2647,10 +2558,7 @@ function detectRasterMime(buf) {
   return null;
 }
 
-function isInside(parent, child) {
-  const rel = path.relative(parent, child);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
+${SCRIPT_IS_INSIDE}
 
 function tryDecompressZstd(rawBuf) {
   if (typeof zlib.zstdDecompressSync === 'function') {
@@ -3035,12 +2943,7 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const PLUGIN_SOURCE = __PLUGIN_SOURCE__;
 __PRESET_OVERLAY__
-function expandHome(p) {
-  if (!p) return p;
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
-  return p;
-}
+${SCRIPT_EXPAND_HOME}
 function run(payload) {
   const cfg = payload && payload.config ? payload.config : {};
   const cwd = expandHome(cfg.cwd || '');
@@ -3237,15 +3140,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
-function emit(obj) {
-  const json = JSON.stringify(obj);
-  if (json.length >= 1536) {
-    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
-    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
-  } else {
-    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
-  }
-}
+${SCRIPT_EMIT}
 
 function parseHead(raw) {
   const text = String(raw).trim();

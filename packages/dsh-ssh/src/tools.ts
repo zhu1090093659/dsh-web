@@ -83,6 +83,21 @@ function renderCluster(results: ClusterResult[]): string {
 }
 
 
+const TUNNEL_OUTPUT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string', required: true },
+    alias: { type: 'string', required: true },
+    localPort: { type: 'integer', required: true },
+    remoteHost: { type: 'string', required: true },
+    remotePort: { type: 'integer', required: true },
+    state: { type: 'string', enum: ['forwarding', 'connecting', 'failed'], required: true },
+    error: { type: 'string' },
+    startedAt: { type: 'integer', required: true },
+  },
+} as const
+
 function renderTunnel(tunnel: TunnelInfo): string {
   return `${tunnel.id} ${tunnel.alias} 127.0.0.1:${tunnel.localPort} -> ${tunnel.remoteHost}:${tunnel.remotePort} [${tunnel.state}]`
 }
@@ -274,37 +289,8 @@ export function sshTunnelTool(engine: SshEngine) {
         additionalProperties: false,
         properties: {
           ok: { type: 'boolean', required: true },
-          tunnel: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              id: { type: 'string', required: true },
-              alias: { type: 'string', required: true },
-              localPort: { type: 'integer', required: true },
-              remoteHost: { type: 'string', required: true },
-              remotePort: { type: 'integer', required: true },
-              state: { type: 'string', enum: ['forwarding', 'connecting', 'failed'], required: true },
-              error: { type: 'string' },
-              startedAt: { type: 'integer', required: true },
-            },
-          },
-          tunnels: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                id: { type: 'string', required: true },
-                alias: { type: 'string', required: true },
-                localPort: { type: 'integer', required: true },
-                remoteHost: { type: 'string', required: true },
-                remotePort: { type: 'integer', required: true },
-                state: { type: 'string', enum: ['forwarding', 'connecting', 'failed'], required: true },
-                error: { type: 'string' },
-                startedAt: { type: 'integer', required: true },
-              },
-            },
-          },
+          tunnel: TUNNEL_OUTPUT_SCHEMA,
+          tunnels: { type: 'array', items: TUNNEL_OUTPUT_SCHEMA },
           stopped: { type: 'integer' },
           error: { type: 'string' },
         },

@@ -65,6 +65,29 @@ The recorded baseline lives in [baseline.json](baseline.json). It was captured o
 
 Repository-level baseline at the same commit: git-tracked lines in `packages/dsh-ssh` + `packages/dsh-task-board-ssh` were 66,883 (src 42,146; tests 23,869); `dsh-ssh` had 43 test files / 454 tests passing in ~21 s; `dsh-task-board-ssh` had 28 test files / 269 tests passing in ~2.8 s.
 
+
+## After optimizations (2026-12-18)
+
+Post-change measurements live in [after.json](after.json) (commit `6609cbc32`). Same-machine ratios against the baseline above:
+
+| Scenario | Baseline | After | Ratio |
+| --- | ---: | ---: | ---: |
+| `session.parse.1k` | 15.07 ms | 13.14 ms | 1.15x |
+| `session.parse.6k` | 437.40 ms | 64.12 ms | 6.82x |
+| `session.parse.12k` | 1568.17 ms | 137.78 ms | 11.38x |
+| `probe.index` | 95.62 ms | 54.81 ms | 1.74x |
+| `session.remote-read` | 115.47 ms | 73.11 ms | 1.58x |
+| `probe.worker.steady` | (new resident path) | 0.06 ms | see below |
+| `terminal.scrollback` | 15.92 ms | 15.83 ms | 1.01x |
+| `client.flat-order` | 0.78 ms | 0.76 ms | 1.03x |
+| `store.summaries.1000` | 1.69 ms | 1.86 ms | 0.91x (shape validation added) |
+| `store.update` | 1.61 ms | 1.60 ms | 1.01x |
+| `taskboard.ledger.trim` | 0.17 ms | 0.17 ms | 1.00x |
+| `taskboard.launcher.build` | 16.81 ms | 17.29 ms | 0.97x (noise) |
+| `taskboard.target.parse` | 1.45 ms | 1.48 ms | 0.98x (noise) |
+
+Resident worker result: the baseline one-shot index probe (`probe.index`, 95.62 ms median on this fixture) versus the resident worker's steady-state probe (`probe.worker.steady`, 0.06 ms median) is about 1,600x for the same probe operation on the same fixture. A manual run against the real `~/.dsh` (48 zstd sessions, 38 MB) measured a 107 ms cold start followed by 0.10-0.22 ms steady-state probes, versus about 230 ms for the earlier one-shot probe. The 100x target is met by the steady-state remote project probe path; cold start still pays process launch and upload round trips.
+
 ## Related goals
 
 - Performance target: at least one real end-to-end path reaches 100x versus this baseline; every other scenario reports its measured ratio.

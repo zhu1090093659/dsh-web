@@ -12,6 +12,11 @@ import type { SshApi } from '../api.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import { AddRemoteProjectDialogHost, SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
 import { SessionMetaCache } from './session-meta.ts'
+import {
+  resolveSidebarFlatOrderSources,
+  SidebarFlatOrderApplier,
+  type SidebarFlatOrderSources,
+} from './sidebar-flat-order.ts'
 import { RemoteSidebarViewStore } from './workspace-view-state.ts'
 
 export const SIDEBAR_REMOTE_PROJECTS_HOST_ATTR = 'data-dsh-ssh-remote-projects-host'
@@ -57,6 +62,7 @@ export function mountSidebarRemoteProjects(
   controller: RemoteProjectsController,
   api: SshApi,
   metaCache?: SessionMetaCache,
+  ctx?: unknown,
 ): () => void {
   if (typeof document === 'undefined' || document.body === null) {
     return () => {}
@@ -67,6 +73,7 @@ export function mountSidebarRemoteProjects(
   const cache = metaCache ?? new SessionMetaCache(api)
   const ownsCache = metaCache === undefined
   const viewStore = new RemoteSidebarViewStore()
+  const flatOrder = new SidebarFlatOrderApplier()
   let dialogContainer: HTMLDivElement | null = document.createElement('div')
   dialogContainer.setAttribute('data-dsh-ssh-dialog-host', '')
   dialogContainer.setAttribute('data-dsh-plugin', 'ssh')
@@ -78,6 +85,30 @@ export function mountSidebarRemoteProjects(
   let scheduled = false
   let seatedTree: HTMLElement | null = null
   let hiddenLocalRows = new Set<HTMLElement>()
+  let sessionsSubscribed = false
+  let workspacesSubscribed = false
+  const localUnsubscribes: Array<() => void> = []
+
+  const subscribeLocalSources = (sources: SidebarFlatOrderSources): void => {
+    if (!sessionsSubscribed && typeof sources.sessions?.list?.subscribe === 'function') {
+      try {
+        const unsubscribe = sources.sessions.list.subscribe(scheduleCheck)
+        if (typeof unsubscribe === 'function') localUnsubscribes.push(unsubscribe)
+        sessionsSubscribed = true
+      } catch {
+        // Local sessions unavailable yet; retry on the next scheduled check.
+      }
+    }
+    if (!workspacesSubscribed && typeof sources.workspaces?.list?.subscribe === 'function') {
+      try {
+        const unsubscribe = sources.workspaces.list.subscribe(scheduleCheck)
+        if (typeof unsubscribe === 'function') localUnsubscribes.push(unsubscribe)
+        workspacesSubscribed = true
+      } catch {
+        // Workspace state unavailable yet; retry on the next scheduled check.
+      }
+    }
+  }
 
   const restoreHiddenLocalRows = (): void => {
     for (const row of hiddenLocalRows) {
@@ -127,6 +158,7 @@ export function mountSidebarRemoteProjects(
     if (scrollport === null) {
       restoreHiddenLocalRows()
       restoreHiddenLocalRegions()
+      flatOrder.clear()
       if (container !== null && container.parentElement !== null) {
         container.parentElement.removeChild(container)
       }
@@ -138,6 +170,7 @@ export function mountSidebarRemoteProjects(
     if (tree === null && listArea !== null) {
       restoreHiddenLocalRows()
       restoreHiddenLocalRegions()
+      flatOrder.clear()
       if (container !== null && container.parentElement !== null) {
         container.parentElement.removeChild(container)
       }
@@ -146,6 +179,7 @@ export function mountSidebarRemoteProjects(
     if (seatedTree !== tree) {
       restoreHiddenLocalRows()
       restoreHiddenLocalRegions()
+      flatOrder.clear()
       seatedTree = tree
     }
     if (container === null) {
@@ -161,6 +195,20 @@ export function mountSidebarRemoteProjects(
       target.appendChild(container)
     }
     applyFilterLayout(tree, scrollport)
+    const sources = resolveSidebarFlatOrderSources(ctx)
+    subscribeLocalSources(sources)
+    if (tree === null) {
+      flatOrder.clear()
+    } else {
+      const view = viewStore.getSnapshot()
+      const selected = controller.getSnapshot().selectedDevice
+      flatOrder.apply(
+        tree,
+        container,
+        view.groupBy === 'flat' && view.orderBy === 'updated' && selected === 'all',
+        sources,
+      )
+    }
   }
 
   const scheduleCheck = (): void => {
@@ -190,6 +238,10 @@ export function mountSidebarRemoteProjects(
     disposed = true
     unsubscribeController()
     observer?.disconnect()
+    for (const unsubscribe of localUnsubscribes.splice(0)) {
+      try { unsubscribe() } catch { /* ignore local listener teardown races */ }
+    }
+    flatOrder.clear()
     restoreHiddenLocalRows()
     restoreHiddenLocalRegions()
     if (root !== null) {

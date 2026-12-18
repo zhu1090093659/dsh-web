@@ -83,7 +83,7 @@ export function registerRemoteProjectsSurfaces(
 
   const metaCache = new SessionMetaCache(api)
   disposers.push(() => { metaCache.dispose() })
-  disposers.push(mountSidebarRemoteProjects(controller, api, metaCache))
+  disposers.push(mountSidebarRemoteProjects(controller, api, metaCache, ctx))
   disposers.push(mountLocalSessionMeta(ctx, metaCache))
 
   return () => {

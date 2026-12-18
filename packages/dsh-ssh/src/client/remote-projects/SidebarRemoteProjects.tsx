@@ -376,6 +376,9 @@ function RemoteSessionRow({
       title={displayTitle}
       data-ssh-remote-session={`${dev.alias}:${session.id}`}
       data-archived={session.archived ? '' : undefined}
+      data-ssh-session-updated-at={String(session.updatedAt)}
+      data-ssh-session-blank={session.blank ? '' : undefined}
+      data-ssh-session-pinned={session.pinned ? '' : undefined}
       onClick={onOpen}
       onKeyDown={handleKeyDown}
     >

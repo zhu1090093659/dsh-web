@@ -15,6 +15,7 @@ import { mountSidebarRemoteProjects, SIDEBAR_REMOTE_PROJECTS_HOST_ATTR } from '.
 import { RemoteProjectsController, type RemoteProjectsApi } from '../src/client/remote-projects/controller.ts'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
 import { SessionMetaCache } from '../src/client/remote-projects/session-meta.ts'
+import { SIDEBAR_FLAT_ORDER_ATTR } from '../src/client/remote-projects/sidebar-flat-order.ts'
 import { RemoteSidebarViewStore, SIDEBAR_VIEW_STORAGE_KEY } from '../src/client/remote-projects/workspace-view-state.ts'
 import { mountLocalSessionMeta } from '../src/client/remote-projects/sidebar-session-meta.ts'
 
@@ -296,6 +297,79 @@ function buildOfficialSidebarDom(): { scrollport: HTMLDivElement; tree: HTMLDivE
   return { scrollport, tree, localGroup }
 }
 
+function buildOfficialFlatSidebarDom(localSessions: Array<{ id: string; updatedAt: number }>): {
+  scrollport: HTMLDivElement
+  tree: HTMLDivElement
+  rows: Map<string, HTMLDivElement>
+} {
+  const scrollport = document.createElement('div')
+  scrollport.setAttribute('data-sidebar-scrollport', '')
+  const region = document.createElement('div')
+  region.className = 'mock_regionArea'
+  const listArea = document.createElement('div')
+  listArea.setAttribute('data-sidebar-list-area', '')
+  const treeBody = document.createElement('div')
+  treeBody.className = 'bhn1Oq_treeBody bhn1Oq_wide'
+  const tree = document.createElement('div')
+  tree.className = 'bhn1Oq_list bhn1Oq_flatList'
+  tree.setAttribute('role', 'tree')
+  const rows = new Map<string, HTMLDivElement>()
+  for (const session of localSessions) {
+    const row = document.createElement('div')
+    row.className = 'bhn1Oq_sessionRow'
+    row.setAttribute('data-row-key', `session:${session.id}`)
+    row.setAttribute('aria-selected', 'false')
+    row.textContent = session.id
+    rows.set(session.id, row)
+    tree.appendChild(row)
+  }
+  treeBody.appendChild(tree)
+  listArea.appendChild(treeBody)
+  region.appendChild(listArea)
+  scrollport.appendChild(region)
+  document.body.appendChild(scrollport)
+  return { scrollport, tree, rows }
+}
+
+function makeLocalFlatOrderSources(
+  localSessions: Array<{ id: string; updatedAt: number; blank?: boolean }>,
+  pinnedIds: string[] = [],
+  archivedIds: string[] = [],
+) {
+  const sessionListeners = new Set<() => void>()
+  let byId: Record<string, { updatedAt: number; blank: boolean }> = Object.fromEntries(
+    localSessions.map(session => [session.id, { updatedAt: session.updatedAt, blank: session.blank === true }]),
+  )
+  const workspaceListeners = new Set<() => void>()
+  const pinnedSessionIds = [...pinnedIds]
+  const archivedSessionIds = [...archivedIds]
+  const sessions = {
+    list: {
+      getSnapshot: () => ({ ids: Object.keys(byId), byId }),
+      subscribe: (listener: () => void) => {
+        sessionListeners.add(listener)
+        return () => { sessionListeners.delete(listener) }
+      },
+    },
+  }
+  const workspaces = {
+    list: {
+      getSnapshot: () => ({ archivedSessionIds, pinnedSessionIds }),
+      subscribe: (listener: () => void) => {
+        workspaceListeners.add(listener)
+        return () => { workspaceListeners.delete(listener) }
+      },
+    },
+  }
+  return {
+    ctx: { get: (name: string) => name === 'sessions' ? sessions : name === 'workspaces' ? workspaces : undefined },
+    updateSession(id: string, updatedAt: number): void {
+      byId = { ...byId, [id]: { ...byId[id]!, updatedAt } }
+      for (const listener of [...sessionListeners]) listener()
+    },
+  }
+}
+
 function makeSession(id: string, updatedAt: number, archived = false, pinned = false): RemoteSessionSummary {
   return {
     id,
@@ -418,6 +492,72 @@ describe('remote sidebar view modes', () => {
     const ids = [...(app?.querySelectorAll('[data-ssh-remote-session]') ?? [])].map(el => el.getAttribute('data-ssh-remote-session'))
     expect(ids).toEqual(['macbook:sess-new', 'macbook:sess-archived', 'macbook:sess-old'])
     expect(tree.querySelector('[data-ssh-remote-session="macbook:other-live"]')?.textContent).toContain('Session other-live')
+  })
+
+  it('operator sorting all devices by recent update sees local and remote flat rows interleaved globally', async () => {
+    // Given flat + recent view where local rows are older than remote rows and one remote row is pinned
+    vi.useFakeTimers()
+    const now = Date.now()
+    const localRecent = { id: 'local-recent', updatedAt: now - 3 * 86_400_000 }
+    const localOlder = { id: 'local-older', updatedAt: now - 4 * 86_400_000 }
+    const remotePinned = makeSession('remote-pinned', now - 10 * 86_400_000, false, true)
+    const remoteNew = makeSession('remote-new', now - 60_000)
+    const remoteMid = makeSession('remote-mid', now - 25 * 60_000)
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'updated', archivedFilter: 'default' }))
+    const { api } = makeApi([], [{
+      id: 'ws-mac-1', alias: 'macbook', path: '/Users/zcl/code/app', title: 'mac-app', manual: false,
+      sessions: [remoteMid, remoteNew, remotePinned],
+    }])
+    const metaApi = withSessionMeta(api)
+    const { tree, rows: localRows } = buildOfficialFlatSidebarDom([localRecent, localOlder])
+    const localSources = makeLocalFlatOrderSources([localRecent, localOlder])
+    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    const cache = new SessionMetaCache(metaApi)
+    disposers.push(() => { cache.dispose() })
+    let unmount!: () => void
+    await act(async () => {
+      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache, localSources.ctx)
+      await ctrl.ensureLoaded()
+    })
+    disposers.push(unmount)
+    await vi.advanceTimersByTimeAsync(80)
+
+    // When the combined rows render under the flat recent view
+    const remoteRow = (key: string) => tree.querySelector<HTMLElement>(`[data-ssh-remote-session="${key}"]`)!
+    const orderOf = (element: HTMLElement) => Number(element.style.order)
+    expect(tree.getAttribute(SIDEBAR_FLAT_ORDER_ATTR)).toBe('updated')
+    expect(tree.style.display).toBe('flex')
+    expect(orderOf(remoteRow('macbook:remote-pinned'))).toBe(1)
+    expect(orderOf(remoteRow('macbook:remote-new'))).toBe(2)
+    expect(orderOf(remoteRow('macbook:remote-mid'))).toBe(3)
+    expect(orderOf(localRows.get('local-recent')!)).toBe(4)
+    expect(orderOf(localRows.get('local-older')!)).toBe(5)
+
+    // When a local session becomes the newest updated session
+    await act(async () => {
+      localSources.updateSession('local-older', now)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    // Then its order moves above the previously newer remote rows while the pinned row stays first
+    expect(orderOf(remoteRow('macbook:remote-pinned'))).toBe(1)
+    expect(orderOf(localRows.get('local-older')!)).toBe(2)
+    expect(orderOf(remoteRow('macbook:remote-new'))).toBe(3)
+
+    // When the operator switches the flat list back to manual ordering
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'manual', archivedFilter: 'default' }))
+    await act(async () => {
+      document.body.appendChild(document.createElement('div'))
+      await vi.advanceTimersByTimeAsync(10)
+      await Promise.resolve()
+    })
+    // Then the unified flex ordering and inline offsets are removed
+    expect(tree.getAttribute(SIDEBAR_FLAT_ORDER_ATTR)).toBeNull()
+    expect(tree.style.display).toBe('')
+    expect(remoteRow('macbook:remote-new').style.order).toBe('')
+    expect(localRows.get('local-recent')!.style.order).toBe('')
+    expect(localRows.get('local-recent')!.style.marginTop).toBe('')
   })
 })
 

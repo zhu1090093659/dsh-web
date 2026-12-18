@@ -4,7 +4,7 @@
  * components are replaced with contract fakes.
  *
  * test-standards-allow: no-ad-hoc-mock - only the SDK primitive components are
- * replaced; the seat, its presence state and its read/copy flow are the real code.
+ * replaced; the settings card, its presence state and its read/copy flow are the real code.
  */
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +19,8 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
     disabled: props['disabled'],
     onClick: props['onClick'],
     'aria-label': props['aria-label'],
+    'aria-expanded': props['aria-expanded'],
+    'aria-controls': props['aria-controls'],
     'data-dsh-part': props['data-dsh-part'],
   }, props['icon'], props['children'])
   const Modal = (props: Record<string, unknown>) => {
@@ -51,7 +53,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
   }
 })
 
-import { PairEntry } from '../src/client/PairEntry.tsx'
+import { RemoteConnectionExtension } from '../src/client/RemoteConnectionExtension.tsx'
 import type { PairTokenOutcome } from '../src/client/pair-token.ts'
 import { zh, type RemoteBridgeKey } from '../src/client/locales.ts'
 
@@ -89,7 +91,7 @@ function makeCopier() {
 }
 
 async function open(readPairToken: () => Promise<PairTokenOutcome>, copy: (text: string) => Promise<boolean>) {
-  const seat = render(<PairEntry wide read={readPairToken} copy={copy} t={t} />)
+  const seat = render(<RemoteConnectionExtension read={readPairToken} copy={copy} t={t} />)
   await act(async () => fireEvent.click(screen.getByRole('button', { name: zh['entry.label'] })))
   return { seat, trigger: screen.getByRole('button', { name: zh['entry.label'] }) }
 }
@@ -103,9 +105,9 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('protocol v1 pairing seat', () => {
+describe('protocol v1 pairing from the Remote Connection settings card', () => {
   it('operator opens the seat and the one code lands in the symbol', async () => {
-    // Given a footer seat whose reader answers one code
+    // Given a Remote Connection settings card whose reader answers one code
     const reader = makeReader(['token-one'])
     const { trigger } = await open(reader.read, makeCopier().copy)
     // When the panel has settled

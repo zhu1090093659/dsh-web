@@ -13,6 +13,7 @@ import type { SshApi } from '../api.ts'
 import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './controller.ts'
 import { HeroDeviceOption, SidebarDeviceAction } from './DeviceSelector.tsx'
 import { HeroRemoteWorkspacePicker } from './HeroRemoteWorkspacePicker.tsx'
+import { mountHeroRemoteSubmit } from './hero-submit.ts'
 import { RemoteSessionView } from './RemoteSessionView.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
 import { mountLocalSessionMeta } from './sidebar-session-meta.ts'
@@ -117,6 +118,7 @@ export function registerRemoteProjectsSurfaces(
 
   const metaCache = new SessionMetaCache(api)
   disposers.push(() => { metaCache.dispose() })
+  disposers.push(mountHeroRemoteSubmit(controller))
   disposers.push(mountSidebarRemoteProjects(controller, api, metaCache, ctx))
   disposers.push(mountLocalSessionMeta(ctx, metaCache))
 

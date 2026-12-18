@@ -15,6 +15,11 @@ import css from './remote-projects.module.css'
 
 const ADD_PROJECT = '::add-remote-project'
 const VISIBLE_PROJECT_ROWS = 6
+let activeHeroWorkspaceAnchor: HTMLElement | null = null
+
+export function openHeroWorkspaceMenu(): void {
+  activeHeroWorkspaceAnchor?.click()
+}
 
 export interface HeroRemoteWorkspacePickerProps {
   controller: RemoteProjectsController
@@ -46,6 +51,7 @@ function useHeroChipLabel(anchorRef: RefObject<HTMLElement | null> | undefined, 
   useEffect(() => {
     const button = anchorRef?.current
     if (button === null || button === undefined) return
+    activeHeroWorkspaceAnchor = button
     const labelSlot = (): HTMLElement | null => button.querySelector<HTMLElement>('span')
     const original = labelSlot()?.textContent ?? ''
     const apply = (): void => {
@@ -59,6 +65,7 @@ function useHeroChipLabel(anchorRef: RefObject<HTMLElement | null> | undefined, 
       observer?.disconnect()
       const span = labelSlot()
       if (span !== null) span.textContent = original
+      if (activeHeroWorkspaceAnchor === button) activeHeroWorkspaceAnchor = null
     }
   }, [anchorRef, label])
 }

@@ -24,6 +24,7 @@ import {
 } from '../src/client/remote-projects/controller.ts'
 import { HeroDeviceOption, SidebarDeviceAction } from '../src/client/remote-projects/DeviceSelector.tsx'
 import { HeroRemoteWorkspacePicker } from '../src/client/remote-projects/HeroRemoteWorkspacePicker.tsx'
+import { mountHeroRemoteSubmit } from '../src/client/remote-projects/hero-submit.ts'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
 import {
   HERO_DEVICE_SLOT_ID,
@@ -475,6 +476,76 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(scrollport.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)).toBeNull()
   })
 
+  it('operator submitting the hero composer with a remote workspace selected sends to that remote project instead of a local session', async () => {
+    // Given a controller whose hero targets macbook and its mac-app project
+    const api = new FakeRemoteProjectsApi()
+    const selectedPanels: Array<string | null> = []
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: (id) => { selectedPanels.push(id) },
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    act(() => {
+      ctrl.selectHeroDevice('macbook')
+      ctrl.selectHeroWorkspace({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+    })
+    expect(ctrl.getSnapshot().activeSession).toBeNull()
+
+    // And the official hero composer DOM with a draft
+    const content = document.createElement('div')
+    content.setAttribute('data-conversation-content', '')
+    content.setAttribute('data-content-phase', 'hero')
+    const card = document.createElement('div')
+    card.setAttribute('data-composer-card', '')
+    const input = document.createElement('div')
+    input.setAttribute('data-composer-input', '')
+    input.setAttribute('contenteditable', 'true')
+    input.textContent = 'ship it'
+    let lexicalCleared = false
+    ;(input as HTMLElement & { __lexicalEditor?: unknown }).__lexicalEditor = {
+      update(fn: () => void, options?: { discrete?: boolean }) {
+        expect(options?.discrete).toBe(true)
+        fn()
+      },
+      _pendingEditorState: {
+        _nodes: new Map([['root', { clear: () => { lexicalCleared = true; input.textContent = '' } }]]),
+      },
+    }
+    const send = document.createElement('button')
+    send.className = 'uV2eYG_primary'
+    send.textContent = '发送'
+    card.append(input, send)
+    content.append(card)
+    document.body.append(content)
+    const unmount = mountHeroRemoteSubmit(ctrl)
+
+    // When pressing Enter in the hero composer
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await Promise.resolve()
+    })
+
+    // Then a remote draft session starts for macbook and carries the prompt while the local editor clears
+    expect(ctrl.getSnapshot().activeSession?.alias).toBe('macbook')
+    expect(ctrl.getSnapshot().activeSession?.projectPath).toBe('/Users/zcl/code/app')
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn?.prompt).toBe('ship it')
+    expect(selectedPanels).toContain(SSH_REMOTE_SESSION_PANEL_ID)
+    expect(lexicalCleared).toBe(true)
+    expect(input.textContent).toBe('')
+
+    // When the operator types another prompt and clicks the primary send button
+    input.textContent = 'second prompt'
+    await act(async () => { send.click(); await Promise.resolve() })
+
+    // Then the remote session receives that prompt too and the local composer clears again
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn?.prompt).toBe('second prompt')
+    expect(input.textContent).toBe('')
+
+    unmount()
+    content.remove()
+  })
+
   it('operator selecting a remote hero device sees that device projects in the workspace picker and can open or add one', async () => {
     // Given a controller whose hero execution device is macbook and an official workspace chip anchor
     const api = new FakeRemoteProjectsApi()
@@ -512,11 +583,14 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
       .find(button => button.textContent?.includes('mac-app'))!
     await act(async () => { projectButton.click() })
 
-    // Then a fresh remote draft session opens for that project and the chip remembers its title
+    // Then the chosen project stays pending on the home hero and the chip remembers its title
     expect(closed).toHaveBeenCalled()
-    expect(ctrl.getSnapshot().activeSession?.alias).toBe('macbook')
-    expect(ctrl.getSnapshot().activeSession?.projectPath).toBe('/Users/zcl/code/app')
-    expect(ctrl.getSnapshot().activeSession?.sessionId).toBeNull()
+    expect(ctrl.getSnapshot().activeSession).toBeNull()
+    expect(ctrl.getSnapshot().heroWorkspace).toEqual({
+      alias: 'macbook',
+      path: '/Users/zcl/code/app',
+      title: 'mac-app',
+    })
     expect(anchor.textContent).toContain('mac-app')
 
     // When the operator opens the picker again and chooses add remote project

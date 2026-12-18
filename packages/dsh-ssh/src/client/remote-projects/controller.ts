@@ -520,7 +520,17 @@ export class RemoteProjectsController {
 
   selectHeroWorkspace(target: { alias: string; projectPath: string; projectTitle: string }): void {
     this.heroWorkspace = { alias: target.alias, path: target.projectPath, title: target.projectTitle }
-    this.startNewRemoteSession(target)
+    this.commit()
+  }
+
+  sendHeroRemotePrompt(prompt: string, images: readonly Omit<RemoteDraftImage, 'id'>[] = []): void {
+    const target = this.heroWorkspace
+    if (target === null || target.alias !== this.heroDevice) return
+    if (prompt.trim() === '' && images.length === 0) return
+    this.startNewRemoteSession({ alias: target.alias, projectPath: target.path, projectTitle: target.title })
+    if (images.length > 0) this.appendDraftImages(images)
+    this.setDraftPrompt(prompt)
+    this.sendPrompt()
   }
 
   async toggleDeviceEnabled(alias: string, enabled: boolean): Promise<void> {

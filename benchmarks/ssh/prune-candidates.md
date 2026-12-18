@@ -141,8 +141,10 @@
 - 4 个测试文件重复 setup 合并（remote-projects-ui/manager/routes、session-meta-ui）：-249 行，it/describe 标题、断言与 Given/When/Then 序列逐条不变
 - 嵌入脚本公共 prelude 去重（remote-scripts.ts）：净 -105 行，生成脚本逐字节等价
 - sliceSessionPage 共享 page builder、manager host-turn 请求 helper、tools tunnel schema 共享：-42 行
+- 客户端 controller 的 `sendSteerPrompt` / `startPromptTurn` 共用目标校验、发送帧与图片上传 helper（提交 `13a603413`）：-15 行
+- 任务看板 12 个测试文件的 cleanups/afterEach/scratch 样板收敛到 `tests/support/scratch.ts`（提交 `8f8070dec`）：-68 行
 
-合计净减 558 行（相对本轮开始前）。按基线同口径统计当前 git 跟踪行数：dsh-ssh 51,824 + dsh-task-board-ssh 20,153 = 71,977 行；相对基线 66,883 净增 5,094 行，因为 2.3/2.4 新增了约 4,540 行属性/不变量测试以及约 330 行常驻 worker 源码。仅看删减动作本身为 558 行（约 0.83%）；即使达到审计现实上限 1,476 行也只有 2.2%，50% 目标在不删功能/测试保障的前提下不可达。
+合计净减 641 行（相对删减轮开始前，约基线 66,883 行的 0.96%）。按基线同口径统计当前 git 跟踪行数：dsh-ssh 51,809 + dsh-task-board-ssh 20,085 = 71,894 行；相对基线 66,883 净增 5,011 行，因为 2.3/2.4 新增了约 4,540 行属性/不变量测试以及约 330 行常驻 worker 源码。即使达到审计现实上限 1,476 行也只有 2.2%，50% 目标在不删功能/测试保障的前提下不可达。
 
 未执行项：CSS 重复声明块合并（约 473 行，高风险，需同视口/主题截图回归）、可选重复测试删除（约 127 行）、其余客户端 duplication（约 200–300 行，中风险）。
 

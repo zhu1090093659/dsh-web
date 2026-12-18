@@ -11,13 +11,6 @@ export const TASK_BOARD_SETTINGS_SECTION = 'task-board.settings.section'
 export const TASK_BOARD_CARD_DECORATION = 'task-board.card.decoration'
 export const TASK_BOARD_COMPOSE_SECTION = 'task-board.compose.section'
 
-export const TASK_BOARD_EXTENSION_SEATS: readonly string[] = [
-  TASK_BOARD_DETAIL_SECTION,
-  TASK_BOARD_SETTINGS_SECTION,
-  TASK_BOARD_CARD_DECORATION,
-  TASK_BOARD_COMPOSE_SECTION,
-]
-
 export const TASK_BOARD_PAYLOAD_LIMIT_BYTES = 64 * 1024
 
 export const TASK_BOARD_MESSAGE_MAX_LENGTH = 4_000

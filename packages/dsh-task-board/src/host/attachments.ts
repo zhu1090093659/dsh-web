@@ -15,7 +15,6 @@ import {
   TASK_ATTACHMENT_MAX_BYTES,
   TASK_ATTACHMENT_TOTAL_MAX_BYTES,
   type TaskAttachment,
-  type TaskAttachmentKind,
 } from '../core/attachment.ts'
 
 export interface TaskBoardAttachmentStore {
@@ -487,5 +486,3 @@ export async function assertRouteAcceptsImages(
     throw new Error(`the model route ${provider}/${model} does not accept image input`)
   }
 }
-
-export const ATTACHMENT_KINDS: readonly TaskAttachmentKind[] = ['image', 'file']

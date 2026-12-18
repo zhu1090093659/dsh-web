@@ -185,8 +185,4 @@ export class HubClient {
 }
 
 export interface ActivityEntry {
-  id: string
-  type: string
-  text: string
-  createdAt: number
 }

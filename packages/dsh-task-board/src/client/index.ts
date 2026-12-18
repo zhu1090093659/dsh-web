@@ -2,7 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { ConfigForm, ConfigForms } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -365,15 +365,4 @@ function cardDefaultSignature(value: unknown): string {
     section.cardDefaultModel,
     section.cardDefaultReasoningEffort,
   ])
-}
-
-export function servedEntryId(forms: ConfigForms): string {
-  let served: readonly string[] | undefined
-  try {
-    served = forms.describe().getSnapshot().view?.namespaces.map(view => view.ns)
-  } catch {
-    served = undefined
-  }
-  if (served === undefined) return AGGREGATE_ENTRY_ID
-  return TASK_BOARD_ENTRY_IDS.find(id => served.includes(id)) ?? TASK_BOARD_NS
 }

@@ -2,7 +2,7 @@
  * The engine sees only the frozen workspace interface through this resolver; a
  * deployment without strategies still mounts and fails git runs diagnostically.
  */
-import type { DshSshService, ServiceLookupSeat } from '../core/contract.ts'
+import type { ServiceLookupSeat } from '../core/contract.ts'
 import type { SshWorkspaceTarget } from '../core/target.ts'
 import type { SshWorkspacePreparation, SshWorkspaceStrategy } from '../core/workspace.ts'
 
@@ -11,10 +11,6 @@ import type { SshWorkspacePreparation, SshWorkspaceStrategy } from '../core/work
  * share one kind; resolution happens once when a run is prepared.
  */
 export type SshWorkspaceStrategyResolver = (target: SshWorkspaceTarget) => SshWorkspaceStrategy | undefined
-
-export interface SshWorkspaceAssemblyInput {
-  ssh: DshSshService
-}
 
 export const WORKSPACE_REGISTRY_SERVICE = 'workspaceRegistry'
 

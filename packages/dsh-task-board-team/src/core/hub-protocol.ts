@@ -98,25 +98,10 @@ export interface HubComment {
   created_at: number
 }
 
-/** payload_json is a D1 storage form; wire payloads are objects. */
-export interface HubActivity {
-  id: string
-  issue_id: string
-  actor_type: 'member' | 'agent' | 'host' | 'system'
-  actor_id: string | null
-  activity_type: string
-  payload: Record<string, unknown>
-  created_at: number
-}
-
 export interface HubQuestionAnswer {
   selected: readonly string[]
   custom?: string
 }
-
-export type HubClientFrame =
-  | { t: 'ping'; ts: number }
-  | { t: 'resume'; since_seq: number }
 
 export type HubServerFrame =
   | { t: 'pong'; ts: number }

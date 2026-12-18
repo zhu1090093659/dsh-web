@@ -162,20 +162,6 @@
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
-.linkButton {
-  padding: 0;
-  font-size: 12px;
-  color: var(--dsw-alias-state-business-primary);
-  background: none;
-  border: none;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.linkButton:hover {
-  text-decoration: underline;
-}
-
 .primaryButton {
   padding: 6px 14px;
   font-size: 13px;
@@ -219,7 +205,6 @@
 
 .primaryButton:focus-visible,
 .ghostButton:focus-visible,
-.linkButton:focus-visible,
 .setupDisclosure:focus-visible,
 .setupUnassignedToggle:focus-visible,
 .setupRepositoryRemove:focus-visible,
@@ -231,7 +216,6 @@
 
 .primaryButton,
 .ghostButton,
-.linkButton,
 .setupDisclosure,
 .setupUnassignedToggle,
 .setupRepositoryRemove,
@@ -244,8 +228,7 @@
 .ghostButton:active:not(:disabled),
 .setupDisclosure:active:not(:disabled),
 .setupUnassignedToggle:active:not(:disabled),
-.setupRepositoryRemove:active:not(:disabled),
-.linkButton:active:not(:disabled) {
+.setupRepositoryRemove:active:not(:disabled) {
   transform: translateY(1px);
 }
 

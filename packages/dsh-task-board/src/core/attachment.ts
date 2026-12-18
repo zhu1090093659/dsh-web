@@ -161,10 +161,3 @@ export function normalizeAttachments(value: unknown): TaskAttachment[] | undefin
   }
   return repaired.length === 0 ? undefined : repaired
 }
-
-export function findAttachment(
-  attachments: readonly TaskAttachment[] | undefined,
-  attachmentId: string,
-): TaskAttachment | undefined {
-  return attachments?.find(attachment => attachment.attachmentId === attachmentId)
-}

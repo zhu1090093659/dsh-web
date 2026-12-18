@@ -47,20 +47,6 @@
   margin: 2px 0;
 }
 
-.taskItem {
-  list-style-type: none;
-  margin-left: -18px;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.taskCheckbox {
-  margin: 0;
-  cursor: default;
-  vertical-align: middle;
-}
-
 .codeBlock {
   margin: 8px 0;
   padding: 8px 10px;
@@ -94,16 +80,6 @@
 
 .link:hover {
   opacity: 0.85;
-}
-
-.imagePlaceholder {
-  display: inline-block;
-  padding: 2px 6px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary, #666);
-  background: var(--dsw-alias-bg-subtle, rgba(0, 0, 0, 0.04));
-  border: 1px dashed var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.15));
-  border-radius: 4px;
 }
 
 .blockquote {

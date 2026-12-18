@@ -60,10 +60,6 @@ export function sanitizeHandover(value: unknown): TaskHandoverInput | undefined 
   }
 }
 
-export function handoverOf(input: TaskHandoverInput, now: number): TaskHandover {
-  return { ...input, bundledAt: now }
-}
-
 export function effectivePermission(task: Pick<TaskRecord, 'permission' | 'handover'>): TaskPermission | undefined {
   return task.handover?.permission ?? task.permission
 }
@@ -71,10 +67,6 @@ export function effectivePermission(task: Pick<TaskRecord, 'permission' | 'hando
 export function exceedsSessionDefault(permission: TaskPermission | undefined, sessionDefault: TaskPermission): boolean {
   if (permission === undefined) return false
   return (PERMISSION_RANK.get(permission) ?? -1) > (PERMISSION_RANK.get(sessionDefault) ?? -1)
-}
-
-export function permissionCarriedBy(holder: TaskPermission, permission: TaskPermission | undefined): boolean {
-  return !exceedsSessionDefault(permission, holder)
 }
 
 export function requiresPermissionConfirmation(

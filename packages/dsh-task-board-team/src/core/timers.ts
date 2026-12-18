@@ -19,4 +19,3 @@ export const processTimers: HostTimerFace = {
 }
 
 /** Injectable clock so tests can pin time. */
-export type Clock = () => number

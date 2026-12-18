@@ -106,11 +106,6 @@ export function scheduleExhausted(rule: ScheduleRule): boolean {
   return budget !== undefined && rule.runCount >= budget
 }
 
-export function schedulePlannedAt(rule: ScheduleRule): number | undefined {
-  if (rule.mode === 'once') return rule.at
-  return rule.nextRunAt
-}
-
 export interface TaskFreeze extends FreezeSnapshot {
   frozenAt: number
   redacted?: boolean
@@ -261,8 +256,6 @@ export const COLUMNS: readonly { status: TaskStatus; label: string }[] = [
 ]
 
 export const MANUAL_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'running', 'done', 'failed']
-
-export const RUNNER_SETTLE_STATUSES: readonly TaskStatus[] = ['done', 'failed']
 
 export const ALL_STATUSES: readonly TaskStatus[] = [
   'backlog', 'todo', 'running', 'done', 'failed',

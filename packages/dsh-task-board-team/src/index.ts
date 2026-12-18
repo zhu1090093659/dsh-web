@@ -61,8 +61,6 @@ export interface ConfigInput {
 
 export const DEFAULT_ANNOUNCE_TO_AGENT = false
 
-export const DEFAULT_HOST_TOKEN_REF = DEFAULT_TOKEN_REF
-
 const AgentBindingSchema = z.object({
   memberId: z.string(),
   name: z.string().default(''),

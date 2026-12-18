@@ -888,6 +888,8 @@ describe('agent preset compositions', () => {
 describe('adaptive built-in page capacity', () => {
   it('user gets whole extra rows of plugins on a roomy wide grid', () => {
     // Given a five-column grid whose cards and gaps measure 98px against a desktop viewport
+    // When the page capacity is computed for each viewport height
+    // Then the page grows in whole rows instead of staying at the 20-item baseline
     expect(adaptiveBuiltinPageSize(5, 88, 10, 1080)).toBe(40)
     expect(adaptiveBuiltinPageSize(5, 88, 10, 1440)).toBe(60)
     expect(adaptiveBuiltinPageSize(5, 88, 10, 800)).toBe(25)
@@ -895,9 +897,10 @@ describe('adaptive built-in page capacity', () => {
 
   it('user keeps the familiar 20-item page when the window is compact or short', () => {
     // Given narrow columns or a short viewport that cannot beat the baseline
+    // When the page capacity is computed, including a missing layout measurement
+    // Then the page falls back to the baseline instead of an empty or oversized page
     expect(adaptiveBuiltinPageSize(3, 88, 10, 800)).toBe(20)
     expect(adaptiveBuiltinPageSize(5, 88, 10, 600)).toBe(20)
-    // And a missing layout measurement falls back to the baseline instead of an empty page
     expect(adaptiveBuiltinPageSize(0, 0, 10, 1080)).toBe(20)
   })
 })
@@ -918,6 +921,9 @@ describe('built-in plugin category navigation', () => {
   }
 
   it('user classifies official built-in entries by their functional module family', () => {
+    // Given official entries from tools, models, conversation, and runtime families
+    // When each entry is classified by its functional module family
+    // Then the category follows the module family rather than the entry name
     expect(rows.map(row => builtinCategoryOf(row))).toEqual(['tools', 'tools', 'models', 'conversation', 'runtime'])
   })
 

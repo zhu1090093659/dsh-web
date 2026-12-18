@@ -7,6 +7,7 @@
 
 import { gunzipSync } from 'node:zlib'
 import type {
+  RemoteAgentPresetOption,
   RemoteModelOption,
   RemoteModelSelection,
   RemotePinnedProject,
@@ -166,6 +167,7 @@ export interface RemoteIndexProbeOutput {
   hostTurnAvailable?: boolean
   models?: RemoteModelOption[]
   defaultModel?: RemoteModelSelection
+  agentPresets?: RemoteAgentPresetOption[]
   projects?: RemoteProjectSummary[]
   ungroupedSessions?: RemoteSessionSummary[]
   error?: string
@@ -177,6 +179,7 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
+const net = require('node:net');
 
 function emit(obj) {
   const json = JSON.stringify(obj);
@@ -249,6 +252,7 @@ function readSessionHeader(filePath) {
   return null;
 }
 
+(async function () {
 try {
   const input = __INPUT__;
   const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
@@ -326,6 +330,51 @@ try {
     hostTurnAvailable = fs.statSync(hostTurnSocketPath).isSocket();
   } catch {}
   fpParts.push('ht:' + (hostTurnAvailable ? '1' : '0'));
+  fpParts.push('pv:2');
+
+  function readHostTurnPresets(sockPath) {
+    return new Promise(function(resolve) {
+      let settled = false;
+      let data = '';
+      const conn = net.createConnection(sockPath);
+      const finish = function(value) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { conn.destroy(); } catch {}
+        resolve(value);
+      };
+      const timer = setTimeout(function() { finish([]); }, 400);
+      conn.setEncoding('utf8');
+      conn.on('connect', function() { conn.write(JSON.stringify({ op: 'list-presets' }) + '\n'); });
+      conn.on('data', function(chunk) { data += chunk; });
+      conn.on('end', function() {
+        try {
+          const line = data.split('\n').find(function(l) { return l.trim() !== ''; }) || '';
+          const parsed = JSON.parse(line);
+          if (!parsed || parsed.type !== 'presets' || !Array.isArray(parsed.presets)) { finish([]); return; }
+          const out = [];
+          for (const item of parsed.presets) {
+            if (!item || typeof item.id !== 'string' || item.id.trim() === '') continue;
+            out.push({
+              id: item.id,
+              ...(typeof item.name === 'string' && item.name !== '' ? { name: item.name } : {}),
+              ...(typeof item.description === 'string' && item.description !== '' ? { description: item.description } : {}),
+              ...(typeof item.order === 'number' && isFinite(item.order) ? { order: item.order } : {}),
+              ...(item.isDefault === true ? { isDefault: true } : {}),
+            });
+          }
+          finish(out);
+        } catch { finish([]); }
+      });
+      conn.on('error', function() { finish([]); });
+    });
+  }
+
+  const hostAgentPresets = hostTurnAvailable ? await readHostTurnPresets(hostTurnSocketPath) : [];
+  fpParts.push('ap:' + (hostAgentPresets.length > 0
+    ? crypto.createHash('sha1').update(JSON.stringify(hostAgentPresets)).digest('hex').slice(0, 12)
+    : 'none'));
 
   const fingerprint = crypto.createHash('sha1').update(fpParts.join('\n')).digest('hex').slice(0, 16);
   if (input.previousFingerprint && input.previousFingerprint === fingerprint) {
@@ -743,12 +792,14 @@ try {
     ...(dshPath ? { dshPath } : {}),
     ...(catalog.models.length > 0 ? { models: catalog.models } : {}),
     ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
+    ...(hostAgentPresets.length > 0 ? { agentPresets: hostAgentPresets } : {}),
     projects,
     ungroupedSessions: sortSessions(ungroupedSessions),
   });
 } catch (err) {
   emit({ ok: false, error: err && err.message ? err.message : String(err) });
 }
+})();
 `
 
 export function buildIndexProbeStdin(input: RemoteIndexProbeInput): string {

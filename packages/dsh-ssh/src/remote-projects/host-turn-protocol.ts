@@ -1,6 +1,6 @@
 /** NDJSON control protocol between a Mac Host and the DSH host that owns the remote session. */
 
-import type { RemotePromptImageMediaType, RemoteTurnLiveEvent } from '../protocol.ts'
+import type { RemoteAgentPresetOption, RemotePromptImageMediaType, RemoteTurnLiveEvent } from '../protocol.ts'
 
 export const HOST_TURN_SOCKET_NAME = 'dsh-ssh-host-turn.sock'
 
@@ -23,6 +23,11 @@ export interface HostTurnPromptRequest {
   provider?: string
   model?: string
   reasoningEffort?: string
+  agentPreset?: string
+}
+
+export interface HostTurnListPresetsRequest {
+  op: 'list-presets'
 }
 
 export interface HostTurnCancelRequest {
@@ -49,6 +54,7 @@ export interface HostTurnForkSideRequest {
 
 export type HostTurnRequest =
   | HostTurnPromptRequest
+  | HostTurnListPresetsRequest
   | HostTurnCancelRequest
   | HostTurnUpdateQueueRequest
   | HostTurnForkSideRequest
@@ -56,6 +62,7 @@ export type HostTurnRequest =
 
 export type HostTurnResponse =
   | { type: 'ready'; pid: number }
+  | { type: 'presets'; presets: RemoteAgentPresetOption[] }
   | { type: 'accepted'; sessionId: string; started: boolean }
   | { type: 'forked'; sessionId: string }
   | { type: 'event'; event: RemoteTurnLiveEvent }

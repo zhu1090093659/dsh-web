@@ -27,6 +27,13 @@ import { HeroRemoteWorkspacePicker } from '../src/client/remote-projects/HeroRem
 import { mountHeroRemoteSubmit } from '../src/client/remote-projects/hero-submit.ts'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
 import {
+  HeroRemoteAgentPresetControl,
+  HeroRemoteBranchChip,
+  HeroRemoteModelControl,
+  HeroRemotePermissionControl,
+} from '../src/client/remote-projects/HeroRemoteControls.tsx'
+import {
+  HERO_BRANCH_SLOT_ID,
   HERO_DEVICE_SLOT_ID,
   registerRemoteProjectsSurfaces,
   SIDEBAR_DEVICE_SLOT_ID,
@@ -106,6 +113,15 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
         dshAvailable: true,
         stale: false,
         latencyMs: 32,
+        models: [
+          { provider: 'remote-provider', providerName: 'Remote Provider', id: 'remote-flash', name: 'Remote Flash', reasoningEfforts: ['low', 'high'] },
+          { provider: 'remote-provider', providerName: 'Remote Provider', id: 'remote-pro', name: 'Remote Pro' },
+        ],
+        defaultModel: { provider: 'remote-provider', model: 'remote-flash', reasoningEffort: 'high' },
+        agentPresets: [
+          { id: 'remote-preset', name: 'Remote Preset', description: 'Preset on the remote host', isDefault: true },
+          { id: 'second-preset', name: 'Second Preset' },
+        ],
         projects: [
           {
             id: 'ws-mac-1',
@@ -272,13 +288,21 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
     }
   }
 
+  branches: Record<string, string | null> = { '/Users/zcl/code/app': 'feature/remote-hero' }
+
+  async sessionMeta(paths: string[], alias?: string) {
+    const branches: Record<string, string | null> = {}
+    for (const path of paths) branches[path] = this.branches[path] ?? null
+    return { device: alias ?? 'local', branches }
+  }
+
   openRemoteProjectsStream(): RemoteProjectsStreamConnection {
     return this.stream
   }
 }
 
 describe('remote projects UI slots, device dropdown, sidebar tree, and session view', () => {
-  it('operator mounting the plugin registers sidebar device selector, hero option, remote hero workspace shadow, and central remote session view in the real SlotCore', () => {
+  it('operator mounting the plugin registers sidebar device selector, hero option, remote hero workspace shadow, and central remote session view in the real SlotCore', async () => {
     // Given a real SlotCore declaring sidebar.session.action, conversation.hero.options, conversation.hero.workspace, and main
     const core = new SlotCore()
     core.register(
@@ -288,12 +312,26 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
           'sidebar.session.action': { kind: 'hoc', scope: 'root' },
           'conversation.hero.options': { kind: 'list', scope: 'session' },
           'conversation.hero.workspace': { kind: 'single', scope: 'root' },
+          'conversation.hero.agentPreset': { kind: 'single', scope: 'root' },
+          'conversation.input.model': { kind: 'single', scope: 'root' },
+          'conversation.input.permission': { kind: 'single', scope: 'root' },
           main: { kind: 'keyed', scope: 'root' },
         },
       } as never,
       (() => null) as never,
     )
-    core.register({ name: 'conversation.hero.workspace' } as never, (() => null) as never)
+    for (const name of [
+      'conversation.hero.workspace',
+      'conversation.hero.agentPreset',
+      'conversation.input.model',
+      'conversation.input.permission',
+    ]) {
+      core.register({ name } as never, (() => null) as never)
+    }
+    const heroContent = document.createElement('div')
+    heroContent.setAttribute('data-conversation-content', '')
+    heroContent.setAttribute('data-content-phase', 'hero')
+    document.body.appendChild(heroContent)
     const ctx = {
       slots: {
         inject: (_key: string, cb: () => () => void) => cb(),
@@ -313,18 +351,40 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     // Then all official slots hold the expected entries, with the local hero workspace left to the official picker
     expect(hocEntries).toHaveLength(1)
     expect(hocEntries[0]!.options.id).toBe(SIDEBAR_DEVICE_SLOT_ID)
-    expect(heroEntries).toHaveLength(1)
-    expect(heroEntries[0]!.options.id).toBe(HERO_DEVICE_SLOT_ID)
+    expect(heroEntries).toHaveLength(2)
+    expect(heroEntries.map(entry => entry.options.id)).toEqual([HERO_BRANCH_SLOT_ID, HERO_DEVICE_SLOT_ID])
     expect(mainEntries.some(e => e.options.key === SSH_REMOTE_SESSION_PANEL_ID)).toBe(true)
     expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
+    expect(core.entries('conversation.hero.agentPreset')).toHaveLength(1)
+    expect(core.entries('conversation.input.model')).toHaveLength(1)
+    expect(core.entries('conversation.input.permission')).toHaveLength(1)
 
-    // When the hero targets a remote device and then returns to local
-    act(() => { ctrl.selectHeroDevice('macbook') })
-    const shadowed = core.entries('conversation.hero.workspace')
-    expect(shadowed).toHaveLength(2)
-    expect(shadowed[0]!.options.priority).toBe(-1)
-    act(() => { ctrl.selectHeroDevice('local') })
+    // When the hero targets a remote device the remote controls shadow every local seat and mark the hero
+    await act(async () => {
+      ctrl.selectHeroDevice('macbook')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(core.entries('conversation.hero.workspace')).toHaveLength(2)
+    expect(core.entries('conversation.hero.workspace')[0]!.options.priority).toBe(-1)
+    for (const name of ['conversation.hero.agentPreset', 'conversation.input.model', 'conversation.input.permission']) {
+      const entries = core.entries(name)
+      expect(entries).toHaveLength(2)
+      expect(entries[0]!.options.priority).toBe(-1)
+    }
+    expect(heroContent.hasAttribute('data-dsh-ssh-remote-hero')).toBe(true)
+
+    // When the hero returns to local every official seat is unshadowed and the marker is cleared
+    await act(async () => {
+      ctrl.selectHeroDevice('local')
+      await Promise.resolve()
+      await Promise.resolve()
+    })
     expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
+    for (const name of ['conversation.hero.agentPreset', 'conversation.input.model', 'conversation.input.permission']) {
+      expect(core.entries(name)).toHaveLength(1)
+    }
+    expect(heroContent.hasAttribute('data-dsh-ssh-remote-hero')).toBe(false)
 
     // And disposing the plugin clears every remote surface while the official picker remains
     dispose()
@@ -659,6 +719,91 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     // Then the hero device returns to local
     expect(ctrl.getSnapshot().heroDevice).toBe('local')
     expect(trigger.textContent).toContain('本机')
+  })
+
+  it('operator choosing remote model, permission, preset, and workspace sees the remote branch and sends those remote choices', async () => {
+    // Given a controller targeting macbook with remote model and preset metadata
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => { ctrl.selectHeroDevice('macbook') })
+    await act(async () => {
+      ctrl.selectHeroWorkspace({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // When the remote hero controls render
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => {
+      root.render(
+        <>
+          <HeroRemoteBranchChip controller={ctrl} />
+          <HeroRemoteModelControl controller={ctrl} />
+          <HeroRemotePermissionControl controller={ctrl} />
+          <HeroRemoteAgentPresetControl controller={ctrl} />
+        </>,
+      )
+    })
+
+    // Then the branch, model, effort, permission, and preset all come from the remote host
+    expect(host.querySelector('[data-ssh-hero-branch]')?.textContent).toBe('feature/remote-hero')
+    const modelTrigger = host.querySelector<HTMLButtonElement>('[data-ssh-hero-model]')!
+    expect(modelTrigger.textContent).toContain('Remote Flash')
+    expect(modelTrigger.textContent).toContain('High')
+    const permissionTrigger = host.querySelector<HTMLButtonElement>('[data-ssh-hero-permission]')!
+    expect(permissionTrigger.textContent).toContain('工作区内修改')
+    const presetTrigger = host.querySelector<HTMLButtonElement>('[data-ssh-hero-preset]')!
+    expect(presetTrigger.textContent).toContain('Remote Preset')
+
+    // When the operator changes the remote model, permission, and preset
+    await act(async () => { modelTrigger.click() })
+    const modelMenu = document.body.querySelector('[data-ssh-hero-model-menu]')!
+    const proButton = [...modelMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+      .find(button => button.textContent?.includes('Remote Pro'))!
+    await act(async () => { proButton.click() })
+    expect(ctrl.getSnapshot().heroModel).toMatchObject({ provider: 'remote-provider', model: 'remote-pro' })
+
+    await act(async () => { permissionTrigger.click() })
+    const permissionMenu = document.body.querySelector('[data-ssh-hero-permission-menu]')!
+    const fullAccessButton = [...permissionMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+      .find(button => button.textContent?.includes('完全权限'))!
+    await act(async () => { fullAccessButton.click() })
+    expect(ctrl.getSnapshot().heroPermissionMode).toBe('danger-full-access')
+
+    await act(async () => { presetTrigger.click() })
+    const presetMenu = document.body.querySelector('[role="menu"]')!
+    const secondPresetButton = [...presetMenu.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('Second Preset'))!
+    await act(async () => { secondPresetButton.click() })
+    expect(ctrl.getSnapshot().heroAgentPreset).toBe('second-preset')
+
+    // Then sending from the hero applies those remote choices to the new remote session frame
+    await act(async () => {
+      ctrl.sendHeroRemotePrompt('remote hero prompt')
+      api.stream.emitOpen()
+      await Promise.resolve()
+    })
+    const active = ctrl.getSnapshot().activeSession!
+    expect(active.alias).toBe('macbook')
+    expect(active.model).toBe('remote-pro')
+    expect(active.permissionMode).toBe('danger-full-access')
+    expect(active.agentPreset).toBe('second-preset')
+    const sent = api.stream.sent.find(frame => frame.type === 'send')
+    expect(sent).toMatchObject({
+      type: 'send',
+      alias: 'macbook',
+      cwd: '/Users/zcl/code/app',
+      prompt: 'remote hero prompt',
+      permissionMode: 'danger-full-access',
+      provider: 'remote-provider',
+      model: 'remote-pro',
+      agentPreset: 'second-preset',
+    })
   })
 
 it('operator leaving a remote session or filtering devices updates local region visibility, unsubscribes WS, and clears highlight', async () => {

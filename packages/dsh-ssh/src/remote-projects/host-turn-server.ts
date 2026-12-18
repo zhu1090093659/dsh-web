@@ -15,10 +15,10 @@ import {
   type HostTurnRequest,
   type HostTurnResponse,
 } from './host-turn-protocol.ts'
-import type { RemoteTurnLiveEvent } from '../protocol.ts'
+import type { RemoteAgentPresetOption, RemoteTurnLiveEvent } from '../protocol.ts'
 
 interface SessionControllerFace {
-  create?(request: { cwd?: string; workspaceId?: string }): Promise<{ sessionId: string }>
+  create?(request: { cwd?: string; workspaceId?: string; agentPreset?: string }): Promise<{ sessionId: string }>
   resolveAgent?(sessionId: string): Promise<{ agent?: { session?: unknown }; error?: unknown }>
   prompt?(request: {
     requestId: string
@@ -40,6 +40,11 @@ interface SessionControllerFace {
 
 interface PermissionPresetsFace {
   set?(session: unknown, preset: string): void
+}
+
+interface AgentPresetsFace {
+  remoteExportList?(): Promise<{ presets?: unknown[] }>
+  list?(): Promise<unknown[]>
 }
 
 interface SessionsFace {
@@ -282,9 +287,13 @@ async function handlePrompt(
       } catch {
         // Fall back to the cwd-only creation request.
       }
-      const created = await controller.create(
-        workspaceId !== undefined ? { workspaceId } : { cwd: request.cwd },
-      )
+      const agentPreset = typeof request.agentPreset === 'string' && request.agentPreset.trim() !== ''
+        ? request.agentPreset.trim()
+        : undefined
+      const created = await controller.create({
+        ...(workspaceId !== undefined ? { workspaceId } : { cwd: request.cwd }),
+        ...(agentPreset !== undefined ? { agentPreset } : {}),
+      })
       sessionId = created.sessionId
     }
 
@@ -408,6 +417,10 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest):
     await handlePrompt(ctx, socket, request)
     return
   }
+  if (request.op === 'list-presets') {
+    await handleListPresets(ctx, socket)
+    return
+  }
   const controller = readService<SessionControllerFace>(ctx, 'sessionController')
   try {
     if (request.op === 'cancel') {
@@ -456,6 +469,43 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest):
     writeLine(socket, { type: 'error', error: errorMessage(error) })
     socket.end()
   }
+}
+
+function readAgentPresetOptions(raw: unknown): RemoteAgentPresetOption[] {
+  if (!Array.isArray(raw)) return []
+  const out: RemoteAgentPresetOption[] = []
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) continue
+    const record = item as Record<string, unknown>
+    if (typeof record.id !== 'string' || record.id.trim() === '') continue
+    out.push({
+      id: record.id,
+      ...(typeof record.name === 'string' && record.name !== '' ? { name: record.name } : {}),
+      ...(typeof record.description === 'string' && record.description !== '' ? { description: record.description } : {}),
+      ...(typeof record.order === 'number' && Number.isFinite(record.order) ? { order: record.order } : {}),
+      ...(record.isDefault === true ? { isDefault: true } : {}),
+    })
+  }
+  return out
+}
+
+async function handleListPresets(ctx: unknown, socket: Socket): Promise<void> {
+  try {
+    const presetsService = readService<AgentPresetsFace>(ctx, 'agentPresets')
+    let rows: unknown[] = []
+    if (presetsService !== undefined) {
+      if (typeof presetsService.remoteExportList === 'function') {
+        const roster = await presetsService.remoteExportList()
+        rows = Array.isArray(roster?.presets) ? roster.presets : []
+      } else if (typeof presetsService.list === 'function') {
+        rows = await presetsService.list()
+      }
+    }
+    writeLine(socket, { type: 'presets', presets: readAgentPresetOptions(rows) })
+  } catch (error) {
+    writeLine(socket, { type: 'error', error: errorMessage(error) })
+  }
+  socket.end()
 }
 
 export function startHostTurnServer(

@@ -13,6 +13,12 @@ import type { SshApi } from '../api.ts'
 import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './controller.ts'
 import { HeroDeviceOption, SidebarDeviceAction } from './DeviceSelector.tsx'
 import { HeroRemoteWorkspacePicker } from './HeroRemoteWorkspacePicker.tsx'
+import {
+  HeroRemoteAgentPresetControl,
+  HeroRemoteBranchChip,
+  HeroRemoteModelControl,
+  HeroRemotePermissionControl,
+} from './HeroRemoteControls.tsx'
 import { mountHeroRemoteSubmit } from './hero-submit.ts'
 import { RemoteSessionView } from './RemoteSessionView.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
@@ -21,6 +27,8 @@ import { SessionMetaCache } from './session-meta.ts'
 
 export const SIDEBAR_DEVICE_SLOT_ID = 'dsh-ssh-device-selector'
 export const HERO_DEVICE_SLOT_ID = 'dsh-ssh-hero-device'
+export const HERO_BRANCH_SLOT_ID = 'dsh-ssh-hero-branch'
+const HERO_REMOTE_MARKER = 'data-dsh-ssh-remote-hero'
 
 interface SlotsFace {
   inject(key: string, callback: () => () => void): () => void
@@ -49,6 +57,22 @@ function HeroDeviceOptionSlot({ controller }: HeroOptionRuntimeProps): ReactNode
   return <HeroDeviceOption controller={controller} />
 }
 
+function HeroBranchOptionSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  return <HeroRemoteBranchChip controller={controller} />
+}
+
+function HeroRemoteAgentPresetSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  return <HeroRemoteAgentPresetControl controller={controller} />
+}
+
+function HeroRemoteModelSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  return <HeroRemoteModelControl controller={controller} />
+}
+
+function HeroRemotePermissionSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  return <HeroRemotePermissionControl controller={controller} />
+}
+
 function RemoteSessionMainPage({ controller }: RemoteSessionPageRuntimeProps): ReactNode {
   return <RemoteSessionView controller={controller} />
 }
@@ -60,6 +84,56 @@ export function registerRemoteProjectsSurfaces(
 ): () => void {
   const slots = (ctx as unknown as { slots?: SlotsFace }).slots
   const disposers: Array<() => void> = []
+
+  const heroListeners = new Set<() => void>()
+  let heroNotifyScheduled = false
+  const notifyHeroListeners = (): void => {
+    if (heroNotifyScheduled) return
+    heroNotifyScheduled = true
+    queueMicrotask(() => {
+      heroNotifyScheduled = false
+      for (const listener of [...heroListeners]) listener()
+    })
+  }
+  const markHeroRemote = (): void => {
+    if (typeof document === 'undefined') return
+    const remote = controller.getSnapshot().heroDevice !== 'local'
+    for (const element of document.querySelectorAll<HTMLElement>('[data-conversation-content]')) {
+      const should = remote && element.getAttribute('data-content-phase') === 'hero'
+      if (should && !element.hasAttribute(HERO_REMOTE_MARKER)) element.setAttribute(HERO_REMOTE_MARKER, '')
+      else if (!should && element.hasAttribute(HERO_REMOTE_MARKER)) element.removeAttribute(HERO_REMOTE_MARKER)
+    }
+  }
+  heroListeners.add(markHeroRemote)
+  disposers.push(controller.subscribe(notifyHeroListeners))
+  if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+    const observer = new MutationObserver((mutations) => {
+      const relevant = mutations.some(mutation => {
+        if (mutation.type === 'attributes' && mutation.attributeName === 'data-content-phase') return true
+        if (mutation.type !== 'childList') return false
+        const nodes = [...mutation.addedNodes, ...mutation.removedNodes]
+        return nodes.some(node => typeof Element !== 'undefined'
+          && node instanceof Element
+          && (node.matches('[data-conversation-content]') || node.querySelector('[data-conversation-content]') !== null))
+      })
+      if (relevant) notifyHeroListeners()
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-content-phase'],
+    })
+    disposers.push(() => { observer.disconnect() })
+  }
+  disposers.push(() => {
+    heroListeners.delete(markHeroRemote)
+    if (typeof document === 'undefined') return
+    for (const element of document.querySelectorAll<HTMLElement>(`[${HERO_REMOTE_MARKER}]`)) {
+      element.removeAttribute(HERO_REMOTE_MARKER)
+    }
+  })
+  markHeroRemote()
 
   if (typeof slots?.inject === 'function' && typeof slots?.register === 'function') {
     disposers.push(slots.inject('sidebar.session.action', () => slots.register({
@@ -75,6 +149,51 @@ export function registerRemoteProjectsSurfaces(
       order: 20,
       inject: () => ({ controller }),
     }, HeroDeviceOptionSlot as never)))
+
+    disposers.push(slots.inject('conversation.hero.options', () => slots.register({
+      name: 'conversation.hero.options',
+      id: HERO_BRANCH_SLOT_ID,
+      order: 15,
+      inject: () => ({ controller }),
+    }, HeroBranchOptionSlot as never)))
+
+    const shadowHeroSlot = (slotName: string, component: unknown): (() => void) => slots.inject(slotName, () => {
+      let shadow: (() => void) | null = null
+      let active = false
+      const sync = (): void => {
+        const should = controller.getSnapshot().heroDevice !== 'local'
+          && typeof document !== 'undefined'
+          && document.querySelector('[data-conversation-content][data-content-phase="hero"]') !== null
+        if (should === active) return
+        active = should
+        if (should) {
+          try {
+            shadow = slots.register({
+              name: slotName,
+              priority: -1,
+              inject: () => ({ controller }),
+            }, component as never)
+          } catch {
+            shadow = null
+            active = false
+          }
+        } else {
+          shadow?.()
+          shadow = null
+        }
+      }
+      sync()
+      heroListeners.add(sync)
+      return () => {
+        heroListeners.delete(sync)
+        shadow?.()
+        shadow = null
+        active = false
+      }
+    })
+    disposers.push(shadowHeroSlot('conversation.hero.agentPreset', HeroRemoteAgentPresetSlot))
+    disposers.push(shadowHeroSlot('conversation.input.model', HeroRemoteModelSlot))
+    disposers.push(shadowHeroSlot('conversation.input.permission', HeroRemotePermissionSlot))
 
     disposers.push(slots.inject('conversation.hero.workspace', () => {
       let shadow: (() => void) | null = null

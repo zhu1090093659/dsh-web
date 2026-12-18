@@ -422,7 +422,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     const remoteDsh = makeTempDir('dsh-rp-host-remote-')
     seedFakeRemoteDshHome(remoteDsh)
     const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
-    const socketServer = createServer()
+    const socketServer = createServer((socket) => { socket.destroy() })
     await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
     const captured: Array<{ command: string; stdin: string }> = []
     const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, command, opts) => {
@@ -461,7 +461,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
 
       // When a prompt runs while the owning host is available
       await manager.runRemoteTurn(
-        { requestId: 'req-host-1', alias: 'hostbox', cwd: '/srv/demo-app', prompt: 'run on host' },
+        { requestId: 'req-host-1', alias: 'hostbox', cwd: '/srv/demo-app', prompt: 'run on host', agentPreset: 'remote-preset' },
         frame => { frames.push(frame) },
       )
 
@@ -475,6 +475,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
         prompt: 'run on host',
         mode: 'queue',
         stream: true,
+        agentPreset: 'remote-preset',
       })
       expect(frames).toContainEqual({
         type: 'turn_started',
@@ -509,7 +510,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     const remoteDsh = makeTempDir('dsh-rp-fallback-remote-')
     seedFakeRemoteDshHome(remoteDsh)
     const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
-    const socketServer = createServer()
+    const socketServer = createServer((socket) => { socket.destroy() })
     await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
     let hostAttempts = 0
     const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, _command, opts) => {

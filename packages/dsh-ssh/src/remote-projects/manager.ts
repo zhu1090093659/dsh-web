@@ -577,6 +577,7 @@ export class RemoteProjectsManager {
         hostTurnAvailable: Boolean(payload.hostTurnAvailable),
         ...(payload.models !== undefined ? { models: payload.models } : {}),
         ...(payload.defaultModel !== undefined ? { defaultModel: payload.defaultModel } : {}),
+        ...(payload.agentPresets !== undefined ? { agentPresets: payload.agentPresets } : {}),
         fingerprint: payload.fingerprint,
         fetchedAt,
         latencyMs,
@@ -620,6 +621,9 @@ export class RemoteProjectsManager {
       dshAvailable: prev?.dshAvailable ?? false,
       dshPath: prev?.dshPath,
       hostTurnAvailable: prev?.hostTurnAvailable,
+      ...(prev?.models !== undefined ? { models: prev.models } : {}),
+      ...(prev?.defaultModel !== undefined ? { defaultModel: prev.defaultModel } : {}),
+      ...(prev?.agentPresets !== undefined ? { agentPresets: prev.agentPresets } : {}),
       fingerprint: prev?.fingerprint,
       fetchedAt: prev?.fetchedAt,
       latencyMs: Math.max(0, latencyMs),
@@ -1585,6 +1589,7 @@ export class RemoteProjectsManager {
       provider?: string
       model?: string
       reasoningEffort?: string
+      agentPreset?: string
       mode?: 'queue' | 'steer'
       stream?: boolean
     },
@@ -1674,6 +1679,7 @@ export class RemoteProjectsManager {
             model: params.model,
             ...(params.reasoningEffort !== undefined ? { reasoningEffort: params.reasoningEffort } : {}),
           } : {}),
+          ...(params.agentPreset !== undefined && params.agentPreset !== '' ? { agentPreset: params.agentPreset } : {}),
         }
         let hostAccepted = false
         let hostDoneSent = false

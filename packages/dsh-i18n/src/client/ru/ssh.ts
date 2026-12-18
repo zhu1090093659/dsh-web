@@ -241,6 +241,8 @@ export const ru: Record<string, string> = {
   'projects.hero.workspacePlaceholder': 'Выбрать удалённое рабочее пространство',
   'projects.hero.search': 'Поиск удалённых проектов',
   'projects.hero.noResults': 'Нет подходящих удалённых проектов',
+  'projects.hero.branch': 'Удалённая ветка',
+  'projects.hero.presetAria': 'Выбрать удалённый пресет агента',
   'projects.panel.advanced': 'Пути',
   'projects.panel.aggregateToggle': 'Агрегация в панели',
   'projects.panel.dshBin': 'Путь к удалённому dsh (необязательно)',

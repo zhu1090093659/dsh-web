@@ -612,6 +612,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             const provider = rawFrame.provider
             const model = rawFrame.model
             const reasoningEffort = rawFrame.reasoningEffort
+            const agentPreset = rawFrame.agentPreset
             const mode = rawFrame.mode
             const stream = rawFrame.stream
             if (
@@ -625,6 +626,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               || (provider !== undefined && typeof provider !== 'string')
               || (model !== undefined && typeof model !== 'string')
               || (reasoningEffort !== undefined && typeof reasoningEffort !== 'string')
+              || (agentPreset !== undefined && typeof agentPreset !== 'string')
               || (mode !== undefined && mode !== 'queue' && mode !== 'steer')
               || (stream !== undefined && typeof stream !== 'boolean')
             ) {
@@ -648,6 +650,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
                 provider,
                 model,
                 reasoningEffort,
+                ...(agentPreset !== undefined ? { agentPreset } : {}),
                 ...(mode === 'steer' ? { mode: 'steer' as const } : mode === 'queue' ? { mode: 'queue' as const } : {}),
                 ...(typeof stream === 'boolean' ? { stream } : {}),
               },

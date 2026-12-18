@@ -25,12 +25,6 @@ import {
   IconRefreshOutlineRegular,
   IconSparkleRegular,
   IconTerminalOutlineRegular,
-  PermissionIconFullAccessMedium,
-  PermissionIconFullAccessRegular,
-  PermissionIconReadOnlyMedium,
-  PermissionIconReadOnlyRegular,
-  PermissionIconWorkspaceWriteMedium,
-  PermissionIconWorkspaceWriteRegular,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -46,9 +40,13 @@ import {
 } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteProjectsController, RemoteSubmitMode } from './controller.ts'
+import {
+  DEFAULT_EFFORTS,
+  formatEffortLabel,
+  PERMISSION_PRESETS,
+} from './composer-shared.tsx'
 import css from './remote-projects.module.css'
 
-type PermissionPreset = 'workspace-write' | 'danger-full-access' | 'read-only'
 type OpenPopover = 'none' | 'commands' | 'files' | 'permission' | 'model'
 
 interface ComposerSlashCommand {
@@ -60,48 +58,8 @@ interface ComposerSlashCommand {
   skillName?: string
 }
 
-type LocaleKey = Parameters<typeof tt>[0]
-
-const PERMISSION_PRESETS: ReadonlyArray<{
-  value: PermissionPreset
-  labelKey: LocaleKey
-  descKey: LocaleKey
-  triggerIcon: () => ReactNode
-  menuIcon: () => ReactNode
-}> = [
-  {
-    value: 'workspace-write',
-    labelKey: 'projects.permission.workspaceWrite',
-    descKey: 'projects.permission.workspaceWriteDesc',
-    triggerIcon: () => <PermissionIconWorkspaceWriteMedium />,
-    menuIcon: () => <PermissionIconWorkspaceWriteRegular />,
-  },
-  {
-    value: 'danger-full-access',
-    labelKey: 'projects.permission.fullAccess',
-    descKey: 'projects.permission.fullAccessDesc',
-    triggerIcon: () => <PermissionIconFullAccessMedium />,
-    menuIcon: () => <PermissionIconFullAccessRegular />,
-  },
-  {
-    value: 'read-only',
-    labelKey: 'projects.permission.readOnly',
-    descKey: 'projects.permission.readOnlyDesc',
-    triggerIcon: () => <PermissionIconReadOnlyMedium />,
-    menuIcon: () => <PermissionIconReadOnlyRegular />,
-  },
-]
-
-const DEFAULT_EFFORTS = ['low', 'medium', 'high', 'max'] as const
 const CONTEXT_RING_RADIUS = 5.5
 const CONTEXT_RING_CIRCUMFERENCE = 2 * Math.PI * CONTEXT_RING_RADIUS
-
-function formatEffortLabel(effort: string | undefined): string {
-  if (effort === undefined || effort.trim() === '') return ''
-  const lower = effort.trim().toLowerCase()
-  if (lower === 'xhigh') return 'XHigh'
-  return lower.charAt(0).toUpperCase() + lower.slice(1)
-}
 
 function formatCompactTokens(value: number): string {
   if (value < 1_000) return String(Math.round(value))

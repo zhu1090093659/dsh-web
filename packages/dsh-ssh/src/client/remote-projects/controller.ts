@@ -163,6 +163,7 @@ export interface ActiveRemoteSession {
   provider?: string
   reasoningEffort?: string
   modelOverride?: RemoteModelSelection
+  agentPreset?: string
   permissionOverridden?: boolean
   stats?: RemoteSessionStats
   turns?: RemoteSessionTurn[]
@@ -194,6 +195,10 @@ export interface RemoteProjectsSnapshot {
   selectedDevice: DeviceFilter
   heroDevice: string
   heroWorkspace: { alias: string; path: string; title: string } | null
+  heroModel: RemoteModelSelection | null
+  heroPermissionMode: 'workspace-write' | 'danger-full-access' | 'read-only'
+  heroAgentPreset: string | null
+  heroBranch: string | null
   devices: RemoteDeviceSnapshot[]
   config: RemoteProjectsConfig
   loadingDevices: boolean
@@ -289,6 +294,11 @@ export class RemoteProjectsController {
   private selectedDevice: DeviceFilter = readStoredDeviceFilter()
   private heroDevice = readStoredHeroDevice()
   private heroWorkspace: { alias: string; path: string; title: string } | null = null
+  private heroModel: RemoteModelSelection | null = null
+  private heroPermissionMode: 'workspace-write' | 'danger-full-access' | 'read-only' = 'workspace-write'
+  private heroAgentPreset: string | null = null
+  private heroBranch: string | null = null
+  private heroBranchRequest = 0
   private devices: RemoteDeviceSnapshot[] = []
   private config: RemoteProjectsConfig = { version: 1, devices: [] }
   private loadingDevices = false
@@ -366,6 +376,10 @@ export class RemoteProjectsController {
       selectedDevice: this.selectedDevice,
       heroDevice: this.heroDevice,
       heroWorkspace: this.heroWorkspace,
+      heroModel: this.heroModel,
+      heroPermissionMode: this.heroPermissionMode,
+      heroAgentPreset: this.heroAgentPreset,
+      heroBranch: this.heroBranch,
       devices: this.devices,
       config: this.config,
       loadingDevices: this.loadingDevices,
@@ -414,6 +428,9 @@ export class RemoteProjectsController {
     if (this.heroDevice !== 'local' && !devices.some(d => d.alias === this.heroDevice)) {
       this.heroDevice = 'local'
       this.heroWorkspace = null
+      this.heroModel = null
+      this.heroAgentPreset = null
+      this.heroBranch = null
       writeStoredHeroDevice('local')
     }
   }
@@ -508,6 +525,11 @@ export class RemoteProjectsController {
     const next = device === 'all' ? 'local' : device
     if (this.heroDevice === next) return
     this.heroDevice = next
+    this.heroModel = null
+    this.heroPermissionMode = 'workspace-write'
+    this.heroAgentPreset = null
+    this.heroBranch = null
+    if (this.heroWorkspace !== null && this.heroWorkspace.alias !== next) this.heroWorkspace = null
     writeStoredHeroDevice(next)
     this.commit()
     if (next !== 'local') {
@@ -520,14 +542,62 @@ export class RemoteProjectsController {
 
   selectHeroWorkspace(target: { alias: string; projectPath: string; projectTitle: string }): void {
     this.heroWorkspace = { alias: target.alias, path: target.projectPath, title: target.projectTitle }
+    this.heroBranch = null
     this.commit()
+    void this.refreshHeroBranch()
+  }
+
+  selectHeroModel(selection: RemoteModelSelection | null): void {
+    this.heroModel = selection === null ? null : { ...selection }
+    this.commit()
+  }
+
+  selectHeroPermissionMode(mode: 'workspace-write' | 'danger-full-access' | 'read-only'): void {
+    this.heroPermissionMode = mode
+    this.commit()
+  }
+
+  selectHeroAgentPreset(id: string | null): void {
+    this.heroAgentPreset = id === null || id.trim() === '' ? null : id.trim()
+    this.commit()
+  }
+
+  private async refreshHeroBranch(): Promise<void> {
+    const workspace = this.heroWorkspace
+    if (workspace === null || typeof this.api.sessionMeta !== 'function') return
+    const request = ++this.heroBranchRequest
+    try {
+      const meta = await this.api.sessionMeta([workspace.path], workspace.alias)
+      if (this.disposed || request !== this.heroBranchRequest) return
+      const current = this.heroWorkspace
+      if (current === null || current.alias !== workspace.alias || current.path !== workspace.path) return
+      this.heroBranch = meta.branches[workspace.path] ?? null
+      this.commit()
+    } catch {
+      // A branch lookup failure keeps the remote workspace selectable without a branch chip.
+    }
   }
 
   sendHeroRemotePrompt(prompt: string, images: readonly Omit<RemoteDraftImage, 'id'>[] = []): void {
     const target = this.heroWorkspace
     if (target === null || target.alias !== this.heroDevice) return
     if (prompt.trim() === '' && images.length === 0) return
-    this.startNewRemoteSession({ alias: target.alias, projectPath: target.path, projectTitle: target.title })
+    const device = this.devices.find(d => d.alias === target.alias)
+    const model = this.heroModel ?? device?.defaultModel ?? null
+    const agentPreset = this.heroAgentPreset ?? (device?.agentPresets ?? []).find(preset => preset.isDefault === true)?.id ?? null
+    this.startNewRemoteSession(
+      { alias: target.alias, projectPath: target.path, projectTitle: target.title },
+      {
+        ...(model !== null ? {
+          provider: model.provider,
+          model: model.model,
+          ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
+          modelOverride: model,
+        } : {}),
+        permissionMode: this.heroPermissionMode,
+        ...(agentPreset !== null ? { agentPreset } : {}),
+      },
+    )
     if (images.length > 0) this.appendDraftImages(images)
     this.setDraftPrompt(prompt)
     this.sendPrompt()
@@ -688,13 +758,24 @@ export class RemoteProjectsController {
     }
   }
 
-  startNewRemoteSession(target: { alias: string; projectPath: string; projectTitle: string }): void {
+  startNewRemoteSession(
+    target: { alias: string; projectPath: string; projectTitle: string },
+    options: {
+      provider?: string
+      model?: string
+      reasoningEffort?: string
+      modelOverride?: RemoteModelSelection
+      permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      agentPreset?: string
+    } = {},
+  ): void {
     const prev = this.activeSession
     this.resetSideController()
     if (prev !== null && prev.sessionId !== null) {
       this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
     }
     const dev = this.devices.find(d => d.alias === target.alias)
+    const permissionMode = options.permissionMode ?? prev?.permissionMode ?? 'workspace-write'
     this.panelActive = true
     this.pausedByVisibility = false
     this.activeSession = {
@@ -704,9 +785,11 @@ export class RemoteProjectsController {
       sessionId: null,
       title: '',
       cwd: target.projectPath,
-      provider: dev?.defaultModel?.provider,
-      model: dev?.defaultModel?.model,
-      reasoningEffort: dev?.defaultModel?.reasoningEffort,
+      provider: options.provider ?? dev?.defaultModel?.provider,
+      model: options.model ?? dev?.defaultModel?.model,
+      reasoningEffort: options.reasoningEffort ?? dev?.defaultModel?.reasoningEffort,
+      ...(options.modelOverride !== undefined ? { modelOverride: options.modelOverride } : {}),
+      ...(options.agentPreset !== undefined && options.agentPreset !== '' ? { agentPreset: options.agentPreset } : {}),
       running: false,
       items: [],
       earliestSeq: null,
@@ -721,7 +804,8 @@ export class RemoteProjectsController {
       queuedPrompts: [],
       draftPrompt: '',
       draftImages: [],
-      permissionMode: prev?.permissionMode ?? 'workspace-write',
+      permissionMode,
+      ...(options.permissionMode !== undefined ? { permissionOverridden: true } : {}),
       rightPanel: createRightPanelState(),
     }
     this.commit()
@@ -1226,6 +1310,7 @@ export class RemoteProjectsController {
         prompt,
         ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
         permissionMode: active.permissionMode,
+        ...(active.agentPreset !== undefined ? { agentPreset: active.agentPreset } : {}),
         ...(override !== undefined ? {
           provider: override.provider,
           model: override.model,
@@ -1349,6 +1434,7 @@ export class RemoteProjectsController {
         prompt,
         ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
         permissionMode: active.permissionMode,
+        ...(active.agentPreset !== undefined ? { agentPreset: active.agentPreset } : {}),
         ...(override !== undefined ? {
           provider: override.provider,
           model: override.model,

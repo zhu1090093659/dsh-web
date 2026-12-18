@@ -2862,3 +2862,75 @@
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08));
   color: var(--dsw-alias-label-primary, inherit);
 }
+
+.heroRemoteBranch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.heroRemoteBranchLabel {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heroPresetAnchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.heroPresetTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.heroPresetTrigger:hover,
+.heroPresetTrigger[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.heroPresetItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.heroPresetItemName {
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.heroPresetItemDesc {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #888);
+  white-space: normal;
+}
+
+[data-conversation-content][data-content-phase="hero"][data-dsh-ssh-remote-hero] [data-forge-worktree],
+[data-conversation-content][data-content-phase="hero"][data-dsh-ssh-remote-hero] [data-exec-host],
+[data-conversation-content][data-content-phase="hero"][data-dsh-ssh-remote-hero] [data-dsh-plugin="liangshen"],
+[data-conversation-content][data-content-phase="hero"][data-dsh-ssh-remote-hero] [data-slot="conversation.input.left"],
+[data-conversation-content][data-content-phase="hero"][data-dsh-ssh-remote-hero] [data-slot="conversation.input.plan"] {
+  display: none !important;
+}

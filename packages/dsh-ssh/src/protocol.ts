@@ -373,6 +373,7 @@ export interface RemoteDeviceSnapshot {
   nextRetryAt?: number
   models?: RemoteModelOption[]
   defaultModel?: RemoteModelSelection
+  agentPresets?: RemoteAgentPresetOption[]
   projects: RemoteProjectSummary[]
   ungroupedSessions: RemoteSessionSummary[]
 }
@@ -390,6 +391,14 @@ export interface RemoteModelSelection {
   provider: string
   model: string
   reasoningEffort?: string
+}
+
+export interface RemoteAgentPresetOption {
+  id: string
+  name?: string
+  description?: string
+  order?: number
+  isDefault?: boolean
 }
 
 export interface RemoteSessionStats {
@@ -671,6 +680,7 @@ export type RemoteProjectsClientFrame =
       provider?: string
       model?: string
       reasoningEffort?: string
+      agentPreset?: string
       mode?: 'queue' | 'steer'
       stream?: boolean
     }

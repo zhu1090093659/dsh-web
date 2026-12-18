@@ -50,6 +50,7 @@ function createFakeHost(options: { running?: boolean } = {}) {
   const permissions: Array<{ session: unknown; preset: string }> = []
   const cancelled: string[] = []
   const forks: Array<{ sessionId: string; origin: string }> = []
+  const created: Array<Record<string, unknown>> = []
   const emitted: Array<Record<string, unknown>> = []
   const emit = (event: Record<string, unknown>): void => {
     emitted.push(event)
@@ -59,7 +60,10 @@ function createFakeHost(options: { running?: boolean } = {}) {
   }
   const session = { id: 'session-host-1' }
   const controller = {
-    async create() { return { sessionId: 'session-host-1' } },
+    async create(request: Record<string, unknown> = {}) {
+      created.push(request)
+      return { sessionId: 'session-host-1' }
+    },
     async resolveAgent() { return { agent: { session } } },
     async state() { return { running: options.running === true } },
     async prompt(request: Record<string, unknown>) {
@@ -93,6 +97,16 @@ function createFakeHost(options: { running?: boolean } = {}) {
         return { set(target: unknown, preset: string) { permissions.push({ session: target, preset }) } }
       }
       if (name === 'sessions') return { get: () => session }
+      if (name === 'agentPresets') {
+        return {
+          remoteExportList: async () => ({
+            presets: [
+              { id: 'standard', name: 'Standard', order: 1, isDefault: true },
+              { id: 'liangshen', name: '梁神模式', isDefault: false },
+            ],
+          }),
+        }
+      }
       return undefined
     },
     on(event: string, listener: Listener) {
@@ -102,7 +116,7 @@ function createFakeHost(options: { running?: boolean } = {}) {
       return () => { set.delete(listener) }
     },
   }
-  return { ctx, prompts, permissions, cancelled, forks, emitted }
+  return { ctx, prompts, permissions, cancelled, forks, created, emitted }
 }
 
 describe('host turn socket server', () => {
@@ -210,6 +224,40 @@ describe('host turn socket server', () => {
 
     // Then the response reports the host-created session id
     expect(responses[0]).toEqual({ type: 'accepted', sessionId: 'session-host-1', started: false })
+  })
+
+  it('operator listing remote agent presets and starting a preset-bound session reaches the host registry', async () => {
+    // Given a running host bridge whose agent preset registry exposes its roster
+    const dir = makeTempDir('dsh-host-turn-presets-')
+    const socketPath = join(dir, 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ running: true })
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When the client lists presets and starts a new session naming one
+    const listed = await requestLines(socketPath, { op: 'list-presets' })
+    const started = await requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-host-preset',
+      cwd: '/srv/app',
+      prompt: 'start with remote preset',
+      mode: 'queue',
+      stream: false,
+      agentPreset: 'liangshen',
+    })
+
+    // Then the full roster returns and the newly created session carries the chosen preset
+    expect(listed[0]).toEqual({
+      type: 'presets',
+      presets: [
+        { id: 'standard', name: 'Standard', order: 1, isDefault: true },
+        { id: 'liangshen', name: '梁神模式' },
+      ],
+    })
+    expect(started[0]).toEqual({ type: 'accepted', sessionId: 'session-host-1', started: false })
+    expect(host.created[0]).toMatchObject({ cwd: '/srv/app', agentPreset: 'liangshen' })
   })
 
   it('operator starting a side conversation forks the remote session on the owning host', async () => {

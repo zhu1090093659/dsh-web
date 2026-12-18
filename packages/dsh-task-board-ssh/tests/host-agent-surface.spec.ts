@@ -1,8 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { LOG_LINE_MAX_BYTES, logCommand, readLogAnswer } from '../src/host/inspect.ts'
 import { createBoard, executionsOf, type BoardHarness } from './support/board.ts'
 import { mountEngine, runTool, type Mounted } from './support/engine.ts'
@@ -10,18 +9,7 @@ import { createLocalSsh } from './support/fake-ssh.ts'
 import { dshLines, printingPrompt, waitingLoop } from './support/output.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
 import { noPosixHost } from './support/posix-host.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
-
-function scratch(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
-  return dir
-}
+import { cleanups, scratch } from './support/scratch.ts'
 
 const SCRIPTED_AGENT = { agentCommands: { dsh: { command: 'sh {prompt_file}' } } }
 

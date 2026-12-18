@@ -1,15 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { NOW, createBoard, executionsOf } from './support/board.ts'
 import { mountEngine } from './support/engine.ts'
 import { createScriptedSsh } from './support/fake-ssh.ts'
+import { cleanups } from './support/scratch.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
 
 async function runningCard(cap = 2) {
   const ssh = createScriptedSsh()

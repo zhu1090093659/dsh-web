@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { createSshWorkspaceStrategy } from '../src/host/workspace/index.ts'
 import {
@@ -18,18 +17,7 @@ import { createScriptedSsh } from './support/fake-ssh.ts'
 import { dshOutput } from './support/output.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
 import { noPosixHost } from './support/posix-host.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
-
-function scratch(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
-  return dir
-}
+import { cleanups, scratch } from './support/scratch.ts'
 
 /**
  * Isolate git from user configuration so fixtures are deterministic.

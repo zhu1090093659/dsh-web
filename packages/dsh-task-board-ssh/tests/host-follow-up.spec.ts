@@ -1,17 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { SSH_DEGRADED_SUMMARY_MARKER } from '../src/host/prompt.ts'
 import { NOW, createBoard, executionsOf, type BoardHarness } from './support/board.ts'
 import { mountEngine, runTool, type Mounted } from './support/engine.ts'
 import { createScriptedSsh, type ScriptedSsh } from './support/fake-ssh.ts'
 import { dshOutput } from './support/output.ts'
+import { cleanups } from './support/scratch.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
 
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])

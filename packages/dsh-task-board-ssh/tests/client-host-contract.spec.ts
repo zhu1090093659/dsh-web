@@ -1,17 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { decodeSummary } from '../src/client/ssh/summary.ts'
 import { SshLogBuffer } from '../src/client/ssh/log-buffer.ts'
 import { LOG_WINDOW_BUDGET_BYTES, byteLength } from '../src/host/logs.ts'
 import { NOW, createBoard, type BoardHarness } from './support/board.ts'
 import { mountEngine, type Mounted } from './support/engine.ts'
 import { createScriptedSsh, type ScriptedSsh } from './support/fake-ssh.ts'
+import { cleanups } from './support/scratch.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
 
 const TARGET = {
   mode: 'direct',

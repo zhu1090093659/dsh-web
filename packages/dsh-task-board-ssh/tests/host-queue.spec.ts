@@ -1,16 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { NOW, createBoard, type BoardHarness } from './support/board.ts'
 import { mountEngine } from './support/engine.ts'
 import { createScriptedSsh } from './support/fake-ssh.ts'
 import { dshOutput } from './support/output.ts'
+import { cleanups } from './support/scratch.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
 
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])

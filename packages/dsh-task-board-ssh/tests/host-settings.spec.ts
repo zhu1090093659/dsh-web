@@ -1,15 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { SettingsFace, SettingsPathOp } from '../src/host/settings.ts'
 import { NOW, createBoard } from './support/board.ts'
 import { mountEngine } from './support/engine.ts'
 import { createScriptedSsh } from './support/fake-ssh.ts'
+import { cleanups } from './support/scratch.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
 
 interface SettingsWrite {
   ns: string

@@ -2,7 +2,7 @@
  * A real Cordis registry proves late service arrival mounts the provider without breaking boot.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Config, apply } from '../src/index.ts'
 import type { TaskBoardExtension, TaskBoardExtensionHost } from '../src/core/contract.ts'
 import { SshSettingsWriter } from '../src/host/settings.ts'
@@ -10,13 +10,8 @@ import { SSH_TOOL_NAMES } from '../src/host/tools.ts'
 import { NOW, createBoard } from './support/board.ts'
 import { mountEngine, runTool } from './support/engine.ts'
 import { createScriptedSsh, hostWithSecrets } from './support/fake-ssh.ts'
+import { cleanups } from './support/scratch.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
 
 async function settle(turns = 24): Promise<void> {
   for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()

@@ -1,7 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { stateDirForHome } from '../src/core/launcher.ts'
 import { parseSshLedgerPayload } from '../src/core/ledger.ts'
 import { NOW, createBoard, executionsOf, type BoardHarness } from './support/board.ts'
@@ -10,18 +9,7 @@ import { createLocalSsh, createScriptedSsh, type LocalSsh, type ScriptedSsh } fr
 import { dshLines, dshOutput, printingPrompt, waitingLoop } from './support/output.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
 import { noPosixHost } from './support/posix-host.ts'
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0)) cleanup()
-})
-
-function scratch(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
-  return dir
-}
+import { cleanups, scratch } from './support/scratch.ts'
 
 function payloadOf(board: BoardHarness, taskId: string) {
   const parsed = parseSshLedgerPayload(board.task(taskId)?.integrations?.['ssh'])

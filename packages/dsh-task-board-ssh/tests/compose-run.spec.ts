@@ -1,7 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -17,20 +16,12 @@ import { createLocalSsh } from './support/fake-ssh.ts'
 import { dshLines, printingPrompt } from './support/output.ts'
 import { fakeWorkspaces } from './support/workspaces.ts'
 import { noPosixHost } from './support/posix-host.ts'
-
-const cleanups: Array<() => void> = []
+import { cleanups, scratch } from './support/scratch.ts'
 
 afterEach(() => {
   cleanup()
   resetSummaryStore()
-  for (const cleanup of cleanups.splice(0)) cleanup()
 })
-
-function scratch(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix))
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
-  return dir
-}
 
 const SCRIPTED_AGENT = { agentCommands: { dsh: { command: 'sh {prompt_file}' } } }
 

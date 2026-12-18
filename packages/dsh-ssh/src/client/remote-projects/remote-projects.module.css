@@ -1,5 +1,82 @@
 /* Native-token styles for multi-device selector, sidebar remote projects, and remote session view. */
 
+/* Claude-style skins repaint host chrome but only stamp their menu classes on built-in menus.
+   Keep the SDK Menu's behavior and paint its portalled surface with the active skin's own
+   card and row contract, using host tokens when a skin variable is absent. */
+:global(body[data-dsh-claude-style]) .deviceMenuSurface {
+  --dsw-menu-surface-fill: var(--dsh-claude-card, var(--dsw-alias-bg-overlay));
+  --dsw-menu-backdrop-filter: none;
+  padding: 6px;
+  border: 1px solid var(--dsw-alias-border-l1, #e9e9e9);
+  border-radius: 12px;
+  background: var(--dsh-claude-card, var(--dsw-alias-bg-overlay));
+  box-shadow: 0 10px 32px rgba(20, 20, 19, 0.16), 0 2px 8px rgba(20, 20, 19, 0.08);
+  font-family: var(--dsw-font-family);
+}
+
+:global(body[data-dsh-claude-style][data-ds-dark-theme]) .deviceMenuSurface {
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface [role="menuitem"] {
+  min-height: 32px;
+  padding: 2px 7px;
+  gap: 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary, #161616);
+  transition: background-color var(--dsh-claude-timing-feedback, 0.12s ease);
+}
+
+@media (hover: hover) {
+  :global(body[data-dsh-claude-style]) .deviceMenuSurface [role="menuitem"]:hover:not(:disabled) {
+    background: var(--dsh-claude-hover-bg, var(--dsw-alias-interactive-bg-hover));
+  }
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface [role="menuitem"]:focus-visible {
+  background: var(--dsh-claude-hover-bg, var(--dsw-alias-interactive-bg-hover));
+  outline: none;
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface [role="menuitem"] > span:first-child:has(> svg) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-label-secondary, #70686a);
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface [role="menuitem"] > span:first-child > svg {
+  width: 16px;
+  height: 16px;
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface [role="menuitem"] > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-brand-primary, var(--dsh-claude-coral, #d97757));
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface > [role="presentation"] {
+  padding: 6px 7px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--dsw-alias-label-tertiary, #91888a);
+}
+
+:global(body[data-dsh-claude-style]) .deviceMenuSurface [role="separator"] {
+  height: 0;
+  margin: 3px 7px;
+  border-top: 0.5px solid var(--dsh-claude-divider, var(--dsw-alias-border-l2, #dedede));
+  background: transparent;
+}
+
 .scopeAction {
   display: flex;
   align-items: center;

@@ -126,6 +126,7 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。
 - 浏览器半区不向 `sidebar.session.action`、`sidebar.footer.action` 或 `sidebar.workspaces.header.action` 注入设备按钮；设备范围控件由 `[data-sidebar-scrollport]` 内挂载的远程项目区域渲染为带当前范围标签与下拉箭头的标题控件，与新增项目、刷新同一行并占用自己的区域，使用主题 token 与官方 Menu 原语（不接管宿主按钮，也不在全局导航或底栏留下孤立图标）。本机模式隐藏远端项目行但保留该控件以便切回；折叠为窄轨时随远程项目树自动退让，不改动官方 `WorkspaceBrowser` 内部。经 `conversation.hero.options`（list）注入新建会话 Hero 的设备与项目选择器，经 `main`（key `ssh-remote-session`）承载远程会话视图。
 - 每台设备新发现的工作区及未分组会话默认展开，列表展示全部可见会话；用户手动折叠的项目在后续设备刷新中不得被自动重新展开。
+- 远程项目区的设备范围菜单与 Hero 设备菜单都保留官方 `Menu` 语义和键盘行为，不另写弹层。Claude 风格皮肤只按白名单给宿主内置菜单盖章，因此两个 `Menu` 都传同一个 `listClassName`，由样式在 `body[data-dsh-claude-style]` 下按该皮肤卡片与行项契约重绘（优先皮肤变量，缺失时回退宿主 token）；无此标记的默认 UI 与其他皮肤不受影响。
 
 ## 提交前检查
 

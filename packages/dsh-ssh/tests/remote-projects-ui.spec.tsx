@@ -270,6 +270,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     await act(async () => { trigger.click() })
 
     let menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu.className).toContain('deviceMenuSurface')
     expect(menu.querySelectorAll('button[role="menuitem"]').length).toBeGreaterThanOrEqual(5)
     expect(menu.querySelector('button[aria-pressed]')).toBeNull()
     const gpuItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
@@ -692,6 +693,7 @@ it('operator opening the Hero device menu near the right edge gets the official 
     })
     await act(async () => { heroBtn.click() })
     const heroMenu = document.body.querySelector<HTMLDivElement>('[role="menu"]')!
+    expect(heroMenu.className).toContain('deviceMenuSurface')
 
     const macItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
       .find(b => b.textContent?.includes('macbook'))!

@@ -136,6 +136,7 @@ export function SidebarDeviceAction({ controller }: SidebarDeviceActionProps): R
         footer={footer}
         portal
         className={css.scopeMenuAnchor}
+        listClassName={css.deviceMenuSurface}
         anchor={(
           <button
             type="button"
@@ -260,6 +261,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
       align="end"
       portal
       className={css.heroDeviceMenuAnchor}
+      listClassName={css.deviceMenuSurface}
       anchor={(
         <button
           type="button"

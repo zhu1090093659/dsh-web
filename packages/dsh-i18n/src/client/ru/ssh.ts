@@ -286,6 +286,7 @@ export const ru: Record<string, string> = {
   'projects.session.draft': 'Новая удалённая сессия',
   'projects.session.emptyTitle': 'Выберите удалённую сессию проекта на левой панели',
   'projects.session.liveStreaming': 'Потоковая передача',
+  'projects.session.running': 'Выполняется',
   'projects.session.loadEarlier': 'Загрузить ранние сообщения',
   'projects.session.newHint': 'Отправьте сообщение, чтобы запустить новую сессию на этом удалённом устройстве в реальном времени.',
   'projects.session.noMessages': 'В этой сессии нет отображаемых сообщений.',

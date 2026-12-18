@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-18-ssh-remote-row-native-state-dot.md: baec46ec9213858a92a2fc6b133a659d101b7744
+2026-12-18-ssh-remote-row-native-state-dot.zh.md: 29c02b0a190afe2b150afe3c271e01cd0722daf5

@@ -484,6 +484,32 @@ describe('remote sidebar view modes', () => {
     expect(tree.querySelector('[data-ssh-remote-project]')).toBeNull()
   })
 
+  it('operator sees native ongoing spinner on running remote rows and blank slot on idle or archived rows', async () => {
+    // Given persisted workspace view showing archived rows with running, idle and running-archived sessions
+    vi.useFakeTimers()
+    const now = Date.now()
+    const running = { ...makeSession('sess-run', now - 10_000), running: true }
+    const idle = makeSession('sess-idle', now - 20_000)
+    const archivedRun = { ...makeSession('sess-arch-run', now - 30_000, true), running: true }
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'workspace', orderBy: 'updated', archivedFilter: 'show' }))
+    const { api } = makeApi([], [
+      { id: 'ws-mac-1', alias: 'macbook', path: '/Users/zcl/code/app', title: 'mac-app', manual: false, sessions: [running, idle, archivedRun] },
+    ])
+    const { tree } = buildOfficialSidebarDom()
+    await mountRemoteSidebar(withSessionMeta(api))
+    // When the remote rows render in the unified sidebar list
+    await vi.advanceTimersByTimeAsync(80)
+    // Then the running row renders the native StateDot ongoing loader with a screen-reader label
+    const slotOf = (id: string) => tree.querySelector(`[data-ssh-remote-session="macbook:${id}"]`)?.firstElementChild
+    const runSlot = slotOf('sess-run')
+    expect(runSlot?.querySelectorAll('[data-state="ongoing"]')).toHaveLength(1)
+    expect(runSlot?.getAttribute('aria-hidden')).toBeNull()
+    expect(runSlot?.textContent).toContain('进行中')
+    // And idle and archived rows keep the leading status slot blank like native rows
+    expect(slotOf('sess-idle')?.childElementCount).toBe(0)
+    expect(slotOf('sess-arch-run')?.childElementCount).toBe(0)
+  })
+
   it('operator switching sort and archive filter sees remote rows follow the workspace view state', async () => {
     // Given persisted manual workspace grouping that shows only archived sessions
     vi.useFakeTimers()

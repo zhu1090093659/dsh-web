@@ -10,6 +10,7 @@ import {
   IconFolderOpenRegular,
   IconNewChatOutlineRegular,
   IconTriangleRightFillRegular,
+  StateDot,
   relativeTime,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteDeviceSnapshot, RemoteDirEntry, RemoteProjectSummary, RemoteSessionSummary } from '../../protocol.ts'
@@ -382,8 +383,13 @@ function RemoteSessionRow({
       onClick={onOpen}
       onKeyDown={handleKeyDown}
     >
-      <span className={css.sessionSlot} aria-hidden="true">
-        {session.running && <span className={`${css.dot} ${css.dotSyncing}`} />}
+      <span className={css.sessionSlot}>
+        {session.running && !session.archived && !session.blank && (
+          <>
+            <StateDot state="ongoing" />
+            <span className={css.visuallyHidden}>{tt('projects.session.running')}</span>
+          </>
+        )}
       </span>
       <span className={css.sessionTitle}>{displayTitle}</span>
       <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>

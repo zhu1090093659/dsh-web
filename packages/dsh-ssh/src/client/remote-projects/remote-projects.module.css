@@ -350,6 +350,15 @@
   color: var(--dsw-alias-label-tertiary, #888);
 }
 
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .workspaceChevronSlot {
   display: none;
   color: var(--dsw-alias-label-caption, #888);

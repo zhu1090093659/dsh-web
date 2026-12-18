@@ -104,8 +104,8 @@ export function validatePermissionMode(mode?: string): string | undefined {
  * Augments PATH for non-interactive SSH exec channels where shell rc files do not run.
  */
 export const REMOTE_PATH_SETUP = [
-  'export PATH="$HOME/.local/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.local/share/fnm/aliases/default/bin:$HOME/.npm-global/bin:$HOME/.local/share/pnpm:$HOME/.bun/bin:$HOME/.yarn/bin:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"',
-  'for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin; do',
+  'export PATH="$HOME/.local/bin:$HOME/Library/pnpm/bin:$HOME/Library/pnpm:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.local/share/fnm/aliases/default/bin:$HOME/Library/Application Support/fnm/aliases/default/bin:$HOME/.npm-global/bin:$HOME/.local/share/pnpm:$HOME/.local/share/pnpm/bin:$HOME/.bun/bin:$HOME/.yarn/bin:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+  'for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin; do',
   '  if [ -x "$_d/node" ] || [ -x "$_d/dsh" ]; then PATH="$_d:$PATH"; fi',
   'done',
   'export PATH',

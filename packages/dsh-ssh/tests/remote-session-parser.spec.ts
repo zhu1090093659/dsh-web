@@ -113,8 +113,13 @@ describe('remote session parser and wire framing', () => {
     for (const dir of [
       '"$HOME/.nvm/versions/node"/*/bin',
       '"$HOME/.local/share/fnm/node-versions"/*/installation/bin',
+      '"$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin',
       '$HOME/.local/share/fnm/aliases/default/bin',
+      '$HOME/Library/Application Support/fnm/aliases/default/bin',
+      '$HOME/Library/pnpm/bin',
+      '$HOME/Library/pnpm',
       '$HOME/.local/share/pnpm',
+      '$HOME/.local/share/pnpm/bin',
       '$HOME/.bun/bin',
       '$HOME/.yarn/bin',
       '$HOME/.asdf/shims',

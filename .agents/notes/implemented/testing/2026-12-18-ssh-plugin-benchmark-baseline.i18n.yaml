@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-18-ssh-plugin-benchmark-baseline.md: dd7aea6903e2f427848fc8a6f6de723b40a829b9
+2026-12-18-ssh-plugin-benchmark-baseline.zh.md: c19e67a583f4c725aadee182955130cb2718f82f

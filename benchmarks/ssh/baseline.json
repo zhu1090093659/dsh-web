@@ -1,0 +1,284 @@
+{
+  "environment": {
+    "timestamp": "2026-12-18T07:39:18.082Z",
+    "node": "v26.13.1",
+    "platform": "linux-x64",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13500HX",
+    "cpuCount": 20,
+    "gitCommit": "7e57626093eb"
+  },
+  "results": [
+    {
+      "id": "session.parse.1k",
+      "description": "parseSessionJsonl: 1000 turns, 2 tools per turn (4000 items)",
+      "units": 4000,
+      "iterations": 10,
+      "runsMs": [
+        21.05436599999996,
+        29.501915999999994,
+        28.94330100000002,
+        14.402683999999908,
+        15.595510999999988,
+        14.263068999999973,
+        14.255634999999984,
+        16.628431999999975,
+        14.54391099999998,
+        13.881309999999985
+      ],
+      "minMs": 13.881309999999985,
+      "medianMs": 15.069710999999984,
+      "meanMs": 18.307013499999975,
+      "opsPerSec": 265433.0929106739
+    },
+    {
+      "id": "session.parse.6k",
+      "description": "parseSessionJsonl: 6400 turns, 2 tools per turn (25600 items, ~8.5 MB)",
+      "units": 25600,
+      "iterations": 3,
+      "runsMs": [
+        419.87376399999994,
+        445.8544129999998,
+        437.396424
+      ],
+      "minMs": 419.87376399999994,
+      "medianMs": 437.396424,
+      "meanMs": 434.37486699999994,
+      "opsPerSec": 58528.141967617
+    },
+    {
+      "id": "session.parse.12k",
+      "description": "parseSessionJsonl: 12800 turns, 2 tools per turn (51200 items, ~17 MB)",
+      "units": 51200,
+      "iterations": 2,
+      "runsMs": [
+        1590.017339,
+        1546.314899
+      ],
+      "minMs": 1546.314899,
+      "medianMs": 1568.166119,
+      "meanMs": 1568.166119,
+      "opsPerSec": 32649.602219852575
+    },
+    {
+      "id": "session.slice.page",
+      "description": "sliceSessionPage: latest page and beforeSeq page over a 12800-turn parsed log",
+      "units": 2,
+      "iterations": 20,
+      "runsMs": [
+        0.33513700000003155,
+        0.3559919999988779,
+        0.07407899999998335,
+        0.08129699999881268,
+        0.06791700000030687,
+        0.06736300000011397,
+        0.06993200000033539,
+        0.07287499999983993,
+        0.06923300000016752,
+        0.06635199999982433,
+        0.0652700000009645,
+        0.06476499999916996,
+        0.06988100000125996,
+        0.06487200000083249,
+        0.06489700000020093,
+        0.06471500000043306,
+        0.06473300000106974,
+        0.06428500000038184,
+        0.06489899999905901,
+        0.0641620000005787
+      ],
+      "minMs": 0.0641620000005787,
+      "medianMs": 0.06685749999996915,
+      "meanMs": 0.09563280000011218,
+      "opsPerSec": 29914.370115558057
+    },
+    {
+      "id": "terminal.scrollback",
+      "description": "PanelController retained terminal screen: 4096 mixed UTF-8 chunks (~4 MB), read out",
+      "units": 4096,
+      "iterations": 5,
+      "runsMs": [
+        15.826145000000906,
+        15.89137699999992,
+        15.965753000000404,
+        16.413814999999886,
+        15.91668000000027
+      ],
+      "minMs": 15.826145000000906,
+      "medianMs": 15.91668000000027,
+      "meanMs": 16.002754000000277,
+      "opsPerSec": 257340.09856326386
+    },
+    {
+      "id": "client.flat-order",
+      "description": "compareSidebarFlatOrder: sort 5000 local/remote sidebar rows",
+      "units": 5000,
+      "iterations": 5,
+      "runsMs": [
+        0.8506210000014107,
+        0.7922710000002553,
+        0.778414000000339,
+        0.7290690000008908,
+        0.7354410000007192
+      ],
+      "minMs": 0.7290690000008908,
+      "medianMs": 0.778414000000339,
+      "meanMs": 0.777163200000723,
+      "opsPerSec": 6423317.155135728
+    },
+    {
+      "id": "probe.index",
+      "description": "remote index probe script (node child): 6 sessions x 3 MB compressed logs",
+      "units": 6,
+      "iterations": 3,
+      "runsMs": [
+        88.98543999999856,
+        95.61959200000092,
+        96.79147600000033
+      ],
+      "minMs": 88.98543999999856,
+      "medianMs": 95.61959200000092,
+      "meanMs": 93.79883599999994,
+      "opsPerSec": 62.74864674176755
+    },
+    {
+      "id": "probe.index.unchanged",
+      "description": "remote index probe script with a matching previous fingerprint (poll no-op)",
+      "units": 1,
+      "iterations": 3,
+      "runsMs": [
+        45.651615999999194,
+        47.928444000001036,
+        47.70899300000019
+      ],
+      "minMs": 45.651615999999194,
+      "medianMs": 47.70899300000019,
+      "meanMs": 47.09635100000014,
+      "opsPerSec": 20.960408868826804
+    },
+    {
+      "id": "session.remote-read",
+      "description": "remote session read script (node child): 1200-turn session, 4th page projection",
+      "units": 4800,
+      "iterations": 3,
+      "runsMs": [
+        115.70881499999996,
+        109.2783989999989,
+        115.47324200000003
+      ],
+      "minMs": 109.2783989999989,
+      "medianMs": 115.47324200000003,
+      "meanMs": 113.4868186666663,
+      "opsPerSec": 41568.071674994615
+    },
+    {
+      "id": "store.summaries.1000",
+      "description": "HostStore.listSummaries over 1000 hosts, full list plus one query",
+      "units": 1000,
+      "iterations": 10,
+      "runsMs": [
+        1.6038310000003548,
+        1.5656889999991108,
+        1.6336199999987002,
+        1.699412999998458,
+        1.6897320000007312,
+        1.7015389999996842,
+        1.7110550000015792,
+        5.2859800000005635,
+        1.745576000001165,
+        1.6753259999986767
+      ],
+      "minMs": 1.5656889999991108,
+      "medianMs": 1.6945724999995946,
+      "meanMs": 2.0311760999999025,
+      "opsPerSec": 590119.3368830424
+    },
+    {
+      "id": "store.update",
+      "description": "HostStore.update on a 1000-host store (validated atomic rewrite)",
+      "units": 1,
+      "iterations": 10,
+      "runsMs": [
+        1.6647020000000339,
+        1.6153450000001612,
+        1.6094180000000051,
+        1.611903999999413,
+        1.6071190000002389,
+        1.5812870000008843,
+        1.6358629999995173,
+        1.6864329999989423,
+        1.6159959999986313,
+        1.6076419999990321
+      ],
+      "minMs": 1.5812870000008843,
+      "medianMs": 1.613624499999787,
+      "meanMs": 1.6235708999996858,
+      "opsPerSec": 619.7228661315764
+    },
+    {
+      "id": "taskboard.ledger.trim",
+      "description": "trimSshLedgerPayload: 50 history records with max text under a 60 KB budget",
+      "units": 1,
+      "iterations": 20,
+      "runsMs": [
+        0.17160899999907997,
+        0.2032259999996313,
+        0.21279999999933352,
+        0.1846960000002582,
+        0.173346000001402,
+        0.16277900000022782,
+        0.20991800000047078,
+        0.20558600000003935,
+        0.19030100000054517,
+        0.18289700000059383,
+        0.18863500000043132,
+        0.1723309999997582,
+        0.16228700000101526,
+        0.15155700000104844,
+        0.15086699999847042,
+        0.15658299999995506,
+        0.1709419999988313,
+        0.17116300000088813,
+        0.17554400000153692,
+        0.18010099999992235
+      ],
+      "minMs": 0.15086699999847042,
+      "medianMs": 0.17444500000146945,
+      "meanMs": 0.17885840000017197,
+      "opsPerSec": 5732.465820124259
+    },
+    {
+      "id": "taskboard.launcher.build",
+      "description": "buildLauncherCommand: 2000 start/tail command constructions",
+      "units": 2000,
+      "iterations": 5,
+      "runsMs": [
+        16.739643000000797,
+        16.766444999999294,
+        16.81021900000087,
+        17.10485399999925,
+        17.18193699999938
+      ],
+      "minMs": 16.739643000000797,
+      "medianMs": 16.81021900000087,
+      "meanMs": 16.920619599999917,
+      "opsPerSec": 118975.2495193487
+    },
+    {
+      "id": "taskboard.target.parse",
+      "description": "parseSshTarget: 2000 valid git targets and 2000 invalid targets",
+      "units": 4000,
+      "iterations": 5,
+      "runsMs": [
+        1.7371659999989788,
+        1.4491680000010092,
+        1.4544139999998151,
+        1.4317269999992277,
+        1.4615130000001955
+      ],
+      "minMs": 1.4317269999992277,
+      "medianMs": 1.4544139999998151,
+      "meanMs": 1.5067975999998453,
+      "opsPerSec": 2750248.5537133915
+    }
+  ]
+}

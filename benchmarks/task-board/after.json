@@ -1,0 +1,265 @@
+{
+  "environment": {
+    "timestamp": "2026-12-18T08:44:27.807Z",
+    "node": "v26.13.1",
+    "platform": "linux-x64",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13500HX",
+    "cpuCount": 20,
+    "gitCommit": "4f98a8c958a3"
+  },
+  "results": [
+    {
+      "id": "store.parseRows.1000x20",
+      "description": "parseLedgerRows normalizes 1,000 tasks x 20 executions",
+      "units": 1000,
+      "iterations": 5,
+      "runsMs": [
+        8.548019000000068,
+        2.425612000000001,
+        2.3008499999999685,
+        3.3834560000000238,
+        2.366841000000022
+      ],
+      "minMs": 2.3008499999999685,
+      "medianMs": 2.425612000000001,
+      "meanMs": 3.8049556000000164,
+      "opsPerSec": 412267.08970766945
+    },
+    {
+      "id": "ledger.load.1000x20",
+      "description": "HostTaskLedger constructor loads and normalizes 1,000 tasks x 20 executions",
+      "units": 1000,
+      "iterations": 5,
+      "runsMs": [
+        31.364475999999968,
+        29.513131000000044,
+        28.20353,
+        29.364121999999952,
+        27.51615199999992
+      ],
+      "minMs": 27.51615199999992,
+      "medianMs": 29.364121999999952,
+      "meanMs": 29.192282199999976,
+      "opsPerSec": 34055.16432604393
+    },
+    {
+      "id": "ledger.apply.update.1000",
+      "description": "HostTaskLedger.applyRequest update commits a 1,000-task ledger atomically",
+      "units": 1,
+      "iterations": 5,
+      "runsMs": [
+        14.473594000000048,
+        14.014696999999956,
+        15.127140000000054,
+        13.319336999999905,
+        13.160444000000098
+      ],
+      "minMs": 13.160444000000098,
+      "medianMs": 14.014696999999956,
+      "meanMs": 14.019042400000012,
+      "opsPerSec": 71.3536653700043
+    },
+    {
+      "id": "ledger.runtimeView.1000x20",
+      "description": "HostTaskLedger.runtimeView scans 1,000 tasks x 20 executions (100 calls per run)",
+      "units": 100,
+      "iterations": 5,
+      "runsMs": [
+        3.707106000000067,
+        3.4840899999999237,
+        3.122052000000167,
+        2.7563829999999143,
+        2.83088900000007
+      ],
+      "minMs": 2.7563829999999143,
+      "medianMs": 3.122052000000167,
+      "meanMs": 3.1801040000000285,
+      "opsPerSec": 32030.21602458724
+    },
+    {
+      "id": "wire.projection.1000",
+      "description": "projectSnapshotForWire strips credentials from 1,000 task integration payloads",
+      "units": 1000,
+      "iterations": 5,
+      "runsMs": [
+        1.1644830000000184,
+        1.1098289999999906,
+        1.101912000000084,
+        0.8448050000001786,
+        0.8338140000000749
+      ],
+      "minMs": 0.8338140000000749,
+      "medianMs": 1.101912000000084,
+      "meanMs": 1.0109686000000693,
+      "opsPerSec": 907513.4856503276
+    },
+    {
+      "id": "schedule.nextRun.200",
+      "description": "nextRunAtMs evaluates 200 cron rules in UTC",
+      "units": 200,
+      "iterations": 5,
+      "runsMs": [
+        3.682653999999957,
+        3.1704530000001796,
+        3.2008800000000974,
+        3.173285999999962,
+        3.199448000000075
+      ],
+      "minMs": 3.1704530000001796,
+      "medianMs": 3.199448000000075,
+      "meanMs": 3.285344200000054,
+      "opsPerSec": 62510.78311008503
+    },
+    {
+      "id": "client.recency.20k",
+      "description": "groupByRecency sorts and buckets 20,000 cards in Asia/Shanghai",
+      "units": 20000,
+      "iterations": 5,
+      "runsMs": [
+        30.752522,
+        30.52934899999991,
+        30.96637899999996,
+        31.42608099999984,
+        30.78523199999995
+      ],
+      "minMs": 30.52934899999991,
+      "medianMs": 30.78523199999995,
+      "meanMs": 30.891912599999934,
+      "opsPerSec": 649662.1496956733
+    },
+    {
+      "id": "client.source-group.5k",
+      "description": "groupTasksBySource buckets 5,000 provider-linked tasks",
+      "units": 5000,
+      "iterations": 5,
+      "runsMs": [
+        0.8355930000000171,
+        0.8606589999999414,
+        0.7329660000000331,
+        0.15528800000015508,
+        0.14415600000006634
+      ],
+      "minMs": 0.14415600000006634,
+      "medianMs": 0.7329660000000331,
+      "meanMs": 0.5457324000000426,
+      "opsPerSec": 6821598.819044504
+    },
+    {
+      "id": "github.materialize.1000",
+      "description": "materializeTaskFromIssue projects 1,000 issues with a ~2 KB body",
+      "units": 1000,
+      "iterations": 5,
+      "runsMs": [
+        3.8268319999999676,
+        3.513014999999996,
+        3.361034000000018,
+        3.3465889999999945,
+        3.428953999999976
+      ],
+      "minMs": 3.3465889999999945,
+      "medianMs": 3.428953999999976,
+      "meanMs": 3.4952847999999905,
+      "opsPerSec": 291634.1251588697
+    },
+    {
+      "id": "github.reconcile.1000",
+      "description": "reconcileIssueWithTask reconciles 1,000 unchanged issues with a ~2 KB body",
+      "units": 1000,
+      "iterations": 5,
+      "runsMs": [
+        4.642286000000013,
+        4.457034999999905,
+        4.468389999999999,
+        4.464381999999887,
+        4.655671999999868
+      ],
+      "minMs": 4.457034999999905,
+      "medianMs": 4.468389999999999,
+      "meanMs": 4.537552999999934,
+      "opsPerSec": 223794.25251600693
+    },
+    {
+      "id": "github.sync.300.unchanged",
+      "description": "GitHubSyncService.syncRepository passes 300 unchanged 2 KB issues",
+      "units": 300,
+      "iterations": 5,
+      "runsMs": [
+        10.38391200000001,
+        9.763714000000164,
+        10.100237000000106,
+        9.7556790000001,
+        9.762226999999939
+      ],
+      "minMs": 9.7556790000001,
+      "medianMs": 9.763714000000164,
+      "meanMs": 9.953153800000063,
+      "opsPerSec": 30726.012662803827
+    },
+    {
+      "id": "github.sync.300.changed",
+      "description": "GitHubSyncService.syncRepository updates 300 issues whose updated_at moved",
+      "units": 300,
+      "iterations": 3,
+      "runsMs": [
+        12.825354000000061,
+        13.26201200000014,
+        13.360537000000022
+      ],
+      "minMs": 12.825354000000061,
+      "medianMs": 13.26201200000014,
+      "meanMs": 13.149301000000074,
+      "opsPerSec": 22621.002001807632
+    },
+    {
+      "id": "team.sweep.claim-race.1000",
+      "description": "TeamSyncService.sweep lists 1,000 claimable issues over 1,000 linked cards, every claim losing a race",
+      "units": 1000,
+      "iterations": 5,
+      "runsMs": [
+        9.219346000000087,
+        9.386397999999872,
+        9.017315999999937,
+        9.358666999999969,
+        9.16346899999985
+      ],
+      "minMs": 9.017315999999937,
+      "medianMs": 9.219346000000087,
+      "meanMs": 9.229039199999942,
+      "opsPerSec": 108467.56375126724
+    },
+    {
+      "id": "remote.snapshot.1000",
+      "description": "createBoardMethods board.snapshot serializes a full 1,000-task board for a legacy bridge",
+      "units": 1,
+      "iterations": 5,
+      "runsMs": [
+        4.031453000000056,
+        4.515694999999823,
+        4.8189800000000105,
+        8.940606000000116,
+        3.0409950000000663
+      ],
+      "minMs": 3.0409950000000663,
+      "medianMs": 4.515694999999823,
+      "meanMs": 5.069545800000014,
+      "opsPerSec": 221.44985434136697
+    },
+    {
+      "id": "ssh.queue.admit.1000",
+      "description": "admitRuns orders and slices 1,000 queued SSH runs (100 calls per run)",
+      "units": 100,
+      "iterations": 5,
+      "runsMs": [
+        1.04362900000001,
+        1.0329019999999218,
+        1.0356480000000374,
+        1.0658650000000307,
+        1.0277490000000853
+      ],
+      "minMs": 1.0277490000000853,
+      "medianMs": 1.0356480000000374,
+      "meanMs": 1.041158600000017,
+      "opsPerSec": 96557.90384377354
+    }
+  ]
+}

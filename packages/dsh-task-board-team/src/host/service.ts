@@ -328,8 +328,8 @@ export class TeamSyncService {
     }
   }
 
-  async #retryPendingSettlements(): Promise<void> {
-    for (const entry of this.#linked()) {
+  async #retryPendingSettlements(linked: readonly TaskBoardLinkedTask[]): Promise<void> {
+    for (const entry of linked) {
       const link = readTeamIssueLink(entry.payload)
       const pending = link?.pendingSettle
       if (link === undefined || pending === undefined) continue
@@ -366,7 +366,8 @@ export class TeamSyncService {
     try {
       this.#lastSweepAt = this.#options.now()
       this.#settledThisPass.clear()
-      await this.#retryPendingSettlements()
+      const linked = this.#linked()
+      await this.#retryPendingSettlements(linked)
       if (!this.#started) return 0
       // Without any runnable workspace, claim nothing rather than hold hub leases for cards that cannot start.
       if (this.#agents.length > 0 && !this.#agents.some(agent => this.#workspaceFor(agent) !== '')) {
@@ -385,6 +386,13 @@ export class TeamSyncService {
       }
       if (!this.#started) return 0
       let claimed = 0
+      // Resolve every claim against one sweep-local index instead of rebuilding and
+      // re-validating the whole linked card list for each issue.
+      const linkedIndex = new Map<string, string>()
+      for (const entry of linked) {
+        const link = readTeamIssueLink(entry.payload)
+        if (link !== undefined) linkedIndex.set(link.issueId, entry.task.id)
+      }
       for (const issue of issues) {
         if (!this.#started) break
         // Recheck the bound agent locally; the hub filter alone must not move work to the wrong machine.
@@ -392,7 +400,7 @@ export class TeamSyncService {
         if (agent === undefined) continue
         if (this.#workspaceFor(agent) === '') continue
         try {
-          if (await this.#claimIssue(issue, agent)) claimed += 1
+          if (await this.#claimIssue(issue, agent, linkedIndex)) claimed += 1
         } catch (error) {
           this.#lastError = describe(error)
           this.#options.log?.('claim failed for ' + issue.id, error)
@@ -615,8 +623,8 @@ export class TeamSyncService {
     }
   }
 
-  async #claimIssue(issue: HubIssue, agent: BoundAgent): Promise<boolean> {
-    return await this.#claimExclusively(issue.id, () => this.#claimOnce({ issueId: issue.id, issue, agent }))
+  async #claimIssue(issue: HubIssue, agent: BoundAgent, linkedIndex: Map<string, string>): Promise<boolean> {
+    return await this.#claimExclusively(issue.id, () => this.#claimOnce({ issueId: issue.id, issue, agent, linkedIndex }))
   }
 
   async #claimExclusively(issueId: string, claim: () => Promise<boolean>): Promise<boolean> {
@@ -638,8 +646,16 @@ export class TeamSyncService {
     issue?: HubIssue
     agent?: BoundAgent
     rework?: string
+    linkedIndex?: Map<string, string>
   }): Promise<boolean> {
-    const existing = findLinkedTask(this.#linked(), input.issueId)
+    let existing: TaskRecord | undefined
+    if (input.linkedIndex === undefined) {
+      existing = findLinkedTask(this.#linked(), input.issueId)
+    } else {
+      const taskId = input.linkedIndex.get(input.issueId)
+      existing = taskId === undefined ? undefined : this.#options.host.tasks.get(taskId)
+      if (taskId !== undefined && existing === undefined) input.linkedIndex.delete(input.issueId)
+    }
     const previous = existing === undefined ? undefined : readTaskIssueLink(existing)
     const agent = input.agent
     const issue = input.issue
@@ -721,6 +737,7 @@ export class TeamSyncService {
       comments: [],
       activity: [],
     })
+    input.linkedIndex?.set(issue.id, task.id)
     this.#ensureLease(task, issue.id, claim.lease_token)
     // Read the card back before starting; a board that dropped the pinned targets must leave it for a human.
     if (!this.#verifyDraftPin(task.id, agent)) {

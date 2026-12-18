@@ -579,8 +579,10 @@ export class TaskBoardExtensionRegistry {
     const id = entry.extension.id
     const result: TaskBoardLinkedTask[] = []
     for (const task of this.ledger.allTasks()) {
-      const payload = readPayload(task.integrations?.[id])
-      if (payload === undefined) continue
+      // Ledger load and every integration write validate payloads, so the hot linked-card
+      // read only needs a shape guard instead of re-serializing every payload.
+      const payload = task.integrations?.[id]
+      if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) continue
       result.push({ task, payload })
     }
     return result

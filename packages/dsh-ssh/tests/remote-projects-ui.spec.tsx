@@ -269,12 +269,15 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     // When clicking the device selector trigger, pinning gpu-box, and selecting macbook
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
+    expect(trigger.textContent).toContain('1 台远程')
     await act(async () => { trigger.click() })
 
     const menu = document.body.querySelector('[data-ssh-device-menu]')!
     expect(menu.getAttribute('role')).toBe('menu')
     const pinButtons = menu.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
     expect(pinButtons.length).toBe(2)
+    expect(pinButtons[0]!.getAttribute('aria-pressed')).toBe('true')
+    expect(pinButtons[0]!.getAttribute('aria-label')).toContain('聚合')
     await act(async () => { pinButtons[1]!.click() })
 
     const macItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
@@ -715,8 +718,9 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(projItem.children.length).toBe(2)
     expect(projItem.children[0]?.textContent).toBe('demo-app')
     expect(projItem.children[1]?.textContent).toBe('/tmp/very-long-workspace-root-directory/sub/demo-app')
-    expect(badgeInAll).toContain('+1')
-    expect(badgeInLocal).not.toContain('+1')
+    expect(badgeInAll).toContain('1 台远程')
+    expect(badgeInAll).not.toContain('+1')
+    expect(badgeInLocal).not.toContain('台远程')
     expect(sendBtn.disabled).toBe(true)
     expect(permBtn.disabled).toBe(true)
     expect(modelBtn.disabled).toBe(true)

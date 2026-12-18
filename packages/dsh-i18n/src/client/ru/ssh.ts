@@ -229,6 +229,7 @@ export const ru: Record<string, string> = {
   'projects.device.pinShort': 'Закрепить',
   'projects.device.pinned': 'Закреплено',
   'projects.device.remoteTitle': 'Удалённые SSH-устройства',
+  'projects.device.remoteCount': '{count} устр.',
   'projects.device.scopeTitle': 'Область отображения',
   'projects.device.unpin': 'Убрать из агрегации панели',
   'projects.empty.noEnabled': 'Удалённые устройства не включены',

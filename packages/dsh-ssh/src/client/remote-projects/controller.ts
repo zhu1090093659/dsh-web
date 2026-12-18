@@ -1237,6 +1237,55 @@ export class RemoteProjectsController {
     else this.startPromptTurn(item.prompt, item.images, 'queue', false, item)
   }
 
+  private isSameActiveTarget(active: ActiveRemoteSession): boolean {
+    const current = this.activeSession
+    return current !== null
+      && current.alias === active.alias
+      && current.projectPath === active.projectPath
+      && current.sessionId === active.sessionId
+  }
+
+  private promptSendFrame(
+    active: ActiveRemoteSession,
+    requestId: string,
+    prompt: string,
+    mode: RemoteSubmitMode,
+    stream: boolean,
+    imageIds?: string[],
+  ): RemoteProjectsClientFrame {
+    const override = active.modelOverride
+    return {
+      type: 'send',
+      requestId,
+      alias: active.alias,
+      cwd: active.cwd || active.projectPath,
+      ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
+      prompt,
+      ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
+      permissionMode: active.permissionMode,
+      ...(active.agentPreset !== undefined ? { agentPreset: active.agentPreset } : {}),
+      ...(override !== undefined ? {
+        provider: override.provider,
+        model: override.model,
+        ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
+      } : {}),
+      mode,
+      stream,
+    }
+  }
+
+  private uploadPromptImageIds(images: readonly RemoteDraftImage[]): Promise<string[]> {
+    const upload = this.api.uploadRemotePromptImage
+    if (typeof upload !== 'function') {
+      return Promise.reject(new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })))
+    }
+    return Promise.all(images.map(image => upload.call(this.api, {
+      mediaType: image.mediaType,
+      ...(image.name !== undefined ? { name: image.name } : {}),
+      dataBase64: image.dataBase64,
+    }))).then(receipts => receipts.map(receipt => receipt.id))
+  }
+
   private sendSteerPrompt(
     prompt: string,
     images: readonly RemoteDraftImage[],
@@ -1246,7 +1295,6 @@ export class RemoteProjectsController {
     if (active === null) return
     this.requestCounter += 1
     const requestId = `req-${this.requestCounter}`
-    const override = active.modelOverride
     this.pendingPromptSends.set(requestId, {
       prompt,
       images: [...images],
@@ -1260,53 +1308,22 @@ export class RemoteProjectsController {
     }
     this.commit()
     this.ensureStreamOpen()
-    const targetAlias = active.alias
-    const targetProjectPath = active.projectPath
-    const targetSessionId = active.sessionId
-    const isSameTarget = (): boolean => {
-      const current = this.activeSession
-      return current !== null
-        && current.alias === targetAlias
-        && current.projectPath === targetProjectPath
-        && current.sessionId === targetSessionId
-    }
+    const isSameTarget = (): boolean => this.isSameActiveTarget(active)
     const sendFrame = (imageIds?: string[]): void => {
       if (!isSameTarget() || !this.pendingPromptSends.has(requestId)) return
-      this.sendOrQueue({
-        type: 'send',
-        requestId,
-        alias: active.alias,
-        cwd: active.cwd || active.projectPath,
-        ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
-        prompt,
-        ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
-        permissionMode: active.permissionMode,
-        ...(active.agentPreset !== undefined ? { agentPreset: active.agentPreset } : {}),
-        ...(override !== undefined ? {
-          provider: override.provider,
-          model: override.model,
-          ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
-        } : {}),
-        mode: 'steer',
-        stream: false,
-      })
+      this.sendOrQueue(this.promptSendFrame(active, requestId, prompt, 'steer', false, imageIds))
     }
     if (images.length === 0) {
       sendFrame()
       return
     }
-    const upload = this.api.uploadRemotePromptImage
-    if (typeof upload !== 'function') {
+    if (typeof this.api.uploadRemotePromptImage !== 'function') {
       this.failPendingPromptSend(requestId, new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })))
       return
     }
-    void Promise.all(images.map(image => upload.call(this.api, {
-      mediaType: image.mediaType,
-      ...(image.name !== undefined ? { name: image.name } : {}),
-      dataBase64: image.dataBase64,
-    }))).then((receipts) => {
+    void this.uploadPromptImageIds(images).then((imageIds) => {
       if (this.disposed) return
-      sendFrame(receipts.map(receipt => receipt.id))
+      sendFrame(imageIds)
     }).catch((error: unknown) => {
       if (this.disposed) return
       if (!isSameTarget()) return
@@ -1383,52 +1400,20 @@ export class RemoteProjectsController {
     }
     this.commit()
 
-    const override = active.modelOverride
     this.ensureStreamOpen()
-    const targetAlias = active.alias
-    const targetProjectPath = active.projectPath
-    const targetSessionId = active.sessionId
-    const isSameActiveTarget = (): boolean => {
-      const current = this.activeSession
-      return current !== null
-        && current.alias === targetAlias
-        && current.projectPath === targetProjectPath
-        && current.sessionId === targetSessionId
-    }
+    const isSameActiveTarget = (): boolean => this.isSameActiveTarget(active)
     const sendFrame = (imageIds?: string[]): void => {
-      this.sendOrQueue({
-        type: 'send',
-        requestId,
-        alias: active.alias,
-        cwd: active.cwd || active.projectPath,
-        ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
-        prompt,
-        ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
-        permissionMode: active.permissionMode,
-        ...(active.agentPreset !== undefined ? { agentPreset: active.agentPreset } : {}),
-        ...(override !== undefined ? {
-          provider: override.provider,
-          model: override.model,
-          ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
-        } : {}),
-        mode,
-        stream: true,
-      })
+      this.sendOrQueue(this.promptSendFrame(active, requestId, prompt, mode, true, imageIds))
     }
     if (images.length === 0) {
       sendFrame()
       return
     }
-    const upload = this.api.uploadRemotePromptImage
-    if (typeof upload !== 'function') {
+    if (typeof this.api.uploadRemotePromptImage !== 'function') {
       this.restoreDraftAfterUploadFailure(requestId, prompt, images, new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })), queuedItem)
       return
     }
-    void Promise.all(images.map(image => upload.call(this.api, {
-      mediaType: image.mediaType,
-      ...(image.name !== undefined ? { name: image.name } : {}),
-      dataBase64: image.dataBase64,
-    }))).then((receipts) => {
+    void this.uploadPromptImageIds(images).then((imageIds) => {
       if (this.disposed) return
       if (!isSameActiveTarget()) return
       if (this.activeSession?.streamingTurn?.requestId !== requestId) {
@@ -1441,7 +1426,7 @@ export class RemoteProjectsController {
         )
         return
       }
-      sendFrame(receipts.map(receipt => receipt.id))
+      sendFrame(imageIds)
     }).catch((error: unknown) => {
       if (this.disposed) return
       if (!isSameActiveTarget()) return

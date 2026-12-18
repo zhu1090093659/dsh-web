@@ -45,7 +45,7 @@ import {
   type RemoteSessionStats,
 } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
-import type { ActiveRemoteSession, RemoteProjectsController } from './controller.ts'
+import type { ActiveRemoteSession, RemoteProjectsController, RemoteSubmitMode } from './controller.ts'
 import css from './remote-projects.module.css'
 
 type PermissionPreset = 'workspace-write' | 'danger-full-access' | 'read-only'
@@ -319,7 +319,8 @@ export function RemoteComposer({
   const popoverRef = useRef<OpenPopover>('none')
 
   const streaming = active.streamingTurn !== null
-  const locked = streaming || dshUnavailable
+  const running = streaming || active.running
+  const locked = dshUnavailable
   const isDraftHero = active.sessionId === null && active.items.length === 0
 
   useEffect(() => {
@@ -714,7 +715,8 @@ export function RemoteComposer({
       event.preventDefault()
       if (!locked && (active.draftPrompt.trim() !== '' || active.draftImages.length > 0)) {
         setPopover('none')
-        controller.sendPrompt()
+        const mode: RemoteSubmitMode = running && (event.metaKey || event.ctrlKey) ? 'steer' : 'queue'
+        controller.sendPrompt(undefined, mode)
       }
     }
   }
@@ -727,7 +729,9 @@ export function RemoteComposer({
     ? `${modelBaseName} · ${matchedModel.providerName}`
     : modelBaseName
   const effortLabel = formatEffortLabel(active.reasoningEffort)
-  const canSend = !locked && (active.draftPrompt.trim() !== '' || active.draftImages.length > 0)
+  const draftEmpty = active.draftPrompt.trim() === '' && active.draftImages.length === 0
+  const canSend = !locked && !draftEmpty
+  const sendLabel = running ? tt('projects.session.sendQueueHint') : tt('projects.session.send')
   const redetecting = controller.getSnapshot().syncingAliases.has(active.alias)
 
   return (
@@ -758,6 +762,47 @@ export function RemoteComposer({
       )}
       {imageNotice !== null && (
         <div className={css.composerNotice} role="alert" data-ssh-composer-image-error="">{imageNotice}</div>
+      )}
+      {active.queuedPrompts.length > 0 && (
+        <div className={css.queueDock} data-ssh-queue-dock="">
+          <div className={css.queueDockTitle} data-ssh-queue-count="">
+            {tt('projects.composer.queueCount', { n: active.queuedPrompts.length })}
+          </div>
+          {active.queuedPrompts.map(item => (
+            <div key={item.id} className={css.queueRow} data-ssh-queued-prompt={item.id}>
+              <span className={css.queuePreview}>
+                {item.prompt !== '' ? item.prompt : tt('projects.composer.queueImage')}
+              </span>
+              {item.images.length > 0 && (
+                <span className={css.queueMeta}>
+                  {tt('projects.composer.queueImageCount', { count: item.images.length })}
+                </span>
+              )}
+              <button
+                type="button"
+                className={css.queueAction}
+                aria-label={tt('projects.composer.queueSteer')}
+                disabled={locked}
+                data-ssh-queue-steer={item.id}
+                onMouseDown={(e) => { e.preventDefault() }}
+                onClick={() => { controller.steerQueuedPrompt(item.id) }}
+              >
+                {tt('projects.composer.queueSteer')}
+              </button>
+              <button
+                type="button"
+                className={css.queueAction}
+                aria-label={tt('projects.composer.queueRemove')}
+                disabled={locked}
+                data-ssh-queue-remove={item.id}
+                onMouseDown={(e) => { e.preventDefault() }}
+                onClick={() => { controller.removeQueuedPrompt(item.id) }}
+              >
+                <IconCloseOutlineRegular size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
 
       <div
@@ -1066,7 +1111,7 @@ export function RemoteComposer({
               )}
             </div>
 
-            {streaming ? (
+            {running && draftEmpty ? (
               <Tooltip label={tt('projects.session.stop')} side="top" delayMs={500} portal>
                 <button
                   type="button"
@@ -1080,11 +1125,11 @@ export function RemoteComposer({
                 </button>
               </Tooltip>
             ) : (
-              <Tooltip label={tt('projects.session.send')} side="top" delayMs={500} portal>
+              <Tooltip label={sendLabel} side="top" delayMs={500} portal>
                 <button
                   type="button"
                   className={css.composerPrimaryBtn}
-                  aria-label={tt('projects.session.send')}
+                  aria-label={running ? tt('projects.session.sendQueue') : tt('projects.session.send')}
                   disabled={!canSend}
                   data-ssh-composer-send=""
                   onMouseDown={(e) => { e.preventDefault() }}

@@ -12,7 +12,7 @@ Status: implemented
 
 `GET /api/dsh-ssh/projects/skills` 经现有 SSH 连接池探测远端主机，按项目根 `.dsh/skills`、`.agents/skills` 优先于 `$DSH_HOME/skills`（跳过 `.system`）和 `$DSH_AGENTS_HOME/skills` 扫描；frontmatter 的 `name`、`description`、`user-invocable` 与 `disable-model-invocation` 驱动输入框 `/` 菜单与内置指令并列展示，选中 Skill 插入 `/名字 `。
 
-`POST /api/dsh-ssh/projects/prompt-image` 接收受限的位图请求体（PNG、JPEG、WebP、GIF；单张 15 MB），以短回执 id 暂存在 manager 内存中；超过 10 分钟的条目在下一次暂存或查询时清除，待发存储上限为 24 张与 60 MB。输入框把剪贴板图片转为草稿缩略图并在发送前上传；WebSocket `send` 帧最多携带六个回执 id（合计 30 MB），有图片时允许空文本。图片回合运行 `dsh --profile headless` 并附带生成的临时插件 patch：其 `agent/pre-step` 处理函数经 `ctx.attachments.admitPromptContent` 准入暂存图片，把准入后的块追加到用户消息，纯图片消息会去掉零宽提示哨兵。普通回合也使用 `--profile headless`。
+`POST /api/dsh-ssh/projects/prompt-image` 接收受限的位图请求体（PNG、JPEG、WebP、GIF；单张 15 MB），以短回执 id 暂存在 manager 内存中；超过 10 分钟的条目在下一次暂存或查询时清除，待发存储上限为 24 张与 60 MB。输入框把剪贴板图片转为草稿缩略图并在发送前上传；WebSocket `send` 帧最多携带六个回执 id（合计 30 MB），有图片时允许空文本。拥有会话的 DSH 宿主不可用时，图片回合回退到 `dsh --profile headless` 并附带生成的临时插件 patch：其 `agent/pre-step` 处理函数经 `ctx.attachments.admitPromptContent` 准入暂存图片，把准入后的块追加到用户消息，纯图片消息会去掉零宽提示哨兵。普通回合与图片回合都优先走 [远端宿主回合桥与输入框排队/插话](2026-12-18-remote-host-turn-bridge-and-composer-queue.zh.md) 描述的宿主桥，宿主未运行时回退到 `--profile headless`。
 
 客户端在流式回合报告新分配的远端会话 id 时立即强制同步该设备，文档可见期间每 60 秒刷新已启用设备，并在页面重新变为可见时刷新。
 

@@ -1,0 +1,209 @@
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { createConnection } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { startHostTurnServer } from '../src/remote-projects/host-turn-server.ts'
+import type { HostTurnResponse } from '../src/remote-projects/host-turn-protocol.ts'
+
+const tempDirs: string[] = []
+const closers: Array<() => void> = []
+
+afterEach(() => {
+  for (const close of closers.splice(0)) close()
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function requestLines(socketPath: string, request: unknown): Promise<HostTurnResponse[]> {
+  return new Promise((resolve, reject) => {
+    const conn = createConnection(socketPath)
+    let buffer = ''
+    const responses: HostTurnResponse[] = []
+    conn.setEncoding('utf8')
+    conn.on('connect', () => { conn.write(`${JSON.stringify(request)}\n`) })
+    conn.on('data', (chunk: string) => {
+      buffer += chunk
+      let nl = buffer.indexOf('\n')
+      while (nl >= 0) {
+        const line = buffer.slice(0, nl).trim()
+        buffer = buffer.slice(nl + 1)
+        if (line !== '') responses.push(JSON.parse(line) as HostTurnResponse)
+        nl = buffer.indexOf('\n')
+      }
+    })
+    conn.on('end', () => resolve(responses))
+    conn.on('close', () => resolve(responses))
+    conn.on('error', reject)
+  })
+}
+
+function createFakeHost(options: { running?: boolean } = {}) {
+  type Listener = (...args: unknown[]) => void
+  const listeners = new Map<string, Set<Listener>>()
+  const prompts: Array<Record<string, unknown>> = []
+  const permissions: Array<{ session: unknown; preset: string }> = []
+  const cancelled: string[] = []
+  const emitted: Array<Record<string, unknown>> = []
+  const emit = (event: Record<string, unknown>): void => {
+    emitted.push(event)
+    for (const listener of listeners.get('session/event') ?? []) {
+      listener({ id: 'session-host-1' }, event)
+    }
+  }
+  const session = { id: 'session-host-1' }
+  const controller = {
+    async create() { return { sessionId: 'session-host-1' } },
+    async resolveAgent() { return { agent: { session } } },
+    async state() { return { running: options.running === true } },
+    async prompt(request: Record<string, unknown>) {
+      prompts.push(request)
+      if (options.running !== true) {
+        queueMicrotask(() => {
+          emit({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Hello ' }] } } })
+          emit({ type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"command":"ls"}' } })
+          emit({
+            type: 'tool/result',
+            data: { message: { toolCallId: 'call-1', content: [{ type: 'text', text: 'a.txt' }], isError: false } },
+          })
+          emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+        })
+      }
+      return { accepted: true }
+    },
+    cancel(request: { sessionId: string }) {
+      cancelled.push(request.sessionId)
+      return { accepted: true }
+    },
+  }
+  const ctx = {
+    get(name: string) {
+      if (name === 'sessionController') return controller
+      if (name === 'permissionPresets') {
+        return { set(target: unknown, preset: string) { permissions.push({ session: target, preset }) } }
+      }
+      if (name === 'sessions') return { get: () => session }
+      return undefined
+    },
+    on(event: string, listener: Listener) {
+      const set = listeners.get(event) ?? new Set<Listener>()
+      set.add(listener)
+      listeners.set(event, set)
+      return () => { set.delete(listener) }
+    },
+  }
+  return { ctx, prompts, permissions, cancelled, emitted }
+}
+
+describe('host turn socket server', () => {
+  it('operator streaming a prompt through the owning DSH host gets official events and done frames', async () => {
+    // Given a fake DSH host exposing SessionController and permission presets
+    const socketPath = join(makeTempDir('dsh-host-turn-'), 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost()
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When a prompt request with an image streams through the socket
+    const responses = await requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-host-1',
+      sessionId: 'session-host-1',
+      cwd: '/srv/app',
+      prompt: 'run check',
+      images: [{ mediaType: 'image/png', data: 'AA==', name: 'shot.png' }],
+      mode: 'queue',
+      stream: true,
+      permissionMode: 'workspace-write',
+    })
+
+    // Then the host creates/serves the turn in-process and returns the live event sequence
+    expect(statSync(socketPath).isSocket()).toBe(true)
+    expect(responses[0]).toEqual({ type: 'accepted', sessionId: 'session-host-1', started: true })
+    expect(responses).toContainEqual({
+      type: 'event',
+      event: { kind: 'delta', text: 'Hello ' },
+    })
+    expect(responses).toContainEqual({
+      type: 'event',
+      event: { kind: 'tool_start', callId: 'call-1', name: 'bash', arguments: '{"command":"ls"}' },
+    })
+    expect(responses).toContainEqual({
+      type: 'event',
+      event: { kind: 'tool_end', callId: 'call-1', name: '', output: 'a.txt', isError: false },
+    })
+    expect(responses.at(-1)).toEqual({ type: 'done', ok: true })
+    expect(host.prompts).toHaveLength(1)
+    expect(host.prompts[0]).toMatchObject({
+      requestId: 'req-host-1',
+      sessionId: 'session-host-1',
+      mode: 'queue',
+      content: [
+        { type: 'text', text: 'run check' },
+        { type: 'image', mediaType: 'image/png', data: 'AA==', name: 'shot.png' },
+      ],
+    })
+    expect(host.permissions).toEqual([{ session: { id: 'session-host-1' }, preset: 'workspace-write' }])
+  })
+
+  it('operator steering or cancelling a running host session uses the host controller instead of spawning a turn', async () => {
+    // Given a running host session whose state reports running
+    const socketPath = join(makeTempDir('dsh-host-turn-'), 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ running: true })
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When a steer request arrives while running, then a cancel request
+    const steer = await requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-host-2',
+      sessionId: 'session-host-1',
+      cwd: '/srv/app',
+      prompt: 'change course',
+      mode: 'steer',
+      stream: false,
+    })
+    const cancel = await requestLines(socketPath, { op: 'cancel', sessionId: 'session-host-1' })
+
+    // Then the steer is accepted without streaming a new turn and cancel reaches the controller
+    expect(steer).toEqual([
+      { type: 'accepted', sessionId: 'session-host-1', started: false },
+      { type: 'done', ok: true },
+    ])
+    expect(host.prompts[0]).toMatchObject({ mode: 'steer' })
+    expect(host.cancelled).toEqual(['session-host-1'])
+    expect(cancel).toEqual([{ type: 'accepted-cancel' }])
+  })
+
+  it('operator opening a new session through the host bridge gets the created session id', async () => {
+    // Given a fake host session that must be created for a draft prompt
+    const dir = makeTempDir('dsh-host-turn-create-')
+    const createSocket = join(dir, 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ running: true })
+    const server = startHostTurnServer(host.ctx, { socketPath: createSocket })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When a new draft prompt is sent without a session id
+    const responses = await requestLines(createSocket, {
+      op: 'prompt',
+      requestId: 'req-host-3',
+      cwd: '/srv/app',
+      prompt: 'start fresh',
+      mode: 'queue',
+      stream: false,
+    })
+
+    // Then the response reports the host-created session id
+    expect(responses[0]).toEqual({ type: 'accepted', sessionId: 'session-host-1', started: false })
+  })
+})

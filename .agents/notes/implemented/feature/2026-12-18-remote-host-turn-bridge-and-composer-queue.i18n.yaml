@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-18-remote-host-turn-bridge-and-composer-queue.md: 1979780d6b10a313a08ddeb82f9b6956a958b38b
+2026-12-18-remote-host-turn-bridge-and-composer-queue.zh.md: f46c983bbd42f521f71695de46e9ecaa1d875a23

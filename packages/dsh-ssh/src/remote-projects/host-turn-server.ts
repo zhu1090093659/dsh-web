@@ -1,0 +1,472 @@
+/**
+ * Host-side Unix socket server run inside a DSH host so another device can
+ * drive its live sessions through the official SessionController. Turns run in
+ * the owning DSH process, keeping its own GUI state in sync and preserving
+ * native queue/steer/cancel semantics.
+ */
+
+import { chmodSync, mkdirSync, unlinkSync } from 'node:fs'
+import { createServer, type Socket } from 'node:net'
+import { dirname, join } from 'node:path'
+import { dshHome } from '../dsh-home.ts'
+import {
+  HOST_TURN_SOCKET_NAME,
+  type HostTurnPromptRequest,
+  type HostTurnRequest,
+  type HostTurnResponse,
+} from './host-turn-protocol.ts'
+import type { RemoteTurnLiveEvent } from '../protocol.ts'
+
+interface SessionControllerFace {
+  create?(request: { cwd?: string; workspaceId?: string }): Promise<{ sessionId: string }>
+  resolveAgent?(sessionId: string): Promise<{ agent?: { session?: unknown }; error?: unknown }>
+  prompt?(request: {
+    requestId: string
+    sessionId: string
+    mode: 'queue' | 'steer'
+    content: readonly unknown[]
+  }, signal: AbortSignal): Promise<{ accepted: true }>
+  selectModel?(request: {
+    sessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+  }): Promise<unknown>
+  cancel?(request: { sessionId: string }): { accepted: true }
+  updateQueue?(request: { sessionId: string; itemId: string; action: unknown }): Promise<unknown>
+  state?(request: { sessionId: string }, signal: AbortSignal): Promise<{ running?: boolean }>
+}
+
+interface PermissionPresetsFace {
+  set?(session: unknown, preset: string): void
+}
+
+interface SessionsFace {
+  get?(sessionId: string): unknown
+}
+
+interface WorkspaceRegistryFace {
+  list?(): ReadonlyArray<{ id?: string; path?: string }>
+}
+
+interface HostContextFace {
+  get?(name: string, strict?: boolean): unknown
+  on?(event: string, listener: (...args: unknown[]) => void): (() => void) | void
+}
+
+export interface HostTurnServerHandle {
+  socketPath: string
+  ready: Promise<void>
+  close: () => void
+}
+
+function readService<T>(ctx: unknown, name: string): T | undefined {
+  if (ctx === null || typeof ctx !== 'object') return undefined
+  const face = ctx as HostContextFace
+  try {
+    if (typeof face.get === 'function') {
+      const value = face.get(name)
+      if (value !== undefined && value !== null) return value as T
+    }
+  } catch {
+    // Service unavailable in this composition.
+  }
+  return undefined
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === 'object' && error !== null && typeof (error as { message?: unknown }).message === 'string') {
+    return (error as { message: string }).message
+  }
+  return String(error)
+}
+
+function extractContent(raw: unknown): { text: string; reasoning: string } {
+  if (!Array.isArray(raw)) return { text: '', reasoning: '' }
+  let text = ''
+  let reasoning = ''
+  for (const block of raw) {
+    if (typeof block !== 'object' || block === null) continue
+    const record = block as { type?: unknown; text?: unknown }
+    if (typeof record.text !== 'string') continue
+    if (record.type === 'text') text += record.text
+    else if (record.type === 'reasoning') reasoning += record.text
+  }
+  return { text, reasoning }
+}
+
+function extractResultText(raw: unknown): string {
+  if (!Array.isArray(raw)) return ''
+  const parts: string[] = []
+  for (const block of raw) {
+    if (typeof block !== 'object' || block === null) continue
+    const record = block as { type?: unknown; text?: unknown }
+    if (record.type === 'text' && typeof record.text === 'string') parts.push(record.text)
+  }
+  return parts.join('\n')
+}
+
+function subscribeSessionEvents(
+  ctx: unknown,
+  sessionId: string,
+  onEvent: (event: Record<string, unknown>) => void,
+): () => void {
+  const face = ctx as HostContextFace
+  if (typeof face.on !== 'function') return () => {}
+  let unsubscribe: (() => void) | void
+  try {
+    unsubscribe = face.on('session/event', (subject, event) => {
+      const id = typeof subject === 'object' && subject !== null
+        ? (subject as { id?: unknown }).id
+        : undefined
+      if (id !== sessionId) return
+      if (typeof event !== 'object' || event === null) return
+      onEvent(event as Record<string, unknown>)
+    })
+  } catch {
+    return () => {}
+  }
+  return () => {
+    try { if (typeof unsubscribe === 'function') unsubscribe() } catch { /* listener already released */ }
+  }
+}
+
+function mapSessionEvent(event: Record<string, unknown>): { live?: RemoteTurnLiveEvent; done?: HostTurnResponse } {
+  const type = typeof event.type === 'string' ? event.type : ''
+  const data = (typeof event.data === 'object' && event.data !== null
+    ? event.data
+    : {}) as Record<string, unknown>
+  if (type === 'assistant/message') {
+    const message = (typeof data.message === 'object' && data.message !== null
+      ? data.message
+      : data) as { content?: unknown }
+    const extracted = extractContent(message.content)
+    if (extracted.text === '' && extracted.reasoning === '') return {}
+    return {
+      live: {
+        kind: 'delta',
+        text: extracted.text,
+        ...(extracted.reasoning !== '' ? { reasoning: extracted.reasoning } : {}),
+      },
+    }
+  }
+  if (type === 'tool/call') {
+    const callId = typeof data.callId === 'string' ? data.callId : undefined
+    const name = typeof data.name === 'string' && data.name !== '' ? data.name : 'tool'
+    const rawArguments = data.arguments
+    const args = typeof rawArguments === 'string'
+      ? rawArguments
+      : rawArguments === undefined ? undefined : JSON.stringify(rawArguments)
+    return {
+      live: {
+        kind: 'tool_start',
+        ...(callId !== undefined ? { callId } : {}),
+        name,
+        ...(args !== undefined ? { arguments: args } : {}),
+      },
+    }
+  }
+  if (type === 'tool/result') {
+    const message = (typeof data.message === 'object' && data.message !== null
+      ? data.message
+      : {}) as { toolCallId?: unknown; content?: unknown; isError?: unknown }
+    const callId = typeof message.toolCallId === 'string' ? message.toolCallId : undefined
+    return {
+      live: {
+        kind: 'tool_end',
+        ...(callId !== undefined ? { callId } : {}),
+        name: '',
+        output: extractResultText(message.content),
+        isError: message.isError === true,
+      },
+    }
+  }
+  if (type === 'turn/end') {
+    const reason = (typeof data.reason === 'object' && data.reason !== null
+      ? data.reason
+      : {}) as { kind?: unknown; error?: { message?: unknown } }
+    const kind = typeof reason.kind === 'string' ? reason.kind : ''
+    const ok = kind === 'completed'
+    const cancelled = kind === 'aborted'
+    const error = kind === 'error'
+      ? (typeof reason.error?.message === 'string' && reason.error.message !== ''
+          ? reason.error.message
+          : 'remote turn failed')
+      : undefined
+    return {
+      done: {
+        type: 'done',
+        ok,
+        ...(cancelled ? { cancelled: true } : {}),
+        ...(error !== undefined ? { error } : {}),
+      },
+    }
+  }
+  return {}
+}
+
+function writeLine(socket: Socket, response: HostTurnResponse): void {
+  if (socket.destroyed || !socket.writable) return
+  try { socket.write(`${JSON.stringify(response)}\n`) } catch { /* socket closed mid-write */ }
+}
+
+function buildPromptContent(request: HostTurnPromptRequest): unknown[] {
+  const content: unknown[] = []
+  if (request.prompt.trim() !== '') content.push({ type: 'text', text: request.prompt })
+  for (const image of request.images ?? []) {
+    if (typeof image?.mediaType !== 'string' || typeof image.data !== 'string' || image.data === '') continue
+    content.push({
+      type: 'image',
+      mediaType: image.mediaType,
+      data: image.data,
+      ...(typeof image.name === 'string' && image.name !== '' ? { name: image.name } : {}),
+    })
+  }
+  return content
+}
+
+async function handlePrompt(
+  ctx: unknown,
+  socket: Socket,
+  request: HostTurnPromptRequest,
+): Promise<void> {
+  const controller = readService<SessionControllerFace>(ctx, 'sessionController')
+  if (controller === undefined || typeof controller.prompt !== 'function') {
+    writeLine(socket, { type: 'error', error: 'remote host session controller unavailable' })
+    return
+  }
+  if (typeof request.cwd !== 'string' || request.cwd.trim() === '') {
+    writeLine(socket, { type: 'error', error: 'cwd is required' })
+    return
+  }
+  const mode: 'queue' | 'steer' = request.mode === 'steer' ? 'steer' : 'queue'
+  const content = buildPromptContent(request)
+  if (content.length === 0) {
+    writeLine(socket, { type: 'error', error: 'prompt cannot be empty' })
+    return
+  }
+
+  const signal = new AbortController().signal
+  let unsubscribe: () => void = () => {}
+  let unsubscribed = false
+  const releaseEvents = (): void => {
+    if (unsubscribed) return
+    unsubscribed = true
+    unsubscribe()
+  }
+  let accepted = false
+  let finished = false
+  const pendingLines: string[] = []
+  const write = (response: HostTurnResponse): void => {
+    if (accepted) writeLine(socket, response)
+    else pendingLines.push(`${JSON.stringify(response)}\n`)
+  }
+  socket.once('close', releaseEvents)
+
+  try {
+    let sessionId = typeof request.sessionId === 'string' && request.sessionId !== ''
+      ? request.sessionId
+      : undefined
+    if (sessionId === undefined) {
+      if (typeof controller.create !== 'function') {
+        writeLine(socket, { type: 'error', error: 'remote host cannot create sessions' })
+        return
+      }
+      let workspaceId: string | undefined
+      try {
+        const registry = readService<WorkspaceRegistryFace>(ctx, 'workspaceRegistry')
+        const workspace = registry?.list?.().find(candidate => candidate.path === request.cwd)
+        if (typeof workspace?.id === 'string' && workspace.id !== '') workspaceId = workspace.id
+      } catch {
+        // Fall back to the cwd-only creation request.
+      }
+      const created = await controller.create(
+        workspaceId !== undefined ? { workspaceId } : { cwd: request.cwd },
+      )
+      sessionId = created.sessionId
+    }
+
+    let session: unknown
+    if (typeof controller.resolveAgent === 'function') {
+      const resolved = await controller.resolveAgent(sessionId)
+      if (resolved !== undefined && typeof resolved === 'object' && 'error' in resolved && resolved.error !== undefined) {
+        throw resolved.error
+      }
+      session = resolved?.agent?.session
+    }
+    if (
+      request.provider !== undefined && request.model !== undefined
+      && typeof controller.selectModel === 'function'
+    ) {
+      await controller.selectModel({
+        sessionId,
+        provider: request.provider,
+        model: request.model,
+        ...(request.reasoningEffort !== undefined ? { reasoningEffort: request.reasoningEffort } : {}),
+      })
+    }
+    if (request.permissionMode !== undefined) {
+      const presets = readService<PermissionPresetsFace>(ctx, 'permissionPresets')
+      const target = session ?? readService<SessionsFace>(ctx, 'sessions')?.get?.(sessionId)
+      if (presets?.set !== undefined && target !== undefined) {
+        try { presets.set(target, request.permissionMode) } catch { /* keep session's current preset */ }
+      }
+    }
+
+    let wasRunning = false
+    if (typeof controller.state === 'function') {
+      const state = await controller.state({ sessionId }, signal)
+      wasRunning = state?.running === true
+    }
+    const streamTurn = request.stream === true && !wasRunning
+    const promptMode: 'queue' | 'steer' = mode === 'steer' && !wasRunning ? 'queue' : mode
+
+    if (streamTurn) {
+      unsubscribe = subscribeSessionEvents(ctx, sessionId, (event) => {
+        if (finished) return
+        const mapped = mapSessionEvent(event)
+        if (mapped.live !== undefined) write({ type: 'event', event: mapped.live })
+        if (mapped.done !== undefined) {
+          finished = true
+          write(mapped.done)
+          if (accepted) {
+            releaseEvents()
+            socket.end()
+          }
+        }
+      })
+    }
+
+    await controller.prompt({
+      requestId: request.requestId,
+      sessionId,
+      mode: promptMode,
+      content,
+    }, signal)
+
+    accepted = true
+    writeLine(socket, { type: 'accepted', sessionId, started: streamTurn })
+    for (const line of pendingLines.splice(0)) {
+      if (!socket.destroyed && socket.writable) {
+        try { socket.write(line) } catch { /* socket closed mid-write */ }
+      }
+    }
+    if (!streamTurn) {
+      writeLine(socket, { type: 'done', ok: true })
+      socket.end()
+      return
+    }
+    if (finished) {
+      releaseEvents()
+      socket.end()
+    }
+  } catch (error) {
+    releaseEvents()
+    writeLine(socket, { type: 'error', error: errorMessage(error) })
+    socket.end()
+  }
+}
+
+async function handleConnection(ctx: unknown, socket: Socket): Promise<void> {
+  socket.setEncoding('utf8')
+  let buffer = ''
+  let handled = false
+  socket.on('error', () => { /* connection closed by client */ })
+  socket.on('close', () => { /* prompt streaming keeps remote turn alive */ })
+  socket.on('data', (chunk: string) => {
+    if (handled) return
+    buffer += chunk
+    const newline = buffer.indexOf('\n')
+    if (newline < 0) return
+    handled = true
+    const line = buffer.slice(0, newline).trim()
+    if (line === '') {
+      socket.end()
+      return
+    }
+    let request: HostTurnRequest
+    try {
+      request = JSON.parse(line) as HostTurnRequest
+    } catch {
+      writeLine(socket, { type: 'error', error: 'invalid JSON request' })
+      socket.end()
+      return
+    }
+    void dispatch(ctx, socket, request)
+  })
+}
+
+async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest): Promise<void> {
+  if (request.op === 'hello') {
+    writeLine(socket, { type: 'ready', pid: process.pid })
+    socket.end()
+    return
+  }
+  if (request.op === 'prompt') {
+    await handlePrompt(ctx, socket, request)
+    return
+  }
+  const controller = readService<SessionControllerFace>(ctx, 'sessionController')
+  try {
+    if (request.op === 'cancel') {
+      if (controller === undefined || typeof controller.cancel !== 'function') {
+        throw new Error('remote host session controller unavailable')
+      }
+      if (typeof request.sessionId !== 'string' || request.sessionId === '') {
+        throw new Error('sessionId is required')
+      }
+      controller.cancel({ sessionId: request.sessionId })
+      writeLine(socket, { type: 'accepted-cancel' })
+      socket.end()
+      return
+    }
+    if (request.op === 'update-queue') {
+      if (controller === undefined || typeof controller.updateQueue !== 'function') {
+        throw new Error('remote host session controller unavailable')
+      }
+      await controller.updateQueue({
+        sessionId: request.sessionId,
+        itemId: request.itemId,
+        action: request.action,
+      })
+      writeLine(socket, { type: 'accepted-queue' })
+      socket.end()
+      return
+    }
+    writeLine(socket, { type: 'error', error: 'unknown operation' })
+    socket.end()
+  } catch (error) {
+    writeLine(socket, { type: 'error', error: errorMessage(error) })
+    socket.end()
+  }
+}
+
+export function startHostTurnServer(
+  ctx: unknown,
+  options: { socketPath?: string } = {},
+): HostTurnServerHandle | undefined {
+  if (process.platform === 'win32') return undefined
+  if (typeof (ctx as { get?: unknown } | null)?.get !== 'function') return undefined
+  const socketPath = options.socketPath ?? join(dshHome(), HOST_TURN_SOCKET_NAME)
+  try { mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 }) } catch { /* host home unavailable */ }
+  try { unlinkSync(socketPath) } catch { /* no stale socket */ }
+  let closed = false
+  const server = createServer((socket) => {
+    try { void handleConnection(ctx, socket) } catch { /* per-connection failure isolated */ }
+  })
+  const close = (): void => {
+    if (closed) return
+    closed = true
+    try { server.close() } catch { /* already closed */ }
+    try { unlinkSync(socketPath) } catch { /* already removed */ }
+  }
+  server.on('error', () => { close() })
+  const ready = new Promise<void>((resolve) => {
+    server.listen(socketPath, () => {
+      try { chmodSync(socketPath, 0o600) } catch { /* best-effort permission hardening */ }
+      resolve()
+    })
+  })
+  return { socketPath, ready, close }
+}

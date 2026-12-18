@@ -1,0 +1,57 @@
+/** NDJSON control protocol between a Mac Host and the DSH host that owns the remote session. */
+
+import type { RemotePromptImageMediaType, RemoteTurnLiveEvent } from '../protocol.ts'
+
+export const HOST_TURN_SOCKET_NAME = 'dsh-ssh-host-turn.sock'
+
+export interface HostTurnPromptImage {
+  mediaType: RemotePromptImageMediaType
+  data: string
+  name?: string
+}
+
+export interface HostTurnPromptRequest {
+  op: 'prompt'
+  requestId: string
+  sessionId?: string
+  cwd: string
+  prompt: string
+  images?: HostTurnPromptImage[]
+  mode: 'queue' | 'steer'
+  stream: boolean
+  permissionMode?: string
+  provider?: string
+  model?: string
+  reasoningEffort?: string
+}
+
+export interface HostTurnCancelRequest {
+  op: 'cancel'
+  sessionId: string
+}
+
+export interface HostTurnUpdateQueueRequest {
+  op: 'update-queue'
+  sessionId: string
+  itemId: string
+  action: { kind: 'remove' } | { kind: 'steer' } | { kind: 'edit'; content: Array<{ type: 'text'; text: string }> }
+}
+
+export interface HostTurnHelloRequest {
+  op: 'hello'
+}
+
+export type HostTurnRequest =
+  | HostTurnPromptRequest
+  | HostTurnCancelRequest
+  | HostTurnUpdateQueueRequest
+  | HostTurnHelloRequest
+
+export type HostTurnResponse =
+  | { type: 'ready'; pid: number }
+  | { type: 'accepted'; sessionId: string; started: boolean }
+  | { type: 'event'; event: RemoteTurnLiveEvent }
+  | { type: 'done'; ok: boolean; cancelled?: boolean; error?: string }
+  | { type: 'accepted-cancel' }
+  | { type: 'accepted-queue' }
+  | { type: 'error'; error: string }

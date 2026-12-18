@@ -108,6 +108,15 @@ export interface RemoteDraftImage {
   bytes: number
 }
 
+export interface QueuedRemotePrompt {
+  id: string
+  prompt: string
+  images: readonly RemoteDraftImage[]
+  createdAt: number
+}
+
+export type RemoteSubmitMode = 'queue' | 'steer'
+
 export interface ActiveRemoteSession {
   alias: string
   projectPath: string
@@ -135,6 +144,7 @@ export interface ActiveRemoteSession {
   watchState: 'idle' | 'connecting' | 'watching' | 'error'
   transport?: RemoteSessionTransportMeta
   streamingTurn: StreamingTurnState | null
+  queuedPrompts: QueuedRemotePrompt[]
   draftPrompt: string
   draftImages: RemoteDraftImage[]
   permissionMode: 'workspace-write' | 'danger-full-access' | 'read-only'
@@ -220,6 +230,13 @@ export class RemoteProjectsController {
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
   private refreshTimer: ReturnType<typeof setInterval> | undefined
   private requestCounter = 0
+  private queueCounter = 0
+  private pendingPromptSends = new Map<string, {
+    prompt: string
+    images: RemoteDraftImage[]
+    restore: 'draft' | 'queue'
+    queuedItem?: QueuedRemotePrompt
+  }>()
   private disposed = false
   private loadedOnce = false
   private visibilityListener: (() => void) | undefined
@@ -530,6 +547,7 @@ export class RemoteProjectsController {
         error: null,
         watchState: 'connecting',
         streamingTurn: null,
+        queuedPrompts: [],
         draftPrompt: '',
         draftImages: [],
         permissionMode: prev?.permissionMode ?? 'workspace-write',
@@ -579,6 +597,7 @@ export class RemoteProjectsController {
       error: null,
       watchState: 'idle',
       streamingTurn: null,
+      queuedPrompts: [],
       draftPrompt: '',
       draftImages: [],
       permissionMode: prev?.permissionMode ?? 'workspace-write',
@@ -744,20 +763,198 @@ export class RemoteProjectsController {
     }
   }
 
-  sendPrompt(rawPrompt?: string): void {
+  sendPrompt(rawPrompt?: string, mode: RemoteSubmitMode = 'queue'): void {
     const active = this.activeSession
-    if (active === null || active.streamingTurn !== null) return
+    if (active === null) return
     const prompt = (rawPrompt ?? active.draftPrompt).trim()
     const images = active.draftImages
     if (prompt === '' && images.length === 0) return
 
+    const running = active.running || active.streamingTurn !== null
+    if (running) {
+      if (mode === 'steer') this.sendSteerPrompt(prompt, images)
+      else this.enqueuePrompt(prompt, images)
+      return
+    }
+    this.startPromptTurn(prompt, images, 'queue', true)
+  }
+
+  private enqueuePrompt(prompt: string, images: readonly RemoteDraftImage[]): void {
+    const active = this.activeSession
+    if (active === null) return
+    if (active.queuedPrompts.length >= 20) {
+      this.activeSession = { ...active, error: tt('projects.composer.queueFull') }
+      this.commit()
+      return
+    }
+    this.queueCounter += 1
+    const item: QueuedRemotePrompt = {
+      id: `q-${this.queueCounter}`,
+      prompt,
+      images: [...images],
+      createdAt: Date.now(),
+    }
+    this.activeSession = {
+      ...active,
+      draftPrompt: '',
+      draftImages: [],
+      error: null,
+      queuedPrompts: [...active.queuedPrompts, item],
+    }
+    this.commit()
+  }
+
+  removeQueuedPrompt(id: string): void {
+    const active = this.activeSession
+    if (active === null) return
+    const queuedPrompts = active.queuedPrompts.filter(item => item.id !== id)
+    if (queuedPrompts.length === active.queuedPrompts.length) return
+    this.activeSession = { ...active, queuedPrompts }
+    this.commit()
+  }
+
+  steerQueuedPrompt(id: string): void {
+    const active = this.activeSession
+    if (active === null) return
+    const item = active.queuedPrompts.find(candidate => candidate.id === id)
+    if (item === undefined) return
+    const queuedPrompts = active.queuedPrompts.filter(candidate => candidate.id !== id)
+    this.activeSession = { ...active, queuedPrompts }
+    this.commit()
+    const running = active.running || active.streamingTurn !== null
+    if (running) this.sendSteerPrompt(item.prompt, item.images, item)
+    else this.startPromptTurn(item.prompt, item.images, 'queue', false, item)
+  }
+
+  private sendSteerPrompt(
+    prompt: string,
+    images: readonly RemoteDraftImage[],
+    queuedItem?: QueuedRemotePrompt,
+  ): void {
+    const active = this.activeSession
+    if (active === null) return
+    this.requestCounter += 1
+    const requestId = `req-${this.requestCounter}`
+    const override = active.modelOverride
+    this.pendingPromptSends.set(requestId, {
+      prompt,
+      images: [...images],
+      restore: queuedItem !== undefined ? 'queue' : 'draft',
+      ...(queuedItem !== undefined ? { queuedItem } : {}),
+    })
+    this.activeSession = {
+      ...active,
+      ...(queuedItem === undefined ? { draftPrompt: '', draftImages: [] } : {}),
+      error: null,
+    }
+    this.commit()
+    this.ensureStreamOpen()
+    const targetAlias = active.alias
+    const targetProjectPath = active.projectPath
+    const targetSessionId = active.sessionId
+    const isSameTarget = (): boolean => {
+      const current = this.activeSession
+      return current !== null
+        && current.alias === targetAlias
+        && current.projectPath === targetProjectPath
+        && current.sessionId === targetSessionId
+    }
+    const sendFrame = (imageIds?: string[]): void => {
+      if (!isSameTarget() || !this.pendingPromptSends.has(requestId)) return
+      this.sendOrQueue({
+        type: 'send',
+        requestId,
+        alias: active.alias,
+        cwd: active.cwd || active.projectPath,
+        ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
+        prompt,
+        ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
+        permissionMode: active.permissionMode,
+        ...(override !== undefined ? {
+          provider: override.provider,
+          model: override.model,
+          ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
+        } : {}),
+        mode: 'steer',
+        stream: false,
+      })
+    }
+    if (images.length === 0) {
+      sendFrame()
+      return
+    }
+    const upload = this.api.uploadRemotePromptImage
+    if (typeof upload !== 'function') {
+      this.failPendingPromptSend(requestId, new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })))
+      return
+    }
+    void Promise.all(images.map(image => upload.call(this.api, {
+      mediaType: image.mediaType,
+      ...(image.name !== undefined ? { name: image.name } : {}),
+      dataBase64: image.dataBase64,
+    }))).then((receipts) => {
+      if (this.disposed) return
+      sendFrame(receipts.map(receipt => receipt.id))
+    }).catch((error: unknown) => {
+      if (this.disposed) return
+      if (!isSameTarget()) return
+      const message = error instanceof Error ? error.message : String(error)
+      this.failPendingPromptSend(requestId, new Error(tt('projects.composer.imageUploadFailed', { error: message })))
+    })
+  }
+
+  private completePendingPromptSend(requestId: string, ok: boolean, error?: string): boolean {
+    const pending = this.pendingPromptSends.get(requestId)
+    if (pending === undefined) return false
+    if (!ok) return this.failPendingPromptSend(requestId, new Error(error ?? 'remote request failed'))
+    this.pendingPromptSends.delete(requestId)
+    const active = this.activeSession
+    if (active !== null) {
+      this.activeSession = { ...active, error: null }
+      this.commit()
+    }
+    return true
+  }
+
+  private failPendingPromptSend(requestId: string, error: Error): boolean {
+    const pending = this.pendingPromptSends.get(requestId)
+    if (pending === undefined) return false
+    this.pendingPromptSends.delete(requestId)
+    const active = this.activeSession
+    if (active === null) return true
+    let queuedPrompts = active.queuedPrompts
+    if (pending.restore === 'queue' && pending.queuedItem !== undefined) {
+      const item = pending.queuedItem
+      queuedPrompts = [item, ...active.queuedPrompts.filter(candidate => candidate.id !== item.id)]
+    }
+    this.activeSession = {
+      ...active,
+      queuedPrompts,
+      ...(pending.restore === 'draft' ? {
+        draftPrompt: active.draftPrompt === '' ? pending.prompt : active.draftPrompt,
+        draftImages: active.draftImages.length === 0 ? [...pending.images] : active.draftImages,
+      } : {}),
+      error: error.message,
+    }
+    this.commit()
+    return true
+  }
+
+  private startPromptTurn(
+    prompt: string,
+    images: readonly RemoteDraftImage[],
+    mode: RemoteSubmitMode,
+    clearDraft: boolean,
+    queuedItem?: QueuedRemotePrompt,
+  ): void {
+    const active = this.activeSession
+    if (active === null || active.streamingTurn !== null) return
     this.requestCounter += 1
     const requestId = `req-${this.requestCounter}`
     const nowMs = Date.now()
     this.activeSession = {
       ...active,
-      draftPrompt: '',
-      draftImages: [],
+      ...(clearDraft ? { draftPrompt: '', draftImages: [] } : {}),
       error: null,
       running: true,
       turnStartedAt: nowMs,
@@ -801,6 +998,8 @@ export class RemoteProjectsController {
           model: override.model,
           ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
         } : {}),
+        mode,
+        stream: true,
       })
     }
     if (images.length === 0) {
@@ -809,7 +1008,7 @@ export class RemoteProjectsController {
     }
     const upload = this.api.uploadRemotePromptImage
     if (typeof upload !== 'function') {
-      this.restoreDraftAfterUploadFailure(requestId, prompt, images, new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })))
+      this.restoreDraftAfterUploadFailure(requestId, prompt, images, new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })), queuedItem)
       return
     }
     void Promise.all(images.map(image => upload.call(this.api, {
@@ -825,6 +1024,7 @@ export class RemoteProjectsController {
           prompt,
           images,
           new Error(tt('projects.composer.imageUploadFailed', { error: 'stream disconnected' })),
+          queuedItem,
         )
         return
       }
@@ -838,6 +1038,7 @@ export class RemoteProjectsController {
         prompt,
         images,
         new Error(tt('projects.composer.imageUploadFailed', { error: message })),
+        queuedItem,
       )
     })
   }
@@ -847,14 +1048,22 @@ export class RemoteProjectsController {
     prompt: string,
     images: readonly RemoteDraftImage[],
     error: Error,
+    queuedItem?: QueuedRemotePrompt,
   ): void {
     const current = this.activeSession
     if (current === null) return
     if (current.streamingTurn !== null && current.streamingTurn.requestId !== requestId) return
+    let queuedPrompts = current.queuedPrompts
+    if (queuedItem !== undefined) {
+      queuedPrompts = [queuedItem, ...current.queuedPrompts.filter(item => item.id !== queuedItem.id)]
+    }
     this.activeSession = {
       ...current,
-      draftPrompt: current.draftPrompt === '' ? prompt : current.draftPrompt,
-      draftImages: current.draftImages.length === 0 ? [...images] : current.draftImages,
+      queuedPrompts,
+      ...(queuedItem === undefined ? {
+        draftPrompt: current.draftPrompt === '' ? prompt : current.draftPrompt,
+        draftImages: current.draftImages.length === 0 ? [...images] : current.draftImages,
+      } : {}),
       running: false,
       turnStartedAt: undefined,
       streamingTurn: null,
@@ -863,10 +1072,28 @@ export class RemoteProjectsController {
     this.commit()
   }
 
+  private maybeDispatchQueued(): void {
+    const active = this.activeSession
+    if (active === null) return
+    if (active.streamingTurn !== null || active.running) return
+    const next = active.queuedPrompts[0]
+    if (next === undefined) return
+    this.activeSession = { ...active, queuedPrompts: active.queuedPrompts.slice(1) }
+    this.commit()
+    this.startPromptTurn(next.prompt, next.images, 'queue', false, next)
+  }
+
   cancelActiveTurn(): void {
-    const runId = this.activeSession?.streamingTurn?.runId
-    if (!runId) return
-    this.sendOrQueue({ type: 'cancel', runId })
+    const active = this.activeSession
+    if (active === null) return
+    const runId = active.streamingTurn?.runId
+    if (runId) {
+      this.sendOrQueue({ type: 'cancel', runId })
+      return
+    }
+    if (active.sessionId !== null && active.running) {
+      this.sendOrQueue({ type: 'cancel-session', alias: active.alias, sessionId: active.sessionId })
+    }
   }
 
   openSshHostsManager(tab: 'hosts' | 'projects' = 'projects'): void {
@@ -1128,6 +1355,7 @@ export class RemoteProjectsController {
       title: page.title,
     })
     this.commit()
+    this.maybeDispatchQueued()
   }
 
   private syncSessionMetaInDevices(
@@ -1187,6 +1415,7 @@ export class RemoteProjectsController {
           error: error instanceof Error ? error.message : String(error),
         }
         this.commit()
+        this.maybeDispatchQueued()
       }
     }
   }
@@ -1230,6 +1459,7 @@ export class RemoteProjectsController {
         title: frame.title,
       })
       this.commit()
+      this.maybeDispatchQueued()
       return
     }
 
@@ -1321,6 +1551,13 @@ export class RemoteProjectsController {
     }
 
     if (frame.type === 'turn_done') {
+      if (
+        frame.requestId !== undefined
+        && this.completePendingPromptSend(frame.requestId, frame.ok, frame.error)
+      ) {
+        if (frame.ok) void this.syncDevices({ alias: active.alias, force: true })
+        return
+      }
       if (active.streamingTurn?.requestId !== frame.requestId && active.streamingTurn?.runId !== frame.runId) {
         return
       }
@@ -1362,12 +1599,19 @@ export class RemoteProjectsController {
         if (nextSessionId !== null && this.panelActive && !this.pausedByVisibility) {
           this.ensureStreamAndSubscribe()
         }
+        this.maybeDispatchQueued()
       }
       void this.syncDevices({ alias: active.alias, force: true })
       return
     }
 
     if (frame.type === 'error') {
+      if (
+        frame.requestId !== undefined
+        && this.failPendingPromptSend(frame.requestId, new Error(frame.error))
+      ) {
+        return
+      }
       const clearTurn = frame.requestId !== undefined && active.streamingTurn?.requestId === frame.requestId
       const turnSnapshot = active.streamingTurn
       const producedNothing = turnSnapshot !== null
@@ -1388,6 +1632,7 @@ export class RemoteProjectsController {
         error: frame.error,
       }
       this.commit()
+      if (clearTurn) this.maybeDispatchQueued()
     }
   }
 

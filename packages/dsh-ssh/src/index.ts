@@ -17,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import { SshEngine } from './engine.ts'
 import { DEFAULT_CONNECT_TIMEOUT_MS } from './engine/connection-pool.ts'
 import { makeRoutes } from './routes.ts'
+import { startHostTurnServer, type HostTurnServerHandle } from './remote-projects/host-turn-server.ts'
 import type { SshHostSummary } from './protocol.ts'
 import { DSH_SSH_API_VERSION, DSH_SSH_SERVICE, type DshSshHost, type DshSshService } from './service.ts'
 import { HostStore } from './store.ts'
@@ -194,6 +195,11 @@ function applyImpl(ctx: Context, config: ResolvedConfig | undefined, store: Host
 
   // Publish the service only while enabled; a context without a registry still serves the plugin's own surfaces.
   let disposeService: (() => void) | undefined
+  let hostTurnServer: HostTurnServerHandle | undefined
+  ctx.effect(() => () => {
+    hostTurnServer?.close()
+    hostTurnServer = undefined
+  }, 'dsh-ssh: host turn server')
 
   // Re-derive surfaces independently so unrelated volatile edits cannot tear down routes and live sessions.
   const sync = (): void => {
@@ -206,6 +212,8 @@ function applyImpl(ctx: Context, config: ResolvedConfig | undefined, store: Host
       disposeSection = undefined
     }
     if (!value.enabled) {
+      hostTurnServer?.close()
+      hostTurnServer = undefined
       if (disposeRoutes !== undefined) {
         disposeRoutes()
         disposeRoutes = undefined
@@ -248,6 +256,9 @@ function applyImpl(ctx: Context, config: ResolvedConfig | undefined, store: Host
         },
         'dsh-ssh: routes',
       )
+    }
+    if (hostTurnServer === undefined) {
+      try { hostTurnServer = startHostTurnServer(ctx) } catch { /* host turn bridge stays unavailable */ }
     }
     if (disposeTools === undefined) {
       disposeTools = ctx.effect(

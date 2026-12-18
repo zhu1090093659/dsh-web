@@ -29,6 +29,7 @@ import { RemoteProjectsConfigStore } from './config-store.ts'
 import {
   buildImageReadStdin,
   buildIndexProbeStdin,
+  buildHostTurnSocketCommand,
   buildProjectFilesStdin,
   buildProjectSkillsStdin,
   buildRemoteImageTurnCommand,
@@ -50,6 +51,11 @@ import {
   type RemoteSessionReadOutput,
   type RemoteTurnImageInput,
 } from './remote-scripts.ts'
+import type {
+  HostTurnPromptRequest,
+  HostTurnRequest,
+  HostTurnResponse,
+} from './host-turn-protocol.ts'
 import {
   normalizeSessionMetaPaths,
   resolveLocalBranches,
@@ -199,6 +205,7 @@ interface ActiveTurnEntry {
   runId: string
   alias: string
   abort: AbortController
+  hostCancel?: () => void
 }
 
 interface PendingPromptImage {
@@ -539,6 +546,7 @@ export class RemoteProjectsManager {
           stale: false,
           error: undefined,
           nextRetryAt: undefined,
+          ...(payload.hostTurnAvailable !== undefined ? { hostTurnAvailable: payload.hostTurnAvailable } : {}),
         }
         this.snapshots.set(host.alias, refreshed)
         return refreshed
@@ -557,6 +565,7 @@ export class RemoteProjectsManager {
         dshHome: payload.dshHome,
         dshAvailable: Boolean(payload.dshAvailable),
         dshPath: payload.dshPath,
+        hostTurnAvailable: Boolean(payload.hostTurnAvailable),
         ...(payload.models !== undefined ? { models: payload.models } : {}),
         ...(payload.defaultModel !== undefined ? { defaultModel: payload.defaultModel } : {}),
         fingerprint: payload.fingerprint,
@@ -601,6 +610,7 @@ export class RemoteProjectsManager {
       dshHome: prev?.dshHome,
       dshAvailable: prev?.dshAvailable ?? false,
       dshPath: prev?.dshPath,
+      hostTurnAvailable: prev?.hostTurnAvailable,
       fingerprint: prev?.fingerprint,
       fetchedAt: prev?.fetchedAt,
       latencyMs: Math.max(0, latencyMs),
@@ -1447,6 +1457,8 @@ export class RemoteProjectsManager {
       provider?: string
       model?: string
       reasoningEffort?: string
+      mode?: 'queue' | 'steer'
+      stream?: boolean
     },
     send: (frame: RemoteProjectsServerFrame) => void,
   ): Promise<void> {
@@ -1468,44 +1480,25 @@ export class RemoteProjectsManager {
 
     const prompt = params.prompt.trim()
     const imageIds = Array.isArray(params.images) ? params.images : []
+    const mode: 'queue' | 'steer' = params.mode === 'steer' ? 'steer' : 'queue'
+    const stream = params.stream !== false
     if (prompt === '' && imageIds.length === 0) {
       send({ type: 'error', requestId: params.requestId, error: 'prompt cannot be empty' })
       return
     }
 
-    let command: string
-    let stdin: string
     let cleanCwd: string
     let cleanSessionId: string | undefined
+    let cfg: RemoteDeviceConfig
+    let imageEntries: PendingPromptImage[] = []
     try {
       cleanCwd = validateRemotePath(params.cwd, 'cwd')
       cleanSessionId = params.sessionId !== undefined && params.sessionId !== ''
         ? validateSessionId(params.sessionId)
         : undefined
-      const cfg = this.configStore.getDevice(alias)
-      const turnInput = {
-        cwd: cleanCwd,
-        sessionId: cleanSessionId,
-        dshBin: cfg.dshBin,
-        dshHome: cfg.dshHome,
-        permissionMode: params.permissionMode,
-        provider: params.provider,
-        model: params.model,
-        reasoningEffort: params.reasoningEffort,
-      }
+      cfg = this.configStore.getDevice(alias)
       if (imageIds.length > 0) {
-        const entries = this.lookupPromptImages(imageIds)
-        const imageInputs: RemoteTurnImageInput[] = entries.map(entry => ({
-          mediaType: entry.mediaType,
-          data: entry.data,
-          ...(entry.name !== undefined ? { name: entry.name } : {}),
-        }))
-        stdin = buildRemoteImageTurnStdin(turnInput, prompt, imageInputs)
-        command = buildRemoteImageTurnCommand()
-        this.removePromptImages(imageIds)
-      } else {
-        command = buildRemoteTurnCommand(turnInput)
-        stdin = prompt + '\n'
+        imageEntries = this.lookupPromptImages(imageIds)
       }
     } catch (error) {
       send({
@@ -1518,41 +1511,261 @@ export class RemoteProjectsManager {
 
     const runId = `rturn-${randomBytes(6).toString('hex')}`
     const abort = new AbortController()
-    this.activeTurns.set(runId, { runId, alias, abort })
+    const activeEntry: ActiveTurnEntry = { runId, alias, abort }
+    this.activeTurns.set(runId, activeEntry)
     const started = this.now()
-
-    send({
-      type: 'turn_started',
-      requestId: params.requestId,
-      runId,
-      alias,
-      cwd: cleanCwd,
-      ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
-    })
-
     let resolvedSessionId = cleanSessionId
-    let finalOutcome: { ok: boolean; text?: string; error?: string } | undefined
-    let lineRemainder = ''
-
-    const flushLine = (line: string): void => {
-      const decoded = parseHeadlessEventLine(line)
-      if (decoded === undefined) return
-      if (decoded.sessionId !== undefined) resolvedSessionId = decoded.sessionId
-      if (decoded.event !== undefined) {
-        send({
-          type: 'turn_event',
-          runId,
-          alias,
-          ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
-          event: decoded.event,
-        })
-      }
-      if (decoded.final !== undefined) {
-        finalOutcome = decoded.final
+    let imagesRemoved = false
+    const invalidateSnapshot = (): void => {
+      const prevSnap = this.snapshots.get(alias)
+      if (prevSnap !== undefined) {
+        this.snapshots.set(alias, { ...prevSnap, fingerprint: undefined, stale: true })
       }
     }
-
     try {
+      const hostTurnAvailable = this.snapshots.get(alias)?.hostTurnAvailable === true
+      if (hostTurnAvailable) {
+        const request: HostTurnPromptRequest = {
+          op: 'prompt',
+          requestId: params.requestId,
+          ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+          cwd: cleanCwd,
+          prompt,
+          ...(imageEntries.length > 0 ? {
+            images: imageEntries.map(entry => ({
+              mediaType: entry.mediaType,
+              data: entry.data.toString('base64'),
+              ...(entry.name !== undefined ? { name: entry.name } : {}),
+            })),
+          } : {}),
+          mode,
+          stream,
+          ...(params.permissionMode !== undefined ? { permissionMode: params.permissionMode } : {}),
+          ...(params.provider !== undefined && params.model !== undefined ? {
+            provider: params.provider,
+            model: params.model,
+            ...(params.reasoningEffort !== undefined ? { reasoningEffort: params.reasoningEffort } : {}),
+          } : {}),
+        }
+        let hostAccepted = false
+        let hostDoneSent = false
+        let hostResponseError: string | undefined
+        let hostSessionId = cleanSessionId
+        let hostLineRemainder = ''
+        const acceptHost = (sessionId: string): void => {
+          if (hostAccepted) return
+          hostAccepted = true
+          if (sessionId !== '') hostSessionId = sessionId
+          if (!imagesRemoved && imageIds.length > 0) {
+            imagesRemoved = true
+            this.removePromptImages(imageIds)
+          }
+          if (hostSessionId !== undefined) {
+            activeEntry.hostCancel = () => {
+              void this.cancelRemoteSession(alias, hostSessionId ?? sessionId).catch(() => {})
+            }
+          }
+          send({
+            type: 'turn_started',
+            requestId: params.requestId,
+            runId,
+            alias,
+            cwd: cleanCwd,
+            ...(hostSessionId !== undefined ? { sessionId: hostSessionId } : {}),
+          })
+        }
+        const handleHostLine = (line: string): void => {
+          const trimmed = line.trim()
+          if (trimmed === '') return
+          let response: HostTurnResponse
+          try {
+            response = JSON.parse(trimmed) as HostTurnResponse
+          } catch {
+            return
+          }
+          if (response === null || typeof response !== 'object') return
+          if (response.type === 'accepted') {
+            acceptHost(response.sessionId)
+            return
+          }
+          if (response.type === 'event') {
+            if (!hostAccepted) return
+            send({
+              type: 'turn_event',
+              runId,
+              alias,
+              ...(hostSessionId !== undefined ? { sessionId: hostSessionId } : {}),
+              event: response.event,
+            })
+            return
+          }
+          if (response.type === 'done') {
+            if (!hostAccepted || hostDoneSent) return
+            hostDoneSent = true
+            send({
+              type: 'turn_done',
+              runId,
+              requestId: params.requestId,
+              alias,
+              ...(hostSessionId !== undefined ? { sessionId: hostSessionId } : {}),
+              ok: response.ok,
+              ...(response.cancelled === true ? { cancelled: true } : {}),
+              ...(response.error !== undefined ? { error: response.error } : {}),
+              durationMs: Math.max(0, this.now() - started),
+            })
+            return
+          }
+          if (response.type === 'error') {
+            if (!hostAccepted) {
+              hostResponseError = response.error
+              return
+            }
+            if (hostDoneSent) return
+            hostDoneSent = true
+            send({
+              type: 'turn_done',
+              runId,
+              requestId: params.requestId,
+              alias,
+              ...(hostSessionId !== undefined ? { sessionId: hostSessionId } : {}),
+              ok: false,
+              error: response.error,
+              durationMs: Math.max(0, this.now() - started),
+            })
+          }
+        }
+        let hostExec: Awaited<ReturnType<SshEngine['execStream']>> | undefined
+        try {
+          hostExec = await this.engine.execStream(alias, buildHostTurnSocketCommand({ dshHome: cfg.dshHome }), {
+            stdin: JSON.stringify(request) + '\n',
+            timeoutMs: 0,
+            idleTimeoutMs: this.turnIdleTimeoutMs,
+            collectStdout: false,
+            attempts: 1,
+            signal: abort.signal,
+            onStdout: (chunk) => {
+              hostLineRemainder += chunk.toString('utf8')
+              if (Buffer.byteLength(hostLineRemainder, 'utf8') > MAX_LINE_BUFFER_BYTES) {
+                hostLineRemainder = hostLineRemainder.slice(-MAX_LINE_BUFFER_BYTES)
+              }
+              let nl = hostLineRemainder.indexOf('\n')
+              while (nl >= 0) {
+                const line = hostLineRemainder.slice(0, nl)
+                hostLineRemainder = hostLineRemainder.slice(nl + 1)
+                handleHostLine(line)
+                nl = hostLineRemainder.indexOf('\n')
+              }
+            },
+          })
+        } catch (error) {
+          hostResponseError ??= error instanceof Error ? error.message : String(error)
+        }
+        if (hostLineRemainder.trim() !== '') {
+          handleHostLine(hostLineRemainder)
+          hostLineRemainder = ''
+        }
+        if (hostAccepted) {
+          invalidateSnapshot()
+          if (!hostDoneSent) {
+            const cancelled = hostExec?.cancelled === true
+            const error = cancelled
+              ? undefined
+              : (hostExec?.error ?? (hostExec?.stderr.trim() || `remote host turn ended unexpectedly (exit ${hostExec?.exitCode ?? 'unknown'})`))
+            send({
+              type: 'turn_done',
+              runId,
+              requestId: params.requestId,
+              alias,
+              ...(hostSessionId !== undefined ? { sessionId: hostSessionId } : {}),
+              ok: false,
+              ...(cancelled ? { cancelled: true } : {}),
+              ...(error !== undefined ? { error } : {}),
+              durationMs: Math.max(0, this.now() - started),
+            })
+          }
+          return
+        }
+        const socketUnavailable = hostExec?.exitCode === 42
+          || /DSH_SSH_HOST_TURN_UNAVAILABLE:/.test(hostExec?.stderr ?? '')
+          || hostResponseError === undefined
+        if (!socketUnavailable && hostResponseError !== undefined) {
+          send({ type: 'error', requestId: params.requestId, error: hostResponseError })
+          return
+        }
+        if (!stream || mode === 'steer') {
+          send({
+            type: 'error',
+            requestId: params.requestId,
+            error: 'remote DSH host is not running; steering is unavailable',
+          })
+          return
+        }
+      } else if (mode === 'steer') {
+        send({
+          type: 'error',
+          requestId: params.requestId,
+          error: 'remote DSH host is not running; steering is unavailable',
+        })
+        return
+      }
+
+      const turnInput = {
+        cwd: cleanCwd,
+        sessionId: cleanSessionId,
+        dshBin: cfg.dshBin,
+        dshHome: cfg.dshHome,
+        permissionMode: params.permissionMode,
+        provider: params.provider,
+        model: params.model,
+        reasoningEffort: params.reasoningEffort,
+      }
+      let command: string
+      let stdin: string
+      if (imageEntries.length > 0) {
+        const imageInputs: RemoteTurnImageInput[] = imageEntries.map(entry => ({
+          mediaType: entry.mediaType,
+          data: entry.data,
+          ...(entry.name !== undefined ? { name: entry.name } : {}),
+        }))
+        stdin = buildRemoteImageTurnStdin(turnInput, prompt, imageInputs)
+        command = buildRemoteImageTurnCommand()
+        this.removePromptImages(imageIds)
+        imagesRemoved = true
+      } else {
+        command = buildRemoteTurnCommand(turnInput)
+        stdin = prompt + '\n'
+      }
+
+      send({
+        type: 'turn_started',
+        requestId: params.requestId,
+        runId,
+        alias,
+        cwd: cleanCwd,
+        ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+      })
+
+      let finalOutcome: { ok: boolean; text?: string; error?: string } | undefined
+      let lineRemainder = ''
+
+      const flushLine = (line: string): void => {
+        const decoded = parseHeadlessEventLine(line)
+        if (decoded === undefined) return
+        if (decoded.sessionId !== undefined) resolvedSessionId = decoded.sessionId
+        if (decoded.event !== undefined) {
+          send({
+            type: 'turn_event',
+            runId,
+            alias,
+            ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+            event: decoded.event,
+          })
+        }
+        if (decoded.final !== undefined) {
+          finalOutcome = decoded.final
+        }
+      }
+
       const result = await this.engine.execStream(alias, command, {
         stdin,
         timeoutMs: 0,
@@ -1580,11 +1793,7 @@ export class RemoteProjectsManager {
         lineRemainder = ''
       }
 
-      // Invalidate cached fingerprint so the updated/new remote session appears promptly in sidebar.
-      const prevSnap = this.snapshots.get(alias)
-      if (prevSnap !== undefined) {
-        this.snapshots.set(alias, { ...prevSnap, fingerprint: undefined, stale: true })
-      }
+      invalidateSnapshot()
 
       const durationMs = Math.max(0, this.now() - started)
       if (result.cancelled) {
@@ -1650,9 +1859,38 @@ export class RemoteProjectsManager {
   cancelTurn(runId: string): boolean {
     const active = this.activeTurns.get(runId)
     if (active === undefined) return false
+    active.hostCancel?.()
     active.abort.abort()
     this.activeTurns.delete(runId)
     return true
+  }
+
+  async cancelRemoteSession(alias: string, sessionId: string): Promise<boolean> {
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cfg = this.configStore.getDevice(alias)
+    const request: HostTurnRequest = { op: 'cancel', sessionId }
+    const result = await this.engine.execStream(alias, buildHostTurnSocketCommand({ dshHome: cfg.dshHome }), {
+      stdin: JSON.stringify(request) + '\n',
+      timeoutMs: 10_000,
+      attempts: 1,
+      collectStdout: true,
+    })
+    if (!result.success) {
+      const stderr = result.stderr.trim()
+      if (result.exitCode === 42 || stderr.includes('DSH_SSH_HOST_TURN_UNAVAILABLE:')) {
+        throw new Error('remote DSH host is not running')
+      }
+      throw new Error(result.error ?? (stderr || `remote cancel failed (exit ${result.exitCode})`))
+    }
+    const lines = result.stdout.toString('utf8').split('\n').map(line => line.trim()).filter(line => line !== '')
+    for (const line of lines) {
+      let response: HostTurnResponse
+      try { response = JSON.parse(line) as HostTurnResponse } catch { continue }
+      if (response.type === 'accepted-cancel') return true
+      if (response.type === 'error') throw new Error(response.error)
+    }
+    throw new Error('remote cancel returned no acknowledgement')
   }
 
   stopAllStreams(): void {

@@ -515,6 +515,8 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             const provider = rawFrame.provider
             const model = rawFrame.model
             const reasoningEffort = rawFrame.reasoningEffort
+            const mode = rawFrame.mode
+            const stream = rawFrame.stream
             if (
               requestId === ''
               || alias === ''
@@ -526,6 +528,8 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               || (provider !== undefined && typeof provider !== 'string')
               || (model !== undefined && typeof model !== 'string')
               || (reasoningEffort !== undefined && typeof reasoningEffort !== 'string')
+              || (mode !== undefined && mode !== 'queue' && mode !== 'steer')
+              || (stream !== undefined && typeof stream !== 'boolean')
             ) {
               safeSend(ws, {
                 type: 'error',
@@ -547,6 +551,8 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
                 provider,
                 model,
                 reasoningEffort,
+                ...(mode === 'steer' ? { mode: 'steer' as const } : mode === 'queue' ? { mode: 'queue' as const } : {}),
+                ...(typeof stream === 'boolean' ? { stream } : {}),
               },
               send,
             ).catch((error) => {
@@ -563,6 +569,17 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             if (typeof frame.runId === 'string' && ownedRuns.has(frame.runId)) {
               manager.cancelTurn(frame.runId)
             }
+            return
+          }
+
+          if (frame.type === 'cancel-session') {
+            if (typeof frame.alias !== 'string' || typeof frame.sessionId !== 'string') {
+              safeSend(ws, { type: 'error', error: 'cancel-session requires alias and sessionId' })
+              return
+            }
+            void manager.cancelRemoteSession(frame.alias, frame.sessionId).catch((error) => {
+              safeSend(ws, { type: 'error', error: error instanceof Error ? error.message : String(error) })
+            })
           }
         })
       })

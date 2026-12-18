@@ -126,6 +126,7 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。
 - 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 内把远程项目排进左侧栏统一工作区列表（与本地工作区共用行样式，跟随官方分组、排序与归档筛选，折叠为窄轨时自动退让，不改动官方 `WorkspaceBrowser` 内部）。会话行在标题下方显示 Git 分支与设备名，经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量读取。
 - 每台设备新发现的工作区及未分组会话默认展开，列表展示全部可见会话；用户手动折叠的项目在后续设备刷新中不得被自动重新展开。
+- 宿主回合桥（`src/remote-projects/host-turn-server.ts`）仅在 POSIX 上创建 `$DSH_HOME/dsh-ssh-host-turn.sock`（0600，仅同一系统用户可连），请求交给远端 DSH 宿主的 `sessionController` 执行；Windows 或宿主不可用时回退 headless，协议类型集中在 `host-turn-protocol.ts`。输入框在回合运行中保持可编辑，排队与插话语义由客户端队列和该宿主桥共同承载。
 
 ## 提交前检查
 

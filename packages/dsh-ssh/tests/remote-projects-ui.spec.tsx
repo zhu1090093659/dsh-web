@@ -1476,4 +1476,152 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     // Then only the images that fit the total cap stay in the draft
     expect(ctrl.getSnapshot().activeSession?.draftImages.map(image => image.name)).toEqual(['a.png', 'c.png'])
   })
+
+  it('operator typing while a remote turn runs can queue or steer from the composer', async () => {
+    // Given a remote session with a running streaming turn rendered in the composer
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      ctrl.setDraftPrompt('first prompt')
+      ctrl.sendPrompt()
+    })
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_started',
+        requestId: 'req-1',
+        runId: 'run-1',
+        alias: 'macbook',
+        cwd: '/Users/zcl/code/app',
+        sessionId: 'sess-mac-1',
+      })
+    })
+
+    // When typing a follow-up and pressing plain Enter while the turn runs
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    expect(textarea.disabled).toBe(false)
+    await act(async () => { ctrl.setDraftPrompt('queued follow-up') })
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+
+    // Then the follow-up queues locally, the input stays editable, and no second turn is sent yet
+    const snap = ctrl.getSnapshot()
+    expect(snap.activeSession?.streamingTurn?.requestId).toBe('req-1')
+    expect(snap.activeSession?.queuedPrompts.map(item => item.prompt)).toEqual(['queued follow-up'])
+    expect(host.querySelector('[data-ssh-queue-dock]')?.textContent).toContain('queued follow-up')
+    expect(api.stream.sent.filter(frame => frame.type === 'send')).toHaveLength(1)
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(false)
+
+    // When typing an immediate steer and pressing Cmd/Ctrl+Enter while the turn still runs
+    await act(async () => { ctrl.setDraftPrompt('steer now') })
+    await act(async () => {
+      host.querySelector<HTMLTextAreaElement>('textarea')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ctrlKey: true }),
+      )
+    })
+
+    // Then the composer sends an immediate host steer request without replacing the active streaming turn
+    const sends = api.stream.sent.filter(frame => frame.type === 'send')
+    expect(sends).toHaveLength(2)
+    expect(sends[1]).toMatchObject({ requestId: 'req-2', prompt: 'steer now', mode: 'steer', stream: false })
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn?.requestId).toBe('req-1')
+  })
+
+  it('operator finishing a turn sees the next queued prompt start automatically', async () => {
+    // Given a remote session with one streaming turn and one locally queued follow-up
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      ctrl.setDraftPrompt('first prompt')
+      ctrl.sendPrompt()
+    })
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_started',
+        requestId: 'req-1',
+        runId: 'run-1',
+        alias: 'macbook',
+        cwd: '/Users/zcl/code/app',
+        sessionId: 'sess-mac-1',
+      })
+      ctrl.setDraftPrompt('queued follow-up')
+      ctrl.sendPrompt()
+    })
+    expect(ctrl.getSnapshot().activeSession?.queuedPrompts).toHaveLength(1)
+
+    // When the running turn finishes and the durable snapshot reports no active turn
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_done',
+        runId: 'run-1',
+        requestId: 'req-1',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        ok: true,
+        durationMs: 120,
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Then the queued prompt is dispatched as the next remote turn
+    const sends = api.stream.sent.filter(frame => frame.type === 'send')
+    expect(sends).toHaveLength(2)
+    expect(sends[1]).toMatchObject({ requestId: 'req-2', prompt: 'queued follow-up', mode: 'queue', stream: true })
+    expect(ctrl.getSnapshot().activeSession?.queuedPrompts).toEqual([])
+
+    // And when the immediate steer request is rejected while another turn runs, queued work is restored
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_started',
+        requestId: 'req-2',
+        runId: 'run-2',
+        alias: 'macbook',
+        cwd: '/Users/zcl/code/app',
+        sessionId: 'sess-mac-1',
+      })
+      ctrl.setDraftPrompt('queued again')
+      ctrl.sendPrompt()
+      const queuedId = ctrl.getSnapshot().activeSession?.queuedPrompts[0]?.id
+      if (queuedId !== undefined) ctrl.steerQueuedPrompt(queuedId)
+    })
+    await act(async () => {
+      api.stream.emitFrame({ type: 'error', requestId: 'req-3', error: 'remote DSH host is not running' })
+      await Promise.resolve()
+    })
+    expect(ctrl.getSnapshot().activeSession?.queuedPrompts.map(item => item.prompt)).toEqual(['queued again'])
+  })
 })

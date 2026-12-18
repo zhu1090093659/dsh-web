@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -413,6 +414,172 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     expect(cancelObserved).toBe(true)
     expect(cancelFrames.some(f => f.type === 'turn_done' && f.cancelled === true)).toBe(true)
     manager.dispose()
+  })
+
+  it('operator sending a prompt to a running remote DSH host streams through the host bridge', async () => {
+    // Given a remote DSH home whose owning host exposes the turn socket
+    const localState = makeTempDir('dsh-rp-host-local-')
+    const remoteDsh = makeTempDir('dsh-rp-host-remote-')
+    seedFakeRemoteDshHome(remoteDsh)
+    const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
+    const socketServer = createServer()
+    await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
+    const captured: Array<{ command: string; stdin: string }> = []
+    const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, command, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      captured.push({ command, stdin })
+      const input = JSON.parse(stdin.trim().split('\n')[0]!) as { op: string; stream?: boolean }
+      if (input.op === 'prompt') {
+        opts?.onStdout?.(Buffer.from([
+          JSON.stringify({ type: 'accepted', sessionId: 'session-host-1', started: input.stream !== false }) + '\n',
+          JSON.stringify({ type: 'event', event: { kind: 'delta', text: 'from owning host' } }) + '\n',
+          JSON.stringify({ type: 'done', ok: true }) + '\n',
+        ].join(''), 'utf8'))
+      }
+      return {
+        success: true,
+        exitCode: 0,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.alloc(0),
+        stderr: '',
+        durationMs: 5,
+        truncated: false,
+      }
+    })
+    const store = new RemoteProjectsConfigStore(
+      join(localState, 'projects.json'),
+      join(localState, 'cache.json'),
+    )
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    try {
+      manager.patchDeviceConfig({ alias: 'hostbox', enabled: true, dshHome: remoteDsh })
+      const snapshot = await manager.syncDevice('hostbox')
+      expect(snapshot.hostTurnAvailable).toBe(true)
+      const frames: RemoteProjectsServerFrame[] = []
+
+      // When a prompt runs while the owning host is available
+      await manager.runRemoteTurn(
+        { requestId: 'req-host-1', alias: 'hostbox', cwd: '/srv/demo-app', prompt: 'run on host' },
+        frame => { frames.push(frame) },
+      )
+
+      // Then the host socket bridge carries the turn instead of spawning a second headless DSH process
+      expect(captured).toHaveLength(1)
+      expect(captured[0]!.command).toContain('dsh-ssh-host-turn.sock')
+      expect(JSON.parse(captured[0]!.stdin.trim())).toMatchObject({
+        op: 'prompt',
+        requestId: 'req-host-1',
+        cwd: '/srv/demo-app',
+        prompt: 'run on host',
+        mode: 'queue',
+        stream: true,
+      })
+      expect(frames).toContainEqual({
+        type: 'turn_started',
+        requestId: 'req-host-1',
+        runId: expect.any(String),
+        alias: 'hostbox',
+        cwd: '/srv/demo-app',
+        sessionId: 'session-host-1',
+      })
+      expect(frames).toContainEqual({
+        type: 'turn_event',
+        runId: expect.any(String),
+        alias: 'hostbox',
+        sessionId: 'session-host-1',
+        event: { kind: 'delta', text: 'from owning host' },
+      })
+      expect(frames.at(-1)).toMatchObject({
+        type: 'turn_done',
+        requestId: 'req-host-1',
+        sessionId: 'session-host-1',
+        ok: true,
+      })
+    } finally {
+      manager.dispose()
+      await new Promise<void>(resolve => socketServer.close(() => resolve()))
+    }
+  })
+
+  it('operator sending a prompt when the host bridge socket vanished falls back to a headless turn', async () => {
+    // Given a snapshot that still advertised the host bridge and a socket command that reports unavailable
+    const localState = makeTempDir('dsh-rp-fallback-local-')
+    const remoteDsh = makeTempDir('dsh-rp-fallback-remote-')
+    seedFakeRemoteDshHome(remoteDsh)
+    const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
+    const socketServer = createServer()
+    await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
+    let hostAttempts = 0
+    const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, _command, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      if (stdin.startsWith('{')) {
+        hostAttempts += 1
+        return {
+          success: false,
+          exitCode: 42,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.alloc(0),
+          stderr: 'DSH_SSH_HOST_TURN_UNAVAILABLE:ENOENT:no socket',
+          durationMs: 3,
+          truncated: false,
+        }
+      }
+      opts?.onStdout?.(Buffer.from([
+        JSON.stringify({ type: 'session', sessionId: 'session-headless-1' }) + '\n',
+        JSON.stringify({ type: 'text_delta', text: 'fallback output' }) + '\n',
+        JSON.stringify({ type: 'final', sessionId: 'session-headless-1', text: 'fallback output', reason: { kind: 'completed' } }) + '\n',
+      ].join(''), 'utf8'))
+      return {
+        success: true,
+        exitCode: 0,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.alloc(0),
+        stderr: '',
+        durationMs: 4,
+        truncated: false,
+      }
+    })
+    const store = new RemoteProjectsConfigStore(
+      join(localState, 'projects.json'),
+      join(localState, 'cache.json'),
+    )
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    try {
+      manager.patchDeviceConfig({ alias: 'hostbox', enabled: true, dshHome: remoteDsh })
+      const snapshot = await manager.syncDevice('hostbox')
+      expect(snapshot.hostTurnAvailable).toBe(true)
+      const frames: RemoteProjectsServerFrame[] = []
+
+      // When the prompt attempts the vanished host bridge before falling back
+      await manager.runRemoteTurn(
+        { requestId: 'req-fallback-1', alias: 'hostbox', cwd: '/srv/demo-app', prompt: 'fallback prompt' },
+        frame => { frames.push(frame) },
+      )
+
+      // Then one host attempt precedes one successful headless turn
+      expect(hostAttempts).toBe(1)
+      expect(frames).toContainEqual({
+        type: 'turn_event',
+        runId: expect.any(String),
+        alias: 'hostbox',
+        sessionId: 'session-headless-1',
+        event: { kind: 'delta', text: 'fallback output' },
+      })
+      expect(frames.at(-1)).toMatchObject({
+        type: 'turn_done',
+        requestId: 'req-fallback-1',
+        sessionId: 'session-headless-1',
+        ok: true,
+      })
+    } finally {
+      manager.dispose()
+      await new Promise<void>(resolve => socketServer.close(() => resolve()))
+    }
   })
 
 it('operator watching an untitled active session receives tool-result backfills and running=false transition deltas', async () => {

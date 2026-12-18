@@ -163,6 +163,7 @@ export interface RemoteIndexProbeOutput {
   dshHome?: string
   dshAvailable?: boolean
   dshPath?: string
+  hostTurnAvailable?: boolean
   models?: RemoteModelOption[]
   defaultModel?: RemoteModelSelection
   projects?: RemoteProjectSummary[]
@@ -319,9 +320,16 @@ try {
     } catch {}
   }
 
+  const hostTurnSocketPath = path.join(dshHome, 'dsh-ssh-host-turn.sock');
+  let hostTurnAvailable = false;
+  try {
+    hostTurnAvailable = fs.statSync(hostTurnSocketPath).isSocket();
+  } catch {}
+  fpParts.push('ht:' + (hostTurnAvailable ? '1' : '0'));
+
   const fingerprint = crypto.createHash('sha1').update(fpParts.join('\n')).digest('hex').slice(0, 16);
   if (input.previousFingerprint && input.previousFingerprint === fingerprint) {
-    emit({ ok: true, unchanged: true, fingerprint });
+    emit({ ok: true, unchanged: true, fingerprint, hostTurnAvailable });
     process.exit(0);
   }
 
@@ -731,6 +739,7 @@ try {
     platform: process.platform,
     dshHome,
     dshAvailable: Boolean(dshPath),
+    hostTurnAvailable,
     ...(dshPath ? { dshPath } : {}),
     ...(catalog.models.length > 0 ? { models: catalog.models } : {}),
     ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
@@ -1905,6 +1914,53 @@ export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
   }
 
   return `sh -c ${shellQuote(REMOTE_TURN_SHELL_BODY)} _ ${argv.map(shellQuote).join(' ')}`
+}
+
+const HOST_TURN_SOCKET_CLIENT_SCRIPT = String.raw`
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+function expand(p) {
+  if (!p) return '';
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+const configured = expand(__DSH_HOME__);
+const home = configured || process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+const sock = path.join(home, 'dsh-ssh-host-turn.sock');
+let data = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => { data += chunk; });
+process.stdin.on('end', () => {
+  const line = data.trim() || '{"op":"hello"}';
+  const conn = net.createConnection(sock);
+  conn.setEncoding('utf8');
+  let received = false;
+  conn.on('connect', () => { conn.write(line + '\n'); });
+  conn.on('data', chunk => { received = true; process.stdout.write(chunk); });
+  const finish = () => {
+    if (!received) {
+      process.stderr.write('DSH_SSH_HOST_TURN_UNAVAILABLE:closed:host turn socket closed without a response');
+      process.exit(42);
+    }
+    process.exit(0);
+  };
+  conn.on('end', finish);
+  conn.on('close', finish);
+  conn.on('error', err => {
+    process.stderr.write('DSH_SSH_HOST_TURN_UNAVAILABLE:' + (err && err.code ? err.code : '') + ':' + (err && err.message ? err.message : String(err)));
+    process.exit(42);
+  });
+});
+`
+
+export function buildHostTurnSocketCommand(input: { dshHome?: string } = {}): string {
+  const dshHome = input.dshHome?.trim() ?? ''
+  const script = HOST_TURN_SOCKET_CLIENT_SCRIPT.replace('__DSH_HOME__', JSON.stringify(dshHome))
+  const body = `${REMOTE_PATH_SETUP}\nexec node -e ${shellQuote(script)}`
+  return `sh -c ${shellQuote(body)}`
 }
 
 export const REMOTE_IMAGE_PLUGIN_SOURCE = String.raw`

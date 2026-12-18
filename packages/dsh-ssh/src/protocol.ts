@@ -361,6 +361,7 @@ export interface RemoteDeviceSnapshot {
   dshHome?: string
   dshAvailable: boolean
   dshPath?: string
+  hostTurnAvailable?: boolean
   fingerprint?: string
   fetchedAt?: number
   latencyMs?: number
@@ -559,8 +560,11 @@ export type RemoteProjectsClientFrame =
       provider?: string
       model?: string
       reasoningEffort?: string
+      mode?: 'queue' | 'steer'
+      stream?: boolean
     }
   | { type: 'cancel'; runId: string }
+  | { type: 'cancel-session'; alias: string; sessionId: string }
   | { type: 'ping' }
 
 export type RemoteProjectsServerFrame =

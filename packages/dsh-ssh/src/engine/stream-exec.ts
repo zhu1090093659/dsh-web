@@ -39,6 +39,21 @@ export interface StreamExecResult {
   error?: string
 }
 
+export interface ExecChannel {
+  write(data: string | Buffer): boolean
+  end(): void
+  close(): void
+  readonly closed: boolean
+  onData(listener: (chunk: Buffer) => void): void
+  onStderr(listener: (chunk: Buffer) => void): void
+  onError(listener: (error: Error) => void): void
+  onClose(listener: (code: number | null) => void): void
+}
+
+export interface OpenExecChannelOptions {
+  signal?: AbortSignal
+}
+
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_STDOUT_BYTES = 8 * 1024 * 1024
 const DEFAULT_MAX_STDERR_BYTES = 128 * 1024
@@ -275,4 +290,120 @@ export async function execStreamCommand(
     }
     throw error
   }
+}
+
+/**
+ * Open a long-lived exec channel on the pooled connection. One in-flight pool slot is
+ * held until the channel closes so the idle sweep cannot drop the transport underneath it.
+ * Interactive commands are never replayed: the channel is opened with a single attempt.
+ */
+export async function openExecChannelCommand(
+  engine: PoolEngine,
+  alias: string,
+  command: string,
+  options: OpenExecChannelOptions = {},
+): Promise<ExecChannel> {
+  const signal = options.signal
+  if (signal?.aborted) throw new Error('command cancelled by the caller')
+  const dataListeners = new Set<(chunk: Buffer) => void>()
+  const stderrListeners = new Set<(chunk: Buffer) => void>()
+  const errorListeners = new Set<(error: Error) => void>()
+  const closeListeners = new Set<(code: number | null) => void>()
+  let closed = false
+  let opened = false
+  let resolveOpen: ((channel: ExecChannel) => void) | undefined
+  let rejectOpen: ((reason: Error) => void) | undefined
+  let finishLifetime: (() => void) | undefined
+
+  const openedPromise = new Promise<ExecChannel>((resolve, reject) => {
+    resolveOpen = resolve
+    rejectOpen = reject
+  })
+  const lifetime = new Promise<void>((resolve) => { finishLifetime = resolve })
+  void lifetime
+
+  const finish = (code: number | null, error?: Error): void => {
+    if (closed) return
+    closed = true
+    if (!opened) {
+      opened = true
+      rejectOpen?.(error ?? new Error('remote channel closed before opening'))
+    } else if (error !== undefined) {
+      for (const listener of errorListeners) listener(error)
+    }
+    for (const listener of closeListeners) listener(code)
+    finishLifetime?.()
+  }
+
+  const runner = withClient(
+    engine,
+    alias,
+    (client) => new Promise<void>((resolve) => {
+      client.exec(command, (error, stream) => {
+        if (error !== undefined) {
+          finish(null, error)
+          resolve()
+          return
+        }
+        const channel: ExecChannel = {
+          write(data) { return stream.write(data) },
+          end() { try { stream.end() } catch { /* already closed */ } },
+          close() {
+            try { stream.signal('TERM') } catch { /* server may reject signals */ }
+            try { stream.end() } catch { /* ignore */ }
+            try { stream.close() } catch { /* ignore */ }
+            try { stream.destroy() } catch { /* ignore */ }
+          },
+          get closed() { return closed },
+          onData(listener) { dataListeners.add(listener) },
+          onStderr(listener) { stderrListeners.add(listener) },
+          onError(listener) { errorListeners.add(listener) },
+          onClose(listener) { closeListeners.add(listener) },
+        }
+        stream.on('data', (chunk: Buffer) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          for (const listener of dataListeners) listener(buf)
+        })
+        stream.stderr.on('data', (chunk: Buffer) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+          for (const listener of stderrListeners) listener(buf)
+        })
+        stream.on('close', (code: number | null) => {
+          finish(code)
+          resolve()
+        })
+        stream.on('error', (streamError: Error) => {
+          finish(null, streamError)
+          resolve()
+        })
+        if (signal !== undefined) {
+          const onAbort = (): void => {
+            try { stream.signal('TERM') } catch { /* ignore */ }
+            try { stream.close() } catch { /* ignore */ }
+            try { stream.destroy() } catch { /* ignore */ }
+          }
+          if (signal.aborted) onAbort()
+          else {
+            signal.addEventListener('abort', onAbort, { once: true })
+            stream.on('close', () => signal.removeEventListener('abort', onAbort))
+          }
+        }
+        if (!opened) {
+          opened = true
+          resolveOpen?.(channel)
+        }
+      })
+    }),
+    1,
+  )
+  runner.catch((error: unknown) => {
+    const err = error instanceof Error ? error : new Error(String(error))
+    if (!opened) {
+      opened = true
+      rejectOpen?.(err)
+    } else {
+      finish(null, err)
+    }
+  })
+  return await openedPromise
 }

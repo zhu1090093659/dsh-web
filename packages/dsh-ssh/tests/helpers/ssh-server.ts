@@ -64,6 +64,9 @@ function handleCommand(command: string, stream: ClientChannel): void {
   else if (command === 'hang') {
     // Never answer so the caller's timeout must close the channel.
     stream.on('close', () => undefined)
+  } else if (command === 'echo-lines') {
+    stream.on('data', (chunk: Buffer) => { stream.write(chunk) })
+    stream.on('end', () => { stream.exit(0); stream.close() })
   } else {
     respond('sh: unknown command\n', 127)
   }

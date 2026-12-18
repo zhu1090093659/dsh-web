@@ -34,6 +34,7 @@ node benchmarks/ssh/run.mjs --out=benchmarks/ssh/baseline.json
 | `client.flat-order` | `compareSidebarFlatOrder` sorting 5,000 local/remote sidebar rows |
 | `probe.index` | Remote index probe script over 6 zstd session logs of ~3 MB raw each |
 | `probe.index.unchanged` | Remote index probe with a matching previous fingerprint (no-change poll) |
+| `probe.worker.steady` | Resident remote worker steady-state probe round trip on the same 6-session fixture |
 | `session.remote-read` | Remote session read script over a 1,200-turn session |
 | `store.summaries.1000` | `HostStore.listSummaries` over 1,000 hosts, full list and one query |
 | `store.update` | `HostStore.update` atomic rewrite on a 1,000-host store |

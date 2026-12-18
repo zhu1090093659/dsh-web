@@ -118,9 +118,13 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
 - 聚合配置（`~/.dsh/dsh-ssh-projects.json`）与热启动元数据缓存（`~/.dsh/dsh-ssh-projects-cache.json`）
   均以 0600 原子写入，只存非机密聚合开关、路径覆盖、手动固定目录与项目/会话元数据，绝不落盘凭据或会话正文，
   也不改动 `SshHostSummary` 与跨插件服务 `dshSsh` 的字段契约。
-- 远端探测与会话读取通过 `SshEngine.execStream` 复用连接池，经 stdin 传脚本与 JSON 参数避免 shell 注入与
-  `ARG_MAX` 限制；会话读取先校 `realpath` 位于远端 `$DSH_HOME/sessions` 内并做 `fileVersion`/`afterSeq`
+- 远端探测与会话读取优先走每主机常驻 worker（`RemoteProbeWorker`）：经 `SshEngine.openExecChannel` 复用
+  一条长驻 `node` 进程通道，脚本用 `mktemp` 临时文件上传并在进程退出时自删；远端按递归 `fs.watch`
+  变更代次 + 30 秒 TTL 短路无变化探测，并缓存会话头首行、projcache JSON 与同版本解析结果。worker
+  启动或请求失败时回退到一次性 `SshEngine.execStream` 路径（经 stdin 传脚本与 JSON 参数避免 shell 注入与
+  `ARG_MAX` 限制）；两条路径都先校 `realpath` 位于远端 `$DSH_HOME/sessions` 内并做 `fileVersion`/`afterSeq`
   增量对比、远端投影 + gzip 压缩（缺失 zstd 时回退压缩流由本地 Host 解压并入有界 LRU 缓存）。
+  `invalidateAlias` / `dropAlias` / `dispose` 必须释放对应 worker 通道。
 - HTTP 路由（`/api/dsh-ssh/projects*`）与 WebSocket 升级（`/api/dsh-ssh/projects/stream`）与终端路由共用
   同一 `allowed(req)` 准入与严格 loopback/同源围栏；路由停用时只停流（`stopAllStreams`），插件销毁时再
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。

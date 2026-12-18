@@ -1,0 +1,25 @@
+# Agent Note: 常驻 SSH 远端探测 worker
+
+Status: implemented
+
+## Problem
+
+远程项目聚合此前为每次索引探测和会话读取都启动一个新的远端 `node -` 进程；探测为了读取 zstd 会话首行头信息会完整解压每个日志，活跃会话监视每 1.5 秒轮询一次。在包含 48 个 zstd 会话（38 MB）的真实 `~/.dsh` 上，本地单次探测约 230 ms，其中远端 Node 启动是脚本内部优化无法消除的固定成本。
+
+## Decision
+
+`RemoteProbeWorker` 经 `SshEngine.openExecChannel`（由 `src/engine/stream-exec.ts` 的 `openExecChannelCommand` 实现）为每台 SSH 主机保留一个常驻 `node` 进程；通道在生命周期内持有一个连接池在途槽位，防止空闲回收关闭其传输。worker 启动时用 `mktemp` 创建私有临时文件，经 `cat >` 上传 `buildRemoteWorkerScript()` 并以 `node <文件>` 启动；远端脚本退出时自删。请求与响应是按请求 id 关联的换行分隔 JSON 封包，`decodeWorkerEnvelope` 解析 raw 或 gzip 载荷。
+
+远端 worker 缓存会话头读取（只流式解压 zstd 首行）、projcache JSON 解析与同版本会话投影。探测时会为远端 `sessions`、`storages`、`profiles` 根目录及 DSH home 根目录安装递归 `fs.watch` 监听；当上次指纹与请求一致、自上次扫描以来无变更事件且在 30 秒 TTL 内时立即短路返回。`RemoteProjectsManager` 在 `syncDevice` 与 `readSession` 中优先使用 worker，遇到 worker 启动、传输或请求失败则回退到现有一次性 `execStream` 脚本，并在 `invalidateAlias`、`dropAlias` 与 `dispose` 中释放按别名持有的 worker。
+
+## Alternatives considered
+
+使用带 Unix 套接字的常驻远端守护进程被否决：它会引入监听产物、自有鉴权与生命周期面，并增加每台远端主机的兼容工作；限定在一条 SSH exec 通道内的 worker 随通道消亡，且不需要监听端点。
+
+通过 `node -e` 传 worker 脚本被否决：探测与会话读取脚本合起来接近 Linux 单参数上限，`sh -c` 引号不可靠，而且 `node -` 会把整个 stdin 当源码读取，无法同时承载请求。
+
+只做本机缓存被否决：昂贵部分发生在远端主机上（进程启动、文件扫描、zstd 解压、JSONL 投影）；远端状态变化或未知时本机缓存无法避免这些成本。
+
+## Consequences
+
+在基准夹具上，一次性索引探测改造前中位数 95.62 ms；常驻 worker 在本地管道上的稳态探测中位数约 0.04 ms，对真实 `~/.dsh` 的手工测量为 107 ms 冷启动后 0.10-0.22 ms（此前一次性探测约 230 ms）。每台主机首次请求或空闲关闭后的首次请求需要三次 SSH 往返完成上传与启动；失败时回退到一次性路径，旧版或受限远端仍可用。远端临时文件正常退出时删除，被强杀时可能在远端临时目录留下一个小文件。`tests/remote-worker.spec.ts`、`tests/exec-channel.spec.ts` 与解析器属性测试覆盖短路、监听失效、回退、通道生命周期与解析等价性。

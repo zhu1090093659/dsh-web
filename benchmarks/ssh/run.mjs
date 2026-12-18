@@ -81,6 +81,7 @@ async function main() {
         runs.push(elapsed)
       }
       const med = median(runs)
+      if (scenario.teardown !== undefined) await scenario.teardown()
       const min = Math.min(...runs)
       const mean = runs.reduce((a, b) => a + b, 0) / runs.length
       const result = {

@@ -4,14 +4,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { zstdCompressSync } from 'node:zlib'
 
 import { parseSessionJsonl, sliceSessionPage } from '../../packages/dsh-ssh/src/remote-projects/session-parser.ts'
 import {
   buildIndexProbeStdin,
+  buildRemoteWorkerScript,
   buildSessionReadStdin,
   decodeFramedEnvelope,
+  decodeWorkerEnvelope,
 } from '../../packages/dsh-ssh/src/remote-projects/remote-scripts.ts'
 import { HostStore } from '../../packages/dsh-ssh/src/store.ts'
 import { PanelController } from '../../packages/dsh-ssh/src/client/panel/controller.ts'
@@ -84,6 +86,7 @@ function writeProbeFixture(sessionCount, rawBytesPerSession) {
   const projCacheDir = join(home, 'storages', 'session_projcache', 'sessions')
   mkdirSync(wsDir, { recursive: true })
   mkdirSync(projCacheDir, { recursive: true })
+  mkdirSync(join(home, 'profiles'), { recursive: true })
   const sessionIds = []
   for (let i = 0; i < sessionCount; i += 1) {
     const sid = 'bench-session-' + String(i).padStart(3, '0')
@@ -126,6 +129,58 @@ function runNodeScript(stdin) {
   if (res.error) throw res.error
   if (res.status !== 0) throw new Error('child exited ' + res.status + ': ' + (res.stderr || '').slice(0, 400))
   return res.stdout
+}
+
+function startWorker(fixture) {
+  const scriptPath = join(fixture.root, 'worker.js')
+  writeFileSync(scriptPath, buildRemoteWorkerScript())
+  const child = spawn(process.execPath, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let buffer = ''
+  let stderr = ''
+  const waiters = new Map()
+  const enqueue = (id) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      waiters.delete(String(id))
+      reject(new Error('worker timeout ' + id + ' ' + stderr.slice(0, 200)))
+    }, 30_000)
+    waiters.set(String(id), {
+      resolve: (message) => { clearTimeout(timer); resolve(message) },
+      reject: (error) => { clearTimeout(timer); reject(error) },
+    })
+  })
+  const failAll = (message) => {
+    for (const [id, waiter] of [...waiters]) { waiters.delete(id); waiter.reject(new Error(message)) }
+  }
+  child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8') })
+  child.on('error', (error) => { failAll('worker spawn failed: ' + error.message) })
+  child.on('close', (code) => { failAll('worker exited ' + code + ': ' + stderr.slice(0, 400)) })
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString('utf8')
+    let index
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim()
+      buffer = buffer.slice(index + 1)
+      const decoded = decodeWorkerEnvelope(line)
+      if (decoded === undefined) continue
+      const waiter = waiters.get(String(decoded.id))
+      if (waiter !== undefined) { waiters.delete(String(decoded.id)); waiter.resolve(decoded) }
+    }
+  })
+  let nextId = 1
+  return {
+    ready: enqueue('ready'),
+    request(op, input) {
+      const id = nextId
+      nextId += 1
+      const response = enqueue(id)
+      child.stdin.write(JSON.stringify({ id, op, input }) + '\n')
+      return response
+    },
+    close() {
+      try { child.stdin.end() } catch { /* ignored */ }
+      try { child.kill('SIGTERM') } catch { /* ignored */ }
+    },
+  }
 }
 
 const state = {}
@@ -280,6 +335,30 @@ export const scenarios = [
       const decoded = decodeFramedEnvelope(stdout).payload
       if (decoded.ok !== true || decoded.unchanged !== true) throw new Error('unchanged probe failed')
       return 1
+    },
+  },
+  {
+    id: 'probe.worker.steady',
+    description: 'persistent remote worker: steady-state probe round trip on the same 6-session fixture',
+    units: 1,
+    iterations: 20,
+    async setup() {
+      if (probeFixture === undefined) probeFixture = writeProbeFixture(6, 3 * 1024 * 1024)
+      state.worker = startWorker(probeFixture)
+      await state.worker.ready
+      const input = { dshHome: probeFixture.home, pinnedProjects: [], maxSessionsPerProject: 60 }
+      const cold = await state.worker.request('probe', input)
+      if (cold.payload.ok !== true) throw new Error('worker cold probe failed')
+      state.workerInput = { ...input, previousFingerprint: cold.payload.fingerprint }
+    },
+    async run() {
+      const response = await state.worker.request('probe', state.workerInput)
+      if (response.payload.ok !== true || response.payload.unchanged !== true) throw new Error('worker probe did not short-circuit')
+      return 1
+    },
+    teardown() {
+      state.worker?.close()
+      state.worker = undefined
     },
   },
   {

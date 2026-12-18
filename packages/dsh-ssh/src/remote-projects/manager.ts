@@ -57,7 +57,10 @@ import {
   type RemoteSessionMetaOutput,
   type RemoteSessionReadOutput,
   type RemoteTurnImageInput,
+  type RemoteIndexProbeInput,
+  type RemoteSessionReadInput,
 } from './remote-scripts.ts'
+import { RemoteProbeWorker } from './worker.ts'
 import type {
   HostTurnPromptRequest,
   HostTurnRequest,
@@ -270,6 +273,7 @@ export class RemoteProjectsManager {
   private imageLruBytes = 0
   private readonly inFlightImage = new Map<string, Promise<RemoteImagePayload>>()
   private readonly imageAliasEpoch = new Map<string, number>()
+  private readonly workers = new Map<string, RemoteProbeWorker>()
   private readonly pendingPromptImages = new Map<string, PendingPromptImage>()
   private pendingPromptImageBytes = 0
   private disposed = false
@@ -374,6 +378,11 @@ export class RemoteProjectsManager {
         turn.abort.abort()
         this.activeTurns.delete(runId)
       }
+    }
+    const worker = this.workers.get(alias)
+    if (worker !== undefined) {
+      this.workers.delete(alias)
+      worker.dispose()
     }
     this.configStore.writeCache([...this.snapshots.values()])
   }
@@ -501,6 +510,16 @@ export class RemoteProjectsManager {
     return this.listDevices()
   }
 
+  private workerFor(alias: string): RemoteProbeWorker | undefined {
+    if (typeof (this.engine as { openExecChannel?: unknown }).openExecChannel !== 'function') return undefined
+    let worker = this.workers.get(alias)
+    if (worker === undefined) {
+      worker = new RemoteProbeWorker(this.engine, alias)
+      this.workers.set(alias, worker)
+    }
+    return worker
+  }
+
   private async executeDeviceSync(
     host: SshHostSummary,
     cfg: RemoteDeviceConfig,
@@ -509,31 +528,43 @@ export class RemoteProjectsManager {
   ): Promise<RemoteDeviceSnapshot> {
     const started = this.now()
     const prev = this.snapshots.get(host.alias)
-    const stdin = buildIndexProbeStdin({
+    const input: RemoteIndexProbeInput = {
       dshHome: cfg.dshHome,
       dshBin: cfg.dshBin,
       previousFingerprint: force ? undefined : prev?.fingerprint,
       pinnedProjects: cfg.pinnedProjects,
       maxSessionsPerProject: 60,
-    })
+    }
+    const stdin = buildIndexProbeStdin(input)
 
     try {
-      const execResult = await this.engine.execStream(host.alias, REMOTE_NODE_COMMAND, {
-        stdin,
-        timeoutMs: this.syncTimeoutMs,
-        maxStdoutBytes: 4 * 1024 * 1024,
-        attempts: 2,
-        signal,
-      })
-
-      if (!execResult.success) {
-        const errMsg = execResult.error
-          ?? (execResult.stderr.trim() || `remote probe exited with code ${execResult.exitCode}`)
-        return this.recordSyncFailure(host, cfg, errMsg, this.now() - started)
+      let payload: RemoteIndexProbeOutput | undefined
+      const worker = this.workerFor(host.alias)
+      if (worker !== undefined) {
+        try {
+          payload = await worker.request<RemoteIndexProbeOutput>('probe', input, this.syncTimeoutMs, signal)
+        } catch (error) {
+          if (signal?.aborted) throw error
+          payload = undefined
+        }
       }
+      if (payload === undefined) {
+        const execResult = await this.engine.execStream(host.alias, REMOTE_NODE_COMMAND, {
+          stdin,
+          timeoutMs: this.syncTimeoutMs,
+          maxStdoutBytes: 4 * 1024 * 1024,
+          attempts: 2,
+          signal,
+        })
 
-      const decoded = decodeFramedEnvelope<RemoteIndexProbeOutput>(execResult.stdout)
-      const payload = decoded.payload
+        if (!execResult.success) {
+          const errMsg = execResult.error
+            ?? (execResult.stderr.trim() || `remote probe exited with code ${execResult.exitCode}`)
+          return this.recordSyncFailure(host, cfg, errMsg, this.now() - started)
+        }
+
+        payload = decodeFramedEnvelope<RemoteIndexProbeOutput>(execResult.stdout).payload
+      }
       if (!payload.ok) {
         return this.recordSyncFailure(host, cfg, payload.error ?? 'remote probe returned failure', this.now() - started)
       }
@@ -769,7 +800,7 @@ export class RemoteProjectsManager {
   ): Promise<RemoteSessionPage> {
     const started = this.now()
     const cfg = this.configStore.getDevice(alias)
-    const stdin = buildSessionReadStdin({
+    const input: RemoteSessionReadInput = {
       dshHome: cfg.dshHome,
       sessionId,
       filePath: options.filePath,
@@ -780,25 +811,45 @@ export class RemoteProjectsManager {
       maxToolChars: DEFAULT_MAX_TOOL_CHARS,
       maxTextChars: DEFAULT_MAX_TEXT_CHARS,
       maxRawBytes: this.maxRawSessionBytes,
-    })
-
-    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
-      stdin,
-      timeoutMs: this.sessionTimeoutMs,
-      maxStdoutBytes: Math.ceil(this.maxRawSessionBytes * 1.5) + 256 * 1024,
-      attempts: 2,
-      signal: options.signal,
-    })
-
-    if (!execResult.success) {
-      throw new Error(
-        execResult.error
-        ?? (execResult.stderr.trim() || `remote session read exited with code ${execResult.exitCode}`),
-      )
     }
+    const stdin = buildSessionReadStdin(input)
 
-    const decoded = decodeFramedEnvelope<RemoteSessionReadOutput>(execResult.stdout)
-    const payload = decoded.payload
+    let payload: RemoteSessionReadOutput | undefined
+    let compressed = false
+    let wireBytes = 0
+    const worker = this.workerFor(alias)
+    if (worker !== undefined) {
+      try {
+        const response = await worker.requestEnvelope<RemoteSessionReadOutput>('session-read', input, this.sessionTimeoutMs, options.signal)
+        payload = response.payload
+        compressed = response.compressed
+        wireBytes = response.wireBytes
+      } catch (error) {
+        if (options.signal?.aborted) throw error
+        payload = undefined
+      }
+    }
+    if (payload === undefined) {
+      const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+        stdin,
+        timeoutMs: this.sessionTimeoutMs,
+        maxStdoutBytes: Math.ceil(this.maxRawSessionBytes * 1.5) + 256 * 1024,
+        attempts: 2,
+        signal: options.signal,
+      })
+
+      if (!execResult.success) {
+        throw new Error(
+          execResult.error
+          ?? (execResult.stderr.trim() || `remote session read exited with code ${execResult.exitCode}`),
+        )
+      }
+
+      const decoded = decodeFramedEnvelope<RemoteSessionReadOutput>(execResult.stdout)
+      payload = decoded.payload
+      compressed = decoded.compressed
+      wireBytes = decoded.wireBytes
+    }
     const durationMs = Math.max(0, this.now() - started)
     if (!payload.ok) {
       throw new Error(payload.error ?? 'remote session read failed')
@@ -818,8 +869,8 @@ export class RemoteProjectsManager {
         running: false,
         transport: {
           mode: 'unchanged',
-          compressed: decoded.compressed,
-          wireBytes: decoded.wireBytes,
+          compressed,
+          wireBytes,
           durationMs,
         },
       }
@@ -844,7 +895,7 @@ export class RemoteProjectsManager {
         transport: {
           mode: 'local-projected',
           compressed: true,
-          wireBytes: decoded.wireBytes,
+          wireBytes,
           durationMs,
         },
       })
@@ -874,8 +925,8 @@ export class RemoteProjectsManager {
       ...(payload.contextWindow !== undefined ? { contextWindow: payload.contextWindow } : {}),
       transport: {
         mode: 'remote-projected',
-        compressed: decoded.compressed,
-        wireBytes: decoded.wireBytes,
+        compressed,
+        wireBytes,
         durationMs,
       },
     }
@@ -2086,6 +2137,8 @@ export class RemoteProjectsManager {
   dispose(): void {
     this.disposed = true
     this.stopAllStreams()
+    for (const worker of this.workers.values()) worker.dispose()
+    this.workers.clear()
     this.parsedLru.clear()
     this.parsedLruBytes = 0
     this.imageLru.clear()

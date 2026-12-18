@@ -187,6 +187,7 @@ export interface RemoteIndexProbeOutput {
 }
 
 const INDEX_PROBE_BODY = String.raw`
+function __makeIndexProbe() {
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -319,9 +320,43 @@ async function readSessionHeader(filePath) {
   return null;
 }
 
-(async function () {
+const headerCache = new Map();
+const jsonCache = new Map();
+const HEADER_CACHE_LIMIT = 4096;
+const JSON_CACHE_LIMIT = 2048;
+
+async function readSessionHeaderCached(sf) {
+  const cached = headerCache.get(sf.filePath);
+  if (cached && cached.mtimeMs === sf.mtimeMs && cached.size === sf.size) return cached.header;
+  const header = await readSessionHeader(sf.filePath);
+  if (headerCache.size >= HEADER_CACHE_LIMIT) {
+    const oldest = headerCache.keys().next().value;
+    if (oldest !== undefined) headerCache.delete(oldest);
+  }
+  headerCache.set(sf.filePath, { mtimeMs: sf.mtimeMs, size: sf.size, header: header });
+  return header;
+}
+
+function readJsonCached(filePath, mtimeMs, size) {
+  const cached = jsonCache.get(filePath);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return cached.data;
+  let data = null;
+  try { data = JSON.parse(fs.readFileSync(filePath, 'utf8')); } catch {}
+  if (jsonCache.size >= JSON_CACHE_LIMIT) {
+    const oldest = jsonCache.keys().next().value;
+    if (oldest !== undefined) jsonCache.delete(oldest);
+  }
+  jsonCache.set(filePath, { mtimeMs: mtimeMs, size: size, data: data });
+  return data;
+}
+
+async function run(input, ctx) {
+  if (ctx && ctx.tryShortCircuit) {
+    const quick = ctx.tryShortCircuit(input);
+    if (quick) return quick;
+  }
+  const scanToken = ctx && ctx.beginScan ? ctx.beginScan() : 0;
 try {
-  const input = __INPUT__;
   const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
   const maxSessions = Math.max(5, Math.min(200, Number(input.maxSessionsPerProject || 60)));
   const wsPath = path.join(dshHome, 'storages', 'workspace.json');
@@ -554,14 +589,12 @@ try {
 
   const fingerprint = crypto.createHash('sha1').update(fpParts.join('\n')).digest('hex').slice(0, 16);
   if (input.previousFingerprint && input.previousFingerprint === fingerprint) {
-    emit({ ok: true, unchanged: true, fingerprint, hostTurnAvailable, hostTurnPresetsAvailable });
-    process.exit(0);
+    const same = { ok: true, unchanged: true, fingerprint: fingerprint, hostTurnAvailable: hostTurnAvailable, hostTurnPresetsAvailable: hostTurnPresetsAvailable };
+    if (ctx && ctx.endScan) ctx.endScan(scanToken, input, same);
+    return same;
   }
 
-  let wsJson = null;
-  if (wsStat) {
-    try { wsJson = JSON.parse(fs.readFileSync(wsPath, 'utf8')); } catch {}
-  }
+  const wsJson = wsStat ? readJsonCached(wsPath, Math.trunc(wsStat.mtimeMs), wsStat.size) : null;
 
   const globalState = (wsJson && wsJson.global) || {};
   const wsTable = (wsJson && wsJson.tables && wsJson.tables.workspaces) || {};
@@ -596,7 +629,7 @@ try {
 
     if (pc) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(pc.full, 'utf8'));
+        const parsed = readJsonCached(pc.full, pc.mtimeMs, pc.size);
         const rec = parsed && parsed.record;
         if (rec) {
           const id = rec.identity || {};
@@ -639,7 +672,7 @@ try {
       } catch {}
     }
     if (origin !== 'subagent' && sf) {
-      const h = await readSessionHeader(sf.filePath);
+      const h = await readSessionHeaderCached(sf);
       if (h) {
         if (typeof h.origin === 'string') origin = h.origin;
         if (!cwd && typeof h.cwd === 'string') cwd = h.cwd;
@@ -954,7 +987,7 @@ try {
 
   const catalog = scanModelCatalog(dshHome, sessionMap);
 
-  emit({
+  const result = {
     ok: true,
     unchanged: false,
     fingerprint,
@@ -970,15 +1003,19 @@ try {
     ...(hostAgentPresets.length > 0 ? { agentPresets: hostAgentPresets } : {}),
     projects,
     ungroupedSessions: sortSessions(ungroupedSessions),
-  });
+  };
+  if (ctx && ctx.endScan) ctx.endScan(scanToken, input, result);
+  return result;
 } catch (err) {
-  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+  return { ok: false, error: err && err.message ? err.message : String(err) };
 }
-})();
+}
+return { run: run, emit: emit };
+}
 `
 
 export function buildIndexProbeStdin(input: RemoteIndexProbeInput): string {
-  return `const __INPUT__ = ${JSON.stringify(input)};\n${INDEX_PROBE_BODY}`
+  return `const __INPUT__ = ${JSON.stringify(input)};\n${INDEX_PROBE_BODY}\nconst __INDEX_PROBE = __makeIndexProbe();\n__INDEX_PROBE.run(__INPUT__).then(function (out) { __INDEX_PROBE.emit(out); });`
 }
 
 export interface RemoteProjectSkillsInput {
@@ -1201,6 +1238,7 @@ export interface RemoteSessionReadOutput {
 }
 
 const SESSION_READ_BODY = String.raw`
+function __makeSessionRead() {
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -1953,37 +1991,45 @@ function readProjCacheMeta(dshHome, sessionId) {
   }
 }
 
+const parsedCache = new Map();
+const PARSED_CACHE_LIMIT = 16;
+
+async function run(input, ctx) {
 try {
-  const input = __INPUT__;
   const dshHome = expandHome(input.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
   const sessionsRoot = path.join(dshHome, 'sessions');
   const found = locateSessionFile(sessionsRoot, input.sessionId, input.filePath);
   if (!found) {
-    emit({ ok: false, error: 'remote session not found: ' + input.sessionId });
-    process.exit(0);
+    return { ok: false, error: 'remote session not found: ' + input.sessionId };
   }
   const fileVersion = Math.trunc(found.stat.mtimeMs) + ':' + found.stat.size;
   if (input.previousFileVersion && input.previousFileVersion === fileVersion && input.afterSeq !== undefined) {
-    emit({ ok: true, unchanged: true, fileVersion });
-    process.exit(0);
+    return { ok: true, unchanged: true, fileVersion: fileVersion };
   }
   const maxProjectedRead = Math.max(input.maxRawBytes, Number(input.maxProjectedFileBytes || (64 * 1024 * 1024)));
   if (found.stat.size > maxProjectedRead) {
-    emit({ ok: false, error: 'remote session file exceeds read cap (' + found.stat.size + ' bytes)' });
-    process.exit(0);
+    return { ok: false, error: 'remote session file exceeds read cap (' + found.stat.size + ' bytes)' };
   }
-  const raw = fs.readFileSync(found.path);
-  const text = tryDecompress(raw, found.path);
-  if (text === null) {
-    if (found.stat.size > input.maxRawBytes) {
-      emit({ ok: false, error: 'remote session file exceeds raw transfer cap (' + found.stat.size + ' bytes)' });
-      process.exit(0);
+  const cached = parsedCache.get(found.path);
+  let parsed;
+  if (cached && cached.fileVersion === fileVersion && cached.maxToolChars === input.maxToolChars && cached.maxTextChars === input.maxTextChars) {
+    parsed = cached.parsed;
+  } else {
+    const raw = fs.readFileSync(found.path);
+    const text = tryDecompress(raw, found.path);
+    if (text === null) {
+      if (found.stat.size > input.maxRawBytes) {
+        return { ok: false, error: 'remote session file exceeds raw transfer cap (' + found.stat.size + ' bytes)' };
+      }
+      return { ok: true, unchanged: false, mode: 'raw-zstd', fileVersion: fileVersion, rawBase64: raw.toString('base64') };
     }
-    emit({ ok: true, unchanged: false, mode: 'raw-zstd', fileVersion, rawBase64: raw.toString('base64') });
-    process.exit(0);
+    parsed = projectJsonl(text, input.maxToolChars, input.maxTextChars);
+    if (parsedCache.size >= PARSED_CACHE_LIMIT) {
+      const oldest = parsedCache.keys().next().value;
+      if (oldest !== undefined) parsedCache.delete(oldest);
+    }
+    parsedCache.set(found.path, { fileVersion: fileVersion, maxToolChars: input.maxToolChars, maxTextChars: input.maxTextChars, parsed: parsed });
   }
-
-  const parsed = projectJsonl(text, input.maxToolChars, input.maxTextChars);
   const limit = Math.max(1, Math.min(200, Number(input.limit || 40)));
   const all = parsed.items;
   let sliced;
@@ -2046,7 +2092,7 @@ try {
     }
   }
 
-  emit({
+  const result = {
     ok: true,
     unchanged: false,
     mode: 'remote-projected',
@@ -2068,14 +2114,185 @@ try {
     latestSeq,
     hasMoreBefore,
     totalItems: all.length,
-  });
+  };
+  return result;
 } catch (err) {
-  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+  return { ok: false, error: err && err.message ? err.message : String(err) };
+}
+}
+return { run: run, emit: emit };
 }
 `
 
 export function buildSessionReadStdin(input: RemoteSessionReadInput): string {
-  return `const __INPUT__ = ${JSON.stringify(input)};\n${SESSION_READ_BODY}`
+  return `const __INPUT__ = ${JSON.stringify(input)};\n${SESSION_READ_BODY}\nconst __SESSION_READ = __makeSessionRead();\n__SESSION_READ.run(__INPUT__).then(function (out) { __SESSION_READ.emit(out); });`
+}
+
+const WORKER_MAIN_BODY = String.raw`
+const __wfs = require('node:fs');
+const __wpath = require('node:path');
+const __wos = require('node:os');
+const __wzlib = require('node:zlib');
+const __probeRunner = __makeIndexProbe();
+const __sessionRunner = __makeSessionRead();
+let __changeGen = 0;
+let __watchUsable = false;
+let __watchedHome = '';
+let __watchers = [];
+let __lastProbe = null;
+const __SHORT_CIRCUIT_TTL_MS = 30000;
+
+function __expandHome(p) {
+  if (!p) return p;
+  if (p === '~') return __wos.homedir();
+  if (p.startsWith('~/')) return __wpath.join(__wos.homedir(), p.slice(2));
+  return p;
+}
+
+function __inputKey(input) {
+  return JSON.stringify([
+    input && input.dshHome ? input.dshHome : '',
+    input && Array.isArray(input.pinnedProjects) ? input.pinnedProjects : [],
+    input && input.maxSessionsPerProject ? input.maxSessionsPerProject : 60,
+    input && input.dshBin ? input.dshBin : '',
+  ]);
+}
+
+function __armWatchers(input) {
+  const dshHome = __expandHome(String(input && input.dshHome ? input.dshHome : (process.env.DSH_HOME || __wpath.join(__wos.homedir(), '.dsh'))));
+  if (__watchedHome === dshHome && __watchUsable) return;
+  for (const w of __watchers) { try { w.close(); } catch {} }
+  __watchers = [];
+  __watchedHome = dshHome;
+  __watchUsable = true;
+  const targets = [
+    [dshHome, false],
+    [__wpath.join(dshHome, 'sessions'), true],
+    [__wpath.join(dshHome, 'storages'), true],
+    [__wpath.join(dshHome, 'profiles'), true],
+  ];
+  for (const target of targets) {
+    try {
+      if (!__wfs.existsSync(target[0])) { __watchUsable = false; continue; }
+      const watcher = __wfs.watch(target[0], { recursive: target[1] }, function() { __changeGen += 1; });
+      watcher.on('error', function() { __watchUsable = false; try { watcher.close(); } catch {} });
+      __watchers.push(watcher);
+    } catch {
+      __watchUsable = false;
+    }
+  }
+}
+
+const __probeCtx = {
+  beginScan: function() { return { gen: __changeGen }; },
+  endScan: function(token, input, result) {
+    if (!result || result.ok !== true) return;
+    __lastProbe = {
+      inputKey: __inputKey(input),
+      fingerprint: result.fingerprint,
+      hostTurnAvailable: result.hostTurnAvailable,
+      hostTurnPresetsAvailable: result.hostTurnPresetsAvailable,
+      gen: token ? token.gen : __changeGen,
+      at: Date.now(),
+    };
+  },
+  tryShortCircuit: function(input) {
+    if (!__watchUsable || __lastProbe === null || !input || !input.previousFingerprint) return null;
+    if (Date.now() - __lastProbe.at > __SHORT_CIRCUIT_TTL_MS) return null;
+    if (__lastProbe.gen !== __changeGen) return null;
+    if (__lastProbe.inputKey !== __inputKey(input)) return null;
+    if (__lastProbe.fingerprint !== input.previousFingerprint) return null;
+    return {
+      ok: true,
+      unchanged: true,
+      fingerprint: __lastProbe.fingerprint,
+      hostTurnAvailable: __lastProbe.hostTurnAvailable,
+      hostTurnPresetsAvailable: __lastProbe.hostTurnPresetsAvailable,
+    };
+  },
+};
+
+function __send(id, obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = __wzlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:' + id + ':gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:' + id + ':raw:' + json + '\n');
+  }
+}
+
+function __handle(req) {
+  const id = req && (typeof req.id === 'number' || typeof req.id === 'string') ? req.id : 0;
+  const input = req && typeof req.input === 'object' && req.input !== null ? req.input : {};
+  if (req && req.op === 'probe') {
+    __armWatchers(input);
+    __probeRunner.run(input, __probeCtx).then(
+      function(out) { __send(id, out); },
+      function(err) { __send(id, { ok: false, error: err && err.message ? err.message : String(err) }); }
+    );
+  } else if (req && req.op === 'session-read') {
+    __sessionRunner.run(input, null).then(
+      function(out) { __send(id, out); },
+      function(err) { __send(id, { ok: false, error: err && err.message ? err.message : String(err) }); }
+    );
+  } else {
+    __send(id, { ok: false, error: 'unknown worker op' });
+  }
+}
+
+let __stdinBuf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', function(chunk) {
+  __stdinBuf += chunk;
+  let nl;
+  while ((nl = __stdinBuf.indexOf('\n')) >= 0) {
+    const line = __stdinBuf.slice(0, nl);
+    __stdinBuf = __stdinBuf.slice(nl + 1);
+    if (!line.trim()) continue;
+    let req;
+    try { req = JSON.parse(line); } catch { continue; }
+    __handle(req);
+  }
+  if (__stdinBuf.length > 1024 * 1024) __stdinBuf = '';
+});
+process.stdin.on('end', function() { process.exit(0); });
+process.on('exit', function() {
+  for (const w of __watchers) { try { w.close(); } catch {} }
+  try { if (typeof __filename === 'string') __wfs.unlinkSync(__filename); } catch {}
+});
+process.on('SIGTERM', function() { process.exit(0); });
+process.on('SIGHUP', function() { process.exit(0); });
+__send('ready', { ready: true, version: 1 });
+`
+
+export function buildRemoteWorkerScript(): string {
+  return `${INDEX_PROBE_BODY}\n${SESSION_READ_BODY}\n${WORKER_MAIN_BODY}`
+}
+
+export interface DecodedWorkerEnvelope {
+  id: string
+  payload: unknown
+  compressed: boolean
+  wireBytes: number
+}
+
+export function decodeWorkerEnvelope(line: string): DecodedWorkerEnvelope | undefined {
+  if (!line.startsWith(ENVELOPE_PREFIX)) return undefined
+  const rest = line.slice(ENVELOPE_PREFIX.length)
+  const separator = rest.indexOf(':')
+  if (separator <= 0) return undefined
+  const id = rest.slice(0, separator)
+  const body = rest.slice(separator + 1)
+  const wireBytes = Buffer.byteLength(line, 'utf8')
+  if (body.startsWith('raw:')) {
+    return { id, payload: JSON.parse(body.slice(4)), compressed: false, wireBytes }
+  }
+  if (body.startsWith('gz:')) {
+    const raw = Buffer.from(body.slice(3), 'base64')
+    return { id, payload: JSON.parse(gunzipSync(raw).toString('utf8')), compressed: true, wireBytes }
+  }
+  return undefined
 }
 
 export interface RemoteProjectFilesInput {

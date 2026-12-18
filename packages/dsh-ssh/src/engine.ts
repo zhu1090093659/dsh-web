@@ -23,13 +23,14 @@ import { openShell, type ShellSession } from './engine/pty.ts'
 import { download, ls, upload } from './engine/sftp.ts'
 import { listTunnels, startTunnel, stopAllTunnels, stopTunnel, type TunnelRecord } from './engine/tunnel.ts'
 import { cluster } from './engine/cluster.ts'
-import { execStreamCommand, type StreamExecOptions, type StreamExecResult } from './engine/stream-exec.ts'
+import { execStreamCommand, openExecChannelCommand, type ExecChannel, type OpenExecChannelOptions, type StreamExecOptions, type StreamExecResult } from './engine/stream-exec.ts'
 
 export type { EngineOptions, KeyboardInteractiveHandler } from './engine/connection-pool.ts'
 export type { ShellSession } from './engine/pty.ts'
 export type { PoolRecord } from './engine/connection-pool.ts'
 export type { TunnelRecord } from './engine/tunnel.ts'
 export type { StreamExecOptions, StreamExecResult } from './engine/stream-exec.ts'
+export type { ExecChannel, OpenExecChannelOptions } from './engine/stream-exec.ts'
 
 
 
@@ -81,6 +82,10 @@ export class SshEngine {
 
   async execStream(alias: string, command: string, options?: StreamExecOptions): Promise<StreamExecResult> {
     return execStreamCommand(this, alias, command, options)
+  }
+
+  async openExecChannel(alias: string, command: string, options?: OpenExecChannelOptions): Promise<ExecChannel> {
+    return openExecChannelCommand(this, alias, command, options)
   }
 
 

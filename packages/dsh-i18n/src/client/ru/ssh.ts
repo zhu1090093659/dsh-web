@@ -435,6 +435,7 @@ export const ru: Record<string, string> = {
   'projects.rightPanel.side': 'Боковой диалог',
   'projects.rightPanel.sideDesc': 'Отдельный диалог с контекстом текущей сессии',
   'projects.rightPanel.sideUnavailable': 'Боковой диалог недоступен для этой сессии',
+  'projects.rightPanel.sideHostUnavailable': 'Мост удалённого хоста недоступен: включите SSH-плагин на удалённом DSH и перезапустите его',
   'projects.rightPanel.sideInput': 'Задать уточняющий вопрос…',
   'projects.rightPanel.sideSend': 'Отправить',
   'projects.rightPanel.sideStop': 'Остановить',

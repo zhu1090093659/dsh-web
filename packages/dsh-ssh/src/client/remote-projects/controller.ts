@@ -944,6 +944,10 @@ export class RemoteProjectsController {
     if (active === null || active.sessionId === null) {
       throw new Error(tt('projects.rightPanel.sideUnavailable'))
     }
+    const device = this.devices.find(candidate => candidate.alias === active.alias)
+    if (device !== undefined && device.hostTurnAvailable === false) {
+      throw new Error(tt('projects.rightPanel.sideHostUnavailable'))
+    }
     const key = `${active.alias}\0${active.sessionId}`
     if (this.sideController !== null && this.sideSessionKey === key) return this.sideController
     if (this.sideForkPromise !== null && this.sideSessionKey === key) return this.sideForkPromise

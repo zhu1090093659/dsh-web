@@ -2348,8 +2348,9 @@
   min-height: 0;
   overflow-y: auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   padding: 20px 16px;
 }
 
@@ -2359,6 +2360,7 @@
   gap: 12px;
   width: 100%;
   max-width: 380px;
+  margin-block: auto;
 }
 
 .guideEntry {

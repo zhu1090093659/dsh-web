@@ -461,7 +461,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(scrollport.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)).toBeNull()
   })
 
-  it('operator picking a remote project from the New Session hero dropdown starts a draft remote session', async () => {
+  it('operator selecting a remote device from the New Session hero dropdown scopes the sidebar without duplicating project selection', async () => {
     // Given a HeroDeviceOption rendered beside the local workspace selector
     const api = new FakeRemoteProjectsApi()
     const selectedPanels: Array<string | null> = []
@@ -478,22 +478,39 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
 
     await act(async () => { root.render(<HeroDeviceOption controller={ctrl} />) })
 
-    // When opening the hero dropdown, expanding macbook, and picking mac-app
+    // When opening the hero dropdown
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-hero-device]')!
     await act(async () => { trigger.click() })
     const menu = document.body.querySelector('[data-ssh-hero-device-menu]')!
-    const macBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+    // Then it offers device scopes only and leaves projects and project management to the sidebar
+    expect(menu.textContent).toContain('全部设备')
+    expect(menu.textContent).toContain('本机')
+    expect(menu.textContent).toContain('macbook')
+    expect(menu.textContent).not.toContain('mac-app')
+    expect(menu.textContent).not.toContain('/Users/zcl/code/app')
+    expect(menu.textContent).not.toContain('添加远程项目')
+    expect(menu.textContent).not.toContain('管理 SSH 设备')
+
+    // When picking macbook
+    const macBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
       .find(b => b.textContent?.includes('macbook'))!
     await act(async () => { macBtn.click() })
-    const projBtn = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
-      .find(b => b.textContent?.includes('mac-app'))!
-    await act(async () => { projBtn.click() })
 
-    // Then a fresh draft session targeting macbook and /Users/zcl/code/app is opened in the central view
-    expect(selectedPanels).toContain(SSH_REMOTE_SESSION_PANEL_ID)
-    expect(ctrl.getSnapshot().activeSession?.alias).toBe('macbook')
-    expect(ctrl.getSnapshot().activeSession?.projectPath).toBe('/Users/zcl/code/app')
-    expect(ctrl.getSnapshot().activeSession?.sessionId).toBeNull()
+    // Then the device scope filters the sidebar and no draft remote session is opened
+    expect(ctrl.getSnapshot().selectedDevice).toBe('macbook')
+    expect(ctrl.getSnapshot().activeSession).toBeNull()
+    expect(selectedPanels).toEqual([])
+    expect(trigger.textContent).toContain('macbook')
+
+    // When reopening the menu and picking the local device
+    await act(async () => { trigger.click() })
+    const reopened = document.body.querySelector('[data-ssh-hero-device-menu]')!
+    const localBtn = [...reopened.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+      .find(b => b.textContent?.trim() === '本机')!
+    await act(async () => { localBtn.click() })
+    // Then the scope returns to local
+    expect(ctrl.getSnapshot().selectedDevice).toBe('local')
+    expect(trigger.textContent).toContain('本机')
   })
 
 it('operator leaving a remote session or filtering devices updates local region visibility, unsubscribes WS, and clears highlight', async () => {
@@ -699,7 +716,7 @@ it('operator leaving a remote session or filtering devices updates local region 
     await act(async () => { unmountMount() })
   })
 
-it('operator opening the Hero device menu near the right viewport edge gets a clamped two-line menu, scoped badge count, and disabled send when remote dsh is missing', async () => {
+it('operator opening the Hero device menu near the right viewport edge gets a clamped device-only menu, scoped badge count, and disabled send when remote dsh is missing', async () => {
     // Given a 1440px viewport with the Hero trigger near x=1168 and a remote device lacking dsh
     Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
     Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
@@ -742,7 +759,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       )
     })
 
-    // When opening Hero menu anchored at x=1168, expanding macbook, switching sidebar filter to local, and opening draft session
+    // When opening the Hero menu anchored at x=1168, switching the sidebar filter to local, and opening a draft session
     const heroBtn = host.querySelector<HTMLButtonElement>('[data-ssh-hero-device]')!
     heroBtn.getBoundingClientRect = () => ({
       left: 1168,
@@ -759,12 +776,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     const heroMenu = document.body.querySelector<HTMLDivElement>('[data-ssh-hero-device-menu]')!
     const menuLeft = Number.parseFloat(heroMenu.style.left)
     const menuWidth = Number.parseFloat(heroMenu.style.width)
-
-    const macItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
-      .find(b => b.textContent?.includes('macbook'))!
-    await act(async () => { macItem.click() })
-    const projItem = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
-      .find(b => b.textContent?.includes('demo-app'))!
+    const heroItems = [...heroMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
 
     const sidebarTrigger = host.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
     const badgeInAll = sidebarTrigger.textContent ?? ''
@@ -784,11 +796,11 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     const modelBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-model]')!
     const composerTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!
 
-    // Then Hero menu fits well inside 1440px, project title & path render on separate spans, +1 badge hides outside 'all', and Send is disabled without remote dsh
+    // Then the device-only Hero menu fits inside 1440px, omits project paths, +1 badge hides outside 'all', and Send is disabled without remote dsh
     expect(menuLeft + menuWidth).toBeLessThanOrEqual(1440 - 12)
-    expect(projItem.children.length).toBe(2)
-    expect(projItem.children[0]?.textContent).toBe('demo-app')
-    expect(projItem.children[1]?.textContent).toBe('/tmp/very-long-workspace-root-directory/sub/demo-app')
+    expect(heroItems.some(item => item.textContent?.includes('macbook'))).toBe(true)
+    expect(heroMenu.textContent).not.toContain('demo-app')
+    expect(heroMenu.textContent).not.toContain('/tmp/very-long-workspace-root-directory')
     expect(badgeInAll).toContain('1 台远程')
     expect(badgeInAll).not.toContain('+1')
     expect(badgeInLocal).not.toContain('台远程')

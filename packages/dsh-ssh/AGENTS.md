@@ -124,7 +124,7 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
 - HTTP 路由（`/api/dsh-ssh/projects*`）与 WebSocket 升级（`/api/dsh-ssh/projects/stream`）与终端路由共用
   同一 `allowed(req)` 准入与严格 loopback/同源围栏；路由停用时只停流（`stopAllStreams`），插件销毁时再
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。
-- 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 内把远程项目排进左侧栏统一工作区列表（与本地工作区共用行样式，跟随官方分组、排序与归档筛选，折叠为窄轨时自动退让，不改动官方 `WorkspaceBrowser` 内部）。会话行在标题下方显示 Git 分支与设备名，经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量读取。
+- 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 内把远程项目排进左侧栏统一工作区列表（与本地工作区共用行样式，跟随官方分组、排序与归档筛选，折叠为窄轨时自动退让，不改动官方 `WorkspaceBrowser` 内部）。新建会话 Hero 的下拉入口只负责选择设备范围并联动左侧栏筛选，不列出项目、不添加项目、不直接开启远程草稿会话；远程项目的选择与添加只归左侧栏。会话行在标题下方显示 Git 分支与设备名，经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量读取。
 - 每台设备新发现的工作区及未分组会话默认展开，列表展示全部可见会话；用户手动折叠的项目在后续设备刷新中不得被自动重新展开。
 - 宿主回合桥（`src/remote-projects/host-turn-server.ts`）仅在 POSIX 上创建 `$DSH_HOME/dsh-ssh-host-turn.sock`（0600，仅同一系统用户可连），请求交给远端 DSH 宿主的 `sessionController` 执行；Windows 或宿主不可用时回退 headless，协议类型集中在 `host-turn-protocol.ts`。输入框在回合运行中保持可编辑，排队与插话语义由客户端队列和该宿主桥共同承载。
 - **本机对齐的远程会话界面**：远程视图复用官方设计语言，头部提供会话面板（环境/用量/活动）与右侧栏开关，回合过程按轮折叠并在页脚显示用量/复制/时间，实时回合中乐观回显在耐久 `user/message` 到达后去重；实时事件与耐久日志重叠，渲染前必须剔除已投影的 tool call、reasoning 与 text，把剩余实时活动并入当前回合过程组，回合结束前不显示用量页脚。右侧栏引导页提供文件（远程目录树 + 预览/保存）、侧边对话（经宿主桥 `fork-side` 在远端 fork `origin: 'side'` 会话）、Git（只读状态/差异）、线索收集（上下文注入与引用文件）与任务管理（`todo/write` 投影）。文件读写必须经 `realpath` 限制在会话工作目录内（1 MB 文本上限），Git 只执行只读命令；新增字段需同时更新 `session-parser.ts` 与 `remote-scripts.ts` 的内嵌投影脚本及对应测试。

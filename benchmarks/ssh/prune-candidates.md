@@ -149,3 +149,24 @@
 
 未执行项：CSS 重复声明块合并（约 473 行，高风险，需同视口/主题截图回归）、可选重复测试删除（约 127 行）、其余客户端 duplication（约 200–300 行，中风险）。
 
+## CSS 重复声明合并执行结果（2026-12-18，提交 31e2c3ecb）
+
+用户授权高风险 CSS 合并并按 ui-screenshot-verify 做同视口/主题 Before/After 截图验证后执行：
+
+- `remote-projects.module.css`：30 组、移除 55 条规则，2910 -> 2629 行（-281）
+- `panel.module.css`：15 组、移除 21 条规则，1123 -> 1018 行（-105）
+- `dsh-task-board-ssh/src/client/ssh.module.css`：7 组、移除 13 条规则，592 -> 513 行（-79）
+- 合计 52 组、89 条重复规则合并，净减 465 行（+52/-517）。只在同一 at-rule 上下文、声明体逐声明完全一致时合并；选择器并入组内第一条规则位置，保持每个选择器 specificity 不变。
+
+验证：
+
+- `pnpm --filter @linxin666/dsh-ssh test`：512 通过；`pnpm --filter @linxin666/dsh-client-ui-task-board-ssh test`：320 通过；两包 typecheck 通过。
+- `oxlint --deny-warnings` 无告警；`node scripts/test-standards.mjs --check`：631 文件/7103 测试 OK；`pnpm docs:check`、`pnpm i18n:check`、`pnpm emoji:check` 全绿。
+- 真实 DSH Web GUI（780x473，同主题，浏览器 clip @2x）：
+  - SSH 面板主机列表静态与悬停“导入 ~/.ssh/config”：After 与 Before 的 SHA-256 完全一致（`fced3a78...`、`8ce16d00...`）。
+  - 远程会话“会话面板”弹层与右侧栏“文件”树：SHA-256 完全一致（`071a8bdd...`、`44198e09...`）。
+  - 远程会话消息视图：屏蔽同步状态文案（“新远程会话”变为“已增量同步”）与侧栏滚动条边缘后，像素差 0。
+  - 右侧栏起始页：屏蔽侧栏滚动条边缘后，像素差 0。
+  - 新建任务弹窗“在远程主机上执行”SSH 目标表单区域：像素差 0。
+
+截至本提交，两个包的 git 跟踪行数为 71,608（dsh-ssh 51,518 + task-board 20,090），基线为 66,883；净增 4,725 行来自 2.3/2.4 新增属性/不变量测试与常驻 worker。50% 目标仍不可达。

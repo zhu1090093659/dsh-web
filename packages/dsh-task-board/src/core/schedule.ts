@@ -214,14 +214,18 @@ function parseField(field: string, min: number, max: number, out: Set<number>): 
   }
   for (const part of field.split(',')) {
     if (part === '') return false
-    const [range, stepRaw] = part.split('/')
+    const slashParts = part.split('/')
+    if (slashParts.length > 2) return false
+    const [range, stepRaw] = slashParts
     let low: number
     let high: number
     if (range === '*') {
       low = min
       high = max
     } else if (range.includes('-')) {
-      const [a, b] = range.split('-')
+      const dashParts = range.split('-')
+      if (dashParts.length !== 2) return false
+      const [a, b] = dashParts
       if (a === '' || b === '' || !isDigits(a) || !isDigits(b)) return false
       low = Number(a)
       high = Number(b)

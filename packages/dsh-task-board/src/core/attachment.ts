@@ -45,7 +45,8 @@ export function canonicalAttachmentName(value: unknown): string {
     .replace(/\s+/g, ' ')
     .trim()
   if (cleaned === '') return 'attachment'
-  return cleaned.slice(0, ATTACHMENT_NAME_MAX_LENGTH)
+  const truncated = cleaned.slice(0, ATTACHMENT_NAME_MAX_LENGTH).trim()
+  return truncated === '' ? 'attachment' : truncated
 }
 
 export function isTaskAttachment(value: unknown): value is TaskAttachment {
@@ -85,7 +86,7 @@ export function repairAttachment(value: unknown): TaskAttachment | undefined {
   if (id === '' || id.length > ATTACHMENT_ID_MAX_LENGTH) return undefined
   if (id.includes('/') || id.includes('\\') || id.includes('..')) return undefined
   if (typeof value.bytes !== 'number' || !Number.isInteger(value.bytes) || value.bytes < 0) return undefined
-  if (typeof value.mediaType !== 'string' || !MEDIA_TYPE_PATTERN.test(value.mediaType)) return undefined
+  if (typeof value.mediaType !== 'string' || value.mediaType.length > ATTACHMENT_MEDIA_TYPE_MAX_LENGTH || !MEDIA_TYPE_PATTERN.test(value.mediaType)) return undefined
   if (typeof value.sha256 !== 'string' || !SHA256_PATTERN.test(value.sha256)) return undefined
   const name = canonicalAttachmentName(value.name)
   if (value.kind === 'image') {

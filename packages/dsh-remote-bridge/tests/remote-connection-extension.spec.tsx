@@ -38,6 +38,7 @@ describe('official settings.remoteConnection.extensions integration', () => {
     const ext = registrations.find(entry => entry.name === 'settings.remoteConnection.extensions')
     expect(ext?.id).toBe('remote-bridge-ios')
     expect(ext?.component).toBe(RemoteConnectionExtension)
+    expect(registrations.map(entry => entry.name)).not.toContain('sidebar.footer.action')
   })
 
   it('user opening the Remote Connection extension card requests a pairing code and opens the QR modal', async () => {

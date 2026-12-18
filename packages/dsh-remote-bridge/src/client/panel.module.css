@@ -1,7 +1,6 @@
 
 /* Repeat the scale on both roots because the seat and card are siblings in different trees. */
 .panel,
-.trigger,
 .dialog {
   --pair-space-1: 4px;
   --pair-space-2: 8px;
@@ -15,7 +14,6 @@
   --pair-state-line: 18px;
   --pair-qr: 184px;
   --pair-bar: 4px;
-  --pair-seat: 36px;
   --pair-close: 28px;
   --pair-hit: 44px;
   --pair-width: 460px;
@@ -27,60 +25,6 @@
   --pair-address: calc(var(--pair-text-line) * 2);
 }
 
-
-.trigger {
-  position: relative;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--pair-seat);
-  height: var(--pair-seat);
-  border: none;
-  border-radius: 50%;
-  padding: 0;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-  order: -1;
-  transition: background-color var(--ds-transition-duration) ease, color var(--ds-transition-duration) ease;
-}
-
-/* Grow only the hit target so the seat geometry stays unchanged. */
-.trigger::after {
-  content: '';
-  position: absolute;
-  inset: calc((var(--pair-hit) - var(--pair-seat)) / -2);
-  border-radius: 50%;
-}
-
-.trigger:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
-}
-
-.trigger:active:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-active);
-}
-
-/* The official Button has no circular seat variant, so this control mirrors its state tokens. */
-.trigger:focus-visible {
-  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: var(--pair-focus-offset);
-}
-
-/* Order and auto margin together place the trigger at the wide seat's trailing edge without affecting rail layout. */
-.trigger[data-wide='wide'] {
-  order: 1;
-  margin-inline-start: auto;
-}
-
-/* Stack the rail seat in its 36px column; the selector stays global because CSS Modules scope class names. */
-[class*='footerActions']:has([data-dsh-plugin='remote-bridge'][data-wide='rail']) {
-  flex-direction: column;
-  align-items: center;
-  gap: var(--pair-space-1, 4px);
-}
 
 /* Repeat the class to win over the library dialog rule regardless of stylesheet order. */
 .dialog.dialog {

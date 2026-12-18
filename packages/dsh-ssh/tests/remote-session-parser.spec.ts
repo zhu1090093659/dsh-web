@@ -14,6 +14,7 @@ import {
   buildRemoteTurnCommand,
   decodeFramedEnvelope,
   ENVELOPE_PREFIX,
+  REMOTE_PATH_SETUP,
   validatePermissionMode,
   validateRemotePath,
   validateSessionId,
@@ -95,6 +96,29 @@ describe('remote session parser and wire framing', () => {
     expect(assistant.toolCalls![0]!.outputTruncated).toBe(true)
     expect(assistant.toolCalls![0]!.output!.length).toBe(64)
     expect(assistant.toolCalls![0]!.outputTotalBytes).toBeGreaterThan(300)
+  })
+
+  it('operator with system node still discovers dsh installed under nvm, fnm, pnpm, bun, yarn, or asdf paths', () => {
+    // Given a non-interactive SSH shell whose PATH setup runs before every remote probe
+    // When the shell already has a system node, version-managed Node bins must still be scanned
+    // Then common user-level package locations participate in dsh discovery without the old node-presence guard
+    expect(REMOTE_PATH_SETUP).not.toContain('command -v node')
+    expect(REMOTE_PATH_SETUP).not.toMatch(/if\s+!\s+command\s+-v\s+node/)
+    for (const dir of [
+      '"$HOME/.nvm/versions/node"/*/bin',
+      '"$HOME/.local/share/fnm/node-versions"/*/installation/bin',
+      '$HOME/.local/share/fnm/aliases/default/bin',
+      '$HOME/.local/share/pnpm',
+      '$HOME/.bun/bin',
+      '$HOME/.yarn/bin',
+      '$HOME/.asdf/shims',
+    ]) {
+      expect(REMOTE_PATH_SETUP).toContain(dir)
+    }
+    const versionScanStart = REMOTE_PATH_SETUP.indexOf('for _d in "$HOME/.nvm/versions/node"')
+    expect(versionScanStart).toBeGreaterThan(-1)
+    expect(REMOTE_PATH_SETUP.slice(versionScanStart)).toContain('[ -x "$_d/dsh" ]')
+    expect(REMOTE_PATH_SETUP.trimEnd().endsWith('export PATH')).toBe(true)
   })
 
   it('operator paging through a long session receives bounded tail windows, earlier pages via beforeSeq, and incremental deltas via afterSeq', () => {

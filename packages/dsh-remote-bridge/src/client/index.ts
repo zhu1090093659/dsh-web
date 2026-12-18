@@ -4,7 +4,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-remote-connection/client'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { PairEntry } from './PairEntry.tsx'
 import { RemoteConnectionExtension } from './RemoteConnectionExtension.tsx'
 import { readPairToken } from './pair-token.ts'
 import { registerPresentToolview } from './toolview-slot.ts'
@@ -31,19 +30,6 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'remote-bridge: dictionaries')
 
-  ctx.slots.inject('sidebar.footer.action', () => {
-    try {
-      return ctx.slots.register({
-        name: 'sidebar.footer.action',
-        id: ENTRY_ID,
-        locale: NS,
-        inject: () => ({ read: readPairToken, copy: writeClipboard }),
-      }, PairEntry)
-    } catch {
-      return () => {}
-    }
-  })
-
   ctx.slots.inject('settings.remoteConnection.extensions', () => {
     try {
       return ctx.slots.register({
@@ -65,7 +51,6 @@ export function apply(ctx: ClientContext): void {
   registerPresentToolview(ctx, NS)
 }
 
-export type { PairEntryProps } from './PairEntry.tsx'
 export type { RemoteConnectionExtensionCardProps } from './RemoteConnectionExtension.tsx'
 export type { PairCopyState, PairPanelProps, PairPanelState } from './PairPanel.tsx'
 export type { PairTokenFetch, PairTokenOutcome, PairTokenResponse, ReadPairTokenOptions } from './pair-token.ts'

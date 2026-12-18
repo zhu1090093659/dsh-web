@@ -124,9 +124,8 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
 - HTTP 路由（`/api/dsh-ssh/projects*`）与 WebSocket 升级（`/api/dsh-ssh/projects/stream`）与终端路由共用
   同一 `allowed(req)` 准入与严格 loopback/同源围栏；路由停用时只停流（`stopAllStreams`），插件销毁时再
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。
-- 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，
-  经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 挂载远程项目树
-  （折叠为 56px 轨道时自动退让，不改动官方 `WorkspaceBrowser` 内部）。
+- 浏览器半区经官方 `sidebar.session.action`（hoc）与 `conversation.hero.options`（list）注入设备下拉入口，经 `main`（key `ssh-remote-session`）承载远程会话视图，并在 `[data-sidebar-scrollport]` 内把远程项目排进左侧栏统一工作区列表（与本地工作区共用行样式，跟随官方分组、排序与归档筛选，折叠为窄轨时自动退让，不改动官方 `WorkspaceBrowser` 内部）。会话行在标题下方显示 Git 分支与设备名，经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量读取。
+- 每台设备新发现的工作区及未分组会话默认展开，列表展示全部可见会话；用户手动折叠的项目在后续设备刷新中不得被自动重新展开。
 
 ## 提交前检查
 

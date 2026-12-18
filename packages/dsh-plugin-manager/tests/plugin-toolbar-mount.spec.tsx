@@ -38,7 +38,11 @@ function officialPluginPage(): { page: HTMLElement; host: HTMLElement } {
   page.setAttribute('data-plugin-panel', '')
   const host = document.createElement('div')
   host.setAttribute('data-plugin-toolbar', '')
-  host.append(document.createElement('button'))
+  const refresh = document.createElement('button')
+  refresh.setAttribute('data-official', 'refresh')
+  const add = document.createElement('button')
+  add.setAttribute('data-official', 'add')
+  host.append(refresh, add)
   page.append(host)
   document.body.append(page)
   return { page, host }
@@ -188,12 +192,12 @@ describe('toolbar placement', () => {
     // When the toolbar mounts
     const dispose = mountPluginListToolbar(options())
 
-    // Then it joins the official toolbar as a trailing item, beside the official controls
+    // Then it leads the official toolbar, before Refresh and Add plugin, without reordering those controls
     const container = document.querySelector(TOOLBAR_MOUNT_SELECTOR)
     expect(container?.parentElement).toBe(host)
     expect(container?.getAttribute('data-dsh-plugin-manager-seat')).toBe('official-toolbar')
-    expect(host.firstElementChild?.tagName).toBe('BUTTON')
-    expect(host.lastElementChild).toBe(container)
+    expect(host.firstElementChild).toBe(container)
+    expect([...host.children].map(child => child === container ? 'ours' : child.getAttribute('data-official'))).toEqual(['ours', 'refresh', 'add'])
     expect((await mountedToolbar())?.getAttribute('data-dsh-part')).toBe('update-toolbar')
     dispose()
   })
@@ -211,8 +215,9 @@ describe('toolbar placement', () => {
     rebuilt.append(document.createElement('button'))
     page.replaceChild(rebuilt, page.firstElementChild as HTMLElement)
 
-    // Then the same toolbar container moves into the replacement
+    // Then the same toolbar container moves before the replacement's official controls
     await vi.waitFor(() => { expect(container?.parentElement).toBe(rebuilt) })
+    expect(rebuilt.firstElementChild).toBe(container)
     expect(document.querySelectorAll(TOOLBAR_MOUNT_SELECTOR)).toHaveLength(1)
     dispose()
   })

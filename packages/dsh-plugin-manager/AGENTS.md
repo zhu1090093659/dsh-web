@@ -25,7 +25,9 @@ packages/AGENTS.md 的全局/包级规则。
   清单的 `familyIds:` 映射钉住，不随本包独立行改名（见 dsh-web-all/AGENTS.md）。
 - **列表级工具条按官方页面结构选择落点**：官方「插件」页没有为批量更新声明槽位，
   `plugins.tab` 承载整页内容，不能替代即时的检查/pending 入口。分栏导航布局
-  （0.3.0-rc.4+，`[data-plugin-panel] [data-plugin-toolbar]`）把工具条追加到官方页头工具条末尾；
+  （0.3.0-rc.4+，`[data-plugin-panel] [data-plugin-toolbar]`）把工具条前置到官方页头工具条最前，
+  位于官方「刷新」「添加插件」左侧；页面重建后若顺序漂移必须重新 `prepend`。自绘按钮对齐官方
+  sm 外框控件：32px 高、8px 圆角、13px/20px 字号行高、72px 最小宽度，工具条间距 12px。
   分组列表布局继续插进 `[data-plugin-group="bundles"]` 的首个标题元素。`toolbarSeat()`
   兼容两种结构，并用共享的 `body-mutations.ts`（sync-shared 副本，勿手改）在页面重绘或切走时
   自动挪位、摘除；容器自持 React root，不改写官方节点，重复 apply 通过

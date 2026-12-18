@@ -170,3 +170,23 @@
   - 新建任务弹窗“在远程主机上执行”SSH 目标表单区域：像素差 0。
 
 截至本提交，两个包的 git 跟踪行数为 71,608（dsh-ssh 51,518 + task-board 20,090），基线为 66,883；净增 4,725 行来自 2.3/2.4 新增属性/不变量测试与常驻 worker。50% 目标仍不可达。
+
+## 客户端 UI 去重执行结果（2026-12-18，提交 1f0433d7c）
+
+用户授权的高风险 UI 重构已完成，保持渲染 DOM、CSS class、aria 属性与公开导出不变：
+
+- `DeviceSelector.tsx`：438 -> 409 行（-29）；`SidebarDeviceAction` 与 `HeroDeviceOption` 共用 `useDeviceMenu` 与 `checkSlot`，统一打开/关闭、加载、定位、选择后关闭、Esc/外部点击与焦点恢复。
+- `HeroRemoteControls.tsx`：356 -> 287 行（-69）；与 `RemoteComposer.tsx`（1116 -> 1045，-71）共用新增 `popover-shared.tsx`（148 行）中的 `usePopoverMenu`、`PermissionMenuItems`、`ModelMenuList`（含 RemoteComposer 的 contextWindow meta 与选择后 textarea 聚焦）。
+- 四文件合计 +265/-286，净减 21 行。
+
+验证：
+
+- `pnpm --filter @linxin666/dsh-ssh test`：512 通过；`pnpm --filter @linxin666/dsh-client-ui-task-board-ssh test`：320 通过；两包 typecheck 通过；oxlint `--deny-warnings` 无告警；test-standards 631 文件/7103 测试 OK；docs/i18n/emoji 门禁全绿。
+- 真实 DSH Web GUI（780x473，同主题）Before/After：
+  - 侧栏设备下拉：像素差 0。
+  - 会话 Hero 设备下拉（本机/远程）：仅图标抗锯齿（最大通道差 26，44 像素）与 mac 动态同步状态（“同步中...”变为已同步主机名），菜单结构一致。
+  - Hero 模型与权限弹层：最大通道差 <= 16，绝大多数像素差 1-2（仅抗锯齿），无布局或文案变化；Hero 本机/远程主区域最大通道差 <= 2。
+  - 远程输入框权限/模型弹层：最大通道差 <= 4（模型弹层仅 1 像素差 1）。
+  - 交互回归：设备下拉本机 <-> mac 切换后正确关闭并更新；权限选择“只读”再恢复“完全权限”后弹层关闭且 textarea 获焦（输入 x 验证）；模型弹层 Esc 与点选当前模型均关闭且 textarea 获焦（输入 y/z 验证）；草稿已清空，权限与设备恢复原状态。
+
+截至本提交，两个包的 git 跟踪行数为 71,587（dsh-ssh 51,497 + task-board 20,090），相对授权前（72,073）净减 486 行；相对基线 66,883 仍净增 4,704 行（来自 2.3/2.4 测试与常驻 worker）。连同此前 656 行安全删减，累计删减 1,142 行；50% 目标仍不可达。

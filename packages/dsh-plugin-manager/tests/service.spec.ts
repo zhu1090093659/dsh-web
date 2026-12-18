@@ -13,6 +13,7 @@ interface Setup {
   face: PluginManagerFace
   slotFace: () => unknown
   slotName: () => string | undefined
+  slotNames: () => string[]
   rpcCall: ReturnType<typeof vi.fn>
 }
 
@@ -31,6 +32,7 @@ function setup(): Setup {
 
   const provided = new Map<string, unknown>()
   let slotName: string | undefined
+  const slotNames: string[] = []
   let slotFace: () => unknown = () => undefined
   const ctx = {
     effect: (fn: () => unknown) => { fn(); return () => {} },
@@ -41,6 +43,7 @@ function setup(): Setup {
       inject: vi.fn((_name: string, cb: () => unknown) => { cb() }),
       register: vi.fn((options: { name: string; inject: () => unknown }) => {
         slotName = options.name
+        slotNames.push(options.name)
         slotFace = options.inject
         return () => {}
       }),
@@ -50,7 +53,7 @@ function setup(): Setup {
 
   const face = provided.get('pluginManager') as PluginManagerFace | undefined
   if (face === undefined) throw new Error('apply() did not provide the pluginManager service')
-  return { face, slotFace, slotName: () => slotName, rpcCall }
+  return { face, slotFace, slotName: () => slotName, slotNames: () => slotNames, rpcCall }
 }
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -62,7 +65,7 @@ function stubOfficialMode(): void {
 describe('pluginManager cordis service', () => {
   it('user gets the pluginManager service with the contract shape on the official update seat', () => {
     // Given the plugin applies against a client context
-    const { face, slotFace, slotName } = setup()
+    const { face, slotFace, slotName, slotNames } = setup()
 
     // When the service and its slot contribution are read back
     const shape = {
@@ -83,6 +86,7 @@ describe('pluginManager cordis service', () => {
     })
     expect(slotFace()).toBe(face)
     expect(slotName()).toBe('plugins.detail.section')
+    expect(slotNames()).toEqual(['plugins.tab', 'plugins.tab', 'plugins.detail.section'])
   })
 
   it('user mutations notify onChange listeners after a successful install and uninstall', async () => {

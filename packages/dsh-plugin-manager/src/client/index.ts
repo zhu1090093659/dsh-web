@@ -3,9 +3,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { PluginUpdatePatch, type PluginUpdatePatchInjected } from './PluginUpdatePatch.tsx'
-import { mountBuiltinPluginGroup } from './builtin-plugins-mount.tsx'
-import { bridgeRemoteNamespaces, getRemoteSnapshot, subscribeRemote } from './native-faces.ts'
+import { AgentPresetsTab, BuiltinPluginsTab } from './BuiltinPlugins.tsx'
+import { bridgeRemoteNamespaces } from './native-faces.ts'
 import { mountPluginListToolbar } from './plugin-toolbar-mount.tsx'
+import type { DisplayText } from '../core/builtin.ts'
 import { en, zh, type PluginManagerKey } from './locales.ts'
 import {
   batchUpdateResult,
@@ -356,30 +357,37 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'plugin-manager: update toolbar')
 
-  // The page has no list-end slot; keep the mounted copy fresh across locale and host changes.
-  ctx.effect(() => {
+  ctx.slots.inject('plugins.tab', () => {
     try {
-      return mountBuiltinPluginGroup({
-        props: () => ({
-          remote: getRemoteSnapshot(),
-          resolveText: text => ctx.locale.resolveText(text),
-          t: ctx.locale.bind(NS),
-        }),
-        subscribe: listener => {
-          const offLocale = ctx.locale.subscribe(listener)
-          const offRemote = subscribeRemote(listener)
-          return () => {
-            offLocale()
-            offRemote()
-          }
-        },
-      })
+      return ctx.slots.register({
+        name: 'plugins.tab',
+        id: 'builtin-plugins',
+        order: 20,
+        label: () => ctx.locale.bind(NS)('builtinGroup'),
+        locale: NS,
+        inject: () => ({ resolveText: (text: DisplayText) => ctx.locale.resolveText(text) }),
+      }, BuiltinPluginsTab)
     } catch (error) {
-      // A mount failure must not break the host page, but it must remain observable.
-      console.warn('plugin-manager: mounting the built-in plugin group failed', error)
+      console.warn('plugin-manager: registering the built-in plugins tab failed', error)
       return () => {}
     }
-  }, 'plugin-manager: built-in plugin group')
+  })
+
+  ctx.slots.inject('plugins.tab', () => {
+    try {
+      return ctx.slots.register({
+        name: 'plugins.tab',
+        id: 'agent-presets',
+        order: 30,
+        label: () => ctx.locale.bind(NS)('presetGroup'),
+        locale: NS,
+        inject: () => ({ resolveText: (text: DisplayText) => ctx.locale.resolveText(text) }),
+      }, AgentPresetsTab)
+    } catch (error) {
+      console.warn('plugin-manager: registering the agent presets tab failed', error)
+      return () => {}
+    }
+  })
 
   // The official page declares this slot at runtime; inject waits for that declaration.
   ctx.slots.inject('plugins.detail.section', () => {

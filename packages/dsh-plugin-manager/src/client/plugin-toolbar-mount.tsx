@@ -7,6 +7,7 @@ import { PluginListToolbar, type PluginListToolbarProps } from './PluginListTool
 import css from './plugin-manager.module.css'
 
 export const TOOLBAR_MOUNT_SELECTOR = '[data-dsh-plugin-manager-toolbar]'
+export const OFFICIAL_TOOLBAR_SELECTOR = '[data-plugin-toolbar]'
 
 export type PluginListToolbarMountInput = Omit<PluginListToolbarProps, 't'> & {
   t: PluginListToolbarProps['t']
@@ -20,9 +21,11 @@ export interface PluginToolbarMountOptions {
 // Official class names are hashed, so locate the heading through data attributes and DOM position.
 export function toolbarSeat(): HTMLElement | undefined {
   const page = document.querySelector('[data-plugin-panel]')
-  const group = page?.querySelector('[data-plugin-group="bundles"]')
-  const head = group?.firstElementChild
-  return head instanceof HTMLElement ? head : undefined
+  if (page === null) return undefined
+  const head = page.querySelector('[data-plugin-group="bundles"]')?.firstElementChild
+  if (head instanceof HTMLElement) return head
+  const host = page.querySelector<HTMLElement>(OFFICIAL_TOOLBAR_SELECTOR)
+  return host ?? undefined
 }
 
 export function mountPluginListToolbar(options: PluginToolbarMountOptions): () => void {
@@ -45,6 +48,7 @@ export function mountPluginListToolbar(options: PluginToolbarMountOptions): () =
       container.remove()
       return
     }
+    container.setAttribute('data-dsh-plugin-manager-seat', seat.hasAttribute('data-plugin-toolbar') ? 'official-toolbar' : 'legacy-heading')
     if (container.parentElement !== seat) seat.append(container)
   }
   place()

@@ -23,23 +23,34 @@ packages/AGENTS.md 的全局/包级规则。
   行 id 同名，`LOCKED_ENTRY_IDS` 同时收录该独立行 id 与家族行 `web-ui-plugin-manager`；本包
   不变量由 `tests/bundle-row-id.spec.ts` 固定。聚合侧的家族行 id 与子路径 `plugin-manager` 由聚合
   清单的 `familyIds:` 映射钉住，不随本包独立行改名（见 dsh-web-all/AGENTS.md）。
-- **列表级工具条只能插进官方页面的 chrome**：官方「插件」页的扩展点包括
-  `plugins.detail.*`、`plugins.item`、`plugins.bundle.config`、`plugins.row.config`、
-  `plugins.bundle.activation`，以及 0.2.1 起承载整页内容的 `plugins.tab`；后者会把批量更新藏到
-  另一个 tab，不能替代「已安装」标题旁的即时检查/pending 计数。因此工具条仍由
-  `plugin-toolbar-mount.tsx` 直接插进 `[data-plugin-panel] [data-plugin-group="bundles"]`
-  的标题元素，并用共享的 `body-mutations.ts`（sync-shared 副本，勿手改）自查位；
-  容器自持 React root，不做 DOM 改写。页面重绘/切走时容器自动挪位或摘除，重复 apply 通过
-  `TOOLBAR_MOUNT_SELECTOR` 去重。
-- **底部内置插件分组只能继续用 DOM 挂载**：官方「插件」页未提供列表底部扩展槽位（既有扩展点仅覆盖
-  `plugins.detail.*`、`plugins.item`、`plugins.bundle.config`、`plugins.row.config`、
-  `plugins.bundle.activation` 与 `plugins.tab`），因此「内置插件」分组与检查更新工具条一样，
-  只能直接插入官方页面 DOM（独立 React root），并在页面重绘与切换面板时自动复位或摘除。
+- **列表级工具条按官方页面结构选择落点**：官方「插件」页没有为批量更新声明槽位，
+  `plugins.tab` 承载整页内容，不能替代即时的检查/pending 入口。分栏导航布局
+  （0.3.0-rc.4+，`[data-plugin-panel] [data-plugin-toolbar]`）把工具条追加到官方页头工具条末尾；
+  分组列表布局继续插进 `[data-plugin-group="bundles"]` 的首个标题元素。`toolbarSeat()`
+  兼容两种结构，并用共享的 `body-mutations.ts`（sync-shared 副本，勿手改）在页面重绘或切走时
+  自动挪位、摘除；容器自持 React root，不改写官方节点，重复 apply 通过
+  `TOOLBAR_MOUNT_SELECTOR` 去重。新版落点标 `data-dsh-plugin-manager-seat="official-toolbar"`，
+  由 `.mount` 取消旧标题布局的自动外边距。
+- **内置插件管理走官方 `plugins.tab` 槽位**：注册 id `builtin-plugins`（order 20），标签复用
+  `builtinGroup` 文案。`BuiltinPluginsTab` 用 `useSyncExternalStore` 订阅 `native-faces.ts`
+  的远端快照，再把 `remote` 交给既有 `BuiltinPlugins`；标签页外观、切换与语言更新由官方页面负责，
+  不要再添加 DOM 底部挂载。新版官方页原生展示的是策划过的内置项，本包内置插件标签页继续提供完整
+  Loader 清单（含归属行）与搜索分页，插件用响应式卡片网格。
+- **Agent 预设独立成官方 `plugins.tab` 页签**：注册 id `agent-presets`（order 30），标签复用
+  `presetGroup` 文案；`AgentPresetsTab` 同样订阅远端快照并渲染只读主从工作区：左侧按默认项优先
+  列模式及启用比例，右侧随选择显示该模式的插件卡片、模块/行标识和状态（已开启、已关闭、条件启用
+  及表达式），不提供启停开关。`BuiltinPlugins` 的 `view` 支持 `plugins` / `presets`，两者的
+  状态与失败文案分开，不再把预设塞在插件清单下方。官方 SDK 的类型声明若尚未列出 `plugins.tab`，
+  保留 `BuiltinPlugins.tsx` 内的运行时契约声明，禁止引入宿主源码。
+- **高分屏宽画布只作用于本包两个管理视图**：`plugin-manager.module.css` 的
+  `@container (min-width: 1040px)`（匹配官方最近的命名 `plugin-page` 容器）将 `.builtinGroup` 与 `.presetWorkspace` 设为
+  `min(100cqw, 1720px)`，并用负水平外边距在官方居中列中对称展开；同时放宽预设左栏与卡片网格。
+  官方 `.tabPanel` 的 960px 上限保持不动，不覆盖宿主样式；窄于阈值或移动端沿用单列/堆叠。
 - **内置插件启停只走官方远端，不自建白名单**：内置插件行的启停开关必须调用官方 `pluginManager` 远端的
   `setPluginEnabled`，写入 profile 补丁层并热应用（带 HMR 的 profile 无需重启）。只读状态严格沿用官方
   manager 判定（`management-required` 与 `unaddressable` 锁）并显示锁原因，前端与 host 不得自建启停白名单；
   操作被接受后界面重新读取 Loader 确认状态（不相信返回值），失败按官方返回的 `error.code` 展示文案。
-  下方「Agent 预设」区块因组合决定行状态而保持只读，不提供开关。
+  「Agent 预设」页签因组合决定行状态而保持只读，不提供开关。
 - **批量更新策略放 core，不放 host**：`src/core/updates.ts` 是唯一策略源——只更新第三方
   （非 `@deepseek-ai/`）且 `compatible !== false` 的行；官方包随 DSH 本体升级，绝不批量改写。
   单页区块（`plugins.detail.section`）仍可对官方包做单包更新，那是用户逐条确认的动作。

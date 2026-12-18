@@ -46,16 +46,16 @@ packages/AGENTS.md 的全局/包级规则。
   及表达式），不提供启停开关。`BuiltinPlugins` 的 `view` 支持 `plugins` / `presets`，两者的
   状态与失败文案分开，不再把预设塞在插件清单下方。官方 SDK 的类型声明若尚未列出 `plugins.tab`，
   保留 `BuiltinPlugins.tsx` 内的运行时契约声明，禁止引入宿主源码。
-- **已安装分类页签只读目录并使用本地偏好**：注册 `plugins.tab` id `installed-categories`（order 15），
-  标签用 `installedGroup`。数据只取官方 `listBundles({})` 中 `installed !== false` 且有 `name` 的条目，
-  不读私有存储、不改 profile。`installedBundleSource` 将 `file:`/`link:` 与 `@local/*` 归本地，
-  `official` 或 `@deepseek-ai/*` 归官方，其余第三方。左侧分类固定为全部/置顶/启用/停用/官方/第三方/
-  本地并显示计数；右侧搜索标题、包名、版本、说明，排序为名称/启用优先/来源，置顶始终排在最前；
-  「管理」调用官方 slot 上下文 `openPackage(name)`。置顶名单和排序存浏览器
-  `localStorage['dsh-plugin-manager.installed-bundles.v1']`，禁止写入 profile 或冒充官方排序。
-- **宽屏布局只作用于本包两个管理视图**：CSS Modules 会把命名容器查询改写成本地名，故用
-  `@container (min-width: 1040px)` 查询最近的官方 `plugin-page` 容器。`.builtinGroup` 用
-  `min(100cqw, 1720px)` 与负水平外边距居中扩宽，并加宽卡片网格。
+- **内置插件按官方目录做只读浏览分类**：`builtinCategoryOf` 仅凭 entryId/moduleName 归类为工具、会话、
+  模型、数据、界面、运行时或其他；`BuiltinPlugins` 在此基础上叠加启用/停用状态计数。左栏是过滤视图，
+  不修改行、归属或官方状态；分类切换与搜索共同过滤后才分页，空分类有独立提示。不要把这套分类做成
+  第二个已安装组合包页签，否则与官方「我的」重复。
+- **两个主从视图共用贴左几何**：CSS Modules 会把命名容器查询改写成本地名，必须用
+  `@container (min-width: 760px)` 查询最近官方 `plugin-page` 容器。`.builtinGroup` 与
+  `.presetWorkspace` 借 `100cqw + 2 * inset` 全宽公式和负水平外边距占满主区域并抵消顶部 20px；
+  左栏均固定 220–240px、贴主区域左缘并带分隔线，右栏在余列居中且最宽 1520px。内置网格基准列宽
+  240px、宽容器 260px，以保持 1280 三列、宽屏五列；`@container (min-width:1040px)` 只负责该列宽
+  与预设行间距。不要把内置页塞回居中 960/1720px 画布；窄屏改为单列与横向分类。
 - **Agent 预设沿用官方详情的主从几何**：`@container (min-width: 760px)` 下
   `.presetWorkspace:has(.presetLayout)` 借官方 `100cqw + 2 * inset` 全宽公式和负水平外边距占满
   主区域，上移 20px 抵消页签上内边距；左栏固定 240px、贴主区域左缘并带分隔线，`sticky` 于

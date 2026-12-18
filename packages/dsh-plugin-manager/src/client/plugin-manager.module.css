@@ -313,12 +313,113 @@
 
 /* Built-ins are a management view: compact cards keep a large catalog scannable without full-width rows. */
 .builtinGroup {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: start;
+  gap: 0;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+}
+
+.builtinRail {
+  position: sticky;
+  top: 52px;
+  box-sizing: border-box;
+  min-height: calc(100dvh - 53px);
+  min-width: 0;
+  padding: 20px 14px 24px 16px;
+  border-inline-end: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.builtinRailHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+
+.builtinNav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.builtinNavItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 19px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.builtinNavItem:hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.builtinNavItem[aria-current='true'] {
+  border-color: var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-state-business-primary);
+}
+
+.builtinNavItem:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.builtinNavCount {
+  flex: none;
+  min-width: 23px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.builtinNavItem[aria-current='true'] .builtinNavCount {
+  color: var(--dsw-alias-label-primary);
+}
+
+.builtinBody {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  justify-self: center;
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  max-width: 1520px;
   min-width: 0;
-  padding-bottom: 24px;
-  color: var(--dsw-alias-label-primary);
+  padding: 20px 0 24px;
+}
+
+.builtinPaneTitle {
+  margin: 0;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  letter-spacing: -0.01em;
 }
 
 .builtinHead {
@@ -426,7 +527,7 @@
 /* A responsive card grid uses the whole pane instead of stretching every row across it. */
 .builtinList {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
   align-items: stretch;
   gap: 10px;
   margin: 0;
@@ -854,13 +955,8 @@
 
 /* The official tab panel caps its column at 960px. The built-in plugin grid opts into a wider capped canvas, while presets use the host's full-width docked master-detail geometry instead. */
 @container (min-width: 1040px) {
-  .builtinGroup {
-    width: min(100cqw, 1720px);
-    margin-inline: calc((100% - min(100cqw, 1720px)) / 2);
-  }
-
   .builtinList {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
     gap: 12px;
   }
 
@@ -871,6 +967,12 @@
 
 /* Match the official My Plugins workspace: the mode rail docks to the main pane's left edge, while the selected composition is centered in the remaining column. Unnamed container queries are intentional: CSS Modules would localize a named query away from the host's plugin-page container. */
 @container (min-width: 760px) {
+  .builtinGroup:has(.builtinBody) {
+    --builtin-dock-width: calc(100cqw + 2 * var(--plugin-page-inset, 0px));
+    width: var(--builtin-dock-width);
+    margin: -20px calc((100% - var(--builtin-dock-width)) / 2) 0;
+  }
+
   .presetWorkspace:has(.presetLayout) {
     --preset-dock-width: calc(100cqw + 2 * var(--plugin-page-inset, 0px));
     width: var(--preset-dock-width);
@@ -901,6 +1003,28 @@
 }
 
 @media (max-width: 700px) {
+  .builtinGroup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .builtinRail {
+    position: static;
+    min-height: 0;
+    padding: 0 0 12px;
+    border-inline-end: 0;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  }
+
+  .builtinNav {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  }
+
+  .builtinBody {
+    width: 100%;
+    padding-top: 0;
+  }
+
   .presetLayout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -912,394 +1036,5 @@
   .presetNav {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
-  }
-}
-
-/* Installed catalog: the same docked navigation geometry as the official My Plugins workspace, with local-only browsing preferences. */
-.installedWorkspace {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-  padding-bottom: 24px;
-  color: var(--dsw-alias-label-primary);
-}
-
-.installedLayout {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  align-items: start;
-  gap: 0;
-  min-width: 0;
-}
-
-.installedRail {
-  position: sticky;
-  top: 52px;
-  box-sizing: border-box;
-  min-height: calc(100dvh - 53px);
-  min-width: 0;
-  padding: 20px 14px 24px 16px;
-  border-inline-end: 0.5px solid var(--dsw-alias-border-l3);
-}
-
-.installedHeading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 10px;
-}
-
-.installedTitle {
-  margin: 0;
-  min-width: 0;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 26px;
-  letter-spacing: -0.01em;
-}
-
-.installedNav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.installedNavItem {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--dsw-alias-label-secondary);
-  background: none;
-  font: inherit;
-  font-size: 13px;
-  line-height: 19px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.installedNavItem:hover {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.installedNavItem[aria-current='true'] {
-  border-color: var(--dsw-alias-border-l3);
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-1);
-  box-shadow: inset 3px 0 0 var(--dsw-alias-state-business-primary);
-}
-
-.installedNavItem:focus-visible,
-.installedPin:focus-visible,
-.installedOpen:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-}
-
-.installedNavCount {
-  flex: none;
-  min-width: 23px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.installedNavItem[aria-current='true'] .installedNavCount {
-  color: var(--dsw-alias-label-primary);
-}
-
-.installedPane {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  justify-self: center;
-  box-sizing: border-box;
-  width: calc(100% - 48px);
-  max-width: 1520px;
-  min-width: 0;
-  padding-top: 20px;
-}
-
-.installedHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.installedTitleRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.installedPaneTitle {
-  margin: 0;
-  min-width: 0;
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 26px;
-  letter-spacing: -0.01em;
-}
-
-.installedTools {
-  display: flex;
-  flex: 1 1 320px;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-
-.installedSearch {
-  flex: 1 1 220px;
-  max-width: 340px;
-  box-sizing: border-box;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-1);
-  font: inherit;
-  font-size: 13px;
-}
-
-.installedSearch::placeholder {
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.installedSearch:hover,
-.installedSort:hover {
-  border-color: var(--dsw-alias-border-l3);
-}
-
-.installedSearch:focus-visible,
-.installedSort:focus-visible {
-  border-color: var(--dsw-alias-state-business-primary);
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 1px;
-}
-
-.installedSort {
-  flex: none;
-  box-sizing: border-box;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-1);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.installedGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  align-items: stretch;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.installedCard {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  background: var(--dsw-alias-bg-layer-1);
-}
-
-.installedCard:hover {
-  border-color: var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.installedCardHead {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-
-.installedIdentity {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.installedName {
-  margin: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.installedPackage {
-  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11.5px;
-  line-height: 17px;
-  overflow-wrap: anywhere;
-}
-
-.installedPin {
-  flex: none;
-  box-sizing: border-box;
-  padding: 2px 8px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  color: var(--dsw-alias-label-tertiary);
-  background: transparent;
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 17px;
-  cursor: pointer;
-}
-
-.installedPin:hover {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.installedPin[aria-pressed='true'] {
-  color: var(--dsw-alias-brand-primary);
-  background: var(--dsw-alias-bg-brand);
-}
-
-.installedDescription {
-  flex: 1;
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12.5px;
-  line-height: 19px;
-  overflow-wrap: anywhere;
-}
-
-.installedCardFoot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.installedBadges {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.installedState,
-.installedSource {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 999px;
-  color: var(--dsw-alias-label-secondary);
-  background: var(--dsw-alias-bg-layer-2);
-  font-size: 11px;
-  line-height: 16px;
-}
-
-.installedState[data-state='on'] {
-  color: var(--dsw-alias-state-success-primary);
-}
-
-.installedState[data-state='off'] {
-  color: var(--dsw-alias-label-tertiary);
-}
-
-.installedOpen {
-  padding: 3px 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 999px;
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-2);
-  font: inherit;
-  font-size: 12px;
-  line-height: 18px;
-  cursor: pointer;
-}
-
-.installedOpen:hover {
-  border-color: var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.installedEmpty {
-  margin: 0;
-  padding: 28px 18px;
-  border: 1px dashed var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 13px;
-  line-height: 20px;
-  text-align: center;
-}
-
-@container (min-width: 760px) {
-  .installedWorkspace:has(.installedLayout) {
-    --installed-dock-width: calc(100cqw + 2 * var(--plugin-page-inset, 0px));
-    width: var(--installed-dock-width);
-    margin: -20px calc((100% - var(--installed-dock-width)) / 2) 0;
-    padding-bottom: 0;
-  }
-}
-
-@media (max-width: 700px) {
-  .installedLayout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .installedRail {
-    position: static;
-    min-height: 0;
-    padding: 0 0 12px;
-    border-inline-end: 0;
-    border-bottom: 0.5px solid var(--dsw-alias-border-l3);
-  }
-
-  .installedNav {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
-  }
-
-  .installedPane {
-    width: 100%;
-    padding-top: 0;
   }
 }

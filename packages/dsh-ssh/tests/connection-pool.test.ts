@@ -451,12 +451,7 @@ describe('connectChain', () => {
     sshMock.behaviors.push((client) => { client.emit('ready') })
     sshMock.behaviors.push((client) => { client.emit('error', new Error('Connection lost before handshake')) })
 
-    const engine = {
-      store,
-      opts: { idleTimeoutMs: 1, connectTimeoutMs: 1, keepaliveIntervalMs: 1, maxOutputBytes: 1, defaultExecTimeoutMs: 1, defaultMaxWorkers: 1, sftpConcurrency: 1 },
-      pool: new Map(),
-      acquireQueue: new Map(),
-    }
+    const engine = poolEngine(store)
 
     await expect(connectChain(engine as never, target)).rejects.toThrow('Connection lost before handshake')
 
@@ -481,12 +476,7 @@ describe('connectChain', () => {
     sshMock.behaviors.push((client) => { client.emit('ready') })
     sshMock.behaviors.push((client) => { client.emit('error', new Error('Connection lost before handshake')) })
 
-    const engine = {
-      store,
-      opts: { idleTimeoutMs: 1, connectTimeoutMs: 1, keepaliveIntervalMs: 1, maxOutputBytes: 1, defaultExecTimeoutMs: 1, defaultMaxWorkers: 1, sftpConcurrency: 1 },
-      pool: new Map(),
-      acquireQueue: new Map(),
-    }
+    const engine = poolEngine(store)
 
     await expect(connectChain(engine as never, target)).rejects.toThrow('Connection lost before handshake')
 

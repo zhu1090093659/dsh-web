@@ -144,6 +144,14 @@ export function terminalSocketUrl(
   return buildSocketUrl(SSH_API.terminal, location, search, streamBaseUrl)
 }
 
+function parseTerminalFrame(data: string): TerminalServerFrame | undefined {
+  try {
+    return JSON.parse(data) as TerminalServerFrame
+  } catch {
+    return undefined
+  }
+}
+
 export function projectsStreamSocketUrl(
   location: PageLocation,
   streamBaseUrl?: string | undefined,
@@ -656,14 +664,8 @@ export class SshApi {
         }
       }
       socket.onmessage = (event: MessageEvent<string>) => {
-        let frame: TerminalServerFrame
-        try {
-          frame = JSON.parse(event.data) as TerminalServerFrame
-        } catch {
-          return
-        }
-
-        if (frame.type === 'exit') finish(true)
+        const frame = parseTerminalFrame(event.data)
+        if (frame?.type === 'exit') finish(true)
       }
       socket.onerror = () => { finish(false) }
       socket.onclose = () => { finish(false) }
@@ -714,12 +716,8 @@ export class SshApi {
       },
     }
     socket.onmessage = (event: MessageEvent<string>) => {
-      let frame: TerminalServerFrame
-      try {
-        frame = JSON.parse(event.data) as TerminalServerFrame
-      } catch {
-        return
-      }
+      const frame = parseTerminalFrame(event.data)
+      if (frame === undefined) return
       if (frame.type === 'ready') connection.onReady?.(frame.sessionId, frame.alias)
       else if (frame.type === 'output') connection.onOutput?.(frame.data)
       else if (frame.type === 'exit') notifyExit(frame.code, frame.error)

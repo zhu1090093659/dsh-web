@@ -7,6 +7,19 @@ import { dirname } from 'node:path'
 import type { DshSshExecResult, DshSshHost, DshSshService } from '../../src/core/contract.ts'
 import { NOW } from './board.ts'
 
+const fileTransfers = {
+  async upload(_alias: string, localPath: string, remotePath: string) {
+    mkdirSync(dirname(remotePath), { recursive: true })
+    copyFileSync(localPath, remotePath)
+    return { bytes: 1, files: 1 }
+  },
+  async download(_alias: string, remotePath: string, localPath: string) {
+    mkdirSync(dirname(localPath), { recursive: true })
+    copyFileSync(remotePath, localPath)
+    return { bytes: 1 }
+  },
+}
+
 export interface RemoteCall {
   alias: string
   command: string
@@ -208,16 +221,8 @@ export function createScriptedSsh(options: ScriptedSshOptions = {}): ScriptedSsh
       const second = applyVerb(call)
       return second.success ? second : first
     },
-    async upload(_alias, localPath, remotePath) {
-      mkdirSync(dirname(remotePath), { recursive: true })
-      copyFileSync(localPath, remotePath)
-      return { bytes: 1, files: 1 }
-    },
-    async download(_alias, remotePath, localPath) {
-      mkdirSync(dirname(localPath), { recursive: true })
-      copyFileSync(remotePath, localPath)
-      return { bytes: 1 }
-    },
+    upload: fileTransfers.upload,
+    download: fileTransfers.download,
   }
 
   return {
@@ -285,16 +290,8 @@ export function createLocalSsh(options: LocalSshOptions): LocalSsh {
       find: alias => hosts.find(host => host.alias === alias),
     },
     exec: (_alias, command) => run(command),
-    async upload(_alias, localPath, remotePath) {
-      mkdirSync(dirname(remotePath), { recursive: true })
-      copyFileSync(localPath, remotePath)
-      return { bytes: 1, files: 1 }
-    },
-    async download(_alias, remotePath, localPath) {
-      mkdirSync(dirname(localPath), { recursive: true })
-      copyFileSync(remotePath, localPath)
-      return { bytes: 1 }
-    },
+    upload: fileTransfers.upload,
+    download: fileTransfers.download,
   }
   return { service, home: options.home, hosts, calls, run }
 }

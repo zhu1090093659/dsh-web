@@ -42,10 +42,14 @@ packages/AGENTS.md 的全局/包级规则。
   及表达式），不提供启停开关。`BuiltinPlugins` 的 `view` 支持 `plugins` / `presets`，两者的
   状态与失败文案分开，不再把预设塞在插件清单下方。官方 SDK 的类型声明若尚未列出 `plugins.tab`，
   保留 `BuiltinPlugins.tsx` 内的运行时契约声明，禁止引入宿主源码。
-- **高分屏宽画布只作用于本包两个管理视图**：`plugin-manager.module.css` 的
-  `@container (min-width: 1040px)`（匹配官方最近的命名 `plugin-page` 容器）将 `.builtinGroup` 与 `.presetWorkspace` 设为
-  `min(100cqw, 1720px)`，并用负水平外边距在官方居中列中对称展开；同时放宽预设左栏与卡片网格。
-  官方 `.tabPanel` 的 960px 上限保持不动，不覆盖宿主样式；窄于阈值或移动端沿用单列/堆叠。
+- **宽屏布局只作用于本包两个管理视图**：CSS Modules 会把命名容器查询改写成本地名，故用
+  `@container (min-width: 1040px)` 查询最近的官方 `plugin-page` 容器。`.builtinGroup` 用
+  `min(100cqw, 1720px)` 与负水平外边距居中扩宽，并加宽卡片网格。
+- **Agent 预设沿用官方详情的主从几何**：`@container (min-width: 760px)` 下
+  `.presetWorkspace:has(.presetLayout)` 借官方 `100cqw + 2 * inset` 全宽公式和负水平外边距占满
+  主区域，上移 20px 抵消页签上内边距；左栏固定 240px、贴主区域左缘并带分隔线，`sticky` 于
+  top 52px；右侧明细 `width: calc(100% - 48px)`、`max-width: 1520px` 在余列居中。不要把它
+  塞回居中宽画布；官方 `.tabPanel` 的 960px 上限保持不动，窄于阈值或移动端沿用堆叠。
 - **内置插件启停只走官方远端，不自建白名单**：内置插件行的启停开关必须调用官方 `pluginManager` 远端的
   `setPluginEnabled`，写入 profile 补丁层并热应用（带 HMR 的 profile 无需重启）。只读状态严格沿用官方
   manager 判定（`management-required` 与 `unaddressable` 锁）并显示锁原因，前端与 host 不得自建启停白名单；

@@ -852,10 +852,9 @@
   color: var(--dsw-alias-state-business-primary);
 }
 
-/* The official tab panel caps its column at 960px for normal tabs. These two management views opt into a wider, capped canvas so high-resolution displays gain columns instead of empty margins. */
+/* The official tab panel caps its column at 960px. The built-in plugin grid opts into a wider capped canvas, while presets use the host's full-width docked master-detail geometry instead. */
 @container (min-width: 1040px) {
-  .builtinGroup,
-  .presetWorkspace {
+  .builtinGroup {
     width: min(100cqw, 1720px);
     margin-inline: calc((100% - min(100cqw, 1720px)) / 2);
   }
@@ -865,13 +864,39 @@
     gap: 12px;
   }
 
-  .presetLayout {
-    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
-    gap: 24px;
-  }
-
   .presetRows {
     gap: 10px;
+  }
+}
+
+/* Match the official My Plugins workspace: the mode rail docks to the main pane's left edge, while the selected composition is centered in the remaining column. Unnamed container queries are intentional: CSS Modules would localize a named query away from the host's plugin-page container. */
+@container (min-width: 760px) {
+  .presetWorkspace:has(.presetLayout) {
+    --preset-dock-width: calc(100cqw + 2 * var(--plugin-page-inset, 0px));
+    width: var(--preset-dock-width);
+    margin: -20px calc((100% - var(--preset-dock-width)) / 2) 0;
+    padding-bottom: 0;
+  }
+
+  .presetLayout {
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .presetRail {
+    top: 52px;
+    box-sizing: border-box;
+    min-height: calc(100dvh - 53px);
+    padding: 20px 14px 24px 16px;
+    border-inline-end: 0.5px solid var(--dsw-alias-border-l3);
+  }
+
+  .presetDetail {
+    justify-self: center;
+    box-sizing: border-box;
+    width: calc(100% - 48px);
+    max-width: 1520px;
+    margin-block: 20px 0;
   }
 }
 

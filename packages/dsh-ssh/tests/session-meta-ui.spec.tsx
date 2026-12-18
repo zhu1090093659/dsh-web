@@ -300,7 +300,7 @@ function buildOfficialSidebarDom(): { scrollport: HTMLDivElement; tree: HTMLDivE
 function buildOfficialFlatSidebarDom(localSessions: Array<{ id: string; updatedAt: number }>): {
   scrollport: HTMLDivElement
   tree: HTMLDivElement
-  rows: Map<string, HTMLDivElement>
+  rows: Map<string, HTMLElement>
 } {
   const scrollport = document.createElement('div')
   scrollport.setAttribute('data-sidebar-scrollport', '')
@@ -313,15 +313,18 @@ function buildOfficialFlatSidebarDom(localSessions: Array<{ id: string; updatedA
   const tree = document.createElement('div')
   tree.className = 'bhn1Oq_list bhn1Oq_flatList'
   tree.setAttribute('role', 'tree')
-  const rows = new Map<string, HTMLDivElement>()
+  const rows = new Map<string, HTMLElement>()
   for (const session of localSessions) {
+    const wrapper = document.createElement('span')
+    wrapper.className = 'kxABTG_root'
     const row = document.createElement('div')
     row.className = 'bhn1Oq_sessionRow'
     row.setAttribute('data-row-key', `session:${session.id}`)
     row.setAttribute('aria-selected', 'false')
     row.textContent = session.id
-    rows.set(session.id, row)
-    tree.appendChild(row)
+    wrapper.appendChild(row)
+    rows.set(session.id, wrapper)
+    tree.appendChild(wrapper)
   }
   treeBody.appendChild(tree)
   listArea.appendChild(treeBody)

@@ -100,6 +100,7 @@ interface FlatRowFact extends SidebarFlatOrderFact {
 export class SidebarFlatOrderApplier {
   private tree: HTMLElement | null = null
   private container: HTMLElement | null = null
+  private applied = new Set<HTMLElement>()
 
   apply(
     tree: HTMLElement,
@@ -114,8 +115,13 @@ export class SidebarFlatOrderApplier {
 
     const localRows: Array<{ element: HTMLElement; id: string }> = []
     for (const child of Array.from(tree.children)) {
-      if (!(child instanceof HTMLElement)) continue
-      const rowKey = child.getAttribute('data-row-key')
+      if (!(child instanceof HTMLElement) || child === container) continue
+      const row = child.matches('[data-row-key]')
+        ? child
+        : child.querySelector<HTMLElement>('[data-row-key]')
+      if (row === null) continue
+      if (row !== child && child.querySelectorAll('[data-row-key]').length !== 1) continue
+      const rowKey = row.getAttribute('data-row-key')
       if (rowKey === null || !rowKey.startsWith(SESSION_ROW_PREFIX)) continue
       localRows.push({ element: child, id: rowKey.slice(SESSION_ROW_PREFIX.length) })
     }
@@ -166,6 +172,12 @@ export class SidebarFlatOrderApplier {
     }
 
     facts.sort(compareSidebarFlatOrder)
+    for (const element of this.applied) {
+      element.style.removeProperty('order')
+      element.style.removeProperty('flex')
+      element.style.removeProperty('margin-top')
+    }
+    this.applied.clear()
     tree.setAttribute(SIDEBAR_FLAT_ORDER_ATTR, 'updated')
     tree.style.display = 'flex'
     tree.style.flexDirection = 'column'
@@ -174,6 +186,7 @@ export class SidebarFlatOrderApplier {
       fact.element.style.order = String(index + 1)
       fact.element.style.flex = 'none'
       if (fact.isLocal) fact.element.style.marginTop = '0px'
+      this.applied.add(fact.element)
     })
     this.tree = tree
     this.container = container
@@ -181,28 +194,19 @@ export class SidebarFlatOrderApplier {
 
   clear(): void {
     const tree = this.tree
-    const container = this.container
     this.tree = null
     this.container = null
+    for (const element of this.applied) {
+      element.style.removeProperty('order')
+      element.style.removeProperty('flex')
+      element.style.removeProperty('margin-top')
+    }
+    this.applied.clear()
     if (tree !== null) {
       tree.removeAttribute(SIDEBAR_FLAT_ORDER_ATTR)
       tree.style.removeProperty('display')
       tree.style.removeProperty('flex-direction')
       tree.style.removeProperty('gap')
-      for (const child of Array.from(tree.children)) {
-        if (!(child instanceof HTMLElement)) continue
-        const rowKey = child.getAttribute('data-row-key')
-        if (rowKey === null || !rowKey.startsWith(SESSION_ROW_PREFIX)) continue
-        child.style.removeProperty('order')
-        child.style.removeProperty('flex')
-        child.style.removeProperty('margin-top')
-      }
-    }
-    if (container !== null) {
-      for (const row of Array.from(container.querySelectorAll<HTMLElement>('[data-ssh-remote-session]'))) {
-        row.style.removeProperty('order')
-        row.style.removeProperty('flex')
-      }
     }
   }
 }

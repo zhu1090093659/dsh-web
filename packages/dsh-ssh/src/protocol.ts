@@ -484,7 +484,22 @@ export interface RemoteSessionMeta {
   branches: Record<string, string | null>
 }
 
-export type RemoteSessionItemKind = 'user' | 'assistant' | 'compaction' | 'notice'
+export type RemoteSessionItemKind = 'user' | 'assistant' | 'compaction' | 'notice' | 'context'
+
+export interface RemoteSessionContextChange {
+  action?: string
+  path: string
+}
+
+export interface RemoteSessionContextInfo {
+  kind?: string
+  form?: string
+  baseline?: boolean
+  changes?: RemoteSessionContextChange[]
+  labels?: string[]
+  name?: string
+  summary?: string
+}
 
 export interface RemoteSessionItem {
   seq: number
@@ -493,6 +508,7 @@ export interface RemoteSessionItem {
   kind: RemoteSessionItemKind
   turn?: number
   text: string
+  context?: RemoteSessionContextInfo
   images?: RemoteSessionImage[]
   reasoning?: string
   toolCalls?: RemoteSessionToolCall[]

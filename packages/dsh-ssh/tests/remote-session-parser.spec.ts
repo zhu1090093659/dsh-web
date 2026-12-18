@@ -13,6 +13,7 @@ import {
 } from '../src/remote-projects/session-parser.ts'
 import {
   buildProjectSkillsStdin,
+  buildSessionReadStdin,
   buildRemoteImageTurnCommand,
   buildRemoteImageTurnStdin,
   buildRemoteTurnCommand,
@@ -124,6 +125,136 @@ describe('remote session parser and wire framing', () => {
     expect(versionScanStart).toBeGreaterThan(-1)
     expect(REMOTE_PATH_SETUP.slice(versionScanStart)).toContain('[ -x "$_d/dsh" ]')
     expect(REMOTE_PATH_SETUP.trimEnd().endsWith('export PATH')).toBe(true)
+  })
+
+  it('operator reading a session log sees injected system reminders as context rows and compaction checkpoints as compaction', () => {
+    // Given a log with instruction/runtime context injections, a compaction checkpoint, and one real user prompt
+    const log = [
+      JSON.stringify({ type: 'session', version: 4, id: 'session-ctx', cwd: '/srv/app' }),
+      JSON.stringify({ type: 'compaction/summary', seq: 1, time: 1700000001000, data: { summary: 'Earlier work was compacted.' } }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 2,
+        time: 1700000002000,
+        data: {
+          source: { kind: 'compact-checkpoint' },
+          content: [{ type: 'text', text: 'This is an automatically generated checkpoint.' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 3,
+        time: 1700000003000,
+        data: {
+          source: {
+            kind: 'agent-instructions',
+            form: 'instructions',
+            changes: [
+              { action: 'set', path: '.agents/notes/AGENTS.md' },
+              { action: 'set', path: '.agents/notes/implemented/AGENTS.md' },
+            ],
+          },
+          content: [{ type: 'text', text: '<system-reminder>\nAdditional instructions\n</system-reminder>' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 4,
+        time: 1700000004000,
+        data: {
+          source: { kind: 'runtime-context', form: 'snapshot' },
+          content: [{ type: 'text', text: '<system-reminder>\nCurrent session info\n</system-reminder>' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 5,
+        time: 1700000005000,
+        data: {
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: 'actual prompt' }],
+        },
+      }),
+    ].join('\n')
+
+    // When the host parses the session log
+    const parsed = parseSessionJsonl(log)
+
+    // Then the checkpoint is represented once as compaction, injected reminders become context items, and only the human prompt stays user
+    expect(parsed.items.map(item => item.kind)).toEqual(['compaction', 'context', 'context', 'user'])
+    expect(parsed.items[1]?.context).toMatchObject({
+      kind: 'agent-instructions',
+      form: 'instructions',
+      changes: [
+        { action: 'set', path: '.agents/notes/AGENTS.md' },
+        { action: 'set', path: '.agents/notes/implemented/AGENTS.md' },
+      ],
+    })
+    expect(parsed.items[2]?.context).toMatchObject({ kind: 'runtime-context', form: 'snapshot' })
+    expect(parsed.items[3]?.text).toBe('actual prompt')
+  })
+
+  it('operator opening a remote-hosted session sees projected instructions context without duplicate checkpoints', () => {
+    // Given a remote DSH home containing context injections and a compaction checkpoint
+    const dshHome = mkdtempSync(join(tmpdir(), 'dsh-remote-context-'))
+    try {
+      const sessionId = 'session-ctx-remote'
+      const sessionDir = join(dshHome, 'sessions', 'project', sessionId)
+      mkdirSync(sessionDir, { recursive: true })
+      const sessionFile = join(sessionDir, 'session.v4.jsonl.zstd')
+      const log = [
+        JSON.stringify({ type: 'session', version: 4, id: sessionId, cwd: '/srv/app' }),
+        JSON.stringify({ type: 'compaction/summary', seq: 1, time: 1700000001000, data: { summary: 'Compacted.' } }),
+        JSON.stringify({
+          type: 'user/message',
+          seq: 2,
+          time: 1700000002000,
+          data: { source: { kind: 'compact-checkpoint' }, content: [{ type: 'text', text: 'checkpoint text' }] },
+        }),
+        JSON.stringify({
+          type: 'user/message',
+          seq: 3,
+          time: 1700000003000,
+          data: {
+            source: { kind: 'agent-instructions', form: 'instructions', changes: [{ action: 'set', path: 'AGENTS.md' }] },
+            content: [{ type: 'text', text: '<system-reminder>rules</system-reminder>' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'user/message',
+          seq: 4,
+          time: 1700000004000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello remote' }] },
+        }),
+      ].join('\n')
+      writeFileSync(sessionFile, zstdCompressSync(Buffer.from(log, 'utf8')))
+
+      // When the remote projection script reads the session
+      const stdin = buildSessionReadStdin({
+        dshHome,
+        sessionId,
+        filePath: sessionFile,
+        limit: 20,
+        maxToolChars: 4096,
+        maxTextChars: 64_000,
+        maxRawBytes: 1024 * 1024,
+      })
+      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8' })
+      const decoded = decodeFramedEnvelope<{
+        ok: boolean
+        items: Array<{ kind: string; context?: { kind?: string; changes?: Array<{ path: string }> } }>
+      }>(Buffer.from(output, 'utf8'))
+
+      // Then it classifies the reminder as context and does not emit the checkpoint as another user message
+      expect(decoded.payload.ok).toBe(true)
+      expect(decoded.payload.items.map(item => item.kind)).toEqual(['compaction', 'context', 'user'])
+      expect(decoded.payload.items[1]?.context).toMatchObject({
+        kind: 'agent-instructions',
+        changes: [{ path: 'AGENTS.md' }],
+      })
+    } finally {
+      rmSync(dshHome, { recursive: true, force: true })
+    }
   })
 
   it('operator paging through a long session receives bounded tail windows, earlier pages via beforeSeq, and incremental deltas via afterSeq', () => {

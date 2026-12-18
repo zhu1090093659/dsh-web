@@ -1160,6 +1160,38 @@ function extractParts(content, eventSeq) {
   return { text: tp.join('\n'), reasoning: rp.join('\n'), toolCalls: tc, images: imgs };
 }
 
+function contextInfo(source, kind) {
+  const changes = [];
+  if (Array.isArray(source.changes)) {
+    for (const entry of source.changes) {
+      if (!entry || typeof entry !== 'object') continue;
+      const path = typeof entry.path === 'string' && entry.path ? entry.path : undefined;
+      if (!path) continue;
+      changes.push({ path, ...(typeof entry.action === 'string' && entry.action ? { action: entry.action } : {}) });
+    }
+  }
+  const labels = [];
+  if (Array.isArray(source.references)) {
+    for (const entry of source.references) {
+      if (!entry || typeof entry !== 'object') continue;
+      const label = typeof entry.label === 'string' && entry.label ? entry.label : undefined;
+      if (label && !labels.includes(label)) labels.push(label);
+    }
+  }
+  const name = typeof source.name === 'string' && source.name ? source.name : undefined;
+  const form = typeof source.form === 'string' && source.form ? source.form : undefined;
+  const summary = typeof source.summary === 'string' && source.summary ? source.summary : undefined;
+  return {
+    kind,
+    ...(form ? { form } : {}),
+    ...(source.baseline === true ? { baseline: true } : {}),
+    ...(changes.length > 0 ? { changes } : {}),
+    ...(labels.length > 0 ? { labels } : {}),
+    ...(name ? { name } : {}),
+    ...(summary ? { summary } : {}),
+  };
+}
+
 function projectJsonl(text, maxToolChars, maxTextChars) {
   let cwd, title, model, provider, reasoningEffort, permissionMode, openTurn = false, latestEventSeq = null;
   let turns = 0, steps = 0, uncachedInputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0;
@@ -1215,9 +1247,35 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         if (currentTurnOutput > 0) lastOutputTokens = currentTurnOutput;
       }
     } else if (type === 'user/message') {
+      const source = data.source && typeof data.source === 'object' ? data.source : {};
+      const sourceKind = typeof source.kind === 'string' && source.kind ? source.kind : undefined;
       const ex = extractParts(data.content !== undefined ? data.content : (data.message && data.message.content), seq);
       const b = truncateText(ex.text, maxTextChars);
       if (!b.text && ex.images.length === 0) continue;
+      if (sourceKind === 'compact-checkpoint') {
+        if (!items.some(x => x.kind === 'compaction')) {
+          items.push({
+            seq: seq !== undefined ? seq : items.length,
+            time,
+            kind: 'compaction',
+            text: b.text,
+            ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}),
+          });
+        }
+        continue;
+      }
+      if (sourceKind !== undefined && sourceKind !== 'user') {
+        items.push({
+          seq: seq !== undefined ? seq : items.length,
+          time,
+          kind: 'context',
+          text: b.text,
+          context: contextInfo(source, sourceKind),
+          ...(ex.images.length > 0 ? { images: ex.images } : {}),
+          ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}),
+        });
+        continue;
+      }
       items.push({
         seq: seq !== undefined ? seq : items.length,
         time,

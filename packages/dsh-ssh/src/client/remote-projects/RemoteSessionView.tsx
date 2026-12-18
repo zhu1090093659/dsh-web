@@ -187,43 +187,158 @@ function normalizePreview(text: string): string {
   return `${flat.slice(0, PREVIEW_MAX - 1).trimEnd()}…`
 }
 
-function detailFromArguments(raw: string | undefined): string {
-  if (raw === undefined) return ''
+function parseToolArguments(raw: string | undefined): Record<string, unknown> | undefined {
+  if (raw === undefined) return undefined
   const trimmed = raw.trim()
-  if (trimmed === '') return ''
+  if (!trimmed.startsWith('{')) return undefined
   try {
     const parsed: unknown = JSON.parse(trimmed)
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>
-      for (const key of DETAIL_KEYS) {
-        if (!(key in record)) continue
-        const value = record[key]
-        if (typeof value === 'string' && value.trim() !== '') return normalizePreview(value)
-        if (Array.isArray(value)) {
-          if (key === 'questions') {
-            for (const item of value) {
-              if (item !== null && typeof item === 'object') {
-                const q = (item as { question?: unknown }).question
-                if (typeof q === 'string' && q.trim() !== '') return normalizePreview(q)
-              }
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Partial streaming arguments or non-JSON tool input.
+  }
+  return undefined
+}
+
+function readPartialJsonString(raw: string, key: string): string | undefined {
+  const match = new RegExp(`"${key}"\\s*:\\s*"`).exec(raw)
+  if (match === null) return undefined
+  let value = ''
+  let index = match.index + match[0].length
+  while (index < raw.length) {
+    const char = raw[index]!
+    if (char === '"') return value
+    if (char !== '\\') {
+      value += char
+      index += 1
+      continue
+    }
+    const next = raw[index + 1]
+    if (next === undefined) return value
+    if (next === 'n') value += '\n'
+    else if (next === 'r') value += '\r'
+    else if (next === 't') value += '\t'
+    else if (next === 'u') {
+      const code = Number.parseInt(raw.slice(index + 2, index + 6), 16)
+      if (Number.isFinite(code) && raw.length >= index + 6) value += String.fromCharCode(code)
+      index += 4
+    } else value += next
+    index += 2
+  }
+  return value
+}
+
+function applyPatchInput(raw: string): string | undefined {
+  const parsed = parseToolArguments(raw)
+  if (parsed !== undefined && typeof parsed.input === 'string') return parsed.input
+  return readPartialJsonString(raw, 'input')
+}
+
+function applyPatchPaths(patch: string): string[] {
+  const paths: string[] = []
+  for (const line of patch.split(/\r?\n/)) {
+    const file = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line)
+    if (file !== null) {
+      paths.push(file[1]!.trim())
+      continue
+    }
+    const move = /^\*\*\* Move to: (.+)$/.exec(line)
+    if (move !== null && paths.length > 0) {
+      paths[paths.length - 1] = `${paths[paths.length - 1]} → ${move[1]!.trim()}`
+    }
+  }
+  return paths
+}
+
+function detailFromArguments(raw: string | undefined, toolName?: string): string {
+  if (raw === undefined) return ''
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  if (toolName === 'apply_patch') {
+    const patch = applyPatchInput(trimmed)
+    if (patch !== undefined) {
+      const paths = applyPatchPaths(patch)
+      if (paths.length > 0) return normalizePreview(paths.join(', '))
+    }
+  }
+  const parsed = parseToolArguments(trimmed)
+  if (parsed !== undefined) {
+    for (const key of DETAIL_KEYS) {
+      if (!(key in parsed)) continue
+      const value = parsed[key]
+      if (typeof value === 'string' && value.trim() !== '') return normalizePreview(value)
+      if (Array.isArray(value)) {
+        if (key === 'questions') {
+          for (const item of value) {
+            if (item !== null && typeof item === 'object') {
+              const q = (item as { question?: unknown }).question
+              if (typeof q === 'string' && q.trim() !== '') return normalizePreview(q)
             }
-          } else if (value.every(item => typeof item === 'string')) {
-            const joined = (value as string[]).join(', ')
-            if (joined !== '') return normalizePreview(joined)
           }
+        } else if (value.every(item => typeof item === 'string')) {
+          const joined = (value as string[]).join(', ')
+          if (joined !== '') return normalizePreview(joined)
         }
       }
     }
-  } catch {
-    // Non-JSON arguments fall back to their first line.
+    for (const value of Object.values(parsed)) {
+      if (typeof value === 'string' && value.trim() !== '') return normalizePreview(value)
+    }
+    return ''
   }
+  if (trimmed.startsWith('{')) return ''
   const firstLine = trimmed.split(/\r?\n/)[0] ?? ''
   return firstLine === '' ? '' : normalizePreview(firstLine)
 }
 
 function toolDetail(tool: Pick<RemoteSessionToolCall, 'name' | 'arguments'>): string {
-  const fromArgs = detailFromArguments(tool.arguments)
+  const fromArgs = detailFromArguments(tool.arguments, tool.name)
   return fromArgs !== '' ? fromArgs : normalizePreview(tool.name)
+}
+
+function formatToolInput(tool: Pick<RemoteSessionToolCall, 'name' | 'arguments'>): string {
+  const raw = tool.arguments
+  if (raw === undefined || raw === '') return ''
+  if (tool.name === 'apply_patch') {
+    const patch = applyPatchInput(raw)
+    if (patch !== undefined) return patch
+  }
+  const parsed = parseToolArguments(raw)
+  if (parsed === undefined) return raw
+  if (['bash', 'pwsh', 'exec_command', 'write_stdin'].includes(tool.name) || tool.name.startsWith('terminal_')) {
+    const command = typeof parsed.command === 'string'
+      ? parsed.command
+      : typeof parsed.cmd === 'string' ? parsed.cmd : undefined
+    if (command !== undefined && command !== '') return command
+  }
+  if ((tool.name === 'run_code' || tool.name === 'cua_run_code') && typeof parsed.code === 'string') {
+    return parsed.code
+  }
+  try {
+    return JSON.stringify(parsed, null, 2)
+  } catch {
+    return raw
+  }
+}
+
+function contextPreview(item: RemoteSessionItem): string {
+  const context = item.context
+  if (context === undefined) return normalizePreview(item.text)
+  if (context.kind === 'agent-instructions' && context.changes !== undefined && context.changes.length > 0) {
+    return normalizePreview(context.changes.map(change => change.path).join(', '))
+  }
+  if (context.kind === 'session-reference' && context.labels !== undefined && context.labels.length > 0) {
+    return normalizePreview(context.labels.join(', '))
+  }
+  if (context.kind === 'skill-invocation' && context.name !== undefined && context.name !== '') {
+    return normalizePreview(context.name)
+  }
+  if (context.summary !== undefined && context.summary !== '') return normalizePreview(context.summary)
+  if (context.kind === 'runtime-context') return tt('projects.session.contextRuntime')
+  if (context.kind === 'skill-catalog') return tt('projects.session.contextSkillCatalog')
+  return context.kind === undefined ? '' : normalizePreview(context.kind)
 }
 
 function reasoningPreview(text: string): string {
@@ -412,7 +527,11 @@ function ToolLeaf({
   const title = category === 'tools' ? tool.name : tt(CATEGORY_ROW[category])
   const preview = toolDetail(tool)
   const showOutput = tool.output !== undefined && tool.output !== ''
-  const showArgs = tool.arguments !== undefined && tool.arguments !== ''
+  const input = formatToolInput(tool)
+  const showArgs = input !== ''
+  const inputLabel = tool.name === 'apply_patch'
+    ? tt('projects.session.toolInputPatch')
+    : tt('projects.session.toolInput')
   return (
     <ProcessLeaf
       icon={categoryIcon(category)}
@@ -423,8 +542,8 @@ function ToolLeaf({
     >
       {showArgs && (
         <>
-          <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
-          <pre className={css.codeBlock}>{tool.arguments}</pre>
+          <div className={css.toolBlockLabel}>{inputLabel}</div>
+          <pre className={css.codeBlock}>{input}</pre>
         </>
       )}
       {showOutput && (
@@ -578,6 +697,20 @@ function SessionItemCard({
             <MarkdownText text={item.text} labels={markdownLabels} variant="compact" />
           </div>
         </details>
+      </div>
+    )
+  }
+
+  if (item.kind === 'context') {
+    return (
+      <div className={css.msgAssistant} data-ssh-session-item-kind="context">
+        <ProcessLeaf
+          icon={<IconContextInjectionOutlineRegular size={14} />}
+          title={tt('projects.session.contextInjection')}
+          preview={contextPreview(item)}
+        >
+          <pre className={css.codeBlock}>{item.text}</pre>
+        </ProcessLeaf>
       </div>
     )
   }

@@ -107,7 +107,7 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 - **会话行元数据**：本机与远程会话行在标题下方显示当前 Git 分支与设备名；分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名（本机匹配指向本机的配置别名，否则用主机名），经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
  - **本机风格会话视图**：远程会话按过程分组显示紧凑的思考/工具行（点击展开参数与输出），助手回复页脚显示本轮汇总用量与时间，并保留远端图片、实时流式输出与可续聊输入框。
 - **高稳定、高效率会话内容回传**：优先在远端投影过滤并 gzip 压缩传输，支持尾部窗口分页（`beforeSeq`）、基于 `fileVersion` 与 `afterSeq` 的增量拉取、本地有界 LRU 缓存、单飞去重（single-flight）、多设备有界并发同步与按主机指数退避熔断；远端不支持 zstd 时自动回退为压缩字节流由本机 Host 解压投影。
-- **实时流式续聊与新建会话**：远端 DSH 宿主运行时，经受门控的 WebSocket 通道（`/api/dsh-ssh/projects/stream`）把输入交给该宿主自己的会话控制器（经 `$DSH_HOME/dsh-ssh-host-turn.sock` Unix 套接字），会话状态与该宿主界面一致，并支持运行中输入、排队发送与插话发送（Cmd/Ctrl+Enter）；宿主未运行时回退到远端 `dsh --profile headless --json`，实时回传增量文本、思考过程与工具调用，支持随时中断取消；输入框可粘贴 PNG / JPEG / WebP / GIF 图片随消息发送（单张不超过 15 MB、每次最多 6 张、合计不超过 30 MB），输入 `/` 的候选菜单同时列出远端主机的用户可调用 Skill（项目与用户技能目录）。
+- **实时流式续聊与新建会话**：远端 DSH 宿主运行时，经受门控的 WebSocket 通道（`/api/dsh-ssh/projects/stream`）把输入交给该宿主自己的会话控制器（经 `$DSH_HOME/dsh-ssh-host-turn.sock` Unix 套接字），会话状态与该宿主界面一致，并支持运行中输入、排队发送与插话发送（Cmd/Ctrl+Enter）；宿主未运行时回退到远端 `dsh --profile headless --json`，实时回传增量文本、思考过程与工具调用，支持随时中断取消；输入框可粘贴 PNG / JPEG / WebP / GIF 图片随消息发送（单张不超过 15 MB、每次最多 6 张、合计不超过 30 MB），输入 `/` 的候选菜单同时列出远端主机的用户可调用 Skill（项目与用户技能目录）；远端时间线把注入的系统上下文折叠为上下文行，工具摘要与展开输入显示文件路径或实际命令而不是原始 JSON。
 - **配置与热启动缓存**：非机密聚合配置存 `~/.dsh/dsh-ssh-projects.json`（0600），热启动元数据快照存 `~/.dsh/dsh-ssh-projects-cache.json`（0600），不落盘任何凭据或完整对话正文。
 
 ## 已知限制

@@ -1624,4 +1624,125 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     })
     expect(ctrl.getSnapshot().activeSession?.queuedPrompts.map(item => item.prompt)).toEqual(['queued again'])
   })
+
+  it('operator viewing a remote session sees injected context as a collapsed row and clean tool summaries/inputs', async () => {
+    // Given a remote session containing instruction context, one real user prompt, an apply_patch call, and a bash call
+    const api = new FakeRemoteProjectsApi()
+    api.earlierPage = {
+      ...api.earlierPage,
+      items: [
+        {
+          seq: 1,
+          time: 1797000001000,
+          kind: 'context',
+          text: '<system-reminder>\nAdditional instructions\n</system-reminder>',
+          context: {
+            kind: 'agent-instructions',
+            form: 'instructions',
+            changes: [
+              { action: 'set', path: '.agents/notes/AGENTS.md' },
+              { action: 'set', path: '.agents/notes/implemented/AGENTS.md' },
+            ],
+          },
+        },
+        { seq: 2, time: 1797000002000, kind: 'user', text: 'real question' },
+        {
+          seq: 3,
+          time: 1797000003000,
+          kind: 'assistant',
+          text: '',
+          toolCalls: [
+            {
+              callId: 'call-patch',
+              name: 'apply_patch',
+              arguments: JSON.stringify({
+                input: '*** Begin Patch\n*** Update File: /a.ts\n@@\n-old\n+new\n*** Add File: /b.ts\n+x\n*** End Patch',
+              }),
+              output: 'Done',
+            },
+          ],
+        },
+        {
+          seq: 4,
+          time: 1797000004000,
+          kind: 'assistant',
+          text: '',
+          toolCalls: [
+            {
+              callId: 'call-bash',
+              name: 'bash',
+              arguments: JSON.stringify({ description: 'Review changes', command: 'sed -n 1,5p a.ts' }),
+              output: 'ok',
+            },
+          ],
+        },
+      ],
+    }
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      api.stream.emitFrame({ type: 'snapshot', page: api.earlierPage })
+      await Promise.resolve()
+    })
+
+    // Then context stays collapsed as a context-injection row rather than a user bubble
+    const contextRow = host.querySelector('[data-ssh-session-item-kind="context"]')
+    expect(contextRow?.textContent).toContain('上下文注入')
+    expect(contextRow?.textContent).toContain('.agents/notes/AGENTS.md')
+    expect(contextRow?.textContent).not.toContain('<system-reminder>')
+    expect(host.querySelector('[data-ssh-session-item-kind="user"]')?.textContent).toContain('real question')
+
+    // When the operator expands the context row, the model-facing reminder text is available
+    await act(async () => {
+      contextRow?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click()
+    })
+    expect(contextRow?.textContent).toContain('<system-reminder>')
+
+    // And the apply_patch summary names its files instead of dumping raw JSON
+    const groups = [...host.querySelectorAll('[data-ssh-process-group]')]
+    const patchGroup = groups[0]!
+    expect(patchGroup.textContent).toContain('修改了文件')
+    expect(patchGroup.textContent).toContain('/a.ts')
+    expect(patchGroup.textContent).toContain('/b.ts')
+    expect(patchGroup.textContent).not.toContain('{"input"')
+    await act(async () => {
+      patchGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click()
+    })
+    const patchLeaf = patchGroup.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')[1]
+    await act(async () => { patchLeaf?.click() })
+    expect(patchGroup.querySelector('pre')?.textContent).toContain('*** Update File: /a.ts')
+    expect(patchGroup.textContent).not.toContain('{"input"')
+
+    // And the bash call displays the actual command rather than the JSON args envelope
+    const bashGroup = groups[1]!
+    expect(bashGroup.textContent).toContain('Review changes')
+    await act(async () => {
+      bashGroup.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click()
+    })
+    const bashLeaf = bashGroup.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')[1]
+    await act(async () => { bashLeaf?.click() })
+    expect(bashGroup.querySelector('pre')?.textContent).toBe('sed -n 1,5p a.ts')
+    expect(bashGroup.textContent).not.toContain('"description"')
+  })
 })

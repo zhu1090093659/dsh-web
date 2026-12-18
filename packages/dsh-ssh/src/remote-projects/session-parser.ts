@@ -5,6 +5,8 @@
 
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 import type {
+  RemoteSessionContextInfo,
+  RemoteSessionContextChange,
   RemoteSessionImage,
   RemoteSessionItem,
   RemoteSessionPage,
@@ -293,6 +295,40 @@ function extractUsage(raw: unknown): RemoteSessionTokenUsage | undefined {
   }
 }
 
+function readContextInfo(source: Record<string, unknown>, kind: string): RemoteSessionContextInfo {
+  const changes: RemoteSessionContextChange[] = []
+  if (Array.isArray(source.changes)) {
+    for (const entry of source.changes) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const record = entry as Record<string, unknown>
+      const path = readString(record.path)
+      if (path === undefined || path === '') continue
+      const action = readString(record.action)
+      changes.push({ path, ...(action !== undefined ? { action } : {}) })
+    }
+  }
+  const labels: string[] = []
+  if (Array.isArray(source.references)) {
+    for (const entry of source.references) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const label = readString((entry as Record<string, unknown>).label)
+      if (label !== undefined && label !== '' && !labels.includes(label)) labels.push(label)
+    }
+  }
+  const name = readString(source.name)
+  const form = readString(source.form)
+  const summary = readString(source.summary)
+  return {
+    kind,
+    ...(form !== undefined ? { form } : {}),
+    ...(source.baseline === true ? { baseline: true } : {}),
+    ...(changes.length > 0 ? { changes } : {}),
+    ...(labels.length > 0 ? { labels } : {}),
+    ...(name !== undefined ? { name } : {}),
+    ...(summary !== undefined ? { summary } : {}),
+  }
+}
+
 export function parseSessionJsonl(text: string, options: ParseSessionOptions = {}): ParsedSessionLog {
   const maxToolChars = options.maxToolChars ?? DEFAULT_MAX_TOOL_CHARS
   const maxTextChars = options.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS
@@ -408,9 +444,40 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     }
 
     if (type === 'user/message') {
+      const source = (typeof data.source === 'object' && data.source !== null
+        ? data.source
+        : {}) as Record<string, unknown>
+      const sourceKind = readString(source.kind)
       const extracted = extractTextParts(data.content ?? (data.message as Record<string, unknown> | undefined)?.content, seq)
       const bounded = truncateText(extracted.text, maxTextChars)
       if (bounded.text === '' && extracted.images.length === 0) continue
+      if (sourceKind === 'compact-checkpoint') {
+        if (!items.some(item => item.kind === 'compaction')) {
+          items.push({
+            seq: seq ?? items.length,
+            time,
+            kind: 'compaction',
+            text: bounded.text,
+            ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
+          })
+        }
+        continue
+      }
+      const context = sourceKind === undefined || sourceKind === 'user'
+        ? undefined
+        : readContextInfo(source, sourceKind)
+      if (context !== undefined) {
+        items.push({
+          seq: seq ?? items.length,
+          time,
+          kind: 'context',
+          text: bounded.text,
+          context,
+          ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
+          ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
+        })
+        continue
+      }
       items.push({
         seq: seq ?? items.length,
         time,

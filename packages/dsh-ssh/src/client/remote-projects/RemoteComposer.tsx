@@ -15,7 +15,6 @@ import {
   useState,
 } from 'react'
 import {
-  IconCheckOutlineRegular,
   IconChevronDownOutlineRegular,
   IconCloseOutlineRegular,
   IconDatabaseOutlineRegular,
@@ -45,6 +44,7 @@ import {
   formatEffortLabel,
   PERMISSION_PRESETS,
 } from './composer-shared.tsx'
+import { ModelMenuList, PermissionMenuItems, usePopoverMenu } from './popover-shared.tsx'
 import css from './remote-projects.module.css'
 
 type OpenPopover = 'none' | 'commands' | 'files' | 'permission' | 'model'
@@ -267,7 +267,7 @@ export function RemoteComposer({
 }: RemoteComposerProps): ReactNode {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const [popover, setPopover] = useState<OpenPopover>('none')
+  const { popover, setPopover, toggle, select } = usePopoverMenu<OpenPopover>('none', rootRef, textareaRef)
   const [highlightIdx, setHighlightIdx] = useState(0)
   const [atContext, setAtContext] = useState<{ start: number; query: string } | null>(null)
   const [fileResults, setFileResults] = useState<RemoteProjectFileMatch[]>([])
@@ -325,29 +325,6 @@ export function RemoteComposer({
     const next = el.scrollHeight > 0 ? Math.max(floor, Math.min(336, el.scrollHeight)) : floor
     el.style.height = `${next}px`
   }, [active.draftPrompt, isDraftHero])
-
-  // Dismiss any floating popover on outside pointerdown or Escape.
-  useEffect(() => {
-    if (popover === 'none') return
-    const onPointerDown = (event: MouseEvent): void => {
-      const target = event.target as Node | null
-      if (target !== null && rootRef.current?.contains(target)) return
-      setPopover('none')
-    }
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        setPopover('none')
-        textareaRef.current?.focus()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [popover])
 
   // Debounced remote project file lookup while @ mention popover is open.
   useEffect(() => {
@@ -897,7 +874,7 @@ export function RemoteComposer({
                 onMouseDown={(e) => { e.preventDefault() }}
                 onClick={() => {
                   setHighlightIdx(0)
-                  setPopover(p => (p === 'commands' ? 'none' : 'commands'))
+                  toggle('commands')
                 }}
               >
                 <IconPlusOutlineMedium size={14} />
@@ -914,7 +891,7 @@ export function RemoteComposer({
                 disabled={locked}
                 data-ssh-composer-permission=""
                 onMouseDown={(e) => { e.preventDefault() }}
-                onClick={() => { setPopover(p => (p === 'permission' ? 'none' : 'permission')) }}
+                onClick={() => { toggle('permission') }}
               >
                 <span className={css.composerPermIcon} aria-hidden="true">
                   {activePermission.triggerIcon()}
@@ -932,32 +909,12 @@ export function RemoteComposer({
                   className={`${css.composerPopover} ${css.composerPopoverLeft}`}
                   data-ssh-permission-menu=""
                 >
-                  {PERMISSION_PRESETS.map(preset => {
-                    const selected = active.permissionMode === preset.value
-                    return (
-                      <button
-                        key={preset.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        className={selected ? `${css.popoverRow} ${css.popoverRowActive}` : css.popoverRow}
-                        onClick={() => {
-                          controller.setPermissionMode(preset.value)
-                          setPopover('none')
-                          textareaRef.current?.focus()
-                        }}
-                      >
-                        <span className={css.popoverRowIcon} aria-hidden="true">{preset.menuIcon()}</span>
-                        <span className={css.popoverRowText}>
-                          <span className={css.popoverRowTitle}>{tt(preset.labelKey)}</span>
-                          <span className={css.popoverRowDesc}>{tt(preset.descKey)}</span>
-                        </span>
-                        <span className={css.popoverRowCheck} aria-hidden="true">
-                          {selected && <IconCheckOutlineRegular size={14} />}
-                        </span>
-                      </button>
-                    )
-                  })}
+                  <PermissionMenuItems
+                    selected={active.permissionMode}
+                    onSelect={(preset) => {
+                      select(() => { controller.setPermissionMode(preset) }, () => { textareaRef.current?.focus() })
+                    }}
+                  />
                 </div>
               )}
             </div>
@@ -974,7 +931,7 @@ export function RemoteComposer({
                 disabled={locked}
                 data-ssh-composer-model=""
                 onMouseDown={(e) => { e.preventDefault() }}
-                onClick={() => { setPopover(p => (p === 'model' ? 'none' : 'model')) }}
+                onClick={() => { toggle('model') }}
               >
                 <span className={css.composerModelName}>{modelLabel}</span>
                 {effortLabel !== '' && (
@@ -1021,53 +978,25 @@ export function RemoteComposer({
                   )}
 
                   <div className={css.menuSectionTitle}>{tt('projects.composer.modelSection')}</div>
-                  {modelGroups.length === 0 ? (
-                    <div className={css.menuEmpty}>{tt('projects.composer.noModels')}</div>
-                  ) : (
-                    <div className={css.modelScroll}>
-                      {modelGroups.map(([providerId, group]) => (
-                        <div key={providerId}>
-                          <div className={css.modelGroupTitle}>{group.label}</div>
-                          {group.items.map(opt => {
-                            const selected = active.model === opt.id && (active.provider === undefined || active.provider === opt.provider)
-                            return (
-                              <button
-                                key={`${opt.provider}:${opt.id}`}
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={selected}
-                                className={selected ? `${css.popoverRow} ${css.popoverRowActive}` : css.popoverRow}
-                                onClick={() => {
-                                  const nextEffort = opt.reasoningEfforts !== undefined && opt.reasoningEfforts.length > 0
-                                    ? (active.reasoningEffort && opt.reasoningEfforts.includes(active.reasoningEffort)
-                                        ? active.reasoningEffort
-                                        : opt.reasoningEfforts[opt.reasoningEfforts.length - 1])
-                                    : active.reasoningEffort
-                                  controller.setModelSelection({
-                                    provider: opt.provider,
-                                    model: opt.id,
-                                    reasoningEffort: nextEffort,
-                                  })
-                                  setPopover('none')
-                                  textareaRef.current?.focus()
-                                }}
-                              >
-                                <span className={css.popoverRowText}>
-                                  <span className={css.popoverRowTitle}>{opt.name}</span>
-                                </span>
-                                {opt.contextWindow !== undefined && (
-                                  <span className={css.menuItemMeta}>{formatCompactTokens(opt.contextWindow)}</span>
-                                )}
-                                <span className={css.popoverRowCheck} aria-hidden="true">
-                                  {selected && <IconCheckOutlineRegular size={14} />}
-                                </span>
-                              </button>
-                            )
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <ModelMenuList
+                    groups={modelGroups}
+                    isSelected={opt => active.model === opt.id && (active.provider === undefined || active.provider === opt.provider)}
+                    onSelect={(opt) => {
+                      const nextEffort = opt.reasoningEfforts !== undefined && opt.reasoningEfforts.length > 0
+                        ? (active.reasoningEffort && opt.reasoningEfforts.includes(active.reasoningEffort)
+                            ? active.reasoningEffort
+                            : opt.reasoningEfforts[opt.reasoningEfforts.length - 1])
+                        : active.reasoningEffort
+                      select(() => {
+                        controller.setModelSelection({
+                          provider: opt.provider,
+                          model: opt.id,
+                          reasoningEffort: nextEffort,
+                        })
+                      }, () => { textareaRef.current?.focus() })
+                    }}
+                    meta={opt => (opt.contextWindow !== undefined ? formatCompactTokens(opt.contextWindow) : undefined)}
+                  />
                 </div>
               )}
             </div>

@@ -4,7 +4,7 @@
  * 2. `conversation.hero.options` (list): compact device/project picker on the New Session hero.
  */
 
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
   IconCheckOutlineRegular,
@@ -17,6 +17,7 @@ import {
 import type { RemoteDeviceSnapshot } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
 import type { RemoteProjectsController } from './controller.ts'
+import { usePopoverMenu } from './popover-shared.tsx'
 import css from './remote-projects.module.css'
 
 function ServerIcon(): ReactNode {
@@ -89,34 +90,41 @@ function computeMenuPosition(
   return { top, left, width, maxHeight }
 }
 
-function useDismissMenu(
-  open: boolean,
-  onClose: () => void,
-  triggerRef: React.RefObject<HTMLElement | null>,
-  menuRef: React.RefObject<HTMLElement | null>,
-): void {
+function checkSlot(active: boolean): ReactNode {
+  return (
+    <span className={css.menuCheck} aria-hidden="true">
+      {active && <IconCheckOutlineRegular size={14} />}
+    </span>
+  )
+}
+
+function useDeviceMenu(
+  controller: RemoteProjectsController,
+  placement: { minWidth?: number; maxWidth?: number; align?: 'left' | 'right' },
+) {
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const { popover, toggle, select, close } = usePopoverMenu<'none' | 'open'>('none', triggerRef, triggerRef, menuRef)
+  const open = popover !== 'none'
+
   useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: MouseEvent): void => {
-      const target = event.target as Node | null
-      if (target === null) return
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return
-      onClose()
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onClose()
-        triggerRef.current?.focus()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open, onClose, triggerRef, menuRef])
+    void controller.ensureLoaded()
+  }, [controller])
+
+  return {
+    snap,
+    open,
+    triggerRef,
+    menuRef,
+    pos: open ? computeMenuPosition(triggerRef.current, placement) : null,
+    toggle: (): void => {
+      toggle('open')
+      if (!open) void controller.loadDevices({ syncStale: false })
+    },
+    choose: select,
+    close,
+  }
 }
 
 export interface SidebarDeviceActionProps {
@@ -126,16 +134,11 @@ export interface SidebarDeviceActionProps {
 }
 
 export function SidebarDeviceAction({ wide, children, controller }: SidebarDeviceActionProps): ReactNode {
-  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
-  const [open, setOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    void controller.ensureLoaded()
-  }, [controller])
-
-  useDismissMenu(open, () => { setOpen(false) }, triggerRef, menuRef)
+  const { snap, open, triggerRef, menuRef, pos, toggle, choose, close } = useDeviceMenu(controller, {
+    minWidth: 272,
+    maxWidth: 320,
+    align: 'left',
+  })
 
   if (!wide) {
     return <>{children}</>
@@ -165,14 +168,6 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
         : enabledCount > 0 ? tt('projects.device.remoteCount', { count: enabledCount }) : '')
     : selectedSyncing ? tt('projects.status.syncing') : ''
 
-  const pos = open ? computeMenuPosition(triggerRef.current, { minWidth: 272, maxWidth: 320, align: 'left' }) : null
-
-  const checkSlot = (active: boolean): ReactNode => (
-    <span className={css.menuCheck} aria-hidden="true">
-      {active && <IconCheckOutlineRegular size={14} />}
-    </span>
-  )
-
   return (
     <div className={css.actionWrap} data-dsh-plugin="ssh">
       {children}
@@ -185,11 +180,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
         aria-label={`${tt('projects.device.aria')} · ${label}`}
         title={`${tt('projects.device.aria')} · ${label}`}
         data-ssh-device-selector=""
-        onClick={() => {
-          const next = !open
-          setOpen(next)
-          if (next) void controller.loadDevices({ syncStale: false })
-        }}
+        onClick={toggle}
       >
         <span className={css.triggerIcon} aria-hidden="true"><ServerIcon /></span>
         {triggerDot !== null && <span className={triggerDot} aria-hidden="true" />}
@@ -214,7 +205,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               role="menuitemradio"
               aria-checked={snap.selectedDevice === 'all'}
               className={css.menuItem}
-              onClick={() => { controller.selectDevice('all'); setOpen(false) }}
+              onClick={() => { choose(() => { controller.selectDevice('all') }) }}
             >
               <span className={css.menuItemIcon} aria-hidden="true"><ServerIcon /></span>
               <span className={css.menuItemLabel}>{tt('projects.device.all')}</span>
@@ -230,7 +221,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               role="menuitemradio"
               aria-checked={snap.selectedDevice === 'local'}
               className={css.menuItem}
-              onClick={() => { controller.selectDevice('local'); setOpen(false) }}
+              onClick={() => { choose(() => { controller.selectDevice('local') }) }}
             >
               <span className={css.menuItemIcon} aria-hidden="true"><MonitorIcon /></span>
               <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
@@ -256,7 +247,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
                     aria-checked={active}
                     className={css.menuItem}
                     title={`${dev.alias} · ${dev.host}`}
-                    onClick={() => { controller.selectDevice(dev.alias); setOpen(false) }}
+                    onClick={() => { choose(() => { controller.selectDevice(dev.alias) }) }}
                   >
                     <span className={statusDotClass(dev, syncing)} aria-hidden="true" />
                     <span className={css.menuItemLabel}>{dev.alias}</span>
@@ -289,7 +280,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               type="button"
               role="menuitem"
               className={css.menuItem}
-              onClick={() => { void controller.syncDevices({ force: true }); setOpen(false) }}
+              onClick={() => { choose(() => { void controller.syncDevices({ force: true }) }) }}
             >
               <span className={css.menuItemIcon} aria-hidden="true"><IconRefreshOutlineRegular size={14} /></span>
               <span className={css.menuItemLabel}>{tt('projects.action.syncAll')}</span>
@@ -302,7 +293,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
                 type="button"
                 role="menuitem"
                 className={css.menuItem}
-                onClick={() => { setOpen(false); controller.openAddProjectDialog() }}
+                onClick={() => { close(); controller.openAddProjectDialog() }}
               >
                 <span className={css.menuItemIcon} aria-hidden="true"><IconPlusOutlineRegular size={14} /></span>
                 <span className={css.menuItemLabel}>{tt('projects.action.addProject')}</span>
@@ -314,7 +305,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               type="button"
               role="menuitem"
               className={css.menuItem}
-              onClick={() => { setOpen(false); controller.openSshHostsManager('projects') }}
+              onClick={() => { close(); controller.openSshHostsManager('projects') }}
             >
               <span className={css.menuItemIcon} aria-hidden="true"><IconSettingsOutlineRegular size={14} /></span>
               <span className={css.menuItemLabel}>{tt('projects.action.manageDevices')}</span>
@@ -331,30 +322,14 @@ export interface HeroDeviceOptionProps {
 }
 
 export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNode {
-  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
-  const [open, setOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    void controller.ensureLoaded()
-  }, [controller])
-
-  useDismissMenu(open, () => { setOpen(false) }, triggerRef, menuRef)
-
-  const pos = open ? computeMenuPosition(triggerRef.current, { minWidth: 280, maxWidth: 320, align: 'right' }) : null
+  const { snap, open, triggerRef, menuRef, pos, toggle, choose } = useDeviceMenu(controller, {
+    minWidth: 280,
+    maxWidth: 320,
+    align: 'right',
+  })
   const selectedLabel = snap.heroDevice === 'local'
     ? tt('projects.device.local')
     : snap.heroDevice
-  const pick = (device: string): void => {
-    controller.selectHeroDevice(device)
-    setOpen(false)
-  }
-  const checkSlot = (active: boolean): ReactNode => (
-    <span className={css.menuCheck} aria-hidden="true">
-      {active && <IconCheckOutlineRegular size={14} />}
-    </span>
-  )
 
   return (
     <span data-dsh-plugin="ssh">
@@ -366,11 +341,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
         aria-expanded={open}
         aria-label={`${tt('projects.hero.aria')} · ${selectedLabel}`}
         data-ssh-hero-device=""
-        onClick={() => {
-          const next = !open
-          setOpen(next)
-          if (next) void controller.loadDevices({ syncStale: false })
-        }}
+        onClick={toggle}
       >
         <ServerIcon />
         <span className={css.triggerLabel}>{selectedLabel}</span>
@@ -393,7 +364,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
               role="menuitemradio"
               aria-checked={snap.heroDevice === 'local'}
               className={css.menuItem}
-              onClick={() => { pick('local') }}
+              onClick={() => { choose(() => { controller.selectHeroDevice('local') }) }}
             >
               <span className={css.menuItemIcon} aria-hidden="true"><MonitorIcon /></span>
               <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
@@ -417,7 +388,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
                     aria-checked={active}
                     className={css.menuItem}
                     title={`${dev.alias} · ${dev.host}`}
-                    onClick={() => { pick(dev.alias) }}
+                    onClick={() => { choose(() => { controller.selectHeroDevice(dev.alias) }) }}
                   >
                     <span className={statusDotClass(dev, syncing)} aria-hidden="true" />
                     <span className={css.menuItemLabel}>{dev.alias}</span>

@@ -4,7 +4,7 @@
  * local model/permission/preset seats and rendering the remote project's branch.
  */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   IconAgentPresetOutlineRegular,
   IconBranchOutlineRegular,
@@ -20,8 +20,8 @@ import {
   DEFAULT_EFFORTS,
   formatEffortLabel,
   PERMISSION_PRESETS,
-  type RemotePermissionPreset,
 } from './composer-shared.tsx'
+import { ModelMenuList, PermissionMenuItems, usePopoverMenu } from './popover-shared.tsx'
 import css from './remote-projects.module.css'
 
 type LocaleKey = Parameters<typeof tt>[0]
@@ -44,29 +44,6 @@ export interface HeroRemoteControlProps {
   controller: RemoteProjectsController
 }
 
-function useDismissPopover(open: boolean, onClose: () => void, rootRef: RefObject<HTMLElement | null>): void {
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: MouseEvent): void => {
-      const target = event.target as Node | null
-      if (target !== null && rootRef.current?.contains(target) === true) return
-      onClose()
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onClose()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open, onClose, rootRef])
-}
-
 function useHeroRemoteDevice(controller: RemoteProjectsController) {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const device = snap.heroDevice === 'local'
@@ -87,9 +64,9 @@ function groupModels(models: readonly RemoteModelOption[]): Array<[string, { lab
 
 export function HeroRemoteModelControl({ controller }: HeroRemoteControlProps): ReactNode {
   const { snap, device } = useHeroRemoteDevice(controller)
-  const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLSpanElement | null>(null)
-  useDismissPopover(open, () => { setOpen(false) }, rootRef)
+  const { popover, toggle, select } = usePopoverMenu<'none' | 'open'>('none', rootRef)
+  const open = popover !== 'none'
 
   const selection: RemoteModelSelection | null = snap.heroModel ?? device?.defaultModel ?? null
   const models = useMemo<RemoteModelOption[]>(() => {
@@ -122,7 +99,7 @@ export function HeroRemoteModelControl({ controller }: HeroRemoteControlProps): 
         aria-haspopup="menu"
         aria-expanded={open}
         data-ssh-hero-model=""
-        onClick={() => { setOpen(value => !value) }}
+        onClick={() => { toggle('open') }}
       >
         <span className={css.composerModelName}>{modelLabel}</span>
         {effortLabel !== '' && <span className={css.composerModelEffort}>{effortLabel}</span>}
@@ -142,7 +119,7 @@ export function HeroRemoteModelControl({ controller }: HeroRemoteControlProps): 
             role="menuitemradio"
             aria-checked={snap.heroModel === null}
             className={snap.heroModel === null ? `${css.popoverRow} ${css.popoverRowActive}` : css.popoverRow}
-            onClick={() => { controller.selectHeroModel(null); setOpen(false) }}
+            onClick={() => { select(() => { controller.selectHeroModel(null) }) }}
           >
             <span className={css.popoverRowText}>
               <span className={css.popoverRowTitle}>{tt('projects.composer.modelDefault')}</span>
@@ -180,49 +157,24 @@ export function HeroRemoteModelControl({ controller }: HeroRemoteControlProps): 
           )}
           <div className={css.menuDivider} />
           <div className={css.menuSectionTitle}>{tt('projects.composer.modelSection')}</div>
-          {modelGroups.length === 0 ? (
-            <div className={css.menuEmpty}>{tt('projects.composer.noModels')}</div>
-          ) : (
-            <div className={css.modelScroll}>
-              {modelGroups.map(([providerId, group]) => (
-                <div key={providerId}>
-                  <div className={css.modelGroupTitle}>{group.label}</div>
-                  {group.items.map(option => {
-                    const selected = selection !== null && selection.model === option.id && selection.provider === option.provider
-                    return (
-                      <button
-                        key={`${option.provider}:${option.id}`}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        className={selected ? `${css.popoverRow} ${css.popoverRowActive}` : css.popoverRow}
-                        onClick={() => {
-                          const nextEffort = option.reasoningEfforts !== undefined && option.reasoningEfforts.length > 0
-                            ? (selection?.reasoningEffort !== undefined && option.reasoningEfforts.includes(selection.reasoningEffort)
-                                ? selection.reasoningEffort
-                                : option.reasoningEfforts[option.reasoningEfforts.length - 1])
-                            : selection?.reasoningEffort
-                          controller.selectHeroModel({
-                            provider: option.provider,
-                            model: option.id,
-                            ...(nextEffort !== undefined ? { reasoningEffort: nextEffort } : {}),
-                          })
-                          setOpen(false)
-                        }}
-                      >
-                        <span className={css.popoverRowText}>
-                          <span className={css.popoverRowTitle}>{option.name}</span>
-                        </span>
-                        <span className={css.popoverRowCheck} aria-hidden="true">
-                          {selected && <IconCheckOutlineRegular size={14} />}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
-          )}
+          <ModelMenuList
+            groups={modelGroups}
+            isSelected={option => selection !== null && selection.model === option.id && selection.provider === option.provider}
+            onSelect={(option) => {
+              const nextEffort = option.reasoningEfforts !== undefined && option.reasoningEfforts.length > 0
+                ? (selection?.reasoningEffort !== undefined && option.reasoningEfforts.includes(selection.reasoningEffort)
+                    ? selection.reasoningEffort
+                    : option.reasoningEfforts[option.reasoningEfforts.length - 1])
+                : selection?.reasoningEffort
+              select(() => {
+                controller.selectHeroModel({
+                  provider: option.provider,
+                  model: option.id,
+                  ...(nextEffort !== undefined ? { reasoningEffort: nextEffort } : {}),
+                })
+              })
+            }}
+          />
         </div>
       )}
     </span>
@@ -231,9 +183,9 @@ export function HeroRemoteModelControl({ controller }: HeroRemoteControlProps): 
 
 export function HeroRemotePermissionControl({ controller }: HeroRemoteControlProps): ReactNode {
   const { snap } = useHeroRemoteDevice(controller)
-  const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLSpanElement | null>(null)
-  useDismissPopover(open, () => { setOpen(false) }, rootRef)
+  const { popover, toggle, select } = usePopoverMenu<'none' | 'open'>('none', rootRef)
+  const open = popover !== 'none'
   const active = PERMISSION_PRESETS.find(preset => preset.value === snap.heroPermissionMode) ?? PERMISSION_PRESETS[0]!
 
   if (snap.heroDevice === 'local') return null
@@ -247,7 +199,7 @@ export function HeroRemotePermissionControl({ controller }: HeroRemoteControlPro
         aria-haspopup="menu"
         aria-expanded={open}
         data-ssh-hero-permission=""
-        onClick={() => { setOpen(value => !value) }}
+        onClick={() => { toggle('open') }}
       >
         <span className={css.composerPermIcon} aria-hidden="true">{active.triggerIcon()}</span>
         <span className={css.composerChipLabel}>{tt(active.labelKey)}</span>
@@ -258,31 +210,10 @@ export function HeroRemotePermissionControl({ controller }: HeroRemoteControlPro
       </button>
       {open && (
         <div role="menu" className={`${css.composerPopover} ${css.composerPopoverLeft}`} data-ssh-hero-permission-menu="">
-          {PERMISSION_PRESETS.map(preset => {
-            const selected = snap.heroPermissionMode === preset.value
-            return (
-              <button
-                key={preset.value}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                className={selected ? `${css.popoverRow} ${css.popoverRowActive}` : css.popoverRow}
-                onClick={() => {
-                  controller.selectHeroPermissionMode(preset.value as RemotePermissionPreset)
-                  setOpen(false)
-                }}
-              >
-                <span className={css.popoverRowIcon} aria-hidden="true">{preset.menuIcon()}</span>
-                <span className={css.popoverRowText}>
-                  <span className={css.popoverRowTitle}>{tt(preset.labelKey)}</span>
-                  <span className={css.popoverRowDesc}>{tt(preset.descKey)}</span>
-                </span>
-                <span className={css.popoverRowCheck} aria-hidden="true">
-                  {selected && <IconCheckOutlineRegular size={14} />}
-                </span>
-              </button>
-            )
-          })}
+          <PermissionMenuItems
+            selected={snap.heroPermissionMode}
+            onSelect={(preset) => { select(() => { controller.selectHeroPermissionMode(preset) }) }}
+          />
         </div>
       )}
     </span>

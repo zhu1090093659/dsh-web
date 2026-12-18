@@ -48,8 +48,14 @@ export function mountPluginListToolbar(options: PluginToolbarMountOptions): () =
       container.remove()
       return
     }
-    container.setAttribute('data-dsh-plugin-manager-seat', seat.hasAttribute('data-plugin-toolbar') ? 'official-toolbar' : 'legacy-heading')
-    if (container.parentElement !== seat) seat.append(container)
+    const officialToolbar = seat.hasAttribute('data-plugin-toolbar')
+    container.setAttribute('data-dsh-plugin-manager-seat', officialToolbar ? 'official-toolbar' : 'legacy-heading')
+    if (officialToolbar) {
+      // Batch update/restart controls sit before the official Refresh and Add plugin actions.
+      if (seat.firstElementChild !== container) seat.prepend(container)
+    } else if (container.parentElement !== seat) {
+      seat.append(container)
+    }
   }
   place()
 

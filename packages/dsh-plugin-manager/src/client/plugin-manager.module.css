@@ -186,20 +186,27 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  line-height: 18px;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 20px;
   color: var(--dsw-alias-label-primary);
 }
 
+/* Match the official sm outline buttons beside these controls (32px high, 8px radius, 12px toolbar rhythm). */
 .toolbarButton {
-  font: inherit;
-  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 9px;
   border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-sm, 6px);
-  padding: 3px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
   color: var(--dsw-alias-label-primary);
   background: none;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .toolbarButton:hover:enabled {
@@ -218,12 +225,15 @@
 }
 
 .toolbarSummary {
-  font: inherit;
-  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 4px;
   border: 0;
-  padding: 3px 2px;
   color: var(--dsw-alias-label-secondary);
   background: none;
+  font: inherit;
+  cursor: pointer;
 }
 
 .toolbarSummary:hover {

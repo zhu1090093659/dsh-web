@@ -43,26 +43,9 @@ export interface PluginInventory {
 
 export interface BundleFacts {
   readonly name?: string
-  readonly enabled?: boolean
-  readonly official?: boolean
-  readonly version?: string
-  readonly meta?: EntryMeta
-  readonly description?: string
-  readonly source?: string
   // Available-but-uninstalled bundles contribute no mounted rows; absent keeps older manager answers in play.
   readonly installed?: boolean
   readonly rows?: readonly { readonly entryId?: string }[]
-}
-
-export type InstalledBundleSource = 'official' | 'local' | 'third-party'
-
-/** A local path/link spec or @local scope wins; shipped and @deepseek-ai packages are official, the rest third-party. */
-export function installedBundleSource(bundle: Pick<BundleFacts, 'name' | 'source' | 'official'>): InstalledBundleSource {
-  const name = bundle.name ?? ''
-  const source = bundle.source ?? ''
-  if (/^@local\//i.test(name) || /^(?:file|link):/i.test(source) || /@(?:file|link):/i.test(source)) return 'local'
-  if (bundle.official === true || /^@deepseek-ai\//i.test(name)) return 'official'
-  return 'third-party'
 }
 
 export interface PluginFacts {
@@ -87,6 +70,22 @@ export interface BuiltinSelection {
   readonly owners: ReadonlyMap<string, string>
   // A failed bundle read lists every entry and marks the roster unconfirmed.
   readonly bundles: 'confirmed' | 'unconfirmed'
+}
+
+export type BuiltinCategory = 'all' | 'enabled' | 'disabled' | 'conversation' | 'models' | 'tools' | 'data' | 'interface' | 'runtime' | 'other'
+export type BuiltinTopic = Exclude<BuiltinCategory, 'all' | 'enabled' | 'disabled'>
+
+/** Browse-only grouping over official entry ids and module names; it never changes a Loader row or its order. */
+export function builtinCategoryOf(row: Pick<BuiltinRow, 'entryId' | 'moduleName'>): BuiltinTopic {
+  const key = `${row.entryId} ${row.moduleName}`.toLowerCase()
+  const has = (pattern: RegExp): boolean => pattern.test(key)
+  if (has(/tool[-_]|skill|mcp|computer[-_]?use|browser|terminal|shell|bash|search|web[-_]?(search|fetch)|plugin-manager-tools/)) return 'tools'
+  if (has(/session|conversation|message|context|memory|compact|chat|thread|transcript|history|prompt|goal|summary/)) return 'conversation'
+  if (has(/model|llm|provider|agent|reason|persona|deepseek-api|api[-_]|anthropic|openai|token|embedding|completion/)) return 'models'
+  if (has(/workspace|filesystem|file[-_]|fs[-_]|storage|store|database|sqlite|json|cache|persist|attachment|credential|backup|blob|media|archive|directory|data[-_]|types/)) return 'data'
+  if (has(/ui[-_]|client|theme|skin|settings|notification|locale|i18n|markdown|render|sidebar|panel|window|desktop|web[-_]?app|shortcut|input|editor/)) return 'interface'
+  if (has(/plugin|cordis|loader|hmr|registry|schedule|cron|task|job|queue|workflow|hook|timer|background|retry|preset|gateway|remote|auth|account|permission|approval|sandbox|usage|telemetry|log|config|boot|manifest|server/)) return 'runtime'
+  return 'other'
 }
 
 export function selectBuiltinEntries(

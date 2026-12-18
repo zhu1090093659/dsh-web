@@ -6,17 +6,15 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import {
   AgentPresets,
   BuiltinPlugins,
-  InstalledBundles,
   adaptiveBuiltinPageSize,
   type BuiltinPluginsProps,
 } from '../src/client/BuiltinPlugins.tsx'
 import { en } from '../src/client/locales.ts'
-import type { AgentPreset, DisplayText, LoaderEntry } from '../src/core/builtin.ts'
+import { builtinCategoryOf, type AgentPreset, type DisplayText, type LoaderEntry } from '../src/core/builtin.ts'
 import type { InventoryFace, ManagerFace, RemoteSnapshot } from '../src/client/native-faces.ts'
 
 afterEach(() => {
   cleanup()
-  localStorage.clear()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
 })
@@ -890,8 +888,6 @@ describe('agent preset compositions', () => {
 describe('adaptive built-in page capacity', () => {
   it('user gets whole extra rows of plugins on a roomy wide grid', () => {
     // Given a five-column grid whose cards and gaps measure 98px against a desktop viewport
-    // When the page capacity is computed for each viewport height
-    // Then the page grows in whole rows instead of staying at the 20-item baseline
     expect(adaptiveBuiltinPageSize(5, 88, 10, 1080)).toBe(40)
     expect(adaptiveBuiltinPageSize(5, 88, 10, 1440)).toBe(60)
     expect(adaptiveBuiltinPageSize(5, 88, 10, 800)).toBe(25)
@@ -899,116 +895,57 @@ describe('adaptive built-in page capacity', () => {
 
   it('user keeps the familiar 20-item page when the window is compact or short', () => {
     // Given narrow columns or a short viewport that cannot beat the baseline
-    // When the page capacity is computed, including a missing layout measurement
-    // Then the page falls back to the baseline instead of an empty or oversized page
     expect(adaptiveBuiltinPageSize(3, 88, 10, 800)).toBe(20)
     expect(adaptiveBuiltinPageSize(5, 88, 10, 600)).toBe(20)
+    // And a missing layout measurement falls back to the baseline instead of an empty page
     expect(adaptiveBuiltinPageSize(0, 0, 10, 1080)).toBe(20)
   })
 })
 
-describe('installed plugin category navigation', () => {
-  const installedBundles = [
-    { name: '@deepseek-ai/dsh-web-app', enabled: true, official: true, installed: true, version: '0.3.0-rc.4', description: 'Official shell and plugin page.' },
-    { name: '@acme/markdown-plus', enabled: false, installed: true, version: '1.2.0', source: '@acme/markdown-plus@https://registry.example/markdown-plus.tgz', description: 'Third-party markdown tools.' },
-    { name: '@local/my-local-plugin', enabled: true, installed: true, version: '0.1.0', source: 'file:/work/local-plugin', description: 'Locally linked plugin.' },
-    { name: '@acme/disabled-helper', enabled: false, installed: true, version: '2.0.0', source: 'git+https://example.test/helper.git', description: 'Disabled third-party helper.' },
-    { name: 'dsh-catalog-only', enabled: false, installed: false, description: 'Not installed.' },
+describe('built-in plugin category navigation', () => {
+  const rows: LoaderEntry[] = [
+    { entryId: 'tool-bash', moduleName: '@deepseek-ai/dsh-tool-bash', enabled: true, fiberPhase: 'active' },
+    { entryId: 'tool-search', moduleName: '@deepseek-ai/dsh-tool-search', enabled: false, fiberPhase: null },
+    { entryId: 'model-provider', moduleName: '@deepseek-ai/dsh-model-provider', enabled: true, fiberPhase: 'active' },
+    { entryId: 'session-context', moduleName: '@deepseek-ai/dsh-session-context', enabled: true, fiberPhase: 'active' },
+    { entryId: 'plugin-loader', moduleName: '@deepseek-ai/dsh-plugin-loader', enabled: false, fiberPhase: null },
   ]
 
-  async function renderInstalled(under: Deployment, openPackage?: (name: string) => void): Promise<void> {
-    render(<InstalledBundles remote={under.remote} resolveText={resolveText} t={t} {...openPackage === undefined ? {} : { openPackage }} />)
-    await waitFor(() => { expect(document.querySelector('[data-dsh-part="installed-group"]')?.getAttribute('data-installed-state')).toBe('ready') })
-  }
-
-  function cards(): HTMLElement[] {
-    return [...document.querySelectorAll<HTMLElement>('[data-dsh-part="installed-bundle"]')]
-  }
-
-  function nav(category: string): HTMLElement {
-    const found = document.querySelector<HTMLElement>(`button[data-installed-category="${category}"]`)
-    if (found === null) throw new Error(`no category ${category}`)
+  function nav(id: string): HTMLElement {
+    const found = document.querySelector<HTMLElement>(`button[data-builtin-category="${id}"]`)
+    if (found === null) throw new Error(`missing built-in category ${id}`)
     return found
   }
 
-  it('user browses installed plugins from grouping categories on the left with live counts', async () => {
-    // Given installed bundles from all three sources plus an uninstalled catalog entry
-    const opened: string[] = []
-    const under = deployment({ entries: [COMPUTER_USE], bundles: { ok: true, value: installedBundles } })
-    await renderInstalled(under, name => { opened.push(name) })
+  it('user classifies official built-in entries by their functional module family', () => {
+    expect(rows.map(row => builtinCategoryOf(row))).toEqual(['tools', 'tools', 'models', 'conversation', 'runtime'])
+  })
 
-    // Then all installed entries are shown with source and state counts, never the catalog-only entry
-    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toHaveLength(4)
-    expect(nav('all').textContent).toContain('4')
-    expect(nav('enabled').textContent).toContain('2')
+  it('user browses official built-ins by category and status while retaining the real switches', async () => {
+    // Given official embedded entries from tools, models, conversation, and runtime families
+    const under = deployment({ entries: rows, bundles: { ok: true, value: [] } })
+    await renderGroup(under)
+
+    // Then the left rail counts every entry, with All selected by default
+    expect(nav('all').getAttribute('aria-current')).toBe('true')
+    expect(nav('all').textContent).toContain('5')
+    expect(nav('enabled').textContent).toContain('3')
     expect(nav('disabled').textContent).toContain('2')
-    expect(nav('official').textContent).toContain('1')
-    expect(nav('third-party').textContent).toContain('2')
-    expect(nav('local').textContent).toContain('1')
+    expect(nav('tools').textContent).toContain('2')
+    expect(nav('models').textContent).toContain('1')
+    expect([...document.querySelectorAll('[data-dsh-part="builtin-row"]')]).toHaveLength(5)
 
-    // When the person chooses Local on the left, only its bundle remains on the right
-    fireEvent.click(nav('local'))
-    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toEqual(['@local/my-local-plugin'])
-    expect(nav('local').getAttribute('aria-current')).toBe('true')
-    expect(cards()[0]?.getAttribute('data-bundle-source')).toBe('local')
+    // When the person chooses Models, only that official capability family appears on the right
+    fireEvent.click(nav('models'))
+    expect([...document.querySelectorAll('[data-dsh-part="builtin-row"]')].map(node => node.getAttribute('data-entry-id'))).toEqual(['model-provider'])
+    expect(nav('models').getAttribute('aria-current')).toBe('true')
+    expect(document.querySelector('[data-dsh-part="builtin-group"]')?.getAttribute('data-builtin-category')).toBe('models')
 
-    // And Manage asks the official page to open that bundle without changing profile state
-    const manage = [...(cards()[0]?.querySelectorAll('button') ?? [])].find(button => button.textContent === 'Manage')
-    expect(manage?.textContent).toBe('Manage')
-    if (manage !== undefined) fireEvent.click(manage)
-    expect(opened).toEqual(['@local/my-local-plugin'])
-  })
-
-  it('user pins a plugin, finds it first and in Pinned, and keeps the choice after remount', async () => {
-    // Given installed bundles and a first mounted panel
-    const under = deployment({ entries: [COMPUTER_USE], bundles: { ok: true, value: installedBundles } })
-    await renderInstalled(under)
-    const target = cards().find(card => card.getAttribute('data-bundle-name') === '@acme/markdown-plus')
-    const pin = target?.querySelector<HTMLButtonElement>('button[aria-pressed]')
-    expect(pin?.getAttribute('aria-pressed')).toBe('false')
-    expect(pin?.textContent).toBe('Pin')
-    expect(pin?.getAttribute('aria-label')).toContain('Pin @acme/markdown-plus')
-
-    // When they pin that plugin
-    if (pin) fireEvent.click(pin)
-    await waitFor(() => {
-      expect(cards()[0]?.getAttribute('data-bundle-name')).toBe('@acme/markdown-plus')
-    })
-    expect(cards()[0]?.getAttribute('data-bundle-pinned')).toBe('yes')
-    expect(nav('pinned').textContent).toContain('1')
-
-    // Then Pinned lists only that bundle and the preference survives a fresh mount
-    cleanup()
-    await renderInstalled(under)
-    const restored = cards().find(card => card.getAttribute('data-bundle-name') === '@acme/markdown-plus')
-    expect(restored?.getAttribute('data-bundle-pinned')).toBe('yes')
-    fireEvent.click(nav('pinned'))
-    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toEqual(['@acme/markdown-plus'])
-    // A stored preference is browser-local and never rewrites the official bundle activation state
-    expect(under.calls).toEqual([])
-  })
-
-  it('user sorts enabled plugins first and searches names, packages, or descriptions', async () => {
-    // Given installed bundles on the All category
-    const under = deployment({ entries: [COMPUTER_USE], bundles: { ok: true, value: installedBundles } })
-    await renderInstalled(under)
-    const sort = document.querySelector<HTMLSelectElement>('select')
-    if (sort === null) throw new Error('sort select missing')
-
-    // When they ask for enabled first
-    fireEvent.change(sort, { target: { value: 'enabled-first' } })
-    await waitFor(() => {
-      expect(cards().slice(0, 2).every(card => card.getAttribute('data-bundle-enabled') === 'yes')).toBe(true)
-    })
-    expect(cards().slice(2).every(card => card.getAttribute('data-bundle-enabled') === 'no')).toBe(true)
-
-    // Then enabled-first sorting holds, and searching by a word from the description narrows the list
-    const search = document.querySelector<HTMLInputElement>('input[type="search"]')
-    if (search === null) throw new Error('search missing')
-    fireEvent.change(search, { target: { value: 'markdown tools' } })
-    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toEqual(['@acme/markdown-plus'])
-    fireEvent.change(search, { target: { value: 'nothing-matches-this' } })
-    expect(cards()).toHaveLength(0)
-    expect(document.querySelector('[role="status"]')?.textContent).toContain('No installed plugins match this search.')
+    // And Disabled narrows again without changing how the rendered switch talks to the official manager
+    fireEvent.click(nav('disabled'))
+    expect([...document.querySelectorAll('[data-dsh-part="builtin-row"]')].map(node => node.getAttribute('data-entry-id'))).toEqual(['tool-search', 'plugin-loader'])
+    const switchButton = row('plugin-loader').querySelector<HTMLButtonElement>('button[role="switch"]')
+    if (switchButton) fireEvent.click(switchButton)
+    await waitFor(() => { expect(under.calls).toEqual([{ entryId: 'plugin-loader', enabled: true }]) })
   })
 })

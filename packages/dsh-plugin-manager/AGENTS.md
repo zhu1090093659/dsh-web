@@ -35,7 +35,11 @@ packages/AGENTS.md 的全局/包级规则。
   `builtinGroup` 文案。`BuiltinPluginsTab` 用 `useSyncExternalStore` 订阅 `native-faces.ts`
   的远端快照，再把 `remote` 交给既有 `BuiltinPlugins`；标签页外观、切换与语言更新由官方页面负责，
   不要再添加 DOM 底部挂载。新版官方页原生展示的是策划过的内置项，本包内置插件标签页继续提供完整
-  Loader 清单（含归属行）与搜索分页，插件用响应式卡片网格。
+  Loader 清单（含归属行）与搜索分页，插件用响应式卡片网格。页容量由
+  `adaptiveBuiltinPageSize(columns, rowHeight, rowGap, viewportHeight)` 从实测网格计算：保留 20 项
+  底线，空间足够时按 `floor((viewportHeight - 222) / (rowHeight + rowGap)) * columns` 扩为整行，
+  不写视口断点；`ResizeObserver` 观察列宽/首行高度，`window.resize` 处理高度变化，`pageSize`
+  变化重置到第 1 页。
 - **Agent 预设独立成官方 `plugins.tab` 页签**：注册 id `agent-presets`（order 30），标签复用
   `presetGroup` 文案；`AgentPresetsTab` 同样订阅远端快照并渲染只读主从工作区：左侧按默认项优先
   列模式及启用比例，右侧随选择显示该模式的插件卡片、模块/行标识和状态（已开启、已关闭、条件启用

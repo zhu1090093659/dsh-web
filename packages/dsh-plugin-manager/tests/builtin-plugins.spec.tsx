@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import {
   AgentPresets,
   BuiltinPlugins,
+  adaptiveBuiltinPageSize,
   type BuiltinPluginsProps,
 } from '../src/client/BuiltinPlugins.tsx'
 import { en } from '../src/client/locales.ts'
@@ -881,5 +882,22 @@ describe('agent preset compositions', () => {
     const detail = document.querySelector('[data-dsh-part="preset-detail"]')
     expect(choice?.getAttribute('aria-current')).toBe('true')
     expect(detail?.querySelector('[role="alert"]')?.textContent).toContain('This preset composition cannot be read: no rows')
+  })
+})
+
+describe('adaptive built-in page capacity', () => {
+  it('user gets whole extra rows of plugins on a roomy wide grid', () => {
+    // Given a five-column grid whose cards and gaps measure 98px against a desktop viewport
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 1080)).toBe(40)
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 1440)).toBe(60)
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 800)).toBe(25)
+  })
+
+  it('user keeps the familiar 20-item page when the window is compact or short', () => {
+    // Given narrow columns or a short viewport that cannot beat the baseline
+    expect(adaptiveBuiltinPageSize(3, 88, 10, 800)).toBe(20)
+    expect(adaptiveBuiltinPageSize(5, 88, 10, 600)).toBe(20)
+    // And a missing layout measurement falls back to the baseline instead of an empty page
+    expect(adaptiveBuiltinPageSize(0, 0, 10, 1080)).toBe(20)
   })
 })

@@ -98,6 +98,18 @@ type Translate = BuiltinPluginsProps['t']
 const FALLBACK_CODE = 'operation-error'
 
 const BUILTIN_PAGE_SIZE = 20
+// Viewport space above the grid and below it (header, search, pagination, and safe bottom breathing room).
+const BUILTIN_PAGE_VIEWPORT_RESERVE = 222
+
+/** Fill complete grid rows on roomy displays without shrinking the ordinary 20-card page. */
+export function adaptiveBuiltinPageSize(columns: number, rowHeight: number, rowGap: number, viewportHeight: number): number {
+  if (!Number.isFinite(columns) || columns < 1 || !Number.isFinite(rowHeight) || rowHeight <= 0 || !Number.isFinite(viewportHeight) || viewportHeight <= 0) {
+    return BUILTIN_PAGE_SIZE
+  }
+  const gap = Number.isFinite(rowGap) && rowGap >= 0 ? rowGap : 10
+  const rows = Math.floor((viewportHeight - BUILTIN_PAGE_VIEWPORT_RESERVE) / (rowHeight + gap))
+  return Math.max(BUILTIN_PAGE_SIZE, columns * Math.max(0, rows))
+}
 
 function warnFailure(what: string, error: unknown): void {
   console.warn(`plugin-manager: ${what}`, error)
@@ -221,7 +233,9 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
   const [scope, setScope] = useState<'default' | 'all'>('default')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(BUILTIN_PAGE_SIZE)
   const listId = useId()
+  const listRef = useRef<HTMLUListElement>(null)
 
   const ready = state.kind === 'ready' ? state : undefined
   const rows = ready === undefined ? [] : scope === 'all' ? ready.allRows : ready.rows
@@ -236,10 +250,40 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
       row.entryId,
       row.ownedBy ?? '',
     ].some(text => text.toLowerCase().includes(normalizedQuery)))
-  const pageCount = Math.max(1, Math.ceil(filteredRows.length / BUILTIN_PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(filteredRows.length / pageSize))
   const currentPage = Math.min(page, pageCount)
-  const pageStart = (currentPage - 1) * BUILTIN_PAGE_SIZE
-  const visibleRows = filteredRows.slice(pageStart, pageStart + BUILTIN_PAGE_SIZE)
+  const pageStart = (currentPage - 1) * pageSize
+  const visibleRows = filteredRows.slice(pageStart, pageStart + pageSize)
+
+  // Measure the actual grid rather than guessing breakpoints, so folded rows and locale-driven height changes stay aligned.
+  useEffect(() => {
+    const list = listRef.current
+    if (list === null) return
+    const measure = () => {
+      const style = getComputedStyle(list)
+      const columns = style.gridTemplateColumns.split(' ').filter(token => token !== '' && token !== 'none').length
+      const firstRow = list.firstElementChild
+      if (firstRow === null) return
+      const next = adaptiveBuiltinPageSize(
+        columns,
+        firstRow.getBoundingClientRect().height,
+        Number.parseFloat(style.rowGap),
+        window.innerHeight,
+      )
+      setPageSize(previous => previous === next ? previous : next)
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(list)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [rows.length, state.kind])
+
+  // A denser page must not strand the reader on a later page number after a resize.
+  useEffect(() => { setPage(1) }, [pageSize])
 
   // Count label collisions before paging so neither half of a duplicate pair is hidden.
   const labels = new Map<string, string>()
@@ -370,7 +414,7 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
       )}
 
       {rows.length > 0 && (
-        <ul className={css.builtinList} id={listId}>
+        <ul className={css.builtinList} id={listId} ref={listRef}>
           {visibleRows.map(row => {
             const title = rowTitle(row, resolveText)
             const reason = writeReason(row.write, t)
@@ -412,7 +456,7 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
           })}
         </ul>
       )}
-      {filteredRows.length > BUILTIN_PAGE_SIZE && (
+      {filteredRows.length > pageSize && (
         <div className={css.builtinPagination} data-dsh-part="pagination">
           <button
             type="button"

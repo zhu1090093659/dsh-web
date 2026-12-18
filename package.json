@@ -48,7 +48,8 @@
     "market:check": "node scripts/market-build --check",
     "market:fetch": "node scripts/market-fetch-inputs.mjs",
     "market:verify": "node scripts/market-verify-assets.mjs",
-    "deploy:market": "node scripts/deploy-market"
+    "deploy:market": "node scripts/deploy-market",
+    "bench:task-board": "node benchmarks/task-board/run.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.2.1",

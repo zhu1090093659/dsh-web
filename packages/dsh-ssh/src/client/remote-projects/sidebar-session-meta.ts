@@ -7,6 +7,15 @@
 import type { SessionMetaCache } from './session-meta.ts'
 import css from './remote-projects.module.css'
 
+export interface LocalDeviceNamePreference {
+  get(): boolean
+  subscribe(listener: () => void): () => void
+}
+
+export interface LocalSessionMetaOptions {
+  showLocalDeviceName?: LocalDeviceNamePreference
+}
+
 interface SessionSummaryLike {
   cwd?: string
   projectionValues?: Readonly<Record<string, unknown>>
@@ -106,7 +115,8 @@ function updateRow(row: HTMLElement, branch: string | null, device: string | und
     line.className = `${css.sessionMetaLine} ${css.sessionMetaLocal}`
     line.setAttribute(LINE_ATTR, '')
     line.setAttribute('aria-hidden', 'true')
-    row.appendChild(line)
+    if (title !== null) title.after(line)
+    else row.appendChild(line)
   }
   const signature = `${branch ?? ''}\0${device ?? ''}`
   if (line.dataset.metaSignature === signature) return
@@ -121,7 +131,11 @@ function updateRow(row: HTMLElement, branch: string | null, device: string | und
   line.replaceChildren(...children)
 }
 
-export function mountLocalSessionMeta(ctx: unknown, cache: SessionMetaCache): () => void {
+export function mountLocalSessionMeta(
+  ctx: unknown,
+  cache: SessionMetaCache,
+  options: LocalSessionMetaOptions = {},
+): () => void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
   let disposed = false
   let scheduled = false
@@ -158,6 +172,7 @@ export function mountLocalSessionMeta(ctx: unknown, cache: SessionMetaCache): ()
       if (typeof cwd === 'string' && /^(?:\/|[A-Za-z]:[\\/])/.test(cwd)) cwds.add(cwd)
     }
     if (cwds.size > 0) cache.request(undefined, [...cwds])
+    const showLocalDeviceName = options.showLocalDeviceName?.get() === true
 
     for (const element of Array.from(document.querySelectorAll(ROW_SELECTOR))) {
       if (!isSessionRow(element)) continue
@@ -172,7 +187,7 @@ export function mountLocalSessionMeta(ctx: unknown, cache: SessionMetaCache): ()
       }
       const entry = cache.get(undefined, cwd)
       const branch = forgeBranch(summary.projectionValues) ?? entry?.branch ?? null
-      updateRow(element, branch, entry?.device)
+      updateRow(element, branch, showLocalDeviceName ? entry?.device : undefined)
     }
   }
 
@@ -186,6 +201,7 @@ export function mountLocalSessionMeta(ctx: unknown, cache: SessionMetaCache): ()
   const onResize = (): void => { schedule() }
   window.addEventListener('resize', onResize)
   const unsubscribeMeta = cache.subscribe(schedule)
+  const unsubscribeDeviceName = options.showLocalDeviceName?.subscribe(schedule) ?? (() => {})
 
   schedule()
 
@@ -194,6 +210,7 @@ export function mountLocalSessionMeta(ctx: unknown, cache: SessionMetaCache): ()
     observer.disconnect()
     window.removeEventListener('resize', onResize)
     unsubscribeMeta()
+    unsubscribeDeviceName()
     unsubscribeSessions?.()
     if (retryTimer !== null) clearTimeout(retryTimer)
     for (const line of Array.from(document.querySelectorAll(`[${LINE_ATTR}]`))) line.remove()

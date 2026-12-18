@@ -157,7 +157,7 @@ describe('SessionMetaCache', () => {
 })
 
 describe('local sidebar session metadata', () => {
-  it('operator scanning the local sidebar sees branch and device under each session title', async () => {
+  it('operator scanning the local sidebar sees the branch with the hostname hidden by default and can reveal it live', async () => {
     // Given an official sidebar session row and a local sessions list
     vi.useFakeTimers()
     const scrollport = document.createElement('div')
@@ -182,27 +182,51 @@ describe('local sidebar session metadata', () => {
         subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
       },
     }
+    let showDevice = false
+    const preferenceListeners = new Set<() => void>()
+    const showLocalDeviceName = {
+      get: () => showDevice,
+      subscribe: (listener: () => void) => {
+        preferenceListeners.add(listener)
+        return () => { preferenceListeners.delete(listener) }
+      },
+    }
     const sessionMeta = vi.fn(async () => ({ device: 'local1', branches: { '/repo': 'dev' } }))
     const cache = new SessionMetaCache({ sessionMeta })
     disposers.push(() => { cache.dispose() })
-    const unmount = mountLocalSessionMeta({ sessions }, cache)
+    const unmount = mountLocalSessionMeta({ sessions }, cache, { showLocalDeviceName })
     disposers.push(unmount)
 
-    // When the metadata request resolves and the forge worktree branch changes
+    // When the metadata request resolves while the setting is off
     await vi.advanceTimersByTimeAsync(60)
     expect(row.getAttribute('data-dsh-ssh-session-meta-row')).toBe('1')
     const line = row.querySelector('[data-dsh-ssh-session-meta-line]')
     expect(line?.getAttribute('aria-hidden')).toBe('true')
+    expect(line?.previousElementSibling).toBe(title)
     expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
-    expect(line?.querySelector('[data-ssh-session-device]')?.textContent).toBe('local1')
+    expect(line?.querySelector('[data-ssh-session-device]')).toBeNull()
 
+    // When the forge worktree branch changes and the operator enables the local device name live
     snapshot = { ids: ['s1'], byId: { s1: { cwd: '/repo', projectionValues: { forgeWorktree: { branch: 'feature/x' } } } } }
     for (const listener of listeners) listener()
     await vi.advanceTimersByTimeAsync(60)
     expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('feature/x')
+    showDevice = true
+    for (const listener of preferenceListeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('feature/x')
+    expect(line?.querySelector('[data-ssh-session-device]')?.textContent).toBe('local1')
 
-    // Then unmounting restores the untouched row
+    // When the operator turns the device name off again, only the branch remains
+    showDevice = false
+    for (const listener of preferenceListeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('feature/x')
+    expect(line?.querySelector('[data-ssh-session-device]')).toBeNull()
+
+    // Then unmounting restores the untouched row and releases the preference listener
     unmount()
+    expect(preferenceListeners.size).toBe(0)
     expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
   })

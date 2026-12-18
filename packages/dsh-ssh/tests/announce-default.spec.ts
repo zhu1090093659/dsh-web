@@ -23,6 +23,7 @@ describe('announcement default (issue #839)', () => {
     expect(value.enabled.get()).toBe(true)
     expect(value.terminalFontFamily.get()).toBe('')
     expect(value.connectTimeoutMs.get()).toBe(30_000)
+    expect(value.showLocalDeviceName.get()).toBe(false)
   })
 
   it('operator keeps an explicit true override', () => {

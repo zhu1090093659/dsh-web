@@ -25,6 +25,7 @@ import { registerSshPanel } from './native-panel.tsx'
 import { registerSshSessionActivity } from './session-activity.tsx'
 import { RemoteProjectsController, SSH_REMOTE_SESSION_PANEL_ID } from './remote-projects/controller.ts'
 import { registerRemoteProjectsSurfaces } from './remote-projects/register.tsx'
+import type { LocalDeviceNamePreference } from './remote-projects/sidebar-session-meta.ts'
 import { PanelController, SSH_PANEL_ID } from './panel/controller.ts'
 import type { TerminalFontSource } from './panel/helpers.ts'
 import { setRuntimeTranslate } from './panel/helpers.ts'
@@ -41,6 +42,8 @@ const SETTINGS_NS = 'dsh-ssh'
 interface SshClientSettings {
   /** Empty or undefined defers to the terminal CSS font chain. */
   terminalFontFamily?: string
+  /** Local session rows show the computer name only when explicitly enabled. */
+  showLocalDeviceName?: boolean
 }
 
 /** Identifies this plugin's field on the shared settings surface. */
@@ -120,12 +123,19 @@ export function apply(ctx: ClientContext): void {
     },
     subscribe: (listener) => settings.subscribe(listener),
   }
+  const showLocalDeviceName: LocalDeviceNamePreference = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status === 'ready' && snapshot.value?.showLocalDeviceName === true
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
   ctx.effect(() => () => { settings.dispose() }, 'dsh-ssh: settings binding')
   const disposers: Array<() => void> = []
   try {
     disposers.push(registerSshPanel(ctx, controller, api, terminalFont, remoteProjects))
     disposers.push(registerSshSessionActivity(ctx, controller))
-    disposers.push(registerRemoteProjectsSurfaces(ctx, remoteProjects, api))
+    disposers.push(registerRemoteProjectsSurfaces(ctx, remoteProjects, api, { showLocalDeviceName }))
     // Reconcile shell panel selection so the controller follows another panel row.
     const layoutFace = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined
     if (layoutFace?.panelInfo !== undefined) {

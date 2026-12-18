@@ -84,7 +84,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-ssh
 
 ## 配置
 
-设置面板（插件配置）可开关 `announceToAgent`（是否向 Agent 宣告插件；默认关闭，保持系统提示词干净）与 `enabled`（总开关），设置 `terminalFontFamily`（Web 终端字体，留空则按 CSS 链解析：`--dsh-ssh-terminal-font` → 官方 `--ds-font-family-code` token → 内置 monospace 栈），并设置 `connectTimeoutMs`（TCP 连接、SSH 密钥交换与用户认证三个阶段共用的上限，默认 30000 毫秒，允许 1000-600000）。认证较慢的主机（例如 PAM 或 LDAP 位于较远的目录服务后面）应调大 `connectTimeoutMs`：`ssh_exec`、Web 终端、SFTP 传输、隧道与集群执行等所有连接入口都读取该值，而 `ssh_exec` / `ssh_cluster` 的 `timeoutMs` 只约束连接就绪后的远程命令。终端字体写死在 xterm 构造参数里，CSS 无法直接覆盖；要渲染 powerline / Nerd Font 图标，请在此填入对应 Nerd Font 栈（如 `"SauceCodePro Nerd Font", monospace`），修改对已打开的终端即时生效，无需重连；新的 `connectTimeoutMs` 对之后建立的连接生效，池化连接在重连前不受影响。
+设置面板（插件配置）可开关 `announceToAgent`（是否向 Agent 宣告插件；默认关闭，保持系统提示词干净）与 `enabled`（总开关），设置 `terminalFontFamily`（Web 终端字体，留空则按 CSS 链解析：`--dsh-ssh-terminal-font` → 官方 `--ds-font-family-code` token → 内置 monospace 栈），设置 `showLocalDeviceName`（是否在本机会话行额外显示设备名，默认关闭；切换对已渲染的本地会话行即时生效，无需重载），并设置 `connectTimeoutMs`（TCP 连接、SSH 密钥交换与用户认证三个阶段共用的上限，默认 30000 毫秒，允许 1000-600000）。认证较慢的主机（例如 PAM 或 LDAP 位于较远的目录服务后面）应调大 `connectTimeoutMs`：`ssh_exec`、Web 终端、SFTP 传输、隧道与集群执行等所有连接入口都读取该值，而 `ssh_exec` / `ssh_cluster` 的 `timeoutMs` 只约束连接就绪后的远程命令。终端字体写死在 xterm 构造参数里，CSS 无法直接覆盖；要渲染 powerline / Nerd Font 图标，请在此填入对应 Nerd Font 栈（如 `"SauceCodePro Nerd Font", monospace`），修改对已打开的终端即时生效，无需重连；新的 `connectTimeoutMs` 对之后建立的连接生效，池化连接在重连前不受影响。
 
 ## 数据
 
@@ -105,8 +105,8 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 
 - **设备选择下拉入口**：经官方 `sidebar.session.action` 槽位在左侧栏新建会话行注入设备切换下拉菜单（支持「全部设备 / 本机 / 指定 SSH 设备」筛选与按设备固定聚合），并在新建会话 Hero（`conversation.hero.options`）注入仅选择设备的下拉入口。所选设备驱动 Hero 的工作区选择器列出该设备的远程项目（支持搜索与添加远程项目）而不是本机工作区；选中项目后停留在首页并记录待选远程工作区，Hero 输入框的 Enter 或发送按钮会清理本地草稿并在该项目的远程草稿会话中发送消息，设备下拉菜单本身不列项目。
 - **统一工作区列表**：读取远端 `workspace.json` 与 `session_projcache`，把远程项目直接排进左侧栏「工作区」列表（与本地工作区共用同一套工作区行、会话行、展开与选中样式，不设单独分区），并跟随官方的分组方式（按工作区 / 按工作区树 / 单列表）、排序方式（手动排序 / 最近更新）与归档筛选（隐藏已归档 / 全部对话 / 仅显示已归档）；在单列表视图使用最近更新排序时，本机与各可见设备的会话按更新时间全局混排；子智能体与 side 会话不作为侧边栏行出现，列表在页面可见期间自动刷新并在远端分配新会话 id 后立即同步；同时支持通过 SFTP 手动添加远程项目目录。
-- **会话行元数据**：本机与远程会话行在标题下方显示当前 Git 分支与设备名；分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名（本机匹配指向本机的配置别名，否则用主机名），经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
- - **本机风格会话视图**：远程会话对齐本地对话界面：顶部标题/设备标签与会话面板（环境、变更文件、用量、活动），按轮组织的可折叠过程组（已完成/失败/时长与活动摘要），每轮页脚提供复制、用量明细与时间，上下文注入行、重试/指令/回合失败提示，并在实时回合中去重乐观回显；同时保留远端图片、实时流式输出与可续聊输入框。
+- **会话行元数据**：会话行显示当前 Git 分支；远程行同时显示 SSH 主机别名，本机行默认只显示分支，开启 `showLocalDeviceName` 后也显示匹配的本机别名或主机名。原生主题下元数据位于标题下方的独立紧凑行；Claude Style 下作为标题后的单行省略项，不改变会话行高度。分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名，经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
+- **本机风格会话视图**：远程会话对齐本地对话界面：顶部标题/设备标签与会话面板（环境、变更文件、用量、活动），按轮组织的可折叠过程组（已完成/失败/时长与活动摘要），每轮页脚提供复制、用量明细与时间，上下文注入行、重试/指令/回合失败提示，并在实时回合中去重乐观回显；同时保留远端图片、实时流式输出与可续聊输入框。
 - **远程右侧边栏**：原生风格引导页（文件、侧边对话、Git、线索收集、任务管理、更多）由远程项目数据驱动：目录树浏览与远程文件预览/保存、在所属远端宿主 fork 的侧边对话、只读 Git 状态/差异、上下文注入与引用文件线索、会话待办计划。
 - **高稳定、高效率会话内容回传**：优先在远端投影过滤并 gzip 压缩传输，支持尾部窗口分页（`beforeSeq`）、基于 `fileVersion` 与 `afterSeq` 的增量拉取、本地有界 LRU 缓存、单飞去重（single-flight）、多设备有界并发同步与按主机指数退避熔断；远端不支持 zstd 时自动回退为压缩字节流由本机 Host 解压投影。
 - **常驻远端 worker**：每台主机复用一条 SSH exec 通道运行小型常驻 Node worker（脚本上传到私有临时文件并在退出时自删），缓存会话头、项目缓存 JSON 与同版本会话投影，并用递归 `fs.watch` 变更代次加 30 秒 TTL 短路无变化的项目探测；worker 启动或请求失败时回退到一次性 stdin 脚本路径，删除或修改主机会话配置以及插件卸载时会关闭 worker 通道。

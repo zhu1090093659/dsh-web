@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { gzipSync, zstdCompressSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import {
@@ -11,9 +12,13 @@ import {
   sliceSessionPage,
 } from '../src/remote-projects/session-parser.ts'
 import {
+  buildProjectSkillsStdin,
+  buildRemoteImageTurnCommand,
+  buildRemoteImageTurnStdin,
   buildRemoteTurnCommand,
   decodeFramedEnvelope,
   ENVELOPE_PREFIX,
+  REMOTE_IMAGE_PLUGIN_SOURCE,
   REMOTE_PATH_SETUP,
   validatePermissionMode,
   validateRemotePath,
@@ -291,7 +296,7 @@ describe('remote session parser and wire framing', () => {
 
       // Then cwd, DSH_HOME, and dshBin all expand $HOME safely without breaking spaces
       expect(output).toBe(
-        `PWD=${projDir}|DSH_HOME=${join(fakeHome, '.dsh-custom')}|ARGS=headless --json --session-id sess-tilde-1 -`,
+        `PWD=${projDir}|DSH_HOME=${join(fakeHome, '.dsh-custom')}|ARGS=--profile headless --json --session-id sess-tilde-1 -`,
       )
     } finally {
       rmSync(fakeHome, { recursive: true, force: true })
@@ -471,7 +476,7 @@ describe('remote session parser and wire framing', () => {
         time: 1797000002000,
         data: {
           content: [
-            { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=' } },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=' } },
             { type: 'image_url', image_url: { url: 'javascript:alert(1)' } },
             { type: 'text', text: 'check this' },
           ],
@@ -539,5 +544,243 @@ describe('remote session parser and wire framing', () => {
     expect(parsed.items[1]?.text).toContain('check this')
     expect(parsed.items[2]?.toolCalls?.[0]?.images?.[0]?.attachmentId).toBe('sha256:850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf')
     expect(parsed.items[2]?.updatedSeq).toBe(4)
+  })
+
+  it('operator sending remote prompt images gets a headless launcher with model and plugin patches, manifest data, and temp cleanup', () => {
+    // Given a fake HOME with a project directory and a mock dsh binary that reports its argv, patches, env, and stdin
+    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-image-turn-test-'))
+    try {
+      const projDir = join(fakeHome, 'proj')
+      const binDir = join(fakeHome, 'bin')
+      mkdirSync(projDir, { recursive: true })
+      mkdirSync(binDir, { recursive: true })
+      const fakeDsh = join(binDir, 'dsh')
+      writeFileSync(
+        fakeDsh,
+        [
+          `#!${process.execPath}`,
+          "const fs = require('node:fs');",
+          "const argv = process.argv.slice(2);",
+          'const patches = [];',
+          "for (let i = 0; i < argv.length; i += 1) { if (argv[i] === '--patch') { const p = argv[i + 1]; patches.push({ path: p, content: fs.readFileSync(p, 'utf8') }); } }",
+          "const manifest = JSON.parse(fs.readFileSync(process.env.DSH_SSH_REMOTE_IMAGES, 'utf8'));",
+          "const pluginPatch = patches.map(p => p.content).find(content => content.includes('dsh-ssh-remote-images'));",
+          "const pluginPath = JSON.parse(pluginPatch.split('name: ')[1].trim());",
+          "const pluginSource = fs.readFileSync(pluginPath, 'utf8');",
+          "const stdin = fs.readFileSync(0, 'utf8');",
+          'process.stdout.write(JSON.stringify({ argv, cwd: process.cwd(), dshHome: process.env.DSH_HOME, manifestPath: process.env.DSH_SSH_REMOTE_IMAGES, manifest, stdin, patches, pluginSource }));',
+        ].join('\n') + '\n',
+        'utf8',
+      )
+      chmodSync(fakeDsh, 0o755)
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+
+      // When executing the remote image turn launcher with an image-only prompt and model override
+      const cmd = buildRemoteImageTurnCommand()
+      const stdin = buildRemoteImageTurnStdin(
+        {
+          cwd: projDir,
+          dshHome: join(fakeHome, '.dsh'),
+          dshBin: fakeDsh,
+          sessionId: 'sess-img-1',
+          permissionMode: 'workspace-write',
+          provider: 'anthropic',
+          model: 'claude-4',
+          reasoningEffort: 'high',
+        },
+        '',
+        [{ mediaType: 'image/png', data: png, name: 'shot.png' }],
+      )
+      const output = execFileSync('/bin/sh', ['-c', cmd], {
+        env: { ...process.env, HOME: fakeHome },
+        input: stdin,
+        encoding: 'utf8',
+      })
+      const result = JSON.parse(output) as {
+        argv: string[]
+        cwd: string
+        dshHome: string
+        manifestPath: string
+        manifest: { promptEmpty: boolean; images: Array<{ type: string; mediaType: string; data: string; name?: string }> }
+        stdin: string
+        patches: Array<{ path: string; content: string }>
+        pluginSource: string
+      }
+
+      // Then dsh receives the headless profile before patches, prompt sentinel, manifest, model override, and the plugin loads after cleanup
+      expect(result.argv.slice(0, 2)).toEqual(['--profile', 'headless'])
+      expect(result.argv).toContain('--session-id')
+      expect(result.argv).toContain('--permission-mode')
+      expect(result.cwd).toBe(projDir)
+      expect(result.dshHome).toBe(join(fakeHome, '.dsh'))
+      expect(result.stdin).toBe('\u200b\n')
+      expect(result.manifest).toEqual({
+        promptEmpty: true,
+        images: [{ type: 'image', mediaType: 'image/png', data: png.toString('base64'), name: 'shot.png' }],
+      })
+      expect(result.patches.some(patch => patch.content.includes('id: agent-default-model'))).toBe(true)
+      expect(result.patches.some(patch => patch.content.includes('provider: "anthropic"'))).toBe(true)
+      expect(result.patches.some(patch => patch.content.includes('reasoningEffort: "high"'))).toBe(true)
+      expect(result.pluginSource).toContain("ctx.on('agent/pre-step'")
+      expect(result.pluginSource).toContain('admitPromptContent')
+      expect(existsSync(result.manifestPath)).toBe(false)
+      expect(() => buildRemoteImageTurnStdin({ cwd: projDir }, 'hi', [])).toThrow(/must not be empty/i)
+      expect(() => buildRemoteImageTurnStdin(
+        { cwd: projDir },
+        'hi',
+        [{ mediaType: 'image/svg+xml' as never, data: png }],
+      )).toThrow(/unsupported prompt image media type/i)
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true })
+    }
+  })
+
+  it('operator pasting images into a remote turn admits blocks onto the user message and removes the empty-prompt sentinel', async () => {
+    // Given the remote image plugin loaded from a temp file and a manifest with one image for an empty prompt
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-image-plugin-test-'))
+    const previous = process.env.DSH_SSH_REMOTE_IMAGES
+    try {
+      const pluginPath = join(dir, 'plugin.mjs')
+      writeFileSync(pluginPath, REMOTE_IMAGE_PLUGIN_SOURCE, 'utf8')
+      const manifestPath = join(dir, 'images.json')
+      writeFileSync(manifestPath, JSON.stringify({
+        promptEmpty: true,
+        images: [{ type: 'image', mediaType: 'image/png', data: 'abc', name: 'shot.png' }],
+      }), 'utf8')
+      process.env.DSH_SSH_REMOTE_IMAGES = manifestPath
+      const mod = await import(`${pathToFileURL(pluginPath).href}?t=${Date.now()}`) as {
+        name: string
+        apply(ctx: {
+          on(event: string, handler: (payload: {
+            step: number
+            messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
+          }, next: () => Promise<{
+            kind: string
+            messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
+          }>) => Promise<unknown>): void
+          attachments: { admitPromptContent(images: unknown[]): Promise<unknown[]> }
+        }): void
+      }
+      let handler: ((payload: {
+        step: number
+        messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
+      }, next: () => Promise<{
+        kind: string
+        messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
+      }>) => Promise<{ kind: string; messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }> }>) | undefined
+      mod.apply({
+        on: (event, fn) => {
+          expect(event).toBe('agent/pre-step')
+          handler = fn as never
+        },
+        attachments: {
+          admitPromptContent: async images => images.map(image => ({
+            type: 'image',
+            attachment: {
+              attachmentId: 'sha256:abc',
+              mediaType: (image as { mediaType: string }).mediaType,
+              bytes: 1,
+              width: 1,
+              height: 1,
+              name: (image as { name?: string }).name,
+            },
+          })),
+        },
+      })
+      expect(mod.name).toBe('dsh-ssh-remote-images')
+      const user = { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '\u200b' }] }
+      const context = { id: 'c1', role: 'user', source: { kind: 'context' }, content: [{ type: 'text', text: 'ctx' }] }
+
+      // When the plugin runs its pre-step once and then a later step
+      const decision = await handler!(
+        { step: 1, messages: [user] },
+        async () => ({ kind: 'enter', messages: [user, context] }),
+      )
+      const again = await handler!(
+        { step: 2, messages: [] },
+        async () => ({ kind: 'enter', messages: [user] }),
+      )
+
+      // Then the user message carries the admitted image block, the context stays untouched, and later steps are idempotent
+      expect(decision.messages[0]?.content).toEqual([
+        { type: 'image', attachment: { attachmentId: 'sha256:abc', mediaType: 'image/png', bytes: 1, width: 1, height: 1, name: 'shot.png' } },
+      ])
+      expect(decision.messages[1]).toEqual(context)
+      expect(again.messages[0]).toEqual(user)
+    } finally {
+      if (previous === undefined) delete process.env.DSH_SSH_REMOTE_IMAGES
+      else process.env.DSH_SSH_REMOTE_IMAGES = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('operator listing remote project skills merges project and user roots with precedence and frontmatter invocation flags', () => {
+    // Given project and user skill roots with duplicate names, block/quoted descriptions, and a skipped system directory
+    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-skills-test-'))
+    try {
+      const projectRoot = join(fakeHome, 'repo')
+      mkdirSync(join(projectRoot, '.git'), { recursive: true })
+      mkdirSync(join(projectRoot, '.agents', 'skills', 'proj-only'), { recursive: true })
+      mkdirSync(join(projectRoot, '.dsh', 'skills', 'alpha'), { recursive: true })
+      mkdirSync(join(fakeHome, '.agents', 'skills', 'alpha'), { recursive: true })
+      mkdirSync(join(fakeHome, '.dsh', 'skills', '.system', 'hidden'), { recursive: true })
+      writeFileSync(join(projectRoot, '.agents', 'skills', 'proj-only', 'SKILL.md'), [
+        '---',
+        'name: proj-only',
+        'description: >-',
+        '  Line one',
+        '  line two',
+        'disable-model-invocation: true',
+        '---',
+        '# body',
+      ].join('\n'), 'utf8')
+      writeFileSync(join(projectRoot, '.dsh', 'skills', 'alpha', 'SKILL.md'), [
+        '---',
+        'name: alpha',
+        'description: project alpha',
+        '---',
+      ].join('\n'), 'utf8')
+      writeFileSync(join(fakeHome, '.agents', 'skills', 'alpha', 'SKILL.md'), [
+        '---',
+        'name: alpha',
+        'description: user alpha',
+        '---',
+      ].join('\n'), 'utf8')
+      writeFileSync(join(fakeHome, '.dsh', 'skills', 'user-only.md'), [
+        '---',
+        'name: user-only',
+        'description: "Quoted: skill"',
+        'user-invocable: false',
+        '---',
+      ].join('\n'), 'utf8')
+      writeFileSync(join(fakeHome, '.dsh', 'skills', '.system', 'hidden', 'SKILL.md'), [
+        '---',
+        'name: hidden',
+        'description: hidden',
+        '---',
+      ].join('\n'), 'utf8')
+
+      // When the remote skill probe runs from a subdirectory of the git project
+      const stdin = buildProjectSkillsStdin({ cwd: join(projectRoot, 'nested', 'dir'), dshHome: join(fakeHome, '.dsh') })
+      const output = execFileSync(process.execPath, ['-'], {
+        input: stdin,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: fakeHome, DSH_AGENTS_HOME: join(fakeHome, '.agents') },
+      })
+      const decoded = decodeFramedEnvelope<{
+        ok: boolean
+        skills: Array<{ name: string; description: string; userInvocable: boolean; modelInvocable: boolean }>
+      }>(Buffer.from(output, 'utf8'))
+
+      // Then project roots win duplicates, block/quoted descriptions parse, and invocation flags and system skip apply
+      expect(decoded.payload.ok).toBe(true)
+      expect(decoded.payload.skills).toEqual([
+        { name: 'alpha', description: 'project alpha', userInvocable: true, modelInvocable: true },
+        { name: 'proj-only', description: 'Line one line two', userInvocable: true, modelInvocable: false },
+        { name: 'user-only', description: 'Quoted: skill', userInvocable: false, modelInvocable: true },
+      ])
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true })
+    }
   })
 })

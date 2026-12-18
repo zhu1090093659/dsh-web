@@ -4,6 +4,7 @@
  */
 
 import {
+  type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -16,6 +17,7 @@ import {
 import {
   IconCheckOutlineRegular,
   IconChevronDownOutlineRegular,
+  IconCloseOutlineRegular,
   IconDatabaseOutlineRegular,
   IconFolderOpenOutlineRegular,
   IconGaugeOutlineRegular,
@@ -31,11 +33,16 @@ import {
   PermissionIconWorkspaceWriteRegular,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type {
-  RemoteDeviceSnapshot,
-  RemoteModelOption,
-  RemoteProjectFileMatch,
-  RemoteSessionStats,
+import {
+  REMOTE_PROMPT_IMAGE_MAX_BYTES,
+  REMOTE_PROMPT_IMAGE_MAX_COUNT,
+  REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES,
+  type RemoteDeviceSnapshot,
+  type RemoteModelOption,
+  type RemoteProjectFileMatch,
+  type RemoteProjectSkill,
+  type RemotePromptImageMediaType,
+  type RemoteSessionStats,
 } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteProjectsController } from './controller.ts'
@@ -43,6 +50,15 @@ import css from './remote-projects.module.css'
 
 type PermissionPreset = 'workspace-write' | 'danger-full-access' | 'read-only'
 type OpenPopover = 'none' | 'commands' | 'files' | 'permission' | 'model'
+
+interface ComposerSlashCommand {
+  id: string
+  code: string
+  label: string
+  icon: ReactNode
+  run: () => void
+  skillName?: string
+}
 
 type LocaleKey = Parameters<typeof tt>[0]
 
@@ -92,6 +108,37 @@ function formatCompactTokens(value: number): string {
   const scale = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10))
   if (value < 1_000_000) return `${scale(value / 1_000)}K`
   return `${scale(value / 1_000_000)}M`
+}
+
+function formatImageBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`
+  return `${Math.round(bytes / 1024)} KB`
+}
+
+function normalizeImageMediaType(raw: string): RemotePromptImageMediaType | undefined {
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'image/jpg') return 'image/jpeg'
+  if (lower === 'image/png' || lower === 'image/jpeg' || lower === 'image/webp' || lower === 'image/gif') {
+    return lower
+  }
+  return undefined
+}
+
+function readFileAsBase64(file: File): Promise<{ dataBase64: string; bytes: number }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const raw = typeof reader.result === 'string' ? reader.result : ''
+      const comma = raw.indexOf(',')
+      if (comma < 0) {
+        reject(new Error('invalid image data'))
+        return
+      }
+      resolve({ dataBase64: raw.slice(comma + 1), bytes: file.size })
+    }
+    reader.onerror = () => { reject(reader.error ?? new Error('failed to read image')) }
+    reader.readAsDataURL(file)
+  })
 }
 
 function extractActiveAtQuery(text: string, caret: number): { start: number; query: string } | null {
@@ -264,10 +311,48 @@ export function RemoteComposer({
   const [atContext, setAtContext] = useState<{ start: number; query: string } | null>(null)
   const [fileResults, setFileResults] = useState<RemoteProjectFileMatch[]>([])
   const [filesLoading, setFilesLoading] = useState(false)
+  const [remoteSkills, setRemoteSkills] = useState<RemoteProjectSkill[]>([])
+  const [imageNotice, setImageNotice] = useState<string | null>(null)
+  const [skillsTick, setSkillsTick] = useState(0)
+  const skillsKeyRef = useRef('')
+  const skillsLoadedAtRef = useRef(0)
+  const popoverRef = useRef<OpenPopover>('none')
 
   const streaming = active.streamingTurn !== null
   const locked = streaming || dshUnavailable
   const isDraftHero = active.sessionId === null && active.items.length === 0
+
+  useEffect(() => {
+    let cancelled = false
+    const key = `${active.alias}\0${active.cwd || active.projectPath}`
+    if (skillsKeyRef.current !== key) {
+      skillsKeyRef.current = key
+      setRemoteSkills([])
+      setImageNotice(null)
+      skillsLoadedAtRef.current = 0
+    }
+    void controller.listRemoteProjectSkills().then((list) => {
+      if (cancelled) return
+      skillsLoadedAtRef.current = Date.now()
+      setRemoteSkills(list)
+    }).catch(() => {
+      if (cancelled) return
+      skillsLoadedAtRef.current = 0
+    })
+    return () => { cancelled = true }
+  }, [controller, active.alias, active.cwd, active.projectPath, skillsTick])
+
+  // Re-probe remote skills when the slash menu opens after a failed or stale attempt.
+  useEffect(() => {
+    if (
+      popover === 'commands'
+      && popoverRef.current !== 'commands'
+      && (skillsLoadedAtRef.current === 0 || Date.now() - skillsLoadedAtRef.current > 30_000)
+    ) {
+      setSkillsTick(tick => tick + 1)
+    }
+    popoverRef.current = popover
+  }, [popover])
 
   // Auto-grow borderless textarea smoothly without a native resize drag handle.
   useLayoutEffect(() => {
@@ -357,7 +442,7 @@ export function RemoteComposer({
   const activePermission = PERMISSION_PRESETS.find(p => p.value === active.permissionMode) ?? PERMISSION_PRESETS[0]!
 
   const slashCommands = useMemo(() => {
-    const all = [
+    const localCommands: ComposerSlashCommand[] = [
       {
         id: 'at-file',
         code: '@',
@@ -417,12 +502,53 @@ export function RemoteComposer({
       },
     ]
     const trimmed = active.draftPrompt.trim()
-    if (trimmed.startsWith('/')) {
-      const q = trimmed.toLowerCase()
-      return all.filter(c => c.code.toLowerCase().includes(q) || c.label.toLowerCase().includes(q.slice(1)))
-    }
-    return all
-  }, [active.alias, active.draftPrompt, active.projectPath, active.projectTitle, active.sessionId, controller])
+    const slashMode = trimmed.startsWith('/')
+    const query = slashMode ? trimmed.slice(1).toLowerCase() : ''
+    const localFiltered = slashMode
+      ? localCommands.filter(cmd => cmd.code.toLowerCase().includes(trimmed.toLowerCase()) || cmd.label.toLowerCase().includes(query))
+      : localCommands
+    const localCodes = new Set(localCommands.map(cmd => cmd.code))
+    const skillCommands: ComposerSlashCommand[] = remoteSkills
+      .filter(skill => skill.userInvocable !== false && !localCodes.has(`/${skill.name}`))
+      .filter((skill) => {
+        if (query === '') return true
+        return skill.name.toLowerCase().includes(query) || skill.description.toLowerCase().includes(query)
+      })
+      .map(skill => ({
+        id: `skill:${skill.name}`,
+        code: `/${skill.name}`,
+        label: skill.description,
+        icon: <IconSparkleRegular size={14} />,
+        skillName: skill.name,
+        run: () => {
+          const el = textareaRef.current
+          const cur = active.draftPrompt
+          const caret = el?.selectionStart ?? cur.length
+          const slashQuery = /^\/([^\s]*)\s*$/.exec(cur)
+          let next: string
+          let nextCaret: number
+          if (slashQuery !== null) {
+            next = `/${skill.name} `
+            nextCaret = next.length
+          } else {
+            const before = cur.slice(0, caret)
+            const after = cur.slice(caret)
+            const sep = before !== '' && !/\s$/.test(before) ? ' ' : ''
+            const insert = `${sep}/${skill.name} `
+            next = `${before}${insert}${after}`
+            nextCaret = before.length + insert.length
+          }
+          controller.setDraftPrompt(next)
+          setAtContext(null)
+          setPopover('none')
+          requestAnimationFrame(() => {
+            el?.focus()
+            el?.setSelectionRange(nextCaret, nextCaret)
+          })
+        },
+      }))
+    return [...localFiltered, ...skillCommands]
+  }, [active.alias, active.draftPrompt, active.projectPath, active.projectTitle, active.sessionId, controller, remoteSkills])
 
   const insertFileMention = useCallback((filePath: string): void => {
     const el = textareaRef.current
@@ -449,6 +575,80 @@ export function RemoteComposer({
       el?.setSelectionRange(nextCaret, nextCaret)
     })
   }, [active.draftPrompt, atContext, controller])
+
+  const addPastedImages = async (
+    files: ReadonlyArray<{ file: File; mediaType: RemotePromptImageMediaType }>,
+  ): Promise<void> => {
+    const existing = controller.getSnapshot().activeSession?.draftImages ?? []
+    const remainingCount = REMOTE_PROMPT_IMAGE_MAX_COUNT - existing.length
+    let notice: string | null = null
+    if (remainingCount <= 0) {
+      setImageNotice(tt('projects.composer.imageTooMany', { count: REMOTE_PROMPT_IMAGE_MAX_COUNT }))
+      return
+    }
+    let totalBytes = existing.reduce((sum, image) => sum + image.bytes, 0)
+    const accepted: Array<{ file: File; mediaType: RemotePromptImageMediaType }> = []
+    for (const entry of files) {
+      if (accepted.length >= remainingCount) {
+        notice = tt('projects.composer.imageTooMany', { count: REMOTE_PROMPT_IMAGE_MAX_COUNT })
+        break
+      }
+      if (entry.file.size > REMOTE_PROMPT_IMAGE_MAX_BYTES) {
+        notice = tt('projects.composer.imageTooLarge', { size: formatImageBytes(REMOTE_PROMPT_IMAGE_MAX_BYTES) })
+        continue
+      }
+      if (totalBytes + entry.file.size > REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES) {
+        notice = tt('projects.composer.imageTotalTooLarge', {
+          size: formatImageBytes(REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES),
+        })
+        break
+      }
+      accepted.push(entry)
+      totalBytes += entry.file.size
+    }
+    if (accepted.length === 0) {
+      if (notice !== null) setImageNotice(notice)
+      return
+    }
+    try {
+      const payload = await Promise.all(accepted.map(async (entry) => {
+        const { dataBase64, bytes } = await readFileAsBase64(entry.file)
+        return {
+          mediaType: entry.mediaType,
+          ...(entry.file.name !== '' ? { name: entry.file.name } : {}),
+          dataBase64,
+          bytes,
+        }
+      }))
+      setImageNotice(null)
+      controller.appendDraftImages(payload)
+    } catch (error) {
+      setImageNotice(tt('projects.composer.imageReadFailed', {
+        error: error instanceof Error ? error.message : String(error),
+      }))
+      return
+    }
+    if (notice !== null) setImageNotice(notice)
+  }
+
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
+    if (locked) return
+    const items = event.clipboardData?.items
+    if (items === undefined || items === null) return
+    const files: Array<{ file: File; mediaType: RemotePromptImageMediaType }> = []
+    for (const item of Array.from(items)) {
+      if (item.kind !== 'file') continue
+      const mediaType = normalizeImageMediaType(item.type)
+      if (mediaType === undefined) continue
+      const file = item.getAsFile()
+      if (file === null) continue
+      files.push({ file, mediaType })
+    }
+    if (files.length === 0) return
+    event.preventDefault()
+    setImageNotice(null)
+    void addPastedImages(files)
+  }
 
   const handleDraftChange = (nextText: string, caretPos: number): void => {
     controller.setDraftPrompt(nextText)
@@ -512,7 +712,7 @@ export function RemoteComposer({
 
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      if (!locked && active.draftPrompt.trim() !== '') {
+      if (!locked && (active.draftPrompt.trim() !== '' || active.draftImages.length > 0)) {
         setPopover('none')
         controller.sendPrompt()
       }
@@ -527,7 +727,7 @@ export function RemoteComposer({
     ? `${modelBaseName} · ${matchedModel.providerName}`
     : modelBaseName
   const effortLabel = formatEffortLabel(active.reasoningEffort)
-  const canSend = !locked && active.draftPrompt.trim() !== ''
+  const canSend = !locked && (active.draftPrompt.trim() !== '' || active.draftImages.length > 0)
   const redetecting = controller.getSnapshot().syncingAliases.has(active.alias)
 
   return (
@@ -555,6 +755,9 @@ export function RemoteComposer({
             </button>
           </span>
         </div>
+      )}
+      {imageNotice !== null && (
+        <div className={css.composerNotice} role="alert" data-ssh-composer-image-error="">{imageNotice}</div>
       )}
 
       <div
@@ -585,6 +788,8 @@ export function RemoteComposer({
                       role="option"
                       aria-selected={idx === highlightIdx}
                       className={idx === highlightIdx ? `${css.popupOption} ${css.popupOptionActive}` : css.popupOption}
+                      data-ssh-composer-option={cmd.code}
+                      data-ssh-composer-skill={cmd.skillName}
                       onMouseEnter={() => { setHighlightIdx(idx) }}
                       onMouseDown={(e) => { e.preventDefault() }}
                       onClick={() => { cmd.run() }}
@@ -622,6 +827,34 @@ export function RemoteComposer({
           </div>
         )}
 
+        {active.draftImages.length > 0 && (
+          <div className={css.composerImages} data-ssh-composer-images="">
+            {active.draftImages.map(image => (
+              <span key={image.id} className={css.composerImageItem} data-ssh-composer-image={image.id}>
+                <img
+                  className={css.composerImageThumb}
+                  src={`data:${image.mediaType};base64,${image.dataBase64}`}
+                  alt={image.name ?? tt('projects.session.image')}
+                />
+                <button
+                  type="button"
+                  className={css.composerImageRemove}
+                  aria-label={tt('projects.composer.removeImage')}
+                  data-ssh-composer-image-remove={image.id}
+                  disabled={locked}
+                  onMouseDown={(e) => { e.preventDefault() }}
+                  onClick={() => {
+                    setImageNotice(null)
+                    controller.removeDraftImage(image.id)
+                  }}
+                >
+                  <IconCloseOutlineRegular size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className={css.composerScroll}>
           <textarea
             ref={textareaRef}
@@ -640,6 +873,7 @@ export function RemoteComposer({
             }}
             onChange={(e) => { handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length) }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
           />
         </div>
 

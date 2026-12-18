@@ -9,6 +9,9 @@ import type {
   RemoteDeviceSnapshot,
   RemoteModelSelection,
   RemoteProjectFileMatch,
+  RemoteProjectSkill,
+  RemotePromptImageMediaType,
+  RemotePromptImageUploadReceipt,
   RemoteProjectsClientFrame,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
@@ -18,12 +21,15 @@ import type {
   RemoteSessionTransportMeta,
 } from '../../protocol.ts'
 import type { RemoteProjectsStreamConnection } from '../api.ts'
+import { tt } from '../panel/helpers.ts'
+import { REMOTE_PROMPT_IMAGE_MAX_COUNT, REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES } from '../../protocol.ts'
 
 export const SSH_REMOTE_SESSION_PANEL_ID = 'ssh-remote-session' as const
 const SELECTED_DEVICE_STORAGE_KEY = 'dsh-ssh:selected-device'
 const HEARTBEAT_INTERVAL_MS = 25_000
 const RECONNECT_BASE_MS = 1_000
 const RECONNECT_MAX_MS = 15_000
+const AUTO_REFRESH_MS = 60_000
 
 export type DeviceFilter = 'all' | 'local' | string
 
@@ -62,6 +68,15 @@ export interface RemoteProjectsApi {
     query?: string
     limit?: number
   }): Promise<RemoteProjectFileMatch[]>
+  listRemoteProjectSkills?(params: {
+    alias: string
+    cwd: string
+  }): Promise<RemoteProjectSkill[]>
+  uploadRemotePromptImage?(params: {
+    mediaType: RemotePromptImageMediaType
+    name?: string
+    dataBase64: string
+  }): Promise<RemotePromptImageUploadReceipt>
   openRemoteProjectsStream(): RemoteProjectsStreamConnection
 }
 
@@ -78,10 +93,19 @@ export interface StreamingTurnState {
   requestId: string
   runId: string | null
   prompt: string
+  images?: readonly RemoteDraftImage[]
   text: string
   reasoning: string
   tools: StreamingToolState[]
   startedAt: number
+}
+
+export interface RemoteDraftImage {
+  id: string
+  mediaType: RemotePromptImageMediaType
+  name?: string
+  dataBase64: string
+  bytes: number
 }
 
 export interface ActiveRemoteSession {
@@ -112,6 +136,7 @@ export interface ActiveRemoteSession {
   transport?: RemoteSessionTransportMeta
   streamingTurn: StreamingTurnState | null
   draftPrompt: string
+  draftImages: RemoteDraftImage[]
   permissionMode: 'workspace-write' | 'danger-full-access' | 'read-only'
 }
 
@@ -193,6 +218,7 @@ export class RemoteProjectsController {
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
+  private refreshTimer: ReturnType<typeof setInterval> | undefined
   private requestCounter = 0
   private disposed = false
   private loadedOnce = false
@@ -222,6 +248,7 @@ export class RemoteProjectsController {
           } else {
             this.pausedByVisibility = false
           }
+          this.refreshEnabledDevices()
         }
       }
       document.addEventListener('visibilitychange', this.visibilityListener)
@@ -288,7 +315,21 @@ export class RemoteProjectsController {
   async ensureLoaded(): Promise<void> {
     if (this.loadedOnce || this.loadingDevices || this.disposed) return
     this.loadedOnce = true
+    this.startAutoRefresh()
     await this.loadDevices({ syncStale: true })
+  }
+
+  private startAutoRefresh(): void {
+    if (this.refreshTimer !== undefined || typeof setInterval !== 'function') return
+    this.refreshTimer = setInterval(() => { this.refreshEnabledDevices() }, AUTO_REFRESH_MS)
+  }
+
+  private refreshEnabledDevices(): void {
+    if (this.disposed || !this.loadedOnce || this.syncingAliases.size > 0) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    const aliases = this.devices.filter(d => d.enabled).map(d => d.alias)
+    if (aliases.length === 0) return
+    void this.syncDevices({ aliases, force: false })
   }
 
   async loadDevices(options: { syncStale?: boolean } = {}): Promise<void> {
@@ -490,6 +531,7 @@ export class RemoteProjectsController {
         watchState: 'connecting',
         streamingTurn: null,
         draftPrompt: '',
+        draftImages: [],
         permissionMode: prev?.permissionMode ?? 'workspace-write',
       }
       this.commit()
@@ -538,6 +580,7 @@ export class RemoteProjectsController {
       watchState: 'idle',
       streamingTurn: null,
       draftPrompt: '',
+      draftImages: [],
       permissionMode: prev?.permissionMode ?? 'workspace-write',
     }
     this.commit()
@@ -552,6 +595,43 @@ export class RemoteProjectsController {
     if (this.activeSession === null) return
     this.activeSession = { ...this.activeSession, draftPrompt: text }
     this.commit()
+  }
+
+  appendDraftImages(images: readonly Omit<RemoteDraftImage, 'id'>[]): void {
+    const active = this.activeSession
+    if (active === null || images.length === 0) return
+    const next = [...active.draftImages]
+    let totalBytes = next.reduce((sum, image) => sum + image.bytes, 0)
+    for (const image of images) {
+      if (next.length >= REMOTE_PROMPT_IMAGE_MAX_COUNT) break
+      if (totalBytes + image.bytes > REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES) break
+      next.push({
+        ...image,
+        id: `dimg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      })
+      totalBytes += image.bytes
+    }
+    if (next.length === active.draftImages.length) return
+    this.activeSession = { ...active, draftImages: next }
+    this.commit()
+  }
+
+  removeDraftImage(id: string): void {
+    const active = this.activeSession
+    if (active === null) return
+    const next = active.draftImages.filter(image => image.id !== id)
+    if (next.length === active.draftImages.length) return
+    this.activeSession = { ...active, draftImages: next }
+    this.commit()
+  }
+
+  async listRemoteProjectSkills(): Promise<RemoteProjectSkill[]> {
+    const active = this.activeSession
+    if (active === null || typeof this.api.listRemoteProjectSkills !== 'function') return []
+    return await this.api.listRemoteProjectSkills({
+      alias: active.alias,
+      cwd: active.cwd || active.projectPath,
+    })
   }
 
   setPermissionMode(mode: 'workspace-write' | 'danger-full-access' | 'read-only'): void {
@@ -668,7 +748,8 @@ export class RemoteProjectsController {
     const active = this.activeSession
     if (active === null || active.streamingTurn !== null) return
     const prompt = (rawPrompt ?? active.draftPrompt).trim()
-    if (prompt === '') return
+    const images = active.draftImages
+    if (prompt === '' && images.length === 0) return
 
     this.requestCounter += 1
     const requestId = `req-${this.requestCounter}`
@@ -676,6 +757,7 @@ export class RemoteProjectsController {
     this.activeSession = {
       ...active,
       draftPrompt: '',
+      draftImages: [],
       error: null,
       running: true,
       turnStartedAt: nowMs,
@@ -683,6 +765,7 @@ export class RemoteProjectsController {
         requestId,
         runId: null,
         prompt,
+        ...(images.length > 0 ? { images } : {}),
         text: '',
         reasoning: '',
         tools: [],
@@ -693,20 +776,91 @@ export class RemoteProjectsController {
 
     const override = active.modelOverride
     this.ensureStreamOpen()
-    this.sendOrQueue({
-      type: 'send',
-      requestId,
-      alias: active.alias,
-      cwd: active.cwd || active.projectPath,
-      ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
-      prompt,
-      permissionMode: active.permissionMode,
-      ...(override !== undefined ? {
-        provider: override.provider,
-        model: override.model,
-        ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
-      } : {}),
+    const targetAlias = active.alias
+    const targetProjectPath = active.projectPath
+    const targetSessionId = active.sessionId
+    const isSameActiveTarget = (): boolean => {
+      const current = this.activeSession
+      return current !== null
+        && current.alias === targetAlias
+        && current.projectPath === targetProjectPath
+        && current.sessionId === targetSessionId
+    }
+    const sendFrame = (imageIds?: string[]): void => {
+      this.sendOrQueue({
+        type: 'send',
+        requestId,
+        alias: active.alias,
+        cwd: active.cwd || active.projectPath,
+        ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
+        prompt,
+        ...(imageIds !== undefined && imageIds.length > 0 ? { images: imageIds } : {}),
+        permissionMode: active.permissionMode,
+        ...(override !== undefined ? {
+          provider: override.provider,
+          model: override.model,
+          ...(override.reasoningEffort !== undefined ? { reasoningEffort: override.reasoningEffort } : {}),
+        } : {}),
+      })
+    }
+    if (images.length === 0) {
+      sendFrame()
+      return
+    }
+    const upload = this.api.uploadRemotePromptImage
+    if (typeof upload !== 'function') {
+      this.restoreDraftAfterUploadFailure(requestId, prompt, images, new Error(tt('projects.composer.imageUploadFailed', { error: 'unavailable' })))
+      return
+    }
+    void Promise.all(images.map(image => upload.call(this.api, {
+      mediaType: image.mediaType,
+      ...(image.name !== undefined ? { name: image.name } : {}),
+      dataBase64: image.dataBase64,
+    }))).then((receipts) => {
+      if (this.disposed) return
+      if (!isSameActiveTarget()) return
+      if (this.activeSession?.streamingTurn?.requestId !== requestId) {
+        this.restoreDraftAfterUploadFailure(
+          requestId,
+          prompt,
+          images,
+          new Error(tt('projects.composer.imageUploadFailed', { error: 'stream disconnected' })),
+        )
+        return
+      }
+      sendFrame(receipts.map(receipt => receipt.id))
+    }).catch((error: unknown) => {
+      if (this.disposed) return
+      if (!isSameActiveTarget()) return
+      const message = error instanceof Error ? error.message : String(error)
+      this.restoreDraftAfterUploadFailure(
+        requestId,
+        prompt,
+        images,
+        new Error(tt('projects.composer.imageUploadFailed', { error: message })),
+      )
     })
+  }
+
+  private restoreDraftAfterUploadFailure(
+    requestId: string,
+    prompt: string,
+    images: readonly RemoteDraftImage[],
+    error: Error,
+  ): void {
+    const current = this.activeSession
+    if (current === null) return
+    if (current.streamingTurn !== null && current.streamingTurn.requestId !== requestId) return
+    this.activeSession = {
+      ...current,
+      draftPrompt: current.draftPrompt === '' ? prompt : current.draftPrompt,
+      draftImages: current.draftImages.length === 0 ? [...images] : current.draftImages,
+      running: false,
+      turnStartedAt: undefined,
+      streamingTurn: null,
+      error: error.message,
+    }
+    this.commit()
   }
 
   cancelActiveTurn(): void {
@@ -833,7 +987,9 @@ export class RemoteProjectsController {
       this.streamReady = true
       this.reconnectAttempts = 0
       this.startHeartbeat()
-      const queued = this.pendingFrames.splice(0)
+      const queued = this.pendingFrames.splice(0).filter(
+        frame => frame.type !== 'send' || this.activeSession?.streamingTurn?.requestId === frame.requestId,
+      )
       for (const frame of queued) conn.send(frame)
       // Re-subscribe active session on reconnect only when this panel is visible and active.
       const active = this.activeSession
@@ -1146,9 +1302,10 @@ export class RemoteProjectsController {
         }
       }
 
+      const resolvedSessionId = frame.sessionId ?? nextSessionId
       this.activeSession = {
         ...active,
-        sessionId: frame.sessionId ?? nextSessionId,
+        sessionId: resolvedSessionId,
         streamingTurn: {
           ...turn,
           text: nextText,
@@ -1157,6 +1314,9 @@ export class RemoteProjectsController {
         },
       }
       this.commit()
+      if (active.sessionId === null && resolvedSessionId !== null) {
+        void this.syncDevices({ alias: active.alias, force: true })
+      }
       return
     }
 
@@ -1178,12 +1338,24 @@ export class RemoteProjectsController {
         this.commit()
         void this.finalizeCompletedTurn(active.alias, nextSessionId, turnRequestId)
       } else {
+        const turnSnapshot = active.streamingTurn
+        const producedNothing = turnSnapshot !== null
+          && turnSnapshot.text === ''
+          && turnSnapshot.reasoning === ''
+          && turnSnapshot.tools.length === 0
+        const restoreDraft = !frame.cancelled && producedNothing && turnSnapshot !== null
         this.activeSession = {
           ...active,
           sessionId: nextSessionId,
           title: active.title || (nextSessionId ?? ''),
           running: false,
           streamingTurn: null,
+          ...(restoreDraft ? {
+            draftPrompt: active.draftPrompt === '' ? turnSnapshot.prompt : active.draftPrompt,
+            draftImages: active.draftImages.length === 0 && turnSnapshot.images !== undefined
+              ? [...turnSnapshot.images]
+              : active.draftImages,
+          } : {}),
           error: frame.ok ? null : (frame.error ?? 'remote turn failed'),
         }
         this.commit()
@@ -1197,11 +1369,22 @@ export class RemoteProjectsController {
 
     if (frame.type === 'error') {
       const clearTurn = frame.requestId !== undefined && active.streamingTurn?.requestId === frame.requestId
+      const turnSnapshot = active.streamingTurn
+      const producedNothing = turnSnapshot !== null
+        && turnSnapshot.text === ''
+        && turnSnapshot.reasoning === ''
+        && turnSnapshot.tools.length === 0
       this.activeSession = {
         ...active,
         loading: false,
         running: clearTurn ? false : active.running,
         streamingTurn: clearTurn ? null : active.streamingTurn,
+        ...(clearTurn && producedNothing && turnSnapshot !== null ? {
+          draftPrompt: active.draftPrompt === '' ? turnSnapshot.prompt : active.draftPrompt,
+          draftImages: active.draftImages.length === 0 && turnSnapshot.images !== undefined
+            ? [...turnSnapshot.images]
+            : active.draftImages,
+        } : {}),
         error: frame.error,
       }
       this.commit()
@@ -1211,6 +1394,10 @@ export class RemoteProjectsController {
   dispose(): void {
     this.disposed = true
     this.stopHeartbeat()
+    if (this.refreshTimer !== undefined) {
+      clearInterval(this.refreshTimer)
+      this.refreshTimer = undefined
+    }
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined

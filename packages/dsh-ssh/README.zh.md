@@ -21,7 +21,7 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 多设备远程项目聚合 | 将多台 SSH 设备上的 DSH 项目与会话聚合显示到本机左侧栏；在左侧栏新建会话行（`sidebar.session.action`）与新建会话 Hero（`conversation.hero.options`）注入设备选择下拉入口；支持远端投影 + gzip 压缩回传、`beforeSeq` 分页、`afterSeq` 增量同步、本地有界 LRU 缓存及经 WebSocket 实时流式续聊（`dsh headless --json`） |
+| 多设备远程项目聚合 | 将多台 SSH 设备上的 DSH 项目与会话聚合显示到本机左侧栏；在左侧栏新建会话行（`sidebar.session.action`）与新建会话 Hero（`conversation.hero.options`）注入设备选择下拉入口；支持远端投影 + gzip 压缩回传、`beforeSeq` 分页、`afterSeq` 增量同步、本地有界 LRU 缓存及经 WebSocket 实时流式续聊（`dsh --profile headless --json`） |
 | 主机管理 | 增删改查、搜索、连接测试；支持按环境 / 标签分组折叠与组内批量测试；配置存 `~/.dsh/dsh-ssh.json`，凭据加密落盘；支持密钥 / 密码 / ssh-agent 认证（OpenSSH agent，Windows 上仍可选 Pageant）、passphrase 密钥、导入私钥、ProxyJump 跳板机（多级）与 OpenSSH `ProxyCommand` 传输层（堡垒机客户端场景） |
 | 受管密钥 | 「密钥」页签登记名称、本机私钥绝对路径或导入的私钥正文、可选口令与备注，列表显示来源、可用状态及引用主机。主机表单提供受管密钥下拉框与自定义路径，旧的手填路径自动匹配；显式选择后由宿主侧解析密钥材料，不向浏览器回读口令或私钥正文。路径型密钥只读取文件元数据，导入正文加密保存 |
 | 配置导入 | 一键解析标准 `~/.ssh/config`（Host/HostName/User/Port/IdentityFile/IdentityAgent/ForwardAgent/ProxyJump/ProxyCommand、`Include` 文件、无 HostName 的块）；`ForwardAgent yes|true|on` 导入为启用，`no|false|off` 或没有该指令导入为关闭；被跳过的块逐条列出原因（通配符 pattern、别名已存在、Match 条件块、字段不合法） |
@@ -102,11 +102,11 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 将多台 SSH 设备上的 DSH 项目（Workspace）与会话聚合显示到本机左侧栏：
 
 - **设备选择下拉入口**：经官方 `sidebar.session.action` 槽位在左侧栏新建会话行注入设备切换下拉菜单（支持「全部设备 / 本机 / 指定 SSH 设备」筛选与按设备固定聚合），并在新建会话 Hero（`conversation.hero.options`）注入远端设备与项目选择器。
-- **统一工作区列表**：读取远端 `workspace.json` 与 `session_projcache`，把远程项目直接排进左侧栏「工作区」列表（与本地工作区共用同一套工作区行、会话行、展开与选中样式，不设单独分区），并跟随官方的分组方式（按工作区 / 按工作区树 / 单列表）、排序方式（手动排序 / 最近更新）与归档筛选（隐藏已归档 / 全部对话 / 仅显示已归档）；同时支持通过 SFTP 手动添加远程项目目录。
+- **统一工作区列表**：读取远端 `workspace.json` 与 `session_projcache`，把远程项目直接排进左侧栏「工作区」列表（与本地工作区共用同一套工作区行、会话行、展开与选中样式，不设单独分区），并跟随官方的分组方式（按工作区 / 按工作区树 / 单列表）、排序方式（手动排序 / 最近更新）与归档筛选（隐藏已归档 / 全部对话 / 仅显示已归档）；子智能体与 side 会话不作为侧边栏行出现，列表在页面可见期间自动刷新并在远端分配新会话 id 后立即同步；同时支持通过 SFTP 手动添加远程项目目录。
 - **会话行元数据**：本机与远程会话行在标题下方显示当前 Git 分支与设备名；分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名（本机匹配指向本机的配置别名，否则用主机名），经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
  - **本机风格会话视图**：远程会话按过程分组显示紧凑的思考/工具行（点击展开参数与输出），助手回复页脚显示本轮汇总用量与时间，并保留远端图片、实时流式输出与可续聊输入框。
 - **高稳定、高效率会话内容回传**：优先在远端投影过滤并 gzip 压缩传输，支持尾部窗口分页（`beforeSeq`）、基于 `fileVersion` 与 `afterSeq` 的增量拉取、本地有界 LRU 缓存、单飞去重（single-flight）、多设备有界并发同步与按主机指数退避熔断；远端不支持 zstd 时自动回退为压缩字节流由本机 Host 解压投影。
-- **实时流式续聊与新建会话**：经受门控的 WebSocket 通道（`/api/dsh-ssh/projects/stream`）复用连接池调用远端 `dsh headless --json`，实时回传增量文本、思考过程与工具调用，支持随时中断取消。
+- **实时流式续聊与新建会话**：经受门控的 WebSocket 通道（`/api/dsh-ssh/projects/stream`）复用连接池调用远端 `dsh --profile headless --json`，实时回传增量文本、思考过程与工具调用，支持随时中断取消；输入框可粘贴 PNG / JPEG / WebP / GIF 图片随消息发送（单张不超过 15 MB、每次最多 6 张、合计不超过 30 MB），输入 `/` 的候选菜单同时列出远端主机的用户可调用 Skill（项目与用户技能目录）。
 - **配置与热启动缓存**：非机密聚合配置存 `~/.dsh/dsh-ssh-projects.json`（0600），热启动元数据快照存 `~/.dsh/dsh-ssh-projects-cache.json`（0600），不落盘任何凭据或完整对话正文。
 
 ## 已知限制

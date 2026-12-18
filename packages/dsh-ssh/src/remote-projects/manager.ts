@@ -11,17 +11,28 @@ import type {
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
   RemoteProjectFileMatch,
+  RemoteProjectSkill,
+  RemotePromptImageMediaType,
+  RemotePromptImageUploadReceipt,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
   RemoteSessionMeta,
   RemoteSessionPage,
   SshHostSummary,
 } from '../protocol.ts'
+import {
+  REMOTE_PROMPT_IMAGE_MAX_BYTES,
+  REMOTE_PROMPT_IMAGE_MAX_COUNT,
+  REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES,
+} from '../protocol.ts'
 import { RemoteProjectsConfigStore } from './config-store.ts'
 import {
   buildImageReadStdin,
   buildIndexProbeStdin,
   buildProjectFilesStdin,
+  buildProjectSkillsStdin,
+  buildRemoteImageTurnCommand,
+  buildRemoteImageTurnStdin,
   buildRemoteTurnCommand,
   buildSessionMetaStdin,
   buildSessionReadStdin,
@@ -34,8 +45,10 @@ import {
   type RemoteImageReadOutput,
   type RemoteIndexProbeOutput,
   type RemoteProjectFilesOutput,
+  type RemoteProjectSkillsOutput,
   type RemoteSessionMetaOutput,
   type RemoteSessionReadOutput,
+  type RemoteTurnImageInput,
 } from './remote-scripts.ts'
 import {
   normalizeSessionMetaPaths,
@@ -73,6 +86,10 @@ export interface RemoteProjectsManagerOptions {
 const MAX_REMOTE_IMAGE_BYTES = 12 * 1024 * 1024
 const MAX_IMAGE_LRU_BYTES = 24 * 1024 * 1024
 const MAX_IMAGE_LRU_ENTRIES = 64
+const PROMPT_IMAGE_TTL_MS = 10 * 60 * 1000
+const MAX_PENDING_PROMPT_IMAGE_COUNT = 24
+const MAX_PENDING_PROMPT_IMAGE_BYTES = 60 * 1024 * 1024
+const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 export interface RemoteImagePayload {
   mediaType: string
@@ -87,6 +104,25 @@ export class RemoteImageError extends Error {
     this.name = 'RemoteImageError'
     this.status = status
   }
+}
+
+export class RemotePromptImageError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'RemotePromptImageError'
+    this.status = status
+  }
+}
+
+export function sanitizePromptImageName(raw: string): string {
+  let out = ''
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0
+    if (code <= 0x1f || code === 0x7f) continue
+    out += ch
+  }
+  return out.trim().slice(0, 120)
 }
 
 function sniffRasterMime(buf: Buffer): string | undefined {
@@ -165,6 +201,14 @@ interface ActiveTurnEntry {
   abort: AbortController
 }
 
+interface PendingPromptImage {
+  id: string
+  mediaType: RemotePromptImageMediaType
+  data: Buffer
+  name?: string
+  storedAt: number
+}
+
 const DEFAULT_MAX_CONCURRENT_SYNCS = 3
 const DEFAULT_SYNC_TIMEOUT_MS = 12_000
 const DEFAULT_SESSION_TIMEOUT_MS = 20_000
@@ -210,6 +254,8 @@ export class RemoteProjectsManager {
   private imageLruBytes = 0
   private readonly inFlightImage = new Map<string, Promise<RemoteImagePayload>>()
   private readonly imageAliasEpoch = new Map<string, number>()
+  private readonly pendingPromptImages = new Map<string, PendingPromptImage>()
+  private pendingPromptImageBytes = 0
   private disposed = false
 
   constructor(engine: SshEngine, options: RemoteProjectsManagerOptions = {}) {
@@ -391,7 +437,12 @@ export class RemoteProjectsManager {
     }
 
     const active = this.inFlightSync.get(alias)
-    if (active !== undefined) return raceAbort(active, options.signal)
+    if (active !== undefined) {
+      if (!options.force) return raceAbort(active, options.signal)
+      await raceAbort(active, options.signal).catch(() => undefined)
+      if (options.signal?.aborted) throw new Error('operation aborted')
+      return this.syncDevice(alias, options)
+    }
 
     const task = this.executeDeviceSync(host, cfg, Boolean(options.force))
       .finally(() => {
@@ -895,6 +946,53 @@ export class RemoteProjectsManager {
     return fetchedQuery.files.slice(0, limit)
   }
 
+  /** Discover the user-invocable skill catalog the remote project session can see. */
+  async listProjectSkills(options: {
+    alias: string
+    cwd: string
+    signal?: AbortSignal
+  }): Promise<RemoteProjectSkill[]> {
+    const alias = options.alias.trim()
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const cwd = validateRemotePath(options.cwd, 'cwd')
+    const cfg = this.configStore.getDevice(alias)
+    const stdin = buildProjectSkillsStdin({
+      cwd,
+      ...(cfg.dshHome !== undefined ? { dshHome: cfg.dshHome } : {}),
+    })
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: 8_000,
+      maxStdoutBytes: 2 * 1024 * 1024,
+      attempts: 1,
+      signal: options.signal,
+    })
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? (execResult.stderr.trim() || 'remote skill probe failed'))
+    }
+    const decoded = decodeFramedEnvelope<RemoteProjectSkillsOutput>(execResult.stdout)
+    if (!decoded.payload.ok) {
+      throw new Error(decoded.payload.error ?? 'remote skill probe failed')
+    }
+    const raw = Array.isArray(decoded.payload.skills) ? decoded.payload.skills : []
+    const skills: RemoteProjectSkill[] = []
+    for (const item of raw) {
+      if (typeof item?.name !== 'string' || !SKILL_NAME_RE.test(item.name)) continue
+      if (typeof item.description !== 'string') continue
+      const description = item.description.trim()
+      if (description === '') continue
+      skills.push({
+        name: item.name,
+        description: description.slice(0, 4000),
+        userInvocable: item.userInvocable !== false,
+        modelInvocable: item.modelInvocable !== false,
+      })
+      if (skills.length >= 300) break
+    }
+    return skills
+  }
+
   /** Resolve the device display label and git branch for session working directories on the local host or a remote SSH host. */
   async sessionMeta(options: { alias?: string; paths: unknown[] }): Promise<RemoteSessionMeta> {
     const paths = normalizeSessionMetaPaths(options.paths)
@@ -1245,6 +1343,94 @@ export class RemoteProjectsManager {
     }
   }
 
+  /** Stage one pasted prompt image for the next remote turn; the client receives only a short opaque id. */
+  storePromptImage(input: {
+    mediaType: RemotePromptImageMediaType
+    data: Buffer
+    name?: string
+  }): RemotePromptImageUploadReceipt {
+    this.prunePromptImages()
+    if (!Buffer.isBuffer(input.data) || input.data.length === 0) {
+      throw new RemotePromptImageError(400, 'prompt image is empty')
+    }
+    if (input.data.length > REMOTE_PROMPT_IMAGE_MAX_BYTES) {
+      throw new RemotePromptImageError(413, 'prompt image exceeds size limit')
+    }
+    const sniffed = sniffRasterMime(input.data)
+    if (sniffed !== input.mediaType) {
+      throw new RemotePromptImageError(415, 'prompt image bytes do not match the declared media type')
+    }
+    if (
+      this.pendingPromptImages.size >= MAX_PENDING_PROMPT_IMAGE_COUNT
+      || this.pendingPromptImageBytes + input.data.length > MAX_PENDING_PROMPT_IMAGE_BYTES
+    ) {
+      throw new RemotePromptImageError(413, 'too many pending prompt images')
+    }
+    const id = `pimg-${randomBytes(12).toString('hex')}`
+    const name = typeof input.name === 'string' ? sanitizePromptImageName(input.name) : ''
+    const entry: PendingPromptImage = {
+      id,
+      mediaType: input.mediaType,
+      data: Buffer.from(input.data),
+      ...(name !== '' ? { name } : {}),
+      storedAt: this.now(),
+    }
+    this.pendingPromptImages.set(id, entry)
+    this.pendingPromptImageBytes += entry.data.length
+    return {
+      id,
+      mediaType: entry.mediaType,
+      bytes: entry.data.length,
+      ...(entry.name !== undefined ? { name: entry.name } : {}),
+    }
+  }
+
+  private prunePromptImages(): void {
+    if (this.pendingPromptImages.size === 0) return
+    const cutoff = this.now() - PROMPT_IMAGE_TTL_MS
+    for (const [id, entry] of this.pendingPromptImages) {
+      if (entry.storedAt <= cutoff) {
+        this.pendingPromptImageBytes = Math.max(0, this.pendingPromptImageBytes - entry.data.length)
+        this.pendingPromptImages.delete(id)
+      }
+    }
+  }
+
+  private lookupPromptImages(ids: readonly string[]): PendingPromptImage[] {
+    this.prunePromptImages()
+    if (ids.length > REMOTE_PROMPT_IMAGE_MAX_COUNT) {
+      throw new RemotePromptImageError(400, `at most ${REMOTE_PROMPT_IMAGE_MAX_COUNT} images are allowed per prompt`)
+    }
+    const seen = new Set<string>()
+    const entries: PendingPromptImage[] = []
+    let totalBytes = 0
+    for (const id of ids) {
+      if (typeof id !== 'string' || id === '' || seen.has(id)) {
+        throw new RemotePromptImageError(400, 'invalid prompt image reference')
+      }
+      seen.add(id)
+      const entry = this.pendingPromptImages.get(id)
+      if (entry === undefined) {
+        throw new RemotePromptImageError(400, 'prompt image expired or unknown')
+      }
+      totalBytes += entry.data.length
+      entries.push(entry)
+    }
+    if (totalBytes > REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES) {
+      throw new RemotePromptImageError(413, 'prompt images exceed total size limit')
+    }
+    return entries
+  }
+
+  private removePromptImages(ids: readonly string[]): void {
+    for (const id of ids) {
+      const entry = this.pendingPromptImages.get(id)
+      if (entry === undefined) continue
+      this.pendingPromptImageBytes = Math.max(0, this.pendingPromptImageBytes - entry.data.length)
+      this.pendingPromptImages.delete(id)
+    }
+  }
+
   /**
    * Launch an interactive turn on a remote host via `dsh headless --json`,
    * streaming NDJSON live events back over the WebSocket with clean cancellation.
@@ -1256,6 +1442,7 @@ export class RemoteProjectsManager {
       cwd: string
       sessionId?: string
       prompt: string
+      images?: string[]
       permissionMode?: string
       provider?: string
       model?: string
@@ -1280,12 +1467,14 @@ export class RemoteProjectsManager {
     }
 
     const prompt = params.prompt.trim()
-    if (prompt === '') {
+    const imageIds = Array.isArray(params.images) ? params.images : []
+    if (prompt === '' && imageIds.length === 0) {
       send({ type: 'error', requestId: params.requestId, error: 'prompt cannot be empty' })
       return
     }
 
     let command: string
+    let stdin: string
     let cleanCwd: string
     let cleanSessionId: string | undefined
     try {
@@ -1294,7 +1483,7 @@ export class RemoteProjectsManager {
         ? validateSessionId(params.sessionId)
         : undefined
       const cfg = this.configStore.getDevice(alias)
-      command = buildRemoteTurnCommand({
+      const turnInput = {
         cwd: cleanCwd,
         sessionId: cleanSessionId,
         dshBin: cfg.dshBin,
@@ -1303,7 +1492,21 @@ export class RemoteProjectsManager {
         provider: params.provider,
         model: params.model,
         reasoningEffort: params.reasoningEffort,
-      })
+      }
+      if (imageIds.length > 0) {
+        const entries = this.lookupPromptImages(imageIds)
+        const imageInputs: RemoteTurnImageInput[] = entries.map(entry => ({
+          mediaType: entry.mediaType,
+          data: entry.data,
+          ...(entry.name !== undefined ? { name: entry.name } : {}),
+        }))
+        stdin = buildRemoteImageTurnStdin(turnInput, prompt, imageInputs)
+        command = buildRemoteImageTurnCommand()
+        this.removePromptImages(imageIds)
+      } else {
+        command = buildRemoteTurnCommand(turnInput)
+        stdin = prompt + '\n'
+      }
     } catch (error) {
       send({
         type: 'error',
@@ -1351,7 +1554,7 @@ export class RemoteProjectsManager {
 
     try {
       const result = await this.engine.execStream(alias, command, {
-        stdin: prompt + '\n',
+        stdin,
         timeoutMs: 0,
         idleTimeoutMs: this.turnIdleTimeoutMs,
         collectStdout: false,
@@ -1470,5 +1673,7 @@ export class RemoteProjectsManager {
     this.imageLru.clear()
     this.imageLruBytes = 0
     this.inFlightImage.clear()
+    this.pendingPromptImages.clear()
+    this.pendingPromptImageBytes = 0
   }
 }

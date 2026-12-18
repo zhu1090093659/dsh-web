@@ -773,6 +773,23 @@
   min-width: 0;
 }
 
+.userImages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.userImageThumb {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: var(--dsw-radius-sm, 10px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  background: var(--dsw-alias-bg-base, transparent);
+  box-sizing: border-box;
+}
+
 .imageGallery {
   display: flex;
   flex-wrap: wrap;
@@ -1288,6 +1305,53 @@
   max-height: var(--dsh-composer-text-max-height, 336px);
   overflow-y: auto;
   margin-right: 4px;
+}
+
+.composerImages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px;
+}
+
+.composerImageItem {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: 56px;
+  height: 56px;
+}
+
+.composerImageThumb {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  background: var(--dsw-alias-bg-base, transparent);
+  box-sizing: border-box;
+}
+
+.composerImageRemove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--dsw-alias-bg-elevated, #ffffff);
+  color: var(--dsw-alias-label-primary, inherit);
+  box-shadow: 0 0 0 1px var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.28)), 0 2px 6px rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+}
+
+.composerImageRemove:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .composerTextarea {

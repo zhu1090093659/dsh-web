@@ -15,10 +15,10 @@ import { makeRoutes } from '../src/routes.ts'
 import { HostStore } from '../src/store.ts'
 import { createTestSecretVault } from './helpers/secret-vault.ts'
 
-function runLocalNodeScript(stdin: string | Buffer): Promise<StreamExecResult> {
+function runLocalNodeScript(stdin: string | Buffer, env: NodeJS.ProcessEnv = process.env): Promise<StreamExecResult> {
   return new Promise((resolve, reject) => {
     const started = Date.now()
-    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'], env })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on('data', (c: Buffer) => out.push(c))
@@ -75,6 +75,37 @@ function httpJson(
   })
 }
 
+function httpRaw(
+  port: number,
+  method: string,
+  path: string,
+  body: Buffer,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path,
+        headers: { 'content-length': String(body.length), ...headers },
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) as Record<string, unknown> : {} })
+        })
+      },
+    )
+    req.on('error', reject)
+    req.write(body)
+    req.end()
+  })
+}
+
 describe('remote projects HTTP routes and WebSocket stream', () => {
   let rootDir = ''
   let remoteDsh = ''
@@ -84,6 +115,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
   let closeProjectsStream: () => void = () => undefined
   const sessionId = 'session-ws-01'
   const headlessCommands: string[] = []
+  const imageTurnStdin: string[] = []
 
   const fakeHosts: SshHostSummary[] = [{
     alias: 'devbox',
@@ -127,6 +159,17 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
       find: (alias: string) => fakeHosts.find(h => h.alias === alias),
       dropAlias: () => undefined,
       execStream: async (_alias: string, cmd: string, opts?: StreamExecOptions): Promise<StreamExecResult> => {
+        const stdinText = typeof opts?.stdin === 'string' ? opts.stdin : ''
+        if (!cmd.includes('headless') && stdinText.trimStart().startsWith('{"prompt"')) {
+          imageTurnStdin.push(stdinText)
+          const out = [
+            JSON.stringify({ type: 'session', sessionId }),
+            JSON.stringify({ type: 'text_delta', text: 'image reply' }),
+            JSON.stringify({ type: 'final', sessionId, text: 'image reply', reason: { kind: 'completed' } }),
+          ].join('\n') + '\n'
+          opts?.onStdout?.(Buffer.from(out, 'utf8'))
+          return { success: true, exitCode: 0, timedOut: false, cancelled: false, stdout: Buffer.alloc(0), stderr: '', durationMs: 3, truncated: false }
+        }
         if (cmd.includes('headless')) {
           headlessCommands.push(cmd)
           const out = [
@@ -136,6 +179,13 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
           ].join('\n') + '\n'
           opts?.onStdout?.(Buffer.from(out, 'utf8'))
           return { success: true, exitCode: 0, timedOut: false, cancelled: false, stdout: Buffer.alloc(0), stderr: '', durationMs: 3, truncated: false }
+        }
+        if (stdinText.includes('scanSkillRoot')) {
+          return runLocalNodeScript(stdinText, {
+            ...process.env,
+            HOME: rootDir,
+            DSH_AGENTS_HOME: join(rootDir, '.agents'),
+          })
         }
         return runLocalNodeScript(opts?.stdin ?? '')
       },
@@ -330,7 +380,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
 
     it('operator requesting /projects/image receives verified PNG bytes with sandbox headers and rejects unsafe paths', async () => {
     // Given a real PNG object stored in the remote host attachments/v1/objects directory
-    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=', 'base64')
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
     const attHex = '850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf'
     const attDir = join(remoteDsh, 'attachments', 'v1', 'objects', attHex.slice(0, 2))
     mkdirSync(attDir, { recursive: true })
@@ -357,6 +407,83 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(String(okRes.headers['cache-control'])).toContain('immutable')
     expect(okRes.body.equals(pngBytes)).toBe(true)
     expect(badRes.status).toBe(400)
+  })
+
+  it('operator listing remote skills and uploading prompt images over HTTP can then send an image-only WS turn', async () => {
+    // Given a remote skill root in the fake HOME and a valid PNG posted to the prompt-image route
+    mkdirSync(join(rootDir, '.agents', 'skills', 'remote-skill'), { recursive: true })
+    writeFileSync(
+      join(rootDir, '.agents', 'skills', 'remote-skill', 'SKILL.md'),
+      '---\nname: remote-skill\ndescription: Remote only skill\n---\n',
+      'utf8',
+    )
+    const skillsRes = await httpJson(
+      port,
+      'GET',
+      `${SSH_API.projectsSkills}?alias=devbox&cwd=${encodeURIComponent('/srv/api')}`,
+    )
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+    const uploadRes = await httpRaw(port, 'POST', SSH_API.projectsPromptImage, pngBytes, {
+      'content-type': 'image/png',
+      'x-image-name': encodeURIComponent('shot.png'),
+    })
+    const badTypeRes = await httpRaw(port, 'POST', SSH_API.projectsPromptImage, pngBytes, {
+      'content-type': 'image/jpeg',
+    })
+    const image = uploadRes.body.image as { id: string; mediaType: string; bytes: number; name?: string }
+
+    // When the client sends an image-only turn referencing the uploaded image id over the WebSocket
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
+    const received: RemoteProjectsServerFrame[] = []
+    let notifyFrame: (() => void) | undefined
+    const waitFor = async (predicate: () => boolean): Promise<void> => {
+      while (!predicate()) {
+        await new Promise<void>(resolve => { notifyFrame = resolve })
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve())
+      ws.once('error', reject)
+    })
+    ws.on('message', (raw) => {
+      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+      const fn = notifyFrame
+      notifyFrame = undefined
+      fn?.()
+    })
+    ws.send(JSON.stringify({
+      type: 'send',
+      requestId: 'req-image-ws-1',
+      alias: 'devbox',
+      cwd: '/srv/api',
+      sessionId,
+      prompt: '',
+      images: [image.id],
+    }))
+    await waitFor(() => received.some(f => f.type === 'turn_done' && f.requestId === 'req-image-ws-1'))
+    ws.close()
+
+    // Then the skill catalog, image upload, media-type rejection, and image turn payload all behave as contracted
+    expect(skillsRes.status).toBe(200)
+    expect(skillsRes.body.skills).toEqual([
+      { name: 'remote-skill', description: 'Remote only skill', userInvocable: true, modelInvocable: true },
+    ])
+    expect(uploadRes.status).toBe(201)
+    expect(image).toMatchObject({ mediaType: 'image/png', bytes: pngBytes.length, name: 'shot.png' })
+    expect(badTypeRes.status).toBe(415)
+    const lastStdin = imageTurnStdin[imageTurnStdin.length - 1] ?? ''
+    const payload = JSON.parse(lastStdin) as {
+      promptEmpty: boolean
+      images: Array<{ mediaType: string; data: string; name?: string }>
+    }
+    expect(payload.promptEmpty).toBe(true)
+    expect(payload.images).toEqual([{
+      type: 'image',
+      mediaType: 'image/png',
+      data: pngBytes.toString('base64'),
+      name: 'shot.png',
+    }])
+    expect(received.some(f => f.type === 'turn_done' && f.ok && f.finalText === 'image reply')).toBe(true)
   })
 
   it('operator sending malformed WS frames receives structured error, PATCH host invalidates cached snapshot, and route teardown closes open WS clients', async () => {

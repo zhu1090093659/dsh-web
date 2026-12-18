@@ -643,7 +643,21 @@ function StreamingTurnCard({
     <>
       <div className={css.userRow} data-ssh-session-item-kind="user-pending">
         <div className={css.userStack}>
-          <UserMessageBubble className={css.userBubble}>{turn.prompt}</UserMessageBubble>
+          {turn.prompt !== '' && (
+            <UserMessageBubble className={css.userBubble}>{turn.prompt}</UserMessageBubble>
+          )}
+          {turn.images !== undefined && turn.images.length > 0 && (
+            <div className={css.userImages} data-ssh-stream-images="">
+              {turn.images.map(image => (
+                <img
+                  key={image.id}
+                  className={css.userImageThumb}
+                  src={`data:${image.mediaType};base64,${image.dataBase64}`}
+                  alt={image.name ?? tt('projects.session.image')}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
       <div className={css.msgAssistant} data-ssh-session-item-kind="assistant-streaming">

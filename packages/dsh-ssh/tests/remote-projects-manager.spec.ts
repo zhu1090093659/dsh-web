@@ -652,7 +652,7 @@ it('operator watching an untitled active session receives tool-result backfills 
     const remoteDsh = makeTempDir('dsh-rp-img-remote-')
     const localState = makeTempDir('dsh-rp-img-local-')
     const projectDir = makeTempDir('dsh-rp-img-proj-')
-    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=', 'base64')
+    const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
     const attHex = '850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf'
     const attDir = join(remoteDsh, 'attachments', 'v1', 'objects', attHex.slice(0, 2))
     mkdirSync(attDir, { recursive: true })
@@ -668,7 +668,7 @@ it('operator watching an untitled active session receives tool-result backfills 
         seq: 1,
         time: 1797000001000,
         data: {
-          content: [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII=' }],
+          content: [{ type: 'image', mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=' }],
         },
       }),
     ].join('\n')
@@ -713,6 +713,252 @@ it('operator watching an untitled active session receives tool-result backfills 
     await expect(
       manager.readSessionImage({ alias: 'lab-img', source: 'path', path: 'shots/evil.png', cwd: projectDir }),
     ).rejects.toThrow(/non-raster/i)
+    manager.dispose()
+  })
+
+  it('operator syncing a remote host excludes subagent and side sessions from projects and ungrouped rows', async () => {
+    // Given a remote DSH home with one ordinary session plus subagent and side children sharing the project cwd
+    const localState = makeTempDir('dsh-rp-filter-local-')
+    const remoteDsh = makeTempDir('dsh-rp-filter-remote-')
+    const { sessionId, projectPath } = seedFakeRemoteDshHome(remoteDsh)
+    const projCacheDir = join(remoteDsh, 'storages', 'session_projcache', 'sessions')
+    const sessionsDir = join(remoteDsh, 'sessions', '--srv-demo-app--')
+    const subagentId = '4083862a-c427-4965-9e4f-9a9dbc7f683f'
+    const sideId = 'session-side-child-001'
+    for (const [id, origin] of [[subagentId, 'subagent'], [sideId, 'side']] as const) {
+      const dir = join(sessionsDir, id)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(
+        join(dir, 'session.v4.jsonl.zstd'),
+        zstdCompressSync(Buffer.from(JSON.stringify({
+          type: 'session',
+          version: 4,
+          id,
+          createdAt: 1797000006000,
+          cwd: projectPath,
+          parentSession: sessionId,
+          origin,
+        }) + '\n', 'utf8')),
+      )
+    }
+    writeFileSync(
+      join(projCacheDir, `${subagentId}.json`),
+      JSON.stringify({
+        version: 7,
+        record: {
+          identity: { formatVersion: 4, createdAt: 1797000006000, cwd: projectPath },
+          rows: {
+            title: { ver: 1, seq: 1, val: null },
+            sessionListMetadata: { ver: 1, seq: 1, val: { blank: false, lastPromptAt: null } },
+            subagent: { ver: 2, seq: 1, val: { identity: { mode: 'continuable', label: 'child', seq: 0 } } },
+          },
+        },
+      }),
+    )
+    writeFileSync(
+      join(projCacheDir, `${sideId}.json`),
+      JSON.stringify({
+        version: 7,
+        record: {
+          identity: { formatVersion: 4, createdAt: 1797000006000, cwd: projectPath },
+          rows: {
+            title: { ver: 1, seq: 1, val: 'Side thread' },
+            sessionListMetadata: { ver: 1, seq: 1, val: { blank: false, lastPromptAt: 1797000006000 } },
+          },
+        },
+      }),
+    )
+
+    const engine = new FakeSshEngine([hostSummary('mac')], async (_alias, _cmd, opts) => {
+      return runLocalNodeScript(opts?.stdin ?? '')
+    })
+    const store = new RemoteProjectsConfigStore(
+      join(localState, 'projects.json'),
+      join(localState, 'cache.json'),
+    )
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    manager.patchDeviceConfig({ alias: 'mac', enabled: true, dshHome: remoteDsh })
+
+    // When syncing the device
+    const snapshot = await manager.syncDevice('mac')
+
+    // Then only the ordinary session is listed; subagent and side children never become sidebar rows
+    expect(snapshot.projects[0]?.sessions.map(session => session.id)).toEqual([sessionId])
+    expect(snapshot.ungroupedSessions.map(session => session.id)).not.toContain(subagentId)
+    expect(snapshot.ungroupedSessions.map(session => session.id)).not.toContain(sideId)
+    manager.dispose()
+  })
+
+  it('operator listing remote project skills validates probe output and rejects unknown hosts', async () => {
+    // Given a fake SSH stream returning valid and malformed skill records
+    const localState = makeTempDir('dsh-rp-skills-local-')
+    const engine = new FakeSshEngine([hostSummary('lab-skills')], async (_alias, _command, opts) => {
+      const input = JSON.parse(String(opts?.stdin ?? '').split('\n')[0]!.slice('const __INPUT__ = '.length).replace(/;$/, '')) as {
+        cwd: string
+        dshHome?: string
+      }
+      expect(input.cwd).toBe('/srv/skills-app')
+      expect(input.dshHome).toBe('/srv/dsh-home')
+      return {
+        success: true,
+        exitCode: 0,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.from(`${ENVELOPE_PREFIX}raw:${JSON.stringify({
+          ok: true,
+          skills: [
+            { name: 'deploy', description: '  Deploy the service  ', userInvocable: true, modelInvocable: true },
+            { name: 'Bad Name', description: 'invalid name', userInvocable: true, modelInvocable: true },
+            { name: 'blank-desc', description: '   ', userInvocable: true, modelInvocable: true },
+            { name: 'user-only', description: 'Only user', userInvocable: false, modelInvocable: false },
+          ],
+        })}\n`, 'utf8'),
+        stderr: '',
+        durationMs: 1,
+        truncated: false,
+      }
+    })
+    const store = new RemoteProjectsConfigStore(
+      join(localState, 'projects.json'),
+      join(localState, 'cache.json'),
+    )
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    manager.patchDeviceConfig({ alias: 'lab-skills', enabled: true, dshHome: '/srv/dsh-home' })
+
+    // When listing skills for a remote project
+    const skills = await manager.listProjectSkills({ alias: 'lab-skills', cwd: '/srv/skills-app' })
+
+    // Then malformed records are dropped and valid records keep their normalized copy and flags
+    expect(skills).toEqual([
+      { name: 'deploy', description: 'Deploy the service', userInvocable: true, modelInvocable: true },
+      { name: 'user-only', description: 'Only user', userInvocable: false, modelInvocable: false },
+    ])
+    await expect(manager.listProjectSkills({ alias: 'missing', cwd: '/srv/skills-app' })).rejects.toThrow(/unknown ssh host/i)
+    manager.dispose()
+  })
+
+  it('operator sending a remote prompt with a staged image forwards the manifest on stdin, rejects bad uploads, and consumes the image once', async () => {
+    // Given a manager with a fake SSH engine capturing the image turn command and stdin
+    const localState = makeTempDir('dsh-rp-img-local-')
+    const remoteDsh = makeTempDir('dsh-rp-img-remote-')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+    const captured: Array<{ command: string; stdin: string | Buffer | undefined }> = []
+    const engine = new FakeSshEngine([hostSummary('lab-img')], async (_alias, command, opts) => {
+      captured.push({ command, stdin: opts?.stdin })
+      if (opts?.stdin !== undefined) {
+        return {
+          success: true,
+          exitCode: 0,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.from(`${JSON.stringify({ type: 'session', sessionId: 'session-img-out', cwd: '/srv/img-app' })}\n${JSON.stringify({ type: 'final', sessionId: 'session-img-out', reason: 'completed', text: 'ok' })}\n`, 'utf8'),
+          stderr: '',
+          durationMs: 1,
+          truncated: false,
+        }
+      }
+      return {
+        success: true,
+        exitCode: 0,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.alloc(0),
+        stderr: '',
+        durationMs: 1,
+        truncated: false,
+      }
+    })
+    const store = new RemoteProjectsConfigStore(
+      join(localState, 'projects.json'),
+      join(localState, 'cache.json'),
+    )
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    manager.patchDeviceConfig({ alias: 'lab-img', enabled: true, dshHome: remoteDsh })
+
+    // When staging a valid PNG, rejecting malformed uploads, and running an image-only remote turn
+    const receipt = manager.storePromptImage({ mediaType: 'image/png', data: png, name: 'shot.png' })
+    expect(receipt.mediaType).toBe('image/png')
+    expect(receipt.bytes).toBe(png.length)
+    expect(() => manager.storePromptImage({ mediaType: 'image/jpeg', data: png })).toThrow(/do not match/i)
+    expect(() => manager.storePromptImage({ mediaType: 'image/png', data: Buffer.alloc(0) })).toThrow(/empty/i)
+    const frames: RemoteProjectsServerFrame[] = []
+    await manager.runRemoteTurn(
+      {
+        requestId: 'req-img-1',
+        alias: 'lab-img',
+        cwd: '/srv/img-app',
+        sessionId: 'session-img-out',
+        prompt: '',
+        images: [receipt.id],
+        permissionMode: 'workspace-write',
+      },
+      frame => frames.push(frame),
+    )
+    const payload = JSON.parse(String(captured[0]?.stdin)) as {
+      prompt: string
+      promptEmpty: boolean
+      images: Array<{ type: string; mediaType: string; data: string; name?: string }>
+      config: { cwd: string; permissionMode: string }
+    }
+    const framesAfterSecond: RemoteProjectsServerFrame[] = []
+    await manager.runRemoteTurn(
+      {
+        requestId: 'req-img-2',
+        alias: 'lab-img',
+        cwd: '/srv/img-app',
+        prompt: '',
+        images: [receipt.id],
+      },
+      frame => framesAfterSecond.push(frame),
+    )
+
+    // Then the launcher receives the image manifest and modelless config, the turn completes, and consumed ids cannot be replayed
+    expect(captured[0]?.command).toContain('node -e')
+    expect(payload.prompt).toBe('')
+    expect(payload.promptEmpty).toBe(true)
+    expect(payload.images).toEqual([{
+      type: 'image',
+      mediaType: 'image/png',
+      data: png.toString('base64'),
+      name: 'shot.png',
+    }])
+    expect(payload.config).toMatchObject({ cwd: '/srv/img-app', permissionMode: 'workspace-write', dshHome: remoteDsh })
+    expect(frames.some(frame => frame.type === 'turn_done' && frame.ok)).toBe(true)
+    expect(framesAfterSecond.some(frame => frame.type === 'error' && frame.requestId === 'req-img-2')).toBe(true)
+    manager.dispose()
+  })
+
+  it('operator forcing a sync while a non-forced probe is in flight gets a fresh probe after it settles', async () => {
+    // Given an enabled host whose first probe stays open behind a gate
+    const localState = makeTempDir('dsh-rp-force-')
+    const remoteDsh = makeTempDir('dsh-rp-force-remote-')
+    seedFakeRemoteDshHome(remoteDsh)
+    let releaseFirst!: () => void
+    const gate = new Promise<void>(resolve => { releaseFirst = resolve })
+    let probes = 0
+    const engine = new FakeSshEngine([hostSummary('mac')], async (_alias, _cmd, opts) => {
+      probes += 1
+      if (probes === 1) await gate
+      return runLocalNodeScript(opts?.stdin ?? '')
+    })
+    const store = new RemoteProjectsConfigStore(
+      join(localState, 'projects.json'),
+      join(localState, 'cache.json'),
+    )
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    manager.patchDeviceConfig({ alias: 'mac', enabled: true, dshHome: remoteDsh })
+
+    // When a forced sync arrives while the non-forced probe is still in flight
+    const first = manager.syncDevice('mac')
+    const forced = manager.syncDevice('mac', { force: true })
+    releaseFirst()
+    const [initial, refreshed] = await Promise.all([first, forced])
+
+    // Then the forced call waits for the in-flight probe and runs its own fresh probe
+    expect(probes).toBe(2)
+    expect(initial.status).toBe('online')
+    expect(refreshed.status).toBe('online')
+    expect(refreshed.fingerprint).toBe(initial.fingerprint)
     manager.dispose()
   })
 })

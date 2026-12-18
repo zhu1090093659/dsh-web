@@ -9,12 +9,15 @@ import { WebSocket, WebSocketServer } from 'ws'
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { asJsonObject, readJsonBody, writeJson } from '../http.ts'
 import {
+  REMOTE_PROMPT_IMAGE_MAX_BYTES,
+  REMOTE_PROMPT_IMAGE_MAX_COUNT,
   SSH_API,
   type RemoteDeviceConfigPatch,
+  type RemotePromptImageMediaType,
   type RemoteProjectsClientFrame,
   type RemoteProjectsServerFrame,
 } from '../protocol.ts'
-import { RemoteImageError, type RemoteProjectsManager } from './manager.ts'
+import { RemoteImageError, RemotePromptImageError, sanitizePromptImageName, type RemoteProjectsManager } from './manager.ts'
 
 export interface RemoteProjectsRoutesDeps {
   manager: RemoteProjectsManager
@@ -31,6 +34,62 @@ function queryInt(url: URL, name: string): number | undefined {
   if (raw === undefined) return undefined
   const parsed = Number.parseInt(raw, 10)
   return Number.isFinite(parsed) ? parsed : undefined
+}
+
+const PROMPT_IMAGE_TYPES = new Set<RemotePromptImageMediaType>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
+
+function normalizePromptImageType(raw: string | undefined): RemotePromptImageMediaType | undefined {
+  const lower = (raw ?? '').split(';')[0]!.trim().toLowerCase()
+  if (lower === 'image/jpg') return 'image/jpeg'
+  return PROMPT_IMAGE_TYPES.has(lower as RemotePromptImageMediaType)
+    ? (lower as RemotePromptImageMediaType)
+    : undefined
+}
+
+function readPromptImageName(header: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(header) ? header[0] : header
+  if (typeof raw !== 'string' || raw === '') return undefined
+  let decoded = raw
+  try { decoded = decodeURIComponent(raw) } catch { /* keep raw header */ }
+  const clean = sanitizePromptImageName(decoded)
+  return clean === '' ? undefined : clean
+}
+
+function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | 'too-large'> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let tooLarge = false
+    let settled = false
+    const finish = (value: Buffer | 'too-large'): void => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+    const fail = (error: Error): void => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+    req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return
+      size += chunk.length
+      if (size > maxBytes) {
+        tooLarge = true
+        chunks.length = 0
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => finish(tooLarge ? 'too-large' : Buffer.concat(chunks, size)))
+    req.on('error', fail)
+    req.on('aborted', () => fail(new Error('request aborted')))
+  })
 }
 
 function safeSend(ws: WebSocket, frame: RemoteProjectsServerFrame): void {
@@ -173,6 +232,68 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           const meta = await manager.sessionMeta({ alias, paths: rawPaths })
           writeJson(res, 200, meta)
         } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsSkills,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        const url = new URL(req.url ?? '/', 'http://localhost')
+        const alias = queryParam(url, 'alias')
+        const cwd = queryParam(url, 'cwd')
+        if (alias === undefined || cwd === undefined) {
+          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
+          return
+        }
+        try {
+          const skills = await manager.listProjectSkills({ alias, cwd })
+          writeJson(res, 200, { skills })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsPromptImage,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const mediaType = normalizePromptImageType(
+          typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined,
+        )
+        if (mediaType === undefined) {
+          writeJson(res, 415, { error: 'unsupported image media type' })
+          return
+        }
+        const declared = Number(req.headers['content-length'])
+        if (Number.isFinite(declared) && declared > REMOTE_PROMPT_IMAGE_MAX_BYTES) {
+          writeJson(res, 413, { error: 'image exceeds size limit' })
+          req.resume()
+          return
+        }
+        const name = readPromptImageName(req.headers['x-image-name'])
+        try {
+          const body = await readBoundedBody(req, REMOTE_PROMPT_IMAGE_MAX_BYTES)
+          if (body === 'too-large') {
+            writeJson(res, 413, { error: 'image exceeds size limit' })
+            return
+          }
+          const image = manager.storePromptImage({
+            mediaType,
+            data: body,
+            ...(name !== undefined ? { name } : {}),
+          })
+          writeJson(res, 201, { image })
+        } catch (error) {
+          if (error instanceof RemotePromptImageError) {
+            writeJson(res, error.status, { error: error.message })
+            return
+          }
           writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
         }
       },
@@ -375,6 +496,20 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             const alias = typeof rawFrame.alias === 'string' ? rawFrame.alias.trim() : ''
             const cwd = typeof rawFrame.cwd === 'string' ? rawFrame.cwd.trim() : ''
             const prompt = typeof rawFrame.prompt === 'string' ? rawFrame.prompt.trim() : ''
+            const rawImages = rawFrame.images
+            let imageIds: string[] = []
+            let imagesValid = true
+            if (rawImages !== undefined) {
+              if (
+                !Array.isArray(rawImages)
+                || rawImages.length > REMOTE_PROMPT_IMAGE_MAX_COUNT
+                || rawImages.some(id => typeof id !== 'string' || id.trim() === '')
+              ) {
+                imagesValid = false
+              } else {
+                imageIds = rawImages.map(id => (id as string).trim())
+              }
+            }
             const sessionId = rawFrame.sessionId
             const permissionMode = rawFrame.permissionMode
             const provider = rawFrame.provider
@@ -384,7 +519,8 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               requestId === ''
               || alias === ''
               || cwd === ''
-              || prompt === ''
+              || (prompt === '' && imageIds.length === 0)
+              || !imagesValid
               || (sessionId !== undefined && typeof sessionId !== 'string')
               || (permissionMode !== undefined && typeof permissionMode !== 'string')
               || (provider !== undefined && typeof provider !== 'string')
@@ -394,7 +530,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               safeSend(ws, {
                 type: 'error',
                 ...(requestId !== '' ? { requestId } : {}),
-                error: 'send requires non-empty requestId, alias, cwd, and prompt strings',
+                error: 'send requires requestId, alias, cwd, and prompt text or valid prompt images',
               })
               return
             }
@@ -406,6 +542,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
                 cwd,
                 sessionId,
                 prompt,
+                ...(imageIds.length > 0 ? { images: imageIds } : {}),
                 permissionMode,
                 provider,
                 model,

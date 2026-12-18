@@ -8,6 +8,7 @@ import type {
   RemoteDeviceConfig,
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
+  RemoteProjectSkill,
   RemoteProjectsClientFrame,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
@@ -83,6 +84,7 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
   config: RemoteProjectsConfig
   stream = new FakeStream()
   earlierPage: RemoteSessionPage
+  syncCalls: Array<{ alias?: string; aliases?: string[]; force?: boolean }> = []
 
   constructor() {
     this.config = {
@@ -161,7 +163,12 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
     return { devices: this.devices, config: this.config }
   }
 
-  async syncRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+  async syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean }): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+    this.syncCalls.push({
+      ...(options?.alias !== undefined ? { alias: options.alias } : {}),
+      ...(options?.aliases !== undefined ? { aliases: options.aliases } : {}),
+      ...(options?.force !== undefined ? { force: options.force } : {}),
+    })
     return { devices: this.devices }
   }
 
@@ -197,6 +204,29 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
   async listRemoteProjectFiles(params: { alias: string; cwd: string; query?: string; limit?: number }) {
     const q = (params.query ?? '').toLowerCase()
     return this.projectFiles.filter(f => q === '' || f.path.toLowerCase().includes(q))
+  }
+
+  projectSkills: RemoteProjectSkill[] = [
+    { name: 'deploy', description: 'Deploy to production', userInvocable: true, modelInvocable: true },
+    { name: 'hidden-skill', description: 'Hidden from user menu', userInvocable: false, modelInvocable: true },
+  ]
+  skillsFail = false
+
+  async listRemoteProjectSkills(): Promise<RemoteProjectSkill[]> {
+    if (this.skillsFail) throw new Error('skills probe failed')
+    return this.projectSkills
+  }
+
+  uploadedImages: Array<{ mediaType: string; name?: string; dataBase64: string }> = []
+
+  async uploadRemotePromptImage(params: { mediaType: string; name?: string; dataBase64: string }) {
+    this.uploadedImages.push(params)
+    return {
+      id: `pimg-test-${this.uploadedImages.length}`,
+      mediaType: params.mediaType as 'image/png',
+      bytes: 1,
+      ...(params.name !== undefined ? { name: params.name } : {}),
+    }
   }
 
   openRemoteProjectsStream(): RemoteProjectsStreamConnection {
@@ -892,7 +922,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(dockEl.textContent).toContain('22%')
     expect(cmdPopupText).toContain('/new')
     expect(cmdPopupText).toContain('/terminal')
-    expect(noCmdText === '未找到匹配的指令' || noCmdText === 'No matching commands').toBe(true)
+    expect(noCmdText === '未找到匹配的指令或 Skill' || noCmdText === 'No matching commands or skills').toBe(true)
     expect(permMenuRoleBeforeBlur).toBe('menu')
     expect(permMenuRoleAfterBlur).toBeNull()
     expect(modelBtn.textContent).toContain('Gemini 4 Neon · AnyRouter')
@@ -1036,5 +1066,414 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(mdImg.getAttribute('src')).toContain('source=path')
     expect(mdImg.getAttribute('src')).toContain('docs%2Farch.png')
     expect(toolImg.getAttribute('src')).toContain('source=attachment')
+  })
+
+  it('operator typing slash in the remote composer sees remote host skills and inserts the selected skill before sending', async () => {
+    // Given a remote session view whose host reports one user-invocable skill and one hidden skill
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => {
+      root.render(<RemoteSessionView controller={ctrl} />)
+    })
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+    })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      await Promise.resolve()
+    })
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    const setTextareaValue = (val: string): void => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(textarea, val)
+      textarea.setSelectionRange(val.length, val.length)
+      textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+
+    // When typing a slash query and clicking the matching remote skill
+    await act(async () => { setTextareaValue('/dep') })
+    const skillOption = host.querySelector<HTMLButtonElement>('[data-ssh-composer-skill="deploy"]')
+    const hiddenOption = host.querySelector('[data-ssh-composer-skill="hidden-skill"]')
+    await act(async () => { skillOption?.click() })
+    const draftedValue = textarea.value
+    await act(async () => {
+      api.stream.emitOpen()
+      ctrl.sendPrompt()
+    })
+
+    // Then the menu lists the host skill only, inserts /name into the draft, and the turn sends that skill gesture
+    expect(skillOption?.textContent).toContain('/deploy')
+    expect(skillOption?.textContent).toContain('Deploy to production')
+    expect(hiddenOption).toBeNull()
+    expect(draftedValue).toBe('/deploy ')
+    const sent = api.stream.sent.find(frame => frame.type === 'send')
+    expect(sent?.type === 'send' && sent.prompt).toBe('/deploy')
+  })
+
+  it('operator pasting an image into the remote composer previews it, allows removal, uploads it, and sends an image-only turn', async () => {
+    // Given an open draft remote session with a fake prompt-image upload endpoint
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => {
+      root.render(<RemoteSessionView controller={ctrl} />)
+    })
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+    })
+    await act(async () => {
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      api.stream.emitOpen()
+    })
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII='
+    const pngBytes = Uint8Array.from(atob(pngBase64), ch => ch.charCodeAt(0))
+    const pasteImage = async (name: string): Promise<void> => {
+      const file = new File([pngBytes], name, { type: 'image/png' })
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', {
+        value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] },
+      })
+      await act(async () => {
+        textarea.dispatchEvent(paste)
+        await vi.waitFor(() => {
+          expect(host.querySelectorAll('[data-ssh-composer-image]').length).toBeGreaterThan(0)
+        })
+      })
+    }
+
+    // When pasting, removing, pasting again, and sending with no text
+    await pasteImage('first.png')
+    expect(host.querySelectorAll('[data-ssh-composer-image]')).toHaveLength(1)
+    expect(ctrl.getSnapshot().activeSession?.draftImages).toHaveLength(1)
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-ssh-composer-image-remove]')?.click()
+    })
+    expect(host.querySelector('[data-ssh-composer-image]')).toBeNull()
+    await pasteImage('shot.png')
+    const thumb = host.querySelector<HTMLImageElement>('[data-ssh-composer-image] img')
+    expect(thumb?.getAttribute('src')).toContain(`data:image/png;base64,${pngBase64}`)
+    const sendBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-send]')!
+    expect(sendBtn.disabled).toBe(false)
+    await act(async () => {
+      sendBtn.click()
+      api.stream.emitOpen()
+      await vi.waitFor(() => {
+        expect(api.stream.sent.some(frame => frame.type === 'send')).toBe(true)
+      })
+    })
+
+    // Then the image is uploaded through the host endpoint and the WS send frame references its short id with an empty prompt
+    expect(api.uploadedImages).toHaveLength(1)
+    expect(api.uploadedImages[0]).toEqual({
+      mediaType: 'image/png',
+      name: 'shot.png',
+      dataBase64: pngBase64,
+    })
+    const sent = api.stream.sent.find(frame => frame.type === 'send')
+    expect(sent?.type === 'send' && sent.prompt).toBe('')
+    expect(sent?.type === 'send' && sent.images).toEqual(['pimg-test-1'])
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn?.images).toHaveLength(1)
+  })
+
+  it('operator sending the first message from a remote draft sees the assigned session synced into the sidebar immediately', async () => {
+    // Given an open stream for a new remote draft session and an API recording device syncs
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      api.stream.emitOpen()
+      ctrl.sendPrompt('hello remote')
+    })
+
+    // When the host assigns the new session id through the live turn event
+    await act(async () => {
+      api.stream.emitFrame({ type: 'turn_started', requestId: 'req-1', runId: 'run-1', alias: 'macbook', cwd: '/Users/zcl/code/app' })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-1',
+        alias: 'macbook',
+        sessionId: 'sess-new-1',
+        event: { kind: 'session', sessionId: 'sess-new-1' },
+      })
+      await Promise.resolve()
+    })
+
+    // Then the sidebar's device list is force-synced so the running session shows up without waiting for turn completion
+    expect(api.syncCalls).toContainEqual({ alias: 'macbook', force: true })
+  })
+
+  it('operator leaving the remote session list open sees enabled devices refresh on an interval and when the app becomes visible', async () => {
+    // Given a loaded controller with one enabled device and a visibility stub
+    vi.useFakeTimers()
+    let visibility: DocumentVisibilityState = 'visible'
+    const visibilitySpy = vi.spyOn(Document.prototype, 'visibilityState', 'get').mockImplementation(() => visibility) // test-standards-allow: jsdom visibilityState is read-only; the stub drives the visibility refresh branch
+    try {
+      const api = new FakeRemoteProjectsApi()
+      const ctrl = new RemoteProjectsController(api, {
+        selectPanel: () => undefined,
+        openSshPanel: () => undefined,
+      })
+      controllers.push(ctrl)
+      await ctrl.ensureLoaded()
+      const initialSyncs = api.syncCalls.length
+
+      // When one refresh interval elapses while hidden, then the app becomes visible again
+      visibility = 'hidden'
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(api.syncCalls.length).toBe(initialSyncs)
+      visibility = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      const afterVisibleSyncs = api.syncCalls.length
+      expect(afterVisibleSyncs).toBeGreaterThan(initialSyncs)
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      // Then the visible interval keeps refreshing only enabled devices without forcing
+      expect(api.syncCalls.length).toBeGreaterThan(afterVisibleSyncs)
+      expect(api.syncCalls.every(call => call.force !== true)).toBe(true)
+      expect(api.syncCalls.at(-1)?.aliases).toEqual(['macbook'])
+    } finally {
+      visibilitySpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('operator switching sessions while a prompt image upload is pending does not send the abandoned turn', async () => {
+    // Given a remote draft session with a pending prompt image upload
+    const api = new FakeRemoteProjectsApi()
+    let resolveUpload: (() => void) | undefined
+    api.uploadRemotePromptImage = (_params) => new Promise((resolve) => {
+      resolveUpload = () => { resolve({ id: 'pimg-pending', mediaType: 'image/png' as const, bytes: 1 }) }
+    })
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      ctrl.appendDraftImages([{ mediaType: 'image/png', name: 'shot.png', dataBase64: 'AA==', bytes: 1 }])
+      ctrl.sendPrompt('do work')
+      api.stream.emitOpen()
+    })
+
+    // When the operator opens another remote session before the upload resolves
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      await Promise.resolve()
+    })
+    await act(async () => {
+      resolveUpload?.()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Then no send frame is issued for the abandoned draft turn
+    expect(api.stream.sent.filter(frame => frame.type === 'send')).toHaveLength(0)
+    expect(ctrl.getSnapshot().activeSession?.sessionId).toBe('sess-mac-1')
+  })
+
+  it('operator seeing a failed remote turn keeps the typed prompt and pasted images for retry', async () => {
+    // Given a remote draft session whose text attempt and image attempt both fail before producing content
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      ctrl.sendPrompt('first attempt')
+      api.stream.emitOpen()
+    })
+
+    // When the host rejects the text turn with an error frame
+    await act(async () => {
+      api.stream.emitFrame({ type: 'error', requestId: 'req-1', error: 'route rejected' })
+      await Promise.resolve()
+    })
+    expect(ctrl.getSnapshot().activeSession?.draftPrompt).toBe('first attempt')
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn).toBeNull()
+
+    // When an image-only attempt fails after the turn starts without any streamed content
+    await act(async () => {
+      ctrl.setDraftPrompt('')
+      ctrl.appendDraftImages([{ mediaType: 'image/png', name: 'shot.png', dataBase64: 'AA==', bytes: 1 }])
+      ctrl.sendPrompt('')
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const lastSend = [...api.stream.sent].reverse().find(frame => frame.type === 'send')
+    expect(lastSend?.type === 'send' && lastSend.images).toEqual(['pimg-test-1'])
+    await act(async () => {
+      api.stream.emitFrame({ type: 'turn_started', requestId: 'req-2', runId: 'run-2', alias: 'macbook', cwd: '/Users/zcl/code/app' })
+      api.stream.emitFrame({
+        type: 'turn_done',
+        requestId: 'req-2',
+        runId: 'run-2',
+        alias: 'macbook',
+        sessionId: 'sess-new-1',
+        ok: false,
+        error: 'image rejected',
+        durationMs: 5,
+      })
+      await Promise.resolve()
+    })
+    // Then the failed image attempt restores its draft image for retry
+    expect(ctrl.getSnapshot().activeSession?.draftImages.map(image => image.name)).toEqual(['shot.png'])
+    expect(ctrl.getSnapshot().activeSession?.streamingTurn).toBeNull()
+  })
+
+  it('operator selecting a remote skill with an existing draft inserts it without discarding typed text', async () => {
+    // Given a remote session with typed prompt text and the command menu open
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!
+    const typedText = 'summarize the diff'
+    await act(async () => {
+      ctrl.setDraftPrompt(typedText)
+      textarea.focus()
+      textarea.setSelectionRange(typedText.length, typedText.length)
+    })
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-ssh-composer-add]')?.click()
+      await Promise.resolve()
+    })
+
+    // When the operator clicks a remote skill in the menu
+    const skillOption = host.querySelector<HTMLButtonElement>('[data-ssh-composer-skill="deploy"]')
+    await act(async () => { skillOption?.click() })
+
+    // Then the existing text stays and the skill is inserted after it
+    expect(ctrl.getSnapshot().activeSession?.draftPrompt).toBe('summarize the diff /deploy ')
+  })
+
+  it('operator reopening the slash menu after a failed skill probe sees the recovered remote skills', async () => {
+    // Given a remote session whose first skill probe fails
+    const api = new FakeRemoteProjectsApi()
+    api.skillsFail = true
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // When the host recovers and the operator opens the command menu
+    api.skillsFail = false
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-ssh-composer-add]')?.click()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Then the recovered remote skill is listed in the menu
+    expect(host.querySelector('[data-ssh-composer-skill="deploy"]')?.textContent).toContain('/deploy')
+    expect(ctrl.getSnapshot().activeSession?.draftPrompt).toBe('')
+  })
+
+  it('operator appending images rapidly keeps the draft within the per-prompt total byte cap', async () => {
+    // Given a remote draft session with no images
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => {
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+    })
+    const mb = 1024 * 1024
+    const draftImage = (name: string, bytes: number) => ({
+      mediaType: 'image/png' as const,
+      name,
+      dataBase64: 'AA==',
+      bytes,
+    })
+
+    // When appending images whose combined bytes exceed the 30 MB prompt cap
+    await act(async () => {
+      ctrl.appendDraftImages([draftImage('a.png', 20 * mb), draftImage('b.png', 20 * mb)])
+      ctrl.appendDraftImages([draftImage('c.png', 10 * mb)])
+      ctrl.appendDraftImages([draftImage('d.png', 1)])
+    })
+
+    // Then only the images that fit the total cap stay in the draft
+    expect(ctrl.getSnapshot().activeSession?.draftImages.map(image => image.name)).toEqual(['a.png', 'c.png'])
   })
 })

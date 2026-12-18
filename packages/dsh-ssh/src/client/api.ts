@@ -21,6 +21,9 @@ import {
   type RemoteDeviceConfigPatch,
   type RemoteDeviceSnapshot,
   type RemoteProjectFileMatch,
+  type RemoteProjectSkill,
+  type RemotePromptImageMediaType,
+  type RemotePromptImageUploadReceipt,
   type RemoteProjectsClientFrame,
   type RemoteProjectsConfig,
   type RemoteProjectsServerFrame,
@@ -90,6 +93,14 @@ function query(params: Record<string, string | number | undefined>): string {
   }
   const text = search.toString()
   return text === '' ? '' : '?' + text
+}
+
+function decodeBase64Bytes(data: string): Uint8Array {
+  const clean = data.replace(/\s+/g, '')
+  const binary = atob(clean)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+  return bytes
 }
 
 
@@ -810,6 +821,36 @@ export class SshApi {
     )
     const body = await readJson<{ files: RemoteProjectFileMatch[] }>(response)
     return body.files
+  }
+
+  async listRemoteProjectSkills(params: {
+    alias: string
+    cwd: string
+  }): Promise<RemoteProjectSkill[]> {
+    const response = await fetch(SSH_API.projectsSkills + query({ alias: params.alias, cwd: params.cwd }))
+    const body = await readJson<{ skills: RemoteProjectSkill[] }>(response)
+    return Array.isArray(body.skills) ? body.skills : []
+  }
+
+  async uploadRemotePromptImage(params: {
+    mediaType: RemotePromptImageMediaType
+    name?: string
+    dataBase64: string
+  }): Promise<RemotePromptImageUploadReceipt> {
+    const headers: Record<string, string> = { 'content-type': params.mediaType }
+    if (params.name !== undefined && params.name !== '') {
+      headers['x-image-name'] = encodeURIComponent(params.name)
+    }
+    const bytes = decodeBase64Bytes(params.dataBase64)
+    const payload = new ArrayBuffer(bytes.length)
+    new Uint8Array(payload).set(bytes)
+    const response = await fetch(SSH_API.projectsPromptImage, {
+      method: 'POST',
+      headers,
+      body: payload,
+    })
+    const body = await readJson<{ image: RemotePromptImageUploadReceipt }>(response)
+    return body.image
   }
 
   async sessionMeta(paths: string[], alias?: string): Promise<RemoteSessionMeta> {

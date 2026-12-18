@@ -280,6 +280,8 @@ export const SSH_API = {
   projectsImage: SSH_API_BASE + '/projects/image',
   projectsStream: SSH_API_BASE + '/projects/stream',
   projectsSessionMeta: SSH_API_BASE + '/projects/session-meta',
+  projectsSkills: SSH_API_BASE + '/projects/skills',
+  projectsPromptImage: SSH_API_BASE + '/projects/prompt-image',
 } as const
 
 
@@ -402,6 +404,28 @@ export interface RemoteSessionStats {
 export interface RemoteProjectFileMatch {
   path: string
   kind: 'file' | 'dir'
+}
+
+/** One user-invocable skill discovered from the remote host's filesystem roots. */
+export interface RemoteProjectSkill {
+  name: string
+  description: string
+  userInvocable: boolean
+  modelInvocable: boolean
+}
+
+export type RemotePromptImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+export const REMOTE_PROMPT_IMAGE_MAX_BYTES = 15 * 1024 * 1024
+export const REMOTE_PROMPT_IMAGE_MAX_COUNT = 6
+export const REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES = 30 * 1024 * 1024
+
+/** Stored image receipt returned by the Host before a prompt references it. */
+export interface RemotePromptImageUploadReceipt {
+  id: string
+  mediaType: RemotePromptImageMediaType
+  bytes: number
+  name?: string
 }
 
 export type RemoteSessionImageSource = 'attachment' | 'inline' | 'path' | 'url'
@@ -529,6 +553,8 @@ export type RemoteProjectsClientFrame =
       cwd: string
       sessionId?: string
       prompt: string
+      /** Host-local prompt image upload ids; prompt may be empty when images are present. */
+      images?: string[]
       permissionMode?: string
       provider?: string
       model?: string

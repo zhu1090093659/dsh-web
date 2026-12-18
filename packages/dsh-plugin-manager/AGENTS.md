@@ -46,6 +46,13 @@ packages/AGENTS.md 的全局/包级规则。
   及表达式），不提供启停开关。`BuiltinPlugins` 的 `view` 支持 `plugins` / `presets`，两者的
   状态与失败文案分开，不再把预设塞在插件清单下方。官方 SDK 的类型声明若尚未列出 `plugins.tab`，
   保留 `BuiltinPlugins.tsx` 内的运行时契约声明，禁止引入宿主源码。
+- **已安装分类页签只读目录并使用本地偏好**：注册 `plugins.tab` id `installed-categories`（order 15），
+  标签用 `installedGroup`。数据只取官方 `listBundles({})` 中 `installed !== false` 且有 `name` 的条目，
+  不读私有存储、不改 profile。`installedBundleSource` 将 `file:`/`link:` 与 `@local/*` 归本地，
+  `official` 或 `@deepseek-ai/*` 归官方，其余第三方。左侧分类固定为全部/置顶/启用/停用/官方/第三方/
+  本地并显示计数；右侧搜索标题、包名、版本、说明，排序为名称/启用优先/来源，置顶始终排在最前；
+  「管理」调用官方 slot 上下文 `openPackage(name)`。置顶名单和排序存浏览器
+  `localStorage['dsh-plugin-manager.installed-bundles.v1']`，禁止写入 profile 或冒充官方排序。
 - **宽屏布局只作用于本包两个管理视图**：CSS Modules 会把命名容器查询改写成本地名，故用
   `@container (min-width: 1040px)` 查询最近的官方 `plugin-page` 容器。`.builtinGroup` 用
   `min(100cqw, 1720px)` 与负水平外边距居中扩宽，并加宽卡片网格。

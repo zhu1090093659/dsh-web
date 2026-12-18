@@ -43,9 +43,26 @@ export interface PluginInventory {
 
 export interface BundleFacts {
   readonly name?: string
+  readonly enabled?: boolean
+  readonly official?: boolean
+  readonly version?: string
+  readonly meta?: EntryMeta
+  readonly description?: string
+  readonly source?: string
   // Available-but-uninstalled bundles contribute no mounted rows; absent keeps older manager answers in play.
   readonly installed?: boolean
   readonly rows?: readonly { readonly entryId?: string }[]
+}
+
+export type InstalledBundleSource = 'official' | 'local' | 'third-party'
+
+/** A local path/link spec or @local scope wins; shipped and @deepseek-ai packages are official, the rest third-party. */
+export function installedBundleSource(bundle: Pick<BundleFacts, 'name' | 'source' | 'official'>): InstalledBundleSource {
+  const name = bundle.name ?? ''
+  const source = bundle.source ?? ''
+  if (/^@local\//i.test(name) || /^(?:file|link):/i.test(source) || /@(?:file|link):/i.test(source)) return 'local'
+  if (bundle.official === true || /^@deepseek-ai\//i.test(name)) return 'official'
+  return 'third-party'
 }
 
 export interface PluginFacts {

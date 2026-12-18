@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { PluginUpdatePatch, type PluginUpdatePatchInjected } from './PluginUpdatePatch.tsx'
-import { AgentPresetsTab, BuiltinPluginsTab } from './BuiltinPlugins.tsx'
+import { AgentPresetsTab, BuiltinPluginsTab, InstalledBundlesTab } from './BuiltinPlugins.tsx'
 import { bridgeRemoteNamespaces } from './native-faces.ts'
 import { mountPluginListToolbar } from './plugin-toolbar-mount.tsx'
 import type { DisplayText } from '../core/builtin.ts'
@@ -385,6 +385,22 @@ export function apply(ctx: ClientContext): void {
       }, AgentPresetsTab)
     } catch (error) {
       console.warn('plugin-manager: registering the agent presets tab failed', error)
+      return () => {}
+    }
+  })
+
+  ctx.slots.inject('plugins.tab', () => {
+    try {
+      return ctx.slots.register({
+        name: 'plugins.tab',
+        id: 'installed-categories',
+        order: 15,
+        label: () => ctx.locale.bind(NS)('installedGroup'),
+        locale: NS,
+        inject: () => ({ resolveText: (text: DisplayText) => ctx.locale.resolveText(text) }),
+      }, InstalledBundlesTab)
+    } catch (error) {
+      console.warn('plugin-manager: registering the installed categories tab failed', error)
       return () => {}
     }
   })

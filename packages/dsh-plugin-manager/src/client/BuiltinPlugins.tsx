@@ -8,11 +8,13 @@ import {
   readChangeResult,
   readRemoteAnswer,
   selectBuiltinEntries,
+  installedBundleSource,
   type AgentPreset,
   type AgentPresetRow,
   type BuiltinRow,
   type BundleFacts,
   type DisplayText,
+  type InstalledBundleSource,
   type PluginFacts,
   type PluginInventory,
   type WriteState,
@@ -28,7 +30,7 @@ export interface BuiltinPluginsInjected {
 export type BuiltinPluginsProps =
   & PropsLocale<'settings.pluginManager'>
   & BuiltinPluginsInjected
-  & { readonly view?: 'plugins' | 'presets' }
+  & { readonly view?: 'plugins' | 'presets' | 'installed'; readonly openPackage?: (name: string) => void }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -44,7 +46,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 export type BuiltinPluginsTabProps =
   & PropsRuntime<'plugins.tab'>
   & PropsLocale<'settings.pluginManager'>
-  & { resolveText: BuiltinPluginsInjected['resolveText'] }
+  & { resolveText: BuiltinPluginsInjected['resolveText']; openPackage?: (name: string) => void }
 
 export function BuiltinPluginsTab(props: BuiltinPluginsTabProps) {
   const remote = useSyncExternalStore(subscribeRemote, getRemoteSnapshot)
@@ -62,6 +64,17 @@ export function AgentPresetsTab(props: BuiltinPluginsTabProps) {
   return <AgentPresets {...props} remote={remote} />
 }
 
+export type InstalledBundlesProps = BuiltinPluginsProps
+
+export function InstalledBundles(props: InstalledBundlesProps) {
+  return <BuiltinPlugins {...props} view="installed" />
+}
+
+export function InstalledBundlesTab(props: BuiltinPluginsTabProps) {
+  const remote = useSyncExternalStore(subscribeRemote, getRemoteSnapshot)
+  return <InstalledBundles {...props} remote={remote} />
+}
+
 type GroupState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'unavailable' }
@@ -72,6 +85,7 @@ type GroupState =
     readonly allRows: readonly BuiltinRow[]
     readonly presets: readonly AgentPreset[]
     readonly bundles: 'confirmed' | 'unconfirmed'
+    readonly installedBundles: readonly (BundleFacts & { readonly name: string })[]
   }
 
 interface Notice {
@@ -134,13 +148,14 @@ function restartReason(reason: string | undefined, t: Translate): string {
 }
 
 function rowTitle(
-  row: { readonly meta?: { readonly title?: DisplayText }; readonly moduleName: string },
+  row: { readonly meta?: { readonly title?: DisplayText }; readonly moduleName?: string; readonly name?: string },
   resolveText: BuiltinPluginsInjected['resolveText'],
 ): string {
+  const fallback = row.moduleName ?? row.name ?? ''
   const title = row.meta?.title
-  if (title === undefined) return row.moduleName
+  if (title === undefined) return fallback
   const resolved = resolveText(title)
-  return resolved === '' ? row.moduleName : resolved
+  return resolved === '' ? fallback : resolved
 }
 
 function presetRowState(row: AgentPresetRow): 'on' | 'off' | 'conditional' {
@@ -204,6 +219,7 @@ async function readGroup(remote: RemoteSnapshot): Promise<GroupState> {
       allRows: selection.allRows,
       bundles: selection.bundles,
       presets: Array.isArray(inventory.agentPresets) ? inventory.agentPresets : [],
+      installedBundles: (bundles ?? []).filter((bundle): bundle is BundleFacts & { readonly name: string } => bundle.installed !== false && typeof bundle.name === 'string' && bundle.name !== ''),
     }
   } catch (error) {
     // Guard the whole read so a malformed snapshot settles instead of leaving the effect pending.
@@ -331,6 +347,9 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
   }
 
   if (view === 'presets') return <PresetWorkspace state={state} presets={presets} t={t} resolveText={resolveText} />
+  if (view === 'installed') {
+    return <InstalledBundlesWorkspace state={state} t={t} resolveText={resolveText} openPackage={props.openPackage} />
+  }
 
   return (
     <section
@@ -618,6 +637,257 @@ function PresetWorkspace({ state, presets, t, resolveText }: PresetWorkspaceProp
                 <p className={css.presetBroken} role="alert">{t('presetBroken', { reason: selectedPreset.broken })}</p>
               )}
             </div>
+          </section>
+        </div>
+      )}
+    </section>
+  )
+}
+
+type InstalledSort = 'name' | 'enabled-first' | 'source'
+type InstalledCategory = 'all' | 'pinned' | 'enabled' | 'disabled' | InstalledBundleSource
+
+interface InstalledPreferences {
+  readonly pinned: readonly string[]
+  readonly sort: InstalledSort
+}
+
+const INSTALLED_PREFERENCES_KEY = 'dsh-plugin-manager.installed-bundles.v1'
+
+function readInstalledPreferences(): InstalledPreferences {
+  try {
+    if (typeof localStorage === 'undefined') return { pinned: [], sort: 'name' }
+    const raw = JSON.parse(localStorage.getItem(INSTALLED_PREFERENCES_KEY) ?? 'null') as { pinned?: unknown; sort?: unknown } | null
+    const sort: InstalledSort = raw?.sort === 'enabled-first' || raw?.sort === 'source' ? raw.sort : 'name'
+    const pinned = Array.isArray(raw?.pinned) ? raw.pinned.filter((name): name is string => typeof name === 'string' && name !== '') : []
+    return { pinned: [...new Set(pinned)], sort }
+  } catch {
+    return { pinned: [], sort: 'name' }
+  }
+}
+
+function saveInstalledPreferences(preferences: InstalledPreferences): void {
+  try { localStorage.setItem(INSTALLED_PREFERENCES_KEY, JSON.stringify(preferences)) } catch { /* private mode or storage policy */ }
+}
+
+const INSTALLED_CATEGORIES = [
+  { id: 'all', label: 'installedCategoryAll' },
+  { id: 'pinned', label: 'installedCategoryPinned' },
+  { id: 'enabled', label: 'installedCategoryEnabled' },
+  { id: 'disabled', label: 'installedCategoryDisabled' },
+  { id: 'official', label: 'installedSourceOfficial' },
+  { id: 'third-party', label: 'installedSourceThirdParty' },
+  { id: 'local', label: 'installedSourceLocal' },
+] as const
+
+const INSTALLED_SORTS = [
+  { id: 'name', label: 'installedSortName' },
+  { id: 'enabled-first', label: 'installedSortEnabled' },
+  { id: 'source', label: 'installedSortSource' },
+] as const
+
+const INSTALLED_SOURCE_LABELS: Record<InstalledBundleSource, 'installedSourceOfficial' | 'installedSourceThirdParty' | 'installedSourceLocal'> = {
+  official: 'installedSourceOfficial',
+  'third-party': 'installedSourceThirdParty',
+  local: 'installedSourceLocal',
+}
+
+interface InstalledBundlesWorkspaceProps {
+  readonly state: GroupState
+  readonly t: BuiltinPluginsProps['t']
+  readonly resolveText: BuiltinPluginsInjected['resolveText']
+  readonly openPackage?: (name: string) => void
+}
+
+function bundleDescription(bundle: BundleFacts, resolveText: BuiltinPluginsInjected['resolveText']): string {
+  if (bundle.meta?.description !== undefined) {
+    const resolved = resolveText(bundle.meta.description)
+    if (resolved !== '') return resolved
+  }
+  return bundle.description ?? ''
+}
+
+function InstalledBundlesWorkspace({ state, t, resolveText, openPackage }: InstalledBundlesWorkspaceProps) {
+  const [preferences, setPreferences] = useState(readInstalledPreferences)
+  const [category, setCategory] = useState<InstalledCategory>('all')
+  const [query, setQuery] = useState('')
+  const headingId = useId()
+  const listId = useId()
+
+  useEffect(() => { saveInstalledPreferences(preferences) }, [preferences])
+
+  const installed = state.kind === 'ready' ? state.installedBundles : []
+  const pinned = new Set(preferences.pinned)
+  const counts: Record<InstalledCategory, number> = { all: installed.length, pinned: 0, enabled: 0, disabled: 0, official: 0, 'third-party': 0, local: 0 }
+  for (const bundle of installed) {
+    const source = installedBundleSource(bundle)
+    if (pinned.has(bundle.name)) counts.pinned += 1
+    counts[bundle.enabled === true ? 'enabled' : 'disabled'] += 1
+    counts[source] += 1
+  }
+
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const matches = installed.filter(bundle => {
+    const source = installedBundleSource(bundle)
+    if (
+      (category === 'pinned' && !pinned.has(bundle.name))
+      || (category === 'enabled' && bundle.enabled !== true)
+      || (category === 'disabled' && bundle.enabled === true)
+      || (category === 'official' && source !== 'official')
+      || (category === 'third-party' && source !== 'third-party')
+      || (category === 'local' && source !== 'local')
+    ) return false
+    if (normalizedQuery === '') return true
+    return [
+      rowTitle(bundle, resolveText),
+      bundle.name,
+      bundle.version ?? '',
+      bundleDescription(bundle, resolveText),
+      t(INSTALLED_SOURCE_LABELS[source]),
+      t(bundle.enabled === true ? 'installedStateEnabled' : 'installedStateDisabled'),
+    ].some(value => value.toLocaleLowerCase().includes(normalizedQuery))
+  })
+
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+  const visible = [...matches].sort((left, right) => {
+    const pinnedOrder = Number(pinned.has(right.name)) - Number(pinned.has(left.name))
+    if (pinnedOrder !== 0) return pinnedOrder
+    if (preferences.sort === 'enabled-first') {
+      const enabledOrder = Number(right.enabled === true) - Number(left.enabled === true)
+      if (enabledOrder !== 0) return enabledOrder
+    }
+    if (preferences.sort === 'source') {
+      const rank: Record<InstalledBundleSource, number> = { official: 0, 'third-party': 1, local: 2 }
+      const sourceOrder = rank[installedBundleSource(left)] - rank[installedBundleSource(right)]
+      if (sourceOrder !== 0) return sourceOrder
+    }
+    return collator.compare(rowTitle(left, resolveText), rowTitle(right, resolveText))
+  })
+
+  const activeCategory = INSTALLED_CATEGORIES.find(item => item.id === category) ?? INSTALLED_CATEGORIES[0]
+
+  return (
+    <section
+      className={css.installedWorkspace}
+      data-dsh-part="installed-group"
+      data-installed-state={state.kind}
+      data-installed-category={category}
+      data-installed-sort={preferences.sort}
+      aria-busy={state.kind === 'loading'}
+    >
+      {state.kind === 'loading' && <p className={css.hint} role="status">{t('installedReading')}</p>}
+      {state.kind === 'unavailable' && <p className={css.presetEmpty}>{t('installedUnavailable')}</p>}
+      {state.kind === 'failed' && <p className={css.error} role="alert">{t('installedFailed', { reason: state.code })}</p>}
+      {state.kind === 'ready' && installed.length === 0 && <p className={css.presetEmpty} role="status">{t('installedEmpty')}</p>}
+      {state.kind === 'ready' && installed.length > 0 && (
+        <div className={css.installedLayout}>
+          <aside className={css.installedRail}>
+            <div className={css.installedHeading}>
+              <h3 className={css.installedTitle}>{t('installedGroup')}</h3>
+              <span className={css.builtinCount}>{installed.length}</span>
+            </div>
+            <nav className={css.installedNav} aria-label={t('installedCategoriesLabel')}>
+              {INSTALLED_CATEGORIES.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={css.installedNavItem}
+                  data-installed-category={item.id}
+                  aria-current={category === item.id ? 'true' : undefined}
+                  onClick={() => { setCategory(item.id) }}
+                >
+                  <span>{t(item.label)}</span>
+                  <span className={css.installedNavCount}>{counts[item.id]}</span>
+                </button>
+              ))}
+            </nav>
+          </aside>
+          <section className={css.installedPane} aria-labelledby={headingId}>
+            <header className={css.installedHead}>
+              <div className={css.installedTitleRow}>
+                <h3 id={headingId} className={css.installedPaneTitle}>{t(activeCategory.label)}</h3>
+                <span className={css.builtinCount} data-installed-count={visible.length}>{visible.length}</span>
+              </div>
+              <div className={css.installedTools}>
+                <input
+                  className={css.installedSearch}
+                  type="search"
+                  value={query}
+                  spellCheck={false}
+                  autoComplete="off"
+                  aria-label={t('installedSearchLabel')}
+                  aria-controls={listId}
+                  placeholder={t('installedSearchPlaceholder')}
+                  data-installed-search
+                  onChange={event => { setQuery(event.target.value) }}
+                />
+                <select
+                  className={css.installedSort}
+                  aria-label={t('installedSortLabel')}
+                  value={preferences.sort}
+                  onChange={event => {
+                    const sort = event.target.value as InstalledSort
+                    setPreferences(current => ({ ...current, sort }))
+                  }}
+                >
+                  {INSTALLED_SORTS.map(item => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
+                </select>
+              </div>
+            </header>
+            {visible.length === 0 ? (
+              <p className={css.installedEmpty} role="status">{query.trim() === '' ? t('installedCategoryEmpty') : t('installedSearchEmpty')}</p>
+            ) : (
+              <ul className={css.installedGrid} id={listId}>
+                {visible.map(bundle => {
+                  const source = installedBundleSource(bundle)
+                  const isPinned = pinned.has(bundle.name)
+                  const title = rowTitle(bundle, resolveText)
+                  const description = bundleDescription(bundle, resolveText)
+                  return (
+                    <li
+                      key={bundle.name}
+                      className={css.installedCard}
+                      data-dsh-part="installed-bundle"
+                      data-bundle-name={bundle.name}
+                      data-bundle-source={source}
+                      data-bundle-enabled={bundle.enabled === true ? 'yes' : 'no'}
+                      data-bundle-pinned={isPinned ? 'yes' : 'no'}
+                    >
+                      <div className={css.installedCardHead}>
+                        <div className={css.installedIdentity}>
+                          <h4 className={css.installedName}>{title}</h4>
+                          <span className={css.installedPackage}>{bundle.name}{bundle.version === undefined ? '' : ` · v${bundle.version}`}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className={css.installedPin}
+                          aria-pressed={isPinned}
+                          aria-label={t(isPinned ? 'installedUnpin' : 'installedPin', { name: title })}
+                          onClick={() => {
+                            setPreferences(current => ({
+                              ...current,
+                              pinned: current.pinned.includes(bundle.name)
+                                ? current.pinned.filter(name => name !== bundle.name)
+                                : [...current.pinned, bundle.name],
+                            }))
+                          }}
+                        >{t(isPinned ? 'installedUnpinAction' : 'installedPinAction')}</button>
+                      </div>
+                      <p className={css.installedDescription}>{description === '' ? t('installedNoDescription') : description}</p>
+                      <div className={css.installedCardFoot}>
+                        <span className={css.installedBadges}>
+                          <span className={css.installedState} data-state={bundle.enabled === true ? 'on' : 'off'}>{t(bundle.enabled === true ? 'installedStateEnabled' : 'installedStateDisabled')}</span>
+                          <span className={css.installedSource} data-source={source}>{t(INSTALLED_SOURCE_LABELS[source])}</span>
+                        </span>
+                        {openPackage !== undefined && (
+                          <button type="button" className={css.installedOpen} onClick={() => { openPackage(bundle.name) }}>{t('installedOpen')}</button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
         </div>
       )}

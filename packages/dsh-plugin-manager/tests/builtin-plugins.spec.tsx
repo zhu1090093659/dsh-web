@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import {
   AgentPresets,
   BuiltinPlugins,
+  InstalledBundles,
   adaptiveBuiltinPageSize,
   type BuiltinPluginsProps,
 } from '../src/client/BuiltinPlugins.tsx'
@@ -15,6 +16,7 @@ import type { InventoryFace, ManagerFace, RemoteSnapshot } from '../src/client/n
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   document.body.innerHTML = ''
   vi.restoreAllMocks()
 })
@@ -899,5 +901,111 @@ describe('adaptive built-in page capacity', () => {
     expect(adaptiveBuiltinPageSize(5, 88, 10, 600)).toBe(20)
     // And a missing layout measurement falls back to the baseline instead of an empty page
     expect(adaptiveBuiltinPageSize(0, 0, 10, 1080)).toBe(20)
+  })
+})
+
+describe('installed plugin category navigation', () => {
+  const installedBundles = [
+    { name: '@deepseek-ai/dsh-web-app', enabled: true, official: true, installed: true, version: '0.3.0-rc.4', description: 'Official shell and plugin page.' },
+    { name: '@acme/markdown-plus', enabled: false, installed: true, version: '1.2.0', source: '@acme/markdown-plus@https://registry.example/markdown-plus.tgz', description: 'Third-party markdown tools.' },
+    { name: '@local/my-local-plugin', enabled: true, installed: true, version: '0.1.0', source: 'file:/work/local-plugin', description: 'Locally linked plugin.' },
+    { name: '@acme/disabled-helper', enabled: false, installed: true, version: '2.0.0', source: 'git+https://example.test/helper.git', description: 'Disabled third-party helper.' },
+    { name: 'dsh-catalog-only', enabled: false, installed: false, description: 'Not installed.' },
+  ]
+
+  async function renderInstalled(under: Deployment, openPackage?: (name: string) => void): Promise<void> {
+    render(<InstalledBundles remote={under.remote} resolveText={resolveText} t={t} {...openPackage === undefined ? {} : { openPackage }} />)
+    await waitFor(() => { expect(document.querySelector('[data-dsh-part="installed-group"]')?.getAttribute('data-installed-state')).toBe('ready') })
+  }
+
+  function cards(): HTMLElement[] {
+    return [...document.querySelectorAll<HTMLElement>('[data-dsh-part="installed-bundle"]')]
+  }
+
+  function nav(category: string): HTMLElement {
+    const found = document.querySelector<HTMLElement>(`button[data-installed-category="${category}"]`)
+    if (found === null) throw new Error(`no category ${category}`)
+    return found
+  }
+
+  it('user browses installed plugins from grouping categories on the left with live counts', async () => {
+    // Given installed bundles from all three sources plus an uninstalled catalog entry
+    const opened: string[] = []
+    const under = deployment({ entries: [COMPUTER_USE], bundles: { ok: true, value: installedBundles } })
+    await renderInstalled(under, name => { opened.push(name) })
+
+    // Then all installed entries are shown with source and state counts, never the catalog-only entry
+    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toHaveLength(4)
+    expect(nav('all').textContent).toContain('4')
+    expect(nav('enabled').textContent).toContain('2')
+    expect(nav('disabled').textContent).toContain('2')
+    expect(nav('official').textContent).toContain('1')
+    expect(nav('third-party').textContent).toContain('2')
+    expect(nav('local').textContent).toContain('1')
+
+    // When the person chooses Local on the left, only its bundle remains on the right
+    fireEvent.click(nav('local'))
+    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toEqual(['@local/my-local-plugin'])
+    expect(nav('local').getAttribute('aria-current')).toBe('true')
+    expect(cards()[0]?.getAttribute('data-bundle-source')).toBe('local')
+
+    // And Manage asks the official page to open that bundle without changing profile state
+    const manage = [...(cards()[0]?.querySelectorAll('button') ?? [])].find(button => button.textContent === 'Manage')
+    expect(manage?.textContent).toBe('Manage')
+    if (manage !== undefined) fireEvent.click(manage)
+    expect(opened).toEqual(['@local/my-local-plugin'])
+  })
+
+  it('user pins a plugin, finds it first and in Pinned, and keeps the choice after remount', async () => {
+    // Given installed bundles and a first mounted panel
+    const under = deployment({ entries: [COMPUTER_USE], bundles: { ok: true, value: installedBundles } })
+    await renderInstalled(under)
+    const target = cards().find(card => card.getAttribute('data-bundle-name') === '@acme/markdown-plus')
+    const pin = target?.querySelector<HTMLButtonElement>('button[aria-pressed]')
+    expect(pin?.getAttribute('aria-pressed')).toBe('false')
+    expect(pin?.textContent).toBe('Pin')
+    expect(pin?.getAttribute('aria-label')).toContain('Pin @acme/markdown-plus')
+
+    // When they pin that plugin
+    if (pin) fireEvent.click(pin)
+    await waitFor(() => {
+      expect(cards()[0]?.getAttribute('data-bundle-name')).toBe('@acme/markdown-plus')
+    })
+    expect(cards()[0]?.getAttribute('data-bundle-pinned')).toBe('yes')
+    expect(nav('pinned').textContent).toContain('1')
+
+    // Then Pinned lists only that bundle and the preference survives a fresh mount
+    cleanup()
+    await renderInstalled(under)
+    const restored = cards().find(card => card.getAttribute('data-bundle-name') === '@acme/markdown-plus')
+    expect(restored?.getAttribute('data-bundle-pinned')).toBe('yes')
+    fireEvent.click(nav('pinned'))
+    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toEqual(['@acme/markdown-plus'])
+    // A stored preference is browser-local and never rewrites the official bundle activation state
+    expect(under.calls).toEqual([])
+  })
+
+  it('user sorts enabled plugins first and searches names, packages, or descriptions', async () => {
+    // Given installed bundles on the All category
+    const under = deployment({ entries: [COMPUTER_USE], bundles: { ok: true, value: installedBundles } })
+    await renderInstalled(under)
+    const sort = document.querySelector<HTMLSelectElement>('select')
+    if (sort === null) throw new Error('sort select missing')
+
+    // When they ask for enabled first
+    fireEvent.change(sort, { target: { value: 'enabled-first' } })
+    await waitFor(() => {
+      expect(cards().slice(0, 2).every(card => card.getAttribute('data-bundle-enabled') === 'yes')).toBe(true)
+    })
+    expect(cards().slice(2).every(card => card.getAttribute('data-bundle-enabled') === 'no')).toBe(true)
+
+    // And search by a word from the description
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]')
+    if (search === null) throw new Error('search missing')
+    fireEvent.change(search, { target: { value: 'markdown tools' } })
+    expect(cards().map(card => card.getAttribute('data-bundle-name'))).toEqual(['@acme/markdown-plus'])
+    fireEvent.change(search, { target: { value: 'nothing-matches-this' } })
+    expect(cards()).toHaveLength(0)
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('No installed plugins match this search.')
   })
 })

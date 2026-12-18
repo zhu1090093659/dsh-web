@@ -131,3 +131,18 @@
 2. 再做低/中风险 duplication 提取（466 行），每批只动一类文件，并按 V-ssh/V-tb/V-bench 验证。
 3. CSS 重复声明合并与重复测试删除放到最后，分别以视觉回归和独立审阅为门槛；不纳入保守目标。
 4. 接受结论：该仓库在“不改行为、不降测试/安全”约束下只能压缩约 0.9k-1.5k 行，无法达到 50%；若要继续推进，必须在产品层删除功能或重写架构（例如生成式共享 remote/local parser），这不是本次删减候选清单可以安全覆盖的范围。
+
+## 执行结果（2026-12-18，提交 5e31e973c..5307ee0d0）
+
+已执行的安全删减：
+- 未引用 locale 键（22 个 × zh/en，另删 dsh-i18n ru 镜像 22 行）：-66 行
+- 未使用 CSS 类（9 个选择器规则 + panel `.iconButton`）：-46 行
+- 死导出、controller 死状态与测试 helper 死字段：-50 行
+- 4 个测试文件重复 setup 合并（remote-projects-ui/manager/routes、session-meta-ui）：-249 行，it/describe 标题、断言与 Given/When/Then 序列逐条不变
+- 嵌入脚本公共 prelude 去重（remote-scripts.ts）：净 -105 行，生成脚本逐字节等价
+- sliceSessionPage 共享 page builder、manager host-turn 请求 helper、tools tunnel schema 共享：-42 行
+
+合计净减 558 行（相对本轮开始前）。按基线同口径统计当前 git 跟踪行数：dsh-ssh 51,824 + dsh-task-board-ssh 20,153 = 71,977 行；相对基线 66,883 净增 5,094 行，因为 2.3/2.4 新增了约 4,540 行属性/不变量测试以及约 330 行常驻 worker 源码。仅看删减动作本身为 558 行（约 0.83%）；即使达到审计现实上限 1,476 行也只有 2.2%，50% 目标在不删功能/测试保障的前提下不可达。
+
+未执行项：CSS 重复声明块合并（约 473 行，高风险，需同视口/主题截图回归）、可选重复测试删除（约 127 行）、其余客户端 duplication（约 200–300 行，中风险）。
+

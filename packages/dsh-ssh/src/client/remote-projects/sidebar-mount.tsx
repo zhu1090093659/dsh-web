@@ -1,8 +1,9 @@
 /**
- * Seats the aggregated Remote Projects tree inside the sidebar's expanded
- * scrollport (`[data-sidebar-scrollport]`) directly below the local workspace
- * region, without touching WorkspaceBrowser internals. Automatically detaches
- * when the sidebar collapses to its narrow rail and re-seats on shell redraws.
+ * Seats the aggregated remote workspaces inside the shell's official
+ * Workspaces list (`[data-sidebar-list-area]` tree) so local and remote
+ * workspaces render as one list. Falls back to the sidebar scrollport when
+ * no official list exists (shell variations and tests). Detaches while the
+ * sidebar collapses or the shell shows search results.
  */
 
 import { createElement } from 'react'
@@ -14,7 +15,21 @@ import { SessionMetaCache } from './session-meta.ts'
 
 export const SIDEBAR_REMOTE_PROJECTS_HOST_ATTR = 'data-dsh-ssh-remote-projects-host'
 const SCROLLPORT_SELECTOR = '[data-sidebar-scrollport]'
+const LIST_AREA_SELECTOR = '[data-sidebar-list-area]'
 const FILTER_HIDDEN_ATTR = 'data-dsh-ssh-hidden-by-filter'
+const HIDDEN_LOCAL_ROW_ATTR = 'data-dsh-ssh-hidden-local-row'
+
+function findOfficialTree(): HTMLElement | null {
+  const area = document.querySelector<HTMLElement>(LIST_AREA_SELECTOR)
+  if (area === null) return null
+  const trees = Array.from(area.querySelectorAll<HTMLElement>('[role="tree"]'))
+    .filter(tree => !/(?:^|\s)[A-Za-z0-9_-]*_searchTree(?:\s|$)/.test(tree.className))
+  for (const tree of trees) {
+    const parent = tree.parentElement
+    if (parent !== null && /(?:^|\s)[A-Za-z0-9_-]*_treeBody(?:\s|$)/.test(parent.className)) return tree
+  }
+  return trees[0] ?? null
+}
 
 function findLocalRegion(scrollport: HTMLElement, exclude: HTMLElement | null): HTMLElement | null {
   for (const child of Array.from(scrollport.children)) {
@@ -59,33 +74,48 @@ export function mountSidebarRemoteProjects(
 
   let disposed = false
   let scheduled = false
+  let seatedTree: HTMLElement | null = null
+  let hiddenLocalRows = new Set<HTMLElement>()
 
-  const applyFilterLayout = (scrollport: HTMLElement): void => {
+  const restoreHiddenLocalRows = (): void => {
+    for (const row of hiddenLocalRows) {
+      row.removeAttribute(HIDDEN_LOCAL_ROW_ATTR)
+      row.style.removeProperty('display')
+    }
+    hiddenLocalRows = new Set()
+  }
+
+  const applyFilterLayout = (tree: HTMLElement | null, scrollport: HTMLElement): void => {
     const selected = controller.getSnapshot().selectedDevice
     const singleRemote = selected !== 'all' && selected !== 'local'
-    const localRegion = findLocalRegion(scrollport, container)
-
-    if (localRegion !== null) {
+    if (!singleRemote) {
+      restoreHiddenLocalRows()
+      restoreHiddenLocalRegions()
+    }
+    if (tree !== null) {
       if (singleRemote) {
-        if (!localRegion.hasAttribute(FILTER_HIDDEN_ATTR)) {
-          localRegion.setAttribute(FILTER_HIDDEN_ATTR, 'true')
+        for (const child of Array.from(tree.children)) {
+          if (!(child instanceof HTMLElement) || child === container) continue
+          if (!child.hasAttribute(HIDDEN_LOCAL_ROW_ATTR)) child.setAttribute(HIDDEN_LOCAL_ROW_ATTR, 'true')
+          if (child.style.display !== 'none') child.style.display = 'none'
+          hiddenLocalRows.add(child)
         }
-        if (localRegion.style.display !== 'none') {
-          localRegion.style.display = 'none'
+      }
+    } else {
+      // Fallback seat (no official list tree): hide the sibling local region instead.
+      const localRegion = findLocalRegion(scrollport, container)
+      if (localRegion !== null) {
+        if (singleRemote) {
+          if (!localRegion.hasAttribute(FILTER_HIDDEN_ATTR)) localRegion.setAttribute(FILTER_HIDDEN_ATTR, 'true')
+          if (localRegion.style.display !== 'none') localRegion.style.display = 'none'
+        } else {
+          localRegion.removeAttribute(FILTER_HIDDEN_ATTR)
+          localRegion.style.removeProperty('display')
         }
-      } else if (localRegion.hasAttribute(FILTER_HIDDEN_ATTR)) {
-        localRegion.removeAttribute(FILTER_HIDDEN_ATTR)
-        localRegion.style.removeProperty('display')
       }
     }
-
     if (container !== null) {
-      if (selected === 'local') {
-        container.style.display = 'none'
-      } else {
-        container.style.removeProperty('display')
-        container.style.gridRow = singleRemote ? '4' : '5'
-      }
+      container.style.display = selected === 'local' ? 'none' : 'contents'
     }
   }
 
@@ -93,27 +123,42 @@ export function mountSidebarRemoteProjects(
     if (disposed) return
     const scrollport = document.querySelector<HTMLElement>(SCROLLPORT_SELECTOR)
     if (scrollport === null) {
+      restoreHiddenLocalRows()
       restoreHiddenLocalRegions()
       if (container !== null && container.parentElement !== null) {
         container.parentElement.removeChild(container)
       }
       return
     }
+    const tree = findOfficialTree()
+    const listArea = document.querySelector<HTMLElement>(LIST_AREA_SELECTOR)
+    // Search results replace the workspace list; keep our rows out of that surface.
+    if (tree === null && listArea !== null) {
+      restoreHiddenLocalRows()
+      restoreHiddenLocalRegions()
+      if (container !== null && container.parentElement !== null) {
+        container.parentElement.removeChild(container)
+      }
+      return
+    }
+    if (seatedTree !== tree) {
+      restoreHiddenLocalRows()
+      restoreHiddenLocalRegions()
+      seatedTree = tree
+    }
     if (container === null) {
       container = document.createElement('div')
       container.setAttribute(SIDEBAR_REMOTE_PROJECTS_HOST_ATTR, '')
       container.setAttribute('data-dsh-plugin', 'ssh')
-      // SidebarRoot's scrollport is a 3-column CSS Grid (panelList at 2/2, regionArea at 4/2).
-      container.style.gridColumn = '2'
-      container.style.gridRow = '5'
       container.style.minWidth = '0'
       root = createRoot(container)
       root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache }))
     }
-    if (container.parentElement !== scrollport || scrollport.lastElementChild !== container) {
-      scrollport.appendChild(container)
+    const target = tree ?? scrollport
+    if (container.parentElement !== target || target.lastElementChild !== container) {
+      target.appendChild(container)
     }
-    applyFilterLayout(scrollport)
+    applyFilterLayout(tree, scrollport)
   }
 
   const scheduleCheck = (): void => {
@@ -135,13 +180,14 @@ export function mountSidebarRemoteProjects(
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-sidebar-scrollport'],
+    attributeFilter: ['data-sidebar-scrollport', 'data-sidebar-list-area'],
   })
 
   return () => {
     disposed = true
     unsubscribeController()
     observer?.disconnect()
+    restoreHiddenLocalRows()
     restoreHiddenLocalRegions()
     if (root !== null) {
       const r = root

@@ -102,8 +102,8 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 将多台 SSH 设备上的 DSH 项目（Workspace）与会话聚合显示到本机左侧栏：
 
 - **设备选择下拉入口**：经官方 `sidebar.session.action` 槽位在左侧栏新建会话行注入设备切换下拉菜单（支持「全部设备 / 本机 / 指定 SSH 设备」筛选与按设备固定聚合），并在新建会话 Hero（`conversation.hero.options`）注入远端设备与项目选择器。
-- **左侧栏远程项目树**：读取远端 `workspace.json` 与 `session_projcache`，同时支持通过 SFTP 手动添加远程项目目录，与本机项目共同呈现在左侧栏。
- - **会话行元数据**：本机与远程会话行在标题下方显示当前 Git 分支与设备名；分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名（本机匹配指向本机的配置别名，否则用主机名），经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
+- **统一工作区列表**：读取远端 `workspace.json` 与 `session_projcache`，把远程项目直接排进左侧栏「工作区」列表（与本地工作区共用同一套工作区行、会话行、展开与选中样式，不设单独分区），同时支持通过 SFTP 手动添加远程项目目录。
+- **会话行元数据**：本机与远程会话行在标题下方显示当前 Git 分支与设备名；分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名（本机匹配指向本机的配置别名，否则用主机名），经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
  - **本机风格会话视图**：远程会话按过程分组显示紧凑的思考/工具行（点击展开参数与输出），助手回复页脚显示本轮汇总用量与时间，并保留远端图片、实时流式输出与可续聊输入框。
 - **高稳定、高效率会话内容回传**：优先在远端投影过滤并 gzip 压缩传输，支持尾部窗口分页（`beforeSeq`）、基于 `fileVersion` 与 `afterSeq` 的增量拉取、本地有界 LRU 缓存、单飞去重（single-flight）、多设备有界并发同步与按主机指数退避熔断；远端不支持 zstd 时自动回退为压缩字节流由本机 Host 解压投影。
 - **实时流式续聊与新建会话**：经受门控的 WebSocket 通道（`/api/dsh-ssh/projects/stream`）复用连接池调用远端 `dsh headless --json`，实时回传增量文本、思考过程与工具调用，支持随时中断取消。

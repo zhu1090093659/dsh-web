@@ -342,10 +342,10 @@ export const ru: Record<string, string> = {
   'projects.status.idle': 'Ожидание',
   'projects.status.offline': 'Не в сети',
   'projects.status.syncing': 'Синхронизация…',
-  'projects.time.days': '{count} дн. назад',
-  'projects.time.hours': '{count} ч. назад',
+  'projects.time.days': '{count} дн.',
+  'projects.time.hours': '{count} ч.',
   'projects.time.justNow': 'только что',
-  'projects.time.minutes': '{count} мин. назад',
+  'projects.time.minutes': '{count} мин.',
   'projects.ungrouped': 'Сессии без проекта',
   'tab.projects': 'Удалённые проекты',
 }

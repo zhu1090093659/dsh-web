@@ -1,10 +1,16 @@
 /**
- * Aggregated remote projects & sessions tree rendered inside the left sidebar,
- * mirroring Antigravity App's multi-device workspace list.
+ * Remote workspaces and sessions rendered into the shell's Workspaces list,
+ * using the same row shapes as local workspaces and sessions.
  */
 
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import {
+  IconFolderCloseRegular,
+  IconFolderOpenRegular,
+  IconNewChatOutlineRegular,
+  IconTriangleRightFillRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteDeviceSnapshot, RemoteDirEntry, RemoteProjectSummary, RemoteSessionSummary } from '../../protocol.ts'
 import type { SshApi } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
@@ -24,45 +30,6 @@ function FolderIcon(): ReactNode {
       />
     </svg>
   )
-}
-
-function RefreshIcon(): ReactNode {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M13 8a5 5 0 1 1-1.35-3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M13 2.8v2.7h-2.7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function PlusIcon(): ReactNode {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function ChevronSmall({ open }: { open: boolean }): ReactNode {
-  return (
-    <svg
-      width="11"
-      height="11"
-      viewBox="0 0 12 12"
-      fill="none"
-      aria-hidden="true"
-      style={{ transform: open ? 'rotate(90deg)' : undefined, transition: 'transform 0.12s ease', flex: 'none' }}
-    >
-      <path d="M4.5 3L7.5 6L4.5 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function dotClassFor(dev: RemoteDeviceSnapshot, syncing: boolean): string {
-  if (syncing || dev.status === 'syncing') return `${css.dot} ${css.dotSyncing}`
-  if (dev.status === 'online') return `${css.dot} ${css.dotOnline}`
-  if (dev.status === 'offline' || dev.status === 'error') return `${css.dot} ${css.dotError}`
-  return `${css.dot} ${css.dotIdle}`
 }
 
 function formatRelativeTime(timestampMs: number): string {
@@ -383,23 +350,130 @@ function RemoteSessionRow({
 }): ReactNode {
   const entry = useSessionMeta(metaCache, dev.alias, session.cwd)
   const displayTitle = session.title.trim() || tt('projects.session.untitled')
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    onOpen()
+  }
   return (
-    <button
-      type="button"
+    <div
       className={isActive ? `${css.sessionRow} ${css.sessionRowActive}` : css.sessionRow}
+      role="treeitem"
+      aria-selected={isActive}
+      tabIndex={0}
       title={displayTitle}
       data-ssh-remote-session={`${dev.alias}:${session.id}`}
       onClick={onOpen}
+      onKeyDown={handleKeyDown}
     >
-      {session.running && <span className={`${css.dot} ${css.dotSyncing} ${css.sessionRowDot}`} aria-hidden="true" />}
-      <span className={css.sessionRowBody}>
-        <span className={css.sessionRowTop}>
-          <span className={css.sessionTitle}>{displayTitle}</span>
-          <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
-        </span>
+      <span className={css.sessionSlot} aria-hidden="true">
+        {session.running && <span className={`${css.dot} ${css.dotSyncing}`} />}
+      </span>
+      <span className={css.sessionTitle}>{displayTitle}</span>
+      <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
+      <span className={css.sessionMetaAnchor}>
         <SessionMetaLine branch={entry?.branch ?? null} device={dev.alias} />
       </span>
-    </button>
+    </div>
+  )
+}
+
+function RemoteWorkspaceGroup({
+  dev,
+  proj,
+  sessions,
+  expanded,
+  activeKey,
+  controller,
+  metaCache,
+}: {
+  dev: RemoteDeviceSnapshot
+  proj: RemoteProjectSummary
+  sessions: readonly RemoteSessionSummary[]
+  expanded: boolean
+  activeKey: string | null
+  controller: RemoteProjectsController
+  metaCache: SessionMetaCache
+}): ReactNode {
+  const toggle = (): void => { controller.toggleProjectExpanded(dev.alias, proj.id) }
+  const startSession = (): void => {
+    controller.startNewRemoteSession({
+      alias: dev.alias,
+      projectPath: proj.path,
+      projectTitle: proj.title,
+    })
+  }
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.target !== event.currentTarget) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    toggle()
+  }
+  return (
+    <div className={css.workspaceGroup} data-ssh-remote-project={`${dev.alias}:${proj.path}`}>
+      <div
+        className={css.workspaceRow}
+        role="treeitem"
+        aria-expanded={expanded}
+        tabIndex={0}
+        title={proj.path}
+        data-ssh-remote-workspace-header=""
+        onClick={toggle}
+        onKeyDown={handleKeyDown}
+      >
+        <span className={css.workspaceFolderSlot} aria-hidden="true">
+          {expanded ? <IconFolderOpenRegular size={16} /> : <IconFolderCloseRegular size={16} />}
+        </span>
+        <span className={css.workspaceChevronSlot} aria-hidden="true">
+          <IconTriangleRightFillRegular
+            size={14}
+            className={expanded ? `${css.workspaceArrow} ${css.workspaceArrowOpen}` : css.workspaceArrow}
+          />
+        </span>
+        <span className={css.workspaceTitle}>{proj.title}</span>
+        <span className={css.workspaceActions}>
+          <button
+            type="button"
+            className={css.rowIconBtn}
+            title={tt('projects.action.newSession')}
+            aria-label={`${tt('projects.action.newSession')} · ${proj.title}`}
+            onClick={(event) => { event.stopPropagation(); startSession() }}
+          >
+            <IconNewChatOutlineRegular size={14} />
+          </button>
+        </span>
+      </div>
+      {expanded && (
+        <div className={css.workspaceSessions} role="group">
+          {sessions.length === 0 ? (
+            <div className={css.workspaceEmpty}>
+              <span>{tt('projects.empty.noSessions')}</span>
+              <button type="button" className={css.linkBtn} onClick={startSession}>
+                {tt('projects.action.newSessionShort')}
+              </button>
+            </div>
+          ) : sessions.map(session => (
+            <RemoteSessionRow
+              key={session.id}
+              dev={dev}
+              session={session}
+              isActive={activeKey === `${dev.alias}:${session.id}`}
+              metaCache={metaCache}
+              onOpen={() => {
+                controller.openRemoteSession({
+                  alias: dev.alias,
+                  projectPath: proj.path,
+                  projectTitle: proj.title,
+                  sessionId: session.id,
+                  sessionTitle: session.title.trim() || tt('projects.session.untitled'),
+                })
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -410,7 +484,7 @@ export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemotePr
     void controller.ensureLoaded()
   }, [controller])
 
-  // Pure local mode hides the entire remote projects section cleanly.
+  // Pure local mode hides the entire remote list cleanly.
   if (snap.selectedDevice === 'local') {
     return null
   }
@@ -418,258 +492,102 @@ export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemotePr
   const visibleDevices = snap.selectedDevice === 'all'
     ? snap.devices.filter(d => d.enabled)
     : snap.devices.filter(d => d.alias === snap.selectedDevice)
-
   const singleRemoteFilter = snap.selectedDevice !== 'all'
   const anySyncing = snap.syncingAliases.size > 0
+  const activeKey = snap.panelActive && snap.activeSession?.sessionId !== null && snap.activeSession?.sessionId !== undefined
+    ? `${snap.activeSession.alias}:${snap.activeSession.sessionId}`
+    : null
 
-  const renderSessionRow = (
-    dev: RemoteDeviceSnapshot,
-    proj: { path: string; title: string },
-    session: RemoteSessionSummary,
-  ): ReactNode => {
-    const isActive = snap.panelActive
-      && snap.activeSession?.alias === dev.alias
-      && snap.activeSession?.sessionId === session.id
-    return (
-      <RemoteSessionRow
-        key={session.id}
-        dev={dev}
-        session={session}
-        isActive={isActive}
-        metaCache={metaCache}
-        onOpen={() => {
-          controller.openRemoteSession({
-            alias: dev.alias,
-            projectPath: proj.path,
-            projectTitle: proj.title,
-            sessionId: session.id,
-            sessionTitle: session.title.trim() || tt('projects.session.untitled'),
-          })
-        }}
-      />
-    )
-  }
-
-  const renderProject = (dev: RemoteDeviceSnapshot, proj: RemoteProjectSummary): ReactNode => {
-    const expanded = controller.isProjectExpanded(dev.alias, proj.id)
-    const visibleSessions = proj.sessions.filter(s => (snap.showArchived || !s.archived) && !s.blank)
-    return (
-      <div key={proj.id}>
-        <div className={css.projectRow} data-ssh-remote-project={`${dev.alias}:${proj.path}`}>
+  const notices: ReactNode[] = []
+  const workspaces: ReactNode[] = []
+  for (const dev of visibleDevices) {
+    if (singleRemoteFilter && !dev.enabled) {
+      notices.push(
+        <div key={`pin:${dev.alias}`} className={css.workspaceNotice}>
+          <span className={css.workspaceNoticeText}>{tt('projects.device.notPinnedHint')}</span>
           <button
             type="button"
-            className={css.projectToggle}
-            aria-expanded={expanded}
-            title={proj.path}
-            onClick={() => { controller.toggleProjectExpanded(dev.alias, proj.id) }}
+            className={css.linkBtn}
+            onClick={() => { void controller.toggleDeviceEnabled(dev.alias, true) }}
           >
-            <ChevronSmall open={expanded} />
-            <FolderIcon />
-            <span className={css.projectTitle}>{proj.title}</span>
-            {visibleSessions.length > 0 && (
-              <span className={css.menuItemMeta}>{visibleSessions.length}</span>
-            )}
+            {tt('projects.device.pinShort')}
           </button>
-          <div className={css.rowActions}>
-            <button
-              type="button"
-              className={css.iconBtn}
-              title={tt('projects.action.newSession')}
-              aria-label={tt('projects.action.newSession')}
-              onClick={() => {
-                controller.startNewRemoteSession({
-                  alias: dev.alias,
-                  projectPath: proj.path,
-                  projectTitle: proj.title,
-                })
-              }}
-            >
-              <PlusIcon />
-            </button>
-          </div>
-        </div>
-        {expanded && (
-          <div className={css.sessionList}>
-            {visibleSessions.length === 0 ? (
-              <div className={css.sidebarEmpty}>
-                <span>{tt('projects.empty.noSessions')}</span>
-                <button
-                  type="button"
-                  className={css.linkBtn}
-                  onClick={() => {
-                    controller.startNewRemoteSession({
-                      alias: dev.alias,
-                      projectPath: proj.path,
-                      projectTitle: proj.title,
-                    })
-                  }}
-                >
-                  {tt('projects.action.newSessionShort')}
-                </button>
-              </div>
-            ) : (
-              visibleSessions.map(session => renderSessionRow(dev, proj, session))
-            )}
-          </div>
-        )}
-      </div>
-    )
+        </div>,
+      )
+    }
+    if (dev.error !== undefined) {
+      notices.push(
+        <div key={`error:${dev.alias}`} className={css.workspaceNotice} data-ssh-device-error={dev.alias}>
+          <span className={css.workspaceNoticeText} title={dev.error}>{dev.alias} · {dev.error}</span>
+          <button
+            type="button"
+            className={css.linkBtn}
+            onClick={() => { void controller.syncDevices({ alias: dev.alias, force: true }) }}
+          >
+            {tt('projects.action.retry')}
+          </button>
+        </div>,
+      )
+    }
+    const renderWorkspace = (proj: RemoteProjectSummary, key: string): void => {
+      const visibleSessions = proj.sessions.filter(s => (snap.showArchived || !s.archived) && !s.blank)
+      workspaces.push(
+        <RemoteWorkspaceGroup
+          key={key}
+          dev={dev}
+          proj={proj}
+          sessions={visibleSessions}
+          expanded={controller.isProjectExpanded(dev.alias, proj.id)}
+          activeKey={activeKey}
+          controller={controller}
+          metaCache={metaCache}
+        />,
+      )
+    }
+    for (const proj of dev.projects) renderWorkspace(proj, `${dev.alias}:${proj.id}`)
+    const hasUngrouped = dev.ungroupedSessions.some(s => (snap.showArchived || !s.archived) && !s.blank)
+    if (hasUngrouped) {
+      renderWorkspace({
+        id: '__ungrouped__',
+        alias: dev.alias,
+        path: dev.dshHome ?? '~',
+        title: tt('projects.ungrouped'),
+        manual: false,
+        sessions: dev.ungroupedSessions,
+      }, `${dev.alias}:__ungrouped__`)
+    }
   }
 
+  const showEmpty = workspaces.length === 0 && notices.length === 0
   return (
-    <section
-      className={singleRemoteFilter ? `${css.sidebarSection} ${css.sidebarSectionSingle}` : css.sidebarSection}
-      aria-label={tt('projects.sidebar.title')}
-      data-dsh-plugin="ssh"
-      data-ssh-remote-projects-tree=""
-    >
-      <div className={css.sidebarHeader}>
-        <span className={css.sidebarHeading}>
-          {singleRemoteFilter ? snap.selectedDevice : tt('projects.sidebar.title')}
-        </span>
-        <>
-          <button
-            type="button"
-            className={css.iconBtn}
-            title={tt('projects.action.addProject')}
-            aria-label={tt('projects.action.addProject')}
-            disabled={snap.devices.length === 0}
-            onClick={() => {
-              controller.openAddProjectDialog(singleRemoteFilter ? snap.selectedDevice : undefined)
-            }}
-          >
-            <PlusIcon />
-          </button>
-          <button
-            type="button"
-            className={css.iconBtn}
-            title={tt('projects.action.syncAll')}
-            aria-label={tt('projects.action.syncAll')}
-            disabled={anySyncing || visibleDevices.length === 0}
-            onClick={() => {
-              if (singleRemoteFilter) {
-                void controller.syncDevices({ alias: snap.selectedDevice, force: true })
-              } else {
-                void controller.syncDevices({ force: true })
-              }
-            }}
-          >
-            <RefreshIcon />
-          </button>
-        </>
-      </div>
-
-      {visibleDevices.length === 0 && (
-        <div className={css.sidebarEmpty}>
-          <span>
+    <div className={css.workspaceList} data-dsh-plugin="ssh" data-ssh-remote-projects-tree="">
+      {notices}
+      {workspaces}
+      {showEmpty && (
+        <div className={css.workspaceNotice}>
+          <span className={css.workspaceNoticeText}>
             {snap.devices.length === 0
               ? tt('projects.empty.noHosts')
-              : tt('projects.empty.noEnabled')}
+              : anySyncing ? tt('projects.status.syncing') : tt('projects.empty.noProjects')}
           </span>
+          {snap.devices.length > 0 && (
+            <button
+              type="button"
+              className={css.linkBtn}
+              onClick={() => { controller.openAddProjectDialog(singleRemoteFilter ? snap.selectedDevice : undefined) }}
+            >
+              {tt('projects.action.addProject')}
+            </button>
+          )}
           <button
             type="button"
             className={css.linkBtn}
             onClick={() => { controller.openSshHostsManager('projects') }}
           >
-            {tt('projects.action.configure')}
+            {snap.devices.length === 0 ? tt('projects.action.configure') : tt('projects.action.manageDevices')}
           </button>
         </div>
       )}
-
-      {visibleDevices.map(dev => {
-        const syncing = snap.syncingAliases.has(dev.alias)
-        const devExpanded = snap.selectedDevice !== 'all' || snap.expandedDevices.has(dev.alias)
-        const showDeviceHeader = snap.selectedDevice === 'all'
-
-        return (
-          <div key={dev.alias} className={css.deviceGroup} data-ssh-device-group={dev.alias}>
-            {showDeviceHeader && (
-              <div className={css.deviceGroupRow}>
-                <button
-                  type="button"
-                  className={css.deviceGroupBtn}
-                  aria-expanded={devExpanded}
-                  onClick={() => { controller.toggleDeviceExpanded(dev.alias) }}
-                >
-                  <ChevronSmall open={devExpanded} />
-                  <span className={dotClassFor(dev, syncing)} aria-hidden="true" />
-                  <span className={css.deviceAlias}>{dev.alias}</span>
-                  <span className={css.menuItemMeta}>
-                    {syncing ? tt('projects.status.syncing') : String(dev.projects.length)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={css.iconBtn}
-                  title={tt('common.refresh')}
-                  aria-label={tt('common.refresh')}
-                  disabled={syncing}
-                  onClick={() => { void controller.syncDevices({ alias: dev.alias, force: true }) }}
-                >
-                  <RefreshIcon />
-                </button>
-              </div>
-            )}
-
-            {!showDeviceHeader && !dev.enabled && (
-              <div className={css.sidebarEmpty}>
-                <span>{tt('projects.device.notPinnedHint')}</span>
-                <button
-                  type="button"
-                  className={css.linkBtn}
-                  onClick={() => { void controller.toggleDeviceEnabled(dev.alias, true) }}
-                >
-                  {tt('projects.device.pinShort')}
-                </button>
-              </div>
-            )}
-
-            {dev.error !== undefined && (
-              <div className={css.deviceErrorLine}>
-                <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={dev.error}>
-                  {dev.error}
-                </span>
-                <button
-                  type="button"
-                  className={css.linkBtn}
-                  onClick={() => { void controller.syncDevices({ alias: dev.alias, force: true }) }}
-                >
-                  {tt('projects.action.retry')}
-                </button>
-              </div>
-            )}
-
-            {devExpanded && (
-              <>
-                {dev.projects.length === 0 && !syncing && dev.error === undefined && (
-                  <div className={css.sidebarEmpty}>
-                    <span>{tt('projects.empty.noProjects')}</span>
-                    <button
-                      type="button"
-                      className={css.linkBtn}
-                      onClick={() => { controller.openAddProjectDialog(dev.alias) }}
-                    >
-                      {tt('projects.action.addShort')}
-                    </button>
-                  </div>
-                )}
-                {dev.projects.map(proj => renderProject(dev, proj))}
-                {dev.ungroupedSessions.filter(s => (snap.showArchived || !s.archived) && !s.blank).length > 0 && (
-                  renderProject(dev, {
-                    id: '__ungrouped__',
-                    alias: dev.alias,
-                    path: dev.dshHome ?? '~',
-                    title: tt('projects.ungrouped'),
-                    manual: false,
-                    sessions: dev.ungroupedSessions,
-                  })
-                )}
-              </>
-            )}
-          </div>
-        )
-      })}
-
-    </section>
+    </div>
   )
 }

@@ -8,8 +8,10 @@ import type {
   RemoteProjectsServerFrame,
   RemoteSessionItem,
   RemoteSessionPage,
+  RemoteSessionSummary,
 } from '../src/protocol.ts'
 import type { RemoteProjectsStreamConnection } from '../src/client/api.ts'
+import { mountSidebarRemoteProjects, SIDEBAR_REMOTE_PROJECTS_HOST_ATTR } from '../src/client/remote-projects/sidebar-mount.tsx'
 import { RemoteProjectsController, type RemoteProjectsApi } from '../src/client/remote-projects/controller.ts'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
 import { SessionMetaCache } from '../src/client/remote-projects/session-meta.ts'
@@ -40,7 +42,7 @@ class FakeStream implements RemoteProjectsStreamConnection {
   close(): void { this.open = false; this.closed = true }
 }
 
-function makeApi(): { api: RemoteProjectsApi; stream: FakeStream } {
+function makeApi(sessions: RemoteSessionSummary[] = []): { api: RemoteProjectsApi; stream: FakeStream } {
   const config: RemoteProjectsConfig = { version: 1, devices: [{ alias: 'macbook', enabled: true, pinnedProjects: [] }] }
   const devices: RemoteDeviceSnapshot[] = [{
     alias: 'macbook',
@@ -57,7 +59,7 @@ function makeApi(): { api: RemoteProjectsApi; stream: FakeStream } {
       path: '/Users/zcl/code/app',
       title: 'mac-app',
       manual: false,
-      sessions: [],
+      sessions,
     }],
     ungroupedSessions: [],
   }]
@@ -247,5 +249,106 @@ describe('remote session view native parity', () => {
     expect(footers).toHaveLength(1)
     expect(footers[0]!.textContent).toContain('450')
     expect(host.querySelector('[data-ssh-session-footer] button[aria-label]')?.getAttribute('aria-label')).toMatch(/复制|Copy/)
+  })
+})
+
+describe('unified remote workspaces list', () => {
+  it('operator viewing the sidebar sees remote workspaces merged into the official workspaces list', async () => {
+    // Given an official Workspaces list with one local group and a remote device with one project and session
+    vi.useFakeTimers()
+    const session = {
+      id: 'sess-mac-1',
+      workspaceId: 'ws-mac-1',
+      cwd: '/Users/zcl/code/app',
+      title: 'Optimize build speed',
+      createdAt: 1797000000000,
+      updatedAt: Date.now() - 60_000,
+      pinned: false,
+      archived: false,
+      blank: false,
+      running: false,
+      turns: 1,
+      steps: 2,
+    }
+    const { api } = makeApi([session])
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    const region = document.createElement('div')
+    region.className = 'mock_regionArea'
+    const listArea = document.createElement('div')
+    listArea.setAttribute('data-sidebar-list-area', '')
+    const treeBody = document.createElement('div')
+    treeBody.className = 'bhn1Oq_treeBody bhn1Oq_wide'
+    const tree = document.createElement('div')
+    tree.className = 'bhn1Oq_list'
+    tree.setAttribute('role', 'tree')
+    const localGroup = document.createElement('div')
+    localGroup.className = 'bhn1Oq_groupSection'
+    const localRow = document.createElement('div')
+    localRow.setAttribute('data-row-key', 'workspace:local-1')
+    localRow.textContent = 'local-workspace'
+    localGroup.appendChild(localRow)
+    tree.appendChild(localGroup)
+    treeBody.appendChild(tree)
+    listArea.appendChild(treeBody)
+    region.appendChild(listArea)
+    scrollport.appendChild(region)
+    document.body.appendChild(scrollport)
+
+    type MetaApi = Pick<RemoteProjectsApi, 'listRemoteProjects' | 'syncRemoteProjects' | 'patchRemoteDeviceConfig' | 'addRemotePinnedProject' | 'removeRemotePinnedProject' | 'readRemoteSession' | 'openRemoteProjectsStream'> & {
+      sessionMeta: (paths: string[], alias?: string) => Promise<{ device: string; branches: Record<string, string | null> }>
+    }
+    const metaApi: MetaApi = {
+      ...api,
+      listRemoteProjects: async () => {
+        const listed = await api.listRemoteProjects()
+        return listed
+      },
+      sessionMeta: async (paths: string[], alias?: string) => ({
+        device: alias ?? 'local1',
+        branches: Object.fromEntries(paths.map(p => [p, p.includes('code/app') ? 'main' : null])),
+      }),
+    }
+    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    const cache = new SessionMetaCache(metaApi)
+    disposers.push(() => { cache.dispose() })
+    let unmount!: () => void
+    await act(async () => {
+      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache)
+      await ctrl.ensureLoaded()
+    })
+    disposers.push(unmount)
+
+    // When the remote project loads and the operator toggles its workspace row and the device filter
+    await vi.advanceTimersByTimeAsync(80)
+    const host = tree.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)
+    const workspace = tree.querySelector('[data-ssh-remote-project="macbook:/Users/zcl/code/app"]')
+    const sessionRow = tree.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')
+    expect(tree.lastElementChild).toBe(host)
+    expect(tree.textContent).not.toContain('远程项目')
+    expect(tree.querySelector('[data-ssh-device-group]')).toBeNull()
+    expect(workspace?.querySelector('[data-ssh-remote-workspace-header]')?.textContent).toContain('mac-app')
+    expect(sessionRow?.textContent).toContain('Optimize build speed')
+    expect(sessionRow?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
+    expect(sessionRow?.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+
+    await act(async () => { workspace?.querySelector<HTMLElement>('[data-ssh-remote-workspace-header]')?.click() })
+    expect(tree.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')).toBeNull()
+    await act(async () => { workspace?.querySelector<HTMLElement>('[data-ssh-remote-workspace-header]')?.click() })
+    expect(tree.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')?.textContent).toContain('Optimize build speed')
+
+    await act(async () => { ctrl.selectDevice('macbook') })
+    expect(localGroup.style.display).toBe('none')
+    expect((host as HTMLElement).style.display).not.toBe('none')
+    await act(async () => { ctrl.selectDevice('all') })
+    expect(localGroup.style.display).toBe('')
+    await act(async () => { ctrl.selectDevice('local') })
+    expect(tree.querySelector('[data-ssh-remote-projects-tree]')).toBeNull()
+
+    // Then unmounting restores the local rows and removes the remote host
+    await act(async () => { unmount() })
+    expect(localGroup.style.display).toBe('')
+    expect(tree.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)).toBeNull()
   })
 })

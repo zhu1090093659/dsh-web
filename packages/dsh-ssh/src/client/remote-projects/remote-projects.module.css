@@ -608,13 +608,6 @@
   white-space: nowrap;
 }
 
-.headerControls {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
 .syncBadge {
   display: inline-flex;
   align-items: center;
@@ -890,15 +883,6 @@
   font-size: var(--dsh-content-font-size, 14px);
   line-height: 1.65;
   color: var(--dsw-alias-label-primary, inherit);
-}
-
-.compactionBody {
-  margin-top: 8px;
-}
-
-.disclosureBody {
-  margin-top: 8px;
-  color: var(--dsw-alias-label-secondary, inherit);
 }
 
 .runningStrip {
@@ -2066,10 +2050,6 @@
   white-space: nowrap;
 }
 
-.sessionPanelClose {
-  display: none;
-}
-
 .turnProcess {
   display: flex;
   flex-direction: column;
@@ -2573,12 +2553,6 @@
   line-height: 1.5;
   white-space: pre;
 }
-
-.diff_add { color: var(--dsw-alias-state-success-primary, #16a34a); }
-.diff_del { color: var(--dsw-alias-state-error-primary, #ef4444); }
-.diff_hunk { color: var(--dsw-alias-state-business-primary, #3b82f6); }
-.diff_meta { color: var(--dsw-alias-label-tertiary, #888); }
-.diff_ctx { color: var(--dsw-alias-label-secondary, inherit); }
 
 .fileEditor {
   width: 100%;

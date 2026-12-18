@@ -201,12 +201,8 @@ export interface RemoteProjectsSnapshot {
   heroBranch: string | null
   devices: RemoteDeviceSnapshot[]
   config: RemoteProjectsConfig
-  loadingDevices: boolean
   syncingAliases: ReadonlySet<string>
   deviceError: string | null
-  expandedDevices: ReadonlySet<string>
-  expandedProjects: ReadonlySet<string>
-  showArchived: boolean
   panelActive: boolean
   activeSession: ActiveRemoteSession | null
   addProjectDialogOpen: boolean
@@ -304,10 +300,7 @@ export class RemoteProjectsController {
   private loadingDevices = false
   private syncingAliases = new Set<string>()
   private deviceError: string | null = null
-  private expandedDevices = new Set<string>()
   private expandedProjects = new Set<string>()
-  private initializedExpansion = new Set<string>()
-  private showArchived = false
   private panelActive = false
   private pausedByVisibility = false
   private activeSession: ActiveRemoteSession | null = null
@@ -382,12 +375,8 @@ export class RemoteProjectsController {
       heroBranch: this.heroBranch,
       devices: this.devices,
       config: this.config,
-      loadingDevices: this.loadingDevices,
       syncingAliases: new Set(this.syncingAliases),
       deviceError: this.deviceError,
-      expandedDevices: new Set(this.expandedDevices),
-      expandedProjects: new Set(this.expandedProjects),
-      showArchived: this.showArchived,
       panelActive: this.panelActive,
       activeSession: this.activeSession,
       addProjectDialogOpen: this.addProjectDialogOpen,
@@ -406,10 +395,6 @@ export class RemoteProjectsController {
     this.devices = devices
     if (config !== undefined) this.config = config
     for (const dev of devices) {
-      if (!this.initializedExpansion.has(dev.alias)) {
-        this.initializedExpansion.add(dev.alias)
-        this.expandedDevices.add(dev.alias)
-      }
       const projectKeys = dev.projects.map(proj => projectExpandKey(dev.alias, proj.id))
       if (dev.ungroupedSessions.length > 0) projectKeys.push(projectExpandKey(dev.alias, '__ungrouped__'))
       for (const key of projectKeys) {
@@ -512,7 +497,6 @@ export class RemoteProjectsController {
     this.selectedDevice = device
     writeStoredDeviceFilter(device)
     if (device !== 'all' && device !== 'local') {
-      this.expandedDevices.add(device)
       const snap = this.devices.find(d => d.alias === device)
       if (snap !== undefined && (snap.stale || snap.status === 'idle')) {
         void this.syncDevices({ alias: device, force: false })
@@ -611,7 +595,6 @@ export class RemoteProjectsController {
       const res = await this.api.patchRemoteDeviceConfig({ alias, enabled })
       if (this.disposed) return
       this.applyDevices(res.devices, res.config)
-      if (enabled) this.expandedDevices.add(alias)
       this.commit()
       if (enabled) {
         await this.syncDevices({ alias, force: true })
@@ -646,7 +629,6 @@ export class RemoteProjectsController {
     const res = await this.api.addRemotePinnedProject(alias, path, title)
     if (this.disposed) return
     this.applyDevices(res.devices, res.config)
-    this.expandedDevices.add(alias)
     this.commit()
     await this.syncDevices({ alias, force: true })
   }
@@ -659,12 +641,6 @@ export class RemoteProjectsController {
     await this.syncDevices({ alias, force: true })
   }
 
-  toggleDeviceExpanded(alias: string): void {
-    if (this.expandedDevices.has(alias)) this.expandedDevices.delete(alias)
-    else this.expandedDevices.add(alias)
-    this.commit()
-  }
-
   toggleProjectExpanded(alias: string, projectId: string): void {
     const key = projectExpandKey(alias, projectId)
     if (this.expandedProjects.has(key)) this.expandedProjects.delete(key)
@@ -674,11 +650,6 @@ export class RemoteProjectsController {
 
   isProjectExpanded(alias: string, projectId: string): boolean {
     return this.expandedProjects.has(projectExpandKey(alias, projectId))
-  }
-
-  toggleShowArchived(): void {
-    this.showArchived = !this.showArchived
-    this.commit()
   }
 
   openAddProjectDialog(defaultAlias?: string): void {

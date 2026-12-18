@@ -14,8 +14,6 @@ import { SSH_PREFLIGHT_CODES } from './inspect.ts'
  */
 export const SSH_TOOL_NAMES = ['task_board_ssh', 'task_board_ssh_target', 'task_board_ssh_status', 'task_board_ssh_follow_up'] as const
 
-export type SshToolName = (typeof SSH_TOOL_NAMES)[number]
-
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 function renderJson(_args: unknown, value: unknown): ContentBlock[] {

@@ -231,11 +231,6 @@ export interface ImportResult {
 }
 
 
-export interface ApiErrorBody {
-  error: string
-}
-
-
 export type TerminalServerFrame =
   /** The shell is ready; sessionId reattaches after a view detach. */
   | { type: 'ready'; alias: string; sessionId: string }
@@ -492,14 +487,6 @@ export interface RemoteSessionTokenUsage {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   totalTokens?: number
-}
-
-/** Request for the device label and git branch of one or more session working directories. */
-export interface RemoteSessionMetaRequest {
-  /** Remote SSH host alias; omit for the local host. */
-  alias?: string
-  /** Absolute directories to resolve; at most 100 per request. */
-  paths: string[]
 }
 
 /** Git branch metadata for session rows; a null branch means the path is not inside a git checkout. */

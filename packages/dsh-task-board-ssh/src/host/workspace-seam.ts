@@ -16,10 +16,6 @@ export interface SshWorkspaceAssemblyInput {
   ssh: DshSshService
 }
 
-export type CreateSshWorkspaceStrategies = (input: SshWorkspaceAssemblyInput) => SshWorkspaceStrategyResolver
-
-export const NO_WORKSPACE_STRATEGIES: SshWorkspaceStrategyResolver = () => undefined
-
 export const WORKSPACE_REGISTRY_SERVICE = 'workspaceRegistry'
 
 export interface WorkspaceRegistrySeat {

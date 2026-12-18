@@ -89,7 +89,6 @@ export class TestSshServer {
   private readonly echoServer: NetServer
   private readonly dir: string
   /** Shared holder lets the connection listener count requests on the instance being constructed. */
-  private readonly harnessState: { current: TestSshServer | undefined }
 
   private constructor(
     port: number,
@@ -106,7 +105,6 @@ export class TestSshServer {
     this.dir = dir
     this.keyPair = keyPair
     this.clients = clients
-    this.harnessState = harnessState
     harnessState.current = this
   }
 

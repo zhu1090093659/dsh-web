@@ -30,7 +30,7 @@
 - **订阅而非轮询。** `session.snapshot` 打开宿主的 follow 流并保持它，基线与其后的每一条增量都走同一条 socket。
 - **审批直达客户端，重连的手机还能拿回仍悬着的那些。** 需要授权的工具以 `approval.request` 事件到达，客户端用 `approval.resolve` 作答；无人应答的请求按拒绝处理，而声明了 `approvals.v1` 的连接会在握手之后再次收到所有未结算的审批。
 - **配对。** 一次性 bootstrap token 加 P-256 挑战应答产出可吊销的设备令牌；未配对连接只能触达三个方法。
-- **一个配对面板。** 同一插件行声明 `dsh.client` 浏览器半区：在官方「设置 → 远程连接」页注册专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`），用户点击卡片的「配对 iPhone」按钮后打开弹窗，展示 30 秒有效的一次性配对二维码与「重新取码」动作；侧栏底栏和其它全局导航不再重复放置孤立的二维码图标。
+- **一个配对面板，两处入口。** 同一插件行声明 `dsh.client` 浏览器半区：侧栏底栏（`sidebar.footer.action`）宽栏右侧放置圆形配对图标按钮，官方「设置 → 远程连接」页同时提供专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`）；点击侧栏图标或卡片上带文字标签的「配对 iPhone」按钮，都会打开同一个弹窗，展示 30 秒有效的一次性配对二维码与「重新取码」动作。
 - **中继无需改动。** 协议搭在实例本来就发布的那个 origin 上，中继这一跳照原样转发它，与其他所有请求无异。
 
 ## 传输
@@ -181,7 +181,7 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 
 ### Bootstrap token
 
-配对入口只位于官方「设置 → 远程连接」页面的专属配对卡（`settings.remoteConnection.extensions`）；点击卡片上带文字标签的「配对 iPhone」按钮打开弹窗，不再在侧栏底部重复放置无标签图标。该面板只在本机可用：令牌路由 `GET /remote-bridge/pair/token` 受回环门控保护，来源地址与 `Host` header 必须均为本机（非本机或经隧道访问一律返回 403）。
+配对入口有两处：侧栏底栏（`sidebar.footer.action`）宽栏右侧的圆形配对图标按钮，以及官方「设置 → 远程连接」页面的专属配对卡（`settings.remoteConnection.extensions`）上带文字标签的「配对 iPhone」按钮；两者打开同一个弹窗。该面板只在本机可用：令牌路由 `GET /remote-bridge/pair/token` 受回环门控保护，来源地址与 `Host` header 必须均为本机（非本机或经隧道访问一律返回 403）。
 
 配对码一次性有效且具备 30 秒时效（`BOOTSTRAP_TOKEN_TTL_MS = 30_000`），被首次 `pair.begin` 用掉即失效；在面板中点击「重新取码」会使上一张配对码作废并生成新码。面板中没有「停止」按钮，也没有「吊销所有已连接设备」的操作。本机链接会以 `pair a device with <ws 链接>` 打印到宿主日志，而这一行后面只跟手机侧地址的种类：宿主把这个 origin 叫作局域网地址、或者该字面量本身就只在当前网络内可达时是 `(phone: lan)`，其余情形是 `(phone: public)`，一个地址都没有时不带后缀。配对码本身则渲染在配对面板中供扫码。
 
@@ -278,7 +278,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 ## Web GUI 配对面板
 
-浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。它向官方「设置 → 远程连接」扩展槽位注册专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`），不注册 `sidebar.footer.action` 或其它全局导航槽位，避免孤立的无标签二维码图标；卡片上的「配对 iPhone」按钮打开官方 `Modal`，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
+浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。它同时注册两个槽位：`sidebar.footer.action`（`id: 'remote-bridge'`）渲染 `PairEntry` 圆形图标按钮，宽栏下以 `order: 1` 与 `margin-inline-start: auto` 落在底栏行右端，折叠窄栏下居中堆叠，悬停提示与无障碍名称均为「配对 iPhone」；官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对 iPhone」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
 
 面板只做一件事——把活着的那个一次性配对码摆到操作者面前，且只有这一个阅读顺序：
 
@@ -338,7 +338,7 @@ pnpm run deps:install && pnpm build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-bridge
 ```
 
-本插件是家族成员：聚合包 `@linxin666/dsh-web-all` 会把它作为 `remote-bridge` 行连同家族其余内容一起装上，因此装上聚合包就够了。单装本包仍然受支持，且仍是只跟随本插件自身版本、不跟聚合包版本的做法。两条路加载的是同一个 npm 包，所以 profile 里同时存在两行时宿主半区仍只注册一份——`/ios/v1` 与 token 路由归先挂载的那个来源，家族的单实例守卫会在该来源在宿主运行期间被拆除时重放那次被拒的挂载。安装或更新后需重启 `dsh web`——宿主半区在插件行挂载时注册路由，提供服务的就是那个运行中的宿主——随后刷新 Web GUI 页面，浏览器半区的配对卡才会出现。
+本插件是家族成员：聚合包 `@linxin666/dsh-web-all` 会把它作为 `remote-bridge` 行连同家族其余内容一起装上，因此装上聚合包就够了。单装本包仍然受支持，且仍是只跟随本插件自身版本、不跟聚合包版本的做法。两条路加载的是同一个 npm 包，所以 profile 里同时存在两行时宿主半区仍只注册一份——`/ios/v1` 与 token 路由归先挂载的那个来源，家族的单实例守卫会在该来源在宿主运行期间被拆除时重放那次被拒的挂载。安装或更新后需重启 `dsh web`——宿主半区在插件行挂载时注册路由，提供服务的就是那个运行中的宿主——随后刷新 Web GUI 页面，浏览器半区的侧栏配对图标与配对卡才会出现。
 
 ## 安全模型
 

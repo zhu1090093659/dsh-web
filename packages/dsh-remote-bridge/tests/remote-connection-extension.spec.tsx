@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { apply } from '../src/client/index.ts'
 import { en, type RemoteBridgeKey } from '../src/client/locales.ts'
+import { PairEntry } from '../src/client/PairEntry.tsx'
 import { RemoteConnectionExtension } from '../src/client/RemoteConnectionExtension.tsx'
 
 afterEach(() => {
@@ -18,7 +19,7 @@ const t: ComponentProps<typeof RemoteConnectionExtension>['t'] = (key, params) =
 }
 
 describe('official settings.remoteConnection.extensions integration', () => {
-  it('operator sees remote-bridge register its iOS pairing card into settings.remoteConnection.extensions', () => {
+  it('operator registers pairing in both the sidebar footer and Remote Connection settings', () => {
     // Given a client context exposing slots and locale
     const registrations: Array<{ name: string; id?: string; order?: number; component: unknown }> = []
     const ctx = {
@@ -34,11 +35,13 @@ describe('official settings.remoteConnection.extensions integration', () => {
     } as unknown as ClientContext
     // When the remote-bridge client plugin applies
     apply(ctx)
-    // Then an extension entry is registered into settings.remoteConnection.extensions
+    // Then the sidebar footer holds the icon trigger and settings holds the labeled card
     const ext = registrations.find(entry => entry.name === 'settings.remoteConnection.extensions')
     expect(ext?.id).toBe('remote-bridge-ios')
     expect(ext?.component).toBe(RemoteConnectionExtension)
-    expect(registrations.map(entry => entry.name)).not.toContain('sidebar.footer.action')
+    const footer = registrations.find(entry => entry.name === 'sidebar.footer.action')
+    expect(footer?.id).toBe('remote-bridge')
+    expect(footer?.component).toBe(PairEntry)
   })
 
   it('user opening the Remote Connection extension card requests a pairing code and opens the QR modal', async () => {

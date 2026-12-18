@@ -16,7 +16,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteDeviceSnapshot } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
-import type { DeviceFilter, RemoteProjectsController } from './controller.ts'
+import type { RemoteProjectsController } from './controller.ts'
 import css from './remote-projects.module.css'
 
 function ServerIcon(): ReactNode {
@@ -343,14 +343,11 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
   useDismissMenu(open, () => { setOpen(false) }, triggerRef, menuRef)
 
   const pos = open ? computeMenuPosition(triggerRef.current, { minWidth: 280, maxWidth: 320, align: 'right' }) : null
-  const enabledCount = snap.devices.filter(d => d.enabled).length
-  const selectedLabel = snap.selectedDevice === 'all'
-    ? tt('projects.device.all')
-    : snap.selectedDevice === 'local'
-      ? tt('projects.device.local')
-      : snap.selectedDevice
-  const pick = (device: DeviceFilter): void => {
-    controller.selectDevice(device)
+  const selectedLabel = snap.heroDevice === 'local'
+    ? tt('projects.device.local')
+    : snap.heroDevice
+  const pick = (device: string): void => {
+    controller.selectHeroDevice(device)
     setOpen(false)
   }
   const checkSlot = (active: boolean): ReactNode => (
@@ -394,29 +391,13 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
             <button
               type="button"
               role="menuitemradio"
-              aria-checked={snap.selectedDevice === 'all'}
-              className={css.menuItem}
-              onClick={() => { pick('all') }}
-            >
-              <span className={css.menuItemIcon} aria-hidden="true"><ServerIcon /></span>
-              <span className={css.menuItemLabel}>{tt('projects.device.all')}</span>
-              {enabledCount > 0 && (
-                <span className={css.menuItemMeta}>{tt('projects.device.remoteCount', { count: enabledCount })}</span>
-              )}
-              {checkSlot(snap.selectedDevice === 'all')}
-            </button>
-          </div>
-          <div className={css.menuItemRow}>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked={snap.selectedDevice === 'local'}
+              aria-checked={snap.heroDevice === 'local'}
               className={css.menuItem}
               onClick={() => { pick('local') }}
             >
               <span className={css.menuItemIcon} aria-hidden="true"><MonitorIcon /></span>
               <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
-              {checkSlot(snap.selectedDevice === 'local')}
+              {checkSlot(snap.heroDevice === 'local')}
             </button>
           </div>
 
@@ -427,7 +408,7 @@ export function HeroDeviceOption({ controller }: HeroDeviceOptionProps): ReactNo
           ) : (
             snap.devices.map(dev => {
               const syncing = snap.syncingAliases.has(dev.alias)
-              const active = snap.selectedDevice === dev.alias
+              const active = snap.heroDevice === dev.alias
               return (
                 <div key={dev.alias} className={css.menuItemRow}>
                   <button

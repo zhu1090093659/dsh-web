@@ -30,6 +30,7 @@ import { REMOTE_PROMPT_IMAGE_MAX_COUNT, REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES } fr
 
 export const SSH_REMOTE_SESSION_PANEL_ID = 'ssh-remote-session' as const
 const SELECTED_DEVICE_STORAGE_KEY = 'dsh-ssh:selected-device'
+const HERO_DEVICE_STORAGE_KEY = 'dsh-ssh:hero-device'
 const HEARTBEAT_INTERVAL_MS = 25_000
 const RECONNECT_BASE_MS = 1_000
 const RECONNECT_MAX_MS = 15_000
@@ -191,6 +192,8 @@ export interface ActiveRemoteSession {
 
 export interface RemoteProjectsSnapshot {
   selectedDevice: DeviceFilter
+  heroDevice: string
+  heroWorkspace: { alias: string; path: string; title: string } | null
   devices: RemoteDeviceSnapshot[]
   config: RemoteProjectsConfig
   loadingDevices: boolean
@@ -223,6 +226,24 @@ function readStoredDeviceFilter(): DeviceFilter {
 function writeStoredDeviceFilter(value: DeviceFilter): void {
   try {
     globalThis.localStorage?.setItem(SELECTED_DEVICE_STORAGE_KEY, value)
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+function readStoredHeroDevice(): string {
+  try {
+    const raw = globalThis.localStorage?.getItem(HERO_DEVICE_STORAGE_KEY)
+    if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
+  } catch {
+    // Storage unavailable in restricted contexts.
+  }
+  return 'local'
+}
+
+function writeStoredHeroDevice(value: string): void {
+  try {
+    globalThis.localStorage?.setItem(HERO_DEVICE_STORAGE_KEY, value)
   } catch {
     // Ignore storage write errors.
   }
@@ -266,6 +287,8 @@ export class RemoteProjectsController {
   private readonly listeners = new Set<() => void>()
 
   private selectedDevice: DeviceFilter = readStoredDeviceFilter()
+  private heroDevice = readStoredHeroDevice()
+  private heroWorkspace: { alias: string; path: string; title: string } | null = null
   private devices: RemoteDeviceSnapshot[] = []
   private config: RemoteProjectsConfig = { version: 1, devices: [] }
   private loadingDevices = false
@@ -341,6 +364,8 @@ export class RemoteProjectsController {
   private buildSnapshot(): RemoteProjectsSnapshot {
     return {
       selectedDevice: this.selectedDevice,
+      heroDevice: this.heroDevice,
+      heroWorkspace: this.heroWorkspace,
       devices: this.devices,
       config: this.config,
       loadingDevices: this.loadingDevices,
@@ -385,6 +410,11 @@ export class RemoteProjectsController {
         this.selectedDevice = 'all'
         writeStoredDeviceFilter('all')
       }
+    }
+    if (this.heroDevice !== 'local' && !devices.some(d => d.alias === this.heroDevice)) {
+      this.heroDevice = 'local'
+      this.heroWorkspace = null
+      writeStoredHeroDevice('local')
     }
   }
 
@@ -472,6 +502,25 @@ export class RemoteProjectsController {
       }
     }
     this.commit()
+  }
+
+  selectHeroDevice(device: string): void {
+    const next = device === 'all' ? 'local' : device
+    if (this.heroDevice === next) return
+    this.heroDevice = next
+    writeStoredHeroDevice(next)
+    this.commit()
+    if (next !== 'local') {
+      const snap = this.devices.find(d => d.alias === next)
+      if (snap !== undefined && (snap.stale || snap.status === 'idle')) {
+        void this.syncDevices({ alias: next, force: false })
+      }
+    }
+  }
+
+  selectHeroWorkspace(target: { alias: string; projectPath: string; projectTitle: string }): void {
+    this.heroWorkspace = { alias: target.alias, path: target.projectPath, title: target.projectTitle }
+    this.startNewRemoteSession(target)
   }
 
   async toggleDeviceEnabled(alias: string, enabled: boolean): Promise<void> {

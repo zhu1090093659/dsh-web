@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SshApi } from '../api.ts'
 import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './controller.ts'
 import { HeroDeviceOption, SidebarDeviceAction } from './DeviceSelector.tsx'
+import { HeroRemoteWorkspacePicker } from './HeroRemoteWorkspacePicker.tsx'
 import { RemoteSessionView } from './RemoteSessionView.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
 import { mountLocalSessionMeta } from './sidebar-session-meta.ts'
@@ -73,6 +74,39 @@ export function registerRemoteProjectsSurfaces(
       order: 20,
       inject: () => ({ controller }),
     }, HeroDeviceOptionSlot as never)))
+
+    disposers.push(slots.inject('conversation.hero.workspace', () => {
+      let shadow: (() => void) | null = null
+      let active = false
+      const sync = (): void => {
+        const shouldShadow = controller.getSnapshot().heroDevice !== 'local'
+        if (shouldShadow === active) return
+        active = shouldShadow
+        if (shouldShadow) {
+          try {
+            shadow = slots.register({
+              name: 'conversation.hero.workspace',
+              priority: -1,
+              inject: () => ({ controller }),
+            }, HeroRemoteWorkspacePicker as never)
+          } catch {
+            shadow = null
+            active = false
+          }
+        } else {
+          shadow?.()
+          shadow = null
+        }
+      }
+      sync()
+      const unsubscribe = controller.subscribe(sync)
+      return () => {
+        unsubscribe()
+        shadow?.()
+        shadow = null
+        active = false
+      }
+    }))
 
     disposers.push(slots.inject('main', () => slots.register({
       name: 'main',

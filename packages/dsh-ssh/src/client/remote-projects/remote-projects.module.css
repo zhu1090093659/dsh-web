@@ -285,6 +285,26 @@
   color: var(--dsw-alias-label-tertiary, #888);
 }
 
+.heroWorkspaceProject {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.heroWorkspaceTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.heroWorkspaceSuffix {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #888);
+}
+
 /* Remote workspaces rendered inside the shell's Workspaces list */
 [data-dsh-ssh-remote-projects-host] {
   display: contents;

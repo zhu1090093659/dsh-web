@@ -23,6 +23,7 @@ import {
   type RemoteProjectsApi,
 } from '../src/client/remote-projects/controller.ts'
 import { HeroDeviceOption, SidebarDeviceAction } from '../src/client/remote-projects/DeviceSelector.tsx'
+import { HeroRemoteWorkspacePicker } from '../src/client/remote-projects/HeroRemoteWorkspacePicker.tsx'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
 import {
   HERO_DEVICE_SLOT_ID,
@@ -276,8 +277,8 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
 }
 
 describe('remote projects UI slots, device dropdown, sidebar tree, and session view', () => {
-  it('operator mounting the plugin registers sidebar device selector, hero option, and central remote session view in the real SlotCore', () => {
-    // Given a real SlotCore declaring sidebar.session.action, conversation.hero.options, and main
+  it('operator mounting the plugin registers sidebar device selector, hero option, remote hero workspace shadow, and central remote session view in the real SlotCore', () => {
+    // Given a real SlotCore declaring sidebar.session.action, conversation.hero.options, conversation.hero.workspace, and main
     const core = new SlotCore()
     core.register(
       {
@@ -285,11 +286,13 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
         children: {
           'sidebar.session.action': { kind: 'hoc', scope: 'root' },
           'conversation.hero.options': { kind: 'list', scope: 'session' },
+          'conversation.hero.workspace': { kind: 'single', scope: 'root' },
           main: { kind: 'keyed', scope: 'root' },
         },
       } as never,
       (() => null) as never,
     )
+    core.register({ name: 'conversation.hero.workspace' } as never, (() => null) as never)
     const ctx = {
       slots: {
         inject: (_key: string, cb: () => () => void) => cb(),
@@ -306,17 +309,28 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     const heroEntries = core.entries('conversation.hero.options')
     const mainEntries = core.entries('main')
 
-    // Then all three official slots hold the expected entries and clear completely on dispose
+    // Then all official slots hold the expected entries, with the local hero workspace left to the official picker
     expect(hocEntries).toHaveLength(1)
     expect(hocEntries[0]!.options.id).toBe(SIDEBAR_DEVICE_SLOT_ID)
     expect(heroEntries).toHaveLength(1)
     expect(heroEntries[0]!.options.id).toBe(HERO_DEVICE_SLOT_ID)
     expect(mainEntries.some(e => e.options.key === SSH_REMOTE_SESSION_PANEL_ID)).toBe(true)
+    expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
 
+    // When the hero targets a remote device and then returns to local
+    act(() => { ctrl.selectHeroDevice('macbook') })
+    const shadowed = core.entries('conversation.hero.workspace')
+    expect(shadowed).toHaveLength(2)
+    expect(shadowed[0]!.options.priority).toBe(-1)
+    act(() => { ctrl.selectHeroDevice('local') })
+    expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
+
+    // And disposing the plugin clears every remote surface while the official picker remains
     dispose()
     expect(core.entries('sidebar.session.action')).toHaveLength(0)
     expect(core.entries('conversation.hero.options')).toHaveLength(0)
     expect(core.entries('main')).toHaveLength(0)
+    expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
   })
 
   it('operator opening the sidebar device dropdown switches scope, pins a remote device, and hides cleanly in collapsed rail mode', async () => {
@@ -461,7 +475,66 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(scrollport.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)).toBeNull()
   })
 
-  it('operator selecting a remote device from the New Session hero dropdown scopes the sidebar without duplicating project selection', async () => {
+  it('operator selecting a remote hero device sees that device projects in the workspace picker and can open or add one', async () => {
+    // Given a controller whose hero execution device is macbook and an official workspace chip anchor
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = new RemoteProjectsController(api, {
+      selectPanel: () => undefined,
+      openSshPanel: () => undefined,
+    })
+    controllers.push(ctrl)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => { ctrl.selectHeroDevice('macbook') })
+    const anchor = document.createElement('button')
+    anchor.innerHTML = '<span class="official_label">dsh-web</span>'
+    document.body.appendChild(anchor)
+    const anchorRef = { current: anchor }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    const closed = vi.fn()
+
+    // When the remote workspace picker opens on that device
+    await act(async () => {
+      root.render(<HeroRemoteWorkspacePicker controller={ctrl} open={true} anchorRef={anchorRef} onClose={closed} />)
+    })
+
+    // Then the chip names the remote workspace state and the menu lists the device projects instead of local ones
+    expect(anchor.textContent).not.toBe('dsh-web')
+    const menu = document.body.querySelector('[role="menu"]')!
+    expect(menu.textContent).toContain('mac-app')
+    expect(menu.textContent).not.toContain('dsh-web')
+    expect(menu.textContent).toContain('添加远程项目')
+
+    // When the operator picks macbook's project
+    const projectButton = [...menu.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('mac-app'))!
+    await act(async () => { projectButton.click() })
+
+    // Then a fresh remote draft session opens for that project and the chip remembers its title
+    expect(closed).toHaveBeenCalled()
+    expect(ctrl.getSnapshot().activeSession?.alias).toBe('macbook')
+    expect(ctrl.getSnapshot().activeSession?.projectPath).toBe('/Users/zcl/code/app')
+    expect(ctrl.getSnapshot().activeSession?.sessionId).toBeNull()
+    expect(anchor.textContent).toContain('mac-app')
+
+    // When the operator opens the picker again and chooses add remote project
+    await act(async () => {
+      root.render(<HeroRemoteWorkspacePicker controller={ctrl} open={true} anchorRef={anchorRef} onClose={closed} />)
+    })
+    const addButton = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button')]
+      .find(button => button.textContent?.includes('添加远程项目'))!
+    await act(async () => { addButton.click() })
+    expect(ctrl.getSnapshot().addProjectDialogOpen).toBe(true)
+    expect(ctrl.getSnapshot().addProjectDefaultAlias).toBe('macbook')
+
+    // When the picker unmounts, the official chip label is restored
+    await act(async () => { root.render(<></>) })
+    expect(anchor.textContent).toBe('dsh-web')
+  })
+
+  it('operator selecting a remote device from the New Session hero dropdown targets the hero without duplicating project selection', async () => {
     // Given a HeroDeviceOption rendered beside the local workspace selector
     const api = new FakeRemoteProjectsApi()
     const selectedPanels: Array<string | null> = []
@@ -482,8 +555,8 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-hero-device]')!
     await act(async () => { trigger.click() })
     const menu = document.body.querySelector('[data-ssh-hero-device-menu]')!
-    // Then it offers device scopes only and leaves projects and project management to the sidebar
-    expect(menu.textContent).toContain('全部设备')
+    // Then it offers execution devices only and leaves projects and project management to the workspace picker
+    expect(menu.textContent).not.toContain('全部设备')
     expect(menu.textContent).toContain('本机')
     expect(menu.textContent).toContain('macbook')
     expect(menu.textContent).not.toContain('mac-app')
@@ -496,8 +569,9 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
       .find(b => b.textContent?.includes('macbook'))!
     await act(async () => { macBtn.click() })
 
-    // Then the device scope filters the sidebar and no draft remote session is opened
-    expect(ctrl.getSnapshot().selectedDevice).toBe('macbook')
+    // Then the hero targets macbook without changing the sidebar filter or opening a draft session
+    expect(ctrl.getSnapshot().heroDevice).toBe('macbook')
+    expect(ctrl.getSnapshot().selectedDevice).toBe('all')
     expect(ctrl.getSnapshot().activeSession).toBeNull()
     expect(selectedPanels).toEqual([])
     expect(trigger.textContent).toContain('macbook')
@@ -508,8 +582,8 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     const localBtn = [...reopened.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
       .find(b => b.textContent?.trim() === '本机')!
     await act(async () => { localBtn.click() })
-    // Then the scope returns to local
-    expect(ctrl.getSnapshot().selectedDevice).toBe('local')
+    // Then the hero device returns to local
+    expect(ctrl.getSnapshot().heroDevice).toBe('local')
     expect(trigger.textContent).toContain('本机')
   })
 

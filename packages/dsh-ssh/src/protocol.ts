@@ -365,6 +365,7 @@ export interface RemoteDeviceSnapshot {
   dshAvailable: boolean
   dshPath?: string
   hostTurnAvailable?: boolean
+  hostTurnPresetsAvailable?: boolean
   fingerprint?: string
   fetchedAt?: number
   latencyMs?: number
@@ -650,6 +651,7 @@ export interface RemoteSessionPage {
   provider?: string
   reasoningEffort?: string
   permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+  agentPreset?: string
   stats?: RemoteSessionStats
   turns?: RemoteSessionTurn[]
   todos?: RemoteSessionTodo[]
@@ -703,6 +705,7 @@ export type RemoteProjectsServerFrame =
       provider?: string
       reasoningEffort?: string
       permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      agentPreset?: string
       stats?: RemoteSessionStats
       turns?: RemoteSessionTurn[]
       todos?: RemoteSessionTodo[]

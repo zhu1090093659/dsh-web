@@ -556,6 +556,7 @@ export class RemoteProjectsManager {
           error: undefined,
           nextRetryAt: undefined,
           ...(payload.hostTurnAvailable !== undefined ? { hostTurnAvailable: payload.hostTurnAvailable } : {}),
+          ...(payload.hostTurnPresetsAvailable !== undefined ? { hostTurnPresetsAvailable: payload.hostTurnPresetsAvailable } : {}),
         }
         this.snapshots.set(host.alias, refreshed)
         return refreshed
@@ -575,6 +576,7 @@ export class RemoteProjectsManager {
         dshAvailable: Boolean(payload.dshAvailable),
         dshPath: payload.dshPath,
         hostTurnAvailable: Boolean(payload.hostTurnAvailable),
+        hostTurnPresetsAvailable: Boolean(payload.hostTurnPresetsAvailable),
         ...(payload.models !== undefined ? { models: payload.models } : {}),
         ...(payload.defaultModel !== undefined ? { defaultModel: payload.defaultModel } : {}),
         ...(payload.agentPresets !== undefined ? { agentPresets: payload.agentPresets } : {}),
@@ -621,6 +623,7 @@ export class RemoteProjectsManager {
       dshAvailable: prev?.dshAvailable ?? false,
       dshPath: prev?.dshPath,
       hostTurnAvailable: prev?.hostTurnAvailable,
+      hostTurnPresetsAvailable: prev?.hostTurnPresetsAvailable,
       ...(prev?.models !== undefined ? { models: prev.models } : {}),
       ...(prev?.defaultModel !== undefined ? { defaultModel: prev.defaultModel } : {}),
       ...(prev?.agentPresets !== undefined ? { agentPresets: prev.agentPresets } : {}),
@@ -864,6 +867,7 @@ export class RemoteProjectsManager {
       provider: payload.provider,
       ...(payload.reasoningEffort !== undefined ? { reasoningEffort: payload.reasoningEffort } : {}),
       ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
+      ...(payload.agentPreset !== undefined ? { agentPreset: payload.agentPreset } : {}),
       ...(payload.stats !== undefined ? { stats: payload.stats } : {}),
       ...(payload.turns !== undefined ? { turns: payload.turns } : {}),
       ...(payload.todos !== undefined ? { todos: payload.todos } : {}),
@@ -1460,6 +1464,7 @@ export class RemoteProjectsManager {
             ...(page.provider !== undefined ? { provider: page.provider } : {}),
             ...(page.reasoningEffort !== undefined ? { reasoningEffort: page.reasoningEffort } : {}),
             ...(page.permissionMode !== undefined ? { permissionMode: page.permissionMode } : {}),
+            ...(page.agentPreset !== undefined ? { agentPreset: page.agentPreset } : {}),
             ...(page.stats !== undefined ? { stats: page.stats } : {}),
             ...(page.turns !== undefined ? { turns: page.turns } : {}),
             ...(page.todos !== undefined ? { todos: page.todos } : {}),
@@ -1642,6 +1647,10 @@ export class RemoteProjectsManager {
       return
     }
 
+    const cachedPreset = cleanSessionId === undefined ? undefined : this.getLru(alias, cleanSessionId)?.parsed.agentPreset
+    const resolvedAgentPreset = params.agentPreset !== undefined && params.agentPreset !== ''
+      ? params.agentPreset
+      : cachedPreset
     const runId = `rturn-${randomBytes(6).toString('hex')}`
     const abort = new AbortController()
     const activeEntry: ActiveTurnEntry = { runId, alias, abort }
@@ -1656,8 +1665,11 @@ export class RemoteProjectsManager {
       }
     }
     try {
-      const hostTurnAvailable = this.snapshots.get(alias)?.hostTurnAvailable === true
-      if (hostTurnAvailable) {
+      const turnSnapshot = this.snapshots.get(alias)
+      const hostTurnAvailable = turnSnapshot?.hostTurnAvailable === true
+      const presetNeedsHeadless = resolvedAgentPreset !== undefined && resolvedAgentPreset !== ''
+        && turnSnapshot?.hostTurnPresetsAvailable !== true
+      if (hostTurnAvailable && !presetNeedsHeadless) {
         const request: HostTurnPromptRequest = {
           op: 'prompt',
           requestId: params.requestId,
@@ -1679,7 +1691,7 @@ export class RemoteProjectsManager {
             model: params.model,
             ...(params.reasoningEffort !== undefined ? { reasoningEffort: params.reasoningEffort } : {}),
           } : {}),
-          ...(params.agentPreset !== undefined && params.agentPreset !== '' ? { agentPreset: params.agentPreset } : {}),
+          ...(resolvedAgentPreset !== undefined && resolvedAgentPreset !== '' ? { agentPreset: resolvedAgentPreset } : {}),
         }
         let hostAccepted = false
         let hostDoneSent = false
@@ -1852,6 +1864,7 @@ export class RemoteProjectsManager {
         provider: params.provider,
         model: params.model,
         reasoningEffort: params.reasoningEffort,
+        agentPreset: resolvedAgentPreset,
       }
       let command: string
       let stdin: string

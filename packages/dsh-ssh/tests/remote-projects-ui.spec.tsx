@@ -806,6 +806,38 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     })
   })
 
+  it('operator choosing a headless-discovered preset without a remote default sees a placeholder and localized built-in name', async () => {
+    // Given a remote device whose presets came from headless discovery with no default preset
+    const api = new FakeRemoteProjectsApi()
+    api.devices[0]!.agentPresets = [
+      { id: 'standard', order: 1 },
+      { id: 'liangshen', name: '梁神模式', order: 4 },
+    ]
+    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => { ctrl.selectHeroDevice('macbook') })
+
+    // When the hero preset control renders
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    roots.push(root)
+    await act(async () => {
+      root.render(<HeroRemoteAgentPresetControl controller={ctrl} />)
+    })
+
+    // Then it shows the placeholder until the operator picks a preset, and built-in names are localized
+    const trigger = host.querySelector<HTMLButtonElement>('[data-ssh-hero-preset]')!
+    expect(trigger.textContent).toContain('远端默认预设')
+    await act(async () => { trigger.click() })
+    const menu = document.body.querySelector('[role="menu"]')!
+    const standardButton = [...menu.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent?.includes('标准模式'))!
+    await act(async () => { standardButton.click() })
+    expect(ctrl.getSnapshot().heroAgentPreset).toBe('standard')
+  })
+
 it('operator leaving a remote session or filtering devices updates local region visibility, unsubscribes WS, and clears highlight', async () => {
     // Given an active remote session mounted with the left sidebar tree and sibling local workspace region
     const api = new FakeRemoteProjectsApi()

@@ -104,6 +104,29 @@ describe('remote session parser and wire framing', () => {
     expect(assistant.toolCalls![0]!.outputTotalBytes).toBeGreaterThan(300)
   })
 
+  it('operator reading a session log sees the remote agent preset recorded by headless normalization', () => {
+    // Given a headless session log that records the preset, a plugin marker, and the normalized null projection
+    const text = [
+      JSON.stringify({ type: 'session', version: 4, id: 'session-preset', cwd: '/srv/app' }),
+      JSON.stringify({ type: 'turn/start', seq: 0, time: 1700000001000, data: { turn: 1 } }),
+      JSON.stringify({ type: 'agent-preset/selected', seq: 1, time: 1700000002000, data: { agentPreset: 'standard' } }),
+      JSON.stringify({ type: 'agent-preset/selected', seq: 2, time: 1700000003000, data: { agentPreset: null, dshSshPreset: 'standard' } }),
+    ].join('\n')
+
+    // When parsing and slicing the session page
+    const parsed = parseSessionJsonl(text)
+    const page = sliceSessionPage(parsed, {
+      alias: 'devbox',
+      sessionId: 'session-preset',
+      limit: 10,
+      transport: { mode: 'cache', compressed: false, wireBytes: 0, durationMs: 0 },
+    })
+
+    // Then the remote session carries the preset for later turns
+    expect(parsed.agentPreset).toBe('standard')
+    expect(page.agentPreset).toBe('standard')
+  })
+
   it('operator with system node still discovers dsh installed under nvm, fnm, pnpm, bun, yarn, or asdf paths', () => {
     // Given a non-interactive SSH shell whose PATH setup runs before every remote probe
     // When the shell already has a system node, version-managed Node bins must still be scanned
@@ -577,6 +600,12 @@ describe('remote session parser and wire framing', () => {
         cwd: projDir,
         reasoningEffort: 'high;rm -rf /',
       })).toThrow(/invalid reasoningEffort/i)
+      expect(() => buildRemoteTurnCommand({
+        cwd: projDir,
+        agentPreset: 'bad;rm -rf /',
+      })).toThrow(/invalid agentPreset/i)
+      const presetCmd = buildRemoteTurnCommand({ cwd: projDir, agentPreset: 'standard' })
+      expect(presetCmd).toContain("'standard'")
     } finally {
       rmSync(fakeHome, { recursive: true, force: true })
     }

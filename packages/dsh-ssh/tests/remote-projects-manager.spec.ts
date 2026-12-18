@@ -422,7 +422,27 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     const remoteDsh = makeTempDir('dsh-rp-host-remote-')
     seedFakeRemoteDshHome(remoteDsh)
     const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
-    const socketServer = createServer((socket) => { socket.destroy() })
+    const socketServer = createServer((socket) => {
+      socket.setEncoding('utf8')
+      let buffer = ''
+      socket.on('data', (chunk: string) => {
+        buffer += chunk
+        if (!buffer.includes('\n')) return
+        try {
+          const request = JSON.parse(buffer.split('\n')[0]!) as { op?: string }
+          if (request.op === 'list-presets') {
+            socket.end(JSON.stringify({
+              type: 'presets',
+              presets: [{ id: 'remote-preset', name: 'Remote Preset', isDefault: true }],
+            }) + '\n')
+          } else {
+            socket.destroy()
+          }
+        } catch {
+          socket.destroy()
+        }
+      })
+    })
     await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
     const captured: Array<{ command: string; stdin: string }> = []
     const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, command, opts) => {
@@ -457,6 +477,8 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
       manager.patchDeviceConfig({ alias: 'hostbox', enabled: true, dshHome: remoteDsh })
       const snapshot = await manager.syncDevice('hostbox')
       expect(snapshot.hostTurnAvailable).toBe(true)
+      expect(snapshot.hostTurnPresetsAvailable).toBe(true)
+      expect(snapshot.agentPresets?.map(preset => preset.id)).toContain('remote-preset')
       const frames: RemoteProjectsServerFrame[] = []
 
       // When a prompt runs while the owning host is available

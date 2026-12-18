@@ -24,6 +24,9 @@ import {
   REMOTE_PROMPT_IMAGE_MAX_COUNT,
   REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES,
 } from '../protocol.ts'
+import { buildImagePresetOverlaySource, buildPresetOverlayShellScript } from './preset-overlay.ts'
+
+const PRESET_OVERLAY_SHELL_SCRIPT = buildPresetOverlayShellScript()
 
 export const ENVELOPE_PREFIX = 'DSH_SSH_RP_V1:'
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -37,8 +40,17 @@ function hasControlChar(value: string): boolean {
 const ALLOWED_PERMISSION_MODES = new Set(['read-only', 'workspace-write', 'danger-full-access'])
 const MODEL_TOKEN_RE = /^[A-Za-z0-9._:/@-]{1,160}$/
 const EFFORT_TOKEN_RE = /^[a-z0-9_-]{1,32}$/
+const AGENT_PRESET_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const ATTACHMENT_ID_RE = /^sha256:[a-f0-9]{64}$/
 const RASTER_PATH_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i
+
+export function validateAgentPreset(value: string): string {
+  const trimmed = value.trim()
+  if (!AGENT_PRESET_TOKEN_RE.test(trimmed)) {
+    throw new Error('invalid agentPreset')
+  }
+  return trimmed
+}
 
 export function validateAttachmentId(id: string): string {
   const trimmed = id.trim()
@@ -165,6 +177,7 @@ export interface RemoteIndexProbeOutput {
   dshAvailable?: boolean
   dshPath?: string
   hostTurnAvailable?: boolean
+  hostTurnPresetsAvailable?: boolean
   models?: RemoteModelOption[]
   defaultModel?: RemoteModelSelection
   agentPresets?: RemoteAgentPresetOption[]
@@ -330,7 +343,7 @@ try {
     hostTurnAvailable = fs.statSync(hostTurnSocketPath).isSocket();
   } catch {}
   fpParts.push('ht:' + (hostTurnAvailable ? '1' : '0'));
-  fpParts.push('pv:2');
+  fpParts.push('pv:3');
 
   function readHostTurnPresets(sockPath) {
     return new Promise(function(resolve) {
@@ -344,7 +357,7 @@ try {
         try { conn.destroy(); } catch {}
         resolve(value);
       };
-      const timer = setTimeout(function() { finish([]); }, 400);
+      const timer = setTimeout(function() { finish({ ok: false, presets: [] }); }, 400);
       conn.setEncoding('utf8');
       conn.on('connect', function() { conn.write(JSON.stringify({ op: 'list-presets' }) + '\n'); });
       conn.on('data', function(chunk) { data += chunk; });
@@ -352,7 +365,7 @@ try {
         try {
           const line = data.split('\n').find(function(l) { return l.trim() !== ''; }) || '';
           const parsed = JSON.parse(line);
-          if (!parsed || parsed.type !== 'presets' || !Array.isArray(parsed.presets)) { finish([]); return; }
+          if (!parsed || parsed.type !== 'presets' || !Array.isArray(parsed.presets)) { finish({ ok: false, presets: [] }); return; }
           const out = [];
           for (const item of parsed.presets) {
             if (!item || typeof item.id !== 'string' || item.id.trim() === '') continue;
@@ -364,25 +377,132 @@ try {
               ...(item.isDefault === true ? { isDefault: true } : {}),
             });
           }
-          finish(out);
-        } catch { finish([]); }
+          finish({ ok: true, presets: out });
+        } catch { finish({ ok: false, presets: [] }); }
       });
-      conn.on('error', function() { finish([]); });
+      conn.on('error', function() { finish({ ok: false, presets: [] }); });
     });
   }
 
-  const hostAgentPresets = hostTurnAvailable ? await readHostTurnPresets(hostTurnSocketPath) : [];
-  fpParts.push('ap:' + (hostAgentPresets.length > 0
-    ? crypto.createHash('sha1').update(JSON.stringify(hostAgentPresets)).digest('hex').slice(0, 12)
-    : 'none'));
+  function readPresetMetaFromPatch(file, fallbackId) {
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+    const lines = text.split('\n');
+    const meta = { id: fallbackId };
+    let inConfig = false;
+    let configIndent = -1;
+    for (const raw of lines) {
+      const trimmed = raw.trim();
+      if (trimmed === '' || trimmed.startsWith('#')) continue;
+      const indent = raw.length - raw.trimStart().length;
+      if (!inConfig) {
+        if (trimmed === 'config:') { inConfig = true; configIndent = indent; }
+        continue;
+      }
+      if (indent <= configIndent) break;
+      if (indent !== configIndent + 2) continue;
+      const m = trimmed.match(/^(id|name|description|order):\s*(.+)$/);
+      if (!m) continue;
+      const key = m[1];
+      const value = unquoteYaml(m[2]);
+      if (key === 'order') {
+        const order = Number(value);
+        if (isFinite(order)) meta.order = order;
+      } else if (value !== '') {
+        meta[key] = value;
+      }
+    }
+    if (typeof meta.id !== 'string' || meta.id.trim() === '') return null;
+    return meta;
+  }
 
-  const fingerprint = crypto.createHash('sha1').update(fpParts.join('\n')).digest('hex').slice(0, 16);
-  if (input.previousFingerprint && input.previousFingerprint === fingerprint) {
-    emit({ ok: true, unchanged: true, fingerprint, hostTurnAvailable });
-    process.exit(0);
+  function discoverHeadlessPresets(binPath, homeDir) {
+    const results = [];
+    const seen = new Set();
+    if (binPath) {
+      let realBin = null;
+      try { realBin = fs.realpathSync(binPath); } catch {}
+      if (realBin) {
+        let req = null;
+        try { req = require('node:module').createRequire(realBin); } catch {}
+        if (req) {
+          const dirs = [];
+          for (const pkgName of ['@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-sdk-preset']) {
+            try {
+              dirs.push(path.join(path.dirname(req.resolve(pkgName + '/package.json')), 'presets'));
+            } catch {}
+          }
+          for (const id of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
+            for (const dir of dirs) {
+              const file = path.join(dir, id + '.patch.yml');
+              if (!fs.existsSync(file)) continue;
+              const meta = readPresetMetaFromPatch(file, id);
+              if (meta && !seen.has(meta.id)) {
+                seen.add(meta.id);
+                results.push(meta);
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    for (const profile of ['web', 'desktop', 'headless', 'sdk-preset']) {
+      const pkgDir = path.join(homeDir, 'profiles', profile, 'node_modules', '@linxin666', 'dsh-liangshen');
+      if (!fs.existsSync(path.join(pkgDir, 'package.json'))) continue;
+      const meta = { id: 'liangshen', name: '梁神模式' };
+      try {
+        const yaml = fs.readFileSync(path.join(pkgDir, 'presets', 'liangshen', 'preset.yml'), 'utf8');
+        for (const raw of yaml.split('\n')) {
+          const line = raw.trim();
+          const m = line.match(/^(name|description|order):\s*(.+)$/);
+          if (!m) continue;
+          const value = unquoteYaml(m[2]);
+          if (m[1] === 'order') {
+            const order = Number(value);
+            if (isFinite(order)) meta.order = order;
+          } else if (value !== '') {
+            meta[m[1]] = value;
+          }
+        }
+      } catch {}
+      if (!seen.has('liangshen')) {
+        seen.add('liangshen');
+        results.push(meta);
+      }
+      break;
+    }
+    results.sort(function(a, b) {
+      const ao = typeof a.order === 'number' ? a.order : 999;
+      const bo = typeof b.order === 'number' ? b.order : 999;
+      if (ao !== bo) return ao - bo;
+      return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+    });
+    return results;
   }
 
   const dshPath = findDshBin(input.dshBin);
+  let hostTurnPresetsAvailable = false;
+  let hostAgentPresets = [];
+  if (hostTurnAvailable) {
+    const roster = await readHostTurnPresets(hostTurnSocketPath);
+    hostTurnPresetsAvailable = roster.ok;
+    hostAgentPresets = roster.presets;
+  }
+  if (!hostTurnPresetsAvailable) {
+    const fallback = discoverHeadlessPresets(dshPath, dshHome);
+    if (fallback.length > 0) hostAgentPresets = fallback;
+  }
+  fpParts.push('ap:' + (hostAgentPresets.length > 0
+    ? crypto.createHash('sha1').update(JSON.stringify(hostAgentPresets)).digest('hex').slice(0, 12)
+    : 'none'));
+  fpParts.push('hp:' + (hostTurnPresetsAvailable ? '1' : '0'));
+
+  const fingerprint = crypto.createHash('sha1').update(fpParts.join('\n')).digest('hex').slice(0, 16);
+  if (input.previousFingerprint && input.previousFingerprint === fingerprint) {
+    emit({ ok: true, unchanged: true, fingerprint, hostTurnAvailable, hostTurnPresetsAvailable });
+    process.exit(0);
+  }
 
   let wsJson = null;
   if (wsStat) {
@@ -789,6 +909,7 @@ try {
     dshHome,
     dshAvailable: Boolean(dshPath),
     hostTurnAvailable,
+    hostTurnPresetsAvailable,
     ...(dshPath ? { dshPath } : {}),
     ...(catalog.models.length > 0 ? { models: catalog.models } : {}),
     ...(catalog.defaultModel ? { defaultModel: catalog.defaultModel } : {}),
@@ -1010,6 +1131,7 @@ export interface RemoteSessionReadOutput {
   provider?: string
   reasoningEffort?: string
   permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+  agentPreset?: string
   stats?: RemoteSessionStats
   turns?: import('../protocol.ts').RemoteSessionTurn[]
   todos?: import('../protocol.ts').RemoteSessionTodo[]
@@ -1294,7 +1416,7 @@ function findNestedCallJs(call, callId) {
 }
 
 function projectJsonl(text, maxToolChars, maxTextChars) {
-  let cwd, title, model, provider, reasoningEffort, permissionMode, openTurn = false, latestEventSeq = null;
+  let cwd, title, model, provider, reasoningEffort, permissionMode, agentPreset, openTurn = false, latestEventSeq = null;
   let turns = 0, steps = 0, uncachedInputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0;
   let lastContextTokens, currentTurnStart, currentTurnOutput = 0, lastDurationMs, lastOutputTokens;
   let currentTurnNo;
@@ -1358,6 +1480,11 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
     } else if (type === 'permission/preset' || type === 'sandbox/mode') {
       const p = typeof data.preset === 'string' ? data.preset : (typeof data.mode === 'string' ? data.mode : data.value);
       if (p === 'workspace-write' || p === 'danger-full-access' || p === 'read-only') permissionMode = p;
+    } else if (type === 'agent-preset/selected') {
+      const p = typeof data.agentPreset === 'string' && data.agentPreset !== ''
+        ? data.agentPreset
+        : (typeof data.dshSshPreset === 'string' ? data.dshSshPreset : '');
+      if (p !== '') agentPreset = p;
     } else if (type === 'turn/start') {
       openTurn = true;
       turns += 1;
@@ -1712,7 +1839,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
     ...(decodeTokens > 0 ? { decodeTokens } : {}),
   } : undefined;
   return {
-    cwd, title, model, provider, reasoningEffort, permissionMode, stats, running: openTurn, items, latestEventSeq,
+    cwd, title, model, provider, reasoningEffort, permissionMode, agentPreset, stats, running: openTurn, items, latestEventSeq,
     turns: Array.from(turnMap.values()).sort((a, b) => a.turn - b.turn),
     ...(todos !== undefined ? { todos } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
@@ -1857,6 +1984,7 @@ try {
     provider: finalProvider,
     ...(finalEffort ? { reasoningEffort: finalEffort } : {}),
     ...(finalPermissionMode ? { permissionMode: finalPermissionMode } : {}),
+    ...(parsed.agentPreset ? { agentPreset: parsed.agentPreset } : {}),
     ...(finalStats ? { stats: finalStats } : {}),
     turns: parsed.turns,
     ...(parsed.todos !== undefined ? { todos: parsed.todos } : {}),
@@ -2394,6 +2522,7 @@ export interface RemoteTurnCommandInput {
   provider?: string
   model?: string
   reasoningEffort?: string
+  agentPreset?: string
 }
 
 const REMOTE_TURN_SHELL_BODY = [
@@ -2411,9 +2540,33 @@ const REMOTE_TURN_SHELL_BODY = [
   '_provider="$4"',
   '_model="$5"',
   '_effort="$6"',
-  'shift 6',
+  '_preset="$7"',
+  'shift 7',
   'cd "$_cwd" || exit 1',
   'if [ -n "$_dsh_home" ]; then export DSH_HOME="$_dsh_home"; fi',
+  'if [ -n "$_preset" ]; then',
+  '  _preset_dir=""',
+  '  _child=""',
+  '  _cleanup_preset() {',
+  '    if [ -n "$_child" ]; then kill "$_child" 2>/dev/null || true; fi',
+  '    if [ -n "$_preset_dir" ]; then rm -rf "$_preset_dir" 2>/dev/null || true; fi',
+  '  }',
+  '  trap _cleanup_preset INT TERM HUP EXIT',
+  '  _preset_dir=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/dsh-rp-preset.XXXXXX") || exit 1',
+  '  if ! node -e ' + shellQuote(PRESET_OVERLAY_SHELL_SCRIPT) + ' "$_dsh_bin" "$_dsh_home" "$_preset" "$_preset_dir" "$_provider" "$_model" "$_effort"; then',
+  '    _cleanup_preset',
+  '    exit 1',
+  '  fi',
+  '  exec 3<&0',
+  '  "$_preset_dir/run.sh" "$@" <&3 &',
+  '  _child=$!',
+  '  wait "$_child"',
+  '  _rc=$?',
+  '  _child=""',
+  '  _cleanup_preset',
+  '  trap - INT TERM HUP EXIT',
+  '  exit "$_rc"',
+  'fi',
   'if [ -n "$_provider" ] && [ -n "$_model" ]; then',
   '  _patch_dir=""',
   '  _child=""',
@@ -2454,6 +2607,7 @@ interface NormalizedRemoteTurnInput {
   provider: string
   model: string
   reasoningEffort: string
+  agentPreset: string
 }
 
 function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemoteTurnInput {
@@ -2475,14 +2629,17 @@ function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemo
     ? validateModelToken(input.model, 'model')
     : ''
   const reasoningEffort = validateReasoningEffort(input.reasoningEffort) ?? ''
-  return { cwd, sessionId, permissionMode, dshBin, dshHome, provider, model, reasoningEffort }
+  const agentPreset = input.agentPreset !== undefined && input.agentPreset.trim() !== ''
+    ? validateAgentPreset(input.agentPreset)
+    : ''
+  return { cwd, sessionId, permissionMode, dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
 }
 
 export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
   const normalized = normalizeRemoteTurnInput(input)
-  const { cwd, sessionId, permissionMode, dshBin, dshHome, provider, model, reasoningEffort } = normalized
+  const { cwd, sessionId, permissionMode, dshBin, dshHome, provider, model, reasoningEffort, agentPreset } = normalized
 
-  const argv: string[] = [cwd, dshHome, dshBin, provider, model, reasoningEffort]
+  const argv: string[] = [cwd, dshHome, dshBin, provider, model, reasoningEffort, agentPreset]
   if (sessionId !== undefined) {
     argv.push('--session-id', sessionId)
   }
@@ -2587,6 +2744,7 @@ const os = require('node:os');
 const path = require('node:path');
 const cp = require('node:child_process');
 const PLUGIN_SOURCE = __PLUGIN_SOURCE__;
+__PRESET_OVERLAY__
 function expandHome(p) {
   if (!p) return p;
   if (p === '~') return os.homedir();
@@ -2635,6 +2793,19 @@ function run(payload) {
       fs.writeFileSync(modelPatch, yaml, { mode: 0o600 });
       patchFiles.push(modelPatch);
     }
+    if (cfg.agentPreset) {
+      const overlay = preparePresetOverlay({
+        dshBin: dshBin,
+        dshHome: dshHome,
+        presetId: cfg.agentPreset,
+        outDir: tempDir,
+        provider: '',
+        model: '',
+        reasoningEffort: '',
+        hookSource: HOOK_SOURCE,
+      })
+      for (const patch of overlay.presetPatches) patchFiles.push(patch)
+    }
     const pluginPatch = path.join(tempDir, 'images-plugin.yml');
     fs.writeFileSync(
       pluginPatch,
@@ -2650,6 +2821,7 @@ function run(payload) {
     args.push('-');
     const env = Object.assign({}, process.env, { DSH_SSH_REMOTE_IMAGES: manifestPath });
     if (dshHome) env.DSH_HOME = dshHome;
+    if (cfg.agentPreset) env.DSH_SSH_AGENT_PRESET = cfg.agentPreset;
     const prompt = typeof payload.prompt === 'string' && payload.prompt.trim() !== '' ? payload.prompt : '\u200b';
     child = cp.spawn(dshBin, args, { cwd: cwd, env: env, stdio: ['pipe', 'inherit', 'inherit'] });
     child.on('error', (error) => {
@@ -2681,10 +2853,9 @@ process.stdin.on('end', () => {
 });
 `
 
-const REMOTE_IMAGE_TURN_LAUNCHER = REMOTE_IMAGE_TURN_LAUNCHER_TEMPLATE.replace(
-  '__PLUGIN_SOURCE__',
-  () => JSON.stringify(REMOTE_IMAGE_PLUGIN_SOURCE),
-)
+const REMOTE_IMAGE_TURN_LAUNCHER = REMOTE_IMAGE_TURN_LAUNCHER_TEMPLATE
+  .replace('__PLUGIN_SOURCE__', () => JSON.stringify(REMOTE_IMAGE_PLUGIN_SOURCE))
+  .replace('__PRESET_OVERLAY__', () => buildImagePresetOverlaySource())
 const REMOTE_IMAGE_TURN_LAUNCHER_B64 = Buffer.from(REMOTE_IMAGE_TURN_LAUNCHER, 'utf8').toString('base64')
 
 export function buildRemoteImageTurnCommand(): string {
@@ -2754,6 +2925,7 @@ export function buildRemoteImageTurnStdin(
         model: normalized.model,
         ...(normalized.reasoningEffort !== '' ? { reasoningEffort: normalized.reasoningEffort } : {}),
       } : {}),
+      ...(normalized.agentPreset !== '' ? { agentPreset: normalized.agentPreset } : {}),
     },
   })
 }

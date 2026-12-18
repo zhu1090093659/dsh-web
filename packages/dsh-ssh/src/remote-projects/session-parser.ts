@@ -40,6 +40,7 @@ export interface ParsedSessionLog {
   provider?: string
   reasoningEffort?: string
   permissionMode?: RemotePermissionPreset
+  agentPreset?: string
   stats?: RemoteSessionStats
   turns: RemoteSessionTurn[]
   todos?: RemoteSessionTodo[]
@@ -408,6 +409,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
   let provider: string | undefined
   let reasoningEffort: string | undefined
   let permissionMode: RemotePermissionPreset | undefined
+  let agentPreset: string | undefined
   let openTurn = false
   let latestEventSeq: number | null = null
   let turns = 0
@@ -526,6 +528,14 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       if (preset === 'workspace-write' || preset === 'danger-full-access' || preset === 'read-only') {
         permissionMode = preset
       }
+      continue
+    }
+
+    if (type === 'agent-preset/selected') {
+      const direct = readString(data.agentPreset)
+      const carried = readString(data.dshSshPreset)
+      const preset = direct !== undefined && direct !== '' ? direct : carried
+      if (preset !== undefined && preset !== '') agentPreset = preset
       continue
     }
 
@@ -978,6 +988,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     provider,
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(agentPreset !== undefined ? { agentPreset } : {}),
     ...(stats !== undefined ? { stats } : {}),
     turns: [...turnMap.values()].sort((a, b) => a.turn - b.turn),
     ...(todos !== undefined ? { todos } : {}),
@@ -1023,6 +1034,7 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
       provider: parsed.provider,
       ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
       ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
+      ...(parsed.agentPreset !== undefined ? { agentPreset: parsed.agentPreset } : {}),
       ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
       turns: parsed.turns,
       ...(parsed.todos !== undefined ? { todos: parsed.todos } : {}),
@@ -1069,6 +1081,7 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
     provider: parsed.provider,
     ...(parsed.reasoningEffort !== undefined ? { reasoningEffort: parsed.reasoningEffort } : {}),
     ...(parsed.permissionMode !== undefined ? { permissionMode: parsed.permissionMode } : {}),
+    ...(parsed.agentPreset !== undefined ? { agentPreset: parsed.agentPreset } : {}),
     ...(parsed.stats !== undefined ? { stats: parsed.stats } : {}),
     turns: parsed.turns,
     ...(parsed.todos !== undefined ? { todos: parsed.todos } : {}),

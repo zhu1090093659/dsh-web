@@ -236,6 +236,7 @@ export class RemoteProjectsConfigStore {
       dshAvailable: snap.dshAvailable,
       ...(snap.dshPath !== undefined ? { dshPath: snap.dshPath } : {}),
       ...(snap.hostTurnAvailable !== undefined ? { hostTurnAvailable: snap.hostTurnAvailable } : {}),
+      ...(snap.hostTurnPresetsAvailable !== undefined ? { hostTurnPresetsAvailable: snap.hostTurnPresetsAvailable } : {}),
       ...(snap.models !== undefined && snap.models.length > 0 ? { models: snap.models.slice(0, 200) } : {}),
       ...(snap.defaultModel !== undefined ? { defaultModel: snap.defaultModel } : {}),
       ...(snap.agentPresets !== undefined && snap.agentPresets.length > 0 ? { agentPresets: snap.agentPresets.slice(0, 100) } : {}),

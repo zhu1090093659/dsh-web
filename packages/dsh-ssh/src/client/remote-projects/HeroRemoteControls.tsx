@@ -24,6 +24,22 @@ import {
 } from './composer-shared.tsx'
 import css from './remote-projects.module.css'
 
+type LocaleKey = Parameters<typeof tt>[0]
+
+const BUILT_IN_PRESET_NAME_KEYS: Readonly<Record<string, LocaleKey>> = {
+  standard: 'projects.preset.standard',
+  chat: 'projects.preset.chat',
+  ptc: 'projects.preset.ptc',
+  minimal: 'projects.preset.minimal',
+  cordis: 'projects.preset.cordis',
+}
+
+function presetLabel(preset: { id: string; name?: string }): string {
+  if (preset.name !== undefined && preset.name !== '') return preset.name
+  const key = BUILT_IN_PRESET_NAME_KEYS[preset.id]
+  return key === undefined ? preset.id : tt(key)
+}
+
 export interface HeroRemoteControlProps {
   controller: RemoteProjectsController
 }
@@ -278,13 +294,14 @@ export function HeroRemoteAgentPresetControl({ controller }: HeroRemoteControlPr
   const [open, setOpen] = useState(false)
   const presets = device?.agentPresets ?? []
   if (snap.heroDevice === 'local' || presets.length === 0) return null
-  const selectedId = snap.heroAgentPreset ?? presets.find(preset => preset.isDefault === true)?.id ?? presets[0]!.id
-  const current = presets.find(preset => preset.id === selectedId) ?? presets[0]!
+  const selectedId = snap.heroAgentPreset ?? presets.find(preset => preset.isDefault === true)?.id ?? null
+  const current = selectedId === null ? undefined : presets.find(preset => preset.id === selectedId)
+  const triggerLabel = current === undefined ? tt('projects.hero.presetDefault') : presetLabel(current)
   const items: MenuEntry[] = presets.map(preset => ({
     id: preset.id,
     label: (
       <span className={css.heroPresetItem}>
-        <span className={css.heroPresetItemName}>{preset.name ?? preset.id}</span>
+        <span className={css.heroPresetItemName}>{presetLabel(preset)}</span>
         {preset.description !== undefined && <span className={css.heroPresetItemDesc}>{preset.description}</span>}
       </span>
     ),
@@ -301,17 +318,17 @@ export function HeroRemoteAgentPresetControl({ controller }: HeroRemoteControlPr
             aria-haspopup="menu"
             aria-expanded={open}
             aria-label={tt('projects.hero.presetAria')}
-            title={current.description}
+            title={current?.description}
             data-ssh-hero-preset=""
             onClick={() => { setOpen(value => !value) }}
           >
             <IconAgentPresetOutlineRegular size={14} />
-            <span className={css.triggerLabel}>{current.name ?? current.id}</span>
+            <span className={css.triggerLabel}>{triggerLabel}</span>
             <IconChevronDownOutlineRegular size={12} />
           </button>
         )}
         items={items}
-        selectedId={selectedId}
+        selectedId={selectedId ?? undefined}
         onSelect={(id) => {
           controller.selectHeroAgentPreset(id)
           setOpen(false)

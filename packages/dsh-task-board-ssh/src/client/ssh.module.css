@@ -12,7 +12,7 @@
   --ssh-row: 18px;
 }
 
-.section {
+.section, .form, .fields, .compose, .composeFields {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -27,7 +27,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.head {
+.head, .logNotices, .actionRow {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -132,8 +132,7 @@
 }
 
 [data-run='idle'] { --ssh-run-tone: var(--dsw-alias-label-tertiary); }
-[data-run='queued'] { --ssh-run-tone: var(--dsw-alias-state-business-primary); }
-[data-run='running'] { --ssh-run-tone: var(--dsw-alias-state-business-primary); }
+[data-run='queued'], [data-run='running'] { --ssh-run-tone: var(--dsw-alias-state-business-primary); }
 [data-run='succeeded'] { --ssh-run-tone: var(--dsw-alias-state-success-primary); }
 [data-run='failed'] { --ssh-run-tone: var(--dsw-alias-state-error-primary); }
 [data-run='cancelled'] { --ssh-run-tone: var(--dsw-alias-state-idle-primary); }
@@ -202,7 +201,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.logScroller:focus-visible {
+.logScroller:focus-visible, .primaryButton:focus-visible, .ghostButton:focus-visible, .linkButton:focus-visible, .queuedChip:focus-visible, .input:focus-visible, .select:focus-visible, .followUp:focus-visible, .segment input:focus-visible + span, .composeToggle input:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
@@ -226,18 +225,11 @@
   overflow: visible;
 }
 
-.logEmpty {
+.logEmpty, .sectionHint {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--dsw-alias-label-secondary);
-}
-
-.logNotices {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .logNotice {
@@ -285,7 +277,7 @@
   background: var(--dsw-alias-button-primary-hover);
 }
 
-.ghostButton:hover:not(:disabled) {
+.ghostButton:hover:not(:disabled), .linkButton:hover:not(:disabled), .segment:not([data-disabled]):hover span {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
@@ -304,10 +296,6 @@
   margin-left: 0;
 }
 
-.linkButton:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
 .primaryButton:disabled,
 .ghostButton:disabled,
 .linkButton:disabled {
@@ -315,32 +303,6 @@
   cursor: not-allowed;
 }
 
-.primaryButton:focus-visible,
-.ghostButton:focus-visible,
-.linkButton:focus-visible,
-.queuedChip:focus-visible,
-.input:focus-visible,
-.select:focus-visible,
-.followUp:focus-visible,
-.segment input:focus-visible + span {
-  outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: 2px;
-}
-
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.fields {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
 
 .field {
   display: flex;
@@ -410,7 +372,7 @@
 
 .input:disabled,
 .select:disabled,
-.followUp:disabled {
+.followUp:disabled, .segment input:disabled + span {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -461,20 +423,11 @@
   transition: background-color 120ms var(--ssh-ease), border-color 120ms var(--ssh-ease);
 }
 
-.segment:not([data-disabled]):hover span {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
 .segment input:checked + span {
   color: var(--dsw-alias-label-primary);
   font-weight: 600;
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-label-secondary);
-}
-
-.segment input:disabled + span {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .field[data-invalid] .fieldLabel {
@@ -487,13 +440,6 @@
   align-items: stretch;
   gap: 8px;
   min-width: 0;
-}
-
-.actionRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .queuedChip {
@@ -517,12 +463,6 @@
 /*
  * The create dialog defaults to no remote target, so the collapsed row is the common case.
  */
-.compose {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
 
 .composeToggle {
   display: flex;
@@ -540,11 +480,6 @@
   margin: 0;
   accent-color: var(--dsw-alias-state-business-primary);
   cursor: pointer;
-}
-
-.composeToggle input:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: 2px;
 }
 
 @media (max-width: 768px) {
@@ -565,13 +500,6 @@
   }
 }
 
-.composeFields {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
 
 /*
  * Hide the card's empty hint paragraph so it does not leave a layout gap.
@@ -582,11 +510,4 @@
 
 .quietField p:empty {
   display: none;
-}
-
-.sectionHint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-secondary);
 }

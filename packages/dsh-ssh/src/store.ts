@@ -124,6 +124,47 @@ export function validateHostPayload(payload: unknown): string | undefined {
 }
 
 
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStoredSecretValue(value: unknown): boolean {
+  return value === undefined || typeof value === 'string' || isSecretEnvelope(value)
+}
+
+function isStoredHostShape(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  if (typeof value.alias !== 'string' || value.alias === '') return false
+  if (typeof value.host !== 'string' || typeof value.user !== 'string') return false
+  if (value.port !== undefined && (typeof value.port !== 'number' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535)) return false
+  if (value.proxyJump !== undefined && (!Array.isArray(value.proxyJump) || value.proxyJump.some(item => typeof item !== 'string'))) return false
+  if (value.tags !== undefined && (!Array.isArray(value.tags) || value.tags.some(item => typeof item !== 'string'))) return false
+  if (value.description !== undefined && typeof value.description !== 'string') return false
+  if (value.environment !== undefined && typeof value.environment !== 'string') return false
+  if (value.location !== undefined && typeof value.location !== 'string') return false
+  if (value.forwardAgent !== undefined && typeof value.forwardAgent !== 'boolean') return false
+  if (!isRecordValue(value.auth)) return false
+  const auth = value.auth
+  if (auth.kind !== 'key' && auth.kind !== 'password' && auth.kind !== 'agent') return false
+  if (!isStoredSecretValue(auth.password) || !isStoredSecretValue(auth.passphrase) || !isStoredSecretValue(auth.privateKey)) return false
+  for (const field of ['keyPath', 'agentPath', 'managedKeyId']) {
+    if (auth[field] !== undefined && typeof auth[field] !== 'string') return false
+  }
+  return true
+}
+
+function isStoredKeyShape(value: unknown): boolean {
+  if (!isRecordValue(value)) return false
+  if (typeof value.id !== 'string' || value.id === '' || typeof value.name !== 'string') return false
+  if (value.source !== undefined && value.source !== 'path' && value.source !== 'inline') return false
+  if (value.path !== undefined && typeof value.path !== 'string') return false
+  if (value.note !== undefined && typeof value.note !== 'string') return false
+  if (!isStoredSecretValue(value.passphrase) || !isStoredSecretValue(value.privateKey)) return false
+  if (value.createdAt !== undefined && typeof value.createdAt !== 'number') return false
+  if (value.updatedAt !== undefined && typeof value.updatedAt !== 'number') return false
+  return true
+}
+
 function buildValidatedHostEntry(payload: HostPayload, now: number): SshHostEntry {
   const alias = payload.alias?.trim()
   if (!alias) throw new Error('alias is required')
@@ -654,10 +695,20 @@ export class HostStore {
   private readStored(): StoredStoreFile | undefined {
     try {
       const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as StoredStoreFile
-      if (typeof parsed !== 'object' || parsed === null || !Array.isArray(parsed.hosts)) {
+      if (typeof parsed !== 'object' || parsed === null || !Array.isArray(parsed.hosts)
+        || !parsed.hosts.every(isStoredHostShape)
+        || (parsed.keys !== undefined && (!Array.isArray(parsed.keys) || !parsed.keys.every(isStoredKeyShape)))) {
         throw new Error('store file shape invalid')
       }
-      return parsed
+      return {
+        ...parsed,
+        hosts: parsed.hosts.map(host => ({
+          ...host,
+          port: host.port ?? 22,
+          proxyJump: Array.isArray(host.proxyJump) ? host.proxyJump : [],
+          tags: Array.isArray(host.tags) ? host.tags : [],
+        })),
+      }
     } catch {
       // Preserve a corrupt store for recovery instead of overwriting it with an empty list.
       this.cache = undefined

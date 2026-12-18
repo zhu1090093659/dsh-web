@@ -286,7 +286,7 @@ export function parseJumpSpec(spec: string): { host: string; port?: number; user
       portText = rest.slice(colon + 1)
     }
   }
-  if (host === '') return undefined
+  if (host === '' || /\s/.test(host)) return undefined
   let port: number | undefined
   if (portText !== undefined) {
     port = Number(portText)

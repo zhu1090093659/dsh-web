@@ -175,12 +175,18 @@ export function parseLauncherStatus(output: string): LauncherStatus {
     return { state: 'unknown' }
   }
   const status: LauncherStatus = { state: state as LauncherRunState }
-  const pid = Number(fields.get('pid'))
-  if (Number.isInteger(pid) && pid > 0) status.pid = pid
-  const exitCode = Number(fields.get('exit'))
-  if (fields.has('exit') && Number.isInteger(exitCode)) status.exitCode = exitCode
-  const bytes = Number(fields.get('bytes'))
-  if (fields.has('bytes') && Number.isInteger(bytes)) status.bytes = bytes
+  const readInteger = (name: string): number | undefined => {
+    const raw = fields.get(name)
+    if (raw === undefined || !/^-?\d+$/.test(raw)) return undefined
+    const value = Number(raw)
+    return Number.isSafeInteger(value) ? value : undefined
+  }
+  const pid = readInteger('pid')
+  if (pid !== undefined && pid > 0) status.pid = pid
+  const exitCode = readInteger('exit')
+  if (exitCode !== undefined) status.exitCode = exitCode
+  const bytes = readInteger('bytes')
+  if (bytes !== undefined && bytes >= 0) status.bytes = bytes
   if (fields.get('started') === '1') status.started = true
   if (fields.get('started') === '0') status.started = false
   return status

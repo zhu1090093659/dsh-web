@@ -106,7 +106,7 @@ export type SshValidationResult<T> =
   | { ok: true; value: T }
   | { ok: false; errors: readonly SshValidationIssue[] }
 
-export const HOST_ALIAS_RE = /^[A-Za-z0-9._-]{1,128}$/
+export const HOST_ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 /**
  * Maximum free-text field length in characters.

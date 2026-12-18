@@ -18,7 +18,7 @@ export const SSH_ENTRY_IDS: readonly string[] = ['web-ui-task-board-ssh', 'ui-ta
 /**
  * Host alias grammar restated for settings writes.
  */
-const HOST_ALIAS_RE = /^[A-Za-z0-9._-]{1,128}$/
+const HOST_ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 export interface SshProviderSettings {
   enabled: boolean

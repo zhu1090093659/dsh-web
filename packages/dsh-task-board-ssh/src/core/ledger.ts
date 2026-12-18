@@ -145,8 +145,8 @@ export function sshLedgerPayloadBytes(payload: SshLedgerPayload): number {
 
 /**
  * Trim loss is ordered: bound text, drop oldest history, strip active-run text, drop
- * the active run and target, then finally the pending instruction. The result is
- * always strictly below `maxBytes`.
+ * the active run and target, then finally the pending instruction. When `maxBytes`
+ * is at least the minimal envelope size, the result is strictly below `maxBytes`.
  */
 export function trimSshLedgerPayload(payload: SshLedgerPayload, options: SshLedgerTrimOptions = {}): SshLedgerPayload {
   const maxBytes = options.maxBytes ?? SSH_LEDGER_LIMIT_BYTES

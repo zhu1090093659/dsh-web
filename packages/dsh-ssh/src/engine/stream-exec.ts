@@ -243,6 +243,7 @@ export async function execStreamCommand(
               bumpIdleTimer()
               const next = appendBounded(errChunks, errBytes, maxStderrBytes, buf)
               errBytes = next.bytes
+              if (next.truncated) truncated = true
               options.onStderr?.(buf)
             })
 

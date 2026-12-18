@@ -12,6 +12,7 @@ import type { SshApi } from '../api.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import { AddRemoteProjectDialogHost, SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
 import { SessionMetaCache } from './session-meta.ts'
+import { RemoteSidebarViewStore } from './workspace-view-state.ts'
 
 export const SIDEBAR_REMOTE_PROJECTS_HOST_ATTR = 'data-dsh-ssh-remote-projects-host'
 const SCROLLPORT_SELECTOR = '[data-sidebar-scrollport]'
@@ -65,6 +66,7 @@ export function mountSidebarRemoteProjects(
   let root: Root | null = null
   const cache = metaCache ?? new SessionMetaCache(api)
   const ownsCache = metaCache === undefined
+  const viewStore = new RemoteSidebarViewStore()
   let dialogContainer: HTMLDivElement | null = document.createElement('div')
   dialogContainer.setAttribute('data-dsh-ssh-dialog-host', '')
   dialogContainer.setAttribute('data-dsh-plugin', 'ssh')
@@ -152,7 +154,7 @@ export function mountSidebarRemoteProjects(
       container.setAttribute('data-dsh-plugin', 'ssh')
       container.style.minWidth = '0'
       root = createRoot(container)
-      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache }))
+      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache, viewStore }))
     }
     const target = tree ?? scrollport
     if (container.parentElement !== target || target.lastElementChild !== container) {
@@ -166,6 +168,7 @@ export function mountSidebarRemoteProjects(
     scheduled = true
     queueMicrotask(() => {
       scheduled = false
+      viewStore.refresh()
       ensureSeated()
     })
   }

@@ -10,12 +10,14 @@ import {
   IconFolderOpenRegular,
   IconNewChatOutlineRegular,
   IconTriangleRightFillRegular,
+  relativeTime,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteDeviceSnapshot, RemoteDirEntry, RemoteProjectSummary, RemoteSessionSummary } from '../../protocol.ts'
 import type { SshApi } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import type { SessionMetaCache } from './session-meta.ts'
+import type { RemoteSidebarOrderBy, RemoteSidebarViewState, RemoteSidebarViewStore } from './workspace-view-state.ts'
 import { SessionMetaLine, useSessionMeta } from './session-meta-line.tsx'
 import css from './remote-projects.module.css'
 
@@ -34,14 +36,15 @@ function FolderIcon(): ReactNode {
 
 function formatRelativeTime(timestampMs: number): string {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) return ''
-  const diffSec = Math.max(0, Math.floor((Date.now() - timestampMs) / 1000))
-  if (diffSec < 60) return tt('projects.time.justNow')
-  const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60) return tt('projects.time.minutes', { count: diffMin })
-  const diffHr = Math.floor(diffMin / 60)
-  if (diffHr < 24) return tt('projects.time.hours', { count: diffHr })
-  const diffDay = Math.floor(diffHr / 24)
-  return tt('projects.time.days', { count: diffDay })
+  const { unit, n } = relativeTime(timestampMs, Date.now())
+  switch (unit) {
+    case 'now': return tt('projects.time.justNow')
+    case 'minutes': return tt('projects.time.minutes', { count: n })
+    case 'hours': return tt('projects.time.hours', { count: n })
+    case 'days': return tt('projects.time.days', { count: n })
+    case 'months': return tt('projects.time.months', { count: n })
+    case 'years': return tt('projects.time.years', { count: n })
+  }
 }
 
 function normalizeAbsolutePosixPath(raw: string): string {
@@ -333,6 +336,7 @@ export interface SidebarRemoteProjectsProps {
   controller: RemoteProjectsController
   api?: SshApi
   metaCache: SessionMetaCache
+  viewStore: RemoteSidebarViewStore
 }
 
 function RemoteSessionRow({
@@ -349,21 +353,29 @@ function RemoteSessionRow({
   onOpen: () => void
 }): ReactNode {
   const entry = useSessionMeta(metaCache, dev.alias, session.cwd)
-  const displayTitle = session.title.trim() || tt('projects.session.untitled')
+  const displayTitle = session.blank
+    ? tt('projects.session.draft')
+    : (session.title.trim() || tt('projects.session.untitled'))
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
     onOpen()
   }
+  const className = [
+    css.sessionRow,
+    isActive ? css.sessionRowActive : '',
+    session.archived ? css.sessionRowArchived : '',
+  ].filter(Boolean).join(' ')
   return (
     <div
-      className={isActive ? `${css.sessionRow} ${css.sessionRowActive}` : css.sessionRow}
+      className={className}
       role="treeitem"
       aria-selected={isActive}
       tabIndex={0}
       title={displayTitle}
       data-ssh-remote-session={`${dev.alias}:${session.id}`}
+      data-archived={session.archived ? '' : undefined}
       onClick={onOpen}
       onKeyDown={handleKeyDown}
     >
@@ -384,6 +396,7 @@ function RemoteWorkspaceGroup({
   proj,
   sessions,
   expanded,
+  canCreate,
   activeKey,
   controller,
   metaCache,
@@ -392,6 +405,7 @@ function RemoteWorkspaceGroup({
   proj: RemoteProjectSummary
   sessions: readonly RemoteSessionSummary[]
   expanded: boolean
+  canCreate: boolean
   activeKey: string | null
   controller: RemoteProjectsController
   metaCache: SessionMetaCache
@@ -432,53 +446,108 @@ function RemoteWorkspaceGroup({
           />
         </span>
         <span className={css.workspaceTitle}>{proj.title}</span>
-        <span className={css.workspaceActions}>
-          <button
-            type="button"
-            className={css.rowIconBtn}
-            title={tt('projects.action.newSession')}
-            aria-label={`${tt('projects.action.newSession')} · ${proj.title}`}
-            onClick={(event) => { event.stopPropagation(); startSession() }}
-          >
-            <IconNewChatOutlineRegular size={14} />
-          </button>
-        </span>
+        {canCreate && (
+          <span className={css.workspaceActions}>
+            <button
+              type="button"
+              className={css.rowIconBtn}
+              title={tt('projects.action.newSession')}
+              aria-label={`${tt('projects.action.newSession')} · ${proj.title}`}
+              onClick={(event) => { event.stopPropagation(); startSession() }}
+            >
+              <IconNewChatOutlineRegular size={14} />
+            </button>
+          </span>
+        )}
       </div>
       {expanded && (
         <div className={css.workspaceSessions} role="group">
-          {sessions.length === 0 ? (
-            <div className={css.workspaceEmpty}>
-              <span>{tt('projects.empty.noSessions')}</span>
-              <button type="button" className={css.linkBtn} onClick={startSession}>
-                {tt('projects.action.newSessionShort')}
-              </button>
-            </div>
-          ) : sessions.map(session => (
-            <RemoteSessionRow
-              key={session.id}
-              dev={dev}
-              session={session}
-              isActive={activeKey === `${dev.alias}:${session.id}`}
-              metaCache={metaCache}
-              onOpen={() => {
-                controller.openRemoteSession({
-                  alias: dev.alias,
-                  projectPath: proj.path,
-                  projectTitle: proj.title,
-                  sessionId: session.id,
-                  sessionTitle: session.title.trim() || tt('projects.session.untitled'),
-                })
-              }}
-            />
-          ))}
+          {sessions.length === 0
+            ? (
+                <div className={css.workspaceEmpty}>
+                  <span>{tt('projects.empty.noSessions')}</span>
+                  {canCreate && (
+                    <button type="button" className={css.linkBtn} onClick={startSession}>
+                      {tt('projects.action.newSessionShort')}
+                    </button>
+                  )}
+                </div>
+              )
+            : sessions.map(session => (
+                <RemoteSessionRow
+                  key={session.id}
+                  dev={dev}
+                  session={session}
+                  isActive={activeKey === `${dev.alias}:${session.id}`}
+                  metaCache={metaCache}
+                  onOpen={() => {
+                    controller.openRemoteSession({
+                      alias: dev.alias,
+                      projectPath: proj.path,
+                      projectTitle: proj.title,
+                      sessionId: session.id,
+                      sessionTitle: session.blank
+                        ? tt('projects.session.draft')
+                        : (session.title.trim() || tt('projects.session.untitled')),
+                    })
+                  }}
+                />
+              ))}
         </div>
       )}
     </div>
   )
 }
 
-export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemoteProjectsProps): ReactNode {
+interface RemoteSessionRecord {
+  key: string
+  dev: RemoteDeviceSnapshot
+  proj: RemoteProjectSummary
+  session: RemoteSessionSummary
+}
+
+function sessionVisible(record: RemoteSessionRecord, view: RemoteSidebarViewState, activeKey: string | null): boolean {
+  if (record.session.blank && activeKey !== record.key) return false
+  switch (view.archivedFilter) {
+    case 'default': return !record.session.archived
+    case 'show': return true
+    case 'only': return record.session.archived
+  }
+}
+
+function sectionRemoteSessions(records: readonly RemoteSessionRecord[]): RemoteSessionRecord[] {
+  const placeholders: RemoteSessionRecord[] = []
+  const leading: RemoteSessionRecord[] = []
+  const rest: RemoteSessionRecord[] = []
+  for (const record of records) {
+    if (record.session.blank) placeholders.push(record)
+    else if (!record.session.archived && record.session.pinned) leading.push(record)
+    else rest.push(record)
+  }
+  return [...placeholders, ...leading, ...rest]
+}
+
+function orderRemoteSessions(records: readonly RemoteSessionRecord[], orderBy: RemoteSidebarOrderBy): RemoteSessionRecord[] {
+  if (orderBy === 'manual') return sectionRemoteSessions(records)
+  const sorted = [...records].sort((a, b) => {
+    if (a.session.updatedAt !== b.session.updatedAt) return b.session.updatedAt - a.session.updatedAt
+    return a.session.id < b.session.id ? -1 : a.session.id > b.session.id ? 1 : 0
+  })
+  return sectionRemoteSessions(sorted)
+}
+
+function recordProject(dev: RemoteDeviceSnapshot, proj: RemoteProjectSummary): RemoteSessionRecord[] {
+  return proj.sessions.map(session => ({
+    key: `${dev.alias}:${session.id}`,
+    dev,
+    proj,
+    session,
+  }))
+}
+
+export function SidebarRemoteProjects({ controller, metaCache, viewStore }: SidebarRemoteProjectsProps): ReactNode {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot)
 
   useEffect(() => {
     void controller.ensureLoaded()
@@ -499,7 +568,6 @@ export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemotePr
     : null
 
   const notices: ReactNode[] = []
-  const workspaces: ReactNode[] = []
   for (const dev of visibleDevices) {
     if (singleRemoteFilter && !dev.enabled) {
       notices.push(
@@ -529,24 +597,82 @@ export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemotePr
         </div>,
       )
     }
-    const renderWorkspace = (proj: RemoteProjectSummary, key: string): void => {
-      const visibleSessions = proj.sessions.filter(s => (snap.showArchived || !s.archived) && !s.blank)
+  }
+
+  if (view.groupBy === 'flat') {
+    const records: RemoteSessionRecord[] = []
+    const seen = new Set<string>()
+    const push = (next: readonly RemoteSessionRecord[]): void => {
+      for (const record of next) {
+        if (seen.has(record.key)) continue
+        seen.add(record.key)
+        records.push(record)
+      }
+    }
+    for (const dev of visibleDevices) {
+      for (const proj of dev.projects) push(recordProject(dev, proj))
+      if (dev.ungroupedSessions.length > 0) {
+        push(recordProject(dev, {
+          id: '__ungrouped__',
+          alias: dev.alias,
+          path: dev.dshHome ?? '~',
+          title: tt('projects.ungrouped'),
+          manual: false,
+          sessions: dev.ungroupedSessions,
+        }))
+      }
+    }
+    const ordered = orderRemoteSessions(records.filter(record => sessionVisible(record, view, activeKey)), view.orderBy)
+    return (
+      <div className={css.workspaceList} data-dsh-plugin="ssh" data-ssh-remote-projects-tree="">
+        {notices}
+        {ordered.map(record => (
+          <RemoteSessionRow
+            key={record.key}
+            dev={record.dev}
+            session={record.session}
+            isActive={activeKey === record.key}
+            metaCache={metaCache}
+            onOpen={() => {
+              controller.openRemoteSession({
+                alias: record.dev.alias,
+                projectPath: record.proj.path,
+                projectTitle: record.proj.title,
+                sessionId: record.session.id,
+                sessionTitle: record.session.blank
+                  ? tt('projects.session.draft')
+                  : (record.session.title.trim() || tt('projects.session.untitled')),
+              })
+            }}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  const workspaces: ReactNode[] = []
+  for (const dev of visibleDevices) {
+    const renderWorkspace = (proj: RemoteProjectSummary, key: string, canCreate: boolean): void => {
+      const records = recordProject(dev, proj).filter(record => sessionVisible(record, view, activeKey))
+      if (view.archivedFilter === 'only' && records.length === 0) return
+      if (!canCreate && records.length === 0) return
+      const ordered = orderRemoteSessions(records, view.orderBy)
       workspaces.push(
         <RemoteWorkspaceGroup
           key={key}
           dev={dev}
           proj={proj}
-          sessions={visibleSessions}
+          sessions={ordered.map(record => record.session)}
           expanded={controller.isProjectExpanded(dev.alias, proj.id)}
+          canCreate={canCreate}
           activeKey={activeKey}
           controller={controller}
           metaCache={metaCache}
         />,
       )
     }
-    for (const proj of dev.projects) renderWorkspace(proj, `${dev.alias}:${proj.id}`)
-    const hasUngrouped = dev.ungroupedSessions.some(s => (snap.showArchived || !s.archived) && !s.blank)
-    if (hasUngrouped) {
+    for (const proj of dev.projects) renderWorkspace(proj, `${dev.alias}:${proj.id}`, true)
+    if (dev.ungroupedSessions.length > 0) {
       renderWorkspace({
         id: '__ungrouped__',
         alias: dev.alias,
@@ -554,7 +680,7 @@ export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemotePr
         title: tt('projects.ungrouped'),
         manual: false,
         sessions: dev.ungroupedSessions,
-      }, `${dev.alias}:__ungrouped__`)
+      }, `${dev.alias}:__ungrouped__`, false)
     }
   }
 

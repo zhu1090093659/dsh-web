@@ -15,8 +15,20 @@ import { mountSidebarRemoteProjects, SIDEBAR_REMOTE_PROJECTS_HOST_ATTR } from '.
 import { RemoteProjectsController, type RemoteProjectsApi } from '../src/client/remote-projects/controller.ts'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
 import { SessionMetaCache } from '../src/client/remote-projects/session-meta.ts'
+import { RemoteSidebarViewStore, SIDEBAR_VIEW_STORAGE_KEY } from '../src/client/remote-projects/workspace-view-state.ts'
 import { mountLocalSessionMeta } from '../src/client/remote-projects/sidebar-session-meta.ts'
 
+const testStorageMap = new Map<string, string>()
+Object.defineProperty(globalThis, 'localStorage', {
+  value: {
+    getItem: (key: string): string | null => testStorageMap.get(key) ?? null,
+    setItem: (key: string, value: string): void => { testStorageMap.set(key, String(value)) },
+    removeItem: (key: string): void => { testStorageMap.delete(key) },
+    clear: (): void => { testStorageMap.clear() },
+  },
+  configurable: true,
+  writable: true,
+});
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const roots: Root[] = []
@@ -28,6 +40,7 @@ afterEach(() => {
   for (const ctrl of controllers.splice(0)) ctrl.dispose()
   for (const root of roots.splice(0)) act(() => { root.unmount() })
   document.body.replaceChildren()
+  globalThis.localStorage?.clear()
   vi.useRealTimers()
 })
 
@@ -42,7 +55,10 @@ class FakeStream implements RemoteProjectsStreamConnection {
   close(): void { this.open = false; this.closed = true }
 }
 
-function makeApi(sessions: RemoteSessionSummary[] = []): { api: RemoteProjectsApi; stream: FakeStream } {
+function makeApi(
+  sessions: RemoteSessionSummary[] = [],
+  projects?: RemoteDeviceSnapshot['projects'],
+): { api: RemoteProjectsApi; stream: FakeStream } {
   const config: RemoteProjectsConfig = { version: 1, devices: [{ alias: 'macbook', enabled: true, pinnedProjects: [] }] }
   const devices: RemoteDeviceSnapshot[] = [{
     alias: 'macbook',
@@ -53,7 +69,7 @@ function makeApi(sessions: RemoteSessionSummary[] = []): { api: RemoteProjectsAp
     status: 'online',
     dshAvailable: true,
     stale: false,
-    projects: [{
+    projects: projects ?? [{
       id: 'ws-mac-1',
       alias: 'macbook',
       path: '/Users/zcl/code/app',
@@ -249,6 +265,159 @@ describe('remote session view native parity', () => {
     expect(footers).toHaveLength(1)
     expect(footers[0]!.textContent).toContain('450')
     expect(host.querySelector('[data-ssh-session-footer] button[aria-label]')?.getAttribute('aria-label')).toMatch(/复制|Copy/)
+  })
+})
+
+
+function buildOfficialSidebarDom(): { scrollport: HTMLDivElement; tree: HTMLDivElement; localGroup: HTMLDivElement } {
+  const scrollport = document.createElement('div')
+  scrollport.setAttribute('data-sidebar-scrollport', '')
+  const region = document.createElement('div')
+  region.className = 'mock_regionArea'
+  const listArea = document.createElement('div')
+  listArea.setAttribute('data-sidebar-list-area', '')
+  const treeBody = document.createElement('div')
+  treeBody.className = 'bhn1Oq_treeBody bhn1Oq_wide'
+  const tree = document.createElement('div')
+  tree.className = 'bhn1Oq_list'
+  tree.setAttribute('role', 'tree')
+  const localGroup = document.createElement('div')
+  localGroup.className = 'bhn1Oq_groupSection'
+  const localRow = document.createElement('div')
+  localRow.setAttribute('data-row-key', 'workspace:local-1')
+  localRow.textContent = 'local-workspace'
+  localGroup.appendChild(localRow)
+  tree.appendChild(localGroup)
+  treeBody.appendChild(tree)
+  listArea.appendChild(treeBody)
+  region.appendChild(listArea)
+  scrollport.appendChild(region)
+  document.body.appendChild(scrollport)
+  return { scrollport, tree, localGroup }
+}
+
+function makeSession(id: string, updatedAt: number, archived = false, pinned = false): RemoteSessionSummary {
+  return {
+    id,
+    workspaceId: 'ws-mac-1',
+    cwd: `/Users/zcl/code/app/${id}`,
+    title: `Session ${id}`,
+    createdAt: updatedAt,
+    updatedAt,
+    pinned,
+    archived,
+    blank: false,
+    running: false,
+    turns: 1,
+    steps: 1,
+  }
+}
+
+function withSessionMeta(api: RemoteProjectsApi) {
+  return {
+    ...api,
+    sessionMeta: async (paths: string[], alias?: string) => ({
+      device: alias ?? 'local1',
+      branches: Object.fromEntries(paths.map(path => [path, path.includes('code/app') ? 'main' : 'dev'])),
+    }),
+  }
+}
+
+describe('RemoteSidebarViewStore', () => {
+  it("operator's persisted workspace view preferences feed the remote sidebar state", () => {
+    // Given a persisted flat, manual, archived-only view
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'manual', archivedFilter: 'only', groupExpansion: {} }))
+    // When the store reads it and refreshes after a persisted change
+    const store = new RemoteSidebarViewStore()
+    const initial = store.getSnapshot()
+    let notified = false
+    const unsubscribe = store.subscribe(() => { notified = true })
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'wrong', orderBy: 'updated', archivedFilter: 'show' }))
+    const changed = store.refresh()
+    // Then the snapshot tracks persistence, invalid grouping falls back to workspace, and subscribers are notified
+    expect(initial).toEqual({ groupBy: 'flat', orderBy: 'manual', archivedFilter: 'only' })
+    expect(changed).toBe(true)
+    expect(store.getSnapshot()).toEqual({ groupBy: 'workspace', orderBy: 'updated', archivedFilter: 'show' })
+    expect(notified).toBe(true)
+    unsubscribe()
+  })
+})
+
+describe('remote sidebar view modes', () => {
+  it('operator choosing the single-list view sees remote sessions as recency-ordered flat rows', async () => {
+    // Given the persisted flat + recent workspace view and two remote sessions with different update times
+    vi.useFakeTimers()
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'updated', archivedFilter: 'default' }))
+    const newSession = makeSession('sess-new', Date.now() - 60_000)
+    const oldSession = makeSession('sess-old', Date.now() - 3_600_000)
+    const { api } = makeApi([], [{
+      id: 'ws-mac-1', alias: 'macbook', path: '/Users/zcl/code/app', title: 'mac-app', manual: false,
+      sessions: [oldSession, newSession],
+    }])
+    const metaApi = withSessionMeta(api)
+    const { tree } = buildOfficialSidebarDom()
+    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    const cache = new SessionMetaCache(metaApi)
+    disposers.push(() => { cache.dispose() })
+    let unmount!: () => void
+    await act(async () => {
+      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache)
+      await ctrl.ensureLoaded()
+    })
+    disposers.push(unmount)
+    // When the remote rows render under the flat view
+    await vi.advanceTimersByTimeAsync(80)
+    // Then workspace headers disappear and flat rows follow recency order
+    expect(tree.querySelector('[data-ssh-remote-workspace-header]')).toBeNull()
+    const ids = [...tree.querySelectorAll('[data-ssh-remote-session]')].map(el => el.getAttribute('data-ssh-remote-session'))
+    expect(ids).toEqual(['macbook:sess-new', 'macbook:sess-old'])
+    expect(tree.querySelector('[data-ssh-remote-project]')).toBeNull()
+  })
+
+  it('operator switching sort and archive filter sees remote rows follow the workspace view state', async () => {
+    // Given persisted manual workspace grouping that shows only archived sessions
+    vi.useFakeTimers()
+    const now = Date.now()
+    const older = makeSession('sess-old', now - 3_600_000)
+    const archived = makeSession('sess-archived', now - 1_800_000, true)
+    const newest = makeSession('sess-new', now - 60_000)
+    const other = makeSession('other-live', now - 120_000)
+    other.workspaceId = 'ws-mac-2'
+    other.cwd = '/Users/zcl/code/other'
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'workspace', orderBy: 'manual', archivedFilter: 'only' }))
+    const { api } = makeApi([], [
+      { id: 'ws-mac-1', alias: 'macbook', path: '/Users/zcl/code/app', title: 'mac-app', manual: false, sessions: [older, archived, newest] },
+      { id: 'ws-mac-2', alias: 'macbook', path: '/Users/zcl/code/other', title: 'other-app', manual: false, sessions: [other] },
+    ])
+    const metaApi = withSessionMeta(api)
+    const { tree } = buildOfficialSidebarDom()
+    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
+    controllers.push(ctrl)
+    const cache = new SessionMetaCache(metaApi)
+    disposers.push(() => { cache.dispose() })
+    let unmount!: () => void
+    await act(async () => {
+      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache)
+      await ctrl.ensureLoaded()
+    })
+    disposers.push(unmount)
+    await vi.advanceTimersByTimeAsync(80)
+    // Then only the archived session and its workspace are shown
+    const onlyIds = [...tree.querySelectorAll('[data-ssh-remote-session]')].map(el => el.getAttribute('data-ssh-remote-session'))
+    expect(onlyIds).toEqual(['macbook:sess-archived'])
+    expect(tree.querySelector('[data-ssh-remote-project="macbook:/Users/zcl/code/other"]')).toBeNull()
+    // When the operator switches to recency order with archived sessions visible
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'workspace', orderBy: 'updated', archivedFilter: 'show' }))
+    await act(async () => {
+      document.body.appendChild(document.createElement('div'))
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    // Then the workspace follows recency order with archived rows kept and the second workspace appears
+    const app = tree.querySelector('[data-ssh-remote-project="macbook:/Users/zcl/code/app"]')
+    const ids = [...(app?.querySelectorAll('[data-ssh-remote-session]') ?? [])].map(el => el.getAttribute('data-ssh-remote-session'))
+    expect(ids).toEqual(['macbook:sess-new', 'macbook:sess-archived', 'macbook:sess-old'])
+    expect(tree.querySelector('[data-ssh-remote-session="macbook:other-live"]')?.textContent).toContain('Session other-live')
   })
 })
 

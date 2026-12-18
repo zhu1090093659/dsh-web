@@ -436,6 +436,10 @@
   background-color: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
 }
 
+.sessionRowArchived {
+  color: var(--dsw-alias-label-tertiary, #888);
+}
+
 .sessionTitle {
   flex: 1;
   min-width: 0;

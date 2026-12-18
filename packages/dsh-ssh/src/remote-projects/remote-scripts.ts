@@ -1690,3 +1690,101 @@ export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
 
   return `sh -c ${shellQuote(REMOTE_TURN_SHELL_BODY)} _ ${argv.map(shellQuote).join(' ')}`
 }
+
+export interface RemoteSessionMetaInput {
+  alias: string
+  paths: string[]
+}
+
+export interface RemoteSessionMetaOutput {
+  ok: boolean
+  device?: string
+  branches?: Record<string, string | null>
+  error?: string
+}
+
+const SESSION_META_BODY = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+
+function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json.length >= 1536) {
+    const gz = zlib.gzipSync(Buffer.from(json, 'utf8')).toString('base64');
+    process.stdout.write('DSH_SSH_RP_V1:gz:' + gz + '\n');
+  } else {
+    process.stdout.write('DSH_SSH_RP_V1:raw:' + json + '\n');
+  }
+}
+
+function parseHead(raw) {
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (text.indexOf('ref:') === 0) {
+    const ref = text.slice(4).trim();
+    if (!ref) return null;
+    if (ref.indexOf('refs/heads/') === 0) {
+      const name = ref.slice('refs/heads/'.length);
+      return name || null;
+    }
+    const slash = ref.lastIndexOf('/');
+    return (slash >= 0 ? ref.slice(slash + 1) : ref) || null;
+  }
+  if (/^[0-9a-fA-F]{40}$/.test(text) || /^[0-9a-fA-F]{64}$/.test(text)) {
+    return text.slice(0, 7);
+  }
+  return null;
+}
+
+function gitDirAt(dir) {
+  const dotGit = path.join(dir, '.git');
+  let st;
+  try { st = fs.statSync(dotGit); } catch { return null; }
+  if (st.isDirectory()) return dotGit;
+  if (!st.isFile()) return null;
+  let raw;
+  try { raw = fs.readFileSync(dotGit, 'utf8'); } catch { return null; }
+  const line = raw.trim();
+  if (line.indexOf('gitdir:') !== 0) return null;
+  const value = line.slice('gitdir:'.length).trim();
+  if (!value) return null;
+  return path.resolve(dir, value);
+}
+
+function branchFor(p) {
+  if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  let dir = path.resolve(p);
+  for (let depth = 0; depth <= 64; depth += 1) {
+    const gitDir = gitDirAt(dir);
+    if (gitDir) {
+      try {
+        return parseHead(fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8'));
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+try {
+  const input = __INPUT__;
+  const paths = Array.isArray(input.paths) ? input.paths : [];
+  const branches = {};
+  for (const p of paths) {
+    if (typeof p !== 'string') continue;
+    branches[p] = branchFor(p);
+  }
+  emit({ ok: true, device: input.alias, branches });
+} catch (err) {
+  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildSessionMetaStdin(input: RemoteSessionMetaInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};\n${SESSION_META_BODY}`
+}

@@ -279,6 +279,7 @@ export const SSH_API = {
   projectsFiles: SSH_API_BASE + '/projects/files',
   projectsImage: SSH_API_BASE + '/projects/image',
   projectsStream: SSH_API_BASE + '/projects/stream',
+  projectsSessionMeta: SSH_API_BASE + '/projects/session-meta',
 } as const
 
 
@@ -441,6 +442,21 @@ export interface RemoteSessionTokenUsage {
   inputTokens?: number
   outputTokens?: number
   reasoningTokens?: number
+}
+
+/** Request for the device label and git branch of one or more session working directories. */
+export interface RemoteSessionMetaRequest {
+  /** Remote SSH host alias; omit for the local host. */
+  alias?: string
+  /** Absolute directories to resolve; at most 100 per request. */
+  paths: string[]
+}
+
+/** Git branch metadata for session rows; a null branch means the path is not inside a git checkout. */
+export interface RemoteSessionMeta {
+  /** Device display label: the remote alias, or the local SSH alias matched to this machine. */
+  device: string
+  branches: Record<string, string | null>
 }
 
 export type RemoteSessionItemKind = 'user' | 'assistant' | 'compaction' | 'notice'

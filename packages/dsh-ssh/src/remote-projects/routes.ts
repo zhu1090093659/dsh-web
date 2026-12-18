@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
-import { readJsonBody, writeJson } from '../http.ts'
+import { asJsonObject, readJsonBody, writeJson } from '../http.ts'
 import {
   SSH_API,
   type RemoteDeviceConfigPatch,
@@ -142,6 +142,36 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           }
           const devices = await manager.syncAll({ aliases, force })
           writeJson(res, 200, { devices })
+        } catch (error) {
+          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsSessionMeta,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        const body = asJsonObject(await readJsonBody(req))
+        if (body === undefined) {
+          writeJson(res, 400, { error: 'invalid JSON body' })
+          return
+        }
+        const rawAlias = body.alias
+        if (rawAlias !== undefined && rawAlias !== null && typeof rawAlias !== 'string') {
+          writeJson(res, 400, { error: 'invalid alias' })
+          return
+        }
+        const rawPaths = body.paths
+        if (!Array.isArray(rawPaths)) {
+          writeJson(res, 400, { error: 'paths must be an array' })
+          return
+        }
+        const alias = typeof rawAlias === 'string' && rawAlias.trim() !== '' ? rawAlias.trim() : undefined
+        try {
+          const meta = await manager.sessionMeta({ alias, paths: rawPaths })
+          writeJson(res, 200, meta)
         } catch (error) {
           writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
         }

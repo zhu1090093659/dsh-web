@@ -25,6 +25,7 @@ import {
   type RemoteProjectsConfig,
   type RemoteProjectsServerFrame,
   type RemoteSessionImage,
+  type RemoteSessionMeta,
   type RemoteSessionPage,
   type TransferStreamLine,
   type TunnelInfo,
@@ -809,6 +810,15 @@ export class SshApi {
     )
     const body = await readJson<{ files: RemoteProjectFileMatch[] }>(response)
     return body.files
+  }
+
+  async sessionMeta(paths: string[], alias?: string): Promise<RemoteSessionMeta> {
+    const response = await fetch(SSH_API.projectsSessionMeta, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ alias, paths }),
+    })
+    return readJson<RemoteSessionMeta>(response)
   }
 
   openRemoteProjectsStream(): RemoteProjectsStreamConnection {

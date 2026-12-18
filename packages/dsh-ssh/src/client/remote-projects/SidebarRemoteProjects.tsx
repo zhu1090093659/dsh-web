@@ -9,6 +9,8 @@ import type { RemoteDeviceSnapshot, RemoteDirEntry, RemoteProjectSummary, Remote
 import type { SshApi } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import type { RemoteProjectsController } from './controller.ts'
+import type { SessionMetaCache } from './session-meta.ts'
+import { SessionMetaLine, useSessionMeta } from './session-meta-line.tsx'
 import css from './remote-projects.module.css'
 
 function FolderIcon(): ReactNode {
@@ -363,9 +365,45 @@ export function AddRemoteProjectDialogHost({ controller, api }: AddRemoteProject
 export interface SidebarRemoteProjectsProps {
   controller: RemoteProjectsController
   api?: SshApi
+  metaCache: SessionMetaCache
 }
 
-export function SidebarRemoteProjects({ controller }: SidebarRemoteProjectsProps): ReactNode {
+function RemoteSessionRow({
+  dev,
+  session,
+  isActive,
+  metaCache,
+  onOpen,
+}: {
+  dev: RemoteDeviceSnapshot
+  session: RemoteSessionSummary
+  isActive: boolean
+  metaCache: SessionMetaCache
+  onOpen: () => void
+}): ReactNode {
+  const entry = useSessionMeta(metaCache, dev.alias, session.cwd)
+  const displayTitle = session.title.trim() || tt('projects.session.untitled')
+  return (
+    <button
+      type="button"
+      className={isActive ? `${css.sessionRow} ${css.sessionRowActive}` : css.sessionRow}
+      title={displayTitle}
+      data-ssh-remote-session={`${dev.alias}:${session.id}`}
+      onClick={onOpen}
+    >
+      {session.running && <span className={`${css.dot} ${css.dotSyncing} ${css.sessionRowDot}`} aria-hidden="true" />}
+      <span className={css.sessionRowBody}>
+        <span className={css.sessionRowTop}>
+          <span className={css.sessionTitle}>{displayTitle}</span>
+          <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
+        </span>
+        <SessionMetaLine branch={entry?.branch ?? null} device={dev.alias} />
+      </span>
+    </button>
+  )
+}
+
+export function SidebarRemoteProjects({ controller, metaCache }: SidebarRemoteProjectsProps): ReactNode {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
 
   useEffect(() => {
@@ -392,28 +430,23 @@ export function SidebarRemoteProjects({ controller }: SidebarRemoteProjectsProps
     const isActive = snap.panelActive
       && snap.activeSession?.alias === dev.alias
       && snap.activeSession?.sessionId === session.id
-    const displayTitle = session.title.trim() || tt('projects.session.untitled')
     return (
-      <button
+      <RemoteSessionRow
         key={session.id}
-        type="button"
-        className={isActive ? `${css.sessionRow} ${css.sessionRowActive}` : css.sessionRow}
-        title={displayTitle}
-        data-ssh-remote-session={`${dev.alias}:${session.id}`}
-        onClick={() => {
+        dev={dev}
+        session={session}
+        isActive={isActive}
+        metaCache={metaCache}
+        onOpen={() => {
           controller.openRemoteSession({
             alias: dev.alias,
             projectPath: proj.path,
             projectTitle: proj.title,
             sessionId: session.id,
-            sessionTitle: displayTitle,
+            sessionTitle: session.title.trim() || tt('projects.session.untitled'),
           })
         }}
-      >
-        {session.running && <span className={`${css.dot} ${css.dotSyncing}`} aria-hidden="true" />}
-        <span className={css.sessionTitle}>{displayTitle}</span>
-        <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
-      </button>
+      />
     )
   }
 

@@ -1,7 +1,8 @@
 /**
- * Central view for a remote SSH project's DSH session, rendered with native DSH
- * primitives (MarkdownText, UserMessageBubble, TextShimmer, FishLogo) and the
- * native-style capsule RemoteComposer for full local-parity comfort and fluidity.
+ * Central view for a remote SSH project's DSH session. Renders with the same
+ * visual language as the native conversation: compact icon process rows,
+ * grouped tool activity, a date-aware message footer, and the native-style
+ * RemoteComposer capsule.
  */
 
 import {
@@ -13,14 +14,38 @@ import {
   useSyncExternalStore,
 } from 'react'
 import {
+  IconAgentsOutlineRegular,
+  IconCheckOutlineRegular,
+  IconChecklistOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconChevronLeftOutlineRegular,
+  IconCodeOutlineRegular,
+  IconContextInjectionOutlineRegular,
+  IconCopyOutlineRegular,
+  IconDatabaseOutlineRegular,
+  IconEditOutlineRegular,
+  IconFolderOpenOutlineRegular,
+  IconGlobeOutlineRegular,
+  IconQuestionOutlineRegular,
+  IconRefreshOutlineRegular,
+  IconSearchOutlineRegular,
+  IconTerminalOutlineRegular,
+  IconThinkOutlineRegular,
+  Tooltip,
   FishLogo,
   MarkdownText,
   TextShimmer,
   UserMessageBubble,
+  useClipboardCopy,
   type MarkdownLabels,
   type MarkdownPathImages,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { RemoteSessionItem, RemoteSessionTransportMeta } from '../../protocol.ts'
+import type {
+  RemoteSessionItem,
+  RemoteSessionTokenUsage,
+  RemoteSessionToolCall,
+  RemoteSessionTransportMeta,
+} from '../../protocol.ts'
 import { buildRemoteImageUrl } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteProjectsController, StreamingTurnState } from './controller.ts'
@@ -28,10 +53,63 @@ import { RemoteComposer } from './RemoteComposer.tsx'
 import { RemoteImageGallery } from './RemoteImageGallery.tsx'
 import css from './remote-projects.module.css'
 
+type LocaleKey = Parameters<typeof tt>[0]
+
+type ToolCategory =
+  | 'read' | 'readImage' | 'write' | 'search' | 'edit' | 'commands' | 'code'
+  | 'webSearch' | 'webFetch' | 'subagents' | 'plan' | 'questions' | 'tools'
+
+const CATEGORY_LABEL: Record<ToolCategory, LocaleKey> = {
+  read: 'projects.session.cat.read',
+  readImage: 'projects.session.cat.readImage',
+  write: 'projects.session.cat.write',
+  search: 'projects.session.cat.search',
+  edit: 'projects.session.cat.edit',
+  commands: 'projects.session.cat.commands',
+  code: 'projects.session.cat.code',
+  webSearch: 'projects.session.cat.webSearch',
+  webFetch: 'projects.session.cat.webFetch',
+  subagents: 'projects.session.cat.subagents',
+  plan: 'projects.session.cat.plan',
+  questions: 'projects.session.cat.questions',
+  tools: 'projects.session.cat.tools',
+}
+
+const CATEGORY_ROW: Record<ToolCategory, LocaleKey> = {
+  read: 'projects.session.tool.read',
+  readImage: 'projects.session.tool.readImage',
+  write: 'projects.session.tool.write',
+  search: 'projects.session.tool.search',
+  edit: 'projects.session.tool.edit',
+  commands: 'projects.session.tool.commands',
+  code: 'projects.session.tool.code',
+  webSearch: 'projects.session.tool.webSearch',
+  webFetch: 'projects.session.tool.webFetch',
+  subagents: 'projects.session.tool.subagents',
+  plan: 'projects.session.tool.plan',
+  questions: 'projects.session.tool.questions',
+  tools: 'projects.session.tool.tools',
+}
+
+const DETAIL_KEYS = [
+  'title', 'description', 'objective', 'task', 'task_name', 'name', 'question', 'questions',
+  'prompt', 'message', 'command', 'cmd', 'queries', 'query', 'pattern', 'url', 'uri',
+  'file_path', 'path', 'target', 'action', 'status',
+] as const
+
+const PREVIEW_MAX = 120
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function formatCompactTokens(value: number): string {
+  if (value < 1_000) return String(Math.round(value))
+  const scale = (n: number): string => (n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10))
+  if (value < 1_000_000) return `${scale(value / 1_000)}K`
+  return `${scale(value / 1_000_000)}M`
 }
 
 function formatTransportSummary(meta?: RemoteSessionTransportMeta): string | undefined {
@@ -43,13 +121,21 @@ function formatTransportSummary(meta?: RemoteSessionTransportMeta): string | und
   return parts.join(' / ')
 }
 
-function formatTimestamp(ms: number): string {
+function pad2(n: number): string { return String(n).padStart(2, '0') }
+
+function formatMessageClock(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return ''
-  try {
-    return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  } catch {
-    return ''
+  const d = new Date(ms)
+  const n = new Date()
+  const clock = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+  if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) {
+    return clock
   }
+  const params = { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }
+  const date = d.getFullYear() === n.getFullYear()
+    ? tt('projects.session.clockMd', params)
+    : tt('projects.session.clockYmd', params)
+  return `${date} ${clock}`
 }
 
 function formatElapsedDuration(ms: number): string {
@@ -60,42 +146,402 @@ function formatElapsedDuration(ms: number): string {
   return tt('projects.session.durationSec', { sec })
 }
 
-function LiveRunningStatus({ startTime }: { startTime: number | undefined }): ReactNode {
-  const [now, setNow] = useState(Date.now)
+function toolCategory(name: string): ToolCategory {
+  if (name === 'read') return 'read'
+  if (name === 'read_image') return 'readImage'
+  if (name === 'grep' || name === 'glob' || name.endsWith('_inspect')) return 'search'
+  if (name === 'write') return 'write'
+  if (name === 'edit' || name === 'apply_patch') return 'edit'
+  if (['bash', 'pwsh', 'exec_command', 'write_stdin'].includes(name) || name.startsWith('terminal_')) return 'commands'
+  if (name === 'run_code' || name === 'cua_run_code') return 'code'
+  if (name === 'web_search') return 'webSearch'
+  if (name === 'web_fetch') return 'webFetch'
+  if (name === 'subagent' || name.startsWith('subagent_')) return 'subagents'
+  if (['todo_write', 'create_goal', 'update_goal', 'get_goal'].includes(name)) return 'plan'
+  if (name === 'ask_user_question' || name === 'request_user_input') return 'questions'
+  return 'tools'
+}
 
-  useEffect(() => {
-    if (startTime === undefined) return
-    setNow(Date.now())
-    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
-    return () => { clearInterval(timer) }
-  }, [startTime])
+function categoryIcon(category: ToolCategory | 'thinking'): ReactNode {
+  switch (category) {
+    case 'thinking': return <IconThinkOutlineRegular size={14} />
+    case 'read': return <IconFolderOpenOutlineRegular size={14} />
+    case 'readImage': return <IconFolderOpenOutlineRegular size={14} />
+    case 'write': return <IconEditOutlineRegular size={14} />
+    case 'search': return <IconSearchOutlineRegular size={14} />
+    case 'edit': return <IconEditOutlineRegular size={14} />
+    case 'commands': return <IconTerminalOutlineRegular size={14} />
+    case 'code': return <IconCodeOutlineRegular size={14} />
+    case 'webSearch': return <IconGlobeOutlineRegular size={14} />
+    case 'webFetch': return <IconGlobeOutlineRegular size={14} />
+    case 'subagents': return <IconAgentsOutlineRegular size={14} />
+    case 'plan': return <IconChecklistOutlineRegular size={14} />
+    case 'questions': return <IconQuestionOutlineRegular size={14} />
+    default: return <IconContextInjectionOutlineRegular size={14} />
+  }
+}
 
-  const label = startTime === undefined
-    ? tt('projects.session.deepDiving')
-    : tt('projects.session.deepDivingFor', { duration: formatElapsedDuration(Math.max(1000, now - startTime)) })
+function normalizePreview(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length <= PREVIEW_MAX) return flat
+  return `${flat.slice(0, PREVIEW_MAX - 1).trimEnd()}…`
+}
 
+function detailFromArguments(raw: string | undefined): string {
+  if (raw === undefined) return ''
+  const trimmed = raw.trim()
+  if (trimmed === '') return ''
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>
+      for (const key of DETAIL_KEYS) {
+        if (!(key in record)) continue
+        const value = record[key]
+        if (typeof value === 'string' && value.trim() !== '') return normalizePreview(value)
+        if (Array.isArray(value)) {
+          if (key === 'questions') {
+            for (const item of value) {
+              if (item !== null && typeof item === 'object') {
+                const q = (item as { question?: unknown }).question
+                if (typeof q === 'string' && q.trim() !== '') return normalizePreview(q)
+              }
+            }
+          } else if (value.every(item => typeof item === 'string')) {
+            const joined = (value as string[]).join(', ')
+            if (joined !== '') return normalizePreview(joined)
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-JSON arguments fall back to their first line.
+  }
+  const firstLine = trimmed.split(/\r?\n/)[0] ?? ''
+  return firstLine === '' ? '' : normalizePreview(firstLine)
+}
+
+function toolDetail(tool: Pick<RemoteSessionToolCall, 'name' | 'arguments'>): string {
+  const fromArgs = detailFromArguments(tool.arguments)
+  return fromArgs !== '' ? fromArgs : normalizePreview(tool.name)
+}
+
+function reasoningPreview(text: string): string {
+  const cleaned = text.replace(/\*\*|__|`/g, '').replace(/^#+\s*/gm, '').trim()
+  const paragraphs = cleaned.split(/\r?\n[\t ]*\r?\n/).map(p => p.trim()).filter(Boolean)
+  const last = paragraphs[paragraphs.length - 1] ?? ''
+  return normalizePreview(last)
+}
+
+interface ProcessMember {
+  key: string
+  kind: 'reasoning' | 'tool'
+  reasoning?: string
+  tool?: RemoteSessionToolCall
+  pending?: boolean
+}
+
+function summarizeGroup(members: readonly ProcessMember[]): {
+  title: string
+  count: number
+  preview: string
+  icon: ReactNode
+} {
+  const tools = members.filter(m => m.kind === 'tool' && m.tool !== undefined).map(m => m.tool!)
+  const counts = new Map<ToolCategory, number>()
+  for (const tool of tools) {
+    const category = toolCategory(tool.name)
+    counts.set(category, (counts.get(category) ?? 0) + 1)
+  }
+  const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1])
+  let title: string
+  if (ordered.length === 0) {
+    title = tt('projects.session.think')
+  } else if (ordered.length === 1) {
+    title = tt(CATEGORY_LABEL[ordered[0]![0]])
+  } else if (ordered.length === 2) {
+    title = tt('projects.session.processJoin', {
+      first: tt(CATEGORY_LABEL[ordered[0]![0]]),
+      second: tt(CATEGORY_LABEL[ordered[1]![0]]),
+    })
+  } else {
+    title = tt('projects.session.processMore', { title: tt(CATEGORY_LABEL[ordered[0]![0]]) })
+  }
+  const latest = members[members.length - 1]
+  let preview = ''
+  if (latest?.kind === 'reasoning') preview = reasoningPreview(latest.reasoning ?? '')
+  else if (latest?.tool !== undefined) preview = toolDetail(latest.tool)
+  const icon = ordered.length === 0
+    ? categoryIcon('thinking')
+    : categoryIcon(ordered[0]![0])
+  return { title, count: tools.length, preview, icon }
+}
+
+function ProcessLeaf({
+  icon, title, preview, defaultOpen = false, streamingBody = false, error = false, children,
+}: {
+  icon: ReactNode
+  title: string
+  preview: string
+  defaultOpen?: boolean
+  streamingBody?: boolean
+  error?: boolean
+  children?: ReactNode
+}): ReactNode {
+  const [open, setOpen] = useState(defaultOpen)
+  useEffect(() => { if (streamingBody) setOpen(true) }, [streamingBody])
   return (
-    <div className={css.runningStrip} role="status" aria-live="polite" data-ssh-running-status="">
-      <span className={css.runningGlyph} aria-hidden="true">
-        <FishLogo size={16} />
-      </span>
-      <TextShimmer className={css.runningLabel}>{label}</TextShimmer>
+    <div className={css.processLeaf} data-ssh-process-leaf="">
+      <button
+        type="button"
+        className={css.processRow}
+        aria-expanded={open}
+        onClick={() => { setOpen(value => !value) }}
+      >
+        <span className={css.processLeading}>{icon}</span>
+        <span className={css.processLeafTitle} data-error={error ? '' : undefined}>{title}</span>
+        {preview !== '' && (
+          <>
+            <span className={css.processSep} aria-hidden="true" />
+            <span className={css.processPreview}>{preview}</span>
+          </>
+        )}
+        <IconChevronDownOutlineRegular
+          size={14}
+          className={open ? `${css.processChevron} ${css.processChevronOpen}` : css.processChevron}
+        />
+      </button>
+      {open && children !== undefined && <div className={css.processBody}>{children}</div>}
     </div>
   )
 }
 
+function ProcessGroup({
+  members, alias, sessionId, cwd, markdownLabels, streaming = false,
+}: {
+  members: readonly ProcessMember[]
+  alias: string
+  sessionId: string | null
+  cwd: string
+  markdownLabels: MarkdownLabels
+  streaming?: boolean
+}): ReactNode {
+  const [open, setOpen] = useState(streaming)
+  useEffect(() => { if (streaming) setOpen(true) }, [streaming])
+  const summary = useMemo(() => summarizeGroup(members), [members])
+  if (members.length === 0) return null
+  return (
+    <div className={css.processGroup} data-ssh-process-group="">
+      <button
+        type="button"
+        className={`${css.processRow} ${css.processGroupRow}`}
+        aria-expanded={open}
+        data-ssh-process-toggle=""
+        onClick={() => { setOpen(value => !value) }}
+      >
+        <span className={css.processLeading}>{summary.icon}</span>
+        <span className={css.processTitle}>{summary.title}</span>
+        {summary.count > 1 && <span className={css.processCount}>×{summary.count}</span>}
+        {summary.preview !== '' && (
+          <>
+            <span className={css.processSep} aria-hidden="true" />
+            <span className={css.processPreview}>{summary.preview}</span>
+          </>
+        )}
+        <IconChevronDownOutlineRegular
+          size={14}
+          className={open ? `${css.processChevron} ${css.processChevronOpen}` : css.processChevron}
+        />
+      </button>
+      {members.some(member => member.kind === 'tool' && (member.tool?.images?.length ?? 0) > 0) && (
+        <div className={css.processImages}>
+          {members.map(member => member.kind === 'tool' && (member.tool?.images?.length ?? 0) > 0
+            ? (
+                <RemoteImageGallery
+                  key={`img:${member.key}`}
+                  alias={alias}
+                  sessionId={sessionId}
+                  cwd={cwd}
+                  images={member.tool!.images!}
+                  align="start"
+                />
+              )
+            : null,
+          )}
+        </div>
+      )}
+      {open && (
+        <div className={css.processMembers}>
+          {members.map(member => member.kind === 'reasoning'
+            ? (
+                <ProcessLeaf
+                  key={member.key}
+                  icon={categoryIcon('thinking')}
+                  title={tt('projects.session.think')}
+                  preview={reasoningPreview(member.reasoning ?? '')}
+                  defaultOpen={streaming}
+                  streamingBody={streaming}
+                >
+                  <MarkdownText text={member.reasoning ?? ''} streaming={streaming} labels={markdownLabels} variant="compact" />
+                </ProcessLeaf>
+              )
+            : member.tool !== undefined
+              ? (
+                  <ToolLeaf
+                    key={member.key}
+                    tool={member.tool}
+                    pending={member.pending === true}
+                  />
+                )
+              : null,
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ToolLeaf({
+  tool, pending = false, defaultOpen = false,
+}: {
+  tool: RemoteSessionToolCall
+  pending?: boolean
+  defaultOpen?: boolean
+}): ReactNode {
+  const category = toolCategory(tool.name)
+  const title = category === 'tools' ? tool.name : tt(CATEGORY_ROW[category])
+  const preview = toolDetail(tool)
+  const showOutput = tool.output !== undefined && tool.output !== ''
+  const showArgs = tool.arguments !== undefined && tool.arguments !== ''
+  return (
+    <ProcessLeaf
+      icon={categoryIcon(category)}
+      title={pending ? `${title} (${tt('projects.status.syncing')})` : title}
+      preview={preview}
+      defaultOpen={defaultOpen}
+      error={tool.isError === true}
+    >
+      {showArgs && (
+        <>
+          <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
+          <pre className={css.codeBlock}>{tool.arguments}</pre>
+        </>
+      )}
+      {showOutput && (
+        <>
+          <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
+          <pre className={css.codeBlock}>
+            {tool.output}
+            {tool.outputTruncated && tool.outputTotalBytes !== undefined
+              ? `\n... ${tt('projects.session.truncated', { size: formatBytes(tool.outputTotalBytes) })}`
+              : ''}
+          </pre>
+        </>
+      )}
+      {tool.error !== undefined && tool.error !== '' && (
+        <div className={css.toolErrorText}>{tool.error}</div>
+      )}
+    </ProcessLeaf>
+  )
+}
+
+function usageTotal(usage: RemoteSessionTokenUsage | undefined): number {
+  if (usage === undefined) return 0
+  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)
+}
+
+function AssistantFooter({
+  text, model, tokens, time,
+}: {
+  text: string
+  model?: string
+  tokens: number
+  time: number
+}): ReactNode {
+  const { copied, onCopy } = useClipboardCopy(text)
+  const clock = formatMessageClock(time)
+  const detail = [
+    model,
+    tokens > 0 ? tt('projects.session.usage', { tokens: formatCompactTokens(tokens) }) : undefined,
+  ].filter(Boolean).join(' · ')
+  if (text === '' && tokens === 0 && clock === '') return null
+  return (
+    <div className={css.msgFooter} data-ssh-session-footer="">
+      {text !== '' && (
+        <Tooltip label={copied ? tt('projects.session.copied') : tt('projects.session.copy')} side="top">
+          <button
+            type="button"
+            className={css.msgAction}
+            aria-label={copied ? tt('projects.session.copied') : tt('projects.session.copy')}
+            onClick={onCopy}
+          >
+            {copied ? <IconCheckOutlineRegular size={14} /> : <IconCopyOutlineRegular size={14} />}
+          </button>
+        </Tooltip>
+      )}
+      {tokens > 0 && (
+        <span className={css.msgFooterMeta} title={detail}>
+          <IconDatabaseOutlineRegular size={14} />
+          <span>{tt('projects.session.usage', { tokens: formatCompactTokens(tokens) })}</span>
+        </span>
+      )}
+      {clock !== '' && <span className={css.msgFooterMeta}>{clock}</span>}
+    </div>
+  )
+}
+
+function itemMembers(item: RemoteSessionItem): ProcessMember[] {
+  const members: ProcessMember[] = []
+  if (item.reasoning !== undefined && item.reasoning !== '') {
+    members.push({ key: `r:${item.seq}`, kind: 'reasoning', reasoning: item.reasoning })
+  }
+  for (const [index, tool] of (item.toolCalls ?? []).entries()) {
+    members.push({ key: `t:${tool.callId}:${index}`, kind: 'tool', tool })
+  }
+  return members
+}
+
+interface TurnFooter {
+  tokens: number
+  time: number
+  model?: string
+}
+
+/** Only the last assistant item of each turn carries the turn footer, mirroring the native conversation. */
+function turnFooterMap(items: readonly RemoteSessionItem[]): Map<number, TurnFooter> {
+  const result = new Map<number, TurnFooter>()
+  let run: RemoteSessionItem[] = []
+  const flush = (): void => {
+    if (run.length === 0) return
+    let tail: RemoteSessionItem | undefined
+    let tokens = 0
+    for (const entry of run) {
+      if (entry.kind !== 'assistant') continue
+      tail = entry
+      tokens += usageTotal(entry.usage)
+    }
+    if (tail !== undefined) result.set(tail.seq, { tokens, time: tail.time, model: tail.model })
+    run = []
+  }
+  for (const item of items) {
+    const previousTurn = run[run.length - 1]?.turn
+    if (run.length > 0 && previousTurn !== undefined && item.turn !== undefined && previousTurn !== item.turn) {
+      flush()
+    }
+    run.push(item)
+  }
+  flush()
+  return result
+}
+
 function SessionItemCard({
-  alias,
-  sessionId,
-  cwd,
-  item,
-  markdownLabels,
-  pathImages,
+  alias, sessionId, cwd, item, footer, markdownLabels, pathImages,
 }: {
   alias: string
   sessionId: string | null
   cwd: string
   item: RemoteSessionItem
+  footer?: TurnFooter
   markdownLabels: MarkdownLabels
   pathImages: MarkdownPathImages
 }): ReactNode {
@@ -106,13 +552,7 @@ function SessionItemCard({
       <div className={css.userRow} data-ssh-session-item-kind="user">
         <div className={css.userStack}>
           {hasImages && (
-            <RemoteImageGallery
-              alias={alias}
-              sessionId={sessionId}
-              cwd={cwd}
-              images={item.images!}
-              align="end"
-            />
+            <RemoteImageGallery alias={alias} sessionId={sessionId} cwd={cwd} images={item.images!} align="end" />
           )}
           {showBubble && (
             <UserMessageBubble className={css.userBubble}>
@@ -142,25 +582,21 @@ function SessionItemCard({
     )
   }
 
+  const members = itemMembers(item)
   return (
     <div className={css.msgAssistant} data-ssh-session-item-kind="assistant">
-      {item.reasoning !== undefined && item.reasoning !== '' && (
-        <details className={css.disclosure}>
-          <summary>{tt('projects.session.reasoning')}</summary>
-          <div className={css.disclosureBody}>
-            <MarkdownText text={item.reasoning} labels={markdownLabels} variant="compact" />
-          </div>
-        </details>
-      )}
-
-      {item.images !== undefined && item.images.length > 0 && (
-        <RemoteImageGallery
+      {members.length > 0 && (
+        <ProcessGroup
+          members={members}
           alias={alias}
           sessionId={sessionId}
           cwd={cwd}
-          images={item.images}
-          align="start"
+          markdownLabels={markdownLabels}
         />
+      )}
+
+      {item.images !== undefined && item.images.length > 0 && (
+        <RemoteImageGallery alias={alias} sessionId={sessionId} cwd={cwd} images={item.images} align="start" />
       )}
 
       {item.text !== '' && (
@@ -169,121 +605,89 @@ function SessionItemCard({
         </div>
       )}
 
-      {item.toolCalls !== undefined && item.toolCalls.length > 0 && (
-        <div className={css.toolList}>
-          {item.toolCalls.map((tool, index) => (
-            <div key={`${tool.callId}-${index}`} className={css.toolEntry}>
-              <details className={css.disclosure}>
-                <summary className={tool.isError ? css.toolError : undefined}>
-                  {tool.name}
-                  {tool.isError ? ` (${tt('projects.session.toolError')})` : ''}
-                  {tool.outputTruncated && tool.outputTotalBytes !== undefined
-                    ? ` - ${formatBytes(tool.outputTotalBytes)}`
-                    : ''}
-                </summary>
-                {tool.arguments !== undefined && tool.arguments !== '' && (
-                  <>
-                    <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
-                    <pre className={css.codeBlock}>{tool.arguments}</pre>
-                  </>
-                )}
-                {tool.output !== undefined && tool.output !== '' && (
-                  <>
-                    <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
-                    <pre className={css.codeBlock}>
-                      {tool.output}
-                      {tool.outputTruncated && tool.outputTotalBytes !== undefined
-                        ? `\n... ${tt('projects.session.truncated', { size: formatBytes(tool.outputTotalBytes) })}`
-                        : ''}
-                    </pre>
-                  </>
-                )}
-              </details>
-              {tool.images !== undefined && tool.images.length > 0 && (
-                <RemoteImageGallery
-                  alias={alias}
-                  sessionId={sessionId}
-                  cwd={cwd}
-                  images={tool.images}
-                  align="start"
-                />
-              )}
-            </div>
-          ))}
-        </div>
+      {footer !== undefined && (
+        <AssistantFooter text={item.text} model={footer.model} tokens={footer.tokens} time={footer.time} />
       )}
-
-      <div className={css.msgMeta}>
-        {item.model !== undefined && <span>{item.model}</span>}
-        {item.usage?.outputTokens !== undefined && (
-          <span>
-            {tt('projects.session.tokens', {
-              input: item.usage.inputTokens ?? 0,
-              output: item.usage.outputTokens,
-            })}
-          </span>
-        )}
-        {item.time > 0 && <span>{formatTimestamp(item.time)}</span>}
-      </div>
     </div>
   )
 }
 
 function StreamingTurnCard({
-  turn,
-  markdownLabels,
+  turn, alias, sessionId, cwd, markdownLabels,
 }: {
   turn: StreamingTurnState
+  alias: string
+  sessionId: string | null
+  cwd: string
   markdownLabels: MarkdownLabels
 }): ReactNode {
+  const members: ProcessMember[] = []
+  if (turn.reasoning !== '') {
+    members.push({ key: 'stream:reasoning', kind: 'reasoning', reasoning: turn.reasoning })
+  }
+  turn.tools.forEach((tool, index) => {
+    members.push({
+      key: `stream:${tool.callId ?? tool.name}:${index}`,
+      kind: 'tool',
+      tool: {
+        callId: tool.callId ?? `${tool.name}:${index}`,
+        name: tool.name,
+        arguments: tool.arguments,
+        output: tool.output,
+        isError: tool.isError,
+      },
+      pending: !tool.done,
+    })
+  })
   return (
     <>
       <div className={css.userRow} data-ssh-session-item-kind="user-pending">
         <div className={css.userStack}>
-          <UserMessageBubble className={css.userBubble}>
-            {turn.prompt}
-          </UserMessageBubble>
+          <UserMessageBubble className={css.userBubble}>{turn.prompt}</UserMessageBubble>
         </div>
       </div>
       <div className={css.msgAssistant} data-ssh-session-item-kind="assistant-streaming">
-        {turn.reasoning !== '' && (
-          <details className={css.disclosure} open>
-            <summary>{tt('projects.session.reasoning')}</summary>
-            <div className={css.disclosureBody}>
-              <MarkdownText text={turn.reasoning} streaming labels={markdownLabels} variant="compact" />
-            </div>
-          </details>
+        {members.length > 0 && (
+          <ProcessGroup
+            members={members}
+            alias={alias}
+            sessionId={sessionId}
+            cwd={cwd}
+            markdownLabels={markdownLabels}
+            streaming
+          />
         )}
         {turn.text !== '' && (
           <div className={css.assistantMarkdown}>
             <MarkdownText text={turn.text} streaming labels={markdownLabels} />
           </div>
         )}
-        {turn.tools.length > 0 && (
-          <div className={css.toolList}>
-            {turn.tools.map((tool, index) => (
-              <details key={`${tool.callId ?? tool.name}-${index}`} className={css.disclosure}>
-                <summary className={tool.isError ? css.toolError : undefined}>
-                  {tool.name} {tool.done ? '' : `(${tt('projects.status.syncing')})`}
-                </summary>
-                {tool.arguments !== undefined && tool.arguments !== '' && (
-                  <>
-                    <div className={css.toolBlockLabel}>{tt('projects.session.toolInput')}</div>
-                    <pre className={css.codeBlock}>{tool.arguments}</pre>
-                  </>
-                )}
-                {tool.output !== undefined && tool.output !== '' && (
-                  <>
-                    <div className={css.toolBlockLabel}>{tt('projects.session.toolOutput')}</div>
-                    <pre className={css.codeBlock}>{tool.output}</pre>
-                  </>
-                )}
-              </details>
-            ))}
-          </div>
-        )}
       </div>
     </>
+  )
+}
+
+function LiveRunningStatus({ startTime }: { startTime: number | undefined }): ReactNode {
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    if (startTime === undefined) return
+    setNow(Date.now())
+    const timer = setInterval(() => { setNow(Date.now()) }, 1000)
+    return () => { clearInterval(timer) }
+  }, [startTime])
+
+  const label = startTime === undefined
+    ? tt('projects.session.deepDiving')
+    : tt('projects.session.deepDivingFor', { duration: formatElapsedDuration(Math.max(1000, now - startTime)) })
+
+  return (
+    <div className={css.runningStrip} role="status" aria-live="polite" data-ssh-running-status="">
+      <span className={css.runningGlyph} aria-hidden="true">
+        <FishLogo size={16} />
+      </span>
+      <TextShimmer className={css.runningLabel}>{label}</TextShimmer>
+    </div>
   )
 }
 
@@ -320,16 +724,11 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const unwrapLabel = tt('projects.session.codeUnwrap')
   const footnotesLabel = tt('projects.session.footnotes')
 
-  // Reference-stable MarkdownLabels keeps MarkdownText's incremental streaming cache intact.
   const markdownLabels = useMemo<MarkdownLabels>(() => ({
     code: {
       copyLabel,
       copiedLabel,
-      toolbarLabels: {
-        codeLabel,
-        wrapLabel,
-        unwrapLabel,
-      },
+      toolbarLabels: { codeLabel, wrapLabel, unwrapLabel },
     },
     footnotes: footnotesLabel,
   }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotesLabel])
@@ -344,11 +743,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
         return undefined
       }
       let decoded = trimmed
-      try {
-        decoded = decodeURIComponent(trimmed)
-      } catch {
-        decoded = trimmed
-      }
+      try { decoded = decodeURIComponent(trimmed) } catch { decoded = trimmed }
       if (!/\.(?:png|jpe?g|webp|gif)$/i.test(decoded)) return undefined
       return buildRemoteImageUrl({
         alias: activeAlias,
@@ -361,6 +756,8 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const sessionKey = active === null
     ? ''
     : `${active.alias}\0${active.projectPath}\0${active.sessionId ?? 'draft'}`
+  const items = active?.items
+  const footers = useMemo(() => turnFooterMap(items ?? []), [items])
   const lastSeq = active?.latestSeq
   const streamLen = active?.streamingTurn?.text.length ?? 0
   const streamReasoningLen = active?.streamingTurn?.reasoning.length ?? 0
@@ -368,9 +765,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   const itemCount = active?.items.length ?? 0
   const isRunning = active?.streamingTurn !== null || Boolean(active?.running)
 
-  useEffect(() => {
-    nearBottomRef.current = true
-  }, [sessionKey])
+  useEffect(() => { nearBottomRef.current = true }, [sessionKey])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -420,53 +815,54 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   return (
     <div className={css.remoteView} data-dsh-plugin="ssh" data-ssh-remote-session-view="">
       <header className={css.remoteHeader}>
-        <button
-          type="button"
-          className={`${css.btn} ${css.backBtn}`}
-          aria-label={tt('panel.backToConversation')}
-          data-dsh-center-view-back=""
-          onClick={() => { controller.backToLocalConversation() }}
-        >
-          <span aria-hidden="true">‹</span>
-          <span>{tt('panel.backToConversation')}</span>
-        </button>
+        <Tooltip label={tt('panel.backToConversation')} side="bottom">
+          <button
+            type="button"
+            className={css.headerIconBtn}
+            aria-label={tt('panel.backToConversation')}
+            data-dsh-center-view-back=""
+            onClick={() => { controller.backToLocalConversation() }}
+          >
+            <IconChevronLeftOutlineRegular size={16} />
+          </button>
+        </Tooltip>
 
         <div className={css.remoteHeaderMeta}>
           <div className={css.remoteTitleRow}>
-            <span className={css.deviceChip}>
-              <span>{active.alias}</span>
-            </span>
-            <h2 className={css.remoteTitle}>
-              {active.title || active.projectTitle}
-            </h2>
+            <h2 className={css.remoteTitle}>{active.title || active.projectTitle}</h2>
+            <span className={css.deviceChip}>{active.alias}</span>
           </div>
-          <div className={css.remotePath} title={active.cwd}>
-            {active.projectTitle} - {active.cwd}
-          </div>
+          <div className={css.remotePath} title={active.cwd}>{active.projectTitle} - {active.cwd}</div>
         </div>
 
         <div className={css.headerControls}>
           <span className={css.syncBadge} title={transportText}>
             <span className={syncStatus.dotClass} aria-hidden="true" />
-            <span>{syncStatus.text}</span>
+            <span className={css.syncText}>{syncStatus.text}</span>
           </span>
           {active.sessionId !== null && (
+            <Tooltip label={tt('common.refresh')} side="bottom">
+              <button
+                type="button"
+                className={css.headerIconBtn}
+                aria-label={tt('common.refresh')}
+                disabled={active.loading}
+                onClick={() => { void controller.refreshActiveSession() }}
+              >
+                <IconRefreshOutlineRegular size={15} />
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip label={tt('tab.terminal')} side="bottom">
             <button
               type="button"
-              className={css.btn}
-              disabled={active.loading}
-              onClick={() => { void controller.refreshActiveSession() }}
+              className={css.headerIconBtn}
+              aria-label={tt('tab.terminal')}
+              onClick={() => { controller.openTerminalForDevice(active.alias) }}
             >
-              {tt('common.refresh')}
+              <IconTerminalOutlineRegular size={15} />
             </button>
-          )}
-          <button
-            type="button"
-            className={css.btn}
-            onClick={() => { controller.openTerminalForDevice(active.alias) }}
-          >
-            {tt('tab.terminal')}
-          </button>
+          </Tooltip>
         </div>
       </header>
 
@@ -518,13 +914,20 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
               sessionId={active.sessionId}
               cwd={active.cwd || active.projectPath}
               item={item}
+              footer={footers.get(item.seq)}
               markdownLabels={markdownLabels}
               pathImages={pathImages}
             />
           ))}
 
           {active.streamingTurn !== null && (
-            <StreamingTurnCard turn={active.streamingTurn} markdownLabels={markdownLabels} />
+            <StreamingTurnCard
+              turn={active.streamingTurn}
+              alias={active.alias}
+              sessionId={active.sessionId}
+              cwd={active.cwd || active.projectPath}
+              markdownLabels={markdownLabels}
+            />
           )}
 
           {(active.streamingTurn !== null || active.running) && (
@@ -533,12 +936,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
         </div>
       </div>
 
-      <RemoteComposer
-        controller={controller}
-        active={active}
-        device={deviceSnap}
-        dshUnavailable={dshUnavailable}
-      />
+      <RemoteComposer controller={controller} active={active} device={deviceSnap} dshUnavailable={dshUnavailable} />
     </div>
   )
 }

@@ -13,6 +13,7 @@ import type {
   RemoteProjectFileMatch,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
+  RemoteSessionMeta,
   RemoteSessionPage,
   SshHostSummary,
 } from '../protocol.ts'
@@ -22,6 +23,7 @@ import {
   buildIndexProbeStdin,
   buildProjectFilesStdin,
   buildRemoteTurnCommand,
+  buildSessionMetaStdin,
   buildSessionReadStdin,
   decodeFramedEnvelope,
   REMOTE_NODE_COMMAND,
@@ -32,8 +34,14 @@ import {
   type RemoteImageReadOutput,
   type RemoteIndexProbeOutput,
   type RemoteProjectFilesOutput,
+  type RemoteSessionMetaOutput,
   type RemoteSessionReadOutput,
 } from './remote-scripts.ts'
+import {
+  normalizeSessionMetaPaths,
+  resolveLocalBranches,
+  resolveLocalDeviceLabel,
+} from './session-meta.ts'
 import {
   clampPageLimit,
   decompressSessionBytes,
@@ -885,6 +893,41 @@ export class RemoteProjectsManager {
     const fetchedQuery = await fetchRemote(query, 80)
     cacheSet(queryKey, { fetchedAt: this.now(), files: fetchedQuery.files, truncated: fetchedQuery.truncated })
     return fetchedQuery.files.slice(0, limit)
+  }
+
+  /** Resolve the device display label and git branch for session working directories on the local host or a remote SSH host. */
+  async sessionMeta(options: { alias?: string; paths: unknown[] }): Promise<RemoteSessionMeta> {
+    const paths = normalizeSessionMetaPaths(options.paths)
+    const alias = options.alias?.trim()
+    if (alias === undefined || alias === '') {
+      return {
+        device: resolveLocalDeviceLabel(this.engine.list()),
+        branches: await resolveLocalBranches(paths),
+      }
+    }
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
+    const stdin = buildSessionMetaStdin({ alias, paths })
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin,
+      timeoutMs: 8_000,
+      maxStdoutBytes: 1024 * 1024,
+      attempts: 1,
+    })
+    if (!execResult.success) {
+      throw new Error(execResult.error ?? (execResult.stderr.trim() || 'remote session metadata probe failed'))
+    }
+    const decoded = decodeFramedEnvelope<RemoteSessionMetaOutput>(execResult.stdout)
+    if (!decoded.payload.ok) {
+      throw new Error(decoded.payload.error ?? 'remote session metadata probe failed')
+    }
+    const remoteBranches = decoded.payload.branches ?? {}
+    const branches: Record<string, string | null> = {}
+    for (const path of paths) {
+      const value = remoteBranches[path]
+      branches[path] = typeof value === 'string' && value !== '' ? value : null
+    }
+    return { device: alias, branches }
   }
 
   /**

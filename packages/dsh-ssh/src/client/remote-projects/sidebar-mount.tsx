@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { SshApi } from '../api.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import { AddRemoteProjectDialogHost, SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
+import { SessionMetaCache } from './session-meta.ts'
 
 export const SIDEBAR_REMOTE_PROJECTS_HOST_ATTR = 'data-dsh-ssh-remote-projects-host'
 const SCROLLPORT_SELECTOR = '[data-sidebar-scrollport]'
@@ -39,6 +40,7 @@ function restoreHiddenLocalRegions(): void {
 export function mountSidebarRemoteProjects(
   controller: RemoteProjectsController,
   api: SshApi,
+  metaCache?: SessionMetaCache,
 ): () => void {
   if (typeof document === 'undefined' || document.body === null) {
     return () => {}
@@ -46,6 +48,8 @@ export function mountSidebarRemoteProjects(
 
   let container: HTMLDivElement | null = null
   let root: Root | null = null
+  const cache = metaCache ?? new SessionMetaCache(api)
+  const ownsCache = metaCache === undefined
   let dialogContainer: HTMLDivElement | null = document.createElement('div')
   dialogContainer.setAttribute('data-dsh-ssh-dialog-host', '')
   dialogContainer.setAttribute('data-dsh-plugin', 'ssh')
@@ -104,7 +108,7 @@ export function mountSidebarRemoteProjects(
       container.style.gridRow = '5'
       container.style.minWidth = '0'
       root = createRoot(container)
-      root.render(createElement(SidebarRemoteProjects, { controller, api }))
+      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache }))
     }
     if (container.parentElement !== scrollport || scrollport.lastElementChild !== container) {
       scrollport.appendChild(container)
@@ -157,5 +161,6 @@ export function mountSidebarRemoteProjects(
       dialogContainer.remove()
       dialogContainer = null
     }
+    if (ownsCache) cache.dispose()
   }
 }

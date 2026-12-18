@@ -54,7 +54,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 
-export const inject = ['slots', 'locale', 'configForms', 'layout']
+export const inject = ['slots', 'locale', 'configForms', 'layout', 'sessions']
 
 
 export type { PanelControllerSnapshot } from './panel/controller.ts'

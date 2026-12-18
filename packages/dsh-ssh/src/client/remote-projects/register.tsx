@@ -14,6 +14,8 @@ import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './co
 import { HeroDeviceOption, SidebarDeviceAction } from './DeviceSelector.tsx'
 import { RemoteSessionView } from './RemoteSessionView.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
+import { mountLocalSessionMeta } from './sidebar-session-meta.ts'
+import { SessionMetaCache } from './session-meta.ts'
 
 export const SIDEBAR_DEVICE_SLOT_ID = 'dsh-ssh-device-selector'
 export const HERO_DEVICE_SLOT_ID = 'dsh-ssh-hero-device'
@@ -79,7 +81,10 @@ export function registerRemoteProjectsSurfaces(
     }, RemoteSessionMainPage as never)))
   }
 
-  disposers.push(mountSidebarRemoteProjects(controller, api))
+  const metaCache = new SessionMetaCache(api)
+  disposers.push(() => { metaCache.dispose() })
+  disposers.push(mountSidebarRemoteProjects(controller, api, metaCache))
+  disposers.push(mountLocalSessionMeta(ctx, metaCache))
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose()

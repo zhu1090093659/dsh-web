@@ -298,6 +298,10 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
 
     // When clicking the device selector trigger, pinning gpu-box, and selecting macbook
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
+    const newSession = container.querySelector<HTMLButtonElement>('[data-new-session]')!
+    expect(newSession.parentElement).toBe(container)
+    expect(trigger.parentElement).toBe(container)
+    expect(trigger.getAttribute('data-dsh-plugin')).toBe('ssh')
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
     expect(trigger.textContent).toContain('1 台远程')
     await act(async () => { trigger.click() })

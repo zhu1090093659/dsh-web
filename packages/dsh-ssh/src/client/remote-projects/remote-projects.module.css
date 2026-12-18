@@ -1,18 +1,12 @@
 /* Native-token styles for multi-device selector, sidebar remote projects, and remote session view. */
 
-.actionWrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-}
-
 .deviceTrigger {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 120px;
   height: 32px;
   padding: 0 8px;
   padding-inline-start: calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px));
@@ -41,6 +35,27 @@
 .deviceTrigger:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary, #4f7cff);
   outline-offset: -2px;
+}
+
+/* Claude Style makes extra New-session-row buttons icon-only; this labeled scope control keeps its own shrinkable layout. */
+:global(body[data-dsh-claude-style]) [data-dsh-claude-part~="new-session-row"] [data-ssh-device-selector] {
+  flex: 0 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  height: 28px;
+  padding: 0 6px !important;
+  gap: 4px;
+  justify-content: flex-start !important;
+}
+
+:global(body[data-dsh-claude-style]) [data-ssh-device-selector] > .triggerIcon svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+:global(body[data-dsh-claude-style]) [data-ssh-device-selector] > .chevron {
+  width: 12px !important;
+  height: 12px !important;
 }
 
 .triggerIcon {
@@ -86,7 +101,8 @@
 }
 
 .triggerMeta {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1888,14 +1904,24 @@
 }
 
 .sessionMetaLocal {
+  pointer-events: none;
+}
+
+body:not([data-dsh-claude-style]) .sessionMetaLocal {
   position: absolute;
   left: var(--dsh-ssh-session-meta-left, 30px);
   right: 8px;
   bottom: 5px;
-  pointer-events: none;
 }
 
-[data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] {
+body[data-dsh-claude-style] .sessionMetaLocal {
+  flex: 0 1 auto;
+  max-width: 38%;
+  min-width: 0;
+  margin-inline: 2px 4px;
+}
+
+body:not([data-dsh-claude-style]) [data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] {
   position: relative;
   height: 50px;
   min-height: 50px;
@@ -1903,10 +1929,10 @@
   padding-top: 6px;
 }
 
-[data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] > [class*="_rowResting"] {
+body:not([data-dsh-claude-style]) [data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] > [class*="_rowResting"] {
   margin-top: 2px;
 }
 
-[data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] > [class*="_rowActions"] {
+body:not([data-dsh-claude-style]) [data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] > [class*="_rowActions"] {
   margin-top: -2px;
 }

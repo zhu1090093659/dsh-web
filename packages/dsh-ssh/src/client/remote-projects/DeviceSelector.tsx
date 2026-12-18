@@ -174,12 +174,13 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
   )
 
   return (
-    <div className={css.actionWrap} data-dsh-plugin="ssh">
+    <>
       {children}
       <button
         ref={triggerRef}
         type="button"
         className={css.deviceTrigger}
+        data-dsh-plugin="ssh"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${tt('projects.device.aria')} · ${label}`}
@@ -323,7 +324,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
         </div>,
         document.body,
       )}
-    </div>
+    </>
   )
 }
 export interface HeroDeviceOptionProps {

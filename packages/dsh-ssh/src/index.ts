@@ -52,6 +52,8 @@ export interface Config {
   terminalFontFamily?: string
   /** Pre-ready connect, key-exchange, and authentication ceiling; raise it for slow PAM/LDAP hosts. */
   connectTimeoutMs?: number
+  /** Show the local computer name in local session rows; Git branches stay visible independently. */
+  showLocalDeviceName?: boolean
 }
 
 /** Stable reference a volatile config field updates in place. */
@@ -69,6 +71,7 @@ export interface ResolvedConfig {
   enabled?: ConfigField<boolean>
   terminalFontFamily?: ConfigField<string>
   connectTimeoutMs?: ConfigField<number>
+  showLocalDeviceName?: ConfigField<boolean>
 }
 
 /**
@@ -81,6 +84,8 @@ export const Config = z.object({
   terminalFontFamily: z.string().default('').volatile(),
   connectTimeoutMs: z.number().step(1).min(1_000).max(600_000).default(DEFAULT_CONNECT_TIMEOUT_MS).volatile()
     .description('TCP connect, SSH key exchange and user authentication timeout in milliseconds; raise it for hosts whose authentication is slow.'),
+  showLocalDeviceName: z.boolean().default(false).volatile()
+    .description('Show the local computer name in local session rows. Local Git branches remain visible independently.'),
 })
 
 /** Schema defaults for hand-built contexts; the loader applies them normally. */

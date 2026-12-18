@@ -301,6 +301,24 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
   }
 }
 
+const noPanelNavigation = { selectPanel: () => undefined, openSshPanel: () => undefined }
+
+function createController(api: FakeRemoteProjectsApi): RemoteProjectsController {
+  const ctrl = new RemoteProjectsController(api, noPanelNavigation)
+  controllers.push(ctrl)
+  return ctrl
+}
+
+async function mountRemoteSession(api: FakeRemoteProjectsApi): Promise<{ ctrl: RemoteProjectsController; host: HTMLDivElement }> {
+  const ctrl = createController(api)
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  roots.push(root)
+  await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+  return { ctrl, host }
+}
+
 describe('remote projects UI slots, device dropdown, sidebar tree, and session view', () => {
   it('operator mounting the plugin registers sidebar device selector, hero option, remote hero workspace shadow, and central remote session view in the real SlotCore', async () => {
     // Given a real SlotCore declaring sidebar.session.action, conversation.hero.options, conversation.hero.workspace, and main
@@ -339,8 +357,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
       },
     } as unknown as ClientContext
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
 
     // When registering remote project surfaces and later disposing them
     const dispose = registerRemoteProjectsSurfaces(ctx, ctrl, api as unknown as SshApi)
@@ -397,8 +414,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
   it('operator opening the sidebar device dropdown switches scope, pins a remote device, and hides cleanly in collapsed rail mode', async () => {
     // Given a SidebarDeviceAction mounted in wide mode with two configured SSH devices
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -609,11 +625,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
   it('operator selecting a remote hero device sees that device projects in the workspace picker and can open or add one', async () => {
     // Given a controller whose hero execution device is macbook and an official workspace chip anchor
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => { ctrl.selectHeroDevice('macbook') })
     const anchor = document.createElement('button')
@@ -724,8 +736,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
   it('operator choosing remote model, permission, preset, and workspace sees the remote branch and sends those remote choices', async () => {
     // Given a controller targeting macbook with remote model and preset metadata
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => { ctrl.selectHeroDevice('macbook') })
     await act(async () => {
@@ -813,8 +824,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
       { id: 'standard', order: 1 },
       { id: 'liangshen', name: '梁神模式', order: 4 },
     ]
-    const ctrl = new RemoteProjectsController(api, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => { ctrl.selectHeroDevice('macbook') })
 
@@ -841,11 +851,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
 it('operator leaving a remote session or filtering devices updates local region visibility, unsubscribes WS, and clears highlight', async () => {
     // Given an active remote session mounted with the left sidebar tree and sibling local workspace region
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
 
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
@@ -919,11 +925,7 @@ it('operator leaving a remote session or filtering devices updates local region 
       return new Promise<RemoteSessionPage>((resolve) => { resolveRead = resolve })
     }
 
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
 
     await act(async () => {
       ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
@@ -1008,11 +1010,7 @@ it('operator leaving a remote session or filtering devices updates local region 
         { name: 'alpha', type: 'dir', size: 0, mtimeMs: 0 },
       ]
     }
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
 
     let unmountMount: () => void = () => undefined
     await act(async () => { unmountMount = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
@@ -1063,11 +1061,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       ],
     }
 
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
 
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -1160,18 +1154,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
         },
       ],
     }
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => {
-      root.render(<RemoteSessionView controller={ctrl} />)
-    })
+    const { ctrl, host } = await mountRemoteSession(api)
 
     // When loading remote devices, opening the remote session, receiving Markdown + stats snapshot, interacting with popovers, @ files, and sending
     await act(async () => {
@@ -1315,18 +1298,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator viewing remote messages with images sees native thumbnails, lightbox preview, retry on error, and Markdown local-path images', async () => {
     // Given a remote session with an image-only user message, a 2-image user gallery, a Markdown local-path image, and a tool screenshot
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => {
-      root.render(<RemoteSessionView controller={ctrl} />)
-    })
+    const { ctrl, host } = await mountRemoteSession(api)
 
     // When opening the session and receiving a snapshot containing all image variants
     await act(async () => {
@@ -1449,18 +1421,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator typing slash in the remote composer sees remote host skills and inserts the selected skill before sending', async () => {
     // Given a remote session view whose host reports one user-invocable skill and one hidden skill
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => {
-      root.render(<RemoteSessionView controller={ctrl} />)
-    })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => {
       await ctrl.loadDevices({ syncStale: false })
     })
@@ -1505,18 +1466,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator pasting an image into the remote composer previews it, allows removal, uploads it, and sends an image-only turn', async () => {
     // Given an open draft remote session with a fake prompt-image upload endpoint
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => {
-      root.render(<RemoteSessionView controller={ctrl} />)
-    })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => {
       await ctrl.loadDevices({ syncStale: false })
     })
@@ -1578,11 +1528,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator sending the first message from a remote draft sees the assigned session synced into the sidebar immediately', async () => {
     // Given an open stream for a new remote draft session and an API recording device syncs
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => {
       await ctrl.loadDevices({ syncStale: false })
       ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
@@ -1614,11 +1560,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     const visibilitySpy = vi.spyOn(Document.prototype, 'visibilityState', 'get').mockImplementation(() => visibility) // test-standards-allow: jsdom visibilityState is read-only; the stub drives the visibility refresh branch
     try {
       const api = new FakeRemoteProjectsApi()
-      const ctrl = new RemoteProjectsController(api, {
-        selectPanel: () => undefined,
-        openSshPanel: () => undefined,
-      })
-      controllers.push(ctrl)
+      const ctrl = createController(api)
       await ctrl.ensureLoaded()
       const initialSyncs = api.syncCalls.length
 
@@ -1650,11 +1592,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     api.uploadRemotePromptImage = (_params) => new Promise((resolve) => {
       resolveUpload = () => { resolve({ id: 'pimg-pending', mediaType: 'image/png' as const, bytes: 1 }) }
     })
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => {
       await ctrl.loadDevices({ syncStale: false })
       ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
@@ -1689,11 +1627,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator seeing a failed remote turn keeps the typed prompt and pasted images for retry', async () => {
     // Given a remote draft session whose text attempt and image attempt both fail before producing content
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => {
       await ctrl.loadDevices({ syncStale: false })
       ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
@@ -1742,16 +1676,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator selecting a remote skill with an existing draft inserts it without discarding typed text', async () => {
     // Given a remote session with typed prompt text and the command menu open
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -1788,16 +1713,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     // Given a remote session whose first skill probe fails
     const api = new FakeRemoteProjectsApi()
     api.skillsFail = true
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -1828,11 +1744,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator appending images rapidly keeps the draft within the per-prompt total byte cap', async () => {
     // Given a remote draft session with no images
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => {
       ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
     })
@@ -1858,16 +1770,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator typing while a remote turn runs can queue or steer from the composer', async () => {
     // Given a remote session with a running streaming turn rendered in the composer
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -1926,11 +1829,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator finishing a turn sees the next queued prompt start automatically', async () => {
     // Given a remote session with one streaming turn and one locally queued follow-up
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
+    const ctrl = createController(api)
     await act(async () => {
       await ctrl.loadDevices({ syncStale: false })
       ctrl.openRemoteSession({
@@ -2056,16 +1955,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
         },
       ],
     }
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -2127,16 +2017,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator sending a remote turn does not see the optimistic prompt duplicated after the durable message arrives', async () => {
     // Given an open remote session with an empty transcript
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -2177,16 +2058,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator opening remote header info and right sidebar sees environment, files, git, clues, and tasks', async () => {
     // Given a remote session snapshot with turns, todos, stats, and context
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -2258,16 +2130,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
   it('operator watching a running remote turn sees live tools inside the running process block without a premature usage footer', async () => {
     // Given an open remote session with a running turn that has durable tool calls and live streaming activity
     const api = new FakeRemoteProjectsApi()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({
@@ -2421,16 +2284,7 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     const streams = [api.stream, new FakeStream()]
     let streamIndex = 0
     api.openRemoteProjectsStream = () => streams[streamIndex++] ?? new FakeStream()
-    const ctrl = new RemoteProjectsController(api, {
-      selectPanel: () => undefined,
-      openSshPanel: () => undefined,
-    })
-    controllers.push(ctrl)
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    roots.push(root)
-    await act(async () => { root.render(<RemoteSessionView controller={ctrl} />) })
+    const { ctrl, host } = await mountRemoteSession(api)
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
     await act(async () => {
       ctrl.openRemoteSession({

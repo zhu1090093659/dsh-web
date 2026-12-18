@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { SshEngine, StreamExecOptions, StreamExecResult } from '../src/engine.ts'
 import type { RemoteProjectsServerFrame, SshHostSummary } from '../src/protocol.ts'
 import { RemoteProjectsConfigStore } from '../src/remote-projects/config-store.ts'
-import { RemoteProjectsManager } from '../src/remote-projects/manager.ts'
+import { RemoteProjectsManager, type RemoteProjectsManagerOptions } from '../src/remote-projects/manager.ts'
 import { ENVELOPE_PREFIX } from '../src/remote-projects/remote-scripts.ts'
 
 const tempDirs: string[] = []
@@ -165,6 +165,19 @@ function hostSummary(alias: string): SshHostSummary {
   }
 }
 
+function setupManager(
+  engine: FakeSshEngine,
+  localState: string,
+  alias: string,
+  dshHome: string,
+  options: Omit<RemoteProjectsManagerOptions, 'store'> = {},
+): { store: RemoteProjectsConfigStore; manager: RemoteProjectsManager } {
+  const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+  const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store, ...options })
+  manager.patchDeviceConfig({ alias, enabled: true, dshHome })
+  return { store, manager }
+}
+
 describe('RemoteProjectsManager discovery, caching, and streaming', () => {
   it('operator syncing a remote host discovers workspaces, caches metadata, and uses unchanged fingerprint fast path', async () => {
     // Given a remote DSH home populated with workspaces, projcache, and zstd session logs
@@ -175,12 +188,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     const engine = new FakeSshEngine([hostSummary('mac')], async (_alias, _cmd, opts) => {
       return runLocalNodeScript(opts?.stdin ?? '')
     })
-    const store = new RemoteProjectsConfigStore(
-      join(localState, 'projects.json'),
-      join(localState, 'cache.json'),
-    )
-    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-    manager.patchDeviceConfig({ alias: 'mac', enabled: true, dshHome: remoteDsh })
+    const { store, manager } = setupManager(engine, localState, 'mac', remoteDsh)
 
     // When syncing the device twice without remote mutations
     const first = await manager.syncDevice('mac')
@@ -289,12 +297,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
       }
       return runLocalNodeScript(opts?.stdin ?? '')
     })
-    const store = new RemoteProjectsConfigStore(
-      join(localState, 'projects.json'),
-      join(localState, 'cache.json'),
-    )
-    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-    manager.patchDeviceConfig({ alias: 'mac', enabled: true, dshHome: remoteDsh })
+    const { manager } = setupManager(engine, localState, 'mac', remoteDsh)
 
     // When reading the latest 2 items remotely, polling with unchanged fileVersion, then falling back to raw-zstd and paging earlier from LRU cache
     const page1 = await manager.readSession({ alias: 'mac', sessionId, limit: 2 })
@@ -962,12 +965,7 @@ it('operator watching an untitled active session receives tool-result backfills 
     const engine = new FakeSshEngine([hostSummary('mac')], async (_alias, _cmd, opts) => {
       return runLocalNodeScript(opts?.stdin ?? '')
     })
-    const store = new RemoteProjectsConfigStore(
-      join(localState, 'projects.json'),
-      join(localState, 'cache.json'),
-    )
-    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-    manager.patchDeviceConfig({ alias: 'mac', enabled: true, dshHome: remoteDsh })
+    const { manager } = setupManager(engine, localState, 'mac', remoteDsh)
 
     // When syncing the device
     const snapshot = await manager.syncDevice('mac')
@@ -1008,12 +1006,7 @@ it('operator watching an untitled active session receives tool-result backfills 
         truncated: false,
       }
     })
-    const store = new RemoteProjectsConfigStore(
-      join(localState, 'projects.json'),
-      join(localState, 'cache.json'),
-    )
-    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-    manager.patchDeviceConfig({ alias: 'lab-skills', enabled: true, dshHome: '/srv/dsh-home' })
+    const { manager } = setupManager(engine, localState, 'lab-skills', '/srv/dsh-home')
 
     // When listing skills for a remote project
     const skills = await manager.listProjectSkills({ alias: 'lab-skills', cwd: '/srv/skills-app' })
@@ -1058,12 +1051,7 @@ it('operator watching an untitled active session receives tool-result backfills 
         truncated: false,
       }
     })
-    const store = new RemoteProjectsConfigStore(
-      join(localState, 'projects.json'),
-      join(localState, 'cache.json'),
-    )
-    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-    manager.patchDeviceConfig({ alias: 'lab-img', enabled: true, dshHome: remoteDsh })
+    const { manager } = setupManager(engine, localState, 'lab-img', remoteDsh)
 
     // When staging a valid PNG, rejecting malformed uploads, and running an image-only remote turn
     const receipt = manager.storePromptImage({ mediaType: 'image/png', data: png, name: 'shot.png' })
@@ -1131,12 +1119,7 @@ it('operator watching an untitled active session receives tool-result backfills 
       if (probes === 1) await gate
       return runLocalNodeScript(opts?.stdin ?? '')
     })
-    const store = new RemoteProjectsConfigStore(
-      join(localState, 'projects.json'),
-      join(localState, 'cache.json'),
-    )
-    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-    manager.patchDeviceConfig({ alias: 'mac', enabled: true, dshHome: remoteDsh })
+    const { manager } = setupManager(engine, localState, 'mac', remoteDsh)
 
     // When a forced sync arrives while the non-forced probe is still in flight
     const first = manager.syncDevice('mac')

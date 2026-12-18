@@ -106,6 +106,32 @@ function httpRaw(
   })
 }
 
+async function connectProjectsStream(port: number): Promise<{
+  ws: WebSocket
+  received: RemoteProjectsServerFrame[]
+  waitFor: (predicate: () => boolean) => Promise<void>
+}> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
+  const received: RemoteProjectsServerFrame[] = []
+  let notifyFrame: (() => void) | undefined
+  const waitFor = async (predicate: () => boolean): Promise<void> => {
+    while (!predicate()) {
+      await new Promise<void>(resolve => { notifyFrame = resolve })
+    }
+  }
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve())
+    ws.once('error', reject)
+  })
+  ws.on('message', (raw) => {
+    received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+    const fn = notifyFrame
+    notifyFrame = undefined
+    fn?.()
+  })
+  return { ws, received, waitFor }
+}
+
 describe('remote projects HTTP routes and WebSocket stream', () => {
   let rootDir = ''
   let remoteDsh = ''
@@ -340,27 +366,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
 
   it('operator subscribing over WebSocket receives initial snapshot, pong heartbeat, and live turn stream frames', async () => {
     // Given an authenticated loopback WebSocket connected to /api/dsh-ssh/projects/stream
-    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
-    const received: RemoteProjectsServerFrame[] = []
-    let notifyFrame: (() => void) | undefined
-
-    const waitFor = async (predicate: () => boolean): Promise<void> => {
-      while (!predicate()) {
-        await new Promise<void>(resolve => { notifyFrame = resolve })
-      }
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve())
-      ws.once('error', reject)
-    })
-
-    ws.on('message', (raw) => {
-      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
-      const fn = notifyFrame
-      notifyFrame = undefined
-      fn?.()
-    })
+    const { ws, received, waitFor } = await connectProjectsStream(port)
 
     // When sending ping, subscribe, and an interactive remote turn prompt
     ws.send(JSON.stringify({ type: 'ping' }))
@@ -390,24 +396,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     const projDir = join(rootDir, 'files-proj')
     mkdirSync(join(projDir, 'src'), { recursive: true })
     writeFileSync(join(projDir, 'src', 'index.ts'), 'export const ok = true\n', 'utf8')
-    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
-    const received: RemoteProjectsServerFrame[] = []
-    let notifyFrame: (() => void) | undefined
-    const waitFor = async (predicate: () => boolean): Promise<void> => {
-      while (!predicate()) {
-        await new Promise<void>(resolve => { notifyFrame = resolve })
-      }
-    }
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve())
-      ws.once('error', reject)
-    })
-    ws.on('message', (raw) => {
-      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
-      const fn = notifyFrame
-      notifyFrame = undefined
-      fn?.()
-    })
+    const { ws, received, waitFor } = await connectProjectsStream(port)
 
     // When fetching /projects/files and sending a WS turn specifying provider, model, and reasoningEffort
     const filesRes = await httpJson(
@@ -497,24 +486,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     const image = uploadRes.body.image as { id: string; mediaType: string; bytes: number; name?: string }
 
     // When the client sends an image-only turn referencing the uploaded image id over the WebSocket
-    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
-    const received: RemoteProjectsServerFrame[] = []
-    let notifyFrame: (() => void) | undefined
-    const waitFor = async (predicate: () => boolean): Promise<void> => {
-      while (!predicate()) {
-        await new Promise<void>(resolve => { notifyFrame = resolve })
-      }
-    }
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve())
-      ws.once('error', reject)
-    })
-    ws.on('message', (raw) => {
-      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
-      const fn = notifyFrame
-      notifyFrame = undefined
-      fn?.()
-    })
+    const { ws, received, waitFor } = await connectProjectsStream(port)
     ws.send(JSON.stringify({
       type: 'send',
       requestId: 'req-image-ws-1',
@@ -552,24 +524,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
 
   it('operator sending malformed WS frames receives structured error, PATCH host invalidates cached snapshot, and route teardown closes open WS clients', async () => {
     // Given an open WebSocket client and a previously synced cached snapshot for devbox
-    const ws = new WebSocket(`ws://127.0.0.1:${port}${SSH_API.projectsStream}`)
-    const received: RemoteProjectsServerFrame[] = []
-    let notifyFrame: (() => void) | undefined
-    const waitFor = async (predicate: () => boolean): Promise<void> => {
-      while (!predicate()) {
-        await new Promise<void>(resolve => { notifyFrame = resolve })
-      }
-    }
-    await new Promise<void>((resolve, reject) => {
-      ws.once('open', () => resolve())
-      ws.once('error', reject)
-    })
-    ws.on('message', (raw) => {
-      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
-      const fn = notifyFrame
-      notifyFrame = undefined
-      fn?.()
-    })
+    const { ws, received, waitFor } = await connectProjectsStream(port)
 
     // When sending an incomplete send frame, patching host connection fields, and invoking closeProjectsStream
     ws.send(JSON.stringify({ type: 'send', requestId: 'bad-req-1', alias: 'devbox' }))

@@ -400,6 +400,23 @@ function withSessionMeta(api: RemoteProjectsApi) {
   }
 }
 
+async function mountRemoteSidebar(
+  metaApi: RemoteProjectsApi & { sessionMeta: NonNullable<RemoteProjectsApi['sessionMeta']> },
+  ctx?: unknown,
+): Promise<{ ctrl: RemoteProjectsController; unmount: () => void }> {
+  const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
+  controllers.push(ctrl)
+  const cache = new SessionMetaCache(metaApi)
+  disposers.push(() => { cache.dispose() })
+  let unmount!: () => void
+  await act(async () => {
+    unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache, ctx)
+    await ctrl.ensureLoaded()
+  })
+  disposers.push(unmount)
+  return { ctrl, unmount }
+}
+
 describe('RemoteSidebarViewStore', () => {
   it("operator's persisted workspace view preferences feed the remote sidebar state", () => {
     // Given a persisted flat, manual, archived-only view
@@ -433,16 +450,7 @@ describe('remote sidebar view modes', () => {
     }])
     const metaApi = withSessionMeta(api)
     const { tree } = buildOfficialSidebarDom()
-    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
-    const cache = new SessionMetaCache(metaApi)
-    disposers.push(() => { cache.dispose() })
-    let unmount!: () => void
-    await act(async () => {
-      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache)
-      await ctrl.ensureLoaded()
-    })
-    disposers.push(unmount)
+    await mountRemoteSidebar(metaApi)
     // When the remote rows render under the flat view
     await vi.advanceTimersByTimeAsync(80)
     // Then workspace headers disappear and flat rows follow recency order
@@ -469,16 +477,7 @@ describe('remote sidebar view modes', () => {
     ])
     const metaApi = withSessionMeta(api)
     const { tree } = buildOfficialSidebarDom()
-    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
-    const cache = new SessionMetaCache(metaApi)
-    disposers.push(() => { cache.dispose() })
-    let unmount!: () => void
-    await act(async () => {
-      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache)
-      await ctrl.ensureLoaded()
-    })
-    disposers.push(unmount)
+    await mountRemoteSidebar(metaApi)
     await vi.advanceTimersByTimeAsync(80)
     // Then only the archived session and its workspace are shown
     const onlyIds = [...tree.querySelectorAll('[data-ssh-remote-session]')].map(el => el.getAttribute('data-ssh-remote-session'))
@@ -514,16 +513,7 @@ describe('remote sidebar view modes', () => {
     const metaApi = withSessionMeta(api)
     const { tree, rows: localRows } = buildOfficialFlatSidebarDom([localRecent, localOlder])
     const localSources = makeLocalFlatOrderSources([localRecent, localOlder])
-    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
-    const cache = new SessionMetaCache(metaApi)
-    disposers.push(() => { cache.dispose() })
-    let unmount!: () => void
-    await act(async () => {
-      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache, localSources.ctx)
-      await ctrl.ensureLoaded()
-    })
-    disposers.push(unmount)
+    await mountRemoteSidebar(metaApi, localSources.ctx)
     await vi.advanceTimersByTimeAsync(80)
 
     // When the combined rows render under the flat recent view
@@ -583,29 +573,7 @@ describe('unified remote workspaces list', () => {
       steps: 2,
     }
     const { api } = makeApi([session])
-    const scrollport = document.createElement('div')
-    scrollport.setAttribute('data-sidebar-scrollport', '')
-    const region = document.createElement('div')
-    region.className = 'mock_regionArea'
-    const listArea = document.createElement('div')
-    listArea.setAttribute('data-sidebar-list-area', '')
-    const treeBody = document.createElement('div')
-    treeBody.className = 'bhn1Oq_treeBody bhn1Oq_wide'
-    const tree = document.createElement('div')
-    tree.className = 'bhn1Oq_list'
-    tree.setAttribute('role', 'tree')
-    const localGroup = document.createElement('div')
-    localGroup.className = 'bhn1Oq_groupSection'
-    const localRow = document.createElement('div')
-    localRow.setAttribute('data-row-key', 'workspace:local-1')
-    localRow.textContent = 'local-workspace'
-    localGroup.appendChild(localRow)
-    tree.appendChild(localGroup)
-    treeBody.appendChild(tree)
-    listArea.appendChild(treeBody)
-    region.appendChild(listArea)
-    scrollport.appendChild(region)
-    document.body.appendChild(scrollport)
+    const { tree, localGroup } = buildOfficialSidebarDom()
 
     type MetaApi = Pick<RemoteProjectsApi, 'listRemoteProjects' | 'syncRemoteProjects' | 'patchRemoteDeviceConfig' | 'addRemotePinnedProject' | 'removeRemotePinnedProject' | 'readRemoteSession' | 'openRemoteProjectsStream'> & {
       sessionMeta: (paths: string[], alias?: string) => Promise<{ device: string; branches: Record<string, string | null> }>
@@ -621,16 +589,7 @@ describe('unified remote workspaces list', () => {
         branches: Object.fromEntries(paths.map(p => [p, p.includes('code/app') ? 'main' : null])),
       }),
     }
-    const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
-    controllers.push(ctrl)
-    const cache = new SessionMetaCache(metaApi)
-    disposers.push(() => { cache.dispose() })
-    let unmount!: () => void
-    await act(async () => {
-      unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache)
-      await ctrl.ensureLoaded()
-    })
-    disposers.push(unmount)
+    const { ctrl, unmount } = await mountRemoteSidebar(metaApi)
 
     // When the remote project loads and the operator toggles its workspace row and the device filter
     await vi.advanceTimersByTimeAsync(80)

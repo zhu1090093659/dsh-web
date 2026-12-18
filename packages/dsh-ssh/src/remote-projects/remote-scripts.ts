@@ -240,25 +240,79 @@ function pickSessionFile(sessionDir) {
   return { filePath: full, size: st.size, mtimeMs: Math.trunc(st.mtimeMs) };
 }
 
-function readSessionHeader(filePath) {
+function readPlainFirstLine(filePath, maxBytes) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.alloc(4096);
+    while (total < maxBytes) {
+      const n = fs.readSync(fd, buf, 0, Math.min(buf.length, maxBytes - total), total);
+      if (n <= 0) break;
+      const slice = buf.subarray(0, n);
+      const nl = slice.indexOf(0x0a);
+      if (nl >= 0) {
+        chunks.push(slice.subarray(0, nl));
+        return Buffer.concat(chunks).toString('utf8');
+      }
+      chunks.push(Buffer.from(slice));
+      total += n;
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+  }
+}
+
+function readZstdFirstLine(filePath) {
+  return new Promise(function(resolve) {
+    let settled = false;
+    let acc = '';
+    const src = fs.createReadStream(filePath);
+    const dec = zlib.createZstdDecompress();
+    const done = function(value) {
+      if (settled) return;
+      settled = true;
+      try { src.destroy(); } catch {}
+      try { dec.destroy(); } catch {}
+      resolve(value);
+    };
+    dec.setEncoding('utf8');
+    dec.on('data', function(chunk) {
+      acc += chunk;
+      const nl = acc.indexOf('\n');
+      if (nl >= 0) done(acc.slice(0, nl));
+      else if (acc.length > 4 * 1024 * 1024) done(null);
+    });
+    dec.on('end', function() { done(acc); });
+    dec.on('error', function() { done(null); });
+    src.on('error', function() { done(null); });
+    src.pipe(dec);
+  });
+}
+
+async function readSessionHeader(filePath) {
   try {
     const st = fs.statSync(filePath);
-    let text;
+    let first;
     if (filePath.endsWith('.zstd')) {
-      if (st.size > 16 * 1024 * 1024 || typeof zlib.zstdDecompressSync !== 'function') return null;
-      text = zlib.zstdDecompressSync(fs.readFileSync(filePath)).toString('utf8');
-    } else {
-      const fd = fs.openSync(filePath, 'r');
-      try {
-        const buf = Buffer.alloc(Math.min(st.size, 128 * 1024));
-        const n = fs.readSync(fd, buf, 0, buf.length, 0);
-        text = buf.subarray(0, n).toString('utf8');
-      } finally {
-        try { fs.closeSync(fd); } catch {}
+      if (st.size > 16 * 1024 * 1024) return null;
+      if (typeof zlib.createZstdDecompress === 'function') {
+        first = await readZstdFirstLine(filePath);
+      } else if (typeof zlib.zstdDecompressSync === 'function') {
+        const text = zlib.zstdDecompressSync(fs.readFileSync(filePath)).toString('utf8');
+        const nl = text.indexOf('\n');
+        first = nl >= 0 ? text.slice(0, nl) : text;
+      } else {
+        return null;
       }
+    } else {
+      first = readPlainFirstLine(filePath, Math.min(st.size, 128 * 1024));
     }
-    const nl = text.indexOf('\n');
-    const first = nl >= 0 ? text.slice(0, nl) : text;
+    if (typeof first !== 'string') return null;
     const h = JSON.parse(first);
     if (h && h.type === 'session') return h;
   } catch {}
@@ -585,7 +639,7 @@ try {
       } catch {}
     }
     if (origin !== 'subagent' && sf) {
-      const h = readSessionHeader(sf.filePath);
+      const h = await readSessionHeader(sf.filePath);
       if (h) {
         if (typeof h.origin === 'string') origin = h.origin;
         if (!cwd && typeof h.cwd === 'string') cwd = h.cwd;
@@ -1429,6 +1483,9 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
   const toolStartTimes = new Map();
   const retryItems = new Map();
   const commandItems = new Map();
+  const pendingRetriesByTurn = new Map();
+  const untaggedRetries = [];
+  let hasCompaction = false;
   let todos;
   const ensureTurn = (turnNo) => {
     let entry = turnMap.get(turnNo);
@@ -1512,12 +1569,18 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       const ended = readTurnEndJs(data);
       if (ended.reason) entry.reason = ended.reason;
       if (ended.error) entry.error = ended.error;
-      for (const item of items) {
-        if (item.kind === 'retry' && item.retry && item.retry.state === 'scheduled'
-          && (item.turn === undefined || item.turn === turnNo)) {
-          item.retry = objectSpread(objectSpread({}, item.retry), { state: 'cancelled' });
-          bumpItemSeq(item, seq);
-        }
+      const cancelScheduledRetry = (item) => {
+        if (!item.retry || item.retry.state !== 'scheduled') return;
+        item.retry = objectSpread(objectSpread({}, item.retry), { state: 'cancelled' });
+        bumpItemSeq(item, seq);
+      };
+      const turnRetries = pendingRetriesByTurn.get(turnNo);
+      if (turnRetries) {
+        pendingRetriesByTurn.delete(turnNo);
+        for (const item of turnRetries) cancelScheduledRetry(item);
+      }
+      if (untaggedRetries.length > 0) {
+        for (const item of untaggedRetries.splice(0)) cancelScheduledRetry(item);
       }
       if (ended.reason === 'error') {
         const errItem = { seq: seq !== undefined ? seq : items.length, time, kind: 'turn-error', turn: turnNo, text: '' };
@@ -1533,7 +1596,8 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       const b = truncateText(ex.text, maxTextChars);
       if (!b.text && ex.images.length === 0) continue;
       if (sourceKind === 'compact-checkpoint') {
-        if (!items.some(x => x.kind === 'compaction')) {
+        if (!hasCompaction) {
+          hasCompaction = true;
           items.push({
             seq: seq !== undefined ? seq : items.length,
             time,
@@ -1685,7 +1749,8 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       }
       const prev = items[items.length - 1];
       if (prev && prev.kind === 'assistant' && (typeof data.turn !== 'number' || prev.turn === data.turn)) {
-        prev.toolCalls = (prev.toolCalls || []).concat([call]);
+        if (prev.toolCalls) prev.toolCalls.push(call);
+        else prev.toolCalls = [call];
         if (call.callId) toolOwner.set(call.callId, prev);
         bumpItemSeq(prev, seq);
       } else {
@@ -1779,6 +1844,13 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       };
       items.push(item);
       if (retryId) retryItems.set(retryId, item);
+      if (typeof data.turn === 'number') {
+        const pending = pendingRetriesByTurn.get(data.turn);
+        if (pending) pending.push(item);
+        else pendingRetriesByTurn.set(data.turn, [item]);
+      } else {
+        untaggedRetries.push(item);
+      }
     } else if (type === 'llm/retry-started') {
       const retryId = typeof data.retryId === 'string' ? data.retryId : '';
       const item = retryId ? retryItems.get(retryId) : undefined;
@@ -1817,6 +1889,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
       const ex = extractParts(data.summary);
       const b = truncateText(ex.text, maxTextChars);
       if (b.text) {
+        hasCompaction = true;
         items.push({ seq: seq !== undefined ? seq : items.length, time, kind: 'compaction', text: b.text, ...(b.truncated ? { truncated: true, totalBytes: b.totalBytes } : {}) });
       }
     }

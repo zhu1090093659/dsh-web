@@ -438,6 +438,9 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
   const toolStartTimes = new Map<string, number>()
   const retryItems = new Map<string, RemoteSessionItem>()
   const commandItems = new Map<string, RemoteSessionItem>()
+  const pendingRetriesByTurn = new Map<number, RemoteSessionItem[]>()
+  const untaggedRetries: RemoteSessionItem[] = []
+  let hasCompaction = false
   let todos: RemoteSessionTodo[] | undefined
   const ensureTurn = (turnNo: number): RemoteSessionTurn => {
     let entry = turnMap.get(turnNo)
@@ -574,12 +577,18 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const ended = readTurnEnd(data)
       if (ended.reason !== undefined) entry.reason = ended.reason
       if (ended.error !== undefined) entry.error = ended.error
-      for (const item of items) {
-        if (item.kind === 'retry' && item.retry?.state === 'scheduled'
-          && (item.turn === undefined || item.turn === turnNo)) {
-          item.retry = { ...item.retry, state: 'cancelled' }
-          bumpItemSeq(item, seq)
-        }
+      const cancelScheduledRetry = (item: RemoteSessionItem): void => {
+        if (item.retry?.state !== 'scheduled') return
+        item.retry = { ...item.retry, state: 'cancelled' }
+        bumpItemSeq(item, seq)
+      }
+      const turnRetries = pendingRetriesByTurn.get(turnNo)
+      if (turnRetries !== undefined) {
+        pendingRetriesByTurn.delete(turnNo)
+        for (const item of turnRetries) cancelScheduledRetry(item)
+      }
+      if (untaggedRetries.length > 0) {
+        for (const item of untaggedRetries.splice(0)) cancelScheduledRetry(item)
       }
       if (ended.reason === 'error') {
         items.push({
@@ -611,7 +620,8 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const bounded = truncateText(extracted.text, maxTextChars)
       if (bounded.text === '' && extracted.images.length === 0) continue
       if (sourceKind === 'compact-checkpoint') {
-        if (!items.some(item => item.kind === 'compaction')) {
+        if (!hasCompaction) {
+          hasCompaction = true
           items.push({
             seq: seq ?? items.length,
             time,
@@ -770,7 +780,8 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const prev = items[items.length - 1]
       const turn = readNumber(data.turn)
       if (prev !== undefined && prev.kind === 'assistant' && (turn === undefined || prev.turn === turn)) {
-        prev.toolCalls = [...(prev.toolCalls ?? []), call]
+        if (prev.toolCalls === undefined) prev.toolCalls = [call]
+        else prev.toolCalls.push(call)
         if (call.callId !== '') toolOwner.set(call.callId, prev)
         bumpItemSeq(prev, seq)
       } else {
@@ -897,6 +908,13 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       }
       items.push(item)
       if (retryId !== '') retryItems.set(retryId, item)
+      if (turn !== undefined) {
+        const pending = pendingRetriesByTurn.get(turn)
+        if (pending === undefined) pendingRetriesByTurn.set(turn, [item])
+        else pending.push(item)
+      } else {
+        untaggedRetries.push(item)
+      }
       continue
     }
 
@@ -947,6 +965,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const extracted = extractTextParts(data.summary)
       const bounded = truncateText(extracted.text, maxTextChars)
       if (bounded.text !== '') {
+        hasCompaction = true
         items.push({
           seq: seq ?? items.length,
           time,

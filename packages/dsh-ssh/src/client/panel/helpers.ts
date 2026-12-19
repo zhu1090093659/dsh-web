@@ -4,6 +4,10 @@
 
 
 import { en, t, zh, type SshKey } from '../locales.ts'
+import type { SshApi } from '../api.ts'
+import type { SshHostSummary } from '../../protocol.ts'
+import { createElement, useEffect, useState, type ReactNode } from 'react'
+import css from './panel.module.css'
 
 
 export type TranslateValues = Record<string, string | number>
@@ -34,6 +38,35 @@ export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
   return String(error)
 }
+
+export function usePanelHosts(api: SshApi, setError: (message: string) => void): SshHostSummary[] {
+  const [hosts, setHosts] = useState<SshHostSummary[]>([])
+  useEffect(() => {
+    let disposed = false
+    void (async () => {
+      try {
+        const list = await api.listHosts()
+        if (!disposed) setHosts(list)
+      } catch (cause) {
+        if (!disposed) setError(errorMessage(cause))
+      }
+    })()
+    return () => { disposed = true }
+  }, [api, setError])
+  return hosts
+}
+
+export function ModalFormFooter({ saving, onClose, onSave }: {
+  saving: boolean
+  onClose: () => void
+  onSave: () => Promise<void>
+}): ReactNode {
+  return createElement('div', { className: css.modalFooter },
+    createElement('button', { type: 'button', className: css.ghostButton, disabled: saving, onClick: onClose }, tt('form.cancel')),
+    createElement('button', { type: 'button', className: css.primaryButton, disabled: saving, onClick: () => { void onSave() } }, tt('form.save')),
+  )
+}
+
 
 /** Last-resort terminal font stack when neither settings nor CSS names one. */
 export const TERMINAL_FONT_FALLBACK = 'Menlo, Consolas, "Liberation Mono", monospace'

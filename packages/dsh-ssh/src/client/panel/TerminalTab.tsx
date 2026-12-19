@@ -7,10 +7,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { Terminal, type IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import type { SshApi, TerminalConnection } from '../api.ts'
-import type { SshHostSummary } from '../../protocol.ts'
 import type { PanelController, TerminalTabRecord } from './controller.ts'
 import { XTERM_CSS } from './xterm.css.ts'
-import { errorMessage, resolveTerminalFontFamily, tt, type TerminalFontSource } from './helpers.ts'
+import { resolveTerminalFontFamily, tt, usePanelHosts, type TerminalFontSource } from './helpers.ts'
 import css from './panel.module.css'
 
 
@@ -71,8 +70,8 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
     useCallback(listener => controller.subscribe(listener), [controller]),
     useCallback(() => controller.getSnapshot(), [controller]),
   )
-  const [hosts, setHosts] = useState<SshHostSummary[]>([])
   const [listError, setListError] = useState<string | undefined>(undefined)
+  const hosts = usePanelHosts(api, setListError)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -104,20 +103,6 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
       lastSentSizeRef.current = { connection: link.connection, cols: term.cols, rows: term.rows }
     }
   }, [fontOverride])
-
-
-  useEffect(() => {
-    let disposed = false
-    void (async () => {
-      try {
-        const list = await api.listHosts()
-        if (!disposed) setHosts(list)
-      } catch (cause) {
-        if (!disposed) setListError(errorMessage(cause))
-      }
-    })()
-    return () => { disposed = true }
-  }, [api])
 
 
   useEffect(() => {

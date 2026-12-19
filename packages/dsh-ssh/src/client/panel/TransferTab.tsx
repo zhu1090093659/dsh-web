@@ -3,10 +3,10 @@
 
 
 
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import type { SshApi } from '../api.ts'
-import type { RemoteDirEntry, SshHostSummary, TransferProgress } from '../../protocol.ts'
-import { errorMessage, tt } from './helpers.ts'
+import type { RemoteDirEntry, TransferProgress } from '../../protocol.ts'
+import { errorMessage, tt, usePanelHosts } from './helpers.ts'
 import {
   formatRemoteDirectoryPath,
   normalizeRemoteDirPath,
@@ -58,8 +58,8 @@ function formatBytes(bytes: number): string {
 
 
 export function TransferTab({ api, renderDirectoryDialog }: TransferTabProps) {
-  const [hosts, setHosts] = useState<SshHostSummary[]>([])
   const [listError, setListError] = useState<string | null>(null)
+  const hosts = usePanelHosts(api, setListError)
   const [alias, setAlias] = useState('')
   const [remotePath, setRemotePath] = useState('')
   const [browseOpen, setBrowseOpen] = useState(false)
@@ -71,19 +71,6 @@ export function TransferTab({ api, renderDirectoryDialog }: TransferTabProps) {
   const [status, setStatus] = useState<TransferStatus | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const seqRef = useRef(0)
-
-  useEffect(() => {
-    let disposed = false
-    void (async () => {
-      try {
-        const list = await api.listHosts()
-        if (!disposed) setHosts(list)
-      } catch (cause) {
-        if (!disposed) setListError(errorMessage(cause))
-      }
-    })()
-    return () => { disposed = true }
-  }, [api])
 
   const loadDir = async (path: string): Promise<void> => {
     if (alias === '') return

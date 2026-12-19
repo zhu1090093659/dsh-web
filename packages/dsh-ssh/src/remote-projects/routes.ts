@@ -36,6 +36,21 @@ function queryInt(url: URL, name: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+function queryAliasCwd(req: IncomingMessage, res: ServerResponse): { url: URL; alias: string; cwd: string } | undefined {
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  const alias = queryParam(url, 'alias')
+  const cwd = queryParam(url, 'cwd')
+  if (alias === undefined || cwd === undefined) {
+    writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
+    return undefined
+  }
+  return { url, alias, cwd }
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 const PROMPT_IMAGE_TYPES = new Set<RemotePromptImageMediaType>([
   'image/png',
   'image/jpeg',
@@ -175,7 +190,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           const device = manager.patchDeviceConfig(body as unknown as RemoteDeviceConfigPatch)
           writeJson(res, 200, { device, devices: manager.listDevices(), config: manager.getConfig() })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -202,7 +217,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           const devices = await manager.syncAll({ aliases, force })
           writeJson(res, 200, { devices })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -232,7 +247,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           const meta = await manager.sessionMeta({ alias, paths: rawPaths })
           writeJson(res, 200, meta)
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -242,18 +257,14 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
       path: SSH_API.projectsSkills,
       handler: async (req, res) => {
         if (!guard(req, res, 'GET')) return
-        const url = new URL(req.url ?? '/', 'http://localhost')
-        const alias = queryParam(url, 'alias')
-        const cwd = queryParam(url, 'cwd')
-        if (alias === undefined || cwd === undefined) {
-          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
-          return
-        }
+        const params = queryAliasCwd(req, res)
+        if (params === undefined) return
+        const { alias, cwd } = params
         try {
           const skills = await manager.listProjectSkills({ alias, cwd })
           writeJson(res, 200, { skills })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -294,7 +305,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             writeJson(res, error.status, { error: error.message })
             return
           }
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -322,7 +333,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           })
           writeJson(res, 200, { page })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -331,13 +342,9 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
       path: SSH_API.projectsFiles,
       handler: async (req, res) => {
         if (!guard(req, res, 'GET')) return
-        const url = new URL(req.url ?? '/', 'http://localhost')
-        const alias = queryParam(url, 'alias')
-        const cwd = queryParam(url, 'cwd')
-        if (alias === undefined || cwd === undefined) {
-          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
-          return
-        }
+        const params = queryAliasCwd(req, res)
+        if (params === undefined) return
+        const { url, alias, cwd } = params
         try {
           const files = await manager.listProjectFiles({
             alias,
@@ -347,7 +354,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           })
           writeJson(res, 200, { files })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -395,7 +402,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           }
           writeJson(res, 405, { error: `method not allowed: ${method}` })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -404,13 +411,9 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
       path: SSH_API.projectsGit,
       handler: async (req, res) => {
         if (!guard(req, res, 'GET')) return
-        const url = new URL(req.url ?? '/', 'http://localhost')
-        const alias = queryParam(url, 'alias')
-        const cwd = queryParam(url, 'cwd')
-        if (alias === undefined || cwd === undefined) {
-          writeJson(res, 400, { error: 'alias and cwd query parameters are required' })
-          return
-        }
+        const params = queryAliasCwd(req, res)
+        if (params === undefined) return
+        const { url, alias, cwd } = params
         try {
           const git = await manager.readProjectGit({
             alias,
@@ -419,7 +422,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           })
           writeJson(res, 200, { git })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -444,7 +447,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           const sessionId = await manager.forkRemoteSideSession(body.alias, body.sessionId)
           writeJson(res, 200, { sessionId })
         } catch (error) {
-          writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, 400, { error: errorMessageOf(error) })
         }
       },
     },
@@ -482,7 +485,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           res.end(payload.data)
         } catch (error) {
           const status = error instanceof RemoteImageError ? error.status : 500
-          writeJson(res, status, { error: error instanceof Error ? error.message : String(error) })
+          writeJson(res, status, { error: errorMessageOf(error) })
         }
       },
     },
@@ -570,7 +573,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             }).catch((error) => {
               safeSend(ws, {
                 type: 'error',
-                error: error instanceof Error ? error.message : String(error),
+                error: errorMessageOf(error),
               })
             })
             return
@@ -659,7 +662,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               safeSend(ws, {
                 type: 'error',
                 requestId,
-                error: error instanceof Error ? error.message : String(error),
+                error: errorMessageOf(error),
               })
             })
             return
@@ -678,7 +681,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               return
             }
             void manager.cancelRemoteSession(frame.alias, frame.sessionId).catch((error) => {
-              safeSend(ws, { type: 'error', error: error instanceof Error ? error.message : String(error) })
+              safeSend(ws, { type: 'error', error: errorMessageOf(error) })
             })
           }
         })

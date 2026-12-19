@@ -155,19 +155,10 @@ export function mountSidebarRemoteProjects(
   const ensureSeated = (): void => {
     if (disposed) return
     const scrollport = document.querySelector<HTMLElement>(SCROLLPORT_SELECTOR)
-    if (scrollport === null) {
-      restoreHiddenLocalRows()
-      restoreHiddenLocalRegions()
-      flatOrder.clear()
-      if (container !== null && container.parentElement !== null) {
-        container.parentElement.removeChild(container)
-      }
-      return
-    }
-    const tree = findOfficialTree()
-    const listArea = document.querySelector<HTMLElement>(LIST_AREA_SELECTOR)
+    const tree = scrollport === null ? null : findOfficialTree()
+    const listArea = scrollport === null ? null : document.querySelector<HTMLElement>(LIST_AREA_SELECTOR)
     // Search results replace the workspace list; keep our rows out of that surface.
-    if (tree === null && listArea !== null) {
+    if (scrollport === null || (tree === null && listArea !== null)) {
       restoreHiddenLocalRows()
       restoreHiddenLocalRegions()
       flatOrder.clear()

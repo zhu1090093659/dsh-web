@@ -218,7 +218,6 @@ export const ru: Record<string, string> = {
   'projects.device.pin': 'Агрегировать в левой панели',
   'projects.device.pinShort': 'Закрепить',
   'projects.device.remoteTitle': 'Удалённые SSH-устройства',
-  'projects.device.remoteCount': '{count} устр.',
   'projects.device.scopeTitle': 'Область отображения',
   'projects.device.unpin': 'Убрать из агрегации панели',
   'projects.empty.noHosts': 'SSH-устройства не настроены',

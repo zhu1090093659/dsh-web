@@ -73,6 +73,20 @@ function sortDirEntries(list: RemoteDirEntry[]): RemoteDirEntry[] {
     })
 }
 
+function sessionDisplayTitle(session: RemoteSessionSummary): string {
+  return session.blank ? tt('projects.session.draft') : (session.title.trim() || tt('projects.session.untitled'))
+}
+
+function openSession(controller: RemoteProjectsController, dev: RemoteDeviceSnapshot, proj: RemoteProjectSummary, session: RemoteSessionSummary): void {
+  controller.openRemoteSession({
+    alias: dev.alias,
+    projectPath: proj.path,
+    projectTitle: proj.title,
+    sessionId: session.id,
+    sessionTitle: sessionDisplayTitle(session),
+  })
+}
+
 function deriveDeviceHomeFallback(device: RemoteDeviceSnapshot | undefined): string {
   const dshHome = device?.dshHome?.trim()
   if (dshHome !== undefined && dshHome.startsWith('/')) {
@@ -354,9 +368,7 @@ function RemoteSessionRow({
   onOpen: () => void
 }): ReactNode {
   const entry = useSessionMeta(metaCache, dev.alias, session.cwd)
-  const displayTitle = session.blank
-    ? tt('projects.session.draft')
-    : (session.title.trim() || tt('projects.session.untitled'))
+  const displayTitle = sessionDisplayTitle(session)
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -487,17 +499,7 @@ function RemoteWorkspaceGroup({
                   session={session}
                   isActive={activeKey === `${dev.alias}:${session.id}`}
                   metaCache={metaCache}
-                  onOpen={() => {
-                    controller.openRemoteSession({
-                      alias: dev.alias,
-                      projectPath: proj.path,
-                      projectTitle: proj.title,
-                      sessionId: session.id,
-                      sessionTitle: session.blank
-                        ? tt('projects.session.draft')
-                        : (session.title.trim() || tt('projects.session.untitled')),
-                    })
-                  }}
+                  onOpen={() => { openSession(controller, dev, proj, session) }}
                 />
               ))}
         </div>
@@ -640,17 +642,7 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore }: Side
             session={record.session}
             isActive={activeKey === record.key}
             metaCache={metaCache}
-            onOpen={() => {
-              controller.openRemoteSession({
-                alias: record.dev.alias,
-                projectPath: record.proj.path,
-                projectTitle: record.proj.title,
-                sessionId: record.session.id,
-                sessionTitle: record.session.blank
-                  ? tt('projects.session.draft')
-                  : (record.session.title.trim() || tt('projects.session.untitled')),
-              })
-            }}
+            onOpen={() => { openSession(controller, record.dev, record.proj, record.session) }}
           />
         ))}
       </div>

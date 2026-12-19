@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { HostPayload, SshAuthKind, SshKeySummary, SshPanelHostSummary } from '../../protocol.ts'
-import { errorMessage, tt } from './helpers.ts'
+import { errorMessage, ModalFormFooter, tt } from './helpers.ts'
 import css from './panel.module.css'
 
 
@@ -310,10 +310,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
           <span className={css.hint}>{tt('form.tagsHint')}</span>
         </label>
         {error !== null && <p className={css.formError}>{tt('common.error', { error })}</p>}
-        <div className={css.modalFooter}>
-          <button type="button" className={css.ghostButton} disabled={saving} onClick={onClose}>{tt('form.cancel')}</button>
-          <button type="button" className={css.primaryButton} disabled={saving} onClick={() => { void save() }}>{tt('form.save')}</button>
-        </div>
+        <ModalFormFooter saving={saving} onClose={onClose} onSave={save} />
       </div>
     </div>
   )

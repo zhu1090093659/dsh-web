@@ -9,6 +9,7 @@ import { load as tsLoad } from './ts-loader.mjs'
 
 registerHooks({ load: tsLoad })
 const { cleanupBenchFixtures, scenarios } = await import('./scenarios.mjs')
+const { agentsScenarios } = await import('./agents-scenarios.mjs')
 
 function parseArgs(argv) {
   const out = { filter: null, iterations: null, warmup: 2, json: false, out: null, list: false }
@@ -53,7 +54,7 @@ function environment() {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const selected = scenarios.filter(s => args.filter === null || args.filter.some(f => s.id.includes(f)))
+  const selected = [...scenarios, ...agentsScenarios].filter(s => args.filter === null || args.filter.some(f => s.id.includes(f)))
   if (args.list) {
     for (const s of selected) process.stdout.write(s.id + '\t' + s.description + '\n')
     return

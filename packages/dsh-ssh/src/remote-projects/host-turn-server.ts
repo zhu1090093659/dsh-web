@@ -66,6 +66,8 @@ export interface HostTurnServerHandle {
   close: () => void
 }
 
+const HOST_TURN_HEARTBEAT_MS = 30_000
+
 function readService<T>(ctx: unknown, name: string): T | undefined {
   if (ctx === null || typeof ctx !== 'object') return undefined
   const face = ctx as HostContextFace
@@ -236,6 +238,7 @@ async function handlePrompt(
   ctx: unknown,
   socket: Socket,
   request: HostTurnPromptRequest,
+  heartbeatMs: number,
 ): Promise<void> {
   const controller = readService<SessionControllerFace>(ctx, 'sessionController')
   if (controller === undefined || typeof controller.prompt !== 'function') {
@@ -263,12 +266,16 @@ async function handlePrompt(
   }
   let accepted = false
   let finished = false
+  let heartbeat: ReturnType<typeof setInterval> | undefined
   const pendingLines: string[] = []
   const write = (response: HostTurnResponse): void => {
     if (accepted) writeLine(socket, response)
     else pendingLines.push(`${JSON.stringify(response)}\n`)
   }
   socket.once('close', releaseEvents)
+  socket.once('close', () => {
+    if (heartbeat !== undefined) clearInterval(heartbeat)
+  })
 
   try {
     let sessionId = typeof request.sessionId === 'string' && request.sessionId !== ''
@@ -339,6 +346,7 @@ async function handlePrompt(
         if (mapped.live !== undefined) write({ type: 'event', event: mapped.live })
         if (mapped.done !== undefined) {
           finished = true
+          if (heartbeat !== undefined) clearInterval(heartbeat)
           write(mapped.done)
           if (accepted) {
             releaseEvents()
@@ -367,18 +375,23 @@ async function handlePrompt(
       socket.end()
       return
     }
+    heartbeat = setInterval(() => {
+      if (!finished) writeLine(socket, { type: 'heartbeat' })
+    }, heartbeatMs)
     if (finished) {
+      clearInterval(heartbeat)
       releaseEvents()
       socket.end()
     }
   } catch (error) {
+    if (heartbeat !== undefined) clearInterval(heartbeat)
     releaseEvents()
     writeLine(socket, { type: 'error', error: errorMessage(error) })
     socket.end()
   }
 }
 
-async function handleConnection(ctx: unknown, socket: Socket): Promise<void> {
+async function handleConnection(ctx: unknown, socket: Socket, heartbeatMs: number): Promise<void> {
   socket.setEncoding('utf8')
   let buffer = ''
   let handled = false
@@ -403,18 +416,18 @@ async function handleConnection(ctx: unknown, socket: Socket): Promise<void> {
       socket.end()
       return
     }
-    void dispatch(ctx, socket, request)
+    void dispatch(ctx, socket, request, heartbeatMs)
   })
 }
 
-async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest): Promise<void> {
+async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, heartbeatMs: number): Promise<void> {
   if (request.op === 'hello') {
     writeLine(socket, { type: 'ready', pid: process.pid })
     socket.end()
     return
   }
   if (request.op === 'prompt') {
-    await handlePrompt(ctx, socket, request)
+    await handlePrompt(ctx, socket, request, heartbeatMs)
     return
   }
   if (request.op === 'list-presets') {
@@ -510,16 +523,17 @@ async function handleListPresets(ctx: unknown, socket: Socket): Promise<void> {
 
 export function startHostTurnServer(
   ctx: unknown,
-  options: { socketPath?: string } = {},
+  options: { socketPath?: string; heartbeatMs?: number } = {},
 ): HostTurnServerHandle | undefined {
   if (process.platform === 'win32') return undefined
   if (typeof (ctx as { get?: unknown } | null)?.get !== 'function') return undefined
   const socketPath = options.socketPath ?? join(dshHome(), HOST_TURN_SOCKET_NAME)
+  const heartbeatMs = options.heartbeatMs ?? HOST_TURN_HEARTBEAT_MS
   try { mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 }) } catch { /* host home unavailable */ }
   try { unlinkSync(socketPath) } catch { /* no stale socket */ }
   let closed = false
   const server = createServer((socket) => {
-    try { void handleConnection(ctx, socket) } catch { /* per-connection failure isolated */ }
+    try { void handleConnection(ctx, socket, heartbeatMs) } catch { /* per-connection failure isolated */ }
   })
   const close = (): void => {
     if (closed) return

@@ -66,6 +66,7 @@ export type HostTurnResponse =
   | { type: 'accepted'; sessionId: string; started: boolean }
   | { type: 'forked'; sessionId: string }
   | { type: 'event'; event: RemoteTurnLiveEvent }
+  | { type: 'heartbeat' }
   | { type: 'done'; ok: boolean; cancelled?: boolean; error?: string }
   | { type: 'accepted-cancel' }
   | { type: 'accepted-queue' }

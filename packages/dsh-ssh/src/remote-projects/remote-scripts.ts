@@ -2994,6 +2994,9 @@ async function main() {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(sig, () => { killChild(); cleanup(); process.exit(1); });
   }
+  const heartbeat = setInterval(() => { emitLine({ type: 'heartbeat' }); }, Math.max(10, Number(process.env.DSH_SSH_TURN_HEARTBEAT_MS) || 30000));
+  const stopHeartbeat = () => { clearInterval(heartbeat); };
+  process.stdout.on('error', () => { stopHeartbeat(); killChild(); cleanup(); process.exit(1); });
 
   try {
     const prepared = buildTurnPatches(tempDir, dshHome, cfg);
@@ -3155,6 +3158,7 @@ async function main() {
       waitError = error && error.message ? error.message : String(error);
     }
     inTurn = false;
+    stopHeartbeat();
     const reason = waitError !== ''
       ? { kind: 'error', error: { message: waitError } }
       : (lastTurnReason || { kind: 'completed' });
@@ -3168,6 +3172,7 @@ async function main() {
     cleanup();
     process.exit(reason && reason.kind === 'completed' ? 0 : 1);
   } catch (error) {
+    stopHeartbeat();
     killChild();
     cleanup();
     emitLine({ type: 'error', message: error && error.message ? error.message : String(error) });

@@ -20,7 +20,7 @@ function makeTempDir(prefix: string): string {
   return dir
 }
 
-function requestLines(socketPath: string, request: unknown): Promise<HostTurnResponse[]> {
+function requestLines(socketPath: string, request: unknown, onResponse?: (response: HostTurnResponse) => void): Promise<HostTurnResponse[]> {
   return new Promise((resolve, reject) => {
     const conn = createConnection(socketPath)
     let buffer = ''
@@ -33,7 +33,11 @@ function requestLines(socketPath: string, request: unknown): Promise<HostTurnRes
       while (nl >= 0) {
         const line = buffer.slice(0, nl).trim()
         buffer = buffer.slice(nl + 1)
-        if (line !== '') responses.push(JSON.parse(line) as HostTurnResponse)
+        if (line !== '') {
+          const response = JSON.parse(line) as HostTurnResponse
+          responses.push(response)
+          onResponse?.(response)
+        }
         nl = buffer.indexOf('\n')
       }
     })
@@ -43,7 +47,7 @@ function requestLines(socketPath: string, request: unknown): Promise<HostTurnRes
   })
 }
 
-function createFakeHost(options: { running?: boolean } = {}) {
+function createFakeHost(options: { running?: boolean; manual?: boolean } = {}) {
   type Listener = (...args: unknown[]) => void
   const listeners = new Map<string, Set<Listener>>()
   const prompts: Array<Record<string, unknown>> = []
@@ -59,6 +63,15 @@ function createFakeHost(options: { running?: boolean } = {}) {
     }
   }
   const session = { id: 'session-host-1' }
+  const finishTurn = (): void => {
+    emit({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Hello ' }] } } })
+    emit({ type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"command":"ls"}' } })
+    emit({
+      type: 'tool/result',
+      data: { message: { toolCallId: 'call-1', content: [{ type: 'text', text: 'a.txt' }], isError: false } },
+    })
+    emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  }
   const controller = {
     async create(request: Record<string, unknown> = {}) {
       created.push(request)
@@ -68,16 +81,8 @@ function createFakeHost(options: { running?: boolean } = {}) {
     async state() { return { running: options.running === true } },
     async prompt(request: Record<string, unknown>) {
       prompts.push(request)
-      if (options.running !== true) {
-        queueMicrotask(() => {
-          emit({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Hello ' }] } } })
-          emit({ type: 'tool/call', data: { callId: 'call-1', name: 'bash', arguments: '{"command":"ls"}' } })
-          emit({
-            type: 'tool/result',
-            data: { message: { toolCallId: 'call-1', content: [{ type: 'text', text: 'a.txt' }], isError: false } },
-          })
-          emit({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
-        })
+      if (options.running !== true && options.manual !== true) {
+        queueMicrotask(finishTurn)
       }
       return { accepted: true }
     },
@@ -116,7 +121,7 @@ function createFakeHost(options: { running?: boolean } = {}) {
       return () => { set.delete(listener) }
     },
   }
-  return { ctx, prompts, permissions, cancelled, forks, created, emitted }
+  return { ctx, prompts, permissions, cancelled, forks, created, emitted, finishTurn }
 }
 
 describe('host turn socket server', () => {
@@ -280,5 +285,36 @@ describe('host turn socket server', () => {
     // Then the controller forks with side origin and returns the child session id
     expect(responses[0]).toEqual({ type: 'forked', sessionId: 'session-side-1' })
     expect(host.forks).toEqual([{ sessionId: 'session-host-1', origin: 'side' }])
+  })
+
+  it('operator streaming a prompt that stays silent through a long tool wait receives heartbeat frames until the turn ends', async () => {
+    // Given a host bridge whose streamed turn stays silent until the test releases it
+    const dir = makeTempDir('dsh-host-turn-heartbeat-')
+    const socketPath = join(dir, 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ manual: true })
+    const server = startHostTurnServer(host.ctx, { socketPath, heartbeatMs: 20 })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+    let beat: (() => void) | undefined
+    const heartbeatSeen = new Promise<void>((resolve) => { beat = resolve })
+
+    // When the prompt streams through the socket while the turn produces no session events
+    const pending = requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-hb-1',
+      sessionId: 'session-host-1',
+      cwd: '/srv/app',
+      prompt: 'long tool wait',
+      mode: 'queue',
+      stream: true,
+    }, (response) => { if (response.type === 'heartbeat') beat?.() })
+
+    // Then heartbeat frames keep the stream alive while the silent turn is still running
+    await heartbeatSeen
+    host.finishTurn()
+    const responses = await pending
+    expect(responses.filter(response => response.type === 'heartbeat').length).toBeGreaterThanOrEqual(1)
+    expect(responses.at(-1)).toEqual({ type: 'done', ok: true })
   })
 })

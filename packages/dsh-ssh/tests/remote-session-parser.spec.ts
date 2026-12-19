@@ -328,6 +328,7 @@ describe('remote session parser and wire framing', () => {
     expect(decoded[3]?.event).toEqual({ kind: 'tool_start', callId: 'c1', name: 'read_file', arguments: '{"path":"a.ts"}' })
     expect(decoded[4]?.event).toEqual({ kind: 'tool_end', callId: 'c1', name: 'read_file', output: 'ok' })
     expect(decoded[5]?.final).toEqual({ ok: true, text: 'Done!' })
+    expect(parseHeadlessEventLine(JSON.stringify({ type: 'heartbeat' }))).toBeUndefined()
   })
 
   it('operator decoding a remote probe ignores MOTD banners and unpacks both raw and gzipped envelopes', () => {

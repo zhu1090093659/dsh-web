@@ -10,7 +10,7 @@ import {
   satisfiesDshVersionRange,
 } from '../src/remote-projects/remote-scripts.ts'
 
-type FakeScenario = 'happy' | 'error-turn' | 'approval' | 'image'
+type FakeScenario = 'happy' | 'error-turn' | 'approval' | 'image' | 'slow'
 
 const tempDirs: string[] = []
 
@@ -63,7 +63,7 @@ function fakeDshScript(version: string, scenario: FakeScenario, markerFile = '')
     "  notifyEvent('session-other', 'turn/end', { reason: { kind: 'error', error: { message: 'unrelated session failure' } } });",
     '}',
     'function maybeFinishWait() {',
-    "  if (waitId !== null && (SCENARIO !== 'approval' || turnEnded)) { reply(waitId, {}); waitId = null; }",
+    "  if (waitId !== null && ((SCENARIO !== 'approval' && SCENARIO !== 'slow') || turnEnded)) { reply(waitId, {}); waitId = null; }",
     '}',
     "const rl = readline.createInterface({ input: process.stdin });",
     "rl.on('line', (line) => {",
@@ -94,6 +94,8 @@ function fakeDshScript(version: string, scenario: FakeScenario, markerFile = '')
     '      maybeFinishWait();',
     "    } else if (SCENARIO === 'approval') {",
     "      send({ jsonrpc: '2.0', id: 'srv-approval', method: 'approval/request', params: { sessionId: currentSession, toolName: 'bash' } });",
+    "    } else if (SCENARIO === 'slow') {",
+    '      setTimeout(() => { emitSuccessTurn(); maybeFinishWait(); }, 220);',
     '    } else if (SCENARIO === \'image\') {',
     '      turnEnded = true;',
     "      notifyEvent(currentSession, 'assistant/message', { message: { content: [{ type: 'text', text: 'saw image' }] } });",
@@ -393,5 +395,36 @@ describe('sdk-preset remote turn launcher', () => {
     expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0)
     expect(readFileSync(recordBase + '.approval.txt', 'utf8')).toBe('allowed-once')
     expect(decodeLines(res.stdout).find(item => item.final !== undefined)?.final).toMatchObject({ ok: true })
+  })
+
+  it('operator waiting through a long silent tool step receives heartbeat lines so the stream idle timer keeps resetting', () => {
+    // Given a runtime whose turn stays silent longer than several heartbeat intervals
+    const root = makeTempDir('dsh-sdk-heartbeat-')
+    mkdirSync(join(root, 'proj'), { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const recordBase = join(root, 'slow-record')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'slow'))
+    const input = {
+      cwd: join(root, 'proj'),
+      sessionId: 'session-slow-1',
+      dshHome,
+      dshBin: fakeDsh,
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+    }
+
+    // When the launcher runs with a short heartbeat interval override
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'long wait'), {
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+      DSH_SSH_TURN_HEARTBEAT_MS: '30',
+    })
+    const rawLines = res.stdout.split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line) as { type?: string })
+
+    // Then heartbeats flow during the silent step and the turn still finishes normally
+    expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0)
+    expect(rawLines.filter(line => line.type === 'heartbeat').length).toBeGreaterThanOrEqual(3)
+    expect(decodeLines(res.stdout).find(item => item.final !== undefined)?.final).toEqual({ ok: true, text: 'Pong from preset' })
   })
 })

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Claude Code CLI",
+    "description": "为 dsh-agents 注册 Claude Code CLI 适配器"
+  }
+}

@@ -101,7 +101,7 @@ export function squadActivitiesForSession(
     } else if (run.status === 'settled') {
       status = 'done'
     } else {
-      const liveRunning = sessionById?.[run.sessionId]?.running
+      const liveRunning = run.sessionId === undefined ? undefined : sessionById?.[run.sessionId]?.running
       status = liveRunning === false ? 'done' : 'running'
     }
     activities.push({ id: run.id, status })

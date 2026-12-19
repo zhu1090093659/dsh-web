@@ -8,7 +8,7 @@ import { t } from './locales.ts'
 import { effortLevels, effortRows, modelDeclaresNoLevels, modelRows } from './model-options.ts'
 import { PERMISSION_MODES, permissionLabel } from './permissions.ts'
 import { DESCRIPTION_MAX_LENGTH } from '../protocol.ts'
-import type { AgentsModelOption, AgentsWorkspaceOption, MemberDraft, MemberDefinition, AgentsPermission, TeamDefinition, TeamDraft } from '../protocol.ts'
+import type { AgentsModelOption, AgentsWorkspaceOption, HarnessProfile, MemberDraft, MemberDefinition, AgentsPermission, TeamDefinition, TeamDraft } from '../protocol.ts'
 import css from './agents.module.css'
 
 export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string }): TeamDraft {
@@ -196,14 +196,16 @@ export interface MemberFormProps {
   teamId: string
   member: MemberDefinition | undefined
   busy: boolean
+  harnesses?: readonly HarnessProfile[]
   models?: readonly AgentsModelOption[]
   efforts?: readonly string[]
   onSubmit: (teamId: string, draft: MemberDraft) => void
   onCancel: () => void
 }
 
-export function MemberForm({ teamId, member, busy, models, efforts, onSubmit, onCancel }: MemberFormProps): ReactNode {
+export function MemberForm({ teamId, member, busy, harnesses, models, efforts, onSubmit, onCancel }: MemberFormProps): ReactNode {
   const [name, setName] = useState(member?.name ?? '')
+  const [harness, setHarness] = useState(member?.harness ?? '')
   const [preset, setPreset] = useState(member?.preset ?? '')
   const [permission, setPermission] = useState<string>(member?.permission ?? '')
   const [model, setModel] = useState(member?.model ?? '')
@@ -211,20 +213,30 @@ export function MemberForm({ teamId, member, busy, models, efforts, onSubmit, on
   const [brief, setBrief] = useState(member?.brief ?? '')
   const [error, setError] = useState('')
   const levels = effortLevels(models, efforts, model)
+  const profileList = harnesses ?? []
+  const harnessUnlisted = harness !== '' && !profileList.some(profile => profile.id === harness)
   const submit = (): void => {
     if (name.trim() === '') {
       setError(t('form.nameRequired'))
       return
     }
     setError('')
-    onSubmit(teamId, {
+    const identity = {
       ...(member === undefined ? {} : { id: member.id }),
       name: name.trim(),
+      brief,
+    }
+    if (harness !== '') {
+      // A harness member carries no DSH preset, permission, model or reasoning effort.
+      onSubmit(teamId, { ...identity, harness })
+      return
+    }
+    onSubmit(teamId, {
+      ...identity,
       preset,
       permission: permission === '' ? undefined : (permission as AgentsPermission),
       model,
       reasoningEffort,
-      brief,
     })
   }
   return (
@@ -235,41 +247,54 @@ export function MemberForm({ teamId, member, busy, models, efforts, onSubmit, on
         <input className={css.input} value={name} placeholder={t('form.namePlaceholder')} onChange={(event) => { setName(event.target.value) }} />
       </label>
       <label className={css.field}>
-        <span className={css.fieldLabel}>{t('form.preset')}</span>
-        <input className={css.input} value={preset} placeholder={t('form.presetPlaceholder')} onChange={(event) => { setPreset(event.target.value) }} />
-      </label>
-      <label className={css.field}>
-        <span className={css.fieldLabel}>{t('form.permission')}</span>
-        <select className={css.input} value={permission} onChange={(event) => { setPermission(event.target.value) }}>
-          <option value="">{t('form.permissionInherit')}</option>
-          {PERMISSION_MODES.map(mode => <option key={mode} value={mode}>{permissionLabel(mode)}</option>)}
+        <span className={css.fieldLabel}>{t('form.harness')}</span>
+        <select className={css.input} name="harness" value={harness} onChange={(event) => { setHarness(event.target.value) }}>
+          <option value="">{t('form.harnessNone')}</option>
+          {profileList.map(profile => <option key={profile.id} value={profile.id}>{profile.name + (profile.enabled ? '' : t('form.harnessDisabled'))}</option>)}
+          {harnessUnlisted ? <option value={harness}>{harness + t('form.harnessUnlisted')}</option> : null}
         </select>
+        {harness === '' ? null : <span className={css.fieldHint}>{t('form.harnessHint')}</span>}
       </label>
-      {models === undefined ? null : (
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{t('form.model')}</span>
-          <select className={css.input} name="model" value={model} onChange={(event) => { setModel(event.target.value) }}>
-            <option value="">{t('member.inherit')}</option>
-            {modelRows(models, model).map(row => <option key={row.value} value={row.value}>{row.label}</option>)}
-          </select>
-        </label>
-      )}
-      {models === undefined && efforts === undefined ? null : (
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{t('form.reasoningEffort')}</span>
-          <select
-            className={css.input}
-            name="reasoningEffort"
-            aria-label={t('form.reasoningEffort')}
-            value={reasoningEffort}
-            onChange={(event) => { setReasoningEffort(event.target.value) }}
-          >
-            <option value="">{t('form.effortInherit')}</option>
-            {effortRows(levels, reasoningEffort).map(row => <option key={row.value} value={row.value}>{row.label}</option>)}
-          </select>
-          {modelDeclaresNoLevels(models, model) ? <span className={css.fieldHint}>{t('form.effortNoLevels')}</span> : null}
-        </label>
-      )}
+      {harness === '' ? (
+        <>
+          <label className={css.field}>
+            <span className={css.fieldLabel}>{t('form.preset')}</span>
+            <input className={css.input} value={preset} placeholder={t('form.presetPlaceholder')} onChange={(event) => { setPreset(event.target.value) }} />
+          </label>
+          <label className={css.field}>
+            <span className={css.fieldLabel}>{t('form.permission')}</span>
+            <select className={css.input} value={permission} onChange={(event) => { setPermission(event.target.value) }}>
+              <option value="">{t('form.permissionInherit')}</option>
+              {PERMISSION_MODES.map(mode => <option key={mode} value={mode}>{permissionLabel(mode)}</option>)}
+            </select>
+          </label>
+          {models === undefined ? null : (
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('form.model')}</span>
+              <select className={css.input} name="model" value={model} onChange={(event) => { setModel(event.target.value) }}>
+                <option value="">{t('member.inherit')}</option>
+                {modelRows(models, model).map(row => <option key={row.value} value={row.value}>{row.label}</option>)}
+              </select>
+            </label>
+          )}
+          {models === undefined && efforts === undefined ? null : (
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('form.reasoningEffort')}</span>
+              <select
+                className={css.input}
+                name="reasoningEffort"
+                aria-label={t('form.reasoningEffort')}
+                value={reasoningEffort}
+                onChange={(event) => { setReasoningEffort(event.target.value) }}
+              >
+                <option value="">{t('form.effortInherit')}</option>
+                {effortRows(levels, reasoningEffort).map(row => <option key={row.value} value={row.value}>{row.label}</option>)}
+              </select>
+              {modelDeclaresNoLevels(models, model) ? <span className={css.fieldHint}>{t('form.effortNoLevels')}</span> : null}
+            </label>
+          )}
+        </>
+      ) : null}
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('form.brief')}</span>
         <textarea className={css.textarea} value={brief} placeholder={t('form.briefPlaceholder')} onChange={(event) => { setBrief(event.target.value) }} />

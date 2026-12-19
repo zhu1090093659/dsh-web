@@ -6,7 +6,9 @@ import {
   BRIEF_MAX_LENGTH,
   DESCRIPTION_MAX_LENGTH,
   DSH_AGENTS_SCHEMA_VERSION,
+  HARNESS_ID_MAX_LENGTH,
   ID_MAX_LENGTH,
+  isHarnessId,
   NAME_MAX_LENGTH,
   PIN_MAX_LENGTH,
   SQUAD_GOAL_MAX_LENGTH,
@@ -75,13 +77,19 @@ function readMemberRow(value: unknown, teamId: string): MemberDefinition | undef
   if (!isText(row.name, NAME_MAX_LENGTH)) return undefined
   if (!optionalText(row.preset, PIN_MAX_LENGTH) || !optionalText(row.model, PIN_MAX_LENGTH)) return undefined
   if (!optionalText(row.reasoningEffort, PIN_MAX_LENGTH) || !optionalText(row.brief, BRIEF_MAX_LENGTH)) return undefined
+  if (!optionalText(row.harness, HARNESS_ID_MAX_LENGTH)) return undefined
   if (row.permission !== undefined && !isAgentsPermission(row.permission)) return undefined
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined
+  if (row.harness !== undefined) {
+    if (!isHarnessId(row.harness)) return undefined
+    if (row.preset !== undefined || row.permission !== undefined || row.model !== undefined || row.reasoningEffort !== undefined) return undefined
+  }
   return {
     id: row.id,
     teamId,
     name: row.name,
     ...(row.preset === undefined ? {} : { preset: row.preset as string }),
+    ...(row.harness === undefined ? {} : { harness: row.harness }),
     ...(row.permission === undefined ? {} : { permission: row.permission }),
     ...(row.model === undefined ? {} : { model: row.model as string }),
     ...(row.reasoningEffort === undefined ? {} : { reasoningEffort: row.reasoningEffort as string }),
@@ -124,7 +132,7 @@ function readRunRow(value: unknown): RunRecord | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const row = value as Record<string, unknown>
   if (!isText(row.id, ID_MAX_LENGTH) || !isText(row.teamId, ID_MAX_LENGTH)) return undefined
-  if (!isText(row.sessionId, ID_MAX_LENGTH) || !isTimestamp(row.createdAt)) return undefined
+  if (!isTimestamp(row.createdAt)) return undefined
   if (row.status !== 'running' && row.status !== 'settled' && row.status !== 'failed') return undefined
   if (row.failure !== undefined && typeof row.failure !== 'string') return undefined
   if (row.kind !== undefined && row.kind !== 'member' && row.kind !== 'squad') return undefined
@@ -132,11 +140,19 @@ function readRunRow(value: unknown): RunRecord | undefined {
   if (kind === 'member' && !isText(row.memberId, ID_MAX_LENGTH)) return undefined
   if (kind === 'squad' && row.memberId !== undefined) return undefined
   if (row.goal !== undefined && (typeof row.goal !== 'string' || row.goal.length > SQUAD_GOAL_MAX_LENGTH)) return undefined
+  const hasSession = isText(row.sessionId, ID_MAX_LENGTH)
+  if (row.sessionId !== undefined && !hasSession) return undefined
+  const hasHarness = row.harness !== undefined
+  if (hasHarness && !(typeof row.harness === 'string' && isHarnessId(row.harness))) return undefined
+  if (hasHarness && kind === 'squad') return undefined
+  if (!hasSession && !hasHarness) return undefined
+  if (hasHarness && hasSession) return undefined
   return {
     id: row.id,
     teamId: row.teamId,
     ...(kind === 'squad' ? {} : { memberId: row.memberId as string }),
-    sessionId: row.sessionId,
+    ...(hasSession ? { sessionId: row.sessionId as string } : {}),
+    ...(hasHarness ? { harness: row.harness as string } : {}),
     createdAt: row.createdAt,
     status: row.status,
     ...(row.failure === undefined ? {} : { failure: row.failure }),
@@ -209,7 +225,7 @@ export class AgentsLedger {
     mkdirSync(directory, { recursive: true })
     const lockFile = join(directory, AGENTS_LEDGER_LOCK_FILE)
     const lockToken = ownerPid + '-' + now() + '-' + Math.random().toString(16).slice(2)
-    const lockFd = acquireLock(lockFile, ownerPid, lockToken, now)
+    const lockFd = acquireOwnerLock(lockFile, ownerPid, lockToken, now)
     try {
       const ledger = new AgentsLedger(directory, ownerPid, now, lockToken, lockFd, readDocument(join(directory, AGENTS_LEDGER_FILE)))
       // Materialize the document before the first write so permissions and revision exist.
@@ -231,6 +247,7 @@ export class AgentsLedger {
   }
 
   mutate<T>(change: (document: AgentsLedgerDocument) => T): T {
+    if (this.lockFd === undefined) throw new AgentsError('ledger-owned', 'the dsh-agents ledger lock is no longer held by this instance')
     const draft = structuredClone(this.document)
     const result = change(draft)
     draft.revision = this.document.revision + 1
@@ -257,28 +274,33 @@ export class AgentsLedger {
 
   /** Fsync a pid-tagged temporary file, then rename it over the document. */
   private commitDocument(document: AgentsLedgerDocument): void {
-    mkdirSync(dirname(this.file), { recursive: true })
-    const temporary = this.file + '.tmp-' + this.ownerPid
-    let fd: number | undefined
+    commitLedgerFile(this.file, document, this.ownerPid)
+  }
+}
+
+/** Fsync a pid-tagged temporary file, then rename it over the document. */
+export function commitLedgerFile(file: string, document: unknown, ownerPid: number): void {
+  mkdirSync(dirname(file), { recursive: true })
+  const temporary = file + '.tmp-' + ownerPid
+  let fd: number | undefined
+  try {
+    fd = openSync(temporary, 'w', 0o600)
+    writeFileSync(fd, JSON.stringify(document, null, 2), { encoding: 'utf8' })
+    fsyncSync(fd)
+    closeSync(fd)
+    fd = undefined
+    try { chmodSync(temporary, 0o600) } catch { /* Windows ACLs, not mode bits, govern access. */ }
+    renameSync(temporary, file)
     try {
-      fd = openSync(temporary, 'w', 0o600)
-      writeFileSync(fd, JSON.stringify(document, null, 2), { encoding: 'utf8' })
-      fsyncSync(fd)
-      closeSync(fd)
-      fd = undefined
-      try { chmodSync(temporary, 0o600) } catch { /* Windows ACLs, not mode bits, govern access. */ }
-      renameSync(temporary, this.file)
-      try {
-        const directoryFd = openSync(dirname(this.file), 'r')
-        try { fsyncSync(directoryFd) } finally { closeSync(directoryFd) }
-      } catch {
-        // Windows cannot fsync a directory handle; rename remains atomic.
-      }
-    } catch (error) {
-      if (fd !== undefined) closeSync(fd)
-      try { unlinkSync(temporary) } catch { /* Cleanup is best-effort; preserve the write failure. */ }
-      throw new AgentsError('ledger-write-failed', 'the dsh-agents ledger could not be written: ' + (error instanceof Error ? error.message : String(error)))
+      const directoryFd = openSync(dirname(file), 'r')
+      try { fsyncSync(directoryFd) } finally { closeSync(directoryFd) }
+    } catch {
+      // Windows cannot fsync a directory handle; rename remains atomic.
     }
+  } catch (error) {
+    if (fd !== undefined) closeSync(fd)
+    try { unlinkSync(temporary) } catch { /* Cleanup is best-effort; preserve the write failure. */ }
+    throw new AgentsError('ledger-write-failed', 'the dsh-agents ledger could not be written: ' + (error instanceof Error ? error.message : String(error)))
   }
 }
 
@@ -294,12 +316,12 @@ function readDocument(file: string): AgentsLedgerDocument {
   return parseDocument(text)
 }
 
-function closeLock(fd: number): void {
+export function closeLock(fd: number): void {
   try { closeSync(fd) } catch { }
 }
 
 /** Reclaim only a dead owner lock; refuse a live owner. */
-function acquireLock(lockFile: string, pid: number, token: string, now: () => number): number {
+export function acquireOwnerLock(lockFile: string, pid: number, token: string, now: () => number): number {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const fd = openSync(lockFile, 'wx', 0o600)

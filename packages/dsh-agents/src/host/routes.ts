@@ -11,6 +11,9 @@ import {
   gateMemberRequestBody,
   gateTeamRequestBody,
   parseDescribeRequestBody,
+  parseHarnessDeleteRequestBody,
+  parseHarnessProbeRequestBody,
+  parseHarnessRequestBody,
   parseMemberDeleteRequestBody,
   parseRunRequestBody,
   parseSquadRunRequestBody,
@@ -252,6 +255,52 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the describe request names no squad')
           // Let the Host bound the model call; the browser reads the response body before waiting.
           writeJson(res, 200, { description: await service.describe(body) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessRequestBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness request does not carry one valid harness draft')
+          writeJson(res, 200, { harness: service.saveHarness(body.harness) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/delete',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessDeleteRequestBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the request does not name one harness and confirm its deletion')
+          service.deleteHarness(body.harnessId)
+          writeJson(res, 200, { ok: true })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/probe',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessProbeRequestBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the probe request does not name one harness')
+          writeJson(res, 200, { version: await service.probeHarness(body.harnessId) })
         } catch (error) {
           replyFailure(res, error)
         }

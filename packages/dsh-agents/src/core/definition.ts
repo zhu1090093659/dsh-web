@@ -35,6 +35,7 @@ export function createMember(draft: MemberDraft, teamId: string, now: number, id
     teamId,
     name: draft.name,
     ...(draft.preset === undefined ? {} : { preset: draft.preset }),
+    ...(draft.harness === undefined ? {} : { harness: draft.harness }),
     ...(draft.permission === undefined ? {} : { permission: draft.permission }),
     ...(draft.model === undefined ? {} : { model: draft.model }),
     ...(draft.reasoningEffort === undefined ? {} : { reasoningEffort: draft.reasoningEffort }),

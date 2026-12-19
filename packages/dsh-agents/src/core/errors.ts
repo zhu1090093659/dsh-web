@@ -39,6 +39,13 @@ const STATUS_BY_CODE: Record<AgentsErrorCode, number> = {
   'ledger-write-failed': 500,
   'describe-unavailable': 503,
   'describe-failed': 502,
+  'harness-not-found': 404,
+  'harness-disabled': 409,
+  'harness-adapter-unavailable': 503,
+  'harness-probe-failed': 502,
+  'harness-start-failed': 502,
+  'harness-ssh-unavailable': 503,
+  'harness-ssh-host-unknown': 409,
   'internal-error': 500,
 }
 

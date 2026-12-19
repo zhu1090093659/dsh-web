@@ -33,7 +33,7 @@ export const AGENTS_TOOL_NAMES = [
   'squads_run_squad',
 ] as const
 
-export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch sessions. A squad is a named set of member definitions sharing one workspace; a member may pin an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt. An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run costs API quota: squads_run_member opens one real DSH session for that member, and squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context, never by a first message. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
+export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch runs. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, and squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context, never by a first message. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
 
 export interface AgentsToolHost {
   stateView(): Promise<AgentsStateView>
@@ -77,6 +77,7 @@ function memberSummary(member: MemberDefinition): Record<string, unknown> {
     id: member.id,
     name: member.name,
     ...(member.preset === undefined ? {} : { preset: member.preset }),
+    ...(member.harness === undefined ? {} : { harness: member.harness }),
     ...(member.permission === undefined ? {} : { permission: member.permission }),
     ...(member.model === undefined ? {} : { model: member.model }),
     ...(member.reasoningEffort === undefined ? {} : { reasoningEffort: member.reasoningEffort }),
@@ -177,6 +178,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
           additionalProperties: false,
           properties: {
             name: { type: 'string', required: true, description: 'Member display name; it must not be blank.' },
+            harness: { type: 'string', description: 'External harness profile id this member runs through. Mutually exclusive with preset, permission, model and reasoningEffort; when set, the member run starts that CLI harness instead of a DSH session.' },
             preset: { type: 'string', description: 'Agent preset id this member session composes from.' },
             permission: { type: 'string', description: 'Permission preset applied to the member session before its first step: one of read-only, workspace-write or danger-full-access.' },
             model: { type: 'string', description: 'Model route as provider/model, or a bare model id.' },
@@ -288,11 +290,12 @@ function buildMemberAddTool(host: AgentsToolHost): ToolDefinition {
     parameters: {
       squadId: { type: 'string', description: 'Squad to add the member to. Required.' },
       name: { type: 'string', required: true, description: 'Member display name; it must not be blank.' },
+      harness: { type: 'string', description: 'External harness profile id this member runs through; mutually exclusive with preset, permission, model and reasoningEffort.' },
       preset: { type: 'string', description: 'Agent preset id this member session composes from.' },
       permission: { type: 'string', description: 'Permission preset applied to the member session before its first step: one of read-only, workspace-write or danger-full-access.' },
       model: { type: 'string', description: 'Model route as provider/model, or a bare model id.' },
       reasoningEffort: { type: 'string', description: 'Reasoning effort id for the pinned model; it travels only with a model pin.' },
-      brief: { type: 'string', description: 'Member-level brief that becomes this member session system prompt.' },
+      brief: { type: 'string', description: 'Member-level brief that becomes this member session system prompt; for a harness member it opens the CLI task text.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args) {
@@ -302,6 +305,7 @@ function buildMemberAddTool(host: AgentsToolHost): ToolDefinition {
         teamId: squadId,
         member: {
           name: args.name,
+          ...(args.harness === undefined ? {} : { harness: args.harness }),
           ...(args.preset === undefined ? {} : { preset: args.preset }),
           ...(args.permission === undefined ? {} : { permission: args.permission }),
           ...(args.model === undefined ? {} : { model: args.model }),
@@ -329,11 +333,12 @@ function buildMemberUpdateTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squad_member_update',
     host: 'independent',
-    description: 'Change one member definition of one squad. A partial merge: a field this call omits keeps the value the member already has, and an empty string clears an optional one (including the permission pin). The name cannot be blank. A member cannot be moved to another squad; delete it and add it there instead.',
+    description: 'Change one member definition of one squad. A partial merge: a field this call omits keeps the value the member already has, and an empty string clears an optional one (including the permission pin). The name cannot be blank. A harness member is exclusive with DSH pins: clear preset, permission, model and reasoningEffort with empty strings before binding a harness, or clear harness with an empty string before pinning them. A member cannot be moved to another squad; delete it and add it there instead.',
     parameters: {
       squadId: { type: 'string', description: 'Squad the member belongs to. Required.' },
       memberId: { type: 'string', description: 'Member id, as squads_read reports it. Required.' },
       name: { type: 'string', description: 'Replacement display name; it must not be blank.' },
+      harness: { type: 'string', description: 'Replacement external harness profile id; an empty string clears it. Mutually exclusive with preset, permission, model and reasoningEffort.' },
       preset: { type: 'string', description: 'Replacement agent preset id; an empty string clears it.' },
       permission: { type: 'string', description: 'Replacement permission preset, one of read-only, workspace-write or danger-full-access; an empty string clears the pin.' },
       model: { type: 'string', description: 'Replacement model route; an empty string clears it.' },
@@ -354,6 +359,7 @@ function buildMemberUpdateTool(host: AgentsToolHost): ToolDefinition {
           member: {
             id: member.id,
             name: args.name === undefined ? member.name : args.name,
+            harness: merged(args.harness, member.harness),
             preset: merged(args.preset, member.preset),
             permission: merged(args.permission, member.permission),
             model: merged(args.model, member.model),
@@ -406,11 +412,11 @@ function buildRunMemberTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_run_member',
     host: 'independent',
-    description: 'Launch one real DSH session for one member of one squad, and record the run. This is not free: it creates a session and spends API quota. It fails closed before any session exists when the pinned workspace or agent preset cannot be resolved on this Host, or when the member pins an unusable model route; a squad that pins no workspace runs in the Host default session directory. The member brief reaches the session through its system prompt, so firstMessage is only ever the first user message.',
+    description: 'Launch one member of one squad and record the run. A DSH-preset member opens one real DSH session and spends API quota; it fails closed before any session exists when the pinned workspace or agent preset cannot be resolved on this Host, or when the member pins an unusable model route, and a squad that pins no workspace runs in the Host default session directory. The member brief reaches that session through its system prompt, so firstMessage is only ever the first user message. A harness member instead starts its bound external CLI harness directly: the prompt joins the member brief and firstMessage, the run carries no session id, and the CLI accepts no follow-up messages.',
     parameters: {
       squadId: { type: 'string', description: 'Squad the member belongs to. Required.' },
       memberId: { type: 'string', description: 'Member id to launch. Required.' },
-      firstMessage: { type: 'string', description: 'Optional first user message queued on the new session. Omit to launch it without one.' },
+      firstMessage: { type: 'string', description: 'Optional first message: the first user message for a DSH session member, or the task text appended after the member brief for a harness member. A harness member needs a brief or this message to have any task text.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args) {

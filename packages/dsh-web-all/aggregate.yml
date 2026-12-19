@@ -12,6 +12,12 @@ patchFrom:
   # 反了只是多等一次服务，但两份清单保持「提供方紧跟看板」的同一读法。
   - ../dsh-task-board-team
   - ../dsh-agents
+  # 四类 CLI harness 子插件只向 dsh-agents 的 agentsHarness 服务注册各自适配器，
+  # 行自身等该服务出现后才挂载；放在 dsh-agents 之后先就位服务，少一次等待。
+  - ../dsh-agents-claude-code
+  - ../dsh-agents-codex
+  - ../dsh-agents-kimi-code
+  - ../dsh-agents-antigravity
   - ../dsh-remote-bridge
   # dsh-task-board-remote 紧跟远程桥：它的宿主半区把看板的 board.v1 能力面绑到桥的
   # remoteBridge 扩展缝上，还要拿到看板插件（dsh-task-board）的 taskBoard 服务。
@@ -40,6 +46,10 @@ deps:
   - ../dsh-task-board-github
   - ../dsh-task-board-team
   - ../dsh-agents
+  - ../dsh-agents-claude-code
+  - ../dsh-agents-codex
+  - ../dsh-agents-kimi-code
+  - ../dsh-agents-antigravity
   - ../dsh-remote-bridge
   - ../dsh-task-board-remote
   - ../dsh-ssh

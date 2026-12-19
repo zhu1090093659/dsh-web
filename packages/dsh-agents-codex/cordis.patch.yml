@@ -1,0 +1,4 @@
+# The row id stays package-local because loader ids collide silently.
+- insert:
+    - id: dsh-agents-codex
+      name: '@linxin666/dsh-agents-codex'

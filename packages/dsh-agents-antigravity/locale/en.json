@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity",
+    "description": "Registers the Antigravity CLI adapter for dsh-agents."
+  }
+}

@@ -25,6 +25,7 @@ export interface SquadMember {
   id: string
   name: string
   preset?: string
+  harness?: string
   permission?: SquadMemberPermission
   model?: string
   reasoningEffort?: string
@@ -46,7 +47,8 @@ export interface SquadRun {
   squadId: string
   kind: 'squad' | 'member'
   memberId?: string
-  sessionId: string
+  sessionId?: string
+  harness?: string
   createdAt: number
   status: 'running' | 'settled' | 'failed'
   failure?: string
@@ -119,15 +121,17 @@ function memberOf(value: unknown, squadId?: string): SquadMember {
     throw unusable('a member row of another squad')
   }
   const preset = optionalText(row.preset)
+  const harness = optionalText(row.harness)
   const model = optionalText(row.model)
   const reasoningEffort = optionalText(row.reasoningEffort)
   const brief = optionalText(row.brief)
-  if (preset === null || model === null || reasoningEffort === null || brief === null) throw unusable('a member pin that is not text')
+  if (preset === null || harness === null || model === null || reasoningEffort === null || brief === null) throw unusable('a member pin that is not text')
   if (row.permission !== undefined && !PERMISSIONS.has(String(row.permission))) throw unusable('a member permission outside the DSH presets')
   return {
     id: row.id,
     name: row.name,
     ...(preset === undefined ? {} : { preset }),
+    ...(harness === undefined ? {} : { harness }),
     ...(row.permission === undefined ? {} : { permission: row.permission as SquadMemberPermission }),
     ...(model === undefined ? {} : { model }),
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
@@ -176,7 +180,11 @@ function runOf(value: unknown): SquadRun {
   if (typeof row.id !== 'string' || row.id === '' || typeof row.teamId !== 'string' || row.teamId === '') {
     throw unusable('a run row without an id and a squad id')
   }
-  if (typeof row.sessionId !== 'string' || row.sessionId === '') throw unusable('a run row without a session id')
+  const sessionId = optionalText(row.sessionId)
+  const harness = optionalText(row.harness)
+  if (sessionId === null || harness === null) throw unusable('a run pin that is not text')
+  if (sessionId === undefined && harness === undefined) throw unusable('a run row without a session id or a harness id')
+  if (sessionId !== undefined && harness !== undefined) throw unusable('a run row carrying both a session id and a harness id')
   if (typeof row.createdAt !== 'number' || !Number.isFinite(row.createdAt)) throw unusable('a run row without a creation time')
   if (row.status !== 'running' && row.status !== 'settled' && row.status !== 'failed') throw unusable('a run row outside the three statuses')
   if (row.kind !== undefined && row.kind !== 'member' && row.kind !== 'squad') throw unusable('a run of an unknown kind')
@@ -184,12 +192,14 @@ function runOf(value: unknown): SquadRun {
   const kind = row.kind === 'squad' ? 'squad' : 'member'
   if (kind === 'member' && (typeof row.memberId !== 'string' || row.memberId === '')) throw unusable('a member run without a member id')
   if (kind === 'squad' && row.memberId !== undefined) throw unusable('a squad run that names a member')
+  if (kind === 'squad' && harness !== undefined) throw unusable('a squad run that names a harness')
   return {
     id: row.id,
     squadId: row.teamId,
     kind,
     ...(kind === 'squad' ? {} : { memberId: row.memberId as string }),
-    sessionId: row.sessionId,
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(harness === undefined ? {} : { harness }),
     createdAt: row.createdAt,
     status: row.status,
     ...(row.failure === undefined ? {} : { failure: row.failure }),

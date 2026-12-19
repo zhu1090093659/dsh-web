@@ -24,6 +24,59 @@ export const SQUAD_GOAL_MAX_LENGTH = 4_000
 
 export const DESCRIBE_INTENT_MAX_LENGTH = 1_000
 
+export const HARNESS_ID_MAX_LENGTH = 48
+
+export const HARNESS_NAME_MAX_LENGTH = 120
+
+export const HARNESS_ADAPTER_MAX_LENGTH = 64
+
+export const HARNESS_COMMAND_MAX_LENGTH = 512
+
+export const HARNESS_MODEL_MAX_LENGTH = 200
+
+export const HARNESS_ARG_MAX_LENGTH = 2_000
+
+export const HARNESS_ARGS_MAX = 64
+
+export const HARNESS_ENV_MAX = 64
+
+export const HARNESS_ENV_VALUE_MAX_LENGTH = 4_000
+
+export const HARNESS_CWD_MAX_LENGTH = 1_024
+
+export const HARNESS_TIMEOUT_MIN_MS = 1_000
+
+export const HARNESS_TIMEOUT_MAX_MS = 86_400_000
+
+export const HARNESS_PROMPT_MAX_LENGTH = 32_000
+
+export const HARNESS_TRANSPORTS = ['local', 'ssh'] as const
+
+export type HarnessTransport = (typeof HARNESS_TRANSPORTS)[number]
+
+/** Profile ids become model-facing tool names, so they stay a lowercase slug. */
+export function isHarnessId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(value)
+}
+
+/** Never let a profile shadow a built-in delegation or control tool. */
+export const RESERVED_HARNESS_TOOL_NAMES = [
+  'subagent',
+  'subagent_fork',
+  'list_subagent_models',
+  'send_message',
+  'wait_agent',
+  'interrupt_agent',
+] as const
+
+export function derivedHarnessToolName(id: string): string {
+  return 'subagent_' + id.replace(/-/g, '_')
+}
+
+export function isReservedHarnessToolName(name: string): boolean {
+  return (RESERVED_HARNESS_TOOL_NAMES as readonly string[]).includes(name)
+}
+
 /** Stable machine codes; human text is not a contract and never includes a stack. */
 export const AGENTS_ERROR_CODES = [
   'invalid-request',
@@ -49,6 +102,13 @@ export const AGENTS_ERROR_CODES = [
   'ledger-write-failed',
   'describe-unavailable',
   'describe-failed',
+  'harness-not-found',
+  'harness-disabled',
+  'harness-adapter-unavailable',
+  'harness-probe-failed',
+  'harness-start-failed',
+  'harness-ssh-unavailable',
+  'harness-ssh-host-unknown',
   'internal-error',
 ] as const
 
@@ -59,12 +119,50 @@ export interface MemberDefinition {
   teamId: string
   name: string
   preset?: string
+  /** A harness profile makes this member an external CLI agent instead of a DSH session. */
+  harness?: string
   permission?: 'read-only' | 'workspace-write' | 'danger-full-access'
   model?: string
   reasoningEffort?: string
   brief?: string
   createdAt: number
   updatedAt: number
+}
+
+export interface HarnessProfile {
+  id: string
+  name: string
+  adapter: string
+  description?: string
+  enabled: boolean
+  command?: string
+  model?: string
+  args?: string[]
+  env?: Record<string, string>
+  cwd?: string
+  transport: HarnessTransport
+  sshHost?: string
+  timeoutMs?: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type HarnessProfileDraft = Omit<HarnessProfile, 'id' | 'createdAt' | 'updatedAt' | 'enabled' | 'transport'> & { id?: string; enabled?: boolean; transport?: HarnessTransport }
+
+/** Serializable adapter facts the agents panel renders without loading the harness plugin. */
+export interface HarnessAdapterInfo {
+  id: string
+  label: string
+  description: string
+  defaultCommand: string
+  defaultArgs: readonly string[]
+  docsUrl?: string
+}
+
+export interface HarnessProbeResult {
+  ok: boolean
+  version?: string
+  error?: string
 }
 
 export interface TeamDefinition {
@@ -86,7 +184,10 @@ export interface RunRecord {
   id: string
   teamId: string
   memberId?: string
-  sessionId: string
+  /** Absent on a harness run, which owns a CLI process instead of a DSH session. */
+  sessionId?: string
+  /** Harness profile id of a harness-backed member run. */
+  harness?: string
   createdAt: number
   status: 'running' | 'settled' | 'failed'
   failure?: string
@@ -125,6 +226,12 @@ export interface AgentsStateView {
   models?: readonly AgentsModelOption[]
   /** Omitted with models and when no offered model declares a level. */
   efforts?: readonly string[]
+  /** Omitted when the harness ledger is unusable; otherwise the configured profiles. */
+  harnesses?: readonly HarnessProfile[]
+  /** Omitted when no harness adapter package is mounted. */
+  harnessAdapters?: readonly HarnessAdapterInfo[]
+  /** dsh-ssh host aliases offered for remote harness profiles; omitted when dsh-ssh is absent. */
+  sshHosts?: readonly string[]
 }
 
 export interface TeamRequestBody {
@@ -178,6 +285,27 @@ export interface DescribeRequestBody {
 
 export interface DescribeResponseBody {
   description: string
+}
+
+export interface HarnessRequestBody {
+  harness: HarnessProfileDraft
+}
+
+export interface HarnessResponseBody {
+  harness: HarnessProfile
+}
+
+export interface HarnessDeleteRequestBody {
+  harnessId: string
+  confirm: true
+}
+
+export interface HarnessProbeRequestBody {
+  harnessId: string
+}
+
+export interface HarnessProbeResponseBody {
+  version: string
 }
 
 export interface OkResponseBody {
@@ -237,7 +365,11 @@ function textField(value: unknown, field: string, max: number): Gate<string | un
   return { value: trimmed === '' ? undefined : trimmed }
 }
 
-const MEMBER_DRAFT_FIELDS = ['id', 'name', 'preset', 'permission', 'model', 'reasoningEffort', 'brief'] as const
+const MEMBER_DRAFT_FIELDS = ['id', 'name', 'preset', 'harness', 'permission', 'model', 'reasoningEffort', 'brief'] as const
+
+const HARNESS_DRAFT_FIELDS = ['id', 'name', 'adapter', 'description', 'enabled', 'command', 'model', 'args', 'env', 'cwd', 'transport', 'sshHost', 'timeoutMs'] as const
+
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const TEAM_DRAFT_FIELDS = ['id', 'name', 'description', 'workspaceId', 'leadPreset', 'order'] as const
 
@@ -264,17 +396,144 @@ export function gateMemberDraft(value: unknown): Gate<MemberDraft> {
   if ('reason' in reasoningEffort) return reasoningEffort
   const brief = textField(draft.brief, 'brief', BRIEF_MAX_LENGTH)
   if ('reason' in brief) return brief
+  const harness = textField(draft.harness, 'harness', HARNESS_ID_MAX_LENGTH)
+  if ('reason' in harness) return harness
+  if (harness.value !== undefined && !isHarnessId(harness.value)) {
+    return { reason: 'the harness must be a lowercase profile id of at most ' + HARNESS_ID_MAX_LENGTH + ' characters' }
+  }
+  if (harness.value !== undefined && (preset.value !== undefined || draft.permission !== undefined || model.value !== undefined || reasoningEffort.value !== undefined)) {
+    return { reason: 'a harness member binds no DSH preset, permission, model or reasoning effort' }
+  }
   return {
     value: {
       ...(id === undefined ? {} : { id }),
       name,
       ...(preset.value === undefined ? {} : { preset: preset.value }),
+      ...(harness.value === undefined ? {} : { harness: harness.value }),
       ...(draft.permission === undefined ? {} : { permission: draft.permission }),
       ...(model.value === undefined ? {} : { model: model.value }),
       ...(reasoningEffort.value === undefined ? {} : { reasoningEffort: reasoningEffort.value }),
       ...(brief.value === undefined ? {} : { brief: brief.value }),
     },
   }
+}
+
+/** Validate the full harness configuration before any ledger write. */
+export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
+  const draft = record(value)
+  if (draft === undefined) return { reason: 'the harness draft must be an object' }
+  const unknown = unknownFieldReason(draft, HARNESS_DRAFT_FIELDS, 'harness draft')
+  if (unknown !== undefined) return { reason: unknown }
+  if (typeof draft.name !== 'string') return { reason: 'the name must be text' }
+  const name = draft.name.trim()
+  if (name === '') return { reason: 'the name must not be blank' }
+  if (name.length > HARNESS_NAME_MAX_LENGTH) return { reason: 'the name is ' + name.length + ' characters and the cap is ' + HARNESS_NAME_MAX_LENGTH }
+  if (name.includes('\u0000')) return { reason: 'the name must not contain a NUL byte' }
+  let id: string | undefined
+  if (draft.id !== undefined) {
+    if (!isHarnessId(draft.id)) return { reason: 'the harness id must be a lowercase id of at most ' + HARNESS_ID_MAX_LENGTH + ' characters' }
+    if (isReservedHarnessToolName(derivedHarnessToolName(draft.id))) return { reason: 'the harness id "' + draft.id + '" derives the reserved tool name "' + derivedHarnessToolName(draft.id) + '"' }
+    id = draft.id
+  }
+  if (typeof draft.adapter !== 'string') return { reason: 'the adapter must be text' }
+  const adapter = draft.adapter.trim()
+  if (adapter === '') return { reason: 'the adapter must not be blank' }
+  if (adapter.includes('\u0000')) return { reason: 'the adapter must not contain a NUL byte' }
+  if (adapter.length > HARNESS_ADAPTER_MAX_LENGTH) return { reason: 'the adapter is ' + adapter.length + ' characters and the cap is ' + HARNESS_ADAPTER_MAX_LENGTH }
+  if (draft.enabled !== undefined && typeof draft.enabled !== 'boolean') return { reason: 'the enabled flag must be a boolean' }
+  const description = textField(draft.description, 'description', DESCRIPTION_MAX_LENGTH)
+  if ('reason' in description) return description
+  if (description.value !== undefined && description.value.includes('\u0000')) return { reason: 'the description must not contain a NUL byte' }
+  const command = textField(draft.command, 'command', HARNESS_COMMAND_MAX_LENGTH)
+  if ('reason' in command) return command
+  if (command.value !== undefined && command.value.includes('\u0000')) return { reason: 'the command must not contain a NUL byte' }
+  const model = textField(draft.model, 'model', HARNESS_MODEL_MAX_LENGTH)
+  if ('reason' in model) return model
+  if (model.value !== undefined && model.value.includes('\u0000')) return { reason: 'the model must not contain a NUL byte' }
+  const cwd = textField(draft.cwd, 'cwd', HARNESS_CWD_MAX_LENGTH)
+  if ('reason' in cwd) return cwd
+  if (cwd.value !== undefined && cwd.value.includes('\u0000')) return { reason: 'the cwd must not contain a NUL byte' }
+  let args: string[] | undefined
+  if (draft.args !== undefined) {
+    if (!Array.isArray(draft.args) || draft.args.length > HARNESS_ARGS_MAX) {
+      return { reason: 'the args must be an array of at most ' + HARNESS_ARGS_MAX + ' strings' }
+    }
+    const list: string[] = []
+    for (const item of draft.args) {
+      if (typeof item !== 'string' || item.length > HARNESS_ARG_MAX_LENGTH) return { reason: 'each arg must be text of at most ' + HARNESS_ARG_MAX_LENGTH + ' characters' }
+      if (item.includes('\u0000')) return { reason: 'an arg must not contain a NUL byte' }
+      list.push(item)
+    }
+    args = list
+  }
+  let env: Record<string, string> | undefined
+  if (draft.env !== undefined) {
+    const entries = record(draft.env)
+    if (entries === undefined) return { reason: 'the env must be an object of KEY=VALUE text' }
+    const keys = Object.keys(entries)
+    if (keys.length > HARNESS_ENV_MAX) return { reason: 'the env carries ' + keys.length + ' entries and the cap is ' + HARNESS_ENV_MAX }
+    const out: Record<string, string> = {}
+    for (const key of keys) {
+      if (!ENV_KEY_RE.test(key)) return { reason: 'the env key "' + key + '" is not a variable name' }
+      const entry = entries[key]
+      if (typeof entry !== 'string' || entry.length > HARNESS_ENV_VALUE_MAX_LENGTH) {
+        return { reason: 'each env value must be text of at most ' + HARNESS_ENV_VALUE_MAX_LENGTH + ' characters' }
+      }
+      if (entry.includes('\u0000')) return { reason: 'an env value must not contain a NUL byte' }
+      out[key] = entry
+    }
+    env = out
+  }
+  const transport = draft.transport === undefined ? 'local' : draft.transport
+  if (transport !== 'local' && transport !== 'ssh') return { reason: 'the transport must be local or ssh' }
+  const sshHost = textField(draft.sshHost, 'ssh host', PIN_MAX_LENGTH)
+  if ('reason' in sshHost) return sshHost
+  if (sshHost.value !== undefined && sshHost.value.includes('\u0000')) return { reason: 'the ssh host must not contain a NUL byte' }
+  if (transport === 'ssh' && sshHost.value === undefined) return { reason: 'an ssh harness names one dsh-ssh host alias' }
+  if (draft.timeoutMs !== undefined) {
+    if (typeof draft.timeoutMs !== 'number' || !Number.isInteger(draft.timeoutMs) || draft.timeoutMs < HARNESS_TIMEOUT_MIN_MS || draft.timeoutMs > HARNESS_TIMEOUT_MAX_MS) {
+      return { reason: 'the timeout must be a whole number of milliseconds between ' + HARNESS_TIMEOUT_MIN_MS + ' and ' + HARNESS_TIMEOUT_MAX_MS }
+    }
+  }
+  return {
+    value: {
+      ...(id === undefined ? {} : { id }),
+      name,
+      adapter,
+      ...(description.value === undefined ? {} : { description: description.value }),
+      enabled: draft.enabled ?? true,
+      ...(command.value === undefined ? {} : { command: command.value }),
+      ...(model.value === undefined ? {} : { model: model.value }),
+      ...(args === undefined ? {} : { args }),
+      ...(env === undefined ? {} : { env }),
+      ...(cwd.value === undefined ? {} : { cwd: cwd.value }),
+      transport,
+      ...(transport === 'ssh' && sshHost.value !== undefined ? { sshHost: sshHost.value } : {}),
+      ...(draft.timeoutMs === undefined ? {} : { timeoutMs: draft.timeoutMs }),
+    },
+  }
+}
+
+export function parseHarnessRequestBody(value: unknown): HarnessRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined) return undefined
+  const unknown = unknownFieldReason(body, ['harness'], 'request')
+  if (unknown !== undefined) return undefined
+  const harness = gateHarnessDraft(body.harness)
+  return 'reason' in harness ? undefined : { harness: harness.value }
+}
+
+export function parseHarnessDeleteRequestBody(value: unknown): HarnessDeleteRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['harnessId', 'confirm'])) return undefined
+  if (!isHarnessId(body.harnessId) || body.confirm !== true) return undefined
+  return { harnessId: body.harnessId, confirm: true }
+}
+
+export function parseHarnessProbeRequestBody(value: unknown): HarnessProbeRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['harnessId']) || !isHarnessId(body.harnessId)) return undefined
+  return { harnessId: body.harnessId }
 }
 
 export function parseMemberDraft(value: unknown): MemberDraft | undefined {
@@ -409,4 +668,7 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/run',
   DSH_AGENTS_API_PREFIX + '/squad/run',
   DSH_AGENTS_API_PREFIX + '/describe',
+  DSH_AGENTS_API_PREFIX + '/harness',
+  DSH_AGENTS_API_PREFIX + '/harness/delete',
+  DSH_AGENTS_API_PREFIX + '/harness/probe',
 ] as const

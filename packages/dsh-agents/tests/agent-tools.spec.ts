@@ -5,10 +5,12 @@ import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AGENTS_TOOL_NAMES, buildAgentsTools } from '../src/host/agent-tools.ts'
+import type { HarnessHostFace } from '../src/host/harness-service.ts'
 import { AGENTS_LEDGER_FILE } from '../src/host/ledger.ts'
 import type { MemberRunGateway } from '../src/host/run-gateway.ts'
 import { AgentsHostService } from '../src/host/service.ts'
-import type { MemberDefinition, RunRecord, TeamDefinition } from '../src/protocol.ts'
+import type { HarnessProfile, MemberDefinition, RunRecord, TeamDefinition } from '../src/protocol.ts'
+import { fakeProfile } from './harness-helpers.ts'
 
 const NOW = 1_700_000_000_000
 const services: AgentsHostService[] = []
@@ -47,6 +49,7 @@ interface HarnessOptions {
   gateway?: MemberRunGateway
   workspaces?: FakeRegistry | undefined
   dir?: string
+  harness?: HarnessHostFace
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -57,6 +60,7 @@ function harness(options: HarnessOptions = {}): Harness {
     dir,
     gateway: options.gateway ?? gateway(),
     ...(picked === undefined ? {} : { workspaces: () => picked }),
+    ...(options.harness === undefined ? {} : { harness: options.harness }),
     now: () => NOW + counter++,
     idFactory: () => 'id-' + String(++counter),
   })
@@ -471,5 +475,52 @@ describe('one squad through its whole life', () => {
     expect(await call(live, 'squads_read', { squadId: squad.id })).toMatchObject({ ok: false, code: 'team-not-found' })
     expect((await call(live, 'squads_list')).squads).toEqual([])
     expect(storedLedger(live).teams).toEqual([])
+  })
+})
+function harnessFace(profiles: HarnessProfile[]): HarnessHostFace {
+  const map = new Map(profiles.map(profile => [profile.id, profile]))
+  return {
+    profiles: () => [...map.values()],
+    adapterInfos: () => [],
+    get: id => map.get(id),
+    save: () => { throw new Error('save is not used by the tool tests') },
+    delete: () => { throw new Error('delete is not used by the tool tests') },
+    probe: async () => 'v1',
+    startRun: async () => { throw new Error('startRun is not used by the tool tests') },
+    sshHosts: () => undefined,
+    toolNameFor: profile => 'subagent_' + profile.id.replace(/-/g, '_'),
+    adapterLabel: adapterId => adapterId === 'fake' ? 'Fake CLI' : undefined,
+    onChange: () => () => undefined,
+  }
+}
+
+describe('squad tools on a harness member', () => {
+  it('operator creates, updates and lists a harness member without dropping its harness', async () => {
+    // Given a host serving one harness profile,
+    const live = harness({ harness: harnessFace([fakeProfile({ id: 'claude', name: 'Claude Local' })]) })
+    // When squads_create makes a harness member, Then the member summary names the harness.
+    const created = await call(live, 'squads_create', { name: 'Harness squad', members: [{ name: 'Helper', harness: 'claude', brief: 'review' }] })
+    expect(created.ok).toBe(true)
+    const squad = created.squad as { id: string; members: Array<{ id: string; harness?: string }> }
+    expect(squad.members[0]?.harness).toBe('claude')
+    // When the member is updated to a new brief, Then the harness survives the partial merge.
+    const updated = await call(live, 'squad_member_update', { squadId: squad.id, memberId: squad.members[0]!.id, brief: 'review v2' })
+    expect((updated.member as { harness?: string }).harness).toBe('claude')
+    const afterUpdate = await call(live, 'squads_read', { squadId: squad.id })
+    expect((afterUpdate.squad as { members: Array<{ brief?: string }> }).members[0]?.brief).toBe('review v2')
+    // When harness is cleared and a preset pinned, Then the member becomes a DSH member.
+    const cleared = await call(live, 'squad_member_update', { squadId: squad.id, memberId: squad.members[0]!.id, harness: '', preset: 'xundong' })
+    expect((cleared.member as { harness?: string }).harness).toBeUndefined()
+    expect((cleared.member as { preset?: string }).preset).toBe('xundong')
+    // When harness is added while the preset remains, Then the gate refuses the mixed draft.
+    const mixed = await call(live, 'squad_member_update', { squadId: squad.id, memberId: squad.members[0]!.id, harness: 'claude' })
+    expect(mixed).toMatchObject({ ok: false, code: 'invalid-request' })
+    // When squad_member_add creates another harness member, Then the reply summary carries the harness.
+    const added = await call(live, 'squad_member_add', { squadId: squad.id, name: 'Second', harness: 'claude', brief: 'x' })
+    expect((added.member as { harness?: string }).harness).toBe('claude')
+    // When the squad is read, Then the cleared member carries no harness and the added one still does.
+    const read = await call(live, 'squads_read', { squadId: squad.id })
+    const members = (read.squad as { members: Array<{ harness?: string }> }).members
+    expect(members.map(member => member.harness)).toEqual([undefined, 'claude'])
   })
 })

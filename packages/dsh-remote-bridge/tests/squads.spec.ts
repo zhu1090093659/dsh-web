@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { CAP_SQUADS } from '../src/core/protocol.ts'
-import { squadsStateOf, SquadRefusal, type SquadMemberRunRequest, type SquadRunRequest, type SquadTransport } from '../src/core/squads.ts'
+import { squadRunOf, squadsStateOf, SquadRefusal, type SquadMemberRunRequest, type SquadRunRequest, type SquadTransport } from '../src/core/squads.ts'
 import { LoopbackSquads } from '../src/host/squads.ts'
 import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
 
@@ -450,6 +450,43 @@ describe('the refusals the squad domain raises', () => {
     // Then the refusal names no squad answer was read, keeping the failure text
     expect(answerOf(harness, 2)).toEqual({ ok: false, e: { code: 'squads-unavailable', msg: 'the loopback call was cut' } })
     expect(harness.logs.some(line => line.includes('squad domain read failed'))).toBe(true)
+  })
+})
+
+describe('harness-backed members and runs', () => {
+  it('operator maps a harness member and a harness run without a session id', () => {
+    // Given a state document with a harness member and a harness run
+    const mapped = squadsStateOf({
+      teams: [{ id: 'squad-1', name: 'Ship it', members: [{ id: 'm-1', name: 'Claude', harness: 'claude', brief: 'review' }] }],
+      runs: [{ id: 'run-1', teamId: 'squad-1', memberId: 'm-1', harness: 'claude', createdAt: 1, status: 'settled' }],
+      host: { ownerPid: 1 },
+    })
+    // When mapped
+    // Then the harness id crosses and the missing session id stays absent
+    expect(mapped.squads[0]?.members[0]).toEqual({ id: 'm-1', name: 'Claude', harness: 'claude', brief: 'review' })
+    expect(mapped.runs[0]).toEqual({ id: 'run-1', squadId: 'squad-1', kind: 'member', memberId: 'm-1', harness: 'claude', createdAt: 1, status: 'settled' })
+  })
+
+  it('operator reads a harness member run answer without a session id', () => {
+    // Given a run answer carrying only a harness id
+    // When mapped
+    const run = squadRunOf({ run: { id: 'run-2', teamId: 'squad-1', memberId: 'm-1', harness: 'claude', createdAt: 2, status: 'running' } })
+    // Then the returned run carries harness and no sessionId
+    expect(run).toEqual({ id: 'run-2', squadId: 'squad-1', kind: 'member', memberId: 'm-1', harness: 'claude', createdAt: 2, status: 'running' })
+  })
+
+  it('operator is refused a run row carrying both a session id and a harness id', () => {
+    // Given a run row naming both identifiers
+    // When mapped
+    // Then the domain refuses as squads-unavailable
+    expect(() => squadsStateOf({ teams: [], runs: [{ id: 'run-4', teamId: 'squad-1', memberId: 'm-1', sessionId: 's-4', harness: 'claude', createdAt: 4, status: 'running' }] })).toThrow(SquadRefusal)
+  })
+
+  it('operator is refused a run row carrying neither a session id nor a harness id', () => {
+    // Given a run row without either id
+    // When mapped
+    // Then the domain refuses as squads-unavailable
+    expect(() => squadsStateOf({ teams: [], runs: [{ id: 'run-3', teamId: 'squad-1', memberId: 'm-1', createdAt: 3, status: 'running' }] })).toThrow(SquadRefusal)
   })
 })
 

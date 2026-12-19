@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Antigravity CLI",
+    "description": "为 dsh-agents 注册 Antigravity CLI 适配器"
+  }
+}

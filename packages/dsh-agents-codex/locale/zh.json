@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex CLI",
+    "description": "为 dsh-agents 注册 Codex CLI 适配器"
+  }
+}

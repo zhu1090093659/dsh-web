@@ -7,10 +7,16 @@ import { agentsHomeDirectory } from './home.ts'
 import { DescribeError, type SquadDescriber } from './describe.ts'
 import { listOfferedModelCatalog, preferredModelRoute } from './model-catalog.ts'
 import { listOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
-import { squadContextText, squadRunFor } from './squad.ts'
+import { squadContextText, squadRunFor, type SquadHarnessInfo } from './squad.ts'
+import type { HarnessHostFace } from './harness-service.ts'
+import type { HarnessRunHandle } from './harness-runner.ts'
+import { HARNESS_PROMPT_MAX_LENGTH } from '../protocol.ts'
 import type {
   AgentsStateView,
   DescribeRequestBody,
+  HarnessAdapterInfo,
+  HarnessProfile,
+  HarnessProfileDraft,
   MemberDefinition,
   MemberDraft,
   RunRecord,
@@ -28,6 +34,8 @@ export interface AgentsHostServiceOptions {
   /** Runs after the squad record is durable and before the Lead prompt. */
   onSquadRun?: (run: RunRecord) => void
   describer?: SquadDescriber
+  /** Harness profiles and runners; absence keeps the squad domain harness-free. */
+  harness?: HarnessHostFace
   now?: () => number
   idFactory?: () => string
 }
@@ -36,12 +44,29 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+const RUN_FAILURE_MAX_LENGTH = 2_000
+
+function boundFailure(text: string): string {
+  return text.length <= RUN_FAILURE_MAX_LENGTH ? text : text.slice(0, RUN_FAILURE_MAX_LENGTH) + '...'
+}
+
+/** The harness receives the member brief and the first message as one task text. */
+function harnessMemberPrompt(member: MemberDefinition, firstMessage: string | undefined): string | undefined {
+  const parts: string[] = []
+  const brief = member.brief?.trim()
+  if (brief !== undefined && brief !== '') parts.push(brief)
+  const message = firstMessage?.trim()
+  if (message !== undefined && message !== '') parts.push(message)
+  return parts.length === 0 ? undefined : parts.join('\n\n')
+}
+
 /** Keep a ledger failure and refuse every operation without touching the bytes. */
 export class AgentsHostService {
   private readonly gateway: MemberRunGateway
   private readonly workspaces: (() => WorkspaceRegistryFace | undefined) | undefined
   private readonly onSquadRun: ((run: RunRecord) => void) | undefined
   private readonly describer: SquadDescriber | undefined
+  private readonly harness: HarnessHostFace | undefined
   private readonly now: () => number
   private readonly idFactory: () => string
   private readonly directory: string
@@ -53,6 +78,7 @@ export class AgentsHostService {
     this.workspaces = options.workspaces
     this.onSquadRun = options.onSquadRun
     this.describer = options.describer
+    this.harness = options.harness
     this.now = options.now ?? Date.now
     this.idFactory = options.idFactory ?? (() => crypto.randomUUID())
     this.directory = options.dir ?? agentsHomeDirectory()
@@ -62,6 +88,20 @@ export class AgentsHostService {
       this.ledger = undefined
       this.failure = isAgentsError(error) ? error : new AgentsError('ledger-corrupt', describe(error))
     }
+    if (this.ledger !== undefined) this.reconcileHarnessRuns()
+  }
+
+  /** A clean unload cancels tracked runs; after an unclean crash the ledger may still hold a running harness record. */
+  private reconcileHarnessRuns(): void {
+    const ledger = this.ledger
+    if (ledger === undefined) return
+    const stale = ledger.snapshot().runs.some(run => run.harness !== undefined && run.status === 'running')
+    if (!stale) return
+    ledger.mutate((document) => {
+      document.runs = document.runs.map(run => run.harness !== undefined && run.status === 'running'
+        ? { ...run, status: 'failed' as const, failure: 'the host restarted while this harness run was in flight' }
+        : run)
+    })
   }
 
   get ledgerFile(): string {
@@ -87,12 +127,33 @@ export class AgentsHostService {
     const presets = await listOfferedPresets(this.gateway)
     const catalog = await listOfferedModelCatalog(this.gateway)
     const workspaces = listOfferedWorkspaces(this.workspaces?.())
+    const harnesses = this.harnessState()
+    const sshHosts = this.harness?.sshHosts()
     return {
       ...state,
       ...(presets === undefined ? {} : { presets }),
       ...(workspaces === undefined ? {} : { workspaces }),
       ...(catalog === undefined ? {} : { models: catalog.models }),
       ...(catalog === undefined || catalog.efforts.length === 0 ? {} : { efforts: catalog.efforts }),
+      ...harnesses,
+      ...(sshHosts === undefined ? {} : { sshHosts }),
+    }
+  }
+
+  /** A broken harness ledger omits the harness fields instead of failing the squad page. */
+  private harnessState(): { harnesses?: readonly HarnessProfile[]; harnessAdapters?: readonly HarnessAdapterInfo[] } {
+    const harness = this.harness
+    if (harness === undefined) return {}
+    let harnessAdapters: readonly HarnessAdapterInfo[]
+    try {
+      harnessAdapters = harness.adapterInfos()
+    } catch {
+      harnessAdapters = []
+    }
+    try {
+      return { harnesses: harness.profiles(), harnessAdapters }
+    } catch {
+      return { harnessAdapters }
     }
   }
 
@@ -202,6 +263,8 @@ export class AgentsHostService {
 
     const workspaceId = this.resolveWorkspacePin(team)
 
+    if (member.harness !== undefined) return await this.runHarnessMember(team, member, request, workspaceId)
+
     const route = parseModelPin(member.model)
     if (member.model !== undefined && route === undefined) {
       throw new AgentsError('model-pin-invalid', 'member "' + member.name + '" pins the model "' + member.model + '" which is not a usable route')
@@ -237,6 +300,80 @@ export class AgentsHostService {
     return this.recordRun(team, member, sessionId, 'running')
   }
 
+  /** Record and start one harness-backed member run; its process settles the record when it exits. */
+  private async runHarnessMember(
+    team: TeamDefinition,
+    member: MemberDefinition,
+    request: RunRequestBody,
+    workspaceId: string | undefined,
+  ): Promise<RunRecord> {
+    const harness = this.harness
+    if (harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
+    const harnessId = member.harness as string
+    const profile = harness.get(harnessId)
+    if (profile === undefined) throw new AgentsError('harness-not-found', 'no harness profile has the id "' + harnessId + '"')
+    if (!profile.enabled) throw new AgentsError('harness-disabled', 'the harness profile "' + profile.name + '" is disabled')
+    const prompt = harnessMemberPrompt(member, request.firstMessage)
+    if (prompt === undefined) throw new AgentsError('invalid-request', 'a harness member run needs a member brief or a first message to hand to the harness')
+    if (prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
+      throw new AgentsError('invalid-request', 'the harness prompt is ' + prompt.length + ' characters and the cap is ' + HARNESS_PROMPT_MAX_LENGTH)
+    }
+    const cwd = this.workspaceDirectory(workspaceId) ?? process.cwd()
+    const run: RunRecord = {
+      id: this.idFactory(),
+      teamId: team.id,
+      memberId: member.id,
+      harness: profile.id,
+      createdAt: this.now(),
+      status: 'running',
+    }
+    this.requireLedger().mutate((document) => {
+      document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
+    })
+    let handle: HarnessRunHandle
+    try {
+      handle = await harness.startRun(profile, { prompt, cwd })
+    } catch (error) {
+      const failure = describe(error)
+      this.settleRun(run.id, 'failed', boundFailure(failure))
+      if (isAgentsError(error)) throw error
+      throw new AgentsError('harness-start-failed', 'the harness run could not start: ' + failure)
+    }
+    void handle.result.then((outcome) => {
+      try {
+        this.settleRun(run.id, outcome.ok ? 'settled' : 'failed', outcome.ok ? undefined : boundFailure(outcome.error ?? 'the harness run failed'))
+      } catch { /* The ledger may already be closed while the host shuts down. */ }
+    }, (error: unknown) => {
+      try { this.settleRun(run.id, 'failed', boundFailure(describe(error))) } catch { /* Same shutdown window. */ }
+    })
+    return run
+  }
+
+  private workspaceDirectory(workspaceId: string | undefined): string | undefined {
+    if (workspaceId === undefined) return undefined
+    try {
+      const row = this.workspaces?.()?.list().find(workspace => String(workspace.id) === workspaceId)
+      return typeof row?.path === 'string' && row.path !== '' ? row.path : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  saveHarness(draft: HarnessProfileDraft): HarnessProfile {
+    if (this.harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
+    return this.harness.save(draft)
+  }
+
+  deleteHarness(harnessId: string): void {
+    if (this.harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
+    this.harness.delete(harnessId)
+  }
+
+  async probeHarness(harnessId: string, signal?: AbortSignal): Promise<string> {
+    if (this.harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
+    return await this.harness.probe(harnessId, signal)
+  }
+
   dispose(): void {
     this.ledger?.dispose()
   }
@@ -261,7 +398,28 @@ export class AgentsHostService {
   }
 
   squadContext(sessionId: string | undefined): string {
-    return squadContextText(sessionId, this.promptView())
+    return squadContextText(sessionId, this.promptView(), this.harnessLookup())
+  }
+
+  private harnessLookup(): ((id: string) => SquadHarnessInfo | undefined) | undefined {
+    const harness = this.harness
+    if (harness === undefined) return undefined
+    return (id: string) => {
+      try {
+        const profile = harness.get(id)
+        if (profile === undefined) return undefined
+        const label = harness.adapterLabel(profile.adapter)
+        return {
+          name: profile.name,
+          toolName: harness.toolNameFor(profile),
+          adapterLabel: label ?? profile.adapter,
+          enabled: profile.enabled,
+          callable: profile.enabled && label !== undefined,
+        }
+      } catch {
+        return undefined
+      }
+    }
   }
 
   /** Write the squad run before prompting so Lead assembly and Team mode can read it. */

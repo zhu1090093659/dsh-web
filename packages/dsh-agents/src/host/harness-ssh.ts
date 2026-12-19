@@ -1,0 +1,367 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { AgentsError } from '../core/errors.ts'
+import type { HarnessProfile } from '../protocol.ts'
+import type { HarnessAdapter } from './harness-adapter.ts'
+import { harnessShellJoin, harnessShellQuote } from './harness-shell.ts'
+import {
+  HARNESS_DIAGNOSTIC_MAX_BYTES,
+  HARNESS_POLL_INTERVAL_MS,
+  HARNESS_PROBE_TIMEOUT_MS,
+  HARNESS_STDERR_MAX_BYTES,
+  HARNESS_STDOUT_MAX_BYTES,
+  HARNESS_START_TIMEOUT_MS,
+  boundHarnessText,
+  firstNonEmptyLine,
+  interpretHarnessOutcome,
+  type HarnessProbeOutcome,
+  type HarnessRunHandle,
+  type HarnessRunInput,
+  type HarnessRunOutcome,
+  type HarnessRunner,
+} from './harness-runner.ts'
+
+const REMOTE_RUNS_RELATIVE = '/.dsh/dsh-agents/harness-runs'
+
+/** One raw log slice; base64 keeps each transport answer under dsh-ssh's 2 MiB cap. */
+const LOG_CHUNK_RAW_BYTES = 1_000_000
+
+const KILL_GRACE_MS = 5_000
+
+const CANCEL_DEADLINE_MS = 10_000
+
+const MAX_POLL_FAILURES = 3
+
+export interface HarnessSshExecOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+export interface HarnessSshExecResult {
+  success: boolean
+  exitCode: number | null
+  timedOut: boolean
+  stdout: string
+  stderr: string
+  error?: string
+}
+
+export interface HarnessSshHostLike {
+  alias: string
+}
+
+/** The dsh-ssh service face restated structurally; the package never imports dsh-ssh. */
+export interface HarnessSshFace {
+  hosts: {
+    list(): HarnessSshHostLike[]
+    find(alias: string): HarnessSshHostLike | undefined
+  }
+  exec(alias: string, command: string, options?: HarnessSshExecOptions): Promise<HarnessSshExecResult>
+  upload(alias: string, localPath: string, remotePath: string): Promise<unknown>
+}
+
+export interface SshHarnessRunnerOptions {
+  ssh: () => HarnessSshFace | undefined
+  pollIntervalMs?: number
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+function detailOf(result: HarnessSshExecResult): string {
+  return firstNonEmptyLine(result.stderr) ?? result.error ?? ('the remote command exited with code ' + String(result.exitCode))
+}
+
+function remoteCwd(profileCwd: string | undefined, remoteHome: string): string {
+  const trimmed = profileCwd?.trim() ?? ''
+  if (trimmed === '') return remoteHome
+  if (trimmed.startsWith('/')) return trimmed
+  return remoteHome.replace(/\/+$/, '') + '/' + trimmed
+}
+
+function parseExitCode(raw: string | undefined): number | null {
+  const trimmed = (raw ?? '').trim()
+  if (!/^-?\d+$/.test(trimmed)) return null
+  return Number(trimmed)
+}
+
+function remoteExit(state: HarnessSshExecResult): { state: 'exited' | 'lost' | 'running' | 'failed'; exitCode?: number | null; detail?: string } {
+  const lines = state.stdout.split(/\r?\n/)
+  const first = (lines[0] ?? '').trim()
+  if (first === 'state=exited') return { state: 'exited', exitCode: parseExitCode(lines[1]) }
+  if (first === 'state=running') return { state: 'running' }
+  if (first === 'state=lost') return { state: 'lost' }
+  return { state: 'failed', detail: state.error ?? (first === '' ? 'the dsh-ssh status answer was empty' : 'the dsh-ssh status answer was not readable') }
+}
+
+/** Runs one CLI harness on a dsh-ssh host; the launcher outlives this process. */
+export class SshHarnessRunner implements HarnessRunner {
+  private readonly ssh: () => HarnessSshFace | undefined
+  private readonly pollIntervalMs: number
+
+  constructor(options: SshHarnessRunnerOptions) {
+    this.ssh = options.ssh
+    this.pollIntervalMs = options.pollIntervalMs ?? HARNESS_POLL_INTERVAL_MS
+  }
+
+  async start(profile: HarnessProfile, adapter: HarnessAdapter, input: HarnessRunInput): Promise<HarnessRunHandle> {
+    const face = this.ssh()
+    if (face === undefined) throw new AgentsError('harness-ssh-unavailable', 'the dsh-ssh service is not available, so an ssh harness cannot run')
+    if (typeof face.upload !== 'function') throw new AgentsError('harness-ssh-unavailable', 'the dsh-ssh service offers no file upload, so an ssh harness cannot run')
+    const alias = profile.sshHost
+    if (alias === undefined || alias.trim() === '') throw new AgentsError('harness-ssh-host-unknown', 'this harness profile names no dsh-ssh host alias')
+    if (face.hosts.find(alias) === undefined) throw new AgentsError('harness-ssh-host-unknown', 'the dsh-ssh host registry has no host called "' + alias + '"')
+    if (input.signal?.aborted) throw new Error('the harness run was cancelled before it started')
+    const homeResult = await face.exec(alias, 'printf %s "$HOME"', { timeoutMs: 10_000 })
+    const remoteHome = homeResult.stdout.trim()
+    if (!homeResult.success || homeResult.exitCode !== 0 || remoteHome === '' || remoteHome.includes('\n') || !remoteHome.startsWith('/')) {
+      throw new Error('the ssh harness could not resolve the remote home directory: ' + detailOf(homeResult))
+    }
+    const runId = randomUUID()
+    const directory = remoteHome.replace(/\/+$/, '') + REMOTE_RUNS_RELATIVE + '/' + runId
+    const runCwd = remoteCwd(profile.cwd, remoteHome)
+    const invocation = adapter.invocation(profile, { prompt: input.prompt, cwd: runCwd })
+    if (invocation.argv.length === 0 || invocation.argv[0].trim() === '') throw new Error('the harness adapter returned no command')
+    const directoryQuoted = harnessShellQuote(directory)
+    const stdoutPath = directory + '/stdout.log'
+    const stderrPath = directory + '/stderr.log'
+    const promptPath = directory + '/prompt.txt'
+    const commandLines: string[] = ['cd ' + harnessShellQuote(runCwd) + ' || exit 125']
+    for (const [key, value] of Object.entries(profile.env ?? {})) commandLines.push('export ' + key + '=' + harnessShellQuote(value))
+    const stdinRedirect = invocation.stdin === undefined ? ' < /dev/null' : ' < ' + harnessShellQuote(promptPath)
+    commandLines.push('exec ' + harnessShellJoin(invocation.argv) + stdinRedirect + ' > ' + harnessShellQuote(stdoutPath) + ' 2> ' + harnessShellQuote(stderrPath))
+    const cmdScript = commandLines.join('\n') + '\n'
+    const wrapperScript = 'umask 077\nsh cmd.sh\ncode=$?\nprintf \'%s\\n\' "$code" > exit.tmp\nmv exit.tmp exit\n'
+    try {
+      const directoryCreated = await face.exec(alias, 'umask 077 && mkdir -p ' + directoryQuoted + ' && chmod 700 ' + directoryQuoted, { timeoutMs: HARNESS_START_TIMEOUT_MS })
+      if (!directoryCreated.success || directoryCreated.exitCode !== 0) throw new Error('the remote run directory could not be created: ' + detailOf(directoryCreated))
+      const scratch = mkdtempSync(join(tmpdir(), 'dsh-agents-harness-'))
+      try {
+        const files: Array<[string, string]> = [['cmd.sh', cmdScript], ['wrapper.sh', wrapperScript]]
+        if (invocation.stdin !== undefined) files.push(['prompt.txt', invocation.stdin])
+        for (const [name, content] of files) {
+          const localPath = join(scratch, name)
+          writeFileSync(localPath, content, { encoding: 'utf8', mode: 0o600 })
+          await face.upload(alias, localPath, directory + '/' + name)
+        }
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    } catch (error) {
+      await this.cleanup(face, alias, directory)
+      throw new Error('the ssh harness files could not be prepared: ' + (error instanceof Error ? error.message : String(error)), { cause: error })
+    }
+    const launch = 'cd ' + directoryQuoted + ' && { if command -v setsid >/dev/null 2>&1; then setsid nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & else nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & fi; echo $! > pid; cat pid; }'
+    const started = await face.exec(alias, launch, { timeoutMs: HARNESS_START_TIMEOUT_MS })
+    const pidText = started.stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
+    if (!started.success || started.exitCode !== 0 || !/^\d+$/.test(pidText)) {
+      const detail = detailOf(started)
+      await this.cleanup(face, alias, directory)
+      throw new Error('the ssh harness could not start: ' + detail)
+    }
+    const pid = pidText
+    let settled = false
+    let settling = false
+    let cancelled = false
+    let timedOut = false
+    let forceDeadline: NodeJS.Timeout | undefined
+    let timeoutTimer: NodeJS.Timeout | undefined
+    let killTimer: NodeJS.Timeout | undefined
+    let resolveOutcome!: (outcome: HarnessRunOutcome) => void
+    const result = new Promise<HarnessRunOutcome>((resolve) => { resolveOutcome = resolve })
+    let resolveClosed!: () => void
+    const closed = new Promise<void>((resolve) => { resolveClosed = resolve })
+
+    const killRemote = async (signal: 'TERM' | 'KILL'): Promise<boolean> => {
+      const command = 'kill -' + signal + ' -' + pid + ' 2>/dev/null || kill -' + signal + ' ' + pid + ' 2>/dev/null || true'
+      try {
+        const killed = await face.exec(alias, command, { timeoutMs: 10_000 })
+        return killed.success
+      } catch {
+        return false
+      }
+    }
+
+    const fetchLog = async (path: string, maxBytes: number): Promise<{ text: string; error?: string }> => {
+      const quoted = harnessShellQuote(path)
+      try {
+        const sizeResult = await face.exec(alias, 'wc -c < ' + quoted + ' 2>/dev/null || printf 0', { timeoutMs: 15_000 })
+        if (!sizeResult.success || sizeResult.exitCode !== 0) return { text: '', error: detailOf(sizeResult) }
+        const size = Number(sizeResult.stdout.trim())
+        if (!Number.isFinite(size) || size < 0) return { text: '', error: 'the remote log size was unreadable' }
+        const chunks: Buffer[] = []
+        let offset = Math.max(0, size - maxBytes)
+        while (offset < size) {
+          const length = Math.min(LOG_CHUNK_RAW_BYTES, size - offset)
+          const chunk = await face.exec(alias, 'tail -c +' + String(offset + 1) + ' ' + quoted + ' | head -c ' + String(length) + ' | base64', { timeoutMs: 30_000 })
+          if (!chunk.success || chunk.exitCode !== 0) {
+            return { text: Buffer.concat(chunks).toString('utf8'), error: detailOf(chunk) }
+          }
+          chunks.push(Buffer.from(chunk.stdout.replace(/\s+/g, ''), 'base64'))
+          offset += length
+        }
+        return { text: Buffer.concat(chunks).toString('utf8') }
+      } catch (error) {
+        return { text: '', error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+
+    const finish = async (exitCode: number | null, lost = false, options: { error?: string; skipCleanup?: boolean } = {}): Promise<void> => {
+      if (settled || settling) return
+      settling = true
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+      if (killTimer !== undefined) clearTimeout(killTimer)
+      if (forceDeadline !== undefined) clearTimeout(forceDeadline)
+      input.signal?.removeEventListener('abort', onAbort)
+      let stdout = ''
+      let stderr = ''
+      let logError: string | undefined
+      if (!lost) {
+        const out = await fetchLog(stdoutPath, HARNESS_STDOUT_MAX_BYTES)
+        stdout = out.text
+        if (out.error !== undefined) logError = 'the ssh stdout log could not be read: ' + out.error
+        const err = await fetchLog(stderrPath, HARNESS_STDERR_MAX_BYTES)
+        stderr = err.text
+        if (logError === undefined && err.error !== undefined) logError = 'the ssh stderr log could not be read: ' + err.error
+      }
+      let outcome: HarnessRunOutcome
+      if (timedOut) {
+        outcome = { ok: false, text: '', error: 'the harness run timed out after ' + String(profile.timeoutMs) + ' ms' }
+      } else if (cancelled) {
+        outcome = { ok: false, aborted: true, text: '', error: 'the harness run was cancelled' }
+      } else if (options.error !== undefined) {
+        outcome = { ok: false, text: stdout, error: boundHarnessText(options.error, HARNESS_DIAGNOSTIC_MAX_BYTES) }
+      } else if (lost || exitCode === null) {
+        outcome = { ok: false, text: stdout, error: 'the remote harness process disappeared without an exit record' }
+      } else if (logError !== undefined) {
+        outcome = { ok: false, text: stdout, error: boundHarnessText(logError, HARNESS_DIAGNOSTIC_MAX_BYTES) }
+      } else {
+        outcome = interpretHarnessOutcome(adapter, { stdout, stderr, exitCode })
+      }
+      settled = true
+      settling = false
+      resolveOutcome(outcome)
+      resolveClosed()
+      if (options.skipCleanup !== true) await this.cleanup(face, alias, directory)
+    }
+
+    const abortRun = (kind: 'cancel' | 'timeout'): void => {
+      if (settled || settling) return
+      if (kind === 'cancel') cancelled = true
+      else timedOut = true
+      void killRemote('TERM').then((killed) => {
+        if (settled || settling || killTimer !== undefined || !killed) return
+        killTimer = setTimeout(() => {
+          if (settled || settling) return
+          void killRemote('KILL')
+        }, KILL_GRACE_MS)
+        killTimer.unref?.()
+      })
+      if (forceDeadline === undefined) {
+        forceDeadline = setTimeout(() => {
+          void finish(null, true, { skipCleanup: true })
+        }, CANCEL_DEADLINE_MS)
+        forceDeadline.unref?.()
+      }
+    }
+    const onAbort = (): void => { abortRun('cancel') }
+    if (input.signal !== undefined) {
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      if (input.signal.aborted) onAbort()
+    }
+    if (profile.timeoutMs !== undefined) {
+      timeoutTimer = setTimeout(() => { abortRun('timeout') }, profile.timeoutMs)
+      timeoutTimer.unref?.()
+    }
+
+    const statusCommand = 'if [ -f ' + harnessShellQuote(directory + '/exit') + ' ]; then printf \'state=exited\\n\'; cat ' + harnessShellQuote(directory + '/exit')
+      + '; elif kill -0 "$(cat ' + harnessShellQuote(directory + '/pid') + ' 2>/dev/null)" 2>/dev/null; then printf \'state=running\\n\'; elif [ -f '
+      + harnessShellQuote(directory + '/exit') + ' ]; then printf \'state=exited\\n\'; cat ' + harnessShellQuote(directory + '/exit') + '; else printf \'state=lost\\n\'; fi'
+
+    const loop = async (): Promise<void> => {
+      let failures = 0
+      let lastDetail = ''
+      for (;;) {
+        if (settled || settling) return
+        await delay(this.pollIntervalMs)
+        if (settled || settling) return
+        let poll: HarnessSshExecResult
+        try {
+          poll = await face.exec(alias, statusCommand, { timeoutMs: 15_000 })
+        } catch (error) {
+          failures += 1
+          lastDetail = error instanceof Error ? error.message : String(error)
+          if (failures >= MAX_POLL_FAILURES) {
+            const killed = await killRemote('TERM')
+            await finish(null, true, { error: 'the dsh-ssh status poll failed: ' + lastDetail, skipCleanup: !killed })
+            return
+          }
+          continue
+        }
+        if (!poll.success || poll.exitCode !== 0) {
+          failures += 1
+          lastDetail = detailOf(poll)
+          if (failures >= MAX_POLL_FAILURES) {
+            const killed = await killRemote('TERM')
+            await finish(null, true, { error: 'the dsh-ssh status poll failed: ' + lastDetail, skipCleanup: !killed })
+            return
+          }
+          continue
+        }
+        failures = 0
+        const status = remoteExit(poll)
+        if (status.state === 'running') continue
+        if (status.state === 'exited') { await finish(status.exitCode ?? null); return }
+        if (status.state === 'lost') { await finish(null, true); return }
+        const killed = await killRemote('TERM')
+        await finish(null, true, { error: status.detail ?? 'the dsh-ssh status answer was not readable', skipCleanup: !killed })
+        return
+      }
+    }
+    void loop().catch((error: unknown) => {
+      void finish(null, true, { error: 'the ssh harness poll loop failed: ' + (error instanceof Error ? error.message : String(error)) })
+    })
+    return {
+      result,
+      cancel: async (): Promise<void> => {
+        abortRun('cancel')
+        await closed
+      },
+    }
+  }
+
+  async probe(profile: HarnessProfile, adapter: HarnessAdapter, signal?: AbortSignal): Promise<HarnessProbeOutcome> {
+    const face = this.ssh()
+    if (face === undefined) return { ok: false, error: 'the dsh-ssh service is not available, so an ssh harness cannot be probed' }
+    const alias = profile.sshHost
+    if (alias === undefined || alias.trim() === '' || face.hosts.find(alias) === undefined) {
+      return { ok: false, error: 'the dsh-ssh host registry has no host called "' + String(alias) + '"' }
+    }
+    const command = profile.command?.trim() || adapter.defaultCommand
+    const line = harnessShellJoin([command, ...(adapter.versionArgs ?? ['--version'])])
+    let result: HarnessSshExecResult
+    try {
+      result = await face.exec(alias, line, { timeoutMs: HARNESS_PROBE_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+    } catch (error) {
+      return { ok: false, error: boundHarnessText(error instanceof Error ? error.message : String(error), HARNESS_DIAGNOSTIC_MAX_BYTES) }
+    }
+    if (result.timedOut) return { ok: false, error: 'the version probe timed out' }
+    if (result.success && result.exitCode === 0) {
+      return { ok: true, version: boundHarnessText(firstNonEmptyLine(result.stdout) ?? firstNonEmptyLine(result.stderr) ?? '', 200) }
+    }
+    const detail = firstNonEmptyLine(result.stderr) ?? result.error ?? ('the version probe exited with code ' + String(result.exitCode))
+    return { ok: false, error: boundHarnessText(detail, HARNESS_DIAGNOSTIC_MAX_BYTES) }
+  }
+
+  private async cleanup(face: HarnessSshFace, alias: string, directory: string): Promise<void> {
+    try {
+      await face.exec(alias, 'rm -rf ' + harnessShellQuote(directory), { timeoutMs: 10_000 })
+    } catch { /* Cleanup is best-effort; the run outcome is already decided. */ }
+  }
+}

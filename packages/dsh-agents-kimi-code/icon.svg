@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Kimi Code">
+  <rect x="48" y="48" width="416" height="416" rx="96" fill="none" stroke="#4d6bfe" stroke-width="28"/>
+  <g fill="none" stroke="#4d6bfe" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M176 144 V368"/>
+    <path d="M336 144 L176 256 L336 368"/>
+  </g>
+</svg>

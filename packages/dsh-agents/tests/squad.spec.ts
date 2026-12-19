@@ -137,7 +137,7 @@ describe('team:squad context', () => {
     expect(text).toContain('Members (2):')
     expect(text).toContain('- Scout | preset xundong | permission read-only, inherited from you: a teammate always runs with its parent session permission | model deepseek/deepseek-v4 | brief: Reads the diff and names the risky parts')
     expect(text).toContain('- Builder | preset michun | permission workspace-write, inherited from you: a teammate always runs with its parent session permission | model deepseek/deepseek-v4 | brief: Builds the change and runs the suite')
-    expect(text).toContain('Start each member with the subagent tool')
+    expect(text).toContain('Start each preset member with the subagent tool')
     expect(text).toContain('asks the Host to switch Team mode on for this session')
   })
 
@@ -276,6 +276,6 @@ describe('M2 protocol additions stay backwards compatible', () => {
     expect(parseTeamDraft({ name: 'Research squad', leadPreset: 'xundong' })).toEqual({ name: 'Research squad', leadPreset: 'xundong' })
     expect(parseTeamDraft({ name: 'Research squad', leadPreset: 7 })).toBeUndefined()
     expect(DSH_AGENTS_ROUTE_PATHS).toContain('/dsh-agents/api/squad/run')
-    expect(DSH_AGENTS_ROUTE_PATHS).toHaveLength(8)
+    expect(DSH_AGENTS_ROUTE_PATHS).toHaveLength(11)
   })
 })

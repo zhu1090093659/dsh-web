@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Kimi Code CLI",
+    "description": "为 dsh-agents 注册 Kimi Code CLI 适配器"
+  }
+}

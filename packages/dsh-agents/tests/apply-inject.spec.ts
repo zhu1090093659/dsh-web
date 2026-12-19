@@ -111,7 +111,7 @@ afterEach(() => {
 
 describe('row mount under an inject-enforcing context', () => {
   it('operator mounts the ledger routes and subscribes to agent/created with no Team service served', () => {
-    // Given a deployment that serves no agentTeams service, When the row applies, Then the eight ledger routes mount, nothing fails, and the row is listening for the agents whose Team mode it may switch on.
+    // Given a deployment that serves no agentTeams service, When the row applies, Then the eleven ledger routes mount, nothing fails, and the row is listening for the agents whose Team mode it may switch on.
     const host = createFakeHost({}, { strictPropertyReads: true })
     try {
       expect(() => { apply(host.ctx, { enabled: true }) }).not.toThrow()

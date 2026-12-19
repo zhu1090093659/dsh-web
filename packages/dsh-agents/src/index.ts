@@ -6,6 +6,10 @@ import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { AGENTS_TOOL_GUIDANCE, AGENTS_TOOL_NAMES, buildAgentsTools } from './host/agent-tools.ts'
 import { createLlmSquadDescriber } from './host/describe.ts'
+import { AGENTS_HARNESS_SERVICE, HarnessAdapterRegistry, type AgentsHarnessServiceFace } from './host/harness-adapter.ts'
+import { HarnessHostService } from './host/harness-service.ts'
+import { HarnessSubagentRuntime, type HarnessSubagentsFace } from './host/harness-subagent.ts'
+import type { HarnessSshFace } from './host/harness-ssh.ts'
 import { agentsHomeDirectory } from './host/home.ts'
 import { assembleIdentity, registerMemberPromptSeam, type MemberPromptRegistry } from './host/member-prompt.ts'
 import { createAgentsTrust, makeAgentsRoutes } from './host/routes.ts'
@@ -146,6 +150,36 @@ export function registerSquadPromptContext(
   })
 }
 
+/** Cordis exposes provide on the context or its reflect face; a strict test context may expose only the latter. */
+function tryProvideService(ctx: Context, name: string, value: unknown): (() => void) | undefined {
+  try {
+    const provide = (ctx as { provide?: unknown }).provide
+    if (typeof provide === 'function') return (provide as (name: string, value: unknown) => () => void).call(ctx, name, value)
+  } catch {
+    // Fall through to the reflect face.
+  }
+  try {
+    const reflect = (ctx as { reflect?: { provide?: (name: string, value: unknown) => () => void } }).reflect
+    if (typeof reflect?.provide === 'function') return reflect.provide(name, value)
+  } catch {
+    // The deployment serves no provide face.
+  }
+  return undefined
+}
+
+/** An inject-enforcing context refuses property reads it did not declare; treat a refusal as no inject. */
+function optionalInject(ctx: Context): ((names: string[], callback: (scope: Context) => unknown) => { dispose?: () => unknown }) | undefined {
+  try {
+    const inject = (ctx as { inject?: unknown }).inject
+    if (typeof inject === 'function') {
+      return inject as (names: string[], callback: (scope: Context) => unknown) => { dispose?: () => unknown }
+    }
+  } catch {
+    // Fall through to no injection.
+  }
+  return undefined
+}
+
 function warn(ctx: Context, message: string, error?: unknown): void {
   const logger = (ctx as { logger?: { warn?: (...args: unknown[]) => void } }).logger
   if (typeof logger?.warn === 'function') logger.warn(message, error)
@@ -194,12 +228,26 @@ export function apply(ctx: Context, config?: Config): void {
       warn(ctx, '[dsh-agents] the Team-mode switch failed for squad Lead session ' + sessionId, error)
     }
   }
+  const adapterRegistry = new HarnessAdapterRegistry()
+  const harnessService = new HarnessHostService({
+    adapters: adapterRegistry,
+    ssh: () => readService<HarnessSshFace>(ctx, 'dshSsh', true),
+  })
+  const harnessSubagents = new HarnessSubagentRuntime({
+    profiles: () => harnessService.profiles(),
+    adapters: adapterRegistry,
+    startRun: (profile, input) => harnessService.startRun(profile, input),
+    subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents', true),
+    tools: () => resolveToolRegistry(ctx),
+    warn: (message, error) => warn(ctx, '[dsh-agents] ' + message, error),
+  })
   const service = new AgentsHostService({
     dir: agentsHomeDirectory(),
     gateway,
     workspaces,
     describer: createLlmSquadDescriber(() => resolveLlm(ctx)),
-    onSquadRun: run => { enableTeamMode(run.sessionId) },
+    onSquadRun: (run) => { if (run.sessionId !== undefined) enableTeamMode(run.sessionId) },
+    harness: harnessService,
   })
 
   ctx.effect(() => {
@@ -238,6 +286,45 @@ export function apply(ctx: Context, config?: Config): void {
       service.dispose()
     }
   }, 'dsh-agents: host ledger, routes, member brief and squad context')
+
+  // Harness sub-plugins register adapters here; each enabled profile becomes a subagent provider and tool.
+  ctx.effect(() => {
+    const disposers: Array<() => void> = []
+    try {
+      const face: AgentsHarnessServiceFace = {
+        apiVersion: 1,
+        registerAdapter: adapter => adapterRegistry.register(adapter),
+        adapterIds: () => adapterRegistry.list().map(adapter => adapter.id),
+      }
+      const disposeService = tryProvideService(ctx, AGENTS_HARNESS_SERVICE, face)
+      if (disposeService !== undefined) disposers.push(disposeService)
+      disposers.push(adapterRegistry.onChange(() => { harnessSubagents.sync() }))
+      disposers.push(harnessService.onChange(() => { harnessSubagents.sync() }))
+      const inject = optionalInject(ctx)
+      if (inject !== undefined) {
+        const injection = inject.call(ctx, ['subagents'], (scope: Context) => {
+          scope.effect(() => {
+            harnessSubagents.attachSubagents(readService<HarnessSubagentsFace>(scope, 'subagents', true))
+            return () => { harnessSubagents.attachSubagents(undefined) }
+          }, 'dsh-agents: harness subagent providers')
+        })
+        disposers.push(() => { void injection.dispose?.() })
+      } else {
+        harnessSubagents.attachSubagents(readService<HarnessSubagentsFace>(ctx, 'subagents', true))
+        harnessSubagents.sync()
+      }
+    } catch (error) {
+      for (const dispose of disposers.splice(0).reverse()) dispose()
+      harnessSubagents.dispose()
+      harnessService.dispose()
+      throw error
+    }
+    return () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose()
+      harnessSubagents.dispose()
+      harnessService.dispose()
+    }
+  }, 'dsh-agents: harness profiles, adapters and subagent providers')
 
   // A later agent announcement covers resumed or repeated creation.
   ctx.effect(() => {

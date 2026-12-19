@@ -9,7 +9,7 @@ import type { SquadNotice, SquadRunRequest } from './SquadRunPanel.tsx'
 import { SquadTeamSection } from './SquadTeam.tsx'
 import { RunHistory } from './RunHistory.tsx'
 import type { SquadTeamSnapshot } from './team-source.ts'
-import type { RunRecord, TeamDefinition } from '../protocol.ts'
+import type { HarnessProfile, RunRecord, TeamDefinition } from '../protocol.ts'
 import css from './agents.module.css'
 
 export interface SquadActions {
@@ -32,10 +32,11 @@ export interface SquadDetailProps {
   squadNotice: SquadNotice | undefined
   presets: readonly string[]
   teamView: SquadTeamSnapshot | undefined
+  harnesses?: readonly HarnessProfile[]
   actions: SquadActions
 }
 
-export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, actions }: SquadDetailProps): ReactNode {
+export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, harnesses, actions }: SquadDetailProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const description = team.description ?? ''
   return (
@@ -76,6 +77,7 @@ export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, te
                 run={latestRunFor(runs, team.id, member.id)}
                 busy={busy}
                 notice={notice !== undefined && notice.memberId === member.id ? notice : undefined}
+                harnesses={harnesses}
                 onRun={() => { actions.run(member.id) }}
                 onOpenSession={actions.openSession}
                 onEdit={() => { actions.editMember(member.id) }}
@@ -87,7 +89,7 @@ export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, te
       )}
 
       <SquadTeamSection team={team} snapshot={teamView} openSession={actions.openSession} />
-      <RunHistory team={team} runs={runs} openSession={actions.openSession} />
+      <RunHistory team={team} runs={runs} harnesses={harnesses} openSession={actions.openSession} />
 
       <div className={css.dangerZone}>
         {confirmingDelete ? (

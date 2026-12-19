@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-dsh-web 是面向 DeepSeek Harness（DSH）Web GUI、DeepSeek 网页版与官方桌面客户端（DeepSeek Desktop）的模块化插件生态与 AI 智能体开发工作台（涵盖 21 个主仓家族包与 4 个卫星仓包，共 25 个公开发布的 `@linxin666/dsh-*` 模块）。全面适配 DeepSeek V4.1 系列等前沿推理与编程大模型及多供应商生态，为开发者与重度用户提供自主任务自动化看板（父卡自治派发子任务与 Cron 定时调度）、梁神模式（极简 Persona、PTC 程序化工具传输与零缓存失效按需分页）、智能体小队（可复用成员定义与整队 Agent Teams 协同）、实时浏览器视图（右侧栏 CDP 实时投屏与网页交互自动化）、手机 App 远程访问、Web SSH 终端与 Linux 集群运维、全量会话检索与归档管理、Token 用量与成本监控（含 Token 银行），以及一站式主题皮肤与桌面宠物工坊（dsh-market.com）。用户既可以通过官方 profile 机制将插件全家桶一键挂载至已有的 `dsh web` 实例，也可以直接在官方 DeepSeek Harness 桌面客户端中开箱即用。
+dsh-web 是面向 DeepSeek Harness（DSH）Web GUI、DeepSeek 网页版与官方桌面客户端（DeepSeek Desktop）的模块化插件生态与 AI 智能体开发工作台（涵盖 25 个主仓家族包与 4 个卫星仓包，共 29 个公开发布的 `@linxin666/dsh-*` 模块）。全面适配 DeepSeek V4.1 系列等前沿推理与编程大模型及多供应商生态，为开发者与重度用户提供自主任务自动化看板（父卡自治派发子任务与 Cron 定时调度）、梁神模式（极简 Persona、PTC 程序化工具传输与零缓存失效按需分页）、智能体小队（可复用成员定义、整队 Agent Teams 协同与外部 CLI Harness 委派）、实时浏览器视图（右侧栏 CDP 实时投屏与网页交互自动化）、手机 App 远程访问、Web SSH 终端与 Linux 集群运维、全量会话检索与归档管理、Token 用量与成本监控（含 Token 银行），以及一站式主题皮肤与桌面宠物工坊（dsh-market.com）。用户既可以通过官方 profile 机制将插件全家桶一键挂载至已有的 `dsh web` 实例，也可以直接在官方 DeepSeek Harness 桌面客户端中开箱即用。
 
 <p align="center">
   <img src="docs/dsh-web-banner.zh.jpg" alt="dsh-web — DeepSeek Harness (DSH) Web GUI 插件全家桶与 AI 智能体工作台架构图（任务看板、手机远程、SSH 运维、Token 统计、主题皮肤）" width="100%">
@@ -58,7 +58,7 @@ dsh-web 是面向 DeepSeek Harness（DSH）Web GUI、DeepSeek 网页版与官方
 原生 DeepSeek Harness Web 提供了核心的对话交互与工具调用能力，但在多任务并发调度、长程后台执行、移动端协同以及工程化开发运维方面仍有扩展空间。
 
 dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方源码，为用户提供完整的模块化扩展体系：
-- **工程运维与协同插件**：涵盖长程自动化任务看板（父卡自治派发子任务与定时调度）、梁神模式（极简 Persona、PTC 代码运行传输与敏捷调度纪律）、智能体小队（可复用成员定义与整队 Agent Teams 协同）、实时浏览器视图（右侧栏 CDP 实时投屏与 11 项浏览器工具）、手机 App 远程访问、SSH 终端与集群运维及全量会话归档管理；
+- **工程运维与协同插件**：涵盖长程自动化任务看板（父卡自治派发子任务与定时调度）、梁神模式（极简 Persona、PTC 代码运行传输与敏捷调度纪律）、智能体小队（可复用成员定义、整队 Agent Teams 协同与外部 CLI Harness 委派）、实时浏览器视图（右侧栏 CDP 实时投屏与 11 项浏览器工具）、手机 App 远程访问、SSH 终端与集群运维及全量会话归档管理；
 - **视觉主题与资产解耦**：功能插件与样式资产完全分离。皮肤插件负责底层渲染，多样化的主题皮肤（含样式、贴图与动态特效）以及桌面宠物可通过 [DSH 创意工坊](#创意工坊dsh-marketcom)自由安装；
 - **全家桶聚合与按需组合**：既支持通过 `@linxin666/dsh-web-all` 聚合包一键安装完整功能，也支持按需单独安装特定插件。聚合包预集成家族全部功能插件，详见[插件全家桶使用指南](packages/dsh-web-all/README.zh.md)。
 
@@ -67,7 +67,7 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 | 核心能力与场景 | 原生 dsh web | dsh-web 全家桶优势 |
 | --- | --- | --- |
 | Agent 预设与执行纪律 | 仅官方标准预设（Standard / Minimal 等），静态上下文开销大 | 官方预设 + 创意工坊社区预设 + 梁神模式（极简 Persona 约束、PTC 程序化工具传输、按需工具族温和分页、关键事实登记簿与老虎机拨杆） |
-| 智能体小队与团队编排 | 仅单次会话内临时子代理调用 | 可复用小队与成员定义（预设/权限/模型/思考档位/系统提示词简报）+ 整队 Agent Teams 协同运行与实时状态投影 + 10 项 `squads_*` / `squad_member_*` 原生工具 |
+| 智能体小队与团队编排 | 仅单次会话内临时子代理调用 | 可复用小队与成员定义（预设/权限/模型/思考档位/系统提示词简报）+ 整队 Agent Teams 协同运行与实时状态投影 + 10 项 `squads_*` / `squad_member_*` 原生工具 + Claude Code / Codex / Kimi Code / Antigravity CLI Harness 子插件（本机或经 `dsh-ssh` 远端委派） |
 | 实时浏览器视图与视觉交互 | 无可视化受控浏览器视图 | 右侧栏 CDP 实时投屏标签页 + 默认隔离 Chromium 与真实已登录浏览器接管 + 11 项 `browser_*` 交互与无损区域截图工具 |
 | 自动化任务看板 | 无 | Host 权威 Schema v7 五列看板 + 树状子任务与父卡自治派发 + 卡片多模态附件 + 离线 Cron/单次定时与防休眠电源保护 + GitHub / Team Hub / 手机远端 / SSH 远端四扩展 + 8 项模型原生工具面 |
 | 手机 App 远程访问 | 仅限本机浏览器 | 手机 App 扫码直连、协议 v1 WebSocket 实时流式交互、公网中继/隧道与局域网接入 |
@@ -82,7 +82,7 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 | --- | --- | --- |
 | 打造 24/7 无人值守 AI 研发流水线，通过 Cron/单次定时巡检、树状子任务父卡自治派发或 Issue 自动修复提 PR | 任务看板：Host 权威后台调度、树状子任务与父卡自治派发、GitHub / Team Hub / 手机远端 / SSH 远端扩展、防休眠电源守护 | [任务看板与 cron 定时执行](packages/dsh-task-board/README.zh.md) |
 | 追求极致编码推理效率与超低上下文开销，需要极简 Prompt、程序化工具调用（PTC）与严苛 Agent 调度/工作纪律 | 梁神模式：极简 Persona、run_code 程序化传输、按需工具族温和分页、关键事实登记簿与老虎机拨杆开关 | [梁神模式预设与 PTC 传输](packages/dsh-liangshen/README.zh.md) |
-| 组建可复用的专业 AI 成员与智能体小队，按需单独点播成员会话或以 Agent Teams 整队协同攻坚 | 智能体小队：可复用成员定义（预设/权限/模型/思考档位/简报）、整队协同运行与实时状态投影、10 项模型原生工具 | [智能体小队与整队运行](packages/dsh-agents/README.zh.md) |
+| 组建可复用的专业 AI 成员与智能体小队，按需单独点播成员会话或以 Agent Teams 整队协同攻坚 | 智能体小队：可复用成员定义（预设/权限/模型/思考档位/简报）、整队协同运行与实时状态投影、10 项模型原生工具、外部 CLI Harness 委派（本机或 `dsh-ssh` 远端） | [智能体小队与整队运行](packages/dsh-agents/README.zh.md) |
 | 在对话右侧实时观看 Agent 驱动的 Chromium 画面，执行网页交互测试、DOM 快照或复用本机已登录浏览器 | 实时浏览器视图：右侧栏 CDP 实时投屏、隔离 Chromium 与真实浏览器接管、11 项交互与无损区域截图工具 | [实时浏览器视图与 CDP 控制](packages/dsh-browser-view/README.zh.md) |
 | 在手机上通过协议 v1 远程访问与控制 DeepSeek Harness | 手机 App 远程访问：协议 v1 WebSocket、会话流式响应、入站网关与公网/局域网接入 | [手机 App 远程访问](packages/dsh-remote-bridge/README.zh.md) |
 | 聚合多台 SSH 设备上的项目与会话到本机左侧栏，或委派 AI 执行远程服务器运维、SFTP 传输与 SSH 终端交互 | SSH 运维与多设备项目聚合：左侧栏设备选择下拉入口、多机项目聚合与增量会话回传、Web 终端 (xterm.js)、SFTP、隧道与集群命令 | [SSH 多设备项目聚合与终端运维](packages/dsh-ssh/README.zh.md) |
@@ -146,10 +146,11 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 
 通过侧边栏“智能体”入口进入。智能体小队（`dsh-agents`）把跨会话复用的专业 AI 角色与团队编制沉淀为宿主权威账本：每个小队管理一组有序成员，既可按需单独点播某个成员开启专属会话，也可一键发起整队 Agent Teams 协同攻坚：
 
-- **可复用小队与成员定义（Reusable Squad & Member Definitions）**：小队支持配置名称、职责描述、可选绑定工作区与整队运行的 Lead 预设；每位成员独立钉住显示名称、Agent 预设（如梁神模式或研究小队预设）、沙箱权限、模型路由、推理思考强度与成员简报（Brief）。成员简报仅通过系统提示词段注入该成员专属会话，绝不污染首条用户消息或普通对话会话。
+- **可复用小队与成员定义（Reusable Squad & Member Definitions）**：小队支持配置名称、职责描述、可选绑定工作区与整队运行的 Lead 预设；每位成员独立钉住显示名称、Agent 预设（如梁神模式或研究小队预设）、沙箱权限、模型路由、推理思考强度与成员简报（Brief），或改为绑定一个外部 CLI Harness 配置（与预设、权限、模型、思考档位互斥）。DSH 成员的简报仅通过系统提示词段注入该成员专属会话，绝不污染首条用户消息或普通对话会话；Harness 成员的简报则作为外部 CLI 任务文本的开头。
 - **整队 Agent Teams 协同运行与实时投影（Whole-Squad Runs & Live Projection）**：一键启动整队运行，小队名册与任务目标经 `team:squad` 系统提示词上下文直达 `<小队名> / Lead` 会话；Lead 按成员钉住的预设、权限与模型动态孵化专属 Teammate，任一钉子无法兑现立即 Fail-Closed 报错而不静默降级。前端直接读取共享会话存储中的 `agentTeam` 投影（`stateVersion` 4），实时呈现 Lead 与各 Teammate 的角色、执行阶段与启动异常，全程无需轮询。
 - **10 项全会话定义管理与启动工具（10 Model-Facing Management & Launch Tools）**：向宿主全体会话注册 `squads_list`、`squads_read`、`squads_create`、`squads_update`、`squads_delete`、`squad_member_add`、`squad_member_update`、`squad_member_remove`、`squads_run_member`、`squads_run_squad` 共 10 项进程内工具，支持对话中的 Agent 自主编排小队、点播单成员会话或发起整队运行，删除操作强制要求 `confirm: true` 安全确认。
 - **原子账本持久化与同源运行时避让（Atomic Ledger & Runtime Coexistence）**：定义与最新 200 条运行记录经临时文件 fsync + 原子 rename 持久化于 `$DSH_HOME/dsh-agents/ledger.json`（由 `ledger.json.lock` 保证单进程独占，损坏账本原样保留绝不覆盖）；当宿主已挂载官方 `agentTeams` 服务时自动避让内置团队运行时并无缝复用官方状态投影。
+- **外部 CLI Harness 子插件与委派（CLI Harness Sub-Plugins & Delegation）**：`dsh-agents` 提供 `agentsHarness` 服务与 `$DSH_HOME/dsh-agents/harnesses.json` 配置账本，四个 host-only 子插件分别注册 Claude Code（`claude-code`）、Codex（`codex`）、Kimi Code（`kimi-code`）与 Antigravity（`antigravity`）适配器：`dsh-agents-claude-code`、`dsh-agents-codex`、`dsh-agents-kimi-code`、`dsh-agents-antigravity`。每个启用的 Harness 配置注册一次性外部子代理提供方（`agents-harness:<id>`）与模型工具 `subagent_<id>`，也可直接绑定为小队成员运行而不创建 DSH 会话；`ssh` 传输经 `dsh-ssh` 在远端主机执行同一 CLI。
 
 详细契约、工具表与安全模型见 [dsh-agents README](packages/dsh-agents/README.zh.md)。
 
@@ -290,6 +291,10 @@ dsh web
 dsh plugin --profile web add @linxin666/dsh-client-ui-task-board@latest            # 任务看板
 dsh plugin --profile web add @linxin666/dsh-liangshen@latest                       # 梁神模式（极简预设与 PTC 传输）
 dsh plugin --profile web add @linxin666/dsh-agents@latest                          # 智能体小队（可复用成员与整队运行）
+dsh plugin --profile web add @linxin666/dsh-agents-claude-code@latest               # Claude Code CLI Harness 适配器
+dsh plugin --profile web add @linxin666/dsh-agents-codex@latest                     # Codex CLI Harness 适配器
+dsh plugin --profile web add @linxin666/dsh-agents-kimi-code@latest                 # Kimi Code CLI Harness 适配器
+dsh plugin --profile web add @linxin666/dsh-agents-antigravity@latest               # Antigravity CLI Harness 适配器
 dsh plugin --profile web add @linxin666/dsh-client-ui-browser-view@latest          # 实时浏览器视图（右侧栏 CDP 投屏与控制）
 dsh plugin --profile web add @linxin666/dsh-remote-bridge@latest                   # 手机 App 远程访问（协议 v1 桥接）
 dsh plugin --profile web add @linxin666/dsh-client-ui-task-board-github@latest     # 任务看板 GitHub Issues 同步扩展
@@ -315,7 +320,7 @@ dsh plugin --profile web add @linxin666/dsh-i18n@latest                         
 <details>
 <summary><strong>全部 npm 包一览</strong></summary>
 
-所有插件均以 `@linxin666/dsh-*` 命名空间公开发布于 npm（涵盖本仓 `packages/` 下 21 个家族包与 4 个独立卫星仓包，共 25 个包）：
+所有插件均以 `@linxin666/dsh-*` 命名空间公开发布于 npm（涵盖本仓 `packages/` 下 25 个家族包与 4 个独立卫星仓包，共 29 个包）：
 
 | npm 包名 | 文档入口 | 功能说明 |
 | --- | --- | --- |
@@ -326,7 +331,11 @@ dsh plugin --profile web add @linxin666/dsh-i18n@latest                         
 | [@linxin666/dsh-task-board-remote](https://www.npmjs.com/package/@linxin666/dsh-task-board-remote) | [README](packages/dsh-task-board-remote/README.zh.md) | 任务看板远端面：将看板能力面（`board.v1`）挂载至 `dsh-remote-bridge` 供已配对手机读写同一账本 |
 | [@linxin666/dsh-client-ui-task-board-ssh](https://www.npmjs.com/package/@linxin666/dsh-client-ui-task-board-ssh) | [README](packages/dsh-task-board-ssh/README.zh.md) | 任务看板扩展：经 `dsh-ssh` 在远端主机以无头 `direct` 或本地 `proxy` 模式运行卡片（支持 `in-place` 与按次 `git` 工作树） |
 | [@linxin666/dsh-liangshen](https://www.npmjs.com/package/@linxin666/dsh-liangshen) | [README](packages/dsh-liangshen/README.zh.md) | 梁神模式：极简系统提示词、PTC 程序化工具传输、按需工具族温和分页、事实登记簿、调度者纪律与老虎机拨杆 |
-| [@linxin666/dsh-agents](https://www.npmjs.com/package/@linxin666/dsh-agents) | [README](packages/dsh-agents/README.zh.md) | 智能体小队：可复用小队与成员定义、整队 Agent Teams 运行与实时投影、10 项模型原生工具 |
+| [@linxin666/dsh-agents](https://www.npmjs.com/package/@linxin666/dsh-agents) | [README](packages/dsh-agents/README.zh.md) | 智能体小队：可复用小队与成员定义、整队 Agent Teams 运行与实时投影、10 项模型原生工具、外部 CLI Harness 配置与委派 |
+| [@linxin666/dsh-agents-claude-code](https://www.npmjs.com/package/@linxin666/dsh-agents-claude-code) | [README](packages/dsh-agents-claude-code/README.zh.md) | CLI Harness 适配器：向 `dsh-agents` 的 `agentsHarness` 服务注册 Claude Code 适配器 |
+| [@linxin666/dsh-agents-codex](https://www.npmjs.com/package/@linxin666/dsh-agents-codex) | [README](packages/dsh-agents-codex/README.zh.md) | CLI Harness 适配器：向 `dsh-agents` 的 `agentsHarness` 服务注册 Codex 适配器 |
+| [@linxin666/dsh-agents-kimi-code](https://www.npmjs.com/package/@linxin666/dsh-agents-kimi-code) | [README](packages/dsh-agents-kimi-code/README.zh.md) | CLI Harness 适配器：向 `dsh-agents` 的 `agentsHarness` 服务注册 Kimi Code 适配器 |
+| [@linxin666/dsh-agents-antigravity](https://www.npmjs.com/package/@linxin666/dsh-agents-antigravity) | [README](packages/dsh-agents-antigravity/README.zh.md) | CLI Harness 适配器：向 `dsh-agents` 的 `agentsHarness` 服务注册 Antigravity 适配器 |
 | [@linxin666/dsh-client-ui-browser-view](https://www.npmjs.com/package/@linxin666/dsh-client-ui-browser-view) | [README](packages/dsh-browser-view/README.zh.md) | 实时浏览器视图：右侧栏 CDP 实时投屏、隔离 Chromium 与真实已登录浏览器接管、11 项交互与无损区域截图工具 |
 | [@linxin666/dsh-remote-bridge](https://www.npmjs.com/package/@linxin666/dsh-remote-bridge) | [README](packages/dsh-remote-bridge/README.zh.md) | 手机 App 远程访问：协议 v1 宿主适配、原生客户端 WebSocket、入站网关与公网中继/隧道/局域网接入 |
 | [@linxin666/dsh-ssh](https://www.npmjs.com/package/@linxin666/dsh-ssh) | [README](packages/dsh-ssh/README.zh.md) | 远程运维面板：Web 终端、SFTP 传输、端口转发隧道、集群批量执行与 6 项 `ssh_*` 智能体工具 |
@@ -438,7 +447,7 @@ dsh-web 针对主流操作系统、现代化浏览器及网络拓扑进行了深
 <details>
 <summary><strong>智能体小队（Agent Squads）与内置多智能体有什么区别？</strong></summary>
 
-`dsh-agents` 将角色名册与团队编制持久化为宿主权威账本，每位成员可独立钉住名称、Agent 预设、沙箱权限、模型路由、思考强度与专属简报；既可随时单独点播某一成员开启会话，也可一键发起整队 Agent Teams 协同攻坚。当宿主挂载官方 `agentTeams` 运行时会自动对接协同，不重复造轮子。
+`dsh-agents` 将角色名册与团队编制持久化为宿主权威账本，每位成员可独立钉住名称、Agent 预设、沙箱权限、模型路由、思考强度与专属简报；既可随时单独点播某一成员开启会话，也可一键发起整队 Agent Teams 协同攻坚。成员也可绑定外部 CLI Harness（Claude Code、Codex、Kimi Code、Antigravity）直接运行 CLI，或经 `dsh-ssh` 在远端主机执行。当宿主挂载官方 `agentTeams` 运行时会自动对接协同，不重复造轮子。
 
 </details>
 
@@ -505,7 +514,7 @@ dsh-web 针对主流操作系统、现代化浏览器及网络拓扑进行了深
 
 **插件**
 
-- **dsh-task-board / dsh-task-board-github / dsh-task-board-remote / dsh-task-board-ssh / dsh-task-board-team / dsh-agents / dsh-browser-view / dsh-win-bash / dsh-pet / dsh-preset-center / dsh-remote-bridge / dsh-web-settings / dsh-ssh / dsh-skill-explorer / dsh-market / dsh-plugin-manager / dsh-community-plugins / dsh-web-all / dsh-liangshen / dsh-session-id / dsh-usage / dsh-session-archive / dsh-i18n / dsh-diagrams** — 本仓库原创（zhu1090093659），Apache-2.0（zhu1090093659；`dsh-win-bash` 随包分发的 Git for Windows / MSYS2 运行时载荷许可证与来源清单见 [PROVENANCE.md](packages/dsh-win-bash/PROVENANCE.md)）
+- **dsh-task-board / dsh-task-board-github / dsh-task-board-remote / dsh-task-board-ssh / dsh-task-board-team / dsh-agents / dsh-agents-claude-code / dsh-agents-codex / dsh-agents-kimi-code / dsh-agents-antigravity / dsh-browser-view / dsh-win-bash / dsh-pet / dsh-preset-center / dsh-remote-bridge / dsh-web-settings / dsh-ssh / dsh-skill-explorer / dsh-market / dsh-plugin-manager / dsh-community-plugins / dsh-web-all / dsh-liangshen / dsh-session-id / dsh-usage / dsh-session-archive / dsh-i18n / dsh-diagrams** — 本仓库原创（zhu1090093659），Apache-2.0（zhu1090093659；`dsh-win-bash` 随包分发的 Git for Windows / MSYS2 运行时载荷许可证与来源清单见 [PROVENANCE.md](packages/dsh-win-bash/PROVENANCE.md)）
 - **dsh-diagrams** — 随包分发 [mermaid](https://github.com/mermaid-js/mermaid) 运行库（MIT）：构建时从 npm 的 `mermaid` 包复制到 `lib/assets/mermaid.min.js` 并由宿主路由伺服，仓库不提交任何第三方源码；本包自身代码为本仓库 Apache-2.0（zhu1090093659）
 - **dsh-ssh** — 依据 [badseal/ssh-skill](https://github.com/badseal/ssh-skill) 的能力清单实现；代码为本仓库 Apache-2.0（zhu1090093659），上游能力清单归属 badseal/ssh-skill
 - **社区插件索引** — 152 项外部插件，来源与版权由各作者声明，登记于 [community.json](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/community.json)，可在「设置 → 创意工坊」与 dsh-market.com 查看

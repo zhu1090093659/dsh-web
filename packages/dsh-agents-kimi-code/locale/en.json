@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Kimi Code",
+    "description": "Registers the Kimi Code CLI adapter for dsh-agents."
+  }
+}

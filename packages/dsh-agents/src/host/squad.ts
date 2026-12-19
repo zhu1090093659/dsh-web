@@ -32,7 +32,20 @@ export function briefText(brief: string | undefined): string {
   return single === '' ? 'none; state the task in the spawn prompt' : single
 }
 
-export function squadContextText(sessionId: string | undefined, view: SquadLedgerView): string {
+export interface SquadHarnessInfo {
+  readonly name: string
+  readonly toolName: string
+  readonly adapterLabel: string
+  readonly enabled: boolean
+  /** True only when the profile is enabled and its adapter sub-plugin is installed. */
+  readonly callable: boolean
+}
+
+export function squadContextText(
+  sessionId: string | undefined,
+  view: SquadLedgerView,
+  harnessOf?: (id: string) => SquadHarnessInfo | undefined,
+): string {
   const squad = squadRunFor(sessionId, view)
   if (squad === undefined) return ''
   const { run, team } = squad
@@ -46,6 +59,19 @@ export function squadContextText(sessionId: string | undefined, view: SquadLedge
     'Members (' + String(team.members.length) + '):',
   ]
   for (const member of team.members) {
+    if (member.harness !== undefined) {
+      const info = harnessOf?.(member.harness)
+      const callable = info === undefined
+        ? 'unavailable'
+        : info.callable
+          ? info.toolName
+          : 'unavailable (' + (info.enabled ? 'adapter not installed' : 'disabled') + ')'
+      lines.push('- ' + member.name
+        + ' | harness ' + (info === undefined ? member.harness + ' (profile unavailable)' : info.name + ' (' + info.adapterLabel + ')' + (info.enabled ? '' : ', disabled'))
+        + ' | callable tool ' + callable
+        + ' | brief: ' + briefText(member.brief))
+      continue
+    }
     lines.push('- ' + member.name
       + ' | preset ' + (member.preset ?? 'deployment default')
       + ' | permission ' + (member.permission ?? 'deployment default') + ', inherited from you: a teammate always runs with its parent session permission'
@@ -54,11 +80,12 @@ export function squadContextText(sessionId: string | undefined, view: SquadLedge
   }
   lines.push(
     '',
-    'Start each member with the subagent tool:',
+    'Start each preset member with the subagent tool:',
     '- description: the member name exactly as listed above; it becomes that teammate label.',
     '- agent_preset: the member preset id. Like the model parameters it appears only when this deployment offers a selectable preset list; when it is missing, say in your reply which pin this deployment cannot honour instead of dropping it silently.',
     '- provider, model and reasoning_effort: the member model pin. A session that offers no subagent model selection does not show these parameters; when one is missing, say in your reply which pin this deployment cannot honour instead of dropping it silently.',
     '- prompt: begin with that member brief verbatim, then the concrete task. A teammate system prompt belongs to its preset, so the brief travels in this first message.',
+    'Start each harness member with the callable harness tool the roster names for it: description is that member name exactly, prompt opens with the member brief verbatim then the concrete task. A harness member runs in its own CLI process and accepts no follow-up messages.',
     'Put one task per work item on the board, use blockedBy for dependencies, and let each teammate claim and finish its own task. Steer a running teammate with send_message and collect it with wait_agent.',
   )
   return lines.join('\n')

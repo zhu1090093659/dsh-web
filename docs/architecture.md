@@ -78,7 +78,7 @@ flowchart LR
 flowchart LR
     A["aggregate.yml：patchFrom、deps、rows、inactive"] -- "node scripts/aggregate.mjs 生成" --> B["dsh-web-all：cordis.patch.yml + package.json"]
     B -- "dsh plugin --profile web add link" --> C["web profile（hoisted 布局）"]
-    C -- "web-ui-* 行逐条挂载" --> D["19 个仓内家族子包 + self + 4 个卫星仓外部行"]
+    C -- "web-ui-* 行逐条挂载" --> D["23 个仓内家族子包 + self + 4 个卫星仓外部行"]
     E["mount-once 防重：双源只注册一次"] -.-> D
     F["inactive：ssh、skill-explorer 出厂默认关闭"] -.-> D
 ```
@@ -142,7 +142,7 @@ flowchart LR
 
 ## 共享层与同步管线
 
-[shared/](../shared/tsdown.client.ts) 是跨包事实源：构建预设与平台模块表之外，`host/` 提供 `dsh-home` 解析、`mount-once`、`http`、`loopback`、`pair-access`、`connection-trust`、`tool-surface` 等宿主侧模块，`client/` 提供设置卡三件套、`telemetry`、`main-session`、`body-mutations` 等浏览器侧模块，`testing/pbt.ts` 提供零依赖确定性属性测试引擎；只被一个包使用的模块归该包所有，不进 `shared/`。权威清单是 [scripts/sync-shared.mjs](../scripts/sync-shared.mjs) 的 manifest：137 份消费副本与各包 `lib/` 构建产物均为 **git-ignored**，在 `pnpm build` / `typecheck` / `test` 前按需增量物化（带 generated 头，禁手改），`sync-shared:check` 与 `test:scripts` 防止副本漂移，`runtime-deps:check` 扫描磁盘全部 21 个已构建包的 `lib/` 产物。
+[shared/](../shared/tsdown.client.ts) 是跨包事实源：构建预设与平台模块表之外，`host/` 提供 `dsh-home` 解析、`mount-once`、`http`、`loopback`、`pair-access`、`connection-trust`、`tool-surface` 等宿主侧模块，`client/` 提供设置卡三件套、`telemetry`、`main-session`、`body-mutations` 等浏览器侧模块，`testing/pbt.ts` 提供零依赖确定性属性测试引擎；只被一个包使用的模块归该包所有，不进 `shared/`。权威清单是 [scripts/sync-shared.mjs](../scripts/sync-shared.mjs) 的 manifest：137 份消费副本与各包 `lib/` 构建产物均为 **git-ignored**，在 `pnpm build` / `typecheck` / `test` 前按需增量物化（带 generated 头，禁手改），`sync-shared:check` 与 `test:scripts` 防止副本漂移，`runtime-deps:check` 扫描磁盘全部 25 个已构建包的 `lib/` 产物。
 
 ```mermaid
 flowchart LR
@@ -184,7 +184,11 @@ flowchart LR
 | dsh-task-board-team | 任务看板外部提供方扩展：团队协作与多成员汇总（Team Hub） |
 | dsh-task-board-remote | 任务看板扩展：把 `board.v1` 能力面绑定到手机远程桥接 |
 | dsh-task-board-ssh | 任务看板外部提供方扩展：经 `dsh-ssh` 把任务卡在远端主机以无头 direct 或本地 proxy 模式执行 |
-| dsh-agents | Agent 编队协同（Squads）：定义、分组与多 Agent 并行真实会话执行（`squads_*` / `squad_member_*`） |
+| dsh-agents | Agent 编队协同（Squads）与外部 CLI Harness 运行时：定义、分组、多 Agent 真实会话执行（`squads_*` / `squad_member_*`）、Harness 配置账本与适配器服务 |
+| dsh-agents-claude-code | CLI Harness 子插件：向 `agentsHarness` 服务注册 Claude Code 适配器 |
+| dsh-agents-codex | CLI Harness 子插件：向 `agentsHarness` 服务注册 Codex 适配器 |
+| dsh-agents-kimi-code | CLI Harness 子插件：向 `agentsHarness` 服务注册 Kimi Code 适配器 |
+| dsh-agents-antigravity | CLI Harness 子插件：向 `agentsHarness` 服务注册 Antigravity 适配器 |
 | dsh-browser-view | 实时浏览器视图：嵌入式 Playwright / CDP 实时预览与人工接管侧栏面板 |
 | dsh-ssh | 远程 SSH：PTY 终端、SFTP、端口转发、受管密钥引用与 agent 工具 |
 | dsh-remote-bridge | 手机 App 远程访问：协议 v1 宿主适配、公网/局域网接入栈与官方远程连接页配对卡（`settings.remoteConnection.extensions`） |

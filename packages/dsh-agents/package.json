@@ -70,6 +70,7 @@
     "@deepseek-ai/dsh-client-ui-workspace": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-llm": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-subagent": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-system-prompt": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-tools": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-workspace": "^0.3.0-rc.4",

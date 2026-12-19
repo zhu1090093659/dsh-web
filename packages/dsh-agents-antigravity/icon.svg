@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Antigravity">
+  <rect x="48" y="48" width="416" height="416" rx="96" fill="none" stroke="#4d6bfe" stroke-width="28"/>
+  <g fill="none" stroke="#4d6bfe" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M256 352 V160"/>
+    <path d="M160 256 L256 160 L352 256"/>
+  </g>
+  <circle cx="256" cy="400" r="20" fill="#4d6bfe"/>
+</svg>

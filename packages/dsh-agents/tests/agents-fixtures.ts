@@ -4,6 +4,9 @@ import type {
   AgentsStateView,
   AgentsWorkspaceOption,
   DescribeRequestBody,
+  HarnessAdapterInfo,
+  HarnessProfile,
+  HarnessProfileDraft,
   MemberDefinition,
   MemberDraft,
   RunRecord,
@@ -65,6 +68,30 @@ export function squadRunOf(overrides: Partial<RunRecord> = {}): RunRecord {
   }
 }
 
+export function harnessOf(overrides: Partial<HarnessProfile> = {}): HarnessProfile {
+  return {
+    id: 'codex-cli',
+    name: 'Codex CLI',
+    adapter: 'codex',
+    enabled: true,
+    transport: 'local',
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  }
+}
+
+export function harnessAdapterOf(overrides: Partial<HarnessAdapterInfo> = {}): HarnessAdapterInfo {
+  return {
+    id: 'codex',
+    label: 'Codex CLI',
+    description: 'Runs the Codex CLI',
+    defaultCommand: 'codex',
+    defaultArgs: ['exec'],
+    ...overrides,
+  }
+}
+
 export function subagentCatalogOf(
   members: readonly {
     id: string
@@ -107,6 +134,9 @@ export interface FakeTransportConfig {
   saveMember?: (teamId: string, member: MemberDraft) => Promise<TeamDefinition>
   deleteMember?: (teamId: string, memberId: string) => Promise<TeamDefinition>
   describe?: (request: DescribeRequestBody) => Promise<string>
+  saveHarness?: (draft: HarnessProfileDraft) => Promise<HarnessProfile>
+  deleteHarness?: (harnessId: string) => Promise<void>
+  probeHarness?: (harnessId: string) => Promise<string>
 }
 
 export interface FakeTransport extends AgentsTransport {
@@ -116,6 +146,9 @@ export interface FakeTransport extends AgentsTransport {
   readonly squadRequests: readonly SquadRunRequestBody[]
   readonly teamSaves: readonly TeamDraft[]
   readonly describes: readonly DescribeRequestBody[]
+  readonly harnessSaves: readonly HarnessProfileDraft[]
+  readonly harnessDeletes: readonly string[]
+  readonly harnessProbes: readonly string[]
 }
 
 export function fakeTransport(config: FakeTransportConfig): FakeTransport {
@@ -125,6 +158,9 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   const squadRequests: SquadRunRequestBody[] = []
   const teamSaves: TeamDraft[] = []
   const describes: DescribeRequestBody[] = []
+  const harnessSaves: HarnessProfileDraft[] = []
+  const harnessDeletes: string[] = []
+  const harnessProbes: string[] = []
   const missing = (route: string): never => { throw new Error(route + ' is not configured in this fake') }
   return {
     get reads(): number { return reads },
@@ -133,6 +169,9 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     get squadRequests(): readonly SquadRunRequestBody[] { return squadRequests },
     get teamSaves(): readonly TeamDraft[] { return teamSaves },
     get describes(): readonly DescribeRequestBody[] { return describes },
+    get harnessSaves(): readonly HarnessProfileDraft[] { return harnessSaves },
+    get harnessDeletes(): readonly string[] { return harnessDeletes },
+    get harnessProbes(): readonly string[] { return harnessProbes },
     async state(_signal?: AbortSignal): Promise<AgentsStateView> {
       reads += 1
       return config.state(reads)
@@ -162,6 +201,18 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     async describe(request: DescribeRequestBody): Promise<string> {
       describes.push(request)
       return config.describe === undefined ? missing('describe') : config.describe(request)
+    },
+    async saveHarness(draft: HarnessProfileDraft): Promise<HarnessProfile> {
+      harnessSaves.push(draft)
+      return config.saveHarness === undefined ? missing('saveHarness') : config.saveHarness(draft)
+    },
+    async deleteHarness(harnessId: string): Promise<void> {
+      harnessDeletes.push(harnessId)
+      return config.deleteHarness === undefined ? missing('deleteHarness') : config.deleteHarness(harnessId)
+    },
+    async probeHarness(harnessId: string): Promise<string> {
+      harnessProbes.push(harnessId)
+      return config.probeHarness === undefined ? missing('probeHarness') : config.probeHarness(harnessId)
     },
   }
 }

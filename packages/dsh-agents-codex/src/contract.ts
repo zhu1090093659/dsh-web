@@ -1,0 +1,72 @@
+/** Structural restatement of the dsh-agents host contract; this package never imports dsh-agents. */
+export const AGENTS_HARNESS_SERVICE = 'agentsHarness'
+
+export const ADAPTER_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
+
+export type HarnessTransport = 'local' | 'ssh'
+
+export interface HarnessProfile {
+  id: string
+  name: string
+  adapter: string
+  description?: string
+  enabled: boolean
+  command?: string
+  model?: string
+  args?: string[]
+  env?: Record<string, string>
+  cwd?: string
+  transport: HarnessTransport
+  sshHost?: string
+  timeoutMs?: number
+}
+
+export interface HarnessInvocationInput {
+  prompt: string
+  cwd: string
+}
+
+export interface HarnessInvocation {
+  argv: string[]
+  stdin?: string
+}
+
+export interface HarnessOutputInput {
+  stdout: string
+  stderr: string
+  exitCode: number | null
+}
+
+export interface HarnessOutput {
+  ok: boolean
+  text: string
+  error?: string
+  sessionId?: string
+}
+
+export interface HarnessAdapter {
+  id: string
+  label: string
+  description: string
+  defaultCommand: string
+  defaultArgs?: readonly string[]
+  docsUrl?: string
+  versionArgs?: readonly string[]
+  invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation
+  interpret(input: HarnessOutputInput): HarnessOutput
+}
+
+export interface AgentsHarnessServiceFace {
+  readonly apiVersion: 1
+  registerAdapter(adapter: HarnessAdapter): () => void
+  adapterIds(): string[]
+}
+
+export interface AgentsHarnessScope {
+  get(name: string, required?: boolean): unknown
+  effect?(callback: () => (() => void) | void, label?: string): (() => void) | void
+}
+
+export interface AgentsHarnessContext extends AgentsHarnessScope {
+  inject?(names: string[], callback: (scope: AgentsHarnessScope) => unknown): unknown
+}

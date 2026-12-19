@@ -1,0 +1,51 @@
+# @linxin666/dsh-agents-kimi-code
+
+[English](README.md) | 中文
+
+面向 DeepSeek Harness 的纯宿主 cordis bundle 插件：把 Kimi Code CLI 适配器注册进 dsh-agents 的 agentsHarness 服务。安装插件后即可在 agents 面板里选择 `kimi-code` 适配器，所有 harness profile 均在 dsh-agents 拥有的 agents 面板中配置。
+
+## 是什么
+
+- 当 dsh-agents 运行时，把 `kimi-code` 适配器注册进 `agentsHarness` 服务；本插件没有浏览器半区、没有设置卡，也不注册 HTTP 路由。
+- 拼出无头命令行 `kimi --prompt=<prompt> --output-format stream-json`；profile 里模型非空时追加 `--model <model>`，随后原样追加 profile 的 args。提示词作为单个 `--prompt=<prompt>` argv 值传入，不发送标准输入；print 模式本身已使用 Kimi Code 的非交互自动权限，因此不传与 `--prompt` 冲突的 `--auto`。
+- 读取 JSONL 事件流：`session.resume_hint` 提供 `session_id` 作为会话 ID；最后一条 role 为 assistant、内容为非空字符串且没有或只有空 `tool_calls` 的事件作为运行文本，找不到时回退到最后一个带字符串内容的 assistant 消息。非 JSON 行会被忽略。
+- 事件流里没有 assistant 消息时，以 `the Kimi Code event stream ended without an assistant message` 失败。
+- profile 的 `command`、`model`、`args`、`env`、`cwd`、`transport`、`sshHost` 与 `timeoutMs` 都由 dsh-agents 应用；适配器绝不改动 profile。
+
+## 安装
+
+```sh
+dsh plugin --profile web add @linxin666/dsh-agents-kimi-code@latest
+```
+
+该 bundle 插入一条名为 `dsh-agents-kimi-code` 的宿主行。同一 profile 中还必须安装并启用 dsh-agents：`agentsHarness` 服务与 agents 面板都归它所有，两行都挂载后适配器才会出现在面板的适配器列表里。
+
+## 配置
+
+在 agents 面板里创建 harness profile 并选择 `kimi-code` 适配器。本包不保存自己的配置；下列 profile 字段由 dsh-agents 读取并交给适配器。
+
+- `command`：要执行的程序；留空则使用 `kimi`，首尾空白会被裁掉。
+- `model`：非空时以 `--model <model>` 传入；留空则沿用 CLI 默认模型。
+- `args`：追加在适配器固定参数之后，每项为一个 argv 值，不做 shell 引号处理。
+- `env` 与 `cwd`：由 dsh-agents 应用到 CLI 进程；`env` 在继承的环境变量上追加。
+- `transport`、`sshHost` 与 `timeoutMs`：`local` 在本机运行，`ssh` 经 dsh-ssh 在指定主机上运行，`timeoutMs` 用于取消超时运行。
+
+## 安全模型
+
+适配器以无人值守、自动模式启动 Kimi Code，因此每个 harness profile 都等同于允许它在工作区内不经确认直接行动。
+
+- print 模式（`--prompt`）使用 Kimi Code 的自动非交互权限模式：工具调用不经确认继续执行。
+- `ssh` 类型的 profile 经 dsh-ssh 在远端主机运行同样的无人值守命令，权限相同。
+- 本插件只拼 argv 并解析输出；不引入 shell，不注册网络路由，不保存凭据，也不提供设置入口。
+
+## 已知限制
+
+- 需要安装 dsh-agents 并由其提供 `agentsHarness` 服务；缺少该服务时本行空转，适配器不会注册。
+- Kimi Code 必须已经安装，并能通过 profile 的 `command` 或 `PATH` 找到；本包不随包携带 CLI，也不引入运行时依赖。
+- 只支持无头运行：交互式授权提示、登录流程与斜杠命令不可用。
+- 提示词作为单个 `--prompt=<prompt>` argv 值传入，超大提示词受操作系统参数长度上限约束；dsh-agents 把 Harness 提示词限制在 32000 字符以内。
+- 适配器不做 shell 引号处理；每个 `args` 项就是一个 argv 值，shell 语法不会被解释。
+
+## 许可证
+
+Apache-2.0.

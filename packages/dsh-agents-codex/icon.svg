@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Codex">
+  <rect x="48" y="48" width="416" height="416" rx="96" fill="none" stroke="#4d6bfe" stroke-width="28"/>
+  <path d="M184 176 L112 256 L184 336" fill="none" stroke="#4d6bfe" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M328 176 L400 256 L328 336" fill="none" stroke="#4d6bfe" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="232" y="300" width="48" height="28" rx="14" fill="#4d6bfe"/>
+</svg>

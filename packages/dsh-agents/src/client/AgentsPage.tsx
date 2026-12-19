@@ -8,6 +8,7 @@ import { newestSquadRun } from './runs.ts'
 import { teamDraftOf, TeamForm, MemberForm } from './Forms.tsx'
 import { SquadList } from './SquadList.tsx'
 import { SquadDetail } from './SquadDetail.tsx'
+import { HarnessPanel } from './HarnessPanel.tsx'
 import type { MemberNotice } from './MemberCard.tsx'
 import type { SquadNotice, SquadRunRequest } from './SquadRunPanel.tsx'
 import type { SquadTeamSnapshot, SquadTeamSource } from './team-source.ts'
@@ -24,6 +25,8 @@ type Load =
 type Form =
   | { kind: 'team'; team: TeamDefinition | undefined }
   | { kind: 'member'; teamId: string; member: MemberDefinition | undefined }
+
+type AgentsTab = 'squads' | 'harness'
 
 export interface AgentsPageProps {
   transport: AgentsTransport
@@ -42,6 +45,7 @@ function workspacesOf(state: AgentsStateView): readonly AgentsWorkspaceOption[] 
 export function AgentsPage({ transport, openSession, teamSource }: AgentsPageProps): ReactNode {
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>(undefined)
+  const [tab, setTab] = useState<AgentsTab>('squads')
   const [form, setForm] = useState<Form | undefined>(undefined)
   const [notice, setNotice] = useState<MemberNotice | undefined>(undefined)
   const [squadNotice, setSquadNotice] = useState<SquadNotice | undefined>(undefined)
@@ -118,7 +122,13 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
       try {
         const run = await transport.run(teamId, memberId)
         if (!mounted.current) return
-        setNotice({ memberId, kind: 'ok', message: t('member.runStarted', { session: run.sessionId }) })
+        setNotice({
+          memberId,
+          kind: 'ok',
+          message: run.sessionId === undefined
+            ? t('member.harnessRunStarted', { harness: run.harness ?? '' })
+            : t('member.runStarted', { session: run.sessionId }),
+        })
         await refresh()
       } catch (error) {
         if (!mounted.current) return
@@ -144,7 +154,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           ...(request.goal === undefined ? {} : { goal: request.goal }),
         })
         if (!mounted.current) return
-        setSquadNotice({ kind: 'ok', message: t('squad.runStarted', { session: run.sessionId }) })
+        setSquadNotice({ kind: 'ok', message: t('squad.runStarted', { session: run.sessionId ?? '' }) })
         await refresh()
       } catch (error) {
         if (!mounted.current) return
@@ -193,6 +203,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           teamId={form.teamId}
           member={form.member}
           busy={busy}
+          harnesses={catalog === undefined ? [] : catalog.harnesses ?? []}
           models={catalog === undefined ? undefined : modelsOf(catalog)}
           efforts={catalog === undefined ? undefined : effortsOf(catalog)}
           onSubmit={submitMember}
@@ -212,6 +223,9 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
         </div>
       )
     }
+    if (tab === 'harness') {
+      return <HarnessPanel state={load.state} transport={transport} refresh={refresh} />
+    }
     if (selectedTeam !== undefined) {
       return (
         <SquadDetail
@@ -222,6 +236,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           squadNotice={squadNotice}
           presets={presetsOf(load.state)}
           teamView={teamView}
+          harnesses={load.state.harnesses ?? []}
           actions={{
             back: () => { setSelectedTeamId(undefined); setNotice(undefined); setSquadNotice(undefined) },
             editTeam: () => { setForm({ kind: 'team', team: selectedTeam }) },
@@ -267,6 +282,28 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           {t('agents.refresh')}
         </button>
       </header>
+      {load.phase === 'ready' && form === undefined ? (
+        <div className={css.tabs} role="tablist" aria-label={t('agents.tabsLabel')} data-dsh-part="agents-tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'squads'}
+            className={tab === 'squads' ? css.tab + ' ' + css.tabActive : css.tab}
+            onClick={() => { setTab('squads') }}
+          >
+            {t('agents.tab.squads')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'harness'}
+            className={tab === 'harness' ? css.tab + ' ' + css.tabActive : css.tab}
+            onClick={() => { setTab('harness') }}
+          >
+            {t('agents.tab.harness')}
+          </button>
+        </div>
+      ) : null}
       {load.phase === 'ready' && load.stale !== undefined ? (
         <p className={css.noticeError + ' ' + css.banner} role="status" data-dsh-part="agents-stale">{load.stale.message}</p>
       ) : null}

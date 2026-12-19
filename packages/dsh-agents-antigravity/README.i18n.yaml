@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   node scripts/verify-docs.mjs --write <dir>
+README.md: ad7fe48ebe6473ff5b5871ec1da3ae061769b140
+README.zh.md: 0f799551ec10c6c5723da0e49ff231a8341ab0d3

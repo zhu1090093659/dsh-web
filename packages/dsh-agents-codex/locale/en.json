@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Codex",
+    "description": "Registers the Codex CLI adapter for dsh-agents."
+  }
+}

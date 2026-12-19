@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Claude Code",
+    "description": "Registers the Claude Code CLI adapter for dsh-agents."
+  }
+}

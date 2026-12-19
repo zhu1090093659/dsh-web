@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Claude Code">
+  <rect x="48" y="48" width="416" height="416" rx="96" fill="none" stroke="#4d6bfe" stroke-width="28"/>
+  <g fill="#4d6bfe">
+    <rect x="236" y="128" width="40" height="256" rx="20"/>
+    <rect x="236" y="128" width="40" height="256" rx="20" transform="rotate(45 256 256)"/>
+    <rect x="236" y="128" width="40" height="256" rx="20" transform="rotate(90 256 256)"/>
+    <rect x="236" y="128" width="40" height="256" rx="20" transform="rotate(135 256 256)"/>
+  </g>
+</svg>

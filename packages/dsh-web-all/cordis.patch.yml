@@ -45,6 +45,26 @@
     - id: web-ui-agents
       name: '@linxin666/dsh-agents'
 
+# from ../dsh-agents-claude-code
+- insert:
+    - id: web-ui-dsh-agents-claude-code
+      name: '@linxin666/dsh-agents-claude-code'
+
+# from ../dsh-agents-codex
+- insert:
+    - id: web-ui-dsh-agents-codex
+      name: '@linxin666/dsh-agents-codex'
+
+# from ../dsh-agents-kimi-code
+- insert:
+    - id: web-ui-dsh-agents-kimi-code
+      name: '@linxin666/dsh-agents-kimi-code'
+
+# from ../dsh-agents-antigravity
+- insert:
+    - id: web-ui-dsh-agents-antigravity
+      name: '@linxin666/dsh-agents-antigravity'
+
 # from ../dsh-remote-bridge
 - insert:
     - id: web-ui-remote-bridge

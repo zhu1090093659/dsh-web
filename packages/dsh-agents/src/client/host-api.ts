@@ -6,6 +6,9 @@ import type {
   AgentsStateView,
   DescribeRequestBody,
   DescribeResponseBody,
+  HarnessProfile,
+  HarnessProfileDraft,
+  HarnessProbeResponseBody,
   MemberDraft,
   RunRecord,
   SquadRunRequestBody,
@@ -19,6 +22,8 @@ const CLIENT_API_PREFIX = DSH_AGENTS_API_PREFIX.slice(1)
 const REQUEST_TIMEOUT_MS = 15_000
 /** Stay above the Host model timeout so the Host reports its own failure. */
 const DESCRIBE_TIMEOUT_MS = 95_000
+/** A probe starts a CLI process, which can be slower than a plain read. */
+const PROBE_TIMEOUT_MS = 30_000
 
 const JSON_HEADERS = { accept: 'application/json' } as const
 
@@ -173,6 +178,9 @@ export interface AgentsTransport {
   run(teamId: string, memberId: string, firstMessage?: string): Promise<RunRecord>
   runSquad(request: SquadRunRequestBody): Promise<RunRecord>
   describe(request: DescribeRequestBody, signal?: AbortSignal): Promise<string>
+  saveHarness(harness: HarnessProfileDraft): Promise<HarnessProfile>
+  deleteHarness(harnessId: string): Promise<void>
+  probeHarness(harnessId: string): Promise<string>
 }
 
 export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTransport {
@@ -207,6 +215,17 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     async describe(request: DescribeRequestBody, signal?: AbortSignal): Promise<string> {
       const body = await readJson<DescribeResponseBody>(await send('describe', postInit(request), signal, DESCRIBE_TIMEOUT_MS))
       return body.description
+    },
+    async saveHarness(harness: HarnessProfileDraft): Promise<HarnessProfile> {
+      const body = await readJson<{ harness: HarnessProfile }>(await send('harness', postInit({ harness })))
+      return body.harness
+    },
+    async deleteHarness(harnessId: string): Promise<void> {
+      await readJson<{ ok: true }>(await send('harness/delete', postInit({ harnessId, confirm: true })))
+    },
+    async probeHarness(harnessId: string): Promise<string> {
+      const body = await readJson<HarnessProbeResponseBody>(await send('harness/probe', postInit({ harnessId }), undefined, PROBE_TIMEOUT_MS))
+      return body.version
     },
   }
 }

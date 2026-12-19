@@ -57,6 +57,19 @@ describe('opening the ledger', () => {
     ledger.dispose()
   })
 
+  it('operator refuses a write through a disposed ledger so a reloaded owner keeps its edits', () => {
+    // Given a ledger disposed after another owner took over, When the old handle mutates, Then it is refused and the new owner's document stays on disk.
+    const dir = tempDir()
+    const first = AgentsLedger.open({ dir })
+    first.dispose()
+    const second = AgentsLedger.open({ dir })
+    second.mutate(document => { document.runs = [run('a', 1)] })
+    expect(codeOf(() => first.mutate(document => { document.runs = [] }))).toBe('ledger-owned')
+    const onDisk = JSON.parse(readFileSync(ledgerFile(dir), 'utf8')) as { runs: Array<{ id: string }> }
+    expect(onDisk.runs.map(entry => entry.id)).toEqual(['a'])
+    second.dispose()
+  })
+
   it('operator is told which pid owns the ledger, so the other host can be found', () => {
     // Given an open ledger, When a second mount is refused, Then the message names the owning pid.
     const dir = tempDir()

@@ -37,7 +37,7 @@ pnpm test:mount          # 在隔离 DSH_HOME 下执行真实 dsh web + Playwrig
 pnpm docs:check          # 文档一致性（链接 / 锚点 / README 双语三件套）
 pnpm i18n:check          # 双语与第三语言俄语键集一致性及 CJK 泄漏审计
 pnpm emoji:check         # 手写源码无表情符号审计
-pnpm runtime-deps:check  # 扫描磁盘全部 21 个已构建 lib/，禁止导入 devDependencies（需先 build）
+pnpm runtime-deps:check  # 扫描磁盘全部 25 个已构建 lib/，禁止导入 devDependencies（需先 build）
 pnpm aggregate:check     # 校验 dsh-web-all 聚合 patch 与依赖未漂移
 pnpm libs:check          # 校验指纹记录（packages/*/lib/ 已 git-ignored）
 pnpm coverage:check      # 覆盖率棘轮（Tier 2，各包按核数有界并发跑，上限二）

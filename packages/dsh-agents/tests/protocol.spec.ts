@@ -6,6 +6,7 @@ import {
   DSH_AGENTS_ROUTE_PATHS,
   FIRST_MESSAGE_MAX_LENGTH,
   DESCRIBE_INTENT_MAX_LENGTH,
+  HARNESS_PROMPT_MAX_LENGTH,
   NAME_MAX_LENGTH,
   gateMemberDraft,
   gateMemberRequestBody,
@@ -13,6 +14,7 @@ import {
   gateTeamRequestBody,
   isAgentsPermission,
   parseDescribeRequestBody,
+  parseHarnessRunBody,
   parseMemberDeleteRequestBody,
   parseMemberDraft,
   parseMemberRequestBody,
@@ -23,8 +25,8 @@ import {
 } from '../src/protocol.ts'
 
 describe('frozen route contract', () => {
-  it('operator serves exactly the sixteen contract paths under the root-absolute prefix', () => {
-    // Given the frozen contract (M1's six paths, M2's whole-squad run and this build's description draft), When the route list is read, Then it is exactly those API paths.
+  it('operator serves exactly the seventeen contract paths under the root-absolute prefix', () => {
+    // Given the frozen contract plus the harness run route, When the route list is read, Then it is exactly those API paths.
     expect(DSH_AGENTS_API_PREFIX).toBe('/dsh-agents/api')
     expect([...DSH_AGENTS_ROUTE_PATHS]).toEqual([
       '/dsh-agents/api/state',
@@ -38,6 +40,7 @@ describe('frozen route contract', () => {
       '/dsh-agents/api/harness',
       '/dsh-agents/api/harness/delete',
       '/dsh-agents/api/harness/probe',
+      '/dsh-agents/api/harness/run',
       '/dsh-agents/api/harness/live',
       '/dsh-agents/api/harness/message',
       '/dsh-agents/api/harness/cancel',
@@ -63,6 +66,14 @@ describe('team draft gate', () => {
     expect(parseTeamDraft({ name: 'A', description: 'why', workspaceId: 'ws-1', order: 3 }))
       .toEqual({ name: 'A', description: 'why', workspaceId: 'ws-1', order: 3 })
     expect(parseTeamDraft({ name: 'A', description: '   ' })).toEqual({ name: 'A' })
+    expect(parseTeamDraft({ name: 'A', leadHarness: 'claude' })).toEqual({ name: 'A', leadHarness: 'claude' })
+    expect(parseTeamDraft({ name: 'A', leadPreset: 'xundong' })).toEqual({ name: 'A', leadPreset: 'xundong' })
+  })
+
+  it('operator refuses a lead harness that is malformed or paired with a lead preset', () => {
+    // Given a squad draft, When the lead harness is invalid or both runtime pins are present, Then it is refused.
+    expect(parseTeamDraft({ name: 'A', leadHarness: 'Claude Code' })).toBeUndefined()
+    expect(parseTeamDraft({ name: 'A', leadHarness: 'claude', leadPreset: 'xundong' })).toBeUndefined()
   })
 
   it('operator refuses a team draft that carries a field the Host mints itself', () => {
@@ -196,7 +207,28 @@ describe('delete and run bodies', () => {
     expect(parseRunRequestBody({ teamId: 't', memberId: 'm', firstMessage: 'go' })).toEqual({ teamId: 't', memberId: 'm', firstMessage: 'go' })
     expect(parseRunRequestBody({ teamId: 't', memberId: 'm', firstMessage: '   ' })).toEqual({ teamId: 't', memberId: 'm' })
     expect(parseRunRequestBody({ teamId: 't', memberId: 'm', firstMessage: 'x'.repeat(FIRST_MESSAGE_MAX_LENGTH + 1) })).toBeUndefined()
+    expect(parseRunRequestBody({ teamId: 't', memberId: 'm', parentSessionId: 'session-1' })).toEqual({ teamId: 't', memberId: 'm', parentSessionId: 'session-1' })
+    expect(parseRunRequestBody({ teamId: 't', memberId: 'm', parentSessionId: '' })).toBeUndefined()
     expect(parseRunRequestBody({ teamId: 't' })).toBeUndefined()
+  })
+})
+
+describe('harness run body gate', () => {
+  it('user wakes one harness with a non-blank task and optional parent session', () => {
+    // Given a harness run body, When it is gated, Then the id, task and optional parent session survive within caps.
+    expect(parseHarnessRunBody({ harnessId: 'claude', firstMessage: 'review the diff' }))
+      .toEqual({ harnessId: 'claude', firstMessage: 'review the diff' })
+    expect(parseHarnessRunBody({ harnessId: 'claude', firstMessage: 'go', parentSessionId: 'session-1' }))
+      .toEqual({ harnessId: 'claude', firstMessage: 'go', parentSessionId: 'session-1' })
+  })
+
+  it('operator refuses a blank task, an invalid harness id or an unknown field', () => {
+    // Given unusable harness run bodies, When they are gated, Then each is refused before any session starts.
+    expect(parseHarnessRunBody({ harnessId: 'claude', firstMessage: '   ' })).toBeUndefined()
+    expect(parseHarnessRunBody({ harnessId: 'claude', firstMessage: 'x'.repeat(HARNESS_PROMPT_MAX_LENGTH + 1) })).toBeUndefined()
+    expect(parseHarnessRunBody({ harnessId: 'Claude', firstMessage: 'go' })).toBeUndefined()
+    expect(parseHarnessRunBody({ harnessId: 'claude', firstMessage: 'go', extra: true })).toBeUndefined()
+    expect(parseHarnessRunBody(null)).toBeUndefined()
   })
 })
 

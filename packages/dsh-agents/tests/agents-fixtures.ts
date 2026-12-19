@@ -9,6 +9,7 @@ import type {
   HarnessLiveSessionView,
   HarnessProfile,
   HarnessProfileDraft,
+  HarnessRunResponseBody,
   MemberDefinition,
   MemberDraft,
   RunRecord,
@@ -148,7 +149,7 @@ export function stateOf(
 
 export interface FakeTransportConfig {
   state?: (read: number) => Promise<AgentsStateView>
-  run?: (teamId: string, memberId: string) => Promise<RunRecord>
+  run?: (teamId: string, memberId: string, firstMessage?: string, parentSessionId?: string) => Promise<RunRecord>
   runSquad?: (request: SquadRunRequestBody) => Promise<RunRecord>
   createTeam?: (draft: TeamDraft) => Promise<TeamDefinition>
   deleteTeam?: (teamId: string) => Promise<void>
@@ -158,6 +159,7 @@ export interface FakeTransportConfig {
   saveHarness?: (draft: HarnessProfileDraft) => Promise<HarnessProfile>
   deleteHarness?: (harnessId: string) => Promise<void>
   probeHarness?: (harnessId: string) => Promise<string>
+  harnessRun?: (harnessId: string, firstMessage: string, parentSessionId?: string) => Promise<HarnessRunResponseBody>
   harnessLive?: (query: HarnessLiveQuery, signal?: AbortSignal) => Promise<{ sessions: HarnessLiveSessionView[] }>
   harnessMessage?: (id: string, text: string) => Promise<{ session: HarnessLiveSessionView }>
   harnessCancel?: (id: string) => Promise<{ session: HarnessLiveSessionView }>
@@ -175,6 +177,8 @@ export interface FakeTransport extends AgentsTransport {
   readonly harnessSaves: readonly HarnessProfileDraft[]
   readonly harnessDeletes: readonly string[]
   readonly harnessProbes: readonly string[]
+  readonly runRequests: readonly { readonly teamId: string; readonly memberId: string; readonly firstMessage?: string; readonly parentSessionId?: string }[]
+  readonly harnessRunRequests: readonly { readonly harnessId: string; readonly firstMessage: string; readonly parentSessionId?: string }[]
   readonly harnessLiveQueries: readonly HarnessLiveQuery[]
   readonly harnessMessages: readonly { readonly id: string; readonly text: string }[]
   readonly harnessCancels: readonly string[]
@@ -192,6 +196,8 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   const harnessSaves: HarnessProfileDraft[] = []
   const harnessDeletes: string[] = []
   const harnessProbes: string[] = []
+  const runRequests: Array<{ teamId: string; memberId: string; firstMessage?: string; parentSessionId?: string }> = []
+  const harnessRunRequests: Array<{ harnessId: string; firstMessage: string; parentSessionId?: string }> = []
   const harnessLiveQueries: HarnessLiveQuery[] = []
   const harnessMessages: Array<{ id: string; text: string }> = []
   const harnessCancels: string[] = []
@@ -208,6 +214,8 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     get harnessSaves(): readonly HarnessProfileDraft[] { return harnessSaves },
     get harnessDeletes(): readonly string[] { return harnessDeletes },
     get harnessProbes(): readonly string[] { return harnessProbes },
+    get runRequests(): readonly { readonly teamId: string; readonly memberId: string; readonly firstMessage?: string; readonly parentSessionId?: string }[] { return runRequests },
+    get harnessRunRequests(): readonly { readonly harnessId: string; readonly firstMessage: string; readonly parentSessionId?: string }[] { return harnessRunRequests },
     get harnessLiveQueries(): readonly HarnessLiveQuery[] { return harnessLiveQueries },
     get harnessMessages(): readonly { readonly id: string; readonly text: string }[] { return harnessMessages },
     get harnessCancels(): readonly string[] { return harnessCancels },
@@ -217,9 +225,15 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
       reads += 1
       return config.state === undefined ? stateOf([]) : config.state(reads)
     },
-    async run(teamId: string, memberId: string): Promise<RunRecord> {
+    async run(teamId: string, memberId: string, firstMessage?: string, parentSessionId?: string): Promise<RunRecord> {
       runs += 1
-      return config.run === undefined ? missing('run') : config.run(teamId, memberId)
+      runRequests.push({
+        teamId,
+        memberId,
+        ...(firstMessage === undefined ? {} : { firstMessage }),
+        ...(parentSessionId === undefined ? {} : { parentSessionId }),
+      })
+      return config.run === undefined ? missing('run') : config.run(teamId, memberId, firstMessage, parentSessionId)
     },
     async runSquad(request: SquadRunRequestBody): Promise<RunRecord> {
       squadRuns += 1
@@ -254,6 +268,14 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     async probeHarness(harnessId: string): Promise<string> {
       harnessProbes.push(harnessId)
       return config.probeHarness === undefined ? missing('probeHarness') : config.probeHarness(harnessId)
+    },
+    async harnessRun(harnessId: string, firstMessage: string, parentSessionId?: string): Promise<HarnessRunResponseBody> {
+      harnessRunRequests.push({
+        harnessId,
+        firstMessage,
+        ...(parentSessionId === undefined ? {} : { parentSessionId }),
+      })
+      return config.harnessRun === undefined ? missing('harnessRun') : config.harnessRun(harnessId, firstMessage, parentSessionId)
     },
     async harnessLive(query: HarnessLiveQuery, signal?: AbortSignal): Promise<{ sessions: HarnessLiveSessionView[] }> {
       harnessLiveQueries.push(query)

@@ -90,3 +90,35 @@ export function squadContextText(
   )
   return lines.join('\n')
 }
+
+/** The harness Lead runs outside DSH, so the roster travels in its prompt rather than a system context. */
+export function harnessLeadPrompt(
+  team: TeamDefinition,
+  goal: string | undefined,
+  harnessOf?: (id: string) => SquadHarnessInfo | undefined,
+): string {
+  const lines = [
+    'You lead the agent squad "' + team.name + '".',
+    goal === undefined
+      ? 'Squad goal: not stated yet; ask the user what the squad must achieve before starting work.'
+      : 'Squad goal: ' + goal,
+    'You are running as the Lead on an external CLI harness. This runtime exposes no DSH subagent or team task-board tools, so plan and complete the goal directly with your own tools; the roster below is context, not a set of callable teammates.',
+    '',
+    'Members (' + String(team.members.length) + '):',
+  ]
+  for (const member of team.members) {
+    if (member.harness !== undefined) {
+      const info = harnessOf?.(member.harness)
+      lines.push('- ' + member.name
+        + ' | harness ' + (info === undefined ? member.harness + ' (profile unavailable)' : info.name + ' (' + info.adapterLabel + ')' + (info.enabled ? '' : ', disabled'))
+        + ' | brief: ' + briefText(member.brief))
+      continue
+    }
+    lines.push('- ' + member.name
+      + ' | preset ' + (member.preset ?? 'deployment default')
+      + ' | permission ' + (member.permission ?? 'deployment default')
+      + ' | model ' + (member.model ?? 'deployment default')
+      + ' | brief: ' + briefText(member.brief))
+  }
+  return lines.join('\n')
+}

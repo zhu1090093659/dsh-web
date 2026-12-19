@@ -37,10 +37,13 @@ export function RunHistory({ team, runs, harnesses, harnessLive, openSession }: 
             const harnessLabel = harnessId === undefined
               ? undefined
               : harnesses?.find(profile => profile.id === harnessId)?.name ?? harnessId
-            const harnessRun = !squad && (run.harness !== undefined || run.sessionId === undefined)
+            const harnessRun = run.harness !== undefined || (!squad && run.sessionId === undefined)
+            const goalLine = squad && run.goal !== undefined ? t('squad.goalLine', { goal: run.goal }) : undefined
             const detail = harnessRun
-              ? harnessLabel
-              : squad && run.goal !== undefined ? t('squad.goalLine', { goal: run.goal }) : undefined
+              ? (squad && goalLine !== undefined
+                ? (harnessLabel === undefined ? goalLine : harnessLabel + ' · ' + goalLine)
+                : harnessLabel)
+              : goalLine
             const live = run.harness === undefined ? undefined : harnessLive?.byRunId.get(run.id)
             return (
               <li key={run.id} className={css.memberItem}>

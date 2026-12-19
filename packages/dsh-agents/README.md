@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Agent squads for the DSH Web GUI: reusable member definitions (agent preset, permission, model pin, reasoning effort, member brief) launched as real DSH sessions by the Host, plus external CLI harness profiles that run a local or SSH-hosted CLI agent in a persistent streaming session. A DSH member's brief joins that member session's system prompt; a harness member's brief opens the task text handed to its CLI.
+Agent squads for the DSH Web GUI: reusable member definitions (agent preset, permission, model pin, reasoning effort, member brief) launched as real DSH sessions by the Host, with members and the Lead also able to run on external CLI harness profiles that run a local or SSH-hosted CLI agent in a persistent streaming session, and can be woken directly with `@` from the composer. A DSH member's brief joins that member session's system prompt; a harness member's brief opens the task text handed to its CLI.
 
 ## What it does
 
@@ -13,6 +13,7 @@ Agent squads for the DSH Web GUI: reusable member definitions (agent preset, per
 - Running a member resolves its preset through the host agent-preset registry, creates the session through the host gateway, renames it `<team name> / <member name>`, pins the permission and model route, and records a run.
 - A **harness profile** names an external CLI agent through an installed adapter (Claude Code, Codex, Kimi Code or Antigravity) and how to run it: command, model, extra arguments, environment variables, working directory, local or `ssh` transport, timeout and `permissions` (`auto` or `manual`, default `auto`).
 - A member bound to a harness runs that CLI directly instead of opening a DSH session, and every enabled harness profile also becomes an external subagent provider with its own model-facing tool. The four official adapters drive the CLI in a persistent streaming session — ACP for Kimi Code and Antigravity, Claude Code's native stream-json mode, and Codex's native app-server protocol — whose live transcript, follow-up messages, cancellation and permission requests are served to the native DSH UI.
+- **@ wake-up**: typing `@` in a DSH session composer opens an Agents section listing every squad member and every enabled harness profile; picking one or typing `@name` and a task then pressing Enter wakes it: a DSH member opens its new session, while a harness member or harness profile streams its live transcript in the current session's activity panel.
 
 ## Squads on the native Agent Teams runtime
 
@@ -20,9 +21,10 @@ The deployment's own Agent Teams runtime owns collaboration: the `agent-team` an
 
 ### Launch order
 
-- Running the whole squad is one action on the squad page: an optional goal and an optional Lead preset. The goal travels on the run request; the Lead preset is a field of the squad (`TeamDefinition.leadPreset`), so that choice survives the request, the page reload and the next device instead of dying with one run.
+- Running the whole squad is one action on the squad page: an optional goal and an optional Lead runtime. The goal travels on the run request; the Lead runtime is a field of the squad — a DSH preset (`TeamDefinition.leadPreset`) or a harness profile (`TeamDefinition.leadHarness`) — mutually exclusive and persisted, so that choice survives the request, the page reload and the next device instead of dying with one run.
 - The Lead preset picker offers only the ids `GET /state` reports under `presets`, and a preset the registry marks unusable is not offered. A deployment whose preset registry is absent or failing omits the field, and so does a registry with nothing usable left in it; the page then states the squad's own pin rather than an empty list.
-- The launch order is the contract: the team's pinned workspace is validated, the Lead preset is resolved against the registry before any session exists, the session is renamed `<team name> / Lead`, and the squad run record is written before the first message is queued, so the Lead's own first assembly already knows which squad it leads.
+- The launch order is the contract for a DSH Lead: the team's pinned workspace is validated, the Lead preset is resolved against the registry before any session exists, the session is renamed `<team name> / Lead`, and the squad run record is written before the first message is queued, so the Lead's own first assembly already knows which squad it leads.
+- A harness Lead takes the other branch: the profile is validated as present and enabled, and the squad run record is written before any session exists carrying `harness` and no `sessionId`; the prompt carries the squad name, the goal, the roster (member runtime and full briefs) and a statement that the external CLI has no DSH subagent or task-board tools and should finish the goal with its own tools, followed by `firstMessage` when given. A protocol-capable adapter opens a persistent session tagged with `runId` and runs the first turn asynchronously; otherwise the one-shot runner takes over, and the run record settles to `settled` or `failed` when that first turn settles.
 
 ### Team mode for the Lead
 
@@ -30,6 +32,7 @@ The deployment's own Agent Teams runtime owns collaboration: the `agent-team` an
 - The switch happens when the squad run record is durable, before the Lead's first message is queued: this package looks the Lead's live agent up and enables it with `agentTeams.setEnabled(agent, true)`. That timing is the contract, not a preference — the Host announces `agent/created` INSIDE session creation, before this package has a record to match, so an announce-time check can never see the run it just launched.
 - The `agent/created` listener stays as the fallback for a Lead announced later (a resumed session, or a host that announces again). Both paths run the same switch, which touches only a ROOT session — one whose header carries no parent session — that the ledger records as a squad Lead. An ordinary session never matches, and a teammate is never a root, so no session the user opened has its own Team mode touched.
 - A deployment that serves no `agentTeams` service keeps the ledger, the panel, member runs and the roster context, and loses only this automatic switch; the warning names the Lead that opened without the native board.
+- Team mode applies to a DSH Lead only. A harness Lead runs outside DSH, gets no native task board and invokes no DSH members; the squad roster appears as context in its first prompt.
 
 ### What the Lead is told
 
@@ -53,13 +56,14 @@ The deployment's own Agent Teams runtime owns collaboration: the `agent-team` an
 
 - The page reads the Host's `subagentCatalog` projection out of the shared client session store: every direct child of the Lead session, as `{ id, createdAt, mode, label?, name? }`. The projection belongs to the deployment's subagent runtime, so reading it costs no request and no poll.
 - A published catalog that carries no row yet reads as pending — the Lead has not started anyone — and a deployment that serves no session catalog reads as unavailable. Neither case polls.
-- The Lead row is rendered from the squad's own `leadPreset`, because a catalog describes children only. A member row joins the catalog on the label, which is why the roster tells the Lead to set `description` to the member name, and a row that matches no definition keeps its label and states its pins as inherited.
+- The Lead row is rendered from the squad's own `leadPreset` or `leadHarness`, because a catalog describes children only. A member row joins the catalog on the label, which is why the roster tells the Lead to set `description` to the member name; a row that matches no definition keeps its label and states its pins as inherited, and a harness-bound member row names its harness instead of DSH preset, permission and model.
+- When the newest squad run is led by a harness, no DSH session or `subagentCatalog` exists; the section states which external harness runs the Lead, and its live transcript expands from run history by `runId`.
 - A row's status is the Host's own `running` flag when the session store reports one, and otherwise the mode the child was started under: `one-shot`, `continuable`, `external` or `unknown`. An `external` child runs outside this Host, so its row offers no session action at all; every other row keeps the action, disabled with a reason only when the deployment serves no opener. The `agentTeam` projection is not a member source — it carries the saved Team mode and the task board only, and its wire shape has no member row.
 
 ### Session entry points and run history
 
 - The session entry points - a member card, a live roster row, a run-history row - read the GUI's session opener (`uiWorkspace`) and the shared session catalog (`sessions`) as OPTIONAL faces of other plugins, resolved live instead of once while the page mounts. While a deployment serves no opener the action stays visible, disabled, and states the reason; it enables itself the moment the workspace plugin or the session controller mounts, and disables again if that plugin unloads. A member that never ran never gets the action.
-- Run history covers both kinds: squad runs with their Lead session and goal, and member runs with their member name and their open-session action, newest first and capped at the 200 records the Host keeps. A harness run records its harness profile id and no session id, so its row carries a Harness badge, names the harness, offers no open-session action, and renders the live transcript of its session matched by `runId` while one is live.
+- Run history covers both kinds: squad runs with their Lead session and goal, and member runs with their member name and their open-session action, newest first and capped at the 200 records the Host keeps. A harness run (including a harness-led squad run) records its harness profile id and no session id, so its row carries a Harness badge, names the harness, offers no open-session action, and renders the live transcript of its session matched by `runId` while one is live.
 - The page turns every failure into one sentence: a transport failure reads as not-mounted, unauthorized, forbidden, timeout, unreachable or unexpected; a Host refusal keeps its own class for unknown-preset, no-workspace, squad-missing, lead-create-failed, lead-prepare-failed and ledger-unavailable; every other code reads as a plain rejection quoting the Host's bounded sentence.
 - Run settlement is not observed here for DSH-session runs: a launched session run stays `running` until a later milestone owns its outcome. A harness member run settles to `settled` or `failed` when its first turn settles, while its persistent session stays open for follow-ups, cancel and permission; follow-up turns are not recorded as new ledger runs. On the legacy one-shot fallback the record settles when its CLI exits.
 
@@ -71,8 +75,8 @@ Every session gets ten squad definition-management tools from the host half. The
 | --- | --- | --- |
 | `squads_list` | `{}` | `{ ok: true, squads }` — every squad with its member count and a compact member roster |
 | `squads_read` | `{ squadId }` | `{ ok: true, squad }` — the complete definition, member briefs and timestamps included |
-| `squads_create` | `{ name, description?, workspaceId?, leadPreset?, members? }` | `{ ok: true, squad }` |
-| `squads_update` | `{ squadId, name?, description?, workspaceId?, leadPreset? }` | `{ ok: true, squad }` |
+| `squads_create` | `{ name, description?, workspaceId?, leadPreset?, leadHarness?, members? }` | `{ ok: true, squad }` |
+| `squads_update` | `{ squadId, name?, description?, workspaceId?, leadPreset?, leadHarness? }` | `{ ok: true, squad }` |
 | `squads_delete` | `{ squadId, confirm: true }` | `{ ok: true, deleted: { id, name } }` |
 | `squad_member_add` | `{ squadId, name, preset?, permission?, model?, reasoningEffort?, brief? }` | `{ ok: true, squad, member }` |
 | `squad_member_update` | `{ squadId, memberId, name?, preset?, permission?, model?, reasoningEffort?, brief? }` | `{ ok: true, squad, member }` |
@@ -80,7 +84,7 @@ Every session gets ten squad definition-management tools from the host half. The
 | `squads_run_member` | `{ squadId, memberId, firstMessage? }` | `{ ok: true, run }` |
 | `squads_run_squad` | `{ squadId, goal? }` | `{ ok: true, run }` |
 
-The two run tools launch through the methods the page uses — `AgentsHostService.run` and `AgentsHostService.runSquad` — so the launch order, the fail-closed pins and the run record are the page's as well. `squads_run_squad` takes a goal and nothing else: the goal reaches the Lead through the `team:squad` system-prompt context and is never folded into the first user message. `squads_run_member` on a harness member records and starts a CLI run instead of creating a DSH session.
+The two run tools launch through the methods the page uses — `AgentsHostService.run` and `AgentsHostService.runSquad` — so the launch order, the fail-closed pins and the run record are the page's as well. `squads_run_squad` takes a goal and nothing else: a DSH Lead receives the goal through the `team:squad` system-prompt context and is never folded into the first user message, while a harness Lead receives the goal and roster directly in its first prompt. `squads_run_member` on a harness member records and starts a CLI run instead of creating a DSH session.
 
 ### Gating and announcement
 
@@ -139,6 +143,7 @@ Each adapter package owns its command line, prompt transport, output parsing, ve
 ### Live routes and error codes
 
 - `GET /dsh-agents/api/harness/live` accepts optional filters `id`, `callId`, `parentSessionId`, `runId` and `profileId`; an empty query returns all sessions, and the answer is `{ sessions: HarnessLiveSessionView[] }`.
+- `POST /dsh-agents/api/harness/run` takes `{ harnessId, firstMessage, parentSessionId? }`, wakes one enabled harness profile whose adapter declares a streaming protocol, and answers `{ id, session? }`; the session opens under `parentSessionId` so its live transcript appears in that DSH session's activity panel, and no squad ledger run record is written. A missing, disabled or non-streaming profile answers `harness-not-found`, `harness-disabled` or `harness-adapter-unavailable`.
 - `POST /dsh-agents/api/harness/message` takes `{ id, text }` and answers `{ session }`, starting a follow-up turn and returning the running snapshot immediately. Blank text or text over 32000 characters is `invalid-request`; a session with a running turn or waiting permission answers 409 `harness-session-busy`.
 - `POST /dsh-agents/api/harness/cancel` takes `{ id }` and answers `{ session }`; `POST /dsh-agents/api/harness/permission` takes `{ id, requestId, optionId }` and answers `{ session }`, with a mismatched request or option answering 409 `harness-permission-unknown`; `POST /dsh-agents/api/harness/close` takes `{ id }` and answers `{ ok: true }`.
 - New error codes: `harness-session-not-found` (404), `harness-session-busy` (409), `harness-session-closed` (409), `harness-session-limit` (503) and `harness-permission-unknown` (409). All routes share the loopback and same-origin fence; the mutating routes are POST-only JSON under the 64 KiB body cap.
@@ -153,6 +158,7 @@ Each adapter package owns its command line, prompt transport, output parsing, ve
 ### Squad member binding
 
 - `MemberDefinition` and `MemberDraft` accept an optional `harness` profile id. It is mutually exclusive with `preset`, `permission`, `model` and `reasoningEffort`; a draft mixing a harness with any of them is refused as `invalid-request`.
+- `TeamDefinition` and `TeamDraft` accept an optional `leadHarness` profile id, mutually exclusive with `leadPreset`; a draft carrying both is refused as `invalid-request`. `POST /dsh-agents/api/run` accepts an optional `parentSessionId` so a harness member session opens under that DSH session and appears in its activity panel.
 - `squads_run_member` and the member card's run button start a harness member directly: the CLI runs without creating a DSH session, the prompt is the member brief and `firstMessage` separated by a blank line (either alone suffices; neither answers `invalid-request`), and the working directory is the squad's pinned workspace path when one is pinned, otherwise the host process cwd.
 - The run record carries `harness` and no `sessionId`; it is written as `running` and settles to `settled` or `failed` with bounded failure text when its first turn settles (or when the CLI exits on the one-shot fallback). A persistent session stays open for follow-up turns, which are not recorded as new ledger runs. A missing profile, a disabled profile or an empty prompt is refused before any run is recorded; a missing adapter or any other start failure marks the recorded run failed and throws `harness-start-failed` or the harness domain code that refused it.
 - The Lead's `team:squad` roster lists a harness member with the harness name, adapter label and callable tool, and instructs the Lead to call that tool with `description` set to the member name and `prompt` opening with the member brief verbatim followed by the concrete task. The live team view renders external subagents without a session action.
@@ -175,7 +181,13 @@ Each adapter package owns its command line, prompt transport, output parsing, ve
 ### Harness panel
 
 - The sidebar Agents page has a Squads / Harness tab switch. The Harness tab lists profiles with adapter label, profile id, derived tool name, command, model, transport, permissions and enabled badge, with Edit, two-step Delete, Probe and Add harness actions and a form covering adapter, name, an id field (read-only when editing) with a derived-tool preview, description, command, model, one-argument-per-line args, `KEY=VALUE` env lines, cwd, local or `ssh` transport with an `sshHosts` picker or text fallback, timeout in milliseconds, permissions (`auto` or `manual`) and enabled.
-- The member form has an External harness select; selecting one hides and clears the DSH preset, permission, model and reasoning effort fields. Run history marks harness runs with a Harness badge, hides the open-session action when `sessionId` is absent, and renders the live transcript matched by `runId` while the harness session is live.
+- The member form has a Run on harness (optional) select defaulting to DSH session; selecting one hides and clears the DSH preset, permission, model and reasoning effort fields. The squad form and squad-run panel offer a Lead runtime choice (DSH preset or harness profile); choosing Harness selects from configured profiles, marking disabled or unlisted ones. Run history marks harness runs (including harness-led squad runs) with a Harness badge, hides the open-session action when `sessionId` is absent, and renders the live transcript matched by `runId` while the harness session is live.
+
+## Composer @ wake-up
+
+- The client half registers one `@` trigger source through `inputTriggers`: typing `@` adds an Agents section to the candidate menu listing every member of every squad (labelled with its squad and runtime: DSH preset or harness profile) plus every enabled harness profile; candidates filter and rank by name, handle, squad and runtime.
+- Picking a leading candidate or typing `@name` and pressing space turns the token into an `@name` command chip; typing a task and pressing Enter then wakes it directly from the plugin: a DSH member opens its new member session and switches to it; a harness member starts its harness session and records the run (opened under the current DSH session so its live transcript shows in that session's activity panel); a direct harness profile calls `harness/run` and likewise streams in the current session's activity panel.
+- Submitting with no task launches a member from its existing brief (the same as the member card's run action), while a direct harness profile requires task text. Attachments are refused locally before any run route is called; an inline `@` pick inserts plain mention text without claiming the whole draft. A persisted `@name` chip restores in place through the same source's `matchClaim`.
 
 ## Install
 
@@ -207,6 +219,7 @@ POST /dsh-agents/api/describe
 POST /dsh-agents/api/harness
 POST /dsh-agents/api/harness/delete
 POST /dsh-agents/api/harness/probe
+POST /dsh-agents/api/harness/run
 GET  /dsh-agents/api/harness/live
 POST /dsh-agents/api/harness/message
 POST /dsh-agents/api/harness/cancel
@@ -216,7 +229,7 @@ POST /dsh-agents/api/harness/close
 
 - The browser half drops the leading slash, exactly like the task board's prefix, and refreshes by polling `state` while the page is mounted.
 - `state` also carries the workspaces and agent presets this Host offers (each omitted when it offers none), which is what turns the squad form's workspace and Lead-preset fields into pickers instead of typed ids. It also carries `harnesses`, `harnessAdapters` and optional `sshHosts`: the harness fields are omitted when no harness host service is mounted, and a corrupt harness ledger omits `harnesses` instead of failing the read.
-- `harness` takes `{ harness: HarnessProfileDraft }` and answers `{ harness: HarnessProfile }`; `harness/delete` takes `{ harnessId, confirm: true }` and answers `{ ok: true }`; `harness/probe` takes `{ harnessId }` and answers `{ version }` after a version probe. All routes keep the loopback and same-origin fence; the mutating routes are POST-only JSON under the 64 KiB body cap.
+- `harness` takes `{ harness: HarnessProfileDraft }` and answers `{ harness: HarnessProfile }`; `harness/delete` takes `{ harnessId, confirm: true }` and answers `{ ok: true }`; `harness/probe` takes `{ harnessId }` and answers `{ version }` after a version probe; `harness/run` takes `{ harnessId, firstMessage, parentSessionId? }` and answers `{ id, session? }`. All routes keep the loopback and same-origin fence; the mutating routes are POST-only JSON under the 64 KiB body cap.
 - `describe` drafts one squad description with this deployment's own model route (the catalog default, else its first route) and answers only the text: a Host with no model service or no route refuses with a stable code, and the form falls back to a typed template rather than storing an empty description.
 - Failures are JSON with a stable code and one bounded sentence; no stack trace, no ledger content and no session text crosses the wire.
 
@@ -231,6 +244,7 @@ POST /dsh-agents/api/harness/close
 
 - The route fence refuses a cross-site marker outright. A request is then admitted when the Host connection accepts it, or, without such an admission, when it carries the browser same-origin signal on a loopback socket.
 - Ids and timestamps are minted by the Host; a draft that carries an unknown field is refused rather than merged, so a caller cannot stamp its own row.
+- `@` wake-up reuses the two write routes `/run` and `harness/run`: they share the loopback and same-origin fence and the 64 KiB body cap with every other route, and `parentSessionId` is stored only as a bounded opaque filter key used to show the live session in that DSH session's activity panel.
 - A member brief is user-authored text: for a DSH member it reaches that member's own run session through the system prompt; for a harness member it opens the task text handed to the CLI; in a whole-squad run it also reaches the Lead session through the `team:squad` roster context, which is where the Lead's spawn prompt takes it from. No other session sees it.
 - Harness CLIs run with the profile's permission mode. `auto` (the default) answers CLI permission requests automatically and preserves the previous unattended full-permission behaviour: ACP prefers `allow_always` then `allow_once`, Claude launches with `--dangerously-skip-permissions`, and Codex launches with `approvalPolicy: 'never'` and `sandbox: 'danger-full-access'`. `manual` parks permission requests on the session (`status: waiting-permission`) and surfaces them in the local loopback/same-origin UI: ACP offers the options as sent, Claude `can_use_tool` offers allow/deny, and Codex command and file-change approvals offer `accept`, `acceptForSession`, `decline` and `cancel`; Claude manual launches with `--permission-prompt-tool=stdio --permission-mode default` and Codex manual uses `approvalPolicy: 'on-request'` and `sandbox: 'workspace-write'`.
 - A harness profile's `command`, `args`, `env` and `cwd` are user-authored configuration executed with the host user's privileges (or the SSH account's for `ssh` transport). This plugin has no credential store of its own — each CLI uses its own login — but `env` entries, including any API key a user places there, are stored in plaintext in the owner-only harness ledger (0600) and returned to the trusted agents panel; for a persistent SSH session they are also written into the remote 0700 session directory's `session.sh`, which is deleted after close or start failure. The legacy SSH runner creates the remote run directory with umask 077 (0700 directory; files written by the launcher are 0600 under the same umask) and deletes it after a confirmed settlement.
@@ -259,6 +273,10 @@ POST /dsh-agents/api/harness/close
 - A harness member run's cwd falls back to the host process cwd when the squad pins no workspace.
 - The harness ledger is separate from the squad ledger: a corrupt harness ledger omits the harness state from the page instead of failing the squad page.
 - An enabled harness profile whose adapter sub-plugin is not mounted registers no subagent provider and no model tool.
+- A harness Lead runs outside DSH: it gets no native Team mode, task board or DSH subagent tools and cannot invoke the roster members; the roster and goal are prompt context only, and it completes the goal with its own CLI tools.
+- Waking a harness profile directly requires an adapter that declares a persistent streaming protocol; a one-shot fallback adapter answers `harness-adapter-unavailable`. A direct wake writes no squad ledger run and only produces a live session, visible in the current DSH session's activity panel.
+- `@` wake-up refuses attachments; an inline (non-leading) `@` pick inserts plain mention text. Claiming a typed `@name` plus space relies on cached local state, and restoring a persisted chip relies on the same name still resolving.
+- Harness members and a harness Lead only bind configured harness profiles; command, env, permissions and transport live on the Harness tab, a member's harness binding is mutually exclusive with its DSH pins, and a Lead's `leadHarness` is mutually exclusive with `leadPreset`.
 
 ## Tests
 

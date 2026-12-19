@@ -4,7 +4,7 @@ import { permissionLabel } from './permissions.ts'
 import { SessionRow } from './SessionRow.tsx'
 import type { SessionRowFact } from './SessionRow.tsx'
 import type { StatusTone } from './runs.ts'
-import type { TeamDefinition, MemberDefinition } from '../protocol.ts'
+import type { HarnessProfile, TeamDefinition, MemberDefinition } from '../protocol.ts'
 import type { SquadTeammateRow, SquadTeamSnapshot } from './team-source.ts'
 import css from './agents.module.css'
 
@@ -45,15 +45,29 @@ function factsOf(preset: string | undefined, permission: MemberDefinition['permi
   ]
 }
 
+function harnessFacts(harnessId: string, harnesses: readonly HarnessProfile[] | undefined): SessionRowFact[] {
+  return [{ label: t('member.harness'), value: harnesses?.find(profile => profile.id === harnessId)?.name ?? harnessId }]
+}
+
 export interface SquadTeamSectionProps {
   team: TeamDefinition
   snapshot: SquadTeamSnapshot | undefined
+  harnesses?: readonly HarnessProfile[]
+  harnessLeadName?: string
   openSession?: (sessionId: string) => void
 }
 
-export function SquadTeamSection({ team, snapshot, openSession }: SquadTeamSectionProps): ReactNode {
+export function SquadTeamSection({ team, snapshot, harnesses, harnessLeadName, openSession }: SquadTeamSectionProps): ReactNode {
   const header = <h4 className={css.membersTitle}>{t('squad.liveTitle')}</h4>
   if (snapshot === undefined) {
+    if (harnessLeadName !== undefined) {
+      return (
+        <section className={css.section} data-dsh-part="squad-team" aria-label={t('squad.liveTitle')}>
+          {header}
+          <p className={css.runStatus} role="status" data-dsh-part="squad-team-state">{t('squad.liveHarnessLead', { harness: harnessLeadName })}</p>
+        </section>
+      )
+    }
     return (
       <section className={css.section} data-dsh-part="squad-team" aria-label={t('squad.liveTitle')}>
         {header}
@@ -95,7 +109,7 @@ export function SquadTeamSection({ team, snapshot, openSession }: SquadTeamSecti
             title={team.name}
             badge={t('squad.lead')}
             status={leadStatus}
-            facts={factsOf(team.leadPreset, undefined, undefined)}
+            facts={team.leadHarness === undefined ? factsOf(team.leadPreset, undefined, undefined) : harnessFacts(team.leadHarness, harnesses)}
             onOpenSession={openSession === undefined ? undefined : () => { openSession(snapshot.leadSessionId) }}
             openLabel={t('member.openSession')}
           />
@@ -109,7 +123,9 @@ export function SquadTeamSection({ team, snapshot, openSession }: SquadTeamSecti
                 title={titleOf(row, definition)}
                 badge={t('squad.teammate')}
                 status={statusOf(row)}
-                facts={factsOf(definition?.preset, definition?.permission, definition?.model)}
+                facts={definition?.harness === undefined
+                  ? factsOf(definition?.preset, definition?.permission, definition?.model)
+                  : harnessFacts(definition.harness, harnesses)}
                 {...(row.mode === 'external' ? { openable: false } : { onOpenSession: openSession === undefined ? undefined : () => { openSession(row.id) } })}
                 openLabel={t('member.openSession')}
               />

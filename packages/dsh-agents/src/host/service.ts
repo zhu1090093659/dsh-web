@@ -7,7 +7,7 @@ import { agentsHomeDirectory } from './home.ts'
 import { DescribeError, type SquadDescriber } from './describe.ts'
 import { listOfferedModelCatalog, preferredModelRoute } from './model-catalog.ts'
 import { listOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
-import { squadContextText, squadRunFor, type SquadHarnessInfo } from './squad.ts'
+import { harnessLeadPrompt, squadContextText, squadRunFor, type SquadHarnessInfo } from './squad.ts'
 import type { HarnessHostFace } from './harness-service.ts'
 import type { HarnessTurnOutcome } from './harness-driver.ts'
 import type { HarnessRunHandle } from './harness-runner.ts'
@@ -20,6 +20,7 @@ import type {
   HarnessLiveSessionView,
   HarnessProfile,
   HarnessProfileDraft,
+  HarnessRunResponseBody,
   MemberDefinition,
   MemberDraft,
   RunRecord,
@@ -442,6 +443,40 @@ export class AgentsHostService {
     await this.harness.closeSession(id)
   }
 
+  /** Wake one enabled harness profile ad hoc; its live session shows under parentSessionId when supplied. */
+  async harnessRun(harnessId: string, firstMessage: string, parentSessionId?: string): Promise<HarnessRunResponseBody> {
+    const harness = this.harness
+    if (harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
+    const profile = harness.get(harnessId)
+    if (profile === undefined) throw new AgentsError('harness-not-found', 'no harness profile has the id "' + harnessId + '"')
+    if (!profile.enabled) throw new AgentsError('harness-disabled', 'the harness profile "' + profile.name + '" is disabled')
+    const openSession = harness.openSession?.bind(harness)
+    const runSessionTurn = harness.runSessionTurn?.bind(harness)
+    const streamable = (typeof harness.supportsProtocol !== 'function' || harness.supportsProtocol(profile))
+      && openSession !== undefined && runSessionTurn !== undefined
+    if (!streamable || openSession === undefined || runSessionTurn === undefined) {
+      throw new AgentsError('harness-adapter-unavailable', 'this harness profile has no streaming protocol, so it cannot be woken directly; bind it to a squad member instead')
+    }
+    let sessionId: string
+    try {
+      const handle = await openSession(profile, {
+        baseCwd: process.cwd(),
+        ...(parentSessionId === undefined ? {} : { parentSessionId }),
+      })
+      sessionId = handle.id
+    } catch (error) {
+      if (isAgentsError(error)) throw error
+      throw new AgentsError('harness-start-failed', 'the harness run could not start: ' + describe(error))
+    }
+    try {
+      void runSessionTurn(sessionId, firstMessage).catch(() => undefined)
+    } catch {
+      // A synchronous refusal already surfaces as a failed live session view.
+    }
+    const session = harness.live?.({ id: sessionId })[0]
+    return { id: sessionId, ...(session === undefined ? {} : { session }) }
+  }
+
   dispose(): void {
     this.ledger?.dispose()
   }
@@ -496,6 +531,9 @@ export class AgentsHostService {
     const team = findTeam(ledger.snapshot().teams, request.teamId)
     if (team === undefined) throw new AgentsError('team-not-found', 'no team has the id "' + request.teamId + '"')
     const workspaceId = this.resolveWorkspacePin(team)
+    if (team.leadHarness !== undefined) {
+      return await this.runHarnessSquad(team, request.goal, request.firstMessage, workspaceId)
+    }
     const agentPreset = await resolvePinnedPreset(this.gateway, team.leadPreset)
 
     let sessionId: string
@@ -526,6 +564,89 @@ export class AgentsHostService {
         throw new AgentsError('session-prompt-failed', failure)
       }
     }
+    return run
+  }
+
+  /** Record and start a whole-squad run whose Lead is one external CLI harness profile. */
+  private async runHarnessSquad(
+    team: TeamDefinition,
+    goal: string | undefined,
+    firstMessage: string | undefined,
+    workspaceId: string | undefined,
+  ): Promise<RunRecord> {
+    const harness = this.harness
+    if (harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
+    const harnessId = team.leadHarness as string
+    const profile = harness.get(harnessId)
+    if (profile === undefined) throw new AgentsError('harness-not-found', 'no harness profile has the id "' + harnessId + '"')
+    if (!profile.enabled) throw new AgentsError('harness-disabled', 'the harness profile "' + profile.name + '" is disabled')
+    let prompt = harnessLeadPrompt(team, goal, this.harnessLookup())
+    const message = firstMessage?.trim()
+    if (message !== undefined && message !== '') prompt = prompt + '\n\n' + message
+    if (prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
+      throw new AgentsError('invalid-request', 'the harness prompt is ' + prompt.length + ' characters and the cap is ' + HARNESS_PROMPT_MAX_LENGTH)
+    }
+    const cwd = this.workspaceDirectory(workspaceId) ?? process.cwd()
+    const run = this.recordHarnessSquadRun(team, profile.id, goal)
+    if (typeof harness.supportsProtocol === 'function' && harness.supportsProtocol(profile)
+      && harness.openSession !== undefined && harness.runSessionTurn !== undefined) {
+      let sessionId: string
+      try {
+        const handle = await harness.openSession(profile, { baseCwd: cwd, runId: run.id })
+        sessionId = handle.id
+      } catch (error) {
+        const failure = describe(error)
+        this.settleRun(run.id, 'failed', boundFailure(failure))
+        if (isAgentsError(error)) throw error
+        throw new AgentsError('harness-start-failed', 'the harness run could not start: ' + failure)
+      }
+      let outcome: Promise<HarnessTurnOutcome>
+      try {
+        outcome = harness.runSessionTurn(sessionId, prompt)
+      } catch (error) {
+        outcome = Promise.reject(error)
+      }
+      void outcome.then((result) => {
+        try {
+          this.settleRun(run.id, result.ok ? 'settled' : 'failed', result.ok ? undefined : boundFailure(result.error ?? 'the harness run failed'))
+        } catch { /* The ledger may already be closed while the host shuts down. */ }
+      }, (error: unknown) => {
+        try { this.settleRun(run.id, 'failed', boundFailure(describe(error))) } catch { /* Same shutdown window. */ }
+      })
+      return run
+    }
+    let handle: HarnessRunHandle
+    try {
+      handle = await harness.startRun(profile, { prompt, cwd })
+    } catch (error) {
+      const failure = describe(error)
+      this.settleRun(run.id, 'failed', boundFailure(failure))
+      if (isAgentsError(error)) throw error
+      throw new AgentsError('harness-start-failed', 'the harness run could not start: ' + failure)
+    }
+    void handle.result.then((outcome) => {
+      try {
+        this.settleRun(run.id, outcome.ok ? 'settled' : 'failed', outcome.ok ? undefined : boundFailure(outcome.error ?? 'the harness run failed'))
+      } catch { /* The ledger may already be closed while the host shuts down. */ }
+    }, (error: unknown) => {
+      try { this.settleRun(run.id, 'failed', boundFailure(describe(error))) } catch { /* Same shutdown window. */ }
+    })
+    return run
+  }
+
+  private recordHarnessSquadRun(team: TeamDefinition, harnessId: string, goal: string | undefined): RunRecord {
+    const run: RunRecord = {
+      id: this.idFactory(),
+      teamId: team.id,
+      harness: harnessId,
+      createdAt: this.now(),
+      status: 'running',
+      kind: 'squad',
+      ...(goal === undefined ? {} : { goal }),
+    }
+    this.requireLedger().mutate((document) => {
+      document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
+    })
     return run
   }
 

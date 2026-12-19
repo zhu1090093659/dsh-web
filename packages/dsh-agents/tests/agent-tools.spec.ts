@@ -524,3 +524,23 @@ describe('squad tools on a harness member', () => {
     expect(members.map(member => member.harness)).toEqual([undefined, 'claude'])
   })
 })
+
+describe('squad tools on a harness lead', () => {
+  it('operator creates and switches a squad Lead between a harness profile and a DSH preset', async () => {
+    // Given a host serving one harness profile, When the Lead binds a harness and later switches presets, Then each switch clears the other pin and passing both is refused.
+    const live = harness({ harness: harnessFace([fakeProfile({ id: 'claude', name: 'Claude Local' })]) })
+    const created = await call(live, 'squads_create', { name: 'Lead harness squad', leadHarness: 'claude' })
+    expect(created.ok).toBe(true)
+    const squad = created.squad as { id: string; leadPreset?: string; leadHarness?: string }
+    expect(squad.leadHarness).toBe('claude')
+    expect(squad.leadPreset).toBeUndefined()
+    const toDsh = await call(live, 'squads_update', { squadId: squad.id, leadPreset: 'xundong' })
+    expect((toDsh.squad as { leadPreset?: string; leadHarness?: string }).leadPreset).toBe('xundong')
+    expect((toDsh.squad as { leadPreset?: string; leadHarness?: string }).leadHarness).toBeUndefined()
+    const toHarness = await call(live, 'squads_update', { squadId: squad.id, leadHarness: 'claude' })
+    expect((toHarness.squad as { leadPreset?: string; leadHarness?: string }).leadHarness).toBe('claude')
+    expect((toHarness.squad as { leadPreset?: string; leadHarness?: string }).leadPreset).toBeUndefined()
+    const both = await call(live, 'squads_update', { squadId: squad.id, leadPreset: 'xundong', leadHarness: 'claude' })
+    expect(both).toMatchObject({ ok: false, code: 'invalid-request' })
+  })
+})

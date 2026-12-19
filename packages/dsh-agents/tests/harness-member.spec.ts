@@ -291,3 +291,119 @@ describe('harness-backed member runs', () => {
     expect(run.failure).toContain('host restarted')
   })
 })
+
+describe('harness-led squad runs', () => {
+  it('operator runs a whole squad on a harness Lead and settles the run when the turn completes', async () => {
+    // Given a squad whose Lead is a harness profile and both DSH and harness members, When the squad runs, Then a harness turn starts with the roster and no DSH Lead session exists.
+    const dir = tempDir()
+    const probe = gateway()
+    const profile = fakeProfile({ id: 'claude', name: 'Claude Local' })
+    const base = recordingHarness([profile])
+    const opened: Array<Record<string, unknown>> = []
+    const prompts: Array<{ sessionId: string; prompt: string }> = []
+    let resolveTurn: (outcome: { ok: boolean; text: string; error?: string }) => void = () => undefined
+    const face: HarnessHostFace = {
+      ...base.face,
+      supportsProtocol: candidate => candidate.id === 'claude',
+      openSession: async (_profile, options) => {
+        opened.push(options as unknown as Record<string, unknown>)
+        return { id: 'live-squad' }
+      },
+      runSessionTurn: async (sessionId, prompt) => {
+        prompts.push({ sessionId, prompt })
+        return await new Promise((resolve) => { resolveTurn = resolve })
+      },
+    }
+    const instance = build(dir, face, probe)
+    const team = instance.saveTeam({ name: 'Research', workspaceId: 'ws-1', leadHarness: 'claude' })
+    instance.saveMember(team.id, { name: 'Scout', preset: 'xundong', brief: 'Reads the diff' })
+    instance.saveMember(team.id, { name: 'Claude helper', harness: 'claude', brief: 'Reviews the patch' })
+    const run = await instance.runSquad({ teamId: team.id, goal: 'Review the change' })
+    expect(run).toMatchObject({ kind: 'squad', harness: 'claude', goal: 'Review the change', status: 'running' })
+    expect(run.sessionId).toBeUndefined()
+    expect(probe.created).toEqual([])
+    expect(opened[0]).toMatchObject({ baseCwd: dir, runId: run.id })
+    expect(prompts[0]?.sessionId).toBe('live-squad')
+    expect(prompts[0]?.prompt).toContain('You lead the agent squad "Research".')
+    expect(prompts[0]?.prompt).toContain('Squad goal: Review the change')
+    expect(prompts[0]?.prompt).toContain('Scout | preset xundong')
+    expect(prompts[0]?.prompt).toContain('Claude helper | harness Claude Local (Fake CLI)')
+    expect(prompts[0]?.prompt).toContain('external CLI harness')
+    resolveTurn({ ok: true, text: 'finished' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(instance.state.runs.find(candidate => candidate.id === run.id)?.status).toBe('settled')
+  })
+
+  it('operator refuses a harness-led squad whose Lead profile is missing or disabled', async () => {
+    // Given a squad lead naming an absent or disabled harness profile, When the squad runs, Then each refusal carries its own code before any session exists.
+    const dir = tempDir()
+    const harness = recordingHarness([fakeProfile({ id: 'off', name: 'Off', enabled: false })])
+    const instance = build(dir, harness.face)
+    const missing = instance.saveTeam({ name: 'Missing', leadHarness: 'ghost' })
+    expect(await codeOf(() => instance.runSquad({ teamId: missing.id }))).toBe('harness-not-found')
+    const disabled = instance.saveTeam({ name: 'Disabled', leadHarness: 'off' })
+    expect(await codeOf(() => instance.runSquad({ teamId: disabled.id }))).toBe('harness-disabled')
+    expect(instance.state.runs).toEqual([])
+  })
+
+  it('operator marks a harness-led squad run failed when its turn reports an error', async () => {
+    // Given a harness Lead whose turn fails, When it settles, Then the squad run records the bounded failure.
+    const dir = tempDir()
+    const profile = fakeProfile({ id: 'claude', name: 'Claude Local' })
+    const base = recordingHarness([profile])
+    const face: HarnessHostFace = {
+      ...base.face,
+      supportsProtocol: () => true,
+      openSession: async () => ({ id: 'live-squad' }),
+      runSessionTurn: async () => ({ ok: false, text: '', error: 'the CLI refused the squad' }),
+    }
+    const instance = build(dir, face)
+    const team = instance.saveTeam({ name: 'Research', leadHarness: 'claude' })
+    const run = await instance.runSquad({ teamId: team.id, goal: 'Ship it' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(instance.state.runs.find(candidate => candidate.id === run.id)).toMatchObject({
+      kind: 'squad',
+      harness: 'claude',
+      status: 'failed',
+      failure: 'the CLI refused the squad',
+    })
+  })
+})
+
+describe('standalone harness wake', () => {
+  it('operator wakes one enabled harness with the task and parent session while its live session keeps streaming', async () => {
+    // Given a protocol-capable harness face, When a standalone wake runs with a parent session, Then the session opens under that parent and receives the task.
+    const dir = tempDir()
+    const profile = fakeProfile({ id: 'claude', name: 'Claude Local' })
+    const base = recordingHarness([profile])
+    const opened: Array<Record<string, unknown>> = []
+    const prompts: string[] = []
+    const face: HarnessHostFace = {
+      ...base.face,
+      supportsProtocol: () => true,
+      openSession: async (_profile, options) => {
+        opened.push(options as unknown as Record<string, unknown>)
+        return { id: 'live-wake' }
+      },
+      runSessionTurn: async (_sessionId, prompt) => {
+        prompts.push(prompt)
+        return { ok: true, text: 'done' }
+      },
+    }
+    const instance = build(dir, face)
+    const result = await instance.harnessRun('claude', 'Check the tests', 'sess-1')
+    expect(result.id).toBe('live-wake')
+    expect(opened[0]).toMatchObject({ baseCwd: process.cwd(), parentSessionId: 'sess-1' })
+    expect(prompts).toEqual(['Check the tests'])
+  })
+
+  it('operator refuses a missing, disabled or non-streaming harness wake', async () => {
+    // Given profiles that are absent, disabled or without a streaming protocol, When woken directly, Then each refuses with its stable code.
+    const dir = tempDir()
+    const harness = recordingHarness([fakeProfile({ id: 'off', name: 'Off', enabled: false }), fakeProfile({ id: 'oneshot', name: 'One Shot' })])
+    const instance = build(dir, harness.face)
+    expect(await codeOf(() => instance.harnessRun('ghost', 'go'))).toBe('harness-not-found')
+    expect(await codeOf(() => instance.harnessRun('off', 'go'))).toBe('harness-disabled')
+    expect(await codeOf(() => instance.harnessRun('oneshot', 'go'))).toBe('harness-adapter-unavailable')
+  })
+})

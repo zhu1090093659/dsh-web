@@ -255,8 +255,8 @@ export function observeAgentsTransport(
       await transport.deleteHarness(harnessId)
       refreshState()
     },
-    async run(teamId, memberId, firstMessage) {
-      const record = await transport.run(teamId, memberId, firstMessage)
+    async run(teamId, memberId, firstMessage, parentSessionId) {
+      const record = await transport.run(teamId, memberId, firstMessage, parentSessionId)
       mirror.recordRun(record)
       return record
     },

@@ -1,6 +1,6 @@
 {
   "name": "@linxin666/dsh-agents",
-  "description": "Agent squads for the DSH Web GUI: reusable member definitions (agent preset, permission, model pin, reasoning effort, member brief) whose brief joins that member session system prompt, launched as real DSH sessions by the Host.",
+  "description": "Agent squads for the DSH Web GUI: reusable member definitions whose brief joins that member session system prompt, launched as real DSH sessions or external CLI harnesses for members and the Lead, plus @ wake-up from the composer.",
   "version": "0.4.31",
   "icon": "icon.svg",
   "type": "module",
@@ -33,6 +33,7 @@
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-input-trigger",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-slots",
@@ -63,6 +64,7 @@
     "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-client-store": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-input-trigger": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.4",
     "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.4",

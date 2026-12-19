@@ -160,15 +160,23 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
       setSquadNotice(undefined)
       setPageError(undefined)
       try {
-        if (request.leadPreset !== team.leadPreset) {
-          await transport.createTeam(teamDraftOf(team, { leadPreset: request.leadPreset }))
+        if (request.leadPreset !== team.leadPreset || request.leadHarness !== team.leadHarness) {
+          await transport.createTeam(teamDraftOf(team, { leadPreset: request.leadPreset, leadHarness: request.leadHarness }))
         }
         const run = await transport.runSquad({
           teamId: team.id,
           ...(request.goal === undefined ? {} : { goal: request.goal }),
         })
         if (!mounted.current) return
-        setSquadNotice({ kind: 'ok', message: t('squad.runStarted', { session: run.sessionId ?? '' }) })
+        const harnessName = run.harness === undefined
+          ? ''
+          : (load.phase === 'ready' ? load.state.harnesses?.find(profile => profile.id === run.harness)?.name : undefined) ?? run.harness
+        setSquadNotice({
+          kind: 'ok',
+          message: run.sessionId === undefined
+            ? t('squad.harnessLeadStarted', { harness: harnessName })
+            : t('squad.runStarted', { session: run.sessionId }),
+        })
         await refresh()
       } catch (error) {
         if (!mounted.current) return
@@ -204,6 +212,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           busy={busy}
           presets={catalog === undefined ? [] : presetsOf(catalog)}
           workspaces={catalog === undefined ? [] : workspacesOf(catalog)}
+          harnesses={catalog === undefined ? [] : catalog.harnesses ?? []}
           onDescribe={async (draft) => await transport.describe(draft)}
           onSubmit={submitTeam}
           onCancel={() => { setForm(undefined) }}

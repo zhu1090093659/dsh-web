@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限、模型钉住、思考档位、成员简报）由 Host 用真实 DSH 会话执行，外加外部 CLI Harness 配置，在本机或经 SSH 远端以持久流式会话运行 CLI agent。DSH 成员的简报进入该成员会话的系统提示词；Harness 成员的简报则作为外部 CLI 任务文本的开头。
+DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限、模型钉住、思考档位、成员简报）由 Host 用真实 DSH 会话执行，成员与 Lead 也可以改在外部 CLI Harness 上运行；Harness 配置在本机或经 SSH 远端以持久流式会话运行 CLI agent，也可以在输入框用 `@` 直接唤醒。DSH 成员的简报进入该成员会话的系统提示词；Harness 成员的简报则作为外部 CLI 任务文本的开头。
 
 ## 功能
 
@@ -13,6 +13,7 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 - 运行成员时经宿主 agent 预设注册表解析预设、经宿主网关创建会话、把会话改名为 `<小队名> / <成员名>`、钉住权限与模型路由，并记录一条运行记录。
 - **Harness 配置**通过已安装的适配器（Claude Code、Codex、Kimi Code 或 Antigravity）指定外部 CLI agent 及其运行方式：命令、模型、额外参数、环境变量、工作目录、本机或 `ssh` 传输、超时与 `permissions`（`auto` 或 `manual`，默认 `auto`）。
 - 绑定 Harness 的成员直接运行该 CLI，不创建 DSH 会话；每个启用的 Harness 配置同时成为一个外部子代理提供方，并带有自己的模型可调用工具。四个官方适配器以持久流式会话驱动 CLI——Kimi Code 与 Antigravity 走 ACP，Claude Code 走原生 stream-json 模式，Codex 走原生 app-server 协议——其实时记录、追加消息、取消与权限请求都送达原生 DSH UI。
+- **@ 唤醒**：在 DSH 会话输入框输入 `@` 会出现「智能体」分组，列出所有小队成员与已启用的 Harness 配置；选中或输入 `@名称` 后接任务并回车即可唤醒对应成员：DSH 成员新建并打开会话，Harness 成员与 Harness 配置在当前会话的活动面板中显示实时记录。
 
 ## 基于原生 Agent Teams 运行期的整队运行
 
@@ -20,9 +21,10 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 ### 启动顺序
 
-- 整队运行是小队页上的一个动作：可选目标加可选 Lead 预设。目标随运行请求上送；Lead 预先是小队自己的字段（`TeamDefinition.leadPreset`），因此这次选择跨过这次请求、跨过页面刷新、也跨过下一台设备，而不是随一次运行消失。
+- 整队运行是小队页上的一个动作：可选目标加可选 Lead 运行方式。目标随运行请求上送；Lead 运行方式是小队自己的字段——DSH 预设（`TeamDefinition.leadPreset`）或 Harness 配置（`TeamDefinition.leadHarness`），两者互斥且持久保存，因此这次选择跨过这次请求、跨过页面刷新、也跨过下一台设备，而不是随一次运行消失。
 - Lead 预设选择器只提供 `GET /state` 在 `presets` 里报出的 id，注册表标记为不可用的预设不会出现。部署没有预设注册表、或注册表出错时该字段整体缺省；注册表里没有一个可用预设时同样缺省。页面改为陈述小队自己钉住的值，而不是给一个空列表。
-- 启动顺序就是契约：先校验小队钉住的工作区，再在任何会话存在之前向注册表解析 Lead 预设，把会话改名为 `<小队名> / Lead`，并在首条消息入队之前写入整队运行记录，因此 Lead 的第一次装配就知道自己带的是哪支小队。
+- DSH Lead 的启动顺序就是契约：先校验小队钉住的工作区，再在任何会话存在之前向注册表解析 Lead 预设，把会话改名为 `<小队名> / Lead`，并在首条消息入队之前写入整队运行记录，因此 Lead 的第一次装配就知道自己带的是哪支小队。
+- Harness Lead 走另一条分支：先校验 Harness 配置存在且已启用，并在任何会话存在之前把运行记录写成带 `harness` 而没有 `sessionId` 的整队运行；提示词由小队名、目标、名册（成员运行时与完整简报）以及「外部 CLI 没有 DSH 子代理与任务板工具、直接用自己的工具完成目标」的说明组成，可再附上 `firstMessage`。适配器声明持久流式协议时打开带 `runId` 的持久会话并异步跑首轮，否则回落一次性运行器；首轮结算时运行记录结算为 `settled` 或 `failed`。
 
 ### Lead 的 Team 模式
 
@@ -30,6 +32,7 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 - 开关在整队运行记录落盘之后、Lead 首条消息入队之前执行：本包查出 Lead 的实时 Agent 并调用 `agentTeams.setEnabled(agent, true)`。这个时机是契约而不是偏好——宿主是在会话创建过程**内部**发出 `agent/created` 的，那时本包还没有任何记录可以与它匹配，因此靠 announce 判断永远看不到刚启动的这次运行。
 - `agent/created` 监听保留为兜底：给之后才被 announce 的 Lead（例如恢复的会话，或宿主再次 announce）。两条路径走同一个开关，且只作用于根会话——header 里没有父会话的那个——且该会话被账本记录为整队 Lead；普通会话永不命中，teammate 也永远不是根会话，因此用户自己开的会话的 Team 模式不受影响。
 - 部署没有 `agentTeams` 服务时，账本、面板、成员运行与名册上下文照旧，只缺这一个自动开关；告警会点名哪个 Lead 在没有原生任务板的情况下开局。
+- Team 模式只作用于 DSH Lead。Harness Lead 在 DSH 之外运行，没有原生任务板，也不调用 DSH 成员；小队名册在它的首轮提示词里作为上下文出现。
 
 ### Lead 拿到的信息
 
@@ -53,13 +56,14 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 - 页面从共享的客户端会话仓库读取宿主的 `subagentCatalog` 投影：Lead 会话的每个直接子会话，形状为 `{ id, createdAt, mode, label?, name? }`。该投影属于部署自己的 subagent 运行期，读取它既不花请求也不轮询。
 - 目录已发布却还没有任何一行时读作 pending——Lead 还没派出任何人；部署没有会话目录时读作 unavailable。两种情况都不轮询。
-- Lead 行由小队自己的 `leadPreset` 渲染，因为目录只描述子会话。成员行按 label 与目录 join，这也是名册要求 Lead 把 `description` 设成成员名的原因；对不上任何定义的行走自己的 label，并把各项钉住读作继承。
+- Lead 行由小队自己的 `leadPreset` 或 `leadHarness` 渲染，因为目录只描述子会话。成员行按 label 与目录 join，这也是名册要求 Lead 把 `description` 设成成员名的原因；对不上任何定义的行走自己的 label 并把各项钉住读作继承，绑定 Harness 的成员行显示其 Harness 名称而不是 DSH 预设、权限与模型。
+- 最新整队运行由 Harness 担任 Lead 时没有 DSH 会话或 `subagentCatalog`；该节陈述 Lead 正由哪个外部 Harness 运行，实时记录在运行记录里按 `runId` 展开。
 - 一行的状态优先取宿主上报的 `running`，会话仓库没有上报时改用它被启动的方式：`one-shot`、`continuable`、`external`、`unknown`。`agentTeam` 投影不是成员来源——它只装保存下来的 Team 模式与任务板，wire 形状里没有成员行。`external` 子会话在本 Host 之外运行，因此它的行完全不提供会话动作；其余行保留动作，只有部署没有导航时才置灰并写明理由。
 
 ### 会话入口与运行记录
 
 - 会话入口（成员卡、实时名册行、运行记录行）把 GUI 的会话导航（`uiWorkspace`）与共享会话目录（`sessions`）当作**其他插件的可选面实时解析**，而不是在页面挂载时探测一次：部署没有导航时（`external` 子会话除外）会话入口仍然可见、置灰并写明原因；工作区插件或会话控制器后挂载时它自行启用，卸载后重新置灰。从未运行过的成员不出现该动作。
-- 运行记录同时覆盖两类：带 Lead 会话与目标的整队运行，以及带成员名与「打开会话」动作的成员运行；最新在前，上限是 Host 保留的 200 条。Harness 运行记录携带 Harness 配置 id 而没有会话 id，因此它的行带 Harness 徽标、写出 Harness 名称，不提供打开会话动作，并在会话存活期间按 `runId` 匹配显示其实时记录。
+- 运行记录同时覆盖两类：带 Lead 会话与目标的整队运行，以及带成员名与「打开会话」动作的成员运行；最新在前，上限是 Host 保留的 200 条。Harness 运行记录（含 Harness Lead 的整队运行）携带 Harness 配置 id 而没有会话 id，因此它的行带 Harness 徽标、写出 Harness 名称，不提供打开会话动作，并在会话存活期间按 `runId` 匹配显示其实时记录。
 - 页面把每一种失败变成一句话：传输层失败读作 not-mounted、unauthorized、forbidden、timeout、unreachable 或 unexpected；Host 拒绝在 unknown-preset、no-workspace、squad-missing、lead-create-failed、lead-prepare-failed、ledger-unavailable 上保留自己的类别；其余 code 一律读作普通拒绝，引用 Host 那句有界原文。
 - DSH 会话运行的结算不在此处观察：已启动的会话运行保持 `running`，直到后续里程碑接管其结果。Harness 成员运行在首轮结算时结算为 `settled` 或 `failed`，而其持久会话仍保持打开，供追加消息、取消与权限审批使用；后续轮次不记录为新的账本运行。旧一次性兜底路径在 CLI 退出时结算。
 
@@ -71,8 +75,8 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 | --- | --- | --- |
 | `squads_list` | `{}` | `{ ok: true, squads }`——每个小队及其成员数与精简成员名册 |
 | `squads_read` | `{ squadId }` | `{ ok: true, squad }`——完整定义，含成员简报与时间戳 |
-| `squads_create` | `{ name, description?, workspaceId?, leadPreset?, members? }` | `{ ok: true, squad }` |
-| `squads_update` | `{ squadId, name?, description?, workspaceId?, leadPreset? }` | `{ ok: true, squad }` |
+| `squads_create` | `{ name, description?, workspaceId?, leadPreset?, leadHarness?, members? }` | `{ ok: true, squad }` |
+| `squads_update` | `{ squadId, name?, description?, workspaceId?, leadPreset?, leadHarness? }` | `{ ok: true, squad }` |
 | `squads_delete` | `{ squadId, confirm: true }` | `{ ok: true, deleted: { id, name } }` |
 | `squad_member_add` | `{ squadId, name, preset?, permission?, model?, reasoningEffort?, brief? }` | `{ ok: true, squad, member }` |
 | `squad_member_update` | `{ squadId, memberId, name?, preset?, permission?, model?, reasoningEffort?, brief? }` | `{ ok: true, squad, member }` |
@@ -80,7 +84,7 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 | `squads_run_member` | `{ squadId, memberId, firstMessage? }` | `{ ok: true, run }` |
 | `squads_run_squad` | `{ squadId, goal? }` | `{ ok: true, run }` |
 
-两个运行工具走的是页面自己用的那两个方法——`AgentsHostService.run` 与 `AgentsHostService.runSquad`——所以启动顺序、fail-closed 的钉住行为和运行记录同样归页面所有。`squads_run_squad` 只收一个目标：目标经 `team:squad` 系统提示词 context 送达 Lead，绝不塞进首条用户消息。`squads_run_member` 作用在 Harness 成员上时记录并启动一次 CLI 运行，而不是创建一个 DSH 会话。
+两个运行工具走的是页面自己用的那两个方法——`AgentsHostService.run` 与 `AgentsHostService.runSquad`——所以启动顺序、fail-closed 的钉住行为和运行记录同样归页面所有。`squads_run_squad` 只收一个目标：DSH Lead 经 `team:squad` 系统提示词 context 收到目标，绝不塞进首条用户消息；Harness Lead 的目标与名册直接写进它的首轮提示词。`squads_run_member` 作用在 Harness 成员上时记录并启动一次 CLI 运行，而不是创建一个 DSH 会话。
 
 ### 门控与公告
 
@@ -139,6 +143,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 ### 实时路由与错误码
 
 - `GET /dsh-agents/api/harness/live` 接受可选过滤条件 `id`、`callId`、`parentSessionId`、`runId` 与 `profileId`；空查询返回全部会话，应答为 `{ sessions: HarnessLiveSessionView[] }`。
+- `POST /dsh-agents/api/harness/run` 收 `{ harnessId, firstMessage, parentSessionId? }`，唤醒一个已启用且声明流式协议的 Harness 配置并回 `{ id, session? }`；会话挂在 `parentSessionId` 下以便实时记录出现在该 DSH 会话的活动面板，不写入小队账本运行记录。配置缺失、停用或没有流式协议时分别以 `harness-not-found`、`harness-disabled` 或 `harness-adapter-unavailable` 拒绝。
 - `POST /dsh-agents/api/harness/message` 收 `{ id, text }` 并回 `{ session }`，启动一次追加轮次并立即返回运行中的快照。空文本或超过 32000 字符的文本是 `invalid-request`；正在运行或等待权限的会话返回 409 `harness-session-busy`。
 - `POST /dsh-agents/api/harness/cancel` 收 `{ id }` 并回 `{ session }`；`POST /dsh-agents/api/harness/permission` 收 `{ id, requestId, optionId }` 并回 `{ session }`，请求或选项对不上时返回 409 `harness-permission-unknown`；`POST /dsh-agents/api/harness/close` 收 `{ id }` 并回 `{ ok: true }`。
 - 新增错误码：`harness-session-not-found`（404）、`harness-session-busy`（409）、`harness-session-closed`（409）、`harness-session-limit`（503）与 `harness-permission-unknown`（409）。所有路由沿用 loopback 与同源围栏；写操作路由仅接受 POST JSON，请求体上限 64 KiB。
@@ -153,6 +158,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 ### 小队成员绑定
 
 - `MemberDefinition` 与 `MemberDraft` 接受可选的 `harness` 配置 id。它与 `preset`、`permission`、`model`、`reasoningEffort` 互斥；同时带 Harness 与其中任一项的草稿以 `invalid-request` 拒绝。
+- `TeamDefinition` 与 `TeamDraft` 接受可选的 `leadHarness` 配置 id，与 `leadPreset` 互斥；同带两者的草稿以 `invalid-request` 拒绝。`POST /dsh-agents/api/run` 接受可选的 `parentSessionId`，让 Harness 成员会话挂在该 DSH 会话下并出现在其活动面板中。
 - `squads_run_member` 与成员卡的运行按钮直接启动 Harness 成员：CLI 运行而不创建 DSH 会话，提示词是成员简报与 `firstMessage` 以空行分隔拼接（两者有其一即可，都没有则返回 `invalid-request`），工作目录在小队钉住工作区时为该工作区路径，否则为宿主进程当前目录。
 - 运行记录携带 `harness` 而没有 `sessionId`；写入时状态为 `running`，在首轮结算时（或一次性兜底路径在 CLI 退出时）结算为 `settled` 或 `failed` 并带上有界失败文本。持久会话会保持打开以接受后续轮次，后续轮次不记录为新的账本运行。缺失的配置、停用的配置或空提示词在任何记录写入之前被拒绝；缺失的适配器或其它启动失败会把已写入的记录标为 failed，并抛出 `harness-start-failed` 或拒绝它的 Harness 域错误码。
 - Lead 的 `team:squad` 名册用 Harness 名称、适配器标签与可调用工具列出 Harness 成员，并要求 Lead 调用该工具时把 `description` 设为成员名，让 `prompt` 以成员简报原文开场、随后接具体任务。实时队伍视图对外部子代理渲染时不提供会话动作。
@@ -175,7 +181,13 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 ### Harness 面板
 
 - 侧边栏「智能体」页面有 小队 / Harness 页签切换。Harness 页签列出配置的适配器标签、配置 id、派生工具名、命令、模型、传输方式、权限审批与启用徽标，并提供 编辑、二次确认的 删除、探活 与 添加 Harness 动作；表单覆盖适配器、名称、编辑时只读的 id 字段（带派生工具名预览）、描述、命令、模型、每行一个参数的 args、每行一个 `KEY=VALUE` 的 env、cwd、本机或 `ssh` 传输（带 `sshHosts` 选择器或文本回落）、毫秒超时、权限审批（`auto` 或 `manual`）与启用。
-- 成员表单有 外部 Harness 下拉；选中后会隐藏并清空 DSH 预设、权限、模型与思考档位字段。运行记录用 Harness 徽标标出 Harness 运行，在 `sessionId` 缺失时隐藏打开会话动作，并在 Harness 会话存活期间按 `runId` 匹配显示实时记录。
+- 成员表单有「运行 Harness（可选）」下拉，默认「DSH 会话」；选中后会隐藏并清空 DSH 预设、权限、模型与思考档位字段。小队表单与整队运行面板提供「Lead 运行方式」选择（DSH 预设或 Harness 配置），选择 Harness 时从已配置档案中选择（可标出停用或未列入当前列表的配置）。运行记录用 Harness 徽标标出 Harness 运行（含 Harness Lead 的整队运行），在 `sessionId` 缺失时隐藏打开会话动作，并在 Harness 会话存活期间按 `runId` 匹配显示实时记录。
+
+## 输入框 @ 唤醒
+
+- 客户端半区通过 `inputTriggers` 注册一个 `@` 触发源：输入 `@` 时候选菜单多出「智能体」分组，列出所有小队的全部成员（标注所属小队与运行方式：DSH 预设或 Harness 配置）以及已启用的 Harness 配置；候选按名称、Handle、小队与运行方式过滤排序。
+- 首位（leading）选中或手工输入 `@名称` 并按空格，会把该 token 变成 `@名称` 命令芯片；随后输入任务并回车即由插件直接唤醒：DSH 成员新建其成员会话并自动打开；Harness 成员启动 Harness 会话并记录运行（会话挂到当前 DSH 会话下，实时记录出现在当前会话的活动面板）；直接选 Harness 配置则调用 `harness/run`，同样在当前会话活动面板显示实时记录。
+- 不输入任务直接回车时，成员按已有简报启动（等同点播）；直接唤醒 Harness 配置则要求任务文本。附带附件的唤醒在本地拒绝而不调用运行路由；行内（inline）`@` 选取只插入纯文本提及，不会接管整段草稿。持久化草稿中的 `@名称` 芯片通过同一触发源的 `matchClaim` 在原位恢复。
 
 ## 安装
 
@@ -207,6 +219,7 @@ POST /dsh-agents/api/describe
 POST /dsh-agents/api/harness
 POST /dsh-agents/api/harness/delete
 POST /dsh-agents/api/harness/probe
+POST /dsh-agents/api/harness/run
 GET  /dsh-agents/api/harness/live
 POST /dsh-agents/api/harness/message
 POST /dsh-agents/api/harness/cancel
@@ -216,7 +229,7 @@ POST /dsh-agents/api/harness/close
 
 - 浏览器半区去掉前导斜杠，与任务看板的前缀处理一致；页面挂载期间轮询 `state` 刷新。
 - `state` 还会带上本部署提供的工作区与 agent 预设（各自没有可提供项时省略该字段），小队表单的工作区、Lead 预设两格因此是下拉选择而不是手打 id。它还会带上 `harnesses`、`harnessAdapters` 与可选的 `sshHosts`：没有挂载 Harness host 服务时省略 Harness 字段，Harness 账本损坏时只省略 `harnesses`，而不是让这次读取失败。
-- `harness` 收 `{ harness: HarnessProfileDraft }` 回 `{ harness: HarnessProfile }`；`harness/delete` 收 `{ harnessId, confirm: true }` 回 `{ ok: true }`；`harness/probe` 收 `{ harnessId }`，做一次版本探测后回 `{ version }`。全部路由沿用 loopback 与同源围栏；写操作路由仅接受 POST JSON，请求体上限 64 KiB。
+- `harness` 收 `{ harness: HarnessProfileDraft }` 回 `{ harness: HarnessProfile }`；`harness/delete` 收 `{ harnessId, confirm: true }` 回 `{ ok: true }`；`harness/probe` 收 `{ harnessId }`，做一次版本探测后回 `{ version }`；`harness/run` 收 `{ harnessId, firstMessage, parentSessionId? }` 并回 `{ id, session? }`。全部路由沿用 loopback 与同源围栏；写操作路由仅接受 POST JSON，请求体上限 64 KiB。
 - `describe` 用本部署自己的模型路由（优先目录默认，否则目录第一条）起草一段小队简介，只回正文：没有模型服务或没有可用路由时以稳定 code 拒绝，表单退回可编辑模板，而不是存下一段空简介。
 - 失败一律是 JSON：稳定 code 加一句有界文字；协议上不出现堆栈、账本内容或会话文本。
 
@@ -231,6 +244,7 @@ POST /dsh-agents/api/harness/close
 
 - 路由围栏无条件拒绝跨站标记。随后，宿主 connection 准入通过的请求放行；未获准入时，仍要求 loopback 套接字与浏览器同源信号。
 - id 与时间戳由 Host 铸造；带未知字段的草稿直接拒绝而不合并，调用方无法给自己的行盖戳。
+- `@` 唤醒复用 `/run` 与 `harness/run` 两个写路由：它们与其它路由共享同一 loopback/同源围栏与 64 KiB 请求体上限；`parentSessionId` 只作为有界不透明过滤键保存，用于把实时会话显示在对应 DSH 会话的活动面板。
 - 成员简报是用户自写文本：对 DSH 成员经系统提示词送达该成员自己的运行会话，对 Harness 成员作为交给 CLI 的任务文本开头；整队运行时还经 `team:squad` 名册上下文送达 Lead 会话，队长的 spawn 提示词就取自那里。其它会话看不到它。
 - Harness CLI 按配置的权限审批模式运行。`auto`（默认）自动应答 CLI 的权限请求，保留此前无人值守的全权限行为：ACP 优先选 `allow_always`，其次 `allow_once`；Claude 以 `--dangerously-skip-permissions` 启动；Codex 以 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'` 启动。`manual` 把权限请求停在会话上（`status: waiting-permission`）并送到本机 loopback/同源 UI：ACP 按 agent 发来的选项原样提供，Claude 的 `can_use_tool` 提供 allow/deny，Codex 的命令与文件修改审批提供 `accept`、`acceptForSession`、`decline` 与 `cancel`；Claude 手动模式以 `--permission-prompt-tool=stdio --permission-mode default` 启动，Codex 手动模式使用 `approvalPolicy: 'on-request'` 与 `sandbox: 'workspace-write'`。
 - Harness 配置的 `command`、`args`、`env` 与 `cwd` 是用户自写的配置，以宿主用户权限（`ssh` 传输时为 SSH 账户权限）执行。本插件没有自己的凭据存储——各 CLI 使用自己的登录——但 `env` 条目（包括用户放入的 API key）以明文存放在仅所有者可读的 Harness 账本（0600）中，并返回给受信任的 agents 面板；持久 SSH 会话也会把它们写进远端 0700 会话目录的 `session.sh`，该目录在关闭或启动失败后删除。旧 `ssh` 运行器以 umask 077 创建远端运行目录（0700 目录；启动器写入的文件在同一 umask 下为 0600），并在确认结算后删除。
@@ -259,6 +273,10 @@ POST /dsh-agents/api/harness/close
 - 小队没有钉住工作区时，Harness 成员运行的工作目录回落到宿主进程的当前目录。
 - Harness 账本与小队账本相互独立：Harness 账本损坏时页面省略 Harness 状态，而不是让小队页面失败。
 - 启用的 Harness 配置若未挂载对应适配器子插件，既不注册子代理提供方也不注册模型工具。
+- Harness Lead 在 DSH 之外运行：它拿不到原生 Team 模式、任务板或 DSH 子代理工具，也不能调用名册中的成员；名册与目标只作为首轮提示词上下文，它用自己的 CLI 工具完成目标。
+- 直接唤醒 Harness 配置要求该适配器声明了持久流式协议；一次性兜底适配器以 `harness-adapter-unavailable` 拒绝。直接唤醒不写入小队账本运行记录，只产生实时会话，可在当前 DSH 会话的活动面板查看。
+- `@` 唤醒不接受附件；行内（非首位）`@` 选取只插入纯文字提及。手工输入 `@名称` 并加空格认领依赖本地已缓存的状态，持久化草稿中的芯片恢复依赖同一名称仍可解析。
+- Harness 成员与 Harness Lead 都只绑定已配置的 Harness 档案；command、env、权限与传输在「Harness」页签配置，成员的 Harness 绑定与 DSH 预设字段互斥，Lead 的 `leadHarness` 与 `leadPreset` 互斥。
 
 ## 测试
 

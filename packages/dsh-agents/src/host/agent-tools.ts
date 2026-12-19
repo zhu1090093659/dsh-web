@@ -33,7 +33,7 @@ export const AGENTS_TOOL_NAMES = [
   'squads_run_squad',
 ] as const
 
-export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch runs. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, and squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context, never by a first message. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
+export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch runs. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. A squad Lead likewise binds either leadPreset (a DSH session with the native team task board) or leadHarness (an external CLI harness given the roster and goal in its prompt, with no DSH session or task board). An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, and squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context or the harness prompt, never by a first message. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, when a harness profile is missing or disabled, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
 
 export interface AgentsToolHost {
   stateView(): Promise<AgentsStateView>
@@ -91,6 +91,7 @@ function teamSummary(team: TeamDefinition): Record<string, unknown> {
     ...(team.description === undefined ? {} : { description: team.description }),
     ...(team.workspaceId === undefined ? {} : { workspaceId: team.workspaceId }),
     ...(team.leadPreset === undefined ? {} : { leadPreset: team.leadPreset }),
+    ...(team.leadHarness === undefined ? {} : { leadHarness: team.leadHarness }),
     memberCount: team.members.length,
     members: team.members.map(memberSummary),
   }
@@ -170,6 +171,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
       description: { type: 'string', description: 'What the squad is for, shown in the panel.' },
       workspaceId: { type: 'string', description: 'Host workspace id every run of this squad lands in. Optional: a squad that pins none runs in the Host default session directory.' },
       leadPreset: { type: 'string', description: 'Agent preset id the whole-squad run composes its Lead session from.' },
+      leadHarness: { type: 'string', description: 'Harness profile id that runs the whole-squad Lead as an external CLI agent instead of a DSH session; mutually exclusive with leadPreset.' },
       members: {
         type: 'array',
         description: 'Member definitions to add in the same call, in roster order.',
@@ -196,6 +198,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
           ...(args.description === undefined ? {} : { description: args.description }),
           ...(args.workspaceId === undefined ? {} : { workspaceId: args.workspaceId }),
           ...(args.leadPreset === undefined ? {} : { leadPreset: args.leadPreset }),
+          ...(args.leadHarness === undefined ? {} : { leadHarness: args.leadHarness }),
         },
       })
       if (body === undefined) return refused('invalid-request', 'the squad draft is not a usable definition: the name must not be blank and every text field stays within its cap')
@@ -229,6 +232,7 @@ function buildUpdateTool(host: AgentsToolHost): ToolDefinition {
       description: { type: 'string', description: 'Replacement description; an empty string clears it.' },
       workspaceId: { type: 'string', description: 'Replacement workspace id; an empty string clears it, and a squad that pins none runs in the Host default session directory.' },
       leadPreset: { type: 'string', description: 'Replacement Lead agent preset id; an empty string clears it.' },
+      leadHarness: { type: 'string', description: 'Replacement Lead harness profile id; an empty string clears it. Setting one side clears the other unless both are passed together (which is refused).' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args) {
@@ -237,13 +241,18 @@ function buildUpdateTool(host: AgentsToolHost): ToolDefinition {
       try {
         const current = await currentTeam(host, squadId)
         if (current === undefined) return refused('team-not-found', 'no squad has the id "' + squadId + '"')
+        let leadPreset = merged(args.leadPreset, current.leadPreset)
+        let leadHarness = merged(args.leadHarness, current.leadHarness)
+        if (args.leadHarness !== undefined && args.leadHarness.trim() !== '' && args.leadPreset === undefined) leadPreset = undefined
+        if (args.leadPreset !== undefined && args.leadPreset.trim() !== '' && args.leadHarness === undefined) leadHarness = undefined
         const body = parseTeamRequestBody({
           team: {
             id: current.id,
             name: args.name === undefined ? current.name : args.name,
             description: merged(args.description, current.description),
             workspaceId: merged(args.workspaceId, current.workspaceId),
-            leadPreset: merged(args.leadPreset, current.leadPreset),
+            leadPreset,
+            leadHarness,
             ...(current.order === undefined ? {} : { order: current.order }),
           },
         })
@@ -451,7 +460,7 @@ function buildRunSquadTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_run_squad',
     host: 'independent',
-    description: 'Launch the Lead session of one whole squad, and record the run. This is not free: it creates a session and spends API quota, and the Lead then works through the teams it composes. The goal travels through the squad system-prompt context, never as a first message, so the Lead reads it as its own charter; a run without one leaves the Lead without a stated goal. The same definition and workspace checks refuse the run before any session exists, and a squad that pins no workspace runs in the Host default session directory.',
+    description: 'Launch the Lead of one whole squad, and record the run. This is not free: it creates a session and spends API quota, and the Lead then works through the teams it composes. A DSH Lead receives the goal through the squad system-prompt context, never as a first message; a Harness Lead starts its external CLI process with the roster and goal in its prompt and keeps no DSH session or task board. The same definition and workspace checks refuse the run before any session exists, and a squad that pins no workspace runs in the Host default session directory.',
     parameters: {
       squadId: { type: 'string', description: 'Squad to lead. Required.' },
       goal: { type: 'string', description: 'What the squad must achieve, carried by the squad context. Omit to leave the Lead without a stated goal.' },

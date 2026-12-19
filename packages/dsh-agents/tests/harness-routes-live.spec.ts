@@ -242,4 +242,46 @@ describe('harness live wire routes', () => {
     expect(missingClose.status).toBe(404)
     expect(missingClose.body).toMatchObject({ ok: false, code: 'harness-session-not-found' })
   })
+
+  it('operator wakes a standalone harness through its route and keeps the live session under the parent session', async () => {
+    // Given one saved protocol harness, When the wake route runs with a parent session, Then the live session streams under that parent with the task recorded.
+    const saved = await post('/dsh-agents/api/harness', { harness: { name: 'Claude', adapter: 'fake' } })
+    expect(saved.status).toBe(200)
+    const wake = await post('/dsh-agents/api/harness/run', { harnessId: 'claude', firstMessage: 'Check the tests', parentSessionId: 'sess-9' })
+    expect(wake.status).toBe(200)
+    expect(typeof wake.body.id).toBe('string')
+    expect(wake.body.session).toMatchObject({ profileName: 'Claude', parentSessionId: 'sess-9' })
+    const live = await get('/dsh-agents/api/harness/live?parentSessionId=sess-9')
+    const sessions = live.body.sessions as Array<Record<string, unknown>>
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]).toMatchObject({ parentSessionId: 'sess-9', profileId: 'claude' })
+    expect(sessions[0]?.transcript).toEqual([expect.objectContaining({ kind: 'user', text: 'Check the tests' })])
+    const blank = await post('/dsh-agents/api/harness/run', { harnessId: 'claude', firstMessage: '   ' })
+    expect(blank.status).toBe(400)
+    const missing = await post('/dsh-agents/api/harness/run', { harnessId: 'ghost', firstMessage: 'go' })
+    expect(missing.status).toBe(404)
+    expect(missing.body).toMatchObject({ ok: false, code: 'harness-not-found' })
+  })
+
+  it('operator runs a harness squad member through the run route with its parent session recorded on the live session', async () => {
+    // Given a squad harness member, When the run route carries parentSessionId, Then the harness session shows under that parent with the joined prompt.
+    const saved = await post('/dsh-agents/api/harness', { harness: { name: 'Claude', adapter: 'fake' } })
+    expect(saved.status).toBe(200)
+    const team = service.saveTeam({ name: 'Squad' })
+    const seeded = service.saveMember(team.id, { name: 'Claude helper', harness: 'claude', brief: 'Review the patch' })
+    const run = await post('/dsh-agents/api/run', {
+      teamId: team.id,
+      memberId: seeded.members[0].id,
+      firstMessage: 'Check the tests',
+      parentSessionId: 'sess-7',
+    })
+    expect(run.status).toBe(200)
+    expect(run.body.run).toMatchObject({ harness: 'claude', status: 'running' })
+    expect((run.body.run as Record<string, unknown>).sessionId).toBeUndefined()
+    const live = await get('/dsh-agents/api/harness/live?parentSessionId=sess-7')
+    const sessions = live.body.sessions as Array<Record<string, unknown>>
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]).toMatchObject({ parentSessionId: 'sess-7', profileId: 'claude' })
+    expect(sessions[0]?.transcript).toEqual([expect.objectContaining({ kind: 'user', text: 'Review the patch\n\nCheck the tests' })])
+  })
 })

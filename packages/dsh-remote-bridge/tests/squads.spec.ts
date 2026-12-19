@@ -488,6 +488,26 @@ describe('harness-backed members and runs', () => {
     // Then the domain refuses as squads-unavailable
     expect(() => squadsStateOf({ teams: [], runs: [{ id: 'run-3', teamId: 'squad-1', memberId: 'm-1', createdAt: 3, status: 'running' }] })).toThrow(SquadRefusal)
   })
+
+  it('operator maps a harness lead and a harness-led squad run without a session id', () => {
+    // Given a squad led by a harness and a squad run carrying that harness
+    const mapped = squadsStateOf({
+      teams: [{ id: 'squad-1', name: 'Ship it', leadHarness: 'claude', members: [] }],
+      runs: [{ id: 'run-5', teamId: 'squad-1', kind: 'squad', harness: 'claude', createdAt: 5, status: 'running' }],
+      host: { ownerPid: 1 },
+    })
+    // When mapped
+    // Then the lead harness crosses and the squad run keeps its harness without a session id
+    expect(mapped.squads[0]).toMatchObject({ id: 'squad-1', leadHarness: 'claude' })
+    expect(mapped.runs[0]).toEqual({ id: 'run-5', squadId: 'squad-1', kind: 'squad', harness: 'claude', createdAt: 5, status: 'running' })
+  })
+
+  it('operator is refused a squad row carrying both a lead preset and a lead harness', () => {
+    // Given a squad row naming both runtime pins
+    // When mapped
+    // Then the domain refuses as squads-unavailable
+    expect(() => squadsStateOf({ teams: [{ id: 'squad-1', name: 'Ship it', leadPreset: 'xundong', leadHarness: 'claude', members: [] }], runs: [] })).toThrow(SquadRefusal)
+  })
 })
 
 describe('the squad domain over this host own loopback origin', () => {

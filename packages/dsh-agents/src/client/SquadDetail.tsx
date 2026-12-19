@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { t } from './locales.ts'
-import { latestRunFor } from './runs.ts'
+import { latestRunFor, newestSquadRun } from './runs.ts'
 import { MemberCard } from './MemberCard.tsx'
 import type { MemberNotice } from './MemberCard.tsx'
 import { SquadRunPanel } from './SquadRunPanel.tsx'
@@ -41,6 +41,10 @@ export interface SquadDetailProps {
 export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, harnesses, harnessLive, actions }: SquadDetailProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const description = team.description ?? ''
+  const latestSquad = newestSquadRun(runs, team.id)
+  const leadHarnessName = latestSquad?.harness === undefined
+    ? undefined
+    : harnesses?.find(profile => profile.id === latestSquad.harness)?.name ?? latestSquad.harness
   return (
     <section className={css.section} data-dsh-part="squad-detail">
       <div className={css.detailHead}>
@@ -56,6 +60,7 @@ export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, te
       <SquadRunPanel
         team={team}
         presets={presets}
+        harnesses={harnesses}
         busy={busy}
         notice={squadNotice}
         onRun={actions.runSquad}
@@ -90,7 +95,13 @@ export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, te
         </ul>
       )}
 
-      <SquadTeamSection team={team} snapshot={teamView} openSession={actions.openSession} />
+      <SquadTeamSection
+        team={team}
+        snapshot={teamView}
+        harnesses={harnesses}
+        {...(leadHarnessName === undefined ? {} : { harnessLeadName: leadHarnessName })}
+        openSession={actions.openSession}
+      />
       <RunHistory team={team} runs={runs} harnesses={harnesses} harnessLive={harnessLive} openSession={actions.openSession} />
 
       <div className={css.dangerZone}>

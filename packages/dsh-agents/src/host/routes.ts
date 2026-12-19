@@ -17,6 +17,7 @@ import {
   parseHarnessPermissionBody,
   parseHarnessProbeRequestBody,
   parseHarnessRequestBody,
+  parseHarnessRunBody,
   parseHarnessSessionActionBody,
   parseMemberDeleteRequestBody,
   parseRunRequestBody,
@@ -227,7 +228,8 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
         try {
           const body = parseRunRequestBody(await post(req, res))
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the run request does not name one member of one team')
-          writeJson(res, 200, { run: await service.run(body) })
+          const origin = body.parentSessionId === undefined ? undefined : { parentSessionId: body.parentSessionId }
+          writeJson(res, 200, { run: await service.run(body, origin) })
         } catch (error) {
           replyFailure(res, error)
         }
@@ -305,6 +307,21 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           const body = parseHarnessProbeRequestBody(await post(req, res))
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the probe request does not name one harness')
           writeJson(res, 200, { version: await service.probeHarness(body.harnessId) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/run',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessRunBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness run request needs one harness id and a non-blank task within the prompt cap')
+          writeJson(res, 200, await service.harnessRun(body.harnessId, body.firstMessage, body.parentSessionId))
         } catch (error) {
           replyFailure(res, error)
         }

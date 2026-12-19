@@ -11,14 +11,16 @@ import { DESCRIPTION_MAX_LENGTH } from '../protocol.ts'
 import type { AgentsModelOption, AgentsWorkspaceOption, HarnessProfile, MemberDraft, MemberDefinition, AgentsPermission, TeamDefinition, TeamDraft } from '../protocol.ts'
 import css from './agents.module.css'
 
-export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string }): TeamDraft {
+export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string | undefined; leadHarness?: string | undefined }): TeamDraft {
   const leadPreset = overrides !== undefined && 'leadPreset' in overrides ? overrides.leadPreset : team.leadPreset
+  const leadHarness = overrides !== undefined && 'leadHarness' in overrides ? overrides.leadHarness : team.leadHarness
   return {
     id: team.id,
     name: team.name,
     ...(team.description === undefined ? {} : { description: team.description }),
     ...(team.workspaceId === undefined ? {} : { workspaceId: team.workspaceId }),
     ...(leadPreset === undefined ? {} : { leadPreset }),
+    ...(leadHarness === undefined ? {} : { leadHarness }),
     ...(team.order === undefined ? {} : { order: team.order }),
   }
 }
@@ -33,20 +35,26 @@ export interface TeamFormProps {
   busy: boolean
   presets: readonly string[]
   workspaces: readonly AgentsWorkspaceOption[]
+  harnesses?: readonly HarnessProfile[]
   onDescribe?: (draft: DescribeDraft) => Promise<string>
   onSubmit: (draft: TeamDraft) => void
   onCancel: () => void
 }
 
-export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit, onCancel }: TeamFormProps): ReactNode {
+export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescribe, onSubmit, onCancel }: TeamFormProps): ReactNode {
   const [name, setName] = useState(team?.name ?? '')
   const [description, setDescription] = useState(team?.description ?? '')
   const [workspaceId, setWorkspaceId] = useState(team?.workspaceId ?? '')
+  const [leadRuntime, setLeadRuntime] = useState<'dsh' | 'harness'>(team?.leadHarness !== undefined ? 'harness' : 'dsh')
   const [leadPreset, setLeadPreset] = useState(team?.leadPreset ?? '')
+  const [leadHarness, setLeadHarness] = useState(team?.leadHarness ?? '')
   const [nameTouched, setNameTouched] = useState(false)
   const [error, setError] = useState('')
   const [generating, setGenerating] = useState(false)
   const [generateError, setGenerateError] = useState('')
+  const profiles = harnesses ?? []
+  const showLeadRuntime = profiles.length > 0 || team?.leadHarness !== undefined
+  const harnessUnlisted = leadHarness !== '' && !profiles.some(profile => profile.id === leadHarness)
   const trimmedName = name.trim()
   const invalidName = trimmedName === '' && nameTouched
   const canSubmit = trimmedName !== ''
@@ -55,7 +63,16 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
   const workspaceLabel = selectedWorkspace !== undefined
     ? selectedWorkspace.title
     : workspaceId === '' ? t('detail.noWorkspace') : workspaceId + t('form.workspaceUnlisted')
-  const leadLabel = leadPreset === '' ? t('squad.leadPresetInherit') : leadPreset
+  const leadLabel = leadRuntime === 'harness'
+    ? (profiles.find(profile => profile.id === leadHarness)?.name ?? (leadHarness === '' ? t('form.leadRuntimeHarness') : leadHarness))
+    : (leadPreset === '' ? t('squad.leadPresetInherit') : leadPreset)
+  const changeLeadRuntime = (next: 'dsh' | 'harness'): void => {
+    setLeadRuntime(next)
+    if (next === 'harness' && leadHarness === '') {
+      const first = profiles.find(profile => profile.enabled) ?? profiles[0]
+      if (first !== undefined) setLeadHarness(first.id)
+    }
+  }
   const generate = (): void => {
     if (onDescribe === undefined || generating) return
     setGenerating(true)
@@ -77,6 +94,10 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
       setError(t('form.nameRequired'))
       return
     }
+    if (leadRuntime === 'harness' && leadHarness === '') {
+      setError(t('form.leadHarnessRequired'))
+      return
+    }
     setError('')
     const pinnedLead = leadPreset.trim()
     onSubmit({
@@ -84,8 +105,9 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
       name: trimmedName,
       description,
       workspaceId: workspaceId.trim(),
-      // Send the key even when cleared so a full replacement removes the pin.
-      leadPreset: pinnedLead === '' ? undefined : pinnedLead,
+      // Send both keys even when cleared so a full replacement removes the other runtime pin.
+      leadPreset: leadRuntime === 'dsh' && pinnedLead !== '' ? pinnedLead : undefined,
+      leadHarness: leadRuntime === 'harness' && leadHarness !== '' ? leadHarness : undefined,
     })
   }
   return (
@@ -156,18 +178,51 @@ export function TeamForm({ team, busy, presets, workspaces, onDescribe, onSubmit
               </select>
               <span className={css.fieldHint}>{t('form.workspaceHint')}</span>
             </div>
-            <div className={css.field}>
-              <span className={css.fieldLabel}>{t('form.leadPreset')}</span>
-              {presets.length === 0 ? (
-                <input className={css.input} value={leadPreset} placeholder={t('form.leadPresetPlaceholder')} onChange={(event) => { setLeadPreset(event.target.value) }} />
-              ) : (
-                <select className={css.input} value={leadPreset} aria-label={t('form.leadPreset')} onChange={(event) => { setLeadPreset(event.target.value) }}>
-                  <option value="">{t('squad.leadPresetInherit')}</option>
-                  {presets.map(id => <option key={id} value={id}>{id}</option>)}
+            {showLeadRuntime ? (
+              <div className={css.field}>
+                <span className={css.fieldLabel}>{t('form.leadRuntime')}</span>
+                <select
+                  className={css.input}
+                  aria-label={t('form.leadRuntime')}
+                  value={leadRuntime}
+                  onChange={(event) => { changeLeadRuntime(event.target.value === 'harness' ? 'harness' : 'dsh') }}
+                >
+                  <option value="dsh">{t('form.leadRuntimeDsh')}</option>
+                  <option value="harness">{t('form.leadRuntimeHarness')}</option>
                 </select>
-              )}
-              <span className={css.fieldHint}>{presets.length === 0 ? t('form.leadPresetHintTyped') : t('form.leadPresetHint')}</span>
-            </div>
+                <span className={css.fieldHint}>{leadRuntime === 'harness' ? t('form.leadRuntimeHarnessHint') : t('form.leadRuntimeDshHint')}</span>
+              </div>
+            ) : null}
+            {leadRuntime === 'dsh' ? (
+              <div className={css.field}>
+                <span className={css.fieldLabel}>{t('form.leadPreset')}</span>
+                {presets.length === 0 ? (
+                  <input className={css.input} value={leadPreset} placeholder={t('form.leadPresetPlaceholder')} onChange={(event) => { setLeadPreset(event.target.value) }} />
+                ) : (
+                  <select className={css.input} value={leadPreset} aria-label={t('form.leadPreset')} onChange={(event) => { setLeadPreset(event.target.value) }}>
+                    <option value="">{t('squad.leadPresetInherit')}</option>
+                    {presets.map(id => <option key={id} value={id}>{id}</option>)}
+                  </select>
+                )}
+                <span className={css.fieldHint}>{presets.length === 0 ? t('form.leadPresetHintTyped') : t('form.leadPresetHint')}</span>
+              </div>
+            ) : (
+              <div className={css.field}>
+                <span className={css.fieldLabel}>{t('form.leadHarness')}</span>
+                <select
+                  className={css.input}
+                  aria-label={t('form.leadHarness')}
+                  value={leadHarness}
+                  onChange={(event) => { setLeadHarness(event.target.value) }}
+                >
+                  {profiles.map(profile => (
+                    <option key={profile.id} value={profile.id}>{profile.name + (profile.enabled ? '' : t('form.harnessDisabled'))}</option>
+                  ))}
+                  {harnessUnlisted ? <option value={leadHarness}>{leadHarness + t('form.harnessUnlisted')}</option> : null}
+                </select>
+                <span className={css.fieldHint}>{t('form.leadHarnessHint')}</span>
+              </div>
+            )}
           </fieldset>
         </div>
         <aside className={css.formPreview} data-dsh-part="team-form-preview" aria-label={t('form.preview')}>

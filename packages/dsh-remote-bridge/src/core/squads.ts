@@ -38,6 +38,7 @@ export interface Squad {
   description?: string
   workspaceId?: string
   leadPreset?: string
+  leadHarness?: string
   order?: number
   members: SquadMember[]
 }
@@ -153,7 +154,9 @@ function squadOf(value: unknown): Squad {
   const description = optionalText(row.description)
   const workspaceId = optionalText(row.workspaceId)
   const leadPreset = optionalText(row.leadPreset)
-  if (description === null || workspaceId === null || leadPreset === null) throw unusable('a squad pin that is not text')
+  const leadHarness = optionalText(row.leadHarness)
+  if (description === null || workspaceId === null || leadPreset === null || leadHarness === null) throw unusable('a squad pin that is not text')
+  if (leadPreset !== undefined && leadHarness !== undefined) throw unusable('a squad row carrying both a lead preset and a lead harness')
   if (row.order !== undefined && (typeof row.order !== 'number' || !Number.isInteger(row.order))) throw unusable('a squad order that is not a whole number')
   if (!Array.isArray(row.members)) throw unusable('a squad row with no member list')
   return {
@@ -162,6 +165,7 @@ function squadOf(value: unknown): Squad {
     ...(description === undefined ? {} : { description }),
     ...(workspaceId === undefined ? {} : { workspaceId }),
     ...(leadPreset === undefined ? {} : { leadPreset }),
+    ...(leadHarness === undefined ? {} : { leadHarness }),
     ...(row.order === undefined ? {} : { order: row.order }),
     members: row.members.map(member => memberOf(member, row.id as string)),
   }
@@ -192,7 +196,6 @@ function runOf(value: unknown): SquadRun {
   const kind = row.kind === 'squad' ? 'squad' : 'member'
   if (kind === 'member' && (typeof row.memberId !== 'string' || row.memberId === '')) throw unusable('a member run without a member id')
   if (kind === 'squad' && row.memberId !== undefined) throw unusable('a squad run that names a member')
-  if (kind === 'squad' && harness !== undefined) throw unusable('a squad run that names a harness')
   return {
     id: row.id,
     squadId: row.teamId,

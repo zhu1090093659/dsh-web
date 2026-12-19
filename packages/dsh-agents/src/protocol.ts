@@ -278,6 +278,8 @@ export interface TeamDefinition {
   workspaceId?: string
   /** Absence leaves Lead composition to the deployment or deployment preset. */
   leadPreset?: string
+  /** A harness profile makes the squad Lead an external CLI agent instead of a DSH session. */
+  leadHarness?: string
   order?: number
   createdAt: number
   updatedAt: number
@@ -370,6 +372,8 @@ export interface RunRequestBody {
   teamId: string
   memberId: string
   firstMessage?: string
+  /** DSH session that initiated the wake, so a harness session shows in its activity panel. */
+  parentSessionId?: string
 }
 
 export interface RunResponseBody {
@@ -412,6 +416,17 @@ export interface HarnessProbeRequestBody {
 
 export interface HarnessProbeResponseBody {
   version: string
+}
+
+export interface HarnessRunRequestBody {
+  harnessId: string
+  firstMessage: string
+  parentSessionId?: string
+}
+
+export interface HarnessRunResponseBody {
+  id: string
+  session?: HarnessLiveSessionView
 }
 
 export interface OkResponseBody {
@@ -477,7 +492,7 @@ const HARNESS_DRAFT_FIELDS = ['id', 'name', 'adapter', 'description', 'enabled',
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-const TEAM_DRAFT_FIELDS = ['id', 'name', 'description', 'workspaceId', 'leadPreset', 'order'] as const
+const TEAM_DRAFT_FIELDS = ['id', 'name', 'description', 'workspaceId', 'leadPreset', 'leadHarness', 'order'] as const
 
 /** Refuse unknown fields so callers cannot smuggle ids or timestamps into a definition. */
 export function gateMemberDraft(value: unknown): Gate<MemberDraft> {
@@ -731,6 +746,14 @@ export function gateTeamDraft(value: unknown): Gate<TeamDraft> {
   if ('reason' in workspaceId) return workspaceId
   const leadPreset = textField(draft.leadPreset, 'lead preset', PIN_MAX_LENGTH)
   if ('reason' in leadPreset) return leadPreset
+  const leadHarness = textField(draft.leadHarness, 'lead harness', HARNESS_ID_MAX_LENGTH)
+  if ('reason' in leadHarness) return leadHarness
+  if (leadHarness.value !== undefined && !isHarnessId(leadHarness.value)) {
+    return { reason: 'the lead harness must be a lowercase profile id of at most ' + HARNESS_ID_MAX_LENGTH + ' characters' }
+  }
+  if (leadHarness.value !== undefined && leadPreset.value !== undefined) {
+    return { reason: 'a squad lead binds either a DSH preset or a harness profile, not both' }
+  }
   return {
     value: {
       ...(id === undefined ? {} : { id }),
@@ -738,6 +761,7 @@ export function gateTeamDraft(value: unknown): Gate<TeamDraft> {
       ...(description.value === undefined ? {} : { description: description.value }),
       ...(workspaceId.value === undefined ? {} : { workspaceId: workspaceId.value }),
       ...(leadPreset.value === undefined ? {} : { leadPreset: leadPreset.value }),
+      ...(leadHarness.value === undefined ? {} : { leadHarness: leadHarness.value }),
       ...(draft.order === undefined ? {} : { order: draft.order }),
     },
   }
@@ -798,13 +822,31 @@ export function parseMemberDeleteRequestBody(value: unknown): MemberDeleteReques
 /** Bound the first message here; an absent message launches without prompting. */
 export function parseRunRequestBody(value: unknown): RunRequestBody | undefined {
   const body = record(value)
-  if (body === undefined || !exactKeys(body, ['teamId', 'memberId', 'firstMessage'])) return undefined
+  if (body === undefined || !exactKeys(body, ['teamId', 'memberId', 'firstMessage', 'parentSessionId'])) return undefined
   const teamId = definitionId(body.teamId)
   const memberId = definitionId(body.memberId)
   if (teamId === undefined || memberId === undefined) return undefined
   if (body.firstMessage !== undefined && !boundedString(body.firstMessage, FIRST_MESSAGE_MAX_LENGTH)) return undefined
   const firstMessage = typeof body.firstMessage === 'string' && body.firstMessage.trim() !== '' ? body.firstMessage : undefined
-  return { teamId, memberId, ...(firstMessage === undefined ? {} : { firstMessage }) }
+  const parentSessionId = body.parentSessionId === undefined ? undefined : opaqueHandle(body.parentSessionId)
+  if (body.parentSessionId !== undefined && parentSessionId === undefined) return undefined
+  return {
+    teamId,
+    memberId,
+    ...(firstMessage === undefined ? {} : { firstMessage }),
+    ...(parentSessionId === undefined ? {} : { parentSessionId }),
+  }
+}
+
+/** A standalone harness wake requires a non-blank task with no attachments. */
+export function parseHarnessRunBody(value: unknown): HarnessRunRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['harnessId', 'firstMessage', 'parentSessionId'])) return undefined
+  if (!isHarnessId(body.harnessId)) return undefined
+  if (typeof body.firstMessage !== 'string' || body.firstMessage.trim() === '' || body.firstMessage.length > HARNESS_PROMPT_MAX_LENGTH) return undefined
+  const parentSessionId = body.parentSessionId === undefined ? undefined : opaqueHandle(body.parentSessionId)
+  if (body.parentSessionId !== undefined && parentSessionId === undefined) return undefined
+  return { harnessId: body.harnessId, firstMessage: body.firstMessage, ...(parentSessionId === undefined ? {} : { parentSessionId }) }
 }
 
 export function parseSquadRunRequestBody(value: unknown): SquadRunRequestBody | undefined {
@@ -843,6 +885,7 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/harness',
   DSH_AGENTS_API_PREFIX + '/harness/delete',
   DSH_AGENTS_API_PREFIX + '/harness/probe',
+  DSH_AGENTS_API_PREFIX + '/harness/run',
   DSH_AGENTS_API_PREFIX + '/harness/live',
   DSH_AGENTS_API_PREFIX + '/harness/message',
   DSH_AGENTS_API_PREFIX + '/harness/cancel',

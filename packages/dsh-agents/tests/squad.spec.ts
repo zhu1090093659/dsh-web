@@ -275,7 +275,9 @@ describe('M2 protocol additions stay backwards compatible', () => {
     // Given a team draft carrying a lead preset and one carrying a non-string, When both are gated, Then only the first passes and the frozen route list still ends with the squad run path.
     expect(parseTeamDraft({ name: 'Research squad', leadPreset: 'xundong' })).toEqual({ name: 'Research squad', leadPreset: 'xundong' })
     expect(parseTeamDraft({ name: 'Research squad', leadPreset: 7 })).toBeUndefined()
+    expect(parseTeamDraft({ name: 'Research squad', leadHarness: 'claude' })).toMatchObject({ name: 'Research squad', leadHarness: 'claude' })
     expect(DSH_AGENTS_ROUTE_PATHS).toContain('/dsh-agents/api/squad/run')
-    expect(DSH_AGENTS_ROUTE_PATHS).toHaveLength(16)
+    expect(DSH_AGENTS_ROUTE_PATHS).toContain('/dsh-agents/api/harness/run')
+    expect(DSH_AGENTS_ROUTE_PATHS).toHaveLength(17)
   })
 })

@@ -512,6 +512,67 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     }
   })
 
+  it('operator cancelling an untracked runId falls back to session-level detached cancellation', async () => {
+    // Given a stream route whose manager no longer tracks the local runId but receives session info
+    const localCalls: string[] = []
+    const detachedCalls: Array<{ alias: string; sessionId: string }> = []
+    const fakeManager = {
+      startWatch: async () => undefined,
+      stopWatch: () => undefined,
+      cancelTurn: (runId: string) => { localCalls.push(runId); return false },
+      cancelDetachedSession: async (alias: string, sessionId: string) => { detachedCalls.push({ alias, sessionId }); return true },
+      cancelRemoteSession: async () => true,
+    }
+    const staging = mkdtempSync(join(tmpdir(), 'dsh-rp-ws-cancel-fb-'))
+    const built = makeRoutes({
+      store: {} as never,
+      engine: {} as never,
+      stagingDir: staging,
+      remoteProjects: fakeManager as unknown as RemoteProjectsManager,
+    })
+    const localServer = createServer()
+    localServer.on('upgrade', (req, socket, head) => {
+      built.projectsUpgrade.handler(req, socket, head)
+    })
+    await new Promise<void>(resolve => localServer.listen(0, '127.0.0.1', () => resolve()))
+    const localPort = (localServer.address() as AddressInfo).port
+    const ws = new WebSocket('ws://127.0.0.1:' + localPort + SSH_API.projectsStream)
+    const received: RemoteProjectsServerFrame[] = []
+    let notifyFrame: (() => void) | undefined
+    ws.on('message', (raw) => {
+      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+      const fn = notifyFrame
+      notifyFrame = undefined
+      fn?.()
+    })
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve())
+      ws.once('error', reject)
+    })
+
+    try {
+      // When sending cancel with runId plus alias and sessionId followed by ping
+      ws.send(JSON.stringify({ type: 'cancel', runId: 'run-gone-local', alias: 'devbox', sessionId }))
+      ws.send(JSON.stringify({ type: 'ping' }))
+      const waitFor = async (predicate: () => boolean): Promise<void> => {
+        while (!predicate()) {
+          await new Promise<void>(resolve => { notifyFrame = resolve })
+        }
+      }
+      await waitFor(() => received.some(f => f.type === 'pong'))
+      await new Promise<void>(resolve => setImmediate(resolve))
+
+      // Then both local lookup and detached fallback were attempted
+      expect(localCalls).toEqual(['run-gone-local'])
+      expect(detachedCalls).toEqual([{ alias: 'devbox', sessionId }])
+    } finally {
+      ws.close()
+      built.closeProjectsStream()
+      await new Promise<void>(resolve => localServer.close(() => resolve()))
+      rmSync(staging, { recursive: true, force: true })
+    }
+  })
+
   it('operator requesting /projects/image receives verified PNG bytes with sandbox headers and rejects unsafe paths', async () => {
     // Given a real PNG object stored in the remote host attachments/v1/objects directory
     const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')

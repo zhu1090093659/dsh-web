@@ -2851,6 +2851,19 @@ function emitLine(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
 
+const runStatusPath = process.env.DSH_SSH_RUN_STATUS_PATH || '';
+function writeRunStatus(patch) {
+  if (!runStatusPath) return;
+  try {
+    let base = {};
+    try { base = JSON.parse(fs.readFileSync(runStatusPath, 'utf8')); } catch {}
+    const next = Object.assign({}, base, patch);
+    const tmp = runStatusPath + '.tmp.' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 });
+    fs.renameSync(tmp, runStatusPath);
+  } catch {}
+}
+
 function extractContent(raw) {
   const blocks = Array.isArray(raw) ? raw : [];
   let text = '';
@@ -3004,6 +3017,8 @@ async function main() {
   if (!cwd || !fs.existsSync(cwd)) throw new Error('cwd does not exist: ' + cwd);
   if (!cfg.provider || !cfg.model) throw new Error('provider and model are required for sdk-preset turn');
   const dshHome = expandHome(cfg.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
+  const sessionId = typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : ('session-' + crypto.randomUUID());
+  writeRunStatus({ pid: process.pid, sessionId, startedAt: Date.now(), done: false });
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-rp-sdk-'));
   fs.chmodSync(tempDir, 0o700);
@@ -3023,7 +3038,7 @@ async function main() {
   };
   process.on('exit', cleanup);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => { killChild(); cleanup(); process.exit(1); });
+    process.on(sig, () => { killChild(); cleanup(); writeRunStatus({ done: true, exitCode: 1, finishedAt: Date.now() }); process.exit(1); });
   }
   const heartbeat = setInterval(() => { emitLine({ type: 'heartbeat' }); }, Math.max(10, Number(process.env.DSH_SSH_TURN_HEARTBEAT_MS) || 30000));
   const stopHeartbeat = () => { clearInterval(heartbeat); };
@@ -3042,6 +3057,7 @@ async function main() {
       detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    writeRunStatus({ childPid: child.pid || null });
 
     let stderrTail = '';
     child.stderr.setEncoding('utf8');
@@ -3053,7 +3069,7 @@ async function main() {
     const pendingRpc = new Map();
     let nextRpcId = 1;
     let inTurn = false;
-    let activeSessionId = '';
+    let activeSessionId = sessionId;
     let lastTurnReason = null;
     let lastAssistantText = '';
 
@@ -3156,8 +3172,6 @@ async function main() {
       approvalRequests: true,
     });
 
-    const sessionId = typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : ('session-' + crypto.randomUUID());
-    activeSessionId = sessionId;
     emitLine({ type: 'session', sessionId });
     if (cfg.sessionId) {
       await rpc('session/resume', {
@@ -3194,6 +3208,7 @@ async function main() {
       ? { kind: 'error', error: { message: waitError } }
       : (lastTurnReason || { kind: 'completed' });
     emitLine({ type: 'final', sessionId, text: lastAssistantText, reason });
+    writeRunStatus({ done: true, exitCode: reason && reason.kind === 'completed' ? 0 : 1, finishedAt: Date.now() });
 
     try {
       await Promise.race([rpc('shutdown'), sleepMs(5000)]);
@@ -3207,12 +3222,14 @@ async function main() {
     killChild();
     cleanup();
     emitLine({ type: 'error', message: error && error.message ? error.message : String(error) });
+    writeRunStatus({ done: true, exitCode: 1, finishedAt: Date.now() });
     process.exit(1);
   }
 }
 
 main().catch((error) => {
   emitLine({ type: 'error', message: error && error.message ? error.message : String(error) });
+  writeRunStatus({ done: true, exitCode: 1, finishedAt: Date.now() });
   process.exit(1);
 });
 `
@@ -3289,10 +3306,13 @@ function expandHome(value) {
   return value;
 }
 
-function writeStatus(file, status) {
-  const tmp = file + '.tmp.' + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(status), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+function writeStatusSeed(file, status) {
+  try {
+    if (fs.existsSync(file)) return;
+    const tmp = file + '.tmp.' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(status), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {}
 }
 
 function sleep(ms) {
@@ -3323,17 +3343,26 @@ async function main() {
   const statusPath = path.join(runDir, 'status.json');
   fs.writeFileSync(inputPath, raw || '{}', { mode: 0o600 });
   fs.writeFileSync(runnerPath, LAUNCHER_SOURCE, { mode: 0o600 });
+  writeStatusSeed(statusPath, {
+    pid: 0,
+    runId,
+    startedAt: Date.now(),
+    done: false,
+    sessionId: typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : null,
+  });
 
   const inFd = fs.openSync(inputPath, 'r');
-  const outFd = fs.openSync(eventsPath, 'w');
-  const errFd = fs.openSync(stderrPath, 'w');
+  const outFd = fs.openSync(eventsPath, 'w', 0o600);
+  const errFd = fs.openSync(stderrPath, 'w', 0o600);
+  try { fs.fchmodSync(outFd, 0o600); } catch {}
+  try { fs.fchmodSync(errFd, 0o600); } catch {}
   let child;
   try {
     child = cp.spawn(process.execPath, [runnerPath], {
       cwd: runDir,
       detached: true,
       stdio: [inFd, outFd, errFd],
-      env: process.env,
+      env: Object.assign({}, process.env, { DSH_SSH_RUN_STATUS_PATH: statusPath }),
     });
   } finally {
     fs.closeSync(inFd);
@@ -3342,29 +3371,19 @@ async function main() {
   }
   child.unref();
 
-  const status = {
-    pid: child.pid || 0,
-    runId,
-    startedAt: Date.now(),
-    done: false,
-    sessionId: typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : null,
-  };
-  writeStatus(statusPath, status);
-
   let childDone = false;
   let exitCode = 1;
-  child.on('exit', (code, signal) => {
+  child.on('exit', (code) => {
     if (childDone) return;
     childDone = true;
     exitCode = typeof code === 'number' ? code : 1;
-    status.signal = signal || null;
   });
   child.on('error', (err) => {
     if (childDone) return;
     childDone = true;
     exitCode = 1;
     try {
-      const efd = fs.openSync(stderrPath, 'a');
+      const efd = fs.openSync(stderrPath, 'a', 0o600);
       try { fs.writeSync(efd, String(err && err.message ? err.message : err) + '\n'); } finally { fs.closeSync(efd); }
     } catch {}
   });
@@ -3386,26 +3405,11 @@ async function main() {
       fs.closeSync(fd);
     }
     let nl = remainder.indexOf('\n');
-    let sessionChanged = false;
     while (nl >= 0) {
       const line = remainder.slice(0, nl);
       remainder = remainder.slice(nl + 1);
-      if (line.trim() !== '') {
-        process.stdout.write(line + '\n');
-        if (!status.sessionId) {
-          try {
-            const obj = JSON.parse(line);
-            if (obj && typeof obj.sessionId === 'string' && obj.sessionId !== '') {
-              status.sessionId = obj.sessionId;
-              sessionChanged = true;
-            }
-          } catch {}
-        }
-      }
+      if (line.trim() !== '') process.stdout.write(line + '\n');
       nl = remainder.indexOf('\n');
-    }
-    if (sessionChanged) {
-      try { writeStatus(statusPath, status); } catch {}
     }
     if (finalFlush && remainder.trim() !== '') {
       process.stdout.write(remainder + '\n');
@@ -3425,10 +3429,6 @@ async function main() {
   }
   await sleep(40);
   drain(true);
-  status.done = true;
-  status.exitCode = exitCode;
-  status.finishedAt = Date.now();
-  try { writeStatus(statusPath, status); } catch {}
   process.exitCode = exitCode;
 }
 
@@ -3457,6 +3457,9 @@ function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (err) { return !!(err && err.code === 'EPERM'); }
 }
+function readStatus(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
 function writeStatus(file, status) {
   try {
     const tmp = file + '.tmp.' + process.pid;
@@ -3471,22 +3474,28 @@ try {
     const statusFile = path.join(dir, 'status.json');
     let st;
     try { st = fs.statSync(dir); } catch { continue; }
-    let status = null;
-    try { status = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch {}
+    const status = readStatus(statusFile);
+    const done = !!(status && status.done === true);
+    const pid = status ? Number(status.pid) : 0;
+    const alive = pidAlive(pid);
     const finishedAt = status && typeof status.finishedAt === 'number' ? status.finishedAt : st.mtimeMs;
-    const expired = (status && status.done === true && now - finishedAt > 30 * 60 * 1000) || now - st.mtimeMs > 24 * 60 * 60 * 1000;
+    const expired = (done && now - finishedAt > 30 * 60 * 1000)
+      || (!done && now - st.mtimeMs > 24 * 60 * 60 * 1000 && !alive);
     if (expired) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
       continue;
     }
-    if (!status || status.done === true) continue;
-    const pid = Number(status.pid);
-    if (!pidAlive(pid)) {
-      status.done = true;
-      status.exitCode = typeof status.exitCode === 'number' ? status.exitCode : 1;
-      status.finishedAt = now;
-      status.exitedUnexpectedly = true;
-      writeStatus(statusFile, status);
+    if (done) continue;
+    if (!alive) {
+      if (pid <= 0 && now - st.mtimeMs < 15 * 1000) continue;
+      const fresh = readStatus(statusFile);
+      if (fresh && fresh.done !== true && !pidAlive(Number(fresh.pid))) {
+        fresh.done = true;
+        fresh.exitCode = typeof fresh.exitCode === 'number' ? fresh.exitCode : 1;
+        fresh.finishedAt = now;
+        fresh.exitedUnexpectedly = true;
+        writeStatus(statusFile, fresh);
+      }
       continue;
     }
     if (typeof status.sessionId === 'string' && status.sessionId !== '') {
@@ -3519,6 +3528,7 @@ async function main() {
   const wantedRunId = typeof cfg.runId === 'string' && cfg.runId !== '' ? cfg.runId : '';
   const wantedSessionId = typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : '';
   const signalled = [];
+  const targets = [];
   try {
     for (const name of fs.readdirSync(rootDir)) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) continue;
@@ -3529,14 +3539,23 @@ async function main() {
       if (!status || status.done === true) continue;
       if (wantedRunId === '' && (wantedSessionId === '' || status.sessionId !== wantedSessionId)) continue;
       const pid = Number(status.pid);
-      if (!pidAlive(pid)) continue;
-      try { process.kill(pid, 'SIGTERM'); signalled.push(pid); } catch {}
+      const childPid = Number(status.childPid);
+      const validChild = Number.isInteger(childPid) && childPid > 0 ? childPid : 0;
+      if (!pidAlive(pid) && !(validChild > 0 && pidAlive(validChild))) continue;
+      if (pidAlive(pid)) {
+        try { process.kill(pid, 'SIGTERM'); signalled.push(pid); } catch {}
+      }
+      targets.push({ pid, childPid: validChild });
     }
   } catch {}
-  if (signalled.length > 0) {
+  if (targets.length > 0) {
     await sleep(1200);
-    for (const pid of signalled) {
-      if (pidAlive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    for (const target of targets) {
+      if (target.childPid > 0 && pidAlive(target.childPid)) {
+        try { process.kill(-target.childPid, 'SIGKILL'); } catch {}
+        try { process.kill(target.childPid, 'SIGKILL'); } catch {}
+      }
+      if (pidAlive(target.pid)) { try { process.kill(target.pid, 'SIGKILL'); } catch {} }
     }
   }
   process.stdout.write(JSON.stringify({ ok: true, signalled }) + '\n');
@@ -3545,7 +3564,6 @@ main().catch(() => {
   process.stdout.write(JSON.stringify({ ok: false, signalled: [] }) + '\n');
 });
 `
-
 export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
   normalizeRemoteTurnInput(input)
   const runnerB64 = Buffer.from(SDK_PRESET_TURN_LAUNCHER_SOURCE, 'utf8').toString('base64')

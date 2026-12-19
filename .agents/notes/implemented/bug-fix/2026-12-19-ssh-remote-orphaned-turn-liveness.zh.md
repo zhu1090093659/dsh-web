@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-远端探测在报告 `hostTurnAvailable` 前先用 `hello` 请求验证宿主回合 socket，残留的 socket 文件不再被当作存活桥接。`RemoteProjectsManager` 在每个活跃本地回合上记录所属会话 id，并把会话运行状态解析为「日志回合未关闭 且（存在拥有该会话的活跃本地回合，或存在拥有该会话的存活远端 detached 运行，或设备快照未报告宿主桥接不可用）」。存活的远端 detached 运行通过 `buildActiveRemoteTurnsCommand` 读取 `$DSH_HOME/dsh-ssh-turns/*/status.json` 并校验进程 pid 存活来发现，按别名缓存 5 秒，并在无宿主桥设备上调和页面或同步未闭合会话前按需刷新（见 [远程回合生命周期与传输解耦](2026-12-19-ssh-remote-turn-transport-decoupling.zh.md)）。该解析应用于 `readSession` 页面（含缓存分页与 unchanged 读取）、设备同步的会话摘要以及 watch 轮询。当宿主桥接调用（取消、侧栏 fork 或失败的宿主 prompt 尝试）报告桥接不可用时，管理器立即把快照标记为不可用并清除非本地回合的 running 摘要。
+远端探测在报告 `hostTurnAvailable` 前先用 `hello` 请求验证宿主回合 socket，残留的 socket 文件不再被当作存活桥接。`RemoteProjectsManager` 在每个活跃本地回合上记录所属会话 id，并把会话运行状态解析为「日志回合未关闭 且（存在拥有该会话的活跃本地回合，或存在拥有该会话的存活远端 detached 运行，或设备快照未报告宿主桥接不可用）」。存活的远端 detached 运行通过 `buildActiveRemoteTurnsCommand` 读取 `$DSH_HOME/dsh-ssh-turns/*/status.json` 并校验进程 pid 存活来发现，按别名缓存 5 秒（仅探测成功时更新缓存与 TTL，探测失败保守保留原运行态），并在无宿主桥设备上调和页面或同步未闭合会话前按需刷新（见 [远程回合生命周期与传输解耦](2026-12-19-ssh-remote-turn-transport-decoupling.zh.md)）。该解析应用于 `readSession` 页面（含缓存分页与 unchanged 读取）、设备同步的会话摘要以及 watch 轮询。当宿主桥接调用（取消、侧栏 fork 或失败的宿主 prompt 尝试）报告桥接不可用时，管理器立即把快照标记为不可用并清除非本地回合的 running 摘要。
 
 watch 轮询每次都会重新评估存活状态，即使会话文件没有变化也会发出 `running: false` 的 delta，让客户端清除会话页头、输入框停止按钮和侧栏转圈。活跃的本地回退回合在结束或被中止前保持运行，之后日志里孤立的未关闭回合会回落为空闲。
 

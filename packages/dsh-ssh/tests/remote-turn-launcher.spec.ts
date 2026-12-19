@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, promises as fsPromises, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, promises as fsPromises, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -82,6 +82,7 @@ function fakeDshScript(version: string, scenario: FakeScenario, markerFile = '')
     '    return;',
     '  }',
     "  if (msg.method === 'initialize') {",
+    "    if (Number(process.env.FAKE_DSH_INIT_DELAY_MS)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_DSH_INIT_DELAY_MS));",
     "    reply(msg.id, { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } });",
     "  } else if (msg.method === 'session/resume') {",
     '    reply(msg.id, {});',
@@ -434,7 +435,7 @@ describe('sdk-preset remote turn launcher', () => {
 
 async function waitForFsCondition(dir: string, predicate: () => boolean, timeoutMs: number): Promise<void> {
   const signal = AbortSignal.timeout(timeoutMs)
-  const watcher = fsPromises.watch(dir, { signal })
+  const watcher = fsPromises.watch(dir, { recursive: true, signal })
   try {
     while (!predicate()) {
       const next = await watcher.next().catch(() => ({ done: true as const, value: undefined }))
@@ -468,7 +469,7 @@ describe('detached preset turn resilience', () => {
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
-    const follower = spawn('/bin/sh', ['-c', buildRemoteTurnCommand(input)], {
+    const follower = spawn('/bin/sh', ['-c', 'exec ' + buildRemoteTurnCommand(input)], {
       env: {
         ...process.env,
         HOME: root,
@@ -489,7 +490,11 @@ describe('detached preset turn resilience', () => {
 
     // Then the detached launcher still completes session/wait and graceful shutdown with a completed final line
     await waitForFsCondition(root, () => existsSync(rpcPath) && readFileSync(rpcPath, 'utf8').includes('"method":"shutdown"'), 10_000)
-    const eventsRaw = readFileSync(join(dshHome, 'dsh-ssh-turns', input.runId, 'events.jsonl'), 'utf8')
+    const eventsFile = join(dshHome, 'dsh-ssh-turns', input.runId, 'events.jsonl')
+    const stderrFile = join(dshHome, 'dsh-ssh-turns', input.runId, 'stderr.log')
+    const eventsRaw = readFileSync(eventsFile, 'utf8')
+    expect(statSync(eventsFile).mode & 0o777).toBe(0o600)
+    expect(statSync(stderrFile).mode & 0o777).toBe(0o600)
     const decoded = decodeLines(eventsRaw)
     const rpcMethods = readFileSync(rpcPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { method: string }).method)
     expect(decoded.find(item => item.final !== undefined)?.final).toEqual({ ok: true, text: 'Pong from preset' })
@@ -514,7 +519,7 @@ describe('detached preset turn resilience', () => {
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
-    const follower = spawn('/bin/sh', ['-c', buildRemoteTurnCommand(input)], {
+    const follower = spawn('/bin/sh', ['-c', 'exec ' + buildRemoteTurnCommand(input)], {
       env: {
         ...process.env,
         HOME: root,
@@ -546,3 +551,75 @@ describe('detached preset turn resilience', () => {
     })()
   })
 })
+
+describe('detached initialization resilience', () => {
+  it('operator detaching follower during initialize still records new sessionId from runner and cancels by sessionId', async () => {
+    // Given a new session (no cfg.sessionId) whose fake runtime blocks inside initialize for 2 seconds
+    const root = makeTempDir('dsh-sdk-detach-init-')
+    const projectDir = join(root, 'project')
+    mkdirSync(projectDir, { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const spoolRoot = join(dshHome, 'dsh-ssh-turns')
+    mkdirSync(spoolRoot, { recursive: true })
+    const recordBase = join(root, 'init-record')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'slow'))
+    const input = {
+      runId: 'run-detach-init-1',
+      cwd: projectDir,
+      dshHome,
+      dshBin: fakeDsh,
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+    }
+    const follower = spawn('/bin/sh', ['-c', 'exec ' + buildRemoteTurnCommand(input)], {
+      env: {
+        ...process.env,
+        HOME: root,
+        FAKE_DSH_RECORD: recordBase,
+        FAKE_DSH_INIT_DELAY_MS: '2000',
+        FAKE_DSH_SLOW_MS: '60000',
+        DSH_SSH_TURN_HEARTBEAT_MS: '50',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    follower.stdout.resume()
+    follower.stderr.resume()
+    follower.stdin.end(buildRemoteTurnStdin(input, 'initialize slow turn'))
+    const statusPath = join(spoolRoot, input.runId, 'status.json')
+    const readSessionId = (): string | null => {
+      try {
+        const parsed = JSON.parse(readFileSync(statusPath, 'utf8')) as { sessionId?: unknown }
+        return typeof parsed.sessionId === 'string' && parsed.sessionId.startsWith('session-') ? parsed.sessionId : null
+      } catch {
+        return null
+      }
+    }
+
+    // When the runner has generated a sessionId but initialize is still pending and the follower is killed
+    await waitForFsCondition(spoolRoot, () => readSessionId() !== null, 10_000)
+    expect(typeof readSessionId()).toBe('string')
+    follower.kill('SIGKILL')
+    await once(follower, 'close')
+
+    // Then active-run discovery finds the runner by its runner-written sessionId without bootstrap alive
+    const activeOut = JSON.parse(spawnSync('/bin/sh', ['-c', buildActiveRemoteTurnsCommand({ dshHome })], { encoding: 'utf8', timeout: 10_000 }).stdout.trim()) as { sessions: Array<{ runId: string; sessionId: string }> }
+    const found = activeOut.sessions.find(s => s.runId === input.runId)
+    expect(found?.sessionId).toBe(readSessionId())
+
+    // When cancelling by sessionId rather than runId
+    const cancelRes = spawnSync('/bin/sh', ['-c', buildRemoteTurnCancelCommand({ dshHome, sessionId: found?.sessionId })], { encoding: 'utf8', timeout: 10_000 })
+    await waitForFsCondition(join(spoolRoot, input.runId), () => {
+      try {
+        return (JSON.parse(readFileSync(statusPath, 'utf8')) as { done?: boolean }).done === true
+      } catch {
+        return false
+      }
+    }, 10_000)
+    const activeAfter = JSON.parse(spawnSync('/bin/sh', ['-c', buildActiveRemoteTurnsCommand({ dshHome })], { encoding: 'utf8', timeout: 10_000 }).stdout.trim()) as { sessions: unknown[] }
+
+    // Then the runner is terminated cleanly and no longer reported active
+    expect(cancelRes.status).toBe(0)
+    expect((JSON.parse(cancelRes.stdout.trim()) as { signalled: number[] }).signalled).toHaveLength(1)
+    expect(activeAfter.sessions).toEqual([])
+  })})

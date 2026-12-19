@@ -783,6 +783,50 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     }
   })
 
+  it('operator keeping a real turn or send error that arrives after reconnect before the health snapshot', async () => {
+    vi.useFakeTimers()
+    try {
+      // Given a stream drop during a running prompt that leaves a transport error
+      const api = new FakeRemoteProjectsApi()
+      const ctrl = createController(api)
+      await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+      await act(async () => {
+        ctrl.openRemoteSession({
+          alias: 'macbook',
+          projectPath: '/Users/zcl/code/app',
+          projectTitle: 'mac-app',
+          sessionId: 'sess-mac-1',
+          sessionTitle: 'Optimize build speed',
+        })
+        api.stream.emitOpen()
+      })
+      await act(async () => { ctrl.sendPrompt('Render the full video') })
+      const requestId = ctrl.getSnapshot().activeSession?.streamingTurn?.requestId
+      await act(async () => { api.stream.onClose?.('connection closed') })
+
+      // When socket reconnects and a real turn error arrives before the watch snapshot and watching status
+      await act(async () => {
+        vi.advanceTimersByTime(2_000)
+        await Promise.resolve()
+      })
+      await act(async () => {
+        api.stream.emitFrame({ type: 'error', requestId, error: 'provider quota exhausted' })
+      })
+      expect(ctrl.getSnapshot().activeSession?.error).toBe('provider quota exhausted')
+
+      // And healthy snapshot and watching status arrive afterwards
+      await act(async () => {
+        api.stream.emitFrame({ type: 'snapshot', page: { ...api.earlierPage, running: false } })
+        api.stream.emitFrame({ type: 'status', alias: 'macbook', sessionId: 'sess-mac-1', state: 'watching' })
+      })
+
+      // Then the real error banner is preserved rather than wiped by the transport-error cleanup
+      expect(ctrl.getSnapshot().activeSession?.error).toBe('provider quota exhausted')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('operator streaming the first turn of a remote draft sees the new sidebar row spin while the device summary lags', async () => {
     // Given a sidebar host and a remote draft turn with no session id yet
     const api = new FakeRemoteProjectsApi()

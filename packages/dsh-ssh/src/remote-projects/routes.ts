@@ -657,7 +657,14 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
 
           if (frame.type === 'cancel') {
             if (typeof frame.runId === 'string' && frame.runId !== '') {
-              manager.cancelTurn(frame.runId)
+              const cancelledLocal = manager.cancelTurn(frame.runId)
+              if (
+                !cancelledLocal
+                && typeof frame.alias === 'string' && frame.alias !== ''
+                && typeof frame.sessionId === 'string' && frame.sessionId !== ''
+              ) {
+                void manager.cancelDetachedSession(frame.alias, frame.sessionId).catch(() => undefined)
+              }
             }
             return
           }

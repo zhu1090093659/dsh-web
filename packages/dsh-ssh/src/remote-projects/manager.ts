@@ -220,6 +220,7 @@ interface ActiveTurnEntry {
   alias: string
   sessionId?: string
   cancelRequested?: boolean
+  cancelRemotePromise?: Promise<number | null>
   abort: AbortController
   hostCancel?: () => void
 }
@@ -285,7 +286,7 @@ export class RemoteProjectsManager {
   private readonly watches = new Map<string, WatchEntry>()
   private readonly activeTurns = new Map<string, ActiveTurnEntry>()
   private readonly detachedRunsCache = new Map<string, { sessionIds: Set<string>; at: number }>()
-  private readonly detachedRunsInFlight = new Map<string, Promise<void>>()
+  private readonly detachedRunsInFlight = new Map<string, Promise<boolean>>()
   private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[]; truncated: boolean }>()
   private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
   private imageLruBytes = 0
@@ -611,13 +612,16 @@ export class RemoteProjectsManager {
         if (refreshed.hostTurnAvailable === false) {
           const hasOpen = refreshed.projects.some(p => p.sessions.some(s => s.running))
             || refreshed.ungroupedSessions.some(s => s.running)
-          if (hasOpen) await this.refreshDetachedRuns(host.alias)
-          const bridgeAlive = refreshed.hostTurnAvailable !== false
+          const probeOk = hasOpen ? await this.refreshDetachedRuns(host.alias) : true
+          const reconcileCached = (session: RemoteSessionSummary): RemoteSessionSummary => {
+            if (!probeOk) return session
+            return this.resolveSessionRunning(host.alias, session.id, session.running, false) ? session : { ...session, running: false }
+          }
           const nextProjects = refreshed.projects.map(project => ({
             ...project,
-            sessions: project.sessions.map(session => this.resolveSessionRunning(host.alias, session.id, session.running, bridgeAlive) ? session : { ...session, running: false }),
+            sessions: project.sessions.map(reconcileCached),
           }))
-          const nextUngrouped = refreshed.ungroupedSessions.map(session => this.resolveSessionRunning(host.alias, session.id, session.running, bridgeAlive) ? session : { ...session, running: false })
+          const nextUngrouped = refreshed.ungroupedSessions.map(reconcileCached)
           const reconciled = { ...refreshed, projects: nextProjects, ungroupedSessions: nextUngrouped }
           this.snapshots.set(host.alias, reconciled)
           return reconciled
@@ -629,11 +633,13 @@ export class RemoteProjectsManager {
       const hostTurnAlive = payload.hostTurnAvailable === true
       const hasOpenSession = (payload.projects ?? []).some(p => p.sessions.some(s => s.running))
         || (payload.ungroupedSessions ?? []).some(s => s.running)
-      if (!hostTurnAlive && hasOpenSession) await this.refreshDetachedRuns(host.alias)
-      const reconcileSession = (session: RemoteSessionSummary): RemoteSessionSummary =>
-        this.resolveSessionRunning(host.alias, session.id, session.running, hostTurnAlive)
+      const probeOk = !hostTurnAlive && hasOpenSession ? await this.refreshDetachedRuns(host.alias) : true
+      const reconcileSession = (session: RemoteSessionSummary): RemoteSessionSummary => {
+        if (session.running && !hostTurnAlive && !probeOk && !this.isLocalTurnActive(host.alias, session.id)) return session
+        return this.resolveSessionRunning(host.alias, session.id, session.running, hostTurnAlive)
           ? session
           : { ...session, running: false }
+      }
       const projects = (payload.projects ?? []).map(p => ({
         ...p,
         alias: host.alias,
@@ -2067,6 +2073,28 @@ export class RemoteProjectsManager {
           invalidateSnapshot()
           return
         }
+        if (activeEntry.cancelRemotePromise !== undefined) {
+          const cancelledCount = await activeEntry.cancelRemotePromise
+          if (cancelledCount === null) {
+            const probed = await this.refreshDetachedRuns(alias, true)
+            const stillActive = resolvedSessionId !== undefined
+              && (this.detachedRunsCache.get(alias)?.sessionIds.has(resolvedSessionId) ?? false)
+            if (!probed || stillActive || resolvedSessionId === undefined) {
+              send({
+                type: 'turn_done',
+                runId,
+                requestId: params.requestId,
+                alias,
+                ...(resolvedSessionId !== undefined ? { sessionId: resolvedSessionId } : {}),
+                ok: false,
+                cancelled: false,
+                error: 'remote turn cancellation could not be confirmed; remote turn may still be running',
+                durationMs: Math.max(0, this.now() - started),
+              })
+              return
+            }
+          }
+        }
         send({
           type: 'turn_done',
           runId,
@@ -2134,7 +2162,11 @@ export class RemoteProjectsManager {
     active.hostCancel?.()
     if (active.hostCancel === undefined) {
       this.detachedRunsCache.delete(active.alias)
-      void this.signalDetachedTurns(active.alias, { runId }, false).catch(() => undefined)
+      active.cancelRemotePromise = withDeadline(
+        this.signalDetachedTurns(active.alias, { runId }).catch(() => null),
+        6_000,
+        null,
+      )
     }
     active.abort.abort()
     this.activeTurns.delete(runId)
@@ -2149,70 +2181,74 @@ export class RemoteProjectsManager {
       }
     }
     this.detachedRunsCache.delete(alias)
-    const remoteCancelled = await withDeadline(
-      this.signalDetachedTurns(alias, { sessionId }, true).catch(() => 0),
-      3_000,
-      0,
+    const remoteResult = await withDeadline(
+      this.signalDetachedTurns(alias, { sessionId }).catch(() => null),
+      6_000,
+      null,
     )
-    return localCancelled || remoteCancelled > 0
+    return localCancelled || (remoteResult !== null && remoteResult > 0)
   }
 
   private async signalDetachedTurns(
     alias: string,
     selector: { runId?: string; sessionId?: string },
-    collect: boolean,
-  ): Promise<number> {
+  ): Promise<number | null> {
     const cfg = this.configStore.getDevice(alias)
     const result = await this.engine.execStream(alias, buildRemoteTurnCancelCommand({
       dshHome: cfg.dshHome,
       ...selector,
     }), {
-      timeoutMs: 3_000,
+      timeoutMs: 10_000,
       attempts: 1,
-      collectStdout: collect,
-      signal: AbortSignal.timeout(3_000),
+      collectStdout: true,
+      signal: AbortSignal.timeout(10_000),
     })
-    if (!collect || result.exitCode !== 0) return 0
+    if (result.cancelled || result.exitCode !== 0) return null
+    if (result.stdout.length === 0) return 0
     try {
-      const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { signalled?: unknown }
-      return Array.isArray(parsed.signalled) ? parsed.signalled.length : 0
+      const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { ok?: unknown; signalled?: unknown }
+      if (parsed !== null && typeof parsed === 'object' && parsed.ok === true) {
+        return Array.isArray(parsed.signalled) ? parsed.signalled.length : 0
+      }
+      return null
     } catch {
-      return 0
+      return null
     }
   }
 
-  private async refreshDetachedRuns(alias: string, force = false): Promise<void> {
-    if (this.disposed) return
+  private async refreshDetachedRuns(alias: string, force = false): Promise<boolean> {
+    if (this.disposed) return false
     const cached = this.detachedRunsCache.get(alias)
-    if (!force && cached !== undefined && this.now() - cached.at < DETACHED_RUNS_CACHE_TTL_MS) return
+    if (!force && cached !== undefined && this.now() - cached.at < DETACHED_RUNS_CACHE_TTL_MS) return true
     const inflight = this.detachedRunsInFlight.get(alias)
     if (inflight !== undefined) return inflight
     const task = (async () => {
       const cfg = this.configStore.getDevice(alias)
       const result = await withDeadline(
         this.engine.execStream(alias, buildActiveRemoteTurnsCommand({ dshHome: cfg.dshHome }), {
-          timeoutMs: 1_500,
+          timeoutMs: 5_000,
           attempts: 1,
           collectStdout: true,
-          signal: AbortSignal.timeout(1_500),
+          signal: AbortSignal.timeout(5_500),
         }).catch(() => undefined),
-        1_600,
+        6_000,
         undefined,
       )
-      let ids = cached?.sessionIds ?? new Set<string>()
-      if (result !== undefined && result.exitCode === 0) {
+      if (result !== undefined && !result.cancelled && result.exitCode === 0) {
         try {
-          const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { sessions?: unknown }
-          if (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.sessions)) {
-            ids = new Set<string>()
+          const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { ok?: unknown; sessions?: unknown }
+          if (parsed !== null && typeof parsed === 'object' && parsed.ok === true && Array.isArray(parsed.sessions)) {
+            const ids = new Set<string>()
             for (const item of parsed.sessions) {
               const sid = (item as { sessionId?: unknown } | null)?.sessionId
               if (typeof sid === 'string' && sid !== '') ids.add(sid)
             }
+            this.detachedRunsCache.set(alias, { sessionIds: ids, at: this.now() })
+            return true
           }
-        } catch { /* keep previous ids */ }
+        } catch { return false }
       }
-      this.detachedRunsCache.set(alias, { sessionIds: ids, at: this.now() })
+      return false
     })().finally(() => {
       this.detachedRunsInFlight.delete(alias)
     })
@@ -2261,7 +2297,8 @@ export class RemoteProjectsManager {
       && !this.isLocalTurnActive(page.alias, page.sessionId)
       && this.snapshots.get(page.alias)?.hostTurnAvailable === false
     ) {
-      await this.refreshDetachedRuns(page.alias)
+      const probed = await this.refreshDetachedRuns(page.alias)
+      if (!probed) return page
     }
     return this.reconcilePageRunning(page)
   }

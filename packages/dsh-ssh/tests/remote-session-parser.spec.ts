@@ -442,6 +442,51 @@ describe('remote session parser and wire framing', () => {
     }
   })
 
+  it('operator mirroring a remote session reads raw header and only event lines newer than afterSeq', () => {
+    // Given a remote DSH home whose session log has three sequenced events
+    const dshHome = mkdtempSync(join(tmpdir(), 'dsh-remote-raw-'))
+    try {
+      const sessionId = 'session-raw-remote'
+      const sessionDir = join(dshHome, 'sessions', 'project', sessionId)
+      mkdirSync(sessionDir, { recursive: true })
+      const sessionFile = join(sessionDir, 'session.v4.jsonl.zstd')
+      const log = [
+        JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1700000000000, cwd: '/srv/app', isSeeded: false, delegationDepth: 0 }),
+        JSON.stringify({ type: 'turn/start', seq: 0, time: 1700000001000, data: { turn: 1 } }),
+        JSON.stringify({ type: 'user/message', seq: 1, time: 1700000002000, data: { content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } }, surfaceOp: 'append' }),
+        JSON.stringify({ type: 'assistant/message', seq: 2, time: 1700000003000, data: { turn: 1, step: 1, message: { role: 'assistant', content: [] } }, surfaceOp: 'append' }),
+      ].join('\n')
+      writeFileSync(sessionFile, zstdCompressSync(Buffer.from(log, 'utf8')))
+
+      // When the remote read runs in raw mirror mode after seq 0
+      const stdin = buildSessionReadStdin({
+        dshHome,
+        sessionId,
+        filePath: sessionFile,
+        limit: 1,
+        afterSeq: 0,
+        maxToolChars: 4096,
+        maxTextChars: 64_000,
+        maxRawBytes: 1024 * 1024,
+        raw: true,
+      })
+      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8' })
+      const decoded = decodeFramedEnvelope<{ ok: boolean; mode?: string; rawBase64?: string }>(Buffer.from(output, 'utf8'))
+
+      // Then the payload carries the physical header and only later raw event lines
+      expect(decoded.payload.ok).toBe(true)
+      expect(decoded.payload.mode).toBe('raw-mirror')
+      const packed = JSON.parse(Buffer.from(decoded.payload.rawBase64 ?? '', 'base64').toString('utf8')) as {
+        header: string
+        lines: string[]
+      }
+      expect(JSON.parse(packed.header)).toMatchObject({ id: sessionId, version: 4 })
+      expect(packed.lines.map(line => (JSON.parse(line) as { seq: number }).seq)).toEqual([1, 2])
+    } finally {
+      rmSync(dshHome, { recursive: true, force: true })
+    }
+  })
+
   it('operator paging through a long session receives bounded tail windows, earlier pages via beforeSeq, and incremental deltas via afterSeq', () => {
     // Given a parsed session containing four projected items at seqs 3, 5, 8, and 10
     const parsed = parseSessionJsonl(sampleV4Log())

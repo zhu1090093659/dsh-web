@@ -25,6 +25,7 @@ const SCROLLPORT_SELECTOR = '[data-sidebar-scrollport]'
 const LIST_AREA_SELECTOR = '[data-sidebar-list-area]'
 const FILTER_HIDDEN_ATTR = 'data-dsh-ssh-hidden-by-filter'
 const HIDDEN_LOCAL_ROW_ATTR = 'data-dsh-ssh-hidden-local-row'
+const HIDDEN_MIRROR_ROW_ATTR = 'data-dsh-ssh-hidden-mirror-row'
 
 function findOfficialTree(): HTMLElement | null {
   const area = document.querySelector<HTMLElement>(LIST_AREA_SELECTOR)
@@ -87,6 +88,7 @@ export function mountSidebarRemoteProjects(
   let scheduled = false
   let seatedTree: HTMLElement | null = null
   let hiddenLocalRows = new Set<HTMLElement>()
+  let hiddenMirrorRows = new Set<HTMLElement>()
   let sessionsSubscribed = false
   let workspacesSubscribed = false
   const localUnsubscribes: Array<() => void> = []
@@ -118,6 +120,31 @@ export function mountSidebarRemoteProjects(
       row.style.removeProperty('display')
     }
     hiddenLocalRows = new Set()
+  }
+
+  const restoreHiddenMirrorRows = (): void => {
+    for (const row of hiddenMirrorRows) {
+      row.removeAttribute(HIDDEN_MIRROR_ROW_ATTR)
+      if (!row.hasAttribute(HIDDEN_LOCAL_ROW_ATTR) && !row.hasAttribute(FILTER_HIDDEN_ATTR)) {
+        row.style.removeProperty('display')
+      }
+    }
+    hiddenMirrorRows = new Set()
+  }
+
+  const applyMirrorRowHiding = (tree: HTMLElement | null): void => {
+    restoreHiddenMirrorRows()
+    if (tree === null) return
+    const mirrorIds = controller.getSnapshot().mirrorSessionIds
+    if (mirrorIds.size === 0) return
+    for (const row of Array.from(tree.querySelectorAll<HTMLElement>('[data-row-key]'))) {
+      const rowKey = row.getAttribute('data-row-key')
+      if (rowKey === null || !rowKey.startsWith('session:')) continue
+      if (!mirrorIds.has(rowKey.slice('session:'.length))) continue
+      if (!row.hasAttribute(HIDDEN_MIRROR_ROW_ATTR)) row.setAttribute(HIDDEN_MIRROR_ROW_ATTR, 'true')
+      if (row.style.display !== 'none') row.style.display = 'none'
+      hiddenMirrorRows.add(row)
+    }
   }
 
   const applyFilterLayout = (tree: HTMLElement | null, scrollport: HTMLElement): void => {
@@ -152,6 +179,7 @@ export function mountSidebarRemoteProjects(
     if (container !== null) {
       container.style.display = selected === 'local' ? 'none' : 'contents'
     }
+    applyMirrorRowHiding(tree)
   }
 
   const ensureSeated = (): void => {
@@ -162,6 +190,7 @@ export function mountSidebarRemoteProjects(
     // Search results replace the workspace list; keep our rows out of that surface.
     if (scrollport === null || (tree === null && listArea !== null)) {
       restoreHiddenLocalRows()
+      restoreHiddenMirrorRows()
       restoreHiddenLocalRegions()
       flatOrder.clear()
       if (container !== null && container.parentElement !== null) {
@@ -171,6 +200,7 @@ export function mountSidebarRemoteProjects(
     }
     if (seatedTree !== tree) {
       restoreHiddenLocalRows()
+      restoreHiddenMirrorRows()
       restoreHiddenLocalRegions()
       flatOrder.clear()
       seatedTree = tree
@@ -236,6 +266,7 @@ export function mountSidebarRemoteProjects(
     }
     flatOrder.clear()
     restoreHiddenLocalRows()
+    restoreHiddenMirrorRows()
     restoreHiddenLocalRegions()
     if (root !== null) {
       const r = root

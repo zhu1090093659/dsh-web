@@ -24,6 +24,7 @@ export interface HostTurnPromptRequest {
   model?: string
   reasoningEffort?: string
   agentPreset?: string
+  fresh?: boolean
 }
 
 export interface HostTurnListPresetsRequest {
@@ -52,6 +53,20 @@ export interface HostTurnForkSideRequest {
   sessionId: string
 }
 
+export interface HostTurnSubagentPromptRequest {
+  op: 'subagent-prompt'
+  requestId: string
+  childSessionId: string
+  delivery: 'queue' | 'steer'
+  content: Array<{ type: 'text'; text: string }>
+  clientTimeZone?: string
+}
+
+export interface HostTurnSubagentInterruptRequest {
+  op: 'subagent-interrupt'
+  childSessionId: string
+}
+
 export type HostTurnRequest =
   | HostTurnPromptRequest
   | HostTurnListPresetsRequest
@@ -59,6 +74,8 @@ export type HostTurnRequest =
   | HostTurnUpdateQueueRequest
   | HostTurnForkSideRequest
   | HostTurnHelloRequest
+  | HostTurnSubagentPromptRequest
+  | HostTurnSubagentInterruptRequest
 
 export type HostTurnResponse =
   | { type: 'ready'; pid: number }
@@ -70,4 +87,6 @@ export type HostTurnResponse =
   | { type: 'done'; ok: boolean; cancelled?: boolean; error?: string }
   | { type: 'accepted-cancel' }
   | { type: 'accepted-queue' }
+  | { type: 'accepted-subagent'; messageId?: string }
+  | { type: 'accepted-interrupt' }
   | { type: 'error'; error: string }

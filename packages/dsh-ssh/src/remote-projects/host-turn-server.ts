@@ -18,7 +18,7 @@ import {
 import type { RemoteAgentPresetOption, RemoteTurnLiveEvent } from '../protocol.ts'
 
 interface SessionControllerFace {
-  create?(request: { cwd?: string; workspaceId?: string; agentPreset?: string }): Promise<{ sessionId: string }>
+  create?(request: { sessionId?: string; cwd?: string; workspaceId?: string; agentPreset?: string }): Promise<{ sessionId: string }>
   resolveAgent?(sessionId: string): Promise<{ agent?: { session?: unknown }; error?: unknown }>
   prompt?(request: {
     requestId: string
@@ -53,6 +53,17 @@ interface SessionsFace {
 
 interface WorkspaceRegistryFace {
   list?(): ReadonlyArray<{ id?: string; path?: string }>
+}
+
+interface SubagentsFace {
+  prompt?(request: {
+    requestId: string
+    childSessionId: string
+    delivery: 'queue' | 'steer'
+    content: Array<{ type: 'text'; text: string }>
+    clientTimeZone?: string
+  }, signal: AbortSignal): Promise<{ messageId?: string }>
+  interruptByUser?(childSessionId: string): Promise<{ accepted: true }>
 }
 
 interface HostContextFace {
@@ -281,6 +292,32 @@ async function handlePrompt(
     let sessionId = typeof request.sessionId === 'string' && request.sessionId !== ''
       ? request.sessionId
       : undefined
+    if (sessionId !== undefined && request.fresh === true) {
+      if (typeof controller.create !== 'function') {
+        writeLine(socket, { type: 'error', error: 'remote host cannot create sessions' })
+        return
+      }
+      let workspaceId: string | undefined
+      try {
+        const registry = readService<WorkspaceRegistryFace>(ctx, 'workspaceRegistry')
+        const workspace = registry?.list?.().find(candidate => candidate.path === request.cwd)
+        if (typeof workspace?.id === 'string' && workspace.id !== '') workspaceId = workspace.id
+      } catch {
+        // Fall back to the cwd-only creation request.
+      }
+      const agentPreset = typeof request.agentPreset === 'string' && request.agentPreset.trim() !== ''
+        ? request.agentPreset.trim()
+        : undefined
+      const created = await controller.create({
+        sessionId,
+        ...(workspaceId !== undefined ? { workspaceId } : { cwd: request.cwd }),
+        ...(agentPreset !== undefined ? { agentPreset } : {}),
+      })
+      if (created.sessionId !== sessionId) {
+        writeLine(socket, { type: 'error', error: 'remote host created a different session id' })
+        return
+      }
+    }
     if (sessionId === undefined) {
       if (typeof controller.create !== 'function') {
         writeLine(socket, { type: 'error', error: 'remote host cannot create sessions' })
@@ -432,6 +469,45 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, 
   }
   if (request.op === 'list-presets') {
     await handleListPresets(ctx, socket)
+    return
+  }
+  if (request.op === 'subagent-prompt') {
+    const subagents = readService<SubagentsFace>(ctx, 'subagents')
+    try {
+      if (subagents === undefined || typeof subagents.prompt !== 'function') {
+        throw new Error('remote host subagent service unavailable')
+      }
+      const receipt = await subagents.prompt({
+        requestId: request.requestId,
+        childSessionId: request.childSessionId,
+        delivery: request.delivery === 'steer' ? 'steer' : 'queue',
+        content: request.content.map(part => ({ type: 'text' as const, text: part.text })),
+        ...(request.clientTimeZone !== undefined ? { clientTimeZone: request.clientTimeZone } : {}),
+      }, new AbortController().signal)
+      writeLine(socket, {
+        type: 'accepted-subagent',
+        ...(typeof receipt?.messageId === 'string' ? { messageId: receipt.messageId } : {}),
+      })
+      socket.end()
+    } catch (error) {
+      writeLine(socket, { type: 'error', error: errorMessage(error) })
+      socket.end()
+    }
+    return
+  }
+  if (request.op === 'subagent-interrupt') {
+    const subagents = readService<SubagentsFace>(ctx, 'subagents')
+    try {
+      if (subagents === undefined || typeof subagents.interruptByUser !== 'function') {
+        throw new Error('remote host subagent service unavailable')
+      }
+      await subagents.interruptByUser(request.childSessionId)
+      writeLine(socket, { type: 'accepted-interrupt' })
+      socket.end()
+    } catch (error) {
+      writeLine(socket, { type: 'error', error: errorMessage(error) })
+      socket.end()
+    }
     return
   }
   const controller = readService<SessionControllerFace>(ctx, 'sessionController')

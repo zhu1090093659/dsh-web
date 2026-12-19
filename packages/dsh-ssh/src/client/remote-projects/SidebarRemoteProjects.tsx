@@ -79,12 +79,21 @@ function sessionDisplayTitle(session: RemoteSessionSummary): string {
 }
 
 function openSession(controller: RemoteProjectsController, dev: RemoteDeviceSnapshot, proj: RemoteProjectSummary, session: RemoteSessionSummary): void {
-  controller.openRemoteSession({
+  const target = {
     alias: dev.alias,
     projectPath: proj.path,
     projectTitle: proj.title,
     sessionId: session.id,
     sessionTitle: sessionDisplayTitle(session),
+  }
+  if (!controller.canMirrorRemoteSession()) {
+    controller.openRemoteSession(target)
+    return
+  }
+  void controller.openRemoteSessionMirrored(target).then((opened) => {
+    if (!opened) controller.openRemoteSession(target)
+  }).catch(() => {
+    controller.openRemoteSession(target)
   })
 }
 

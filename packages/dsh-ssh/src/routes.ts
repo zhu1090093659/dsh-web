@@ -15,6 +15,7 @@ import type { SshEngine } from './engine.ts'
 import { hasClusterSelector } from './engine/cluster.ts'
 import { TerminalSessionRegistry } from './engine/terminal-sessions.ts'
 import { RemoteProjectsManager } from './remote-projects/manager.ts'
+import { RemoteSessionMirror } from './remote-projects/mirror.ts'
 import { makeRemoteProjectsRoutes } from './remote-projects/routes.ts'
 import { readJsonBody, writeJson } from './http.ts'
 import { isLoopbackRequest } from './loopback.ts'
@@ -61,6 +62,7 @@ export interface SshRoutesDeps {
 
   maxDownloadBytes?: number
   remoteProjects?: RemoteProjectsManager
+  ctx?: { get?(name: string): unknown; logger?: { warn?(message: string): void } }
 }
 
 
@@ -75,9 +77,11 @@ export function makeRoutes(deps: SshRoutesDeps): {
   closeProjectsStream: () => void
   terminalSessions: TerminalSessionRegistry
   remoteProjects: RemoteProjectsManager
+  mirror?: RemoteSessionMirror
 } {
   const { store, engine } = deps
   const remoteProjects = deps.remoteProjects ?? new RemoteProjectsManager(engine)
+  const mirror = deps.ctx === undefined ? undefined : new RemoteSessionMirror({ manager: remoteProjects, ctx: deps.ctx })
   const staging = deps.stagingDir ?? join(tmpdir(), 'dsh-ssh-uploads')
   const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
   const maxDownloadBytes = deps.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES
@@ -591,7 +595,7 @@ export function makeRoutes(deps: SshRoutesDeps): {
     },
   }
 
-  const projectSurface = makeRemoteProjectsRoutes({ manager: remoteProjects, allowed })
+  const projectSurface = makeRemoteProjectsRoutes({ manager: remoteProjects, allowed, ...(mirror === undefined ? {} : { mirror }) })
 
   return {
     routes: [
@@ -603,5 +607,6 @@ export function makeRoutes(deps: SshRoutesDeps): {
     closeProjectsStream: projectSurface.closeAllClients,
     terminalSessions,
     remoteProjects,
+    ...(mirror === undefined ? {} : { mirror }),
   }
 }

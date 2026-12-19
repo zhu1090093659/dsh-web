@@ -55,6 +55,8 @@ function createFakeHost(options: { running?: boolean; manual?: boolean } = {}) {
   const cancelled: string[] = []
   const forks: Array<{ sessionId: string; origin: string }> = []
   const created: Array<Record<string, unknown>> = []
+  const subagentPrompts: Array<Record<string, unknown>> = []
+  const subagentInterrupts: string[] = []
   const emitted: Array<Record<string, unknown>> = []
   const emit = (event: Record<string, unknown>): void => {
     emitted.push(event)
@@ -75,7 +77,7 @@ function createFakeHost(options: { running?: boolean; manual?: boolean } = {}) {
   const controller = {
     async create(request: Record<string, unknown> = {}) {
       created.push(request)
-      return { sessionId: 'session-host-1' }
+      return { sessionId: typeof request.sessionId === 'string' ? request.sessionId : 'session-host-1' }
     },
     async resolveAgent() { return { agent: { session } } },
     async state() { return { running: options.running === true } },
@@ -112,6 +114,18 @@ function createFakeHost(options: { running?: boolean; manual?: boolean } = {}) {
           }),
         }
       }
+      if (name === 'subagents') {
+        return {
+          async prompt(request: Record<string, unknown>) {
+            subagentPrompts.push(request)
+            return { messageId: 'msg-1' }
+          },
+          async interruptByUser(childSessionId: string) {
+            subagentInterrupts.push(childSessionId)
+            return { accepted: true }
+          },
+        }
+      }
       return undefined
     },
     on(event: string, listener: Listener) {
@@ -121,7 +135,7 @@ function createFakeHost(options: { running?: boolean; manual?: boolean } = {}) {
       return () => { set.delete(listener) }
     },
   }
-  return { ctx, prompts, permissions, cancelled, forks, created, emitted, finishTurn }
+  return { ctx, prompts, permissions, cancelled, forks, created, subagentPrompts, subagentInterrupts, emitted, finishTurn }
 }
 
 describe('host turn socket server', () => {
@@ -317,4 +331,61 @@ describe('host turn socket server', () => {
     expect(responses.filter(response => response.type === 'heartbeat').length).toBeGreaterThanOrEqual(1)
     expect(responses.at(-1)).toEqual({ type: 'done', ok: true })
   })
+
+  it('operator creating a fresh remote session gets host creation with the explicit id before the prompt runs', async () => {
+    // Given a fake remote host with a custom session factory
+    const dir = makeTempDir('dsh-host-turn-fresh-')
+    const socketPath = join(dir, 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ manual: true })
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+    // When a fresh prompt arrives with a chosen session id
+    const responses = await requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-fresh-1',
+      sessionId: 'session-fresh-1',
+      cwd: '/srv/app',
+      prompt: 'hello fresh',
+      mode: 'queue',
+      stream: false,
+      fresh: true,
+    })
+    // Then the host creates that exact id before the prompt is delivered
+    expect(host.created).toContainEqual(expect.objectContaining({ sessionId: 'session-fresh-1', cwd: '/srv/app' }))
+    expect(host.prompts[0]).toMatchObject({ requestId: 'req-fresh-1', sessionId: 'session-fresh-1' })
+    expect(responses.some(response => response.type === 'accepted' && response.sessionId === 'session-fresh-1')).toBe(true)
+  })
+
+  it('operator continuing or stopping a remote subagent reaches the remote subagent service', async () => {
+    // Given a fake remote host exposing its subagent service
+    const dir = makeTempDir('dsh-host-turn-subagent-')
+    const socketPath = join(dir, 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ manual: true })
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+    // When the operator continues and then interrupts the remote child
+    const responses = await requestLines(socketPath, {
+      op: 'subagent-prompt',
+      requestId: 'req-child-1',
+      childSessionId: 'child-1',
+      delivery: 'steer',
+      content: [{ type: 'text', text: 'keep going' }],
+    })
+    // Then both requests reach the remote subagent service with the caller identity
+    expect(responses).toEqual([{ type: 'accepted-subagent', messageId: 'msg-1' }])
+    expect(host.subagentPrompts[0]).toMatchObject({
+      requestId: 'req-child-1',
+      childSessionId: 'child-1',
+      delivery: 'steer',
+      content: [{ type: 'text', text: 'keep going' }],
+    })
+    const interrupted = await requestLines(socketPath, { op: 'subagent-interrupt', childSessionId: 'child-1' })
+    expect(interrupted).toEqual([{ type: 'accepted-interrupt' }])
+    expect(host.subagentInterrupts).toEqual(['child-1'])
+  })
+
 })

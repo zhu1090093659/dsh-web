@@ -973,6 +973,88 @@ export class RemoteProjectsManager {
     }
   }
 
+  /**
+   * Read raw JSONL header and event lines from a remote session for local native-session mirroring.
+   * `previousFileVersion` plus `afterSeq` short-circuits an unchanged log and returns only newer events.
+   */
+  async readSessionRawMirror(
+    alias: string,
+    sessionId: string,
+    options: {
+      filePath?: string
+      previousFileVersion?: string
+      afterSeq?: number
+      signal?: AbortSignal
+    } = {},
+  ): Promise<{ unchanged: boolean; fileVersion?: string; headerLine?: string; eventLines?: string[] }> {
+    const cleanAlias = alias.trim()
+    const cleanSessionId = validateSessionId(sessionId)
+    const host = this.engine.find(cleanAlias)
+    if (host === undefined) throw new Error(`unknown ssh host '${cleanAlias}'`)
+    const cfg = this.configStore.getDevice(cleanAlias)
+    const input: RemoteSessionReadInput = {
+      dshHome: cfg.dshHome,
+      sessionId: cleanSessionId,
+      filePath: options.filePath ?? this.findKnownSessionFilePath(cleanAlias, cleanSessionId),
+      previousFileVersion: options.previousFileVersion,
+      limit: 1,
+      afterSeq: options.afterSeq,
+      maxToolChars: DEFAULT_MAX_TOOL_CHARS,
+      maxTextChars: DEFAULT_MAX_TEXT_CHARS,
+      maxRawBytes: this.maxRawSessionBytes,
+      raw: true,
+    }
+    const stdin = buildSessionReadStdin(input)
+    let payload: RemoteSessionReadOutput | undefined
+    const worker = this.workerFor(cleanAlias)
+    if (worker !== undefined) {
+      try {
+        const response = await worker.requestEnvelope<RemoteSessionReadOutput>('session-read', input, this.sessionTimeoutMs, options.signal)
+        payload = response.payload
+      } catch (error) {
+        if (options.signal?.aborted) throw error
+        payload = undefined
+      }
+    }
+    if (payload === undefined) {
+      const execResult = await this.engine.execStream(cleanAlias, REMOTE_NODE_COMMAND, {
+        stdin,
+        timeoutMs: this.sessionTimeoutMs,
+        maxStdoutBytes: Math.ceil(this.maxRawSessionBytes * 8 * 1.4) + 1024 * 1024,
+        attempts: 2,
+        signal: options.signal,
+      })
+      if (!execResult.success) {
+        throw new Error(
+          execResult.error
+          ?? (execResult.stderr.trim() || `remote session raw read exited with code ${execResult.exitCode}`),
+        )
+      }
+      payload = decodeFramedEnvelope<RemoteSessionReadOutput>(execResult.stdout).payload
+    }
+    if (!payload.ok) throw new Error(payload.error ?? 'remote session raw read failed')
+    if (payload.unchanged) return { unchanged: true, fileVersion: payload.fileVersion }
+    if (payload.mode === 'raw-zstd' && typeof payload.rawBase64 === 'string') {
+      const text = decompressSessionBytes(Buffer.from(payload.rawBase64, 'base64'))
+      const extracted = extractRawMirrorLines(text, options.afterSeq ?? -1)
+      return { unchanged: false, fileVersion: payload.fileVersion, ...extracted }
+    }
+    if (typeof payload.rawBase64 !== 'string') throw new Error('remote session raw read returned no payload')
+    let packed: { header?: unknown; lines?: unknown }
+    try {
+      packed = JSON.parse(Buffer.from(payload.rawBase64, 'base64').toString('utf8')) as { header?: unknown; lines?: unknown }
+    } catch {
+      throw new Error('remote session raw read returned malformed payload')
+    }
+    if (typeof packed.header !== 'string' || packed.header === '') {
+      throw new Error('remote session raw read returned no header')
+    }
+    const eventLines = Array.isArray(packed.lines)
+      ? packed.lines.filter((line): line is string => typeof line === 'string')
+      : []
+    return { unchanged: false, fileVersion: payload.fileVersion, headerLine: packed.header, eventLines }
+  }
+
   /** Fast bounded remote project file search for @ mention autocomplete in the composer. */
   async listProjectFiles(options: {
     alias: string
@@ -1704,6 +1786,7 @@ export class RemoteProjectsManager {
       agentPreset?: string
       mode?: 'queue' | 'steer'
       stream?: boolean
+      freshSession?: boolean
     },
     send: (frame: RemoteProjectsServerFrame) => void,
   ): Promise<void> {
@@ -1797,6 +1880,7 @@ export class RemoteProjectsManager {
           } : {}),
           mode,
           stream,
+          ...(params.freshSession === true ? { fresh: true } : {}),
           ...(params.permissionMode !== undefined ? { permissionMode: params.permissionMode } : {}),
           ...(params.provider !== undefined && params.model !== undefined ? {
             provider: params.provider,
@@ -1973,6 +2057,7 @@ export class RemoteProjectsManager {
       const turnInput = {
         cwd: cleanCwd,
         ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+        ...(params.freshSession === true ? { fresh: true } : {}),
         ...(cfg.dshBin !== undefined ? { dshBin: cfg.dshBin } : {}),
         ...(cfg.dshHome !== undefined ? { dshHome: cfg.dshHome } : {}),
         ...(params.permissionMode !== undefined ? { permissionMode: params.permissionMode } : {}),
@@ -2199,6 +2284,40 @@ export class RemoteProjectsManager {
     throw new Error('remote cancel returned no acknowledgement')
   }
 
+  /** Continue one remote continuable subagent through the remote host's own subagent service. */
+  async promptRemoteSubagent(params: {
+    alias: string
+    requestId: string
+    childSessionId: string
+    delivery: 'queue' | 'steer'
+    prompt: string
+    clientTimeZone?: string
+  }): Promise<void> {
+    const request: HostTurnRequest = {
+      op: 'subagent-prompt',
+      requestId: params.requestId,
+      childSessionId: params.childSessionId,
+      delivery: params.delivery,
+      content: [{ type: 'text', text: params.prompt }],
+      ...(params.clientTimeZone !== undefined ? { clientTimeZone: params.clientTimeZone } : {}),
+    }
+    for (const response of await this.hostTurnResponses(params.alias, request, 'subagent prompt')) {
+      if (response.type === 'accepted-subagent') return
+      if (response.type === 'error') throw new Error(response.error)
+    }
+    throw new Error('remote subagent prompt returned no acknowledgement')
+  }
+
+  /** Stop one remote continuable subagent through the remote host's own subagent service. */
+  async interruptRemoteSubagent(alias: string, childSessionId: string): Promise<void> {
+    const request: HostTurnRequest = { op: 'subagent-interrupt', childSessionId }
+    for (const response of await this.hostTurnResponses(alias, request, 'subagent interrupt')) {
+      if (response.type === 'accepted-interrupt') return
+      if (response.type === 'error') throw new Error(response.error)
+    }
+    throw new Error('remote subagent interrupt returned no acknowledgement')
+  }
+
   /** Fork a side conversation on the remote DSH host from an existing session. */
   async forkRemoteSideSession(alias: string, sessionId: string): Promise<string> {
     const request: HostTurnRequest = {
@@ -2236,4 +2355,27 @@ export class RemoteProjectsManager {
     this.pendingPromptImages.clear()
     this.pendingPromptImageBytes = 0
   }
+}
+
+function extractRawMirrorLines(text: string, afterSeq: number): { headerLine: string; eventLines: string[] } {
+  const rawLines = text.split('\n')
+  let headerLine = ''
+  let headerIndex = -1
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const trimmed = rawLines[i]!.trim()
+    if (trimmed !== '') { headerLine = trimmed; headerIndex = i; break }
+  }
+  if (headerIndex < 0) throw new Error('remote session file is empty')
+  const eventLines: string[] = []
+  for (let i = headerIndex + 1; i < rawLines.length; i += 1) {
+    const line = rawLines[i]!.trim()
+    if (line === '') continue
+    let parsed: unknown
+    try { parsed = JSON.parse(line) } catch { continue }
+    if (typeof parsed !== 'object' || parsed === null) continue
+    const seq = (parsed as { seq?: unknown }).seq
+    if (typeof seq !== 'number' || !Number.isFinite(seq) || seq <= afterSeq) continue
+    eventLines.push(line)
+  }
+  return { headerLine, eventLines }
 }

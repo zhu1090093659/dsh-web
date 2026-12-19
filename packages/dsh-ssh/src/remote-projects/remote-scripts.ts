@@ -1340,12 +1340,14 @@ export interface RemoteSessionReadInput {
   maxTextChars: number
   maxRawBytes: number
   maxProjectedFileBytes?: number
+  /** Return raw JSONL header and event lines instead of projected page items. */
+  raw?: boolean
 }
 
 export interface RemoteSessionReadOutput {
   ok: boolean
   unchanged?: boolean
-  mode?: 'remote-projected' | 'raw-zstd'
+  mode?: 'remote-projected' | 'raw-zstd' | 'raw-mirror'
   fileVersion?: string
   cwd?: string
   title?: string
@@ -2140,6 +2142,40 @@ try {
   if (input.previousFileVersion && input.previousFileVersion === fileVersion && input.afterSeq !== undefined) {
     return { ok: true, unchanged: true, fileVersion: fileVersion };
   }
+  if (input.raw === true) {
+    if (found.stat.size > input.maxRawBytes) {
+      return { ok: false, error: 'remote session file exceeds raw transfer cap (' + found.stat.size + ' bytes)' };
+    }
+    const raw = fs.readFileSync(found.path);
+    const text = tryDecompress(raw, found.path);
+    if (text === null) {
+      return { ok: true, unchanged: false, mode: 'raw-zstd', fileVersion: fileVersion, rawBase64: raw.toString('base64') };
+    }
+    if (Buffer.byteLength(text, 'utf8') > input.maxRawBytes * 8) {
+      return { ok: false, error: 'remote session raw text exceeds cap' };
+    }
+    const rawLines = text.split('\n');
+    let header = '';
+    let headerIndex = -1;
+    for (let i = 0; i < rawLines.length; i++) {
+      const trimmed = rawLines[i].trim();
+      if (trimmed !== '') { header = trimmed; headerIndex = i; break; }
+    }
+    if (headerIndex < 0) return { ok: false, error: 'remote session file is empty' };
+    const afterSeq = typeof input.afterSeq === 'number' ? input.afterSeq : -1;
+    const lines = [];
+    for (let i = headerIndex + 1; i < rawLines.length; i++) {
+      const line = rawLines[i].trim();
+      if (line === '') continue;
+      let parsedLine;
+      try { parsedLine = JSON.parse(line); } catch { continue; }
+      if (!parsedLine || typeof parsedLine !== 'object') continue;
+      if (typeof parsedLine.seq !== 'number' || !Number.isFinite(parsedLine.seq) || parsedLine.seq <= afterSeq) continue;
+      lines.push(line);
+    }
+    const packed = JSON.stringify({ header: header, lines: lines });
+    return { ok: true, unchanged: false, mode: 'raw-mirror', fileVersion: fileVersion, rawBase64: Buffer.from(packed, 'utf8').toString('base64') };
+  }
   const maxProjectedRead = Math.max(input.maxRawBytes, Number(input.maxProjectedFileBytes || (64 * 1024 * 1024)));
   if (found.stat.size > maxProjectedRead) {
     return { ok: false, error: 'remote session file exceeds read cap (' + found.stat.size + ' bytes)' };
@@ -2868,6 +2904,7 @@ ${IMAGE_READ_BODY}`
 export interface RemoteTurnCommandInput {
   cwd: string
   sessionId?: string
+  fresh?: boolean
   dshBin?: string
   dshHome?: string
   permissionMode?: string
@@ -3366,10 +3403,12 @@ async function main() {
     activeSessionId = sessionId;
     emitLine({ type: 'session', sessionId });
     if (cfg.sessionId) {
-      await rpc('session/resume', {
-        sessionId,
-        ...(cfg.permissionMode ? { permissionMode: cfg.permissionMode } : {}),
-      });
+      if (cfg.fresh !== true) {
+        await rpc('session/resume', {
+          sessionId,
+          ...(cfg.permissionMode ? { permissionMode: cfg.permissionMode } : {}),
+        });
+      }
     }
 
     lastTurnReason = null;
@@ -3426,6 +3465,7 @@ main().catch((error) => {
 interface NormalizedRemoteTurnInput {
   cwd: string
   sessionId?: string
+  fresh: boolean
   permissionMode?: string
   dshBin: string
   dshHome: string
@@ -3458,7 +3498,7 @@ function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemo
   const agentPreset = input.agentPreset !== undefined && input.agentPreset.trim() !== ''
     ? validateAgentPreset(input.agentPreset)
     : ''
-  return { cwd, ...(sessionId !== undefined ? { sessionId } : {}), ...(permissionMode !== undefined ? { permissionMode } : {}), dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
+  return { cwd, ...(sessionId !== undefined ? { sessionId } : {}), fresh: input.fresh === true, ...(permissionMode !== undefined ? { permissionMode } : {}), dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
 }
 
 export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
@@ -3544,6 +3584,7 @@ export function buildRemoteTurnStdin(
     config: {
       cwd: normalized.cwd,
       ...(normalized.sessionId !== undefined ? { sessionId: normalized.sessionId } : {}),
+      ...(normalized.fresh ? { fresh: true } : {}),
       ...(normalized.permissionMode !== undefined ? { permissionMode: normalized.permissionMode } : {}),
       dshBin: normalized.dshBin,
       ...(normalized.dshHome !== '' ? { dshHome: normalized.dshHome } : {}),

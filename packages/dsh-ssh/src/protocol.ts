@@ -280,6 +280,10 @@ export const SSH_API = {
   projectsSessionMeta: SSH_API_BASE + '/projects/session-meta',
   projectsSkills: SSH_API_BASE + '/projects/skills',
   projectsPromptImage: SSH_API_BASE + '/projects/prompt-image',
+  projectsMirror: SSH_API_BASE + '/projects/mirror',
+  projectsMirrorNew: SSH_API_BASE + '/projects/mirror/new',
+  projectsMirrorPrompt: SSH_API_BASE + '/projects/mirror/prompt',
+  projectsMirrorCancel: SSH_API_BASE + '/projects/mirror/cancel',
 } as const
 
 

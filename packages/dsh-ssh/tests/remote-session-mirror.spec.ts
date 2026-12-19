@@ -1,0 +1,452 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { RemoteSessionMirror } from '../src/remote-projects/mirror.ts'
+import type { RemoteProjectsManager } from '../src/remote-projects/manager.ts'
+
+interface RawEvent {
+  type: string
+  seq: number
+  time: number
+  data: unknown
+  surfaceOp?: unknown
+  sourceEventSeqs?: unknown
+  ignorable?: true
+}
+
+interface RawLog {
+  header: Record<string, unknown>
+  events: RawEvent[]
+  fileVersion: string
+}
+
+function rawEvent(type: string, seq: number, data: unknown, extra: Partial<RawEvent> = {}): RawEvent {
+  return { type, seq, time: 1_700_000_000_000 + seq, data, ...extra }
+}
+
+function makeLog(header: Record<string, unknown>, events: RawEvent[]): RawLog {
+  return { header: { type: 'session', version: 4, ...header }, events, fileVersion: 'v1' }
+}
+
+class FakeManager {
+  logs = new Map<string, RawLog>()
+  turnCalls: Array<Record<string, unknown>> = []
+  cancelledRuns: string[] = []
+  cancelledSessions: Array<{ alias: string; sessionId: string }> = []
+  promptEvent?: { alias: string; sessionId: string; prompt: string; requestId: string }
+  failPrompt?: string
+
+  setLog(alias: string, sessionId: string, log: RawLog): void {
+    this.logs.set(`${alias}\0${sessionId}`, log)
+  }
+
+  bump(alias: string, sessionId: string): void {
+    const log = this.logs.get(`${alias}\0${sessionId}`)!
+    log.fileVersion = `${log.fileVersion}+`
+  }
+
+  async readSessionRawMirror(alias: string, sessionId: string, options: { previousFileVersion?: string; afterSeq?: number } = {}) {
+    const log = this.logs.get(`${alias}\0${sessionId}`)
+    if (log === undefined) throw new Error(`remote session not found: ${sessionId}`)
+    if (options.previousFileVersion !== undefined && options.previousFileVersion === log.fileVersion && options.afterSeq !== undefined) {
+      return { unchanged: true, fileVersion: log.fileVersion }
+    }
+    const afterSeq = options.afterSeq ?? -1
+    return {
+      unchanged: false,
+      fileVersion: log.fileVersion,
+      headerLine: JSON.stringify(log.header),
+      eventLines: log.events.filter(event => event.seq > afterSeq).map(event => JSON.stringify(event)),
+    }
+  }
+
+  runRemoteTurn(params: Record<string, unknown>, send: (frame: Record<string, unknown>) => void): Promise<void> {
+    this.turnCalls.push(params)
+    if (this.failPrompt !== undefined) {
+      send({ type: 'error', requestId: params.requestId, error: this.failPrompt })
+      return Promise.resolve()
+    }
+    send({ type: 'turn_started', requestId: params.requestId, runId: 'run-1', alias: params.alias, cwd: params.cwd, sessionId: params.sessionId })
+    const pending = this.promptEvent
+    if (pending !== undefined) {
+      const log = this.logs.get(`${pending.alias}\0${pending.sessionId}`)!
+      const seq = log.events.length
+      log.events.push(rawEvent('user/message', seq, {
+        content: [{ type: 'text', text: pending.prompt }],
+        source: { kind: 'user' },
+        role: 'user',
+        id: `message-${seq}`,
+      }, { surfaceOp: 'append' }))
+      log.fileVersion = `${log.fileVersion}-prompt`
+      this.promptEvent = undefined
+    }
+    return Promise.resolve()
+  }
+
+  cancelTurn(runId: string): boolean {
+    this.cancelledRuns.push(runId)
+    return true
+  }
+
+  async cancelRemoteSession(alias: string, sessionId: string): Promise<void> {
+    this.cancelledSessions.push({ alias, sessionId })
+  }
+
+  subagentPromptCalls: Array<Record<string, unknown>> = []
+  subagentInterruptCalls: string[] = []
+
+  async promptRemoteSubagent(params: Record<string, unknown>): Promise<void> {
+    this.subagentPromptCalls.push(params)
+  }
+
+  async interruptRemoteSubagent(_alias: string, childSessionId: string): Promise<void> {
+    this.subagentInterruptCalls.push(childSessionId)
+  }
+}
+
+interface FakeEvent {
+  type: string
+  seq: number
+  time: number
+  data: unknown
+  surfaceOp?: unknown
+  sourceEventSeqs?: unknown
+}
+
+class FakeData {
+  header: Record<string, unknown>
+  events: FakeEvent[]
+  flushed = false
+  closed = false
+  constructor(header: Record<string, unknown>, events: FakeEvent[]) {
+    this.header = header
+    this.events = events
+  }
+  async flush(): Promise<void> { this.flushed = true }
+  async close(): Promise<void> { this.closed = true }
+}
+
+class FakeSession {
+  readonly id: string = ''
+  readonly header: Record<string, unknown> = {}
+  readonly log: FakeEvent[] = []
+  detachCount = 0
+  announced = false
+  constructor(data: FakeData) {
+    this.id = String(data.header.id)
+    this.header = data.header
+    this.log = data.events
+  }
+  get seq(): number { return this.log.length }
+  append(type: string, data: unknown, opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown }): FakeEvent {
+    const event: FakeEvent = { type, seq: this.log.length, time: 1_700_000_100_000 + this.log.length, data }
+    if (opts?.surfaceOp !== undefined) event.surfaceOp = opts.surfaceOp
+    if (opts?.sourceEventSeqs !== undefined) event.sourceEventSeqs = opts.sourceEventSeqs
+    this.log.push(event)
+    return event
+  }
+}
+
+class FakeHost {
+  readonly persisted = new Map<string, FakeData>()
+  readonly live = new Map<string, FakeSession>()
+  readonly created: FakeData[] = []
+  readonly sessionData = {
+    create: async (header: Record<string, unknown>, options: { seed?: readonly RawEvent[] } = {}): Promise<FakeData> => {
+      const data = new FakeData(header, (options.seed ?? []).map(event => ({ ...event })))
+      this.persisted.set(String(header.id), data)
+      this.created.push(data)
+      return data
+    },
+    open: async (id: string, _options: { mode: 'write' }): Promise<FakeData> => {
+      const data = this.persisted.get(id)
+      if (data === undefined) throw new Error('not found')
+      return data
+    },
+  }
+  readonly sessions = {
+    prepare: (data: FakeData, options: { mode: 'create' | 'restore' }): FakeSession => {
+      if ((options.mode === 'restore' || data.events.length > 0) && data.events.at(-1)?.type !== 'session/end-seed') {
+        data.events.push({ type: 'session/end-seed', seq: data.events.length, time: Date.now(), data: {} })
+      }
+      return new FakeSession(data)
+    },
+    enter: (session: FakeSession): (() => void) => {
+      this.live.set(session.id, session)
+      return () => {
+        session.detachCount += 1
+        if (this.live.get(session.id) === session) this.live.delete(session.id)
+      }
+    },
+    announce: (session: FakeSession): void => { session.announced = true },
+  }
+  ctx = {
+    get: (name: string): unknown => {
+      if (name === 'sessionData') return this.sessionData
+      if (name === 'sessions') return this.sessions
+      return undefined
+    },
+    logger: { warn: (): void => {} },
+  }
+}
+
+function makeMirror(manager: FakeManager, host: FakeHost, registryPath: string): RemoteSessionMirror {
+  return new RemoteSessionMirror({
+    manager: manager as unknown as RemoteProjectsManager,
+    ctx: host.ctx,
+    pollMs: 0,
+    registryPath,
+  })
+}
+
+const tempDirs: string[] = []
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-ssh-mirror-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+describe('remote session native mirror', () => {
+  it('operator opening a remote session gets a live local session with mirrored subagent children', async () => {
+    // Given a remote host with a parent session catalog and a child session
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'session-parent', makeLog({ id: 'session-parent', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0, agentPreset: 'liangshen' }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+      rawEvent('user/message', 1, { content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, role: 'user', id: 'm-1' }, { surfaceOp: 'append' }),
+      rawEvent('subagent/catalog', 2, { version: 3, childId: 'child-1', childCreatedAt: 1, mode: 'continuable', label: 'worker', name: 'worker' }),
+      rawEvent('session/title', 3, { title: 'Remote build' }),
+    ]))
+    manager.setLog('mac', 'child-1', makeLog({ id: 'child-1', createdAt: 2, cwd: '/Users/zcl/app', parentSession: 'session-parent', isSeeded: false, origin: 'subagent', delegationDepth: 1 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+      rawEvent('assistant/message', 1, { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } }, { surfaceOp: 'append' }),
+    ]))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      // When the operator opens the remote parent session
+      const result = await mirror.openMirror('mac', 'session-parent')
+      // Then both parent and child exist as live local sessions
+      expect(result.sessionId).toBe('session-parent')
+      expect(result.title).toBe('Remote build')
+      expect(result.mirrorSessionIds).toEqual(expect.arrayContaining(['session-parent', 'child-1']))
+      expect(host.live.has('session-parent')).toBe(true)
+      expect(host.live.has('child-1')).toBe(true)
+      expect(host.persisted.get('child-1')?.header).toMatchObject({ origin: 'subagent', parentSession: 'session-parent', delegationDepth: 1 })
+      expect(host.live.get('session-parent')?.announced).toBe(true)
+      expect(host.live.get('session-parent')?.log.map(event => event.type)).toEqual(['turn/start', 'user/message', 'subagent/catalog', 'session/title', 'session/end-seed'])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator watching a live remote session gets new events appended with remapped seq refs and skipped ignorable records', async () => {
+    // Given a mirrored session with one ignorable plugin record and one referenced tool result arriving later
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    const log = makeLog({ id: 'session-live', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+      rawEvent('user/message', 1, { content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, role: 'user', id: 'm-1' }, { surfaceOp: 'append' }),
+    ])
+    manager.setLog('mac', 'session-live', log)
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      await mirror.openMirror('mac', 'session-live')
+      log.events.push(
+        rawEvent('plugin:other/ignored', 2, { skipped: true }, { ignorable: true }),
+        rawEvent('tool/result', 3, { turn: 1, step: 1, message: { role: 'tool', content: [] } }, { surfaceOp: 'append', sourceEventSeqs: [1] }),
+      )
+      manager.bump('mac', 'session-live')
+      // When the mirror polls the changed remote log
+      await mirror.syncNow()
+      const live = host.live.get('session-live')!
+      // Then only the tool result is appended with its source seq remapped
+      const appended = live.log.slice(3)
+      expect(appended.map(event => event.type)).toEqual(['tool/result'])
+      expect(appended[0]?.seq).toBe(3)
+      expect(appended[0]?.sourceEventSeqs).toEqual([1])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator sending a prompt through the native mirror forwards requestId and model options and injects the rpcId into a fallback log', async () => {
+    // Given a mirrored session with recorded model and permission options
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'session-chat', makeLog({ id: 'session-chat', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0, agentPreset: 'liangshen' }, [
+      rawEvent('model/selection', 0, { provider: 'deepseek', model: 'deepseek-flash' }),
+      rawEvent('permission/preset', 1, { preset: 'workspace-write' }),
+      rawEvent('turn/start', 2, { turn: 1 }),
+      rawEvent('user/message', 3, { content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, role: 'user', id: 'm-1' }, { surfaceOp: 'append' }),
+    ]))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      await mirror.openMirror('mac', 'session-chat')
+      manager.promptEvent = { alias: 'mac', sessionId: 'session-chat', prompt: 'next step', requestId: 'req-local-1' }
+      // When the operator sends a native mirror prompt
+      const result = await mirror.promptMirror('session-chat', {
+        requestId: 'req-local-1',
+        mode: 'queue',
+        content: [{ type: 'text', text: 'next step' }],
+      })
+      expect(result).toEqual({ accepted: true })
+      expect(manager.turnCalls.at(-1)).toMatchObject({
+        requestId: 'req-local-1',
+        alias: 'mac',
+        cwd: '/Users/zcl/app',
+        sessionId: 'session-chat',
+        prompt: 'next step',
+        mode: 'queue',
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        permissionMode: 'workspace-write',
+        agentPreset: 'liangshen',
+      })
+      // Then the remote turn receives the requestId and the fallback user message gets the matching rpcId
+      await mirror.syncNow()
+      const live = host.live.get('session-chat')!
+      const promptEvent = live.log.find(event => event.type === 'user/message' && event.seq > 3)
+      expect(promptEvent?.data).toMatchObject({ source: { kind: 'user', rpcId: 'req-local-1' }, content: [{ type: 'text', text: 'next step' }] })
+      const cancelled = await mirror.cancelMirror('session-chat')
+      expect(cancelled).toEqual({ accepted: true })
+      expect(manager.cancelledRuns).toEqual(['run-1'])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator sending an image or failed mirror prompt sees a clear rejection', async () => {
+    // Given a mirrored session whose Host will refuse the prompt
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'session-reject', makeLog({ id: 'session-reject', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+    ]))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      await mirror.openMirror('mac', 'session-reject')
+      // When the operator sends an image prompt or the Host fails
+      // Then the mirror rejects with a clear message
+      await expect(mirror.promptMirror('session-reject', { requestId: 'req-1', content: [{ type: 'image', attachmentId: 'sha256:x' }] })).rejects.toThrow(/text content/)
+      manager.failPrompt = 'remote DSH host is not running'
+      await expect(mirror.promptMirror('session-reject', { requestId: 'req-2', content: [{ type: 'text', text: 'hi' }] })).rejects.toThrow('remote DSH host is not running')
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator reopening a mirrored session after restart reattaches the persisted local log and continues syncing', async () => {
+    // Given a mirrored session whose local log was persisted before a Host restart
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    const log = makeLog({ id: 'session-restart', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+      rawEvent('user/message', 1, { content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, role: 'user', id: 'm-1' }, { surfaceOp: 'append' }),
+    ])
+    manager.setLog('mac', 'session-restart', log)
+    const first = makeMirror(manager, host, registryPath)
+    await first.openMirror('mac', 'session-restart')
+    first.dispose()
+    const second = makeMirror(manager, host, registryPath)
+    try {
+      // When the operator reopens the session and the remote log grows
+      await second.openMirror('mac', 'session-restart')
+      log.events.push(rawEvent('tool/result', 2, { turn: 1, step: 1, message: { role: 'tool', content: [] } }, { surfaceOp: 'append', sourceEventSeqs: [1] }))
+      manager.bump('mac', 'session-restart')
+      // Then the reattached session continues from its previous cut
+      await second.syncNow()
+      const live = host.live.get('session-restart')!
+      const appended = live.log.at(-1)
+      expect(appended?.type).toBe('tool/result')
+      expect(appended?.sourceEventSeqs).toEqual([1])
+    } finally {
+      second.dispose()
+      for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('operator starting a new mirrored remote session creates a local shell and sends the first prompt with freshSession', async () => {
+    // Given a mirror with no remote log yet
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      // When the operator creates a new mirrored remote session and sends its first prompt
+      const created = await mirror.createMirror({
+        alias: 'mac',
+        cwd: '/Users/zcl/app',
+        agentPreset: 'liangshen',
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        permissionMode: 'workspace-write',
+      })
+      expect(created.sessionId).toMatch(/^session-/)
+      const live = host.live.get(created.sessionId)!
+      expect(live.log.map(event => event.type)).toEqual(['session/end-seed'])
+      manager.setLog('mac', created.sessionId, makeLog({ id: created.sessionId, createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0, agentPreset: 'liangshen' }, []))
+      manager.promptEvent = { alias: 'mac', sessionId: created.sessionId, prompt: 'hello', requestId: 'req-first' }
+      await mirror.promptMirror(created.sessionId, { requestId: 'req-first', mode: 'queue', content: [{ type: 'text', text: 'hello' }] })
+      expect(manager.turnCalls.at(-1)).toMatchObject({
+        requestId: 'req-first',
+        alias: 'mac',
+        cwd: '/Users/zcl/app',
+        sessionId: created.sessionId,
+        prompt: 'hello',
+        freshSession: true,
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        permissionMode: 'workspace-write',
+        agentPreset: 'liangshen',
+      })
+      // Then the first prompt is sent with freshSession and the durable message carries the local rpcId
+      await mirror.syncNow()
+      const promptEvent = live.log.find(event => event.type === 'user/message')
+      expect(promptEvent?.seq).toBe(1)
+      expect(promptEvent?.data).toMatchObject({ source: { kind: 'user', rpcId: 'req-first' } })
+      manager.promptEvent = { alias: 'mac', sessionId: created.sessionId, prompt: 'again', requestId: 'req-second' }
+      await mirror.promptMirror(created.sessionId, { requestId: 'req-second', mode: 'queue', content: [{ type: 'text', text: 'again' }] })
+      expect(manager.turnCalls.at(-1)?.freshSession).toBeUndefined()
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator prompting or stopping a mirrored subagent uses the remote host subagent service', async () => {
+    // Given a parent session with a continuable child mirror
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'session-parent-2', makeLog({ id: 'session-parent-2', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('subagent/catalog', 0, { version: 3, childId: 'child-2', childCreatedAt: 1, mode: 'continuable', label: 'worker', name: 'worker' }),
+    ]))
+    manager.setLog('mac', 'child-2', makeLog({ id: 'child-2', createdAt: 2, cwd: '/Users/zcl/app', parentSession: 'session-parent-2', isSeeded: false, origin: 'subagent', delegationDepth: 1 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+    ]))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      await mirror.openMirror('mac', 'session-parent-2')
+      // When the operator prompts and then stops the mirrored child
+      await mirror.promptMirror('child-2', { requestId: 'req-child', mode: 'steer', content: [{ type: 'text', text: 'keep going' }] })
+      expect(manager.subagentPromptCalls.at(-1)).toMatchObject({
+        alias: 'mac',
+        requestId: 'req-child',
+        childSessionId: 'child-2',
+        delivery: 'steer',
+        prompt: 'keep going',
+      })
+      // Then both operations target the remote host subagent service
+      await mirror.cancelMirror('child-2')
+      expect(manager.subagentInterruptCalls).toEqual(['child-2'])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+})

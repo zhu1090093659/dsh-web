@@ -27,3 +27,5 @@ Pointing native right-sidebar tabs at a local mirror path would operate on the w
 Remote hosts must ship the updated plugin and restart their DSH host for the new file/git/side routes and richer projection to be active; older hosts still render, with the client grouping turn-less items at user boundaries and showing route errors for absent capabilities. All new routes share the existing connection/loopback fence. File writes are limited to the session working directory.
 
 Unit suites cover parser projection, route scripts against a local temp repo, host-bridge side fork, UI dedupe and header/right-sidebar flows; live GUI inspection confirmed the remote header, session panel, right-sidebar guide, files tree, and composer stats.
+
+Opening an existing remote session or starting a new one now prefers the native local mirror path in [Remote session native mirror](../architecture/2026-12-19-remote-session-native-mirror.md); the bespoke view described here remains the fallback and the side-chat surface.

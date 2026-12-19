@@ -39,10 +39,11 @@ const AUTO_REFRESH_MS = 60_000
 export type DeviceFilter = 'all' | 'local' | string
 
 export interface RemoteProjectsApi {
-  listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig }>
+  listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[] }>
   syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean }): Promise<{
     devices: RemoteDeviceSnapshot[]
     device?: RemoteDeviceSnapshot
+    mirrors?: string[]
   }>
   patchRemoteDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<{
     device: RemoteDeviceConfig
@@ -87,6 +88,28 @@ export interface RemoteProjectsApi {
   writeRemoteProjectFile?(params: { alias: string; cwd: string; path: string; content: string }): Promise<{ path: string; size: number }>
   readRemoteProjectGit?(params: { alias: string; cwd: string; path?: string }): Promise<RemoteProjectGitState>
   forkRemoteSideSession?(params: { alias: string; sessionId: string }): Promise<string>
+  mirrorRemoteSession?(params: { alias: string; sessionId: string }): Promise<{
+    sessionId: string
+    mirrorSessionIds: string[]
+    title?: string
+  }>
+  createMirrorSession?(params: {
+    alias: string
+    cwd: string
+    agentPreset?: string
+    provider?: string
+    model?: string
+    reasoningEffort?: string
+    permissionMode?: string
+  }): Promise<{ sessionId: string; mirrorSessionIds: string[] }>
+  promptMirrorSession?(params: {
+    localSessionId: string
+    requestId: string
+    mode?: 'queue' | 'steer'
+    content?: unknown
+    prompt?: string
+  }): Promise<{ accepted: true }>
+  cancelMirrorSession?(params: { localSessionId: string }): Promise<{ accepted: true }>
   ls?(alias: string, path: string): Promise<RemoteDirectoryEntry[]>
   openRemoteProjectsStream(): RemoteProjectsStreamConnection
 }
@@ -205,6 +228,7 @@ export interface RemoteProjectsSnapshot {
   deviceError: string | null
   panelActive: boolean
   activeSession: ActiveRemoteSession | null
+  mirrorSessionIds: ReadonlySet<string>
   addProjectDialogOpen: boolean
   addProjectDefaultAlias: string | null
 }
@@ -212,6 +236,7 @@ export interface RemoteProjectsSnapshot {
 export interface RemoteProjectsNavigation {
   selectPanel(panelId: string | null): void
   openSshPanel(tab?: 'hosts' | 'projects' | 'terminal', alias?: string): void
+  openNativeSession?(sessionId: string): void
 }
 
 function readStoredDeviceFilter(): DeviceFilter {
@@ -300,6 +325,7 @@ export class RemoteProjectsController {
   private loadingDevices = false
   private syncingAliases = new Set<string>()
   private deviceError: string | null = null
+  private mirrorSessionIds = new Set<string>()
   private expandedProjects = new Set<string>()
   private panelActive = false
   private pausedByVisibility = false
@@ -379,6 +405,7 @@ export class RemoteProjectsController {
       deviceError: this.deviceError,
       panelActive: this.panelActive,
       activeSession: this.activeSession,
+      mirrorSessionIds: new Set(this.mirrorSessionIds),
       addProjectDialogOpen: this.addProjectDialogOpen,
       addProjectDefaultAlias: this.addProjectDefaultAlias,
     }
@@ -453,6 +480,7 @@ export class RemoteProjectsController {
       const res = await this.api.listRemoteProjects()
       if (this.disposed) return
       this.applyDevices(res.devices, res.config)
+      this.applyMirrorIds(res.mirrors)
       this.loadingDevices = false
       this.commit()
 
@@ -488,6 +516,7 @@ export class RemoteProjectsController {
       const res = await this.api.syncRemoteProjects(options)
       if (this.disposed) return
       this.applyDevices(res.devices)
+      this.applyMirrorIds(res.mirrors)
     } catch (error) {
       if (this.disposed) return
       this.deviceError = error instanceof Error ? error.message : String(error)
@@ -573,22 +602,66 @@ export class RemoteProjectsController {
     const device = this.devices.find(d => d.alias === target.alias)
     const model = this.heroModel ?? device?.defaultModel ?? null
     const agentPreset = this.heroAgentPreset ?? (device?.agentPresets ?? []).find(preset => preset.isDefault === true)?.id ?? null
-    this.startNewRemoteSession(
-      { alias: target.alias, projectPath: target.path, projectTitle: target.title },
-      {
-        ...(model !== null ? {
-          provider: model.provider,
-          model: model.model,
-          ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
-          modelOverride: model,
-        } : {}),
-        permissionMode: this.heroPermissionMode,
-        ...(agentPreset !== null ? { agentPreset } : {}),
-      },
-    )
+    const targetProject = { alias: target.alias, projectPath: target.path, projectTitle: target.title }
+    const options = {
+      ...(model !== null ? {
+        provider: model.provider,
+        model: model.model,
+        ...(model.reasoningEffort !== undefined ? { reasoningEffort: model.reasoningEffort } : {}),
+        modelOverride: model,
+      } : {}),
+      permissionMode: this.heroPermissionMode,
+      ...(agentPreset !== null ? { agentPreset } : {}),
+    }
+    if (images.length === 0 && this.canCreateMirroredRemoteSession() && typeof this.api.promptMirrorSession === 'function') {
+      void this.sendMirroredHeroPrompt(prompt, targetProject, options)
+      return
+    }
+    this.startLegacyNewRemoteSession(targetProject, options)
     if (images.length > 0) this.appendDraftImages(images)
     this.setDraftPrompt(prompt)
     this.sendPrompt()
+  }
+
+  private async sendMirroredHeroPrompt(
+    prompt: string,
+    target: { alias: string; projectPath: string; projectTitle: string },
+    options: {
+      provider?: string
+      model?: string
+      reasoningEffort?: string
+      modelOverride?: RemoteModelSelection
+      permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      agentPreset?: string
+    },
+  ): Promise<void> {
+    const sessionId = await this.createMirroredRemoteSession(target, options)
+    if (sessionId === null) {
+      this.startLegacyNewRemoteSession(target, options)
+      this.setDraftPrompt(prompt)
+      this.sendPrompt()
+      return
+    }
+    let requestId = ''
+    try { requestId = globalThis.crypto?.randomUUID?.() ?? '' } catch { requestId = '' }
+    if (requestId === '') requestId = `mirror-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    try {
+      if (typeof this.api.promptMirrorSession !== 'function') throw new Error('mirror prompt is unavailable')
+      await this.api.promptMirrorSession({
+        localSessionId: sessionId,
+        requestId,
+        mode: 'queue',
+        content: [{ type: 'text', text: prompt }],
+      })
+    } catch (error) {
+      this.startLegacyNewRemoteSession(target, options)
+      this.setDraftPrompt(prompt)
+      const active = this.activeSession
+      if (active !== null) {
+        this.activeSession = { ...active, error: error instanceof Error ? error.message : String(error) }
+        this.commit()
+      }
+    }
   }
 
   async toggleDeviceEnabled(alias: string, enabled: boolean): Promise<void> {
@@ -672,6 +745,119 @@ export class RemoteProjectsController {
     this.commit()
   }
 
+  private applyMirrorIds(ids: unknown): void {
+    if (!Array.isArray(ids)) return
+    const next = new Set(this.mirrorSessionIds)
+    for (const id of ids) {
+      if (typeof id === 'string' && id !== '') next.add(id)
+    }
+    if (next.size === this.mirrorSessionIds.size) return
+    this.mirrorSessionIds = next
+  }
+
+  isMirrorSessionId(sessionId: string): boolean {
+    return this.mirrorSessionIds.has(sessionId)
+  }
+
+  hasMirrorSessions(): boolean {
+    return this.mirrorSessionIds.size > 0
+  }
+
+  canMirrorRemoteSession(): boolean {
+    return typeof this.api.mirrorRemoteSession === 'function' && typeof this.nav.openNativeSession === 'function'
+  }
+
+  canCreateMirroredRemoteSession(): boolean {
+    return typeof this.api.createMirrorSession === 'function' && typeof this.nav.openNativeSession === 'function'
+  }
+
+  /** Create an empty local mirror shell for a new remote session and open it in the native conversation. */
+  async createMirroredRemoteSession(
+    target: { alias: string; projectPath: string; projectTitle: string },
+    options: {
+      provider?: string
+      model?: string
+      reasoningEffort?: string
+      permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      agentPreset?: string
+    } = {},
+  ): Promise<string | null> {
+    const create = this.api.createMirrorSession
+    const openNative = this.nav.openNativeSession
+    if (typeof create !== 'function' || typeof openNative !== 'function') return null
+    let opened: { sessionId: string; mirrorSessionIds: string[] }
+    try {
+      opened = await create.call(this.api, {
+        alias: target.alias,
+        cwd: target.projectPath,
+        ...(options.agentPreset !== undefined && options.agentPreset !== '' ? { agentPreset: options.agentPreset } : {}),
+        ...(options.provider !== undefined ? { provider: options.provider } : {}),
+        ...(options.model !== undefined ? { model: options.model } : {}),
+        ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),
+        ...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
+      })
+    } catch {
+      return null
+    }
+    for (const id of opened.mirrorSessionIds) {
+      if (typeof id === 'string' && id !== '') this.mirrorSessionIds.add(id)
+    }
+    this.mirrorSessionIds.add(opened.sessionId)
+    const prev = this.activeSession
+    if (prev !== null) {
+      if (prev.sessionId !== null) this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
+      this.activeSession = null
+      this.panelActive = false
+    }
+    this.commit()
+    try {
+      openNative.call(this.nav, opened.sessionId)
+    } catch {
+      return null
+    }
+    return opened.sessionId
+  }
+
+  /**
+   * Open a remote session through the official native conversation by mirroring
+   * its log (and subagent logs) into local live Sessions. Returns false when the
+   * Host mirror surface is unavailable so callers can fall back.
+   */
+  async openRemoteSessionMirrored(target: {
+    alias: string
+    projectPath: string
+    projectTitle: string
+    sessionId: string
+    sessionTitle?: string
+  }): Promise<boolean> {
+    const mirror = this.api.mirrorRemoteSession
+    const openNative = this.nav.openNativeSession
+    if (typeof mirror !== 'function' || typeof openNative !== 'function') return false
+    let opened: { sessionId: string; mirrorSessionIds: string[]; title?: string }
+    try {
+      opened = await mirror.call(this.api, { alias: target.alias, sessionId: target.sessionId })
+    } catch {
+      return false
+    }
+    for (const id of opened.mirrorSessionIds) {
+      if (typeof id === 'string' && id !== '') this.mirrorSessionIds.add(id)
+    }
+    this.mirrorSessionIds.add(opened.sessionId)
+    const prev = this.activeSession
+    if (prev !== null) {
+      if (prev.sessionId !== null) this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
+      this.activeSession = null
+      this.panelActive = false
+    }
+    this.commit()
+    try {
+      openNative.call(this.nav, opened.sessionId)
+    } catch {
+      return false
+    }
+    return true
+  }
+
   openRemoteSession(target: {
     alias: string
     projectPath: string
@@ -734,6 +920,26 @@ export class RemoteProjectsController {
   }
 
   startNewRemoteSession(
+    target: { alias: string; projectPath: string; projectTitle: string },
+    options: {
+      provider?: string
+      model?: string
+      reasoningEffort?: string
+      modelOverride?: RemoteModelSelection
+      permissionMode?: 'workspace-write' | 'danger-full-access' | 'read-only'
+      agentPreset?: string
+    } = {},
+  ): void {
+    if (this.canCreateMirroredRemoteSession()) {
+      void this.createMirroredRemoteSession(target, options).then((sessionId) => {
+        if (sessionId === null) this.startLegacyNewRemoteSession(target, options)
+      })
+      return
+    }
+    this.startLegacyNewRemoteSession(target, options)
+  }
+
+  private startLegacyNewRemoteSession(
     target: { alias: string; projectPath: string; projectTitle: string },
     options: {
       provider?: string

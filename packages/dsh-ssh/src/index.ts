@@ -188,8 +188,8 @@ function applyImpl(ctx: Context, config: ResolvedConfig | undefined, store: Host
   const connection = captureConnection(ctx, 'dsh-ssh: connection trust')
 
 
-  const { routes, upgrade, projectsUpgrade, closeProjectsStream, terminalSessions, remoteProjects } = makeRoutes({ store, engine, connection })
-  ctx.effect(() => () => { remoteProjects.dispose() }, 'dsh-ssh: remote projects')
+  const { routes, upgrade, projectsUpgrade, closeProjectsStream, terminalSessions, remoteProjects, mirror } = makeRoutes({ store, engine, connection, ctx })
+  ctx.effect(() => () => { mirror?.dispose(); remoteProjects.dispose() }, 'dsh-ssh: remote projects')
   let disposeRoutes: (() => void) | undefined
 
 

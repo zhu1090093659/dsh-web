@@ -24,6 +24,7 @@ import { en, zh, type SshKey } from './locales.ts'
 import { registerSshPanel } from './native-panel.tsx'
 import { registerSshSessionActivity } from './session-activity.tsx'
 import { RemoteProjectsController, SSH_REMOTE_SESSION_PANEL_ID } from './remote-projects/controller.ts'
+import { installMirrorPromptInterception } from './remote-projects/mirror-prompt.ts'
 import { registerRemoteProjectsSurfaces } from './remote-projects/register.tsx'
 import type { LocalDeviceNamePreference } from './remote-projects/sidebar-session-meta.ts'
 import {
@@ -118,6 +119,13 @@ export function apply(ctx: ClientContext): void {
       controller.setActiveTab(tab)
       controller.open()
     },
+    openNativeSession: (sessionId) => {
+      const workspace = (ctx as unknown as { get?(name: string): unknown }).get?.('uiWorkspace') as {
+        openSession?(id: string): void
+      } | undefined
+      if (typeof workspace?.openSession !== 'function') throw new Error('uiWorkspace is unavailable')
+      workspace.openSession(sessionId)
+    },
   })
   ctx.effect(() => () => { remoteProjects.dispose() }, 'dsh-ssh: remote projects controller')
   // Re-apply a live font change to open terminals without reconnecting.
@@ -149,6 +157,7 @@ export function apply(ctx: ClientContext): void {
     disposers.push(registerSshPanel(ctx, controller, api, terminalFont, remoteProjects))
     disposers.push(registerSshSessionActivity(ctx, controller))
     disposers.push(registerRemoteProjectsSurfaces(ctx, remoteProjects, api, { showLocalDeviceName, sessionRowMeta }))
+    disposers.push(installMirrorPromptInterception(ctx, remoteProjects, api))
     // Reconcile shell panel selection so the controller follows another panel row.
     const layoutFace = (ctx as unknown as { get?(name: string): unknown }).get?.('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined
     if (layoutFace?.panelInfo !== undefined) {

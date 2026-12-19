@@ -15,7 +15,7 @@
   <em>极简 Persona 系统提示词 · run_code 程序化工具传输 · 按需工具族温和分页 · 关键事实登记簿</em>
 </p>
 
-梁神模式是 DeepSeek Harness（DSH）的智能体预设。启用插件后，在新会话选择预设，或使用模型选择器旁的拨杆。预设提供精简工作纪律、按需工具目录和长任务事实登记簿。插件使用官方 SDK，模型、思考强度与权限仍由宿主管理。
+梁神模式是 DeepSeek Harness（DSH）的智能体预设。启用插件后，在新会话选择预设，或使用模型选择器旁的拨杆。预设提供精简工作纪律、按需工具目录和长任务事实登记簿，并在切换到该会话模式时开启宿主官方的智能体团队协作。插件使用官方 SDK，模型、思考强度与权限仍由宿主管理。
 
 ## 原理
 
@@ -25,7 +25,7 @@
 
 ## 工作机制
 
-1. `minimal-prompt` 保留角色、工作纪律和 `Your working directory is <cwd>.`。遇到不确定的信息时，模型应做有针对性的检查，保留有用结果，验证用户要求并说明遗留问题。重试有副作用的操作前先检查当前状态。过滤器默认保留计划策略，在 PTC 下保留 SDK 指令，并保留按需加载的 MCP 服务摘要 `mcp:<server>:tools`。
+1. `minimal-prompt` 保留角色、工作纪律和 `Your working directory is <cwd>.`。遇到不确定的信息时，模型应做有针对性的检查，保留有用结果，验证用户要求并说明遗留问题。重试有副作用的操作前先检查当前状态。过滤器默认保留计划策略，在 PTC 下保留 SDK 指令，保留官方团队协作的 `team:policy` 段，并保留按需加载的 MCP 服务摘要 `mcp:<server>:tools`。
 2. AGENTS.md 类工作区指令经 `instructionSource` 送达模型：默认（`host`）下 preset 不追加任何自有段，也不改动宿主自己的送达，工作区指令以宿主的 user 角色消息抵达——一条持久基线，加上触碰目录后的增量、替换与移除；`system-prompt` 下它们直接进入系统提示词本身：组装时 `minimal-prompt` 读取 harness 的基线链（`$DSH_HOME/AGENTS.md`，再从项目根到会话 cwd 沿途的 `AGENTS.md` / `CLAUDE.md` 及其 `.local` 覆盖层），把内容作为一段 `workspace-instructions` 追加在稳定前缀之后，受字节预算约束——放不下时先省略最宽的文件、最后才截断最具体的文件；读取在每次组装时都发生，文件改动无需持久消息即可在下次请求生效，harness 自己的 agent-instructions 注入则被丢弃以免与提示词重复。工作区子目录动态规则后续将支持注册文件工具（含 `str_replace_editor`）及 `run_code` 内子调用触达的目录；不解析任意 bash/program 代码，不保证 shell 自行文件访问的自动发现；
 3. `presentation` 决定工具调用方式。`ptc` 下目录建议用 `Promise.all` 合并独立读取，需保留部分成功结果时用 `Promise.allSettled`，通过 `inspect(...)` 展示选定结果。程序语法以宿主提供的 SDK 为准。`native` 下模型直接调用工具。以分页的 `browser` 为例，在程序里使用 `await tools.tool_activate({ namespace: "browser" })`，原生模式下直接调用 `tool_activate({ namespace: "browser" })`。激活成功后从下一次请求起可用。
 4. `tool-catalog` 把工具清单作为持久 user 消息追加在用户消息之后，保留完整输入输出关键参数语义（`descriptionMaxLength: 200` 仅限制一行摘要长度）。插件为该预设挂载的每个宿主内置工具配有一行手写短描述：被策展的工具直接使用整行策展文，长度截断不会切掉说明工具用途的那句话，`descriptionMaxLength` 只作为未被策展工具的兜底。目录只宣告该次请求实际开放的工具——原生清单，或 `ptc` 下经 SDK 可达的投影——并在分页开启时为被扣留的命名空间附上一行摘要；`ptc` 下这些摘要代表真正不可达的命名空间——既不在该请求的 `tools:sdk` 段中，也不能在 `run_code` 程序内调用——直到 `tool_activate`；只在工具面变化、或已发布副本离开可见面（压缩、恢复）时重发；
@@ -53,6 +53,15 @@
 - 被拒绝的切换会在拨杆下方显示宿主给出的原因，且不播放特效；`prefers-reduced-motion` 下保留状态变化、去掉动画。
 
 拨杆通过浏览器会话已经完成鉴权的 agent-preset Remote 命名空间驱动会话预设，不额外申请权限。它只在会话为空时改动预设，而那正是它渲染所在的新建会话页。
+
+## 智能体团队协作
+
+切换到梁神模式时，插件经宿主的官方 `agentTeams` 服务为根会话开启智能体团队协作：
+
+- 新建或恢复的梁神会话在没有已记录的团队选择时写入 `team/mode` 开启，从其他预设切到梁神模式也会开启，模型菜单里的「智能体团队协作」随之显示为开启；
+- `minimal-prompt` 放行官方 `team:policy` 提示词段，让协作指引抵达模型；`team_task_*` 团队任务工具仍在按需分页的 `team` 命名空间里，经 `tool_activate({ namespace: "team" })` 激活后可用；
+- 空白会话切走梁神模式时，只有当最新的 `team/mode` 记录仍是本插件写入的那一条才还原为关闭；用户其后改动过的选择，以及恢复会话里已记录的关闭，都保持原样；
+- 部署未提供官方 `agentTeams` 服务时跳过自动开关，其余功能不受影响。
 
 ## Preset 配置
 
@@ -93,6 +102,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 导出 session JSONL，检查 `request/header`：
 
 - `instructionSource: host` 下检查 `system` 中的角色、工作纪律、目录行、启用时的调度规则、计划模式下的策略和 PTC 请求中的 SDK。工作区指令由宿主通过用户消息送达。`system-prompt` 下另检查 `workspace-instructions` 段。
+- 梁神会话在第一轮之前记录 `team/mode` 开启，系统提示词携带 `team:policy`；空白会话切到其他预设时，若团队模式由插件开启且用户未改动，会还原为关闭；
 - 每份 header 在整个会话中保持同一种呈现：默认 `presentation: 'ptc'` 下 wire 收拢为 `run_code`，任何回合边界都不会再展开 wire；
 - 放行的消息里应有一条来自 `liangshen-tool-catalog` 的 `plugin` 消息，位于用户消息之后，按参数签名恰好列出该次请求常驻开放的宿主内建工具；被分页扣留的 MCP 服务与插件工具族（`browser`、`task_board`、`team`、`squad`、`ui`、`ssh`）以一行摘要出现在 `<inactive_namespaces>` 下；
 - `ptc` 下未激活的命名空间既不出现在该请求的 `tools:sdk` 段中，也不能在 `run_code` 程序内调用——**从第一个请求起**成立，而不是晚一个请求；

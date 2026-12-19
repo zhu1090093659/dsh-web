@@ -1,7 +1,8 @@
 /**
- * Keep the persona, plan policy, and official PTC SDK sections. Workspace
- * instructions must not duplicate host baseline messages, and instruction
- * text travels as an assembly variable so `{{...}}` examples stay literal.
+ * Keep the persona, plan policy, official Agent Teams policy, and PTC SDK
+ * sections. Workspace instructions must not duplicate host baseline
+ * messages, and instruction text travels as an assembly variable so
+ * `{{...}}` examples stay literal.
  */
 
 import { readFile, stat } from 'node:fs/promises'
@@ -18,6 +19,9 @@ export const inject = ['systemPrompt']
 export const PERSONA_SECTION_NAMES = ['deployment:persona-prefix', 'deployment:persona', 'persona']
 
 export const PLAN_POLICY_SECTION_NAME = 'plan:policy'
+
+/** Keep the official Agent Teams guidance while the host's Team mode is on. */
+export const TEAM_POLICY_SECTION_NAME = 'team:policy'
 
 /** Keep the official PTC SDK sections so programs receive complete tool contracts. */
 export const PTC_SECTION_NAMES = ['tools:ptc-only', 'tools:sdk']
@@ -674,6 +678,7 @@ export function apply(ctx, config) {
       ...PERSONA_SECTION_NAMES,
       ...(keepPlanPolicy ? [PLAN_POLICY_SECTION_NAME] : []),
       ...(wireHasRunCode ? PTC_SECTION_NAMES : []),
+      TEAM_POLICY_SECTION_NAME,
       ...keepSections,
     ])
     const availableNames = new Set(assembled.sections.map(section => section?.name))

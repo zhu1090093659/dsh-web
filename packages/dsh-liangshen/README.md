@@ -15,7 +15,7 @@ English | [中文](README.zh.md)
   <em>Minimal Persona · run_code Program Transport · On-Demand Tool-Family Paging · Fact Register</em>
 </p>
 
-LiangShen Mode is an agent preset for DeepSeek Harness (DSH). Enable the plugin to select it in a new session or use the lever beside the model selector. The preset combines a compact working discipline, an on-demand tool catalog and a fact register for long tasks. It uses the official SDK and leaves the model, reasoning effort and permissions under host control.
+LiangShen Mode is an agent preset for DeepSeek Harness (DSH). Enable the plugin to select it in a new session or use the lever beside the model selector. The preset combines a compact working discipline, an on-demand tool catalog and a fact register for long tasks, and enables the host's official Agent Teams collaboration for that session when the mode is switched on. It uses the official SDK and leaves the model, reasoning effort and permissions under host control.
 
 ## Why
 
@@ -25,7 +25,7 @@ Choose one presentation for a session. With `ptc` (default), independent reads s
 
 ## How it works
 
-1. `minimal-prompt` keeps the persona, working discipline and `Your working directory is <cwd>.` When evidence is missing, the model is asked to run a focused check, preserve useful results, verify the requested outcome and report unresolved work. It checks current state before retrying side effects. The filter keeps the plan policy by default, the SDK instructions on the PTC surface and `mcp:<server>:tools` summaries for on-demand MCP servers.
+1. `minimal-prompt` keeps the persona, working discipline and `Your working directory is <cwd>.` When evidence is missing, the model is asked to run a focused check, preserve useful results, verify the requested outcome and report unresolved work. It checks current state before retrying side effects. The filter keeps the plan policy by default, the SDK instructions on the PTC surface, the official `team:policy` section while Agent Teams is on, and `mcp:<server>:tools` summaries for on-demand MCP servers.
 2. AGENTS.md-style workspace instructions reach the model through `instructionSource`: by default (`host`) the preset appends no section of its own and leaves the harness's own delivery of those instructions untouched, so they arrive as its user-role messages — one persistent baseline plus incremental additions, replacements, and removals as directories are touched; under `system-prompt` they join the system prompt itself: at assembly time `minimal-prompt` reads the harness's baseline chain (`$DSH_HOME/AGENTS.md`, then `AGENTS.md` / `CLAUDE.md` and their `.local` overlays from the project root down to the session cwd) and appends the content as one `workspace-instructions` section after the stable prefix, under a byte budget that omits broadest files first and truncates the most specific last; the read happens on every assembly, so file edits propagate without durable messages, and the harness's own agent-instructions injections are dropped instead of duplicating the prompt. Subdirectory dynamic rules will subsequently support registered file tools (including `str_replace_editor`) and `run_code` sub-calls reaching target directories; arbitrary bash or program code is not parsed, and automatic discovery of file accesses performed directly within shell commands is not guaranteed;
 3. `presentation` controls how the model calls tools. In `ptc`, the catalog recommends `Promise.all` for independent reads or `Promise.allSettled` to preserve partial results, and `inspect(...)` for selected output. The supplied SDK defines the program syntax. In `native`, the model calls tools directly. For a paged namespace such as `browser`, use `await tools.tool_activate({ namespace: "browser" })` in the program or `tool_activate({ namespace: "browser" })` directly in native mode. The tools are available on the next request after successful activation.
 4. `tool-catalog` appends the tool list as a durable user message after the user's message, preserving complete input and output key parameter semantics (`descriptionMaxLength: 200` caps only the one-line summaries). The plugin carries a hand-written one-line summary for each host builtin this preset mounts: a curated tool renders that line whole, so a length cut never slices off the sentence that says what the tool is for, and `descriptionMaxLength` remains the fallback for every tool the table does not name. It names exactly the tools the current request opens — the native roster, or the SDK-reachable projection under `ptc` — and, under tool paging, adds one-line summaries for the namespaces whose tools are held back. Under `ptc` the summaries name namespaces that are genuinely unreachable — neither listed in the request's `tools:sdk` section nor callable from inside a `run_code` program — until `tool_activate`; It republishes only when that surface changes or the published copy left the visible surface (a compaction, a resume);
@@ -53,6 +53,15 @@ The browser half adds a slot-machine lever to the composer tool row, immediately
 - a refused switch prints the host's reason under the lever and never plays the burst, and `prefers-reduced-motion` keeps the state change while dropping the animation.
 
 The lever drives the session's preset through the agent-preset Remote namespace the browser session is already authenticated for, so it needs no additional permissions. It acts on the preset only while the session is blank, which is exactly the new-session screen it renders on.
+
+## Agent Teams collaboration
+
+Switching a session to LiangShen mode enables the host's official Agent Teams collaboration for that root session through the official `agentTeams` service:
+
+- A new or resumed LiangShen session without a recorded Team choice records `team/mode` enabled, and switching a blank session from another preset to LiangShen enables it too, so the collaboration row in the model menu reports on;
+- `minimal-prompt` keeps the official `team:policy` prompt section so the collaboration guidance reaches the model; the `team_task_*` tools stay in the paged `team` namespace and become callable after `tool_activate({ namespace: "team" })`;
+- Switching a blank session away from LiangShen restores Team mode to off only while the newest `team/mode` record is the one this plugin wrote; a choice the user changed afterwards, and a recorded off choice on resume, stay untouched;
+- A deployment that serves no `agentTeams` service skips the automatic switch and keeps every other feature working.
 
 ## Preset configuration
 
@@ -93,6 +102,7 @@ Fully restart `dsh web`, open a NEW empty session, and pick "梁神模式" as th
 Export the session JSONL and inspect `request/header`:
 
 - With `instructionSource: host`, check the persona, working discipline and workspace line in `system`, the dispatcher when enabled, plan policy while planning, and the SDK on PTC requests. Workspace instructions arrive in a host user message. With `system-prompt`, check the extra `workspace-instructions` section.
+- a LiangShen session records `team/mode` enabled before its first turn and its system prompt carries `team:policy`; switching a blank session to another preset restores Team mode off when this plugin enabled it and the user did not change it;
 - every header keeps the same presentation for the whole session: under the default `presentation: 'ptc'` the wire collapses to `run_code`, and no turn boundary ever re-expands it;
 - the admitted messages hold one `plugin`-sourced message from `liangshen-tool-catalog` after the user message, naming the resident host builtins the request opens by argument signature while paged MCP servers and plugin families (`browser`, `task_board`, `team`, `squad`, `ui`, `ssh`) appear as one-line summaries under `<inactive_namespaces>`;
 - under `ptc` an unactivated namespace is absent from the request's `tools:sdk` section and cannot be called from inside a `run_code` program — from the FIRST request on, not one request later;

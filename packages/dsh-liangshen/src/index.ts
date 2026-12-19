@@ -16,6 +16,7 @@ import z from '@deepseek-ai/schemastery'
 import { applyPresetOverrides, omitUnavailablePresetRows, readPresetDefinition } from './composition.ts'
 import { LIANGSHEN_PRESET_ID } from './core/lever.ts'
 import { mountOnce } from './mount-once.ts'
+import { installTeamAutostart } from './team-mode.ts'
 
 export const name = 'liangshen'
 
@@ -230,6 +231,11 @@ function applyImpl(ctx: Context, config?: Config): void {
       await undeclare()
     }
   }, 'dsh-liangshen: preset declaration and announcement')
+
+  ctx.effect(() => installTeamAutostart(ctx, {
+    active: () => resolveConfig(config).enabled,
+    warn: message => { warn(message) },
+  }), 'dsh-liangshen: official team collaboration autostart')
 }
 
 declare module '@deepseek-ai/cordis' {

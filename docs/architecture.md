@@ -196,7 +196,7 @@ flowchart LR
 | dsh-session-id | 会话 ID 复制：侧栏底部面板与会话环境栏复制行（`conversation.session.panel.environment.row`，纯浏览器半区） |
 | dsh-usage | 用量统计：provider 余额、套餐配额与实时 token 流水 |
 | dsh-skill-explorer | 技能中心：按来源浏览、启停、创建技能 |
-| dsh-liangshen | 梁神 agent 预设、PTC/分页运行时与模式拨杆 |
+| dsh-liangshen | 梁神 agent 预设、PTC/分页运行时、模式拨杆与官方 Agent Teams 自动开启 |
 | dsh-win-bash | Windows 钉摘要私有 bash（win_bash 持久 shell 工具，仅 win32 x64） |
 | dsh-i18n | 俄语语言包与全家族 ru 词典 |
 | dsh-diagrams | mermaid 图示渲染：聊天区优先经官方 `conversation.chat.markdown.fence` 槽位渲染，文档预览等无该槽位的视图回落至作用域 DOM 观察 |

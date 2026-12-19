@@ -15,6 +15,7 @@ import {
   loadInstructionText,
   name,
   renderInstructionSection,
+  TEAM_POLICY_SECTION_NAME,
   WORKSPACE_INSTRUCTIONS_SECTION_NAME,
 } from '../presets/liangshen/minimal-prompt.mjs'
 import * as promptModule from '../presets/liangshen/minimal-prompt.mjs'
@@ -173,6 +174,26 @@ describe('liangshen-minimal-prompt', () => {
   test('drops the plan policy when keepPlanPolicy is false', async () => {
     const result = await assemble(register({ keepPlanPolicy: false }))
     expect(result.sections.map((section: any) => section.name)).toEqual(['deployment:persona-prefix'])
+  })
+
+  test('operator gets the official team policy section kept so Agent Teams guidance reaches the model', async () => {
+    // Given the official team policy section beside the persona
+    const team = { name: TEAM_POLICY_SECTION_NAME, text: 'Agent Teams is available in this session.' }
+    // When the prompt assembles with the dispatcher switch off
+    const result = await assemble(register({ dispatcher: false }), [...FULL_SECTIONS, team])
+    // Then the team policy survives the fail-closed section filter
+    const kept = result.sections.find((section: any) => section.name === TEAM_POLICY_SECTION_NAME)
+    expect(kept?.text).toBe(team.text)
+  })
+
+  test('operator gets an empty team policy section kept so a disabled Team mode withdraws its guidance', async () => {
+    // Given an assembly where the host withdrew Team mode by emptying the section text
+    const team = { name: TEAM_POLICY_SECTION_NAME, text: '' }
+    // When the prompt assembles
+    const result = await assemble(register({ dispatcher: false }), [...FULL_SECTIONS, team])
+    // Then the empty section remains in the presentation for withdrawal admission
+    const kept = result.sections.find((section: any) => section.name === TEAM_POLICY_SECTION_NAME)
+    expect(kept?.text).toBe('')
   })
 
   test('operator keeps explicitly configured third-party sections in addition to the defaults', async () => {

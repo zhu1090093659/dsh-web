@@ -20,6 +20,7 @@ import { SessionMetaCache } from '../src/client/remote-projects/session-meta.ts'
 import { SIDEBAR_FLAT_ORDER_ATTR } from '../src/client/remote-projects/sidebar-flat-order.ts'
 import { RemoteSidebarViewStore, SIDEBAR_VIEW_STORAGE_KEY } from '../src/client/remote-projects/workspace-view-state.ts'
 import { mountLocalSessionMeta } from '../src/client/remote-projects/sidebar-session-meta.ts'
+import type { SessionRowMetaMode, SessionRowMetaPreference } from '../src/client/remote-projects/session-row-meta.ts'
 
 const testStorageMap = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', {
@@ -37,6 +38,26 @@ Object.defineProperty(globalThis, 'localStorage', {
 const roots: Root[] = []
 const controllers: RemoteProjectsController[] = []
 const disposers: Array<() => void> = []
+
+function makeSessionRowMetaPreference(initial: unknown) {
+  let value = initial
+  const listeners = new Set<() => void>()
+  const preference: SessionRowMetaPreference = {
+    get: () => value as SessionRowMetaMode,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  return {
+    preference,
+    set(next: unknown): void {
+      value = next
+      for (const listener of [...listeners]) listener()
+    },
+    listenerCount: () => listeners.size,
+  }
+}
 
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
@@ -233,6 +254,106 @@ describe('local sidebar session metadata', () => {
     expect(preferenceListeners.size).toBe(0)
     expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
+  })
+
+  it('operator filtering local metadata through every mode sees rows update live, clear when empty, and keep native row styles', async () => {
+    // Given a local session row with both metadata kinds and privacy opt-in enabled
+    vi.useFakeTimers()
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    const row = document.createElement('div')
+    row.className = 'YDXeBa_sessionRow'
+    row.setAttribute('role', 'treeitem')
+    row.setAttribute('aria-selected', 'false')
+    row.setAttribute('data-row-key', 'session:s1')
+    const title = document.createElement('span')
+    title.className = 'Ak1RXq_text YDXeBa_title'
+    title.textContent = 'Native session'
+    row.appendChild(title)
+    scrollport.appendChild(row)
+    document.body.appendChild(scrollport)
+    const snapshot = { ids: ['s1'], byId: { s1: { cwd: '/repo', projectionValues: {} } } }
+    const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } }
+    let showDevice = true
+    const deviceListeners = new Set<() => void>()
+    const showLocalDeviceName = {
+      get: () => showDevice,
+      subscribe: (listener: () => void) => {
+        deviceListeners.add(listener)
+        return () => { deviceListeners.delete(listener) }
+      },
+    }
+    const rowMeta = makeSessionRowMetaPreference('both')
+    const sessionMeta = vi.fn(async () => ({ device: 'local1', branches: { '/repo': 'dev' } }))
+    const cache = new SessionMetaCache({ sessionMeta })
+    disposers.push(() => { cache.dispose() })
+    const unmount = mountLocalSessionMeta({ sessions }, cache, {
+      showLocalDeviceName,
+      sessionRowMeta: rowMeta.preference,
+    })
+    disposers.push(unmount)
+    const currentLine = () => row.querySelector('[data-dsh-ssh-session-meta-line]')
+
+    // When the cache resolves in both mode
+    await vi.advanceTimersByTimeAsync(60)
+    const line = currentLine()
+    expect(row.getAttribute('data-dsh-ssh-session-meta-row')).toBe('1')
+    expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
+    expect(line?.querySelector('[data-ssh-session-device]')?.textContent).toBe('local1')
+    expect(row.getAttribute('style')).toBeNull()
+    expect(rowMeta.listenerCount()).toBe(1)
+
+    // When the operator selects branch-only mode
+    rowMeta.set('branch')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(currentLine()).toBe(line)
+    expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
+    expect(line?.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(row.getAttribute('data-dsh-ssh-session-meta-row')).toBe('1')
+
+    // When the operator selects device-only mode
+    rowMeta.set('device')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(currentLine()).toBe(line)
+    expect(line?.querySelector('[data-ssh-session-branch]')).toBeNull()
+    expect(line?.querySelector('[data-ssh-session-device]')?.textContent).toBe('local1')
+
+    // When metadata is disabled entirely
+    rowMeta.set('none')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(currentLine()).toBeNull()
+    expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
+    expect(title.parentElement).toBe(row)
+    expect(row.getAttribute('style')).toBeNull()
+
+    // When device-only mode is paired with the local privacy gate turned off
+    showDevice = false
+    for (const listener of deviceListeners) listener()
+    rowMeta.set('device')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(currentLine()).toBeNull()
+    expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
+
+    // When the operator opts in to the local device name again
+    showDevice = true
+    for (const listener of deviceListeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(currentLine()?.querySelector('[data-ssh-session-branch]')).toBeNull()
+    expect(currentLine()?.querySelector('[data-ssh-session-device]')?.textContent).toBe('local1')
+    expect(row.getAttribute('style')).toBeNull()
+
+    // When an unknown runtime preference arrives
+    rowMeta.set('unexpected')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(currentLine()?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
+    expect(currentLine()?.querySelector('[data-ssh-session-device]')?.textContent).toBe('local1')
+
+    // Then unmounting releases both listeners and restores the row
+    unmount()
+    expect(rowMeta.listenerCount()).toBe(0)
+    expect(deviceListeners.size).toBe(0)
+    expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
+    expect(currentLine()).toBeNull()
   })
 
   it('operator scanning the local and remote session lists sees metadata styles that never reserve a second line', () => {
@@ -452,6 +573,7 @@ function withSessionMeta(api: RemoteProjectsApi) {
 async function mountRemoteSidebar(
   metaApi: RemoteProjectsApi & { sessionMeta: NonNullable<RemoteProjectsApi['sessionMeta']> },
   ctx?: unknown,
+  sessionRowMeta?: SessionRowMetaPreference,
 ): Promise<{ ctrl: RemoteProjectsController; unmount: () => void }> {
   const ctrl = new RemoteProjectsController(metaApi, { selectPanel: () => undefined, openSshPanel: () => undefined })
   controllers.push(ctrl)
@@ -459,7 +581,7 @@ async function mountRemoteSidebar(
   disposers.push(() => { cache.dispose() })
   let unmount!: () => void
   await act(async () => {
-    unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache, ctx)
+    unmount = mountSidebarRemoteProjects(ctrl, metaApi as never, cache, ctx, sessionRowMeta)
     await ctrl.ensureLoaded()
   })
   disposers.push(unmount)
@@ -626,6 +748,62 @@ describe('remote sidebar view modes', () => {
     expect(remoteRow('macbook:remote-new').style.order).toBe('')
     expect(localRows.get('local-recent')!.style.order).toBe('')
     expect(localRows.get('local-recent')!.style.marginTop).toBe('')
+  })
+
+  it('operator filtering remote row metadata through every mode sees the existing row update live without layout changes', async () => {
+    // Given a remote row with both metadata kinds in the unified sidebar
+    vi.useFakeTimers()
+    const session = makeSession('sess-meta', Date.now() - 60_000)
+    const { api } = makeApi([session])
+    const rowMeta = makeSessionRowMetaPreference('both')
+    const { tree } = buildOfficialSidebarDom()
+    await mountRemoteSidebar(withSessionMeta(api), undefined, rowMeta.preference)
+    await vi.advanceTimersByTimeAsync(80)
+    const selector = '[data-ssh-remote-session="macbook:sess-meta"]'
+    const row = tree.querySelector<HTMLElement>(selector)!
+    const originalClass = row.className
+    const originalChildCount = row.childElementCount
+    expect(row.getAttribute('style')).toBeNull()
+    expect(rowMeta.listenerCount()).toBe(1)
+    const metaLine = row.querySelector('[data-dsh-ssh-session-meta-line]')
+    expect(metaLine?.previousElementSibling?.textContent).toContain('Session sess-meta')
+    expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
+    expect(row.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+
+    // When the operator selects branch-only mode
+    await act(async () => { rowMeta.set('branch') })
+    expect(tree.querySelector(selector)).toBe(row)
+    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
+    expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
+    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+
+    // When the operator selects device-only mode
+    await act(async () => { rowMeta.set('device') })
+    expect(tree.querySelector(selector)).toBe(row)
+    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
+    expect(row.querySelector('[data-ssh-session-branch]')).toBeNull()
+    expect(row.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+
+    // When metadata is disabled entirely
+    await act(async () => { rowMeta.set('none') })
+    expect(tree.querySelector(selector)).toBe(row)
+    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
+    expect(row.querySelector('[data-ssh-session-branch]')).toBeNull()
+    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(row.textContent).toContain('Session sess-meta')
+    expect(row.childElementCount).toBe(originalChildCount - 1)
+
+    // When an unknown runtime preference arrives
+    await act(async () => { rowMeta.set('unexpected') })
+    const restored = row.querySelector('[data-dsh-ssh-session-meta-line]')
+    expect(tree.querySelector(selector)).toBe(row)
+    expect(restored?.previousElementSibling?.textContent).toContain('Session sess-meta')
+    expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
+    expect(row.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+    expect(row.childElementCount).toBe(originalChildCount)
+    expect(row.className).toBe(originalClass)
+    expect(row.getAttribute('style')).toBeNull()
+    expect(rowMeta.listenerCount()).toBe(1)
   })
 })
 

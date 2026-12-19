@@ -44,6 +44,8 @@ declare module '@deepseek-ai/cordis' {
 }
 
 
+export type SessionRowMetaMode = 'both' | 'branch' | 'device' | 'none'
+
 export interface Config {
   /** Announce the SSH tools and Host store to agents; off by default to keep prompts clean. */
   announceToAgent?: boolean
@@ -55,6 +57,8 @@ export interface Config {
   connectTimeoutMs?: number
   /** Show the local computer name in local session rows; Git branches stay visible independently. */
   showLocalDeviceName?: boolean
+  /** Metadata kinds allowed on local and remote session rows; the local device label also requires showLocalDeviceName. */
+  sessionRowMeta?: SessionRowMetaMode
 }
 
 /** Stable reference a volatile config field updates in place. */
@@ -73,6 +77,7 @@ export interface ResolvedConfig {
   terminalFontFamily?: ConfigField<string>
   connectTimeoutMs?: ConfigField<number>
   showLocalDeviceName?: ConfigField<boolean>
+  sessionRowMeta?: ConfigField<SessionRowMetaMode>
 }
 
 /**
@@ -87,6 +92,8 @@ export const Config = z.object({
     .description('TCP connect, SSH key exchange and user authentication timeout in milliseconds; raise it for hosts whose authentication is slow.'),
   showLocalDeviceName: z.boolean().default(false).volatile()
     .description('Show the local computer name in local session rows. Local Git branches remain visible independently.'),
+  sessionRowMeta: z.union(['both', 'branch', 'device', 'none'] as const).default('both').volatile()
+    .description('Session-row metadata kinds to show on local and remote rows. The local device label also requires showLocalDeviceName.'),
 })
 
 /** Schema defaults for hand-built contexts; the loader applies them normally. */

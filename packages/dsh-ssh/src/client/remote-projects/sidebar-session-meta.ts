@@ -5,6 +5,11 @@
  */
 
 import type { SessionMetaCache } from './session-meta.ts'
+import {
+  readSessionRowMetaMode,
+  selectSessionRowMeta,
+  type SessionRowMetaPreference,
+} from './session-row-meta.ts'
 import css from './remote-projects.module.css'
 
 export interface LocalDeviceNamePreference {
@@ -14,6 +19,7 @@ export interface LocalDeviceNamePreference {
 
 export interface LocalSessionMetaOptions {
   showLocalDeviceName?: LocalDeviceNamePreference
+  sessionRowMeta?: SessionRowMetaPreference
 }
 
 interface SessionSummaryLike {
@@ -167,6 +173,7 @@ export function mountLocalSessionMeta(
     }
     if (cwds.size > 0) cache.request(undefined, [...cwds])
     const showLocalDeviceName = options.showLocalDeviceName?.get() === true
+    const sessionRowMetaMode = readSessionRowMetaMode(options.sessionRowMeta)
 
     for (const element of Array.from(document.querySelectorAll(ROW_SELECTOR))) {
       if (!isSessionRow(element)) continue
@@ -180,8 +187,11 @@ export function mountLocalSessionMeta(
         continue
       }
       const entry = cache.get(undefined, cwd)
-      const branch = forgeBranch(summary.projectionValues) ?? entry?.branch ?? null
-      updateRow(element, branch, showLocalDeviceName ? entry?.device : undefined)
+      const visibleMeta = selectSessionRowMeta(sessionRowMetaMode, {
+        branch: forgeBranch(summary.projectionValues) ?? entry?.branch ?? null,
+        device: showLocalDeviceName ? entry?.device : undefined,
+      })
+      updateRow(element, visibleMeta.branch, visibleMeta.device)
     }
   }
 
@@ -196,6 +206,7 @@ export function mountLocalSessionMeta(
   window.addEventListener('resize', onResize)
   const unsubscribeMeta = cache.subscribe(schedule)
   const unsubscribeDeviceName = options.showLocalDeviceName?.subscribe(schedule) ?? (() => {})
+  const unsubscribeSessionRowMeta = options.sessionRowMeta?.subscribe(schedule) ?? (() => {})
 
   schedule()
 
@@ -205,6 +216,7 @@ export function mountLocalSessionMeta(
     window.removeEventListener('resize', onResize)
     unsubscribeMeta()
     unsubscribeDeviceName()
+    unsubscribeSessionRowMeta()
     unsubscribeSessions?.()
     if (retryTimer !== null) clearTimeout(retryTimer)
     for (const line of Array.from(document.querySelectorAll(`[${LINE_ATTR}]`))) line.remove()

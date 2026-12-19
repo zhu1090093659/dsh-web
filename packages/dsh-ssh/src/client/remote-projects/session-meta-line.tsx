@@ -1,9 +1,10 @@
-import { type ReactNode, useEffect, useSyncExternalStore } from 'react'
+import { type ReactNode, useCallback, useEffect, useSyncExternalStore } from 'react'
 import {
   IconBranchOutlineRegular,
   IconWindowOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionMetaCache } from './session-meta.ts'
+import { readSessionRowMetaMode, type SessionRowMetaMode, type SessionRowMetaPreference } from './session-row-meta.ts'
 import css from './remote-projects.module.css'
 
 export interface SessionMetaLineProps {
@@ -44,6 +45,14 @@ export function useSessionMeta(
     if (path !== '') cache.request(alias, [path])
   }, [cache, alias, path])
   return entry
+}
+
+export function useSessionRowMetaMode(preference?: SessionRowMetaPreference): SessionRowMetaMode {
+  const subscribe = useCallback(
+    (listener: () => void) => preference?.subscribe(listener) ?? (() => {}),
+    [preference],
+  )
+  return useSyncExternalStore(subscribe, () => readSessionRowMetaMode(preference))
 }
 
 type SessionMetaCacheEntry = ReturnType<SessionMetaCache['get']>

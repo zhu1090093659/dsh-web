@@ -19,7 +19,8 @@ import { tt } from '../panel/helpers.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import type { SessionMetaCache } from './session-meta.ts'
 import type { RemoteSidebarOrderBy, RemoteSidebarViewState, RemoteSidebarViewStore } from './workspace-view-state.ts'
-import { SessionMetaLine, useSessionMeta } from './session-meta-line.tsx'
+import { SessionMetaLine, useSessionMeta, useSessionRowMetaMode } from './session-meta-line.tsx'
+import { selectSessionRowMeta, type SessionRowMetaPreference } from './session-row-meta.ts'
 import css from './remote-projects.module.css'
 
 function FolderIcon(): ReactNode {
@@ -352,6 +353,7 @@ export interface SidebarRemoteProjectsProps {
   api?: SshApi
   metaCache: SessionMetaCache
   viewStore: RemoteSidebarViewStore
+  sessionRowMeta?: SessionRowMetaPreference
 }
 
 function RemoteSessionRow({
@@ -359,15 +361,22 @@ function RemoteSessionRow({
   session,
   isActive,
   metaCache,
+  sessionRowMeta,
   onOpen,
 }: {
   dev: RemoteDeviceSnapshot
   session: RemoteSessionSummary
   isActive: boolean
   metaCache: SessionMetaCache
+  sessionRowMeta?: SessionRowMetaPreference
   onOpen: () => void
 }): ReactNode {
   const entry = useSessionMeta(metaCache, dev.alias, session.cwd)
+  const sessionRowMetaMode = useSessionRowMetaMode(sessionRowMeta)
+  const visibleMeta = selectSessionRowMeta(sessionRowMetaMode, {
+    branch: entry?.branch ?? null,
+    device: dev.alias,
+  })
   const displayTitle = sessionDisplayTitle(session)
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
@@ -404,7 +413,7 @@ function RemoteSessionRow({
         )}
       </span>
       <span className={css.sessionTitle}>{displayTitle}</span>
-      <SessionMetaLine branch={entry?.branch ?? null} device={dev.alias} />
+      <SessionMetaLine branch={visibleMeta.branch} device={visibleMeta.device} />
       <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
     </div>
   )
@@ -419,6 +428,7 @@ function RemoteWorkspaceGroup({
   activeKey,
   controller,
   metaCache,
+  sessionRowMeta,
 }: {
   dev: RemoteDeviceSnapshot
   proj: RemoteProjectSummary
@@ -428,6 +438,7 @@ function RemoteWorkspaceGroup({
   activeKey: string | null
   controller: RemoteProjectsController
   metaCache: SessionMetaCache
+  sessionRowMeta?: SessionRowMetaPreference
 }): ReactNode {
   const toggle = (): void => { controller.toggleProjectExpanded(dev.alias, proj.id) }
   const startSession = (): void => {
@@ -499,6 +510,7 @@ function RemoteWorkspaceGroup({
                   session={session}
                   isActive={activeKey === `${dev.alias}:${session.id}`}
                   metaCache={metaCache}
+                  sessionRowMeta={sessionRowMeta}
                   onOpen={() => { openSession(controller, dev, proj, session) }}
                 />
               ))}
@@ -554,7 +566,7 @@ function recordProject(dev: RemoteDeviceSnapshot, proj: RemoteProjectSummary): R
   }))
 }
 
-export function SidebarRemoteProjects({ controller, metaCache, viewStore }: SidebarRemoteProjectsProps): ReactNode {
+export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessionRowMeta }: SidebarRemoteProjectsProps): ReactNode {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot)
 
@@ -642,6 +654,7 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore }: Side
             session={record.session}
             isActive={activeKey === record.key}
             metaCache={metaCache}
+            sessionRowMeta={sessionRowMeta}
             onOpen={() => { openSession(controller, record.dev, record.proj, record.session) }}
           />
         ))}
@@ -667,6 +680,7 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore }: Side
           activeKey={activeKey}
           controller={controller}
           metaCache={metaCache}
+          sessionRowMeta={sessionRowMeta}
         />,
       )
     }

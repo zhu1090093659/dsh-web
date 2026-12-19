@@ -12,6 +12,7 @@ import type { SshApi } from '../api.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import { AddRemoteProjectDialogHost, SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
 import { SessionMetaCache } from './session-meta.ts'
+import type { SessionRowMetaPreference } from './session-row-meta.ts'
 import {
   resolveSidebarFlatOrderSources,
   SidebarFlatOrderApplier,
@@ -63,6 +64,7 @@ export function mountSidebarRemoteProjects(
   api: SshApi,
   metaCache?: SessionMetaCache,
   ctx?: unknown,
+  sessionRowMeta?: SessionRowMetaPreference,
 ): () => void {
   if (typeof document === 'undefined' || document.body === null) {
     return () => {}
@@ -179,7 +181,7 @@ export function mountSidebarRemoteProjects(
       container.setAttribute('data-dsh-plugin', 'ssh')
       container.style.minWidth = '0'
       root = createRoot(container)
-      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache, viewStore }))
+      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache, viewStore, sessionRowMeta }))
     }
     const target = tree ?? scrollport
     if (container.parentElement !== target || target.lastElementChild !== container) {

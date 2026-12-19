@@ -18,12 +18,13 @@ describe('announcement default (issue #839)', () => {
 
 
     // When the schema resolves it
-    // Then the announcement stays off, the plugin stays on, the font defers to the CSS chain, and slow authentication gets 30 s
+    // Then the announcement stays off, the plugin stays on, the font defers to the CSS chain, slow authentication gets 30 s, and session metadata keeps both kinds
     expect(value.announceToAgent.get()).toBe(false)
     expect(value.enabled.get()).toBe(true)
     expect(value.terminalFontFamily.get()).toBe('')
     expect(value.connectTimeoutMs.get()).toBe(30_000)
     expect(value.showLocalDeviceName.get()).toBe(false)
+    expect(value.sessionRowMeta.get()).toBe('both')
   })
 
   it('operator keeps an explicit true override', () => {

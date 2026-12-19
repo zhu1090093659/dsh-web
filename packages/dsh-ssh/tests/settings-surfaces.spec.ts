@@ -176,6 +176,7 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
       ['terminalFontFamily', true],
       ['connectTimeoutMs', true],
       ['showLocalDeviceName', true],
+      ['sessionRowMeta', true],
     ])
   })
 
@@ -292,7 +293,7 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
     host.teardown()
   })
 
-  it('operator editing terminalFontFamily, connectTimeoutMs, or showLocalDeviceName never tears down routes, upgrade, or tools', () => {
+  it('operator editing terminalFontFamily, connectTimeoutMs, showLocalDeviceName, or sessionRowMeta never tears down routes, upgrade, or tools', () => {
 
     // Given a running instance with active routes, terminal upgrade, and tools
     useDshHome()
@@ -308,11 +309,14 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
     const fontRef = config.terminalFontFamily as unknown as Record<symbol, (next: string) => void>
     const timeoutRef = config.connectTimeoutMs as unknown as Record<symbol, (next: number) => void>
     const localDeviceRef = config.showLocalDeviceName as unknown as Record<symbol, (next: boolean) => void>
+    const rowMetaRef = config.sessionRowMeta as unknown as Record<symbol, (next: 'none') => void>
     fontRef[VOLATILE_WRITE]('"JetBrains Mono", monospace')
     host.emit('loader/volatile-update')
     timeoutRef[VOLATILE_WRITE](45_000)
     host.emit('loader/volatile-update')
     localDeviceRef[VOLATILE_WRITE](true)
+    host.emit('loader/volatile-update')
+    rowMetaRef[VOLATILE_WRITE]('none')
     host.emit('loader/volatile-update')
 
 

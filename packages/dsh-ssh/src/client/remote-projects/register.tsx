@@ -24,6 +24,7 @@ import { RemoteSessionView } from './RemoteSessionView.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
 import { mountLocalSessionMeta, type LocalDeviceNamePreference } from './sidebar-session-meta.ts'
 import { SessionMetaCache } from './session-meta.ts'
+import type { SessionRowMetaPreference } from './session-row-meta.ts'
 
 export const SIDEBAR_DEVICE_SLOT_ID = 'dsh-ssh-device-selector'
 export const HERO_DEVICE_SLOT_ID = 'dsh-ssh-hero-device'
@@ -81,7 +82,7 @@ export function registerRemoteProjectsSurfaces(
   ctx: ClientContext,
   controller: RemoteProjectsController,
   api: SshApi,
-  options: { showLocalDeviceName?: LocalDeviceNamePreference } = {},
+  options: { showLocalDeviceName?: LocalDeviceNamePreference; sessionRowMeta?: SessionRowMetaPreference } = {},
 ): () => void {
   const slots = (ctx as unknown as { slots?: SlotsFace }).slots
   const disposers: Array<() => void> = []
@@ -239,8 +240,11 @@ export function registerRemoteProjectsSurfaces(
   const metaCache = new SessionMetaCache(api)
   disposers.push(() => { metaCache.dispose() })
   disposers.push(mountHeroRemoteSubmit(controller))
-  disposers.push(mountSidebarRemoteProjects(controller, api, metaCache, ctx))
-  disposers.push(mountLocalSessionMeta(ctx, metaCache, { showLocalDeviceName: options.showLocalDeviceName }))
+  disposers.push(mountSidebarRemoteProjects(controller, api, metaCache, ctx, options.sessionRowMeta))
+  disposers.push(mountLocalSessionMeta(ctx, metaCache, {
+    showLocalDeviceName: options.showLocalDeviceName,
+    sessionRowMeta: options.sessionRowMeta,
+  }))
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose()

@@ -5,6 +5,8 @@ import type {
   AgentsErrorCode,
   AgentsStateView,
   DescribeRequestBody,
+  HarnessDiscoverResponseBody,
+  HarnessDiscoveryResult,
   DescribeResponseBody,
   HarnessProfile,
   HarnessProfileDraft,
@@ -14,6 +16,8 @@ import type {
   HarnessRunResponseBody,
   MemberDraft,
   RunRecord,
+  SquadDesignRequestBody,
+  SquadDesignResponseBody,
   SquadRunRequestBody,
   TeamDefinition,
   TeamDraft,
@@ -194,9 +198,11 @@ export interface AgentsTransport {
   deleteMember(teamId: string, memberId: string): Promise<TeamDefinition>
   run(teamId: string, memberId: string, firstMessage?: string, parentSessionId?: string): Promise<RunRecord>
   runSquad(request: SquadRunRequestBody): Promise<RunRecord>
+  openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody>
   describe(request: DescribeRequestBody, signal?: AbortSignal): Promise<string>
   saveHarness(harness: HarnessProfileDraft): Promise<HarnessProfile>
   deleteHarness(harnessId: string): Promise<void>
+  discoverHarnesses(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]>
   probeHarness(harnessId: string): Promise<string>
   harnessRun(harnessId: string, firstMessage: string, parentSessionId?: string): Promise<HarnessRunResponseBody>
   harnessLive(query: HarnessLiveQuery, signal?: AbortSignal): Promise<{ sessions: HarnessLiveSessionView[] }>
@@ -241,6 +247,9 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
       const body = await readJson<{ run: RunRecord }>(await send('squad/run', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
       return body.run
     },
+    async openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody> {
+      return await readJson<SquadDesignResponseBody>(await send('squad/design', postInit(request)))
+    },
     async describe(request: DescribeRequestBody, signal?: AbortSignal): Promise<string> {
       const body = await readJson<DescribeResponseBody>(await send('describe', postInit(request), signal, DESCRIBE_TIMEOUT_MS))
       return body.description
@@ -251,6 +260,10 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     },
     async deleteHarness(harnessId: string): Promise<void> {
       await readJson<{ ok: true }>(await send('harness/delete', postInit({ harnessId, confirm: true })))
+    },
+    async discoverHarnesses(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]> {
+      const body = await readJson<HarnessDiscoverResponseBody>(await send('harness/discover', { method: 'GET', headers: JSON_HEADERS }, signal, PROBE_TIMEOUT_MS))
+      return body.candidates
     },
     async probeHarness(harnessId: string): Promise<string> {
       const body = await readJson<HarnessProbeResponseBody>(await send('harness/probe', postInit({ harnessId }), undefined, PROBE_TIMEOUT_MS))

@@ -147,6 +147,18 @@ describe('harness profile service', () => {
     expect(await asyncCodeOf(() => service.probe('ghost'))).toBe('harness-not-found')
   })
 
+  it('operator discovers registered local CLIs with versions and unavailable diagnostics without saving profiles', async () => {
+    // Given a registered working adapter and one whose default command does not exist, When the host discovers local environments, Then both results carry facts and the ledger stays unchanged.
+    const { dir, adapters, service } = fixture()
+    adapters.register({ ...nodeAdapter(join(dir, 'unused.mjs'), 'missing'), label: 'Missing CLI', defaultCommand: join(dir, 'no-such-discovery-command') })
+    const results = await service.discover()
+    expect(results).toEqual([
+      { adapter: 'fake', label: 'Fake CLI', command: process.execPath, available: true, version: 'fake-cli 1.2.3' },
+      expect.objectContaining({ adapter: 'missing', label: 'Missing CLI', available: false, error: expect.stringContaining('could not start') }),
+    ])
+    expect(service.profiles()).toEqual([])
+  })
+
   it('operator runs a local harness with the prompt on stdin, the model flag and the profile environment', async () => {
     // Given a local profile with a model and environment, When it runs, Then the CLI echoes the prompt and model it received and sees the environment.
     const { dir, service } = fixture()

@@ -25,8 +25,8 @@ import {
 } from '../src/protocol.ts'
 
 describe('frozen route contract', () => {
-  it('operator serves exactly the seventeen contract paths under the root-absolute prefix', () => {
-    // Given the frozen contract plus the harness run route, When the route list is read, Then it is exactly those API paths.
+  it('operator serves exactly the nineteen contract paths under the root-absolute prefix', () => {
+    // Given the frozen contract plus the harness run and discovery routes, When the route list is read, Then it is exactly those API paths.
     expect(DSH_AGENTS_API_PREFIX).toBe('/dsh-agents/api')
     expect([...DSH_AGENTS_ROUTE_PATHS]).toEqual([
       '/dsh-agents/api/state',
@@ -36,9 +36,11 @@ describe('frozen route contract', () => {
       '/dsh-agents/api/member/delete',
       '/dsh-agents/api/run',
       '/dsh-agents/api/squad/run',
+      '/dsh-agents/api/squad/design',
       '/dsh-agents/api/describe',
       '/dsh-agents/api/harness',
       '/dsh-agents/api/harness/delete',
+      '/dsh-agents/api/harness/discover',
       '/dsh-agents/api/harness/probe',
       '/dsh-agents/api/harness/run',
       '/dsh-agents/api/harness/live',

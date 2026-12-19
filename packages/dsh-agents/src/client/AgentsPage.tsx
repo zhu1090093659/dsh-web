@@ -7,6 +7,7 @@ import { effortsOf, modelsOf } from './model-options.ts'
 import { newestSquadRun } from './runs.ts'
 import { teamDraftOf, TeamForm, MemberForm } from './Forms.tsx'
 import { SquadList } from './SquadList.tsx'
+import { squadDesignerRequest } from './squad-designer.ts'
 import { SquadDetail } from './SquadDetail.tsx'
 import { HarnessPanel } from './HarnessPanel.tsx'
 import type { HarnessRunLiveFeed } from './RunHistory.tsx'
@@ -54,6 +55,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
   const [teamView, setTeamView] = useState<SquadTeamSnapshot | undefined>(undefined)
   const [pageError, setPageError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  const [openingDesigner, setOpeningDesigner] = useState(false)
   const mounted = useRef(true)
   const harnessLive = useHarnessLive(transport, {})
   const harnessByRunId = new Map<string, HarnessLiveSessionView>()
@@ -202,6 +204,27 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
     })
   }
 
+  /** Open a normal chat seeded with the guided squad-design brief; the assistant edits the ledger through its squad tools only after confirmation. */
+  const openSquadDesigner = (): void => {
+    if (openingDesigner) return
+    if (openSession === undefined) {
+      setPageError(t('squad.design.unavailable'))
+      return
+    }
+    setOpeningDesigner(true)
+    setPageError(undefined)
+    void (async () => {
+      try {
+        const { sessionId } = await transport.openSquadDesigner(squadDesignerRequest())
+        if (mounted.current) openSession(sessionId)
+      } catch (error) {
+        if (mounted.current) setPageError(failureOf(error).message)
+      } finally {
+        if (mounted.current) setOpeningDesigner(false)
+      }
+    })()
+  }
+
   const body = ((): ReactNode => {
     if (form !== undefined && form.kind === 'team') {
       // Pickers keep the last good snapshot so a failed poll cannot change the form mid-edit.
@@ -258,6 +281,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           notice={notice}
           squadNotice={squadNotice}
           presets={presetsOf(load.state)}
+          workspaces={load.state.workspaces}
           teamView={teamView}
           harnesses={load.state.harnesses ?? []}
           harnessLive={harnessFeed}
@@ -289,6 +313,10 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
     return (
       <SquadList
         teams={load.state.teams}
+        workspaces={load.state.workspaces}
+        busy={busy}
+        generating={openingDesigner}
+        onGenerate={openSession === undefined ? undefined : openSquadDesigner}
         onOpen={(teamId: string) => { setSelectedTeamId(teamId); setNotice(undefined); setSquadNotice(undefined) }}
         onNew={() => { setForm({ kind: 'team', team: undefined }) }}
       />

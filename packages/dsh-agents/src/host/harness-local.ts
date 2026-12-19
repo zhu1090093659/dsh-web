@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { HarnessProfile } from '../protocol.ts'
 import type { HarnessAdapter, HarnessInvocation } from './harness-adapter.ts'
+import { resolveHarnessCommand } from './harness-command.ts'
 import {
   HARNESS_DIAGNOSTIC_MAX_BYTES,
   HARNESS_PROBE_TIMEOUT_MS,
@@ -51,9 +52,11 @@ function spawnHarness(
     }
     let child
     try {
-      child = spawn(invocation.argv[0], invocation.argv.slice(1), {
+      const env = harnessEnvironment(profile)
+      const target = resolveHarnessCommand(invocation.argv, env)
+      child = spawn(target.command, target.args, {
         cwd,
-        env: harnessEnvironment(profile),
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         windowsHide: true,
@@ -175,8 +178,10 @@ function probeLocal(profile: HarnessProfile, argv: readonly string[], signal?: A
     }
     let child
     try {
-      child = spawn(argv[0], argv.slice(1), {
-        env: harnessEnvironment(profile),
+      const env = harnessEnvironment(profile)
+      const target = resolveHarnessCommand(argv, env)
+      child = spawn(target.command, target.args, {
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       })

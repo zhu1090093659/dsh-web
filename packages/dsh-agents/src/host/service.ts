@@ -14,6 +14,7 @@ import type { HarnessRunHandle } from './harness-runner.ts'
 import { HARNESS_PROMPT_MAX_LENGTH } from '../protocol.ts'
 import type {
   AgentsStateView,
+  HarnessDiscoveryResult,
   DescribeRequestBody,
   HarnessAdapterInfo,
   HarnessLiveQuery,
@@ -25,6 +26,8 @@ import type {
   MemberDraft,
   RunRecord,
   RunRequestBody,
+  SquadDesignRequestBody,
+  SquadDesignResponseBody,
   SquadRunRequestBody,
   TeamDefinition,
   TeamDraft,
@@ -185,6 +188,31 @@ export class AgentsHostService {
       }
       throw new AgentsError('describe-failed', describe(error))
     }
+  }
+
+  /** Open an ordinary chat session whose assistant uses the squad tools to design a definition with the operator. */
+  async openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody> {
+    const offered = await listOfferedPresets(this.gateway)
+    const agentPreset = offered?.includes('standard') === true ? 'standard' : undefined
+    let sessionId: string
+    try {
+      sessionId = (await this.gateway.createSession(agentPreset === undefined ? {} : { agentPreset })).sessionId
+    } catch (error) {
+      throw new AgentsError('session-create-failed', 'the host refused to create the squad designer session: ' + describe(error))
+    }
+    if (request.title !== undefined) {
+      try {
+        await this.gateway.renameSession(sessionId, request.title)
+      } catch {
+        // The title is cosmetic; a usable conversation matters more than a rename race.
+      }
+    }
+    try {
+      await this.gateway.prompt({ sessionId, text: request.prompt })
+    } catch (error) {
+      throw new AgentsError('session-prompt-failed', 'the guided opening message could not be queued: ' + describe(error))
+    }
+    return { sessionId }
   }
 
   /** Return an empty view while the ledger is unusable so ordinary turns continue. */
@@ -416,6 +444,11 @@ export class AgentsHostService {
   async probeHarness(harnessId: string, signal?: AbortSignal): Promise<string> {
     if (this.harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
     return await this.harness.probe(harnessId, signal)
+  }
+
+  async discoverHarnesses(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]> {
+    if (this.harness?.discover === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness discovery service')
+    return await this.harness.discover(signal)
   }
 
   harnessLive(query: HarnessLiveQuery): HarnessLiveSessionView[] {

@@ -21,6 +21,7 @@ import {
   parseHarnessSessionActionBody,
   parseMemberDeleteRequestBody,
   parseRunRequestBody,
+  parseSquadDesignRequestBody,
   parseSquadRunRequestBody,
   parseTeamDeleteRequestBody,
   type AgentsErrorBody,
@@ -252,6 +253,21 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
     },
     {
       kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/squad/design',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseSquadDesignRequestBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the squad design request needs a non-blank guided prompt within its length cap')
+          writeJson(res, 200, await service.openSquadDesigner(body))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/describe',
       handler: async (req, res): Promise<void> => {
         if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
@@ -292,6 +308,19 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the request does not name one harness and confirm its deletion')
           service.deleteHarness(body.harnessId)
           writeJson(res, 200, { ok: true })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/discover',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
+        if (!guard(req, res)) return
+        try {
+          writeJson(res, 200, { candidates: await service.discoverHarnesses() })
         } catch (error) {
           replyFailure(res, error)
         }

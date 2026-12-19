@@ -30,12 +30,25 @@ function MetaValue({ value }: { value: string }): ReactNode {
   return <dd className={css.metaValue} title={value} aria-label={value}>{value}</dd>
 }
 
+const RUN_TONE_CLASS = {
+  pending: css.tonePending,
+  active: css.toneActive,
+  success: css.toneSuccess,
+  error: css.toneError,
+}
+
 export function MemberCard({ member, run, busy, notice, harnesses, onRun, onOpenSession, onEdit, onDelete }: MemberCardProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const brief = member.brief ?? ''
+  const initial = member.name.trim().slice(0, 1).toUpperCase() || '#'
+  const presetName = member.preset === undefined || member.preset === '' ? t('member.inherit') : member.preset
   const harnessName = member.harness === undefined
     ? undefined
     : harnesses?.find(profile => profile.id === member.harness)?.name ?? member.harness
+  const memberKind = member.harness === undefined
+    ? t('form.leadRuntimeDsh') + (member.preset === undefined || member.preset === '' ? '' : ' · ' + presetName)
+    : t('member.harness') + ' · ' + (harnessName ?? member.harness ?? '')
+  const runClass = run === undefined ? css.runStatus : css.runStatus + ' ' + css.runStatusHighlight + ' ' + RUN_TONE_CLASS[runStatusTone(run)]
   const sessionId = run?.sessionId
   const runHarnessId = run?.harness ?? (run !== undefined && sessionId === undefined ? member.harness : undefined)
   const runHarnessLabel = runHarnessId === undefined
@@ -43,12 +56,18 @@ export function MemberCard({ member, run, busy, notice, harnesses, onRun, onOpen
     : harnesses?.find(profile => profile.id === runHarnessId)?.name ?? runHarnessId
   return (
     <article className={css.memberCard} data-dsh-part="member-card">
-      <h4 className={css.memberName}>{member.name}</h4>
+      <div className={css.memberHead}>
+        <span className={css.memberMonogram} aria-hidden="true">{initial}</span>
+        <div className={css.memberHeading}>
+          <h4 className={css.memberName}>{member.name}</h4>
+          <span className={css.memberKind}>{memberKind}</span>
+        </div>
+      </div>
       {member.harness === undefined ? (
         <dl className={css.meta}>
           <div className={css.metaItem}>
             <dt className={css.metaLabel}>{t('member.preset')}</dt>
-            <MetaValue value={member.preset === undefined || member.preset === '' ? t('member.inherit') : member.preset} />
+            <MetaValue value={presetName} />
           </div>
           <div className={css.metaItem}>
             <dt className={css.metaLabel}>{t('member.permission')}</dt>
@@ -68,14 +87,6 @@ export function MemberCard({ member, run, busy, notice, harnesses, onRun, onOpen
         </dl>
       )}
       <p className={css.memberBrief} data-dsh-part="member-brief">{brief}</p>
-      <p className={css.runStatus} role="status" data-dsh-part="member-run-status">
-        {run === undefined ? null : (
-          <>
-            <StatusGlyph tone={runStatusTone(run)} />
-            <span>{runStatusLabel(run)}</span>
-          </>
-        )}
-      </p>
       {run !== undefined && sessionId === undefined ? (
         <p className={css.harnessNotice} role="status" data-dsh-part="member-harness-run">
           {t('member.harnessRunNotice', { harness: runHarnessLabel ?? member.harness ?? '' })}
@@ -85,7 +96,16 @@ export function MemberCard({ member, run, busy, notice, harnesses, onRun, onOpen
       {notice === undefined ? null : (
         <p className={notice.kind === 'failed' ? css.noticeError : css.noticeOk} role={notice.kind === 'failed' ? 'alert' : 'status'}>{notice.message}</p>
       )}
-      <div className={css.memberActions}>
+      <div className={css.memberFooter}>
+        <p className={runClass} role="status" data-dsh-part="member-run-status">
+          {run === undefined ? null : (
+            <>
+              <StatusGlyph tone={runStatusTone(run)} />
+              <span>{runStatusLabel(run)}</span>
+            </>
+          )}
+        </p>
+        <div className={css.memberActions}>
         <button type="button" className={css.primary} disabled={busy} onClick={onRun}>
           {busy ? t('member.running') : run === undefined ? t('member.run') : t('member.runAgain')}
         </button>
@@ -111,6 +131,7 @@ export function MemberCard({ member, run, busy, notice, harnesses, onRun, onOpen
         ) : (
           <button type="button" className={css.secondary} disabled={busy} onClick={() => { setConfirmingDelete(true) }}>{t('member.delete')}</button>
         )}
+        </div>
       </div>
     </article>
   )

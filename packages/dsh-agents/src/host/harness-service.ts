@@ -5,12 +5,14 @@ import {
   isHarnessId,
   isReservedHarnessToolName,
   type HarnessAdapterInfo,
+  type HarnessDiscoveryResult,
   type HarnessLiveQuery,
   type HarnessLiveSessionView,
   type HarnessProfile,
   type HarnessProfileDraft,
 } from '../protocol.ts'
 import type { HarnessAdapterRegistry } from './harness-adapter.ts'
+import { findHarnessCommand } from './harness-command.ts'
 import { createHarnessDriver } from './harness-driver-index.ts'
 import type { HarnessDriverContext, HarnessDriver, HarnessTurnOutcome } from './harness-driver.ts'
 import { HarnessLedger } from './harness-ledger.ts'
@@ -31,6 +33,7 @@ export interface HarnessHostFace {
   get(id: string): HarnessProfile | undefined
   save(draft: HarnessProfileDraft): HarnessProfile
   delete(id: string): void
+  discover?(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]>
   probe(id: string, signal?: AbortSignal): Promise<string>
   startRun(profile: HarnessProfile, input: HarnessRunInput): Promise<HarnessRunHandle>
   supportsProtocol?(profile: HarnessProfile): boolean
@@ -214,6 +217,23 @@ export class HarnessHostService implements HarnessHostFace {
     const outcome = await runner.probe(profile, adapter, signal)
     if (!outcome.ok) throw new AgentsError('harness-probe-failed', outcome.error ?? 'the harness did not answer its version probe')
     return outcome.version ?? ''
+  }
+
+  /** Probe every registered adapter's default local command without reading or writing the ledger. */
+  async discover(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]> {
+    return await Promise.all(this.adapters.list().map(async (adapter): Promise<HarnessDiscoveryResult> => {
+      const defaultCommand = adapter.defaultCommand.trim()
+      const command = findHarnessCommand(defaultCommand) ?? defaultCommand
+      const profile: HarnessProfile = { id: 'discover', name: adapter.label, adapter: adapter.id, enabled: true, transport: 'local', command, createdAt: 0, updatedAt: 0 }
+      const base = { adapter: adapter.id, label: adapter.label, command }
+      try {
+        const outcome = await this.local.probe(profile, adapter, signal)
+        if (outcome.ok) return { ...base, available: true, ...(outcome.version === undefined ? {} : { version: outcome.version }) }
+        return { ...base, available: false, error: outcome.error ?? 'the harness did not answer its version probe' }
+      } catch (error) {
+        return { ...base, available: false, error: describeError(error) }
+      }
+    }))
   }
 
   async startRun(profile: HarnessProfile, input: HarnessRunInput): Promise<HarnessRunHandle> {

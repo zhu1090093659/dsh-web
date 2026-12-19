@@ -22,6 +22,9 @@ export const FIRST_MESSAGE_MAX_LENGTH = 32_000
 
 export const SQUAD_GOAL_MAX_LENGTH = 4_000
 
+/** The guided opening prompt is Host-to-Host UI copy, bounded like a first chat message. */
+export const SQUAD_DESIGN_PROMPT_MAX_LENGTH = 12_000
+
 export const DESCRIBE_INTENT_MAX_LENGTH = 1_000
 
 export const HARNESS_ID_MAX_LENGTH = 48
@@ -180,6 +183,16 @@ export interface HarnessAdapterInfo {
 
 export interface HarnessProbeResult {
   ok: boolean
+  version?: string
+  error?: string
+}
+
+/** One registered adapter's local CLI availability, discovered without saving a profile. */
+export interface HarnessDiscoveryResult {
+  adapter: string
+  label: string
+  command: string
+  available: boolean
   version?: string
   error?: string
 }
@@ -388,6 +401,15 @@ export interface SquadRunRequestBody {
 }
 
 /** Bound name and intent so a caller cannot turn the model call into a data pump. */
+export interface SquadDesignRequestBody {
+  prompt: string
+  title?: string
+}
+
+export interface SquadDesignResponseBody {
+  sessionId: string
+}
+
 export interface DescribeRequestBody {
   name: string
   intent?: string
@@ -416,6 +438,10 @@ export interface HarnessProbeRequestBody {
 
 export interface HarnessProbeResponseBody {
   version: string
+}
+
+export interface HarnessDiscoverResponseBody {
+  candidates: HarnessDiscoveryResult[]
 }
 
 export interface HarnessRunRequestBody {
@@ -861,6 +887,17 @@ export function parseSquadRunRequestBody(value: unknown): SquadRunRequestBody | 
   return { teamId, ...(goal === undefined ? {} : { goal }), ...(firstMessage === undefined ? {} : { firstMessage }) }
 }
 
+/** A designer session opens from one non-blank guided prompt and an optional display title. */
+export function parseSquadDesignRequestBody(value: unknown): SquadDesignRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['prompt', 'title'])) return undefined
+  const prompt = optionalText(body.prompt, SQUAD_DESIGN_PROMPT_MAX_LENGTH)
+  if (prompt === undefined || prompt === null) return undefined
+  const title = optionalText(body.title, NAME_MAX_LENGTH)
+  if (title === null) return undefined
+  return { prompt, ...(title === undefined ? {} : { title }) }
+}
+
 /** Require a name; absent intent legitimately asks for a name-only description. */
 export function parseDescribeRequestBody(value: unknown): DescribeRequestBody | undefined {
   const body = record(value)
@@ -881,9 +918,11 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/member/delete',
   DSH_AGENTS_API_PREFIX + '/run',
   DSH_AGENTS_API_PREFIX + '/squad/run',
+  DSH_AGENTS_API_PREFIX + '/squad/design',
   DSH_AGENTS_API_PREFIX + '/describe',
   DSH_AGENTS_API_PREFIX + '/harness',
   DSH_AGENTS_API_PREFIX + '/harness/delete',
+  DSH_AGENTS_API_PREFIX + '/harness/discover',
   DSH_AGENTS_API_PREFIX + '/harness/probe',
   DSH_AGENTS_API_PREFIX + '/harness/run',
   DSH_AGENTS_API_PREFIX + '/harness/live',

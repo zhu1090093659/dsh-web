@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { HarnessStdio, HarnessStdioExit } from './harness-driver.ts'
+import { resolveHarnessCommand } from './harness-command.ts'
 
 const KILL_GRACE_MS = 5_000
 const CLOSE_FALLBACK_MS = 7_000
@@ -22,7 +23,8 @@ export class LocalHarnessStdio implements HarnessStdio {
 
   constructor(argv: string[], options: LocalHarnessStdioOptions) {
     if (argv.length === 0 || argv[0].trim() === '') throw new Error('the harness adapter returned no command')
-    this.child = spawn(argv[0], argv.slice(1), {
+    const target = resolveHarnessCommand(argv, options.env)
+    this.child = spawn(target.command, target.args, {
       cwd: options.cwd,
       env: options.env,
       stdio: ['pipe', 'pipe', 'pipe'],

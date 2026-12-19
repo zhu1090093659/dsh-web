@@ -296,6 +296,47 @@ describe('the harness management view', () => {
     expect(must(form, '[role="alert"]').textContent).toBe(t('harness.form.idTaken'))
     expect(transport.harnessSaves).toEqual([])
   })
+
+  it('operator auto-detects local CLIs, adds available ones with local auto approval and never overwrites existing profiles', async () => {
+    // Given an existing local Codex profile and a Host detecting Codex, Claude and a missing Kimi CLI
+    const transport = fakeTransport({
+      state: async () => ({
+        ...stateOf([teamOf()]),
+        harnesses: [harnessOf({ id: 'codex-cli', name: 'Codex adapter', adapter: 'codex', transport: 'local' })],
+        harnessAdapters: [
+          harnessAdapterOf({ id: 'codex', label: 'Codex adapter', defaultCommand: 'codex' }),
+          harnessAdapterOf({ id: 'claude-code', label: 'Claude Code', defaultCommand: 'claude' }),
+          harnessAdapterOf({ id: 'kimi-code', label: 'Kimi Code', defaultCommand: 'kimi' }),
+        ],
+      }),
+      discoverHarnesses: async () => [
+        { adapter: 'codex', label: 'Codex adapter', command: 'codex', available: true, version: '0.9.1' },
+        { adapter: 'claude-code', label: 'Claude Code', command: 'claude', available: true, version: '2.1.0' },
+        { adapter: 'kimi-code', label: 'Kimi Code', command: 'kimi', available: false, error: 'the harness command could not start' },
+      ],
+      saveHarness: async draft => harnessOf({ ...draft, id: draft.id ?? 'claude-code', enabled: draft.enabled ?? true }),
+    })
+    const view = mount(<AgentsPage transport={transport} />)
+    await flush()
+    openHarnessTab(view.container)
+    // When the operator triggers automatic local detection and configuration
+    click(buttonByText(view.container, t('harness.discover')))
+    await flush()
+    await flush()
+    // Then only the available, unconfigured CLI is saved with local transport and automatic approval
+    expect(transport.harnessDiscoveries).toBe(1)
+    expect(transport.harnessSaves).toEqual([{ name: 'Claude Code', adapter: 'claude-code', command: 'claude', enabled: true, transport: 'local', permissions: 'auto' }])
+    // And the panel reports what was added, kept and unavailable
+    const rows = [...view.container.querySelectorAll('[data-dsh-part="harness-discovery-row"]')] as HTMLElement[]
+    expect(rows.map(row => row.getAttribute('data-status'))).toEqual(['configured', 'added', 'unavailable'])
+    const report = must(view.container, '[data-dsh-part="harness-discovery"]') as HTMLElement
+    expect(report.textContent).toContain(t('harness.discover.configured'))
+    expect(report.textContent).toContain(t('harness.discover.added'))
+    expect(report.textContent).toContain(t('harness.discover.unavailable'))
+    expect(report.textContent).toContain('2.1.0')
+    expect(report.textContent).toContain(t('harness.discover.missingHint', { command: 'kimi' }))
+    expect(report.textContent).not.toContain('ENOENT')
+  })
 })
 
 describe('harness reserved tool names', () => {
@@ -464,6 +505,7 @@ describe('the harness transport', () => {
     const fetchImpl = (async (input: string, init?: RequestInit) => {
       seen.push({ url: String(input), body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) })
       if (String(input).endsWith('harness/delete')) return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      if (String(input).endsWith('harness/discover')) return new Response(JSON.stringify({ candidates: [{ adapter: 'codex', label: 'Codex', command: 'codex', available: true, version: '1.0.0' }] }), { status: 200 })
       if (String(input).endsWith('harness/probe')) return new Response(JSON.stringify({ version: '1.0.0' }), { status: 200 })
       return new Response(JSON.stringify({ harness: harnessOf({ id: 'codex-cli', name: 'Codex CLI', adapter: 'codex' }) }), { status: 200 })
     }) as unknown as typeof fetch
@@ -472,13 +514,16 @@ describe('the harness transport', () => {
     const profile = await transport.saveHarness({ name: 'Codex CLI', adapter: 'codex', transport: 'local' })
     await transport.deleteHarness('codex-cli')
     const version = await transport.probeHarness('codex-cli')
+    const candidates = await transport.discoverHarnesses()
     // Then each request carries its exact body and the results come back
     expect(seen).toEqual([
       { url: 'dsh-agents/api/harness', body: { harness: { name: 'Codex CLI', adapter: 'codex', transport: 'local' } } },
       { url: 'dsh-agents/api/harness/delete', body: { harnessId: 'codex-cli', confirm: true } },
       { url: 'dsh-agents/api/harness/probe', body: { harnessId: 'codex-cli' } },
+      { url: 'dsh-agents/api/harness/discover', body: undefined },
     ])
     expect(profile.id).toBe('codex-cli')
     expect(version).toBe('1.0.0')
+    expect(candidates).toEqual([{ adapter: 'codex', label: 'Codex', command: 'codex', available: true, version: '1.0.0' }])
   })
 })

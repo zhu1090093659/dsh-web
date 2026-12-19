@@ -98,12 +98,12 @@ afterEach(() => {
 })
 
 describe('the declared surface', () => {
-  it('operator gets exactly the eleven declared squad tools, each with a description and a renderer', () => {
+  it('operator gets exactly the twelve declared squad tools, each with a description and a renderer', () => {
     // Given a live Host service, When the surface is built, Then it is the declared list in order.
     const live = harness()
     const names = live.tools.map(tool => tool.name)
     expect(names).toEqual([...AGENTS_TOOL_NAMES])
-    expect(names).toHaveLength(11)
+    expect(names).toHaveLength(12)
     expect(new Set(names).size).toBe(names.length)
     expect(live.tools.every(tool => tool.description.length > 0)).toBe(true)
     expect(live.tools.every(tool => typeof tool.output.render === 'function')).toBe(true)
@@ -538,6 +538,44 @@ function harnessFace(profiles: HarnessProfile[]): HarnessHostFace {
     onChange: () => () => undefined,
   }
 }
+
+describe('squad designer session', () => {
+  it('operator gets a named standard chat session with the guided prompt queued and no run recorded', async () => {
+    // Given a gateway that offers the standard preset and records each session operation
+    const listPresets = vi.fn(async () => [{ id: 'standard' }, { id: 'chat' }])
+    const createSession = vi.fn(async () => ({ sessionId: 'designer-chat-7' }))
+    const renameSession = vi.fn(async () => undefined)
+    const prompt = vi.fn(async () => undefined)
+    const live = harness({ gateway: gateway({ listPresets, createSession, renameSession, prompt }) })
+    // When the host opens a designer conversation with a bounded guided prompt
+    const opened = await live.host.openSquadDesigner({ title: 'Squad design assistant', prompt: 'Guide me through designing a squad.' })
+    // Then a normal standard chat exists with that title and opening message, and no squad run was started
+    expect(opened).toEqual({ sessionId: 'designer-chat-7' })
+    expect(createSession).toHaveBeenCalledWith({ agentPreset: 'standard' })
+    expect(renameSession).toHaveBeenCalledWith('designer-chat-7', 'Squad design assistant')
+    expect(prompt).toHaveBeenCalledWith({ sessionId: 'designer-chat-7', text: 'Guide me through designing a squad.' })
+    expect((await live.host.stateView()).teams).toEqual([])
+    expect(live.host.promptView().runs).toEqual([])
+  })
+})
+
+describe('squad design catalog', () => {
+  it('operator design assistant sees only offered presets and enabled harness profiles from the catalog', async () => {
+    // Given a host with one usable preset, one broken preset and one enabled plus one disabled harness profile
+    const live = harness({
+      gateway: gateway({ listPresets: vi.fn(async () => [{ id: 'standard' }, { id: 'broken', broken: 'missing files' }]) }),
+      harness: harnessFace([fakeProfile({ id: 'codex', name: 'Codex', enabled: true, description: 'Local coding CLI' }), fakeProfile({ id: 'dormant', name: 'Dormant', enabled: false })]),
+    })
+    // When the assistant reads the configuration catalog
+    const catalog = await call(live, 'squads_catalog')
+    // Then it receives grounded choices only, never broken presets or disabled harness bindings
+    expect(catalog.ok).toBe(true)
+    expect(catalog.presets).toEqual(['standard'])
+    expect(catalog.harnesses).toEqual([{ id: 'codex', name: 'Codex', adapter: 'fake', description: 'Local coding CLI' }])
+    expect(catalog.permissions).toEqual(['read-only', 'workspace-write', 'danger-full-access'])
+    expect(JSON.stringify(catalog)).not.toContain('dormant')
+  })
+})
 
 describe('squad tools on a harness member', () => {
   it('operator creates, updates and lists a harness member without dropping its harness', async () => {

@@ -112,6 +112,29 @@ describe('agents page states', () => {
     const inherited = card.textContent?.split(t('member.inherit')).length ?? 0
     expect(inherited - 1).toBe(3)
   })
+
+  it('operator sees each squad row summarize its team identity, member preview, workspace and lead runtime', async () => {
+    // Given a bounded squad with two named members, a workspace and a pinned DSH lead preset
+    const transport = fakeTransport({
+      state: async () => stateOf([teamOf({ id: 'team-review', name: 'Review Crew', description: 'Reviews risky changes', workspaceId: 'repo', leadPreset: 'xundong', members: [memberOf({ name: 'Reviewer' }), memberOf({ id: 'member-2', name: 'Verifier' })] })], [], ['xundong'], [{ id: 'repo', title: 'Web Console', path: '/repo' }]),
+    })
+    // When the page renders the squad list
+    const view = mount(<AgentsPage transport={transport} />)
+    await flush()
+    // Then the full-width row carries the identity, description, member chips and aligned metadata a reader needs before opening it
+    const list = must(view.container, '[data-dsh-part="squad-list"]')
+    expect(list.textContent).toContain('Review Crew')
+    expect(list.textContent).toContain('Reviews risky changes')
+    expect(list.textContent).toContain(t('list.memberCount', { count: '2' }))
+    expect(list.textContent).toContain('Reviewer')
+    expect(list.textContent).toContain('Verifier')
+    expect(list.textContent).toContain('Web Console')
+    expect(list.textContent).toContain(t('form.leadRuntimeDsh') + ' · xundong')
+    // And opening the row repeats the readable workspace name in the detail header instead of its raw identifier
+    click(must(view.container, '[aria-label="' + t('list.open', { name: 'Review Crew' }) + '"]'))
+    await flush()
+    expect(must(view.container, '[data-dsh-part="squad-detail"]').textContent).toContain(t('detail.workspace', { name: 'Web Console' }))
+  })
 })
 
 describe('the squad form', () => {

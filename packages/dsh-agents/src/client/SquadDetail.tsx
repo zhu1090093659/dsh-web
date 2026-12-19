@@ -10,7 +10,7 @@ import { SquadTeamSection } from './SquadTeam.tsx'
 import { RunHistory } from './RunHistory.tsx'
 import type { HarnessRunLiveFeed } from './RunHistory.tsx'
 import type { SquadTeamSnapshot } from './team-source.ts'
-import type { HarnessProfile, RunRecord, TeamDefinition } from '../protocol.ts'
+import type { AgentsWorkspaceOption, HarnessProfile, RunRecord, TeamDefinition } from '../protocol.ts'
 import css from './agents.module.css'
 
 export interface SquadActions {
@@ -32,15 +32,18 @@ export interface SquadDetailProps {
   notice: MemberNotice | undefined
   squadNotice: SquadNotice | undefined
   presets: readonly string[]
+  workspaces?: readonly AgentsWorkspaceOption[]
   teamView: SquadTeamSnapshot | undefined
   harnesses?: readonly HarnessProfile[]
   harnessLive?: HarnessRunLiveFeed
   actions: SquadActions
 }
 
-export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, harnesses, harnessLive, actions }: SquadDetailProps): ReactNode {
+export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, workspaces, teamView, harnesses, harnessLive, actions }: SquadDetailProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const description = team.description ?? ''
+  const workspaceOption = team.workspaceId === undefined ? undefined : workspaces?.find(option => option.id === team.workspaceId)
+  const workspaceName = team.workspaceId === undefined || team.workspaceId === '' ? t('detail.noWorkspace') : workspaceOption?.title ?? team.workspaceId
   const latestSquad = newestSquadRun(runs, team.id)
   const leadHarnessName = latestSquad?.harness === undefined
     ? undefined
@@ -51,7 +54,7 @@ export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, te
         <button type="button" className={css.secondary} onClick={actions.back}>{t('detail.back')}</button>
         <div className={css.detailTitle}>
           <h3 className={css.sectionTitle}>{team.name}</h3>
-          <p className={css.detailWorkspace}>{team.workspaceId === undefined || team.workspaceId === '' ? t('detail.noWorkspace') : t('detail.workspace', { name: team.workspaceId })}</p>
+          <p className={css.detailWorkspace} title={workspaceOption?.path ?? workspaceName}>{team.workspaceId === undefined || team.workspaceId === '' ? workspaceName : t('detail.workspace', { name: workspaceName })}</p>
         </div>
         <button type="button" className={css.secondary} disabled={busy} onClick={actions.editTeam}>{t('detail.editTeam')}</button>
       </div>

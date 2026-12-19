@@ -2,6 +2,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool, ToolContextUnavailableError, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { isAgentsError } from '../core/errors.ts'
 import {
+  AGENTS_PERMISSIONS,
   ID_MAX_LENGTH,
   parseMemberDeleteRequestBody,
   parseMemberDraft,
@@ -23,6 +24,7 @@ import {
 import type { DelegateRequest, DelegateStartResult } from './team-delegate.ts'
 
 export const AGENTS_TOOL_NAMES = [
+  'squads_catalog',
   'squads_list',
   'squads_read',
   'squads_create',
@@ -36,7 +38,7 @@ export const AGENTS_TOOL_NAMES = [
   'agents_delegate',
 ] as const
 
-export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch standalone runs; agents_delegate starts a squad member or harness profile as a teammate of the calling session, applying the member preset, model pin and brief itself. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. A squad Lead likewise binds either leadPreset (a DSH session with the native team task board) or leadHarness (an external CLI harness given the roster and goal in its prompt, with no DSH session or task board). An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context or the harness prompt, never by a first message, and agents_delegate starts a teammate in the calling session. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, when a harness profile is missing or disabled, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
+export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. Call squads_catalog before proposing any configuration so every preset, model, workspace and enabled harness id comes from the Host rather than memory; never invent ids. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch standalone runs; agents_delegate starts a squad member or harness profile as a teammate of the calling session, applying the member preset, model pin and brief itself. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. A squad Lead likewise binds either leadPreset (a DSH session with the native team task board) or leadHarness (an external CLI harness given the roster and goal in its prompt, with no DSH session or task board). An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context or the harness prompt, never by a first message, and agents_delegate starts a teammate in the calling session. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, when a harness profile is missing or disabled, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
 
 export interface AgentsToolHost {
   stateView(): Promise<AgentsStateView>
@@ -120,6 +122,7 @@ function merged(next: string | undefined, current: string | undefined): string |
 
 export function buildAgentsTools(host: AgentsToolHost, delegate?: AgentsDelegateFace): ToolDefinition[] {
   return [
+    buildCatalogTool(host),
     buildListTool(host),
     buildReadTool(host),
     buildCreateTool(host),
@@ -174,6 +177,31 @@ function buildDelegateTool(delegate: AgentsDelegateFace | undefined): ToolDefini
         ...(callId === undefined ? {} : { callId }),
       })
       return { kind: 'activation' as const, name: started.name }
+    },
+  })
+}
+
+function buildCatalogTool(host: AgentsToolHost): ToolDefinition {
+  return defineTool({
+    name: 'squads_catalog',
+    host: 'independent',
+    description: 'Read the configuration choices this Host can actually honor before proposing or saving a squad. Read-only and free. Returns offered agent presets, selectable model routes with supported reasoning efforts, workspaces with ids and titles, enabled Harness profiles that can back an external member, and the three member permission modes. Do not invent ids that are absent from this reply.',
+    parameters: {},
+    output: { schema: { type: 'json' }, render: renderJson },
+    async execute() {
+      try {
+        const state = await host.stateView()
+        return json({
+          ok: true,
+          presets: state.presets ?? [],
+          models: (state.models ?? []).map(model => ({ provider: model.provider, model: model.model, ...(model.label === undefined ? {} : { label: model.label }), ...(model.efforts === undefined ? {} : { efforts: model.efforts }) })),
+          workspaces: state.workspaces ?? [],
+          harnesses: (state.harnesses ?? []).filter(profile => profile.enabled).map(profile => ({ id: profile.id, name: profile.name, adapter: profile.adapter, ...(profile.description === undefined ? {} : { description: profile.description }) })),
+          permissions: AGENTS_PERMISSIONS,
+        })
+      } catch (error) {
+        return refusalOf(error)
+      }
     },
   })
 }

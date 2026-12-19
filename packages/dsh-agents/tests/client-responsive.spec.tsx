@@ -76,15 +76,26 @@ describe('agents page narrow viewport', () => {
     expect(sheet).toContain('grid-template-columns: minmax(0, 1fr) minmax(240px, 340px)')
   })
 
-  it('operator sees the card grids never demand more width than the column has', () => {
-    // Given both grids
-    // When the column is narrower than one ideal card
-    // Then min() caps the track floor at 100% instead of a fixed 240/260px
-    expect(rule('.squadGrid')).toContain('minmax(min(240px, 100%), 1fr)')
-    expect(rule('.memberGrid')).toContain('minmax(min(260px, 100%), 1fr)')
+  it('operator sees squad and member cards stack one per full-width row', () => {
+    // Given both card lists
+    // When the page is laid out at any viewport width
+    // Then each card occupies its own full-width row instead of sharing a row with neighbours
+    expect(rule('.squadGrid')).toContain('display: flex')
+    expect(rule('.squadGrid')).toContain('flex-direction: column')
+    expect(rule('.memberGrid')).toContain('display: flex')
+    expect(rule('.memberGrid')).toContain('flex-direction: column')
     // And the only text that may be cut is the meta value, whose whole string
     // stays in its accessible name (pinned in the alignment suite below)
     expect(clippedSelectors()).toEqual(['.metaValue'])
+  })
+
+  it('operator sees the harness panel fill high-resolution widths while stacking saved profiles one per row', () => {
+    // Given the Harness panel on a wide viewport, When its stylesheet is inspected, Then no fixed reading-width cap remains, result tiles stay fluid, and each saved profile keeps a full-width row of its own.
+    expect(rule('.harnessPanel')).not.toContain('max-inline-size')
+    expect(rule('.discoveryList')).toContain('repeat(auto-fit, minmax(min(220px, 100%), 1fr))')
+    expect(rule('.harnessList')).toContain('display: flex')
+    expect(rule('.harnessList')).toContain('flex-direction: column')
+    expect(rule('.harnessList')).not.toContain('grid-template-columns')
   })
 
   it('operator sees the long brief clamped inside its wrapper instead of stretching the card', () => {
@@ -249,13 +260,14 @@ describe('agents squad rows on a narrow viewport', () => {
 })
 
 describe('agents page alignment anchors', () => {
-  it('operator sees every member card pin its action row to one shared bottom edge', () => {
-    // Given the card column and the row of card actions
-    // When one card's fields and brief are taller than its neighbour's
-    // Then one auto margin spends the free space above the row, so the buttons
-    // land on one line instead of following each card's content length
+  it('operator sees every member card keep its status and actions together in one compact footer', () => {
+    // Given the card column and its bottom bar
+    // When the card has no run yet, then the empty status must not reserve a separate vertical row above the actions
+    // The status and actions share one horizontal footer, with the actions pushed to the trailing edge
     expect(rule('.memberCard')).toContain('flex-direction: column')
-    expect(rule('.memberActions')).toContain('margin-block-start: auto')
+    expect(rule('.memberFooter')).toContain('display: flex')
+    expect(rule('.memberFooter')).toContain('align-items: center')
+    expect(rule('.memberActions')).toContain('margin-inline-start: auto')
     // And the row the rule targets is the trailing block of the card on both,
     // the short card and the one whose brief fills every clamped line
     const clampedBrief = 'A brief long enough to fill all three clamped lines, so this card is the taller of the two and its neighbour has to keep up.'
@@ -273,7 +285,9 @@ describe('agents page alignment anchors', () => {
         />,
       )
       const card = must(view.container, '[data-dsh-part="member-card"]')
-      expect(card.lastElementChild?.className).toBe(css.memberActions)
+      const footer = card.lastElementChild
+      expect(footer?.className).toBe(css.memberFooter)
+      expect(footer?.lastElementChild?.className).toBe(css.memberActions)
     }
   })
 
@@ -370,7 +384,7 @@ describe('agents page alignment anchors', () => {
     expect(rule('.memberGrid')).toContain('padding: 0')
   })
 
-  it('operator sees an inline run notice sit above the pinned action row', () => {
+  it('operator sees an inline run notice sit above the compact status and action footer', () => {
     // Given a card that reports the outcome of its last run attempt inline
     const message = t('member.runStarted', { session: 'session-42' })
     const view = mount(
@@ -390,16 +404,14 @@ describe('agents page alignment anchors', () => {
     const order = Array.from(card.children)
     const notice = order.find(node => node.textContent === message)
     if (notice === undefined) throw new Error('no notice node inside the card')
-    const actions = card.lastElementChild
-    if (actions === null) throw new Error('the member card has no trailing block')
-    // Then the notice is announced above the actions, and the actions still end
-    // the card, so the auto margin keeps the row on the shared bottom edge while
-    // a notice is on screen
+    const footer = card.lastElementChild
+    if (footer === null) throw new Error('the member card has no trailing footer')
+    // Then the notice is announced above the footer, while the always-mounted status and the actions share that final row
     expect(notice.getAttribute('role')).toBe('status')
-    expect(actions.className).toBe(css.memberActions)
-    expect(order.indexOf(notice)).toBeLessThan(order.indexOf(actions))
-    // And the always-mounted run status line stays above both
-    const status = must(card, '[data-dsh-part="member-run-status"]')
-    expect(order.indexOf(status)).toBeLessThan(order.indexOf(notice))
+    expect(footer.className).toBe(css.memberFooter)
+    expect(footer.lastElementChild?.className).toBe(css.memberActions)
+    expect(order.indexOf(notice)).toBeLessThan(order.indexOf(footer))
+    const status = must(footer, '[data-dsh-part="member-run-status"]')
+    expect(status.parentElement).toBe(footer)
   })
 })

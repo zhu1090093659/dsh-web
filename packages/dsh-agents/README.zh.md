@@ -80,10 +80,11 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 ## 模型可调用工具面
 
-每个会话都拿到 host 半区提供的十一个小队工具：十个定义管理与独立运行工具，加上 `agents_delegate`。它们在进程内直接调用 `AgentsHostService`：不新增路由、不发 HTTP 请求、不复制业务校验，因此一次工具调用与浏览器页面走的是同一个账本、同一套规则。每个启用的 Harness 配置另加一个自己的委派工具（见 CLI Harness）。
+每个会话都拿到 host 半区提供的十二个小队工具：只读配置目录、十个定义管理与独立运行工具，加上 `agents_delegate`。它们在进程内直接调用 `AgentsHostService`：不新增路由、不发 HTTP 请求、不复制业务校验，因此一次工具调用与浏览器页面走的是同一个账本、同一套规则。每个启用的 Harness 配置另加一个自己的委派工具（见 CLI Harness）。
 
 | 工具 | 参数 | 成功值 |
 | --- | --- | --- |
+| `squads_catalog` | `{}` | `{ ok: true, presets, models, workspaces, harnesses, permissions }`——只列当前可用项，Harness 仅含已启用配置 |
 | `squads_list` | `{}` | `{ ok: true, squads }`——每个小队及其成员数与精简成员名册 |
 | `squads_read` | `{ squadId }` | `{ ok: true, squad }`——完整定义，含成员简报与时间戳 |
 | `squads_create` | `{ name, description?, workspaceId?, leadPreset?, leadHarness?, members? }` | `{ ok: true, squad }` |
@@ -95,6 +96,10 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 | `squads_run_member` | `{ squadId, memberId, firstMessage? }` | `{ ok: true, run }` |
 | `squads_run_squad` | `{ squadId, goal? }` | `{ ok: true, run }` |
 | `agents_delegate` | `{ target, prompt, name?, description? }` | `{ kind: 'activation', name }`——把小队成员或 Harness 启动为调用会话的 teammate |
+
+### 对话生成小队配置
+
+小队页头部的「对话生成配置」按钮通过 `POST /dsh-agents/api/squad/design` 创建一个带本地化标题的普通聊天，并排队发送一份分步骤的引导消息；它不写小队账本、不创建运行记录，也不启动任何成员。按钮只负责把需求澄清带进对话，真正的配置由对话助手在用户确认后通过已有的 `squads_*` 工具保存。引导要求助手先读取 `squads_catalog` 与 `squads_list`，再询问用途、工作区和分工；不确定的字段继承宿主默认，评审类职责优先建议只读权限、实现类才建议工作区写权限，且不得擅自建议完全访问或虚构选项。写入前必须展示小队名称、用途、工作区、Lead 运行方式与每位成员的角色、运行时、约束和简报，得到明确确认后才允许创建或修改；保存后只报告已保存的内容，不自动试运行，也不改动 Harness 配置。
 
 两个运行工具走的是页面自己用的那两个方法——`AgentsHostService.run` 与 `AgentsHostService.runSquad`——所以启动顺序、fail-closed 的钉住行为和运行记录同样归页面所有。`squads_run_squad` 只收一个目标：DSH Lead 经 `team:squad` 系统提示词 context 收到目标，绝不塞进首条用户消息；Harness Lead 的目标与名册直接写进它的首轮提示词。`squads_run_member` 作用在 Harness 成员上时记录并启动一次 CLI 运行，而不是创建一个 DSH 会话。`agents_delegate` 从实时账本与 Harness 配置解析目标并经原生 subagent 运行期启动：它自己施加成员简报、预设与模型钉住，因此在 Team 模式下是首选路径；`squads_run_member` 仍是独立会话路径。
 
@@ -177,7 +182,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 
 ### 运行器
 
-- 持久本机会话不经过 shell 直接 spawn CLI，把配置 `env` 合并到宿主环境之上，并把相对 `cwd` 按会话 cwd 解析。配置的 `timeoutMs` 约束每一轮，到期即中止该轮。
+- 持久本机会话不经过 shell 直接 spawn CLI，把配置 `env` 合并到宿主环境之上，并把相对 `cwd` 按会话 cwd 解析。在 Windows 上，npm 生成的 `.cmd` 启动器会被解析为 JavaScript 入口并用当前 Node 可执行文件启动，因此本机探测和执行仍直接管理进程，不调用命令 shell。配置的 `timeoutMs` 约束每一轮，到期即中止该轮。
 - 持久 `ssh` 会话要求 `dsh-ssh` 面提供 `openChannel`。它解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-sessions/<uuid>/`（0700 目录），上传 `session.sh`（本地 0600 临时文件，包含 cwd、导出的 env（包括任何密钥）、写 pid 文件与 `exec <argv>`），在远端 chmod 0600，并在远端支持 `setsid --wait` 时用它启动（使 pid 成为进程组组长），否则用 `sh` 启动。关闭会话时杀掉进程组（先 SIGTERM 再经兜底 exec 发 SIGKILL）并删除会话目录；启动失败也会删除。远端 `cwd` 是配置 `cwd` 相对远端 `$HOME` 的路径，给出绝对路径时按绝对路径运行。
 - 旧一次性运行器只保留给未声明 `protocol` 的自定义适配器，或 `dsh-ssh` 面没有 `openChannel` 的 `ssh` 部署。本机一次性运行器不经过 shell 直接 spawn CLI，把配置 `env` 合并到宿主环境之上，适配器要求时经 stdin 送入提示词，并把相对 `cwd` 按会话 cwd 解析。可选超时先发 SIGTERM，5 秒后发 SIGKILL。
 - 旧 `ssh` 一次性运行器先解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-runs/<runId>/`（0700 目录），经 `dsh-ssh` 的 upload 面把本地 0600 临时文件 `prompt.txt`、`cmd.sh`、`wrapper.sh` 上传进去，可用 `setsid` 时以 `setsid` 脱离启动，否则用 `nohup`，每秒轮询一次状态，原子写入退出码，在传输每次调用 2 MiB 上限内用有界 base64 分片读取 stdout 最后 16 MiB 与 stderr 最后 256 KiB，结算后删除运行目录（杀进程无法确认或取消截止时间触发时除外），并先以 SIGTERM、5 秒后以 SIGKILL 取消整个进程组。缺少退出记录时该次运行判为失败。远端 `cwd` 是配置 `cwd` 相对远端 `$HOME` 的路径，留空则在远端 home 运行。
@@ -192,7 +197,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 
 ### Harness 面板
 
-- 侧边栏「智能体」页面有 小队 / Harness 页签切换。Harness 页签列出配置的适配器标签、配置 id、派生工具名、命令、模型、传输方式、权限审批与启用徽标，并提供 编辑、二次确认的 删除、探活 与 添加 Harness 动作；表单覆盖适配器、名称、编辑时只读的 id 字段（带派生工具名预览）、描述、命令、模型、每行一个参数的 args、每行一个 `KEY=VALUE` 的 env、cwd、本机或 `ssh` 传输（带 `sshHosts` 选择器或文本回落）、毫秒超时、权限审批（`auto` 或 `manual`）与启用。
+- 侧边栏「智能体」页面有 小队 / Harness 页签切换。Harness 页签列出配置的适配器标签、配置 id、派生工具名、命令、模型、传输方式、权限审批与启用徽标，并提供 编辑、二次确认的 删除、探活、自动检测并配置 与 添加 Harness 动作；表单覆盖适配器、名称、编辑时只读的 id 字段（带派生工具名预览）、描述、命令、模型、每行一个参数的 args、每行一个 `KEY=VALUE` 的 env、cwd、本机或 `ssh` 传输（带 `sshHosts` 选择器或文本回落）、毫秒超时、权限审批（`auto` 或 `manual`）与启用。自动检测并配置通过只读的 `harness/discover` 路由查找每个已注册适配器的本机 CLI：先查 PATH，再查用户级工具目录（包括 Windows 的 `~/.gemini/bin`、`~/.local/bin`、npm 与 pnpm 全局目录）。检测到且尚无本机配置的 CLI 会保存为启用的本机配置，记录解析出的真实命令路径，默认使用本机与自动批准，已有本机配置不会被覆盖。检测结果以状态分格显示可用版本或本地化的缺失提示，已启用配置以带状态徽标、对齐元信息和操作栏的卡片展示。面板不设固定阅读宽度，状态分格会随可用宽度铺开，配置卡片保持一行一张并横向占满可用宽度。小队列表与成员卡采用相同的整行卡片语言：单列全宽、图标字母、成员数量或运行状态徽标、成员预览、对齐的元信息和右对齐的操作栏。桌面图形客户端不是命令行适配器，只有可执行的 CLI 才会被识别。
 - 成员表单有「运行 Harness（可选）」下拉，默认「DSH 会话」；选中后会隐藏并清空 DSH 预设、权限、模型与思考档位字段。小队表单与整队运行面板提供「Lead 运行方式」选择（DSH 预设或 Harness 配置），选择 Harness 时从已配置档案中选择（可标出停用或未列入当前列表的配置）。运行记录用 Harness 徽标标出 Harness 运行（含 Harness Lead 的整队运行），在 `sessionId` 缺失时隐藏打开会话动作，并在 Harness 会话存活期间按 `runId` 匹配显示实时记录。
 
 ## 输入框 @ 唤醒
@@ -227,6 +232,7 @@ POST /dsh-agents/api/member
 POST /dsh-agents/api/member/delete
 POST /dsh-agents/api/run
 POST /dsh-agents/api/squad/run
+POST /dsh-agents/api/squad/design
 POST /dsh-agents/api/describe
 POST /dsh-agents/api/harness
 POST /dsh-agents/api/harness/delete

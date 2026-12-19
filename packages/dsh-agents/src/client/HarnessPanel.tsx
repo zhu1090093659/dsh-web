@@ -19,9 +19,40 @@ interface ProbeResult {
   text: string
 }
 
+type DiscoveryStatus = 'added' | 'configured' | 'failed' | 'unavailable'
+
+interface DiscoveryRow {
+  adapter: string
+  label: string
+  command: string
+  status: DiscoveryStatus
+  version?: string
+  error?: string
+}
+
+function discoveryStatusLabel(status: DiscoveryStatus): string {
+  if (status === 'added') return t('harness.discover.added')
+  if (status === 'configured') return t('harness.discover.configured')
+  if (status === 'failed') return t('harness.discover.failed')
+  return t('harness.discover.unavailable')
+}
+
+function discoveryDetailOf(row: DiscoveryRow): string {
+  if (row.status === 'failed') return row.error ?? t('harness.discover.failed')
+  if (row.status === 'unavailable') return t('harness.discover.missingHint', { command: commandNameOf(row.command) })
+  return row.version === undefined ? t('harness.discover.readyHint') : t('harness.card.probeVersion', { version: row.version })
+}
+
+function commandNameOf(command: string): string {
+  const trimmed = command.trim().replace(/[\\/]+$/, '')
+  const parts = trimmed.split(/[\\/]/)
+  const name = parts[parts.length - 1] ?? command
+  return name.replace(/\.(exe|cmd|bat|com)$/i, extension => extension.toLowerCase())
+}
+
 /** Clipping is visual only; title and aria-label retain the full value. */
-function MetaValue({ value }: { value: string }): ReactNode {
-  return <dd className={css.metaValue} title={value} aria-label={value}>{value}</dd>
+function MetaValue({ value, display }: { value: string; display?: string }): ReactNode {
+  return <dd className={css.metaValue + ' ' + css.profileMetaValue} title={value} aria-label={value}>{display ?? value}</dd>
 }
 
 function adapterLabelOf(adapters: readonly HarnessAdapterInfo[], id: string): string {
@@ -53,6 +84,7 @@ function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: Harnes
   const [probing, setProbing] = useState(false)
   const [probe, setProbe] = useState<ProbeResult | undefined>(undefined)
   const adapter = adapters.find(candidate => candidate.id === profile.adapter)
+  const adapterLabel = adapterLabelOf(adapters, profile.adapter)
   const command = profile.command || adapter?.defaultCommand || profile.adapter
   const busy = deleting || probing
   const runProbe = (): void => {
@@ -91,70 +123,114 @@ function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: Harnes
     ? css.feedback
     : css.feedback + ' ' + (probe.ok ? css.feedbackOk : css.feedbackError)
   return (
-    <article className={css.memberCard} data-dsh-part="harness-card">
-      <div className={css.rowHead}>
-        <h4 className={css.memberName}>{profile.name}</h4>
-        <span className={css.rowBadge + ' ' + (profile.enabled ? css.toneSuccess : css.toneError)}>
-          {profile.enabled ? t('harness.card.enabled') : t('harness.card.disabled')}
-        </span>
-      </div>
-      <dl className={css.meta}>
-        <div className={css.metaItem}>
-          <dt className={css.metaLabel}>{t('harness.card.adapter')}</dt>
-          <MetaValue value={adapterLabelOf(adapters, profile.adapter)} />
+    <article className={css.harnessCard} data-dsh-part="harness-card">
+      <div className={css.harnessCardHead}>
+        <div className={css.harnessIdentity}>
+          <span className={css.harnessMonogram} aria-hidden="true">{adapterLabel.slice(0, 1).toUpperCase()}</span>
+          <div className={css.harnessHeading}>
+            <div className={css.harnessTitleRow}>
+              <h4 className={css.harnessName}>{profile.name}</h4>
+              <span className={css.statusPill + ' ' + (profile.enabled ? css.statusOn : css.statusOff)}>
+                <span className={css.statusDot} aria-hidden="true" />
+                {profile.enabled ? t('harness.card.enabled') : t('harness.card.disabled')}
+              </span>
+            </div>
+            <span className={css.harnessAdapter}>{t('harness.card.adapter')} · {adapterLabel}</span>
+          </div>
         </div>
-        <div className={css.metaItem}>
-          <dt className={css.metaLabel}>{t('harness.card.id')}</dt>
+        <div className={css.harnessActions}>
+          <button type="button" className={css.primary} disabled={busy} onClick={onEdit}>{t('harness.card.edit')}</button>
+          <button type="button" className={css.secondary} disabled={busy} onClick={runProbe}>
+            {probing ? t('harness.card.probing') : t('harness.card.probe')}
+          </button>
+          {confirmingDelete ? (
+            <>
+              <button type="button" className={css.danger} disabled={deleting} onClick={remove}>{t('harness.card.deleteConfirm')}</button>
+              <button type="button" className={css.secondary} disabled={deleting} onClick={() => { setConfirmingDelete(false) }}>{t('harness.card.cancel')}</button>
+            </>
+          ) : (
+            <button type="button" className={css.secondary} disabled={busy} onClick={() => { setConfirmingDelete(true) }}>{t('harness.card.delete')}</button>
+          )}
+        </div>
+      </div>
+      <dl className={css.profileMeta}>
+        <div className={css.profileMetaItem}>
+          <dt className={css.profileMetaLabel}>{t('harness.card.id')}</dt>
           <MetaValue value={profile.id} />
         </div>
-        <div className={css.metaItem}>
-          <dt className={css.metaLabel}>{t('harness.card.toolName')}</dt>
+        <div className={css.profileMetaItem}>
+          <dt className={css.profileMetaLabel}>{t('harness.card.toolName')}</dt>
           <MetaValue value={derivedHarnessToolName(profile.id)} />
         </div>
-        <div className={css.metaItem}>
-          <dt className={css.metaLabel}>{t('harness.card.command')}</dt>
-          <MetaValue value={command} />
+        <div className={css.profileMetaItem}>
+          <dt className={css.profileMetaLabel}>{t('harness.card.command')}</dt>
+          <MetaValue value={command} display={commandNameOf(command)} />
         </div>
         {profile.model === undefined ? null : (
-          <div className={css.metaItem}>
-            <dt className={css.metaLabel}>{t('harness.card.model')}</dt>
+          <div className={css.profileMetaItem}>
+            <dt className={css.profileMetaLabel}>{t('harness.card.model')}</dt>
             <MetaValue value={profile.model} />
           </div>
         )}
-        <div className={css.metaItem}>
-          <dt className={css.metaLabel}>{t('harness.card.transport')}</dt>
+        <div className={css.profileMetaItem}>
+          <dt className={css.profileMetaLabel}>{t('harness.card.transport')}</dt>
           <MetaValue value={transportLabelOf(profile)} />
         </div>
-        <div className={css.metaItem}>
-          <dt className={css.metaLabel}>{t('harness.card.permissions')}</dt>
+        <div className={css.profileMetaItem}>
+          <dt className={css.profileMetaLabel}>{t('harness.card.permissions')}</dt>
           <MetaValue value={permissionsLabelOf(profile)} />
         </div>
       </dl>
-      {profile.description === undefined || profile.description === '' ? null : <p className={css.memberBrief}>{profile.description}</p>}
+      {profile.description === undefined || profile.description === '' ? null : <p className={css.harnessDescription}>{profile.description}</p>}
       {deleteError === '' ? null : <p className={css.noticeError} role="alert">{deleteError}</p>}
-      <p className={probeClass} role={probe !== undefined && !probe.ok ? 'alert' : 'status'} data-dsh-part="harness-probe">{probe === undefined ? '' : probe.text}</p>
-      <div className={css.memberActions}>
-        <button type="button" className={css.primary} disabled={busy} onClick={onEdit}>{t('harness.card.edit')}</button>
-        <button type="button" className={css.secondary} disabled={busy} onClick={runProbe}>
-          {probing ? t('harness.card.probing') : t('harness.card.probe')}
-        </button>
-        {confirmingDelete ? (
-          <>
-            <button type="button" className={css.danger} disabled={deleting} onClick={remove}>{t('harness.card.deleteConfirm')}</button>
-            <button type="button" className={css.secondary} disabled={deleting} onClick={() => { setConfirmingDelete(false) }}>{t('harness.card.cancel')}</button>
-          </>
-        ) : (
-          <button type="button" className={css.secondary} disabled={busy} onClick={() => { setConfirmingDelete(true) }}>{t('harness.card.delete')}</button>
-        )}
-      </div>
+      {probe === undefined ? null : <p className={probeClass} role={probe.ok ? 'status' : 'alert'} data-dsh-part="harness-probe">{probe.text}</p>}
     </article>
   )
 }
 
 export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): ReactNode {
   const [editing, setEditing] = useState<{ profile: HarnessProfile | undefined } | undefined>(undefined)
+  const [discovering, setDiscovering] = useState(false)
+  const [discovery, setDiscovery] = useState<readonly DiscoveryRow[] | undefined>(undefined)
+  const [discoveryError, setDiscoveryError] = useState('')
   const harnesses = Array.isArray(state.harnesses) ? state.harnesses : []
   const adapters = Array.isArray(state.harnessAdapters) ? state.harnessAdapters : []
+  const runDiscovery = (): void => {
+    if (discovering || adapters.length === 0) return
+    setDiscovering(true)
+    setDiscovery(undefined)
+    setDiscoveryError('')
+    void (async () => {
+      try {
+        const candidates = await transport.discoverHarnesses()
+        const rows: DiscoveryRow[] = []
+        for (const candidate of candidates) {
+          const base = { adapter: candidate.adapter, label: candidate.label, command: candidate.command }
+          const version = candidate.version === undefined ? {} : { version: candidate.version }
+          if (!candidate.available) {
+            rows.push({ ...base, status: 'unavailable', ...version, ...(candidate.error === undefined ? {} : { error: candidate.error }) })
+            continue
+          }
+          if (harnesses.some(profile => profile.adapter === candidate.adapter && profile.transport === 'local')) {
+            rows.push({ ...base, ...version, status: 'configured' })
+            continue
+          }
+          try {
+            await transport.saveHarness({ name: candidate.label, adapter: candidate.adapter, command: candidate.command, enabled: true, transport: 'local', permissions: 'auto' })
+            rows.push({ ...base, ...version, status: 'added' })
+          } catch (failure) {
+            rows.push({ ...base, ...version, status: 'failed', error: failureOf(failure).message })
+          }
+        }
+        setDiscovery(rows)
+        if (rows.some(row => row.status === 'added')) await refresh()
+      } catch (failure) {
+        setDiscoveryError(failureOf(failure).message)
+      } finally {
+        setDiscovering(false)
+      }
+    })()
+  }
   if (editing !== undefined) {
     return (
       <HarnessForm
@@ -169,20 +245,50 @@ export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): 
     )
   }
   return (
-    <section className={css.section} data-dsh-part="harness-panel">
+    <section className={css.section + ' ' + css.harnessPanel} data-dsh-part="harness-panel">
       <div className={css.sectionHead}>
         <h3 className={css.sectionTitle}>{t('harness.title')}</h3>
-        <button type="button" className={css.primary} onClick={() => { setEditing({ profile: undefined }) }}>{t('harness.add')}</button>
+        <div className={css.runActions}>
+          <button type="button" className={css.secondary} disabled={discovering || adapters.length === 0} onClick={runDiscovery}>
+            {discovering ? t('harness.discover.busy') : t('harness.discover')}
+          </button>
+          <button type="button" className={css.primary} disabled={discovering} onClick={() => { setEditing({ profile: undefined }) }}>{t('harness.add')}</button>
+        </div>
       </div>
+      {discovering ? <p className={css.feedback} role="status">{t('harness.discover.busy')}</p> : null}
+      {discoveryError === '' ? null : <p className={css.noticeError} role="alert">{discoveryError}</p>}
+      {discovery === undefined || discovery.length === 0 ? null : (
+        <div className={css.discovery} data-dsh-part="harness-discovery" role="status">
+          <p className={css.discoveryTitle}>{t('harness.discover.title')}</p>
+          <ul className={css.discoveryList}>
+            {discovery.map(row => {
+              const tone = row.status === 'added' || row.status === 'configured' ? css.statusOn : row.status === 'failed' ? css.statusError : css.statusOff
+              return (
+                <li key={row.adapter} className={css.discoveryRow} data-dsh-part="harness-discovery-row" data-status={row.status}>
+                  <div className={css.discoveryRowHead}>
+                    <span className={css.discoveryName}>{row.label}</span>
+                    <span className={css.statusPill + ' ' + tone} title={row.error}>
+                      <span className={css.statusDot} aria-hidden="true" />
+                      {discoveryStatusLabel(row.status)}
+                    </span>
+                  </div>
+                  <p className={css.discoveryDetail}>{discoveryDetailOf(row)}</p>
+                </li>
+              )
+            })}
+          </ul>
+          <p className={css.discoveryNote}>{t('harness.discover.note')}</p>
+        </div>
+      )}
       {harnesses.length === 0 ? (
         <div className={css.empty} data-dsh-part="harness-empty">
           <p className={css.emptyTitle}>{t('harness.empty')}</p>
           <p className={css.emptyHint}>{t('harness.emptyHint')}</p>
         </div>
       ) : (
-        <ul className={css.memberGrid}>
+        <ul className={css.harnessList}>
           {harnesses.map(profile => (
-            <li key={profile.id} className={css.memberItem}>
+            <li key={profile.id} className={css.harnessListItem}>
               <HarnessCard
                 profile={profile}
                 adapters={adapters}

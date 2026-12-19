@@ -5,6 +5,7 @@ import type {
   AgentsWorkspaceOption,
   DescribeRequestBody,
   HarnessAdapterInfo,
+  HarnessDiscoveryResult,
   HarnessLiveQuery,
   HarnessLiveSessionView,
   HarnessProfile,
@@ -13,6 +14,8 @@ import type {
   MemberDefinition,
   MemberDraft,
   RunRecord,
+  SquadDesignRequestBody,
+  SquadDesignResponseBody,
   SquadRunRequestBody,
   TeamDefinition,
   TeamDraft,
@@ -153,11 +156,13 @@ export interface FakeTransportConfig {
   runSquad?: (request: SquadRunRequestBody) => Promise<RunRecord>
   createTeam?: (draft: TeamDraft) => Promise<TeamDefinition>
   deleteTeam?: (teamId: string) => Promise<void>
+  openSquadDesigner?: (request: SquadDesignRequestBody) => Promise<SquadDesignResponseBody>
   saveMember?: (teamId: string, member: MemberDraft) => Promise<TeamDefinition>
   deleteMember?: (teamId: string, memberId: string) => Promise<TeamDefinition>
   describe?: (request: DescribeRequestBody) => Promise<string>
   saveHarness?: (draft: HarnessProfileDraft) => Promise<HarnessProfile>
   deleteHarness?: (harnessId: string) => Promise<void>
+  discoverHarnesses?: (signal?: AbortSignal) => Promise<HarnessDiscoveryResult[]>
   probeHarness?: (harnessId: string) => Promise<string>
   harnessRun?: (harnessId: string, firstMessage: string, parentSessionId?: string) => Promise<HarnessRunResponseBody>
   harnessLive?: (query: HarnessLiveQuery, signal?: AbortSignal) => Promise<{ sessions: HarnessLiveSessionView[] }>
@@ -172,10 +177,12 @@ export interface FakeTransport extends AgentsTransport {
   readonly runs: number
   readonly squadRuns: number
   readonly squadRequests: readonly SquadRunRequestBody[]
+  readonly squadDesignRequests: readonly SquadDesignRequestBody[]
   readonly teamSaves: readonly TeamDraft[]
   readonly describes: readonly DescribeRequestBody[]
   readonly harnessSaves: readonly HarnessProfileDraft[]
   readonly harnessDeletes: readonly string[]
+  readonly harnessDiscoveries: number
   readonly harnessProbes: readonly string[]
   readonly runRequests: readonly { readonly teamId: string; readonly memberId: string; readonly firstMessage?: string; readonly parentSessionId?: string }[]
   readonly harnessRunRequests: readonly { readonly harnessId: string; readonly firstMessage: string; readonly parentSessionId?: string }[]
@@ -191,10 +198,12 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   let runs = 0
   let squadRuns = 0
   const squadRequests: SquadRunRequestBody[] = []
+  const squadDesignRequests: SquadDesignRequestBody[] = []
   const teamSaves: TeamDraft[] = []
   const describes: DescribeRequestBody[] = []
   const harnessSaves: HarnessProfileDraft[] = []
   const harnessDeletes: string[] = []
+  let harnessDiscoveries = 0
   const harnessProbes: string[] = []
   const runRequests: Array<{ teamId: string; memberId: string; firstMessage?: string; parentSessionId?: string }> = []
   const harnessRunRequests: Array<{ harnessId: string; firstMessage: string; parentSessionId?: string }> = []
@@ -209,10 +218,12 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     get runs(): number { return runs },
     get squadRuns(): number { return squadRuns },
     get squadRequests(): readonly SquadRunRequestBody[] { return squadRequests },
+    get squadDesignRequests(): readonly SquadDesignRequestBody[] { return squadDesignRequests },
     get teamSaves(): readonly TeamDraft[] { return teamSaves },
     get describes(): readonly DescribeRequestBody[] { return describes },
     get harnessSaves(): readonly HarnessProfileDraft[] { return harnessSaves },
     get harnessDeletes(): readonly string[] { return harnessDeletes },
+    get harnessDiscoveries(): number { return harnessDiscoveries },
     get harnessProbes(): readonly string[] { return harnessProbes },
     get runRequests(): readonly { readonly teamId: string; readonly memberId: string; readonly firstMessage?: string; readonly parentSessionId?: string }[] { return runRequests },
     get harnessRunRequests(): readonly { readonly harnessId: string; readonly firstMessage: string; readonly parentSessionId?: string }[] { return harnessRunRequests },
@@ -240,6 +251,10 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
       squadRequests.push(request)
       return config.runSquad === undefined ? missing('runSquad') : config.runSquad(request)
     },
+    async openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody> {
+      squadDesignRequests.push(request)
+      return config.openSquadDesigner === undefined ? missing('openSquadDesigner') : config.openSquadDesigner(request)
+    },
     async createTeam(draft: TeamDraft): Promise<TeamDefinition> {
       teamSaves.push(draft)
       return config.createTeam === undefined ? missing('createTeam') : config.createTeam(draft)
@@ -264,6 +279,10 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     async deleteHarness(harnessId: string): Promise<void> {
       harnessDeletes.push(harnessId)
       return config.deleteHarness === undefined ? missing('deleteHarness') : config.deleteHarness(harnessId)
+    },
+    async discoverHarnesses(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]> {
+      harnessDiscoveries += 1
+      return config.discoverHarnesses === undefined ? [] : config.discoverHarnesses(signal)
     },
     async probeHarness(harnessId: string): Promise<string> {
       harnessProbes.push(harnessId)

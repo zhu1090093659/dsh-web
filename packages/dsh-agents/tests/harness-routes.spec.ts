@@ -109,4 +109,12 @@ describe('harness wire routes', () => {
     expect(unconfirmed.status).toBe(400)
     expect(unconfirmed.body).toMatchObject({ ok: false, code: 'invalid-request' })
   })
+
+  it('operator discovers local CLIs through the read-only discovery route', async () => {
+    // Given one registered working adapter and no saved profiles, When the discovery route is read, Then it reports the command and version without writing a profile.
+    const discovered = await get('/dsh-agents/api/harness/discover')
+    expect(discovered).toEqual({ status: 200, body: { candidates: [{ adapter: 'fake', label: 'Fake CLI', command: process.execPath, available: true, version: 'fake-cli 1.2.3' }] } })
+    const state = await get('/dsh-agents/api/state')
+    expect(state.body.harnesses).toEqual([])
+  })
 })

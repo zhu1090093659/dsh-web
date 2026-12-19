@@ -4,13 +4,15 @@ import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { isPairedOrLoopbackAllowed } from './host/pair-access.ts'
+import { connectionAdmits, type HostConnectionReader } from './host/connection-trust.ts'
+import { isConnectionOrLoopbackAllowed } from './host/pair-access.ts'
 import { RUNTIME_ROUTE } from './core/contract.ts'
 
 export const DEFAULT_ASSET_PATH = join(dirname(fileURLToPath(import.meta.url)), 'assets', 'mermaid.min.js')
 
 export interface DiagramRouteDeps {
   assetPath?: string
+  connection?: HostConnectionReader
 }
 
 const ALLOWED_METHODS = new Set(['GET', 'HEAD'])
@@ -40,10 +42,10 @@ export function makeRoutes(ctx: Context, deps: DiagramRouteDeps = {}): WebRoute[
   const runtimeRoute: WebRoute = {
     kind: 'exact',
     path: RUNTIME_ROUTE,
-    // The host must not authenticate this route before the shared loopback and paired-device fence runs.
+    // The host must not authenticate this route before the shared loopback and official connection fence runs.
     auth: 'anonymous',
     handler: (req: IncomingMessage, res: ServerResponse): void => {
-      if (!isPairedOrLoopbackAllowed(ctx, req)) {
+      if (!connectionAdmits(deps.connection?.(), req) && !isConnectionOrLoopbackAllowed(ctx, req)) {
         writeError(res, 403, 'forbidden: loopback-only')
         return
       }

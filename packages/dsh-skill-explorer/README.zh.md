@@ -106,11 +106,10 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-skill-explorer
 ## 安全模型
 
 - 全部 `/api/dsh-skill-explorer/*` 路由显式声明 `auth: 'anonymous'` 并由自有围栏
-  裁决，默认仅限 loopback（插件家族共享围栏：loopback 套接字 + Host 头 + 浏览器同源
-  标记）：未认证的局域网客户端在任何技能文件访问前即收到 `403 forbidden: loopback-only`。
-  经由宿主 `connection` 服务接纳的反向代理或入口部署（`--trusted-host`、有效签名浏览器
-  会话）可直接通行；存在旧版已配对设备 cookie 服务时保留兼容放行，未配对与已撤销设备仍
-  返回 403。技能中心不依赖任何远程插件。
+  裁决：loopback 请求（loopback 套接字 + Host 头 + 浏览器同源标记）通过；远程请求仅在
+  官方宿主 `connection.admit` 服务准入时通过（例如受信任入口搭配官方 Remote 登录或
+  有效签名的浏览器会话）。其他局域网客户端在任何技能文件访问前即收到
+  `403 forbidden: loopback-only`，已退役的 `dsh-remote-web-ui` 配对服务不授予访问权限。
 - 写路由仅把面板展示的路径作为身份声明；执行修改前，最新文件系统扫描必须解析到
   同名且路径完全一致的技能。任意路径与过期的同名回退都会被拒绝，因此项目技能
   消失后，尚未执行的操作不会改到同名的用户级或自定义技能。read 路由走同一套

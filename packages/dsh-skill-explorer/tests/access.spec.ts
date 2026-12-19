@@ -29,25 +29,9 @@ describe('isSkillExplorerAllowed', () => {
     }))).toBe(false)
   })
 
-  it('allows a LAN client with a live paired-device cookie', () => {
-    const isPairedDevice = vi.fn(() => true)
-    const ctx = { get: (name: string) => name === 'remoteWebUiPairing' ? { isPairedDevice } : undefined }
-    const req = request({
-      remoteAddress: '192.168.1.20',
-      host: 'dsh.example:443',
-      cookie: 'dsh_pair=dev-1',
-    })
-    expect(isSkillExplorerAllowed(ctx as never, req)).toBe(true)
-    expect(isPairedDevice).toHaveBeenCalledWith(req)
-  })
-
-  it('refuses a LAN client when pairing returns false (revoked or unknown)', () => {
-    const ctx = { get: () => ({ isPairedDevice: () => false }) }
-    expect(isSkillExplorerAllowed(ctx as never, request({
-      remoteAddress: '192.168.1.20',
-      host: 'dsh.example:443',
-      cookie: 'dsh_pair=revoked',
-    }))).toBe(false)
+  it('never authorizes a paired-device-shaped service that is not official connection admission', () => {
+    const ctx = { get: () => ({ isPairedDevice: () => true }) }
+    expect(isSkillExplorerAllowed(ctx as never, request({ remoteAddress: '192.168.1.20', host: 'dsh.example:443', cookie: 'dsh_pair=dev-1' }))).toBe(false)
   })
 
   it('operator: allows a remote client when the host connection service accepts the request', () => {

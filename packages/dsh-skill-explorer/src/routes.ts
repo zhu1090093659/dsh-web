@@ -5,11 +5,10 @@
  * plugin-provided skill, which has no writable path), create, update (rewrites
  * an existing SKILL.md in place), delete (move to .trash), import (batch-create
  * skills from a directory or a .zip archive) and health. Every route carries
- * the shared trust fence (loopback by default; a live
- * paired-device cookie is an extra allow
- * path when remote-web-ui is loaded) plus browser same-origin markers — the
- * write routes touch real skill files, so unpaired LAN clients must not reach
- * them, and read/update only touch paths a fresh scan resolves. Import is the
+ * the shared trust fence (loopback or official Host connection admission) plus
+ * browser same-origin markers — the write routes touch real skill files, so
+ * remote clients without an admitted connection must not reach them, and
+ * read/update only touch paths a fresh scan resolves. Import is the
  * one creation surface that reads a source outside the skill roots (see
  * import.ts): it writes only new files under the chosen root and never
  * mutates an existing one.
@@ -569,6 +568,6 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
       },
     },
   ]
-  // paired device cookie, or loopback) and must opt out of webServer's auth: 'required' default.
+  // official connection, or loopback) and must opt out of webServer's auth: 'required' default.
   return routes.map((route): WebRoute => ({ ...route, auth: 'anonymous' }))
 }

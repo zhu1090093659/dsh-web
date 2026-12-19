@@ -22,7 +22,7 @@ packages/AGENTS.md 的全局规则。
   流式期间靠下一批渲染/DOM 变更重试。
 - **可选依赖 `slots`、不注册服务**：浏览器半区声明 `slots: { required: false }`，在 `slots`
   可用时挂官方围栏层并始终启动兜底观察器；宿主半区只有一条只读 vendor 路由
-  （`ctx.webServer.register`，显式声明 `auth: 'anonymous'`，走共享 `pair-access` 围栏）。
+  （`ctx.webServer.register`，显式声明 `auth: 'anonymous'`，仅放行 loopback 或官方 `connection.admit` 准入；旧配对服务不参与授权）。
 - **vendor 资产是构建产物**：`lib/assets/mermaid.min.js` 由 tsdown 的 `copy` 从
   `node_modules/mermaid/dist` 复制，不进 git、不进客户端 bundle；缺失时路由 404、页面
   静默回落。
@@ -30,8 +30,8 @@ packages/AGENTS.md 的全局规则。
   `on*`/`javascript:`；清理后仍可疑就抛错走回落，绝不注入。
 - **语义属性**：容器打 `data-dsh-plugin="diagrams"` 与 `data-dsh-part="diagram"`；
   枚举值在 dsh-skins 的 `contracts/semantic-attrs-v1.md` 登记。
-- 共享件副本：`src/mount-once.ts`、`src/host/loopback.ts`、`src/host/pair-access.ts`
-  由 `scripts/sync-shared.mjs` 生成，禁止手改。
+- 共享件副本：`src/mount-once.ts`、`src/host/loopback.ts`、`src/host/pair-access.ts`、
+  `src/host/connection-trust.ts` 由 `scripts/sync-shared.mjs` 生成，禁止手改。
 
 ## 提交前检查
 

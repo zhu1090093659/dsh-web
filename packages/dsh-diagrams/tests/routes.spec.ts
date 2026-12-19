@@ -97,6 +97,43 @@ describe('mermaid vendor route', () => {
     expect(ctx.logger.warn).toHaveBeenCalledTimes(1)
   })
 
+  it('user on official Remote loads the runtime when connection admission accepts the request', () => {
+    // Given a non-loopback request and the captured official Host connection reader
+    const admit = vi.fn(() => ({ peer: { id: 'remote-peer' } }))
+    const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset(), connection: () => ({ admit }) })[0]!
+    const req = request('GET', '192.168.1.50')
+    const res = fakeRes()
+    // When that request asks for the runtime
+    route.handler(req, res as unknown as ServerResponse)
+    // Then the official admission serves the asset and sees the original request
+    expect(res.statusCode).toBe(200)
+    expect(admit).toHaveBeenCalledWith(req)
+  })
+
+  it('operator refuses a remote request when official admission is absent, rejects, or throws', () => {
+    // Given readers that cannot establish an official connection
+    const readers = [undefined, () => ({ admit: () => ({ rejection: 401 }) }), () => ({ admit: () => { throw new Error('missing inject') } })]
+    for (const connection of readers) {
+      // When a remote request asks for the runtime
+      const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset(), connection })[0]!
+      const res = fakeRes()
+      route.handler(request('GET', '192.168.1.50'), res as unknown as ServerResponse)
+      // Then it stays fenced
+      expect(res.statusCode).toBe(403)
+    }
+  })
+
+  it('operator using only a paired-device-shaped service is refused', () => {
+    // Given a context that exposes no official connection admission
+    const legacyCtx = { get: () => ({ isPairedDevice: () => true }), logger: { warn: vi.fn() } }
+    const route = makeRoutes(legacyCtx as never, { assetPath: stagedAsset() })[0]!
+    const res = fakeRes()
+    // When a remote request asks for the runtime
+    route.handler(request('GET', '192.168.1.50'), res as unknown as ServerResponse)
+    // Then the obsolete pairing shape grants nothing
+    expect(res.statusCode).toBe(403)
+  })
+
   it('operator finds the bundle read-only: other methods answer 405', () => {
     // Given the route
     const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset() })[0]!

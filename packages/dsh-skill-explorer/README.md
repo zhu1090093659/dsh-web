@@ -127,14 +127,12 @@ sidebar.
 ## Security model
 
 - Every `/api/dsh-skill-explorer/*` route declares `auth: 'anonymous'` and
-  enforces its own access fence—loopback-only by default (the shared
-  plugin-family fence: loopback socket + Host header + browser same-origin
-  markers): unauthenticated LAN clients get `403 forbidden: loopback-only`
-  before any skill-file access. Deployments behind an ingress or reverse proxy
-  admitted by the host `connection` service (`--trusted-host`, valid signed
-  browser session) are admitted directly, and a live legacy paired-device cookie
-  remains accepted for backwards compatibility when present; unpaired and revoked
-  devices stay 403. The skill center depends on no remote plugin.
+  enforces its own fence: loopback requests (loopback socket + Host header +
+  browser same-origin markers) pass, and remote requests pass only when the
+  official Host `connection.admit` service admits them (for example a trusted
+  ingress with an official Remote login or signed browser session). Other LAN
+  clients get `403 forbidden: loopback-only` before any skill-file access, and
+  the retired `dsh-remote-web-ui` pairing service grants no access.
 - Write routes accept the path displayed by the panel only as an identity claim;
   before mutating, a fresh filesystem scan must resolve the same skill name and
   exact path. Arbitrary paths and stale same-name fallbacks are rejected, so a

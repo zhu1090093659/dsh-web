@@ -143,27 +143,17 @@ describe('usage routes', () => {
     expect(day.state.body).toContain('loopback-only')
   })
 
-  it('admits a paired LAN device through the family pairing fence (issue #1592)', () => {
+  it('operator using only an obsolete paired-device service is refused', () => {
     const state = { status: 0, body: '' }
     const res = {
       writeHead: (code: number) => { state.status = code },
       end: (chunk?: string) => { state.body = chunk ?? '' },
     }
-
-
-    const paired = { get: (name: string, _strict?: boolean) => (name === 'remoteWebUiPairing' ? { isPairedDevice: () => true } : undefined) } as never
+    const legacyCtx = { get: () => ({ isPairedDevice: () => true }) } as never
     const request = { method: 'GET', socket: { remoteAddress: '192.168.1.9' }, headers: { host: '192.168.1.9:3080' } }
-    void makeUsageOverviewRoute(paired, stubService()).handler(request as never, res as never)
-    expect(state.status).toBe(200)
-
-    const unpaired = { get: (name: string) => (name === 'remoteWebUiPairing' ? { isPairedDevice: () => false } : undefined) } as never
-    const refused = { status: 0, body: '' }
-    void makeUsageOverviewRoute(unpaired, stubService()).handler(request as never, {
-      writeHead: (code: number) => { refused.status = code },
-      end: (chunk?: string) => { refused.body = chunk ?? '' },
-    } as never)
-    expect(refused.status).toBe(403)
-    expect(refused.body).toContain('loopback-only')
+    void makeUsageOverviewRoute(legacyCtx, stubService()).handler(request as never, res as never)
+    expect(state.status).toBe(403)
+    expect(state.body).toContain('loopback-only')
   })
 
   it('user reaches the usage API through an authenticated reverse proxy connection', () => {

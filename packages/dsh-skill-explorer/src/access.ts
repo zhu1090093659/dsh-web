@@ -1,14 +1,9 @@
-/**
- * Skill-center trust fence: loopback (the desktop) always passes; a live
- * paired-device cookie is an additional allow path when remote-web-ui is
- * loaded; requests admitted by the host connection service (trusted-host / proxy)
- * pass directly. The plugin never depends on that plugin — without the service
- * the fence stays loopback-only. The decision logic lives in the generated
- * pair-access.ts copy (shared by pet / skill-explorer).
+/** Skill-center trust fence: loopback or an officially admitted Host connection passes.
+ * Without an admission the fence stays loopback-only; the shared decision lives in the generated copy.
  */
 import type { IncomingMessage } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import { isPairedOrLoopbackAllowed } from './pair-access.ts'
+import { isConnectionOrLoopbackAllowed } from './pair-access.ts'
 
 export interface HostConnectionService {
   admit?: (request: IncomingMessage) => { readonly peer?: unknown; readonly rejection?: unknown }
@@ -51,9 +46,9 @@ function connectionAdmits(connection: HostConnectionService, request: IncomingMe
 
 /**
  * Whether this request may enter any /api/dsh-skill-explorer route.
- * @param ctx - host context; may expose remoteWebUiPairing or connection.
+ * @param ctx - host context; may expose the official connection service.
  * @param request - the incoming HTTP request.
- * @returns true for loopback, a live paired-device cookie, or an admitted host connection.
+ * @returns true for loopback or an admitted host connection.
  */
 export function isSkillExplorerAllowed(
   ctx: Context,
@@ -61,7 +56,7 @@ export function isSkillExplorerAllowed(
   connection: HostConnectionService | undefined = resolveConnection(ctx),
 ): boolean {
   if (connection !== undefined && connectionAdmits(connection, request)) return true
-  return isPairedOrLoopbackAllowed(ctx, request)
+  return isConnectionOrLoopbackAllowed(ctx, request)
 }
 
 export function captureConnection(ctx: Context): () => HostConnectionService | undefined {

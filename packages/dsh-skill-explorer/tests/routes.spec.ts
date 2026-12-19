@@ -114,30 +114,27 @@ describe('/api/dsh-skill-explorer trust fence', () => {
     }
   })
 
-  it('allows a non-loopback client when pairing reports a live device', async () => {
-    const isPairedDevice = vi.fn(() => true)
-    const ctx = { get: () => ({ isPairedDevice }) }
-    const pairedRoutes = makeRoutes(ctx as never, deps)
-    const list = pairedRoutes.find((route) => route.path === ROUTES.list)!
+  it('allows a non-loopback list when official connection admission accepts it', async () => {
+    const admit = vi.fn(() => ({ peer: { id: 'remote-1' } }))
+    const ctx = { get: (name: string) => name === 'connection' ? { admit } : undefined }
+    const admittedRoutes = makeRoutes(ctx as never, deps)
+    const list = admittedRoutes.find((route) => route.path === ROUTES.list)!
     const { res, status } = response()
-    await list.handler(request(ROUTES.list, 'GET', {
-      remoteAddress: '192.168.1.20',
-      host: 'dsh.example:443',
-      cookie: 'dsh_pair=dev-1',
-    }), res)
+    const req = request(ROUTES.list, 'GET', { remoteAddress: '192.168.1.20', host: 'dsh.example:443', cookie: 'dsh_remote=ok' })
+    await list.handler(req, res)
     expect(status()).toBe(200)
-    expect(isPairedDevice).toHaveBeenCalled()
+    expect(admit).toHaveBeenCalledWith(req)
   })
 
-  it('allows a non-loopback write when pairing reports a live device', async () => {
-    const ctx = { get: () => ({ isPairedDevice: () => true }) }
-    const pairedRoutes = makeRoutes(ctx as never, deps)
-    const setEnabled = pairedRoutes.find((route) => route.path === ROUTES.setEnabled)!
+  it('allows a non-loopback write when official connection admission accepts it', async () => {
+    const ctx = { get: (name: string) => name === 'connection' ? { admit: () => ({ peer: { id: 'remote-1' } }) } : undefined }
+    const admittedRoutes = makeRoutes(ctx as never, deps)
+    const setEnabled = admittedRoutes.find((route) => route.path === ROUTES.setEnabled)!
     const { res, status } = response()
     await setEnabled.handler(request(ROUTES.setEnabled, 'POST', {
       remoteAddress: '192.168.1.20',
       host: 'dsh.example:443',
-      cookie: 'dsh_pair=dev-1',
+      cookie: 'dsh_remote=ok',
       body: { name: 'poc-first', path: PROJECT_SKILL, enabled: true },
     }), res)
     expect(status()).toBe(200)
@@ -182,15 +179,15 @@ describe('/api/dsh-skill-explorer trust fence', () => {
     expect(admit).toHaveBeenCalled()
   })
 
-  it('still rejects a non-loopback client when pairing reports false', async () => {
-    const ctx = { get: () => ({ isPairedDevice: () => false }) }
-    const revokedRoutes = makeRoutes(ctx as never, deps)
-    for (const route of revokedRoutes) {
+  it('rejects every non-loopback route when only an obsolete paired-device-shaped service exists', async () => {
+    const ctx = { get: () => ({ isPairedDevice: () => true }) }
+    const legacyRoutes = makeRoutes(ctx as never, deps)
+    for (const route of legacyRoutes) {
       const { res, status, body } = response()
       await route.handler(request(route.path, 'GET', {
         remoteAddress: '192.168.1.20',
         host: 'dsh.example:443',
-        cookie: 'dsh_pair=revoked',
+        cookie: 'dsh_pair=dev-1',
       }), res)
       expect(status()).toBe(403)
       expect(JSON.parse(body())).toEqual({ error: 'forbidden: loopback-only' })

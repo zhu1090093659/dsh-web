@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { makeRoutes } from './routes.ts'
+import { captureConnection } from './host/connection-trust.ts'
 import { mountOnce } from './mount-once.ts'
 
 export const name = 'diagrams'
@@ -10,7 +11,8 @@ export const inject = ['webServer']
 export { RUNTIME_ROUTE } from './core/contract.ts'
 
 function applyImpl(ctx: Context): void {
-  const routes = makeRoutes(ctx)
+  const connection = captureConnection(ctx, 'diagrams: connection trust')
+  const routes = makeRoutes(ctx, { connection })
   ctx.effect(() => {
     const disposers = routes.map(route => ctx.webServer.register(route))
     return () => {

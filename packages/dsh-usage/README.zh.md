@@ -59,7 +59,7 @@ pnpm add @linxin666/dsh-usage
 
 ## 安全模型
 
-- 三个 `/api/dsh-usage/*` 路由自行围栏：先接受已认证的宿主 connection，再回落到原有的已配对设备或严格 loopback 请求。跨站请求，以及既没有已准入 connection 也没有配对凭据的非 loopback 请求，仍然拒绝。
+- 三个 `/api/dsh-usage/*` 路由自行围栏：接受 loopback 请求，以及经官方宿主 `connection.admit` 服务准入的连接（包括官方 Remote 登录）。跨站请求与未经准入的非 loopback 请求一律拒绝；已退役的 `dsh-remote-web-ui` 配对服务不再授予访问权限。
 
 ## 配置
 

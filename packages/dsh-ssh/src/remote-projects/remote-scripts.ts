@@ -3019,6 +3019,10 @@ async function main() {
   const dshHome = expandHome(cfg.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
   const sessionId = typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : ('session-' + crypto.randomUUID());
   writeRunStatus({ pid: process.pid, sessionId, startedAt: Date.now(), done: false });
+  if (runStatusPath && fs.existsSync(path.join(path.dirname(runStatusPath), 'cancel.json'))) {
+    writeRunStatus({ done: true, exitCode: 130, finishedAt: Date.now() });
+    process.exit(130);
+  }
 
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-rp-sdk-'));
   fs.chmodSync(tempDir, 0o700);
@@ -3343,6 +3347,7 @@ async function main() {
   const statusPath = path.join(runDir, 'status.json');
   fs.writeFileSync(inputPath, raw || '{}', { mode: 0o600 });
   fs.writeFileSync(runnerPath, LAUNCHER_SOURCE, { mode: 0o600 });
+  const cancelMarkerPath = path.join(runDir, 'cancel.json');
   writeStatusSeed(statusPath, {
     pid: 0,
     runId,
@@ -3350,6 +3355,11 @@ async function main() {
     done: false,
     sessionId: typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : null,
   });
+  if (fs.existsSync(cancelMarkerPath)) {
+    fs.writeFileSync(statusPath, JSON.stringify({ pid: 0, runId, startedAt: Date.now(), done: true, exitCode: 130, finishedAt: Date.now() }), { mode: 0o600 });
+    process.exitCode = 130;
+    return;
+  }
 
   const inFd = fs.openSync(inputPath, 'r');
   const outFd = fs.openSync(eventsPath, 'w', 0o600);
@@ -3541,13 +3551,29 @@ async function main() {
       const pid = Number(status.pid);
       const childPid = Number(status.childPid);
       const validChild = Number.isInteger(childPid) && childPid > 0 ? childPid : 0;
-      if (!pidAlive(pid) && !(validChild > 0 && pidAlive(validChild))) continue;
-      if (pidAlive(pid)) {
+      const cancelFile = path.join(rootDir, name, 'cancel.json');
+      try { fs.writeFileSync(cancelFile, JSON.stringify({ requestedAt: Date.now(), sessionId: status.sessionId || wantedSessionId || null }), { mode: 0o600 }); } catch {}
+      const runnerLive = pidAlive(pid);
+      const childLive = validChild > 0 && pidAlive(validChild);
+      if (!runnerLive && !childLive) continue;
+      if (runnerLive) {
         try { process.kill(pid, 'SIGTERM'); signalled.push(pid); } catch {}
+      } else if (childLive) {
+        signalled.push(validChild);
       }
       targets.push({ pid, childPid: validChild });
     }
   } catch {}
+  if (wantedRunId !== '') {
+    const targetDir = path.join(rootDir, wantedRunId);
+    const cancelFile = path.join(targetDir, 'cancel.json');
+    try {
+      if (!fs.existsSync(cancelFile)) {
+        fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(cancelFile, JSON.stringify({ requestedAt: Date.now(), sessionId: wantedSessionId || null }), { mode: 0o600 });
+      }
+    } catch {}
+  }
   if (targets.length > 0) {
     await sleep(1200);
     for (const target of targets) {

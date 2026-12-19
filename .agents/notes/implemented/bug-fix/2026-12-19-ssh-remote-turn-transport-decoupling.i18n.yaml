@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-19-ssh-remote-turn-transport-decoupling.md: 38b31578d67372652e3847d010a95a7e5338cae7
-2026-12-19-ssh-remote-turn-transport-decoupling.zh.md: e7634f70ae636ccdbf829c0ce0a2f02d0e465912
+2026-12-19-ssh-remote-turn-transport-decoupling.md: 8e620f9fcb04a464c5a17fa681e0269692423429
+2026-12-19-ssh-remote-turn-transport-decoupling.zh.md: a125f376340ec5450421e47af570a085bffe65fc

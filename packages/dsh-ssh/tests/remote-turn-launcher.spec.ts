@@ -550,6 +550,42 @@ describe('detached preset turn resilience', () => {
       expect(() => buildRemoteTurnCancelCommand({ dshHome, runId: '../bad' })).toThrow(/invalid runId/)
     })()
   })
+  it('operator cancelling before the runner starts prevents any prompt from running via the cancel marker', () => {
+    // Given a runId cancelled remotely before any follower or runner has been spawned
+    const root = makeTempDir('dsh-sdk-pre-cancel-')
+    const projectDir = join(root, 'project')
+    mkdirSync(projectDir, { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const recordBase = join(root, 'pre-cancel-record')
+    const rpcPath = recordBase + '.rpc.jsonl'
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'slow'))
+    const input = {
+      runId: 'run-pre-cancelled-1',
+      cwd: projectDir,
+      sessionId: 'session-pre-cancel',
+      dshHome,
+      dshBin: fakeDsh,
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+    }
+
+    // When remote cancel runs first and the turn command is launched afterwards
+    const cancelRes = spawnSync('/bin/sh', ['-c', buildRemoteTurnCancelCommand({ dshHome, runId: input.runId })], { encoding: 'utf8', timeout: 10_000 })
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'must not start'), {
+      ...process.env,
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+      DSH_SSH_TURN_HEARTBEAT_MS: '50',
+    })
+
+    // Then the runner never prompts and the spool status records cancelled-before-start exit 130
+    const status = JSON.parse(readFileSync(join(dshHome, 'dsh-ssh-turns', input.runId, 'status.json'), 'utf8')) as { done: boolean; exitCode: number }
+    expect(cancelRes.status).toBe(0)
+    expect(res.status).toBe(130)
+    expect(!existsSync(rpcPath) || !readFileSync(rpcPath, 'utf8').includes('session/prompt')).toBe(true)
+    expect(status).toMatchObject({ done: true, exitCode: 130 })
+  })
 })
 
 describe('detached initialization resilience', () => {

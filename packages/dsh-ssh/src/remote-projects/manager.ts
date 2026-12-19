@@ -285,7 +285,7 @@ export class RemoteProjectsManager {
   private parsedLruBytes = 0
   private readonly watches = new Map<string, WatchEntry>()
   private readonly activeTurns = new Map<string, ActiveTurnEntry>()
-  private readonly detachedRunsCache = new Map<string, { sessionIds: Set<string>; at: number }>()
+  private readonly detachedRunsCache = new Map<string, { sessionIds: Set<string>; runIds: Set<string>; at: number }>()
   private readonly detachedRunsInFlight = new Map<string, Promise<boolean>>()
   private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[]; truncated: boolean }>()
   private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
@@ -2075,11 +2075,12 @@ export class RemoteProjectsManager {
         }
         if (activeEntry.cancelRemotePromise !== undefined) {
           const cancelledCount = await activeEntry.cancelRemotePromise
-          if (cancelledCount === null) {
+          if (cancelledCount === null || cancelledCount === 0) {
             const probed = await this.refreshDetachedRuns(alias, true)
-            const stillActive = resolvedSessionId !== undefined
-              && (this.detachedRunsCache.get(alias)?.sessionIds.has(resolvedSessionId) ?? false)
-            if (!probed || stillActive || resolvedSessionId === undefined) {
+            const entry = this.detachedRunsCache.get(alias)
+            const stillActive = (entry?.runIds.has(runId) ?? false)
+              || (resolvedSessionId !== undefined && (entry?.sessionIds.has(resolvedSessionId) ?? false))
+            if (!probed || stillActive) {
               send({
                 type: 'turn_done',
                 runId,
@@ -2239,11 +2240,15 @@ export class RemoteProjectsManager {
           const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { ok?: unknown; sessions?: unknown }
           if (parsed !== null && typeof parsed === 'object' && parsed.ok === true && Array.isArray(parsed.sessions)) {
             const ids = new Set<string>()
+            const runIds = new Set<string>()
             for (const item of parsed.sessions) {
-              const sid = (item as { sessionId?: unknown } | null)?.sessionId
+              const row = item as { sessionId?: unknown; runId?: unknown } | null
+              const sid = row?.sessionId
+              const rid = row?.runId
               if (typeof sid === 'string' && sid !== '') ids.add(sid)
+              if (typeof rid === 'string' && rid !== '') runIds.add(rid)
             }
-            this.detachedRunsCache.set(alias, { sessionIds: ids, at: this.now() })
+            this.detachedRunsCache.set(alias, { sessionIds: ids, runIds, at: this.now() })
             return true
           }
         } catch { return false }

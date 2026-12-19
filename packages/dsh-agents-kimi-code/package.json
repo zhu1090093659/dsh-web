@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-agents-kimi-code",
   "description": "Registers the Kimi Code CLI adapter for dsh-agents so a Kimi Code harness profile runs headless with stream-json events.",
-  "version": "0.4.31",
+  "version": "0.4.32",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",

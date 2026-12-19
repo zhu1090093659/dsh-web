@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-agents-antigravity",
   "description": "Registers the Antigravity CLI adapter for dsh-agents so an Antigravity harness profile runs headless with a JSON result envelope.",
-  "version": "0.4.31",
+  "version": "0.4.32",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",

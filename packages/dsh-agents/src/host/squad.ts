@@ -3,6 +3,8 @@
  * because complete presets drop untagged sections.
  */
 import type { RunRecord, TeamDefinition } from '../protocol.ts'
+import { sortTeams } from '../core/definition.ts'
+import { harnessTargetHandle, memberTargetHandle } from './team-delegate.ts'
 
 export interface SquadRunView {
   readonly run: RunRecord
@@ -39,6 +41,20 @@ export interface SquadHarnessInfo {
   readonly enabled: boolean
   /** True only when the profile is enabled and its adapter sub-plugin is installed. */
   readonly callable: boolean
+}
+
+export interface TeamHarnessInfo extends SquadHarnessInfo {
+  readonly id: string
+  readonly description?: string
+  readonly transport: 'local' | 'ssh'
+}
+
+export const ROSTER_BRIEF_SUMMARY_MAX = 160
+
+export function briefSummary(brief: string | undefined, max = ROSTER_BRIEF_SUMMARY_MAX): string {
+  const single = (brief ?? '').replace(/\s+/gu, ' ').trim()
+  if (single === '') return 'none'
+  return single.length <= max ? single : single.slice(0, Math.max(0, max - 3)) + '...'
 }
 
 export function squadContextText(
@@ -80,6 +96,7 @@ export function squadContextText(
   }
   lines.push(
     '',
+    'Prefer agents_delegate when that tool is visible: target is the member handle listed above (or the member name) and prompt is the concrete task; the Host applies the preset, model pin and brief itself. A harness member is started the same way and stays an external one-shot run.',
     'Start each preset member with the subagent tool:',
     '- description: the member name exactly as listed above; it becomes that teammate label.',
     '- agent_preset: the member preset id. Like the model parameters it appears only when this deployment offers a selectable preset list; when it is missing, say in your reply which pin this deployment cannot honour instead of dropping it silently.',
@@ -87,6 +104,61 @@ export function squadContextText(
     '- prompt: begin with that member brief verbatim, then the concrete task. A teammate system prompt belongs to its preset, so the brief travels in this first message.',
     'Start each harness member with the callable harness tool the roster names for it: description is that member name exactly, prompt opens with the member brief verbatim then the concrete task. A harness member runs in its own CLI process and accepts no follow-up messages.',
     'Put one task per work item on the board, use blockedBy for dependencies, and let each teammate claim and finish its own task. Steer a running teammate with send_message and collect it with wait_agent.',
+  )
+  return lines.join('\n')
+}
+
+/** Roster of every callable squad member and enabled standalone harness for a Team-enabled root session. */
+export function teamAgentsContextText(
+  view: SquadLedgerView,
+  harnesses: readonly TeamHarnessInfo[] = [],
+): string {
+  const teams = sortTeams(view.teams).filter(team => team.members.length > 0)
+  const bound = new Set(view.teams.flatMap(team => team.members.flatMap(member => member.harness === undefined ? [] : [member.harness])))
+  const standalone = harnesses
+    .filter(info => info.enabled && !bound.has(info.id))
+    .slice()
+    .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+  if (teams.length === 0 && standalone.length === 0) return ''
+  const lines = [
+    'Agent Teams is enabled in this session. dsh-agents provides the callable agents and harnesses below.',
+    'Call agents_delegate({ target, prompt, name?, description? }) with one exact target string and a concrete task in prompt. The Host applies the member preset, model pin and full brief itself, so do not paste the brief.',
+    '',
+  ]
+  if (teams.length > 0) {
+    lines.push('Squads (' + String(teams.length) + '):')
+    for (const team of teams) {
+      lines.push('- ' + team.name + (team.description === undefined ? '' : ' - ' + briefSummary(team.description, 200)))
+      for (const member of team.members) {
+        const handle = memberTargetHandle(team, member, view)
+        if (member.harness !== undefined) {
+          const info = harnesses.find(candidate => candidate.id === member.harness)
+          const runtime = info === undefined
+            ? 'harness ' + member.harness + ' (profile unavailable)'
+            : 'harness ' + info.name + ' (' + info.adapterLabel + (info.enabled ? '' : ', disabled') + ')'
+          lines.push('  - target "' + handle + '" | ' + runtime + ' | brief: ' + briefSummary(member.brief))
+          continue
+        }
+        lines.push('  - target "' + handle + '" | DSH | preset ' + (member.preset ?? 'deployment default')
+          + ' | model ' + (member.model ?? 'deployment default')
+          + ' | permission ' + (member.permission ?? 'deployment default') + ' (inherited from you)'
+          + ' | brief: ' + briefSummary(member.brief))
+      }
+    }
+    lines.push('')
+  }
+  if (standalone.length > 0) {
+    lines.push('Harnesses (enabled profiles with no bound squad member):')
+    for (const info of standalone) {
+      lines.push('- target "' + harnessTargetHandle(info) + '" | ' + info.name + ' (' + info.adapterLabel + ', ' + info.transport + ')'
+        + (info.callable ? '' : ' | unavailable (adapter not installed)')
+        + (info.description === undefined ? '' : ' | ' + briefSummary(info.description, 200)))
+    }
+    lines.push('')
+  }
+  lines.push(
+    'DSH targets become continuable Team teammates: the returned name addresses send_message and team task ownership, and list_agents shows them. Harness targets are external one-shot CLI runs: they return a final result but do not appear in list_agents, accept no send_message and cannot own a team task; keep their work item on the lead.',
+    'For multi-step work, create one shared task per work item with team_task_create when those tools are available, start the matching target for each task, and collect results with wait_agent. Only the root can assign tasks; every DSH teammate claims its own.',
   )
   return lines.join('\n')
 }

@@ -98,15 +98,60 @@ afterEach(() => {
 })
 
 describe('the declared surface', () => {
-  it('operator gets exactly the ten declared squad tools, each with a description and a renderer', () => {
+  it('operator gets exactly the eleven declared squad tools, each with a description and a renderer', () => {
     // Given a live Host service, When the surface is built, Then it is the declared list in order.
     const live = harness()
     const names = live.tools.map(tool => tool.name)
     expect(names).toEqual([...AGENTS_TOOL_NAMES])
-    expect(names).toHaveLength(10)
+    expect(names).toHaveLength(11)
     expect(new Set(names).size).toBe(names.length)
     expect(live.tools.every(tool => tool.description.length > 0)).toBe(true)
     expect(live.tools.every(tool => typeof tool.output.render === 'function')).toBe(true)
+  })
+})
+
+describe('delegation tool', () => {
+  it('operator delegating through agents_delegate gets the activation value and the call context is forwarded', async () => {
+    // Given a Host service and a delegate face, When agents_delegate runs, Then the delegate receives target, prompt, description, name and the calling parent context, and the tool returns the activation shape.
+    const live = harness()
+    const captured: Array<{ request: Record<string, unknown>; context: Record<string, unknown> }> = []
+    const tools = buildAgentsTools(live.host, {
+      delegate: async (request, context) => {
+        captured.push({ request: request as unknown as Record<string, unknown>, context: context as unknown as Record<string, unknown> })
+        return { name: 'agent-7' }
+      },
+    })
+    const tool = tools.find(candidate => candidate.name === 'agents_delegate')!
+    const parent = { id: 'parent-1' }
+    const signal = new AbortController().signal
+    const value = await tool.execute(
+      { target: 'Squad / Reviewer', prompt: 'Review the diff', description: 'Diff reviewer', name: 'reviewer' },
+      { agent: parent, callId: 'call-9', signal } as never,
+    )
+    expect(value).toEqual({ kind: 'activation', name: 'agent-7' })
+    expect(captured[0]).toMatchObject({
+      request: { target: 'Squad / Reviewer', prompt: 'Review the diff', description: 'Diff reviewer', name: 'reviewer' },
+      context: { parent, signal, callId: 'call-9' },
+    })
+    expect(tool.output.render({}, value as never)).toEqual([{ type: 'text', text: 'started subagent agent-7' }])
+  })
+
+  it('operator calling agents_delegate without a calling agent is refused before the delegate face is used', async () => {
+    // Given a delegate face, When agents_delegate runs without exec.agent, Then it refuses and the delegate is untouched.
+    const live = harness()
+    let called = 0
+    const tools = buildAgentsTools(live.host, { delegate: async () => { called += 1; return { name: 'x' } } })
+    const tool = tools.find(candidate => candidate.name === 'agents_delegate')!
+    await expect(tool.execute({ target: 'Scout', prompt: 'Go' }, { signal: new AbortController().signal } as never)).rejects.toThrow(/calling agent/)
+    expect(called).toBe(0)
+  })
+
+  it('operator calling agents_delegate on a host without the subagent runtime is refused by name', async () => {
+    // Given no delegate face, When agents_delegate runs with a calling agent, Then it refuses with the runtime requirement instead of returning a fake activation.
+    const live = harness()
+    const tool = live.tools.find(candidate => candidate.name === 'agents_delegate')!
+    await expect(tool.execute({ target: 'Scout', prompt: 'Go' }, { agent: { id: 'parent' }, signal: new AbortController().signal } as never))
+      .rejects.toThrow(/requires the Host subagent runtime/)
   })
 })
 

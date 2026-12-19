@@ -6,6 +6,7 @@ import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { AGENTS_TOOL_GUIDANCE, AGENTS_TOOL_NAMES, buildAgentsTools } from './host/agent-tools.ts'
 import { createLlmSquadDescriber } from './host/describe.ts'
+import { AgentsDelegationRuntime } from './host/delegation.ts'
 import { AGENTS_HARNESS_SERVICE, HarnessAdapterRegistry, type AgentsHarnessServiceFace } from './host/harness-adapter.ts'
 import { HarnessHostService } from './host/harness-service.ts'
 import { HarnessSubagentRuntime, type HarnessSubagentsFace } from './host/harness-subagent.ts'
@@ -14,7 +15,7 @@ import { agentsHomeDirectory } from './host/home.ts'
 import { assembleIdentity, registerMemberPromptSeam, type MemberPromptRegistry } from './host/member-prompt.ts'
 import { createAgentsTrust, makeAgentsRoutes } from './host/routes.ts'
 import { captureConnection, type HostConnectionReader } from './host/connection-trust.ts'
-import { createHostRunGateway, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
+import { createHostRunGateway, resolvePinnedPreset, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
 import { AgentsHostService } from './host/service.ts'
 import { readService } from './host/services.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from './tool-surface.ts'
@@ -255,6 +256,31 @@ export function apply(ctx: Context, config?: Config): void {
     onSquadRun: (run) => { if (run.sessionId !== undefined) enableTeamMode(run.sessionId) },
     harness: harnessService,
   })
+  const delegation = new AgentsDelegationRuntime({
+    view: () => service.promptView(),
+    harness: () => harnessService,
+    harnessStarter: () => harnessSubagents,
+    subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents', true),
+    resolvePreset: preset => resolvePinnedPreset(gateway, preset),
+  })
+  const teamContext = (sessionId: string | undefined): string => {
+    let teamMode = false
+    try {
+      const agent = sessionId === undefined ? undefined : resolveAgents(ctx)?.get(sessionId)
+      const teams = resolveTeamMode(ctx)
+      if (agent !== undefined && teams !== undefined) {
+        let root = agent.session.header.parentSession === undefined
+        const subagents = readService<HarnessSubagentsFace>(ctx, 'subagents', true)
+        if (subagents?.rootOf !== undefined) {
+          try { root = subagents.rootOf(agent) === agent } catch { /* keep the parentSession fallback */ }
+        }
+        if (root) teamMode = teams.isEnabled(agent)
+      }
+    } catch {
+      teamMode = false
+    }
+    return service.teamContext(sessionId, teamMode)
+  }
 
   ctx.effect(() => {
     const disposers: Array<() => void> = []
@@ -273,7 +299,7 @@ export function apply(ctx: Context, config?: Config): void {
         disposers.push(registerMemberPromptSeam(systemPrompt, () => service.promptView()))
         const squadRegistry = systemPrompt as unknown as SquadContextRegistry
         if (typeof squadRegistry.context === 'function') {
-          disposers.push(registerSquadPromptContext(squadRegistry, sessionId => service.squadContext(sessionId)))
+          disposers.push(registerSquadPromptContext(squadRegistry, teamContext))
         } else {
           warn(ctx, '[dsh-agents] this deployment serves no systemPrompt.context; a squad Lead stays unaware of its roster')
         }
@@ -351,7 +377,7 @@ export function apply(ctx: Context, config?: Config): void {
   let disposeSection: (() => void) | undefined
   ctx.effect(() => {
     const registry = resolveToolRegistry(ctx)
-    const disposers = registry === undefined ? [] : buildAgentsTools(service).map(tool => registry.register(tool))
+    const disposers = registry === undefined ? [] : buildAgentsTools(service, { delegate: (request, context) => delegation.delegate(request, context) }).map(tool => registry.register(tool))
     return () => {
       for (const dispose of disposers.splice(0)) dispose()
       disposeSection?.()

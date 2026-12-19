@@ -9,7 +9,7 @@
 - 当 dsh-agents 运行时，把 `claude-code` 适配器注册进 `agentsHarness` 服务；本插件没有浏览器半区、没有设置卡，也不注册 HTTP 路由。
 - 声明 `claude-stream-json` 持久流式协议：启动 `claude -p --output-format stream-json --verbose --input-format stream-json --include-partial-messages`，按权限设置追加对应参数、非空模型追加 `--model <model>`，最后原样追加 profile 的 args；dsh-agents 经 stdin/stdout NDJSON 驱动同一个长驻进程，会话流式输出进度（含 partial message 事件）并接受后续消息。命令行里不会出现提示词。
 - 权限参数跟随 profile 的 `permissions` 设置：缺省或 `auto` 传 `--dangerously-skip-permissions`，`manual` 传 `--permission-prompt-tool=stdio --permission-mode default`。
-- 保留一次性回退命令行 `claude -p --output-format json --dangerously-skip-permissions`：profile 里模型非空时追加 `--model <model>`，随后原样追加 profile 的 args；回退模式通过标准输入传入提示词。
+- 为 `auto` 配置保留一次性回退命令行 `claude -p --output-format json --dangerously-skip-permissions`：profile 里模型非空时追加 `--model <model>`，随后原样追加 profile 的 args；回退模式通过标准输入传入提示词。`manual` 配置在进程启动前直接拒绝，因为一次性路径无法询问权限。
 - 解析一次性回退在 stdout 上的 JSON 结果信封：成功时返回 `ok` 与 `result` 文本，`is_error` 为 true 时返回失败并以 `result` 文本或上报的 subtype 作为错误，存在 `session_id` 时作为会话 ID 上报；不是结果信封的输出会以 stderr 首行或固定文案失败。
 - profile 的 `command`、`model`、`args`、`env`、`cwd`、`transport`、`sshHost`、`permissions` 与 `timeoutMs` 都由 dsh-agents 应用；适配器绝不改动 profile。
 
@@ -28,7 +28,7 @@ dsh plugin --profile web add @linxin666/dsh-agents-claude-code@latest
 - `command`：要执行的程序；留空则使用 `claude`，首尾空白会被裁掉。
 - `model`：非空时在持久协议启动与一次性回退里都以 `--model <model>` 传入；留空则沿用 CLI 默认模型。
 - `args`：追加在适配器固定参数之后，每项为一个 argv 值，不做 shell 引号处理。
-- `permissions`：`auto`（缺省）传 `--dangerously-skip-permissions`；`manual` 传 `--permission-prompt-tool=stdio --permission-mode default`，让权限请求经流式协议交给 dsh-agents 呈现。
+- `permissions`：`auto`（缺省）传 `--dangerously-skip-permissions`；`manual` 传 `--permission-prompt-tool=stdio --permission-mode default`，让权限请求经流式协议交给 dsh-agents 呈现。`manual` 配置会拒绝一次性回退，而不是跳过权限。
 - `env` 与 `cwd`：由 dsh-agents 应用到 CLI 进程；`env` 在继承的环境变量上追加。
 - `transport`、`sshHost` 与 `timeoutMs`：`local` 在本机运行，`ssh` 经 dsh-ssh 在指定主机上运行，`timeoutMs` 用于取消超时运行。
 
@@ -38,7 +38,7 @@ dsh plugin --profile web add @linxin666/dsh-agents-claude-code@latest
 
 - 默认 `auto` 模式下，每次持久协议启动都带 `--dangerously-skip-permissions`：Claude Code 可以不弹出确认就读写文件并执行命令。
 - `manual` 模式下，持久协议启动传 `--permission-prompt-tool=stdio --permission-mode default` 而非 `--dangerously-skip-permissions`，权限请求经协议交给 dsh-agents 呈现。
-- 一次性回退始终带 `--dangerously-skip-permissions` 并以无人值守方式运行；`ssh` 类型的 profile 经 dsh-ssh 在远端主机运行同样的协议或命令，权限模式相同。
+- 一次性回退只在 `auto` 模式下以无人值守、带 `--dangerously-skip-permissions` 运行；`manual` 配置在进程启动前被拒绝。`ssh` 类型的 profile 经 dsh-ssh 在远端主机运行同样的协议或命令，权限模式相同。
 - 本插件只拼 argv 并解析输出；不引入 shell，不注册网络路由，不保存凭据，也不提供设置入口。
 
 ## 已知限制

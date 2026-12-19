@@ -15,6 +15,7 @@ import type {
 import type { HarnessAdapter } from './harness-adapter.ts'
 import {
   pickAutoPermissionOption,
+  isPermissionChoice,
   type HarnessDriver,
   type HarnessDriverContext,
   type HarnessDriverEvents,
@@ -610,10 +611,17 @@ export class HarnessSessionManager {
     }
     if (session.permissions === 'auto') {
       const picked = pickAutoPermissionOption(request.options)
-        ?? request.options.find(option => option.kind === 'reject_once' || option.kind === 'reject_always')
-        ?? request.options[0]
-      if (picked !== undefined) session.driver.respondPermission(request.requestId, { optionId: picked.optionId })
-      return
+      if (picked !== undefined) {
+        session.driver.respondPermission(request.requestId, { optionId: picked.optionId })
+        return
+      }
+      if (!isPermissionChoice(request.options)) {
+        const reject = request.options.find(option => option.kind === 'reject_once' || option.kind === 'reject_always')
+        if (reject !== undefined) {
+          session.driver.respondPermission(request.requestId, { optionId: reject.optionId })
+          return
+        }
+      }
     }
     session.pendingPermissions.set(request.requestId, {
       requestId: request.requestId,

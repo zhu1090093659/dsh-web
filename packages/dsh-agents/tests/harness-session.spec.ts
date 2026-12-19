@@ -264,7 +264,7 @@ describe('harness session manager lifecycle', () => {
   })
 
   it('operator auto-approves permission requests in auto mode without parking the session', async () => {
-    // Given an auto-permission profile, When the driver asks for permission, Then the manager answers with the allow option immediately.
+    // Given an auto-permission profile, When the driver asks for permission, Then the manager answers with the one-off allow option immediately and does not persist allow-always.
     const fixture = makeFixture()
     const { id } = await fixture.manager.start(fixture.profile, fixture.adapter)
     const driver = fixture.drivers[0]!
@@ -272,7 +272,50 @@ describe('harness session manager lifecycle', () => {
     driver.permission(allowViews)
     expect(fixture.manager.get(id)?.status).toBe('running')
     expect(fixture.manager.get(id)?.permission).toBeUndefined()
-    expect(driver.permissions).toEqual([{ requestId: 'perm-1', optionId: 'allow-always' }])
+    expect(driver.permissions).toEqual([{ requestId: 'perm-1', optionId: 'allow-once' }])
+    driver.resolve({ ok: true, text: 'done' })
+    await turn
+  })
+
+  it('operator parks a chooser permission request in auto mode instead of guessing one allow option', async () => {
+    // Given an auto-permission profile and a permission request carrying two allow_once choices, When the driver asks, Then the manager parks it for a human choice and answers only the selected option.
+    const fixture = makeFixture()
+    const { id } = await fixture.manager.start(fixture.profile, fixture.adapter)
+    const driver = fixture.drivers[0]!
+    const turn = fixture.manager.turn(id, 'choose')
+    driver.permission({
+      requestId: 'perm-choice',
+      title: 'Choose a mode',
+      options: [
+        { optionId: 'choice-a', name: 'Mode A', kind: 'allow_once' },
+        { optionId: 'choice-b', name: 'Mode B', kind: 'allow_once' },
+      ],
+    })
+    expect(fixture.manager.get(id)).toMatchObject({ status: 'waiting-permission', permission: { requestId: 'perm-choice' } })
+    expect(driver.permissions).toEqual([])
+    const answered = await fixture.manager.respondPermission(id, 'perm-choice', 'choice-b')
+    expect(answered.status).toBe('running')
+    expect(driver.permissions).toEqual([{ requestId: 'perm-choice', optionId: 'choice-b' }])
+    driver.resolve({ ok: true, text: 'done' })
+    await turn
+  })
+
+  it('operator auto-rejects in auto mode when a permission request offers no allow option', async () => {
+    // Given an auto-permission profile and a request with only reject options, When the driver asks, Then the manager answers reject_once without parking the session.
+    const fixture = makeFixture()
+    const { id } = await fixture.manager.start(fixture.profile, fixture.adapter)
+    const driver = fixture.drivers[0]!
+    const turn = fixture.manager.turn(id, 'deny')
+    driver.permission({
+      requestId: 'perm-deny',
+      title: 'Denied request',
+      options: [
+        { optionId: 'deny-always', name: 'Deny always', kind: 'reject_always' },
+        { optionId: 'deny-once', name: 'Deny once', kind: 'reject_once' },
+      ],
+    })
+    expect(fixture.manager.get(id)?.status).toBe('running')
+    expect(driver.permissions).toEqual([{ requestId: 'perm-deny', optionId: 'deny-always' }])
     driver.resolve({ ok: true, text: 'done' })
     await turn
   })

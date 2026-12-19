@@ -59,6 +59,9 @@ function parseEnvelope(stdout: string): Record<string, unknown> | undefined {
 }
 
 export function invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation {
+  if ((profile.permissions ?? 'auto') === 'manual') {
+    throw new Error('Antigravity one-shot invocation cannot ask for permissions; use the ACP session or set permissions to auto')
+  }
   const argv = [commandOf(profile), '--prompt=' + input.prompt, '--output-format', 'json', '--dangerously-skip-permissions']
   const model = modelOf(profile)
   if (model !== undefined) argv.push('--model', model)

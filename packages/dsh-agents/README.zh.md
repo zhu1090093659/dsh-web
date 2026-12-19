@@ -13,11 +13,12 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 - 运行成员时经宿主 agent 预设注册表解析预设、经宿主网关创建会话、把会话改名为 `<小队名> / <成员名>`、钉住权限与模型路由，并记录一条运行记录。
 - **Harness 配置**通过已安装的适配器（Claude Code、Codex、Kimi Code 或 Antigravity）指定外部 CLI agent 及其运行方式：命令、模型、额外参数、环境变量、工作目录、本机或 `ssh` 传输、超时与 `permissions`（`auto` 或 `manual`，默认 `auto`）。
 - 绑定 Harness 的成员直接运行该 CLI，不创建 DSH 会话；每个启用的 Harness 配置同时成为一个外部子代理提供方，并带有自己的模型可调用工具。四个官方适配器以持久流式会话驱动 CLI——Kimi Code 与 Antigravity 走 ACP，Claude Code 走原生 stream-json 模式，Codex 走原生 app-server 协议——其实时记录、追加消息、取消与权限请求都送达原生 DSH UI。
+- **团队委派**：根会话启用 Agent Teams 后，主 Agent 会拿到全部小队成员与已启用 Harness 配置的名册，并可用一次 `agents_delegate` 调用启动其中任意一个；DSH 成员成为可续跑的 Team teammate，Harness 目标保持外部一次性运行。
 - **@ 唤醒**：在 DSH 会话输入框输入 `@` 会出现「智能体」分组，列出所有小队成员与已启用的 Harness 配置；选中或输入 `@名称` 后接任务并回车即可唤醒对应成员：DSH 成员新建并打开会话，Harness 成员与 Harness 配置在当前会话的活动面板中显示实时记录。
 
 ## 基于原生 Agent Teams 运行期的整队运行
 
-协作归部署自带的 Agent Teams 运行期：base bundle 的 `agent-team` 与 `tool-agent-team` 两行提供 `agentTeams` 服务、`team_task_*` 共享任务板、`team:policy` 提示词段与 `agentTeam` 会话投影，本包一个都不挂载。它在这层运行期之上只贡献四件事：小队定义账本、面板、成员运行，以及整队编排——告诉 Lead 成员是谁的名册上下文，和让原生任务板从 Lead 第一轮起就可用的 Team 模式开关。
+协作归部署自带的 Agent Teams 运行期：base bundle 的 `agent-team` 与 `tool-agent-team` 两行提供 `agentTeams` 服务、`team_task_*` 共享任务板、`team:policy` 提示词段与 `agentTeam` 会话投影，本包一个都不挂载。它在这层运行期之上贡献小队定义账本、面板、成员运行、整队编排与团队委派——`team:squad` 名册上下文、让原生任务板从 Lead 第一轮起就可用的 Team 模式开关，以及用一次调用启动任意小队成员或 Harness 配置的 `agents_delegate` 工具。
 
 ### 启动顺序
 
@@ -39,6 +40,7 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 - 名册与目标以 `team:squad` 系统提示词 **context**（不是 section）送达 Lead，因此登记了 `complete` 段的成员预设也无法把它们丢掉。本包按 order 125 注册它，位置在 subagent 委派上下文之后、harness 源段之前，这个位置由本包自持，而不是到宿主的中央表里读。
 - 每个成员一行：名称、预设、写明「继承自 Lead」的权限、模型，以及成员完整简报。简报整段送达，绝不压缩成摘要：Lead 用它原样开启该成员的 spawn 提示词。
 - Harness 成员那一行带的是 Harness 名称、适配器标签与可调用的 Harness 工具，而不是预设、权限与模型；同一段上下文要求 Lead 调用该工具时把 `description` 设为成员名，并让 `prompt` 以成员简报原文开场、随后接具体任务。
+- 它在 `agents_delegate` 可见时优先使用该工具：`target` 是行上列出的成员句柄，`prompt` 是具体任务，预设、模型钉住与完整简报都由 Host 施加。本节中原生 `subagent` 与按配置 Harness 工具的说明保留为兜底。
 - 同一段上下文写明派出契约：`description` 是上面列出的成员名本身，并成为该 teammate 的 label；`agent_preset` 是成员预设 id（与模型参数一样，只有本部署提供可选预设列表时才会出现）；`provider`、`model`、`reasoning_effort` 承载模型钉住；`prompt` 以成员简报开场。本部署兑现不了的钉住（包括不显示 `agent_preset` 的情形）要在 Lead 的回复里说明，而不是悄悄丢掉。
 - 它还写明任务板契约：一个工作项一块共享任务，依赖用 `blockedBy`，每个 teammate 认领并完成自己那块，`send_message` 引导运行中的 teammate，`wait_agent` 收取结果。
 
@@ -47,10 +49,19 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 - teammate 的权限在委派那一刻从父会话捕获，原生 subagent 工具根本没有 permission 参数。因此成员声明的权限在整队运行里只是名册上的一句话，不是本包能落到 teammate 上的钉住：Lead 自己必须拥有成员需要的一切权限。
 - 成员运行是另一条路径——那个会话由本包创建，因此在首条消息之前经宿主命令派发器施加钉住的权限；被拒绝时该次运行以 `session-pin-failed` 失败。
 
+### 从已启用 Team 的会话委派
+
+- 只要有存活的**根会话**开启 Team 模式，`team:squad` 就渲染通用 Team 名册：全部小队及其成员，加上每个未绑定小队成员的已启用 Harness 配置。小队 Lead 保留自己的运行名册与目标；teammate 与未开 Team 模式的会话没有通用名册。
+- 名册每一行给出一个精确的 `target` 字符串——唯一的成员名或 id、限定形式的 `<小队> / <成员>`（重名时用 id 限定），或 `harness:<id>`——运行时钉住，以及有界的一行简报摘要（160 字符）。完整简报由 `agents_delegate` 施加，主 Agent 无需抄写。
+- `agents_delegate({ target, prompt, name?, description? })` 用部署自己的 `spawn` 子代理提供方启动目标，并立即返回 `{ kind: 'activation', name }`。对 DSH 成员，宿主向注册表解析钉住的预设，把模型钉住与思考档位映射到 `agentOptions`，用成员简报原文加具体任务开场，并启动一个新的可续跑 teammate：`list_agents`、`send_message` 与 Team 任务归属都能用返回的名字。
+- Harness 成员或独立 Harness 配置先校验已启用且适配器已安装；宿主用现有 Harness 提供方启动，让成员简报作为 CLI 提示词开头，并保留相同的工具上下文标记以呈现实时进度。该激活是外部一次性运行：会返回结果，但绝不出现在 `list_agents`，不接受 `send_message`，也不能拥有 Team 任务。
+- 拒绝会抛出一个具名错误且不启动任何东西：未知或歧义目标、缺失或禁用的 Harness、未安装的适配器、不可用的模型钉住、未知或损坏的预设，或部署没有可用的 `spawn` 提供方。`agents_delegate` 不施加权限钉住：teammate 与原生 subagent 面一样继承父会话权限。
+- 该工具与其它小队工具一样全局注册，在 Team 模式之外也可作为普通委派使用；只有名册上下文受 Team 模式门控。通用名册每次装配都从实时账本与 Harness 配置读取，因此修改下一轮即生效、无需重启，关闭 Team 模式即撤下。
+
 ### 成员简报
 
 - `dsh-agents:member-brief` 段在装配时刻从账本取出成员运行会话的简报，因此改过的简报下一轮即生效。它只对成员运行会话生效，其它会话一律为空段，由 Host 丢弃。
-- teammate 的简报改由队长在 spawn 提示词里带过去，这也是 `team:squad` 名册要携带完整简报的原因。这是对早期 fork 的一处有意收窄：fork 里 teammate 的简报进的是它的系统提示，而原生委派面没有给子会话提供系统提示接缝，简报只能随首条消息送达。要做到按段注入，就得把每个被 announce 的子会话按 label 反查回成员定义——可行但未验证，因此现行契约把这处取舍写明，而不是藏起来。
+- 经 `agents_delegate` 启动的 teammate 由宿主从账本读取简报并原样拼在任务前面；经原生 subagent 工具启动的 teammate 则由队长从名册把完整简报抄进提示词。小队 Lead 名册为这条原生兜底路径保留完整简报，通用 Team 名册只带有界摘要。这是对早期 fork 的一处有意收窄：fork 里 teammate 的简报进的是它的系统提示，而原生委派面没有给子会话提供系统提示接缝，简报只能随首条消息送达。要做到按段注入，就得把每个被 announce 的子会话按 label 反查回成员定义——可行但未验证，因此现行契约把这处取舍写明，而不是藏起来。
 
 ### 实时队伍视图
 
@@ -69,7 +80,7 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 ## 模型可调用工具面
 
-每个会话都拿到 host 半区提供的十个小队定义管理工具。它们在进程内直接调用 `AgentsHostService`：不新增路由、不发 HTTP 请求、不复制业务校验，因此一次工具调用与浏览器页面走的是同一个账本、同一套规则。每个启用的 Harness 配置另加一个自己的委派工具（见 CLI Harness）。
+每个会话都拿到 host 半区提供的十一个小队工具：十个定义管理与独立运行工具，加上 `agents_delegate`。它们在进程内直接调用 `AgentsHostService`：不新增路由、不发 HTTP 请求、不复制业务校验，因此一次工具调用与浏览器页面走的是同一个账本、同一套规则。每个启用的 Harness 配置另加一个自己的委派工具（见 CLI Harness）。
 
 | 工具 | 参数 | 成功值 |
 | --- | --- | --- |
@@ -83,8 +94,9 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 | `squad_member_remove` | `{ squadId, memberId, confirm: true }` | `{ ok: true, deleted: { id, name, squadId } }` |
 | `squads_run_member` | `{ squadId, memberId, firstMessage? }` | `{ ok: true, run }` |
 | `squads_run_squad` | `{ squadId, goal? }` | `{ ok: true, run }` |
+| `agents_delegate` | `{ target, prompt, name?, description? }` | `{ kind: 'activation', name }`——把小队成员或 Harness 启动为调用会话的 teammate |
 
-两个运行工具走的是页面自己用的那两个方法——`AgentsHostService.run` 与 `AgentsHostService.runSquad`——所以启动顺序、fail-closed 的钉住行为和运行记录同样归页面所有。`squads_run_squad` 只收一个目标：DSH Lead 经 `team:squad` 系统提示词 context 收到目标，绝不塞进首条用户消息；Harness Lead 的目标与名册直接写进它的首轮提示词。`squads_run_member` 作用在 Harness 成员上时记录并启动一次 CLI 运行，而不是创建一个 DSH 会话。
+两个运行工具走的是页面自己用的那两个方法——`AgentsHostService.run` 与 `AgentsHostService.runSquad`——所以启动顺序、fail-closed 的钉住行为和运行记录同样归页面所有。`squads_run_squad` 只收一个目标：DSH Lead 经 `team:squad` 系统提示词 context 收到目标，绝不塞进首条用户消息；Harness Lead 的目标与名册直接写进它的首轮提示词。`squads_run_member` 作用在 Harness 成员上时记录并启动一次 CLI 运行，而不是创建一个 DSH 会话。`agents_delegate` 从实时账本与 Harness 配置解析目标并经原生 subagent 运行期启动：它自己施加成员简报、预设与模型钉住，因此在 Team 模式下是首选路径；`squads_run_member` 仍是独立会话路径。
 
 ### 门控与公告
 
@@ -98,11 +110,11 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 ### 与任务板工具的区别
 
-这十个是跨会话的定义管理，因此每个会话都看得到，也都不需要 Team 模式。任务板工具——`team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update`——属于部署自己的 Agent Teams 行，由本包为整队 Lead 打开的 Team 模式圈定作用范围，那一块共享任务板也来自那里。`send_message`、`wait_agent`、`interrupt_agent` 是宿主自己的子代理协调工具。本包一个都不挂载、不替换任何工具，也不关闭任何原生工具：普通会话的原生子代理面原样保留，整队 Lead 拿到 Team 模式解锁的那块任务板。
+这十一个是跨会话工具，因此每个会话都看得到，也都不需要 Team 模式。`agents_delegate` 不开 Team 模式也能作为普通委派使用；只对启用了 Team 的根会话或小队 Lead 出现的，是列出其目标的 `team:squad` 名册。任务板工具——`team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update`——属于部署自己的 Agent Teams 行，由原生 Team 模式圈定作用范围——本包为整队 Lead 打开它，用户也可以在任何根会话手动启用——那一块共享任务板也来自那里。`send_message`、`wait_agent`、`interrupt_agent` 是宿主自己的子代理协调工具。本包一个都不挂载、不替换任何工具，也不关闭任何原生工具：普通会话的原生子代理面原样保留，启用 Team 的会话拿到 Team 模式解锁的那块任务板。
 
 ### 失败面
 
-领域拒绝是返回值，不是抛异常：`{ ok: false, code, message }`，`code` 取自本包既有的错误码——参数非法是 `invalid-request`，其余如 `team-not-found`、`member-not-found`、`preset-registry-unavailable`、`preset-unknown`、`preset-unavailable`、`workspace-unavailable`、`workspace-unknown`、`ledger-corrupt`、`harness-not-found`、`harness-disabled`、`harness-adapter-unavailable`、`harness-probe-failed`、`harness-start-failed`、`harness-ssh-unavailable`、`harness-ssh-host-unknown`。工具面不新增任何码；只有本插件之外的失败才会被抛出。
+定义管理与独立运行工具的领域拒绝是返回值，不是抛异常：`{ ok: false, code, message }`，`code` 取自本包既有的错误码——参数非法是 `invalid-request`，其余如 `team-not-found`、`member-not-found`、`preset-registry-unavailable`、`preset-unknown`、`preset-unavailable`、`workspace-unavailable`、`workspace-unknown`、`ledger-corrupt`、`harness-not-found`、`harness-disabled`、`harness-adapter-unavailable`、`harness-probe-failed`、`harness-start-failed`、`harness-ssh-unavailable`、`harness-ssh-host-unknown`。`agents_delegate` 改走原生委派工具的约定：拒绝——未知或歧义目标、缺失或禁用的 Harness、未安装的适配器、不可用的预设或模型钉住，或没有可用的 `spawn` 提供方——抛出一个有界错误且不启动任何东西。工具面不新增这些之外自己的错误码。
 
 ## CLI Harness
 
@@ -130,7 +142,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 ### 权限审批
 
 - `permissions` 在配置上可选（`auto` 或 `manual`，默认 `auto`），在 `protocol.ts` 校验、持久化进 `harnesses.json`，并可在 Harness 面板表单中编辑。
-- `auto` 自动应答 CLI 的权限请求，保留此前无人值守的全权限行为：ACP 优先选 `allow_always`，其次 `allow_once`；Claude 以 `--dangerously-skip-permissions` 启动；Codex 以 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'` 启动。
+- `auto` 自动应答 CLI 的权限请求，保留此前无人值守的全权限行为：ACP 优先选一次性的 `allow_once`，其次 `allow_always`，遇到选择题（同一 allow 类型有多个选项）时停在会话上等人工选择而不是猜测；Claude 以 `--dangerously-skip-permissions` 启动；Codex 以 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'` 启动。一次性回退在 Claude Code、Codex 与 Antigravity 适配器上会拒绝 `manual` 配置，而不是绕过权限。
 - `manual` 把请求停在会话上（`status: waiting-permission`）并送到实时 UI：ACP 按 agent 发来的选项原样提供；Claude 的 `can_use_tool` 提供 allow/deny；Codex 的命令与文件修改审批提供 `accept`、`acceptForSession`、`decline` 与 `cancel`。Claude 手动模式以 `--permission-prompt-tool=stdio --permission-mode default` 启动；Codex 手动模式使用 `approvalPolicy: 'on-request'` 与 `sandbox: 'workspace-write'`。
 - 并发的权限请求会排队逐个显示，每个回答只结算对应的请求 id。没有活动轮次时到达的请求会被拒绝，未知的请求 id 或选项 id 返回 `harness-permission-unknown`。
 
@@ -246,7 +258,7 @@ POST /dsh-agents/api/harness/close
 - id 与时间戳由 Host 铸造；带未知字段的草稿直接拒绝而不合并，调用方无法给自己的行盖戳。
 - `@` 唤醒复用 `/run` 与 `harness/run` 两个写路由：它们与其它路由共享同一 loopback/同源围栏与 64 KiB 请求体上限；`parentSessionId` 只作为有界不透明过滤键保存，用于把实时会话显示在对应 DSH 会话的活动面板。
 - 成员简报是用户自写文本：对 DSH 成员经系统提示词送达该成员自己的运行会话，对 Harness 成员作为交给 CLI 的任务文本开头；整队运行时还经 `team:squad` 名册上下文送达 Lead 会话，队长的 spawn 提示词就取自那里。其它会话看不到它。
-- Harness CLI 按配置的权限审批模式运行。`auto`（默认）自动应答 CLI 的权限请求，保留此前无人值守的全权限行为：ACP 优先选 `allow_always`，其次 `allow_once`；Claude 以 `--dangerously-skip-permissions` 启动；Codex 以 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'` 启动。`manual` 把权限请求停在会话上（`status: waiting-permission`）并送到本机 loopback/同源 UI：ACP 按 agent 发来的选项原样提供，Claude 的 `can_use_tool` 提供 allow/deny，Codex 的命令与文件修改审批提供 `accept`、`acceptForSession`、`decline` 与 `cancel`；Claude 手动模式以 `--permission-prompt-tool=stdio --permission-mode default` 启动，Codex 手动模式使用 `approvalPolicy: 'on-request'` 与 `sandbox: 'workspace-write'`。
+- Harness CLI 按配置的权限审批模式运行。`auto`（默认）自动应答 CLI 的权限请求，保留此前无人值守的全权限行为：ACP 优先选一次性的 `allow_once`，其次 `allow_always`，遇到选择题（同一 allow 类型有多个选项）时停在会话上等人工选择而不是猜测；Claude 以 `--dangerously-skip-permissions` 启动；Codex 以 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'` 启动。`manual` 把权限请求停在会话上（`status: waiting-permission`）并送到本机 loopback/同源 UI：ACP 按 agent 发来的选项原样提供，Claude 的 `can_use_tool` 提供 allow/deny，Codex 的命令与文件修改审批提供 `accept`、`acceptForSession`、`decline` 与 `cancel`；Claude 手动模式以 `--permission-prompt-tool=stdio --permission-mode default` 启动，Codex 手动模式使用 `approvalPolicy: 'on-request'` 与 `sandbox: 'workspace-write'`。无法询问权限的一次性回退会在进程启动前拒绝 `manual` 配置（Claude Code、Codex 与 Antigravity）。
 - Harness 配置的 `command`、`args`、`env` 与 `cwd` 是用户自写的配置，以宿主用户权限（`ssh` 传输时为 SSH 账户权限）执行。本插件没有自己的凭据存储——各 CLI 使用自己的登录——但 `env` 条目（包括用户放入的 API key）以明文存放在仅所有者可读的 Harness 账本（0600）中，并返回给受信任的 agents 面板；持久 SSH 会话也会把它们写进远端 0700 会话目录的 `session.sh`，该目录在关闭或启动失败后删除。旧 `ssh` 运行器以 umask 077 创建远端运行目录（0700 目录；启动器写入的文件在同一 umask 下为 0600），并在确认结算后删除。
 - 提示词经 stdio（一次性兜底路径经 stdin 或 argv）传给 CLI，并被发送到该供应商的模型；Harness 工具不向模型提供模型或预设选择。
 
@@ -262,6 +274,10 @@ POST /dsh-agents/api/harness/close
 - 创建并运行定义的 agent 是在自行消耗配额：工具由模型驱动，每次运行都是一个真实会话。
 - `squads_create` 带 `members` 时不是一次原子写入：参数先全部校验，随后建队并逐个加成员，因此只加进部分成员的中间态只可能在账本写入本身失败（例如磁盘错误）时出现。再调一次 `squad_member_add` 即可补齐。
 - 成员声明的权限只约束成员运行。teammate 在被启动的那一刻继承父会话的权限，因此成员需要的权限高于 Lead 时，定义本身给不了。
+- `agents_delegate` 用部署自己的 `spawn` 子代理提供方启动 DSH 成员；部署省略或改名该提供方时，在任何子会话启动之前以 `session-create-failed` 失败。
+- 经 `agents_delegate` 启动的 Harness 目标仍是外部一次性运行：不能给它发消息、分配 Team 任务，也不会出现在 `list_agents`；它的完成结果作为子代理通知送达。
+- 通用 Team 名册为每段简报只带 160 字符的有界摘要；完整简报只在 `agents_delegate` 启动该成员时读取。
+- 通用 Team 名册只出现在启用了 Team 模式的存活根会话；teammate 与未开 Team 模式的会话没有通用名册。
 - 实时队伍视图要求部署为 Lead 会话发布 `subagentCatalog`；完全不发布的部署会把名册读作不可用，运行记录照旧可用。
 - Harness 实时进度显示在工具卡片、dsh-agents 会话面板活动与 agents 面板，不显示在 DSH 自有的内置外部子代理列表里：宿主那一区域的外部提供方缝仍然只承载最终结果，并把外部叶子显示为静态行。
 - Claude Code 与 Codex 走 ACP 需要第三方适配器，因此官方二进制改用各自的原生流式协议（供应商提供原生协议时用原生协议，说 ACP 的 agent 用 ACP）；Kimi Code 与 Antigravity 说 ACP。

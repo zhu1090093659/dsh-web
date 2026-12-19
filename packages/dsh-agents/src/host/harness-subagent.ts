@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { defineTool, ToolContextUnavailableError, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SubagentActivationSpec, SubagentProvider, SubagentResult, SubagentRun } from '@deepseek-ai/dsh-subagent'
 import { HARNESS_PROMPT_MAX_LENGTH, derivedHarnessToolName, type HarnessLiveSessionView, type HarnessProfile } from '../protocol.ts'
@@ -24,6 +25,9 @@ export function harnessProviderName(profileId: string): string {
 export interface HarnessSubagentsFace {
   registerProvider(provider: SubagentProvider): () => void
   startActivation(spec: SubagentActivationSpec): Promise<{ name: string }>
+  getProvider?(name: string): SubagentProvider | undefined
+  resolveMaxDepth?(configured?: number | 'provider-managed'): number | undefined
+  rootOf?(caller: Agent): Agent
 }
 
 export interface HarnessToolsFace {
@@ -124,7 +128,7 @@ export class HarnessSubagentRuntime {
       let disposeTool: (() => void) | undefined
       if (tools !== undefined) {
         try {
-          disposeTool = tools.register(this.buildTool(profile, subagents))
+          disposeTool = tools.register(this.buildTool(profile))
         } catch (error) {
           this.warn('the harness subagent tool for profile "' + profile.id + '" could not be registered', error)
           disposeProvider()
@@ -218,8 +222,35 @@ export class HarnessSubagentRuntime {
     }
   }
 
-  private buildTool(profile: HarnessProfile, subagents: HarnessSubagentsFace): ToolDefinition {
-    const providerName = harnessProviderName(profile.id)
+  /** Shared by the per-profile tool and dsh-agents delegation, keeping call context tagging. */
+  async startForTool(
+    profile: HarnessProfile,
+    request: { readonly description: string; readonly name?: string; readonly prompt: string },
+    exec: { readonly parent: Agent; readonly signal: AbortSignal; readonly callId?: string },
+  ): Promise<{ name: string }> {
+    const subagents = this.activeSubagents
+    if (subagents === undefined) throw new ToolContextUnavailableError('the harness subagent runtime is no longer available')
+    if (request.prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
+      throw new Error('the harness prompt is ' + request.prompt.length + ' characters and the cap is ' + HARNESS_PROMPT_MAX_LENGTH)
+    }
+    const callId = exec.callId
+    const activation = await this.toolContext.run(
+      { parentSessionId: exec.parent.id, ...(callId === undefined ? {} : { callId }) },
+      () => subagents.startActivation({
+        provider: harnessProviderName(profile.id),
+        label: request.description,
+        ...(request.name === undefined || request.name === '' ? {} : { name: request.name }),
+        prompt: [{ type: 'text', text: request.prompt }],
+        parent: exec.parent,
+        signal: exec.signal,
+        delivery: 'parent',
+      }),
+    )
+    if (callId !== undefined) this.options.tagActivation?.({ callId, parentSessionId: exec.parent.id }, activation.name)
+    return { name: activation.name }
+  }
+
+  private buildTool(profile: HarnessProfile): ToolDefinition {
     const toolName = derivedHarnessToolName(profile.id)
     const adapter = this.options.adapters.get(profile.adapter)
     const target = profile.transport === 'ssh'
@@ -230,7 +261,7 @@ export class HarnessSubagentRuntime {
     const description = 'Delegate a self-contained task to the external CLI harness "' + profile.name + '" (' + (adapter?.label ?? profile.adapter) + ')' + target
       + '. It runs the CLI in its own process with its own model and credentials; it does not share this conversation\'s context.'
       + (streaming
-        ? ' The tool starts the run and returns its name immediately; the run streams live progress into its own view and keeps the session open there for follow-up messages and cancellation, while the runtime delivers the final result as a subagent completion notice.'
+        ? ' The tool starts the run and returns its name immediately; the run streams live progress into its own view, where the user can send follow-ups and cancel, while the runtime delivers the final result as a subagent completion notice. This external run does not accept model send_message follow-ups.'
         : ' The tool runs the CLI to completion and delivers its result as a subagent completion notice.')
       + ' Use description as the short display label, name to address the run, and prompt as the complete task text.'
     return defineTool({
@@ -258,25 +289,17 @@ export class HarnessSubagentRuntime {
       execute: async (args, exec) => {
         const parent = exec.agent
         if (parent === undefined) throw new ToolContextUnavailableError('a harness delegation tool requires a calling agent (exec.agent was undefined)')
-        if (this.activeSubagents !== subagents) throw new ToolContextUnavailableError('the harness subagent runtime is no longer available')
-        if (args.prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
-          throw new Error('the harness prompt is ' + args.prompt.length + ' characters and the cap is ' + HARNESS_PROMPT_MAX_LENGTH)
-        }
         const callId = typeof exec.callId === 'string' && exec.callId !== '' ? exec.callId : undefined
-        const activation = await this.toolContext.run(
-          { parentSessionId: parent.id, ...(callId === undefined ? {} : { callId }) },
-          () => subagents.startActivation({
-            provider: providerName,
-            label: args.description,
-            ...(args.name === undefined || args.name === '' ? {} : { name: args.name }),
-            prompt: [{ type: 'text', text: args.prompt }],
-            parent,
-            signal: exec.signal,
-            delivery: 'parent',
-          }),
-        )
-        if (callId !== undefined) this.options.tagActivation?.({ callId, parentSessionId: parent.id }, activation.name)
-        return { kind: 'activation' as const, name: activation.name }
+        const started = await this.startForTool(profile, {
+          description: args.description,
+          ...(args.name === undefined ? {} : { name: args.name }),
+          prompt: args.prompt,
+        }, {
+          parent,
+          signal: exec.signal,
+          ...(callId === undefined ? {} : { callId }),
+        })
+        return { kind: 'activation' as const, name: started.name }
       },
     })
   }

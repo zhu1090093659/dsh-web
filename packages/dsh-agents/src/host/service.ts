@@ -7,7 +7,7 @@ import { agentsHomeDirectory } from './home.ts'
 import { DescribeError, type SquadDescriber } from './describe.ts'
 import { listOfferedModelCatalog, preferredModelRoute } from './model-catalog.ts'
 import { listOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
-import { harnessLeadPrompt, squadContextText, squadRunFor, type SquadHarnessInfo } from './squad.ts'
+import { harnessLeadPrompt, squadContextText, squadRunFor, teamAgentsContextText, type SquadHarnessInfo, type TeamHarnessInfo } from './squad.ts'
 import type { HarnessHostFace } from './harness-service.ts'
 import type { HarnessTurnOutcome } from './harness-driver.ts'
 import type { HarnessRunHandle } from './harness-runner.ts'
@@ -502,6 +502,36 @@ export class AgentsHostService {
 
   squadContext(sessionId: string | undefined): string {
     return squadContextText(sessionId, this.promptView(), this.harnessLookup())
+  }
+
+  /** A squad Lead keeps its run roster; any other Team-enabled root gets every callable member and harness. */
+  teamContext(sessionId: string | undefined, teamMode: boolean): string {
+    const view = this.promptView()
+    if (squadRunFor(sessionId, view) !== undefined) return squadContextText(sessionId, view, this.harnessLookup())
+    if (!teamMode) return ''
+    return teamAgentsContextText(view, this.teamHarnesses())
+  }
+
+  private teamHarnesses(): TeamHarnessInfo[] {
+    const harness = this.harness
+    if (harness === undefined) return []
+    try {
+      return harness.profiles().map((profile) => {
+        const label = harness.adapterLabel(profile.adapter)
+        return {
+          id: profile.id,
+          name: profile.name,
+          toolName: harness.toolNameFor(profile),
+          adapterLabel: label ?? profile.adapter,
+          enabled: profile.enabled,
+          callable: profile.enabled && label !== undefined,
+          ...(profile.description === undefined ? {} : { description: profile.description }),
+          transport: profile.transport,
+        }
+      })
+    } catch {
+      return []
+    }
   }
 
   private harnessLookup(): ((id: string) => SquadHarnessInfo | undefined) | undefined {

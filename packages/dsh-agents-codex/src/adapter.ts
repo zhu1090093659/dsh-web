@@ -69,6 +69,9 @@ function eventFailure(event: Record<string, unknown>, type: string): string {
 }
 
 export function invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation {
+  if ((profile.permissions ?? 'auto') === 'manual') {
+    throw new Error('Codex one-shot invocation cannot ask for permissions; use the app-server session or set permissions to auto')
+  }
   const argv = [commandOf(profile), 'exec', '--json', '--sandbox', 'danger-full-access', '--skip-git-repo-check']
   const model = modelOf(profile)
   if (model !== undefined) argv.push('--model', model)

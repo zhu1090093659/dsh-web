@@ -69,6 +69,9 @@ function subtypeError(subtype: unknown): string {
 }
 
 export function invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation {
+  if ((profile.permissions ?? 'auto') === 'manual') {
+    throw new Error('Claude Code one-shot invocation cannot ask for permissions; use the persistent stream-json session or set permissions to auto')
+  }
   const argv = [commandOf(profile), '-p', '--output-format', 'json', '--dangerously-skip-permissions']
   const model = modelOf(profile)
   if (model !== undefined) argv.push('--model', model)

@@ -1,4 +1,5 @@
-import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { defineTool, ToolContextUnavailableError, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { isAgentsError } from '../core/errors.ts'
 import {
   ID_MAX_LENGTH,
@@ -19,6 +20,7 @@ import {
   type TeamDefinition,
   type TeamDraft,
 } from '../protocol.ts'
+import type { DelegateRequest, DelegateStartResult } from './team-delegate.ts'
 
 export const AGENTS_TOOL_NAMES = [
   'squads_list',
@@ -31,9 +33,10 @@ export const AGENTS_TOOL_NAMES = [
   'squad_member_remove',
   'squads_run_member',
   'squads_run_squad',
+  'agents_delegate',
 ] as const
 
-export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch runs. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. A squad Lead likewise binds either leadPreset (a DSH session with the native team task board) or leadHarness (an external CLI harness given the roster and goal in its prompt, with no DSH session or task board). An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, and squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context or the harness prompt, never by a first message. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, when a harness profile is missing or disabled, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
+export const AGENTS_TOOL_GUIDANCE = 'dsh-agents owns this Host\'s agent-squad definitions, and the Web GUI squad panel edits the same ledger. squads_list and squads_read inspect definitions; squads_create, squads_update, squads_delete, squad_member_add, squad_member_update and squad_member_remove edit them; squads_run_member and squads_run_squad launch standalone runs; agents_delegate starts a squad member or harness profile as a teammate of the calling session, applying the member preset, model pin and brief itself. A squad is a named set of member definitions sharing one workspace; a member either pins an agent preset, a permission preset, a model route with a reasoning effort, and a brief that becomes that member session system prompt, or binds a harness profile id (mutually exclusive with those DSH pins), in which case its brief opens the task text handed to the external CLI harness. A squad Lead likewise binds either leadPreset (a DSH session with the native team task board) or leadHarness (an external CLI harness given the roster and goal in its prompt, with no DSH session or task board). An update is a partial merge: an omitted field keeps its current value and an empty string clears it, and a name must not be blank. squads_delete and squad_member_remove require confirm: true and answer with the deleted name. A run may cost API quota: squads_run_member opens one real DSH session for a DSH member or starts the bound CLI harness directly for a harness member, squads_run_squad opens the Lead session of the whole squad with the goal carried by the squad context or the harness prompt, never by a first message, and agents_delegate starts a teammate in the calling session. A squad that pins no workspace is runnable: its session is composed in the Host default session directory. A run is refused before any session exists when a pinned workspace cannot be resolved on this Host, when the pinned agent preset is unknown, when a harness profile is missing or disabled, or when the ledger is unreadable; refusals arrive as ok:false with a stable code. Chinese triggers: 小队 / 小队定义 / 智能体小队.'
 
 export interface AgentsToolHost {
   stateView(): Promise<AgentsStateView>
@@ -43,6 +46,16 @@ export interface AgentsToolHost {
   deleteMember(teamId: string, memberId: string): TeamDefinition
   run(request: RunRequestBody, origin?: { parentSessionId?: string; callId?: string }): Promise<RunRecord>
   runSquad(request: SquadRunRequestBody): Promise<RunRecord>
+}
+
+export interface AgentsDelegateContext {
+  readonly parent: Agent
+  readonly signal: AbortSignal
+  readonly callId?: string
+}
+
+export interface AgentsDelegateFace {
+  delegate(request: DelegateRequest, context: AgentsDelegateContext): Promise<DelegateStartResult>
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -105,7 +118,7 @@ function merged(next: string | undefined, current: string | undefined): string |
   return next === '' ? undefined : next === undefined ? current : next
 }
 
-export function buildAgentsTools(host: AgentsToolHost): ToolDefinition[] {
+export function buildAgentsTools(host: AgentsToolHost, delegate?: AgentsDelegateFace): ToolDefinition[] {
   return [
     buildListTool(host),
     buildReadTool(host),
@@ -117,7 +130,52 @@ export function buildAgentsTools(host: AgentsToolHost): ToolDefinition[] {
     buildMemberRemoveTool(host),
     buildRunMemberTool(host),
     buildRunSquadTool(host),
+    buildDelegateTool(delegate),
   ]
+}
+
+function buildDelegateTool(delegate: AgentsDelegateFace | undefined): ToolDefinition {
+  return defineTool({
+    name: 'agents_delegate',
+    host: 'independent',
+    description: 'Start one dsh-agents squad member or external CLI harness from the team roster. A DSH member starts as a fresh continuable subagent, which is a Team teammate when Agent Teams is enabled: it appears in list_agents, accepts send_message, and can own team tasks. A harness target starts its CLI as an external one-shot run: it delivers a final result, appears in no list_agents, accepts no send_message and cannot own a team task. The Host applies the member preset, model pin and full brief itself, so put only the concrete task in prompt. Returns the activation name immediately; completion arrives as a subagent notice.',
+    parameters: {
+      target: { type: 'string', required: true, description: 'Target from the team roster: a squad member handle ("<squad> / <member>"), a unique member name or id, "harness:<id>" or a unique harness profile name.' },
+      prompt: { type: 'string', required: true, description: 'The complete concrete task for the agent. The Host prepends the member brief verbatim; do not repeat the brief.' },
+      description: { type: 'string', description: 'Optional short display label for the teammate; defaults to the target member or harness name.' },
+      name: { type: 'string', description: 'Optional lowercase agent name used by list_agents, send_message and team task ownership; omitted names default to agent-N.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          kind: { type: 'string', required: true, const: 'activation' },
+          name: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: 'started subagent ' + value.name }],
+      presentationMeta: (_args, value) => ({ kind: value.kind, name: value.name }),
+    },
+    isConcurrencySafe: () => true,
+    async execute(args, exec) {
+      const parent = exec.agent
+      if (parent === undefined) throw new ToolContextUnavailableError('agents_delegate requires a calling agent (exec.agent was undefined)')
+      if (delegate === undefined) throw new ToolContextUnavailableError('agents_delegate requires the Host subagent runtime')
+      const callId = typeof exec.callId === 'string' && exec.callId !== '' ? exec.callId : undefined
+      const started = await delegate.delegate({
+        target: args.target,
+        prompt: args.prompt,
+        ...(args.description === undefined ? {} : { description: args.description }),
+        ...(args.name === undefined ? {} : { name: args.name }),
+      }, {
+        parent,
+        signal: exec.signal,
+        ...(callId === undefined ? {} : { callId }),
+      })
+      return { kind: 'activation' as const, name: started.name }
+    },
+  })
 }
 
 function buildListTool(host: AgentsToolHost): ToolDefinition {

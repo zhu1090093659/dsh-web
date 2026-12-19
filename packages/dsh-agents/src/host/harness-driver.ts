@@ -79,7 +79,16 @@ export function harnessToolStatus(value: unknown): HarnessToolStatus {
 }
 
 export function pickAutoPermissionOption(options: readonly HarnessPermissionOption[]): HarnessPermissionOption | undefined {
-  return options.find(option => option.kind === 'allow_always') ?? options.find(option => option.kind === 'allow_once')
+  const once = options.filter(option => option.kind === 'allow_once')
+  const always = options.filter(option => option.kind === 'allow_always')
+  if (once.length > 1 || always.length > 1) return undefined
+  return once[0] ?? always[0]
+}
+
+/** A chooser offers several options of one allow kind; auto-answering cannot know which choice the user intended. */
+export function isPermissionChoice(options: readonly HarnessPermissionOption[]): boolean {
+  return options.filter(option => option.kind === 'allow_once').length > 1
+    || options.filter(option => option.kind === 'allow_always').length > 1
 }
 
 /** Splits a byte stream into newline-delimited JSON lines with a hard line-size bound. */

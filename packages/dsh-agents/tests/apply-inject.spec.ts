@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { apply, inject } from '../src/index.ts'
+import { apply, inject, SQUAD_CONTEXT_NAME } from '../src/index.ts'
 import { DSH_AGENTS_ROUTE_PATHS } from '../src/protocol.ts'
 
 interface FakeHostOptions {
@@ -17,6 +17,7 @@ interface FakeHost {
   readonly routes: string[]
   readonly warnings: string[]
   readonly events: string[]
+  readonly contexts: Array<{ name: string; text: (context: never) => string }>
   release(): void
 }
 
@@ -24,12 +25,16 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
   const routes: string[] = []
   const warnings: string[] = []
   const events: string[] = []
+  const contexts: Array<{ name: string; text: (context: never) => string }> = []
   const disposers: Array<() => unknown> = []
   const available = new Map<string, unknown>(Object.entries(services))
 
   const systemPrompt = {
     section: () => () => undefined,
-    context: () => () => undefined,
+    context: (registration: { name: string; text: (context: never) => string }): (() => void) => {
+      contexts.push(registration)
+      return () => undefined
+    },
     getSectionOrder: () => 0,
     getContextOrder: () => 0,
   }
@@ -83,6 +88,7 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
     routes,
     warnings,
     events,
+    contexts,
     release: () => {
       for (const dispose of disposers.splice(0)) {
         try {
@@ -259,6 +265,53 @@ describe('native Team mode for a squad Lead', () => {
     } finally {
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => { server.close(error => { if (error) reject(error); else resolve() }) })
+    }
+  })
+})
+
+describe('Team roster on an enabled root', () => {
+  it('operator with Team mode on gets the squad roster only for a root, and no text when Team mode is off', () => {
+    // Given one squad in the ledger and a root plus its child, When Team mode toggles on, Then only the root sees the roster, the child sees none, and turning Team mode off withdraws it again.
+    const dir = join(home, 'dsh-agents')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'ledger.json'), JSON.stringify({
+      schemaVersion: 1,
+      revision: 1,
+      teams: [{
+        id: 'team-1',
+        name: 'Research',
+        createdAt: 1,
+        updatedAt: 1,
+        members: [{ id: 'member-1', teamId: 'team-1', name: 'Scout', preset: 'xundong', brief: 'Reads the diff', createdAt: 1, updatedAt: 1 }],
+      }],
+      runs: [],
+    }))
+    let enabled = false
+    const agents = new Map<string, unknown>([
+      ['team-session', fakeAgent('team-session')],
+      ['child-session', fakeAgent('child-session', 'team-session')],
+    ])
+    const host = createFakeHost({
+      agents: { get: (id: string) => agents.get(id) },
+      agentTeams: { isEnabled: () => enabled, setEnabled: async () => undefined },
+    }, { strictPropertyReads: true })
+    try {
+      apply(host.ctx, { enabled: true })
+      const context = host.contexts.find(candidate => candidate.name === SQUAD_CONTEXT_NAME)
+      expect(context?.name).toBe(SQUAD_CONTEXT_NAME)
+      const render = (id: string): string => context!.text({ agent: { id } } as never)
+      expect(render('team-session')).toBe('')
+      enabled = true
+      const roster = render('team-session')
+      expect(roster).toContain('Agent Teams is enabled in this session')
+      expect(roster).toContain('Research')
+      expect(roster).toContain('target "Research / Scout"')
+      expect(roster).toContain('Reads the diff')
+      expect(render('child-session')).toBe('')
+      enabled = false
+      expect(render('team-session')).toBe('')
+    } finally {
+      host.release()
     }
   })
 })

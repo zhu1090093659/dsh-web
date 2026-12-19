@@ -65,6 +65,12 @@ describe('Codex invocation', () => {
     // Then no --model flag appears before the stdin marker.
     expect(result.argv).toEqual(['codex', 'exec', '--json', '--sandbox', 'danger-full-access', '--skip-git-repo-check', '-'])
   })
+
+  it('operator gets a refusal instead of a silent permission bypass on a manual one-shot invocation', () => {
+    // Given a profile that asks for manual permissions, When the one-shot invocation is built, Then it refuses because the one-shot path cannot ask anybody.
+    const given = profile({ permissions: 'manual' })
+    expect(() => adapter.invocation(given, { prompt: 'go', cwd: '/work' })).toThrow(/one-shot invocation cannot ask for permissions/)
+  })
 })
 
 describe('Codex streaming protocol', () => {

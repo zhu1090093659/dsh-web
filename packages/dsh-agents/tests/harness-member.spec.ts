@@ -407,3 +407,41 @@ describe('standalone harness wake', () => {
     expect(await codeOf(() => instance.harnessRun('oneshot', 'go'))).toBe('harness-adapter-unavailable')
   })
 })
+
+describe('team roster for a Team-enabled root', () => {
+  it('operator gets every squad member and enabled standalone harness, and no roster while Team mode is off', async () => {
+    // Given a squad with one DSH and one harness member plus a standalone and a disabled profile, When the Team roster renders for a non-Lead root, Then all callable targets appear and the disabled profile does not.
+    const dir = tempDir()
+    const harness = recordingHarness([
+      fakeProfile({ id: 'claude', name: 'Claude Local' }),
+      fakeProfile({ id: 'codex', name: 'Codex Local', description: 'Writes tests' }),
+      fakeProfile({ id: 'off', name: 'Off', enabled: false }),
+    ])
+    const instance = build(dir, harness.face)
+    const team = instance.saveTeam({ name: 'Research', description: 'Researches the repo' })
+    instance.saveMember(team.id, { name: 'Scout', preset: 'xundong', brief: 'Reads the diff' })
+    instance.saveMember(team.id, { name: 'Claude helper', harness: 'claude', brief: 'Reviews the patch' })
+    expect(instance.teamContext('root-session', false)).toBe('')
+    const roster = instance.teamContext('root-session', true)
+    expect(roster).toContain('Agent Teams is enabled in this session')
+    expect(roster).toContain('target "Research / Scout" | DSH | preset xundong')
+    expect(roster).toContain('target "Research / Claude helper" | harness Claude Local (Fake CLI) | brief: Reviews the patch')
+    expect(roster).toContain('target "harness:codex" | Codex Local (Fake CLI, local) | Writes tests')
+    expect(roster).not.toContain('harness:off')
+  })
+
+  it('operator leading a squad run keeps the squad goal roster instead of the global Team roster', async () => {
+    // Given a squad Lead run, When its context is rendered with Team mode on, Then it carries the goal and the squad roster, not the global Team header.
+    const dir = tempDir()
+    const harness = recordingHarness([fakeProfile({ id: 'claude', name: 'Claude Local' })])
+    const instance = build(dir, harness.face)
+    const team = instance.saveTeam({ name: 'Research', leadPreset: 'xundong' })
+    instance.saveMember(team.id, { name: 'Scout', preset: 'xundong', brief: 'Reads the diff' })
+    const run = await instance.runSquad({ teamId: team.id, goal: 'Review the change' })
+    const roster = instance.teamContext(run.sessionId, true)
+    expect(roster).toContain('Squad goal: Review the change')
+    expect(roster).toContain('Members (1):')
+    expect(roster).toContain('Prefer agents_delegate when that tool is visible')
+    expect(roster).not.toContain('Agent Teams is enabled in this session')
+  })
+})

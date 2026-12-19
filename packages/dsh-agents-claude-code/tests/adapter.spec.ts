@@ -61,6 +61,12 @@ describe('Claude Code invocation', () => {
     // Then no --model flag is added.
     expect(result.argv).toEqual(['claude', '-p', '--output-format', 'json', '--dangerously-skip-permissions'])
   })
+
+  it('operator gets a refusal instead of a silent permission bypass on a manual one-shot invocation', () => {
+    // Given a profile that asks for manual permissions, When the one-shot invocation is built, Then it refuses because the one-shot path cannot ask anybody.
+    const given = profile({ permissions: 'manual' })
+    expect(() => adapter.invocation(given, { prompt: 'go', cwd: '/work' })).toThrow(/one-shot invocation cannot ask for permissions/)
+  })
 })
 
 describe('Claude Code streaming protocol', () => {

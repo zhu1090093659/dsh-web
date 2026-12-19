@@ -9,6 +9,8 @@ import type {
   HarnessProfile,
   HarnessProfileDraft,
   HarnessProbeResponseBody,
+  HarnessLiveQuery,
+  HarnessLiveSessionView,
   MemberDraft,
   RunRecord,
   SquadRunRequestBody,
@@ -24,8 +26,22 @@ const REQUEST_TIMEOUT_MS = 15_000
 const DESCRIBE_TIMEOUT_MS = 95_000
 /** A probe starts a CLI process, which can be slower than a plain read. */
 const PROBE_TIMEOUT_MS = 30_000
+const HARNESS_SESSION_TIMEOUT_MS = 45_000
 
 const JSON_HEADERS = { accept: 'application/json' } as const
+
+const LIVE_QUERY_FIELDS = ['id', 'callId', 'parentSessionId', 'runId', 'profileId'] as const
+
+/** Encode only the fields the caller named; the Host refuses unknown parameters. */
+function liveQueryPath(query: HarnessLiveQuery): string {
+  const params = new URLSearchParams()
+  for (const field of LIVE_QUERY_FIELDS) {
+    const value = query[field]
+    if (value !== undefined) params.set(field, value)
+  }
+  const search = params.toString()
+  return search === '' ? 'harness/live' : 'harness/live?' + search
+}
 
 export type AgentsFailure =
   | 'not-mounted'
@@ -181,6 +197,11 @@ export interface AgentsTransport {
   saveHarness(harness: HarnessProfileDraft): Promise<HarnessProfile>
   deleteHarness(harnessId: string): Promise<void>
   probeHarness(harnessId: string): Promise<string>
+  harnessLive(query: HarnessLiveQuery, signal?: AbortSignal): Promise<{ sessions: HarnessLiveSessionView[] }>
+  harnessMessage(id: string, text: string): Promise<{ session: HarnessLiveSessionView }>
+  harnessCancel(id: string): Promise<{ session: HarnessLiveSessionView }>
+  harnessPermission(id: string, requestId: string, optionId: string): Promise<{ session: HarnessLiveSessionView }>
+  harnessClose(id: string): Promise<{ ok: true }>
 }
 
 export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTransport {
@@ -205,11 +226,11 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
       return body.team
     },
     async run(teamId: string, memberId: string, firstMessage?: string): Promise<RunRecord> {
-      const body = await readJson<{ run: RunRecord }>(await send('run', postInit(firstMessage === undefined ? { teamId, memberId } : { teamId, memberId, firstMessage })))
+      const body = await readJson<{ run: RunRecord }>(await send('run', postInit(firstMessage === undefined ? { teamId, memberId } : { teamId, memberId, firstMessage }), undefined, HARNESS_SESSION_TIMEOUT_MS))
       return body.run
     },
     async runSquad(request: SquadRunRequestBody): Promise<RunRecord> {
-      const body = await readJson<{ run: RunRecord }>(await send('squad/run', postInit(request)))
+      const body = await readJson<{ run: RunRecord }>(await send('squad/run', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
       return body.run
     },
     async describe(request: DescribeRequestBody, signal?: AbortSignal): Promise<string> {
@@ -226,6 +247,21 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     async probeHarness(harnessId: string): Promise<string> {
       const body = await readJson<HarnessProbeResponseBody>(await send('harness/probe', postInit({ harnessId }), undefined, PROBE_TIMEOUT_MS))
       return body.version
+    },
+    async harnessLive(query: HarnessLiveQuery, signal?: AbortSignal): Promise<{ sessions: HarnessLiveSessionView[] }> {
+      return await readJson<{ sessions: HarnessLiveSessionView[] }>(await send(liveQueryPath(query), { method: 'GET', headers: JSON_HEADERS }, signal))
+    },
+    async harnessMessage(id: string, text: string): Promise<{ session: HarnessLiveSessionView }> {
+      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/message', postInit({ id, text })))
+    },
+    async harnessCancel(id: string): Promise<{ session: HarnessLiveSessionView }> {
+      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/cancel', postInit({ id })))
+    },
+    async harnessPermission(id: string, requestId: string, optionId: string): Promise<{ session: HarnessLiveSessionView }> {
+      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/permission', postInit({ id, requestId, optionId })))
+    },
+    async harnessClose(id: string): Promise<{ ok: true }> {
+      return await readJson<{ ok: true }>(await send('harness/close', postInit({ id }), undefined, HARNESS_SESSION_TIMEOUT_MS))
     },
   }
 }

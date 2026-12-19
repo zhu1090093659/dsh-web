@@ -11,6 +11,7 @@ import {
   HARNESS_ENV_VALUE_MAX_LENGTH,
   HARNESS_MODEL_MAX_LENGTH,
   HARNESS_NAME_MAX_LENGTH,
+  HARNESS_PERMISSION_MODES,
   HARNESS_TIMEOUT_MAX_MS,
   HARNESS_TIMEOUT_MIN_MS,
   HARNESS_TRANSPORTS,
@@ -108,6 +109,7 @@ function readHarnessRow(value: unknown): HarnessProfile | undefined {
   if (row.timeoutMs !== undefined) {
     if (typeof row.timeoutMs !== 'number' || !Number.isInteger(row.timeoutMs) || row.timeoutMs < HARNESS_TIMEOUT_MIN_MS || row.timeoutMs > HARNESS_TIMEOUT_MAX_MS) return undefined
   }
+  if (row.permissions !== undefined && (typeof row.permissions !== 'string' || !(HARNESS_PERMISSION_MODES as readonly string[]).includes(row.permissions))) return undefined
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined
   return {
     id: row.id,
@@ -123,6 +125,7 @@ function readHarnessRow(value: unknown): HarnessProfile | undefined {
     transport,
     ...(sshHost === undefined ? {} : { sshHost }),
     ...(row.timeoutMs === undefined ? {} : { timeoutMs: row.timeoutMs as number }),
+    ...(row.permissions === undefined ? {} : { permissions: row.permissions as HarnessProfile['permissions'] }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }

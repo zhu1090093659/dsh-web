@@ -11,6 +11,7 @@ import { AGENTS_LOCALE_NAMESPACE, registerAgentLocales } from './locales.ts'
 import type { AgentsKey, LocaleRegistrar } from './locales.ts'
 import { registerAgentsPanel } from './panel.tsx'
 import { createSquadRunMirror, observeAgentsTransport, registerAgentsSessionActivity } from './session-activity.tsx'
+import { createHarnessStateMirror, createHarnessToolViewRegistry } from './harness-tool-views.ts'
 import { installPluginCard } from './plugin-card-seat.ts'
 import type { PluginCardContext, SettingsPluginItemOwnerProps } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
@@ -64,15 +65,26 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => registerAgentLocales(ctx as unknown as { locale?: LocaleRegistrar }), 'dsh-agents: dictionaries')
 
   const runMirror = createSquadRunMirror()
-  const transport = observeAgentsTransport(createAgentsTransport(), runMirror)
+  const baseTransport = createAgentsTransport()
+  const harnessMirror = createHarnessStateMirror()
+  const harnessViews = createHarnessToolViewRegistry(ctx, baseTransport)
+  const transport = observeAgentsTransport(baseTransport, runMirror, (view) => {
+    const snapshot = harnessMirror.setState(view)
+    harnessViews.sync(snapshot.profiles, snapshot.adapters)
+  })
   const faces = createSessionFaces()
   bridgeSessionFaces(ctx, faces)
   ctx.effect(() => registerAgentsPanel(ctx, transport, faces), 'dsh-agents: sidebar row and page')
   try {
-    const disposeActivity = registerAgentsSessionActivity(ctx, runMirror, async () => (await transport.state()).runs)
+    const disposeActivity = registerAgentsSessionActivity(ctx, runMirror, async () => (await transport.state()).runs, transport)
     ctx.effect(() => disposeActivity, 'dsh-agents: session activity')
   } catch {
   }
+  try {
+    ctx.effect(() => () => { harnessViews.dispose() }, 'dsh-agents: harness tool views')
+  } catch {
+  }
+  void transport.state().catch(() => undefined)
 
   try {
     const settingsCard = new AgentsSettingsCardController(bindSettingsForm(ctx))

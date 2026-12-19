@@ -34,6 +34,10 @@ function transportLabelOf(profile: HarnessProfile): string {
   return host === '' ? 'SSH' : t('harness.card.transportSsh', { host })
 }
 
+function permissionsLabelOf(profile: HarnessProfile): string {
+  return profile.permissions === 'manual' ? t('harness.card.permissionsManual') : t('harness.card.permissionsAuto')
+}
+
 interface HarnessCardProps {
   profile: HarnessProfile
   adapters: readonly HarnessAdapterInfo[]
@@ -120,6 +124,10 @@ function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: Harnes
         <div className={css.metaItem}>
           <dt className={css.metaLabel}>{t('harness.card.transport')}</dt>
           <MetaValue value={transportLabelOf(profile)} />
+        </div>
+        <div className={css.metaItem}>
+          <dt className={css.metaLabel}>{t('harness.card.permissions')}</dt>
+          <MetaValue value={permissionsLabelOf(profile)} />
         </div>
       </dl>
       {profile.description === undefined || profile.description === '' ? null : <p className={css.memberBrief}>{profile.description}</p>}

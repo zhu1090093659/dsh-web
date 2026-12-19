@@ -219,6 +219,8 @@ describe('dshSsh service', () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe('hello\n')
     expect(face.apiVersion).toBe(DSH_SSH_API_VERSION)
+    expect(Object.keys(face).sort()).toEqual(['apiVersion', 'download', 'exec', 'hosts', 'openChannel', 'upload'])
+    expect(typeof face.openChannel).toBe('function')
     expect(face.hosts.find('never-configured')).toBeUndefined()
   })
 

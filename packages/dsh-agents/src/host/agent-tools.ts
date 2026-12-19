@@ -41,7 +41,7 @@ export interface AgentsToolHost {
   deleteTeam(teamId: string): void
   saveMember(teamId: string, draft: MemberDraft): TeamDefinition
   deleteMember(teamId: string, memberId: string): TeamDefinition
-  run(request: RunRequestBody): Promise<RunRecord>
+  run(request: RunRequestBody, origin?: { parentSessionId?: string; callId?: string }): Promise<RunRecord>
   runSquad(request: SquadRunRequestBody): Promise<RunRecord>
 }
 
@@ -412,14 +412,14 @@ function buildRunMemberTool(host: AgentsToolHost): ToolDefinition {
   return defineTool({
     name: 'squads_run_member',
     host: 'independent',
-    description: 'Launch one member of one squad and record the run. A DSH-preset member opens one real DSH session and spends API quota; it fails closed before any session exists when the pinned workspace or agent preset cannot be resolved on this Host, or when the member pins an unusable model route, and a squad that pins no workspace runs in the Host default session directory. The member brief reaches that session through its system prompt, so firstMessage is only ever the first user message. A harness member instead starts its bound external CLI harness directly: the prompt joins the member brief and firstMessage, the run carries no session id, and the CLI accepts no follow-up messages.',
+    description: 'Launch one member of one squad and record the run. A DSH-preset member opens one real DSH session and spends API quota; it fails closed before any session exists when the pinned workspace or agent preset cannot be resolved on this Host, or when the member pins an unusable model route, and a squad that pins no workspace runs in the Host default session directory. The member brief reaches that session through its system prompt, so firstMessage is only ever the first user message. A harness member instead starts its bound external CLI harness directly: the prompt joins the member brief and firstMessage, the run carries no session id, and when the adapter declares a persistent streaming protocol on a supporting transport the run streams live progress into its own view where follow-up messages and cancellation stay available while the session lasts.',
     parameters: {
       squadId: { type: 'string', description: 'Squad the member belongs to. Required.' },
       memberId: { type: 'string', description: 'Member id to launch. Required.' },
       firstMessage: { type: 'string', description: 'Optional first message: the first user message for a DSH session member, or the task text appended after the member brief for a harness member. A harness member needs a brief or this message to have any task text.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
-    async execute(args) {
+    async execute(args, exec) {
       const body = parseRunRequestBody({
         teamId: args.squadId,
         memberId: args.memberId,
@@ -427,12 +427,24 @@ function buildRunMemberTool(host: AgentsToolHost): ToolDefinition {
       })
       if (body === undefined) return invalidId('squads_run_member names one member of one squad')
       try {
-        return json({ ok: true, run: await host.run(body) })
+        return json({ ok: true, run: await host.run(body, originOf(exec)) })
       } catch (error) {
         return refusalOf(error)
       }
     },
   })
+}
+
+function originOf(exec: unknown): { parentSessionId?: string; callId?: string } | undefined {
+  if (exec === null || typeof exec !== 'object') return undefined
+  const record = exec as { agent?: { id?: unknown }; callId?: unknown }
+  const parentSessionId = record.agent !== undefined && typeof record.agent.id === 'string' && record.agent.id !== '' ? record.agent.id : undefined
+  const callId = typeof record.callId === 'string' && record.callId !== '' ? record.callId : undefined
+  if (parentSessionId === undefined && callId === undefined) return undefined
+  return {
+    ...(parentSessionId === undefined ? {} : { parentSessionId }),
+    ...(callId === undefined ? {} : { callId }),
+  }
 }
 
 function buildRunSquadTool(host: AgentsToolHost): ToolDefinition {

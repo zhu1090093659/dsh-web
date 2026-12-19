@@ -5,6 +5,7 @@ import type {
   HarnessOutput,
   HarnessOutputInput,
   HarnessProfile,
+  HarnessProtocolDescriptor,
 } from './contract.ts'
 
 export const id = 'claude-code'
@@ -75,6 +76,19 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
   return { argv, stdin: input.prompt }
 }
 
+export const protocol: HarnessProtocolDescriptor = {
+  kind: 'claude-stream-json',
+  launch(profile) {
+    const argv = [commandOf(profile), '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages']
+    if ((profile.permissions ?? 'auto') === 'manual') argv.push('--permission-prompt-tool=stdio', '--permission-mode', 'default')
+    else argv.push('--dangerously-skip-permissions')
+    const model = modelOf(profile)
+    if (model !== undefined) argv.push('--model', model)
+    argv.push(...(profile.args ?? []))
+    return { argv }
+  },
+}
+
 export function interpret(input: HarnessOutputInput): HarnessOutput {
   const envelope = parseEnvelope(input.stdout)
   if (envelope === undefined) return noEnvelope(input.stderr)
@@ -97,4 +111,5 @@ export const adapter: HarnessAdapter = {
   versionArgs,
   invocation,
   interpret,
+  protocol,
 }

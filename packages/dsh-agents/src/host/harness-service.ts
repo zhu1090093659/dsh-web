@@ -5,12 +5,22 @@ import {
   isHarnessId,
   isReservedHarnessToolName,
   type HarnessAdapterInfo,
+  type HarnessLiveQuery,
+  type HarnessLiveSessionView,
   type HarnessProfile,
   type HarnessProfileDraft,
 } from '../protocol.ts'
 import type { HarnessAdapterRegistry } from './harness-adapter.ts'
+import { createHarnessDriver } from './harness-driver-index.ts'
+import type { HarnessDriverContext, HarnessDriver, HarnessTurnOutcome } from './harness-driver.ts'
 import { HarnessLedger } from './harness-ledger.ts'
 import { LocalHarnessRunner } from './harness-local.ts'
+import {
+  HarnessSessionManager,
+  type HarnessSessionHandle,
+  type StartHarnessSessionOptions,
+} from './harness-session.ts'
+import { createHarnessSessionTransport, type HarnessSessionTransport } from './harness-session-transport.ts'
 import { SshHarnessRunner, type HarnessSshFace } from './harness-ssh.ts'
 import type { HarnessRunHandle, HarnessRunInput, HarnessRunner } from './harness-runner.ts'
 
@@ -23,6 +33,15 @@ export interface HarnessHostFace {
   delete(id: string): void
   probe(id: string, signal?: AbortSignal): Promise<string>
   startRun(profile: HarnessProfile, input: HarnessRunInput): Promise<HarnessRunHandle>
+  supportsProtocol?(profile: HarnessProfile): boolean
+  openSession?(profile: HarnessProfile, options?: StartHarnessSessionOptions): Promise<HarnessSessionHandle>
+  runSessionTurn?(sessionId: string, prompt: string, signal?: AbortSignal): Promise<HarnessTurnOutcome>
+  tagSessionActivation?(query: { id?: string; callId?: string; parentSessionId?: string }, activationName: string): void
+  live?(query?: HarnessLiveQuery): HarnessLiveSessionView[]
+  message?(id: string, text: string): HarnessLiveSessionView
+  cancelSession?(id: string): Promise<HarnessLiveSessionView>
+  respondPermission?(id: string, requestId: string, optionId: string): Promise<HarnessLiveSessionView>
+  closeSession?(id: string): Promise<void>
   sshHosts(): string[] | undefined
   toolNameFor(profile: HarnessProfile): string
   adapterLabel(adapterId: string): string | undefined
@@ -36,6 +55,11 @@ export interface HarnessHostServiceOptions {
   ssh?: () => HarnessSshFace | undefined
   local?: HarnessRunner
   remote?: HarnessRunner
+  sessionTransport?: HarnessSessionTransport
+  driverFactory?: (ctx: HarnessDriverContext) => HarnessDriver
+  sessionIdleTtlMs?: number
+  sessionClosedTtlMs?: number
+  sessionMaxSessions?: number
 }
 
 function slugOf(name: string): string {
@@ -59,6 +83,7 @@ export class HarnessHostService implements HarnessHostFace {
   private readonly listeners = new Set<() => void>()
   private readonly active = new Set<HarnessRunHandle>()
   private readonly shutdown = new AbortController()
+  private readonly sessions: HarnessSessionManager
 
   constructor(options: HarnessHostServiceOptions) {
     this.adapters = options.adapters
@@ -66,6 +91,14 @@ export class HarnessHostService implements HarnessHostFace {
     this.ssh = options.ssh ?? (() => undefined)
     this.local = options.local ?? new LocalHarnessRunner()
     this.remote = options.remote ?? new SshHarnessRunner({ ssh: this.ssh })
+    this.sessions = new HarnessSessionManager({
+      transport: options.sessionTransport ?? createHarnessSessionTransport({ ssh: this.ssh }),
+      driverFactory: options.driverFactory ?? (ctx => createHarnessDriver(ctx)),
+      ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.sessionIdleTtlMs === undefined ? {} : { idleTtlMs: options.sessionIdleTtlMs }),
+      ...(options.sessionClosedTtlMs === undefined ? {} : { closedTtlMs: options.sessionClosedTtlMs }),
+      ...(options.sessionMaxSessions === undefined ? {} : { maxSessions: options.sessionMaxSessions }),
+    })
     try {
       this.ledger = HarnessLedger.open({
         ...(options.dir === undefined ? {} : { dir: options.dir }),
@@ -147,6 +180,7 @@ export class HarnessHostService implements HarnessHostFace {
       transport,
       ...(transport === 'ssh' && draft.sshHost !== undefined ? { sshHost: draft.sshHost.trim() } : {}),
       ...(draft.timeoutMs === undefined ? {} : { timeoutMs: draft.timeoutMs }),
+      ...(draft.permissions === undefined ? {} : { permissions: draft.permissions }),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     }
@@ -200,6 +234,50 @@ export class HarnessHostService implements HarnessHostFace {
     return handle
   }
 
+  supportsProtocol(profile: HarnessProfile): boolean {
+    const adapter = this.adapters.get(profile.adapter)
+    if (adapter?.protocol === undefined) return false
+    if (profile.transport === 'ssh') return typeof this.ssh()?.openChannel === 'function'
+    return true
+  }
+
+  async openSession(profile: HarnessProfile, options: StartHarnessSessionOptions = {}): Promise<HarnessSessionHandle> {
+    if (!profile.enabled) throw new AgentsError('harness-disabled', 'the harness profile "' + profile.name + '" is disabled')
+    const adapter = this.adapters.get(profile.adapter)
+    if (adapter === undefined) throw new AgentsError('harness-adapter-unavailable', 'no harness adapter "' + profile.adapter + '" is registered for this profile')
+    if (adapter.protocol === undefined) throw new AgentsError('harness-adapter-unavailable', 'the adapter "' + adapter.id + '" declares no persistent streaming protocol')
+    if (this.shutdown.signal.aborted) throw new AgentsError('harness-start-failed', 'the harness host is shutting down')
+    return await this.sessions.start(profile, adapter, options)
+  }
+
+  async runSessionTurn(sessionId: string, prompt: string, signal?: AbortSignal): Promise<HarnessTurnOutcome> {
+    return await this.sessions.turn(sessionId, prompt, signal === undefined ? {} : { signal })
+  }
+
+  tagSessionActivation(query: { id?: string; callId?: string; parentSessionId?: string }, activationName: string): void {
+    this.sessions.tagActivation(query, activationName)
+  }
+
+  live(query: HarnessLiveQuery = {}): HarnessLiveSessionView[] {
+    return this.sessions.live(query)
+  }
+
+  message(id: string, text: string): HarnessLiveSessionView {
+    return this.sessions.send(id, text)
+  }
+
+  async cancelSession(id: string): Promise<HarnessLiveSessionView> {
+    return await this.sessions.cancel(id)
+  }
+
+  async respondPermission(id: string, requestId: string, optionId: string): Promise<HarnessLiveSessionView> {
+    return await this.sessions.respondPermission(id, requestId, optionId)
+  }
+
+  async closeSession(id: string): Promise<void> {
+    await this.sessions.close(id)
+  }
+
   sshHosts(): string[] | undefined {
     const face = this.ssh()
     if (face === undefined) return undefined
@@ -223,6 +301,7 @@ export class HarnessHostService implements HarnessHostFace {
       void handle.cancel().catch(() => undefined)
     }
     this.active.clear()
+    this.sessions.dispose()
     this.ledger?.dispose()
   }
 

@@ -132,7 +132,7 @@ function toServiceHost(summary: SshHostSummary): DshSshHost {
 }
 
 /** Forward to the existing engine so consumers share one Host store and connection pool. */
-function createService(engine: SshEngine): DshSshService {
+export function createService(engine: SshEngine): DshSshService {
   return {
     apiVersion: DSH_SSH_API_VERSION,
     hosts: {
@@ -143,6 +143,7 @@ function createService(engine: SshEngine): DshSshService {
       },
     },
     exec: (alias, command, options) => engine.exec(alias, command, options?.timeoutMs, options?.signal),
+    openChannel: (alias, command, options) => engine.openExecChannel(alias, command, options),
     // The service is single-file only; refuse directories rather than silently walking them.
     upload: (alias, localPath, remotePath) => engine.upload(alias, localPath, remotePath, false),
     download: (alias, remotePath, localPath) => engine.download(alias, remotePath, localPath),

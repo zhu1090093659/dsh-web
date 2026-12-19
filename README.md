@@ -67,7 +67,7 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 | 核心能力与场景 | 原生 dsh web | dsh-web 全家桶优势 |
 | --- | --- | --- |
 | Agent 预设与执行纪律 | 仅官方标准预设（Standard / Minimal 等），静态上下文开销大 | 官方预设 + 创意工坊社区预设 + 梁神模式（极简 Persona 约束、PTC 程序化工具传输、按需工具族温和分页、关键事实登记簿与老虎机拨杆） |
-| 智能体小队与团队编排 | 仅单次会话内临时子代理调用 | 可复用小队与成员定义（预设/权限/模型/思考档位/系统提示词简报）+ 整队 Agent Teams 协同运行与实时状态投影 + 10 项 `squads_*` / `squad_member_*` 原生工具 + Claude Code / Codex / Kimi Code / Antigravity CLI Harness 子插件（本机或经 `dsh-ssh` 远端委派） |
+| 智能体小队与团队编排 | 仅单次会话内临时子代理调用 | 可复用小队与成员定义（预设/权限/模型/思考档位/系统提示词简报）+ 整队 Agent Teams 协同运行与实时状态投影 + 10 项 `squads_*` / `squad_member_*` 原生工具 + Claude Code / Codex / Kimi Code / Antigravity CLI Harness 子插件（本机或经 `dsh-ssh` 远端委派；持久流式会话、实时进度、追加消息、取消与自动/手动权限审批） |
 | 实时浏览器视图与视觉交互 | 无可视化受控浏览器视图 | 右侧栏 CDP 实时投屏标签页 + 默认隔离 Chromium 与真实已登录浏览器接管 + 11 项 `browser_*` 交互与无损区域截图工具 |
 | 自动化任务看板 | 无 | Host 权威 Schema v7 五列看板 + 树状子任务与父卡自治派发 + 卡片多模态附件 + 离线 Cron/单次定时与防休眠电源保护 + GitHub / Team Hub / 手机远端 / SSH 远端四扩展 + 8 项模型原生工具面 |
 | 手机 App 远程访问 | 仅限本机浏览器 | 手机 App 扫码直连、协议 v1 WebSocket 实时流式交互、公网中继/隧道与局域网接入 |
@@ -82,7 +82,7 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 | --- | --- | --- |
 | 打造 24/7 无人值守 AI 研发流水线，通过 Cron/单次定时巡检、树状子任务父卡自治派发或 Issue 自动修复提 PR | 任务看板：Host 权威后台调度、树状子任务与父卡自治派发、GitHub / Team Hub / 手机远端 / SSH 远端扩展、防休眠电源守护 | [任务看板与 cron 定时执行](packages/dsh-task-board/README.zh.md) |
 | 追求极致编码推理效率与超低上下文开销，需要极简 Prompt、程序化工具调用（PTC）与严苛 Agent 调度/工作纪律 | 梁神模式：极简 Persona、run_code 程序化传输、按需工具族温和分页、关键事实登记簿与老虎机拨杆开关 | [梁神模式预设与 PTC 传输](packages/dsh-liangshen/README.zh.md) |
-| 组建可复用的专业 AI 成员与智能体小队，按需单独点播成员会话或以 Agent Teams 整队协同攻坚 | 智能体小队：可复用成员定义（预设/权限/模型/思考档位/简报）、整队协同运行与实时状态投影、10 项模型原生工具、外部 CLI Harness 委派（本机或 `dsh-ssh` 远端） | [智能体小队与整队运行](packages/dsh-agents/README.zh.md) |
+| 组建可复用的专业 AI 成员与智能体小队，按需单独点播成员会话或以 Agent Teams 整队协同攻坚 | 智能体小队：可复用成员定义（预设/权限/模型/思考档位/简报）、整队协同运行与实时状态投影、10 项模型原生工具、外部 CLI Harness 持久流式会话（本机或 `dsh-ssh` 远端，原生工具卡片与会话/小队面板实时进度、追加消息、取消与权限审批） | [智能体小队与整队运行](packages/dsh-agents/README.zh.md) |
 | 在对话右侧实时观看 Agent 驱动的 Chromium 画面，执行网页交互测试、DOM 快照或复用本机已登录浏览器 | 实时浏览器视图：右侧栏 CDP 实时投屏、隔离 Chromium 与真实浏览器接管、11 项交互与无损区域截图工具 | [实时浏览器视图与 CDP 控制](packages/dsh-browser-view/README.zh.md) |
 | 在手机上通过协议 v1 远程访问与控制 DeepSeek Harness | 手机 App 远程访问：协议 v1 WebSocket、会话流式响应、入站网关与公网/局域网接入 | [手机 App 远程访问](packages/dsh-remote-bridge/README.zh.md) |
 | 聚合多台 SSH 设备上的项目与会话到本机左侧栏，或委派 AI 执行远程服务器运维、SFTP 传输与 SSH 终端交互 | SSH 运维与多设备项目聚合：左侧栏设备选择下拉入口、多机项目聚合与增量会话回传、Web 终端 (xterm.js)、SFTP、隧道与集群命令 | [SSH 多设备项目聚合与终端运维](packages/dsh-ssh/README.zh.md) |
@@ -150,7 +150,7 @@ dsh-web 通过官方 profile 机制挂载到 `dsh web`，零修改侵入官方�
 - **整队 Agent Teams 协同运行与实时投影（Whole-Squad Runs & Live Projection）**：一键启动整队运行，小队名册与任务目标经 `team:squad` 系统提示词上下文直达 `<小队名> / Lead` 会话；Lead 按成员钉住的预设、权限与模型动态孵化专属 Teammate，任一钉子无法兑现立即 Fail-Closed 报错而不静默降级。前端直接读取共享会话存储中的 `agentTeam` 投影（`stateVersion` 4），实时呈现 Lead 与各 Teammate 的角色、执行阶段与启动异常，全程无需轮询。
 - **10 项全会话定义管理与启动工具（10 Model-Facing Management & Launch Tools）**：向宿主全体会话注册 `squads_list`、`squads_read`、`squads_create`、`squads_update`、`squads_delete`、`squad_member_add`、`squad_member_update`、`squad_member_remove`、`squads_run_member`、`squads_run_squad` 共 10 项进程内工具，支持对话中的 Agent 自主编排小队、点播单成员会话或发起整队运行，删除操作强制要求 `confirm: true` 安全确认。
 - **原子账本持久化与同源运行时避让（Atomic Ledger & Runtime Coexistence）**：定义与最新 200 条运行记录经临时文件 fsync + 原子 rename 持久化于 `$DSH_HOME/dsh-agents/ledger.json`（由 `ledger.json.lock` 保证单进程独占，损坏账本原样保留绝不覆盖）；当宿主已挂载官方 `agentTeams` 服务时自动避让内置团队运行时并无缝复用官方状态投影。
-- **外部 CLI Harness 子插件与委派（CLI Harness Sub-Plugins & Delegation）**：`dsh-agents` 提供 `agentsHarness` 服务与 `$DSH_HOME/dsh-agents/harnesses.json` 配置账本，四个 host-only 子插件分别注册 Claude Code（`claude-code`）、Codex（`codex`）、Kimi Code（`kimi-code`）与 Antigravity（`antigravity`）适配器：`dsh-agents-claude-code`、`dsh-agents-codex`、`dsh-agents-kimi-code`、`dsh-agents-antigravity`。每个启用的 Harness 配置注册一次性外部子代理提供方（`agents-harness:<id>`）与模型工具 `subagent_<id>`，也可直接绑定为小队成员运行而不创建 DSH 会话；`ssh` 传输经 `dsh-ssh` 在远端主机执行同一 CLI。
+- **外部 CLI Harness 子插件与委派（CLI Harness Sub-Plugins & Delegation）**：`dsh-agents` 提供 `agentsHarness` 服务与 `$DSH_HOME/dsh-agents/harnesses.json` 配置账本，四个 host-only 子插件分别注册 Claude Code（`claude-code`）、Codex（`codex`）、Kimi Code（`kimi-code`）与 Antigravity（`antigravity`）适配器：`dsh-agents-claude-code`、`dsh-agents-codex`、`dsh-agents-kimi-code`、`dsh-agents-antigravity`。每个启用的 Harness 配置注册外部子代理提供方（`agents-harness:<id>`）与模型工具 `subagent_<id>`，并运行持久流式会话：Kimi Code 与 Antigravity 走 ACP，Claude Code 走原生 stream-json，Codex 走原生 app-server；实时进度显示在 DSH 对话工具卡片、会话面板活动与小队面板运行记录中，支持追加消息、取消与自动/手动权限审批。它也可直接绑定为小队成员运行而不创建 DSH 会话；`ssh` 传输经 `dsh-ssh` 在远端主机执行同一 CLI。
 
 详细契约、工具表与安全模型见 [dsh-agents README](packages/dsh-agents/README.zh.md)。
 
@@ -447,7 +447,7 @@ dsh-web 针对主流操作系统、现代化浏览器及网络拓扑进行了深
 <details>
 <summary><strong>智能体小队（Agent Squads）与内置多智能体有什么区别？</strong></summary>
 
-`dsh-agents` 将角色名册与团队编制持久化为宿主权威账本，每位成员可独立钉住名称、Agent 预设、沙箱权限、模型路由、思考强度与专属简报；既可随时单独点播某一成员开启会话，也可一键发起整队 Agent Teams 协同攻坚。成员也可绑定外部 CLI Harness（Claude Code、Codex、Kimi Code、Antigravity）直接运行 CLI，或经 `dsh-ssh` 在远端主机执行。当宿主挂载官方 `agentTeams` 运行时会自动对接协同，不重复造轮子。
+`dsh-agents` 将角色名册与团队编制持久化为宿主权威账本，每位成员可独立钉住名称、Agent 预设、沙箱权限、模型路由、思考强度与专属简报；既可随时单独点播某一成员开启会话，也可一键发起整队 Agent Teams 协同攻坚。成员也可绑定外部 CLI Harness（Claude Code、Codex、Kimi Code、Antigravity）直接运行 CLI，或经 `dsh-ssh` 在远端主机执行；Harness 运行使用持久流式会话，进度实时显示在原生工具卡片、会话面板活动与小队面板，可追加消息、取消并支持自动/手动权限审批。当宿主挂载官方 `agentTeams` 运行时会自动对接协同，不重复造轮子。
 
 </details>
 

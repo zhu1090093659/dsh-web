@@ -9,12 +9,15 @@ import { listOfferedModelCatalog, preferredModelRoute } from './model-catalog.ts
 import { listOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
 import { squadContextText, squadRunFor, type SquadHarnessInfo } from './squad.ts'
 import type { HarnessHostFace } from './harness-service.ts'
+import type { HarnessTurnOutcome } from './harness-driver.ts'
 import type { HarnessRunHandle } from './harness-runner.ts'
 import { HARNESS_PROMPT_MAX_LENGTH } from '../protocol.ts'
 import type {
   AgentsStateView,
   DescribeRequestBody,
   HarnessAdapterInfo,
+  HarnessLiveQuery,
+  HarnessLiveSessionView,
   HarnessProfile,
   HarnessProfileDraft,
   MemberDefinition,
@@ -25,6 +28,13 @@ import type {
   TeamDefinition,
   TeamDraft,
 } from '../protocol.ts'
+
+export interface HarnessRunOrigin {
+  /** DSH session whose tool call started this run, when one did. */
+  parentSessionId?: string
+  /** Tool call id inside that session, so the native tool card can attach live progress. */
+  callId?: string
+}
 
 export interface AgentsHostServiceOptions {
   dir?: string
@@ -251,7 +261,7 @@ export class AgentsHostService {
   }
 
   /** Validate before session creation; record every later failure on the run. */
-  async run(request: RunRequestBody): Promise<RunRecord> {
+  async run(request: RunRequestBody, origin?: HarnessRunOrigin): Promise<RunRecord> {
     const ledger = this.requireLedger()
     const data = ledger.snapshot()
     const team = findTeam(data.teams, request.teamId)
@@ -263,7 +273,7 @@ export class AgentsHostService {
 
     const workspaceId = this.resolveWorkspacePin(team)
 
-    if (member.harness !== undefined) return await this.runHarnessMember(team, member, request, workspaceId)
+    if (member.harness !== undefined) return await this.runHarnessMember(team, member, request, workspaceId, origin)
 
     const route = parseModelPin(member.model)
     if (member.model !== undefined && route === undefined) {
@@ -306,6 +316,7 @@ export class AgentsHostService {
     member: MemberDefinition,
     request: RunRequestBody,
     workspaceId: string | undefined,
+    origin: HarnessRunOrigin | undefined,
   ): Promise<RunRecord> {
     const harness = this.harness
     if (harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
@@ -330,6 +341,38 @@ export class AgentsHostService {
     this.requireLedger().mutate((document) => {
       document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
     })
+    if (typeof harness.supportsProtocol === 'function' && harness.supportsProtocol(profile)
+      && harness.openSession !== undefined && harness.runSessionTurn !== undefined) {
+      let sessionId: string
+      try {
+        const handle = await harness.openSession(profile, {
+          baseCwd: cwd,
+          runId: run.id,
+          ...(origin?.parentSessionId === undefined ? {} : { parentSessionId: origin.parentSessionId }),
+          ...(origin?.callId === undefined ? {} : { callId: origin.callId }),
+        })
+        sessionId = handle.id
+      } catch (error) {
+        const failure = describe(error)
+        this.settleRun(run.id, 'failed', boundFailure(failure))
+        if (isAgentsError(error)) throw error
+        throw new AgentsError('harness-start-failed', 'the harness run could not start: ' + failure)
+      }
+      let outcome: Promise<HarnessTurnOutcome>
+      try {
+        outcome = harness.runSessionTurn(sessionId, prompt)
+      } catch (error) {
+        outcome = Promise.reject(error)
+      }
+      void outcome.then((result) => {
+        try {
+          this.settleRun(run.id, result.ok ? 'settled' : 'failed', result.ok ? undefined : boundFailure(result.error ?? 'the harness run failed'))
+        } catch { /* The ledger may already be closed while the host shuts down. */ }
+      }, (error: unknown) => {
+        try { this.settleRun(run.id, 'failed', boundFailure(describe(error))) } catch { /* Same shutdown window. */ }
+      })
+      return run
+    }
     let handle: HarnessRunHandle
     try {
       handle = await harness.startRun(profile, { prompt, cwd })
@@ -372,6 +415,31 @@ export class AgentsHostService {
   async probeHarness(harnessId: string, signal?: AbortSignal): Promise<string> {
     if (this.harness === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness host service')
     return await this.harness.probe(harnessId, signal)
+  }
+
+  harnessLive(query: HarnessLiveQuery): HarnessLiveSessionView[] {
+    if (this.harness?.live === undefined) return []
+    return this.harness.live(query)
+  }
+
+  async harnessMessage(id: string, text: string): Promise<HarnessLiveSessionView> {
+    if (this.harness?.message === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no live harness sessions')
+    return this.harness.message(id, text)
+  }
+
+  async harnessCancel(id: string): Promise<HarnessLiveSessionView> {
+    if (this.harness?.cancelSession === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no live harness sessions')
+    return await this.harness.cancelSession(id)
+  }
+
+  async harnessPermission(id: string, requestId: string, optionId: string): Promise<HarnessLiveSessionView> {
+    if (this.harness?.respondPermission === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no live harness sessions')
+    return await this.harness.respondPermission(id, requestId, optionId)
+  }
+
+  async harnessClose(id: string): Promise<void> {
+    if (this.harness?.closeSession === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no live harness sessions')
+    await this.harness.closeSession(id)
   }
 
   dispose(): void {

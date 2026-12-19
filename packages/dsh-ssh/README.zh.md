@@ -38,9 +38,9 @@
 
 ## 跨插件服务
 
-宿主半区发布一个 cordis 服务 `dshSsh`（`DSH_SSH_API_VERSION = 1`），同一 DSH 宿主进程内的其他插件因此可以直接复用本插件的主机清单与连接池，而不必自建一套：`hosts.list()`、`hosts.find(alias)`、`exec(alias, command, { timeoutMs, signal })`、`upload(alias, localPath, remotePath)`、`download(alias, remotePath, localPath)`。消费方用 `ctx.inject(['dshSsh'], ...)` 注入，并从 `src/service.ts` 同形重述类型；它不 import 本包。
+宿主半区发布一个 cordis 服务 `dshSsh`（`DSH_SSH_API_VERSION = 1`），同一 DSH 宿主进程内的其他插件因此可以直接复用本插件的主机清单与连接池，而不必自建一套：`hosts.list()`、`hosts.find(alias)`、`exec(alias, command, { timeoutMs, signal })`、`openChannel(alias, command, { signal })`、`upload(alias, localPath, remotePath)`、`download(alias, remotePath, localPath)`。消费方用 `ctx.inject(['dshSsh'], ...)` 注入，并从 `src/service.ts` 同形重述类型；它不 import 本包。
 
-该服务面是面板、Web 终端与 `ssh_*` 工具所共用引擎的薄转发，因此消费方与它们共享同一份池化连接、同一个连接上限与同一份主机配置。它自身不持有状态，也不提供终端、隧道、集群与流式成员：消费方需要回放的日志是远端的文件，由它按字节偏移经 `exec` 读取。
+该服务面是面板、Web 终端与 `ssh_*` 工具所共用引擎的薄转发，因此消费方与它们共享同一份池化连接、同一个连接上限与同一份主机配置。它自身不持有 PTY、状态与门禁：`openChannel` 交出共享连接池上一条长驻远端 stdio 命令，供交互式行协议（ACP、Claude stream-json、Codex app-server）使用，行协议、超时与进程回收由调用方负责。不提供终端（PTY）、隧道、集群或目录成员：消费方需要回放的日志是远端的文件，由它按字节偏移经 `exec` 读取。
 
 服务只在总开关打开期间发布，并随插件一同撤走：关闭开关或卸载插件都会卸载每个依赖方的 inject 作用域，用户关掉的插件不会留下仍在操作主机的消费方。
 

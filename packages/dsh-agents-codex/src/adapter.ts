@@ -5,6 +5,7 @@ import type {
   HarnessOutput,
   HarnessOutputInput,
   HarnessProfile,
+  HarnessProtocolDescriptor,
 } from './contract.ts'
 
 export const id = 'codex'
@@ -76,6 +77,13 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
   return { argv, stdin: input.prompt }
 }
 
+export const protocol: HarnessProtocolDescriptor = {
+  kind: 'codex-app-server',
+  launch(profile) {
+    return { argv: [commandOf(profile), 'app-server', ...(profile.args ?? [])] }
+  },
+}
+
 export function interpret(input: HarnessOutputInput): HarnessOutput {
   let sessionId: string | undefined
   let lastMessage: string | undefined
@@ -118,4 +126,5 @@ export const adapter: HarnessAdapter = {
   versionArgs,
   invocation,
   interpret,
+  protocol,
 }

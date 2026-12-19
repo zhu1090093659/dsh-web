@@ -5,6 +5,8 @@ import type {
   AgentsWorkspaceOption,
   DescribeRequestBody,
   HarnessAdapterInfo,
+  HarnessLiveQuery,
+  HarnessLiveSessionView,
   HarnessProfile,
   HarnessProfileDraft,
   MemberDefinition,
@@ -81,6 +83,25 @@ export function harnessOf(overrides: Partial<HarnessProfile> = {}): HarnessProfi
   }
 }
 
+export function liveSessionOf(overrides: Partial<HarnessLiveSessionView> = {}): HarnessLiveSessionView {
+  return {
+    id: 'live-1',
+    profileId: 'codex-cli',
+    profileName: 'Codex CLI',
+    adapter: 'codex',
+    transport: 'local',
+    cwd: '/repo',
+    status: 'running',
+    permissions: 'auto',
+    createdAt: 0,
+    updatedAt: 10,
+    transcript: [],
+    nextSeq: 0,
+    canFollowUp: false,
+    ...overrides,
+  }
+}
+
 export function harnessAdapterOf(overrides: Partial<HarnessAdapterInfo> = {}): HarnessAdapterInfo {
   return {
     id: 'codex',
@@ -126,7 +147,7 @@ export function stateOf(
 }
 
 export interface FakeTransportConfig {
-  state: (read: number) => Promise<AgentsStateView>
+  state?: (read: number) => Promise<AgentsStateView>
   run?: (teamId: string, memberId: string) => Promise<RunRecord>
   runSquad?: (request: SquadRunRequestBody) => Promise<RunRecord>
   createTeam?: (draft: TeamDraft) => Promise<TeamDefinition>
@@ -137,6 +158,11 @@ export interface FakeTransportConfig {
   saveHarness?: (draft: HarnessProfileDraft) => Promise<HarnessProfile>
   deleteHarness?: (harnessId: string) => Promise<void>
   probeHarness?: (harnessId: string) => Promise<string>
+  harnessLive?: (query: HarnessLiveQuery, signal?: AbortSignal) => Promise<{ sessions: HarnessLiveSessionView[] }>
+  harnessMessage?: (id: string, text: string) => Promise<{ session: HarnessLiveSessionView }>
+  harnessCancel?: (id: string) => Promise<{ session: HarnessLiveSessionView }>
+  harnessPermission?: (id: string, requestId: string, optionId: string) => Promise<{ session: HarnessLiveSessionView }>
+  harnessClose?: (id: string) => Promise<{ ok: true }>
 }
 
 export interface FakeTransport extends AgentsTransport {
@@ -149,6 +175,11 @@ export interface FakeTransport extends AgentsTransport {
   readonly harnessSaves: readonly HarnessProfileDraft[]
   readonly harnessDeletes: readonly string[]
   readonly harnessProbes: readonly string[]
+  readonly harnessLiveQueries: readonly HarnessLiveQuery[]
+  readonly harnessMessages: readonly { readonly id: string; readonly text: string }[]
+  readonly harnessCancels: readonly string[]
+  readonly harnessPermissions: readonly { readonly id: string; readonly requestId: string; readonly optionId: string }[]
+  readonly harnessCloses: readonly string[]
 }
 
 export function fakeTransport(config: FakeTransportConfig): FakeTransport {
@@ -161,6 +192,11 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   const harnessSaves: HarnessProfileDraft[] = []
   const harnessDeletes: string[] = []
   const harnessProbes: string[] = []
+  const harnessLiveQueries: HarnessLiveQuery[] = []
+  const harnessMessages: Array<{ id: string; text: string }> = []
+  const harnessCancels: string[] = []
+  const harnessPermissions: Array<{ id: string; requestId: string; optionId: string }> = []
+  const harnessCloses: string[] = []
   const missing = (route: string): never => { throw new Error(route + ' is not configured in this fake') }
   return {
     get reads(): number { return reads },
@@ -172,9 +208,14 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     get harnessSaves(): readonly HarnessProfileDraft[] { return harnessSaves },
     get harnessDeletes(): readonly string[] { return harnessDeletes },
     get harnessProbes(): readonly string[] { return harnessProbes },
+    get harnessLiveQueries(): readonly HarnessLiveQuery[] { return harnessLiveQueries },
+    get harnessMessages(): readonly { readonly id: string; readonly text: string }[] { return harnessMessages },
+    get harnessCancels(): readonly string[] { return harnessCancels },
+    get harnessPermissions(): readonly { readonly id: string; readonly requestId: string; readonly optionId: string }[] { return harnessPermissions },
+    get harnessCloses(): readonly string[] { return harnessCloses },
     async state(_signal?: AbortSignal): Promise<AgentsStateView> {
       reads += 1
-      return config.state(reads)
+      return config.state === undefined ? stateOf([]) : config.state(reads)
     },
     async run(teamId: string, memberId: string): Promise<RunRecord> {
       runs += 1
@@ -213,6 +254,26 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     async probeHarness(harnessId: string): Promise<string> {
       harnessProbes.push(harnessId)
       return config.probeHarness === undefined ? missing('probeHarness') : config.probeHarness(harnessId)
+    },
+    async harnessLive(query: HarnessLiveQuery, signal?: AbortSignal): Promise<{ sessions: HarnessLiveSessionView[] }> {
+      harnessLiveQueries.push(query)
+      return config.harnessLive === undefined ? { sessions: [] } : config.harnessLive(query, signal)
+    },
+    async harnessMessage(id: string, text: string): Promise<{ session: HarnessLiveSessionView }> {
+      harnessMessages.push({ id, text })
+      return config.harnessMessage === undefined ? missing('harnessMessage') : config.harnessMessage(id, text)
+    },
+    async harnessCancel(id: string): Promise<{ session: HarnessLiveSessionView }> {
+      harnessCancels.push(id)
+      return config.harnessCancel === undefined ? missing('harnessCancel') : config.harnessCancel(id)
+    },
+    async harnessPermission(id: string, requestId: string, optionId: string): Promise<{ session: HarnessLiveSessionView }> {
+      harnessPermissions.push({ id, requestId, optionId })
+      return config.harnessPermission === undefined ? missing('harnessPermission') : config.harnessPermission(id, requestId, optionId)
+    },
+    async harnessClose(id: string): Promise<{ ok: true }> {
+      harnessCloses.push(id)
+      return config.harnessClose === undefined ? missing('harnessClose') : config.harnessClose(id)
     },
   }
 }

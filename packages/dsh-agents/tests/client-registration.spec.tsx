@@ -132,7 +132,7 @@ describe('agents entry services', () => {
     // When the plugin applies
     // Then the absent seat degrades instead of failing boot...
     expect(() => { apply(withoutLocale as never) }).not.toThrow()
-    expect(capture.injected).toEqual(['sidebar.panellist', 'main', 'conversation.session.panel.activity.icon'])
+    expect(capture.injected).toEqual(['sidebar.panellist', 'main', 'conversation.session.panel.activity.icon', 'conversation.session.panel.activity.item.content'])
     expect(capture.released).toBe(0)
   })
 })

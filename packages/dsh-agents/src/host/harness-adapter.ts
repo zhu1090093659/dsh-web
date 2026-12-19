@@ -1,4 +1,4 @@
-import type { HarnessAdapterInfo, HarnessProfile } from '../protocol.ts'
+import { HARNESS_PROTOCOL_KINDS, type HarnessAdapterInfo, type HarnessProfile, type HarnessProtocolKind } from '../protocol.ts'
 
 export interface HarnessInvocationInput {
   prompt: string
@@ -25,6 +25,17 @@ export interface HarnessOutput {
   sessionId?: string
 }
 
+/** Launch plan for one persistent streaming protocol session; cwd and env are applied by the session host. */
+export interface HarnessProtocolLaunch {
+  argv: string[]
+}
+
+/** Declares that the adapter's CLI can be driven through a persistent streaming protocol. */
+export interface HarnessProtocolDescriptor {
+  readonly kind: HarnessProtocolKind
+  launch(profile: HarnessProfile): HarnessProtocolLaunch
+}
+
 /** A CLI harness adapter registered by one harness sub-plugin package. */
 export interface HarnessAdapter {
   id: string
@@ -36,6 +47,8 @@ export interface HarnessAdapter {
   versionArgs?: readonly string[]
   invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation
   interpret(input: HarnessOutputInput): HarnessOutput
+  /** When present, the harness host prefers this persistent streaming protocol over one-shot invocation. */
+  protocol?: HarnessProtocolDescriptor
 }
 
 /** Cordis service name the host half publishes for harness sub-plugin packages. */
@@ -58,6 +71,7 @@ export function adapterInfo(adapter: HarnessAdapter): HarnessAdapterInfo {
     defaultCommand: adapter.defaultCommand,
     defaultArgs: adapter.defaultArgs === undefined ? [] : [...adapter.defaultArgs],
     ...(adapter.docsUrl === undefined ? {} : { docsUrl: adapter.docsUrl }),
+    ...(adapter.protocol === undefined ? {} : { protocol: adapter.protocol.kind }),
   }
 }
 
@@ -67,6 +81,11 @@ function assertAdapter(adapter: HarnessAdapter): void {
   if (typeof adapter.description !== 'string' || adapter.description.trim() === '') throw new Error('harness adapter ' + adapter.id + ' has no description')
   if (typeof adapter.defaultCommand !== 'string' || adapter.defaultCommand.trim() === '') throw new Error('harness adapter ' + adapter.id + ' has no default command')
   if (typeof adapter.invocation !== 'function' || typeof adapter.interpret !== 'function') throw new Error('harness adapter ' + adapter.id + ' must implement invocation and interpret')
+  if (adapter.protocol !== undefined) {
+    if (typeof adapter.protocol !== 'object' || adapter.protocol === null) throw new Error('harness adapter ' + adapter.id + ' has an invalid protocol descriptor')
+    if (!(HARNESS_PROTOCOL_KINDS as readonly string[]).includes(adapter.protocol.kind)) throw new Error('harness adapter ' + adapter.id + ' names an unknown protocol kind')
+    if (typeof adapter.protocol.launch !== 'function') throw new Error('harness adapter ' + adapter.id + ' must implement protocol.launch')
+  }
 }
 
 /** In-process registry published to harness sub-plugin packages as the agentsHarness service. */

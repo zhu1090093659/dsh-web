@@ -2,17 +2,26 @@ import type { ReactNode } from 'react'
 import { t } from './locales.ts'
 import { runKindOf, runStatusLabel, runStatusTone, runTimeIso, runTimeLabel, squadRunsOf } from './runs.ts'
 import { SessionRow } from './SessionRow.tsx'
-import type { HarnessProfile, RunRecord, TeamDefinition } from '../protocol.ts'
+import { HarnessLiveTranscript, harnessStatusLabel } from './HarnessLiveTranscript.tsx'
+import type { HarnessLiveActions } from './harness-live.ts'
+import type { HarnessLiveSessionView, HarnessProfile, RunRecord, TeamDefinition } from '../protocol.ts'
 import css from './agents.module.css'
+
+export interface HarnessRunLiveFeed {
+  readonly byRunId: ReadonlyMap<string, HarnessLiveSessionView>
+  readonly actions: HarnessLiveActions
+  readonly error?: string
+}
 
 export interface RunHistoryProps {
   team: TeamDefinition
   runs: readonly RunRecord[]
   harnesses?: readonly HarnessProfile[]
+  harnessLive?: HarnessRunLiveFeed
   openSession?: (sessionId: string) => void
 }
 
-export function RunHistory({ team, runs, harnesses, openSession }: RunHistoryProps): ReactNode {
+export function RunHistory({ team, runs, harnesses, harnessLive, openSession }: RunHistoryProps): ReactNode {
   const rows = squadRunsOf(runs, team.id)
   return (
     <section className={css.section} data-dsh-part="squad-history" aria-label={t('squad.historyTitle')}>
@@ -32,6 +41,7 @@ export function RunHistory({ team, runs, harnesses, openSession }: RunHistoryPro
             const detail = harnessRun
               ? harnessLabel
               : squad && run.goal !== undefined ? t('squad.goalLine', { goal: run.goal }) : undefined
+            const live = run.harness === undefined ? undefined : harnessLive?.byRunId.get(run.id)
             return (
               <li key={run.id} className={css.memberItem}>
                 <SessionRow
@@ -45,6 +55,12 @@ export function RunHistory({ team, runs, harnesses, openSession }: RunHistoryPro
                   onOpenSession={openSession === undefined || run.sessionId === undefined ? undefined : () => { openSession(run.sessionId as string) }}
                   openLabel={t('member.openSession')}
                 />
+                {live !== undefined && live.runId === run.id && harnessLive !== undefined ? (
+                  <details className={css.runLive} data-dsh-part="harness-run-live" open>
+                    <summary>{t('harness.activity.text', { name: live.profileName, state: harnessStatusLabel(live.status) })}</summary>
+                    <HarnessLiveTranscript session={live} actions={harnessLive.actions} error={harnessLive.error} />
+                  </details>
+                ) : null}
               </li>
             )
           })}

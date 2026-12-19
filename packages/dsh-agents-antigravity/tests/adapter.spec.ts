@@ -73,6 +73,40 @@ describe('Antigravity prompt binding', () => {
   })
 })
 
+describe('Antigravity streaming protocol', () => {
+  it('operator sees the adapter declare the acp protocol', () => {
+    // Given the package adapter,
+    // When its protocol descriptor is inspected,
+    // Then the kind names the ACP protocol.
+    expect(adapter.protocol?.kind).toBe('acp')
+  })
+
+  it('operator launches the default persistent session with the acp subcommand', () => {
+    // Given a profile with no command, model or extra args,
+    const given = profile()
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the default command runs the acp subcommand without prompt or model flags.
+    expect(result?.argv).toEqual(['agy', 'acp'])
+  })
+
+  it('operator overrides command and args without mutating the profile and keeps model and prompt off argv', () => {
+    // Given a profile with a padded command, a model and extra args,
+    const args = ['--include-files', 'src']
+    const given = profile({ command: '  /opt/bin/agy  ', model: 'gemini-3-pro', args })
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the trimmed command leads, the args follow the subcommand, and model and prompt never become argv flags.
+    expect(result?.argv).toEqual(['/opt/bin/agy', 'acp', '--include-files', 'src'])
+    expect(result?.argv).not.toContain('--model')
+    expect(result?.argv).not.toContain('--prompt')
+    expect(result?.argv).not.toContain('-p')
+    expect(given.args).toEqual(['--include-files', 'src'])
+    expect(given.model).toBe('gemini-3-pro')
+    expect(given.command).toBe('  /opt/bin/agy  ')
+  })
+})
+
 describe('Antigravity interpretation', () => {
   it('operator reads a SUCCESS envelope as the run text and conversation id', () => {
     // Given stdout carrying a SUCCESS envelope with a response and conversation id,

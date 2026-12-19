@@ -8,34 +8,46 @@ DSH 会话此前只能委派给进程内子代理，已经使用 Claude Code、C
 
 ## Decision
 
-CLI Harness 以按适配器拆分的子插件家族交付，注册到 `dsh-agents` 发布的 `agentsHarness` cordis 服务上。四个 host-only cordis bundle——`dsh-agents-claude-code`、`dsh-agents-codex`、`dsh-agents-kimi-code` 与 `dsh-agents-antigravity`——各自只注册一个适配器（`claude-code`、`codex`、`kimi-code`、`antigravity`），别无其他：没有浏览器半区、没有设置卡、没有 HTTP 路由。安装适配器即是主动启用，配置账本（`$DSH_HOME/dsh-agents/harnesses.json`）、本机与 `ssh` 运行器、版本探测以及子代理和工具注册仍归 `dsh-agents`。
+CLI Harness 以按适配器拆分的子插件家族交付，注册到 `dsh-agents` 发布的 `agentsHarness` cordis 服务上。四个 host-only cordis bundle——`dsh-agents-claude-code`、`dsh-agents-codex`、`dsh-agents-kimi-code` 与 `dsh-agents-antigravity`——各自只注册一个适配器（`claude-code`、`codex`、`kimi-code`、`antigravity`），别无其他：没有浏览器半区、没有设置卡、没有 HTTP 路由。安装适配器即是主动启用，配置账本（`$DSH_HOME/dsh-agents/harnesses.json`）、本机与 `ssh` 传输、版本探测以及子代理和工具注册仍归 `dsh-agents`。
 
-启用的 Harness 配置成为一个原生 DSH 子代理提供方，名为 `agents-harness:<id>`，`inheritsParentContext: false`，且不支持 agent 选项、预设、输出 schema 与深度限制；同时注册一个面向模型的工具，名为 `subagent_` 加把配置 id 中的 `-` 换成 `_` 的结果。运行是一次性外部进程，只接受文本提示词、不接收后续消息，并以运行时的子代理完成通知送达结果。
+启用的 Harness 配置成为一个原生 DSH 子代理提供方，名为 `agents-harness:<id>`，`inheritsParentContext: false`，且不支持 agent 选项、预设、输出 schema 与深度限制；同时注册一个面向模型的工具，名为 `subagent_` 加把配置 id 中的 `-` 换成 `_` 的结果。四个官方适配器的运行改为持久流式会话：Kimi Code 与 Antigravity 说 ACP（`kimi acp` / `agy acp`，NDJSON stdio 上的 JSON-RPC 2.0，驱动 `packages/dsh-agents/src/host/harness-driver-acp.ts`）；Claude Code 说原生 stream-json 模式（`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`，驱动 `harness-driver-claude.ts`）；Codex 说原生 app-server JSON-RPC 协议（`codex app-server`，驱动 `harness-driver-codex.ts`）。四个适配器子插件在各自的适配器包里通过 `protocol: { kind, launch(profile) }` 声明这一点。旧一次性调用与运行器只保留给未声明 `protocol` 的自定义适配器，或 `dshSsh` 面缺少 `openChannel` 的 `ssh` 部署。DSH 的 `subagent_<id>` 激活仍向 DSH 交付唯一一份最终 `SubagentResult`，底层会话则保持打开，供实时 UI 追加消息、取消与权限审批；模型工具立即返回激活名。
 
-小队成员通过 `MemberDefinition` 可选的 `harness` 字段绑定 Harness 配置，它与 `preset`、`permission`、`model`、`reasoningEffort` 互斥。这类成员运行直接启动 CLI 而不创建 DSH 会话：提示词把成员简报与 `firstMessage` 以空行拼接，工作目录是小队钉住的工作区路径或宿主进程当前目录，运行记录携带 `harness` 而没有会话 id。Lead 名册写出每个 Harness 成员的 Harness 名、适配器标签与可调用工具，让 Lead 通过该工具委派。手机桥接的 `squads.v1` 通道镜像这两个可选字段 `Member.harness?` 与 `Run.harness?`：`Run.sessionId` 可缺省，只在 `harness` 缺席时出现；两者都不带的运行行以 `squads-unavailable` 拒绝；整队运行从不携带 `harness`。
+Harness 配置有一个可选的 `permissions: 'auto' | 'manual'` 字段（默认 `auto`，在 `protocol.ts` 校验、持久化进 `harnesses.json`、可在面板表单中编辑）。`auto` 自动应答 CLI 的权限请求：ACP 优先 `allow_always` 再 `allow_once`，Claude 自动模式用 `--dangerously-skip-permissions`，Codex 自动模式用 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'`。`manual` 把请求停在会话上（`status: waiting-permission`）并送到实时 UI：ACP 按发来的选项原样提供，Claude 的 `can_use_tool` 提供 allow/deny，Codex 命令与文件修改审批提供 `accept`/`acceptForSession`/`decline`/`cancel`；Claude 手动模式用 `--permission-prompt-tool=stdio --permission-mode default` 启动，Codex 手动模式用 `approvalPolicy: 'on-request'` 与 `sandbox: 'workspace-write'`。
 
-远端 Harness 配置在同一份配置上使用第二种传输——`transport: 'ssh'` 加一个 `dsh-ssh` 主机别名——而不是另加执行包。运行器先解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-runs/<runId>/`（0700 目录），经 `dsh-ssh` 的 upload 面把本地 0600 临时文件 `prompt.txt`、`cmd.sh`、`wrapper.sh` 上传进去，可用 `setsid` 时脱离启动、否则用 `nohup`，每秒轮询一次状态，原子写入退出码，在传输每次调用 2 MiB 上限内用有界 base64 分片读取 stdout 最后 16 MiB 与 stderr 最后 256 KiB，结算后删除运行目录（杀进程无法确认或取消截止时间触发时除外），并先以 SIGTERM、5 秒后以 SIGKILL 取消整个进程组。设备 A 的 DSH 经 SSH 运行设备 B 的 CLI；设备 B 只需要 SSH 与已安装、已登录的 CLI。
+持久会话语义在 `packages/dsh-agents/src/host/harness-session.ts`：每个会话一个进程；一轮把助手文本块、思考块、工具调用与更新、状态或错误条目流式写入有界记录（300 条、每条 32000 字符）；一轮结算后会话回到 `idle` 并接受追加消息；取消中止当前轮次而不关闭会话；关闭结束进程。限制：空闲会话 30 分钟后关闭，已关闭/失败的快照保留 10 分钟可查，最多保留 16 个存活会话（逐出最久未动的空闲会话；一个空闲会话都没有时，新启动以 `harness-session-limit` 拒绝）。插件正常卸载会取消或关闭所有会话；宿主异常崩溃后，脱离的进程可能仍在运行。模型钉住：Claude 传 `--model`，Codex 在 `thread/start` 传配置模型，ACP 在 `session/new` 后通过 `session/set_config_option` 施加；agent 未声明或拒绝的 ACP 模型钉住会让会话启动失败。
+
+实时 wire API（`packages/dsh-agents/src/host/routes.ts` 与 `protocol.ts`）暴露 `GET /dsh-agents/api/harness/live`（可选过滤 `id`、`callId`、`parentSessionId`、`runId`、`profileId`；空查询返回全部会话，应答 `{ sessions: HarnessLiveSessionView[] }`）、`POST /harness/message`（`{ id, text }` → `{ session }`，启动追加轮次并立即返回运行中快照；空文本或超过 32000 字符是 `invalid-request`，忙碌会话返回 409 `harness-session-busy`）、`POST /harness/cancel`（`{ id }` → `{ session }`）、`POST /harness/permission`（`{ id, requestId, optionId }` → `{ session }`；请求或选项对不上返回 409 `harness-permission-unknown`）与 `POST /harness/close`（`{ id }` → `{ ok: true }`）。新增错误码为 `harness-session-not-found`（404）、`harness-session-busy`（409）、`harness-session-closed`（409）、`harness-session-limit`（503）与 `harness-permission-unknown`（409）。所有路由沿用 loopback 与同源围栏；写操作路由仅接受 POST JSON，请求体上限 64 KiB。
+
+原生 DSH 会话 UI 集成在 `packages/dsh-agents/src/client/`：自定义 `tool.call.toolview` 槽位按每个启用配置的派生 wire 工具名 `subagent_<snake id>` 注册，在 DSH 对话工具卡片内渲染实时流式进度、权限按钮、追加消息框、取消与关闭（轮询 `/harness/live?callId=...`）；现有会话面板活动现在也列出当前 DSH 会话的 Harness 会话，作为可展开的 `harness:<id>` 条目并带状态与停止操作，同时按 `dsh-agents` 活动 id 注册 `conversation.session.panel.activity.item.content` 在那里渲染实时记录；agents 面板的运行记录按 `runId` 匹配 Harness 成员运行并显示实时记录；Harness 表单带有权限审批下拉；已补齐 zh/en/ru 文案。DSH 宿主自有的外部子代理区域没有改动——它的外部提供方缝仍然只承载最终结果，并把外部叶子显示为静态行——因此流式进度出现在工具卡片、本包的会话面板活动与 agents 面板。
+
+小队成员通过 `MemberDefinition` 可选的 `harness` 字段绑定 Harness 配置，它与 `preset`、`permission`、`model`、`reasoningEffort` 互斥。这类成员运行直接启动 CLI 而不创建 DSH 会话：提示词把成员简报与 `firstMessage` 以空行拼接，工作目录是小队钉住的工作区路径或宿主进程当前目录，运行记录携带 `harness` 而没有会话 id，并在首轮结算时（或一次性兜底路径在 CLI 退出时）结算；后续轮次不记录为新的账本运行。Lead 名册写出每个 Harness 成员的 Harness 名、适配器标签与可调用工具，让 Lead 通过该工具委派。手机桥接的 `squads.v1` 通道镜像这两个可选字段 `Member.harness?` 与 `Run.harness?`：`Run.sessionId` 可缺省，只在 `harness` 缺席时出现；两者都不带的运行行以 `squads-unavailable` 拒绝；整队运行从不携带 `harness`。
+
+远端 Harness 配置在同一份配置上使用第二种传输——`transport: 'ssh'` 加一个 `dsh-ssh` 主机别名——而不是另加执行包。`dshSsh` 兄弟服务现在也转发 `openChannel(alias, command, { signal }) -> Promise<DshSshChannel>`：共享连接池上的一条长生命周期远端 stdio 通道，没有 PTY、闸门或状态，协议、超时与清理归调用方。`dsh-agents` 用它跑 SSH 持久 Harness 会话：解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-sessions/<uuid>/`（0700），上传 `session.sh`（本地 0600 临时文件；包含 cwd、导出的 env（包括任何密钥）、写 pid 文件与 `exec <argv>`），经该通道打开 `sh session.sh`，关闭时杀掉 pid（先 TERM 再经兜底 exec 发 KILL）并删除会话目录；启动失败也会删除。若 `dsh-ssh` 不提供 `openChannel`，ssh 配置回落到一次性运行器（保留其 `harness-runs/<runId>/` 远端目录、16 MiB stdout / 256 KiB stderr 尾部与 4 KiB 诊断上限）。设备 A 的 DSH 经 SSH 运行设备 B 的 CLI；设备 B 只需要 SSH 与已安装、已登录的 CLI。
 
 ### Adapter boundary
 
-适配器只构建 argv 并解析输出；它们从不 spawn 进程、不保存凭据、不增加路由；已存在的适配器 id 会被跳过，使独立安装与聚合安装能够共存。配置的 `command`、`model`、`args`、`env`、`cwd`、`transport`、`sshHost` 与 `timeoutMs` 由 `dsh-agents` 运行器施加，各适配器在设置了模型时追加 `--model`，并原样追加配置的 `args`。各适配器遵循供应商当前的无头 CLI 文档；本机只有 Claude Code 可做真实的 `--version` 探测，Codex、Kimi Code 与 Antigravity 则经 fixture 化的 stdout 与 stderr 信封验证。
+适配器只构建 argv 并解析输出；它们从不 spawn 进程、不保存凭据、不增加路由；已存在的适配器 id 会被跳过，使独立安装与聚合安装能够共存。各适配器为持久流式协议声明 `protocol: { kind, launch(profile) }`，并为兜底路径保留一次性调用。配置的 `command`、`model`、`args`、`env`、`cwd`、`transport`、`sshHost`、`timeoutMs` 与 `permissions` 由 `dsh-agents` 的会话宿主或运行器施加。各适配器遵循供应商当前的无头 CLI 文档；协议行为由 fixture 驱动的测试覆盖。
 
 ## Verification
 
-`packages/dsh-agents` 的 Harness 测试——`harness-ledger.spec.ts`、`harness-protocol.spec.ts`、`harness-service.spec.ts`、`harness-routes.spec.ts`、`harness-subagent.spec.ts`、`harness-member.spec.ts` 与 `client-harness.spec.tsx`——覆盖配置账本、草稿校验、路由、子代理与工具注册、小队成员绑定与面板；`pnpm --filter @linxin666/dsh-agents test` 连同这些测试一起通过。每个适配器包运行 `adapter.spec.ts` 与 `registration.spec.ts`；`dsh-remote-bridge` 的 `squads.spec.ts` 覆盖可选 `harness` 字段与运行行拒绝。文档改动运行 `node scripts/verify-docs.mjs` 与 `node scripts/emoji-audit.mjs`。
+`pnpm --filter @linxin666/dsh-agents test` 通过 39 个文件 / 412 个测试，含驱动、会话、实时路由与 UI 测试（`harness-driver-acp.spec.ts`、`harness-driver-claude.spec.ts`、`harness-driver-codex.spec.ts`、`harness-session.spec.ts`、`harness-session-transport.spec.ts`、`harness-routes-live.spec.ts`、`client-harness-live.spec.tsx`、`harness-stream-e2e.spec.ts`，以及既有的账本、协议、服务、子代理、成员与面板测试）。四个适配器包分别通过 20（claude-code）、21（codex）、19（kimi-code）与 20（antigravity）个测试；`pnpm --filter @linxin666/dsh-ssh test` 通过 57 个文件 / 526 个测试（含 `service-channel.spec.ts`）；`dsh-remote-bridge` 的 `tests/squads.spec.ts` 通过 32 个测试。全量门禁——build、typecheck、lint、test:standards、docs、i18n、emoji、aggregate、test:scripts 与 runtime-deps——通过。文档改动运行 `node scripts/verify-docs.mjs`、`node scripts/emoji-audit.mjs` 与 `node scripts/i18n-audit.mjs --check`。
 
 ## Alternatives considered
 
 把四个 CLI 都嵌进 `dsh-agents` 被否决：它把四家供应商协议、登录状态与发布节奏绑到同一个插件上，并让每个 CLI 都随小队包发布。按适配器拆分的子插件家族让部署只安装用到的 CLI，并把各自的解析规则留在自己的包里。
 
-内置 ACP（Agent Client Protocol）传输被否决：四个目标 CLI 并没有统一的稳定 ACP 面——Kimi Code 提供 `acp` 子命令，其余几个暴露各自的无头命令行或需要第三方适配器，适配器必须对准各供应商真实的无头 CLI；共享协议层只会增加对供应商未统一提供接口的依赖。
+给四个 CLI 共用一条 ACP 传输被否决，因为 ACP 只存在于说它的 agent 上：Kimi Code 与 Antigravity 提供 `acp` 子命令，而 Claude Code 与 Codex 需要第三方 ACP 适配器。因此官方二进制保留各自的原生流式协议——Claude Code stream-json 与 Codex app-server——由共享的 ACP 驱动服务 Kimi Code 与 Antigravity；供应商提供原生协议时用原生协议，说 ACP 的 agent 用 ACP。
 
 把远端传输路由到 `dsh-remote-bridge` 被否决：那个包是手机客户端协议面，不是执行传输。改用 `dsh-ssh` 复用宿主已配置的 SSH 别名，远端机器只需要 SSH 与 CLI，不必另装 DSH。
 
-把 Harness 运行包装成 DSH 会话被否决：会话意味着 DSH 侧历史、后续轮次与模型选择，而外部 CLI 并不支持这些。一次性子代理提供方加不带会话 id 的运行记录才符合实际行为。
+把 Harness 运行包装成 DSH 会话被否决：DSH 会话意味着 Host 拥有的历史、后续轮次与模型选择，而该进程的协议属于外部 CLI。Harness 保留自己的持久会话管理器，经实时路由与原生工具视图暴露它，并以不带 DSH 会话 id 的方式记录小队运行。
+
+把一次性运行器保留为主执行模型被否决：追加消息、取消与实时进度都是用户可见需求；持久流式是主路径，一次性运行器只作为没有 `protocol` 的自定义适配器或没有 `openChannel` 的 ssh 部署的兜底保留。
 
 ## Consequences
 
-Harness 运行是一次性的：不接收后续或引导消息，不流式推送进度，结果只在 CLI 退出时到达。输出保留各流的尾部：stdout 16 MiB、stderr 256 KiB、诊断 4 KiB，Harness 提示词限制在 32000 字符以内。每个适配器都以供应商的全权限参数无人值守运行其 CLI（`claude --dangerously-skip-permissions`、Codex `danger-full-access`、Kimi Code print 模式的自动非交互权限、Antigravity `--dangerously-skip-permissions`），配置的 command、args、env 与 cwd 以宿主用户权限（或 SSH 账户权限）执行。`dsh-agents` 没有自己的凭据存储，但 `env` 值（包括放入的 API key）以明文存放在仅所有者可读的 Harness 账本（0600）中并返回给受信任面板；提示词经 stdin 或 argv 发往供应商的模型。插件正常卸载会取消所有被跟踪的运行；宿主异常崩溃后，脱离的本地或远端 CLI 进程可能仍在运行，而记录里的运行会在下次打开时标为 failed。Harness 成员不能钉住 DSH 预设、权限、模型或思考档位，小队未钉住工作区时其 cwd 回落到宿主进程当前目录。Harness 账本与小队账本相互独立，因此 Harness 账本损坏时省略 Harness 状态而不是让小队页面失败。
+持久会话把每个 CLI 绑到一个进程，并保留最多 300 条、每条 32000 字符的记录；空闲会话 30 分钟后关闭，已关闭/失败的快照保留 10 分钟可查，最多保留 16 个存活会话（逐出最久未动的空闲会话；一个空闲会话都没有时，新启动以 `harness-session-limit` 拒绝）。插件正常卸载会取消或关闭所有会话；宿主异常崩溃后，脱离的本地或远端进程可能仍在运行。`auto` 保留此前无人值守的全权限行为，`manual` 则把 CLI 权限请求送到本机 loopback/同源 UI。后续轮次不记录为新的账本运行，进程退出后也没有协议级会话恢复。
 
-每个适配器必须作为独立子插件安装，其 CLI 二进制也必须已安装并登录；未装适配器的启用配置不注册提供方也不注册工具。`ssh` 传输要求挂载 `dsh-ssh` 并在那里配置好别名，远端 `cwd` 相对远端 `$HOME`。适配器行为遵循供应商当前文档，因此供应商 CLI 变更可能要求适配器更新。
+已知限制：DSH 自有的内置外部子代理列表不显示进度（它的外部提供方缝仍然只承载最终结果，并把外部叶子显示为静态行），因此流式进度走工具卡片、会话面板活动与 agents 面板；Claude/Codex 走 ACP 需要第三方适配器，官方二进制改用各自的原生流式协议；Codex 除命令/文件修改审批之外的服务端请求以 `-32601` 拒绝；ACP 除消息/思考块与工具调用之外的 update 变体被忽略；SSH 持久会话要求 `dsh-ssh` 构建带 `openChannel`。配置的 command、args、env 与 cwd 以宿主用户权限（或 SSH 账户权限）执行：`dsh-agents` 没有自己的凭据存储，但 `env` 值（包括任何 API key）以明文存放在仅所有者可读的 Harness 账本（0600）中，并也会写进远端 0700 会话目录的 `session.sh`（关闭或启动失败后删除）；提示词经 stdio 发往供应商的模型。Harness 成员不能钉住 DSH 预设、权限、模型或思考档位，小队未钉住工作区时其 cwd 回落到宿主进程当前目录。Harness 账本与小队账本相互独立，因此 Harness 账本损坏时省略 Harness 状态而不是让小队页面失败。
+
+每个适配器必须作为独立子插件安装，其 CLI 二进制也必须已安装并登录；未装适配器的启用配置不注册提供方也不注册工具。`ssh` 传输要求挂载 `dsh-ssh` 并在那里配置好别名，远端 `cwd` 相对远端 `$HOME`（持久会话给出绝对路径时按绝对路径运行）。适配器行为遵循供应商当前文档，因此供应商 CLI 变更可能要求适配器更新。

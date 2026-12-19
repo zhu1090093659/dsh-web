@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import type { HarnessSshExecChannel } from '../src/host/harness-ssh.ts'
 import { dirname, join } from 'node:path'
 import type { HarnessAdapter } from '../src/host/harness-adapter.ts'
 import type { HarnessSshExecResult, HarnessSshFace } from '../src/host/harness-ssh.ts'
@@ -137,5 +138,47 @@ export function makeFakeSshFace(host: FakeSshHost): HarnessSshFace {
       copyFileSync(localPath, remotePath)
       return { bytes: statSync(remotePath).size, files: 1 }
     },
+    openChannel: async (alias, command) => {
+      host.calls.push(alias + ' :: channel ' + command)
+      return openFakeChannel(command, host.home)
+    },
+  }
+}
+
+function openFakeChannel(command: string, home: string): HarnessSshExecChannel {
+  const child = spawn('/bin/sh', ['-c', command], {
+    env: { ...process.env, HOME: home },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const dataListeners = new Set<(chunk: Buffer) => void>()
+  const stderrListeners = new Set<(chunk: Buffer) => void>()
+  const errorListeners = new Set<(error: Error) => void>()
+  const closeListeners = new Set<(code: number | null) => void>()
+  let closed = false
+  const finish = (code: number | null): void => {
+    if (closed) return
+    closed = true
+    for (const listener of [...closeListeners]) listener(code)
+  }
+  child.stdout?.on('data', (chunk: Buffer) => { for (const listener of [...dataListeners]) listener(chunk) })
+  child.stderr?.on('data', (chunk: Buffer) => { for (const listener of [...stderrListeners]) listener(chunk) })
+  child.stdin?.on('error', () => { /* The fake command may exit before reading stdin. */ })
+  child.on('error', (error: Error) => { for (const listener of [...errorListeners]) listener(error); finish(null) })
+  child.on('close', (code: number | null) => { finish(code) })
+  return {
+    write: (data) => {
+      if (closed) throw new Error('the fake channel is closed')
+      return child.stdin?.write(data) ?? false
+    },
+    end: () => { try { child.stdin?.end() } catch { /* ignore */ } },
+    close: () => {
+      try { child.stdin?.end() } catch { /* ignore */ }
+      try { child.kill('SIGTERM') } catch { /* ignore */ }
+    },
+    get closed() { return closed },
+    onData: (listener) => { dataListeners.add(listener) },
+    onStderr: (listener) => { stderrListeners.add(listener) },
+    onError: (listener) => { errorListeners.add(listener) },
+    onClose: (listener) => { closeListeners.add(listener); if (closed) listener(null) },
   }
 }

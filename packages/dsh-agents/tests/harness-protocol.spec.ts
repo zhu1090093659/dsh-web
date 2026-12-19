@@ -6,8 +6,12 @@ import {
   isHarnessId,
   isReservedHarnessToolName,
   parseHarnessDeleteRequestBody,
+  parseHarnessLiveQuery,
+  parseHarnessMessageBody,
+  parseHarnessPermissionBody,
   parseHarnessProbeRequestBody,
   parseHarnessRequestBody,
+  parseHarnessSessionActionBody,
 } from '../src/protocol.ts'
 
 describe('harness draft gate', () => {
@@ -55,6 +59,44 @@ describe('harness draft gate', () => {
     expect('reason' in gateHarnessDraft({ name: 'A', adapter: 'x', env: { '1BAD': 'v' } })).toBe(true)
     expect('reason' in gateHarnessDraft({ name: 'A', adapter: 'x', timeoutMs: 1 })).toBe(true)
     expect('reason' in gateHarnessDraft({ name: 'A', adapter: 'x', args: [1] })).toBe(true)
+  })
+
+  it('operator gates the permissions mode and carries it on the draft', () => {
+    // Given drafts with and without a permission mode, When gated, Then auto and manual survive and any other value is refused.
+    const auto = gateHarnessDraft({ name: 'A', adapter: 'x', permissions: 'auto' })
+    expect('value' in auto && auto.value.permissions).toBe('auto')
+    const manual = gateHarnessDraft({ name: 'A', adapter: 'x', permissions: 'manual' })
+    expect('value' in manual && manual.value.permissions).toBe('manual')
+    const omitted = gateHarnessDraft({ name: 'A', adapter: 'x' })
+    expect('value' in omitted && omitted.value.permissions).toBeUndefined()
+    expect('reason' in gateHarnessDraft({ name: 'A', adapter: 'x', permissions: 'always' })).toBe(true)
+    expect('reason' in gateHarnessDraft({ name: 'A', adapter: 'x', permissions: 1 })).toBe(true)
+  })
+
+  it('operator parses the live query and the session action bodies within their bounds', () => {
+    // Given valid and malformed live queries and action bodies, When parsed, Then only well-formed handles survive.
+    expect(parseHarnessLiveQuery('?id=run-1')).toEqual({ id: 'run-1' })
+    expect(parseHarnessLiveQuery('?callId=c1&parentSessionId=s1')).toEqual({ callId: 'c1', parentSessionId: 's1' })
+    expect(parseHarnessLiveQuery('?runId=r1&profileId=p1')).toEqual({ runId: 'r1', profileId: 'p1' })
+    expect(parseHarnessLiveQuery('')).toEqual({})
+    expect(parseHarnessLiveQuery('?')).toEqual({})
+    expect(parseHarnessLiveQuery('?unknown=1')).toBeUndefined()
+    expect(parseHarnessLiveQuery('?id=')).toBeUndefined()
+    expect(parseHarnessLiveQuery('?id=' + 'x'.repeat(257))).toBeUndefined()
+    expect(parseHarnessLiveQuery('?id=a%00b')).toBeUndefined()
+    expect(parseHarnessMessageBody({ id: 's1', text: 'hello' })).toEqual({ id: 's1', text: 'hello' })
+    expect(parseHarnessMessageBody({ id: 's1', text: '   ' })).toBeUndefined()
+    expect(parseHarnessMessageBody({ id: 's1', text: 'x'.repeat(32_001) })).toBeUndefined()
+    expect(parseHarnessMessageBody({ id: 's1', text: 'hello', extra: true })).toBeUndefined()
+    expect(parseHarnessMessageBody({ id: '', text: 'hello' })).toBeUndefined()
+    expect(parseHarnessMessageBody({ id: 's1' })).toBeUndefined()
+    expect(parseHarnessSessionActionBody({ id: 's1' })).toEqual({ id: 's1' })
+    expect(parseHarnessSessionActionBody({ id: 's1', extra: 1 })).toBeUndefined()
+    expect(parseHarnessSessionActionBody({ id: 2 })).toBeUndefined()
+    expect(parseHarnessPermissionBody({ id: 's1', requestId: 'r1', optionId: 'allow-once' })).toEqual({ id: 's1', requestId: 'r1', optionId: 'allow-once' })
+    expect(parseHarnessPermissionBody({ id: 's1', requestId: 'r1' })).toBeUndefined()
+    expect(parseHarnessPermissionBody({ id: 's1', requestId: '', optionId: 'x' })).toBeUndefined()
+    expect(parseHarnessPermissionBody({ id: 's1', requestId: 'r1', optionId: 'x', extra: 1 })).toBeUndefined()
   })
 
   it('operator refuses NUL bytes in every text field so an accepted draft cannot poison the ledger', () => {

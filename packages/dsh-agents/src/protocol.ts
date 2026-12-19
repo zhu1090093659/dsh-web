@@ -54,6 +54,16 @@ export const HARNESS_TRANSPORTS = ['local', 'ssh'] as const
 
 export type HarnessTransport = (typeof HARNESS_TRANSPORTS)[number]
 
+export const HARNESS_PERMISSION_MODES = ['auto', 'manual'] as const
+
+export type HarnessPermissionMode = (typeof HARNESS_PERMISSION_MODES)[number]
+
+export const HARNESS_PROTOCOL_KINDS = ['acp', 'claude-stream-json', 'codex-app-server'] as const
+
+export type HarnessProtocolKind = (typeof HARNESS_PROTOCOL_KINDS)[number]
+
+export const HARNESS_SESSION_FILTER_MAX_LENGTH = 256
+
 /** Profile ids become model-facing tool names, so they stay a lowercase slug. */
 export function isHarnessId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(value)
@@ -109,6 +119,11 @@ export const AGENTS_ERROR_CODES = [
   'harness-start-failed',
   'harness-ssh-unavailable',
   'harness-ssh-host-unknown',
+  'harness-session-not-found',
+  'harness-session-busy',
+  'harness-session-closed',
+  'harness-session-limit',
+  'harness-permission-unknown',
   'internal-error',
 ] as const
 
@@ -143,6 +158,8 @@ export interface HarnessProfile {
   transport: HarnessTransport
   sshHost?: string
   timeoutMs?: number
+  /** How permission requests from the CLI are answered: auto allows them, manual asks in the UI. Absent means auto. */
+  permissions?: HarnessPermissionMode
   createdAt: number
   updatedAt: number
 }
@@ -157,12 +174,101 @@ export interface HarnessAdapterInfo {
   defaultCommand: string
   defaultArgs: readonly string[]
   docsUrl?: string
+  /** Present when the adapter can drive its CLI through a persistent streaming protocol. */
+  protocol?: HarnessProtocolKind
 }
 
 export interface HarnessProbeResult {
   ok: boolean
   version?: string
   error?: string
+}
+
+export type HarnessSessionStatus = 'starting' | 'idle' | 'running' | 'waiting-permission' | 'closed' | 'failed'
+
+export type HarnessEntryKind = 'user' | 'assistant' | 'thought' | 'tool' | 'status' | 'error'
+
+export type HarnessToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'unknown'
+
+export interface HarnessToolView {
+  id: string
+  title: string
+  kind?: string
+  status: HarnessToolStatus
+  summary?: string
+  content?: string
+}
+
+export interface HarnessTranscriptEntry {
+  seq: number
+  kind: HarnessEntryKind
+  text: string
+  tool?: HarnessToolView
+  createdAt: number
+}
+
+export type HarnessPermissionKind = 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
+
+export interface HarnessPermissionOption {
+  optionId: string
+  name: string
+  kind: HarnessPermissionKind
+}
+
+export interface HarnessPermissionView {
+  requestId: string
+  title: string
+  summary?: string
+  options: readonly HarnessPermissionOption[]
+}
+
+/** One live or recently closed CLI harness session as the native UI and the agents panel read it. */
+export interface HarnessLiveSessionView {
+  id: string
+  profileId: string
+  profileName: string
+  adapter: string
+  transport: HarnessTransport
+  cwd: string
+  status: HarnessSessionStatus
+  permissions: HarnessPermissionMode
+  protocol?: HarnessProtocolKind
+  parentSessionId?: string
+  callId?: string
+  runId?: string
+  activationName?: string
+  nativeSessionId?: string
+  createdAt: number
+  updatedAt: number
+  transcript: readonly HarnessTranscriptEntry[]
+  nextSeq: number
+  activeTurn?: { id: number; startedAt: number }
+  permission?: HarnessPermissionView
+  canFollowUp: boolean
+  lastError?: string
+}
+
+export interface HarnessLiveQuery {
+  id?: string
+  callId?: string
+  parentSessionId?: string
+  runId?: string
+  profileId?: string
+}
+
+export interface HarnessMessageBody {
+  id: string
+  text: string
+}
+
+export interface HarnessSessionActionBody {
+  id: string
+}
+
+export interface HarnessPermissionBody {
+  id: string
+  requestId: string
+  optionId: string
 }
 
 export interface TeamDefinition {
@@ -367,7 +473,7 @@ function textField(value: unknown, field: string, max: number): Gate<string | un
 
 const MEMBER_DRAFT_FIELDS = ['id', 'name', 'preset', 'harness', 'permission', 'model', 'reasoningEffort', 'brief'] as const
 
-const HARNESS_DRAFT_FIELDS = ['id', 'name', 'adapter', 'description', 'enabled', 'command', 'model', 'args', 'env', 'cwd', 'transport', 'sshHost', 'timeoutMs'] as const
+const HARNESS_DRAFT_FIELDS = ['id', 'name', 'adapter', 'description', 'enabled', 'command', 'model', 'args', 'env', 'cwd', 'transport', 'sshHost', 'timeoutMs', 'permissions'] as const
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -495,6 +601,9 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
       return { reason: 'the timeout must be a whole number of milliseconds between ' + HARNESS_TIMEOUT_MIN_MS + ' and ' + HARNESS_TIMEOUT_MAX_MS }
     }
   }
+  if (draft.permissions !== undefined && (typeof draft.permissions !== 'string' || !(HARNESS_PERMISSION_MODES as readonly string[]).includes(draft.permissions))) {
+    return { reason: 'the permissions must be one of ' + HARNESS_PERMISSION_MODES.join(', ') }
+  }
   return {
     value: {
       ...(id === undefined ? {} : { id }),
@@ -510,6 +619,7 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
       transport,
       ...(transport === 'ssh' && sshHost.value !== undefined ? { sshHost: sshHost.value } : {}),
       ...(draft.timeoutMs === undefined ? {} : { timeoutMs: draft.timeoutMs }),
+      ...(draft.permissions === undefined ? {} : { permissions: draft.permissions as HarnessPermissionMode }),
     },
   }
 }
@@ -534,6 +644,68 @@ export function parseHarnessProbeRequestBody(value: unknown): HarnessProbeReques
   const body = record(value)
   if (body === undefined || !exactKeys(body, ['harnessId']) || !isHarnessId(body.harnessId)) return undefined
   return { harnessId: body.harnessId }
+}
+
+function opaqueHandle(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '' || value.length > HARNESS_SESSION_FILTER_MAX_LENGTH) return undefined
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code < 0x20 || code === 0x7f) return undefined
+  }
+  return value
+}
+
+const HARNESS_LIVE_QUERY_FIELDS = ['id', 'callId', 'parentSessionId', 'runId', 'profileId'] as const
+
+export function parseHarnessLiveQuery(search: string): HarnessLiveQuery | undefined {
+  const raw = search.startsWith('?') ? search.slice(1) : search
+  if (raw === '') return {}
+  let params: URLSearchParams
+  try {
+    params = new URLSearchParams(raw)
+  } catch {
+    return undefined
+  }
+  for (const key of params.keys()) {
+    if (!(HARNESS_LIVE_QUERY_FIELDS as readonly string[]).includes(key)) return undefined
+  }
+  const query: HarnessLiveQuery = {}
+  let matched = false
+  for (const field of HARNESS_LIVE_QUERY_FIELDS) {
+    const value = params.get(field)
+    if (value === null) continue
+    const parsed = opaqueHandle(value)
+    if (parsed === undefined) return undefined
+    query[field] = parsed
+    matched = true
+  }
+  return matched ? query : undefined
+}
+
+export function parseHarnessMessageBody(value: unknown): HarnessMessageBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['id', 'text'])) return undefined
+  const id = opaqueHandle(body.id)
+  if (id === undefined) return undefined
+  if (typeof body.text !== 'string' || body.text.length > HARNESS_PROMPT_MAX_LENGTH || body.text.trim() === '') return undefined
+  return { id, text: body.text }
+}
+
+export function parseHarnessSessionActionBody(value: unknown): HarnessSessionActionBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['id'])) return undefined
+  const id = opaqueHandle(body.id)
+  return id === undefined ? undefined : { id }
+}
+
+export function parseHarnessPermissionBody(value: unknown): HarnessPermissionBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['id', 'requestId', 'optionId'])) return undefined
+  const id = opaqueHandle(body.id)
+  const requestId = opaqueHandle(body.requestId)
+  const optionId = opaqueHandle(body.optionId)
+  if (id === undefined || requestId === undefined || optionId === undefined) return undefined
+  return { id, requestId, optionId }
 }
 
 export function parseMemberDraft(value: unknown): MemberDraft | undefined {
@@ -671,4 +843,9 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/harness',
   DSH_AGENTS_API_PREFIX + '/harness/delete',
   DSH_AGENTS_API_PREFIX + '/harness/probe',
+  DSH_AGENTS_API_PREFIX + '/harness/live',
+  DSH_AGENTS_API_PREFIX + '/harness/message',
+  DSH_AGENTS_API_PREFIX + '/harness/cancel',
+  DSH_AGENTS_API_PREFIX + '/harness/permission',
+  DSH_AGENTS_API_PREFIX + '/harness/close',
 ] as const

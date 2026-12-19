@@ -63,6 +63,47 @@ describe('Claude Code invocation', () => {
   })
 })
 
+describe('Claude Code streaming protocol', () => {
+  it('operator sees the adapter declare the claude-stream-json protocol', () => {
+    // Given the package adapter,
+    // When its protocol descriptor is inspected,
+    // Then the kind names the Claude stream-json protocol.
+    expect(adapter.protocol?.kind).toBe('claude-stream-json')
+  })
+
+  it('operator launches the default persistent session in stream-json mode with auto permissions', () => {
+    // Given a profile with no command, model, permissions or extra args,
+    const given = profile()
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the stream-json flags and the auto skip flag are used and no prompt is placed in argv.
+    expect(result?.argv).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--dangerously-skip-permissions'])
+  })
+
+  it('operator overrides command, model, manual permissions and args without mutating the profile', () => {
+    // Given a profile with a padded command, a model, manual permissions and extra args,
+    const args = ['--max-turns', '4']
+    const given = profile({ command: '  /opt/bin/claude  ', model: 'claude-opus-4-6', permissions: 'manual', args })
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the trimmed command leads, the manual permission flags replace the skip flag, the model follows and args come last.
+    expect(result?.argv).toEqual(['/opt/bin/claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--permission-prompt-tool=stdio', '--permission-mode', 'default', '--model', 'claude-opus-4-6', '--max-turns', '4'])
+    expect(given.args).toEqual(['--max-turns', '4'])
+    expect(given.model).toBe('claude-opus-4-6')
+    expect(given.permissions).toBe('manual')
+    expect(given.command).toBe('  /opt/bin/claude  ')
+  })
+
+  it('operator omits the model flag for a blank model string in the persistent launch', () => {
+    // Given a profile whose model is only whitespace and permissions explicitly auto,
+    const given = profile({ model: '   ', permissions: 'auto' })
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the auto skip flag is used and no --model flag is added.
+    expect(result?.argv).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--dangerously-skip-permissions'])
+  })
+})
+
 describe('Claude Code interpretation', () => {
   it('operator reads a successful result envelope as the run text', () => {
     // Given stdout carrying a result envelope with is_error false,

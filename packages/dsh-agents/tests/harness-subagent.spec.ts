@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { HarnessAdapterRegistry } from '../src/host/harness-adapter.ts'
+import { HarnessAdapterRegistry, type HarnessAdapter } from '../src/host/harness-adapter.ts'
+import type { HarnessTurnOutcome } from '../src/host/harness-driver.ts'
 import { HarnessSubagentRuntime, harnessProviderName, type HarnessSubagentsFace, type HarnessToolsFace } from '../src/host/harness-subagent.ts'
 import { fakeProfile, nodeAdapter } from './harness-helpers.ts'
 
@@ -55,6 +56,96 @@ function buildRuntime(profiles: () => ReturnType<typeof fakeProfile>[], options:
   })
   return { adapters, subagents, tools, runtime }
 }
+
+function protocolAdapter(): HarnessAdapter {
+  return {
+    id: 'fake',
+    label: 'Fake CLI',
+    description: 'A fake protocol adapter',
+    defaultCommand: 'fake',
+    invocation: () => ({ argv: ['fake'] }),
+    interpret: () => ({ ok: true, text: '' }),
+    protocol: { kind: 'acp', launch: profile => ({ argv: ['fake', ...(profile.args ?? [])] }) },
+  }
+}
+
+describe('harness subagent streaming protocol path', () => {
+  it('operator opens a persistent session, maps its turn outcome and only cancels on dispose', async () => {
+    // Given a protocol-capable adapter and runtime hooks, When the provider starts, Then it opens one session, runs one turn and dispose cancels without closing it.
+    const adapters = new HarnessAdapterRegistry()
+    adapters.register(protocolAdapter())
+    const opened: unknown[] = []
+    const cancelled: string[] = []
+    let resolveTurn!: (outcome: HarnessTurnOutcome) => void
+    const turn = new Promise<HarnessTurnOutcome>((resolve) => { resolveTurn = resolve })
+    const subagents = fakeSubagents()
+    const tools = fakeTools()
+    const runtime = new HarnessSubagentRuntime({
+      profiles: () => [fakeProfile({ id: 'claude', name: 'Claude' })],
+      adapters,
+      startRun: async () => { throw new Error('the headless path must not run for a protocol adapter') },
+      supportsProtocol: () => true,
+      openSession: async (_profile, options) => { opened.push(options); return { id: 'live-1' } },
+      runTurn: async (_sessionId, _prompt) => await turn,
+      cancelSession: async (id) => { cancelled.push(id); return { id } as never },
+      tagActivation: () => undefined,
+      subagents: () => subagents.face,
+      tools: () => tools.face,
+    })
+    runtime.attachSubagents(subagents.face)
+    const provider = subagents.providers.get(harnessProviderName('claude'))!
+    const run = await provider.start!({ prompt: [{ type: 'text', text: 'stream me' }], parent: { id: 'parent-1' }, signal: new AbortController().signal, cwd: '/workspace' } as never)
+    expect(opened).toEqual([{ baseCwd: '/workspace' }])
+    const first = run.dispose()
+    resolveTurn({ ok: true, text: 'streamed answer' })
+    await first
+    await run.dispose()
+    const result = await run.result
+    expect(result).toMatchObject({ stopReason: 'completed', output: [{ type: 'text', text: 'streamed answer' }] })
+    expect(cancelled).toEqual(['live-1'])
+    runtime.dispose()
+  })
+
+  it('operator passes the calling session and tool call to the session and tags the activation name', async () => {
+    // Given a model tool call inside a DSH session, When the runtime starts the harness provider, Then the live session carries parentSessionId and callId and is tagged with the activation name.
+    const adapters = new HarnessAdapterRegistry()
+    adapters.register(protocolAdapter())
+    let opened: unknown
+    let tagged: unknown
+    const subagents = fakeSubagents()
+    const tools = fakeTools()
+    let started: Promise<unknown> | undefined
+    subagents.face.startActivation = async (spec) => {
+      const provider = subagents.providers.get(String(spec.provider))!
+      const run = await provider.start!({ prompt: spec.prompt, parent: spec.parent, signal: spec.signal, cwd: '/workspace' } as never)
+      started = run.result
+      return { name: 'child-42' }
+    }
+    const runtime = new HarnessSubagentRuntime({
+      profiles: () => [fakeProfile({ id: 'claude', name: 'Claude' })],
+      adapters,
+      startRun: async () => { throw new Error('unused') },
+      supportsProtocol: () => true,
+      openSession: async (_profile, options) => { opened = options; return { id: 'live-2' } },
+      runTurn: async () => ({ ok: true, text: 'done' }),
+      cancelSession: async (id) => ({ id } as never),
+      tagActivation: (query, name) => { tagged = { query, name } },
+      subagents: () => subagents.face,
+      tools: () => tools.face,
+    })
+    runtime.attachSubagents(subagents.face)
+    const tool = tools.definitions.get('subagent_claude')!
+    const value = await tool.execute(
+      { description: 'Review', prompt: 'do it' },
+      { agent: { id: 'parent-session' }, callId: 'call-7', signal: new AbortController().signal } as never,
+    )
+    expect(value).toEqual({ kind: 'activation', name: 'child-42' })
+    expect(opened).toMatchObject({ baseCwd: '/workspace', parentSessionId: 'parent-session', callId: 'call-7' })
+    expect(tagged).toEqual({ query: { callId: 'call-7', parentSessionId: 'parent-session' }, name: 'child-42' })
+    await started
+    runtime.dispose()
+  })
+})
 
 describe('harness subagent registration', () => {
   it('operator publishes one provider and one tool per enabled profile and skips disabled or uninstalled adapters', () => {

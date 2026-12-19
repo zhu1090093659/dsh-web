@@ -67,6 +67,39 @@ describe('Codex invocation', () => {
   })
 })
 
+describe('Codex streaming protocol', () => {
+  it('operator sees the adapter declare the codex-app-server protocol', () => {
+    // Given the package adapter,
+    // When its protocol descriptor is inspected,
+    // Then the kind names the Codex app-server protocol.
+    expect(adapter.protocol?.kind).toBe('codex-app-server')
+  })
+
+  it('operator launches the default persistent session with the app-server subcommand', () => {
+    // Given a profile with no command, model or extra args,
+    const given = profile()
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the default command runs app-server without model or sandbox flags.
+    expect(result?.argv).toEqual(['codex', 'app-server'])
+  })
+
+  it('operator overrides command and args without mutating the profile and keeps the model off argv', () => {
+    // Given a profile with a padded command, a model and extra args,
+    const args = ['--cd', '/work/repo']
+    const given = profile({ command: '  /usr/local/bin/codex  ', model: 'gpt-5-codex', args })
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the trimmed command leads, the args follow the subcommand, and the model never becomes an argv flag.
+    expect(result?.argv).toEqual(['/usr/local/bin/codex', 'app-server', '--cd', '/work/repo'])
+    expect(result?.argv).not.toContain('--model')
+    expect(result?.argv).not.toContain('gpt-5-codex')
+    expect(given.args).toEqual(['--cd', '/work/repo'])
+    expect(given.model).toBe('gpt-5-codex')
+    expect(given.command).toBe('  /usr/local/bin/codex  ')
+  })
+})
+
 describe('Codex interpretation', () => {
   it('operator reads the last agent message and thread id from a successful event stream', () => {
     // Given a JSONL stream with a thread start and two agent messages,

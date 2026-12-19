@@ -306,6 +306,7 @@ export async function openExecChannelCommand(
 ): Promise<ExecChannel> {
   const signal = options.signal
   if (signal?.aborted) throw new Error('command cancelled by the caller')
+  const OPEN_TIMEOUT_MS = 15_000
   const dataListeners = new Set<(chunk: Buffer) => void>()
   const stderrListeners = new Set<(chunk: Buffer) => void>()
   const errorListeners = new Set<(error: Error) => void>()
@@ -343,6 +344,13 @@ export async function openExecChannelCommand(
       client.exec(command, (error, stream) => {
         if (error !== undefined) {
           finish(null, error)
+          resolve()
+          return
+        }
+        if (closed || signal?.aborted) {
+          try { stream.close() } catch { /* ignore */ }
+          try { stream.destroy() } catch { /* ignore */ }
+          finish(null, new Error('the remote session channel closed before opening'))
           resolve()
           return
         }
@@ -396,6 +404,7 @@ export async function openExecChannelCommand(
       })
     }),
     1,
+    signal,
   )
   runner.catch((error: unknown) => {
     const err = error instanceof Error ? error : new Error(String(error))
@@ -406,5 +415,18 @@ export async function openExecChannelCommand(
       finish(null, err)
     }
   })
-  return await openedPromise
+  let openTimer: NodeJS.Timeout | undefined
+  const openTimeout = new Promise<never>((_, reject) => {
+    openTimer = setTimeout(() => {
+      const error = new Error('the remote session channel did not open in time')
+      finish(null, error)
+      reject(error)
+    }, OPEN_TIMEOUT_MS)
+    openTimer.unref?.()
+  })
+  try {
+    return await Promise.race([openedPromise, openTimeout])
+  } finally {
+    if (openTimer !== undefined) clearTimeout(openTimer)
+  }
 }

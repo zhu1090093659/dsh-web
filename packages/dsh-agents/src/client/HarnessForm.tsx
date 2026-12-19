@@ -15,7 +15,7 @@ import {
   isHarnessId,
   isReservedHarnessToolName,
 } from '../protocol.ts'
-import type { HarnessAdapterInfo, HarnessProfile, HarnessProfileDraft, HarnessTransport } from '../protocol.ts'
+import type { HarnessAdapterInfo, HarnessPermissionMode, HarnessProfile, HarnessProfileDraft, HarnessTransport } from '../protocol.ts'
 import css from './agents.module.css'
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -66,6 +66,7 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
   const [mode, setMode] = useState<HarnessTransport>(harness?.transport ?? 'local')
   const [sshHost, setSshHost] = useState(harness?.sshHost ?? '')
   const [timeoutMs, setTimeoutMs] = useState(harness?.timeoutMs === undefined ? '' : String(harness.timeoutMs))
+  const [permissions, setPermissions] = useState<HarnessPermissionMode>(harness?.permissions ?? 'auto')
   const [enabled, setEnabled] = useState(harness?.enabled ?? true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -146,6 +147,7 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
       transport: mode,
       ...(mode === 'ssh' ? { sshHost: trimmedHost } : {}),
       ...(parsedTimeout === undefined ? {} : { timeoutMs: parsedTimeout }),
+      permissions,
     }
     setError('')
     setSaving(true)
@@ -268,6 +270,14 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
             <span className={css.fieldLabel}>{t('harness.form.timeout')}</span>
             <input className={css.input} name="timeoutMs" inputMode="numeric" value={timeoutMs} placeholder={t('harness.form.timeoutPlaceholder')} onChange={(event) => { setTimeoutMs(event.target.value) }} />
             <span className={css.fieldHint}>{t('harness.form.timeoutHint')}</span>
+          </label>
+          <label className={css.field}>
+            <span className={css.fieldLabel}>{t('harness.form.permissions')}</span>
+            <select className={css.input} name="permissions" value={permissions} onChange={(event) => { setPermissions(event.target.value === 'manual' ? 'manual' : 'auto') }}>
+              <option value="auto">{t('harness.form.permissionsAuto')}</option>
+              <option value="manual">{t('harness.form.permissionsManual')}</option>
+            </select>
+            <span className={css.fieldHint}>{t('harness.form.permissionsHint')}</span>
           </label>
           <label className={css.checkField}>
             <input type="checkbox" name="enabled" checked={enabled} onChange={(event) => { setEnabled(event.target.checked) }} />

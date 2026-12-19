@@ -1,7 +1,7 @@
 /**
  * Import-free published contract for sibling plugins. Consumers restate this
- * shape and resolve it by service name; terminal, tunnel, cluster, listing,
- * and streaming capabilities stay outside the face.
+ * shape and resolve it by service name; terminal (PTY), tunnel, cluster and
+ * directory-listing capabilities stay outside the face.
  * @module @linxin666/dsh-ssh/service
  */
 
@@ -75,6 +75,26 @@ export interface DshSshExecResult {
   error?: string
 }
 
+/**
+ * One live remote stdio command on the shared pool. The caller owns its line
+ * protocol, timers and process teardown; there is no PTY behind it.
+ */
+export interface DshSshChannel {
+  write(data: string | Buffer): boolean
+  end(): void
+  close(): void
+  readonly closed: boolean
+  onData(listener: (chunk: Buffer) => void): void
+  onStderr(listener: (chunk: Buffer) => void): void
+  onError(listener: (error: Error) => void): void
+  onClose(listener: (code: number | null) => void): void
+}
+
+export interface DshSshChannelOptions {
+  /** Abort closes the remote channel. */
+  signal?: AbortSignal
+}
+
 
 export interface DshSshUploadResult {
 
@@ -89,7 +109,7 @@ export interface DshSshDownloadResult {
   bytes: number
 }
 
-/** Thin forwarding face with no gate, cache, or state beyond the shared engine. */
+/** Thin forwarding face with no PTY, no gate, and no state beyond the shared engine. */
 export interface DshSshService {
 
   readonly apiVersion: typeof DSH_SSH_API_VERSION
@@ -108,6 +128,11 @@ export interface DshSshService {
 
 
   exec(alias: string, command: string, options?: DshSshExecOptions): Promise<DshSshExecResult>
+  /**
+   * Open one long-lived remote stdio command on the shared pool. The caller owns
+   * its line protocol, timeout and process teardown; there is no PTY.
+   */
+  openChannel(alias: string, command: string, options?: DshSshChannelOptions): Promise<DshSshChannel>
   /** Upload one local file to an absolute remote path; directories are outside this face. */
   upload(alias: string, localPath: string, remotePath: string): Promise<DshSshUploadResult>
 

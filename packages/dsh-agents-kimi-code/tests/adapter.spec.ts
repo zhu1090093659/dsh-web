@@ -78,6 +78,41 @@ describe('Kimi Code prompt binding', () => {
   })
 })
 
+describe('Kimi Code streaming protocol', () => {
+  it('operator sees the adapter declare the acp protocol', () => {
+    // Given the package adapter,
+    // When its protocol descriptor is inspected,
+    // Then the kind names the ACP protocol.
+    expect(adapter.protocol?.kind).toBe('acp')
+  })
+
+  it('operator launches the default persistent session with the acp subcommand', () => {
+    // Given a profile with no command, model or extra args,
+    const given = profile()
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the default command runs the acp subcommand without prompt or auto flags.
+    expect(result?.argv).toEqual(['kimi', 'acp'])
+  })
+
+  it('operator overrides command and args without mutating the profile and keeps model and prompt off argv', () => {
+    // Given a profile with a padded command, a model and extra args,
+    const args = ['--thinking']
+    const given = profile({ command: '  /opt/bin/kimi  ', model: 'kimi-k2', args })
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then the trimmed command leads, the args follow the subcommand, and model and prompt never become argv flags.
+    expect(result?.argv).toEqual(['/opt/bin/kimi', 'acp', '--thinking'])
+    expect(result?.argv).not.toContain('--model')
+    expect(result?.argv).not.toContain('--prompt')
+    expect(result?.argv).not.toContain('-p')
+    expect(result?.argv).not.toContain('--auto')
+    expect(given.args).toEqual(['--thinking'])
+    expect(given.model).toBe('kimi-k2')
+    expect(given.command).toBe('  /opt/bin/kimi  ')
+  })
+})
+
 describe('Kimi Code interpretation', () => {
   it('operator reads the last plain assistant message and the resume session id', () => {
     // Given a stream with a resume hint, a tool-call assistant turn and a plain answer,

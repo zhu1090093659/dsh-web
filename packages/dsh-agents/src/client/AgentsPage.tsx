@@ -9,10 +9,12 @@ import { teamDraftOf, TeamForm, MemberForm } from './Forms.tsx'
 import { SquadList } from './SquadList.tsx'
 import { SquadDetail } from './SquadDetail.tsx'
 import { HarnessPanel } from './HarnessPanel.tsx'
+import type { HarnessRunLiveFeed } from './RunHistory.tsx'
+import { useHarnessLive } from './harness-live.ts'
 import type { MemberNotice } from './MemberCard.tsx'
 import type { SquadNotice, SquadRunRequest } from './SquadRunPanel.tsx'
 import type { SquadTeamSnapshot, SquadTeamSource } from './team-source.ts'
-import type { AgentsStateView, AgentsWorkspaceOption, MemberDefinition, MemberDraft, TeamDefinition, TeamDraft } from '../protocol.ts'
+import type { AgentsStateView, AgentsWorkspaceOption, HarnessLiveSessionView, MemberDefinition, MemberDraft, TeamDefinition, TeamDraft } from '../protocol.ts'
 import css from './agents.module.css'
 
 export const AGENTS_POLL_INTERVAL_MS = 5000
@@ -53,6 +55,18 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
   const [pageError, setPageError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const mounted = useRef(true)
+  const harnessLive = useHarnessLive(transport, {})
+  const harnessByRunId = new Map<string, HarnessLiveSessionView>()
+  for (const session of harnessLive.sessions) {
+    if (session.runId === undefined) continue
+    const existing = harnessByRunId.get(session.runId)
+    if (existing === undefined || session.updatedAt >= existing.updatedAt) harnessByRunId.set(session.runId, session)
+  }
+  const harnessFeed: HarnessRunLiveFeed = {
+    byRunId: harnessByRunId,
+    actions: harnessLive,
+    ...(harnessLive.error === undefined ? {} : { error: harnessLive.error }),
+  }
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<void> => {
     try {
@@ -237,6 +251,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
           presets={presetsOf(load.state)}
           teamView={teamView}
           harnesses={load.state.harnesses ?? []}
+          harnessLive={harnessFeed}
           actions={{
             back: () => { setSelectedTeamId(undefined); setNotice(undefined); setSquadNotice(undefined) },
             editTeam: () => { setForm({ kind: 'team', team: selectedTeam }) },

@@ -112,6 +112,7 @@ describe('the harness management view', () => {
       transport: 'ssh',
       sshHost: 'local1',
       timeoutMs: 600000,
+      permissions: 'auto',
     }])
     // And the form closes after the refresh lands
     expect(view.container.querySelector('[data-dsh-part="harness-form"]')).toBeNull()
@@ -156,6 +157,7 @@ describe('the harness management view', () => {
       args: ['exec', '--json'],
       env: { OPENAI_API_KEY: 'sk-new' },
       transport: 'local',
+      permissions: 'auto',
     }])
   })
 

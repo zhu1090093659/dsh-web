@@ -5,6 +5,7 @@ import type {
   HarnessOutput,
   HarnessOutputInput,
   HarnessProfile,
+  HarnessProtocolDescriptor,
 } from './contract.ts'
 
 export const id = 'kimi-code'
@@ -64,6 +65,13 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
   return { argv }
 }
 
+export const protocol: HarnessProtocolDescriptor = {
+  kind: 'acp',
+  launch(profile) {
+    return { argv: [commandOf(profile), 'acp', ...(profile.args ?? [])] }
+  },
+}
+
 export function interpret(input: HarnessOutputInput): HarnessOutput {
   let sessionId: string | undefined
   let preferred: string | undefined
@@ -92,4 +100,5 @@ export const adapter: HarnessAdapter = {
   versionArgs,
   invocation,
   interpret,
+  protocol,
 }

@@ -5,6 +5,8 @@ export const ADAPTER_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
 
 export type HarnessTransport = 'local' | 'ssh'
 
+export type HarnessProtocolKind = 'acp' | 'claude-stream-json' | 'codex-app-server'
+
 export interface HarnessProfile {
   id: string
   name: string
@@ -19,6 +21,7 @@ export interface HarnessProfile {
   transport: HarnessTransport
   sshHost?: string
   timeoutMs?: number
+  permissions?: 'auto' | 'manual'
 }
 
 export interface HarnessInvocationInput {
@@ -44,6 +47,17 @@ export interface HarnessOutput {
   sessionId?: string
 }
 
+/** Launch plan for one persistent streaming protocol session; cwd and env are applied by the session host. */
+export interface HarnessProtocolLaunch {
+  argv: string[]
+}
+
+/** Declares that the adapter's CLI can be driven through a persistent streaming protocol. */
+export interface HarnessProtocolDescriptor {
+  readonly kind: HarnessProtocolKind
+  launch(profile: HarnessProfile): HarnessProtocolLaunch
+}
+
 export interface HarnessAdapter {
   id: string
   label: string
@@ -54,6 +68,7 @@ export interface HarnessAdapter {
   versionArgs?: readonly string[]
   invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation
   interpret(input: HarnessOutputInput): HarnessOutput
+  protocol?: HarnessProtocolDescriptor
 }
 
 export interface AgentsHarnessServiceFace {

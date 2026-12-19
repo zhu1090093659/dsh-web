@@ -954,6 +954,20 @@
   line-height: 1.4;
 }
 
+.runLive {
+  min-inline-size: 0;
+  margin-block-start: 6px;
+}
+
+.runLive > summary {
+  cursor: pointer;
+  padding: 4px 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, #4b5563);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tab {
     transition: none;

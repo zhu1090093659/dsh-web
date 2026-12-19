@@ -7,10 +7,11 @@
 ## 是什么
 
 - 当 dsh-agents 运行时，把 `claude-code` 适配器注册进 `agentsHarness` 服务；本插件没有浏览器半区、没有设置卡，也不注册 HTTP 路由。
-- 拼出无头命令行 `claude -p --output-format json --dangerously-skip-permissions`；profile 里模型非空时追加 `--model <model>`，随后原样追加 profile 的 args。
-- 提示词通过标准输入传给 CLI，命令行里不会出现提示词文本。
-- 解析 stdout 上的 JSON 结果信封：成功时返回 `ok` 与 `result` 文本，`is_error` 为 true 时返回失败并以 `result` 文本或上报的 subtype 作为错误，存在 `session_id` 时作为会话 ID 上报；不是结果信封的输出会以 stderr 首行或固定文案失败。
-- profile 的 `command`、`model`、`args`、`env`、`cwd`、`transport`、`sshHost` 与 `timeoutMs` 都由 dsh-agents 应用；适配器绝不改动 profile。
+- 声明 `claude-stream-json` 持久流式协议：启动 `claude -p --output-format stream-json --verbose --input-format stream-json --include-partial-messages`，按权限设置追加对应参数、非空模型追加 `--model <model>`，最后原样追加 profile 的 args；dsh-agents 经 stdin/stdout NDJSON 驱动同一个长驻进程，会话流式输出进度（含 partial message 事件）并接受后续消息。命令行里不会出现提示词。
+- 权限参数跟随 profile 的 `permissions` 设置：缺省或 `auto` 传 `--dangerously-skip-permissions`，`manual` 传 `--permission-prompt-tool=stdio --permission-mode default`。
+- 保留一次性回退命令行 `claude -p --output-format json --dangerously-skip-permissions`：profile 里模型非空时追加 `--model <model>`，随后原样追加 profile 的 args；回退模式通过标准输入传入提示词。
+- 解析一次性回退在 stdout 上的 JSON 结果信封：成功时返回 `ok` 与 `result` 文本，`is_error` 为 true 时返回失败并以 `result` 文本或上报的 subtype 作为错误，存在 `session_id` 时作为会话 ID 上报；不是结果信封的输出会以 stderr 首行或固定文案失败。
+- profile 的 `command`、`model`、`args`、`env`、`cwd`、`transport`、`sshHost`、`permissions` 与 `timeoutMs` 都由 dsh-agents 应用；适配器绝不改动 profile。
 
 ## 安装
 
@@ -25,25 +26,27 @@ dsh plugin --profile web add @linxin666/dsh-agents-claude-code@latest
 在 agents 面板里创建 harness profile 并选择 `claude-code` 适配器。本包不保存自己的配置；下列 profile 字段由 dsh-agents 读取并交给适配器。
 
 - `command`：要执行的程序；留空则使用 `claude`，首尾空白会被裁掉。
-- `model`：非空时以 `--model <model>` 传入；留空则沿用 CLI 默认模型。
+- `model`：非空时在持久协议启动与一次性回退里都以 `--model <model>` 传入；留空则沿用 CLI 默认模型。
 - `args`：追加在适配器固定参数之后，每项为一个 argv 值，不做 shell 引号处理。
+- `permissions`：`auto`（缺省）传 `--dangerously-skip-permissions`；`manual` 传 `--permission-prompt-tool=stdio --permission-mode default`，让权限请求经流式协议交给 dsh-agents 呈现。
 - `env` 与 `cwd`：由 dsh-agents 应用到 CLI 进程；`env` 在继承的环境变量上追加。
 - `transport`、`sshHost` 与 `timeoutMs`：`local` 在本机运行，`ssh` 经 dsh-ssh 在指定主机上运行，`timeoutMs` 用于取消超时运行。
 
 ## 安全模型
 
-适配器以无人值守、完全权限的方式启动 Claude Code，因此每个 harness profile 都等同于允许它在工作区内不经确认直接行动。
+权限处理由 profile 的 `permissions` 设置决定（缺省为 `auto`），因此每个 harness profile 都必须限定在其允许行动的工作区内。
 
-- 每次调用都带 `--dangerously-skip-permissions`：Claude Code 可以不弹出确认就读写文件并执行命令。
-- `ssh` 类型的 profile 经 dsh-ssh 在远端主机运行同样的无人值守命令，权限相同。
+- 默认 `auto` 模式下，每次持久协议启动都带 `--dangerously-skip-permissions`：Claude Code 可以不弹出确认就读写文件并执行命令。
+- `manual` 模式下，持久协议启动传 `--permission-prompt-tool=stdio --permission-mode default` 而非 `--dangerously-skip-permissions`，权限请求经协议交给 dsh-agents 呈现。
+- 一次性回退始终带 `--dangerously-skip-permissions` 并以无人值守方式运行；`ssh` 类型的 profile 经 dsh-ssh 在远端主机运行同样的协议或命令，权限模式相同。
 - 本插件只拼 argv 并解析输出；不引入 shell，不注册网络路由，不保存凭据，也不提供设置入口。
 
 ## 已知限制
 
 - 需要安装 dsh-agents 并由其提供 `agentsHarness` 服务；缺少该服务时本行空转，适配器不会注册。
 - Claude Code 必须已经安装，并能通过 profile 的 `command` 或 `PATH` 找到；本包不随包携带 CLI，也不引入运行时依赖。
-- 只支持无头运行：交互式授权提示、登录流程与斜杠命令不可用。
-- 标准输出必须只有一个 JSON 结果信封；stdout 里混入警告或信封形状改变时会直接失败，不做猜测。
+- 只支持无头运行：登录流程与斜杠命令不可用；权限提示只在 `manual` 模式下经持久协议提供。
+- 一次性回退要求标准输出只有一个 JSON 结果信封；stdout 里混入警告或信封形状改变时会直接失败，不做猜测。
 - 适配器不做 shell 引号处理；每个 `args` 项就是一个 argv 值，shell 语法不会被解释。
 
 ## 许可证

@@ -224,6 +224,57 @@ describe('harness-backed member runs', () => {
     expect(onDisk.runs[0]?.status).toBe('failed')
   })
 
+  it('operator runs a harness member through a persistent session and settles the ledger when the turn completes', async () => {
+    // Given a protocol-capable harness face, When a member run starts from a DSH session, Then it opens a live session with the run origin and settles on turn completion.
+    const dir = tempDir()
+    const profile = fakeProfile({ id: 'claude', name: 'Claude Local' })
+    const base = recordingHarness([profile])
+    const opened: Array<Record<string, unknown>> = []
+    let resolveTurn: (outcome: { ok: boolean; text: string; error?: string }) => void = () => undefined
+    const face: HarnessHostFace = {
+      ...base.face,
+      supportsProtocol: candidate => candidate.id === 'claude',
+      openSession: async (_profile, options) => {
+        opened.push(options as unknown as Record<string, unknown>)
+        return { id: 'live-9' }
+      },
+      runSessionTurn: async () => await new Promise((resolve) => { resolveTurn = resolve }),
+    }
+    const instance = build(dir, face)
+    const team = instance.saveTeam({ name: 'Squad', workspaceId: 'ws-1' })
+    const seeded = instance.saveMember(team.id, { name: 'Claude helper', harness: 'claude', brief: 'Review' })
+    const run = await instance.run(
+      { teamId: team.id, memberId: seeded.members[0].id, firstMessage: 'go' },
+      { parentSessionId: 'sess-9', callId: 'call-9' },
+    )
+    expect(run.status).toBe('running')
+    expect(opened[0]).toMatchObject({ baseCwd: dir, runId: run.id, parentSessionId: 'sess-9', callId: 'call-9' })
+    expect(base.starts).toEqual([])
+    resolveTurn({ ok: true, text: 'finished' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(instance.state.runs.find(candidate => candidate.id === run.id)?.status).toBe('settled')
+  })
+
+  it('operator marks a persistent harness member run failed when its turn returns an error', async () => {
+    // Given a turn that fails, When it settles, Then the ledger run records the bounded failure instead of staying running.
+    const dir = tempDir()
+    const profile = fakeProfile({ id: 'claude', name: 'Claude Local' })
+    const base = recordingHarness([profile])
+    const face: HarnessHostFace = {
+      ...base.face,
+      supportsProtocol: () => true,
+      openSession: async () => ({ id: 'live-10' }),
+      runSessionTurn: async () => ({ ok: false, text: '', error: 'the CLI refused the task' }),
+    }
+    const instance = build(dir, face)
+    const team = instance.saveTeam({ name: 'Squad' })
+    const seeded = instance.saveMember(team.id, { name: 'Claude helper', harness: 'claude', brief: 'Work' })
+    const run = await instance.run({ teamId: team.id, memberId: seeded.members[0].id })
+    await new Promise(resolve => setImmediate(resolve))
+    const settled = instance.state.runs.find(candidate => candidate.id === run.id)
+    expect(settled).toMatchObject({ status: 'failed', failure: 'the CLI refused the task' })
+  })
+
   it('operator reconciles a running harness run to failed after the host restarts', async () => {
     // Given a running harness run in the ledger, When a fresh host opens the same directory, Then the stale run is marked failed with the restart reason.
     const dir = tempDir()

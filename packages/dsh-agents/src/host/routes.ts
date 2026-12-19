@@ -12,8 +12,12 @@ import {
   gateTeamRequestBody,
   parseDescribeRequestBody,
   parseHarnessDeleteRequestBody,
+  parseHarnessLiveQuery,
+  parseHarnessMessageBody,
+  parseHarnessPermissionBody,
   parseHarnessProbeRequestBody,
   parseHarnessRequestBody,
+  parseHarnessSessionActionBody,
   parseMemberDeleteRequestBody,
   parseRunRequestBody,
   parseSquadRunRequestBody,
@@ -301,6 +305,84 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           const body = parseHarnessProbeRequestBody(await post(req, res))
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the probe request does not name one harness')
           writeJson(res, 200, { version: await service.probeHarness(body.harnessId) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/live',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
+        if (!guard(req, res)) return
+        try {
+          const raw = req.url ?? ''
+          const index = raw.indexOf('?')
+          const query = parseHarnessLiveQuery(index < 0 ? '' : raw.slice(index))
+          if (query === undefined) return refuse(res, 400, 'invalid-request', 'the live query must name one of id, callId, parentSessionId, runId or profileId')
+          writeJson(res, 200, { sessions: service.harnessLive(query) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/message',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessMessageBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the message request needs one session id and a non-blank text within the prompt cap')
+          writeJson(res, 200, { session: await service.harnessMessage(body.id, body.text) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/cancel',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessSessionActionBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the cancel request needs one session id')
+          writeJson(res, 200, { session: await service.harnessCancel(body.id) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/permission',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessPermissionBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the permission request needs a session id, a request id and an option id')
+          writeJson(res, 200, { session: await service.harnessPermission(body.id, body.requestId, body.optionId) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/close',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessSessionActionBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the close request needs one session id')
+          await service.harnessClose(body.id)
+          writeJson(res, 200, { ok: true })
         } catch (error) {
           replyFailure(res, error)
         }

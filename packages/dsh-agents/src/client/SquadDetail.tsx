@@ -8,6 +8,7 @@ import { SquadRunPanel } from './SquadRunPanel.tsx'
 import type { SquadNotice, SquadRunRequest } from './SquadRunPanel.tsx'
 import { SquadTeamSection } from './SquadTeam.tsx'
 import { RunHistory } from './RunHistory.tsx'
+import type { HarnessRunLiveFeed } from './RunHistory.tsx'
 import type { SquadTeamSnapshot } from './team-source.ts'
 import type { HarnessProfile, RunRecord, TeamDefinition } from '../protocol.ts'
 import css from './agents.module.css'
@@ -33,10 +34,11 @@ export interface SquadDetailProps {
   presets: readonly string[]
   teamView: SquadTeamSnapshot | undefined
   harnesses?: readonly HarnessProfile[]
+  harnessLive?: HarnessRunLiveFeed
   actions: SquadActions
 }
 
-export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, harnesses, actions }: SquadDetailProps): ReactNode {
+export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, teamView, harnesses, harnessLive, actions }: SquadDetailProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const description = team.description ?? ''
   return (
@@ -89,7 +91,7 @@ export function SquadDetail({ team, runs, busy, notice, squadNotice, presets, te
       )}
 
       <SquadTeamSection team={team} snapshot={teamView} openSession={actions.openSession} />
-      <RunHistory team={team} runs={runs} harnesses={harnesses} openSession={actions.openSession} />
+      <RunHistory team={team} runs={runs} harnesses={harnesses} harnessLive={harnessLive} openSession={actions.openSession} />
 
       <div className={css.dangerZone}>
         {confirmingDelete ? (

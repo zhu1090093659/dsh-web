@@ -5,6 +5,7 @@ import type {
   HarnessOutput,
   HarnessOutputInput,
   HarnessProfile,
+  HarnessProtocolDescriptor,
 } from './contract.ts'
 
 export const id = 'antigravity'
@@ -65,6 +66,13 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
   return { argv }
 }
 
+export const protocol: HarnessProtocolDescriptor = {
+  kind: 'acp',
+  launch(profile) {
+    return { argv: [commandOf(profile), 'acp', ...(profile.args ?? [])] }
+  },
+}
+
 export function interpret(input: HarnessOutputInput): HarnessOutput {
   const envelope = parseEnvelope(input.stdout)
   if (envelope === undefined) return { ok: false, text: '', error: firstNonEmptyLine(input.stderr) ?? 'Antigravity printed no JSON result envelope' }
@@ -88,4 +96,5 @@ export const adapter: HarnessAdapter = {
   versionArgs,
   invocation,
   interpret,
+  protocol,
 }

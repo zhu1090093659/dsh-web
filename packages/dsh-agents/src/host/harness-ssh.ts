@@ -52,6 +52,18 @@ export interface HarnessSshHostLike {
   alias: string
 }
 
+/** One long-lived remote exec channel as the dsh-ssh service exposes it. */
+export interface HarnessSshExecChannel {
+  write(data: string | Buffer): boolean
+  end(): void
+  close(): void
+  readonly closed: boolean
+  onData(listener: (chunk: Buffer) => void): void
+  onStderr(listener: (chunk: Buffer) => void): void
+  onError(listener: (error: Error) => void): void
+  onClose(listener: (code: number | null) => void): void
+}
+
 /** The dsh-ssh service face restated structurally; the package never imports dsh-ssh. */
 export interface HarnessSshFace {
   hosts: {
@@ -60,6 +72,8 @@ export interface HarnessSshFace {
   }
   exec(alias: string, command: string, options?: HarnessSshExecOptions): Promise<HarnessSshExecResult>
   upload(alias: string, localPath: string, remotePath: string): Promise<unknown>
+  /** Optional so an older dsh-ssh build still works for one-shot runs; persistent sessions require it. */
+  openChannel?(alias: string, command: string, options?: { signal?: AbortSignal }): Promise<HarnessSshExecChannel>
 }
 
 export interface SshHarnessRunnerOptions {

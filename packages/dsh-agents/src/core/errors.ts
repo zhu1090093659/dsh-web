@@ -46,6 +46,11 @@ const STATUS_BY_CODE: Record<AgentsErrorCode, number> = {
   'harness-start-failed': 502,
   'harness-ssh-unavailable': 503,
   'harness-ssh-host-unknown': 409,
+  'harness-session-not-found': 404,
+  'harness-session-busy': 409,
+  'harness-session-closed': 409,
+  'harness-session-limit': 503,
+  'harness-permission-unknown': 409,
   'internal-error': 500,
 }
 

@@ -1,9 +1,16 @@
 import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { RunRecord } from '../protocol.ts'
+import type { AgentsStateView, HarnessLiveSessionView, RunRecord } from '../protocol.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { t } from './locales.ts'
 import { sessionListFace, type SessionListFace } from './team-source.ts'
+import {
+  createHarnessActivityFeed,
+  harnessPanelItemsOf,
+  HarnessActivityContent,
+  type HarnessActivityFeed,
+  type SessionPanelActivityItem,
+} from './HarnessActivityContent.tsx'
 
 export const AGENTS_ACTIVITY_ID = 'dsh-agents'
 
@@ -27,24 +34,22 @@ interface SessionActivitiesFace {
   }): () => void
 }
 
+interface PanelObservable {
+  getSnapshot(): readonly SessionPanelActivityItem[]
+  subscribe(listener: () => void): () => void
+}
+
 interface SessionPanelActivitiesFace {
   register(source: {
     readonly id: string
     readonly title: () => string
-    readonly observe: (sessionId: unknown) => {
-      getSnapshot(): ReadonlyArray<{
-        readonly id: string
-        readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
-        readonly text: string
-      }>
-      subscribe(listener: () => void): () => void
-    }
+    readonly observe: (sessionId: unknown) => PanelObservable
   }): () => void
 }
 
 interface ActivitySlotsFace {
   inject(name: string, register: () => () => void): () => void
-  register(options: { name: string; key: string }, component: () => ReactNode): () => void
+  register(options: { name: string; key: string; inject?: () => unknown }, component: unknown): () => void
 }
 
 const EMPTY_ACTIVITIES: readonly AgentsSessionActivity[] = []
@@ -57,20 +62,16 @@ function sameActivities(
     && left.every((item, index) => item.id === right[index]?.id && item.status === right[index]?.status)
 }
 
-function panelActivities(source: ObservableActivities) {
+function squadPanelActivities(source: ObservableActivities): PanelObservable {
   let previous = EMPTY_ACTIVITIES
-  let mapped: ReadonlyArray<{
-    readonly id: string
-    readonly status: 'running' | 'attention' | 'waiting' | 'done' | 'failed' | 'canceled' | 'inactive'
-    readonly text: string
-  }> = []
+  let mapped: readonly SessionPanelActivityItem[] = []
   return {
     getSnapshot: () => {
       const next = source.getSnapshot()
       if (next !== previous) {
         previous = next
         mapped = next.map(item => ({
-          ...item,
+          id: item.id,
           status: item.status === 'queued' ? 'waiting' : item.status === 'stopping' ? 'running' : item.status,
           text: item.id,
         }))
@@ -78,6 +79,36 @@ function panelActivities(source: ObservableActivities) {
       return mapped
     },
     subscribe: source.subscribe,
+  }
+}
+
+function panelActivities(
+  squad: PanelObservable,
+  harness: HarnessActivityFeed | undefined,
+  transport: AgentsTransport | undefined,
+): PanelObservable {
+  if (harness === undefined || transport === undefined) return squad
+  let lastSquad: readonly SessionPanelActivityItem[] | undefined
+  let lastLive: readonly HarnessLiveSessionView[] | undefined
+  let cached: readonly SessionPanelActivityItem[] = []
+  return {
+    getSnapshot: () => {
+      const squadItems = squad.getSnapshot()
+      const live = harness.getSnapshot()
+      if (squadItems === lastSquad && live === lastLive) return cached
+      lastSquad = squadItems
+      lastLive = live
+      cached = [...squadItems, ...harnessPanelItemsOf(live, transport)]
+      return cached
+    },
+    subscribe(listener) {
+      const stopSquad = squad.subscribe(listener)
+      const stopHarness = harness.subscribe(listener)
+      return () => {
+        stopSquad()
+        stopHarness()
+      }
+    },
   }
 }
 
@@ -196,13 +227,33 @@ export function createSquadRunMirror(): SquadRunMirror {
   }
 }
 
-export function observeAgentsTransport(transport: AgentsTransport, mirror: SquadRunMirror): AgentsTransport {
+export function observeAgentsTransport(
+  transport: AgentsTransport,
+  mirror: SquadRunMirror,
+  onState?: (view: AgentsStateView) => void,
+): AgentsTransport {
+  const refreshState = (): void => {
+    void transport.state().then((view) => {
+      mirror.setRuns(view.runs)
+      onState?.(view)
+    }).catch(() => undefined)
+  }
   return {
     ...transport,
     async state(signal) {
       const view = await transport.state(signal)
       mirror.setRuns(view.runs)
+      onState?.(view)
       return view
+    },
+    async saveHarness(harness) {
+      const profile = await transport.saveHarness(harness)
+      refreshState()
+      return profile
+    },
+    async deleteHarness(harnessId) {
+      await transport.deleteHarness(harnessId)
+      refreshState()
     },
     async run(teamId, memberId, firstMessage) {
       const record = await transport.run(teamId, memberId, firstMessage)
@@ -267,8 +318,19 @@ export function registerAgentsSessionActivity(
   ctx: ClientContext,
   mirror: SquadRunMirror,
   loadRuns?: () => Promise<readonly RunRecord[]>,
+  transport?: AgentsTransport,
 ): () => void {
   const disposers: Array<() => void> = []
+  const feeds = new Map<string, HarnessActivityFeed>()
+  const feedFor = (sessionId: string): HarnessActivityFeed | undefined => {
+    if (transport === undefined) return undefined
+    let feed = feeds.get(sessionId)
+    if (feed === undefined) {
+      feed = createHarnessActivityFeed(transport, sessionId)
+      feeds.set(sessionId, feed)
+    }
+    return feed
+  }
 
   const injectFn = (ctx as unknown as { inject?: (deps: readonly string[], cb: (scope: ClientContext) => void) => { dispose(): unknown } }).inject
   if (typeof injectFn === 'function') {
@@ -318,7 +380,14 @@ export function registerAgentsSessionActivity(
         stopPanelSource = service.register({
           id: AGENTS_ACTIVITY_ID,
           title: () => t('activity.title'),
-          observe: sessionId => panelActivities(observeAgents(mirror, sessionId, loadRuns)),
+          observe: (sessionId) => {
+            const key = String(sessionId)
+            return panelActivities(
+              squadPanelActivities(observeAgents(mirror, sessionId, loadRuns)),
+              feedFor(key),
+              transport,
+            )
+          },
         })
         return releasePanelSource
       }, 'dsh-agents: session panel activity')
@@ -338,9 +407,21 @@ export function registerAgentsSessionActivity(
         key: AGENTS_ACTIVITY_ID,
       }, AgentsActivityIcon),
     ))
+    if (transport !== undefined) {
+      disposers.push(slots.inject(
+        'conversation.session.panel.activity.item.content',
+        () => slots.register({
+          name: 'conversation.session.panel.activity.item.content',
+          key: AGENTS_ACTIVITY_ID,
+          inject: () => ({ transport }),
+        }, HarnessActivityContent),
+      ))
+    }
   }
 
   return () => {
+    for (const feed of feeds.values()) feed.dispose()
+    feeds.clear()
     for (const dispose of disposers.splice(0)) dispose()
   }
 }

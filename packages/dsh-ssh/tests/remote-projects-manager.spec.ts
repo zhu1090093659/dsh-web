@@ -529,7 +529,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     }
   })
 
-  it('operator sending a prompt when the host bridge socket vanished falls back to a headless turn', async () => {
+  it('operator sending a prompt when the host bridge socket vanished falls back to an sdk-preset turn', async () => {
     // Given a snapshot that still advertised the host bridge and a socket command that reports unavailable
     const localState = makeTempDir('dsh-rp-fallback-local-')
     const remoteDsh = makeTempDir('dsh-rp-fallback-remote-')
@@ -541,7 +541,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, _command, opts) => {
       const stdin = String(opts?.stdin ?? '')
       if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
-      if (stdin.startsWith('{')) {
+      if (stdin.startsWith('{"op":')) {
         hostAttempts += 1
         return {
           success: false,
@@ -587,7 +587,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
         frame => { frames.push(frame) },
       )
 
-      // Then one host attempt precedes one successful headless turn
+      // Then one host attempt precedes one successful sdk-preset fallback turn
       expect(hostAttempts).toBe(1)
       expect(frames).toContainEqual({
         type: 'turn_event',
@@ -1074,7 +1074,6 @@ it('operator watching an untitled active session receives tool-result backfills 
     )
     const payload = JSON.parse(String(captured[0]?.stdin)) as {
       prompt: string
-      promptEmpty: boolean
       images: Array<{ type: string; mediaType: string; data: string; name?: string }>
       config: { cwd: string; permissionMode: string }
     }
@@ -1090,10 +1089,9 @@ it('operator watching an untitled active session receives tool-result backfills 
       frame => framesAfterSecond.push(frame),
     )
 
-    // Then the launcher receives the image manifest and modelless config, the turn completes, and consumed ids cannot be replayed
+    // Then the launcher receives the image blocks and permission config, the turn completes, and consumed ids cannot be replayed
     expect(captured[0]?.command).toContain('node -e')
     expect(payload.prompt).toBe('')
-    expect(payload.promptEmpty).toBe(true)
     expect(payload.images).toEqual([{
       type: 'image',
       mediaType: 'image/png',

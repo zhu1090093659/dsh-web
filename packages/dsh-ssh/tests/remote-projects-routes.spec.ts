@@ -140,8 +140,8 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
   let manager: RemoteProjectsManager
   let closeProjectsStream: () => void = () => undefined
   const sessionId = 'session-ws-01'
-  const headlessCommands: string[] = []
-  const imageTurnStdin: string[] = []
+  const turnCommands: string[] = []
+  const turnStdins: string[] = []
 
   const fakeHosts: SshHostSummary[] = [{
     alias: 'devbox',
@@ -189,22 +189,15 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
       dropAlias: () => undefined,
       execStream: async (_alias: string, cmd: string, opts?: StreamExecOptions): Promise<StreamExecResult> => {
         const stdinText = typeof opts?.stdin === 'string' ? opts.stdin : ''
-        if (!cmd.includes('headless') && stdinText.trimStart().startsWith('{"prompt"')) {
-          imageTurnStdin.push(stdinText)
+        if (stdinText.trimStart().startsWith('{"prompt":')) {
+          turnCommands.push(cmd)
+          turnStdins.push(stdinText)
+          const payload = JSON.parse(stdinText) as { images?: unknown[] }
+          const replyText = Array.isArray(payload.images) && payload.images.length > 0 ? 'image reply' : 'live reply'
           const out = [
             JSON.stringify({ type: 'session', sessionId }),
-            JSON.stringify({ type: 'text_delta', text: 'image reply' }),
-            JSON.stringify({ type: 'final', sessionId, text: 'image reply', reason: { kind: 'completed' } }),
-          ].join('\n') + '\n'
-          opts?.onStdout?.(Buffer.from(out, 'utf8'))
-          return { success: true, exitCode: 0, timedOut: false, cancelled: false, stdout: Buffer.alloc(0), stderr: '', durationMs: 3, truncated: false }
-        }
-        if (cmd.includes('headless')) {
-          headlessCommands.push(cmd)
-          const out = [
-            JSON.stringify({ type: 'session', sessionId }),
-            JSON.stringify({ type: 'text_delta', text: 'live reply' }),
-            JSON.stringify({ type: 'final', sessionId, text: 'live reply', reason: { kind: 'completed' } }),
+            JSON.stringify({ type: 'text_delta', text: replyText }),
+            JSON.stringify({ type: 'final', sessionId, text: replyText, reason: { kind: 'completed' } }),
           ].join('\n') + '\n'
           opts?.onStdout?.(Buffer.from(out, 'utf8'))
           return { success: true, exitCode: 0, timedOut: false, cancelled: false, stdout: Buffer.alloc(0), stderr: '', durationMs: 3, truncated: false }
@@ -419,16 +412,19 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     await waitFor(() => received.some(f => f.type === 'turn_done' && f.requestId === 'req-model-override-1'))
     ws.close()
 
-    // Then /projects/files returns src/index.ts and the executed headless command carries --patch with model override
+    // Then /projects/files returns src/index.ts and the launcher receives the model override and permission config
     expect(filesRes.status).toBe(200)
     const files = filesRes.body.files as Array<{ path: string; kind: string }>
     expect(files.some(f => f.path === 'src/index.ts' && f.kind === 'file')).toBe(true)
-    const lastCmd = headlessCommands[headlessCommands.length - 1] ?? ''
-    expect(lastCmd).toContain('--patch')
-    expect(lastCmd).toContain("'--permission-mode' 'workspace-write'")
-    expect(lastCmd).toContain('claude-4')
-    expect(lastCmd).toContain('anthropic')
-    expect(lastCmd).toContain('high')
+    const lastCmd = turnCommands[turnCommands.length - 1] ?? ''
+    const lastPayload = JSON.parse(turnStdins[turnStdins.length - 1] ?? '{}') as { config?: Record<string, string> }
+    expect(lastCmd).toContain('node -e')
+    expect(lastPayload.config).toMatchObject({
+      permissionMode: 'workspace-write',
+      provider: 'anthropic',
+      model: 'claude-4',
+      reasoningEffort: 'high',
+    })
   })
 
     it('operator requesting /projects/image receives verified PNG bytes with sandbox headers and rejects unsafe paths', async () => {
@@ -507,12 +503,12 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(uploadRes.status).toBe(201)
     expect(image).toMatchObject({ mediaType: 'image/png', bytes: pngBytes.length, name: 'shot.png' })
     expect(badTypeRes.status).toBe(415)
-    const lastStdin = imageTurnStdin[imageTurnStdin.length - 1] ?? ''
+    const lastStdin = turnStdins[turnStdins.length - 1] ?? ''
     const payload = JSON.parse(lastStdin) as {
-      promptEmpty: boolean
+      prompt: string
       images: Array<{ mediaType: string; data: string; name?: string }>
     }
-    expect(payload.promptEmpty).toBe(true)
+    expect(payload.prompt).toBe('')
     expect(payload.images).toEqual([{
       type: 'image',
       mediaType: 'image/png',

@@ -1134,6 +1134,13 @@ export class RemoteProjectsController {
     }
   }
 
+  clearError(): void {
+    const active = this.activeSession
+    if (active === null || active.error === null) return
+    this.activeSession = { ...active, error: null }
+    this.commit()
+  }
+
   async loadEarlierMessages(): Promise<void> {
     const active = this.activeSession
     if (active === null || active.sessionId === null || active.loadingMore || !active.hasMoreBefore) return
@@ -1713,7 +1720,7 @@ export class RemoteProjectsController {
     }, delay)
   }
 
-  private applySnapshotPage(page: RemoteSessionPage, options: { clearStreamingTurn?: boolean } = {}): void {
+  private applySnapshotPage(page: RemoteSessionPage, options: { clearStreamingTurn?: boolean; clearError?: boolean } = {}): void {
     const active = this.activeSession
     if (active === null || active.alias !== page.alias || active.sessionId !== page.sessionId) return
     const items = page.unchanged ? active.items : mergeSessionItems(active.items, page.items)
@@ -1748,7 +1755,7 @@ export class RemoteProjectsController {
       hasMoreBefore,
       totalItems: page.unchanged ? active.totalItems : Math.max(page.totalItems, items.length),
       loading: false,
-      error: null,
+      error: options.clearError ? null : active.error,
       watchState: this.panelActive ? 'watching' : 'idle',
       transport: page.transport,
     }
@@ -1801,7 +1808,7 @@ export class RemoteProjectsController {
       const cur = this.activeSession
       if (cur === null || cur.alias !== alias || cur.sessionId !== sessionId) return
       const shouldClear = cur.streamingTurn?.requestId === requestId
-      this.applySnapshotPage(page, { clearStreamingTurn: shouldClear })
+      this.applySnapshotPage(page, { clearStreamingTurn: shouldClear, clearError: shouldClear })
       if (this.panelActive && !this.pausedByVisibility) {
         this.ensureStreamAndSubscribe()
       }

@@ -37,9 +37,8 @@ import {
   buildProjectFileStdin,
   buildProjectGitStdin,
   buildProjectSkillsStdin,
-  buildRemoteImageTurnCommand,
-  buildRemoteImageTurnStdin,
   buildRemoteTurnCommand,
+  buildRemoteTurnStdin,
   buildSessionMetaStdin,
   buildSessionReadStdin,
   decodeFramedEnvelope,
@@ -1906,32 +1905,28 @@ export class RemoteProjectsManager {
         return
       }
 
+      const parsedSession = cleanSessionId === undefined ? undefined : this.getLru(alias, cleanSessionId)?.parsed
       const turnInput = {
         cwd: cleanCwd,
-        sessionId: cleanSessionId,
-        dshBin: cfg.dshBin,
-        dshHome: cfg.dshHome,
-        permissionMode: params.permissionMode,
-        provider: params.provider,
-        model: params.model,
-        reasoningEffort: params.reasoningEffort,
-        agentPreset: resolvedAgentPreset,
+        ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+        ...(cfg.dshBin !== undefined ? { dshBin: cfg.dshBin } : {}),
+        ...(cfg.dshHome !== undefined ? { dshHome: cfg.dshHome } : {}),
+        ...(params.permissionMode !== undefined ? { permissionMode: params.permissionMode } : {}),
+        provider: params.provider || parsedSession?.provider || turnSnapshot?.defaultModel?.provider || '',
+        model: params.model || parsedSession?.model || turnSnapshot?.defaultModel?.model || '',
+        ...(params.reasoningEffort !== undefined ? { reasoningEffort: params.reasoningEffort } : {}),
+        ...(resolvedAgentPreset !== undefined ? { agentPreset: resolvedAgentPreset } : {}),
       }
-      let command: string
-      let stdin: string
-      if (imageEntries.length > 0) {
-        const imageInputs: RemoteTurnImageInput[] = imageEntries.map(entry => ({
-          mediaType: entry.mediaType,
-          data: entry.data,
-          ...(entry.name !== undefined ? { name: entry.name } : {}),
-        }))
-        stdin = buildRemoteImageTurnStdin(turnInput, prompt, imageInputs)
-        command = buildRemoteImageTurnCommand()
+      const imageInputs: RemoteTurnImageInput[] = imageEntries.map(entry => ({
+        mediaType: entry.mediaType,
+        data: entry.data,
+        ...(entry.name !== undefined ? { name: entry.name } : {}),
+      }))
+      const command = buildRemoteTurnCommand(turnInput)
+      const stdin = buildRemoteTurnStdin(turnInput, prompt, imageInputs)
+      if (imageIds.length > 0) {
         this.removePromptImages(imageIds)
         imagesRemoved = true
-      } else {
-        command = buildRemoteTurnCommand(turnInput)
-        stdin = prompt + '\n'
       }
 
       send({

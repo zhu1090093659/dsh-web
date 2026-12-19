@@ -1256,6 +1256,46 @@
   box-sizing: border-box;
 }
 
+.composerErrorNotice {
+  width: 100%;
+  max-width: min(calc(100% - 16px), var(--dsh-composer-card-max-width, 840px));
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--dsw-alias-state-error-primary, #ef4444);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.composerErrorText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.composerErrorDismiss {
+  flex: none;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.composerErrorDismiss:hover {
+  opacity: 1;
+  background: rgba(239, 68, 68, 0.12);
+}
+
 .queueDock {
   width: 100%;
   max-width: min(calc(100% - 16px), var(--dsh-composer-card-max-width, 840px));

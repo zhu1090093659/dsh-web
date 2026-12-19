@@ -701,6 +701,20 @@ export function RemoteComposer({
       {imageNotice !== null && (
         <div className={css.composerNotice} role="alert" data-ssh-composer-image-error="">{imageNotice}</div>
       )}
+      {active.error !== null && (
+        <div className={css.composerErrorNotice} role="alert" data-ssh-composer-error="">
+          <span className={css.composerErrorText}>{active.error}</span>
+          <button
+            type="button"
+            className={css.composerErrorDismiss}
+            aria-label={tt('projects.composer.dismissError')}
+            data-ssh-dismiss-error=""
+            onClick={() => { controller.clearError() }}
+          >
+            {tt('projects.composer.dismissError')}
+          </button>
+        </div>
+      )}
       {active.queuedPrompts.length > 0 && (
         <div className={css.queueDock} data-ssh-queue-dock="">
           <div className={css.queueDockTitle} data-ssh-queue-count="">

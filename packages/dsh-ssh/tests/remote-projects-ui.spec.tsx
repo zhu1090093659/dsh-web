@@ -1814,6 +1814,75 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(ctrl.getSnapshot().activeSession?.draftImages.map(image => image.name)).toEqual(['shot.png'])
     expect(ctrl.getSnapshot().activeSession?.streamingTurn).toBeNull()
   })
+  it('operator seeing a send failure keeps the composer error visible across background snapshots until dismissed', async () => {
+    // Given an open remote session on macbook whose prompt send fails before producing output
+    const api = new FakeRemoteProjectsApi()
+    const { ctrl, host } = await mountRemoteSession(api)
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      await Promise.resolve()
+      await Promise.resolve()
+      ctrl.setDraftPrompt('还没搞定吗？')
+      ctrl.sendPrompt()
+      await Promise.resolve()
+    })
+
+    // When the turn fails and a background watch snapshot subsequently arrives
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'turn_started',
+        requestId: 'req-1',
+        runId: 'run-1',
+        alias: 'macbook',
+        cwd: '/Users/zcl/code/app',
+        sessionId: 'sess-mac-1',
+      })
+      api.stream.emitFrame({
+        type: 'turn_done',
+        requestId: 'req-1',
+        runId: 'run-1',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        ok: false,
+        error: 'session runs under agent preset liangshen',
+        durationMs: 20,
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Then the draft returns and the composer error alert is rendered with the failure reason
+    expect(ctrl.getSnapshot().activeSession?.draftPrompt).toBe('还没搞定吗？')
+    expect(ctrl.getSnapshot().activeSession?.error).toBe('session runs under agent preset liangshen')
+    expect(host.querySelector('[data-ssh-composer-error]')?.textContent).toContain('liangshen')
+
+    // When a background snapshot refreshes the session without operator action
+    await act(async () => {
+      api.stream.emitFrame({ type: 'snapshot', page: { ...api.earlierPage, running: false } })
+      await Promise.resolve()
+    })
+
+    // Then the error banner is not wiped by the background refresh
+    expect(ctrl.getSnapshot().activeSession?.error).toBe('session runs under agent preset liangshen')
+    expect(host.querySelector('[data-ssh-composer-error]')?.textContent).toContain('liangshen')
+
+    // When the operator dismisses the error notice
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-ssh-dismiss-error]')?.click()
+    })
+
+    // Then the error state and composer alert clear
+    expect(ctrl.getSnapshot().activeSession?.error === null).toBe(true)
+    expect(host.querySelector('[data-ssh-composer-error]') === null).toBe(true)
+  })
 
   it('operator selecting a remote skill with an existing draft inserts it without discarding typed text', async () => {
     // Given a remote session with typed prompt text and the command menu open

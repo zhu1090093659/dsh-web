@@ -24,9 +24,6 @@ import {
   REMOTE_PROMPT_IMAGE_MAX_COUNT,
   REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES,
 } from '../protocol.ts'
-import { buildImagePresetOverlaySource, buildPresetOverlayShellScript } from './preset-overlay.ts'
-
-const PRESET_OVERLAY_SHELL_SCRIPT = buildPresetOverlayShellScript()
 
 export const ENVELOPE_PREFIX = 'DSH_SSH_RP_V1:'
 const SCRIPT_EMIT = String.raw`function emit(obj) {
@@ -2723,78 +2720,466 @@ export interface RemoteTurnCommandInput {
   agentPreset?: string
 }
 
-const REMOTE_TURN_SHELL_BODY = [
-  REMOTE_PATH_SETUP,
-  '_dsh_expand_home() {',
-  '  case "$1" in',
-  '    "~") printf "%s" "$HOME" ;;',
-  '    "~/"*) printf "%s/%s" "$HOME" "${1#"~/"}" ;;',
-  '    *) printf "%s" "$1" ;;',
-  '  esac',
-  '}',
-  '_cwd=$(_dsh_expand_home "$1")',
-  '_dsh_home=$(_dsh_expand_home "$2")',
-  '_dsh_bin=$(_dsh_expand_home "$3")',
-  '_provider="$4"',
-  '_model="$5"',
-  '_effort="$6"',
-  '_preset="$7"',
-  'shift 7',
-  'cd "$_cwd" || exit 1',
-  'if [ -n "$_dsh_home" ]; then export DSH_HOME="$_dsh_home"; fi',
-  'if [ -n "$_preset" ]; then',
-  '  _preset_dir=""',
-  '  _child=""',
-  '  _cleanup_preset() {',
-  '    if [ -n "$_child" ]; then kill "$_child" 2>/dev/null || true; fi',
-  '    if [ -n "$_preset_dir" ]; then rm -rf "$_preset_dir" 2>/dev/null || true; fi',
-  '  }',
-  '  trap _cleanup_preset INT TERM HUP EXIT',
-  '  _preset_dir=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/dsh-rp-preset.XXXXXX") || exit 1',
-  '  if ! node -e ' + shellQuote(PRESET_OVERLAY_SHELL_SCRIPT) + ' "$_dsh_bin" "$_dsh_home" "$_preset" "$_preset_dir" "$_provider" "$_model" "$_effort"; then',
-  '    _cleanup_preset',
-  '    exit 1',
-  '  fi',
-  '  exec 3<&0',
-  '  "$_preset_dir/run.sh" "$@" <&3 &',
-  '  _child=$!',
-  '  wait "$_child"',
-  '  _rc=$?',
-  '  _child=""',
-  '  _cleanup_preset',
-  '  trap - INT TERM HUP EXIT',
-  '  exit "$_rc"',
-  'fi',
-  'if [ -n "$_provider" ] && [ -n "$_model" ]; then',
-  '  _patch_dir=""',
-  '  _child=""',
-  '  _cleanup() {',
-  '    if [ -n "$_child" ]; then kill "$_child" 2>/dev/null || true; fi',
-  '    if [ -n "$_patch_dir" ]; then rm -rf "$_patch_dir" 2>/dev/null || true; fi',
-  '  }',
-  '  trap _cleanup INT TERM HUP EXIT',
-  '  _patch_dir=$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/dsh-rp-model.XXXXXX") || exit 1',
-  '  _patch="$_patch_dir/model.yml"',
-  '  {',
-  '    printf -- "- id: agent-default-model\\n"',
-  '    printf -- "  name: \\"@deepseek-ai/dsh-agent-default-model\\"\\n"',
-  '    printf -- "  config:\\n"',
-  '    printf -- "    provider: \\"%s\\"\\n" "$_provider"',
-  '    printf -- "    model: \\"%s\\"\\n" "$_model"',
-  '    if [ -n "$_effort" ]; then printf -- "    reasoningEffort: \\"%s\\"\\n" "$_effort"; fi',
-  '  } > "$_patch"',
-  '  exec 3<&0',
-  '  "$_dsh_bin" --profile headless --patch "$_patch" --json "$@" - <&3 &',
-  '  _child=$!',
-  '  wait "$_child"',
-  '  _rc=$?',
-  '  _child=""',
-  '  rm -rf "$_patch_dir" 2>/dev/null || true',
-  '  _patch_dir=""',
-  '  exit "$_rc"',
-  'fi',
-  'exec "$_dsh_bin" --profile headless --json "$@" -',
-].join('\n')
+export interface RemoteTurnImageInput {
+  mediaType: RemotePromptImageMediaType
+  data: Buffer
+  name?: string
+}
+
+const REMOTE_PROMPT_IMAGE_TYPES = new Set<RemotePromptImageMediaType>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
+export function satisfiesDshVersionRange(version: string, range: string): boolean {
+  const parse = (raw: string): { major: number; minor: number; patch: number; pre: string[] | null } | null => {
+    const m = String(raw).trim().replace(/^[=v]+/, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
+    if (m === null) return null
+    return {
+      major: Number(m[1]),
+      minor: m[2] === undefined ? 0 : Number(m[2]),
+      patch: m[3] === undefined ? 0 : Number(m[3]),
+      pre: m[4] === undefined || m[4] === '' ? null : m[4].split('.'),
+    }
+  }
+  const compare = (a: { major: number; minor: number; patch: number; pre: string[] | null }, b: { major: number; minor: number; patch: number; pre: string[] | null }): number => {
+    for (const key of ['major', 'minor', 'patch'] as const) {
+      if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
+    }
+    if (a.pre === null && b.pre === null) return 0
+    if (a.pre === null) return 1
+    if (b.pre === null) return -1
+    const len = Math.max(a.pre.length, b.pre.length)
+    for (let i = 0; i < len; i += 1) {
+      const x = a.pre[i]
+      const y = b.pre[i]
+      if (x === undefined) return -1
+      if (y === undefined) return 1
+      if (x === y) continue
+      const nx = /^\d+$/.test(x)
+      const ny = /^\d+$/.test(y)
+      if (nx && ny) return Number(x) < Number(y) ? -1 : 1
+      if (nx) return -1
+      if (ny) return 1
+      return x < y ? -1 : 1
+    }
+    return 0
+  }
+  const matchComparator = (cmp: { major: number; minor: number; patch: number; pre: string[] | null }, expr: string): boolean => {
+    const e = expr.trim()
+    if (e === '' || e === '*' || e === 'x') return true
+    const opMatch = e.match(/^(>=|<=|>|<|\^|~|=)?\s*(.+)$/)
+    if (opMatch === null) return false
+    const op = opMatch[1] ?? ''
+    const target = parse(opMatch[2] ?? '')
+    if (target === null) return false
+    const c = compare(cmp, target)
+    if (op === '>=') return c >= 0
+    if (op === '<=') return c <= 0
+    if (op === '>') return c > 0
+    if (op === '<') return c < 0
+    if (op === '^') {
+      const upper = target.major > 0
+        ? { major: target.major + 1, minor: 0, patch: 0, pre: null }
+        : target.minor > 0
+          ? { major: 0, minor: target.minor + 1, patch: 0, pre: null }
+          : { major: 0, minor: 0, patch: target.patch + 1, pre: null }
+      return c >= 0 && compare(cmp, upper) < 0
+    }
+    if (op === '~') {
+      const upper = { major: target.major, minor: target.minor + 1, patch: 0, pre: null }
+      return c >= 0 && compare(cmp, upper) < 0
+    }
+    return c === 0
+  }
+  const cleanRange = range.replace(/,/g, ' ').replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').trim()
+  if (cleanRange === '') return true
+  const v = parse(version)
+  if (v === null) return false
+  return cleanRange.split('||').some(clause => clause.trim().split(/\s+/).filter(Boolean).every(part => matchComparator(v, part)))
+}
+
+const SDK_PRESET_TURN_LAUNCHER_SOURCE = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const cp = require('node:child_process');
+const readline = require('node:readline');
+const satisfiesDshVersionRange = ${satisfiesDshVersionRange.toString()};
+
+function expandHome(value) {
+  if (!value) return value;
+  if (value === '~') return os.homedir();
+  if (value.startsWith('~/')) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+
+function emitLine(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+
+function extractContent(raw) {
+  const blocks = Array.isArray(raw) ? raw : [];
+  let text = '';
+  let reasoning = '';
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object' || typeof block.text !== 'string') continue;
+    if (block.type === 'text') text += block.text;
+    else if (block.type === 'reasoning') reasoning += block.text;
+  }
+  return { text, reasoning };
+}
+
+function findPresetPluginPackage(dshHome, packageName) {
+  const candidates = [
+    ...['web', 'desktop', 'headless', 'sdk-preset'].map(profile => path.join(dshHome, 'profiles', profile, 'node_modules', packageName)),
+    path.join(dshHome, 'profiles', 'node_modules', packageName),
+  ];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(path.join(candidate, 'package.json'))) continue;
+    try { return fs.realpathSync(candidate); } catch { return candidate; }
+  }
+  return null;
+}
+
+function packageEntryPath(packageDir, pkg) {
+  let entry = path.join(packageDir, 'lib', 'index.js');
+  const exported = pkg.exports && pkg.exports['.'];
+  if (exported) {
+    const target = typeof exported === 'string' ? exported : (exported.import || exported.default);
+    if (target) entry = path.resolve(packageDir, target);
+  } else if (pkg.main) {
+    entry = path.resolve(packageDir, pkg.main);
+  }
+  if (!fs.existsSync(entry)) throw new Error('preset plugin entry not found: ' + entry);
+  return entry;
+}
+
+function listDshCandidates(configuredBin) {
+  const out = [];
+  const push = (candidate) => { if (candidate && out.indexOf(candidate) < 0) out.push(candidate); };
+  const raw = expandHome((configuredBin || '').trim() || 'dsh');
+  if (raw.includes('/')) {
+    push(raw);
+  } else {
+    for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      push(path.join(dir, raw));
+    }
+  }
+  if (process.platform === 'darwin') {
+    push('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh');
+    push(path.join(os.homedir(), 'Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'));
+  }
+  return out;
+}
+
+function isExecutable(candidate) {
+  try { fs.accessSync(candidate, fs.constants.X_OK); return true; } catch { return false; }
+}
+
+function chooseDshBin(configuredBin, requiredRange, env) {
+  const seen = new Set();
+  const candidates = [];
+  for (const candidate of listDshCandidates(configuredBin)) {
+    if (!isExecutable(candidate)) continue;
+    let key = candidate;
+    try { key = fs.realpathSync(candidate); } catch {}
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(candidate);
+  }
+  if (!requiredRange) {
+    return candidates[0] || expandHome(configuredBin || 'dsh');
+  }
+  const tried = [];
+  for (const candidate of candidates) {
+    const res = cp.spawnSync(candidate, ['--version'], { encoding: 'utf8', timeout: 20000, env });
+    const match = String(res.stdout || '').match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/);
+    const version = match ? match[0] : '';
+    tried.push(candidate + ' (' + (version || 'unreadable') + ')');
+    if (version && satisfiesDshVersionRange(version, requiredRange)) return candidate;
+  }
+  throw new Error('no remote dsh runtime satisfies required version ' + requiredRange + ': ' + tried.join(', '));
+}
+
+function buildTurnPatches(tempDir, dshHome, cfg) {
+  const patchFiles = [];
+  const headlessProfilePatch = path.join(dshHome, 'profiles', 'headless', 'cordis.patch.yml');
+  if (fs.existsSync(headlessProfilePatch)) patchFiles.push(headlessProfilePatch);
+  if (cfg.provider && cfg.model) {
+    let yaml = '- id: agent-default-model\n  name: "@deepseek-ai/dsh-agent-default-model"\n  config:\n';
+    yaml += '    provider: ' + JSON.stringify(cfg.provider) + '\n';
+    yaml += '    model: ' + JSON.stringify(cfg.model) + '\n';
+    if (cfg.reasoningEffort) yaml += '    reasoningEffort: ' + JSON.stringify(cfg.reasoningEffort) + '\n';
+    const modelPath = path.join(tempDir, 'model.yml');
+    fs.writeFileSync(modelPath, yaml, { mode: 0o600 });
+    patchFiles.push(modelPath);
+  }
+  if (cfg.agentPreset) {
+    const registryPath = path.join(tempDir, 'preset-default.yml');
+    fs.writeFileSync(registryPath, '- id: agent-preset-registry\n  config:\n    default: ' + JSON.stringify(cfg.agentPreset) + '\n', { mode: 0o600 });
+    patchFiles.push(registryPath);
+  }
+  let requiredRange = '';
+  const liangshenDir = findPresetPluginPackage(dshHome, '@linxin666/dsh-liangshen');
+  if (liangshenDir) {
+    const pkg = JSON.parse(fs.readFileSync(path.join(liangshenDir, 'package.json'), 'utf8'));
+    const entry = packageEntryPath(liangshenDir, pkg);
+    const pluginPath = path.join(tempDir, 'preset-liangshen.yml');
+    fs.writeFileSync(pluginPath, '- insert:\n    - id: dsh-ssh-preset-liangshen\n      name: ' + JSON.stringify(entry) + '\n', { mode: 0o600 });
+    patchFiles.push(pluginPath);
+    requiredRange = (pkg.dsh && pkg.dsh.engines && pkg.dsh.engines.dsh) || (pkg.engines && pkg.engines.dsh) || '';
+  }
+  if (cfg.permissionMode) {
+    const yaml = [
+      '- id: permission',
+      '  name: "@deepseek-ai/dsh-permission-presets"',
+      '  config:',
+      '    presets:',
+      '      read-only:',
+      '        sandbox: read-only',
+      '        approval: ask',
+      '      workspace-write:',
+      '        sandbox: workspace-write',
+      '        approval: ask',
+      '      danger-full-access:',
+      '        sandbox: danger-full-access',
+      '        approval: never',
+      '    defaultPreset: ' + JSON.stringify(cfg.permissionMode),
+      '',
+    ].join('\n');
+    const permissionPath = path.join(tempDir, 'permission.yml');
+    fs.writeFileSync(permissionPath, yaml, { mode: 0o600 });
+    patchFiles.push(permissionPath);
+  }
+  return { patchFiles, requiredRange };
+}
+
+function sleepMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function main() {
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) raw += chunk;
+  const payload = JSON.parse(raw || '{}');
+  const cfg = payload.config || {};
+  const cwd = expandHome(cfg.cwd || '');
+  const prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
+  const images = Array.isArray(payload.images) ? payload.images : [];
+  if (!cwd || !fs.existsSync(cwd)) throw new Error('cwd does not exist: ' + cwd);
+  if (!cfg.provider || !cfg.model) throw new Error('provider and model are required for sdk-preset turn');
+  const dshHome = expandHome(cfg.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-rp-sdk-'));
+  fs.chmodSync(tempDir, 0o700);
+  let child = null;
+  let cleaned = false;
+  const killChild = () => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform !== 'win32' && child.pid) {
+      try { process.kill(-child.pid, 'SIGKILL'); return; } catch {}
+    }
+    try { child.kill('SIGKILL'); } catch {}
+  };
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+  };
+  process.on('exit', cleanup);
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(sig, () => { killChild(); cleanup(); process.exit(1); });
+  }
+
+  try {
+    const prepared = buildTurnPatches(tempDir, dshHome, cfg);
+    const childEnv = Object.assign({}, process.env, { DSH_HOME: dshHome });
+    const dshBin = chooseDshBin(cfg.dshBin, prepared.requiredRange, childEnv);
+    const args = ['--profile', 'sdk-preset'];
+    for (const patchFile of prepared.patchFiles) args.push('--patch', patchFile);
+
+    child = cp.spawn(dshBin, args, {
+      cwd,
+      env: childEnv,
+      detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stderrTail = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk).slice(-4000);
+      process.stderr.write(chunk);
+    });
+
+    const pendingRpc = new Map();
+    let nextRpcId = 1;
+    let inTurn = false;
+    let activeSessionId = '';
+    let lastTurnReason = null;
+    let lastAssistantText = '';
+
+    const rejectAll = (err) => {
+      for (const waiter of pendingRpc.values()) waiter.reject(err);
+      pendingRpc.clear();
+    };
+
+    child.on('error', (err) => {
+      rejectAll(new Error('failed to start dsh sdk-preset: ' + (err && err.message ? err.message : String(err))));
+    });
+    child.on('exit', (code, signal) => {
+      const tail = stderrTail.trim().split('\n').slice(-3).join(' | ');
+      rejectAll(new Error('sdk-preset runtime exited early (' + (signal || code) + ')' + (tail ? ': ' + tail : '')));
+    });
+
+    const rl = readline.createInterface({ input: child.stdout });
+    rl.on('line', (line) => {
+      if (!line.trim()) return;
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.id !== undefined && msg.method === undefined) {
+        const waiter = pendingRpc.get(msg.id);
+        if (!waiter) return;
+        pendingRpc.delete(msg.id);
+        if (msg.error) {
+          const detail = msg.error.data && typeof msg.error.data === 'object' && msg.error.data.message
+            ? ': ' + msg.error.data.message
+            : '';
+          waiter.reject(new Error(String(msg.error.message || 'SDK request failed') + detail));
+        } else {
+          waiter.resolve(msg.result);
+        }
+        return;
+      }
+      if (msg.method !== undefined && msg.id !== undefined) {
+        let result;
+        if (msg.method === 'approval/request') {
+          result = { outcome: cfg.permissionMode === 'danger-full-access' ? 'allowed-once' : 'rejected' };
+        } else if (msg.method === 'user-question/ask') {
+          result = { cancelled: true };
+        }
+        const reply = result !== undefined
+          ? { jsonrpc: '2.0', id: msg.id, result }
+          : { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'unsupported SDK client method' } };
+        child.stdin.write(JSON.stringify(reply) + '\n');
+        return;
+      }
+      if (msg.method !== 'session.event' || !inTurn) return;
+      const params = msg.params || {};
+      const event = params.event;
+      if (params.sessionId !== activeSessionId || !event || typeof event.type !== 'string') return;
+      const data = event.data && typeof event.data === 'object' ? event.data : {};
+      if (event.type === 'assistant/message') {
+        const message = data.message && typeof data.message === 'object' ? data.message : data;
+        const extracted = extractContent(message.content);
+        if (extracted.reasoning) emitLine({ type: 'thinking', text: extracted.reasoning });
+        if (extracted.text) {
+          lastAssistantText = extracted.text;
+          emitLine({ type: 'text', text: extracted.text });
+        }
+      } else if (event.type === 'tool/call') {
+        const argsRaw = data.arguments;
+        emitLine({
+          type: 'tool_call',
+          ...(typeof data.callId === 'string' ? { callId: data.callId } : {}),
+          name: typeof data.name === 'string' && data.name ? data.name : 'tool',
+          ...(argsRaw !== undefined ? { arguments: typeof argsRaw === 'string' ? argsRaw : JSON.stringify(argsRaw) } : {}),
+        });
+      } else if (event.type === 'tool/result') {
+        const message = data.message && typeof data.message === 'object' ? data.message : {};
+        const callId = typeof message.toolCallId === 'string' ? message.toolCallId : (typeof data.callId === 'string' ? data.callId : '');
+        const output = extractContent(message.content !== undefined ? message.content : data.content).text;
+        const isError = message.isError === true || data.isError === true;
+        emitLine({
+          type: 'tool_result',
+          ...(callId ? { callId } : {}),
+          output,
+          ...(isError ? { isError: true } : {}),
+        });
+      } else if (event.type === 'turn/end') {
+        lastTurnReason = data.reason || { kind: 'completed' };
+      }
+    });
+
+    const rpc = (method, params) => new Promise((resolve, reject) => {
+      const id = 'req-' + (nextRpcId++);
+      pendingRpc.set(id, { resolve, reject });
+      const frame = { jsonrpc: '2.0', id, method };
+      if (params !== undefined) frame.params = params;
+      child.stdin.write(JSON.stringify(frame) + '\n');
+    });
+
+    await rpc('initialize', {
+      cwd,
+      provider: cfg.provider,
+      model: cfg.model,
+      ...(cfg.reasoningEffort ? { reasoningEffort: cfg.reasoningEffort } : {}),
+      approvalRequests: true,
+    });
+
+    const sessionId = typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : ('session-' + crypto.randomUUID());
+    activeSessionId = sessionId;
+    emitLine({ type: 'session', sessionId });
+    if (cfg.sessionId) {
+      await rpc('session/resume', {
+        sessionId,
+        ...(cfg.permissionMode ? { permissionMode: cfg.permissionMode } : {}),
+      });
+    }
+
+    lastTurnReason = null;
+    lastAssistantText = '';
+    inTurn = true;
+    const contentBlocks = [];
+    if (prompt.trim() !== '') contentBlocks.push({ type: 'text', text: prompt });
+    for (const image of images) {
+      if (!image || typeof image.data !== 'string' || typeof image.mediaType !== 'string') continue;
+      contentBlocks.push({
+        type: 'image',
+        data: image.data,
+        mimeType: image.mediaType,
+        ...(typeof image.name === 'string' && image.name !== '' ? { name: image.name } : {}),
+      });
+    }
+    if (contentBlocks.length === 0) throw new Error('prompt cannot be empty');
+    await rpc('session/prompt', { sessionId, contentBlocks });
+    let waitError = '';
+    try {
+      await rpc('session/wait', { sessionId });
+    } catch (error) {
+      waitError = error && error.message ? error.message : String(error);
+    }
+    inTurn = false;
+    const reason = waitError !== ''
+      ? { kind: 'error', error: { message: waitError } }
+      : (lastTurnReason || { kind: 'completed' });
+    emitLine({ type: 'final', sessionId, text: lastAssistantText, reason });
+
+    try {
+      await Promise.race([rpc('shutdown'), sleepMs(5000)]);
+    } catch {}
+    await Promise.race([new Promise(resolve => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); }), sleepMs(3000)]);
+    killChild();
+    cleanup();
+    process.exit(reason && reason.kind === 'completed' ? 0 : 1);
+  } catch (error) {
+    killChild();
+    cleanup();
+    emitLine({ type: 'error', message: error && error.message ? error.message : String(error) });
+    process.exit(1);
+  }
+}
+
+main().catch((error) => {
+  emitLine({ type: 'error', message: error && error.message ? error.message : String(error) });
+  process.exit(1);
+});
+`
 
 interface NormalizedRemoteTurnInput {
   cwd: string
@@ -2815,8 +3200,9 @@ function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemo
     : undefined
   const permissionMode = validatePermissionMode(input.permissionMode)
   const dshBin = input.dshBin !== undefined && input.dshBin.trim() !== ''
-    ? validateRemotePath(input.dshBin, 'dshBin')
+    ? input.dshBin.trim()
     : 'dsh'
+  if (dshBin.includes('\n') || dshBin.includes('\r') || dshBin.includes('\0')) throw new Error('invalid dshBin')
   const dshHome = input.dshHome !== undefined && input.dshHome.trim() !== ''
     ? validateRemotePath(input.dshHome, 'dshHome')
     : ''
@@ -2830,22 +3216,14 @@ function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemo
   const agentPreset = input.agentPreset !== undefined && input.agentPreset.trim() !== ''
     ? validateAgentPreset(input.agentPreset)
     : ''
-  return { cwd, sessionId, permissionMode, dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
+  return { cwd, ...(sessionId !== undefined ? { sessionId } : {}), ...(permissionMode !== undefined ? { permissionMode } : {}), dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
 }
 
 export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
-  const normalized = normalizeRemoteTurnInput(input)
-  const { cwd, sessionId, permissionMode, dshBin, dshHome, provider, model, reasoningEffort, agentPreset } = normalized
-
-  const argv: string[] = [cwd, dshHome, dshBin, provider, model, reasoningEffort, agentPreset]
-  if (sessionId !== undefined) {
-    argv.push('--session-id', sessionId)
-  }
-  if (permissionMode !== undefined) {
-    argv.push('--permission-mode', permissionMode)
-  }
-
-  return `sh -c ${shellQuote(REMOTE_TURN_SHELL_BODY)} _ ${argv.map(shellQuote).join(' ')}`
+  normalizeRemoteTurnInput(input)
+  const scriptB64 = Buffer.from(SDK_PRESET_TURN_LAUNCHER_SOURCE, 'utf8').toString('base64')
+  const body = `${REMOTE_PATH_SETUP}\nexec node -e 'eval(Buffer.from("${scriptB64}","base64").toString("utf8"))'`
+  return `sh -c ${shellQuote(body)}`
 }
 
 const HOST_TURN_SOCKET_CLIENT_SCRIPT = String.raw`
@@ -2895,206 +3273,21 @@ export function buildHostTurnSocketCommand(input: { dshHome?: string } = {}): st
   return `sh -c ${shellQuote(body)}`
 }
 
-export const REMOTE_IMAGE_PLUGIN_SOURCE = String.raw`
-import fs from 'node:fs'
-export const name = 'dsh-ssh-remote-images'
-export const inject = ['attachments']
-export function apply(ctx) {
-  let applied = false
-  ctx.on('agent/pre-step', async (payload, next) => {
-    const decision = await next()
-    if (applied || decision.kind === 'reject') return decision
-    const manifestPath = process.env.DSH_SSH_REMOTE_IMAGES
-    if (!manifestPath) { applied = true; return decision }
-    let manifest
-    try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) } catch { return decision }
-    const images = Array.isArray(manifest.images) ? manifest.images : []
-    if (images.length === 0) { applied = true; return decision }
-    const targetIds = new Set(
-      payload.messages
-        .filter(message => message && message.role === 'user' && message.source && message.source.kind === 'user')
-        .map(message => message.id),
-    )
-    if (targetIds.size === 0) {
-      const fallback = decision.messages.find(message => message.role === 'user' && message.source && message.source.kind === 'user')
-      if (fallback) targetIds.add(fallback.id)
-    }
-    if (targetIds.size === 0) return decision
-    const blocks = await ctx.attachments.admitPromptContent(images)
-    const promptEmpty = manifest.promptEmpty === true
-    applied = true
-    return {
-      ...decision,
-      messages: decision.messages.map(message => {
-        if (!targetIds.has(message.id)) return message
-        const current = Array.isArray(message.content) ? message.content : []
-        const base = promptEmpty ? current.filter(block => block.type !== 'text') : current
-        return { ...message, content: [...base, ...blocks] }
-      }),
-    }
-  })
-}
-`
-
-const REMOTE_IMAGE_TURN_LAUNCHER_TEMPLATE = String.raw`
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const cp = require('node:child_process');
-const PLUGIN_SOURCE = __PLUGIN_SOURCE__;
-__PRESET_OVERLAY__
-${SCRIPT_EXPAND_HOME}
-function run(payload) {
-  const cfg = payload && payload.config ? payload.config : {};
-  const cwd = expandHome(cfg.cwd || '');
-  if (!cwd) throw new Error('cwd is required');
-  const dshHome = cfg.dshHome ? expandHome(cfg.dshHome) : '';
-  const dshBin = cfg.dshBin ? expandHome(cfg.dshBin) : 'dsh';
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-rp-images-'));
-  try { fs.chmodSync(tempDir, 0o700); } catch {}
-  let child = null;
-  let cleaned = false;
-  const finishCleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
-  };
-  const onSignal = () => {
-    if (child && child.pid) { try { child.kill('SIGTERM'); } catch {} }
-    finishCleanup();
-    process.exit(1);
-  };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
-  process.on('SIGHUP', onSignal);
-  try {
-    const pluginPath = path.join(tempDir, 'remote-images-plugin.mjs');
-    fs.writeFileSync(pluginPath, PLUGIN_SOURCE, { mode: 0o600 });
-    const manifestPath = path.join(tempDir, 'images.json');
-    const manifest = {
-      promptEmpty: payload && payload.promptEmpty === true,
-      images: payload && Array.isArray(payload.images) ? payload.images : [],
-    };
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
-    const patchFiles = [];
-    if (cfg.provider && cfg.model) {
-      const modelPatch = path.join(tempDir, 'model.yml');
-      let yaml = '- id: agent-default-model\n  name: "@deepseek-ai/dsh-agent-default-model"\n  config:\n';
-      yaml += '    provider: ' + JSON.stringify(cfg.provider) + '\n';
-      yaml += '    model: ' + JSON.stringify(cfg.model) + '\n';
-      if (cfg.reasoningEffort) yaml += '    reasoningEffort: ' + JSON.stringify(cfg.reasoningEffort) + '\n';
-      fs.writeFileSync(modelPatch, yaml, { mode: 0o600 });
-      patchFiles.push(modelPatch);
-    }
-    if (cfg.agentPreset) {
-      const overlay = preparePresetOverlay({
-        dshBin: dshBin,
-        dshHome: dshHome,
-        presetId: cfg.agentPreset,
-        outDir: tempDir,
-        provider: '',
-        model: '',
-        reasoningEffort: '',
-        hookSource: HOOK_SOURCE,
-      })
-      for (const patch of overlay.presetPatches) patchFiles.push(patch)
-    }
-    const pluginPatch = path.join(tempDir, 'images-plugin.yml');
-    fs.writeFileSync(
-      pluginPatch,
-      '- insert:\n    - id: dsh-ssh-remote-images\n      name: ' + JSON.stringify(pluginPath) + '\n',
-      { mode: 0o600 },
-    );
-    patchFiles.push(pluginPatch);
-    const args = ['--profile', 'headless'];
-    for (const patch of patchFiles) args.push('--patch', patch);
-    args.push('--json');
-    if (cfg.sessionId) args.push('--session-id', cfg.sessionId);
-    if (cfg.permissionMode) args.push('--permission-mode', cfg.permissionMode);
-    args.push('-');
-    const env = Object.assign({}, process.env, { DSH_SSH_REMOTE_IMAGES: manifestPath });
-    if (dshHome) env.DSH_HOME = dshHome;
-    if (cfg.agentPreset) env.DSH_SSH_AGENT_PRESET = cfg.agentPreset;
-    const prompt = typeof payload.prompt === 'string' && payload.prompt.trim() !== '' ? payload.prompt : '\u200b';
-    child = cp.spawn(dshBin, args, { cwd: cwd, env: env, stdio: ['pipe', 'inherit', 'inherit'] });
-    child.on('error', (error) => {
-      finishCleanup();
-      process.stderr.write('dsh-ssh: failed to start dsh: ' + (error && error.message ? error.message : String(error)) + '\n');
-      process.exit(1);
-    });
-    child.on('exit', (code) => {
-      finishCleanup();
-      process.exit(code === null ? 1 : code);
-    });
-    child.stdin.on('error', () => {});
-    child.stdin.end(prompt + '\n');
-  } catch (error) {
-    finishCleanup();
-    throw error;
-  }
-}
-let raw = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => { raw += chunk; });
-process.stdin.on('end', () => {
-  try {
-    run(JSON.parse(raw));
-  } catch (error) {
-    process.stderr.write('dsh-ssh: remote image turn failed: ' + (error && error.message ? error.message : String(error)) + '\n');
-    process.exit(1);
-  }
-});
-`
-
-const REMOTE_IMAGE_TURN_LAUNCHER = REMOTE_IMAGE_TURN_LAUNCHER_TEMPLATE
-  .replace('__PLUGIN_SOURCE__', () => JSON.stringify(REMOTE_IMAGE_PLUGIN_SOURCE))
-  .replace('__PRESET_OVERLAY__', () => buildImagePresetOverlaySource())
-const REMOTE_IMAGE_TURN_LAUNCHER_B64 = Buffer.from(REMOTE_IMAGE_TURN_LAUNCHER, 'utf8').toString('base64')
-
-export function buildRemoteImageTurnCommand(): string {
-  const bootstrap = `eval(Buffer.from("${REMOTE_IMAGE_TURN_LAUNCHER_B64}","base64").toString("utf8"))`
-  const body = `${REMOTE_PATH_SETUP}\nexec node -e ${shellQuote(bootstrap)}`
-  return `sh -c ${shellQuote(body)}`
-}
-
-export interface RemoteTurnImageInput {
-  mediaType: RemotePromptImageMediaType
-  data: Buffer
-  name?: string
-}
-
-const REMOTE_PROMPT_IMAGE_TYPES = new Set<RemotePromptImageMediaType>([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-])
-
-export function buildRemoteImageTurnStdin(
+export function buildRemoteTurnStdin(
   input: RemoteTurnCommandInput,
   prompt: string,
-  images: readonly RemoteTurnImageInput[],
+  images: readonly RemoteTurnImageInput[] = [],
 ): string {
   const normalized = normalizeRemoteTurnInput(input)
-  if (images.length === 0) throw new Error('prompt images must not be empty')
-  if (images.length > REMOTE_PROMPT_IMAGE_MAX_COUNT) {
-    throw new Error(`too many prompt images (max ${REMOTE_PROMPT_IMAGE_MAX_COUNT})`)
-  }
+  if (images.length > REMOTE_PROMPT_IMAGE_MAX_COUNT) throw new Error(`too many prompt images (max ${REMOTE_PROMPT_IMAGE_MAX_COUNT})`)
+  if (prompt.trim() === '' && images.length === 0) throw new Error('prompt cannot be empty')
   let totalBytes = 0
   const encoded = images.map(image => {
-    if (!REMOTE_PROMPT_IMAGE_TYPES.has(image.mediaType)) {
-      throw new Error(`unsupported prompt image media type: ${image.mediaType}`)
-    }
-    if (!Buffer.isBuffer(image.data) || image.data.length === 0) {
-      throw new Error('prompt image data must be a non-empty Buffer')
-    }
-    if (image.data.length > REMOTE_PROMPT_IMAGE_MAX_BYTES) {
-      throw new Error('prompt image exceeds size limit')
-    }
+    if (!REMOTE_PROMPT_IMAGE_TYPES.has(image.mediaType)) throw new Error(`unsupported prompt image media type: ${image.mediaType}`)
+    if (!Buffer.isBuffer(image.data) || image.data.length === 0) throw new Error('prompt image data must be a non-empty Buffer')
+    if (image.data.length > REMOTE_PROMPT_IMAGE_MAX_BYTES) throw new Error('prompt image exceeds size limit')
     totalBytes += image.data.length
-    if (totalBytes > REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES) {
-      throw new Error('prompt images exceed total size limit')
-    }
+    if (totalBytes > REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES) throw new Error('prompt images exceed total size limit')
     const trimmedName = image.name?.trim()
     return {
       type: 'image',
@@ -3105,7 +3298,6 @@ export function buildRemoteImageTurnStdin(
   })
   return JSON.stringify({
     prompt,
-    promptEmpty: prompt.trim() === '',
     images: encoded,
     config: {
       cwd: normalized.cwd,
@@ -3113,16 +3305,13 @@ export function buildRemoteImageTurnStdin(
       ...(normalized.permissionMode !== undefined ? { permissionMode: normalized.permissionMode } : {}),
       dshBin: normalized.dshBin,
       ...(normalized.dshHome !== '' ? { dshHome: normalized.dshHome } : {}),
-      ...(normalized.provider !== '' && normalized.model !== '' ? {
-        provider: normalized.provider,
-        model: normalized.model,
-        ...(normalized.reasoningEffort !== '' ? { reasoningEffort: normalized.reasoningEffort } : {}),
-      } : {}),
+      provider: normalized.provider,
+      model: normalized.model,
+      ...(normalized.reasoningEffort !== '' ? { reasoningEffort: normalized.reasoningEffort } : {}),
       ...(normalized.agentPreset !== '' ? { agentPreset: normalized.agentPreset } : {}),
     },
   })
 }
-
 export interface RemoteSessionMetaInput {
   alias: string
   paths: string[]

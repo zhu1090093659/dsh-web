@@ -1,0 +1,397 @@
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { parseHeadlessEventLine } from '../src/remote-projects/session-parser.ts'
+import {
+  buildRemoteTurnCommand,
+  buildRemoteTurnStdin,
+  satisfiesDshVersionRange,
+} from '../src/remote-projects/remote-scripts.ts'
+
+type FakeScenario = 'happy' | 'error-turn' | 'approval' | 'image'
+
+const tempDirs: string[] = []
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function writeExecutable(filePath: string, content: string): void {
+  mkdirSync(dirname(filePath), { recursive: true })
+  writeFileSync(filePath, content, 'utf8')
+  chmodSync(filePath, 0o755)
+}
+
+function fakeDshScript(version: string, scenario: FakeScenario, markerFile = ''): string {
+  const script = [
+    '#!' + process.execPath,
+    "const fs = require('node:fs');",
+    "const readline = require('node:readline');",
+    'const VERSION = ' + JSON.stringify(version) + ';',
+    'const MARKER = ' + JSON.stringify(markerFile) + ';',
+    'const SCENARIO = ' + JSON.stringify(scenario) + ';',
+    'const argv = process.argv.slice(2);',
+    "if (argv.includes('--version')) { process.stdout.write(VERSION + '\\n'); process.exit(0); }",
+    "if (MARKER) fs.writeFileSync(MARKER, VERSION);",
+    "const recordBase = process.env.FAKE_DSH_RECORD;",
+    "fs.writeFileSync(recordBase + '.start.json', JSON.stringify({ argv, cwd: process.cwd(), dshHome: process.env.DSH_HOME }));",
+    'const patches = [];',
+    'for (let i = 0; i < argv.length; i += 1) {',
+    "  if (argv[i] === '--patch' && argv[i + 1]) patches.push({ path: argv[i + 1], content: fs.readFileSync(argv[i + 1], 'utf8') });",
+    '}',
+    "fs.writeFileSync(recordBase + '.patches.json', JSON.stringify(patches));",
+    'let currentSession = \'\';',
+    'let waitId = null;',
+    'let turnEnded = false;',
+    "function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }",
+    'function reply(id, result) { send({ jsonrpc: \'2.0\', id, result }); }',
+    'function notifyEvent(sessionId, type, data) { send({ jsonrpc: \'2.0\', method: \'session.event\', params: { sessionId, event: { type, seq: 1, data } } }); }',
+    'function emitSuccessTurn() {',
+    '  turnEnded = true;',
+    "  notifyEvent(currentSession, 'assistant/message', { message: { content: [{ type: 'reasoning', text: 'reasoning trace' }, { type: 'text', text: 'Pong from preset' }] } });",
+    "  notifyEvent(currentSession, 'tool/call', { callId: 'call-1', name: 'bash', arguments: { command: 'echo ok' } });",
+    "  notifyEvent(currentSession, 'tool/result', { message: { toolCallId: 'call-1', content: [{ type: 'text', text: 'ok out' }], isError: false } });",
+    "  notifyEvent(currentSession, 'turn/end', { reason: { kind: 'completed' } });",
+    "  notifyEvent('session-other', 'turn/end', { reason: { kind: 'error', error: { message: 'unrelated session failure' } } });",
+    '}',
+    'function maybeFinishWait() {',
+    "  if (waitId !== null && (SCENARIO !== 'approval' || turnEnded)) { reply(waitId, {}); waitId = null; }",
+    '}',
+    "const rl = readline.createInterface({ input: process.stdin });",
+    "rl.on('line', (line) => {",
+    '  if (!line.trim()) return;',
+    '  const msg = JSON.parse(line);',
+    "  fs.appendFileSync(recordBase + '.rpc.jsonl', JSON.stringify(msg) + '\\n');",
+    '  if (msg.method === undefined) {',
+    "    if (msg.id === 'srv-approval' && msg.result && msg.result.outcome === 'allowed-once') {",
+    "      fs.writeFileSync(recordBase + '.approval.txt', msg.result.outcome);",
+    '      emitSuccessTurn();',
+    '      maybeFinishWait();',
+    '    }',
+    '    return;',
+    '  }',
+    "  if (msg.method === 'initialize') {",
+    "    reply(msg.id, { serverInfo: { name: 'deepseek-harness-sdk-runtime', version: '0.0.1' } });",
+    "  } else if (msg.method === 'session/resume') {",
+    '    reply(msg.id, {});',
+    "  } else if (msg.method === 'session/prompt') {",
+    '    currentSession = msg.params.sessionId;',
+    "    reply(msg.id, { messageId: 'msg-1' });",
+    "    if (SCENARIO === 'happy') {",
+    '      emitSuccessTurn();',
+    '      maybeFinishWait();',
+    "    } else if (SCENARIO === 'error-turn') {",
+    '      turnEnded = true;',
+    "      notifyEvent(currentSession, 'turn/end', { reason: { kind: 'error', error: { code: 'UPSTREAM', message: 'provider quota exhausted' } } });",
+    '      maybeFinishWait();',
+    "    } else if (SCENARIO === 'approval') {",
+    "      send({ jsonrpc: '2.0', id: 'srv-approval', method: 'approval/request', params: { sessionId: currentSession, toolName: 'bash' } });",
+    '    } else if (SCENARIO === \'image\') {',
+    '      turnEnded = true;',
+    "      notifyEvent(currentSession, 'assistant/message', { message: { content: [{ type: 'text', text: 'saw image' }] } });",
+    "      notifyEvent(currentSession, 'turn/end', { reason: { kind: 'completed' } });",
+    '      maybeFinishWait();',
+    '    }',
+    "  } else if (msg.method === 'session/wait') {",
+    '    waitId = msg.id;',
+    '    maybeFinishWait();',
+    "  } else if (msg.method === 'shutdown') {",
+    "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n', () => process.exit(0));",
+    '  }',
+    '});',
+  ].join('\n') + '\n'
+  return script
+}
+
+function seedFakeDshHome(homeRoot: string, presetRange = '>=0.3.0-rc.4'): { dshHome: string; liangshenEntry: string } {
+  const dshHome = join(homeRoot, 'dsh-home')
+  const pkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@linxin666', 'dsh-liangshen')
+  mkdirSync(join(pkgDir, 'lib'), { recursive: true })
+  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+    name: '@linxin666/dsh-liangshen',
+    version: '0.4.31',
+    type: 'module',
+    exports: { '.': './lib/index.js' },
+    dsh: { engines: { dsh: presetRange } },
+  }), 'utf8')
+  const liangshenEntry = join(pkgDir, 'lib', 'index.js')
+  writeFileSync(liangshenEntry, 'export const name = "fake-liangshen"\n', 'utf8')
+  const headlessDir = join(dshHome, 'profiles', 'headless')
+  mkdirSync(headlessDir, { recursive: true })
+  writeFileSync(join(headlessDir, 'cordis.patch.yml'), '- id: fake-headless-mcp-marker\n', 'utf8')
+  return { dshHome, liangshenEntry }
+}
+
+function runLauncher(command: string, stdin: string, env: Record<string, string | undefined>): { status: number | null; stdout: string; stderr: string } {
+  const res = spawnSync('/bin/sh', ['-c', command], {
+    input: stdin,
+    env: { ...process.env, ...env, PATH: `${env.PATH ?? process.env.PATH ?? ''}:${dirname(process.execPath)}` },
+    encoding: 'utf8',
+    timeout: 30000,
+  })
+  return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
+}
+
+function decodeLines(stdout: string) {
+  return stdout.split('\n').map(line => parseHeadlessEventLine(line)).filter(item => item !== undefined)
+}
+
+describe('sdk-preset remote turn launcher', () => {
+  it('operator checking preset runtime ranges matches prerelease, caret, tilde, and disjunction comparators', () => {
+    // Given a matrix of DSH runtime versions and plugin engine ranges
+    const cases: Array<[string, string, boolean]> = [
+      ['0.3.0-rc.3', '>=0.3.0-rc.4', false],
+      ['0.3.0-rc.4', '>=0.3.0-rc.4', true],
+      ['0.3.0-rc.5', '>=0.3.0-rc.4', true],
+      ['0.3.0', '>=0.3.0-rc.4', true],
+      ['0.2.9', '>=0.3.0-rc.4', false],
+      ['0.3.0-alpha.2', '>=0.3.0-rc.4', false],
+      ['0.3.0-rc.5', '^0.3.0-rc.4', true],
+      ['0.4.0', '^0.3.0-rc.4', false],
+      ['0.3.5', '~0.3.0', true],
+      ['0.4.0', '~0.3.0', false],
+      ['0.3.0', '>=0.3.0-rc.4 <0.4.0', true],
+      ['0.4.0-rc.1', '>=0.3.0-rc.4 || ^0.4.0-rc.0', true],
+      ['1.2.3', '>=1.2.0 <2.0.0 || >=3.0.0', true],
+    ]
+
+    // When evaluating each version against its range
+    // Then every prerelease and comparator result matches semver semantics
+    for (const [version, range, expected] of cases) {
+      expect(satisfiesDshVersionRange(version, range)).toBe(expected)
+    }
+  })
+
+  it('operator sending a preset prompt without host bridge resumes through sdk-preset JSON-RPC and maps events cleanly', () => {
+    // Given a fake dsh home with liangshen installed and a fake dsh binary speaking the SDK protocol
+    const root = makeTempDir('dsh-sdk-turn-happy-')
+    const projectDir = join(root, 'project dir')
+    mkdirSync(projectDir, { recursive: true })
+    const { dshHome, liangshenEntry } = seedFakeDshHome(root)
+    const recordBase = join(root, 'fake-record')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'happy'))
+    const input = {
+      cwd: projectDir,
+      sessionId: 'session-liangshen-1',
+      dshHome,
+      dshBin: fakeDsh,
+      permissionMode: 'danger-full-access',
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+      reasoningEffort: 'max',
+      agentPreset: 'liangshen',
+    }
+
+    // When running the generated launcher command through POSIX sh
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, '还没搞定吗？'), {
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+    })
+    const decoded = decodeLines(res.stdout)
+    const startInfo = JSON.parse(readFileSync(recordBase + '.start.json', 'utf8')) as { argv: string[]; dshHome: string }
+    const patches = JSON.parse(readFileSync(recordBase + '.patches.json', 'utf8')) as Array<{ path: string; content: string }>
+    const rpcFrames = readFileSync(recordBase + '.rpc.jsonl', 'utf8').trim().split('\n').map(line => JSON.parse(line))
+
+    // Then the session turn completes, unrelated session events are ignored, and sdk-preset patches apply and clean up
+    expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0)
+    expect(startInfo.argv.slice(0, 2)).toEqual(['--profile', 'sdk-preset'])
+    expect(startInfo.dshHome).toBe(dshHome)
+    const finalFrame = decoded.find(item => item.final !== undefined)?.final
+    expect(finalFrame).toEqual({ ok: true, text: 'Pong from preset' })
+    expect(decoded.some(item => item.event?.kind === 'delta' && item.event.text === 'Pong from preset')).toBe(true)
+    expect(decoded.some(item => item.event?.kind === 'delta' && item.event.reasoning === 'reasoning trace')).toBe(true)
+    expect(decoded.some(item => item.event?.kind === 'tool_start' && item.event.name === 'bash' && item.event.callId === 'call-1')).toBe(true)
+    expect(decoded.some(item => item.event?.kind === 'tool_end' && item.event.output === 'ok out')).toBe(true)
+    const methods = rpcFrames.map(frame => frame.method).filter(method => typeof method === 'string')
+    expect(methods).toEqual(['initialize', 'session/resume', 'session/prompt', 'session/wait', 'shutdown'])
+    const resumeFrame = rpcFrames.find(frame => frame.method === 'session/resume')
+    expect(resumeFrame.params).toEqual({ sessionId: 'session-liangshen-1', permissionMode: 'danger-full-access' })
+    const promptFrame = rpcFrames.find(frame => frame.method === 'session/prompt')
+    expect(promptFrame.params.contentBlocks).toEqual([{ type: 'text', text: '还没搞定吗？' }])
+    const patchText = patches.map(patch => patch.content).join('\n')
+    expect(patchText).toContain('fake-headless-mcp-marker')
+    expect(patchText).toContain('model: "kimi/kimi-1218-preview"')
+    expect(patchText).toContain('default: "liangshen"')
+    expect(patchText).toContain('defaultPreset: "danger-full-access"')
+    expect(patchText).toContain(JSON.stringify(liangshenEntry))
+    const tempPatch = patches.find(patch => patch.path.includes('dsh-rp-sdk-'))
+    expect(tempPatch?.path).toContain('dsh-rp-sdk-')
+    expect(existsSync(dirname(tempPatch?.path ?? join(root, 'missing')))).toBe(false)
+    expect(existsSync(join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'))).toBe(true)
+  })
+
+  it('operator failing a preset turn with provider error receives a failed final outcome with the upstream message', () => {
+    // Given a fake dsh binary whose turn ends with an upstream provider error
+    const root = makeTempDir('dsh-sdk-turn-err-')
+    mkdirSync(join(root, 'proj'), { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const recordBase = join(root, 'err-record')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'error-turn'))
+    const input = {
+      cwd: join(root, 'proj'),
+      sessionId: 'session-err-1',
+      dshHome,
+      dshBin: fakeDsh,
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+    }
+
+    // When running the launcher against the failing runtime
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'trigger error'), {
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+    })
+    const decoded = decodeLines(res.stdout)
+
+    // Then the final outcome reports ok=false with the provider message for the UI
+    expect(decoded.find(item => item.final !== undefined)?.final).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('provider quota exhausted'),
+    })
+  })
+
+  it('operator running liangshen with an outdated PATH dsh skips it and picks a compatible newer dsh runtime', () => {
+    // Given an older dsh in the highest-priority PATH dir and a compatible newer dsh next on PATH
+    const root = makeTempDir('dsh-sdk-ver-')
+    mkdirSync(join(root, 'proj'), { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const oldMarker = join(root, 'old-started.txt')
+    const newMarker = join(root, 'new-started.txt')
+    writeExecutable(join(root, '.local', 'bin', 'dsh'), fakeDshScript('0.3.0-rc.3', 'happy', oldMarker))
+    writeExecutable(join(root, '.local', 'share', 'pnpm', 'dsh'), fakeDshScript('0.3.0-rc.4', 'happy', newMarker))
+    const recordBase = join(root, 'new-record')
+    const input = {
+      cwd: join(root, 'proj'),
+      sessionId: 'session-ver-1',
+      dshHome,
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+      agentPreset: 'liangshen',
+    }
+
+    // When running with default dshBin resolved from PATH
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'hi'), {
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+    })
+
+    // Then the compatible newer runtime runs sdk-preset while the outdated one only answers --version
+    expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0)
+    expect(existsSync(oldMarker)).toBe(false)
+    expect(readFileSync(newMarker, 'utf8')).toBe('0.3.0-rc.4')
+    const started = JSON.parse(readFileSync(recordBase + '.start.json', 'utf8')) as { argv: string[] }
+    expect(started.argv.slice(0, 2)).toEqual(['--profile', 'sdk-preset'])
+  })
+
+  it('operator requesting a preset when no dsh runtime satisfies its engine range gets an explicit error line', () => {
+    // Given a preset whose engine range cannot be satisfied by any installed dsh binary
+    const root = makeTempDir('dsh-sdk-ver-none-')
+    mkdirSync(join(root, 'proj'), { recursive: true })
+    const { dshHome } = seedFakeDshHome(root, '>=99.0.0')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'happy'))
+    const input = {
+      cwd: join(root, 'proj'),
+      sessionId: 'session-ver-none',
+      dshHome,
+      dshBin: fakeDsh,
+      provider: 'magpie-anthropic',
+      model: 'kimi/kimi-1218-preview',
+      agentPreset: 'liangshen',
+    }
+
+    // When running the launcher with an impossible engine range
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'hi'), {
+      HOME: root,
+      FAKE_DSH_RECORD: join(root, 'none-record'),
+    })
+
+    // Then it exits non-zero and emits a structured error event naming the version constraint
+    expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(1)
+    const lastLine = JSON.parse(res.stdout.trim().split('\n').at(-1) ?? '{}') as { type: string; message: string }
+    expect(lastLine.type).toBe('error')
+    expect(lastLine.message).toContain('no remote dsh runtime satisfies required version')
+    expect(lastLine.message).toContain('>=99.0.0')
+  })
+
+  it('operator sending an image-only prompt to a new session passes native image blocks without a text sentinel', () => {
+    // Given a tiny PNG and no sessionId (new session lazily created by sdk-preset)
+    const root = makeTempDir('dsh-sdk-image-')
+    mkdirSync(join(root, 'proj'), { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const recordBase = join(root, 'img-record')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'image'))
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+    const input = {
+      cwd: join(root, 'proj'),
+      dshHome,
+      dshBin: fakeDsh,
+      provider: 'anthropic',
+      model: 'claude-4',
+      agentPreset: 'standard',
+    }
+
+    // When running the launcher with an image-only prompt
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, '', [{ mediaType: 'image/png', data: png, name: 'shot.png' }]), {
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+    })
+    const rpcFrames = readFileSync(recordBase + '.rpc.jsonl', 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    const promptFrame = rpcFrames.find(frame => frame.method === 'session/prompt')
+
+    // Then session/prompt carries the native image block without resume or sentinel text and the session id flows to stdout
+    expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0)
+    expect(rpcFrames.some(frame => frame.method === 'session/resume')).toBe(false)
+    expect(promptFrame.params.contentBlocks).toEqual([{
+      type: 'image',
+      data: png.toString('base64'),
+      mimeType: 'image/png',
+      name: 'shot.png',
+    }])
+    expect(String(promptFrame.params.sessionId)).toMatch(/^session-/)
+    const sessionEvent = decodeLines(res.stdout).find(item => item.event?.kind === 'session')
+    expect(sessionEvent?.sessionId).toBe(promptFrame.params.sessionId)
+  })
+
+  it('operator running with danger-full-access approves runtime approval requests through stdio without hanging session/wait', () => {
+    // Given a runtime that issues an approval/request RPC before completing the turn
+    const root = makeTempDir('dsh-sdk-approval-')
+    mkdirSync(join(root, 'proj'), { recursive: true })
+    const { dshHome } = seedFakeDshHome(root)
+    const recordBase = join(root, 'appr-record')
+    const fakeDsh = join(root, 'bin', 'dsh')
+    writeExecutable(fakeDsh, fakeDshScript('0.3.0-rc.4', 'approval'))
+    const input = {
+      cwd: join(root, 'proj'),
+      sessionId: 'session-appr-1',
+      dshHome,
+      dshBin: fakeDsh,
+      permissionMode: 'danger-full-access',
+      provider: 'anthropic',
+      model: 'claude-4',
+      agentPreset: 'standard',
+    }
+
+    // When running the launcher through a turn that blocks on approval
+    const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'run command'), {
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+    })
+
+    // Then approval is granted once, the turn completes, and the launcher exits cleanly
+    expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0)
+    expect(readFileSync(recordBase + '.approval.txt', 'utf8')).toBe('allowed-once')
+    expect(decodeLines(res.stdout).find(item => item.final !== undefined)?.final).toMatchObject({ ok: true })
+  })
+})

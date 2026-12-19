@@ -319,6 +319,7 @@ export const ru: Record<string, string> = {
   'projects.composer.queueRemove': 'Удалить сообщение из очереди',
   'projects.composer.queueSteer': 'Отправить сейчас',
   'projects.composer.queueCount': 'Сообщений в очереди: {n}',
+  'projects.composer.dismissError': 'Закрыть',
   'projects.permission.fullAccess': 'Полный доступ',
   'projects.permission.fullAccessDesc': 'Неограниченное выполнение команд и доступ к файлам на удалённом хосте',
   'projects.permission.readOnly': 'Только чтение',

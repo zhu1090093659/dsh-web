@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { gzipSync, zstdCompressSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import {
@@ -14,12 +13,10 @@ import {
 import {
   buildProjectSkillsStdin,
   buildSessionReadStdin,
-  buildRemoteImageTurnCommand,
-  buildRemoteImageTurnStdin,
   buildRemoteTurnCommand,
+  buildRemoteTurnStdin,
   decodeFramedEnvelope,
   ENVELOPE_PREFIX,
-  REMOTE_IMAGE_PLUGIN_SOURCE,
   REMOTE_PATH_SETUP,
   validatePermissionMode,
   validateRemotePath,
@@ -351,29 +348,31 @@ describe('remote session parser and wire framing', () => {
     expect(decodedGz.compressed).toBe(true)
   })
 
-  it('operator invoking remote turn builder gets quoted shell arguments and rejects unsafe identifiers', () => {
+  it('operator invoking remote turn builder builds a shell-safe launcher and rejects unsafe identifiers', () => {
     // Given safe and malicious session ids, paths, and permission modes
-    const safeCmd = buildRemoteTurnCommand({
+    const safeInput = {
       cwd: "/srv/my'project",
       sessionId: 'session-123_abc',
       permissionMode: 'workspace-write',
-    })
+      provider: 'anthropic',
+      model: 'claude-4',
+    }
+    const safeCmd = buildRemoteTurnCommand(safeInput)
+    const stdin = JSON.parse(buildRemoteTurnStdin(safeInput, 'hello'))
 
-    // When validating unsafe inputs
+    // When validating unsafe identifiers and serializing safe prompt input
     const badId = () => validateSessionId('../etc/passwd')
     const badPath = () => validateRemotePath('/srv/ok\nrm -rf /')
     const badMode = () => validatePermissionMode('root-shell')
 
-    // Then safe inputs are wrapped in POSIX sh -c with positional quoting and unsafe inputs throw before reaching SSH
+    // Then safe inputs travel inside JSON stdin rather than shell arguments and unsafe inputs throw
     expect(safeCmd.startsWith("sh -c '")).toBe(true)
-    expect(safeCmd).toContain("'/srv/my'\\''project'")
-    expect(safeCmd).toContain("'--session-id' 'session-123_abc'")
-    expect(safeCmd).toContain("'--permission-mode' 'workspace-write'")
+    expect(safeCmd).not.toContain("my'project")
+    expect(stdin.config).toMatchObject({ cwd: "/srv/my'project", sessionId: 'session-123_abc', permissionMode: 'workspace-write' })
     expect(badId).toThrow()
     expect(badPath).toThrow()
     expect(badMode).toThrow()
   })
-
   it('operator streaming real dsh headless json events receives actual tool names, tool results, error status, and null-reason failures', () => {
     // Given real NDJSON event shapes emitted by @deepseek-ai/dsh-headless json-stream
     const lines = [
@@ -424,44 +423,26 @@ describe('remote session parser and wire framing', () => {
     })
   })
 
-  it('operator configuring tilde paths for remote dshHome, dshBin, and cwd gets safe HOME expansion under POSIX sh', () => {
-    // Given a fake HOME directory containing a project folder and a custom dsh wrapper binary
-    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-tilde-test-'))
-    try {
-      const projDir = join(fakeHome, 'my project')
-      const binDir = join(fakeHome, 'bin')
-      mkdirSync(projDir, { recursive: true })
-      mkdirSync(binDir, { recursive: true })
-      const fakeDsh = join(binDir, 'dsh')
-      writeFileSync(
-        fakeDsh,
-        '#!/bin/sh\nprintf "PWD=%s|DSH_HOME=%s|ARGS=%s" "$(pwd)" "$DSH_HOME" "$*"\n',
-        'utf8',
-      )
-      chmodSync(fakeDsh, 0o755)
-
-      // When executing buildRemoteTurnCommand with tilde paths via /bin/sh
-      const cmd = buildRemoteTurnCommand({
-        cwd: '~/my project',
-        dshHome: '~/.dsh-custom',
-        dshBin: '~/bin/dsh',
-        sessionId: 'sess-tilde-1',
-      })
-      const output = execFileSync('/bin/sh', ['-c', cmd], {
-        env: { ...process.env, HOME: fakeHome },
-        input: 'hello\n',
-        encoding: 'utf8',
-      })
-
-      // Then cwd, DSH_HOME, and dshBin all expand $HOME safely without breaking spaces
-      expect(output).toBe(
-        `PWD=${projDir}|DSH_HOME=${join(fakeHome, '.dsh-custom')}|ARGS=--profile headless --json --session-id sess-tilde-1 -`,
-      )
-    } finally {
-      rmSync(fakeHome, { recursive: true, force: true })
+  it('operator configuring tilde paths for remote dshHome, dshBin, and cwd keeps them inside JSON stdin for launcher expansion', () => {
+    // Given tilde paths containing spaces and a safe session identity
+    const input = {
+      cwd: '~/my project',
+      dshHome: '~/.dsh-custom',
+      dshBin: '~/bin/dsh',
+      sessionId: 'sess-tilde-1',
     }
-  })
 
+    // When building the launcher command and its stdin payload
+    const cmd = buildRemoteTurnCommand(input)
+    const payload = JSON.parse(buildRemoteTurnStdin(input, 'hello')) as { prompt: string; config: Record<string, string> }
+
+    // Then raw tilde paths never touch shell quoting and the launcher receives them verbatim in config
+    expect(cmd.startsWith("sh -c '")).toBe(true)
+    expect(cmd).not.toContain('my project')
+    expect(cmd).not.toContain('.dsh-custom')
+    expect(payload.prompt).toBe('hello')
+    expect(payload.config).toMatchObject({ cwd: '~/my project', dshHome: '~/.dsh-custom', dshBin: '~/bin/dsh', sessionId: 'sess-tilde-1' })
+  })
   it('operator inspecting a remote session with model selection, permission preset, and usage gets reasoningEffort, permissionMode, and folded stats', () => {
     // Given a session JSONL recording model selection, permission preset, turns, steps, and cached token usage
     const raw = [
@@ -535,82 +516,36 @@ describe('remote session parser and wire framing', () => {
     expect(legacyParsed.items[0]?.usage?.inputTokens).toBe(10000)
   })
 
-  it('operator overriding model, provider, and reasoning effort on a remote turn passes an ephemeral --patch YAML and cleans it up', () => {
-    // Given a fake HOME with a project directory and a mock dsh binary that prints --patch contents and stdin
-    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-patch-test-'))
-    try {
-      const projDir = join(fakeHome, 'repo')
-      const binDir = join(fakeHome, 'bin')
-      mkdirSync(projDir, { recursive: true })
-      mkdirSync(binDir, { recursive: true })
-      const fakeDsh = join(binDir, 'dsh')
-      writeFileSync(
-        fakeDsh,
-        [
-          '#!/bin/sh',
-          'PATCH=""',
-          'ARGS="$*"',
-          'while [ $# -gt 0 ]; do',
-          '  if [ "$1" = "--patch" ]; then shift; PATCH="$1"; fi',
-          '  shift',
-          'done',
-          'PROMPT="$(cat)"',
-          'printf "ARGS=%s\nPATCH_PATH=%s\nPROMPT=%s\n---PATCH---\n" "$ARGS" "$PATCH" "$PROMPT"',
-          'cat "$PATCH"',
-        ].join('\n') + '\n',
-        'utf8',
-      )
-      chmodSync(fakeDsh, 0o755)
-
-      // When running buildRemoteTurnCommand with model, provider, reasoningEffort, and permissionMode under /bin/sh
-      const cmd = buildRemoteTurnCommand({
-        cwd: projDir,
-        dshHome: join(fakeHome, '.dsh'),
-        dshBin: fakeDsh,
-        sessionId: 'sess-patch-1',
-        permissionMode: 'danger-full-access',
-        provider: 'anthropic',
-        model: 'gemini-4-neon',
-        reasoningEffort: 'xhigh',
-      })
-      const output = execFileSync('/bin/sh', ['-c', cmd], {
-        env: { ...process.env, HOME: fakeHome },
-        input: 'ship native composer\n',
-        encoding: 'utf8',
-      })
-      const patchPathMatch = output.match(/^PATCH_PATH=(.+)$/m)
-      const patchPath = patchPathMatch?.[1] ?? ''
-
-      // Then dsh receives --permission-mode, --patch YAML, and original stdin, and the temp patch is removed on exit
-      expect(output).toContain('--permission-mode danger-full-access')
-      expect(output).toContain('PROMPT=ship native composer')
-      expect(output).toContain('id: agent-default-model')
-      expect(output).toContain('provider: "anthropic"')
-      expect(output).toContain('model: "gemini-4-neon"')
-      expect(output).toContain('reasoningEffort: "xhigh"')
-      expect(patchPath).not.toBe('')
-      expect(existsSync(patchPath)).toBe(false)
-
-      // And unsafe shell metacharacters in provider/model/effort are rejected before command construction
-      expect(() => buildRemoteTurnCommand({
-        cwd: projDir,
-        model: 'bad;rm -rf /',
-      })).toThrow(/invalid model/i)
-      expect(() => buildRemoteTurnCommand({
-        cwd: projDir,
-        reasoningEffort: 'high;rm -rf /',
-      })).toThrow(/invalid reasoningEffort/i)
-      expect(() => buildRemoteTurnCommand({
-        cwd: projDir,
-        agentPreset: 'bad;rm -rf /',
-      })).toThrow(/invalid agentPreset/i)
-      const presetCmd = buildRemoteTurnCommand({ cwd: projDir, agentPreset: 'standard' })
-      expect(presetCmd).toContain("'standard'")
-    } finally {
-      rmSync(fakeHome, { recursive: true, force: true })
+  it('operator overriding model, provider, and reasoning effort on a remote turn passes them in launcher config and validates tokens', () => {
+    // Given a model and preset override alongside shell metacharacters in invalid values
+    const input = {
+      cwd: '/srv/app',
+      sessionId: 'sess-patch-1',
+      permissionMode: 'danger-full-access',
+      provider: 'anthropic',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'xhigh',
+      agentPreset: 'standard',
     }
-  })
 
+    // When building launcher stdin and probing invalid override tokens
+    const payload = JSON.parse(buildRemoteTurnStdin(input, 'ship native composer'))
+    const presetOnly = JSON.parse(buildRemoteTurnStdin({ cwd: '/srv/app', agentPreset: 'standard' }, 'hi'))
+
+    // Then config carries the overrides and invalid tokens are rejected before SSH execution
+    expect(payload.config).toMatchObject({
+      permissionMode: 'danger-full-access',
+      provider: 'anthropic',
+      model: 'gemini-4-neon',
+      reasoningEffort: 'xhigh',
+      agentPreset: 'standard',
+    })
+    expect(presetOnly.config.agentPreset).toBe('standard')
+    expect(presetOnly.config.provider).toBe('')
+    expect(() => buildRemoteTurnCommand({ cwd: '/srv/app', model: 'bad;rm -rf /' })).toThrow(/invalid model/i)
+    expect(() => buildRemoteTurnCommand({ cwd: '/srv/app', reasoningEffort: 'high;rm -rf /' })).toThrow(/invalid reasoningEffort/i)
+    expect(() => buildRemoteTurnCommand({ cwd: '/srv/app', agentPreset: 'bad;rm -rf /' })).toThrow(/invalid agentPreset/i)
+  })
   it('operator opening a session with DSH attachment images, inline data images, and tool-result screenshots gets structured image refs instead of [image]', () => {
     // Given a v4 session containing an image-only user attachment, an inline base64 user image, an unsafe url, and a tool result screenshot
     const raw = [
@@ -783,174 +718,23 @@ describe('remote session parser and wire framing', () => {
     expect(parsed.stats?.toolMs).toBeGreaterThanOrEqual(0)
   })
 
-  it('operator sending remote prompt images gets a headless launcher with model and plugin patches, manifest data, and temp cleanup', () => {
-    // Given a fake HOME with a project directory and a mock dsh binary that reports its argv, patches, env, and stdin
-    const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-image-turn-test-'))
-    try {
-      const projDir = join(fakeHome, 'proj')
-      const binDir = join(fakeHome, 'bin')
-      mkdirSync(projDir, { recursive: true })
-      mkdirSync(binDir, { recursive: true })
-      const fakeDsh = join(binDir, 'dsh')
-      writeFileSync(
-        fakeDsh,
-        [
-          `#!${process.execPath}`,
-          "const fs = require('node:fs');",
-          "const argv = process.argv.slice(2);",
-          'const patches = [];',
-          "for (let i = 0; i < argv.length; i += 1) { if (argv[i] === '--patch') { const p = argv[i + 1]; patches.push({ path: p, content: fs.readFileSync(p, 'utf8') }); } }",
-          "const manifest = JSON.parse(fs.readFileSync(process.env.DSH_SSH_REMOTE_IMAGES, 'utf8'));",
-          "const pluginPatch = patches.map(p => p.content).find(content => content.includes('dsh-ssh-remote-images'));",
-          "const pluginPath = JSON.parse(pluginPatch.split('name: ')[1].trim());",
-          "const pluginSource = fs.readFileSync(pluginPath, 'utf8');",
-          "const stdin = fs.readFileSync(0, 'utf8');",
-          'process.stdout.write(JSON.stringify({ argv, cwd: process.cwd(), dshHome: process.env.DSH_HOME, manifestPath: process.env.DSH_SSH_REMOTE_IMAGES, manifest, stdin, patches, pluginSource }));',
-        ].join('\n') + '\n',
-        'utf8',
-      )
-      chmodSync(fakeDsh, 0o755)
-      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+  it('operator attaching remote prompt images encodes raster blocks alongside text and rejects invalid manifests', () => {
+    // Given a small valid PNG and invalid or oversized prompt manifests
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
 
-      // When executing the remote image turn launcher with an image-only prompt and model override
-      const cmd = buildRemoteImageTurnCommand()
-      const stdin = buildRemoteImageTurnStdin(
-        {
-          cwd: projDir,
-          dshHome: join(fakeHome, '.dsh'),
-          dshBin: fakeDsh,
-          sessionId: 'sess-img-1',
-          permissionMode: 'workspace-write',
-          provider: 'anthropic',
-          model: 'claude-4',
-          reasoningEffort: 'high',
-        },
-        '',
-        [{ mediaType: 'image/png', data: png, name: 'shot.png' }],
-      )
-      const output = execFileSync('/bin/sh', ['-c', cmd], {
-        env: { ...process.env, HOME: fakeHome },
-        input: stdin,
-        encoding: 'utf8',
-      })
-      const result = JSON.parse(output) as {
-        argv: string[]
-        cwd: string
-        dshHome: string
-        manifestPath: string
-        manifest: { promptEmpty: boolean; images: Array<{ type: string; mediaType: string; data: string; name?: string }> }
-        stdin: string
-        patches: Array<{ path: string; content: string }>
-        pluginSource: string
-      }
+    // When encoding an image-only turn and a mixed text-plus-image turn
+    const imageOnly = JSON.parse(buildRemoteTurnStdin({ cwd: '/srv/app', provider: 'anthropic', model: 'claude-4' }, '', [{ mediaType: 'image/png', data: png, name: 'shot.png' }]))
+    const mixed = JSON.parse(buildRemoteTurnStdin({ cwd: '/srv/app' }, 'describe this', [{ mediaType: 'image/png', data: png }]))
 
-      // Then dsh receives the headless profile before patches, prompt sentinel, manifest, model override, and the plugin loads after cleanup
-      expect(result.argv.slice(0, 2)).toEqual(['--profile', 'headless'])
-      expect(result.argv).toContain('--session-id')
-      expect(result.argv).toContain('--permission-mode')
-      expect(result.cwd).toBe(projDir)
-      expect(result.dshHome).toBe(join(fakeHome, '.dsh'))
-      expect(result.stdin).toBe('\u200b\n')
-      expect(result.manifest).toEqual({
-        promptEmpty: true,
-        images: [{ type: 'image', mediaType: 'image/png', data: png.toString('base64'), name: 'shot.png' }],
-      })
-      expect(result.patches.some(patch => patch.content.includes('id: agent-default-model'))).toBe(true)
-      expect(result.patches.some(patch => patch.content.includes('provider: "anthropic"'))).toBe(true)
-      expect(result.patches.some(patch => patch.content.includes('reasoningEffort: "high"'))).toBe(true)
-      expect(result.pluginSource).toContain("ctx.on('agent/pre-step'")
-      expect(result.pluginSource).toContain('admitPromptContent')
-      expect(existsSync(result.manifestPath)).toBe(false)
-      expect(() => buildRemoteImageTurnStdin({ cwd: projDir }, 'hi', [])).toThrow(/must not be empty/i)
-      expect(() => buildRemoteImageTurnStdin(
-        { cwd: projDir },
-        'hi',
-        [{ mediaType: 'image/svg+xml' as never, data: png }],
-      )).toThrow(/unsupported prompt image media type/i)
-    } finally {
-      rmSync(fakeHome, { recursive: true, force: true })
-    }
+    // Then image blocks carry mediaType and base64 data and invalid inputs are rejected
+    expect(imageOnly.images).toEqual([{ type: 'image', mediaType: 'image/png', data: png.toString('base64'), name: 'shot.png' }])
+    expect(imageOnly.prompt).toBe('')
+    expect(mixed.images[0]).toEqual({ type: 'image', mediaType: 'image/png', data: png.toString('base64') })
+    expect(() => buildRemoteTurnStdin({ cwd: '/srv/app' }, '   ', [])).toThrow(/cannot be empty/i)
+    expect(() => buildRemoteTurnStdin({ cwd: '/srv/app' }, 'hi', [{ mediaType: 'image/svg+xml' as never, data: png }])).toThrow(/unsupported prompt image media type/i)
+    expect(() => buildRemoteTurnStdin({ cwd: '/srv/app' }, 'hi', [{ mediaType: 'image/png', data: Buffer.alloc(0) }])).toThrow(/non-empty Buffer/i)
+    expect(() => buildRemoteTurnStdin({ cwd: '/srv/app' }, 'hi', [{ mediaType: 'image/png', data: Buffer.alloc(15 * 1024 * 1024 + 1) }])).toThrow(/exceeds size limit/i)
   })
-
-  it('operator pasting images into a remote turn admits blocks onto the user message and removes the empty-prompt sentinel', async () => {
-    // Given the remote image plugin loaded from a temp file and a manifest with one image for an empty prompt
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-image-plugin-test-'))
-    const previous = process.env.DSH_SSH_REMOTE_IMAGES
-    try {
-      const pluginPath = join(dir, 'plugin.mjs')
-      writeFileSync(pluginPath, REMOTE_IMAGE_PLUGIN_SOURCE, 'utf8')
-      const manifestPath = join(dir, 'images.json')
-      writeFileSync(manifestPath, JSON.stringify({
-        promptEmpty: true,
-        images: [{ type: 'image', mediaType: 'image/png', data: 'abc', name: 'shot.png' }],
-      }), 'utf8')
-      process.env.DSH_SSH_REMOTE_IMAGES = manifestPath
-      const mod = await import(`${pathToFileURL(pluginPath).href}?t=${Date.now()}`) as {
-        name: string
-        apply(ctx: {
-          on(event: string, handler: (payload: {
-            step: number
-            messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
-          }, next: () => Promise<{
-            kind: string
-            messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
-          }>) => Promise<unknown>): void
-          attachments: { admitPromptContent(images: unknown[]): Promise<unknown[]> }
-        }): void
-      }
-      let handler: ((payload: {
-        step: number
-        messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
-      }, next: () => Promise<{
-        kind: string
-        messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }>
-      }>) => Promise<{ kind: string; messages: Array<{ id: string; role: string; source: { kind: string }; content: Array<Record<string, unknown>> }> }>) | undefined
-      mod.apply({
-        on: (event, fn) => {
-          expect(event).toBe('agent/pre-step')
-          handler = fn as never
-        },
-        attachments: {
-          admitPromptContent: async images => images.map(image => ({
-            type: 'image',
-            attachment: {
-              attachmentId: 'sha256:abc',
-              mediaType: (image as { mediaType: string }).mediaType,
-              bytes: 1,
-              width: 1,
-              height: 1,
-              name: (image as { name?: string }).name,
-            },
-          })),
-        },
-      })
-      expect(mod.name).toBe('dsh-ssh-remote-images')
-      const user = { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '\u200b' }] }
-      const context = { id: 'c1', role: 'user', source: { kind: 'context' }, content: [{ type: 'text', text: 'ctx' }] }
-
-      // When the plugin runs its pre-step once and then a later step
-      const decision = await handler!(
-        { step: 1, messages: [user] },
-        async () => ({ kind: 'enter', messages: [user, context] }),
-      )
-      const again = await handler!(
-        { step: 2, messages: [] },
-        async () => ({ kind: 'enter', messages: [user] }),
-      )
-
-      // Then the user message carries the admitted image block, the context stays untouched, and later steps are idempotent
-      expect(decision.messages[0]?.content).toEqual([
-        { type: 'image', attachment: { attachmentId: 'sha256:abc', mediaType: 'image/png', bytes: 1, width: 1, height: 1, name: 'shot.png' } },
-      ])
-      expect(decision.messages[1]).toEqual(context)
-      expect(again.messages[0]).toEqual(user)
-    } finally {
-      if (previous === undefined) delete process.env.DSH_SSH_REMOTE_IMAGES
-      else process.env.DSH_SSH_REMOTE_IMAGES = previous
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
   it('operator listing remote project skills merges project and user roots with precedence and frontmatter invocation flags', () => {
     // Given project and user skill roots with duplicate names, block/quoted descriptions, and a skipped system directory
     const fakeHome = mkdtempSync(join(tmpdir(), 'dsh-skills-test-'))

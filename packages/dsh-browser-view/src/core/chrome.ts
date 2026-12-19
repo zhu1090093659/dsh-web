@@ -4,13 +4,14 @@
  */
 
 import { spawn } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { Dirent } from 'node:fs'
 import { mkdtemp, lstat, readdir, rmdir, unlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CdpClient } from './cdp.ts'
 import { DEFAULT_VIEWPORT } from './protocol.ts'
 
 export const CHROME_PATH_ENV = 'CHROME_PATH'
@@ -56,6 +57,35 @@ export function resolveChromePath(discovery: ChromeDiscovery = {}): string | und
   return undefined
 }
 
+const COMPAT_LAYER_ENV_KEY = '__COMPAT_LAYER'
+const AUTO_APPLIED_COMPAT_LAYER_PREFIX = 'DETECTORS'
+
+/**
+ * The Program Compatibility Assistant attaches Detectors* layers to the host.
+ * Inheriting them makes Edge relaunch itself, orphaning the launcher process;
+ * keep every layer the user chose and remove only those automatic tokens.
+ */
+export function chromeLaunchEnv(
+  source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...source }
+  if (platform !== 'win32') return env
+  for (const key of Object.keys(env)) {
+    const value = env[key]
+    if (value === undefined || key.toUpperCase() !== COMPAT_LAYER_ENV_KEY) continue
+    const kept = value
+      .split(/\s+/)
+      .filter(layer => layer !== '' && !layer.toUpperCase().startsWith(AUTO_APPLIED_COMPAT_LAYER_PREFIX))
+    if (kept.length === 0) {
+      delete env[key]
+    } else {
+      env[key] = kept.join(' ')
+    }
+  }
+  return env
+}
+
 /**
  * The listener closes before Chrome starts, so another process can claim the
  * port; Chrome's failed endpoint must surface as a bounded launch error.
@@ -86,6 +116,9 @@ export interface LaunchChromeOptions {
   extraArgs?: readonly string[]
   discovery?: ChromeDiscovery
   probe?: BrowserProbeOptions
+  env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+  spawnProcess?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
 }
 
 export function chromeLaunchArgs(options: {
@@ -181,6 +214,26 @@ async function defaultDevToolsProbe(port: number, timeoutMs: number): Promise<bo
   }
 }
 
+async function discoverDevToolsEndpoint(port: number, timeoutMs: number): Promise<string | undefined> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => { controller.abort() }, Math.max(1, timeoutMs))
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+      headers: { host: `127.0.0.1:${port}` },
+      signal: controller.signal,
+    })
+    if (!response.ok) return undefined
+    const body = (await response.json()) as { webSocketDebuggerUrl?: unknown }
+    return typeof body.webSocketDebuggerUrl === 'string' && body.webSocketDebuggerUrl !== ''
+      ? body.webSocketDebuggerUrl
+      : undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Check process and endpoint because either alone can be wrong: a launcher pid
  * may exit while Chrome lives, and the port may close during shutdown.
@@ -232,7 +285,12 @@ export class ChromeProcess {
     })
     let child: ChildProcess
     try {
-      child = spawn(chromePath, args, { stdio: 'ignore', windowsHide: true })
+      const spawnProcess = options.spawnProcess ?? spawn
+      child = spawnProcess(chromePath, args, {
+        stdio: 'ignore',
+        windowsHide: true,
+        env: chromeLaunchEnv(options.env ?? process.env, options.platform ?? process.platform),
+      })
     } catch (error) {
       await removeTempProfile(userDataDir)
       throw new Error(`Could not start ${chromePath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
@@ -270,13 +328,32 @@ export class ChromeProcess {
    */
   onExit(listener: () => void): () => void {
     if (this.child.exitCode !== null || this.child.signalCode !== null) {
+      return this.reportChildExit(listener)
+    }
+    let cancel = (): void => undefined
+    const onExit = (): void => { cancel = this.reportChildExit(listener) }
+    this.child.once('exit', onExit)
+    return () => {
+      this.child.off('exit', onExit)
+      cancel()
+    }
+  }
+
+  /**
+   * Exit code 0 is also how a Windows compatibility-layer launcher hands off to
+   * the real browser. Consult the endpoint before treating the socket as dead.
+   */
+  private reportChildExit(listener: () => void): () => void {
+    if (this.child.exitCode !== 0 || this.child.signalCode !== null) {
       listener()
       return () => undefined
     }
-    this.child.once('exit', listener)
-    return () => {
-      this.child.off('exit', listener)
+    let active = true
+    const notifyIfGone = (alive: boolean): void => {
+      if (active && !alive) listener()
     }
+    void probeBrowserAlive(this.handle, this.probeOptions).then(notifyIfGone, () => { notifyIfGone(false) })
+    return () => { active = false }
   }
 
   get lastDispose(): ChromeDisposeResult | undefined {
@@ -287,7 +364,7 @@ export class ChromeProcess {
     if (this.disposeResult !== undefined) return this.disposeResult
     this.disposed = true
     this.disposeResult = await settleBrowserDispose({
-      terminate: () => terminate(this.child),
+      terminate: () => terminate(this.child, this.handle),
       probeAlive: async () => await probeBrowserAlive(this.handle, this.probeOptions),
       removeProfile: async () => { await removeTempProfile(this.handle.userDataDir) },
     })
@@ -295,20 +372,32 @@ export class ChromeProcess {
   }
 }
 
-async function waitForDevToolsEndpoint(options: {
+export interface DevToolsEndpointWaitOptions {
   port: number
-  child: ChildProcess
+  child: Pick<ChildProcess, 'exitCode' | 'signalCode'>
   timeoutMs: number
-}): Promise<string> {
+  retryDelayMs?: number
+}
+
+export async function waitForDevToolsEndpoint(options: DevToolsEndpointWaitOptions): Promise<string> {
   const deadline = Date.now() + options.timeoutMs
+  const retryDelayMs = options.retryDelayMs ?? 100
   let lastError = 'no response'
+  let launcherExited = false
   while (Date.now() < deadline) {
     const exitCode = options.child.exitCode
-    if (exitCode !== null) {
+    const signalCode = options.child.signalCode
+    if (signalCode !== null) {
+      throw new Error(
+        `Chrome exited before its DevTools endpoint came up (signal ${signalCode})${describeExitHint(options.port)}`,
+      )
+    }
+    if (exitCode !== null && exitCode !== 0) {
       throw new Error(
         `Chrome exited before its DevTools endpoint came up (exit code ${exitCode})${describeExitHint(options.port)}`,
       )
     }
+    launcherExited ||= exitCode === 0
     try {
       const response = await fetch(`http://127.0.0.1:${options.port}/json/version`, { headers: { host: `127.0.0.1:${options.port}` } })
       if (response.ok) {
@@ -323,10 +412,10 @@ async function waitForDevToolsEndpoint(options: {
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error)
     }
-    await new Promise<void>(resolve => { setTimeout(resolve, 100) })
+    await new Promise<void>(resolve => { setTimeout(resolve, retryDelayMs) })
   }
   throw new Error(
-    `Chrome did not open its DevTools endpoint on 127.0.0.1:${options.port} within ${options.timeoutMs} ms (${lastError})`,
+    `Chrome did not open its DevTools endpoint on 127.0.0.1:${options.port} within ${options.timeoutMs} ms (${lastError})${launcherExited ? '. The launcher exited with code 0.' : ''}`,
   )
 }
 
@@ -334,11 +423,45 @@ function describeExitHint(port: number): string {
   return `. The profile directory may be locked, or another process holds port ${port}.`
 }
 
+async function closeRelaunchedBrowser(webSocketDebuggerUrl: string, port: number): Promise<void> {
+  let client: CdpClient | undefined
+  try {
+    client = await CdpClient.connect(webSocketDebuggerUrl, {
+      handshakeTimeoutMs: CHROME_EXIT_TIMEOUT_MS,
+      commandTimeoutMs: CHROME_EXIT_TIMEOUT_MS,
+    })
+    await client.send('Browser.close')
+  } catch {
+    // The browser can close its socket before acknowledging the command.
+  } finally {
+    client?.close()
+  }
+  const deadline = Date.now() + CHROME_EXIT_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    const remaining = Math.max(1, deadline - Date.now())
+    if (!(await defaultDevToolsProbe(port, Math.min(CHROME_PROBE_TIMEOUT_MS, remaining)))) return
+    await new Promise<void>(resolve => { setTimeout(resolve, 50) })
+  }
+}
+
 /**
  * On Windows child.kill() stops only the launcher; taskkill /T /F must end the
  * Chrome process tree so subprocesses do not keep the temporary profile locked.
  */
-async function terminate(child: ChildProcess): Promise<void> {
+async function terminate(child: ChildProcess, handle?: ChromeHandle): Promise<void> {
+  if (child.exitCode === 0 && handle !== undefined) {
+    let endpoint = handle.webSocketDebuggerUrl
+    if (endpoint === '') {
+      const deadline = Date.now() + CHROME_EXIT_TIMEOUT_MS
+      while (endpoint === '' && Date.now() < deadline) {
+        const remaining = Math.max(1, deadline - Date.now())
+        endpoint = await discoverDevToolsEndpoint(handle.port, Math.min(CHROME_PROBE_TIMEOUT_MS, remaining)) ?? ''
+        if (endpoint === '') await new Promise<void>(resolve => { setTimeout(resolve, 100) })
+      }
+    }
+    if (endpoint !== '') await closeRelaunchedBrowser(endpoint, handle.port)
+    return
+  }
   if (child.exitCode !== null || child.signalCode !== null) return
   const exited = new Promise<void>((resolve) => {
     child.once('exit', () => resolve())

@@ -1,12 +1,18 @@
 import { mkdtemp, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { createServer as createHttpServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { WebSocketServer } from 'ws'
 import {
   CHROME_INSTALL_CANDIDATES,
   CHROME_PATH_ENV,
   ChromeProcess,
+  chromeLaunchEnv,
   chromeLaunchArgs,
   chromePathCandidates,
   pickFreePort,
@@ -14,6 +20,7 @@ import {
   removeTempProfile,
   resolveChromePath,
   settleBrowserDispose,
+  waitForDevToolsEndpoint,
 } from '../../src/core/chrome.ts'
 
 describe('chrome path candidates', () => {
@@ -78,6 +85,265 @@ describe('resolveChromePath', () => {
     // Then it rejects with a message naming CHROME_PATH and the probed Program Files paths
     await expect(ChromeProcess.launch({ discovery: { env: {}, isFile: () => false } }))
       .rejects.toThrow(/No Chrome binary found.*CHROME_PATH.*Program Files/)
+  })
+})
+
+describe('chromeLaunchEnv', () => {
+  it('operator launches on Windows with the App Health detector layer and the browser environment drops it without changing the parent', () => {
+    // Given a Windows host carrying the Program Compatibility Assistant layer
+    const source = { __COMPAT_LAYER: 'DetectorsAppHealth', PATH: 'C:\\Windows' }
+
+    // When the browser launch environment is built
+    const env = chromeLaunchEnv(source, 'win32')
+
+    // Then the automatic layer is absent, other variables survive, and the source is untouched
+    expect(env).toEqual({ PATH: 'C:\\Windows' })
+    expect(source).toEqual({ __COMPAT_LAYER: 'DetectorsAppHealth', PATH: 'C:\\Windows' })
+  })
+
+  it('operator carries user-chosen layers beside automatic detector layers and only the automatic ones are removed', () => {
+    // Given mixed-case keys and whitespace with user layers, an unrelated Detectors-containing layer, and duplicates
+
+    // When the browser launch environment is built
+    const env = chromeLaunchEnv(
+      { __compat_layer: 'RunAsInvoker  deteCtorsAppHealth\tDetectorsSomething MyDetectorsLayer RunAsInvoker', PATH: 'C:\\Windows' },
+      'win32',
+    )
+
+    // Then user tokens keep their order and duplicates, automatic tokens disappear, and the key remains for user layers
+    expect(env).toEqual({ __compat_layer: 'RunAsInvoker MyDetectorsLayer RunAsInvoker', PATH: 'C:\\Windows' })
+  })
+
+  it('operator carries only automatic detector layers under two spellings and the compatibility variable is removed', () => {
+    // Given the same Windows variable under two key spellings, each holding only automatic layers
+
+    // When the browser launch environment is built
+    const env = chromeLaunchEnv({ __COMPAT_LAYER: 'DetectorsAppHealth', __compat_layer: 'DetectorsOther' }, 'win32')
+
+    // Then neither spelling survives
+    expect(env).toEqual({})
+  })
+
+  it('operator runs a non-Windows host with a detector layer and the launch environment keeps it unchanged', () => {
+    // Given a layer name in a non-Windows process environment
+    const source = { __COMPAT_LAYER: 'RunAsInvoker DetectorsAppHealth', PATH: '/usr/bin' }
+
+    // When the browser launch environment is built
+    const env = chromeLaunchEnv(source, 'linux')
+
+    // Then every value is preserved in a fresh object
+    expect(env).toEqual(source)
+    expect(env).not.toBe(source)
+  })
+})
+
+describe('waitForDevToolsEndpoint', () => {
+  async function listenHttp(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<{ port: number; close: () => Promise<void> }> {
+    const server = createHttpServer(handler)
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => { resolve() })
+    })
+    const address = server.address()
+    if (address === null || typeof address === 'string') throw new Error('expected a TCP port')
+    return {
+      port: address.port,
+      close: async () => {
+        server.closeAllConnections()
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => {
+            if (error) reject(error)
+            else resolve()
+          })
+        })
+      },
+    }
+  }
+
+  it('operator relaunches Edge after the launcher exits 0 and launch waits for the later endpoint', async () => {
+    // Given a launcher that already exited 0 and an endpoint that answers only after two not-ready polls
+    let requests = 0
+    const endpoint = 'ws://127.0.0.1:4321/devtools/browser/relaunched'
+    const server = await listenHttp((_request, response) => {
+      requests++
+      if (requests <= 2) {
+        response.statusCode = 503
+        response.end('starting')
+        return
+      }
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ webSocketDebuggerUrl: endpoint }))
+    })
+    try {
+      // When startup waits on the endpoint
+      const found = await waitForDevToolsEndpoint({ port: server.port, child: { exitCode: 0, signalCode: null }, timeoutMs: 2_000, retryDelayMs: 5 })
+
+      // Then the endpoint from the real browser is returned after polling past the launcher exit
+      expect(found).toBe(endpoint)
+      expect(requests).toBe(3)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('operator waits through a zero-exit launcher whose endpoint never appears and launch fails at its deadline with that context', async () => {
+    // Given a launcher that exited 0 and a port that keeps reporting not ready
+    const server = await listenHttp((_request, response) => { response.statusCode = 503; response.end('starting') })
+    try {
+      // When startup waits only briefly
+      const waiting = waitForDevToolsEndpoint({ port: server.port, child: { exitCode: 0, signalCode: null }, timeoutMs: 60, retryDelayMs: 5 })
+
+      // Then it still times out and names the zero exit instead of reporting success
+      await expect(waiting).rejects.toThrow(/Chrome did not open its DevTools endpoint.*launcher exited with code 0/)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('operator fails the launcher before DevTools opens and startup rejects immediately with that exit code', async () => {
+    // Given a launcher that failed before opening DevTools
+    const child = { exitCode: 7, signalCode: null }
+
+    // When startup waits
+    const waiting = waitForDevToolsEndpoint({ port: 9, child, timeoutMs: 1_000 })
+
+    // Then the nonzero exit is fatal rather than polled until the deadline
+    await expect(waiting).rejects.toThrow(/Chrome exited before its DevTools endpoint came up \(exit code 7\)/)
+  })
+
+  it('operator kills the launcher by signal and startup rejects immediately with that signal', async () => {
+    // Given a launcher terminated by signal
+    const child = { exitCode: null, signalCode: 'SIGKILL' as const }
+
+    // When startup waits
+    const waiting = waitForDevToolsEndpoint({ port: 9, child, timeoutMs: 1_000 })
+
+    // Then the signal is fatal rather than polled until the deadline
+    await expect(waiting).rejects.toThrow(/Chrome exited before its DevTools endpoint came up \(signal SIGKILL\)/)
+  })
+})
+
+describe('ChromeProcess compatibility-layer relaunch', () => {
+  it('operator hands off from the Windows launcher with exit 0 and launch drops automatic layers, waits for the endpoint, and dispose closes the real browser', async () => {
+    // Given a DevTools server that answers Browser.close and only then stops advertising itself
+    const methods: string[] = []
+    let browserClosed = false
+    const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+    await new Promise<void>((resolve, reject) => {
+      sockets.once('listening', () => { resolve() })
+      sockets.once('error', reject)
+    })
+    const address = sockets.address()
+    if (address === null || typeof address === 'string') throw new Error('expected a WebSocket port')
+    const webSocketDebuggerUrl = `ws://127.0.0.1:${address.port}/devtools/browser/relaunched`
+    sockets.on('connection', (socket) => {
+      socket.on('message', (data) => {
+        const message = JSON.parse(data.toString()) as { id?: number; method?: string }
+        if (message.method === undefined) return
+        methods.push(message.method)
+        if (message.method === 'Browser.close') {
+          browserClosed = true
+          socket.send(JSON.stringify({ id: message.id, result: {} }))
+        }
+      })
+    })
+    vi.stubGlobal('fetch', async () => {
+      if (browserClosed) throw new Error('connection refused')
+      return new Response(JSON.stringify({ webSocketDebuggerUrl }), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    let spawnOptions: SpawnOptions | undefined
+    const child = Object.assign(new EventEmitter(), { pid: undefined, exitCode: 0, signalCode: null }) as unknown as ChildProcess
+    try {
+      // When the launcher hands off with exit 0 to a separate browser process
+      const chrome = await ChromeProcess.launch({
+        chromePath: 'C:\\fake\\msedge.exe',
+        platform: 'win32',
+        env: { __COMPAT_LAYER: 'RunAsInvoker DetectorsAppHealth', PATH: 'C:\\Windows' },
+        spawnProcess: (_command, _args, options) => {
+          spawnOptions = options
+          return child
+        },
+      })
+
+      // Then the launcher env kept the user's layer, the live endpoint counts as running, and disposal closes that browser and removes its profile
+      expect(spawnOptions?.env).toEqual({ __COMPAT_LAYER: 'RunAsInvoker', PATH: 'C:\\Windows' })
+      const exited = vi.fn()
+      const stopWatching = chrome.onExit(exited)
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+      expect(exited).not.toHaveBeenCalled()
+      const disposed = await chrome.dispose()
+      stopWatching()
+      expect(methods).toContain('Browser.close')
+      expect(disposed).toEqual({ stopped: true, profileRemoved: true })
+      await expect(stat(chrome.info.userDataDir)).rejects.toThrow()
+    } finally {
+      vi.unstubAllGlobals()
+      for (const client of sockets.clients) client.terminate()
+      await new Promise<void>((resolve, reject) => {
+        sockets.close((error) => {
+          if (error) reject(error)
+          else resolve()
+        })
+      })
+    }
+  })
+
+  it('operator times out startup before the handed-off browser advertises DevTools and cleanup closes the browser before removing its profile', async () => {
+    // Given a handoff whose endpoint is not advertised before startup expires but answers during cleanup
+    const methods: string[] = []
+    let browserClosed = false
+    const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+    await new Promise<void>((resolve, reject) => {
+      sockets.once('listening', () => { resolve() })
+      sockets.once('error', reject)
+    })
+    const address = sockets.address()
+    if (address === null || typeof address === 'string') throw new Error('expected a WebSocket port')
+    const webSocketDebuggerUrl = `ws://127.0.0.1:${address.port}/devtools/browser/late`
+    sockets.on('connection', (socket) => {
+      socket.on('message', (data) => {
+        const message = JSON.parse(data.toString()) as { id?: number; method?: string }
+        if (message.method === undefined) return
+        methods.push(message.method)
+        if (message.method === 'Browser.close') {
+          browserClosed = true
+          socket.send(JSON.stringify({ id: message.id, result: {} }))
+        }
+      })
+    })
+    vi.stubGlobal('fetch', async (_url: string, init?: { signal?: AbortSignal }) => {
+      if (init?.signal !== undefined) {
+        if (browserClosed) throw new Error('connection refused')
+        return new Response(JSON.stringify({ webSocketDebuggerUrl }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response('starting', { status: 503 })
+    })
+    const child = Object.assign(new EventEmitter(), { pid: undefined, exitCode: 0, signalCode: null }) as unknown as ChildProcess
+    const { readdir } = await import('node:fs/promises')
+    const existing = new Set((await readdir(tmpdir())).filter(name => name.startsWith('dsh-browser-view-')))
+    try {
+      // When startup times out and disposal runs
+      const launching = ChromeProcess.launch({
+        chromePath: 'C:\\fake\\msedge.exe',
+        startupTimeoutMs: 20,
+        spawnProcess: () => child,
+      })
+
+      // Then the launch still fails at its deadline, but cleanup closes the browser through the late endpoint and removes the profile
+      await expect(launching).rejects.toThrow(/Chrome did not open its DevTools endpoint.*launcher exited with code 0/)
+      expect(methods).toContain('Browser.close')
+      const remaining = (await readdir(tmpdir())).filter(name => name.startsWith('dsh-browser-view-') && !existing.has(name))
+      expect(remaining).toEqual([])
+    } finally {
+      vi.unstubAllGlobals()
+      for (const client of sockets.clients) client.terminate()
+      await new Promise<void>((resolve, reject) => {
+        sockets.close((error) => {
+          if (error) reject(error)
+          else resolve()
+        })
+      })
+    }
   })
 })
 

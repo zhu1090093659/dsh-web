@@ -693,6 +693,122 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(scrollport.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)).toBeNull()
   })
 
+  it('operator sending a prompt in an open remote session sees the sidebar row spin until the turn clears', async () => {
+    // Given a sidebar with one idle remote session and its remote session view open on the shared controller
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    document.body.appendChild(scrollport)
+    let unmountSidebar!: () => void
+    await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+    })
+    const row = (): Element | null => scrollport.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')
+    expect(row()?.querySelector('[data-state="ongoing"]')).toBeNull()
+
+    // When the operator sends a prompt before any device sync or watch delta arrives
+    await act(async () => { ctrl.sendPrompt('Run tests on mac') })
+
+    // Then the sidebar row immediately shows the native ongoing spinner for the streaming turn
+    expect(row()?.querySelectorAll('[data-state="ongoing"]')).toHaveLength(1)
+
+    // When the remote turn fails and clears the streaming turn
+    await act(async () => {
+      api.stream.emitFrame({ type: 'turn_started', requestId: 'req-1', runId: 'run-1', alias: 'macbook', cwd: '/Users/zcl/code/app', sessionId: 'sess-mac-1' })
+      api.stream.emitFrame({ type: 'error', requestId: 'req-1', error: 'remote turn failed' })
+    })
+
+    // Then the spinner stops and the sidebar summary reports idle
+    expect(row()?.querySelector('[data-state="ongoing"]')).toBeNull()
+    expect(ctrl.getSnapshot().devices[0]?.projects[0]?.sessions.find(session => session.id === 'sess-mac-1')?.running).toBe(false)
+
+    await act(async () => { unmountSidebar() })
+  })
+
+  it('operator streaming the first turn of a remote draft sees the new sidebar row spin while the device summary lags', async () => {
+    // Given a sidebar host and a remote draft turn with no session id yet
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    document.body.appendChild(scrollport)
+    let unmountSidebar!: () => void
+    await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.startNewRemoteSession({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+      api.stream.emitOpen()
+      ctrl.sendPrompt('make lesson three video')
+    })
+
+    // When the host assigns the new session id while the remote summary still reports the session idle
+    api.devices[0]!.projects[0]!.sessions = [{
+      id: 'sess-new-1',
+      workspaceId: 'ws-mac-1',
+      cwd: '/Users/zcl/code/app',
+      title: 'make lesson three video',
+      createdAt: 1797000000000,
+      updatedAt: 1797000000000,
+      pinned: false,
+      archived: false,
+      blank: false,
+      running: false,
+      turns: 0,
+      steps: 0,
+    }]
+    await act(async () => {
+      api.stream.emitFrame({ type: 'turn_started', requestId: 'req-1', runId: 'run-1', alias: 'macbook', cwd: '/Users/zcl/code/app' })
+      api.stream.emitFrame({
+        type: 'turn_event',
+        runId: 'run-1',
+        alias: 'macbook',
+        sessionId: 'sess-new-1',
+        event: { kind: 'session', sessionId: 'sess-new-1' },
+      })
+    })
+    const row = (): Element | null => scrollport.querySelector('[data-ssh-remote-session="macbook:sess-new-1"]')
+
+    // Then the new sidebar row appears with the native ongoing spinner despite the idle summary
+    await act(async () => { await vi.waitFor(() => { expect(row()?.textContent).toContain('make lesson three video') }) })
+    expect(row()?.querySelectorAll('[data-state="ongoing"]')).toHaveLength(1)
+
+    // When a device refresh returns the still-lagging idle summary
+    await act(async () => { await ctrl.syncDevices({ alias: 'macbook' }) })
+
+    // Then the streaming row keeps its spinner
+    expect(row()?.querySelectorAll('[data-state="ongoing"]')).toHaveLength(1)
+
+    // When the turn completes and the durable snapshot reports the session idle
+    api.earlierPage = {
+      ...api.earlierPage,
+      sessionId: 'sess-new-1',
+      title: 'make lesson three video',
+      items: [{ seq: 2, time: 1797000002000, kind: 'user', text: 'make lesson three video' }],
+      earliestSeq: 2,
+      latestSeq: 2,
+      totalItems: 1,
+      running: false,
+    }
+    await act(async () => {
+      api.stream.emitFrame({ type: 'turn_done', requestId: 'req-1', runId: 'run-1', alias: 'macbook', sessionId: 'sess-new-1', ok: true, durationMs: 40 })
+    })
+
+    // Then the spinner clears
+    await act(async () => { await vi.waitFor(() => { expect(row()?.querySelector('[data-state="ongoing"]')).toBeNull() }) })
+
+    await act(async () => { unmountSidebar() })
+  })
+
   it('operator submitting the hero composer with a remote workspace selected sends to that remote project instead of a local session', async () => {
     // Given a controller whose hero targets macbook and its mac-app project
     const api = new FakeRemoteProjectsApi()

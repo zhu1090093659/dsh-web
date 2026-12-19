@@ -393,6 +393,10 @@ export class RemoteProjectsController {
 
   private applyDevices(devices: RemoteDeviceSnapshot[], config?: RemoteProjectsConfig): void {
     this.devices = devices
+    const active = this.activeSession
+    if (active !== null && active.streamingTurn !== null) {
+      this.syncRunningToDevices(active.alias, active.sessionId, true)
+    }
     if (config !== undefined) this.config = config
     for (const dev of devices) {
       const projectKeys = dev.projects.map(proj => projectExpandKey(dev.alias, proj.id))
@@ -1405,6 +1409,7 @@ export class RemoteProjectsController {
         startedAt: nowMs,
       },
     }
+    this.syncRunningToDevices(active.alias, active.sessionId, true)
     this.commit()
 
     this.ensureStreamOpen()
@@ -1474,6 +1479,7 @@ export class RemoteProjectsController {
       streamingTurn: null,
       error: error.message,
     }
+    this.syncRunningToDevices(current.alias, current.sessionId, false)
     this.commit()
   }
 
@@ -1664,6 +1670,7 @@ export class RemoteProjectsController {
             watchState: 'error',
             error: reason ?? 'stream disconnected',
           }
+          this.syncRunningToDevices(active.alias, active.sessionId, false)
         } else if (active.sessionId !== null) {
           this.activeSession = {
             ...active,
@@ -1768,6 +1775,11 @@ export class RemoteProjectsController {
     this.maybeDispatchQueued()
   }
 
+  private syncRunningToDevices(alias: string, sessionId: string | null, running: boolean): void {
+    if (sessionId === null) return
+    this.syncSessionMetaInDevices(alias, sessionId, { running })
+  }
+
   private syncSessionMetaInDevices(
     alias: string,
     sessionId: string,
@@ -1824,6 +1836,7 @@ export class RemoteProjectsController {
           loading: false,
           error: error instanceof Error ? error.message : String(error),
         }
+        this.syncRunningToDevices(alias, sessionId, false)
         this.commit()
         this.maybeDispatchQueued()
       }
@@ -1957,8 +1970,10 @@ export class RemoteProjectsController {
           tools: nextTools,
         },
       }
+      const assignedSessionId = active.sessionId === null && resolvedSessionId !== null
+      if (assignedSessionId) this.syncRunningToDevices(active.alias, resolvedSessionId, true)
       this.commit()
-      if (active.sessionId === null && resolvedSessionId !== null) {
+      if (assignedSessionId) {
         void this.syncDevices({ alias: active.alias, force: true })
       }
       return
@@ -2009,6 +2024,7 @@ export class RemoteProjectsController {
           } : {}),
           error: frame.ok ? null : (frame.error ?? 'remote turn failed'),
         }
+        this.syncRunningToDevices(active.alias, nextSessionId, false)
         this.commit()
         if (nextSessionId !== null && this.panelActive && !this.pausedByVisibility) {
           this.ensureStreamAndSubscribe()
@@ -2045,6 +2061,7 @@ export class RemoteProjectsController {
         } : {}),
         error: frame.error,
       }
+      if (clearTurn) this.syncRunningToDevices(active.alias, active.sessionId, false)
       this.commit()
       if (clearTurn) this.maybeDispatchQueued()
     }

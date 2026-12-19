@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -157,7 +159,7 @@ describe('SessionMetaCache', () => {
 })
 
 describe('local sidebar session metadata', () => {
-  it('operator scanning the local sidebar sees the branch with the hostname hidden by default and can reveal it live', async () => {
+  it('operator scanning the local sidebar sees single-line inline metadata with the hostname hidden by default and revealed live', async () => {
     // Given an official sidebar session row and a local sessions list
     vi.useFakeTimers()
     const scrollport = document.createElement('div')
@@ -202,7 +204,9 @@ describe('local sidebar session metadata', () => {
     expect(row.getAttribute('data-dsh-ssh-session-meta-row')).toBe('1')
     const line = row.querySelector('[data-dsh-ssh-session-meta-line]')
     expect(line?.getAttribute('aria-hidden')).toBe('true')
+    expect(line?.parentElement).toBe(row)
     expect(line?.previousElementSibling).toBe(title)
+    expect(row.getAttribute('style')).toBeNull()
     expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
     expect(line?.querySelector('[data-ssh-session-device]')).toBeNull()
 
@@ -229,6 +233,27 @@ describe('local sidebar session metadata', () => {
     expect(preferenceListeners.size).toBe(0)
     expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
+  })
+
+  it('operator scanning the local and remote session lists sees metadata styles that never reserve a second line', () => {
+    // Given the sidebar stylesheet shared by local and remote rows
+    const dirname = (import.meta as ImportMeta & { dirname?: string }).dirname
+    if (!dirname) throw new Error('import.meta.dirname is unavailable; run the suite through vitest')
+    const source = readFileSync(join(dirname, '..', 'src', 'client', 'remote-projects', 'remote-projects.module.css'), 'utf8')
+    const metadataStart = source.indexOf('/* Sidebar session metadata')
+    const followingSection = source.indexOf('/* Native-parity remote chrome', metadataStart)
+    expect(metadataStart).toBeGreaterThan(-1)
+    expect(followingSection).toBeGreaterThan(metadataStart)
+    const metadataStyles = source.slice(metadataStart, followingSection)
+    const remoteRowStyles = source.match(/\.sessionRow\s*\{([^}]*)\}/)?.[1] ?? ''
+
+    // When the shell renders native, Claude Style, and compact local rows or SSH remote rows
+    // Then metadata shrinks inline beside the title without absolute placement or a taller fixed row
+    expect(metadataStyles).toMatch(/flex:\s*0 1 auto/)
+    expect(metadataStyles).not.toMatch(/position:\s*absolute|height:\s*50px|data-dsh-claude-style/)
+    expect(remoteRowStyles).toMatch(/align-items:\s*center/)
+    expect(remoteRowStyles).toMatch(/height:\s*28px/)
+    expect(remoteRowStyles).not.toMatch(/height:\s*50px/)
   })
 })
 
@@ -646,11 +671,14 @@ describe('unified remote workspaces list', () => {
     const host = tree.querySelector(`[${SIDEBAR_REMOTE_PROJECTS_HOST_ATTR}]`)
     const workspace = tree.querySelector('[data-ssh-remote-project="macbook:/Users/zcl/code/app"]')
     const sessionRow = tree.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')
+    const metaLine = sessionRow?.querySelector('[data-dsh-ssh-session-meta-line]')
     expect(tree.lastElementChild).toBe(host)
     expect(tree.textContent).not.toContain('远程项目')
     expect(tree.querySelector('[data-ssh-device-group]')).toBeNull()
     expect(workspace?.querySelector('[data-ssh-remote-workspace-header]')?.textContent).toContain('mac-app')
     expect(sessionRow?.textContent).toContain('Optimize build speed')
+    expect(metaLine?.parentElement).toBe(sessionRow)
+    expect(metaLine?.previousElementSibling?.textContent).toContain('Optimize build speed')
     expect(sessionRow?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
     expect(sessionRow?.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
 

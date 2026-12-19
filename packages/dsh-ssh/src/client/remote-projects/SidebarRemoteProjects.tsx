@@ -392,10 +392,8 @@ function RemoteSessionRow({
         )}
       </span>
       <span className={css.sessionTitle}>{displayTitle}</span>
+      <SessionMetaLine branch={entry?.branch ?? null} device={dev.alias} />
       <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
-      <span className={css.sessionMetaAnchor}>
-        <SessionMetaLine branch={entry?.branch ?? null} device={dev.alias} />
-      </span>
     </div>
   )
 }

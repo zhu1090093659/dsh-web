@@ -443,12 +443,12 @@
 .sessionRow {
   position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--dsh-sidebar-label-gap, 6px);
-  height: 50px;
+  height: 28px;
   width: 100%;
   box-sizing: border-box;
-  padding: 6px 8px 0;
+  padding: 0 8px;
   padding-inline-start: calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px));
   border-inline: var(--dsh-sidebar-paint-inset, 3px) solid transparent;
   border-radius: var(--dsw-radius-md, 8px);
@@ -467,7 +467,7 @@
 .sessionTitle {
   flex: 1;
   min-width: 0;
-  margin: 0 12px 0 0;
+  margin: 0 6px 0 0;
   overflow: hidden;
   font-size: 14px;
   line-height: 20px;
@@ -477,18 +477,9 @@
 
 .sessionTime {
   flex: none;
-  margin-top: 2px;
   font-size: 10px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary, #888);
-}
-
-.sessionMetaAnchor {
-  position: absolute;
-  left: calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px) + 16px + var(--dsh-sidebar-label-gap, 6px));
-  right: 8px;
-  bottom: 5px;
-  pointer-events: none;
 }
 
 .workspaceNotice {
@@ -1755,11 +1746,17 @@
   cursor: pointer;
 }
 
-/* Sidebar session metadata: branch + device second line for local rows and remote tree rows */
+.dirRow:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+}
+
+/* Sidebar session metadata stays on the title line for local and remote rows. */
 .sessionMetaLine {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 0 1 auto;
+  max-width: 40%;
   min-width: 0;
   overflow: hidden;
   font-size: 11px;
@@ -1773,6 +1770,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -1788,35 +1786,10 @@
 
 .sessionMetaLocal {
   pointer-events: none;
-}
-
-body:not([data-dsh-claude-style]) .sessionMetaLocal {
-  position: absolute;
-  left: var(--dsh-ssh-session-meta-left, 30px);
-  right: 8px;
-  bottom: 5px;
-}
-
-body[data-dsh-claude-style] .sessionMetaLocal {
-  flex: 0 1 auto;
   max-width: 38%;
-  min-width: 0;
   margin-inline: 2px 4px;
 }
-
-body:not([data-dsh-claude-style]) [data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] {
-  position: relative;
-  height: 50px;
-  min-height: 50px;
-  align-items: flex-start;
-  padding-top: 6px;
-}
-
-body:not([data-dsh-claude-style]) [data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] > [class*="_rowResting"] {
-  margin-top: 2px;
-}
-
-body:not([data-dsh-claude-style]) [data-row-key^="session:"][data-dsh-ssh-session-meta-row="1"] > [class*="_rowActions"], .userRow > .msgFooter {
+.userRow > .msgFooter {
   margin-top: -2px;
 }
 

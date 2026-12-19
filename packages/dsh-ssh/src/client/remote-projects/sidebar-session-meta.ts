@@ -1,7 +1,7 @@
 /**
- * Augments the official sidebar session rows with a second line showing the
- * git branch and device name, matching the reference session list design.
- * Rows stay owned by the shell; this module only appends one aria-hidden line.
+ * Augments the official sidebar session rows with inline git branch and
+ * optional device labels. Rows stay owned by the shell; this module only
+ * appends one shrinkable aria-hidden item after the title.
  */
 
 import type { SessionMetaCache } from './session-meta.ts'
@@ -36,7 +36,6 @@ interface SessionsFace {
 const ROW_SELECTOR = '[data-row-key^="session:"]'
 const ROW_META_ATTR = 'data-dsh-ssh-session-meta-row'
 const LINE_ATTR = 'data-dsh-ssh-session-meta-line'
-const META_LEFT_VAR = '--dsh-ssh-session-meta-left'
 
 function resolveSessions(ctx: unknown): SessionsFace | undefined {
   const face = ctx as { get?: (name: string) => unknown; sessions?: unknown } | undefined
@@ -94,7 +93,6 @@ function metaItem(symbolId: string, marker: string, text: string): HTMLSpanEleme
 
 function clearRow(row: HTMLElement): void {
   row.removeAttribute(ROW_META_ATTR)
-  row.style.removeProperty(META_LEFT_VAR)
   row.querySelector(`:scope > [${LINE_ATTR}]`)?.remove()
 }
 
@@ -105,10 +103,6 @@ function updateRow(row: HTMLElement, branch: string | null, device: string | und
   }
   row.setAttribute(ROW_META_ATTR, '1')
   const title = titleElement(row)
-  if (title !== null) {
-    const left = Math.round(title.getBoundingClientRect().left - row.getBoundingClientRect().left)
-    row.style.setProperty(META_LEFT_VAR, `${left}px`)
-  }
   let line = row.querySelector<HTMLElement>(`:scope > [${LINE_ATTR}]`)
   if (line === null) {
     line = document.createElement('span')
@@ -216,7 +210,6 @@ export function mountLocalSessionMeta(
     for (const line of Array.from(document.querySelectorAll(`[${LINE_ATTR}]`))) line.remove()
     for (const row of Array.from(document.querySelectorAll(`[${ROW_META_ATTR}]`))) {
       row.removeAttribute(ROW_META_ATTR)
-      ;(row as HTMLElement).style.removeProperty(META_LEFT_VAR)
     }
   }
 }

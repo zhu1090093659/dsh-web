@@ -190,3 +190,24 @@
   - 交互回归：设备下拉本机 <-> mac 切换后正确关闭并更新；权限选择“只读”再恢复“完全权限”后弹层关闭且 textarea 获焦（输入 x 验证）；模型弹层 Esc 与点选当前模型均关闭且 textarea 获焦（输入 y/z 验证）；草稿已清空，权限与设备恢复原状态。
 
 截至本提交，两个包的 git 跟踪行数为 71,587（dsh-ssh 51,497 + task-board 20,090），相对授权前（72,073）净减 486 行；相对基线 66,883 仍净增 4,704 行（来自 2.3/2.4 测试与常驻 worker）。连同此前 656 行安全删减，累计删减 1,142 行；50% 目标仍不可达。
+
+## 2026-12-19 第三轮安全删减执行结果（提交见本轮 git log）
+
+在保持「不改行为、不删测试断言、不降安全边界、不改公开契约」的前提下，本轮执行 8 项安全删减/等价去重（共 11 个文件，净减 29 行）：
+
+- `TerminalTab.tsx` / `TransferTab.tsx` 重复的 host 加载 effect 抽到 `panel/helpers.ts` 的 `usePanelHosts`：-11 行
+- `HostFormDialog.tsx` / `KeysTab.tsx` 重复的 modal footer 抽成 `ModalFormFooter`：-3 行
+- `connection-pool.ts` 两处重复的取消结果对象抽成 `cancelledResult()`：-11 行
+- `sidebar-mount.tsx` 两处相同 detach/restore 分支合并：-9 行
+- `SidebarRemoteProjects.tsx` 内部提取 `sessionDisplayTitle` 与 `openSession`：-8 行
+- `routes.ts` 提取 `queryAliasCwd` 与 `errorMessageOf`：-3 行（含 18 处错误消息表达式收敛）
+- `locales.ts` 删除未引用键 `projects.device.remoteCount`（zh/en）+ `dsh-i18n` ru 镜像：-3 行
+- 跳过项（证据见本轮子任务报告）：`stream-exec.ts` 已无 zstd/gzip 重复（实为无此代码）；`connection-pool.ts` hop teardown 两处语义不同合并会改异常传播；`RemoteRightSidebar`/`SidebarRemoteProjects` 无共同摘要 helper；`panel/controller.ts` tab patch 提取净收益 ≤ 0；`api.ts` 析帧语义刻意不同，合并会触碰 #1950 关闭语义；未使用 CSS 类与未引用声明已为 0。
+
+### 50% 目标算术（2026-12-19 复核）
+
+- 50% 目标为不超过 33,442 行（基线 66,883 行的一半）。
+- 当前两包 `git ls-files` 已跟踪行数 73,327（dsh-ssh 53,241 + dsh-task-board-ssh 20,086）；加上本轮新增未跟踪测试文件（1,640 行）合计 74,967 行。
+- 当前 src 合计 42,890 行（dsh-ssh 33,154 + dsh-task-board-ssh 9,736），已高于 33,442 的 50% 门槛 9,448 行。
+- 即使把所有测试、文档与配置全部删光（两者都不允许），仅 src 仍超出门槛 9,448 行；按审计现实上限（约 1,476 行）也最多只会到 71,851 行，远高于 33,442 行。
+- 累计安全删减：上一轮 656 + CSS 465 + UI 去重 21 = 1,142 行，本轮再减 29 行，合计 1,171 行（约基线的 1.75%）。**50% 目标在不删功能/不降测试与安全边界的前提下不可达**。

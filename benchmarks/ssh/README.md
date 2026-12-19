@@ -1,7 +1,7 @@
 # SSH plugin benchmarks
 
 Reproducible local benchmark suite for the SSH-related plugins in this repository:
-`packages/dsh-ssh` and `packages/dsh-task-board-ssh`.
+`packages/dsh-ssh`, `packages/dsh-task-board-ssh`, and the `packages/dsh-agents` SSH harness runner.
 
 ## Run
 
@@ -41,6 +41,10 @@ node benchmarks/ssh/run.mjs --out=benchmarks/ssh/baseline.json
 | `taskboard.ledger.trim` | `trimSshLedgerPayload` on a maxed 50-record history near the 60 KB budget |
 | `taskboard.launcher.build` | 2,000 `buildLauncherCommand` constructions |
 | `taskboard.target.parse` | 2,000 valid and 2,000 invalid `parseSshTarget` calls |
+| `agents.shell.quote-join` | `harnessShellQuote` / `harnessShellJoin` over 50,000 mixed metacharacter word lists |
+| `agents.text.bound` | `boundHarnessText` across six byte caps plus `firstNonEmptyLine` over multi-byte text (20,000 rounds) |
+| `agents.ssh.probe` | `SshHarnessRunner.probe` over a fake ssh face: version, long stderr failure and timeout (12,000 probes) |
+| `agents.ssh.start-status` | `SshHarnessRunner.start` over a fake ssh face: command build, upload, status poll and multi-chunk base64 log fetch (20 runs) |
 
 ## Baseline
 
@@ -88,8 +92,37 @@ Post-change measurements live in [after.json](after.json) (commit `6609cbc32`). 
 
 Resident worker result: the baseline one-shot index probe (`probe.index`, 95.62 ms median on this fixture) versus the resident worker's steady-state probe (`probe.worker.steady`, 0.06 ms median) is about 1,600x for the same probe operation on the same fixture. A manual run against the real `~/.dsh` (48 zstd sessions, 38 MB) measured a 107 ms cold start followed by 0.10-0.22 ms steady-state probes, versus about 230 ms for the earlier one-shot probe. The 100x target is met by the steady-state remote project probe path; cold start still pays process launch and upload round trips.
 
+## Cold-start probe cache (2026-12-19)
+
+New scenarios exercise the cold path (no live worker) covered by the persisted remote snapshot and its POSIX shell stamp check (`buildIndexCacheCheckCommand` / `decodeIndexCacheCheck`):
+
+| Scenario | What it measures |
+| --- | --- |
+| `probe.cache.cold` | cold-start fast path: one `/bin/sh` stamp check (`find -newer` plus a shell `read` of the snapshot) and host decode on the same 6-session fixture |
+| `probe.cache.stale` | the same stamp check when one session file is newer than the snapshot (falls back to a full probe) |
+| `probe.worker.cold` | resident worker cold start: spawn the worker child, wait for ready, run the first probe |
+
+Same-machine measurements are recorded in `after.json`; the ratio column compares the same-machine median against the recorded baseline above:
+
+| Scenario | Baseline | After | Ratio |
+| --- | ---: | ---: | ---: |
+| `probe.worker.steady` | 95.62 ms (one-shot probe) | 0.03 ms | ~3187x |
+| `probe.cache.cold` | 95.62 ms | 8.01 ms | ~11.9x |
+| `probe.worker.cold` | 95.62 ms | 59.06 ms | ~1.6x |
+| `probe.index` (full node probe, no snapshot) | 95.62 ms | 60.66 ms | ~1.6x |
+| `probe.cache.stale` | 95.62 ms (check only before fallback) | 7.09 ms | check-only |
+
+### Physical floor for a 100x cold start
+
+The baseline median is 95.62 ms, so a 100x cold start must finish in at most 0.96 ms. Measured floors on the reference machine (Node v26.13.1, linux-x64, i5-13500HX):
+
+- spawning an empty `node -e ''`: 46.36 ms median (min 42.61 ms);
+- spawning an empty `/bin/sh -c :`: 1.16 ms median (min 0.83 ms);
+- a single `stat` invocation: 3.84 ms median.
+
+Any cold path that starts a fresh process on the remote host pays at least the empty-shell floor (1.16 ms) before touching a file, and a Node probe pays about 46 ms. The 0.96 ms budget is therefore below the process-launch floor (1.2x below the empty shell and 48x below Node) before any SSH round trip or file I/O. A literal 100x cold start is not reachable while a remote process must be spawned; the achievable cold-start improvement is the persisted snapshot fast path above (about 10-18x depending on machine load), while the resident worker steady state carries the 100x target. Wall-clock medians move with machine load; the ratio contract compares same-machine medians. The 2026-12-19 `after.json` run recorded `agents.shell.quote-join` 27.65 ms, `agents.text.bound` 55.74 ms, `agents.ssh.probe` 11.27 ms and `agents.ssh.start-status` 104.28 ms as the first baseline for the dsh-agents SSH runner scenarios.
 ## Related goals
 
-- Performance target: at least one real end-to-end path reaches 100x versus this baseline; every other scenario reports its measured ratio.
+- Performance target: at least one real end-to-end path reaches 100x versus this baseline; every other scenario reports its measured ratio; the cold-start path targets the achievable maximum (persisted snapshot fast path) with the process-launch floor documented above.
 - Size target: reduce git-tracked lines in the two packages toward half the baseline without breaking behavior; unnecessary tests and styles are in scope.
 - Regression discipline: every fixed bug should leave a property or model-checking test, and implicit invariants are either proven exhaustively or a counterexample is recorded.

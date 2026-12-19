@@ -128,6 +128,13 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   `ARG_MAX` 限制）；两条路径都先校 `realpath` 位于远端 `$DSH_HOME/sessions` 内并做 `fileVersion`/`afterSeq`
   增量对比、远端投影 + gzip 压缩（缺失 zstd 时回退压缩流由本地 Host 解压并入有界 LRU 缓存）。
   `invalidateAlias` / `dropAlias` / `dispose` 必须释放对应 worker 通道。
+- 冷启动探测缓存：完整索引探测（worker 或一次性脚本）在远端 `$DSH_HOME/dsh-ssh-index-cache-v1.json`
+  写入 0600、原子 rename 的快照（上限 1 MiB，只含探测结果元数据、不含凭据）；无存活 worker 且非强制刷新、
+  非 Windows 远端时，manager 先经 POSIX shell 戳检查（`find -newer` 覆盖 sessions / storages / profiles /
+  settings.yaml / host-turn 套接字 / 解析出的 dsh 二进制）命中快照，避免冷启动 spawn node；`find` 失败、
+  快照缺失或解码不通过一律按 stale/miss 回退到完整探测，`miss` 时丢弃 previousFingerprint 强制重写缓存。
+  `decodeIndexCacheCheck` 只接受 version、inputKey、ok、dshPath 全部匹配的 fresh 信封。DSH 安装目录自带的
+  preset 文件不在戳覆盖范围（由下一次完整探测更新）。
 - HTTP 路由（`/api/dsh-ssh/projects*`）与 WebSocket 升级（`/api/dsh-ssh/projects/stream`）与终端路由共用
   同一 `allowed(req)` 准入与严格 loopback/同源围栏；路由停用时只停流（`stopAllStreams`），插件销毁时再
   `dispose`；删除主机时同步 `remoteProjects.dropAlias` 清理配置、缓存、watcher 与运行中的远端 turn。

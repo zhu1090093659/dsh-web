@@ -10,7 +10,7 @@ Status: implemented
 
 `RemoteProbeWorker` 经 `SshEngine.openExecChannel`（由 `src/engine/stream-exec.ts` 的 `openExecChannelCommand` 实现）为每台 SSH 主机保留一个常驻 `node` 进程；通道在生命周期内持有一个连接池在途槽位，防止空闲回收关闭其传输。worker 启动时用 `mktemp` 创建私有临时文件，经 `cat >` 上传 `buildRemoteWorkerScript()` 并以 `node <文件>` 启动；远端脚本退出时自删。请求与响应是按请求 id 关联的换行分隔 JSON 封包，`decodeWorkerEnvelope` 解析 raw 或 gzip 载荷。
 
-远端 worker 缓存会话头读取（只流式解压 zstd 首行）、projcache JSON 解析与同版本会话投影。探测时会为远端 `sessions`、`storages`、`profiles` 根目录及 DSH home 根目录安装递归 `fs.watch` 监听；当上次指纹与请求一致、自上次扫描以来无变更事件且在 30 秒 TTL 内时立即短路返回。`RemoteProjectsManager` 在 `syncDevice` 与 `readSession` 中优先使用 worker，遇到 worker 启动、传输或请求失败则回退到现有一次性 `execStream` 脚本，并在 `invalidateAlias`、`dropAlias` 与 `dispose` 中释放按别名持有的 worker。
+远端 worker 缓存会话头读取（只流式解压 zstd 首行）、projcache JSON 解析与同版本会话投影。探测时会为远端 `sessions`、`storages`、`profiles` 根目录及 DSH home 根目录安装递归 `fs.watch` 监听；当上次指纹与请求一致、自上次扫描以来无变更事件且在 30 秒 TTL 内时立即短路返回。`RemoteProjectsManager` 在 `syncDevice` 与 `readSession` 中优先使用 worker，遇到 worker 启动、传输或请求失败则回退到现有一次性 `execStream` 脚本，并在 `invalidateAlias`、`dropAlias` 与 `dispose` 中释放按别名持有的 worker。 没有存活 worker 的冷启动由远端持久化快照兜底：每次完整索引探测（一次性或 worker）原子写入 `$DSH_HOME/dsh-ssh-index-cache-v1.json`（0600、上限 1 MiB），内含探测结果、缓存输入键与五个被观察根的存性掩码（sessions、storages、profiles、settings.yaml、dsh-ssh-host-turn.sock）。没有存活 worker 时，`syncDevice` 先跑一条 POSIX shell 戳检查（对存在的根与解析出的 `dsh` 二进制做 `find -newer`，并比对同一掩码），在无更新、掩码一致且输入键、版本、`ok`、`dshPath` 全部匹配时直接返回快照；`miss` 会丢弃 previousFingerprint，让下一次完整扫描重写缓存，而 `stale`、信封不可读与 shell 失败回退到 worker 或一次性路径。强制刷新与 Windows 远端跳过 shell 检查。位于 DSH 安装目录（`$DSH_HOME` 之外）的内置 preset 文件不在戳覆盖范围，由下一次完整探测刷新；宿主回合套接字因宿主崩溃留下死套接字时，首次回合尝试会把桥标记为不可用并回退到启动器，从而自愈。
 
 ## Alternatives considered
 

@@ -8,14 +8,14 @@
 git log --since='2025-08-01' --format='%h %ad %s' --date=short -- packages/dsh-ssh packages/dsh-task-board-ssh | grep -iE '^[0-9a-f]+ [0-9-]+ fix' | wc -l
 ```
 
-实际计数：109 条（与矩阵行数一致；任务说明中的约 111 条为预估，按 git log 实际为 109 条）。
+实际计数：118 条（与矩阵行数一致；较上一版 109 条新增 9 条，含 2026-12-18 至 2026-12-19 的 8 条及此前遗漏的 2a50c96c7）。
 
 覆盖状态计数：
 
-- total: 109
-- new-pbt: 16
+- total: 118
+- new-pbt: 21
 - existing-test: 69
-- ui-needs-browser: 22
+- ui-needs-browser: 26
 - by-lead: 2
 
 状态定义：`new-pbt` 由本任务新增的确定性属性测试覆盖；`existing-test` 由仓库现有行为测试或门禁脚本覆盖；`ui-needs-browser` 为 CSS/DOM 布局与交互，需真实浏览器视口验证；`by-lead` 为 Lead 正在改的 `session-parser.ts` / `remote-scripts.ts` / `manager.ts` 内部实现，由 Lead 覆盖。
@@ -24,6 +24,15 @@ git log --since='2025-08-01' --format='%h %ad %s' --date=short -- packages/dsh-s
 
 | commit | 日期 | 主题 | bug 类 | 覆盖状态 | 测试文件与用例名 / 理由 |
 | --- | --- | --- | --- | --- | --- |
+| 0ad28c35b | 2026-12-19 | fix(dsh-ssh): settle orphaned remote turns when the host bridge is unavailable | 宿主桥不可用时孤儿远程回合仍显示运行中 | new-pbt | tests/bugfix-pbt-recent-fixes.spec.ts「operator resolving orphaned turn liveness across host bridge states gets exact running flags on summaries and pages」「operator running a local fallback turn on a bridge-dead device keeps running until cancel then settles idle」「operator watching an unchanged open log turn receives an empty running=false delta when the host bridge dies」；既有 tests/remote-projects-manager.spec.ts「operator watching a remote turn whose host bridge died sees the session settle to idle without a log change」；tests/remote-projects-ui.spec.tsx「operator watching a running remote turn sees the sidebar spinner and stop control clear when the host turn settles idle」 |
+| 6a03ea9ce | 2026-12-19 | fix(dsh-ssh): keep sidebar remote row spinner in sync with live turns | 实时回合期间侧栏远程行转圈不同步 | new-pbt | tests/bugfix-pbt-recent-fixes.spec.ts「operator keeping sidebar spinner in sync with live turns sees running mirror across start, lagging sync, failure and completion」（经 RemoteProjectsController 公开快照观测）；既有 tests/remote-projects-ui.spec.tsx「operator sending a prompt in an open remote session sees the sidebar row spin until the turn clears」「operator streaming the first turn of a remote draft sees the new sidebar row spin while the device summary lags」 |
+| 89f98c7e1 | 2026-12-19 | fix(dsh-ssh): emit turn stream heartbeats to avoid remote idle timeouts | 远程回合静默期缺少心跳导致空闲超时 | new-pbt | tests/bugfix-pbt-recent-fixes.spec.ts「operator streaming silent host bridge turns receives heartbeats only while unfinished and never after done」「operator parsing launcher heartbeat lines ignores them without disturbing session or final events」（seed 0x5b601, 200 runs）；既有 tests/host-turn-server.spec.ts「operator streaming a prompt that stays silent through a long tool wait receives heartbeat frames until the turn ends」；tests/remote-turn-launcher.spec.ts「operator waiting through a long silent tool step receives heartbeat lines so the stream idle timer keeps resetting」 |
+| da0967fc8 | 2026-12-19 | fix(dsh-ssh): run non-bridge turns on sdk-preset and keep composer errors visible | 非桥接回退未用 sdk-preset 且发送错误被快照清除 | new-pbt | tests/bugfix-pbt-recent-fixes.spec.ts「operator building sdk-preset turn commands and stdin gets sdk-preset launcher and lossless config and images」（seed 0x5b602, 250 runs）、「operator evaluating sdk-preset version ranges matches comparator semantics on supported comparators」（seed 0x5b603, 300 runs）、「operator experiencing send failures keeps composer errors across background snapshots until dismissed or retried」；既有 tests/remote-turn-launcher.spec.ts（sdk-preset JSON-RPC 与版本范围用例）、tests/remote-projects-ui.spec.tsx「operator seeing a send failure keeps the composer error visible across background snapshots until dismissed」；错误条 CSS 视觉属 ui-needs-browser 范畴 |
+| a7ac777ba | 2026-12-19 | fix(dsh-ssh): refine sidebar device selector and dropdown UX | 侧栏设备选择器与下拉菜单对齐/交互缺陷 | ui-needs-browser | 菜单材质、键盘遍历、行填充选中态与 CSS 变量布局需真实浏览器视口验证；纯几何函数 computeSidebarMenuFrame 已由 tests/bugfix-pbt-recent-fixes.spec.ts「operator computing sidebar menu frames gets bounded integer geometry across arbitrary viewports and sidebars」（seed 0x5b604, 400 runs）覆盖；替代验证为 tests/remote-projects-ui.spec.tsx「operator computing sidebar menu frame keeps the dropdown aligned to the row and bounded by sidebar and viewport」「operator using the sidebar device menu sees pinned footer actions, distinct status labels, and keyboard focus handling」 |
+| 3dc7db3a1 | 2026-12-19 | fix(dsh-ssh): keep sidebar session metadata on one line | 会话元数据在原生主题下折成第二行 | ui-needs-browser | 单行 28px 行高、38%/40% 最大宽度与省略号属 CSS 布局，jsdom 不计算布局；替代验证为 tests/session-meta-ui.spec.tsx「operator scanning the local sidebar sees single-line inline metadata with the hostname hidden by default and revealed live」「operator scanning the local and remote session lists sees metadata styles that never reserve a second line」 |
+| 4bbe84fd2 | 2026-12-18 | fix(dsh-ssh): use native StateDot spinner on sidebar remote session rows | 远程会话行自绘黄点且归档行也显示转圈 | ui-needs-browser | StateDot 视觉样式与 visually-hidden 布局需浏览器验证；DOM 结构与条件渲染已由 tests/session-meta-ui.spec.tsx「operator sees native ongoing spinner on running remote rows and blank slot on idle or archived rows」覆盖 |
+| 13fa8ed2c | 2026-12-18 | fix(ssh): close invariant counterexamples in store, stream, jump and task-board parsers | store 内部形状、stderr 截断标记、jump 空白、启动器整数与别名文法反例 | new-pbt | tests/bugfix-pbt-recent-fixes.spec.ts「operator parsing jump specs, launcher status and host aliases rejects whitespace, non-integers and option-like aliases」（seed 0x5b605/0x5b606）、「operator streaming stderr over the byte cap gets truncated=true and bounded stderr bytes」（40 组固定种子序列）、「operator reading a store with malformed inner fields gets empty lists and an intact corrupt backup」；既有 tests/store-corrupt-shape.spec.ts、tests/invariants-parsers.spec.ts、tests/invariants-stream.spec.ts、packages/dsh-task-board-ssh/tests/invariants-core.spec.ts |
+| 2a50c96c7 | 2026-12-18 | fix(dsh-ssh): keep sidebar controls inline and compact metadata | 侧栏设备控件换行与本机设备名默认显示/元数据位置 | ui-needs-browser | 侧栏 flex 行内联与紧凑元数据布局需浏览器视口验证；showLocalDeviceName 默认值与 volatile 行为由 tests/announce-default.spec.ts、tests/settings-surfaces.spec.ts「operator editing terminalFontFamily, connectTimeoutMs, or showLocalDeviceName never tears down routes, upgrade, or tools」覆盖，DOM 位置与开关由 tests/session-meta-ui.spec.tsx「operator scanning the local sidebar sees single-line inline metadata with the hostname hidden by default and revealed live」覆盖 |
 | 7e5762609 | 2026-12-18 | fix(dsh-ssh): support remote agent presets on headless fallback | 远程 agent preset 在 headless 回退中丢失 | by-lead | 修复主体在 Lead 正在改的 manager.ts / remote-scripts.ts / session-parser.ts 与 preset-overlay.ts，依赖内部协议，由 Lead 覆盖；同提交 HeroRemoteControls 属 UI，替代验证为 tests/remote-projects-ui.spec.tsx 既有挂载用例 |
 | e92e4cda4 | 2026-12-18 | fix(dsh-ssh): make remote hero controls follow the remote device | Hero 远程控件不随选中设备切换 | ui-needs-browser | 控件随设备切换的渲染与弹层布局需浏览器交互；宿主 host-turn/manager/remote-scripts 改动位于 Lead 文件由 Lead 覆盖；替代验证为 tests/remote-projects-ui.spec.tsx「operator selecting a remote device from the New Session hero dropdown...」 |
 | 56c3e7ada | 2026-12-18 | fix(dsh-ssh): resolve macOS pnpm and fnm node bins on remote probes | macOS 远端探测找不到 pnpm/fnm node | existing-test | tests/remote-session-parser.spec.ts「operator with system node still discovers dsh installed under nvm, fnm, pnpm, bun, yarn, or asdf paths」 |
@@ -170,6 +179,22 @@ git log --since='2025-08-01' --format='%h %ad %s' --date=short -- packages/dsh-s
 - T1 user on an automated browser is not counted because no visitor id or daily marker is minted（0x5b501, 60）
 - T2 user on a normal browser still mints a visitor id and keeps the daily marker until the send is accepted（确定性）
 
+`packages/dsh-ssh/tests/bugfix-pbt-recent-fixes.spec.ts`（13 用例）：
+
+- R1 operator resolving orphaned turn liveness across host bridge states gets exact running flags on summaries and pages（确定性集成状态机）
+- R2 operator running a local fallback turn on a bridge-dead device keeps running until cancel then settles idle（确定性集成状态机）
+- R3 operator watching an unchanged open log turn receives an empty running=false delta when the host bridge dies（确定性 watch 轮询）
+- R4 operator streaming silent host bridge turns receives heartbeats only while unfinished and never after done（真实 Unix socket + 事件释放，无 sleep）
+- R5 operator parsing launcher heartbeat lines ignores them without disturbing session or final events（seed 0x5b601, 200 runs）
+- R6 operator building sdk-preset turn commands and stdin gets sdk-preset launcher and lossless config and images（seed 0x5b602, 250 runs）
+- R7 operator evaluating sdk-preset version ranges matches comparator semantics on supported comparators（seed 0x5b603, 300 runs）
+- R8 operator experiencing send failures keeps composer errors across background snapshots until dismissed or retried（controller 公开快照状态机）
+- R9 operator keeping sidebar spinner in sync with live turns sees running mirror across start, lagging sync, failure and completion（controller 公开快照状态机）
+- R10 operator computing sidebar menu frames gets bounded integer geometry across arbitrary viewports and sidebars（seed 0x5b604, 400 runs）
+- R11 operator parsing jump specs, launcher status and host aliases rejects whitespace, non-integers and option-like aliases（seed 0x5b605, 400 runs；seed 0x5b606, 300 runs）
+- R12 operator streaming stderr over the byte cap gets truncated=true and bounded stderr bytes（40 组固定种子序列 0x5b607 起）
+- R13 operator reading a store with malformed inner fields gets empty lists and an intact corrupt backup（确定性枚举）
+
 `packages/dsh-task-board-ssh/tests/bugfix-pbt-ledger-and-payload.spec.ts`（6 用例）：
 
 - D1 operator storing arbitrary history and Unicode text gets a strictly under-ceiling payload with intact characters（0x5c101, 200）
@@ -219,7 +244,7 @@ git log --since='2025-08-01' --format='%h %ad %s' --date=short -- packages/dsh-s
 - H5 operator editing one agent row preserves other rows, resume templates and ordering then clears cleanly（0x5c505, 350）
 - H6 operator reading arbitrary settings values sees malformed rows dropped and never an exception（0x5c506, 350）
 
-合计：10 个新测试文件，61 个新用例；全部使用固定 seed（或确定输入），无 `vi.mock` / `vi.spyOn` / `sinon` / 任意 sleep。
+合计：11 个新测试文件，66 个新用例（其中 `packages/dsh-ssh/tests/` 下 6 个文件 32 个用例）；全部使用固定 seed（或确定输入），无 `vi.mock` / `vi.spyOn` / `sinon` / 任意 sleep。
 
 ## 可属性化 bug 类到新增属性测试的映射
 
@@ -234,6 +259,12 @@ git log --since='2025-08-01' --format='%h %ad %s' --date=short -- packages/dsh-s
 | 平铺侧栏排序：空会话、置顶未归档、更新时间与 id 决胜、全序与置换不变 | C1、C2 |
 | 同包重复挂载：持有者释放后的重放、死等待者不重放、mount 异常释放名字 | M1、M2、M3 |
 | 自动化浏览器心跳守卫：webdriver 下不落 visitor/day；正常浏览器仍建 visitor 且失败不标记当日 | T1、T2 |
+| 孤儿远程回合结算：宿主桥不可用、本地回退在途与取消、unchanged watch delta | R1、R2、R3 |
+| 回合流心跳：宿主桥心跳仅在未完成时发送、结束即停、错误帧无心跳；心跳行解析忽略 | R4、R5 |
+| sdk-preset 回退与错误保留：命令/stdin 构造、图片 base64 往返、版本比较器、错误跨快照保留与清除 | R6、R7、R8 |
+| 侧栏转圈与实时回合同步：开始/滞后同步/失败/完成/断流镜像 running | R9 |
+| 侧栏菜单几何边界：整数坐标、正宽度、视口右界不越界 | R10 |
+| store/stream/jump/启动器/别名不变量：内部形状隔离、stderr 截断标记、jump 空白、安全整数、别名首字符 | R11、R12、R13 |
 | 账本载荷：严格低于 64 KiB、历史裁剪、Unicode 不拆代理对、解析幂等、坏条目跳过、未知 pending 成员丢弃 | D1、D2、D3 |
 | 运行账本状态：settled 去重并移出 active、active 不改历史、终态不 live、latest session 取最后非空、写回清理键 | D4、D5、D6 |
 | 日志字节边界：UTF-8 预算裁剪、按字节切片、窗口增量交付去重与截断重读、客户端重叠帧去重、可见窗口算术 | E1、E2、E3、E4、E5、E6 |

@@ -22,7 +22,11 @@ import {
   SSH_REMOTE_SESSION_PANEL_ID,
   type RemoteProjectsApi,
 } from '../src/client/remote-projects/controller.ts'
-import { HeroDeviceOption, SidebarDeviceAction } from '../src/client/remote-projects/DeviceSelector.tsx'
+import {
+  computeSidebarMenuFrame,
+  HeroDeviceOption,
+  SidebarDeviceAction,
+} from '../src/client/remote-projects/DeviceSelector.tsx'
 import { HeroRemoteWorkspacePicker } from '../src/client/remote-projects/HeroRemoteWorkspacePicker.tsx'
 import { mountHeroRemoteSubmit } from '../src/client/remote-projects/hero-submit.ts'
 import { RemoteSessionView } from '../src/client/remote-projects/RemoteSessionView.tsx'
@@ -432,27 +436,37 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     const trigger = container.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
     const newSession = container.querySelector<HTMLButtonElement>('[data-new-session]')!
     expect(newSession.parentElement).toBe(container)
-    expect(trigger.parentElement).toBe(container)
+    expect(trigger.parentElement?.tagName).toBe('SPAN')
+    expect(trigger.parentElement?.parentElement).toBe(container)
     expect(trigger.getAttribute('data-dsh-plugin')).toBe('ssh')
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu')
-    expect(trigger.textContent).toContain('1 台远程')
+    expect(trigger.textContent).toBe('全部设备')
+    expect(trigger.textContent).not.toContain('台远程')
     await act(async () => { trigger.click() })
 
-    const menu = document.body.querySelector('[data-ssh-device-menu]')!
+    const menu = document.body.querySelector('[role="menu"]')!
     expect(menu.getAttribute('role')).toBe('menu')
     const pinButtons = menu.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
     expect(pinButtons.length).toBe(2)
     expect(pinButtons[0]!.getAttribute('aria-pressed')).toBe('true')
     expect(pinButtons[0]!.getAttribute('aria-label')).toContain('聚合')
-    await act(async () => { pinButtons[1]!.click() })
+    await act(async () => {
+      pinButtons[1]!.click()
+      await Promise.resolve()
+    })
+    expect(document.body.querySelector('[role="menu"]')).toBe(menu)
+    expect(pinButtons[1]!.getAttribute('aria-pressed')).toBe('true')
 
     const macItem = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
       .find(b => b.textContent?.includes('macbook'))!
     await act(async () => { macItem.click() })
 
     // Then the controller reflects macbook as selected device and gpu-box as enabled, and rail mode passes only children through
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
     expect(ctrl.getSnapshot().selectedDevice).toBe('macbook')
     expect(ctrl.getSnapshot().devices.find(d => d.alias === 'gpu-box')?.enabled).toBe(true)
+    expect(trigger.textContent).toBe('macbook')
 
     await act(async () => {
       root.render(
@@ -463,6 +477,129 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     })
     expect(container.querySelector('[data-ssh-device-selector]')).toBeNull()
     expect(container.querySelector('[data-new-session]')?.textContent).toBe('New Session')
+  })
+
+  it('operator computing sidebar menu frame keeps the dropdown aligned to the row and bounded by sidebar and viewport', () => {
+    // Given standard, narrow, collapsed-rail-adjacent and mobile sidebar geometries
+    const geometries = [
+      { rowLeft: 11, rowWidth: 256, sidebarLeft: 0, sidebarRight: 280, viewportWidth: 1280 },
+      { rowLeft: 8, rowWidth: 214, sidebarLeft: 0, sidebarRight: 230, viewportWidth: 1280 },
+      { rowLeft: 4, rowWidth: 140, sidebarLeft: 0, sidebarRight: 150, viewportWidth: 480 },
+      { rowLeft: 12, rowWidth: 336, sidebarLeft: 0, sidebarRight: 360, viewportWidth: 360 },
+    ]
+
+    // When computing menu frames for each geometry
+    const [standard, narrowSidebar, tinySidebar, mobile] = geometries.map(g => computeSidebarMenuFrame(g))
+
+    // Then normal and narrow menus stay inside the sidebar pane while tiny sidebars fall back within viewport margins
+    expect(standard).toEqual({ left: 11, width: 256 })
+    expect(narrowSidebar).toEqual({ left: 8, width: 214 })
+    expect(narrowSidebar.left + narrowSidebar.width).toBeLessThanOrEqual(230)
+    expect(tinySidebar.left).toBeGreaterThanOrEqual(8)
+    expect(tinySidebar.left + tinySidebar.width).toBeLessThanOrEqual(480 - 8)
+    expect(mobile.left + mobile.width).toBeLessThanOrEqual(360 - 8)
+  })
+
+  it('operator using the sidebar device menu sees pinned footer actions, distinct status labels, and keyboard focus handling', async () => {
+    // Given three devices covering online (pinned), idle (unpinned) and offline states inside a sidebar row
+    const api = new FakeRemoteProjectsApi()
+    api.devices.push({
+      alias: 'dead-host',
+      host: '10.0.0.9',
+      user: 'zcl',
+      port: 22,
+      enabled: false,
+      status: 'offline',
+      dshAvailable: true,
+      stale: false,
+      projects: [],
+      ungroupedSessions: [],
+    })
+    const ctrl = createController(api)
+    controllers.push(ctrl)
+    const sidebarPane = document.createElement('div')
+    sidebarPane.setAttribute('data-pane', 'sidebar')
+    document.body.appendChild(sidebarPane)
+    const rowHost = document.createElement('div')
+    sidebarPane.appendChild(rowHost)
+    rowHost.getBoundingClientRect = () => ({
+      x: 11, y: 60, left: 11, top: 60, right: 267, bottom: 98, width: 256, height: 38,
+      toJSON: () => ({}),
+    }) as DOMRect
+    sidebarPane.getBoundingClientRect = () => ({
+      x: 0, y: 0, left: 0, top: 0, right: 280, bottom: 800, width: 280, height: 800,
+      toJSON: () => ({}),
+    }) as DOMRect
+    const slotHost = document.createElement('div')
+    slotHost.setAttribute('data-slot', 'sidebar.session.action')
+    rowHost.appendChild(slotHost)
+    const root = createRoot(slotHost)
+    roots.push(root)
+
+    await act(async () => {
+      root.render(
+        <SidebarDeviceAction wide={true} controller={ctrl}>
+          <button type="button" data-new-session="">New Session</button>
+        </SidebarDeviceAction>,
+      )
+    })
+    const trigger = slotHost.querySelector<HTMLButtonElement>('[data-ssh-device-selector]')!
+
+    // When opening the menu, body-level frame variables align the card to the row and scope rows carry clean labels
+    await act(async () => { trigger.click() })
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    expect(document.body.style.getPropertyValue('--ssh-sidebar-menu-left')).toBe('11px')
+    expect(document.body.style.getPropertyValue('--ssh-sidebar-menu-width')).toBe('256px')
+    expect(document.body.style.getPropertyValue('--ssh-sidebar-menu-max-height')).toMatch(/^\d+px$/)
+    const radios = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')]
+    expect(radios.map(b => b.textContent?.slice(0, 4))).toContain('全部设备')
+    expect(radios.find(b => b.textContent === '全部设备')?.getAttribute('aria-checked')).toBe('true')
+    expect(radios.find(b => b.textContent === '本机')?.getAttribute('aria-checked')).toBe('false')
+    expect(menu.textContent).not.toContain('1 台远程')
+
+    // And remote rows reserve their right edge for pins only while offline/idle states read distinctly
+    const macMain = radios.find(b => b.textContent?.includes('macbook'))!
+    const gpuMain = radios.find(b => b.textContent?.includes('gpu-box'))!
+    const deadMain = radios.find(b => b.textContent?.includes('dead-host'))!
+    expect(macMain.querySelector('svg')).toBeNull()
+    expect(gpuMain.textContent).toContain('10.0.0.5')
+    expect(deadMain.textContent).toContain('离线')
+    expect(deadMain.textContent).not.toContain('10.0.0.9')
+    expect(deadMain.title).toContain('10.0.0.9')
+    const pinButtons = [...menu.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
+    expect(pinButtons).toHaveLength(3)
+    expect(pinButtons.every(b => b.getAttribute('role') === null)).toBe(true)
+
+    // And footer actions stay outside the scrolling radio list with native menuitem semantics
+    const footerButtons = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+    expect(footerButtons.map(b => b.textContent)).toEqual(['刷新远程项目', '添加远程项目…', '管理 SSH 设备'])
+
+    // When navigating from the trigger with ArrowDown then pressing Escape, focus enters the menu and returns to the trigger
+    await act(async () => {
+      trigger.focus()
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    expect(document.activeElement?.getAttribute('role')).toBe('menuitemradio')
+    expect(document.activeElement?.textContent).toBe('全部设备')
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(document.body.style.getPropertyValue('--ssh-sidebar-menu-left')).toBe('')
+    expect(document.body.style.getPropertyValue('--ssh-sidebar-menu-max-height')).toBe('')
+
+    // When reopening and triggering refresh from the pinned footer, the menu closes and requests a forced sync
+    await act(async () => { trigger.click() })
+    const reopened = document.body.querySelector<HTMLElement>('[role="menu"]')!
+    const syncBtn = [...reopened.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+      .find(b => b.textContent?.includes('刷新远程项目'))!
+    await act(async () => {
+      syncBtn.click()
+      await Promise.resolve()
+    })
+    expect(document.body.querySelector('[role="menu"]')).toBeNull()
+    expect(api.syncCalls.at(-1)).toEqual({ force: true })
   })
 
   it('operator clicking a remote session in the sidebar tree opens the central remote session view, loads earlier history, and streams a prompt', async () => {
@@ -1119,14 +1256,15 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     const modelBtn = host.querySelector<HTMLButtonElement>('[data-ssh-composer-model]')!
     const composerTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!
 
-    // Then the device-only Hero menu fits inside 1440px, omits project paths, +1 badge hides outside 'all', and Send is disabled without remote dsh
+    // Then the device-only Hero menu fits inside 1440px, omits project paths, sidebar trigger omits remote-count meta, and Send is disabled without remote dsh
     expect(menuLeft + menuWidth).toBeLessThanOrEqual(1440 - 12)
     expect(heroItems.some(item => item.textContent?.includes('macbook'))).toBe(true)
     expect(heroMenu.textContent).not.toContain('demo-app')
     expect(heroMenu.textContent).not.toContain('/tmp/very-long-workspace-root-directory')
-    expect(badgeInAll).toContain('1 台远程')
+    expect(badgeInAll).toBe('全部设备')
     expect(badgeInAll).not.toContain('+1')
     expect(badgeInLocal).not.toContain('台远程')
+    expect(badgeInLocal).toBe('本机')
     expect(sendBtn.disabled).toBe(true)
     expect(permBtn.disabled).toBe(true)
     expect(modelBtn.disabled).toBe(true)

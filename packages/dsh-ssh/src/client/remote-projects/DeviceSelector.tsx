@@ -4,7 +4,7 @@
  * 2. `conversation.hero.options` (list): compact device/project picker on the New Session hero.
  */
 
-import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
   IconCheckOutlineRegular,
@@ -13,6 +13,8 @@ import {
   IconPlusOutlineRegular,
   IconRefreshOutlineRegular,
   IconSettingsOutlineRegular,
+  Menu,
+  type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { RemoteDeviceSnapshot } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
@@ -56,12 +58,39 @@ function ChevronIcon({ open }: { open: boolean }): ReactNode {
 }
 
 function statusDotClass(device: RemoteDeviceSnapshot | undefined, syncing: boolean): string {
-  if (syncing) return `${css.dot} ${css.dotSyncing}`
-  if (device === undefined) return `${css.dot} ${css.dotOnline}`
+  if (syncing || device?.status === 'syncing') return `${css.dot} ${css.dotSyncing}`
+  if (device === undefined) return `${css.dot} ${css.dotIdle}`
   if (device.status === 'online') return `${css.dot} ${css.dotOnline}`
-  if (device.status === 'syncing') return `${css.dot} ${css.dotSyncing}`
-  if (device.status === 'offline' || device.status === 'error') return `${css.dot} ${css.dotError}`
+  if (device.status === 'error') return `${css.dot} ${css.dotError}`
+  if (device.status === 'offline') return `${css.dot} ${css.dotOffline}`
   return `${css.dot} ${css.dotIdle}`
+}
+
+export function computeSidebarMenuFrame(input: {
+  rowLeft: number
+  rowWidth: number
+  sidebarLeft?: number | undefined
+  sidebarRight?: number | undefined
+  viewportWidth: number
+}): { left: number; width: number } {
+  const edgeMargin = 8
+  const viewW = Math.max(0, input.viewportWidth)
+  const minViewLeft = Math.min(edgeMargin, Math.max(0, viewW - 48))
+  const maxViewRight = Math.max(minViewLeft + 48, viewW - edgeMargin)
+  const paneMinLeft = input.sidebarLeft !== undefined ? input.sidebarLeft + edgeMargin : minViewLeft
+  const paneMaxRight = input.sidebarRight !== undefined ? input.sidebarRight - edgeMargin : maxViewRight
+  const minLeft = Math.max(minViewLeft, Math.min(paneMinLeft, maxViewRight - 48))
+  const maxRight = Math.min(maxViewRight, Math.max(minLeft + 48, paneMaxRight))
+
+  if (maxRight - minLeft >= 200) {
+    const width = Math.max(200, Math.min(Math.round(input.rowWidth), maxRight - minLeft))
+    const left = Math.max(minLeft, Math.min(Math.round(input.rowLeft), maxRight - width))
+    return { left, width }
+  }
+
+  const width = Math.max(48, Math.min(272, maxViewRight - minViewLeft))
+  const left = Math.max(minViewLeft, Math.min(Math.round(input.rowLeft), maxViewRight - width))
+  return { left, width }
 }
 
 function computeMenuPosition(
@@ -134,104 +163,195 @@ export interface SidebarDeviceActionProps {
 }
 
 export function SidebarDeviceAction({ wide, children, controller }: SidebarDeviceActionProps): ReactNode {
-  const { snap, open, triggerRef, menuRef, pos, toggle, choose, close } = useDeviceMenu(controller, {
-    minWidth: 272,
-    maxWidth: 320,
-    align: 'left',
-  })
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const scopeGroupId = useId()
+  const remoteGroupId = useId()
+
+  useEffect(() => {
+    void controller.ensureLoaded()
+  }, [controller])
+
+  useEffect(() => {
+    if (open) void controller.loadDevices({ syncStale: false })
+  }, [open, controller])
+
+  useEffect(() => {
+    if (!wide) setOpen(false)
+  }, [wide])
+
+  useLayoutEffect(() => {
+    if (!open || typeof document === 'undefined') return
+    const rowElement = (): HTMLElement | null => {
+      const trigger = triggerRef.current
+      if (trigger === null) return null
+      const slotHost = trigger.closest('[data-slot="sidebar.session.action"]')
+      if (slotHost?.parentElement instanceof HTMLElement) return slotHost.parentElement
+      return trigger.parentElement
+    }
+    const update = (): void => {
+      const trigger = triggerRef.current
+      if (trigger === null) return
+      const triggerRect = trigger.getBoundingClientRect()
+      const rowEl = rowElement()
+      const rowRect = (rowEl ?? trigger).getBoundingClientRect()
+      const sidebarRect = trigger.closest('[data-pane="sidebar"]')?.getBoundingClientRect()
+      const frame = computeSidebarMenuFrame({
+        rowLeft: rowRect.left,
+        rowWidth: rowRect.width || trigger.getBoundingClientRect().width,
+        sidebarLeft: sidebarRect?.left,
+        sidebarRight: sidebarRect?.right,
+        viewportWidth: window.innerWidth,
+      })
+      const top = Math.max(12, Math.ceil(triggerRect.bottom) + 4)
+      const maxHeight = Math.max(96, Math.floor(window.innerHeight - top - 12))
+      document.body.style.setProperty('--ssh-sidebar-menu-left', `${frame.left}px`)
+      document.body.style.setProperty('--ssh-sidebar-menu-width', `${frame.width}px`)
+      document.body.style.setProperty('--ssh-sidebar-menu-top', `${top}px`)
+      document.body.style.setProperty('--ssh-sidebar-menu-max-height', `${maxHeight}px`)
+    }
+    update()
+    window.addEventListener('resize', update)
+    const rowEl = rowElement()
+    const observer = typeof ResizeObserver === 'undefined' || rowEl === null ? null : new ResizeObserver(update)
+    if (observer !== null && rowEl !== null) observer.observe(rowEl)
+    return () => {
+      window.removeEventListener('resize', update)
+      observer?.disconnect()
+      document.body.style.removeProperty('--ssh-sidebar-menu-left')
+      document.body.style.removeProperty('--ssh-sidebar-menu-width')
+      document.body.style.removeProperty('--ssh-sidebar-menu-top')
+      document.body.style.removeProperty('--ssh-sidebar-menu-max-height')
+    }
+  }, [open])
+
+  const close = useCallback((): void => { setOpen(false) }, [])
+  const choose = useCallback((action: () => void, restoreFocus = true): void => {
+    action()
+    setOpen(false)
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true })
+  }, [])
 
   if (!wide) {
     return <>{children}</>
   }
 
-  const enabledCount = snap.devices.filter(d => d.enabled).length
-  const selectedSnapshot = snap.selectedDevice !== 'all' && snap.selectedDevice !== 'local'
+  const isAll = snap.selectedDevice === 'all'
+  const isLocal = snap.selectedDevice === 'local'
+  const selectedSnapshot = !isAll && !isLocal
     ? snap.devices.find(d => d.alias === snap.selectedDevice)
     : undefined
   const anySyncing = snap.syncingAliases.size > 0
-  const label = snap.selectedDevice === 'all'
+  const label = isAll
     ? tt('projects.device.all')
-    : snap.selectedDevice === 'local'
+    : isLocal
       ? tt('projects.device.local')
       : snap.selectedDevice
 
-  const selectedSyncing = snap.selectedDevice !== 'all' && snap.selectedDevice !== 'local'
-    && snap.syncingAliases.has(snap.selectedDevice)
-  const triggerDot = snap.selectedDevice === 'all'
-    ? (anySyncing ? `${css.dot} ${css.dotSyncing}` : null)
-    : snap.selectedDevice === 'local'
-      ? null
-      : statusDotClass(selectedSnapshot, selectedSyncing)
-  const triggerMeta = snap.selectedDevice === 'all'
-    ? (anySyncing
-        ? tt('projects.status.syncing')
-        : enabledCount > 0 ? tt('projects.device.remoteCount', { count: enabledCount }) : '')
-    : selectedSyncing ? tt('projects.status.syncing') : ''
+  const selectedSyncing = !isAll && !isLocal && snap.syncingAliases.has(snap.selectedDevice)
+  const triggerTitle = isAll && anySyncing
+    ? `${tt('projects.device.aria')} · ${label} · ${tt('projects.status.syncing')}`
+    : `${tt('projects.device.aria')} · ${label}`
+
+  const footer: MenuEntry[] = [
+    {
+      id: 'sync',
+      label: tt('projects.action.syncAll'),
+      icon: <IconRefreshOutlineRegular className={anySyncing ? css.spinIcon : undefined} />,
+    },
+    ...(snap.devices.length > 0
+      ? [{ id: 'add', label: tt('projects.action.addProject'), icon: <IconPlusOutlineRegular /> }]
+      : []),
+    { id: 'manage', label: tt('projects.action.manageDevices'), icon: <IconSettingsOutlineRegular /> },
+  ]
+
+  const onFooterSelect = (id: string): void => {
+    if (id === 'sync') {
+      setOpen(false)
+      void controller.syncDevices({ force: true })
+    } else if (id === 'add') {
+      close()
+      controller.openAddProjectDialog()
+    } else if (id === 'manage') {
+      close()
+      controller.openSshHostsManager('projects')
+    }
+  }
+
+  const trigger = (
+    <button
+      ref={triggerRef}
+      type="button"
+      className={css.deviceTrigger}
+      data-dsh-plugin="ssh"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-label={triggerTitle}
+      title={triggerTitle}
+      data-ssh-device-selector=""
+      onClick={() => { setOpen(prev => !prev) }}
+    >
+      <span className={css.triggerIcon} aria-hidden="true">
+        {isAll
+          ? <ServerIcon />
+          : isLocal
+            ? <MonitorIcon />
+            : <span className={statusDotClass(selectedSnapshot, selectedSyncing)} />}
+      </span>
+      {isAll && anySyncing && <span className={`${css.dot} ${css.dotSyncing}`} aria-hidden="true" />}
+      <span className={css.triggerLabel}>{label}</span>
+      <ChevronIcon open={open} />
+    </button>
+  )
 
   return (
     <>
       {children}
-      <button
-        ref={triggerRef}
-        type="button"
-        className={css.deviceTrigger}
-        data-dsh-plugin="ssh"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`${tt('projects.device.aria')} · ${label}`}
-        title={`${tt('projects.device.aria')} · ${label}`}
-        data-ssh-device-selector=""
-        onClick={toggle}
+      <Menu
+        open={open}
+        anchor={trigger}
+        anchorRef={triggerRef}
+        onClose={close}
+        onSelect={onFooterSelect}
+        footer={footer}
+        portal={true}
+        dense={true}
+        selection="fill"
+        className={css.menuAnchorHost}
+        listClassName={css.sidebarMenuCard}
       >
-        <span className={css.triggerIcon} aria-hidden="true"><ServerIcon /></span>
-        {triggerDot !== null && <span className={triggerDot} aria-hidden="true" />}
-        <span className={css.triggerLabel}>{label}</span>
-        {triggerMeta !== '' && <span className={css.triggerMeta}>{triggerMeta}</span>}
-        <ChevronIcon open={open} />
-      </button>
+        <div role="group" aria-labelledby={scopeGroupId} className={css.menuGroup}>
+          <div id={scopeGroupId} className={css.menuGroupLabel}>{tt('projects.device.scopeTitle')}</div>
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={isAll}
+            className={isAll ? `${css.menuOption} ${css.menuOptionSelected}` : css.menuOption}
+            onClick={(event) => { choose(() => { controller.selectDevice('all') }, event.detail === 0) }}
+          >
+            <span className={css.menuRowIcon} aria-hidden="true"><ServerIcon /></span>
+            <span className={css.menuItemLabel}>{tt('projects.device.all')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={isLocal}
+            className={isLocal ? `${css.menuOption} ${css.menuOptionSelected}` : css.menuOption}
+            onClick={(event) => { choose(() => { controller.selectDevice('local') }, event.detail === 0) }}
+          >
+            <span className={css.menuRowIcon} aria-hidden="true"><MonitorIcon /></span>
+            <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
+          </button>
+        </div>
 
-      {open && pos !== null && typeof document !== 'undefined' && createPortal(
-        <div
-          ref={menuRef}
-          role="menu"
-          className={css.menuPortal}
-          data-dsh-plugin="ssh"
-          data-ssh-device-menu=""
-          style={{ top: pos.top, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
-        >
-          <div className={css.menuSectionTitle}>{tt('projects.device.scopeTitle')}</div>
-          <div className={css.menuItemRow}>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked={snap.selectedDevice === 'all'}
-              className={css.menuItem}
-              onClick={() => { choose(() => { controller.selectDevice('all') }) }}
-            >
-              <span className={css.menuItemIcon} aria-hidden="true"><ServerIcon /></span>
-              <span className={css.menuItemLabel}>{tt('projects.device.all')}</span>
-              {enabledCount > 0 && (
-                <span className={css.menuItemMeta}>{tt('projects.device.remoteCount', { count: enabledCount })}</span>
-              )}
-              {checkSlot(snap.selectedDevice === 'all')}
-            </button>
-          </div>
-          <div className={css.menuItemRow}>
-            <button
-              type="button"
-              role="menuitemradio"
-              aria-checked={snap.selectedDevice === 'local'}
-              className={css.menuItem}
-              onClick={() => { choose(() => { controller.selectDevice('local') }) }}
-            >
-              <span className={css.menuItemIcon} aria-hidden="true"><MonitorIcon /></span>
-              <span className={css.menuItemLabel}>{tt('projects.device.local')}</span>
-              {checkSlot(snap.selectedDevice === 'local')}
-            </button>
-          </div>
+        <div className={css.menuSeparator} role="separator" />
 
-          <div className={css.menuDivider} />
-          <div className={css.menuSectionTitle}>{tt('projects.device.remoteTitle')}</div>
+        <div role="group" aria-labelledby={remoteGroupId} className={css.menuGroup}>
+          <div id={remoteGroupId} className={css.menuGroupHeader}>
+            <span>{tt('projects.device.remoteTitle')}</span>
+            {snap.devices.length > 0 && <span className={css.menuGroupMeta}>{tt('projects.device.pinShort')}</span>}
+          </div>
 
           {snap.devices.length === 0 ? (
             <div className={css.menuEmpty}>{tt('projects.device.noHosts')}</div>
@@ -240,22 +360,31 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               const syncing = snap.syncingAliases.has(dev.alias)
               const active = snap.selectedDevice === dev.alias
               const pinLabel = dev.enabled ? tt('projects.device.unpin') : tt('projects.device.pin')
+              const statusText = syncing
+                ? tt('projects.status.syncing')
+                : dev.status === 'offline'
+                  ? tt('projects.status.offline')
+                  : dev.status === 'error'
+                    ? tt('projects.status.error')
+                    : ''
+              const metaClass = !syncing && dev.status === 'error'
+                ? `${css.deviceRowMeta} ${css.deviceRowMetaError}`
+                : css.deviceRowMeta
               return (
-                <div key={dev.alias} className={css.menuItemRow}>
+                <div key={dev.alias} className={active ? `${css.deviceRow} ${css.deviceRowActive}` : css.deviceRow}>
                   <button
                     type="button"
                     role="menuitemradio"
                     aria-checked={active}
-                    className={css.menuItem}
-                    title={`${dev.alias} · ${dev.host}`}
-                    onClick={() => { choose(() => { controller.selectDevice(dev.alias) }) }}
+                    className={css.deviceRowMain}
+                    title={statusText !== '' ? `${dev.alias} · ${dev.host} · ${statusText}` : `${dev.alias} · ${dev.host}`}
+                    onClick={(event) => { choose(() => { controller.selectDevice(dev.alias) }, event.detail === 0) }}
                   >
-                    <span className={statusDotClass(dev, syncing)} aria-hidden="true" />
-                    <span className={css.menuItemLabel}>{dev.alias}</span>
-                    <span className={css.menuItemMeta}>
-                      {syncing ? tt('projects.status.syncing') : dev.host}
+                    <span className={css.menuRowIcon} aria-hidden="true">
+                      <span className={statusDotClass(dev, syncing)} />
                     </span>
-                    {checkSlot(active)}
+                    <span className={css.menuItemLabel}>{dev.alias}</span>
+                    <span className={metaClass}>{statusText !== '' ? statusText : dev.host}</span>
                   </button>
                   <button
                     type="button"
@@ -274,50 +403,12 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               )
             })
           )}
-
-          <div className={css.menuDivider} />
-          <div className={css.menuItemRow}>
-            <button
-              type="button"
-              role="menuitem"
-              className={css.menuItem}
-              onClick={() => { choose(() => { void controller.syncDevices({ force: true }) }) }}
-            >
-              <span className={css.menuItemIcon} aria-hidden="true"><IconRefreshOutlineRegular size={14} /></span>
-              <span className={css.menuItemLabel}>{tt('projects.action.syncAll')}</span>
-              {anySyncing && <span className={css.menuItemMeta}>{tt('projects.status.syncing')}</span>}
-            </button>
-          </div>
-          {snap.devices.length > 0 && (
-            <div className={css.menuItemRow}>
-              <button
-                type="button"
-                role="menuitem"
-                className={css.menuItem}
-                onClick={() => { close(); controller.openAddProjectDialog() }}
-              >
-                <span className={css.menuItemIcon} aria-hidden="true"><IconPlusOutlineRegular size={14} /></span>
-                <span className={css.menuItemLabel}>{tt('projects.action.addProject')}</span>
-              </button>
-            </div>
-          )}
-          <div className={css.menuItemRow}>
-            <button
-              type="button"
-              role="menuitem"
-              className={css.menuItem}
-              onClick={() => { close(); controller.openSshHostsManager('projects') }}
-            >
-              <span className={css.menuItemIcon} aria-hidden="true"><IconSettingsOutlineRegular size={14} /></span>
-              <span className={css.menuItemLabel}>{tt('projects.action.manageDevices')}</span>
-            </button>
-          </div>
-        </div>,
-        document.body,
-      )}
+        </div>
+      </Menu>
     </>
   )
 }
+
 export interface HeroDeviceOptionProps {
   controller: RemoteProjectsController
 }

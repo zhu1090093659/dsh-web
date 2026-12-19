@@ -525,7 +525,7 @@ export interface RemoteProjectGitState {
 }
 
 export type RemoteSessionItemKind =
-  | 'user' | 'assistant' | 'compaction' | 'notice' | 'context'
+  | 'user' | 'assistant' | 'compaction' | 'notice' | 'context' | 'trigger'
   | 'turn-error' | 'turn-max-tokens' | 'retry' | 'command'
 
 export interface RemoteSessionContextChange {
@@ -541,6 +541,10 @@ export interface RemoteSessionContextInfo {
   labels?: string[]
   name?: string
   summary?: string
+  senderSessionId?: string
+  senderName?: string
+  stopReason?: string
+  provider?: string
 }
 
 /** One durable turn boundary in the remote session. */

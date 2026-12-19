@@ -1560,6 +1560,14 @@ function contextInfo(source, kind) {
   const name = typeof source.name === 'string' && source.name ? source.name : undefined;
   const form = typeof source.form === 'string' && source.form ? source.form : undefined;
   const summary = typeof source.summary === 'string' && source.summary ? source.summary : undefined;
+  const senderSessionId = typeof source.senderSessionId === 'string' && source.senderSessionId
+    ? source.senderSessionId
+    : (typeof source.senderId === 'string' && source.senderId ? source.senderId : undefined);
+  const senderName = typeof source.senderName === 'string' && source.senderName
+    ? source.senderName
+    : (typeof source.label === 'string' && source.label ? source.label : undefined);
+  const stopReason = typeof source.stopReason === 'string' && source.stopReason ? source.stopReason : undefined;
+  const provider = typeof source.provider === 'string' && source.provider ? source.provider : undefined;
   return {
     kind,
     ...(form ? { form } : {}),
@@ -1568,8 +1576,23 @@ function contextInfo(source, kind) {
     ...(labels.length > 0 ? { labels } : {}),
     ...(name ? { name } : {}),
     ...(summary ? { summary } : {}),
+    ...(senderSessionId ? { senderSessionId } : {}),
+    ...(senderName ? { senderName } : {}),
+    ...(stopReason ? { stopReason } : {}),
+    ...(provider ? { provider } : {}),
   };
 }
+
+const TRIGGER_SOURCE_KINDS = {
+  'agent-message': true,
+  'team-message': true,
+  'subagent-settled': true,
+  goal: true,
+  schedule: true,
+  webhook: true,
+  'tool-jobs': true,
+  'cordis-host-runner': true,
+};
 
 function readErrorInfoJs(raw) {
   if (typeof raw === 'string' && raw) return { message: raw };
@@ -1761,7 +1784,7 @@ function projectJsonl(text, maxToolChars, maxTextChars) {
         items.push({
           seq: seq !== undefined ? seq : items.length,
           time,
-          kind: 'context',
+          kind: TRIGGER_SOURCE_KINDS[sourceKind] === true ? 'trigger' : 'context',
           text: b.text,
           sourceKind,
           ...(currentTurnNo !== undefined ? { turn: currentTurnNo } : {}),

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-19-remote-session-subagent-message-triggers.md: 9995b88c8bb4556a321861f70250b9e5bfdee58e
+2026-12-19-remote-session-subagent-message-triggers.zh.md: 5d043e20ee38d5ef377b95e17caeafd70ebfe8fa

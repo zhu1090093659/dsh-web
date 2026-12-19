@@ -20,15 +20,19 @@ import {
   IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular,
   IconChevronLeftOutlineRegular,
+  IconClockOutlineRegular,
   IconCodeOutlineRegular,
   IconContextInjectionOutlineRegular,
   IconCopyOutlineRegular,
+  IconCordisPluginOutlineRegular,
   IconDatabaseOutlineRegular,
   IconEditOutlineRegular,
   IconFlatListOutlineRegular,
   IconFolderOpenOutlineRegular,
   IconGlobeOutlineRegular,
+  IconGoalOutlineRegular,
   IconPanelLeftOutlineRegular,
+  IconPaperPlaneOutlineRegular,
   IconQuestionOutlineRegular,
   IconRefreshOutlineRegular,
   IconSearchOutlineRegular,
@@ -774,6 +778,67 @@ function ContextRow({ item }: { item: RemoteSessionItem }): ReactNode {
   )
 }
 
+function triggerTitle(item: RemoteSessionItem): string {
+  const kind = item.sourceKind ?? item.context?.kind ?? ''
+  switch (kind) {
+    case 'agent-message': return tt('projects.session.triggerAgent')
+    case 'team-message': return tt('projects.session.triggerTeam')
+    case 'subagent-settled': {
+      switch (item.context?.stopReason) {
+        case 'completed': return tt('projects.session.triggerSubagentCompleted')
+        case 'aborted': return tt('projects.session.triggerSubagentAborted')
+        case 'error': return tt('projects.session.triggerSubagentError')
+        case 'max-tokens': return tt('projects.session.triggerSubagentMaxTokens')
+        case 'refusal': return tt('projects.session.triggerSubagentRefusal')
+        case undefined:
+        case '': return tt('projects.session.triggerSubagent')
+        default: return tt('projects.session.triggerSubagentUnknown')
+      }
+    }
+    case 'goal': return tt('projects.session.triggerGoal')
+    case 'schedule': return tt('projects.session.triggerSchedule')
+    case 'webhook': return item.context?.provider === 'github'
+      ? tt('projects.session.triggerGithub')
+      : tt('projects.session.triggerWebhook')
+    case 'tool-jobs': return tt('projects.session.triggerJob')
+    case 'cordis-host-runner': return tt('projects.session.triggerPlugin')
+    default: return tt('projects.session.triggerRequest')
+  }
+}
+
+function triggerIcon(item: RemoteSessionItem): ReactNode {
+  const kind = item.sourceKind ?? item.context?.kind ?? ''
+  switch (kind) {
+    case 'agent-message': return <IconPaperPlaneOutlineRegular size={14} />
+    case 'team-message':
+    case 'subagent-settled': return <IconAgentsOutlineRegular size={14} />
+    case 'goal': return <IconGoalOutlineRegular size={14} />
+    case 'schedule': return <IconClockOutlineRegular size={14} />
+    case 'tool-jobs': return <IconTerminalOutlineRegular size={14} />
+    case 'cordis-host-runner': return <IconCordisPluginOutlineRegular size={14} />
+    case 'webhook': return item.context?.provider === 'github'
+      ? <IconBranchOutlineRegular size={14} />
+      : <IconGlobeOutlineRegular size={14} />
+    default: return <IconContextInjectionOutlineRegular size={14} />
+  }
+}
+
+function TriggerRow({ item, markdownLabels }: { item: RemoteSessionItem; markdownLabels: MarkdownLabels }): ReactNode {
+  const summary = item.context?.summary
+  const preview = summary !== undefined && summary !== '' ? summary : item.text
+  return (
+    <div className={css.contextRow} data-ssh-session-item-kind="trigger">
+      <ProcessLeaf
+        icon={triggerIcon(item)}
+        title={triggerTitle(item)}
+        preview={normalizePreview(preview)}
+      >
+        <MarkdownText text={item.text} labels={markdownLabels} variant="compact" />
+      </ProcessLeaf>
+    </div>
+  )
+}
+
 function NoticeRow({ icon, title, message, error = false, children }: {
   icon: ReactNode; title: string; message: string; error?: boolean; children?: ReactNode
 }): ReactNode {
@@ -835,6 +900,7 @@ function TurnSection({
           return <UserCard key={item.seq} item={item} alias={alias} sessionId={sessionId} cwd={cwd} />
         }
         if (item.kind === 'context') return <ContextRow key={item.seq} item={item} />
+        if (item.kind === 'trigger') return <TriggerRow key={item.seq} item={item} markdownLabels={markdownLabels} />
         if (item.kind === 'compaction') {
           return (
             <div key={item.seq} className={css.msgCompaction} data-ssh-session-item-kind="compaction">

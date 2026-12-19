@@ -2410,6 +2410,94 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(bashGroup.textContent).not.toContain('"description"')
   })
 
+  it('operator viewing a remote session sees subagent and team messages as trigger rows with native titles', async () => {
+    // Given a remote session carrying settled subagent notices, an agent relay, and a team message
+    const api = new FakeRemoteProjectsApi()
+    api.earlierPage = {
+      ...api.earlierPage,
+      items: [
+        {
+          seq: 1,
+          time: 1797000001000,
+          kind: 'trigger',
+          sourceKind: 'subagent-settled',
+          text: 'Background subagent reviewer failed before it finished.\nSubagent failure (code: PI_AI_ERROR)',
+          context: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent reviewer failed before it finished.',
+            stopReason: 'error',
+            senderSessionId: 'session-child-9',
+          },
+        },
+        {
+          seq: 2,
+          time: 1797000002000,
+          kind: 'trigger',
+          sourceKind: 'agent-message',
+          text: 'Agent reviewer sent a message: LGTM',
+          context: { kind: 'agent-message', form: 'relay', senderSessionId: 'session-child-9' },
+        },
+        {
+          seq: 3,
+          time: 1797000003000,
+          kind: 'trigger',
+          sourceKind: 'team-message',
+          text: 'Agent planner sent a message: start now',
+          context: { kind: 'team-message', senderSessionId: 'session-child-10', senderName: 'planner' },
+        },
+        {
+          seq: 4,
+          time: 1797000004000,
+          kind: 'trigger',
+          sourceKind: 'subagent-settled',
+          text: 'Background subagent worker finished and will do no further work.',
+          context: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent worker finished and will do no further work.',
+            stopReason: 'completed',
+            senderSessionId: 'session-child-11',
+          },
+        },
+      ],
+    }
+    const { ctrl, host } = await mountRemoteSession(api)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      api.stream.emitFrame({ type: 'snapshot', page: api.earlierPage })
+      await Promise.resolve()
+    })
+
+    // Then subagent and team notices render as trigger rows, not context injections
+    const rows = [...host.querySelectorAll('[data-ssh-session-item-kind="trigger"]')]
+    expect(rows).toHaveLength(4)
+    expect(rows[0]?.textContent).toContain('子智能体执行失败')
+    expect(rows[0]?.textContent).toContain('Background subagent reviewer failed before it finished.')
+    expect(rows[1]?.textContent).toContain('收到任务消息')
+    expect(rows[2]?.textContent).toContain('收到团队消息')
+    expect(rows[3]?.textContent).toContain('子智能体已完成任务')
+    expect(host.querySelectorAll('[data-ssh-session-item-kind="context"]')).toHaveLength(0)
+
+    // When the operator expands the settle row, the full subagent account is available
+    await act(async () => {
+      rows[0]?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click()
+    })
+    expect(rows[0]?.textContent).toContain('Subagent failure (code: PI_AI_ERROR)')
+  })
+
   it('operator sending a remote turn does not see the optimistic prompt duplicated after the durable message arrives', async () => {
     // Given an open remote session with an empty transcript
     const api = new FakeRemoteProjectsApi()

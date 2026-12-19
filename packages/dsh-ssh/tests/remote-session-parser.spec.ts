@@ -219,6 +219,87 @@ describe('remote session parser and wire framing', () => {
     expect(parsed.items[3]?.text).toBe('actual prompt')
   })
 
+  it('operator reading a session log sees subagent, team, and job notices as trigger rows instead of context injections', () => {
+    // Given a log with an agent relay, a team message, a settled subagent notice, a job notice, and runtime context
+    const log = [
+      JSON.stringify({ type: 'session', version: 4, id: 'session-trigger', cwd: '/srv/app' }),
+      JSON.stringify({ type: 'turn/start', seq: 1, time: 1700000001000, data: { turn: 1 } }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 2,
+        time: 1700000002000,
+        data: {
+          source: { kind: 'agent-message', form: 'relay', senderSessionId: 'session-child-a' },
+          content: [{ type: 'text', text: 'Agent lead sent a message: inspect progress' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 3,
+        time: 1700000003000,
+        data: {
+          source: { kind: 'team-message', teamId: 'team-1', messageId: 'msg-1', senderId: 'session-child-b', senderName: 'reviewer' },
+          content: [{ type: 'text', text: 'Agent reviewer sent a message: LGTM' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 4,
+        time: 1700000004000,
+        data: {
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary: 'Background subagent child-a failed before it finished.',
+            stopReason: 'error',
+            senderSessionId: 'session-child-a',
+          },
+          content: [{ type: 'text', text: 'Background subagent child-a failed before it finished.\nSubagent failure' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 5,
+        time: 1700000005000,
+        data: {
+          source: { kind: 'tool-jobs', form: 'notice', summary: 'background job j1 finished' },
+          content: [{ type: 'text', text: 'background job j1 finished [status: completed]' }],
+        },
+      }),
+      JSON.stringify({
+        type: 'user/message',
+        seq: 6,
+        time: 1700000006000,
+        data: {
+          source: { kind: 'runtime-context', form: 'snapshot' },
+          content: [{ type: 'text', text: '<system-reminder>runtime</system-reminder>' }],
+        },
+      }),
+      JSON.stringify({ type: 'turn/end', seq: 7, time: 1700000007000, data: { turn: 1, reason: 'completed' } }),
+    ].join('\n')
+
+    // When the host parses the session log
+    const parsed = parseSessionJsonl(log)
+
+    // Then subagent and team notices are trigger items with source attribution while runtime context stays context
+    expect(parsed.items.map(item => item.kind)).toEqual(['trigger', 'trigger', 'trigger', 'trigger', 'context'])
+    expect(parsed.items[0]?.sourceKind).toBe('agent-message')
+    expect(parsed.items[0]?.context).toMatchObject({ kind: 'agent-message', form: 'relay', senderSessionId: 'session-child-a' })
+    expect(parsed.items[1]?.sourceKind).toBe('team-message')
+    expect(parsed.items[1]?.context).toMatchObject({ kind: 'team-message', senderSessionId: 'session-child-b', senderName: 'reviewer' })
+    expect(parsed.items[2]?.sourceKind).toBe('subagent-settled')
+    expect(parsed.items[2]?.context).toMatchObject({
+      kind: 'subagent-settled',
+      form: 'notice',
+      summary: 'Background subagent child-a failed before it finished.',
+      stopReason: 'error',
+      senderSessionId: 'session-child-a',
+    })
+    expect(parsed.items[3]?.sourceKind).toBe('tool-jobs')
+    expect(parsed.items[3]?.context).toMatchObject({ kind: 'tool-jobs', form: 'notice', summary: 'background job j1 finished' })
+    expect(parsed.items[4]?.context).toMatchObject({ kind: 'runtime-context', form: 'snapshot' })
+  })
+
   it('operator opening a remote-hosted session sees projected instructions context without duplicate checkpoints', () => {
     // Given a remote DSH home containing context injections and a compaction checkpoint
     const dshHome = mkdtempSync(join(tmpdir(), 'dsh-remote-context-'))
@@ -276,6 +357,85 @@ describe('remote session parser and wire framing', () => {
       expect(decoded.payload.items[1]?.context).toMatchObject({
         kind: 'agent-instructions',
         changes: [{ path: 'AGENTS.md' }],
+      })
+    } finally {
+      rmSync(dshHome, { recursive: true, force: true })
+    }
+  })
+
+  it('operator reading a remote-hosted session sees the embedded script project subagent notices as trigger rows', () => {
+    // Given a remote DSH home whose session log carries an agent relay, a settled subagent notice, and a human prompt
+    const dshHome = mkdtempSync(join(tmpdir(), 'dsh-remote-trigger-'))
+    try {
+      const sessionId = 'session-trigger-remote'
+      const sessionDir = join(dshHome, 'sessions', 'project', sessionId)
+      mkdirSync(sessionDir, { recursive: true })
+      const sessionFile = join(sessionDir, 'session.v4.jsonl.zstd')
+      const log = [
+        JSON.stringify({ type: 'session', version: 4, id: sessionId, cwd: '/srv/app' }),
+        JSON.stringify({
+          type: 'user/message',
+          seq: 1,
+          time: 1700000001000,
+          data: {
+            source: { kind: 'agent-message', form: 'relay', senderSessionId: 'session-child-a' },
+            content: [{ type: 'text', text: 'Agent lead sent a message: inspect progress' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'user/message',
+          seq: 2,
+          time: 1700000002000,
+          data: {
+            source: {
+              kind: 'subagent-settled',
+              form: 'notice',
+              summary: 'Background subagent child-a failed before it finished.',
+              stopReason: 'error',
+              senderSessionId: 'session-child-a',
+            },
+            content: [{ type: 'text', text: 'Background subagent child-a failed before it finished.' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'user/message',
+          seq: 3,
+          time: 1700000003000,
+          data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello remote' }] },
+        }),
+      ].join('\n')
+      writeFileSync(sessionFile, zstdCompressSync(Buffer.from(log, 'utf8')))
+
+      // When the remote projection script reads the session
+      const stdin = buildSessionReadStdin({
+        dshHome,
+        sessionId,
+        filePath: sessionFile,
+        limit: 20,
+        maxToolChars: 4096,
+        maxTextChars: 64_000,
+        maxRawBytes: 1024 * 1024,
+      })
+      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8' })
+      const decoded = decodeFramedEnvelope<{
+        ok: boolean
+        items: Array<{ kind: string; sourceKind?: string; context?: Record<string, unknown> }>
+      }>(Buffer.from(output, 'utf8'))
+
+      // Then the remote projection marks subagent messages as trigger rows with their source metadata
+      expect(decoded.payload.ok).toBe(true)
+      expect(decoded.payload.items.map(item => item.kind)).toEqual(['trigger', 'trigger', 'user'])
+      expect(decoded.payload.items[0]?.context).toMatchObject({
+        kind: 'agent-message',
+        form: 'relay',
+        senderSessionId: 'session-child-a',
+      })
+      expect(decoded.payload.items[1]?.context).toMatchObject({
+        kind: 'subagent-settled',
+        form: 'notice',
+        summary: 'Background subagent child-a failed before it finished.',
+        stopReason: 'error',
+        senderSessionId: 'session-child-a',
       })
     } finally {
       rmSync(dshHome, { recursive: true, force: true })

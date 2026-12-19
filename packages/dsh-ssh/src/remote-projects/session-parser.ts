@@ -387,6 +387,10 @@ function readContextInfo(source: Record<string, unknown>, kind: string): RemoteS
   const name = readString(source.name)
   const form = readString(source.form)
   const summary = readString(source.summary)
+  const senderSessionId = readString(source.senderSessionId) ?? readString(source.senderId)
+  const senderName = readString(source.senderName) ?? readString(source.label)
+  const stopReason = readString(source.stopReason)
+  const provider = readString(source.provider)
   return {
     kind,
     ...(form !== undefined ? { form } : {}),
@@ -395,8 +399,23 @@ function readContextInfo(source: Record<string, unknown>, kind: string): RemoteS
     ...(labels.length > 0 ? { labels } : {}),
     ...(name !== undefined ? { name } : {}),
     ...(summary !== undefined ? { summary } : {}),
+    ...(senderSessionId !== undefined && senderSessionId !== '' ? { senderSessionId } : {}),
+    ...(senderName !== undefined && senderName !== '' ? { senderName } : {}),
+    ...(stopReason !== undefined && stopReason !== '' ? { stopReason } : {}),
+    ...(provider !== undefined && provider !== '' ? { provider } : {}),
   }
 }
+
+const TRIGGER_SOURCE_KINDS = new Set([
+  'agent-message',
+  'team-message',
+  'subagent-settled',
+  'goal',
+  'schedule',
+  'webhook',
+  'tool-jobs',
+  'cordis-host-runner',
+])
 
 export function parseSessionJsonl(text: string, options: ParseSessionOptions = {}): ParsedSessionLog {
   const maxToolChars = options.maxToolChars ?? DEFAULT_MAX_TOOL_CHARS
@@ -635,6 +654,20 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const context = sourceKind === undefined || sourceKind === 'user'
         ? undefined
         : readContextInfo(source, sourceKind)
+      if (sourceKind !== undefined && TRIGGER_SOURCE_KINDS.has(sourceKind)) {
+        items.push({
+          seq: seq ?? items.length,
+          time,
+          kind: 'trigger',
+          text: bounded.text,
+          sourceKind,
+          ...(currentTurnNo !== undefined ? { turn: currentTurnNo } : {}),
+          ...(context !== undefined ? { context } : {}),
+          ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
+          ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
+        })
+        continue
+      }
       if (context !== undefined) {
         items.push({
           seq: seq ?? items.length,

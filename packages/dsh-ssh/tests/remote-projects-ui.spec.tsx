@@ -809,6 +809,75 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     await act(async () => { unmountSidebar() })
   })
 
+  it('operator watching a running remote turn sees the sidebar spinner and stop control clear when the host turn settles idle', async () => {
+    // Given a sidebar and session view on a remote session whose durable snapshot reports a running turn
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    document.body.appendChild(scrollport)
+    let unmountSidebar!: () => void
+    await act(async () => { unmountSidebar = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    const viewHost = document.createElement('div')
+    document.body.appendChild(viewHost)
+    const viewRoot = createRoot(viewHost)
+    roots.push(viewRoot)
+    await act(async () => { viewRoot.render(<RemoteSessionView controller={ctrl} />) })
+    await act(async () => {
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+      api.stream.emitFrame({
+        type: 'snapshot',
+        page: {
+          alias: 'macbook',
+          sessionId: 'sess-mac-1',
+          cwd: '/Users/zcl/code/app',
+          title: 'Optimize build speed',
+          fileVersion: '100:200',
+          unchanged: false,
+          items: [{ seq: 2, time: 1797000002000, kind: 'user', text: 'continue' }],
+          earliestSeq: 2,
+          latestSeq: 2,
+          hasMoreBefore: false,
+          totalItems: 1,
+          running: true,
+          transport: { mode: 'remote-projected', compressed: true, wireBytes: 120, durationMs: 4 },
+        },
+      })
+    })
+    const row = (): Element | null => scrollport.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')
+
+    // Then the sidebar row spins and the composer offers a stop control while the watched turn is running
+    expect(row()?.querySelectorAll('[data-state="ongoing"]')).toHaveLength(1)
+    expect(viewHost.querySelectorAll('[data-ssh-composer-stop]')).toHaveLength(1)
+
+    // When the owning host turn settles idle and the watcher sends an empty running=false delta
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'delta',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        items: [],
+        latestSeq: 2,
+        running: false,
+        transport: { mode: 'unchanged', compressed: false, wireBytes: 0, durationMs: 1 },
+      })
+    })
+
+    // Then the sidebar spinner and stop control clear and the send control returns
+    expect(row()?.querySelectorAll('[data-state="ongoing"]')).toHaveLength(0)
+    expect(viewHost.querySelectorAll('[data-ssh-composer-stop]')).toHaveLength(0)
+    expect(viewHost.querySelectorAll('[data-ssh-composer-send]')).toHaveLength(1)
+
+    await act(async () => { unmountSidebar() })
+  })
+
   it('operator submitting the hero composer with a remote workspace selected sends to that remote project instead of a local session', async () => {
     // Given a controller whose hero targets macbook and its mac-app project
     const api = new FakeRemoteProjectsApi()

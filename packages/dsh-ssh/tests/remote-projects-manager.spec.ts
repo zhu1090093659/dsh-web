@@ -89,6 +89,32 @@ function seedFakeRemoteDshHome(root: string): { sessionPath: string; sessionId: 
   return { sessionPath, sessionId, projectPath }
 }
 
+function seedOpenRemoteTurn(root: string, sessionId: string): { sessionPath: string } {
+  const sessionPath = join(root, 'sessions', '--srv-demo-app--', sessionId, 'session.v4.jsonl.zstd')
+  const events = [
+    JSON.stringify({ type: 'session', version: 4, id: sessionId, createdAt: 1797000000000, cwd: '/srv/demo-app' }),
+    JSON.stringify({ type: 'turn/start', seq: 1, time: 1797000001000, data: { turn: 1 } }),
+    JSON.stringify({ type: 'user/message', seq: 2, time: 1797000002000, data: { content: [{ type: 'text', text: 'continue the render' }] } }),
+  ].join('\n')
+  writeFileSync(sessionPath, zstdCompressSync(Buffer.from(events, 'utf8')))
+  writeFileSync(
+    join(root, 'storages', 'session_projcache', 'sessions', `${sessionId}.json`),
+    JSON.stringify({
+      version: 7,
+      record: {
+        identity: { formatVersion: 4, createdAt: 1797000000000, cwd: '/srv/demo-app' },
+        rows: {
+          title: { ver: 1, seq: 10, val: 'Continue the render' },
+          sessionListMetadata: { ver: 1, seq: 10, val: { blank: false, lastPromptAt: 1797100000000 } },
+          turnBoundary: { ver: 2, seq: 10, val: { openTurnStartSeq: 1, lastTurn: 1 } },
+          sessionStats: { ver: 1, seq: 10, val: { turns: 1, steps: 1 } },
+        },
+      },
+    }),
+  )
+  return { sessionPath }
+}
+
 function runLocalNodeScript(stdin: string | Buffer): Promise<StreamExecResult> {
   return new Promise((resolve, reject) => {
     const started = Date.now()
@@ -433,7 +459,9 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
         if (!buffer.includes('\n')) return
         try {
           const request = JSON.parse(buffer.split('\n')[0]!) as { op?: string }
-          if (request.op === 'list-presets') {
+          if (request.op === 'hello') {
+            socket.write(JSON.stringify({ type: 'ready', pid: 1 }) + '\n')
+          } else if (request.op === 'list-presets') {
             socket.end(JSON.stringify({
               type: 'presets',
               presets: [{ id: 'remote-preset', name: 'Remote Preset', isDefault: true }],
@@ -535,7 +563,21 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     const remoteDsh = makeTempDir('dsh-rp-fallback-remote-')
     seedFakeRemoteDshHome(remoteDsh)
     const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
-    const socketServer = createServer((socket) => { socket.destroy() })
+    const socketServer = createServer((socket) => {
+      socket.setEncoding('utf8')
+      let buffer = ''
+      socket.on('data', (chunk: string) => {
+        buffer += chunk
+        if (!buffer.includes('\n')) return
+        try {
+          const request = JSON.parse(buffer.split('\n')[0]!) as { op?: string }
+          if (request.op === 'hello') socket.write(JSON.stringify({ type: 'ready', pid: 1 }) + '\n')
+          else socket.destroy()
+        } catch {
+          socket.destroy()
+        }
+      })
+    })
     await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
     let hostAttempts = 0
     const engine = new FakeSshEngine([hostSummary('hostbox')], async (_alias, _command, opts) => {
@@ -693,6 +735,169 @@ it('operator watching an untitled active session receives tool-result backfills 
     expect(endDelta?.type === 'delta' && endDelta.latestSeq).toBe(7)
 
     manager.dispose()
+  })
+
+  it('operator watching a remote turn whose host bridge died sees the session settle to idle without a log change', async () => {
+    // Given a synced device whose host bridge was alive and a session log holding an open turn
+    const remoteDsh = makeTempDir('dsh-rp-orphan-remote-')
+    const localState = makeTempDir('dsh-rp-orphan-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    seedOpenRemoteTurn(remoteDsh, sessionId)
+    const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
+    const socketServer = createServer((socket) => {
+      socket.setEncoding('utf8')
+      let buffer = ''
+      socket.on('data', (chunk: string) => {
+        buffer += chunk
+        if (!buffer.includes('\n')) return
+        try {
+          const request = JSON.parse(buffer.split('\n')[0]!) as { op?: string }
+          if (request.op === 'hello') socket.write(JSON.stringify({ type: 'ready', pid: 1 }) + '\n')
+          else if (request.op === 'list-presets') socket.end(JSON.stringify({ type: 'presets', presets: [] }) + '\n')
+          else socket.destroy()
+        } catch {
+          socket.destroy()
+        }
+      })
+    })
+    await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
+    const engine = new FakeSshEngine([hostSummary('lab1')], async (_alias, _command, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      if (stdin.startsWith('{"op":')) {
+        return {
+          success: false,
+          exitCode: 42,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.alloc(0),
+          stderr: 'DSH_SSH_HOST_TURN_UNAVAILABLE:ENOENT:no socket',
+          durationMs: 3,
+          truncated: false,
+        }
+      }
+      throw new Error('unexpected remote command')
+    })
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab1', enabled: true, dshHome: remoteDsh })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, {
+      store,
+      watchActiveIntervalMs: 30,
+      watchIdleIntervalMs: 30,
+    })
+    const received: RemoteProjectsServerFrame[] = []
+    let notify: (() => void) | undefined
+    const waitForFrame = async (predicate: () => boolean): Promise<void> => {
+      while (!predicate()) {
+        await new Promise<void>(resolve => { notify = resolve })
+      }
+    }
+    try {
+      const synced = await manager.syncDevice('lab1')
+      expect(synced.hostTurnAvailable).toBe(true)
+      expect(synced.projects[0]?.sessions.find(session => session.id === sessionId)?.running).toBe(true)
+      await manager.startWatch('w-orphan', { alias: 'lab1', sessionId, limit: 20 }, (frame) => {
+        received.push(frame)
+        const fn = notify
+        notify = undefined
+        fn?.()
+      })
+      const initial = received.find(frame => frame.type === 'snapshot')
+      expect(initial?.type === 'snapshot' && initial.page.running).toBe(true)
+
+      // When the remote host disappears and a cancel confirms the host bridge is gone
+      await new Promise<void>(resolve => socketServer.close(() => resolve()))
+      await expect(manager.cancelRemoteSession('lab1', sessionId)).rejects.toThrow('remote DSH host is not running')
+
+      // Then the unchanged open turn is reported idle to the watcher, page reads, and device summary
+      await waitForFrame(() => received.some(frame => frame.type === 'delta' && frame.running === false))
+      const idleDelta = received.find(frame => frame.type === 'delta' && frame.running === false)
+      expect(idleDelta?.type === 'delta' && idleDelta.items).toEqual([])
+      const page = await manager.readSession({ alias: 'lab1', sessionId, limit: 20 })
+      expect(page.running).toBe(false)
+      const refreshed = await manager.syncDevice('lab1')
+      expect(refreshed.hostTurnAvailable).toBe(false)
+      expect(refreshed.projects[0]?.sessions.find(session => session.id === sessionId)?.running).toBe(false)
+    } finally {
+      manager.dispose()
+      if (socketServer.listening) {
+        await new Promise<void>(resolve => socketServer.close(() => resolve()))
+      }
+    }
+  })
+
+  it('operator streaming a fallback turn on a dead-host device keeps it running until cancelled, then it settles idle', async () => {
+    // Given a dead-host device with an orphaned open turn in its session log
+    const remoteDsh = makeTempDir('dsh-rp-localturn-remote-')
+    const localState = makeTempDir('dsh-rp-localturn-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    seedOpenRemoteTurn(remoteDsh, sessionId)
+    const engine = new FakeSshEngine([hostSummary('lab1')], async (_alias, _command, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      if (stdin.startsWith('{"op":')) {
+        return {
+          success: false,
+          exitCode: 42,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.alloc(0),
+          stderr: 'DSH_SSH_HOST_TURN_UNAVAILABLE:ENOENT',
+          durationMs: 2,
+          truncated: false,
+        }
+      }
+      opts?.onStdout?.(Buffer.from(JSON.stringify({ type: 'session', sessionId }) + '\n', 'utf8'))
+      return new Promise<StreamExecResult>((resolve) => {
+        opts?.signal?.addEventListener('abort', () => {
+          resolve({
+            success: false,
+            exitCode: null,
+            timedOut: false,
+            cancelled: true,
+            stdout: Buffer.alloc(0),
+            stderr: '',
+            durationMs: 5,
+            truncated: false,
+            error: 'command cancelled by the caller',
+          })
+        }, { once: true })
+      })
+    })
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab1', enabled: true, dshHome: remoteDsh })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    try {
+      const synced = await manager.syncDevice('lab1')
+      expect(synced.hostTurnAvailable).toBe(false)
+      expect(synced.projects[0]?.sessions.find(session => session.id === sessionId)?.running).toBe(false)
+
+      // When a local fallback turn streams for that session while the host bridge stays unavailable
+      let runId = ''
+      const frames: RemoteProjectsServerFrame[] = []
+      const turn = manager.runRemoteTurn(
+        { requestId: 'req-local-1', alias: 'lab1', cwd: '/srv/demo-app', sessionId, prompt: 'keep going' },
+        (frame) => {
+          frames.push(frame)
+          if (frame.type === 'turn_started') runId = frame.runId
+        },
+      )
+
+      // Then the active local turn keeps the watched session running despite the dead host bridge
+      const activePage = await manager.readSession({ alias: 'lab1', sessionId, limit: 20 })
+      expect(activePage.running).toBe(true)
+
+      // When the turn is cancelled
+      expect(manager.cancelTurn(runId)).toBe(true)
+      await turn
+
+      // Then the aborted fallback turn leaves the orphaned log turn reported idle
+      expect(frames.some(frame => frame.type === 'turn_done' && frame.cancelled === true)).toBe(true)
+      const idlePage = await manager.readSession({ alias: 'lab1', sessionId, limit: 20 })
+      expect(idlePage.running).toBe(false)
+    } finally {
+      manager.dispose()
+    }
   })
 
   it('operator aborting one coalesced session read does not fail a sibling caller, and invalidateAlias resets volatile state while keeping config', async () => {

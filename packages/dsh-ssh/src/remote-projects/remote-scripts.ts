@@ -438,8 +438,38 @@ try {
   try {
     hostTurnAvailable = fs.statSync(hostTurnSocketPath).isSocket();
   } catch {}
+  if (hostTurnAvailable) hostTurnAvailable = await readHostTurnHello(hostTurnSocketPath);
   fpParts.push('ht:' + (hostTurnAvailable ? '1' : '0'));
   fpParts.push('pv:3');
+
+  function readHostTurnHello(sockPath) {
+    return new Promise(function(resolve) {
+      let settled = false;
+      let data = '';
+      const conn = net.createConnection(sockPath);
+      const finish = function(value) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { conn.destroy(); } catch {}
+        resolve(value);
+      };
+      const timer = setTimeout(function() { finish(false); }, 400);
+      conn.setEncoding('utf8');
+      conn.on('connect', function() { conn.write(JSON.stringify({ op: 'hello' }) + '\n'); });
+      conn.on('data', function(chunk) {
+        data += chunk;
+        const line = data.split('\n').find(function(l) { return l.trim() !== ''; });
+        if (!line) return;
+        try {
+          const parsed = JSON.parse(line);
+          finish(Boolean(parsed && parsed.type === 'ready'));
+        } catch { finish(false); }
+      });
+      conn.on('end', function() { finish(false); });
+      conn.on('error', function() { finish(false); });
+    });
+  }
 
   function readHostTurnPresets(sockPath) {
     return new Promise(function(resolve) {

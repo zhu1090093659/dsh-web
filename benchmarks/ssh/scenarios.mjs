@@ -1,7 +1,7 @@
 // Benchmark scenarios for the SSH-related plugins (dsh-ssh, dsh-task-board-ssh).
 // Fixtures are synthetic and deterministic: no network, no real host, no secrets.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -10,9 +10,11 @@ import { zstdCompressSync } from 'node:zlib'
 import { parseSessionJsonl, sliceSessionPage } from '../../packages/dsh-ssh/src/remote-projects/session-parser.ts'
 import {
   buildIndexProbeStdin,
+  buildIndexCacheCheckCommand,
   buildRemoteWorkerScript,
   buildSessionReadStdin,
   decodeFramedEnvelope,
+  decodeIndexCacheCheck,
   decodeWorkerEnvelope,
 } from '../../packages/dsh-ssh/src/remote-projects/remote-scripts.ts'
 import { HostStore } from '../../packages/dsh-ssh/src/store.ts'
@@ -131,8 +133,8 @@ function runNodeScript(stdin) {
   return res.stdout
 }
 
-function startWorker(fixture) {
-  const scriptPath = join(fixture.root, 'worker.js')
+function startWorker(fixture, scriptName = 'worker.js') {
+  const scriptPath = join(fixture.root, scriptName)
   writeFileSync(scriptPath, buildRemoteWorkerScript())
   const child = spawn(process.execPath, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] })
   let buffer = ''
@@ -359,6 +361,79 @@ export const scenarios = [
     teardown() {
       state.worker?.close()
       state.worker = undefined
+    },
+  },
+  {
+    id: 'probe.cache.cold',
+    description: 'cold-start probe fast path (shell stamp check + persisted remote snapshot): same 6-session fixture',
+    units: 1,
+    iterations: 10,
+    setup() {
+      if (probeFixture === undefined) probeFixture = writeProbeFixture(6, 3 * 1024 * 1024)
+      const fakeDsh = join(probeFixture.root, 'bench-dsh')
+      writeFileSync(fakeDsh, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      state.cacheInput = { dshHome: probeFixture.home, dshBin: fakeDsh, pinnedProjects: [], maxSessionsPerProject: 60 }
+      const stdout = runNodeScript(buildIndexProbeStdin(state.cacheInput))
+      const decoded = decodeFramedEnvelope(stdout).payload
+      if (decoded.ok !== true) throw new Error('probe cache setup failed: ' + String(decoded.error))
+      state.cacheCommand = buildIndexCacheCheckCommand({ dshHome: probeFixture.home, dshBin: fakeDsh })
+    },
+    run() {
+      const res = spawnSync('/bin/sh', ['-c', state.cacheCommand], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+      if (res.error) throw res.error
+      if (res.status !== 0) throw new Error('cache check exited ' + res.status)
+      const decoded = decodeIndexCacheCheck(res.stdout, state.cacheInput)
+      if (decoded === undefined || decoded.status !== 'fresh') throw new Error('cache check missed: ' + String(decoded?.status))
+      return (decoded.payload.projects?.length ?? 0) + (decoded.payload.ungroupedSessions?.length ?? 0)
+    },
+  },
+  {
+    id: 'probe.cache.stale',
+    description: 'cold-start shell stamp check when a session file is newer than the snapshot (falls back to full probe)',
+    units: 1,
+    iterations: 10,
+    setup() {
+      if (probeFixture === undefined) probeFixture = writeProbeFixture(6, 3 * 1024 * 1024)
+      const fakeDsh = join(probeFixture.root, 'bench-dsh')
+      writeFileSync(fakeDsh, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      state.cacheInput = { dshHome: probeFixture.home, dshBin: fakeDsh, pinnedProjects: [], maxSessionsPerProject: 60 }
+      const stdout = runNodeScript(buildIndexProbeStdin(state.cacheInput))
+      const decoded = decodeFramedEnvelope(stdout).payload
+      if (decoded.ok !== true) throw new Error('probe cache setup failed: ' + String(decoded.error))
+      const session = join(probeFixture.home, 'sessions', '--srv-bench--', probeFixture.sessionIds[0], 'session.v4.jsonl.zstd')
+      const future = new Date(Date.now() + 60_000)
+      utimesSync(session, future, future)
+      state.cacheCommand = buildIndexCacheCheckCommand({ dshHome: probeFixture.home, dshBin: fakeDsh })
+    },
+    run() {
+      const res = spawnSync('/bin/sh', ['-c', state.cacheCommand], { encoding: 'utf8' })
+      if (res.error) throw res.error
+      if (res.status !== 0) throw new Error('cache check exited ' + res.status)
+      const decoded = decodeIndexCacheCheck(res.stdout, state.cacheInput)
+      if (decoded === undefined || decoded.status !== 'stale') throw new Error('expected stale, got ' + String(decoded?.status))
+      return 1
+    },
+  },
+  {
+    id: 'probe.worker.cold',
+    description: 'persistent remote worker cold start: spawn child, wait ready, first probe on the 6-session fixture',
+    units: 1,
+    iterations: 3,
+    setup() {
+      if (probeFixture === undefined) probeFixture = writeProbeFixture(6, 3 * 1024 * 1024)
+      state.workerColdInput = { dshHome: probeFixture.home, pinnedProjects: [], maxSessionsPerProject: 60 }
+    },
+    async run() {
+      state.workerColdSeq = (state.workerColdSeq ?? 0) + 1
+      const worker = startWorker(probeFixture, 'worker-cold-' + state.workerColdSeq + '.js')
+      try {
+        await worker.ready
+        const response = await worker.request('probe', state.workerColdInput)
+        if (response.payload.ok !== true) throw new Error('worker cold probe failed')
+        return 1
+      } finally {
+        worker.close()
+      }
     },
   },
   {

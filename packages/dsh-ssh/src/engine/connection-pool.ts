@@ -287,6 +287,7 @@ export function parseJumpSpec(spec: string): { host: string; port?: number; user
     }
   }
   if (host === '' || /\s/.test(host)) return undefined
+  if (user !== undefined && /\s/.test(user)) return undefined
   let port: number | undefined
   if (portText !== undefined) {
     port = Number(portText)
@@ -575,17 +576,16 @@ export async function withClient<T>(engine: PoolEngine, alias: string, fn: (clie
 
 export async function execCommand(engine: PoolEngine, alias: string, command: string, timeoutMs?: number, signal?: AbortSignal): Promise<ExecResult> {
   const started = Date.now()
-  if (isAborted(signal)) {
-    return {
-      success: false,
-      exitCode: null,
-      timedOut: false,
-      stdout: '',
-      stderr: '',
-      durationMs: Date.now() - started,
-      error: 'command cancelled by the caller',
-    }
-  }
+  const cancelledResult = (): ExecResult => ({
+    success: false,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: '',
+    durationMs: Date.now() - started,
+    error: 'command cancelled by the caller',
+  })
+  if (isAborted(signal)) return cancelledResult()
   const budget = timeoutMs !== undefined && timeoutMs > 0 ? timeoutMs : engine.opts.defaultExecTimeoutMs
   try {
     return await withClient(engine, alias, async (client) => {
@@ -721,17 +721,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
       })
     }, undefined, signal)
   } catch (error) {
-    if (isAborted(signal)) {
-      return {
-        success: false,
-        exitCode: null,
-        timedOut: false,
-        stdout: '',
-        stderr: '',
-        durationMs: Date.now() - started,
-        error: 'command cancelled by the caller',
-      }
-    }
+    if (isAborted(signal)) return cancelledResult()
     throw error
   }
 }

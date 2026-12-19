@@ -208,7 +208,103 @@ export interface RemoteIndexProbeOutput {
   error?: string
 }
 
+export const INDEX_PROBE_CACHE_FILE = 'dsh-ssh-index-cache-v1.json'
+export const INDEX_PROBE_CACHE_VERSION = 1
+const PROBE_CACHE_ROOTS = ['sessions', 'storages', 'profiles', 'settings.yaml', 'dsh-ssh-host-turn.sock']
+const PROBE_CACHE_MARKER = 'DSH_SSH_PROBE_CACHE:'
+const PROBE_CACHE_MAX_CHARS = 1024 * 1024
+const SCRIPT_PROBE_CACHE_KEY = String.raw`function probeCacheInputKey(input) {
+  return JSON.stringify([
+    input && input.dshHome ? input.dshHome : '',
+    input && Array.isArray(input.pinnedProjects) ? input.pinnedProjects : [],
+    input && input.maxSessionsPerProject ? input.maxSessionsPerProject : 60,
+    input && input.dshBin ? input.dshBin : '',
+  ]);
+}`
+
+export function indexProbeCacheInputKey(input: RemoteIndexProbeInput): string {
+  return JSON.stringify([
+    input.dshHome ? input.dshHome : '',
+    Array.isArray(input.pinnedProjects) ? input.pinnedProjects : [],
+    input.maxSessionsPerProject ? input.maxSessionsPerProject : 60,
+    input.dshBin ? input.dshBin : '',
+  ])
+}
+
+export type IndexCacheCheckResult =
+  | { status: 'fresh'; payload: RemoteIndexProbeOutput }
+  | { status: 'miss' }
+  | { status: 'stale' }
+
+function shellPathExpression(raw: string | undefined, fallback: string): string {
+  const value = raw ?? ''
+  if (value === '') return fallback
+  if (value === '~') return '"$HOME"'
+  if (value.startsWith('~/')) return '"$HOME"/' + shellQuote(value.slice(2))
+  return shellQuote(value)
+}
+
+export function buildIndexCacheCheckCommand(input: { dshHome?: string; dshBin?: string }): string {
+  const homeExpr = shellPathExpression(input.dshHome, '"${DSH_HOME:-$HOME/.dsh}"')
+  const customBin = input.dshBin ?? ''
+  const binSelect = customBin === ''
+    ? 'D=$(command -v dsh 2>/dev/null)'
+    : 'if [ -x ' + shellPathExpression(customBin, '') + ' ]; then D=' + shellPathExpression(customBin, '') + '; else D=$(command -v dsh 2>/dev/null); fi'
+  const script = [
+    'H=' + homeExpr,
+    'C="$H/' + INDEX_PROBE_CACHE_FILE + '"',
+    'if [ ! -f "$C" ]; then printf \'DSH_SSH_PROBE_CACHE:miss\\n\'; exit 0; fi',
+    binSelect,
+    'set --',
+    'R=""',
+    'for P in "$H/sessions" "$H/storages" "$H/profiles" "$H/settings.yaml" "$H/dsh-ssh-host-turn.sock"; do if [ -e "$P" ]; then R="${R}1"; set -- "$@" "$P"; else R="${R}0"; fi; done',
+    'if [ -n "$D" ] && [ -e "$D" ]; then set -- "$@" "$D"; fi',
+    'if [ "$#" -gt 0 ]; then',
+    '  N=$(find "$@" -newer "$C" -print 2>/dev/null) || { printf \'DSH_SSH_PROBE_CACHE:stale\\n\'; exit 0; }',
+    '  if [ -n "$N" ]; then printf \'DSH_SSH_PROBE_CACHE:stale\\n\'; exit 0; fi',
+    'fi',
+    'IFS= read -r J < "$C"',
+    'if [ -z "$J" ]; then printf \'DSH_SSH_PROBE_CACHE:stale\\n\'; exit 0; fi',
+    'printf \'DSH_SSH_PROBE_CACHE:fresh\\n%s\\n%s\\n%s\\n\' "$R" "$D" "$J"',
+  ].join('\n')
+  return `sh -c ${shellQuote(REMOTE_PATH_SETUP + '\n' + script)}`
+}
+
+export function decodeIndexCacheCheck(stdout: string, input: RemoteIndexProbeInput): IndexCacheCheckResult | undefined {
+  const lines = stdout.split(/\r?\n/)
+  let markerIndex = -1
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (line !== undefined && line.startsWith(PROBE_CACHE_MARKER)) { markerIndex = i; break }
+  }
+  if (markerIndex < 0) return undefined
+  const verdict = lines[markerIndex]!.slice(PROBE_CACHE_MARKER.length).trim()
+  if (verdict === 'miss') return { status: 'miss' }
+  if (verdict === 'stale') return { status: 'stale' }
+  if (verdict !== 'fresh') return undefined
+  const rootsLine = lines[markerIndex + 1]
+  const binLine = lines[markerIndex + 2]
+  if (rootsLine === undefined || binLine === undefined) return undefined
+  const body = lines.slice(markerIndex + 3).join('\n').trim()
+  if (body === '') return undefined
+  let parsed: unknown
+  try { parsed = JSON.parse(body) } catch { return undefined }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+  const entry = parsed as { version?: unknown; inputKey?: unknown; roots?: unknown; result?: unknown }
+  if (entry.version !== INDEX_PROBE_CACHE_VERSION) return undefined
+  if (entry.inputKey !== indexProbeCacheInputKey(input)) return undefined
+  if (entry.roots !== rootsLine.trim()) return undefined
+  const result = entry.result
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) return undefined
+  const record = result as { ok?: unknown; unchanged?: unknown; dshPath?: unknown }
+  if (record.ok !== true || record.unchanged === true) return undefined
+  const cachedBin = typeof record.dshPath === 'string' ? record.dshPath.trim() : ''
+  if (cachedBin !== binLine.trim()) return undefined
+  return { status: 'fresh', payload: result as RemoteIndexProbeOutput }
+}
+
 const INDEX_PROBE_BODY = String.raw`
+${SCRIPT_PROBE_CACHE_KEY}
 function __makeIndexProbe() {
 const fs = require('node:fs');
 const path = require('node:path');
@@ -1041,6 +1137,19 @@ try {
     projects,
     ungroupedSessions: sortSessions(ungroupedSessions),
   };
+  try {
+    const cacheRoots = ${JSON.stringify(PROBE_CACHE_ROOTS)}.map(function (rel) {
+      try { return fs.existsSync(path.join(dshHome, rel)) ? '1' : '0'; } catch { return '0'; }
+    }).join('');
+    const cachePayload = JSON.stringify({ version: ${INDEX_PROBE_CACHE_VERSION}, inputKey: probeCacheInputKey(input), roots: cacheRoots, result: result });
+    if (cachePayload.length <= ${PROBE_CACHE_MAX_CHARS}) {
+      const cachePath = path.join(dshHome, '${INDEX_PROBE_CACHE_FILE}');
+      const cacheTmp = cachePath + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp';
+      fs.writeFileSync(cacheTmp, cachePayload, { mode: 0o600 });
+      try { fs.chmodSync(cacheTmp, 0o600); } catch {}
+      fs.renameSync(cacheTmp, cachePath);
+    }
+  } catch {}
   if (ctx && ctx.endScan) ctx.endScan(scanToken, input, result);
   return result;
 } catch (err) {
@@ -2152,12 +2261,7 @@ function __expandHome(p) {
 }
 
 function __inputKey(input) {
-  return JSON.stringify([
-    input && input.dshHome ? input.dshHome : '',
-    input && Array.isArray(input.pinnedProjects) ? input.pinnedProjects : [],
-    input && input.maxSessionsPerProject ? input.maxSessionsPerProject : 60,
-    input && input.dshBin ? input.dshBin : '',
-  ]);
+  return probeCacheInputKey(input);
 }
 
 function __armWatchers(input) {
@@ -2763,17 +2867,39 @@ const REMOTE_PROMPT_IMAGE_TYPES = new Set<RemotePromptImageMediaType>([
   'image/gif',
 ])
 export function satisfiesDshVersionRange(version: string, range: string): boolean {
-  const parse = (raw: string): { major: number; minor: number; patch: number; pre: string[] | null } | null => {
-    const m = String(raw).trim().replace(/^[=v]+/, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
+  type Ver = { major: number; minor: number; patch: number; pre: string[] | null }
+  type PartialVer = { parts: Array<number | null>; pre: string[] | null }
+  const parseFull = (raw: string): Ver | null => {
+    const m = String(raw).trim().replace(/^[=v]+/, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
     if (m === null) return null
     return {
       major: Number(m[1]),
-      minor: m[2] === undefined ? 0 : Number(m[2]),
-      patch: m[3] === undefined ? 0 : Number(m[3]),
+      minor: Number(m[2]),
+      patch: Number(m[3]),
       pre: m[4] === undefined || m[4] === '' ? null : m[4].split('.'),
     }
   }
-  const compare = (a: { major: number; minor: number; patch: number; pre: string[] | null }, b: { major: number; minor: number; patch: number; pre: string[] | null }): number => {
+  const parsePartial = (raw: string): PartialVer | null => {
+    const text = String(raw).trim().replace(/^[=v]+/, '')
+    const m = text.match(/^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
+    if (m === null) return null
+    const parts: Array<number | null> = []
+    for (const piece of [m[1], m[2], m[3]]) {
+      parts.push(piece === undefined || piece === 'x' || piece === 'X' || piece === '*' ? null : Number(piece))
+    }
+    if (parts[0] === null) {
+      if (m[4] !== undefined) return null
+      return { parts: [null, null, null], pre: null }
+    }
+    let wild = false
+    for (let i = 0; i < 3; i += 1) {
+      if (parts[i] === null) wild = true
+      else if (wild) parts[i] = null
+    }
+    if (parts[2] === null && m[4] !== undefined) return null
+    return { parts, pre: m[4] === undefined || m[4] === '' ? null : m[4].split('.') }
+  }
+  const compare = (a: Ver, b: Ver): number => {
     for (const key of ['major', 'minor', 'patch'] as const) {
       if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
     }
@@ -2796,38 +2922,96 @@ export function satisfiesDshVersionRange(version: string, range: string): boolea
     }
     return 0
   }
-  const matchComparator = (cmp: { major: number; minor: number; patch: number; pre: string[] | null }, expr: string): boolean => {
-    const e = expr.trim()
-    if (e === '' || e === '*' || e === 'x') return true
-    const opMatch = e.match(/^(>=|<=|>|<|\^|~|=)?\s*(.+)$/)
-    if (opMatch === null) return false
-    const op = opMatch[1] ?? ''
-    const target = parse(opMatch[2] ?? '')
-    if (target === null) return false
-    const c = compare(cmp, target)
-    if (op === '>=') return c >= 0
-    if (op === '<=') return c <= 0
-    if (op === '>') return c > 0
-    if (op === '<') return c < 0
+  const floorOf = (p: PartialVer, zeroPre: boolean): Ver => ({
+    major: p.parts[0] === null ? 0 : p.parts[0],
+    minor: p.parts[1] === null ? 0 : p.parts[1],
+    patch: p.parts[2] === null ? 0 : p.parts[2],
+    pre: zeroPre ? ['0'] : p.pre,
+  })
+  const ceilingOf = (p: PartialVer): Ver | null => {
+    if (p.parts[0] === null) return null
+    if (p.parts[1] === null) return { major: p.parts[0] + 1, minor: 0, patch: 0, pre: ['0'] }
+    if (p.parts[2] === null) return { major: p.parts[0], minor: p.parts[1] + 1, patch: 0, pre: ['0'] }
+    return { major: p.parts[0], minor: p.parts[1], patch: p.parts[2] + 1, pre: ['0'] }
+  }
+  const matchAtom = (cmp: Ver, op: string, partial: PartialVer): boolean => {
+    const full = partial.parts[2] !== null
+    if (partial.parts[0] === null) return op !== '<' && op !== '>'
+    const floor = floorOf(partial, !full)
+    if (full) {
+      const c = compare(cmp, floor)
+      if (op === '>=') return c >= 0
+      if (op === '>') return c > 0
+      if (op === '<=') return c <= 0
+      if (op === '<') return c < 0
+      if (op === '^') {
+        if (c < 0) return false
+        const major = floor.major
+        const minor = floor.minor
+        const upper: Ver = major > 0
+          ? { major: major + 1, minor: 0, patch: 0, pre: ['0'] }
+          : minor > 0
+            ? { major: 0, minor: minor + 1, patch: 0, pre: ['0'] }
+            : { major: 0, minor: 0, patch: floor.patch + 1, pre: ['0'] }
+        return compare(cmp, upper) < 0
+      }
+      if (op === '~') {
+        if (c < 0) return false
+        return compare(cmp, { major: floor.major, minor: floor.minor + 1, patch: 0, pre: ['0'] }) < 0
+      }
+      return c === 0
+    }
+    const ceiling = ceilingOf(partial)
+    if (op === '>=') return compare(cmp, floor) >= 0
+    if (op === '>') return ceiling === null ? false : compare(cmp, ceiling) >= 0
+    if (op === '<') return compare(cmp, floor) < 0
+    if (op === '<=') return ceiling === null ? true : compare(cmp, ceiling) < 0
     if (op === '^') {
-      const upper = target.major > 0
-        ? { major: target.major + 1, minor: 0, patch: 0, pre: null }
-        : target.minor > 0
-          ? { major: 0, minor: target.minor + 1, patch: 0, pre: null }
-          : { major: 0, minor: 0, patch: target.patch + 1, pre: null }
-      return c >= 0 && compare(cmp, upper) < 0
+      if (compare(cmp, floor) < 0) return false
+      const major = partial.parts[0] as number
+      const minor = partial.parts[1]
+      let upper: Ver
+      if (major > 0) upper = { major: major + 1, minor: 0, patch: 0, pre: ['0'] }
+      else if (minor === null) upper = { major: 1, minor: 0, patch: 0, pre: ['0'] }
+      else if (minor > 0) upper = { major: 0, minor: minor + 1, patch: 0, pre: ['0'] }
+      else upper = { major: 0, minor: 1, patch: 0, pre: ['0'] }
+      return compare(cmp, upper) < 0
     }
     if (op === '~') {
-      const upper = { major: target.major, minor: target.minor + 1, patch: 0, pre: null }
-      return c >= 0 && compare(cmp, upper) < 0
+      if (compare(cmp, floor) < 0) return false
+      const upper: Ver = partial.parts[1] === null
+        ? { major: (partial.parts[0] as number) + 1, minor: 0, patch: 0, pre: ['0'] }
+        : { major: partial.parts[0] as number, minor: partial.parts[1] + 1, patch: 0, pre: ['0'] }
+      return compare(cmp, upper) < 0
     }
-    return c === 0
+    return ceiling === null ? true : compare(cmp, floor) >= 0 && compare(cmp, ceiling) < 0
   }
-  const cleanRange = range.replace(/,/g, ' ').replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1').trim()
+  const cleanRange = String(range).replace(/,/g, ' ').trim()
   if (cleanRange === '') return true
-  const v = parse(version)
-  if (v === null) return false
-  return cleanRange.split('||').some(clause => clause.trim().split(/\s+/).filter(Boolean).every(part => matchComparator(v, part)))
+  const parsedVersion = parseFull(version)
+  if (parsedVersion === null) return false
+  const evalClause = (clause: string): boolean => {
+    const text = clause.trim()
+    if (text === '') return true
+    const hyphen = text.match(/^(\S+)\s+-\s+(\S+)$/)
+    if (hyphen !== null) {
+      const low = parsePartial(hyphen[1]!)
+      const high = parsePartial(hyphen[2]!)
+      if (low === null || high === null) return false
+      if (compare(parsedVersion, floorOf(low, true)) < 0) return false
+      if (high.parts[0] === null) return true
+      return compare(parsedVersion, ceilingOf(high)!) < 0
+    }
+    const normalized = text.replace(/(>=|<=|>|<|=|\^|~)\s+/g, '$1')
+    return normalized.split(/\s+/).filter(Boolean).every((token) => {
+      const m = token.match(/^(>=|<=|>|<|=|\^|~)?(.*)$/)
+      if (m === null) return false
+      const partial = parsePartial(m[2] ?? '')
+      if (partial === null) return false
+      return matchAtom(parsedVersion, m[1] ?? '', partial)
+    })
+  }
+  return cleanRange.split('||').some(evalClause)
 }
 
 const SDK_PRESET_TURN_LAUNCHER_SOURCE = String.raw`
@@ -2960,7 +3144,7 @@ function buildTurnPatches(tempDir, dshHome, cfg) {
     const pluginPath = path.join(tempDir, 'preset-liangshen.yml');
     fs.writeFileSync(pluginPath, '- insert:\n    - id: dsh-ssh-preset-liangshen\n      name: ' + JSON.stringify(entry) + '\n', { mode: 0o600 });
     patchFiles.push(pluginPath);
-    requiredRange = (pkg.dsh && pkg.dsh.engines && pkg.dsh.engines.dsh) || (pkg.engines && pkg.engines.dsh) || '';
+    requiredRange = (pkg.dsh && pkg.dsh.engines && pkg.dsh.engines.dsh) || (pkg.engines && pkg.engines.dsh) || (pkg.peerDependencies && pkg.peerDependencies['@deepseek-ai/dsh']) || '';
   }
   if (cfg.permissionMode) {
     const yaml = [

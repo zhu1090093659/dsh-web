@@ -135,14 +135,17 @@ function isStoredSecretValue(value: unknown): boolean {
 function isStoredHostShape(value: unknown): boolean {
   if (!isRecordValue(value)) return false
   if (typeof value.alias !== 'string' || value.alias === '') return false
-  if (typeof value.host !== 'string' || typeof value.user !== 'string') return false
+  if (typeof value.host !== 'string' || value.host === '' || typeof value.user !== 'string' || value.user === '') return false
   if (value.port !== undefined && (typeof value.port !== 'number' || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535)) return false
-  if (value.proxyJump !== undefined && (!Array.isArray(value.proxyJump) || value.proxyJump.some(item => typeof item !== 'string'))) return false
+  if (value.proxyJump !== undefined && (!Array.isArray(value.proxyJump) || value.proxyJump.some(item => typeof item !== 'string' || item === ''))) return false
+  if (value.proxyCommand !== undefined && typeof value.proxyCommand !== 'string') return false
   if (value.tags !== undefined && (!Array.isArray(value.tags) || value.tags.some(item => typeof item !== 'string'))) return false
   if (value.description !== undefined && typeof value.description !== 'string') return false
   if (value.environment !== undefined && typeof value.environment !== 'string') return false
   if (value.location !== undefined && typeof value.location !== 'string') return false
   if (value.forwardAgent !== undefined && typeof value.forwardAgent !== 'boolean') return false
+  if (value.createdAt !== undefined && (typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt))) return false
+  if (value.updatedAt !== undefined && (typeof value.updatedAt !== 'number' || !Number.isFinite(value.updatedAt))) return false
   if (!isRecordValue(value.auth)) return false
   const auth = value.auth
   if (auth.kind !== 'key' && auth.kind !== 'password' && auth.kind !== 'agent') return false

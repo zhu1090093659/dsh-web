@@ -24,6 +24,7 @@ import {
 } from './harness-runner.ts'
 
 const REMOTE_RUNS_RELATIVE = '/.dsh/dsh-agents/harness-runs'
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** One raw log slice; base64 keeps each transport answer under dsh-ssh's 2 MiB cap. */
 const LOG_CHUNK_RAW_BYTES = 1_000_000
@@ -102,7 +103,8 @@ function remoteCwd(profileCwd: string | undefined, remoteHome: string): string {
 function parseExitCode(raw: string | undefined): number | null {
   const trimmed = (raw ?? '').trim()
   if (!/^-?\d+$/.test(trimmed)) return null
-  return Number(trimmed)
+  const value = Number(trimmed)
+  return Number.isSafeInteger(value) ? value : null
 }
 
 function remoteExit(state: HarnessSshExecResult): { state: 'exited' | 'lost' | 'running' | 'failed'; exitCode?: number | null; detail?: string } {
@@ -142,12 +144,16 @@ export class SshHarnessRunner implements HarnessRunner {
     const runCwd = remoteCwd(profile.cwd, remoteHome)
     const invocation = adapter.invocation(profile, { prompt: input.prompt, cwd: runCwd })
     if (invocation.argv.length === 0 || invocation.argv[0].trim() === '') throw new Error('the harness adapter returned no command')
+    if (invocation.argv[0].startsWith('-')) throw new Error('the harness adapter returned an option-like command name')
     const directoryQuoted = harnessShellQuote(directory)
     const stdoutPath = directory + '/stdout.log'
     const stderrPath = directory + '/stderr.log'
     const promptPath = directory + '/prompt.txt'
     const commandLines: string[] = ['cd ' + harnessShellQuote(runCwd) + ' || exit 125']
-    for (const [key, value] of Object.entries(profile.env ?? {})) commandLines.push('export ' + key + '=' + harnessShellQuote(value))
+    for (const [key, value] of Object.entries(profile.env ?? {})) {
+      if (!ENV_KEY_RE.test(key)) throw new Error('the env key "' + key + '" is not a variable name')
+      commandLines.push('export ' + key + '=' + harnessShellQuote(value))
+    }
     const stdinRedirect = invocation.stdin === undefined ? ' < /dev/null' : ' < ' + harnessShellQuote(promptPath)
     commandLines.push('exec ' + harnessShellJoin(invocation.argv) + stdinRedirect + ' > ' + harnessShellQuote(stdoutPath) + ' 2> ' + harnessShellQuote(stderrPath))
     const cmdScript = commandLines.join('\n') + '\n'
@@ -172,9 +178,16 @@ export class SshHarnessRunner implements HarnessRunner {
       throw new Error('the ssh harness files could not be prepared: ' + (error instanceof Error ? error.message : String(error)), { cause: error })
     }
     const launch = 'cd ' + directoryQuoted + ' && { if command -v setsid >/dev/null 2>&1; then setsid nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & else nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & fi; echo $! > pid; cat pid; }'
-    const started = await face.exec(alias, launch, { timeoutMs: HARNESS_START_TIMEOUT_MS })
+    let started: HarnessSshExecResult
+    try {
+      started = await face.exec(alias, launch, { timeoutMs: HARNESS_START_TIMEOUT_MS })
+    } catch (error) {
+      await this.cleanup(face, alias, directory)
+      throw new Error('the ssh harness could not start: ' + (error instanceof Error ? error.message : String(error)), { cause: error })
+    }
     const pidText = started.stdout.trim().split(/\r?\n/).pop()?.trim() ?? ''
-    if (!started.success || started.exitCode !== 0 || !/^\d+$/.test(pidText)) {
+    const pidNumber = Number(pidText)
+    if (!started.success || started.exitCode !== 0 || !/^\d+$/.test(pidText) || !Number.isSafeInteger(pidNumber) || pidNumber <= 0) {
       const detail = detailOf(started)
       await this.cleanup(face, alias, directory)
       throw new Error('the ssh harness could not start: ' + detail)
@@ -207,8 +220,10 @@ export class SshHarnessRunner implements HarnessRunner {
       try {
         const sizeResult = await face.exec(alias, 'wc -c < ' + quoted + ' 2>/dev/null || printf 0', { timeoutMs: 15_000 })
         if (!sizeResult.success || sizeResult.exitCode !== 0) return { text: '', error: detailOf(sizeResult) }
-        const size = Number(sizeResult.stdout.trim())
-        if (!Number.isFinite(size) || size < 0) return { text: '', error: 'the remote log size was unreadable' }
+        const sizeText = sizeResult.stdout.trim()
+        if (!/^\d+$/.test(sizeText)) return { text: '', error: 'the remote log size was unreadable' }
+        const size = Number(sizeText)
+        if (!Number.isSafeInteger(size)) return { text: '', error: 'the remote log size was unreadable' }
         const chunks: Buffer[] = []
         let offset = Math.max(0, size - maxBytes)
         while (offset < size) {
@@ -358,9 +373,9 @@ export class SshHarnessRunner implements HarnessRunner {
       return { ok: false, error: 'the dsh-ssh host registry has no host called "' + String(alias) + '"' }
     }
     const command = profile.command?.trim() || adapter.defaultCommand
-    const line = harnessShellJoin([command, ...(adapter.versionArgs ?? ['--version'])])
     let result: HarnessSshExecResult
     try {
+      const line = harnessShellJoin([command, ...(adapter.versionArgs ?? ['--version'])])
       result = await face.exec(alias, line, { timeoutMs: HARNESS_PROBE_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
     } catch (error) {
       return { ok: false, error: boundHarnessText(error instanceof Error ? error.message : String(error), HARNESS_DIAGNOSTIC_MAX_BYTES) }

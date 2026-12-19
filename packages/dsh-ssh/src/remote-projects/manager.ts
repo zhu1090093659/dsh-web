@@ -32,6 +32,7 @@ import {
 import { RemoteProjectsConfigStore } from './config-store.ts'
 import {
   buildImageReadStdin,
+  buildIndexCacheCheckCommand,
   buildIndexProbeStdin,
   buildHostTurnSocketCommand,
   buildProjectFilesStdin,
@@ -43,6 +44,7 @@ import {
   buildSessionMetaStdin,
   buildSessionReadStdin,
   decodeFramedEnvelope,
+  decodeIndexCacheCheck,
   REMOTE_NODE_COMMAND,
   validateAttachmentId,
   validateRasterImagePath,
@@ -50,6 +52,7 @@ import {
   validateSessionId,
   type RemoteImageReadOutput,
   type RemoteIndexProbeOutput,
+  type IndexCacheCheckResult,
   type RemoteProjectFilesOutput,
   type RemoteProjectFileOutput,
   type RemoteProjectGitOutput,
@@ -521,6 +524,26 @@ export class RemoteProjectsManager {
     return worker
   }
 
+  private async tryIndexCache(
+    alias: string,
+    input: RemoteIndexProbeInput,
+    signal?: AbortSignal,
+  ): Promise<IndexCacheCheckResult | undefined> {
+    try {
+      const command = buildIndexCacheCheckCommand({ dshHome: input.dshHome, dshBin: input.dshBin })
+      const result = await this.engine.execStream(alias, command, {
+        timeoutMs: Math.min(this.syncTimeoutMs, 5_000),
+        maxStdoutBytes: 2 * 1024 * 1024,
+        attempts: 1,
+        signal,
+      })
+      if (!result.success || result.exitCode !== 0) return undefined
+      return decodeIndexCacheCheck(result.stdout.toString('utf8'), input)
+    } catch {
+      return undefined
+    }
+  }
+
   private async executeDeviceSync(
     host: SshHostSummary,
     cfg: RemoteDeviceConfig,
@@ -536,20 +559,28 @@ export class RemoteProjectsManager {
       pinnedProjects: cfg.pinnedProjects,
       maxSessionsPerProject: 60,
     }
-    const stdin = buildIndexProbeStdin(input)
 
     try {
       let payload: RemoteIndexProbeOutput | undefined
-      const worker = this.workerFor(host.alias)
-      if (worker !== undefined) {
-        try {
-          payload = await worker.request<RemoteIndexProbeOutput>('probe', input, this.syncTimeoutMs, signal)
-        } catch (error) {
-          if (signal?.aborted) throw error
-          payload = undefined
+      const liveWorker = this.workers.get(host.alias)?.alive === true
+      if (!force && prev !== undefined && prev.platform !== 'win32' && !liveWorker) {
+        const cached = await this.tryIndexCache(host.alias, input, signal)
+        if (cached?.status === 'fresh') payload = cached.payload
+        else if (cached?.status === 'miss') input.previousFingerprint = undefined
+      }
+      if (payload === undefined) {
+        const worker = this.workerFor(host.alias)
+        if (worker !== undefined) {
+          try {
+            payload = await worker.request<RemoteIndexProbeOutput>('probe', input, this.syncTimeoutMs, signal)
+          } catch (error) {
+            if (signal?.aborted) throw error
+            payload = undefined
+          }
         }
       }
       if (payload === undefined) {
+        const stdin = buildIndexProbeStdin(input)
         const execResult = await this.engine.execStream(host.alias, REMOTE_NODE_COMMAND, {
           stdin,
           timeoutMs: this.syncTimeoutMs,

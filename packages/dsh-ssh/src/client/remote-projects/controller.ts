@@ -1904,12 +1904,15 @@ export class RemoteProjectsController {
 
     if (frame.type === 'turn_started') {
       if (active.streamingTurn?.requestId !== frame.requestId) return
+      const assignedSessionId = active.sessionId === null && typeof frame.sessionId === 'string' && frame.sessionId !== ''
       this.activeSession = {
         ...active,
         sessionId: frame.sessionId ?? active.sessionId,
         streamingTurn: { ...active.streamingTurn, runId: frame.runId },
       }
+      if (assignedSessionId && typeof frame.sessionId === 'string') this.syncRunningToDevices(active.alias, frame.sessionId, true)
       this.commit()
+      if (assignedSessionId) void this.syncDevices({ alias: active.alias, force: true })
       return
     }
 

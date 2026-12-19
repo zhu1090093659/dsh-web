@@ -86,8 +86,11 @@ export class HarnessTailBuffer {
 
 export function boundHarnessText(text: string, maxBytes: number): string {
   const buffer = Buffer.from(text, 'utf8')
-  if (buffer.length <= maxBytes) return text
-  return buffer.subarray(0, maxBytes).toString('utf8') + '...'
+  const limit = Math.max(0, Math.floor(Number.isNaN(maxBytes) ? 0 : maxBytes))
+  if (buffer.length <= limit) return text
+  let end = limit
+  while (end > 0 && (buffer[end]! & 0xc0) === 0x80) end -= 1
+  return buffer.subarray(0, end).toString('utf8') + '...'
 }
 
 export function firstNonEmptyLine(text: string): string | undefined {

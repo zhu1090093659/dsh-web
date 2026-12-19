@@ -32,7 +32,7 @@ describe('harness wake overlay', () => {
     await flush()
     // Then it shows the agent output and dismisses on the hide button
     const overlay = view.container.querySelector('[data-dsh-plugin="agents"][data-dsh-part="harness-wake"]')
-    expect(overlay).not.toBeNull()
+    expect(overlay?.getAttribute('aria-label')).toBe(t('harness.wake.label', { name: 'Claude' }))
     expect(overlay?.textContent).toContain('Claude')
     expect(overlay?.textContent).toContain('linxin')
     expect(transport.harnessLiveQueries[0]).toEqual({ id: 'live-1' })
@@ -64,7 +64,7 @@ describe('harness wake overlay', () => {
     // When the operator presses cancel
     expect(transport.harnessLiveQueries[0]).toEqual({ runId: 'run-10' })
     const cancel = view.container.querySelector('button[aria-label="' + t('harness.live.cancel') + '"]')
-    expect(cancel).not.toBeNull()
+    expect(cancel?.textContent).toBe(t('harness.live.cancel'))
     click(cancel!)
     await flush()
     // Then the host cancels that live session
@@ -76,6 +76,7 @@ describe('harness wake overlay', () => {
     const wake = wakeOf()
     wake.open({ key: 'harness:live-9', profileName: 'Claude', query: { id: 'live-9' } })
     const transport = fakeTransport({ harnessLive: async () => { throw new Error('down') } })
+    // When the overlay mounts
     const view = mount(<HarnessWakeOverlay transport={transport} wake={wake} />)
     await flush()
     // Then the panel announces the failure

@@ -278,4 +278,8 @@ export const ru: Record<string, string> = {
   'mention.started': 'Агент {name} разбужен, сессия {session}',
   'mention.harnessStarted': 'Агент {name} разбужен ({harness})',
   'mention.harnessNeedsTask': 'Для прямого пробуждения Harness нужна задача.',
+  'harness.wake.label': '{name}: живое выполнение',
+  'harness.wake.dismiss': 'Свернуть',
+  'harness.wake.ended': 'Сессия завершилась или устарела',
+  'harness.wake.noLive': 'Живой сессии нет (разовый запуск смотрите в истории запусков панели «Агенты»)',
 }

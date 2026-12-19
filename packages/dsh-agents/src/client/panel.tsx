@@ -6,6 +6,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import { AgentsPage } from './AgentsPage.tsx'
+import { HarnessWakeOverlay } from './HarnessWakeOverlay.tsx'
+import { createHarnessWakeStore } from './harness-wake.ts'
+import type { HarnessWakeStore } from './harness-wake.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { t } from './locales.ts'
 import type { SessionFacesStore } from './session-faces.ts'
@@ -53,6 +56,7 @@ export function registerAgentsPanel(
   ctx: ClientContext,
   transport: AgentsTransport,
   faces: SessionFacesStore,
+  wake: HarnessWakeStore = createHarnessWakeStore(),
 ): () => void {
   const slots = ctx.slots as {
     inject(key: string, callback: () => () => void): () => void
@@ -73,6 +77,12 @@ export function registerAgentsPanel(
     key: AGENTS_PANEL_ID,
     inject: (): AgentsPanelFace => ({ transport, faces }),
   }, AgentsPanelPage as never)))
+
+  disposers.push(slots.inject('shell.overlay', () => slots.register({
+    name: 'shell.overlay',
+    id: 'dsh-agents.harness-wake',
+    inject: () => ({ transport, wake }),
+  }, HarnessWakeOverlay as never)))
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose()

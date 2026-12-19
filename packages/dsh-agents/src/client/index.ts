@@ -17,6 +17,7 @@ import type { PluginCardContext, SettingsPluginItemOwnerProps } from './plugin-c
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { bridgeSessionFaces, createSessionFaces } from './session-faces.ts'
 import { bridgeAgentMention, createMentionStateCache } from './agent-mention.ts'
+import { createHarnessWakeStore } from './harness-wake.ts'
 
 /** Require locale so dictionaries are registered before the first paint. */
 export const inject = ['slots', 'locale']
@@ -69,6 +70,7 @@ export function apply(ctx: ClientContext): void {
   const baseTransport = createAgentsTransport()
   const harnessMirror = createHarnessStateMirror()
   const mentionCache = createMentionStateCache()
+  const wake = createHarnessWakeStore()
   const harnessViews = createHarnessToolViewRegistry(ctx, baseTransport)
   const transport = observeAgentsTransport(baseTransport, runMirror, (view) => {
     const snapshot = harnessMirror.setState(view)
@@ -77,9 +79,9 @@ export function apply(ctx: ClientContext): void {
   })
   const faces = createSessionFaces()
   bridgeSessionFaces(ctx, faces)
-  ctx.effect(() => registerAgentsPanel(ctx, transport, faces), 'dsh-agents: sidebar row and page')
+  ctx.effect(() => registerAgentsPanel(ctx, transport, faces, wake), 'dsh-agents: sidebar row and page')
   try {
-    const disposeMention = bridgeAgentMention(ctx, transport, faces, mentionCache)
+    const disposeMention = bridgeAgentMention(ctx, transport, faces, mentionCache, wake)
     ctx.effect(() => disposeMention, 'dsh-agents: @ agent mention')
   } catch {
   }

@@ -278,6 +278,10 @@ export const zh = {
   'mention.started': '已唤醒 {name}，会话 {session}',
   'mention.harnessStarted': '已唤醒 {name}（{harness}）',
   'mention.harnessNeedsTask': '直接唤醒 Harness 需要输入任务内容。',
+  'harness.wake.label': '{name} 实时执行',
+  'harness.wake.dismiss': '收起',
+  'harness.wake.ended': '会话已结束或已过期',
+  'harness.wake.noLive': '暂无实时会话（一次性运行请到智能体面板运行记录查看）',
 }
 
 export type AgentsKey = keyof typeof zh
@@ -559,6 +563,10 @@ export const en: Record<AgentsKey, string> = {
   'mention.started': 'Woke {name} in session {session}',
   'mention.harnessStarted': 'Woke {name} on {harness}',
   'mention.harnessNeedsTask': 'Waking a harness directly needs a task.',
+  'harness.wake.label': '{name} live run',
+  'harness.wake.dismiss': 'Hide',
+  'harness.wake.ended': 'The live session ended or expired',
+  'harness.wake.noLive': 'No live session (see Agents run history for one-shot runs)',
 }
 
 export function dictionary(): Record<AgentsKey, string> {

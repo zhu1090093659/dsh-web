@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-19-agents-cli-harness-subplugins.md: 79b5844cbf7cd80bdacd95a9e55de2988cb6b35e
-2026-12-19-agents-cli-harness-subplugins.zh.md: 7abe3de4d37a1b8b78103861ceb9222ec9ee64f5
+2026-12-19-agents-cli-harness-subplugins.md: 2ef7614dfa2bcb4faac87e42f4adde5ae86a1915
+2026-12-19-agents-cli-harness-subplugins.zh.md: 6262c3bdd0e463b6ac965bd59cfba0c5cf986f71

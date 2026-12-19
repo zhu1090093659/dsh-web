@@ -13,6 +13,7 @@ import type {
 import type { AgentsStateView, HarnessProfile, TeamDefinition } from '../protocol.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { failureOf } from './host-api.ts'
+import type { HarnessWakeStore } from './harness-wake.ts'
 import { t } from './locales.ts'
 import type { SessionFacesStore } from './session-faces.ts'
 
@@ -215,6 +216,7 @@ export interface AgentMentionDeps {
   readonly transport: AgentsTransport
   readonly faces: SessionFacesStore
   readonly cache: MentionStateCache
+  readonly wake?: HarnessWakeStore
 }
 
 function uniqueInsensitive(entries: readonly AgentMentionEntry[], handle: string): AgentMentionEntry | undefined {
@@ -238,12 +240,19 @@ export function createAgentMentionSource(deps: AgentMentionDeps): InputTriggerSo
       try {
         if (entry.kind === 'harness') {
           if (task === '') return { kind: 'error', text: t('mention.harnessNeedsTask') }
-          await deps.transport.harnessRun(entry.harnessId, task, sessionId)
+          const result = await deps.transport.harnessRun(entry.harnessId, task, sessionId)
+          deps.wake?.open({
+            key: 'harness:' + result.id,
+            profileName: result.session?.profileName ?? entry.name,
+            query: { id: result.id },
+          })
           return { kind: 'success', text: t('mention.harnessStarted', { name: entry.name, harness: entry.runtime }) }
         }
         const run = await deps.transport.run(entry.teamId, entry.memberId, task === '' ? undefined : task, sessionId)
         if (run.sessionId === undefined) {
-          const harnessName = harnessNameOf(deps.cache.get(), run.harness ?? entry.harnessId ?? '')
+          const harnessId = run.harness ?? entry.harnessId ?? ''
+          const harnessName = harnessId === '' ? entry.name : harnessNameOf(deps.cache.get(), harnessId)
+          deps.wake?.open({ key: 'run:' + run.id, profileName: harnessName, query: { runId: run.id } })
           return { kind: 'success', text: t('mention.harnessStarted', { name: entry.name, harness: harnessName }) }
         }
         const opener = deps.faces.getSnapshot().openSession
@@ -303,8 +312,9 @@ export function bridgeAgentMention(
   transport: AgentsTransport,
   faces: SessionFacesStore,
   cache: MentionStateCache = createMentionStateCache(),
+  wake?: HarnessWakeStore,
 ): () => void {
-  const source = createAgentMentionSource({ transport, faces, cache })
+  const source = createAgentMentionSource({ transport, faces, cache, ...(wake === undefined ? {} : { wake }) })
   const disposers: Array<() => void> = []
   const injectFn = (ctx as unknown as {
     inject?: (deps: readonly string[], callback: (scope: ClientContext) => unknown) => { dispose?: () => unknown }

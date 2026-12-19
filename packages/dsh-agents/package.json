@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-agents",
   "description": "Agent squads for the DSH Web GUI: reusable member definitions whose brief joins that member session system prompt, launched as real DSH sessions or external CLI harnesses for members and the Lead, plus @ wake-up from the composer.",
-  "version": "0.4.31",
+  "version": "0.4.32",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",

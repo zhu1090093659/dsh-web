@@ -38,6 +38,10 @@ DSH Web GUI 插件 dsh-browser-view（实时浏览器视图）。包级规则：
 - 插件 dispose 时必须停掉投屏：隔离模式杀掉自己启动的 Chromium 子进程；外部 CDP 只
   分离，不关闭浏览器或其标签页。配置切换同样只分离外部会话。修改生命周期要同步 README
   的 `安全模型` 与本节。
+- Windows 兼容层与重启清理：隔离启动传给浏览器的环境只剔除 `__COMPAT_LAYER` 中自动
+  附加的 `Detectors*` token（大小写不敏感，保留用户其他层；仅在为空时删除变量），不得改
+  宿主环境。启动器以退出码 0 移交时继续等待真实 DevTools 端点；停止或失败清理不得把
+  已退出的启动器当作浏览器已停止，应通过真实端点结束重启后的浏览器并确认它已消失。
 - 闲置关闭（`idleCloseDays`，默认 3 天，0 关闭）只关本插件自己创建的标签页：
   `TabManager.idleCandidates` 只认 `origin === 'created'`，接管的真实页面永不因计时被关闭。
   活跃信号只有工具调用（`BrowserViewService.tabFor` 解析成功后 touch），面板观看、投屏帧

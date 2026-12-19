@@ -14,7 +14,7 @@ Status: implemented
 
 `showLocalDeviceName` 是 Host 配置字段，默认 `false`，作为 volatile 设置暴露。只有开启后才显示本机设备标签；Git 分支始终显示，远程行继续显示 SSH 主机别名。客户端把实时偏好传给元数据挂载，切换时只更新已有元数据行，不重挂会话行，也不清除分支。
 
-元数据插入到标题之后。原生主题下保留独立的紧凑副行，布局选择器限定在 `body:not([data-dsh-claude-style])`；Claude Style 下则成为标题后的行内 flex 项，最多占行宽的 38%，超出部分省略，不绝对定位，也不设置固定行高。官方标题保持自身的截断逻辑，时间戳和悬停操作仍处在原 flex 槽位，所以原生 32px、Claude 28px 与紧凑 24px 的行高都保持不变。
+元数据插入到标题之后。原生主题下保留独立的紧凑副行，布局选择器限定在 `body:not([data-dsh-claude-style])`；Claude Style 下则成为标题后的行内 flex 项，最多占行宽的 38%，超出部分省略，不绝对定位，也不设置固定行高。官方标题保持自身的截断逻辑，时间戳和悬停操作仍处在原 flex 槽位，所以原生 32px、Claude 28px 与紧凑 24px 的行高都保持不变。本段描述的原生副行布局已由[单行会话元数据](2026-12-18-ssh-sidebar-single-line-session-meta.zh.md)取代：所有主题都把元数据保留在行内，远程行也压缩为单行。
 
 ## Alternatives considered
 
@@ -30,4 +30,4 @@ Status: implemented
 
 触发器位于新建会话行右端，与新会话按钮保持相同的拉伸高度与细边框，不遮挡官方按钮，窄宽度下单个标签可收缩省略且仍可点击；实测触发器与菜单几何数据记录在 [2026-12-19-ssh-sidebar-device-menu-ux](2026-12-19-ssh-sidebar-device-menu-ux.md)。Fragment 同级 DOM 约定与 Claude Style 有标签布局覆盖仍由本文约束，并由单测和包级类型检查覆盖。
 
-本机行默认不再显示设备标签。需要原有本机主机名显示的用户可在插件设置中开启 `showLocalDeviceName`，已渲染的行会即时更新。远程行不变。元数据挂载仍观察官方会话与投影更新，卸载后恢复会话行并释放偏好订阅。
+本机行默认不再显示设备标签。需要原有本机主机名显示的用户可在插件设置中开启 `showLocalDeviceName`，已渲染的行会即时更新。后续的[单行元数据调整](2026-12-18-ssh-sidebar-single-line-session-meta.zh.md)也把远程行压缩为单行。元数据挂载仍观察官方会话与投影更新，卸载后恢复会话行并释放偏好订阅。

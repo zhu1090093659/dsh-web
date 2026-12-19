@@ -735,6 +735,54 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     await act(async () => { unmountSidebar() })
   })
 
+  it('operator recovering from a transient stream drop keeps running state and clears transport error on reconnect snapshot', async () => {
+    vi.useFakeTimers()
+    try {
+      // Given an active streaming turn on a remote session
+      const api = new FakeRemoteProjectsApi()
+      const ctrl = createController(api)
+      await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+      await act(async () => {
+        ctrl.openRemoteSession({
+          alias: 'macbook',
+          projectPath: '/Users/zcl/code/app',
+          projectTitle: 'mac-app',
+          sessionId: 'sess-mac-1',
+          sessionTitle: 'Optimize build speed',
+        })
+        api.stream.emitOpen()
+      })
+      await act(async () => { ctrl.sendPrompt('Render the full video') })
+      expect(ctrl.getSnapshot().activeSession?.streamingTurn?.prompt).toBe('Render the full video')
+      expect(ctrl.getSnapshot().activeSession?.running).toBe(true)
+
+      // When the WebSocket drops unexpectedly
+      await act(async () => {
+        api.stream.onClose?.('connection closed')
+      })
+
+      // Then the session stays marked running while reconnecting instead of flipping idle or cancelling
+      expect(ctrl.getSnapshot().activeSession?.running).toBe(true)
+      expect(ctrl.getSnapshot().activeSession?.error).toBe('connection closed')
+
+      // When reconnect and initial watch snapshot complete while remote turn is still running
+      await act(async () => {
+        vi.advanceTimersByTime(2_000)
+        await Promise.resolve()
+      })
+      await act(async () => {
+        api.stream.emitOpen()
+        api.stream.emitFrame({ type: 'snapshot', page: { ...api.earlierPage, running: true } })
+      })
+
+      // Then the transport error is cleared and running state stays true
+      expect(ctrl.getSnapshot().activeSession?.error).toBeNull()
+      expect(ctrl.getSnapshot().activeSession?.running).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('operator streaming the first turn of a remote draft sees the new sidebar row spin while the device summary lags', async () => {
     // Given a sidebar host and a remote draft turn with no session id yet
     const api = new FakeRemoteProjectsApi()

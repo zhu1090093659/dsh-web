@@ -1338,3 +1338,136 @@ it('operator watching an untitled active session receives tool-result backfills 
     manager.dispose()
   })
 })
+
+function runLocalShell(command: string): Promise<StreamExecResult> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now()
+    const child = spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    child.stdout.on('data', (c: Buffer) => out.push(c))
+    child.stderr.on('data', (c: Buffer) => err.push(c))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      resolve({
+        success: code === 0,
+        exitCode: code,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.concat(out),
+        stderr: Buffer.concat(err).toString('utf8'),
+        durationMs: Date.now() - started,
+        truncated: false,
+      })
+    })
+  })
+}
+
+describe('remote fallback turn lifecycle resilience', () => {
+  it('operator discovering live detached runs across manager restarts reports running until the remote runner finishes', async () => {
+    // Given an open session log and a live detached runner status file on a device without a host bridge
+    const remoteDsh = makeTempDir('dsh-rp-det-remote-')
+    const localState = makeTempDir('dsh-rp-det-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    seedOpenRemoteTurn(remoteDsh, sessionId)
+    let clock = 1_000_000
+    const runDir = join(remoteDsh, 'dsh-ssh-turns', 'run-det-live-1')
+    mkdirSync(runDir, { recursive: true })
+    const statusPath = join(runDir, 'status.json')
+    writeFileSync(statusPath, JSON.stringify({ pid: process.pid, runId: 'run-det-live-1', sessionId, startedAt: clock, done: false }))
+
+    const engine = new FakeSshEngine([hostSummary('lab-det')], async (_alias, command, opts) => {
+      if (opts?.stdin === undefined) return runLocalShell(command)
+      const stdin = String(opts.stdin)
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      if (stdin.startsWith('{"op":')) {
+        return {
+          success: false,
+          exitCode: 42,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.alloc(0),
+          stderr: 'DSH_SSH_HOST_TURN_UNAVAILABLE:ENOENT:no socket',
+          durationMs: 2,
+          truncated: false,
+        }
+      }
+      throw new Error('unexpected remote command')
+    })
+
+    const { manager: firstManager } = setupManager(engine, localState, 'lab-det', remoteDsh, { now: () => clock })
+    let secondManager: RemoteProjectsManager | undefined
+    try {
+      const firstSync = await firstManager.syncDevice('lab-det')
+      expect(firstSync.hostTurnAvailable).toBe(false)
+      expect(firstSync.projects.flatMap(p => p.sessions).find(s => s.id === sessionId)?.running).toBe(true)
+      firstManager.dispose()
+
+      // When a fresh manager instance (simulating a local host restart) inspects the same session
+      secondManager = new RemoteProjectsManager(engine as unknown as SshEngine, {
+        store: new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json')),
+        now: () => clock,
+      })
+      secondManager.patchDeviceConfig({ alias: 'lab-det', enabled: true, dshHome: remoteDsh })
+      const pageWhileLive = await secondManager.readSession({ alias: 'lab-det', sessionId, limit: 20 })
+
+      // And the detached runner finishes on the remote host
+      writeFileSync(statusPath, JSON.stringify({ pid: process.pid, runId: 'run-det-live-1', sessionId, startedAt: clock, done: true, exitCode: 0, finishedAt: clock + 10_000 }))
+      clock += 10_000
+      const pageAfterFinish = await secondManager.readSession({ alias: 'lab-det', sessionId, limit: 20 })
+
+      // Then running reflects live detached execution before finish and settles idle after finish
+      expect(pageWhileLive.running).toBe(true)
+      expect(pageAfterFinish.running).toBe(false)
+    } finally {
+      firstManager.dispose()
+      secondManager?.dispose()
+    }
+  })
+
+  it('operator detaching local streams via stopAllStreams does not emit a cancelled turn_done', async () => {
+    // Given a fallback turn whose follower stays open until aborted
+    const remoteDsh = makeTempDir('dsh-rp-detach-stop-remote-')
+    const localState = makeTempDir('dsh-rp-detach-stop-local-')
+    seedFakeRemoteDshHome(remoteDsh)
+    const engine = new FakeSshEngine([hostSummary('lab-stop')], async (_alias, _cmd, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('{"prompt":')) {
+        opts?.onStdout?.(Buffer.from(JSON.stringify({ type: 'session', sessionId: 'session-det-9' }) + '\n'))
+        return new Promise<StreamExecResult>((resolve) => {
+          opts?.signal?.addEventListener('abort', () => {
+            resolve({
+              success: false,
+              exitCode: null,
+              timedOut: false,
+              cancelled: true,
+              stdout: Buffer.alloc(0),
+              stderr: '',
+              durationMs: 2,
+              truncated: false,
+              error: 'command cancelled by the caller',
+            })
+          }, { once: true })
+        })
+      }
+      throw new Error('unexpected auxiliary command')
+    })
+    const { manager } = setupManager(engine, localState, 'lab-stop', remoteDsh)
+    const frames: RemoteProjectsServerFrame[] = []
+    const turn = manager.runRemoteTurn(
+      { requestId: 'req-detach-1', alias: 'lab-stop', cwd: '/srv/demo-app', prompt: 'keep going' },
+      frame => frames.push(frame),
+    )
+
+    // When stopAllStreams detaches local followers without user cancellation
+    while (!frames.some(f => f.type === 'turn_started')) await Promise.resolve()
+    manager.stopAllStreams()
+    await turn
+
+    // Then no cancelled turn_done is emitted for the still-running remote turn
+    expect(frames.some(f => f.type === 'turn_started')).toBe(true)
+    expect(frames.some(f => f.type === 'turn_done')).toBe(false)
+    manager.dispose()
+  })
+})
+

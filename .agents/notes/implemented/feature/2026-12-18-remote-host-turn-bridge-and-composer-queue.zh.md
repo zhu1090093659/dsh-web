@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-`dsh-ssh` 宿主半区在 POSIX 系统上于 `$DSH_HOME/dsh-ssh-host-turn.sock` 启动一个 0600 权限的 Unix 套接字。它接收 NDJSON 的 `prompt`、`cancel` 与 `update-queue` 请求，并交给拥有该会话的 DSH 宿主的 `sessionController`，因此提示、排队、插话、取消以及权限/模型选择都在拥有该会话的进程内执行。服务端订阅 `session/event`，并通过同一连接回传助手增量、工具生命周期与 `turn/end` 完成帧。远端索引探测报告 `hostTurnAvailable`；设备快照声明可用时，Mac Host 优先用该套接字桥执行普通回合，套接字不可用时回退到 `sdk-preset` 回合运行时（见 [远程预设回合回退](../bug-fix/2026-12-19-remote-preset-turn-fallback.zh.md)）。插话与运行中会话的取消依赖该宿主桥。
+`dsh-ssh` 宿主半区在 POSIX 系统上于 `$DSH_HOME/dsh-ssh-host-turn.sock` 启动一个 0600 权限的 Unix 套接字。它接收 NDJSON 的 `prompt`、`cancel` 与 `update-queue` 请求，并交给拥有该会话的 DSH 宿主的 `sessionController`，因此提示、排队、插话、取消以及权限/模型选择都在拥有该会话的进程内执行。服务端订阅 `session/event`，并通过同一连接回传助手增量、工具生命周期与 `turn/end` 完成帧。远端索引探测报告 `hostTurnAvailable`；设备快照声明可用时，Mac Host 优先用该套接字桥执行普通回合，套接字不可用时回退到 `sdk-preset` 回合运行时（见 [远程预设回合回退](../bug-fix/2026-12-19-remote-preset-turn-fallback.zh.md)）。插话依赖该宿主桥；运行中会话的取消在宿主桥可用时走宿主桥，在 `sdk-preset` 回退路径上走显式的远端 detached 回合取消（见 [远程回合生命周期与传输解耦](../bug-fix/2026-12-19-ssh-remote-turn-transport-decoupling.zh.md)）。
 
 远程输入框在回合运行期间保持可编辑。普通 Enter 与主按钮把草稿加入本地队列；Cmd/Ctrl+Enter 通过宿主桥发送立即插话请求。队列浮层列出待发消息并提供立即发送与移除操作，队列中的消息会在当前回合与已入队后续消息结束后自动派发。通过宿主桥创建的新会话在 `workspaceRegistry` 暴露路径时挂到匹配的工作区。
 

@@ -2741,6 +2741,7 @@ ${IMAGE_READ_BODY}`
 export interface RemoteTurnCommandInput {
   cwd: string
   sessionId?: string
+  runId?: string
   dshBin?: string
   dshHome?: string
   permissionMode?: string
@@ -3219,6 +3220,7 @@ main().catch((error) => {
 interface NormalizedRemoteTurnInput {
   cwd: string
   sessionId?: string
+  runId?: string
   permissionMode?: string
   dshBin: string
   dshHome: string
@@ -3232,6 +3234,9 @@ function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemo
   const cwd = validateRemotePath(input.cwd, 'cwd')
   const sessionId = input.sessionId !== undefined && input.sessionId !== ''
     ? validateSessionId(input.sessionId)
+    : undefined
+  const runId = input.runId !== undefined && input.runId !== ''
+    ? validateTurnRunId(input.runId)
     : undefined
   const permissionMode = validatePermissionMode(input.permissionMode)
   const dshBin = input.dshBin !== undefined && input.dshBin.trim() !== ''
@@ -3251,14 +3256,320 @@ function normalizeRemoteTurnInput(input: RemoteTurnCommandInput): NormalizedRemo
   const agentPreset = input.agentPreset !== undefined && input.agentPreset.trim() !== ''
     ? validateAgentPreset(input.agentPreset)
     : ''
-  return { cwd, ...(sessionId !== undefined ? { sessionId } : {}), ...(permissionMode !== undefined ? { permissionMode } : {}), dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
+  return { cwd, ...(sessionId !== undefined ? { sessionId } : {}), ...(runId !== undefined ? { runId } : {}), ...(permissionMode !== undefined ? { permissionMode } : {}), dshBin, dshHome, provider, model, reasoningEffort, agentPreset }
 }
+
+const RUN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+
+function validateTurnRunId(runId: string): string {
+  const trimmed = runId.trim()
+  if (!RUN_ID_RE.test(trimmed)) throw new Error('invalid runId')
+  return trimmed
+}
+
+function buildNodeScriptCommand(source: string): string {
+  const scriptB64 = Buffer.from(source, 'utf8').toString('base64')
+  const body = `${REMOTE_PATH_SETUP}\nexec node -e 'eval(Buffer.from("${scriptB64}","base64").toString("utf8"))'`
+  return `sh -c ${shellQuote(body)}`
+}
+
+const REMOTE_TURN_BOOTSTRAP_SOURCE = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const cp = require('node:child_process');
+const crypto = require('node:crypto');
+
+const LAUNCHER_SOURCE = Buffer.from('__LAUNCHER_B64__', 'base64').toString('utf8');
+
+function expandHome(value) {
+  if (!value) return value;
+  if (value === '~') return os.homedir();
+  if (value.startsWith('~/')) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+
+function writeStatus(file, status) {
+  const tmp = file + '.tmp.' + process.pid;
+  fs.writeFileSync(tmp, JSON.stringify(status), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function main() {
+  process.stdout.on('error', () => { process.exit(1); });
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) raw += chunk;
+  const payload = JSON.parse(raw || '{}');
+  const cfg = payload.config || {};
+  const dshHome = expandHome(cfg.dshHome || process.env.DSH_HOME || path.join(os.homedir(), '.dsh'));
+  const rootDir = path.join(dshHome, 'dsh-ssh-turns');
+  fs.mkdirSync(rootDir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(rootDir, 0o700); } catch {}
+  const runId = typeof cfg.runId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(cfg.runId)
+    ? cfg.runId
+    : ('run-' + crypto.randomBytes(6).toString('hex'));
+  const runDir = path.join(rootDir, runId);
+  fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(runDir, 0o700); } catch {}
+  const inputPath = path.join(runDir, 'input.json');
+  const runnerPath = path.join(runDir, 'runner.js');
+  const eventsPath = path.join(runDir, 'events.jsonl');
+  const stderrPath = path.join(runDir, 'stderr.log');
+  const statusPath = path.join(runDir, 'status.json');
+  fs.writeFileSync(inputPath, raw || '{}', { mode: 0o600 });
+  fs.writeFileSync(runnerPath, LAUNCHER_SOURCE, { mode: 0o600 });
+
+  const inFd = fs.openSync(inputPath, 'r');
+  const outFd = fs.openSync(eventsPath, 'w');
+  const errFd = fs.openSync(stderrPath, 'w');
+  let child;
+  try {
+    child = cp.spawn(process.execPath, [runnerPath], {
+      cwd: runDir,
+      detached: true,
+      stdio: [inFd, outFd, errFd],
+      env: process.env,
+    });
+  } finally {
+    fs.closeSync(inFd);
+    fs.closeSync(outFd);
+    fs.closeSync(errFd);
+  }
+  child.unref();
+
+  const status = {
+    pid: child.pid || 0,
+    runId,
+    startedAt: Date.now(),
+    done: false,
+    sessionId: typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : null,
+  };
+  writeStatus(statusPath, status);
+
+  let childDone = false;
+  let exitCode = 1;
+  child.on('exit', (code, signal) => {
+    if (childDone) return;
+    childDone = true;
+    exitCode = typeof code === 'number' ? code : 1;
+    status.signal = signal || null;
+  });
+  child.on('error', (err) => {
+    if (childDone) return;
+    childDone = true;
+    exitCode = 1;
+    try {
+      const efd = fs.openSync(stderrPath, 'a');
+      try { fs.writeSync(efd, String(err && err.message ? err.message : err) + '\n'); } finally { fs.closeSync(efd); }
+    } catch {}
+  });
+
+  let offset = 0;
+  let remainder = '';
+  const drain = (finalFlush) => {
+    let fd;
+    try { fd = fs.openSync(eventsPath, 'r'); } catch { return; }
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size > offset) {
+        const buf = Buffer.alloc(size - offset);
+        const read = fs.readSync(fd, buf, 0, buf.length, offset);
+        offset += read;
+        remainder += buf.slice(0, read).toString('utf8');
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    let nl = remainder.indexOf('\n');
+    let sessionChanged = false;
+    while (nl >= 0) {
+      const line = remainder.slice(0, nl);
+      remainder = remainder.slice(nl + 1);
+      if (line.trim() !== '') {
+        process.stdout.write(line + '\n');
+        if (!status.sessionId) {
+          try {
+            const obj = JSON.parse(line);
+            if (obj && typeof obj.sessionId === 'string' && obj.sessionId !== '') {
+              status.sessionId = obj.sessionId;
+              sessionChanged = true;
+            }
+          } catch {}
+        }
+      }
+      nl = remainder.indexOf('\n');
+    }
+    if (sessionChanged) {
+      try { writeStatus(statusPath, status); } catch {}
+    }
+    if (finalFlush && remainder.trim() !== '') {
+      process.stdout.write(remainder + '\n');
+      remainder = '';
+    }
+  };
+
+  let lastHeartbeat = Date.now();
+  while (!childDone) {
+    drain(false);
+    const now = Date.now();
+    if (now - lastHeartbeat >= 15000) {
+      process.stdout.write(JSON.stringify({ type: 'heartbeat' }) + '\n');
+      lastHeartbeat = now;
+    }
+    if (!childDone) await sleep(150);
+  }
+  await sleep(40);
+  drain(true);
+  status.done = true;
+  status.exitCode = exitCode;
+  status.finishedAt = Date.now();
+  try { writeStatus(statusPath, status); } catch {}
+  process.exitCode = exitCode;
+}
+
+main().catch(error => {
+  try { process.stderr.write(String(error && error.stack ? error.stack : error) + '\n'); } catch {}
+  process.exitCode = 1;
+});
+`
+
+const REMOTE_TURN_ACTIVE_RUNS_SOURCE = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const cfg = __CONFIG_JSON__;
+function expand(p) {
+  if (!p) return '';
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+const home = expand(cfg.dshHome || '') || process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+const rootDir = path.join(home, 'dsh-ssh-turns');
+const now = Date.now();
+const active = [];
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return !!(err && err.code === 'EPERM'); }
+}
+function writeStatus(file, status) {
+  try {
+    const tmp = file + '.tmp.' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(status), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {}
+}
+try {
+  const names = fs.readdirSync(rootDir).filter(n => /^[A-Za-z0-9_-]{1,64}$/.test(n));
+  for (const name of names) {
+    const dir = path.join(rootDir, name);
+    const statusFile = path.join(dir, 'status.json');
+    let st;
+    try { st = fs.statSync(dir); } catch { continue; }
+    let status = null;
+    try { status = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch {}
+    const finishedAt = status && typeof status.finishedAt === 'number' ? status.finishedAt : st.mtimeMs;
+    const expired = (status && status.done === true && now - finishedAt > 30 * 60 * 1000) || now - st.mtimeMs > 24 * 60 * 60 * 1000;
+    if (expired) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+      continue;
+    }
+    if (!status || status.done === true) continue;
+    const pid = Number(status.pid);
+    if (!pidAlive(pid)) {
+      status.done = true;
+      status.exitCode = typeof status.exitCode === 'number' ? status.exitCode : 1;
+      status.finishedAt = now;
+      status.exitedUnexpectedly = true;
+      writeStatus(statusFile, status);
+      continue;
+    }
+    if (typeof status.sessionId === 'string' && status.sessionId !== '') {
+      active.push({ runId: name, sessionId: status.sessionId, pid, startedAt: status.startedAt });
+    }
+  }
+} catch {}
+process.stdout.write(JSON.stringify({ ok: true, sessions: active }) + '\n');
+`
+
+const REMOTE_TURN_CANCEL_SOURCE = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const cfg = __CONFIG_JSON__;
+function expand(p) {
+  if (!p) return '';
+  if (p === '~') return os.homedir();
+  if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (err) { return !!(err && err.code === 'EPERM'); }
+}
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+async function main() {
+  const home = expand(cfg.dshHome || '') || process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  const rootDir = path.join(home, 'dsh-ssh-turns');
+  const wantedRunId = typeof cfg.runId === 'string' && cfg.runId !== '' ? cfg.runId : '';
+  const wantedSessionId = typeof cfg.sessionId === 'string' && cfg.sessionId !== '' ? cfg.sessionId : '';
+  const signalled = [];
+  try {
+    for (const name of fs.readdirSync(rootDir)) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) continue;
+      if (wantedRunId !== '' && name !== wantedRunId) continue;
+      const statusFile = path.join(rootDir, name, 'status.json');
+      let status;
+      try { status = JSON.parse(fs.readFileSync(statusFile, 'utf8')); } catch { continue; }
+      if (!status || status.done === true) continue;
+      if (wantedRunId === '' && (wantedSessionId === '' || status.sessionId !== wantedSessionId)) continue;
+      const pid = Number(status.pid);
+      if (!pidAlive(pid)) continue;
+      try { process.kill(pid, 'SIGTERM'); signalled.push(pid); } catch {}
+    }
+  } catch {}
+  if (signalled.length > 0) {
+    await sleep(1200);
+    for (const pid of signalled) {
+      if (pidAlive(pid)) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    }
+  }
+  process.stdout.write(JSON.stringify({ ok: true, signalled }) + '\n');
+}
+main().catch(() => {
+  process.stdout.write(JSON.stringify({ ok: false, signalled: [] }) + '\n');
+});
+`
 
 export function buildRemoteTurnCommand(input: RemoteTurnCommandInput): string {
   normalizeRemoteTurnInput(input)
-  const scriptB64 = Buffer.from(SDK_PRESET_TURN_LAUNCHER_SOURCE, 'utf8').toString('base64')
-  const body = `${REMOTE_PATH_SETUP}\nexec node -e 'eval(Buffer.from("${scriptB64}","base64").toString("utf8"))'`
-  return `sh -c ${shellQuote(body)}`
+  const runnerB64 = Buffer.from(SDK_PRESET_TURN_LAUNCHER_SOURCE, 'utf8').toString('base64')
+  const script = REMOTE_TURN_BOOTSTRAP_SOURCE.replace('__LAUNCHER_B64__', () => runnerB64)
+  return buildNodeScriptCommand(script)
+}
+
+export function buildActiveRemoteTurnsCommand(input: { dshHome?: string } = {}): string {
+  const dshHome = input.dshHome?.trim() ?? ''
+  if (dshHome !== '') validateRemotePath(dshHome, 'dshHome')
+  const script = REMOTE_TURN_ACTIVE_RUNS_SOURCE.replace('__CONFIG_JSON__', () => JSON.stringify({ dshHome }))
+  return buildNodeScriptCommand(script)
+}
+
+export function buildRemoteTurnCancelCommand(
+  input: { dshHome?: string; runId?: string; sessionId?: string },
+): string {
+  const dshHome = input.dshHome?.trim() ?? ''
+  if (dshHome !== '') validateRemotePath(dshHome, 'dshHome')
+  const runId = input.runId !== undefined && input.runId.trim() !== '' ? validateTurnRunId(input.runId) : ''
+  const sessionId = input.sessionId !== undefined && input.sessionId.trim() !== '' ? validateSessionId(input.sessionId) : ''
+  if (runId === '' && sessionId === '') throw new Error('runId or sessionId is required')
+  const script = REMOTE_TURN_CANCEL_SOURCE.replace('__CONFIG_JSON__', () => JSON.stringify({ dshHome, runId, sessionId }))
+  return buildNodeScriptCommand(script)
 }
 
 const HOST_TURN_SOCKET_CLIENT_SCRIPT = String.raw`
@@ -3337,6 +3648,7 @@ export function buildRemoteTurnStdin(
     config: {
       cwd: normalized.cwd,
       ...(normalized.sessionId !== undefined ? { sessionId: normalized.sessionId } : {}),
+      ...(normalized.runId !== undefined ? { runId: normalized.runId } : {}),
       ...(normalized.permissionMode !== undefined ? { permissionMode: normalized.permissionMode } : {}),
       dshBin: normalized.dshBin,
       ...(normalized.dshHome !== '' ? { dshHome: normalized.dshHome } : {}),

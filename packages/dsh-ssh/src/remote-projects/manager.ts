@@ -31,9 +31,11 @@ import {
 } from '../protocol.ts'
 import { RemoteProjectsConfigStore } from './config-store.ts'
 import {
+  buildActiveRemoteTurnsCommand,
   buildImageReadStdin,
   buildIndexProbeStdin,
   buildHostTurnSocketCommand,
+  buildRemoteTurnCancelCommand,
   buildProjectFilesStdin,
   buildProjectFileStdin,
   buildProjectGitStdin,
@@ -217,8 +219,20 @@ interface ActiveTurnEntry {
   runId: string
   alias: string
   sessionId?: string
+  cancelRequested?: boolean
   abort: AbortController
   hostCancel?: () => void
+}
+
+function withDeadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms)
+    timer.unref?.()
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      () => { clearTimeout(timer); resolve(fallback) },
+    )
+  })
 }
 
 interface PendingPromptImage {
@@ -233,6 +247,7 @@ const DEFAULT_MAX_CONCURRENT_SYNCS = 3
 const DEFAULT_SYNC_TIMEOUT_MS = 12_000
 const DEFAULT_SESSION_TIMEOUT_MS = 20_000
 const DEFAULT_TURN_IDLE_TIMEOUT_MS = 180_000
+const DETACHED_RUNS_CACHE_TTL_MS = 5_000
 const DEFAULT_MAX_CONCURRENT_TURNS = 8
 const DEFAULT_MAX_RAW_SESSION_BYTES = 6 * 1024 * 1024
 const DEFAULT_LRU_MAX_ENTRIES = 24
@@ -269,6 +284,8 @@ export class RemoteProjectsManager {
   private parsedLruBytes = 0
   private readonly watches = new Map<string, WatchEntry>()
   private readonly activeTurns = new Map<string, ActiveTurnEntry>()
+  private readonly detachedRunsCache = new Map<string, { sessionIds: Set<string>; at: number }>()
+  private readonly detachedRunsInFlight = new Map<string, Promise<void>>()
   private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[]; truncated: boolean }>()
   private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
   private imageLruBytes = 0
@@ -346,6 +363,7 @@ export class RemoteProjectsManager {
    */
   invalidateAlias(alias: string): void {
     this.snapshots.delete(alias)
+    this.detachedRunsCache.delete(alias)
     this.backoff.delete(alias)
     this.inFlightSync.delete(alias)
     for (const key of [...this.inFlightSession.keys()]) {
@@ -590,15 +608,32 @@ export class RemoteProjectsManager {
           ...(payload.hostTurnAvailable !== undefined ? { hostTurnAvailable: payload.hostTurnAvailable } : {}),
           ...(payload.hostTurnPresetsAvailable !== undefined ? { hostTurnPresetsAvailable: payload.hostTurnPresetsAvailable } : {}),
         }
+        if (refreshed.hostTurnAvailable === false) {
+          const hasOpen = refreshed.projects.some(p => p.sessions.some(s => s.running))
+            || refreshed.ungroupedSessions.some(s => s.running)
+          if (hasOpen) await this.refreshDetachedRuns(host.alias)
+          const bridgeAlive = refreshed.hostTurnAvailable !== false
+          const nextProjects = refreshed.projects.map(project => ({
+            ...project,
+            sessions: project.sessions.map(session => this.resolveSessionRunning(host.alias, session.id, session.running, bridgeAlive) ? session : { ...session, running: false }),
+          }))
+          const nextUngrouped = refreshed.ungroupedSessions.map(session => this.resolveSessionRunning(host.alias, session.id, session.running, bridgeAlive) ? session : { ...session, running: false })
+          const reconciled = { ...refreshed, projects: nextProjects, ungroupedSessions: nextUngrouped }
+          this.snapshots.set(host.alias, reconciled)
+          return reconciled
+        }
         this.snapshots.set(host.alias, refreshed)
         return refreshed
       }
 
       const hostTurnAlive = payload.hostTurnAvailable === true
+      const hasOpenSession = (payload.projects ?? []).some(p => p.sessions.some(s => s.running))
+        || (payload.ungroupedSessions ?? []).some(s => s.running)
+      if (!hostTurnAlive && hasOpenSession) await this.refreshDetachedRuns(host.alias)
       const reconcileSession = (session: RemoteSessionSummary): RemoteSessionSummary =>
-        session.running && !hostTurnAlive && !this.isLocalTurnActive(host.alias, session.id)
-          ? { ...session, running: false }
-          : session
+        this.resolveSessionRunning(host.alias, session.id, session.running, hostTurnAlive)
+          ? session
+          : { ...session, running: false }
       const projects = (payload.projects ?? []).map(p => ({
         ...p,
         alias: host.alias,
@@ -771,7 +806,7 @@ export class RemoteProjectsManager {
     if (options.beforeSeq !== undefined && options.previousFileVersion !== undefined) {
       const cached = this.getLru(alias, sessionId)
       if (cached !== undefined && cached.fileVersion === options.previousFileVersion) {
-        return this.reconcilePageRunning(sliceSessionPage(cached.parsed, {
+        return this.reconcilePageRunningAsync(sliceSessionPage(cached.parsed, {
           alias,
           sessionId,
           fileVersion: cached.fileVersion,
@@ -788,7 +823,7 @@ export class RemoteProjectsManager {
       beforeSeq: options.beforeSeq,
       afterSeq: options.afterSeq,
       previousFileVersion: options.previousFileVersion,
-    }).then(page => this.reconcilePageRunning(page)).finally(() => {
+    }).then(page => this.reconcilePageRunningAsync(page)).finally(() => {
       this.inFlightSession.delete(dedupeKey)
     })
 
@@ -876,7 +911,7 @@ export class RemoteProjectsManager {
         latestSeq: options.afterSeq ?? null,
         hasMoreBefore: false,
         totalItems: 0,
-        running: this.resolveSessionRunning(alias, sessionId, this.getLru(alias, sessionId)?.parsed.running ?? false),
+        running: this.getLru(alias, sessionId)?.parsed.running ?? false,
         transport: {
           mode: 'unchanged',
           compressed,
@@ -1498,9 +1533,7 @@ export class RemoteProjectsManager {
         entry.consecutiveErrors = 0
         entry.send({ type: 'status', alias: entry.alias, sessionId: entry.sessionId, state: 'watching' })
       }
-      const nextRunning = page.unchanged
-        ? this.resolveSessionRunning(entry.alias, entry.sessionId, entry.running)
-        : page.running
+      const nextRunning = page.running
       const runningChanged = nextRunning !== entry.running
       entry.running = nextRunning
       if (!page.unchanged) {
@@ -1894,6 +1927,9 @@ export class RemoteProjectsManager {
         }
         if (hostAccepted) {
           invalidateSnapshot()
+          if (!hostDoneSent && abort.signal.aborted && activeEntry.cancelRequested !== true) {
+            return
+          }
           if (!hostDoneSent) {
             const cancelled = hostExec?.cancelled === true
             const error = cancelled
@@ -1940,6 +1976,7 @@ export class RemoteProjectsManager {
 
       const parsedSession = cleanSessionId === undefined ? undefined : this.getLru(alias, cleanSessionId)?.parsed
       const turnInput = {
+        runId,
         cwd: cleanCwd,
         ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
         ...(cfg.dshBin !== undefined ? { dshBin: cfg.dshBin } : {}),
@@ -2026,6 +2063,10 @@ export class RemoteProjectsManager {
 
       const durationMs = Math.max(0, this.now() - started)
       if (result.cancelled) {
+        if (!activeEntry.cancelRequested) {
+          invalidateSnapshot()
+          return
+        }
         send({
           type: 'turn_done',
           runId,
@@ -2070,6 +2111,7 @@ export class RemoteProjectsManager {
         durationMs,
       })
     } catch (error) {
+      if (abort.signal.aborted && activeEntry.cancelRequested !== true) return
       send({
         type: 'turn_done',
         runId,
@@ -2088,10 +2130,94 @@ export class RemoteProjectsManager {
   cancelTurn(runId: string): boolean {
     const active = this.activeTurns.get(runId)
     if (active === undefined) return false
+    active.cancelRequested = true
     active.hostCancel?.()
+    if (active.hostCancel === undefined) {
+      this.detachedRunsCache.delete(active.alias)
+      void this.signalDetachedTurns(active.alias, { runId }, false).catch(() => undefined)
+    }
     active.abort.abort()
     this.activeTurns.delete(runId)
     return true
+  }
+
+  async cancelDetachedSession(alias: string, sessionId: string): Promise<boolean> {
+    let localCancelled = false
+    for (const turn of [...this.activeTurns.values()]) {
+      if (turn.alias === alias && turn.sessionId === sessionId) {
+        if (this.cancelTurn(turn.runId)) localCancelled = true
+      }
+    }
+    this.detachedRunsCache.delete(alias)
+    const remoteCancelled = await withDeadline(
+      this.signalDetachedTurns(alias, { sessionId }, true).catch(() => 0),
+      3_000,
+      0,
+    )
+    return localCancelled || remoteCancelled > 0
+  }
+
+  private async signalDetachedTurns(
+    alias: string,
+    selector: { runId?: string; sessionId?: string },
+    collect: boolean,
+  ): Promise<number> {
+    const cfg = this.configStore.getDevice(alias)
+    const result = await this.engine.execStream(alias, buildRemoteTurnCancelCommand({
+      dshHome: cfg.dshHome,
+      ...selector,
+    }), {
+      timeoutMs: 3_000,
+      attempts: 1,
+      collectStdout: collect,
+      signal: AbortSignal.timeout(3_000),
+    })
+    if (!collect || result.exitCode !== 0) return 0
+    try {
+      const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { signalled?: unknown }
+      return Array.isArray(parsed.signalled) ? parsed.signalled.length : 0
+    } catch {
+      return 0
+    }
+  }
+
+  private async refreshDetachedRuns(alias: string, force = false): Promise<void> {
+    if (this.disposed) return
+    const cached = this.detachedRunsCache.get(alias)
+    if (!force && cached !== undefined && this.now() - cached.at < DETACHED_RUNS_CACHE_TTL_MS) return
+    const inflight = this.detachedRunsInFlight.get(alias)
+    if (inflight !== undefined) return inflight
+    const task = (async () => {
+      const cfg = this.configStore.getDevice(alias)
+      const result = await withDeadline(
+        this.engine.execStream(alias, buildActiveRemoteTurnsCommand({ dshHome: cfg.dshHome }), {
+          timeoutMs: 1_500,
+          attempts: 1,
+          collectStdout: true,
+          signal: AbortSignal.timeout(1_500),
+        }).catch(() => undefined),
+        1_600,
+        undefined,
+      )
+      let ids = cached?.sessionIds ?? new Set<string>()
+      if (result !== undefined && result.exitCode === 0) {
+        try {
+          const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { sessions?: unknown }
+          if (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.sessions)) {
+            ids = new Set<string>()
+            for (const item of parsed.sessions) {
+              const sid = (item as { sessionId?: unknown } | null)?.sessionId
+              if (typeof sid === 'string' && sid !== '') ids.add(sid)
+            }
+          }
+        } catch { /* keep previous ids */ }
+      }
+      this.detachedRunsCache.set(alias, { sessionIds: ids, at: this.now() })
+    })().finally(() => {
+      this.detachedRunsInFlight.delete(alias)
+    })
+    this.detachedRunsInFlight.set(alias, task)
+    return task
   }
 
   private markHostTurnUnavailable(alias: string): void {
@@ -2099,9 +2225,9 @@ export class RemoteProjectsManager {
     if (prev === undefined) return
     if (prev.hostTurnAvailable === false && prev.stale) return
     const reconcile = (session: RemoteSessionSummary): RemoteSessionSummary =>
-      session.running && !this.isLocalTurnActive(alias, session.id)
-        ? { ...session, running: false }
-        : session
+      this.resolveSessionRunning(alias, session.id, session.running, false)
+        ? session
+        : { ...session, running: false }
     this.snapshots.set(alias, {
       ...prev,
       hostTurnAvailable: false,
@@ -2120,11 +2246,24 @@ export class RemoteProjectsManager {
     return false
   }
 
-  private resolveSessionRunning(alias: string, sessionId: string, openTurn: boolean): boolean {
+  private resolveSessionRunning(alias: string, sessionId: string, openTurn: boolean, hostTurnAlive?: boolean): boolean {
     if (!openTurn) return false
     if (this.isLocalTurnActive(alias, sessionId)) return true
+    if (this.detachedRunsCache.get(alias)?.sessionIds.has(sessionId)) return true
+    if (hostTurnAlive !== undefined) return hostTurnAlive
     const snapshot = this.snapshots.get(alias)
     return snapshot === undefined || snapshot.hostTurnAvailable !== false
+  }
+
+  private async reconcilePageRunningAsync(page: RemoteSessionPage): Promise<RemoteSessionPage> {
+    if (
+      page.running
+      && !this.isLocalTurnActive(page.alias, page.sessionId)
+      && this.snapshots.get(page.alias)?.hostTurnAvailable === false
+    ) {
+      await this.refreshDetachedRuns(page.alias)
+    }
+    return this.reconcilePageRunning(page)
   }
 
   private reconcilePageRunning(page: RemoteSessionPage): RemoteSessionPage {
@@ -2195,6 +2334,8 @@ export class RemoteProjectsManager {
   dispose(): void {
     this.disposed = true
     this.stopAllStreams()
+    this.detachedRunsCache.clear()
+    this.detachedRunsInFlight.clear()
     for (const worker of this.workers.values()) worker.dispose()
     this.workers.clear()
     this.parsedLru.clear()

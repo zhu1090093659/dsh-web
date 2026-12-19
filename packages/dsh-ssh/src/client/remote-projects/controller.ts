@@ -323,6 +323,7 @@ export class RemoteProjectsController {
     queuedItem?: QueuedRemotePrompt
   }>()
   private disposed = false
+  private transportError = false
   private loadedOnce = false
   private visibilityListener: (() => void) | undefined
 
@@ -1662,15 +1663,15 @@ export class RemoteProjectsController {
 
       if (this.activeSession !== null) {
         const active = this.activeSession
-        if (active.streamingTurn !== null) {
+        if (active.streamingTurn !== null || active.running) {
+          this.transportError = true
           this.activeSession = {
             ...active,
-            running: false,
+            running: true,
             streamingTurn: null,
             watchState: 'error',
             error: reason ?? 'stream disconnected',
           }
-          this.syncRunningToDevices(active.alias, active.sessionId, false)
         } else if (active.sessionId !== null) {
           this.activeSession = {
             ...active,
@@ -1739,6 +1740,8 @@ export class RemoteProjectsController {
       : (hasEarlierLocal ? active.hasMoreBefore : page.hasMoreBefore)
     const nextStreaming = options.clearStreamingTurn ? null : active.streamingTurn
     const nextRunning = nextStreaming !== null ? true : page.running
+    const clearTransportError = this.transportError
+    this.transportError = false
     this.activeSession = {
       ...active,
       title: page.title ?? active.title,
@@ -1762,7 +1765,7 @@ export class RemoteProjectsController {
       hasMoreBefore,
       totalItems: page.unchanged ? active.totalItems : Math.max(page.totalItems, items.length),
       loading: false,
-      error: options.clearError ? null : active.error,
+      error: options.clearError || clearTransportError ? null : active.error,
       watchState: this.panelActive ? 'watching' : 'idle',
       transport: page.transport,
     }
@@ -1858,6 +1861,8 @@ export class RemoteProjectsController {
       if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
       const merged = mergeSessionItems(active.items, frame.items)
       const nextRunning = active.streamingTurn !== null ? true : frame.running
+      const clearTransportError = this.transportError
+      this.transportError = false
       this.activeSession = {
         ...active,
         title: frame.title ?? active.title,
@@ -1878,6 +1883,7 @@ export class RemoteProjectsController {
         latestSeq: frame.latestSeq ?? (merged.length > 0 ? merged[merged.length - 1]!.seq : active.latestSeq),
         totalItems: Math.max(active.totalItems, merged.length),
         loading: false,
+        ...(clearTransportError ? { error: null } : {}),
         watchState: 'watching',
         transport: frame.transport,
       }
@@ -1892,11 +1898,13 @@ export class RemoteProjectsController {
 
     if (frame.type === 'status') {
       if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
+      const clearTransportError = this.transportError && frame.state !== 'error'
+      if (clearTransportError) this.transportError = false
       this.activeSession = {
         ...active,
         watchState: frame.state === 'paused' ? 'idle' : frame.state,
         loading: frame.state === 'error' ? false : active.loading,
-        ...(frame.error !== undefined ? { error: frame.error } : {}),
+        ...(frame.error !== undefined ? { error: frame.error } : clearTransportError ? { error: null } : {}),
       }
       this.commit()
       return

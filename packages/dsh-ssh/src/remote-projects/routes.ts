@@ -500,18 +500,10 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
       wss.handleUpgrade(req, socket, head, (ws) => {
         const connId = randomBytes(6).toString('hex')
         const ownedWatches = new Set<string>()
-        const ownedRuns = new Set<string>()
         let closed = false
 
         const send = (frame: RemoteProjectsServerFrame): void => {
-          if (frame.type === 'turn_started') {
-            if (closed || ws.readyState !== WebSocket.OPEN) {
-              manager.cancelTurn(frame.runId)
-              return
-            }
-            ownedRuns.add(frame.runId)
-          }
-          if (frame.type === 'turn_done') ownedRuns.delete(frame.runId)
+          if (frame.type === 'turn_started' && (closed || ws.readyState !== WebSocket.OPEN)) return
           safeSend(ws, frame)
         }
 
@@ -519,8 +511,6 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           closed = true
           for (const key of ownedWatches) manager.stopWatch(key)
           ownedWatches.clear()
-          for (const runId of ownedRuns) manager.cancelTurn(runId)
-          ownedRuns.clear()
         }
 
         ws.on('close', cleanup)
@@ -666,7 +656,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           }
 
           if (frame.type === 'cancel') {
-            if (typeof frame.runId === 'string' && ownedRuns.has(frame.runId)) {
+            if (typeof frame.runId === 'string' && frame.runId !== '') {
               manager.cancelTurn(frame.runId)
             }
             return
@@ -677,7 +667,14 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
               safeSend(ws, { type: 'error', error: 'cancel-session requires alias and sessionId' })
               return
             }
-            void manager.cancelRemoteSession(frame.alias, frame.sessionId).catch((error) => {
+            void (async () => {
+              const stoppedDetached = await manager.cancelDetachedSession(frame.alias, frame.sessionId).catch(() => false)
+              try {
+                await manager.cancelRemoteSession(frame.alias, frame.sessionId)
+              } catch (error) {
+                if (!stoppedDetached) throw error
+              }
+            })().catch((error) => {
               safeSend(ws, { type: 'error', error: error instanceof Error ? error.message : String(error) })
             })
           }

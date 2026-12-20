@@ -40,6 +40,20 @@ const RECONNECT_BASE_MS = 1_000
 const RECONNECT_MAX_MS = 15_000
 const AUTO_REFRESH_MS = 60_000
 
+function incrementedForkTitle(title: string): string {
+  const ascii = /^(.*?)\((\d+)\)$/u.exec(title)
+  if (ascii?.[1] !== undefined && ascii[2] !== undefined) return `${ascii[1]}(${BigInt(ascii[2]) + 1n})`
+  const fullWidth = /^(.*?)\uFF08(\d+)\uFF09$/u.exec(title)
+  if (fullWidth?.[1] !== undefined && fullWidth[2] !== undefined) return `${fullWidth[1]}\uFF08${BigInt(fullWidth[2]) + 1n}\uFF09`
+  return `${title} (1)`
+}
+
+function increasedForkTitle(title: string, taken: ReadonlySet<string>): string {
+  let next = incrementedForkTitle(title)
+  while (taken.has(next)) next = incrementedForkTitle(next)
+  return next
+}
+
 export type DeviceFilter = 'all' | 'local' | string
 
 export interface RemoteProjectsApi {
@@ -949,8 +963,15 @@ export class RemoteProjectsController {
   async forkRemoteSession(
     alias: string,
     sessionId: string,
-    options: { mirrorChild?: boolean; allowMigration?: boolean } = {},
+    options: { mirrorChild?: boolean; allowMigration?: boolean; increaseTitle?: boolean } = {},
   ): Promise<{ sessionId: string; localMirrorId?: string }> {
+    const beforeDevice = this.devices.find(d => d.alias === alias)
+    const beforeSessions = beforeDevice !== undefined
+      ? [...beforeDevice.projects.flatMap(p => p.sessions), ...beforeDevice.ungroupedSessions]
+      : []
+    const sourceTitle = beforeSessions.find(s => s.id === sessionId)?.title.trim() ?? ''
+    const taken = new Set(beforeSessions.map(s => s.title.trim()).filter(t => t !== ''))
+    const increaseTitle = options.increaseTitle ?? options.mirrorChild !== true
     const res = await this.runSessionAction({
       alias,
       sessionId,
@@ -958,9 +979,17 @@ export class RemoteProjectsController {
       ...(options.mirrorChild !== undefined ? { mirrorChild: options.mirrorChild } : {}),
       ...(options.allowMigration !== undefined ? { allowMigration: options.allowMigration } : {}),
     })
-    if (!this.disposed) void this.syncDevices({ alias, force: true })
+    const childId = res.result.sessionId
+    if (increaseTitle && sourceTitle !== '' && !this.disposed) {
+      try {
+        await this.renameRemoteSession(alias, childId, increasedForkTitle(sourceTitle, taken))
+      } catch {
+        // The remote child already exists; reporting fork failure here would provoke a duplicate retry.
+      }
+    }
+    if (!this.disposed) void this.syncDevices({ alias, force: false })
     return {
-      sessionId: res.result.sessionId,
+      sessionId: childId,
       ...(res.result.localMirrorId !== undefined ? { localMirrorId: res.result.localMirrorId } : {}),
     }
   }

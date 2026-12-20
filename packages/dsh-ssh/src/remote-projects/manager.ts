@@ -2700,7 +2700,7 @@ export class RemoteProjectsManager {
     const host = this.engine.find(alias)
     if (host === undefined) throw new RemoteActionError(`unknown ssh host '${alias}'`, 'session/not-found')
     const device = this.mergeSnapshot(host, this.configStore.getDevice(alias))
-    void this.syncDevice(alias, { force: true }).catch(() => { /* background convergence */ })
+    void this.syncDevice(alias, { force: false }).catch(() => { /* background convergence */ })
     return { result: actionResult, device }
   }
 

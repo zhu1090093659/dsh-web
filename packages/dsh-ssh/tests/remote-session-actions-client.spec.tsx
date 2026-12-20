@@ -92,6 +92,7 @@ interface ClientFixture {
   controller: RemoteProjectsController
   calls: RemoteSessionActionRequest[]
   openNative: string[]
+  syncCalls: Array<{ alias?: string; aliases?: string[]; force?: boolean }>
 }
 
 function makeClientFixture(options: {
@@ -104,6 +105,7 @@ function makeClientFixture(options: {
     ...(options.reading !== undefined ? { reading: options.reading } : {}),
   })
   const calls: RemoteSessionActionRequest[] = []
+  const syncCalls: Array<{ alias?: string; aliases?: string[]; force?: boolean }> = []
   const openNative: string[] = []
   const mirrorTargets = options.mirrors ?? [{ localId: 'local-m1', alias: 'mac', remoteId: 'remote-1' }]
   const api = {
@@ -113,11 +115,14 @@ function makeClientFixture(options: {
       mirrors: mirrorTargets.map(t => t.localId),
       mirrorTargets,
     }),
-    syncRemoteProjects: async () => ({
-      devices: [device],
-      mirrors: mirrorTargets.map(t => t.localId),
-      mirrorTargets,
-    }),
+    syncRemoteProjects: async (opts?: { alias?: string; aliases?: string[]; force?: boolean }) => {
+      syncCalls.push(opts ?? {})
+      return {
+        devices: [device],
+        mirrors: mirrorTargets.map(t => t.localId),
+        mirrorTargets,
+      }
+    },
     patchRemoteDeviceConfig: async () => { throw new Error('not used') },
     addRemotePinnedProject: async () => { throw new Error('not used') },
     removeRemotePinnedProject: async () => { throw new Error('not used') },
@@ -172,7 +177,7 @@ function makeClientFixture(options: {
     openSshPanel: () => {},
     openNativeSession: id => { openNative.push(id) },
   })
-  return { controller, calls, openNative }
+  return { controller, calls, openNative, syncCalls }
 }
 
 function makeInjectCtx(services: Record<string, Record<string, unknown>>): ClientContext {
@@ -194,6 +199,79 @@ const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const fn of cleanups.splice(0).reverse()) fn()
   document.body.innerHTML = ''
+})
+
+describe('remote fork menu title increment and convergence', () => {
+  it('operator forking from the menu renames the remote child to the next free fork title and converges incrementally', async () => {
+    // Given a loaded remote device whose source title already has a taken (1) sibling
+    const fx = makeClientFixture({
+      sessions: [
+        makeSession('remote-1', { title: '备份脚本' }),
+        makeSession('remote-2', { title: '备份脚本 (1)' }),
+      ],
+    })
+    cleanups.push(() => { fx.controller.dispose() })
+    await fx.controller.loadDevices()
+    const menuHarness = makeMenuHarness()
+    const disposeMenus = registerRemoteSessionMenus({}, menuHarness.menus, fx.controller)
+    cleanups.push(disposeMenus)
+
+    // When the operator runs the fork item from the remote row menu
+    const contribution = menuHarness.contributions.get('ssh-remote.fork')!
+    const items = contribution.resolve({ alias: 'mac', sessionId: 'remote-1', displayTitle: '备份脚本' }, new AbortController().signal)
+    await items.find(item => item.id === 'fork')?.run?.()
+
+    // Then the fork child is renamed on the remote host and convergence uses non-force sync
+    expect(fx.calls).toEqual([
+      { alias: 'mac', sessionId: 'remote-1', action: 'fork', allowMigration: false },
+      { alias: 'mac', sessionId: 'remote-fork-1', action: 'rename', title: '备份脚本 (2)' },
+    ])
+    expect(fx.syncCalls).toContainEqual({ alias: 'mac', force: false })
+    expect(fx.syncCalls.every(s => s.force !== true)).toBe(true)
+  })
+
+  it('operator forking applies full-width counter increments while mirrorChild forks defer rename to ClientSessions.fork', async () => {
+    // Given a full-width numbered source and a mirror-backed fork mapping
+    const fx = makeClientFixture({
+      sessions: [makeSession('remote-1', { title: '发布流程（1）' })],
+      onAction: req => req.action === 'fork' ? { sessionId: 'remote-full-fork' } : {},
+    })
+    cleanups.push(() => { fx.controller.dispose() })
+    await fx.controller.loadDevices()
+
+    // When forking once via the menu flow and once as a mirror child
+    await fx.controller.forkRemoteSession('mac', 'remote-1', { allowMigration: false })
+    await fx.controller.forkRemoteSession('mac', 'remote-1', { mirrorChild: true })
+
+    // Then full-width numbering increments and mirrorChild fork leaves rename to ClientSessions.fork
+    expect(fx.calls).toEqual([
+      { alias: 'mac', sessionId: 'remote-1', action: 'fork', allowMigration: false },
+      { alias: 'mac', sessionId: 'remote-full-fork', action: 'rename', title: '发布流程（2）' },
+      { alias: 'mac', sessionId: 'remote-1', action: 'fork', mirrorChild: true },
+    ])
+  })
+
+  it('operator still receives a created fork child and converges when follow-up title rename fails', async () => {
+    // Given a fork whose child creation succeeds on remote while the follow-up title rename fails
+    const fx = makeClientFixture({
+      onAction: req => req.action === 'rename'
+        ? new SshApiError('bridge temporarily unreachable', 'ssh/host-turn-unavailable')
+        : {},
+    })
+    cleanups.push(() => { fx.controller.dispose() })
+    await fx.controller.loadDevices()
+
+    // When the operator forks from the menu flow
+    const result = await fx.controller.forkRemoteSession('mac', 'remote-1', { allowMigration: false })
+
+    // Then the created child is still returned without throwing and incremental convergence still runs
+    expect(result.sessionId).toBe('remote-fork-1')
+    expect(fx.calls).toEqual([
+      { alias: 'mac', sessionId: 'remote-1', action: 'fork', allowMigration: false },
+      { alias: 'mac', sessionId: 'remote-fork-1', action: 'rename', title: 'Title remote-1 (1)' },
+    ])
+    expect(fx.syncCalls).toContainEqual({ alias: 'mac', force: false })
+  })
 })
 
 describe('mirror session service interception for native shortcuts and dialogs', () => {

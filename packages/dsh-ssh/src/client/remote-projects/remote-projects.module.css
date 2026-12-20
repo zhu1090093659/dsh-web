@@ -2100,6 +2100,196 @@
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
 }
 
+.dirRow:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.addProjectCard {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.dirBrowser {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dirCrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.dirCrumb,
+.dirCrumbHome {
+  display: inline-flex;
+  align-items: center;
+  max-width: 160px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dirCrumb:hover:not(:disabled),
+.dirCrumbHome:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.dirCrumb:disabled,
+.dirCrumbHome:disabled {
+  cursor: default;
+}
+
+.dirCrumb[aria-current="location"] {
+  color: var(--dsw-alias-label-primary, inherit);
+  font-weight: 600;
+}
+
+.dirCrumbSep {
+  color: var(--dsw-alias-label-tertiary, #888);
+}
+
+.dirHiddenToggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  cursor: pointer;
+}
+
+.fieldHint {
+  font-size: 12px;
+  color: var(--dsw-alias-state-warning-primary, #b45309);
+}
+
+.addProjectFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.2));
+}
+
+.addProjectFooter > .modalActions {
+  flex: none;
+}
+
+.addProjectTarget {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.addProjectTarget > span {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #888);
+}
+
+.addProjectTarget > strong {
+  overflow: hidden;
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Workspace headers name their device on the right; session rows stay single-line. */
+.workspaceDevice {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #888);
+  white-space: nowrap;
+}
+
+.workspaceDevice > .dot {
+  width: 6px;
+  height: 6px;
+}
+
+.workspaceDevice > svg {
+  flex: none;
+}
+
+.workspaceDeviceText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspaceDeviceLocal {
+  pointer-events: none;
+  margin-inline: 2px 4px;
+}
+
+.headerDeviceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.24));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.headerDeviceChip:hover,
+.headerDeviceChip[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.headerDeviceChip:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4f7cff);
+  outline-offset: 1px;
+}
+
+.headerDeviceChip > .dot {
+  width: 6px;
+  height: 6px;
+}
+
+.headerDeviceChipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Sidebar session metadata stays on the title line for local and remote rows. */
 .sessionMetaLine {
   display: flex;

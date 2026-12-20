@@ -3,7 +3,7 @@
  * using the same row shapes as local workspaces and sessions.
  */
 
-import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
   IconFolderCloseRegular,
@@ -21,7 +21,8 @@ import type { RemoteProjectsController } from './controller.ts'
 import type { SessionMetaCache } from './session-meta.ts'
 import type { RemoteSidebarOrderBy, RemoteSidebarViewState, RemoteSidebarViewStore } from './workspace-view-state.ts'
 import { SessionMetaLine, useSessionMeta, useSessionRowMetaMode } from './session-meta-line.tsx'
-import { selectSessionRowMeta, type SessionRowMetaPreference } from './session-row-meta.ts'
+import { selectSessionRowMeta, sessionRowMetaShowsDevice, type SessionRowMetaPreference } from './session-row-meta.ts'
+import { deviceTooltip, statusDotClass } from './device-status.ts'
 import { wsLabel } from './session-action-utils.ts'
 import {
   NOOP_OPENER_STORE,
@@ -126,16 +127,56 @@ interface AddRemoteProjectDialogProps {
   defaultAlias: string | null
 }
 
+interface DirectoryCrumb {
+  label: string
+  path: string
+}
+
+function directoryCrumbs(dir: string): DirectoryCrumb[] {
+  const crumbs: DirectoryCrumb[] = [{ label: '/', path: '/' }]
+  let current = ''
+  for (const part of dir.split('/')) {
+    if (part === '') continue
+    current += `/${part}`
+    crumbs.push({ label: part, path: current })
+  }
+  return crumbs
+}
+
+function parentDirectory(dir: string): string {
+  if (dir === '/') return '/'
+  const idx = dir.lastIndexOf('/')
+  return idx <= 0 ? '/' : dir.slice(0, idx)
+}
+
+function HomeIcon(): ReactNode {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 7.2 8 2.8l5.5 4.4M4 6.2v6.6a.7.7 0 0 0 .7.7h2.1V10h2.4v3.5h2.1a.7.7 0 0 0 .7-.7V6.2"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddRemoteProjectDialogProps): ReactNode {
   const [alias, setAlias] = useState(defaultAlias ?? devices[0]?.alias ?? '')
   const [pathInput, setPathInput] = useState('')
   const [browsedDir, setBrowsedDir] = useState<string | null>(null)
+  const [homeDir, setHomeDir] = useState<string | null>(null)
   const [titleInput, setTitleInput] = useState('')
   const [browsing, setBrowsing] = useState(false)
   const [browseError, setBrowseError] = useState<string | null>(null)
   const [entries, setEntries] = useState<RemoteDirEntry[]>([])
+  const [showHidden, setShowHidden] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const browseToken = useRef(0)
+  const pathFieldId = useId()
 
   useEffect(() => {
     if (alias === '' && devices.length > 0) {
@@ -170,56 +211,67 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
     return deriveDeviceHomeFallback(device)
   }
 
-  const browseDir = async (rawInput: string): Promise<void> => {
-    if (!alias) return
+  const resolveBrowseTarget = async (targetAlias: string, rawInput: string): Promise<{ dir: string; home: string | null }> => {
+    const trimmed = rawInput.trim()
+    if (trimmed === '' || trimmed === '.' || trimmed === '~') {
+      const home = await resolveRemoteHome(targetAlias)
+      return { dir: home, home }
+    }
+    if (trimmed.startsWith('~/')) {
+      const home = await resolveRemoteHome(targetAlias)
+      return { dir: normalizeAbsolutePosixPath(`${home}/${trimmed.slice(2)}`), home }
+    }
+    if (trimmed.startsWith('/')) return { dir: normalizeAbsolutePosixPath(trimmed), home: null }
+    const base = browsedDir ?? await resolveRemoteHome(targetAlias)
+    return { dir: normalizeAbsolutePosixPath(`${base}/${trimmed}`), home: null }
+  }
+
+  const browseDir = async (rawInput: string, targetAlias: string = alias): Promise<void> => {
+    if (!targetAlias) return
+    const token = ++browseToken.current
     setBrowsing(true)
     setBrowseError(null)
     try {
-      const trimmed = rawInput.trim()
-      let targetDir: string
-      if (trimmed === '' || trimmed === '.' || trimmed === '~') {
-        targetDir = await resolveRemoteHome(alias)
-      } else if (trimmed.startsWith('~/')) {
-        const home = await resolveRemoteHome(alias)
-        targetDir = normalizeAbsolutePosixPath(`${home}/${trimmed.slice(2)}`)
-      } else if (trimmed.startsWith('/')) {
-        targetDir = normalizeAbsolutePosixPath(trimmed)
-      } else {
-        const base = browsedDir ?? await resolveRemoteHome(alias)
-        targetDir = normalizeAbsolutePosixPath(`${base}/${trimmed}`)
-      }
-      const list = await api.ls(alias, targetDir)
-      const dirs = sortDirEntries(list)
-      setEntries(dirs)
-      setBrowsedDir(targetDir)
-      setPathInput(targetDir)
+      const { dir, home } = await resolveBrowseTarget(targetAlias, rawInput)
+      const list = await api.ls(targetAlias, dir)
+      if (token !== browseToken.current) return
+      if (home !== null) setHomeDir(home)
+      setEntries(sortDirEntries(list))
+      setBrowsedDir(dir)
+      setPathInput(dir)
     } catch (error) {
+      if (token !== browseToken.current) return
       setBrowseError(error instanceof Error ? error.message : String(error))
     } finally {
-      setBrowsing(false)
+      if (token === browseToken.current) setBrowsing(false)
     }
   }
 
+  const browseDirRef = useRef(browseDir)
+  browseDirRef.current = browseDir
+  useEffect(() => {
+    if (alias === '') return
+    void browseDirRef.current('', alias)
+  }, [alias])
+
+  const rawPath = pathInput.trim()
+  const finalPath = rawPath.startsWith('/') ? normalizeAbsolutePosixPath(rawPath) : rawPath
+  const device = devices.find(d => d.alias === alias)
+  const duplicate = finalPath !== '' && device?.projects.some(project => project.path === finalPath) === true
+  const hiddenEntries = entries.filter(entry => entry.name.startsWith('.'))
+  const visibleEntries = showHidden ? entries : entries.filter(entry => !entry.name.startsWith('.'))
+
   const handleSave = async (): Promise<void> => {
-    if (!alias || !pathInput.trim()) return
+    if (!alias || finalPath === '' || duplicate) return
     setSaving(true)
     setSaveError(null)
     try {
-      const raw = pathInput.trim()
-      const finalPath = raw.startsWith('/') ? normalizeAbsolutePosixPath(raw) : raw
       await controller.addPinnedProject(alias, finalPath, titleInput.trim() || undefined)
       controller.closeAddProjectDialog()
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error))
       setSaving(false)
     }
-  }
-
-  const parentDir = (): string => {
-    const current = browsedDir ?? (pathInput.trim().startsWith('/') ? normalizeAbsolutePosixPath(pathInput.trim()) : '/')
-    if (current === '/') return '/'
-    const idx = current.lastIndexOf('/')
-    return idx <= 0 ? '/' : current.slice(0, idx)
   }
 
   return createPortal(
@@ -229,10 +281,11 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
       onClick={() => { controller.closeAddProjectDialog() }}
     >
       <div
-        className={css.modalCard}
+        className={`${css.modalCard} ${css.addProjectCard}`}
         role="dialog"
         aria-modal="true"
         aria-label={tt('projects.addDialog.title')}
+        data-ssh-add-project-dialog=""
         onClick={(e) => { e.stopPropagation() }}
       >
         <h3 className={css.modalTitle}>{tt('projects.addDialog.title')}</h3>
@@ -242,38 +295,52 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
           <select
             className={css.select}
             value={alias}
+            disabled={saving}
             onChange={(e) => {
+              browseToken.current += 1
               setAlias(e.target.value)
               setEntries([])
               setBrowsedDir(null)
+              setHomeDir(null)
+              setPathInput('')
               setBrowseError(null)
+              setBrowsing(false)
             }}
           >
-            {devices.map(d => (
-              <option key={d.alias} value={d.alias}>{d.alias} ({d.user}@{d.host})</option>
-            ))}
+            {devices.map(d => {
+              const attention = d.status === 'offline' ? tt('projects.status.offline') : d.status === 'error' ? tt('projects.status.error') : ''
+              return (
+                <option key={d.alias} value={d.alias}>
+                  {d.alias} ({d.user}@{d.host}){attention !== '' ? ` · ${attention}` : ''}
+                </option>
+              )
+            })}
           </select>
         </label>
 
         <div className={css.field}>
-          <span className={css.fieldLabel}>{tt('projects.addDialog.path')}</span>
-          <div className={css.pathInputRow}>
+          <label className={css.fieldLabel} htmlFor={pathFieldId}>{tt('projects.addDialog.path')}</label>
+          <form
+            className={css.pathInputRow}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!browsing) void browseDir(pathInput)
+            }}
+          >
             <input
+              id={pathFieldId}
               type="text"
               className={`${css.input} ${css.pathInputFlex}`}
               value={pathInput}
               placeholder="/home/user/project"
+              spellCheck={false}
+              autoComplete="off"
               onChange={(e) => { setPathInput(e.target.value) }}
             />
-            <button
-              type="button"
-              className={css.btn}
-              disabled={!alias || browsing}
-              onClick={() => { void browseDir(pathInput) }}
-            >
+            <button type="submit" className={css.btn} disabled={!alias || browsing}>
               {browsing ? tt('common.loading') : tt('projects.addDialog.browse')}
             </button>
-          </div>
+          </form>
         </div>
 
         {browseError !== null && (
@@ -281,31 +348,76 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
         )}
 
         {browsedDir !== null && (
-          <div className={css.dirList}>
-            <button
-              type="button"
-              className={css.dirRow}
-              onClick={() => { void browseDir(parentDir()) }}
-            >
-              ..
-            </button>
-            {entries.length === 0 ? (
-              <div className={css.menuEmpty}>{tt('projects.addDialog.emptyDir')}</div>
-            ) : (
-              entries.map(entry => {
-                const next = normalizeAbsolutePosixPath(`${browsedDir === '/' ? '' : browsedDir}/${entry.name}`)
-                return (
+          <div className={css.dirBrowser}>
+            <nav className={css.dirCrumbs} aria-label={tt('projects.addDialog.currentDir')}>
+              {homeDir !== null && (
+                <button
+                  type="button"
+                  className={css.dirCrumbHome}
+                  title={`${tt('projects.addDialog.home')} · ${homeDir}`}
+                  aria-label={tt('projects.addDialog.home')}
+                  disabled={browsing || browsedDir === homeDir}
+                  onClick={() => { void browseDir(homeDir) }}
+                >
+                  <HomeIcon />
+                </button>
+              )}
+              {directoryCrumbs(browsedDir).map((crumb, index) => (
+                <Fragment key={crumb.path}>
+                  {index > 0 && <span className={css.dirCrumbSep} aria-hidden="true">›</span>}
                   <button
-                    key={entry.name}
                     type="button"
-                    className={css.dirRow}
-                    onClick={() => { void browseDir(next) }}
+                    className={css.dirCrumb}
+                    aria-current={crumb.path === browsedDir ? 'location' : undefined}
+                    disabled={browsing || crumb.path === browsedDir}
+                    onClick={() => { void browseDir(crumb.path) }}
                   >
-                    <FolderIcon />
-                    <span>{entry.name}</span>
+                    {crumb.label}
                   </button>
-                )
-              })
+                </Fragment>
+              ))}
+            </nav>
+            <div className={css.dirList} aria-busy={browsing}>
+              {browsedDir !== '/' && (
+                <button
+                  type="button"
+                  className={css.dirRow}
+                  title={tt('projects.addDialog.parent')}
+                  disabled={browsing}
+                  onClick={() => { void browseDir(parentDirectory(browsedDir)) }}
+                >
+                  ..
+                </button>
+              )}
+              {visibleEntries.length === 0 ? (
+                <div className={css.menuEmpty}>{tt('projects.addDialog.emptyDir')}</div>
+              ) : (
+                visibleEntries.map(entry => {
+                  const next = normalizeAbsolutePosixPath(`${browsedDir === '/' ? '' : browsedDir}/${entry.name}`)
+                  return (
+                    <button
+                      key={entry.name}
+                      type="button"
+                      className={css.dirRow}
+                      disabled={browsing}
+                      onClick={() => { void browseDir(next) }}
+                    >
+                      <FolderIcon />
+                      <span>{entry.name}</span>
+                    </button>
+                  )
+                })
+              )}
+            </div>
+            {hiddenEntries.length > 0 && (
+              <label className={css.dirHiddenToggle}>
+                <input
+                  type="checkbox"
+                  checked={showHidden}
+                  onChange={(e) => { setShowHidden(e.target.checked) }}
+                />
+                <span>{tt('projects.addDialog.showHidden', { count: hiddenEntries.length })}</span>
+              </label>
             )}
           </div>
         )}
@@ -321,23 +433,33 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
           />
         </label>
 
+        {duplicate && (
+          <div className={css.fieldHint} role="status">{tt('projects.addDialog.duplicate')}</div>
+        )}
+
         {saveError !== null && (
           <div className={css.errorBanner}>{saveError}</div>
         )}
 
-        <div className={css.modalActions}>
-          <button type="button" className={css.btn} onClick={() => { controller.closeAddProjectDialog() }}>
-            {tt('form.cancel')}
-          </button>
-          <button
-            type="button"
-            className={`${css.btn} ${css.btnPrimary}`}
-            disabled={saving || !alias || pathInput.trim() === ''}
-            onClick={() => { void handleSave() }}
-          >
-            {saving ? tt('common.loading') : tt('projects.addDialog.confirm')}
-          </button>
-        </div>
+        <footer className={css.addProjectFooter}>
+          <div className={css.addProjectTarget}>
+            <span>{tt('projects.addDialog.currentDir')}</span>
+            <strong title={finalPath}>{finalPath === '' ? '—' : finalPath}</strong>
+          </div>
+          <div className={css.modalActions}>
+            <button type="button" className={css.btn} onClick={() => { controller.closeAddProjectDialog() }}>
+              {tt('form.cancel')}
+            </button>
+            <button
+              type="button"
+              className={`${css.btn} ${css.btnPrimary}`}
+              disabled={saving || !alias || finalPath === '' || duplicate}
+              onClick={() => { void handleSave() }}
+            >
+              {saving ? tt('common.loading') : tt('projects.addDialog.confirm')}
+            </button>
+          </div>
+        </footer>
       </div>
     </div>,
     document.body,
@@ -380,6 +502,7 @@ function RemoteSessionRow({
   dev,
   session,
   isActive,
+  deviceInline,
   metaCache,
   sessionRowMeta,
   onOpen,
@@ -390,6 +513,8 @@ function RemoteSessionRow({
   dev: RemoteDeviceSnapshot
   session: RemoteSessionSummary
   isActive: boolean
+  /** Flat lists have no workspace header to carry the device, so the row names it inline. */
+  deviceInline: boolean
   metaCache: SessionMetaCache
   sessionRowMeta?: SessionRowMetaPreference
   onOpen: () => void
@@ -401,7 +526,7 @@ function RemoteSessionRow({
   const sessionRowMetaMode = useSessionRowMetaMode(sessionRowMeta)
   const visibleMeta = selectSessionRowMeta(sessionRowMetaMode, {
     branch: entry?.branch ?? null,
-    device: dev.alias,
+    device: deviceInline ? dev.alias : undefined,
   })
   const displayTitle = sessionDisplayTitle(session)
   const menuOpener = useId()
@@ -519,11 +644,21 @@ function RemoteSessionRow({
   )
 }
 
+function WorkspaceDeviceBadge({ dev, syncing }: { dev: RemoteDeviceSnapshot; syncing: boolean }): ReactNode {
+  return (
+    <span className={css.workspaceDevice} data-ssh-workspace-device={dev.alias} title={deviceTooltip(dev.alias, dev, syncing)}>
+      <span className={statusDotClass(dev, syncing)} aria-hidden="true" />
+      <span className={css.workspaceDeviceText}>{dev.alias}</span>
+    </span>
+  )
+}
+
 function RemoteWorkspaceGroup({
   dev,
   proj,
   sessions,
   expanded,
+  syncing,
   canCreate,
   activeKey,
   controller,
@@ -536,6 +671,7 @@ function RemoteWorkspaceGroup({
   proj: RemoteProjectSummary
   sessions: readonly RemoteSessionSummary[]
   expanded: boolean
+  syncing: boolean
   canCreate: boolean
   activeKey: string | null
   controller: RemoteProjectsController
@@ -544,6 +680,7 @@ function RemoteWorkspaceGroup({
   ctx?: unknown
   menus?: RemoteContextMenusFace
 }): ReactNode {
+  const showDevice = sessionRowMetaShowsDevice(useSessionRowMetaMode(sessionRowMeta))
   const toggle = (): void => { controller.toggleProjectExpanded(dev.alias, proj.id) }
   const startSession = (): void => {
     controller.startNewRemoteSession({
@@ -580,6 +717,7 @@ function RemoteWorkspaceGroup({
           />
         </span>
         <span className={css.workspaceTitle}>{proj.title}</span>
+        {showDevice && <WorkspaceDeviceBadge dev={dev} syncing={syncing} />}
         {canCreate && (
           <span className={css.workspaceActions}>
             <button
@@ -613,6 +751,7 @@ function RemoteWorkspaceGroup({
                   dev={dev}
                   session={session}
                   isActive={activeKey === `${dev.alias}:${session.id}`}
+                  deviceInline={false}
                   metaCache={metaCache}
                   sessionRowMeta={sessionRowMeta}
                   onOpen={() => { openSession(controller, dev, proj, session) }}
@@ -761,6 +900,7 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessio
             dev={record.dev}
             session={record.session}
             isActive={activeKey === record.key}
+            deviceInline={true}
             metaCache={metaCache}
             sessionRowMeta={sessionRowMeta}
             onOpen={() => { openSession(controller, record.dev, record.proj, record.session) }}
@@ -787,6 +927,7 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessio
           proj={proj}
           sessions={ordered.map(record => record.session)}
           expanded={controller.isProjectExpanded(dev.alias, proj.id)}
+          syncing={snap.syncingAliases.has(dev.alias)}
           canCreate={canCreate}
           activeKey={activeKey}
           controller={controller}

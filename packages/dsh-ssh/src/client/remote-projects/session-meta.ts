@@ -28,6 +28,7 @@ export class SessionMetaCache {
   private readonly listeners = new Set<() => void>()
   private timer: ReturnType<typeof setTimeout> | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private localDevice: string | undefined
   private disposed = false
 
   constructor(private readonly api: Pick<SshApi, 'sessionMeta'>) {
@@ -44,6 +45,11 @@ export class SessionMetaCache {
 
   get(alias: string | undefined, path: string): SessionMetaEntry | undefined {
     return this.entries.get(entryKey(alias, path))
+  }
+
+  /** Last device label the local Host reported; undefined until a local lookup resolves. */
+  localDeviceName(): string | undefined {
+    return this.localDevice
   }
 
   request(alias: string | undefined, paths: readonly string[]): void {
@@ -100,6 +106,9 @@ export class SessionMetaCache {
           const response = await this.api.sessionMeta(chunk, bucket.alias)
           if (this.disposed) return
           const fetchedAt = Date.now()
+          if (bucket.alias === undefined && typeof response.device === 'string' && response.device !== '') {
+            this.localDevice = response.device
+          }
           for (const path of chunk) {
             const key = entryKey(bucket.alias, path)
             this.failedAt.delete(key)

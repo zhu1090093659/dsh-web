@@ -16,9 +16,9 @@ import {
   Menu,
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { RemoteDeviceSnapshot } from '../../protocol.ts'
 import { tt } from '../panel/helpers.ts'
 import type { RemoteProjectsController } from './controller.ts'
+import { deviceAttentionText, statusDotClass } from './device-status.ts'
 import { usePopoverMenu } from './popover-shared.tsx'
 import css from './remote-projects.module.css'
 
@@ -55,15 +55,6 @@ function ChevronIcon({ open }: { open: boolean }): ReactNode {
       <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
-}
-
-function statusDotClass(device: RemoteDeviceSnapshot | undefined, syncing: boolean): string {
-  if (syncing || device?.status === 'syncing') return `${css.dot} ${css.dotSyncing}`
-  if (device === undefined) return `${css.dot} ${css.dotIdle}`
-  if (device.status === 'online') return `${css.dot} ${css.dotOnline}`
-  if (device.status === 'error') return `${css.dot} ${css.dotError}`
-  if (device.status === 'offline') return `${css.dot} ${css.dotOffline}`
-  return `${css.dot} ${css.dotIdle}`
 }
 
 export function computeSidebarMenuFrame(input: {
@@ -360,13 +351,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
               const syncing = snap.syncingAliases.has(dev.alias)
               const active = snap.selectedDevice === dev.alias
               const pinLabel = dev.enabled ? tt('projects.device.unpin') : tt('projects.device.pin')
-              const statusText = syncing
-                ? tt('projects.status.syncing')
-                : dev.status === 'offline'
-                  ? tt('projects.status.offline')
-                  : dev.status === 'error'
-                    ? tt('projects.status.error')
-                    : ''
+              const statusText = deviceAttentionText(dev, syncing)
               const metaClass = !syncing && dev.status === 'error'
                 ? `${css.deviceRowMeta} ${css.deviceRowMetaError}`
                 : css.deviceRowMeta

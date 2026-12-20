@@ -1,15 +1,19 @@
 /**
- * Augments the official sidebar session rows with inline git branch and
- * optional device labels. Rows stay owned by the shell; this module only
- * appends one shrinkable aria-hidden item after the title.
+ * Augments the official sidebar rows: session rows get an inline git branch
+ * (plus the device in flat lists), and workspace headers name their device on
+ * the right. Rows stay owned by the shell; this module only inserts one
+ * shrinkable item next to the title.
  */
 
+import { tt } from '../panel/helpers.ts'
 import type { SessionMetaCache } from './session-meta.ts'
 import {
   readSessionRowMetaMode,
   selectSessionRowMeta,
+  sessionRowMetaShowsDevice,
   type SessionRowMetaPreference,
 } from './session-row-meta.ts'
+import { readRemoteSidebarViewState } from './workspace-view-state.ts'
 import css from './remote-projects.module.css'
 
 export interface LocalDeviceNamePreference {
@@ -17,9 +21,16 @@ export interface LocalDeviceNamePreference {
   subscribe(listener: () => void): () => void
 }
 
+export interface WorkspaceDeviceScope {
+  /** Whether local workspaces currently share the sidebar list with aggregated remote workspaces. */
+  get(): boolean
+  subscribe(listener: () => void): () => void
+}
+
 export interface LocalSessionMetaOptions {
   showLocalDeviceName?: LocalDeviceNamePreference
   sessionRowMeta?: SessionRowMetaPreference
+  workspaceDeviceScope?: WorkspaceDeviceScope
 }
 
 interface SessionSummaryLike {
@@ -40,8 +51,10 @@ interface SessionsFace {
 }
 
 const ROW_SELECTOR = '[data-row-key^="session:"]'
+const WORKSPACE_ROW_SELECTOR = '[data-row-key^="workspace:"]'
 const ROW_META_ATTR = 'data-dsh-ssh-session-meta-row'
 const LINE_ATTR = 'data-dsh-ssh-session-meta-line'
+const WORKSPACE_DEVICE_ATTR = 'data-dsh-ssh-workspace-device'
 
 function resolveSessions(ctx: unknown): SessionsFace | undefined {
   const face = ctx as { get?: (name: string) => unknown; sessions?: unknown } | undefined
@@ -64,12 +77,20 @@ function isSessionRow(element: Element): element is HTMLElement {
   return /(?:^|\s)[A-Za-z0-9_-]*_sessionRow(?:\s|$)/.test(element.className)
 }
 
-function titleElement(row: HTMLElement): HTMLElement | null {
+function isWorkspaceRow(element: Element): element is HTMLElement {
+  return element instanceof HTMLElement && /(?:^|\s)[A-Za-z0-9_-]*_projectRow(?:\s|$)/.test(element.className)
+}
+
+function childByClass(row: HTMLElement, local: string): HTMLElement | null {
+  const pattern = new RegExp(`(?:^|\\s)[A-Za-z0-9_-]*_${local}(?:\\s|$)`)
   for (const child of Array.from(row.children)) {
-    if (!(child instanceof HTMLElement)) continue
-    if (/(?:^|\s)[A-Za-z0-9_-]*_title(?:\s|$)/.test(child.className)) return child
+    if (child instanceof HTMLElement && pattern.test(child.className)) return child
   }
   return null
+}
+
+function titleElement(row: HTMLElement): HTMLElement | null {
+  return childByClass(row, 'title')
 }
 
 function svgIcon(symbolId: string): SVGSVGElement {
@@ -95,6 +116,30 @@ function metaItem(symbolId: string, marker: string, text: string): HTMLSpanEleme
   label.textContent = text
   item.appendChild(label)
   return item
+}
+
+function clearWorkspaceRow(row: HTMLElement): void {
+  row.querySelector(`:scope > [${WORKSPACE_DEVICE_ATTR}]`)?.remove()
+}
+
+function updateWorkspaceRow(row: HTMLElement, label: string, tooltip: string): void {
+  let badge = row.querySelector<HTMLElement>(`:scope > [${WORKSPACE_DEVICE_ATTR}]`)
+  if (badge === null) {
+    badge = document.createElement('span')
+    badge.className = `${css.workspaceDevice} ${css.workspaceDeviceLocal}`
+    badge.setAttribute(WORKSPACE_DEVICE_ATTR, 'local')
+    const anchor = childByClass(row, 'projectText')
+    if (anchor !== null) anchor.after(badge)
+    else row.appendChild(badge)
+  }
+  const signature = `${label}\0${tooltip}`
+  if (badge.dataset.deviceSignature === signature) return
+  badge.dataset.deviceSignature = signature
+  badge.title = tooltip
+  const text = document.createElement('span')
+  text.className = css.workspaceDeviceText
+  text.textContent = label
+  badge.replaceChildren(svgIcon('dsw-icon-window-outline-regular'), text)
 }
 
 function clearRow(row: HTMLElement): void {
@@ -174,6 +219,7 @@ export function mountLocalSessionMeta(
     if (cwds.size > 0) cache.request(undefined, [...cwds])
     const showLocalDeviceName = options.showLocalDeviceName?.get() === true
     const sessionRowMetaMode = readSessionRowMetaMode(options.sessionRowMeta)
+    const flatList = readRemoteSidebarViewState().groupBy === 'flat'
 
     for (const element of Array.from(document.querySelectorAll(ROW_SELECTOR))) {
       if (!isSessionRow(element)) continue
@@ -189,9 +235,22 @@ export function mountLocalSessionMeta(
       const entry = cache.get(undefined, cwd)
       const visibleMeta = selectSessionRowMeta(sessionRowMetaMode, {
         branch: forgeBranch(summary.projectionValues) ?? entry?.branch ?? null,
-        device: showLocalDeviceName ? entry?.device : undefined,
+        device: flatList && showLocalDeviceName ? entry?.device : undefined,
       })
       updateRow(element, visibleMeta.branch, visibleMeta.device)
+    }
+
+    const mixedDevices = options.workspaceDeviceScope?.get() === true
+    const showWorkspaceDevice = sessionRowMetaShowsDevice(sessionRowMetaMode) && (mixedDevices || showLocalDeviceName)
+    const localLabel = tt('projects.device.local')
+    const hostname = cache.localDeviceName()
+    const workspaceLabel = showLocalDeviceName && hostname !== undefined ? hostname : localLabel
+    const workspaceTooltip = hostname !== undefined && hostname !== workspaceLabel ? `${localLabel} · ${hostname}` : workspaceLabel
+    for (const element of Array.from(document.querySelectorAll(WORKSPACE_ROW_SELECTOR))) {
+      if (!isWorkspaceRow(element)) continue
+      if (element.closest('[data-sidebar-scrollport]') === null) continue
+      if (showWorkspaceDevice) updateWorkspaceRow(element, workspaceLabel, workspaceTooltip)
+      else clearWorkspaceRow(element)
     }
   }
 
@@ -207,6 +266,7 @@ export function mountLocalSessionMeta(
   const unsubscribeMeta = cache.subscribe(schedule)
   const unsubscribeDeviceName = options.showLocalDeviceName?.subscribe(schedule) ?? (() => {})
   const unsubscribeSessionRowMeta = options.sessionRowMeta?.subscribe(schedule) ?? (() => {})
+  const unsubscribeWorkspaceDeviceScope = options.workspaceDeviceScope?.subscribe(schedule) ?? (() => {})
 
   schedule()
 
@@ -217,9 +277,11 @@ export function mountLocalSessionMeta(
     unsubscribeMeta()
     unsubscribeDeviceName()
     unsubscribeSessionRowMeta()
+    unsubscribeWorkspaceDeviceScope()
     unsubscribeSessions?.()
     if (retryTimer !== null) clearTimeout(retryTimer)
     for (const line of Array.from(document.querySelectorAll(`[${LINE_ATTR}]`))) line.remove()
+    for (const badge of Array.from(document.querySelectorAll(`[${WORKSPACE_DEVICE_ATTR}]`))) badge.remove()
     for (const row of Array.from(document.querySelectorAll(`[${ROW_META_ATTR}]`))) {
       row.removeAttribute(ROW_META_ATTR)
     }

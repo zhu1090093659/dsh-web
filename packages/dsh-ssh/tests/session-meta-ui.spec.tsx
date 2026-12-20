@@ -180,9 +180,10 @@ describe('SessionMetaCache', () => {
 })
 
 describe('local sidebar session metadata', () => {
-  it('operator scanning the local sidebar sees single-line inline metadata with the hostname hidden by default and revealed live', async () => {
-    // Given an official sidebar session row and a local sessions list
+  it('operator scanning the local flat list sees single-line inline metadata with the hostname hidden by default and revealed live', async () => {
+    // Given the flat list view, an official sidebar session row, and a local sessions list
     vi.useFakeTimers()
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'updated', archivedFilter: 'default' }))
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
     const row = document.createElement('div')
@@ -256,9 +257,10 @@ describe('local sidebar session metadata', () => {
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
   })
 
-  it('operator filtering local metadata through every mode sees rows update live, clear when empty, and keep native row styles', async () => {
-    // Given a local session row with both metadata kinds and privacy opt-in enabled
+  it('operator filtering local flat-list metadata through every mode sees rows update live, clear when empty, and keep native row styles', async () => {
+    // Given the flat list view and a local session row with both metadata kinds and privacy opt-in enabled
     vi.useFakeTimers()
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'updated', archivedFilter: 'default' }))
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
     const row = document.createElement('div')
@@ -354,6 +356,107 @@ describe('local sidebar session metadata', () => {
     expect(deviceListeners.size).toBe(0)
     expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
     expect(currentLine()).toBeNull()
+  })
+
+  it('operator grouping local sessions by workspace sees the device on the workspace header while session rows keep only the branch', async () => {
+    // Given the workspace-grouped view with one official workspace header and one session row beneath it
+    vi.useFakeTimers()
+    const scrollport = document.createElement('div')
+    scrollport.setAttribute('data-sidebar-scrollport', '')
+    const header = document.createElement('div')
+    header.className = 'YDXeBa_projectRow'
+    header.setAttribute('role', 'treeitem')
+    header.setAttribute('data-row-key', 'workspace:ws-1')
+    const projectText = document.createElement('span')
+    projectText.className = 'YDXeBa_projectText'
+    projectText.textContent = 'repo'
+    const rowActions = document.createElement('span')
+    rowActions.className = 'YDXeBa_rowActions'
+    header.append(projectText, rowActions)
+    const row = document.createElement('div')
+    row.className = 'YDXeBa_sessionRow'
+    row.setAttribute('role', 'treeitem')
+    row.setAttribute('aria-selected', 'false')
+    row.setAttribute('data-row-key', 'session:s1')
+    const title = document.createElement('span')
+    title.className = 'YDXeBa_title'
+    title.textContent = 'Native session'
+    row.appendChild(title)
+    scrollport.append(header, row)
+    document.body.appendChild(scrollport)
+    const snapshot = { ids: ['s1'], byId: { s1: { cwd: '/repo', projectionValues: {} } } }
+    const sessions = { list: { getSnapshot: () => snapshot, subscribe: () => () => {} } }
+    let showDevice = false
+    const deviceListeners = new Set<() => void>()
+    const showLocalDeviceName = {
+      get: () => showDevice,
+      subscribe: (listener: () => void) => {
+        deviceListeners.add(listener)
+        return () => { deviceListeners.delete(listener) }
+      },
+    }
+    let mixed = false
+    const scopeListeners = new Set<() => void>()
+    const workspaceDeviceScope = {
+      get: () => mixed,
+      subscribe: (listener: () => void) => {
+        scopeListeners.add(listener)
+        return () => { scopeListeners.delete(listener) }
+      },
+    }
+    const rowMeta = makeSessionRowMetaPreference('both')
+    const sessionMeta = vi.fn(async () => ({ device: 'local1', branches: { '/repo': 'dev' } }))
+    const cache = new SessionMetaCache({ sessionMeta })
+    disposers.push(() => { cache.dispose() })
+    const unmount = mountLocalSessionMeta({ sessions }, cache, {
+      showLocalDeviceName,
+      sessionRowMeta: rowMeta.preference,
+      workspaceDeviceScope,
+    })
+    disposers.push(unmount)
+    const badge = () => header.querySelector<HTMLElement>('[data-dsh-ssh-workspace-device]')
+
+    // When only local workspaces are listed
+    await vi.advanceTimersByTimeAsync(60)
+    // Then the row carries the branch inline and neither row nor header names a device
+    expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
+    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(badge()).toBeNull()
+
+    // When remote workspaces join the list
+    mixed = true
+    for (const listener of scopeListeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
+    // Then the header shows the local label between its title and actions, and the row stays single-line without a device
+    expect(badge()?.textContent).toBe('本机')
+    expect(badge()?.title).toBe('本机 · local1')
+    expect(badge()?.previousElementSibling).toBe(projectText)
+    expect(badge()?.nextElementSibling).toBe(rowActions)
+    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+
+    // When the operator opts in to the local device name
+    showDevice = true
+    for (const listener of deviceListeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
+    // Then the header names the hostname while the row still omits the device
+    expect(badge()?.textContent).toBe('local1')
+    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+
+    // When the metadata mode excludes devices
+    rowMeta.set('branch')
+    await vi.advanceTimersByTimeAsync(60)
+    // Then the header badge is removed and the branch remains on the row
+    expect(badge()).toBeNull()
+    expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
+
+    // Then unmounting removes every injected node and releases the scope listener
+    rowMeta.set('both')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(badge()?.textContent).toBe('local1')
+    unmount()
+    expect(badge()).toBeNull()
+    expect(scopeListeners.size).toBe(0)
+    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
   })
 
   it('operator scanning the local and remote session lists sees metadata styles that never reserve a second line', () => {
@@ -750,8 +853,8 @@ describe('remote sidebar view modes', () => {
     expect(localRows.get('local-recent')!.style.marginTop).toBe('')
   })
 
-  it('operator filtering remote row metadata through every mode sees the existing row update live without layout changes', async () => {
-    // Given a remote row with both metadata kinds in the unified sidebar
+  it('operator filtering remote metadata through every mode sees the branch on the row and the device on the workspace header', async () => {
+    // Given a grouped remote workspace with one session in the unified sidebar
     vi.useFakeTimers()
     const session = makeSession('sess-meta', Date.now() - 60_000)
     const { api } = makeApi([session])
@@ -761,53 +864,66 @@ describe('remote sidebar view modes', () => {
     await vi.advanceTimersByTimeAsync(80)
     const selector = '[data-ssh-remote-session="macbook:sess-meta"]'
     const row = tree.querySelector<HTMLElement>(selector)!
+    const header = tree.querySelector<HTMLElement>('[data-ssh-remote-workspace-header]')!
     const originalClass = row.className
     const originalChildCount = row.childElementCount
+    const listenersAtMount = rowMeta.listenerCount()
     expect(row.getAttribute('style')).toBeNull()
-    expect(rowMeta.listenerCount()).toBe(1)
+    expect(listenersAtMount).toBeGreaterThan(0)
     const metaLine = row.querySelector('[data-dsh-ssh-session-meta-line]')
     expect(metaLine?.previousElementSibling?.textContent).toContain('Session sess-meta')
     expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
-    expect(row.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(header.querySelector('[data-ssh-workspace-device]')?.textContent).toBe('macbook')
+    expect(header.querySelector('[data-ssh-workspace-device]')?.getAttribute('title')).toContain('zcl@192.168.31.20')
 
     // When the operator selects branch-only mode
     await act(async () => { rowMeta.set('branch') })
-    // Then only branch metadata stays on the existing row
+    // Then the row keeps its branch and the header drops the device
     expect(tree.querySelector(selector)).toBe(row)
-    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
     expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
-    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(header.querySelector('[data-ssh-workspace-device]')).toBeNull()
 
     // When the operator selects device-only mode
     await act(async () => { rowMeta.set('device') })
-    // Then only device metadata stays on the existing row
+    // Then the row has no metadata line and the header names the device
     expect(tree.querySelector(selector)).toBe(row)
-    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
-    expect(row.querySelector('[data-ssh-session-branch]')).toBeNull()
-    expect(row.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
+    expect(row.childElementCount).toBe(originalChildCount - 1)
+    expect(header.querySelector('[data-ssh-workspace-device]')?.textContent).toBe('macbook')
 
     // When metadata is disabled entirely
     await act(async () => { rowMeta.set('none') })
-    // Then the metadata line is removed while the row and title stay in place
+    // Then neither the row nor the header shows metadata while the title stays in place
     expect(tree.querySelector(selector)).toBe(row)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
-    expect(row.querySelector('[data-ssh-session-branch]')).toBeNull()
-    expect(row.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(header.querySelector('[data-ssh-workspace-device]')).toBeNull()
     expect(row.textContent).toContain('Session sess-meta')
-    expect(row.childElementCount).toBe(originalChildCount - 1)
 
     // When an unknown runtime preference arrives
     await act(async () => { rowMeta.set('unexpected') })
-    // Then both metadata kinds are restored on the same row without layout or listener changes
-    const restored = row.querySelector('[data-dsh-ssh-session-meta-line]')
+    // Then both placements are restored on the same elements without layout or listener changes
     expect(tree.querySelector(selector)).toBe(row)
-    expect(restored?.previousElementSibling?.textContent).toContain('Session sess-meta')
+    expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
     expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
-    expect(row.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+    expect(header.querySelector('[data-ssh-workspace-device]')?.textContent).toBe('macbook')
     expect(row.childElementCount).toBe(originalChildCount)
     expect(row.className).toBe(originalClass)
     expect(row.getAttribute('style')).toBeNull()
-    expect(rowMeta.listenerCount()).toBe(1)
+    expect(rowMeta.listenerCount()).toBe(listenersAtMount)
+
+    // When the operator switches to the flat list, which has no workspace headers
+    localStorage.setItem(SIDEBAR_VIEW_STORAGE_KEY, JSON.stringify({ groupBy: 'flat', orderBy: 'updated', archivedFilter: 'default' }))
+    await act(async () => {
+      document.body.appendChild(document.createElement('div'))
+      await vi.advanceTimersByTimeAsync(10)
+      await Promise.resolve()
+    })
+    // Then the flat row names its device inline on the same single line
+    const flatRow = tree.querySelector<HTMLElement>(selector)!
+    expect(tree.querySelector('[data-ssh-remote-workspace-header]')).toBeNull()
+    expect(flatRow.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
+    expect(flatRow.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
   })
 })
 
@@ -862,7 +978,8 @@ describe('unified remote workspaces list', () => {
     expect(metaLine?.parentElement).toBe(sessionRow)
     expect(metaLine?.previousElementSibling?.textContent).toContain('Optimize build speed')
     expect(sessionRow?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
-    expect(sessionRow?.querySelector('[data-ssh-session-device]')?.textContent).toBe('macbook')
+    expect(sessionRow?.querySelector('[data-ssh-session-device]')).toBeNull()
+    expect(workspace?.querySelector('[data-ssh-remote-workspace-header] [data-ssh-workspace-device]')?.textContent).toBe('macbook')
 
     await act(async () => { workspace?.querySelector<HTMLElement>('[data-ssh-remote-workspace-header]')?.click() })
     expect(tree.querySelector('[data-ssh-remote-session="macbook:sess-mac-1"]')).toBeNull()

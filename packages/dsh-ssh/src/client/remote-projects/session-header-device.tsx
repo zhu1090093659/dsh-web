@@ -32,7 +32,7 @@ export function RemoteSessionDeviceChip({ sessionId, controller }: RemoteSession
 
   const alias = target.alias
   const device = snap.devices.find(d => d.alias === alias)
-  const syncing = snap.syncingAliases.has(alias)
+  const syncing = snap.syncingAliases.has(alias) || device?.status === 'syncing'
   const details = [deviceAddress(device), device?.platform, deviceStatusText(device, syncing)]
     .filter((part): part is string => typeof part === 'string' && part !== '')
     .join(' · ')

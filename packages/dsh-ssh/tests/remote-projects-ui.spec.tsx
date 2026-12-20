@@ -1487,7 +1487,7 @@ it('operator leaving a remote session or filtering devices updates local region 
     await act(async () => { unmountMount() })
   })
 
-  it('operator choosing a folder that is already a project on the device sees the add action blocked with a hint', async () => {
+  it('operator choosing a folder that is already a project on the device sees the add action blocked with a hint for absolute and HOME-relative paths', async () => {
     // Given a device whose existing project lives at /Users/zcl/code/app
     const api = new FakeRemoteProjectsApi() as FakeRemoteProjectsApi & {
       exec: (alias: string, cmd: string) => Promise<{ exitCode: number; stdout: string; stderr: string }>
@@ -1517,6 +1517,17 @@ it('operator leaving a remote session or filtering devices updates local region 
     })
 
     // Then the duplicate hint shows and the add action stays disabled
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('该目录已在此设备的项目列表中')
+    expect(confirm.disabled).toBe(true)
+
+    // When the operator writes the same directory as a HOME-relative path without pressing Enter
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pathInput, '~/code/app')
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Then the footer resolves it against HOME and the duplicate guard still blocks the add action
+    expect(dialog.querySelector('footer strong')?.textContent).toBe('/Users/zcl/code/app')
     expect(dialog.querySelector('[role="status"]')?.textContent).toBe('该目录已在此设备的项目列表中')
     expect(confirm.disabled).toBe(true)
 

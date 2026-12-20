@@ -13,7 +13,7 @@ export function statusDotClass(device: RemoteDeviceSnapshot | undefined, syncing
 
 /** Status words worth surfacing next to a device; an online or idle device returns an empty string. */
 export function deviceAttentionText(device: RemoteDeviceSnapshot | undefined, syncing: boolean): string {
-  if (syncing) return tt('projects.status.syncing')
+  if (syncing || device?.status === 'syncing') return tt('projects.status.syncing')
   if (device?.status === 'offline') return tt('projects.status.offline')
   if (device?.status === 'error') return tt('projects.status.error')
   return ''

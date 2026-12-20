@@ -18,7 +18,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-function makeDevice(): RemoteDeviceSnapshot {
+function makeDevice(overrides: Partial<RemoteDeviceSnapshot> = {}): RemoteDeviceSnapshot {
   return {
     alias: 'pve',
     host: '192.168.50.5',
@@ -31,11 +31,12 @@ function makeDevice(): RemoteDeviceSnapshot {
     stale: false,
     projects: [],
     ungroupedSessions: [],
+    ...overrides,
   }
 }
 
-function makeFixture() {
-  const device = makeDevice()
+function makeFixture(deviceOverrides: Partial<RemoteDeviceSnapshot> = {}) {
+  const device = makeDevice(deviceOverrides)
   const mirrorTargets = [{ localId: 'local-m1', alias: 'pve', remoteId: 'remote-1' }]
   const syncCalls: Array<{ alias?: string; force?: boolean }> = []
   const panels: Array<{ tab?: string; alias?: string }> = []
@@ -128,5 +129,20 @@ describe('remote session header device chip', () => {
     // Then only that device is force-synced and the device manager opens
     expect(syncCalls.at(-1)).toEqual({ alias: 'pve', force: true })
     expect(panels).toEqual([{ tab: 'terminal', alias: 'pve' }, { tab: 'projects', alias: undefined }])
+  })
+
+  it('operator viewing a mirrored session on a device still syncing sees syncing in the chip status and menu', async () => {
+    // Given a device snapshot reported as syncing by the backend while this client has no local sync in flight
+    const { controller } = makeFixture({ status: 'syncing' })
+    await act(async () => { await controller.ensureLoaded() })
+
+    // When the header renders for its mirrored session
+    const host = await renderChip(controller, 'local-m1')
+    const chip = host.querySelector<HTMLButtonElement>('[data-ssh-session-device-chip]')!
+
+    // Then both the accessible status and the menu details report syncing, not idle
+    expect(chip.getAttribute('aria-label')).toBe('远程会话所在设备 · pve · root@192.168.50.5 · 同步中…')
+    await act(async () => { chip.click() })
+    expect(document.body.textContent).toContain('pve · root@192.168.50.5 · linux · 同步中…')
   })
 })

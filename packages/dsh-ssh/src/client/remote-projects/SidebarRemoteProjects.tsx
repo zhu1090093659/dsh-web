@@ -149,6 +149,18 @@ function parentDirectory(dir: string): string {
   return idx <= 0 ? '/' : dir.slice(0, idx)
 }
 
+function resolveInputPath(rawInput: string, homeDir: string | null, browsedDir: string | null): string {
+  const trimmed = rawInput.trim()
+  if (trimmed === '') return ''
+  if (trimmed === '~' || trimmed.startsWith('~/')) {
+    if (homeDir === null) return ''
+    return normalizeAbsolutePosixPath(trimmed === '~' ? homeDir : `${homeDir}/${trimmed.slice(2)}`)
+  }
+  if (trimmed.startsWith('/')) return normalizeAbsolutePosixPath(trimmed)
+  const base = browsedDir ?? homeDir
+  return base === null ? '' : normalizeAbsolutePosixPath(`${base}/${trimmed}`)
+}
+
 function HomeIcon(): ReactNode {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -233,6 +245,7 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
     setBrowseError(null)
     try {
       const { dir, home } = await resolveBrowseTarget(targetAlias, rawInput)
+      if (token !== browseToken.current) return
       const list = await api.ls(targetAlias, dir)
       if (token !== browseToken.current) return
       if (home !== null) setHomeDir(home)
@@ -255,7 +268,7 @@ function AddRemoteProjectDialog({ controller, api, devices, defaultAlias }: AddR
   }, [alias])
 
   const rawPath = pathInput.trim()
-  const finalPath = rawPath.startsWith('/') ? normalizeAbsolutePosixPath(rawPath) : rawPath
+  const finalPath = resolveInputPath(rawPath, homeDir, browsedDir)
   const device = devices.find(d => d.alias === alias)
   const duplicate = finalPath !== '' && device?.projects.some(project => project.path === finalPath) === true
   const hiddenEntries = entries.filter(entry => entry.name.startsWith('.'))

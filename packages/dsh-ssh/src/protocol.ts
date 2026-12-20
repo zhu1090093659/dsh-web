@@ -284,6 +284,7 @@ export const SSH_API = {
   projectsMirrorNew: SSH_API_BASE + '/projects/mirror/new',
   projectsMirrorPrompt: SSH_API_BASE + '/projects/mirror/prompt',
   projectsMirrorCancel: SSH_API_BASE + '/projects/mirror/cancel',
+  projectsSessionAction: SSH_API_BASE + '/projects/session-action',
 } as const
 
 
@@ -374,8 +375,64 @@ export interface RemoteDeviceSnapshot {
   models?: RemoteModelOption[]
   defaultModel?: RemoteModelSelection
   agentPresets?: RemoteAgentPresetOption[]
+  /** Host-authoritative reading records for sessions that have non-trivial read state. */
+  reading?: Record<string, RemoteSessionReading>
   projects: RemoteProjectSummary[]
   ungroupedSessions: RemoteSessionSummary[]
+}
+
+export interface RemoteSessionReading {
+  completedTurn: number
+  readTurn: number
+  manualUnread: boolean
+  failed: boolean
+}
+
+export type RemoteSessionActionKind =
+  | 'pin'
+  | 'unpin'
+  | 'rename'
+  | 'archive'
+  | 'unarchive'
+  | 'mark-read'
+  | 'mark-unread'
+  | 'mark-acknowledge'
+  | 'fork'
+
+export interface RemoteSessionActionRequest {
+  alias: string
+  sessionId: string
+  action: RemoteSessionActionKind
+  title?: string
+  stopActivity?: boolean
+  throughTurn?: number
+  allowMigration?: boolean
+  /** Fork only: create a local native mirror for the forked remote session. */
+  mirrorChild?: boolean
+}
+
+export interface MirrorTargetSummary {
+  localId: string
+  alias: string
+  remoteId: string
+}
+
+export interface RemoteSessionActionResult {
+  action: RemoteSessionActionKind
+  sessionId: string
+  title?: string
+  pinned?: boolean
+  archived?: boolean
+  reading?: RemoteSessionReading
+  localMirrorId?: string
+  localSeq?: number
+}
+
+export interface RemoteSessionActionResponse {
+  device: RemoteDeviceSnapshot
+  result: RemoteSessionActionResult
+  mirrors?: string[]
+  mirrorTargets?: MirrorTargetSummary[]
 }
 
 export interface RemoteModelOption {

@@ -30,6 +30,9 @@ import {
   type RemoteProjectsClientFrame,
   type RemoteProjectsConfig,
   type RemoteProjectsServerFrame,
+  type MirrorTargetSummary,
+  type RemoteSessionActionRequest,
+  type RemoteSessionActionResponse,
   type RemoteSessionImage,
   type RemoteSessionMeta,
   type RemoteSessionPage,
@@ -51,9 +54,13 @@ interface WindowWithFileSystemAccess {
 
 
 export class SshApiError extends Error {
-  constructor(message: string) {
+  readonly code?: string
+  readonly details?: unknown
+  constructor(message: string, code?: string, details?: unknown) {
     super(message)
     this.name = 'SshApiError'
+    if (code !== undefined) this.code = code
+    if (details !== undefined) this.details = details
   }
 }
 
@@ -80,10 +87,11 @@ async function readJson<T>(response: Response): Promise<T> {
     throw new SshApiError(`HTTP ${response.status}: invalid JSON response`)
   }
   if (!response.ok) {
-    const message = typeof body === 'object' && body !== null && typeof (body as { error?: unknown }).error === 'string'
-      ? (body as { error: string }).error
+    const record = typeof body === 'object' && body !== null ? body as Record<string, unknown> : undefined
+    const message = typeof record?.error === 'string'
+      ? record.error
       : (response.status === 404 ? tt('error.disabled') : `HTTP ${response.status}`)
-    throw new SshApiError(message)
+    throw new SshApiError(message, typeof record?.code === 'string' ? record.code : undefined, record?.details)
   }
   return body as T
 }
@@ -728,22 +736,32 @@ export class SshApi {
     return connection
   }
 
-  async listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[] }> {
+  async listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }> {
     const response = await fetch(SSH_API.projects)
-    return readJson<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[] }>(response)
+    return readJson<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }>(response)
   }
 
   async syncRemoteProjects(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<{
     devices: RemoteDeviceSnapshot[]
     device?: RemoteDeviceSnapshot
     mirrors?: string[]
+    mirrorTargets?: MirrorTargetSummary[]
   }> {
     const response = await fetch(SSH_API.projectsSync, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(options),
     })
-    return readJson<{ devices: RemoteDeviceSnapshot[]; device?: RemoteDeviceSnapshot; mirrors?: string[] }>(response)
+    return readJson<{ devices: RemoteDeviceSnapshot[]; device?: RemoteDeviceSnapshot; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }>(response)
+  }
+
+  async mutateRemoteSession(params: RemoteSessionActionRequest): Promise<RemoteSessionActionResponse> {
+    const response = await fetch(SSH_API.projectsSessionAction, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+    return readJson<RemoteSessionActionResponse>(response)
   }
 
   async patchRemoteDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<{
@@ -810,13 +828,13 @@ export class SshApi {
   async mirrorRemoteSession(params: {
     alias: string
     sessionId: string
-  }): Promise<{ sessionId: string; mirrorSessionIds: string[]; title?: string }> {
+  }): Promise<{ sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[] }> {
     const response = await fetch(SSH_API.projectsMirror, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(params),
     })
-    return readJson<{ sessionId: string; mirrorSessionIds: string[]; title?: string }>(response)
+    return readJson<{ sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[] }>(response)
   }
 
   async createMirrorSession(params: {

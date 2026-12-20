@@ -4,6 +4,7 @@
  */
 
 import type {
+  MirrorTargetSummary,
   RemoteDeviceConfig,
   RemoteDeviceConfigPatch,
   RemoteDeviceSnapshot,
@@ -17,8 +18,11 @@ import type {
   RemoteProjectsServerFrame,
   RemoteProjectFileContent,
   RemoteProjectGitState,
+  RemoteSessionActionRequest,
+  RemoteSessionActionResponse,
   RemoteSessionItem,
   RemoteSessionPage,
+  RemoteSessionReading,
   RemoteSessionStats,
   RemoteSessionTodo,
   RemoteSessionTransportMeta,
@@ -39,11 +43,12 @@ const AUTO_REFRESH_MS = 60_000
 export type DeviceFilter = 'all' | 'local' | string
 
 export interface RemoteProjectsApi {
-  listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[] }>
+  listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }>
   syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean }): Promise<{
     devices: RemoteDeviceSnapshot[]
     device?: RemoteDeviceSnapshot
     mirrors?: string[]
+    mirrorTargets?: MirrorTargetSummary[]
   }>
   patchRemoteDeviceConfig(patch: RemoteDeviceConfigPatch): Promise<{
     device: RemoteDeviceConfig
@@ -92,6 +97,7 @@ export interface RemoteProjectsApi {
     sessionId: string
     mirrorSessionIds: string[]
     title?: string
+    mirrorTargets?: MirrorTargetSummary[]
   }>
   createMirrorSession?(params: {
     alias: string
@@ -101,7 +107,8 @@ export interface RemoteProjectsApi {
     model?: string
     reasoningEffort?: string
     permissionMode?: string
-  }): Promise<{ sessionId: string; mirrorSessionIds: string[] }>
+  }): Promise<{ sessionId: string; mirrorSessionIds: string[]; mirrorTargets?: MirrorTargetSummary[] }>
+  mutateRemoteSession?(params: RemoteSessionActionRequest): Promise<RemoteSessionActionResponse>
   promptMirrorSession?(params: {
     localSessionId: string
     requestId: string
@@ -214,6 +221,26 @@ export interface ActiveRemoteSession {
   permissionMode: 'workspace-write' | 'danger-full-access' | 'read-only'
 }
 
+export interface RemoteRenameRequest {
+  alias: string
+  sessionId: string
+  displayTitle: string
+  projectPath: string
+  projectTitle: string
+}
+
+export interface RemoteArchiveActivityItem {
+  kind: string
+  items?: ReadonlyArray<{ id?: string; label?: string }>
+}
+
+export interface RemoteArchiveConfirmRequest {
+  alias: string
+  sessionId: string
+  displayTitle: string
+  activity: ReadonlyArray<RemoteArchiveActivityItem>
+}
+
 export interface RemoteProjectsSnapshot {
   selectedDevice: DeviceFilter
   heroDevice: string
@@ -229,6 +256,9 @@ export interface RemoteProjectsSnapshot {
   panelActive: boolean
   activeSession: ActiveRemoteSession | null
   mirrorSessionIds: ReadonlySet<string>
+  activeMirrorKey: string | null
+  renameRequest: RemoteRenameRequest | null
+  archiveConfirmRequest: RemoteArchiveConfirmRequest | null
   addProjectDialogOpen: boolean
   addProjectDefaultAlias: string | null
 }
@@ -326,6 +356,10 @@ export class RemoteProjectsController {
   private syncingAliases = new Set<string>()
   private deviceError: string | null = null
   private mirrorSessionIds = new Set<string>()
+  private mirrorTargets = new Map<string, { alias: string; remoteId: string }>()
+  private mainViewLocalId: string | null = null
+  private renameRequest: RemoteRenameRequest | null = null
+  private archiveConfirmRequest: RemoteArchiveConfirmRequest | null = null
   private expandedProjects = new Set<string>()
   private panelActive = false
   private pausedByVisibility = false
@@ -406,6 +440,9 @@ export class RemoteProjectsController {
       panelActive: this.panelActive,
       activeSession: this.activeSession,
       mirrorSessionIds: new Set(this.mirrorSessionIds),
+      activeMirrorKey: this.computeActiveMirrorKey(),
+      renameRequest: this.renameRequest,
+      archiveConfirmRequest: this.archiveConfirmRequest,
       addProjectDialogOpen: this.addProjectDialogOpen,
       addProjectDefaultAlias: this.addProjectDefaultAlias,
     }
@@ -481,6 +518,7 @@ export class RemoteProjectsController {
       if (this.disposed) return
       this.applyDevices(res.devices, res.config)
       this.applyMirrorIds(res.mirrors)
+      this.setMirrorTargets(res.mirrorTargets)
       this.loadingDevices = false
       this.commit()
 
@@ -517,6 +555,7 @@ export class RemoteProjectsController {
       if (this.disposed) return
       this.applyDevices(res.devices)
       this.applyMirrorIds(res.mirrors)
+      this.setMirrorTargets(res.mirrorTargets)
     } catch (error) {
       if (this.disposed) return
       this.deviceError = error instanceof Error ? error.message : String(error)
@@ -763,6 +802,168 @@ export class RemoteProjectsController {
     return this.mirrorSessionIds.size > 0
   }
 
+  private setMirrorTargets(targets: unknown): void {
+    if (!Array.isArray(targets)) return
+    const merged = new Map(this.mirrorTargets)
+    for (const item of targets) {
+      if (item === null || typeof item !== 'object') continue
+      const row = item as { localId?: unknown; alias?: unknown; remoteId?: unknown }
+      if (typeof row.localId !== 'string' || row.localId === '') continue
+      if (typeof row.alias !== 'string' || row.alias === '') continue
+      if (typeof row.remoteId !== 'string' || row.remoteId === '') continue
+      merged.set(row.localId, { alias: row.alias, remoteId: row.remoteId })
+      this.mirrorSessionIds.add(row.localId)
+    }
+    this.mirrorTargets = merged
+  }
+
+  remoteTargetForLocal(localSessionId: string): { alias: string; remoteId: string } | undefined {
+    const hit = this.mirrorTargets.get(localSessionId)
+    return hit === undefined ? undefined : { ...hit }
+  }
+
+  localMirrorIdForRemote(alias: string, remoteId: string): string | undefined {
+    for (const [localId, target] of this.mirrorTargets) {
+      if (target.alias === alias && target.remoteId === remoteId) return localId
+    }
+    return undefined
+  }
+
+  mirrorTargetsForAlias(alias: string): Array<{ localId: string; remoteId: string }> {
+    const out: Array<{ localId: string; remoteId: string }> = []
+    for (const [localId, target] of this.mirrorTargets) {
+      if (target.alias === alias) out.push({ localId, remoteId: target.remoteId })
+    }
+    return out
+  }
+
+  setMainViewLocalSession(localSessionId: string | null): void {
+    const next = typeof localSessionId === 'string' && localSessionId !== '' ? localSessionId : null
+    if (this.mainViewLocalId === next) return
+    this.mainViewLocalId = next
+    this.commit()
+  }
+
+  private computeActiveMirrorKey(): string | null {
+    if (this.mainViewLocalId === null) return null
+    const target = this.mirrorTargets.get(this.mainViewLocalId)
+    return target === undefined ? null : `${target.alias}:${target.remoteId}`
+  }
+
+  requestRemoteRename(target: RemoteRenameRequest): void {
+    this.renameRequest = target
+    this.commit()
+  }
+
+  closeRemoteRename(): void {
+    if (this.renameRequest === null) return
+    this.renameRequest = null
+    this.commit()
+  }
+
+  requestRemoteArchiveConfirm(target: RemoteArchiveConfirmRequest): void {
+    this.archiveConfirmRequest = target
+    this.commit()
+  }
+
+  closeRemoteArchiveConfirm(): void {
+    if (this.archiveConfirmRequest === null) return
+    this.archiveConfirmRequest = null
+    this.commit()
+  }
+
+  private applyActionResponse(res: RemoteSessionActionResponse): void {
+    const device = res.device
+    if (device !== undefined && typeof device.alias === 'string') {
+      const index = this.devices.findIndex(d => d.alias === device.alias)
+      if (index >= 0) {
+        const next = [...this.devices]
+        next[index] = device
+        this.devices = next
+      } else {
+        this.devices = [...this.devices, device]
+      }
+    }
+    if (res.mirrors !== undefined) this.applyMirrorIds(res.mirrors)
+    if (res.mirrorTargets !== undefined) this.setMirrorTargets(res.mirrorTargets)
+    if (typeof res.result?.localMirrorId === 'string' && res.result.localMirrorId !== '') {
+      this.mirrorSessionIds.add(res.result.localMirrorId)
+    }
+    this.commit()
+  }
+
+  private async runSessionAction(request: RemoteSessionActionRequest): Promise<RemoteSessionActionResponse> {
+    const mutate = this.api.mutateRemoteSession
+    if (typeof mutate !== 'function') throw new Error('remote session actions are unavailable')
+    const res = await mutate.call(this.api, request)
+    if (!this.disposed) this.applyActionResponse(res)
+    return res
+  }
+
+  async pinRemoteSession(alias: string, sessionId: string, pinned: boolean): Promise<void> {
+    await this.runSessionAction({ alias, sessionId, action: pinned ? 'pin' : 'unpin' })
+  }
+
+  async renameRemoteSession(
+    alias: string,
+    sessionId: string,
+    title: string,
+  ): Promise<{ title: string; localMirrorId?: string; localSeq?: number }> {
+    const res = await this.runSessionAction({ alias, sessionId, action: 'rename', title })
+    return {
+      title: res.result.title ?? title.trim(),
+      ...(res.result.localMirrorId !== undefined ? { localMirrorId: res.result.localMirrorId } : {}),
+      ...(res.result.localSeq !== undefined ? { localSeq: res.result.localSeq } : {}),
+    }
+  }
+
+  async archiveRemoteSession(alias: string, sessionId: string, stopActivity = false): Promise<void> {
+    await this.runSessionAction({
+      alias,
+      sessionId,
+      action: 'archive',
+      ...(stopActivity ? { stopActivity: true } : {}),
+    })
+  }
+
+  async unarchiveRemoteSession(alias: string, sessionId: string): Promise<void> {
+    await this.runSessionAction({ alias, sessionId, action: 'unarchive' })
+  }
+
+  async markRemoteReading(
+    alias: string,
+    sessionId: string,
+    action: 'mark-read' | 'mark-unread' | 'mark-acknowledge',
+    throughTurn?: number,
+  ): Promise<RemoteSessionReading | undefined> {
+    const res = await this.runSessionAction({
+      alias,
+      sessionId,
+      action,
+      ...(throughTurn !== undefined ? { throughTurn } : {}),
+    })
+    return res.result.reading
+  }
+
+  async forkRemoteSession(
+    alias: string,
+    sessionId: string,
+    options: { mirrorChild?: boolean; allowMigration?: boolean } = {},
+  ): Promise<{ sessionId: string; localMirrorId?: string }> {
+    const res = await this.runSessionAction({
+      alias,
+      sessionId,
+      action: 'fork',
+      ...(options.mirrorChild !== undefined ? { mirrorChild: options.mirrorChild } : {}),
+      ...(options.allowMigration !== undefined ? { allowMigration: options.allowMigration } : {}),
+    })
+    if (!this.disposed) void this.syncDevices({ alias, force: true })
+    return {
+      sessionId: res.result.sessionId,
+      ...(res.result.localMirrorId !== undefined ? { localMirrorId: res.result.localMirrorId } : {}),
+    }
+  }
+
   canMirrorRemoteSession(): boolean {
     return typeof this.api.mirrorRemoteSession === 'function' && typeof this.nav.openNativeSession === 'function'
   }
@@ -785,7 +986,7 @@ export class RemoteProjectsController {
     const create = this.api.createMirrorSession
     const openNative = this.nav.openNativeSession
     if (typeof create !== 'function' || typeof openNative !== 'function') return null
-    let opened: { sessionId: string; mirrorSessionIds: string[] }
+    let opened: { sessionId: string; mirrorSessionIds: string[]; mirrorTargets?: MirrorTargetSummary[] }
     try {
       opened = await create.call(this.api, {
         alias: target.alias,
@@ -803,6 +1004,8 @@ export class RemoteProjectsController {
       if (typeof id === 'string' && id !== '') this.mirrorSessionIds.add(id)
     }
     this.mirrorSessionIds.add(opened.sessionId)
+    if (opened.mirrorTargets !== undefined) this.setMirrorTargets(opened.mirrorTargets)
+    else this.mirrorTargets.set(opened.sessionId, { alias: target.alias, remoteId: opened.sessionId })
     const prev = this.activeSession
     if (prev !== null) {
       if (prev.sessionId !== null) this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })
@@ -833,7 +1036,7 @@ export class RemoteProjectsController {
     const mirror = this.api.mirrorRemoteSession
     const openNative = this.nav.openNativeSession
     if (typeof mirror !== 'function' || typeof openNative !== 'function') return false
-    let opened: { sessionId: string; mirrorSessionIds: string[]; title?: string }
+    let opened: { sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[] }
     try {
       opened = await mirror.call(this.api, { alias: target.alias, sessionId: target.sessionId })
     } catch {
@@ -843,6 +1046,8 @@ export class RemoteProjectsController {
       if (typeof id === 'string' && id !== '') this.mirrorSessionIds.add(id)
     }
     this.mirrorSessionIds.add(opened.sessionId)
+    if (opened.mirrorTargets !== undefined) this.setMirrorTargets(opened.mirrorTargets)
+    else this.mirrorTargets.set(opened.sessionId, { alias: target.alias, remoteId: target.sessionId })
     const prev = this.activeSession
     if (prev !== null) {
       if (prev.sessionId !== null) this.sendOrQueue({ type: 'unsubscribe', alias: prev.alias, sessionId: prev.sessionId })

@@ -16,8 +16,9 @@ import {
   type RemotePromptImageMediaType,
   type RemoteProjectsClientFrame,
   type RemoteProjectsServerFrame,
+  type RemoteSessionActionKind,
 } from '../protocol.ts'
-import { RemoteImageError, RemotePromptImageError, sanitizePromptImageName, type RemoteProjectsManager } from './manager.ts'
+import { RemoteActionError, RemoteImageError, RemotePromptImageError, sanitizePromptImageName, type RemoteProjectsManager } from './manager.ts'
 import type { RemoteSessionMirror } from './mirror.ts'
 
 export interface RemoteProjectsRoutesDeps {
@@ -58,6 +59,18 @@ const PROMPT_IMAGE_TYPES = new Set<RemotePromptImageMediaType>([
   'image/jpeg',
   'image/webp',
   'image/gif',
+])
+
+const SESSION_ACTION_KINDS = new Set<RemoteSessionActionKind>([
+  'pin',
+  'unpin',
+  'rename',
+  'archive',
+  'unarchive',
+  'mark-read',
+  'mark-unread',
+  'mark-acknowledge',
+  'fork',
 ])
 
 function normalizePromptImageType(raw: string | undefined): RemotePromptImageMediaType | undefined {
@@ -109,6 +122,12 @@ function readBoundedBody(req: IncomingMessage, maxBytes: number): Promise<Buffer
   })
 }
 
+async function refreshRouteReading(manager: RemoteProjectsManager, aliases: readonly string[]): Promise<void> {
+  await Promise.all(aliases.map(async (alias) => {
+    try { await manager.refreshRemoteReading(alias) } catch { /* reading reminders are optional */ }
+  }))
+}
+
 function safeSend(ws: WebSocket, frame: RemoteProjectsServerFrame): void {
   if (ws.readyState !== ws.OPEN) return
   try {
@@ -124,6 +143,10 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
   closeAllClients: () => void
 } {
   const { manager, allowed, mirror } = deps
+  const mirrorMeta = (): { mirrors: string[]; mirrorTargets: ReturnType<RemoteSessionMirror['targets']> } => ({
+    mirrors: mirror?.sessionIds() ?? [],
+    mirrorTargets: mirror?.targets() ?? [],
+  })
 
   const guard = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
     if (!allowed(req)) {
@@ -146,7 +169,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
         writeJson(res, 200, {
           devices: manager.listDevices(),
           config: manager.getConfig(),
-          mirrors: mirror?.sessionIds() ?? [],
+          ...mirrorMeta(),
         })
       },
     },
@@ -156,7 +179,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
       handler: async (req, res) => {
         if (req.method === 'GET') {
           if (!guard(req, res, 'GET')) return
-          writeJson(res, 200, { mirrors: mirror?.sessionIds() ?? [] })
+          writeJson(res, 200, mirrorMeta())
           return
         }
         if (!allowed(req)) {
@@ -183,7 +206,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           return
         }
         try {
-          writeJson(res, 200, await mirror.openMirror(alias, sessionId))
+          writeJson(res, 200, { ...(await mirror.openMirror(alias, sessionId)), ...mirrorMeta() })
         } catch (error) {
           writeJson(res, 400, { error: errorMessageOf(error) })
         }
@@ -225,7 +248,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
             ...(typeof body.model === 'string' ? { model: body.model } : {}),
             ...(typeof body.reasoningEffort === 'string' ? { reasoningEffort: body.reasoningEffort } : {}),
             ...(typeof body.permissionMode === 'string' ? { permissionMode: body.permissionMode } : {}),
-          }))
+          }).then(created => ({ ...created, ...mirrorMeta() })))
         } catch (error) {
           writeJson(res, 400, { error: errorMessageOf(error) })
         }
@@ -285,6 +308,76 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           writeJson(res, 200, await mirror.cancelMirror(body.localSessionId))
         } catch (error) {
           writeJson(res, 400, { error: errorMessageOf(error) })
+        }
+      },
+    },
+
+    {
+      kind: 'exact',
+      path: SSH_API.projectsSessionAction,
+      handler: async (req, res) => {
+        if (!allowed(req)) {
+          writeJson(res, 403, { error: 'forbidden: loopback-only' })
+          return
+        }
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { error: 'method not allowed: ' + req.method })
+          return
+        }
+        const body = asJsonObject(await readJsonBody(req))
+        if (
+          body === undefined
+          || typeof body.alias !== 'string' || body.alias.trim() === ''
+          || typeof body.sessionId !== 'string' || body.sessionId.trim() === ''
+          || typeof body.action !== 'string'
+          || !SESSION_ACTION_KINDS.has(body.action as RemoteSessionActionKind)
+        ) {
+          writeJson(res, 400, { error: 'alias, sessionId and a valid action are required', code: 'gateway/bad-request' })
+          return
+        }
+        const action = body.action as RemoteSessionActionKind
+        const alias = body.alias.trim()
+        try {
+          const { result, device } = await manager.mutateRemoteSession({
+            alias,
+            sessionId: body.sessionId,
+            action,
+            ...(typeof body.title === 'string' ? { title: body.title } : {}),
+            ...(typeof body.stopActivity === 'boolean' ? { stopActivity: body.stopActivity } : {}),
+            ...(typeof body.throughTurn === 'number' ? { throughTurn: body.throughTurn } : {}),
+            ...(typeof body.allowMigration === 'boolean' ? { allowMigration: body.allowMigration } : {}),
+          })
+          let nextResult = result
+          if (mirror !== undefined && action === 'rename') {
+            const localId = mirror.localIdForRemote(alias, result.sessionId)
+            if (localId !== undefined) {
+              try {
+                const localSeq = await mirror.syncLocalMirror(localId)
+                if (localSeq !== undefined) {
+                  nextResult = { ...nextResult, localMirrorId: localId, localSeq }
+                }
+              } catch { /* local mirror catches up on its next poll */ }
+            }
+          } else if (mirror !== undefined && action === 'fork' && body.mirrorChild === true) {
+            try {
+              const opened = await mirror.openMirror(alias, result.sessionId)
+              nextResult = { ...nextResult, localMirrorId: opened.sessionId }
+            } catch { /* fork already exists on remote; local mirror can attach when opened */ }
+          }
+          writeJson(res, 200, {
+            device,
+            result: nextResult,
+            ...mirrorMeta(),
+          })
+        } catch (error) {
+          const code = error instanceof RemoteActionError ? error.code : undefined
+          const details = error instanceof RemoteActionError ? error.details : undefined
+          const status = code === 'workspace/session-active' ? 409 : 400
+          writeJson(res, status, {
+            error: errorMessageOf(error),
+            ...(code !== undefined ? { code } : {}),
+            ...(details !== undefined ? { details } : {}),
+          })
         }
       },
     },
@@ -351,12 +444,14 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           : undefined
         try {
           if (alias !== undefined) {
-            const device = await manager.syncDevice(alias, { force })
-            writeJson(res, 200, { device, devices: manager.listDevices(), mirrors: mirror?.sessionIds() ?? [] })
+            await manager.syncDevice(alias, { force })
+            await refreshRouteReading(manager, [alias])
+            writeJson(res, 200, { device: manager.listDevices().find(d => d.alias === alias), devices: manager.listDevices(), ...mirrorMeta() })
             return
           }
-          const devices = await manager.syncAll({ aliases, force })
-          writeJson(res, 200, { devices, mirrors: mirror?.sessionIds() ?? [] })
+          await manager.syncAll({ aliases, force })
+          await refreshRouteReading(manager, aliases ?? manager.listDevices().filter(d => d.enabled).map(d => d.alias))
+          writeJson(res, 200, { devices: manager.listDevices(), ...mirrorMeta() })
         } catch (error) {
           writeJson(res, 400, { error: errorMessageOf(error) })
         }

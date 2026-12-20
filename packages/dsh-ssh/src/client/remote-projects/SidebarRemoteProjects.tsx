@@ -3,12 +3,13 @@
  * using the same row shapes as local workspaces and sessions.
  */
 
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
   IconFolderCloseRegular,
   IconFolderOpenRegular,
   IconNewChatOutlineRegular,
+  IconPinFillRegular,
   IconTriangleRightFillRegular,
   StateDot,
   relativeTime,
@@ -21,6 +22,14 @@ import type { SessionMetaCache } from './session-meta.ts'
 import type { RemoteSidebarOrderBy, RemoteSidebarViewState, RemoteSidebarViewStore } from './workspace-view-state.ts'
 import { SessionMetaLine, useSessionMeta, useSessionRowMetaMode } from './session-meta-line.tsx'
 import { selectSessionRowMeta, type SessionRowMetaPreference } from './session-row-meta.ts'
+import { wsLabel } from './session-action-utils.ts'
+import {
+  NOOP_OPENER_STORE,
+  RemoteSessionRowActionStrip,
+  buildRemoteSessionMenuTarget,
+  remoteSessionUnread,
+  type RemoteContextMenusFace,
+} from './session-row-actions.tsx'
 import css from './remote-projects.module.css'
 
 function FolderIcon(): ReactNode {
@@ -363,6 +372,8 @@ export interface SidebarRemoteProjectsProps {
   metaCache: SessionMetaCache
   viewStore: RemoteSidebarViewStore
   sessionRowMeta?: SessionRowMetaPreference
+  ctx?: unknown
+  contextMenus?: RemoteContextMenusFace
 }
 
 function RemoteSessionRow({
@@ -372,6 +383,9 @@ function RemoteSessionRow({
   metaCache,
   sessionRowMeta,
   onOpen,
+  controller,
+  ctx,
+  menus,
 }: {
   dev: RemoteDeviceSnapshot
   session: RemoteSessionSummary
@@ -379,6 +393,9 @@ function RemoteSessionRow({
   metaCache: SessionMetaCache
   sessionRowMeta?: SessionRowMetaPreference
   onOpen: () => void
+  controller: RemoteProjectsController
+  ctx?: unknown
+  menus?: RemoteContextMenusFace
 }): ReactNode {
   const entry = useSessionMeta(metaCache, dev.alias, session.cwd)
   const sessionRowMetaMode = useSessionRowMetaMode(sessionRowMeta)
@@ -387,15 +404,48 @@ function RemoteSessionRow({
     device: dev.alias,
   })
   const displayTitle = sessionDisplayTitle(session)
+  const menuOpener = useId()
+  const openerStore = menus?.opener ?? NOOP_OPENER_STORE
+  const subscribeOpener = useCallback((listener: () => void) => openerStore.subscribe(listener), [openerStore])
+  const menuOpen = useSyncExternalStore(subscribeOpener, () => openerStore.getSnapshot() === menuOpener)
+  const { unread, failed } = remoteSessionUnread(dev, session.id, isActive)
+  const menuTarget = buildRemoteSessionMenuTarget(dev.alias, session.id, session.title)
+  const pinnedLabel = wsLabel(ctx, 'row.pinned', undefined, 'projects.sessionOps.pinnedBadge')
+
+  const handleOpen = (): void => {
+    if (session.archived) {
+      menus?.notify(wsLabel(ctx, 'toast.archivedNotOpenable', undefined, 'projects.sessionOps.archivedNotOpenable'), false)
+      return
+    }
+    onOpen()
+  }
+  const openMenuAt = (x: number, y: number): void => {
+    if (menus === undefined) return
+    menus.open(menuTarget, { x, y }, { opener: menuOpener })
+  }
+  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const keyboardGesture = event.clientX === 0 && event.clientY === 0
+    openMenuAt(keyboardGesture ? rect.left : event.clientX, keyboardGesture ? rect.bottom : event.clientY)
+  }
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      event.preventDefault()
+      const rect = event.currentTarget.getBoundingClientRect()
+      openMenuAt(rect.left, rect.bottom)
+      return
+    }
     if (event.key !== 'Enter' && event.key !== ' ') return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     event.preventDefault()
-    onOpen()
+    handleOpen()
   }
   const className = [
     css.sessionRow,
     isActive ? css.sessionRowActive : '',
+    menuOpen ? css.sessionRowMenuOpen : '',
     session.archived ? css.sessionRowArchived : '',
   ].filter(Boolean).join(' ')
   return (
@@ -403,6 +453,7 @@ function RemoteSessionRow({
       className={className}
       role="treeitem"
       aria-selected={isActive}
+      aria-description={session.archived ? wsLabel(ctx, 'toast.archivedNotOpenable', undefined, 'projects.sessionOps.archivedNotOpenable') : undefined}
       tabIndex={0}
       title={displayTitle}
       data-ssh-remote-session={`${dev.alias}:${session.id}`}
@@ -410,20 +461,60 @@ function RemoteSessionRow({
       data-ssh-session-updated-at={String(session.updatedAt)}
       data-ssh-session-blank={session.blank ? '' : undefined}
       data-ssh-session-pinned={session.pinned ? '' : undefined}
-      onClick={onOpen}
+      data-ssh-session-unread={unread ? '' : undefined}
+      onClick={handleOpen}
+      onContextMenu={handleContextMenu}
       onKeyDown={handleKeyDown}
     >
       <span className={css.sessionSlot}>
-        {session.running && !session.archived && !session.blank && (
+        {!session.archived && !session.blank && session.running && (
           <>
             <StateDot state="ongoing" />
             <span className={css.visuallyHidden}>{tt('projects.session.running')}</span>
           </>
         )}
+        {!session.archived && !session.blank && !session.running && unread && (
+          <>
+            <StateDot state={failed ? 'error' : 'done'} />
+            <span className={css.visuallyHidden}>{wsLabel(ctx, failed ? 'status.failed' : 'status.unread', undefined, failed ? 'projects.sessionOps.failed' : 'projects.sessionOps.unread')}</span>
+          </>
+        )}
       </span>
-      <span className={css.sessionTitle}>{displayTitle}</span>
+      <span
+        className={css.sessionTitle}
+        onDoubleClick={(event) => {
+          event.stopPropagation()
+          if (session.blank) return
+          controller.requestRemoteRename({
+            alias: dev.alias,
+            sessionId: session.id,
+            displayTitle: session.title.trim(),
+            projectPath: session.cwd,
+            projectTitle: '',
+          })
+        }}
+      >
+        {displayTitle}
+      </span>
       <SessionMetaLine branch={visibleMeta.branch} device={visibleMeta.device} />
-      <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
+      <span className={css.sessionResting}>
+        <span className={css.sessionTime}>{formatRelativeTime(session.updatedAt)}</span>
+        {session.pinned && !session.archived && (
+          <span className={css.sessionPinIndicator} role="img" aria-label={pinnedLabel} title={pinnedLabel}>
+            <IconPinFillRegular size={14} />
+          </span>
+        )}
+      </span>
+      <RemoteSessionRowActionStrip
+        dev={dev}
+        session={session}
+        displayTitle={displayTitle}
+        ctx={ctx}
+        menus={menus}
+        controller={controller}
+        menuOpener={menuOpener}
+        menuOpen={menuOpen}
+      />
     </div>
   )
 }
@@ -438,6 +529,8 @@ function RemoteWorkspaceGroup({
   controller,
   metaCache,
   sessionRowMeta,
+  ctx,
+  menus,
 }: {
   dev: RemoteDeviceSnapshot
   proj: RemoteProjectSummary
@@ -448,6 +541,8 @@ function RemoteWorkspaceGroup({
   controller: RemoteProjectsController
   metaCache: SessionMetaCache
   sessionRowMeta?: SessionRowMetaPreference
+  ctx?: unknown
+  menus?: RemoteContextMenusFace
 }): ReactNode {
   const toggle = (): void => { controller.toggleProjectExpanded(dev.alias, proj.id) }
   const startSession = (): void => {
@@ -521,6 +616,9 @@ function RemoteWorkspaceGroup({
                   metaCache={metaCache}
                   sessionRowMeta={sessionRowMeta}
                   onOpen={() => { openSession(controller, dev, proj, session) }}
+                  controller={controller}
+                  ctx={ctx}
+                  menus={menus}
                 />
               ))}
         </div>
@@ -575,7 +673,7 @@ function recordProject(dev: RemoteDeviceSnapshot, proj: RemoteProjectSummary): R
   }))
 }
 
-export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessionRowMeta }: SidebarRemoteProjectsProps): ReactNode {
+export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessionRowMeta, ctx, contextMenus }: SidebarRemoteProjectsProps): ReactNode {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const view = useSyncExternalStore(viewStore.subscribe, viewStore.getSnapshot)
 
@@ -593,9 +691,10 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessio
     : snap.devices.filter(d => d.alias === snap.selectedDevice)
   const singleRemoteFilter = snap.selectedDevice !== 'all'
   const anySyncing = snap.syncingAliases.size > 0
-  const activeKey = snap.panelActive && snap.activeSession?.sessionId !== null && snap.activeSession?.sessionId !== undefined
+  const legacyActiveKey = snap.panelActive && snap.activeSession?.sessionId !== null && snap.activeSession?.sessionId !== undefined
     ? `${snap.activeSession.alias}:${snap.activeSession.sessionId}`
     : null
+  const activeKey = legacyActiveKey ?? snap.activeMirrorKey
 
   const notices: ReactNode[] = []
   for (const dev of visibleDevices) {
@@ -665,6 +764,9 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessio
             metaCache={metaCache}
             sessionRowMeta={sessionRowMeta}
             onOpen={() => { openSession(controller, record.dev, record.proj, record.session) }}
+            controller={controller}
+            ctx={ctx}
+            menus={contextMenus}
           />
         ))}
       </div>
@@ -690,6 +792,8 @@ export function SidebarRemoteProjects({ controller, metaCache, viewStore, sessio
           controller={controller}
           metaCache={metaCache}
           sessionRowMeta={sessionRowMeta}
+          ctx={ctx}
+          menus={contextMenus}
         />,
       )
     }

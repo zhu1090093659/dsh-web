@@ -6,11 +6,12 @@
  * sidebar collapses or the shell shows search results.
  */
 
-import { createElement } from 'react'
+import { createElement, Fragment } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { SshApi } from '../api.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import { AddRemoteProjectDialogHost, SidebarRemoteProjects } from './SidebarRemoteProjects.tsx'
+import { RemoteSessionDialogsHost, registerRemoteSessionMenus, resolveContextMenus } from './session-row-actions.tsx'
 import { SessionMetaCache } from './session-meta.ts'
 import type { SessionRowMetaPreference } from './session-row-meta.ts'
 import {
@@ -82,8 +83,13 @@ export function mountSidebarRemoteProjects(
   dialogContainer.setAttribute('data-dsh-plugin', 'ssh')
   document.body.appendChild(dialogContainer)
   let dialogRoot: Root | null = createRoot(dialogContainer)
-  dialogRoot.render(createElement(AddRemoteProjectDialogHost, { controller, api }))
+  const menus = resolveContextMenus(ctx)
+  dialogRoot.render(createElement(Fragment, null,
+    createElement(AddRemoteProjectDialogHost, { controller, api }),
+    createElement(RemoteSessionDialogsHost, { controller, ctx, menus }),
+  ))
 
+  const disposeMenus = menus !== undefined ? registerRemoteSessionMenus(ctx, menus, controller) : undefined
   let disposed = false
   let scheduled = false
   let seatedTree: HTMLElement | null = null
@@ -211,7 +217,7 @@ export function mountSidebarRemoteProjects(
       container.setAttribute('data-dsh-plugin', 'ssh')
       container.style.minWidth = '0'
       root = createRoot(container)
-      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache, viewStore, sessionRowMeta }))
+      root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache, viewStore, sessionRowMeta, ctx, contextMenus: menus }))
     }
     const target = tree ?? scrollport
     if (container.parentElement !== target || target.lastElementChild !== container) {
@@ -261,6 +267,7 @@ export function mountSidebarRemoteProjects(
     disposed = true
     unsubscribeController()
     observer?.disconnect()
+    disposeMenus?.()
     for (const unsubscribe of localUnsubscribes.splice(0)) {
       try { unsubscribe() } catch { /* ignore local listener teardown races */ }
     }

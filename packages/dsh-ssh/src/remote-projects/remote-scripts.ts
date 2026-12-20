@@ -3684,3 +3684,71 @@ try {
 export function buildSessionMetaStdin(input: RemoteSessionMetaInput): string {
   return `const __INPUT__ = ${JSON.stringify(input)};\n${SESSION_META_BODY}`
 }
+
+export interface RemoteWorkspaceFlagInput {
+  dshHome?: string
+  sessionId: string
+  kind: 'pin' | 'archive'
+  value: boolean
+}
+
+const WORKSPACE_FLAG_BODY = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+${SCRIPT_EMIT_RAW}
+
+try {
+  const input = __INPUT__;
+  const sid = typeof input.sessionId === 'string' ? input.sessionId : '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(sid)) throw new Error('invalid sessionId');
+  let home = typeof input.dshHome === 'string' ? input.dshHome.trim() : '';
+  if (home === '~') home = os.homedir();
+  else if (home.startsWith('~/')) home = path.join(os.homedir(), home.slice(2));
+  if (!home) home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  const wsPath = path.join(home, 'storages', 'workspace.json');
+  if (!fs.existsSync(wsPath)) throw new Error('remote workspace registry file not found');
+  const ws = JSON.parse(fs.readFileSync(wsPath, 'utf8'));
+  if (!ws || typeof ws !== 'object') throw new Error('remote workspace registry is invalid');
+  const globalState = ws.global && typeof ws.global === 'object' ? ws.global : (ws.global = {});
+  let pinned = Array.isArray(globalState.pinnedSessionIds) ? globalState.pinnedSessionIds.filter(id => typeof id === 'string') : [];
+  let archived = Array.isArray(globalState.archivedSessionIds) ? globalState.archivedSessionIds.filter(id => typeof id === 'string') : [];
+  let known = pinned.includes(sid) || archived.includes(sid);
+  const tables = ws.tables && typeof ws.tables === 'object' ? ws.tables.workspaces : null;
+  if (!known && tables && typeof tables === 'object') {
+    for (const w of Object.values(tables)) {
+      if (w && Array.isArray(w.sessionIds) && w.sessionIds.includes(sid)) { known = true; break; }
+    }
+  }
+  if (!known) {
+    try { known = fs.existsSync(path.join(home, 'storages', 'session_projcache', 'sessions', sid + '.json')); } catch {}
+  }
+  if (!known) {
+    emit({ ok: false, error: 'session not found in remote workspace registry: ' + sid, code: 'session/not-found' });
+  } else {
+    if (input.kind === 'pin') {
+      pinned = input.value ? [sid, ...pinned.filter(id => id !== sid)] : pinned.filter(id => id !== sid);
+    } else {
+      archived = input.value ? [sid, ...archived.filter(id => id !== sid)] : archived.filter(id => id !== sid);
+      if (input.value) pinned = pinned.filter(id => id !== sid);
+    }
+    globalState.pinnedSessionIds = pinned;
+    globalState.archivedSessionIds = archived;
+    const tmp = wsPath + '.' + process.pid + '.' + Date.now() + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(ws, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, wsPath);
+    emit({
+      ok: true,
+      pinned: pinned.includes(sid),
+      archived: archived.includes(sid),
+    });
+  }
+} catch (err) {
+  emit({ ok: false, error: err && err.message ? err.message : String(err) });
+}
+`
+
+export function buildWorkspaceFlagStdin(input: RemoteWorkspaceFlagInput): string {
+  return `const __INPUT__ = ${JSON.stringify(input)};\n${WORKSPACE_FLAG_BODY}`
+}

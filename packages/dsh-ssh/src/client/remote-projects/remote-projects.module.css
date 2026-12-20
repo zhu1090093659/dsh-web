@@ -640,6 +640,158 @@
   color: var(--dsw-alias-label-tertiary, #888);
 }
 
+.sessionRowMenuOpen {
+  background-color: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+}
+
+.sessionRowMenuOpen .sessionTitle {
+  text-overflow: clip;
+}
+
+.sessionResting {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.sessionPinIndicator {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, #888));
+}
+
+.sessionActions {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-left: 1px;
+}
+
+.sessionQuickActions {
+  display: contents;
+}
+
+.sessionIconBtn,
+.sessionMenuBtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, #888);
+  cursor: pointer;
+}
+
+.sessionIconBtn > svg,
+.sessionMenuBtn > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sessionIconBtn:focus-visible,
+.sessionMenuBtn:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4f7cff);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .sessionRow:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
+  }
+
+  .sessionRow:hover .sessionActions,
+  .sessionRowMenuOpen .sessionActions,
+  html[data-input-modality="keyboard"] .sessionRow:focus-within .sessionActions {
+    display: inline-flex;
+  }
+
+  .sessionRow:hover .sessionResting,
+  .sessionRowMenuOpen .sessionResting,
+  html[data-input-modality="keyboard"] .sessionRow:focus-within .sessionResting {
+    display: none;
+  }
+
+  .sessionRow:hover .sessionTitle {
+    text-overflow: clip;
+  }
+
+  .sessionIconBtn:hover,
+  .sessionMenuBtn:hover {
+    color: var(--dsw-alias-label-primary, inherit);
+  }
+}
+
+@media (hover: none) {
+  .sessionActions {
+    display: inline-flex;
+  }
+
+  .sessionQuickActions .sessionIconBtn {
+    display: none;
+  }
+
+  .sessionQuickActions .sessionIconBtnPinned {
+    display: inline-flex;
+    order: -1;
+  }
+
+  .sessionTime {
+    display: none;
+  }
+}
+
+.sessionRenameInput {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 7px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l4, rgba(128, 128, 128, 0.3));
+  border-radius: var(--dsw-radius-lg, 12px);
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  outline: none;
+}
+
+.sessionRenameError {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary, #e5484d);
+}
+
+.sessionArchiveDeleteBtn:not(:disabled) {
+  color: var(--dsw-alias-state-error-primary, #e5484d);
+}
+
+.sessionArchiveActivity {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.sessionArchiveStatus {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+
 .workspaceNotice {
   display: flex;
   align-items: center;

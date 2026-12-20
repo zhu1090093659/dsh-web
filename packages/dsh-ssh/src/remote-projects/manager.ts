@@ -19,8 +19,12 @@ import type {
   RemotePromptImageUploadReceipt,
   RemoteProjectsConfig,
   RemoteProjectsServerFrame,
+  RemoteSessionActionKind,
+  RemoteSessionActionRequest,
+  RemoteSessionActionResult,
   RemoteSessionMeta,
   RemoteSessionPage,
+  RemoteSessionReading,
   RemoteSessionSummary,
   SshHostSummary,
 } from '../protocol.ts'
@@ -43,6 +47,7 @@ import {
   buildRemoteTurnStdin,
   buildSessionMetaStdin,
   buildSessionReadStdin,
+  buildWorkspaceFlagStdin,
   decodeFramedEnvelope,
   decodeIndexCacheCheck,
   REMOTE_NODE_COMMAND,
@@ -62,12 +67,14 @@ import {
   type RemoteTurnImageInput,
   type RemoteIndexProbeInput,
   type RemoteSessionReadInput,
+  type RemoteWorkspaceFlagInput,
 } from './remote-scripts.ts'
 import { RemoteProbeWorker } from './worker.ts'
 import type {
   HostTurnPromptRequest,
   HostTurnRequest,
   HostTurnResponse,
+  HostTurnSessionActionRequest,
 } from './host-turn-protocol.ts'
 import {
   normalizeSessionMetaPaths,
@@ -131,6 +138,17 @@ export class RemotePromptImageError extends Error {
     super(message)
     this.name = 'RemotePromptImageError'
     this.status = status
+  }
+}
+
+export class RemoteActionError extends Error {
+  readonly code?: string
+  readonly details?: unknown
+  constructor(message: string, code?: string, details?: unknown) {
+    super(message)
+    this.name = 'RemoteActionError'
+    if (code !== undefined) this.code = code
+    if (details !== undefined) this.details = details
   }
 }
 
@@ -245,6 +263,26 @@ const DEFAULT_WATCH_IDLE_MS = 5_000
 const DEFAULT_BACKOFF_BASE_MS = 5_000
 const DEFAULT_BACKOFF_MAX_MS = 120_000
 const MAX_LINE_BUFFER_BYTES = 512 * 1024
+const READING_CACHE_TTL_MS = 4_000
+
+const ACTION_KINDS = new Set<RemoteSessionActionKind>([
+  'pin',
+  'unpin',
+  'rename',
+  'archive',
+  'unarchive',
+  'mark-read',
+  'mark-unread',
+  'mark-acknowledge',
+  'fork',
+])
+
+const WORKSPACE_FLAG_ACTIONS = new Set<RemoteSessionActionKind>(['pin', 'unpin', 'archive', 'unarchive'])
+
+interface ReadingCacheEntry {
+  fetchedAt: number
+  records: Map<string, RemoteSessionReading>
+}
 
 export class RemoteProjectsManager {
   readonly engine: SshEngine
@@ -272,6 +310,8 @@ export class RemoteProjectsManager {
   private parsedLruBytes = 0
   private readonly watches = new Map<string, WatchEntry>()
   private readonly activeTurns = new Map<string, ActiveTurnEntry>()
+  private readonly readingByAlias = new Map<string, ReadingCacheEntry>()
+  private readonly readingInflight = new Map<string, Promise<Map<string, RemoteSessionReading> | undefined>>()
   private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[]; truncated: boolean }>()
   private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
   private imageLruBytes = 0
@@ -351,6 +391,8 @@ export class RemoteProjectsManager {
     this.snapshots.delete(alias)
     this.backoff.delete(alias)
     this.inFlightSync.delete(alias)
+    this.readingByAlias.delete(alias)
+    this.readingInflight.delete(alias)
     for (const key of [...this.inFlightSession.keys()]) {
       if (key.startsWith(`${alias}\0`)) {
         this.inFlightSession.delete(key)
@@ -412,15 +454,18 @@ export class RemoteProjectsManager {
     const inFlight = this.inFlightSync.has(host.alias)
 
     if (existing !== undefined) {
-      return {
-        ...existing,
-        host: host.host,
-        user: host.user,
-        port: host.port,
-        enabled,
-        status: inFlight ? 'syncing' : existing.status,
-        ...(bo !== undefined && bo.nextRetryAt > this.now() ? { nextRetryAt: bo.nextRetryAt } : { nextRetryAt: undefined }),
-      }
+      return this.withReading(
+        {
+          ...existing,
+          host: host.host,
+          user: host.user,
+          port: host.port,
+          enabled,
+          status: inFlight ? 'syncing' : existing.status,
+          ...(bo !== undefined && bo.nextRetryAt > this.now() ? { nextRetryAt: bo.nextRetryAt } : { nextRetryAt: undefined }),
+        },
+        this.readingByAlias.get(host.alias)?.records,
+      )
     }
 
     return {
@@ -699,6 +744,7 @@ export class RemoteProjectsManager {
       ...(prev?.models !== undefined ? { models: prev.models } : {}),
       ...(prev?.defaultModel !== undefined ? { defaultModel: prev.defaultModel } : {}),
       ...(prev?.agentPresets !== undefined ? { agentPresets: prev.agentPresets } : {}),
+      ...(prev?.reading !== undefined ? { reading: prev.reading } : {}),
       fingerprint: prev?.fingerprint,
       fetchedAt: prev?.fetchedAt,
       latencyMs: Math.max(0, latencyMs),
@@ -715,6 +761,66 @@ export class RemoteProjectsManager {
   private persistCache(): void {
     const all = [...this.snapshots.values()].filter(s => s.enabled || s.projects.length > 0)
     this.configStore.writeCache(all)
+  }
+
+  private withReading(
+    snapshot: RemoteDeviceSnapshot,
+    records: Map<string, RemoteSessionReading> | undefined,
+  ): RemoteDeviceSnapshot {
+    if (records === undefined) return snapshot
+    const reading: Record<string, RemoteSessionReading> = {}
+    for (const [id, rec] of records) {
+      reading[id] = { ...rec }
+    }
+    return { ...snapshot, reading }
+  }
+
+  async refreshRemoteReading(alias: string): Promise<void> {
+    const records = await this.listRemoteReading(alias, { force: true })
+    const snap = this.snapshots.get(alias)
+    if (snap === undefined || records === undefined) return
+    this.snapshots.set(alias, this.withReading(snap, records))
+  }
+
+  async listRemoteReading(
+    alias: string,
+    options: { force?: boolean } = {},
+  ): Promise<Map<string, RemoteSessionReading> | undefined> {
+    const prev = this.snapshots.get(alias)
+    if (prev?.hostTurnAvailable === false) return undefined
+    const cached = this.readingByAlias.get(alias)
+    if (!options.force && cached !== undefined && this.now() - cached.fetchedAt < READING_CACHE_TTL_MS) {
+      return cached.records
+    }
+    const inflight = this.readingInflight.get(alias)
+    if (inflight !== undefined) return inflight
+    const task = (async () => {
+      try {
+        const responses = await this.hostTurnResponses(alias, { op: 'list-reading' }, 'reading list', { timeoutMs: 8_000 })
+        for (const response of responses) {
+          if (response.type !== 'reading-list') continue
+          const records = new Map<string, RemoteSessionReading>()
+          for (const item of response.items) {
+            if (typeof item.sessionId !== 'string' || item.sessionId === '') continue
+            records.set(item.sessionId, {
+              completedTurn: Number.isFinite(item.completedTurn) && item.completedTurn >= 0 ? item.completedTurn : 0,
+              readTurn: Number.isFinite(item.readTurn) && item.readTurn >= 0 ? item.readTurn : 0,
+              manualUnread: item.manualUnread === true,
+              failed: item.failed === true,
+            })
+          }
+          this.readingByAlias.set(alias, { fetchedAt: this.now(), records })
+          return records
+        }
+      } catch {
+        // Reading reminders degrade gracefully when the bridge or service is absent.
+      }
+      return cached?.records
+    })().finally(() => {
+      this.readingInflight.delete(alias)
+    })
+    this.readingInflight.set(alias, task)
+    return task
   }
 
   private findKnownSessionFilePath(alias: string, sessionId: string): string | undefined {
@@ -2248,13 +2354,18 @@ export class RemoteProjectsManager {
     return running === page.running ? page : { ...page, running }
   }
 
-  private async hostTurnResponses(alias: string, request: HostTurnRequest, label: string): Promise<HostTurnResponse[]> {
+  private async hostTurnResponses(
+    alias: string,
+    request: HostTurnRequest,
+    label: string,
+    options: { timeoutMs?: number } = {},
+  ): Promise<HostTurnResponse[]> {
     const host = this.engine.find(alias)
     if (host === undefined) throw new Error(`unknown ssh host '${alias}'`)
     const cfg = this.configStore.getDevice(alias)
     const result = await this.engine.execStream(alias, buildHostTurnSocketCommand({ dshHome: cfg.dshHome }), {
       stdin: JSON.stringify(request) + '\n',
-      timeoutMs: 10_000,
+      timeoutMs: options.timeoutMs ?? 10_000,
       attempts: 1,
       collectStdout: true,
     })
@@ -2262,9 +2373,12 @@ export class RemoteProjectsManager {
       const stderr = result.stderr.trim()
       if (result.exitCode === 42 || stderr.includes('DSH_SSH_HOST_TURN_UNAVAILABLE:')) {
         this.markHostTurnUnavailable(alias)
-        throw new Error('remote DSH host is not running')
+        throw new RemoteActionError('remote DSH host is not running', 'ssh/host-turn-unavailable')
       }
-      throw new Error(result.error ?? (stderr || `remote ${label} failed (exit ${result.exitCode})`))
+      throw new RemoteActionError(
+        result.error ?? (stderr || `remote ${label} failed (exit ${result.exitCode})`),
+        'ssh/host-turn-transport',
+      )
     }
     const responses: HostTurnResponse[] = []
     for (const line of result.stdout.toString('utf8').split('\n')) {
@@ -2330,6 +2444,152 @@ export class RemoteProjectsManager {
       if (response.type === 'error') throw new Error(response.error)
     }
     throw new Error('remote side fork returned no session id')
+  }
+
+  async mutateRemoteSession(
+    input: RemoteSessionActionRequest,
+  ): Promise<{ result: RemoteSessionActionResult; device: RemoteDeviceSnapshot }> {
+    const alias = typeof input.alias === 'string' ? input.alias.trim() : ''
+    if (alias === '') throw new RemoteActionError('alias is required', 'gateway/bad-request')
+    if (!ACTION_KINDS.has(input.action)) throw new RemoteActionError('unsupported session action', 'gateway/bad-request')
+    const sessionId = validateSessionId(input.sessionId)
+    const title = typeof input.title === 'string' ? input.title.trim() : ''
+    if (input.action === 'rename' && title === '') {
+      throw new RemoteActionError('session title must not be empty', 'session/title-invalid')
+    }
+
+    let actionResult: RemoteSessionActionResult | undefined
+    const hostTurnKnownDown = this.snapshots.get(alias)?.hostTurnAvailable === false
+
+    if (WORKSPACE_FLAG_ACTIONS.has(input.action) && hostTurnKnownDown) {
+      actionResult = await this.mutateWorkspaceFlagOffline(alias, sessionId, input.action)
+    } else {
+      try {
+        const request: HostTurnSessionActionRequest = {
+          op: 'session-action',
+          action: input.action,
+          sessionId,
+          ...(input.action === 'rename' ? { title } : {}),
+          ...(input.stopActivity !== undefined ? { stopActivity: input.stopActivity } : {}),
+          ...(input.throughTurn !== undefined ? { throughTurn: input.throughTurn } : {}),
+          ...(input.action === 'fork' && input.allowMigration !== undefined ? { allowMigration: input.allowMigration } : {}),
+        }
+        const responses = await this.hostTurnResponses(alias, request, `session ${input.action}`, {
+          timeoutMs: input.action === 'fork' ? 60_000 : 15_000,
+        })
+        for (const response of responses) {
+          if (response.type === 'error') {
+            if (response.error === 'unknown operation') {
+              throw new RemoteActionError(
+                `remote host bridge on '${alias}' does not support session actions yet; upgrade dsh-ssh on that host`,
+                'ssh/unsupported-action',
+              )
+            }
+            throw new RemoteActionError(response.error, response.code, response.details)
+          }
+          if (response.type === 'session-action-ok') {
+            actionResult = {
+              action: response.action,
+              sessionId: response.sessionId,
+              ...(response.title !== undefined ? { title: response.title } : {}),
+              ...(response.pinned !== undefined ? { pinned: response.pinned } : {}),
+              ...(response.archived !== undefined ? { archived: response.archived } : {}),
+              ...(response.reading !== undefined ? { reading: response.reading } : {}),
+            }
+            break
+          }
+        }
+        if (actionResult === undefined) {
+          throw new RemoteActionError(`remote session ${input.action} returned no result`, 'ssh/no-result')
+        }
+      } catch (error) {
+        if (
+          WORKSPACE_FLAG_ACTIONS.has(input.action)
+          && error instanceof RemoteActionError
+          && error.code === 'ssh/host-turn-unavailable'
+        ) {
+          actionResult = await this.mutateWorkspaceFlagOffline(alias, sessionId, input.action)
+        } else {
+          throw error
+        }
+      }
+    }
+
+    this.applySessionActionToLocalSnapshot(alias, actionResult)
+    const host = this.engine.find(alias)
+    if (host === undefined) throw new RemoteActionError(`unknown ssh host '${alias}'`, 'session/not-found')
+    const device = this.mergeSnapshot(host, this.configStore.getDevice(alias))
+    void this.syncDevice(alias, { force: true }).catch(() => { /* background convergence */ })
+    return { result: actionResult, device }
+  }
+
+  private async mutateWorkspaceFlagOffline(
+    alias: string,
+    sessionId: string,
+    action: RemoteSessionActionKind,
+  ): Promise<RemoteSessionActionResult> {
+    const kind = action === 'pin' || action === 'unpin' ? 'pin' : 'archive'
+    const value = action === 'pin' || action === 'archive'
+    const flagInput: RemoteWorkspaceFlagInput = {
+      dshHome: this.configStore.getDevice(alias).dshHome,
+      sessionId,
+      kind,
+      value,
+    }
+    const execResult = await this.engine.execStream(alias, REMOTE_NODE_COMMAND, {
+      stdin: buildWorkspaceFlagStdin(flagInput),
+      timeoutMs: 15_000,
+      attempts: 1,
+      maxStdoutBytes: 64 * 1024,
+    })
+    if (!execResult.success) {
+      throw new RemoteActionError(
+        execResult.error ?? (execResult.stderr.trim() || `remote workspace flag update exited with ${execResult.exitCode}`),
+        'ssh/exec-failed',
+      )
+    }
+    const payload = decodeFramedEnvelope<{ ok: boolean; error?: string; code?: string; pinned?: boolean; archived?: boolean }>(
+      execResult.stdout,
+    ).payload
+    if (!payload.ok) throw new RemoteActionError(payload.error ?? 'remote workspace flag update failed', payload.code)
+    return {
+      action,
+      sessionId,
+      ...(payload.pinned !== undefined ? { pinned: payload.pinned } : {}),
+      ...(payload.archived !== undefined ? { archived: payload.archived } : {}),
+    }
+  }
+
+  private applySessionActionToLocalSnapshot(alias: string, result: RemoteSessionActionResult): void {
+    const snap = this.snapshots.get(alias)
+    if (result.reading !== undefined) {
+      const records = new Map(this.readingByAlias.get(alias)?.records ?? [])
+      records.set(result.sessionId, result.reading)
+      this.readingByAlias.set(alias, { fetchedAt: this.now(), records })
+    }
+    if (snap === undefined) {
+      this.persistCache()
+      return
+    }
+    const updateSession = (session: RemoteSessionSummary): RemoteSessionSummary => {
+      if (session.id !== result.sessionId) return session
+      const next: RemoteSessionSummary = { ...session }
+      if (result.action === 'rename' && result.title !== undefined) next.title = result.title
+      if (result.pinned !== undefined) next.pinned = result.pinned
+      if (result.archived !== undefined) {
+        next.archived = result.archived
+        if (result.archived) next.pinned = false
+      }
+      return next
+    }
+    const nextSnap: RemoteDeviceSnapshot = {
+      ...snap,
+      projects: snap.projects.map(project => ({ ...project, sessions: project.sessions.map(updateSession) })),
+      ungroupedSessions: snap.ungroupedSessions.map(updateSession),
+    }
+    const merged = this.withReading(nextSnap, this.readingByAlias.get(alias)?.records)
+    this.snapshots.set(alias, merged)
+    this.persistCache()
   }
 
   stopAllStreams(): void {

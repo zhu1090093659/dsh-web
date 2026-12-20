@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { dshHome } from '../dsh-home.ts'
 import type { RemoteProjectsManager } from './manager.ts'
+import type { MirrorTargetSummary } from '../protocol.ts'
 import { validateSessionId } from './remote-scripts.ts'
 
 const MIRROR_POLL_MS = 2_000
@@ -344,6 +345,25 @@ export class RemoteSessionMirror {
 
   sessionIds(): string[] {
     return [...this.registry.keys()]
+  }
+
+  targets(): MirrorTargetSummary[] {
+    return [...this.registry.values()].map(record => ({
+      localId: record.localId,
+      alias: record.alias,
+      remoteId: record.remoteId,
+    }))
+  }
+
+  localIdForRemote(alias: string, remoteId: string): string | undefined {
+    return this.byRemote.get(`${alias}\0${remoteId}`) ?? this.findRegistryByRemote(alias, remoteId)?.localId
+  }
+
+  async syncLocalMirror(localId: string): Promise<number | undefined> {
+    const entry = this.entries.get(localId)
+    if (entry === undefined) return undefined
+    await this.syncEntry(entry)
+    return entry.session.seq
   }
 
   /** Create an empty local mirror shell for a new remote session; the first prompt creates the remote session with the same id. */

@@ -14,8 +14,9 @@ import {
   type HostTurnPromptRequest,
   type HostTurnRequest,
   type HostTurnResponse,
+  type HostTurnSessionActionRequest,
 } from './host-turn-protocol.ts'
-import type { RemoteAgentPresetOption, RemoteTurnLiveEvent } from '../protocol.ts'
+import type { RemoteAgentPresetOption, RemoteSessionActionKind, RemoteSessionReading, RemoteTurnLiveEvent } from '../protocol.ts'
 
 interface SessionControllerFace {
   create?(request: { sessionId?: string; cwd?: string; workspaceId?: string; agentPreset?: string }): Promise<{ sessionId: string }>
@@ -35,7 +36,30 @@ interface SessionControllerFace {
   cancel?(request: { sessionId: string }): { accepted: true }
   updateQueue?(request: { sessionId: string; itemId: string; action: unknown }): Promise<unknown>
   state?(request: { sessionId: string }, signal: AbortSignal): Promise<{ running?: boolean }>
-  fork?(request: { sessionId: string; origin: 'side' }): Promise<{ sessionId: string }>
+  fork?(request: { sessionId: string; origin?: 'side'; allowMigration?: boolean }): Promise<{ sessionId: string }>
+  rename?(request: { sessionId: string; title: string }): Promise<{ title: string; seq: number }>
+}
+
+interface WorkspaceControllerFace {
+  pinSession?(request: { sessionId: string }): Promise<unknown>
+  unpinSession?(request: { sessionId: string }): Promise<unknown>
+  archiveSession?(request: { sessionId: string; stopActivity?: boolean }): Promise<unknown>
+  unarchiveSession?(request: { sessionId: string }): Promise<unknown>
+}
+
+interface WorkspaceRegistryStateFace {
+  pinSession?(sessionId: string): Promise<unknown>
+  unpinSession?(sessionId: string): Promise<unknown>
+  archiveSession?(sessionId: string, options?: { stopActivity?: boolean }): Promise<unknown>
+  unarchiveSession?(sessionId: string): Promise<unknown>
+  pinnedSessionIds?: Iterable<string>
+  archivedSessionIds?: Iterable<string>
+}
+
+interface SessionStatusFace {
+  mark?(sessionId: string, action: Record<string, unknown>): Promise<unknown>
+  follow?(signal: AbortSignal): AsyncIterable<unknown>
+  records?: Map<string, { completedTurn?: unknown; readTurn?: unknown; manualUnread?: unknown; failed?: unknown }>
 }
 
 interface PermissionPresetsFace {
@@ -99,6 +123,86 @@ function errorMessage(error: unknown): string {
     return (error as { message: string }).message
   }
   return String(error)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function writeDispatchError(socket: Socket, error: unknown): void {
+  const code = isRecord(error) && typeof error.code === 'string' && error.code !== '' ? error.code : undefined
+  const details = isRecord(error) && isRecord(error.details) ? error.details : undefined
+  writeLine(socket, {
+    type: 'error',
+    error: errorMessage(error),
+    ...(code !== undefined ? { code } : {}),
+    ...(details !== undefined ? { details } : {}),
+  })
+}
+
+function normalizeReadingRecord(raw: unknown): RemoteSessionReading | undefined {
+  if (!isRecord(raw)) return undefined
+  const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0)
+  return {
+    completedTurn: num(raw.completedTurn),
+    readTurn: num(raw.readTurn),
+    manualUnread: raw.manualUnread === true,
+    failed: raw.failed === true,
+  }
+}
+
+function readStringSet(value: unknown): Set<string> | undefined {
+  if (Array.isArray(value)) return new Set(value.filter((item): item is string => typeof item === 'string'))
+  if (value !== null && typeof value === 'object' && Symbol.iterator in value) {
+    try { return new Set([...(value as Iterable<unknown>)].filter((item): item is string => typeof item === 'string')) } catch { return undefined }
+  }
+  return undefined
+}
+
+async function readSessionReadingRecords(ctx: unknown): Promise<Map<string, RemoteSessionReading> | undefined> {
+  const service = readService<SessionStatusFace>(ctx, 'sessionStatus')
+  if (service === undefined) return undefined
+  if (typeof service.follow === 'function') {
+    const controller = new AbortController()
+    let iterator: AsyncIterator<unknown> | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const iterable = service.follow(controller.signal)
+      iterator = iterable[Symbol.asyncIterator]()
+      const first = await Promise.race([
+        iterator.next(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('reading baseline timed out')), 2_000)
+          timer.unref?.()
+        }),
+      ])
+      if (!first.done && isRecord(first.value) && Array.isArray(first.value.items)) {
+        const out = new Map<string, RemoteSessionReading>()
+        for (const item of first.value.items) {
+          if (isRecord(item) && typeof item.sessionId === 'string' && item.sessionId !== '') {
+            const rec = normalizeReadingRecord(item)
+            if (rec !== undefined) out.set(item.sessionId, rec)
+          }
+        }
+        return out
+      }
+    } catch {
+      // Fall back to the service's resident record map below.
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      controller.abort()
+    }
+  }
+  if (service.records instanceof Map) {
+    const out = new Map<string, RemoteSessionReading>()
+    for (const [sessionId, record] of service.records.entries()) {
+      if (typeof sessionId !== 'string' || sessionId === '') continue
+      const rec = normalizeReadingRecord(record)
+      if (rec !== undefined) out.set(sessionId, rec)
+    }
+    return out
+  }
+  return undefined
 }
 
 function extractContent(raw: unknown): { text: string; reasoning: string } {
@@ -471,6 +575,14 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, 
     await handleListPresets(ctx, socket)
     return
   }
+  if (request.op === 'list-reading') {
+    await handleListReading(ctx, socket)
+    return
+  }
+  if (request.op === 'session-action') {
+    await handleSessionAction(ctx, socket, request)
+    return
+  }
   if (request.op === 'subagent-prompt') {
     const subagents = readService<SubagentsFace>(ctx, 'subagents')
     try {
@@ -555,7 +667,160 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, 
     writeLine(socket, { type: 'error', error: 'unknown operation' })
     socket.end()
   } catch (error) {
-    writeLine(socket, { type: 'error', error: errorMessage(error) })
+    writeDispatchError(socket, error)
+    socket.end()
+  }
+}
+
+const SESSION_ACTION_KINDS = new Set<RemoteSessionActionKind>([
+  'pin',
+  'unpin',
+  'rename',
+  'archive',
+  'unarchive',
+  'mark-read',
+  'mark-unread',
+  'mark-acknowledge',
+  'fork',
+])
+
+async function handleListReading(ctx: unknown, socket: Socket): Promise<void> {
+  try {
+    const records = await readSessionReadingRecords(ctx)
+    if (records === undefined) {
+      throw new Error('remote host session status service is unavailable')
+    }
+    const items = [...records.entries()].map(([sessionId, rec]) => ({ sessionId, ...rec }))
+    writeLine(socket, { type: 'reading-list', items })
+  } catch (error) {
+    writeDispatchError(socket, error)
+  }
+  socket.end()
+}
+
+async function handleSessionAction(
+  ctx: unknown,
+  socket: Socket,
+  request: HostTurnSessionActionRequest,
+): Promise<void> {
+  try {
+    const sessionId = typeof request.sessionId === 'string' ? request.sessionId.trim() : ''
+    if (sessionId === '' || !SESSION_ACTION_KINDS.has(request.action)) {
+      throw new Error('session-action requires a valid sessionId and action')
+    }
+    if (request.action === 'rename') {
+      const controller = readService<SessionControllerFace>(ctx, 'sessionController')
+      if (controller === undefined || typeof controller.rename !== 'function') {
+        throw new Error('remote host session rename is unavailable')
+      }
+      const title = typeof request.title === 'string' ? request.title : ''
+      if (title.trim() === '') throw new Error('session title must not be empty')
+      const renamed = await controller.rename({ sessionId, title })
+      writeLine(socket, {
+        type: 'session-action-ok',
+        action: 'rename',
+        sessionId,
+        title: renamed.title,
+        ...(typeof renamed.seq === 'number' ? { seq: renamed.seq } : {}),
+      })
+      socket.end()
+      return
+    }
+    if (request.action === 'fork') {
+      const controller = readService<SessionControllerFace>(ctx, 'sessionController')
+      if (controller === undefined || typeof controller.fork !== 'function') {
+        throw new Error('remote host session fork is unavailable')
+      }
+      const forked = await controller.fork({
+        sessionId,
+        ...(request.allowMigration !== undefined ? { allowMigration: request.allowMigration } : {}),
+      })
+      if (!isRecord(forked) || typeof forked.sessionId !== 'string' || forked.sessionId === '') {
+        throw new Error('remote host did not return a fork session id')
+      }
+      writeLine(socket, {
+        type: 'session-action-ok',
+        action: 'fork',
+        sessionId: forked.sessionId,
+      })
+      socket.end()
+      return
+    }
+    if (request.action === 'pin' || request.action === 'unpin' || request.action === 'archive' || request.action === 'unarchive') {
+      const wsController = readService<WorkspaceControllerFace>(ctx, 'workspaceController')
+      const registry = readService<WorkspaceRegistryStateFace>(ctx, 'workspaceRegistry')
+      let result: unknown
+      if (request.action === 'pin') {
+        if (typeof wsController?.pinSession === 'function') result = await wsController.pinSession({ sessionId })
+        else if (typeof registry?.pinSession === 'function') result = await registry.pinSession(sessionId)
+        else throw new Error('remote host workspace pin is unavailable')
+      } else if (request.action === 'unpin') {
+        if (typeof wsController?.unpinSession === 'function') result = await wsController.unpinSession({ sessionId })
+        else if (typeof registry?.unpinSession === 'function') result = await registry.unpinSession(sessionId)
+        else throw new Error('remote host workspace unpin is unavailable')
+      } else if (request.action === 'archive') {
+        if (typeof wsController?.archiveSession === 'function') {
+          result = await wsController.archiveSession({
+            sessionId,
+            ...(request.stopActivity === true ? { stopActivity: true } : {}),
+          })
+        } else if (typeof registry?.archiveSession === 'function') {
+          result = await registry.archiveSession(sessionId, request.stopActivity === true ? { stopActivity: true } : {})
+        } else throw new Error('remote host workspace archive is unavailable')
+      } else {
+        if (typeof wsController?.unarchiveSession === 'function') result = await wsController.unarchiveSession({ sessionId })
+        else if (typeof registry?.unarchiveSession === 'function') result = await registry.unarchiveSession(sessionId)
+        else throw new Error('remote host workspace unarchive is unavailable')
+      }
+      const value = isRecord(result) ? result : undefined
+      const pinnedSet = readStringSet(value?.pinnedSessionIds) ?? readStringSet(registry?.pinnedSessionIds)
+      const archivedSet = readStringSet(value?.archivedSessionIds) ?? readStringSet(registry?.archivedSessionIds)
+      const pinned = pinnedSet !== undefined ? pinnedSet.has(sessionId) : request.action === 'pin'
+      const archived = archivedSet !== undefined
+        ? archivedSet.has(sessionId)
+        : (request.action === 'archive' ? true : request.action === 'unarchive' ? false : undefined)
+      writeLine(socket, {
+        type: 'session-action-ok',
+        action: request.action,
+        sessionId,
+        pinned,
+        ...(archived !== undefined ? { archived } : {}),
+      })
+      socket.end()
+      return
+    }
+
+    const status = readService<SessionStatusFace>(ctx, 'sessionStatus')
+    if (status === undefined || typeof status.mark !== 'function') {
+      throw new Error('remote host session status service is unavailable')
+    }
+    const before = (await readSessionReadingRecords(ctx))?.get(sessionId)
+    const throughTurn = typeof request.throughTurn === 'number' && Number.isFinite(request.throughTurn) && request.throughTurn >= 0
+      ? Math.trunc(request.throughTurn)
+      : (before?.completedTurn ?? 0)
+    const markAction = request.action === 'mark-unread'
+      ? { type: 'unread' }
+      : request.action === 'mark-acknowledge'
+        ? { type: 'acknowledge', throughTurn }
+        : { type: 'read', throughTurn }
+    await status.mark(sessionId, markAction)
+    const after = (await readSessionReadingRecords(ctx))?.get(sessionId)
+    const completedTurn = before?.completedTurn ?? throughTurn
+    const fallbackReading: RemoteSessionReading = {
+      completedTurn,
+      readTurn: request.action === 'mark-unread' ? (before?.readTurn ?? 0) : Math.max(before?.readTurn ?? 0, Math.min(throughTurn, completedTurn)),
+      manualUnread: request.action === 'mark-unread' ? true : request.action === 'mark-acknowledge' ? (before?.manualUnread ?? false) : false,
+      failed: before?.failed ?? false,
+    }
+    writeLine(socket, {
+      type: 'session-action-ok',
+      action: request.action,
+      sessionId,
+      reading: after ?? fallbackReading,
+    })
+    socket.end()
+  } catch (error) {
+    writeDispatchError(socket, error)
     socket.end()
   }
 }

@@ -1,6 +1,7 @@
 /** NDJSON control protocol between a Mac Host and the DSH host that owns the remote session. */
 
 import type { RemoteAgentPresetOption, RemotePromptImageMediaType, RemoteTurnLiveEvent } from '../protocol.ts'
+import type { RemoteSessionActionKind, RemoteSessionReading } from '../protocol.ts'
 
 export const HOST_TURN_SOCKET_NAME = 'dsh-ssh-host-turn.sock'
 
@@ -53,6 +54,20 @@ export interface HostTurnForkSideRequest {
   sessionId: string
 }
 
+export interface HostTurnSessionActionRequest {
+  op: 'session-action'
+  action: RemoteSessionActionKind
+  sessionId: string
+  title?: string
+  stopActivity?: boolean
+  throughTurn?: number
+  allowMigration?: boolean
+}
+
+export interface HostTurnListReadingRequest {
+  op: 'list-reading'
+}
+
 export interface HostTurnSubagentPromptRequest {
   op: 'subagent-prompt'
   requestId: string
@@ -73,6 +88,8 @@ export type HostTurnRequest =
   | HostTurnCancelRequest
   | HostTurnUpdateQueueRequest
   | HostTurnForkSideRequest
+  | HostTurnSessionActionRequest
+  | HostTurnListReadingRequest
   | HostTurnHelloRequest
   | HostTurnSubagentPromptRequest
   | HostTurnSubagentInterruptRequest
@@ -82,6 +99,17 @@ export type HostTurnResponse =
   | { type: 'presets'; presets: RemoteAgentPresetOption[] }
   | { type: 'accepted'; sessionId: string; started: boolean }
   | { type: 'forked'; sessionId: string }
+  | {
+    type: 'session-action-ok'
+    action: RemoteSessionActionKind
+    sessionId: string
+    title?: string
+    seq?: number
+    pinned?: boolean
+    archived?: boolean
+    reading?: RemoteSessionReading
+  }
+  | { type: 'reading-list'; items: Array<{ sessionId: string } & RemoteSessionReading> }
   | { type: 'event'; event: RemoteTurnLiveEvent }
   | { type: 'heartbeat' }
   | { type: 'done'; ok: boolean; cancelled?: boolean; error?: string }
@@ -89,4 +117,4 @@ export type HostTurnResponse =
   | { type: 'accepted-queue' }
   | { type: 'accepted-subagent'; messageId?: string }
   | { type: 'accepted-interrupt' }
-  | { type: 'error'; error: string }
+  | { type: 'error'; error: string; code?: string; details?: unknown }

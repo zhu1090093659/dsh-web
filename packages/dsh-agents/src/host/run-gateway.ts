@@ -4,6 +4,7 @@ import { AgentsError } from '../core/errors.ts'
 import { type ModelRoute } from '../core/model-pin.ts'
 import type { AgentsPermission, AgentsWorkspaceOption } from '../protocol.ts'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
+import type { DiscoveryResult } from './discovery-cache.ts'
 
 export interface PresetInfo {
   id: string
@@ -191,15 +192,20 @@ export async function resolvePinnedPreset(
   return found.id
 }
 
-/** Omit unusable presets so a pinned Lead cannot fail later. */
-export async function listOfferedPresets(gateway: Pick<MemberRunGateway, 'listPresets'>): Promise<readonly string[] | undefined> {
+export async function loadOfferedPresets(gateway: Pick<MemberRunGateway, 'listPresets'>): Promise<DiscoveryResult<readonly string[] | undefined>> {
   let presets: readonly PresetInfo[] | undefined
   try {
     presets = await gateway.listPresets()
   } catch {
-    return undefined
+    return { ok: false }
   }
-  if (presets === undefined) return undefined
+  if (presets === undefined) return { ok: true, value: undefined }
   const offered = presets.filter(preset => preset.broken === undefined).map(preset => preset.id)
-  return offered.length === 0 ? undefined : offered
+  return { ok: true, value: offered.length === 0 ? undefined : offered }
+}
+
+/** Omit unusable presets so a pinned Lead cannot fail later. */
+export async function listOfferedPresets(gateway: Pick<MemberRunGateway, 'listPresets'>): Promise<readonly string[] | undefined> {
+  const result = await loadOfferedPresets(gateway)
+  return result.ok ? result.value : undefined
 }

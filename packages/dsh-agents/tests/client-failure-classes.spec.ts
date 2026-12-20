@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentsApiError, createAgentsTransport } from '../src/client/host-api.ts'
 import { t } from '../src/client/locales.ts'
 import type { AgentsStateView } from '../src/protocol.ts'
 
 const EMPTY_STATE: AgentsStateView = { teams: [], runs: [], host: { ownerPid: 4242 } }
+
+afterEach(() => { vi.useRealTimers() })
 
 function fetchAnswering(status: number, body: string): typeof fetch {
   return (async () => new Response(body, { status })) as unknown as typeof fetch
@@ -148,5 +150,23 @@ describe('agents transport failure classes', () => {
     // Then the leading slash is dropped, so a sub-path deployment stays inside
     // its entry directory
     expect(seen).toEqual(['dsh-agents/api/state'])
+  })
+
+  it('operator waits out a cold model catalog instead of aborting state at fifteen seconds', async () => {
+    // Given a state route whose first response is still building the catalog, When thirty seconds pass, Then the request stays alive until its dedicated timeout.
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const waiting = ((_input: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      signal = init?.signal ?? undefined
+      signal?.addEventListener('abort', () => { reject(new DOMException('The operation was aborted.', 'AbortError')) })
+    })) as unknown as typeof fetch
+    const outcome = createAgentsTransport(waiting).state().then(() => undefined, (error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    const error = await outcome
+    expect(error).toBeInstanceOf(AgentsApiError)
+    expect((error as AgentsApiError).failure).toBe('timeout')
+    expect((error as AgentsApiError).message).toBe(t('error.timeout', { seconds: '30' }))
   })
 })

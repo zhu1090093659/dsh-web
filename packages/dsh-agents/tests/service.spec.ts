@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentsError } from '../src/core/errors.ts'
+import type { SquadDescriber } from '../src/host/describe.ts'
 import { AGENTS_LEDGER_FILE, RUN_HISTORY_LIMIT } from '../src/host/ledger.ts'
 import type { MemberRunGateway } from '../src/host/run-gateway.ts'
-import { AgentsHostService } from '../src/host/service.ts'
+import { AgentsHostService, AGENTS_DISCOVERY_CACHE_TTL_MS } from '../src/host/service.ts'
 import { DSH_AGENTS_SCHEMA_VERSION, type RunRecord } from '../src/protocol.ts'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 
@@ -37,14 +38,15 @@ interface FakeRegistry {
 
 const workspaces: FakeRegistry = { list: (): readonly Workspace[] => [{ id: 'ws-1', name: 'repo' } as unknown as Workspace] }
 
-function service(options: { gateway?: MemberRunGateway; workspaces?: FakeRegistry; dir?: string } = {}): AgentsHostService {
+function service(options: { gateway?: MemberRunGateway; workspaces?: FakeRegistry; dir?: string; describer?: SquadDescriber; now?: () => number } = {}): AgentsHostService {
   let counter = 0
   const picked = 'workspaces' in options ? options.workspaces : workspaces
   const instance = new AgentsHostService({
     dir: options.dir ?? tempDir(),
     gateway: options.gateway ?? gateway(),
     ...(picked === undefined ? {} : { workspaces: () => picked }),
-    now: () => NOW + counter++,
+    ...(options.describer === undefined ? {} : { describer: options.describer }),
+    now: options.now ?? (() => NOW + counter++),
     idFactory: () => 'id-' + (++counter),
   })
   services.push(instance)
@@ -69,6 +71,12 @@ async function asyncCodeOf(action: () => Promise<unknown>): Promise<string> {
     throw error
   }
   throw new Error('the service did not refuse')
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
 }
 
 function seedRunnable(instance: AgentsHostService): { teamId: string; memberId: string } {
@@ -408,6 +416,107 @@ describe('the model catalog the state view reports', () => {
     const state = await instance.stateView()
     expect(state.models).toEqual([{ provider: 'deepseek', model: 'quiet', efforts: [] }])
     expect('efforts' in state).toBe(false)
+  })
+})
+
+describe('the discovery snapshot shared by state and descriptions', () => {
+  const catalogReply = {
+    groups: [{ id: 'deepseek', models: [{ id: 'deepseek-v4', name: 'DeepSeek V4', reasoning: { efforts: [{ id: 'high' }] } }] }],
+  }
+
+  it('operator reuses presets and model routes across state reads and description drafts', async () => {
+    // Given one offered preset and catalog, When state is read twice and a description is drafted, Then the gateway discovery runs once and the description shares its route.
+    const listPresets = vi.fn(async () => [{ id: 'xundong' }])
+    const modelCatalog = vi.fn(async () => catalogReply)
+    const instance = service({
+      gateway: gateway({ listPresets, modelCatalog }),
+      describer: async (_facts, route) => route.provider + '/' + route.model,
+      now: () => NOW,
+    })
+    expect(await instance.stateView()).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    expect(await instance.stateView()).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    expect(await instance.describe({ name: 'Squad' })).toBe('deepseek/deepseek-v4')
+    expect(listPresets).toHaveBeenCalledTimes(1)
+    expect(modelCatalog).toHaveBeenCalledTimes(1)
+  })
+
+  it('operator coalesces concurrent cold reads into one preset and catalog pass', async () => {
+    // Given a slow catalog and preset registry, When two panels read state together, Then both join the same discovery and receive the same offers.
+    const presets = deferred<readonly { id: string }[]>()
+    const catalog = deferred<typeof catalogReply>()
+    const listPresets = vi.fn(() => presets.promise)
+    const modelCatalog = vi.fn(() => catalog.promise)
+    const instance = service({ gateway: gateway({ listPresets, modelCatalog }), now: () => NOW })
+    const first = instance.stateView()
+    const second = instance.stateView()
+    expect(listPresets).toHaveBeenCalledTimes(1)
+    expect(modelCatalog).toHaveBeenCalledTimes(1)
+    presets.resolve([{ id: 'xundong' }])
+    catalog.resolve(catalogReply)
+    const [a, b] = await Promise.all([first, second])
+    expect(a).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    expect(b).toEqual(a)
+  })
+
+  it('operator reloads both offers once the snapshot lifetime expires', async () => {
+    // Given a warm snapshot, When its lifetime passes without a Host event, Then the next read serves the newer offers.
+    let clock = NOW
+    const listPresets = vi.fn().mockResolvedValueOnce([{ id: 'xundong' }]).mockResolvedValueOnce([{ id: 'fresh' }])
+    const modelCatalog = vi.fn().mockResolvedValueOnce(catalogReply).mockResolvedValueOnce({ groups: [{ id: 'other', models: [{ id: 'fresh-model' }] }] })
+    const instance = service({ gateway: gateway({ listPresets, modelCatalog }), now: () => clock })
+    expect(await instance.stateView()).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    clock += AGENTS_DISCOVERY_CACHE_TTL_MS - 1
+    expect(await instance.stateView()).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    clock += 1
+    expect(await instance.stateView()).toMatchObject({ presets: ['fresh'], models: [{ provider: 'other', model: 'fresh-model' }] })
+    expect(listPresets).toHaveBeenCalledTimes(2)
+    expect(modelCatalog).toHaveBeenCalledTimes(2)
+  })
+
+  it('operator retries failed reads instead of caching their absence', async () => {
+    // Given registries that fail once during warm-up, When the panel retries state, Then the later usable replies are served.
+    const listPresets = vi.fn().mockRejectedValueOnce(new Error('presets warming')).mockResolvedValueOnce([{ id: 'xundong' }])
+    const modelCatalog = vi.fn().mockRejectedValueOnce(new Error('models warming')).mockResolvedValueOnce(catalogReply)
+    const instance = service({ gateway: gateway({ listPresets, modelCatalog }), now: () => NOW })
+    const cold = await instance.stateView()
+    expect('presets' in cold).toBe(false)
+    expect('models' in cold).toBe(false)
+    expect(await instance.stateView()).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    expect(listPresets).toHaveBeenCalledTimes(2)
+    expect(modelCatalog).toHaveBeenCalledTimes(2)
+  })
+
+  it('operator sees both offers replaced after an explicit invalidation', async () => {
+    // Given a warm snapshot, When the Host announces a change and invalidates discovery, Then the next read reflects the new preset and catalog.
+    const listPresets = vi.fn().mockResolvedValueOnce([{ id: 'xundong' }]).mockResolvedValueOnce([{ id: 'fresh' }])
+    const modelCatalog = vi.fn().mockResolvedValueOnce(catalogReply).mockResolvedValueOnce({ groups: [{ id: 'other', models: [{ id: 'fresh-model' }] }] })
+    const instance = service({ gateway: gateway({ listPresets, modelCatalog }), now: () => NOW })
+    expect(await instance.stateView()).toMatchObject({ presets: ['xundong'] })
+    instance.invalidateDiscovery()
+    expect(await instance.stateView()).toMatchObject({ presets: ['fresh'], models: [{ provider: 'other', model: 'fresh-model' }] })
+    expect(listPresets).toHaveBeenCalledTimes(2)
+    expect(modelCatalog).toHaveBeenCalledTimes(2)
+  })
+
+  it('operator keeps the newer snapshot when an older read finishes after invalidation', async () => {
+    // Given a catalog read still in flight, When invalidation and a newer read complete first, Then the old reply cannot poison the cached snapshot.
+    const oldCatalog = deferred<typeof catalogReply>()
+    const newCatalog = deferred<{ groups: Array<{ id: string; models: Array<{ id: string }> }> }>()
+    const listPresets = vi.fn().mockResolvedValueOnce([{ id: 'xundong' }]).mockResolvedValueOnce([{ id: 'fresh' }])
+    const modelCatalog = vi.fn()
+      .mockImplementationOnce(() => oldCatalog.promise)
+      .mockImplementationOnce(() => newCatalog.promise)
+    const instance = service({ gateway: gateway({ listPresets, modelCatalog }), now: () => NOW })
+    const staleRead = instance.stateView()
+    instance.invalidateDiscovery()
+    const freshRead = instance.stateView()
+    expect(modelCatalog).toHaveBeenCalledTimes(2)
+    newCatalog.resolve({ groups: [{ id: 'other', models: [{ id: 'fresh-model' }] }] })
+    expect(await freshRead).toMatchObject({ presets: ['fresh'], models: [{ provider: 'other', model: 'fresh-model' }] })
+    oldCatalog.resolve(catalogReply)
+    expect(await staleRead).toMatchObject({ presets: ['xundong'], models: [{ provider: 'deepseek', model: 'deepseek-v4' }] })
+    expect(await instance.stateView()).toMatchObject({ presets: ['fresh'], models: [{ provider: 'other', model: 'fresh-model' }] })
+    expect(modelCatalog).toHaveBeenCalledTimes(2)
   })
 })
 

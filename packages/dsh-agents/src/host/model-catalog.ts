@@ -1,4 +1,5 @@
 import type { AgentsModelOption } from '../protocol.ts'
+import type { DiscoveryResult } from './discovery-cache.ts'
 import type { MemberRunGateway } from './run-gateway.ts'
 
 export interface AgentsModelRoute {
@@ -87,13 +88,18 @@ export function readModelCatalog(value: unknown): AgentsModelCatalog | undefined
   }
 }
 
+export async function loadOfferedModelCatalog(gateway: Pick<MemberRunGateway, 'modelCatalog'>): Promise<DiscoveryResult<AgentsModelCatalog | undefined>> {
+  const read = gateway.modelCatalog
+  if (read === undefined) return { ok: true, value: undefined }
+  try {
+    return { ok: true, value: readModelCatalog(await read.call(gateway)) }
+  } catch {
+    return { ok: false }
+  }
+}
+
 /** A missing, failing, or unusable catalog is reported as absent. */
 export async function listOfferedModelCatalog(gateway: Pick<MemberRunGateway, 'modelCatalog'>): Promise<AgentsModelCatalog | undefined> {
-  const read = gateway.modelCatalog
-  if (read === undefined) return undefined
-  try {
-    return readModelCatalog(await read.call(gateway))
-  } catch {
-    return undefined
-  }
+  const result = await loadOfferedModelCatalog(gateway)
+  return result.ok ? result.value : undefined
 }

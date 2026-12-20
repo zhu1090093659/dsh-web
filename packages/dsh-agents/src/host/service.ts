@@ -5,8 +5,9 @@ import { parseModelPin } from '../core/model-pin.ts'
 import { AgentsLedger, AGENTS_LEDGER_FILE, AGENTS_LEDGER_LOCK_FILE, RUN_HISTORY_LIMIT, type AgentsLedgerData } from './ledger.ts'
 import { agentsHomeDirectory } from './home.ts'
 import { DescribeError, type SquadDescriber } from './describe.ts'
-import { listOfferedModelCatalog, preferredModelRoute } from './model-catalog.ts'
-import { listOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
+import { DiscoveryCache } from './discovery-cache.ts'
+import { loadOfferedModelCatalog, preferredModelRoute, type AgentsModelCatalog } from './model-catalog.ts'
+import { loadOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
 import { harnessLeadPrompt, squadContextText, squadRunFor, teamAgentsContextText, type SquadHarnessInfo, type TeamHarnessInfo } from './squad.ts'
 import type { HarnessHostFace } from './harness-service.ts'
 import type { HarnessTurnOutcome } from './harness-driver.ts'
@@ -61,6 +62,7 @@ function describe(error: unknown): string {
 }
 
 const RUN_FAILURE_MAX_LENGTH = 2_000
+export const AGENTS_DISCOVERY_CACHE_TTL_MS = 30_000
 
 function boundFailure(text: string): string {
   return text.length <= RUN_FAILURE_MAX_LENGTH ? text : text.slice(0, RUN_FAILURE_MAX_LENGTH) + '...'
@@ -83,6 +85,8 @@ export class AgentsHostService {
   private readonly onSquadRun: ((run: RunRecord) => void) | undefined
   private readonly describer: SquadDescriber | undefined
   private readonly harness: HarnessHostFace | undefined
+  private readonly presetsCache: DiscoveryCache<readonly string[] | undefined>
+  private readonly catalogCache: DiscoveryCache<AgentsModelCatalog | undefined>
   private readonly now: () => number
   private readonly idFactory: () => string
   private readonly directory: string
@@ -90,12 +94,15 @@ export class AgentsHostService {
   private readonly failure: Error | undefined
 
   constructor(options: AgentsHostServiceOptions) {
+    const now = options.now ?? Date.now
     this.gateway = options.gateway
     this.workspaces = options.workspaces
     this.onSquadRun = options.onSquadRun
     this.describer = options.describer
     this.harness = options.harness
-    this.now = options.now ?? Date.now
+    this.presetsCache = new DiscoveryCache({ ttlMs: AGENTS_DISCOVERY_CACHE_TTL_MS, now })
+    this.catalogCache = new DiscoveryCache({ ttlMs: AGENTS_DISCOVERY_CACHE_TTL_MS, now })
+    this.now = now
     this.idFactory = options.idFactory ?? (() => crypto.randomUUID())
     this.directory = options.dir ?? agentsHomeDirectory()
     try {
@@ -140,8 +147,7 @@ export class AgentsHostService {
   /** Omit unavailable preset, model and workspace fields; empty lists would claim none exist. */
   async stateView(): Promise<AgentsStateView> {
     const state = this.state
-    const presets = await listOfferedPresets(this.gateway)
-    const catalog = await listOfferedModelCatalog(this.gateway)
+    const [presets, catalog] = await Promise.all([this.offeredPresets(), this.offeredModelCatalog()])
     const workspaces = listOfferedWorkspaces(this.workspaces?.())
     const harnesses = this.harnessState()
     const sshHosts = this.harness?.sshHosts()
@@ -154,6 +160,20 @@ export class AgentsHostService {
       ...harnesses,
       ...(sshHosts === undefined ? {} : { sshHosts }),
     }
+  }
+
+  /** Drop offered presets and models when the Host announces registry or model changes. */
+  invalidateDiscovery(): void {
+    this.presetsCache.invalidate()
+    this.catalogCache.invalidate()
+  }
+
+  private async offeredPresets(): Promise<readonly string[] | undefined> {
+    return await this.presetsCache.get(() => loadOfferedPresets(this.gateway))
+  }
+
+  private async offeredModelCatalog(): Promise<AgentsModelCatalog | undefined> {
+    return await this.catalogCache.get(() => loadOfferedModelCatalog(this.gateway))
   }
 
   /** A broken harness ledger omits the harness fields instead of failing the squad page. */
@@ -178,7 +198,7 @@ export class AgentsHostService {
     if (this.describer === undefined) {
       throw new AgentsError('describe-unavailable', 'this deployment serves no model service, so no description can be written')
     }
-    const route = preferredModelRoute(await listOfferedModelCatalog(this.gateway))
+    const route = preferredModelRoute(await this.offeredModelCatalog())
     if (route === undefined) {
       throw new AgentsError('describe-unavailable', 'this deployment publishes no model route, so no description can be written')
     }
@@ -194,7 +214,7 @@ export class AgentsHostService {
 
   /** Open an ordinary chat session whose assistant uses the squad tools to design a definition with the operator. */
   async openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody> {
-    const offered = await listOfferedPresets(this.gateway)
+    const offered = await this.offeredPresets()
     const agentPreset = offered?.includes('standard') === true ? 'standard' : undefined
     let sessionId: string
     try {
@@ -557,6 +577,7 @@ export class AgentsHostService {
   }
 
   dispose(): void {
+    this.invalidateDiscovery()
     this.ledger?.dispose()
   }
 

@@ -298,6 +298,9 @@ export function apply(ctx: Context, config?: Config): void {
         warn(ctx, '[dsh-agents] the squad ledger is unusable; every route answers with its named failure and the file is left untouched', error)
       }
       const isTrusted = createAgentsTrust(connection)
+      const invalidateDiscovery = (): void => { service.invalidateDiscovery() }
+      disposers.push(ctx.on('llm/models-updated', invalidateDiscovery))
+      disposers.push(ctx.on('llm/adapters-updated', invalidateDiscovery))
       const nativeMirror = new NativeAgentMirror({
         harness: harnessService,
         getService: name => readService(ctx, name, true),

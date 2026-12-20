@@ -123,6 +123,8 @@ describe('row mount under an inject-enforcing context', () => {
       expect(() => { apply(host.ctx, { enabled: true }) }).not.toThrow()
       expect(host.routes).toEqual([...DSH_AGENTS_ROUTE_PATHS])
       expect(host.events).toContain('agent/created')
+      expect(host.events).toContain('llm/models-updated')
+      expect(host.events).toContain('llm/adapters-updated')
       expect(host.warnings.filter(message => message.includes('Team'))).toEqual([])
     } finally {
       host.release()

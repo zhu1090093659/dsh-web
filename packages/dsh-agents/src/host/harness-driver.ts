@@ -1,4 +1,4 @@
-import type { HarnessPermissionMode, HarnessPermissionOption, HarnessPermissionView, HarnessProtocolKind, HarnessToolStatus, HarnessToolView } from '../protocol.ts'
+import type { HarnessOptionSet, HarnessPermissionMode, HarnessPermissionOption, HarnessPermissionView, HarnessProtocolKind, HarnessRuntimePatch, HarnessToolStatus, HarnessToolView } from '../protocol.ts'
 import type { HarnessAdapter } from './harness-adapter.ts'
 import type { HarnessProfile } from '../protocol.ts'
 
@@ -50,6 +50,13 @@ export interface HarnessDriverContext {
   readonly now: () => number
 }
 
+export interface HarnessRuntimeSnapshot {
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+  options: HarnessOptionSet
+}
+
 /** One persistent protocol session with a CLI harness. */
 export interface HarnessDriver {
   readonly kind: HarnessProtocolKind
@@ -58,6 +65,11 @@ export interface HarnessDriver {
   prompt(text: string, signal?: AbortSignal): Promise<HarnessTurnOutcome>
   cancel(): Promise<void>
   respondPermission(requestId: string, decision: { optionId: string }): void
+  /** Apply live model / reasoning effort / session mode while the session is idle. */
+  configure?(patch: HarnessRuntimePatch): Promise<HarnessRuntimeSnapshot>
+  runtimeState?(): HarnessRuntimeSnapshot
+  /** Fetch or refresh protocol model options on demand without starting a turn. */
+  loadOptions?(): Promise<HarnessRuntimeSnapshot>
   close(): Promise<void>
 }
 
@@ -210,7 +222,9 @@ export class JsonRpcPeer {
     if (entry === undefined) return
     if (isRecord(message.error)) {
       const detail = typeof message.error.message === 'string' && message.error.message !== '' ? message.error.message : 'the harness answered with an error'
-      entry.reject(new Error(detail))
+      const failure = new Error(detail) as Error & { code?: number }
+      if (typeof message.error.code === 'number') failure.code = message.error.code
+      entry.reject(failure)
     } else entry.resolve(message.result)
   }
 

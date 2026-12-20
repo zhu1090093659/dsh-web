@@ -211,3 +211,53 @@ describe('Codex interpretation', () => {
     expect(result).toEqual({ ok: false, text: '', error: 'the Codex event stream ended without an agent message' })
   })
 })
+
+describe('Codex HarnessProfile options', () => {
+  it('operator places profile, model and reasoning effort before args and the stdin marker in exec invocation', () => {
+    // Given a profile with cliProfile, model, reasoningEffort and extra args,
+    const given = profile({ cliProfile: 'work', model: 'gpt-5.1-codex', reasoningEffort: 'high', args: ['--cd', '/repo'] })
+    // When the one-shot invocation is built,
+    const result = adapter.invocation(given, { prompt: 'fix tests', cwd: '/work' })
+    // Then profile precedes model, effort is a quoted TOML config override, args follow, and stdin carries the prompt.
+    expect(result.argv).toEqual(['codex', 'exec', '--json', '--sandbox', 'danger-full-access', '--skip-git-repo-check', '--profile', 'work', '--model', 'gpt-5.1-codex', '--config', 'model_reasoning_effort="high"', '--cd', '/repo', '-'])
+    expect(result.stdin).toBe('fix tests')
+  })
+
+  it('operator serializes reasoning effort as a JSON-quoted TOML string value', () => {
+    // Given a profile with only a reasoning effort,
+    const given = profile({ reasoningEffort: 'xhigh' })
+    // When the one-shot invocation is built,
+    const result = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    // Then the config override uses JSON.stringify quoting.
+    expect(result.argv).toEqual(['codex', 'exec', '--json', '--sandbox', 'danger-full-access', '--skip-git-repo-check', '--config', 'model_reasoning_effort="xhigh"', '-'])
+  })
+
+  it('operator omits profile and effort flags when cliProfile or reasoningEffort are blank', () => {
+    // Given a profile with whitespace cliProfile and empty reasoningEffort,
+    const given = profile({ cliProfile: '   ', reasoningEffort: '' })
+    // When the one-shot invocation is built,
+    const result = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    // Then no --profile or --config flag appears.
+    expect(result.argv).toEqual(['codex', 'exec', '--json', '--sandbox', 'danger-full-access', '--skip-git-repo-check', '-'])
+    expect(result.stdin).toBe('go')
+  })
+
+  it('operator keeps app-server launch argv free of cliProfile, model and reasoningEffort flags', () => {
+    // Given a profile with cliProfile, model, reasoningEffort and extra args,
+    const given = profile({ cliProfile: 'work', model: 'gpt-5-codex', reasoningEffort: 'low', args: ['--cd', '/repo'] })
+    // When the persistent launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then launch argv carries only command, app-server and profile args.
+    expect(result?.argv).toEqual(['codex', 'app-server', '--cd', '/repo'])
+    expect(given.cliProfile).toBe('work')
+    expect(given.reasoningEffort).toBe('low')
+  })
+
+  it('operator still refuses a manual one-shot invocation carrying cliProfile and reasoningEffort', () => {
+    // Given a manual permissions profile with cliProfile and reasoningEffort,
+    const given = profile({ permissions: 'manual', cliProfile: 'work', reasoningEffort: 'medium' })
+    // When the one-shot invocation is built,
+    // Then it refuses because the one-shot path cannot ask for permissions.
+    expect(() => adapter.invocation(given, { prompt: 'go', cwd: '/work' })).toThrow(/one-shot invocation cannot ask for permissions/)
+  })
+})

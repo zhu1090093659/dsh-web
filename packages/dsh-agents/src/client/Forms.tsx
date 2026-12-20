@@ -2,13 +2,16 @@
  * Blank optional fields inherit or clear Host defaults.
  * Permission, model, effort and workspace stay pickers so users cannot enter ids the Host cannot resolve.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { t } from './locales.ts'
 import { effortLevels, effortRows, modelDeclaresNoLevels, modelRows } from './model-options.ts'
 import { PERMISSION_MODES, permissionLabel } from './permissions.ts'
 import { DESCRIPTION_MAX_LENGTH } from '../protocol.ts'
-import type { AgentsModelOption, AgentsWorkspaceOption, HarnessProfile, MemberDraft, MemberDefinition, AgentsPermission, TeamDefinition, TeamDraft } from '../protocol.ts'
+import type { AgentsModelOption, AgentsWorkspaceOption, HarnessOptionSet, HarnessProfile, MemberDraft, MemberDefinition, AgentsPermission, TeamDefinition, TeamDraft } from '../protocol.ts'
+import type { AgentsTransport } from './host-api.ts'
+import { harnessDraftFromProfile } from '../core/harness-presets.ts'
+import { HarnessModelPickers } from './HarnessOptionControls.tsx'
 import css from './agents.module.css'
 
 export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string | undefined; leadHarness?: string | undefined }): TeamDraft {
@@ -254,11 +257,12 @@ export interface MemberFormProps {
   harnesses?: readonly HarnessProfile[]
   models?: readonly AgentsModelOption[]
   efforts?: readonly string[]
+  transport?: AgentsTransport
   onSubmit: (teamId: string, draft: MemberDraft) => void
   onCancel: () => void
 }
 
-export function MemberForm({ teamId, member, busy, harnesses, models, efforts, onSubmit, onCancel }: MemberFormProps): ReactNode {
+export function MemberForm({ teamId, member, busy, harnesses, models, efforts, transport, onSubmit, onCancel }: MemberFormProps): ReactNode {
   const [name, setName] = useState(member?.name ?? '')
   const [harness, setHarness] = useState(member?.harness ?? '')
   const [preset, setPreset] = useState(member?.preset ?? '')
@@ -270,6 +274,32 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, o
   const levels = effortLevels(models, efforts, model)
   const profileList = harnesses ?? []
   const harnessUnlisted = harness !== '' && !profileList.some(profile => profile.id === harness)
+  const [harnessOptions, setHarnessOptions] = useState<HarnessOptionSet | undefined>(undefined)
+  const [harnessOptionsLoading, setHarnessOptionsLoading] = useState(false)
+  useEffect(() => {
+    if (harness === '' || transport === undefined) {
+      setHarnessOptions(undefined)
+      setHarnessOptionsLoading(false)
+      return
+    }
+    const profile = (harnesses ?? []).find(candidate => candidate.id === harness)
+    if (profile === undefined) return
+    let active = true
+    setHarnessOptionsLoading(true)
+    void (async () => {
+      try {
+        const next = await transport.harnessOptions({ harness: harnessDraftFromProfile(profile) })
+        if (!active) return
+        setHarnessOptions(next)
+        setHarnessOptionsLoading(false)
+      } catch {
+        if (!active) return
+        setHarnessOptions(undefined)
+        setHarnessOptionsLoading(false)
+      }
+    })()
+    return () => { active = false }
+  }, [harness, transport])
   const submit = (): void => {
     if (name.trim() === '') {
       setError(t('form.nameRequired'))
@@ -282,8 +312,12 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, o
       brief,
     }
     if (harness !== '') {
-      // A harness member carries no DSH preset, permission, model or reasoning effort.
-      onSubmit(teamId, { ...identity, harness })
+      onSubmit(teamId, {
+        ...identity,
+        harness,
+        ...(model.trim() === '' ? {} : { model: model.trim() }),
+        ...(reasoningEffort.trim() === '' ? {} : { reasoningEffort: reasoningEffort.trim() }),
+      })
       return
     }
     onSubmit(teamId, {
@@ -303,13 +337,29 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, o
       </label>
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('form.harness')}</span>
-        <select className={css.input} name="harness" value={harness} onChange={(event) => { setHarness(event.target.value) }}>
+        <select className={css.input} name="harness" value={harness} onChange={(event) => {
+          const next = event.target.value
+          if (next !== harness) { setModel(''); setReasoningEffort('') }
+          setHarness(next)
+        }}>
           <option value="">{t('form.harnessNone')}</option>
           {profileList.map(profile => <option key={profile.id} value={profile.id}>{profile.name + (profile.enabled ? '' : t('form.harnessDisabled'))}</option>)}
           {harnessUnlisted ? <option value={harness}>{harness + t('form.harnessUnlisted')}</option> : null}
         </select>
         {harness === '' ? null : <span className={css.fieldHint}>{t('form.harnessHint')}</span>}
       </label>
+      {harness === '' ? null : (
+        <HarnessModelPickers
+          model={model}
+          reasoningEffort={reasoningEffort}
+          options={harnessOptions}
+          loading={harnessOptionsLoading}
+          emptyModelLabel={t('harness.form.modelInheritHarness')}
+          emptyEffortLabel={t('harness.form.effortInheritHarness')}
+          onModelChange={setModel}
+          onEffortChange={setReasoningEffort}
+        />
+      )}
       {harness === '' ? (
         <>
           <label className={css.field}>

@@ -164,3 +164,123 @@
 :global(button:has([data-dsh-part="mirror-model-label"]) > span[class*="triggerEffort"]) {
   display: none;
 }
+
+.runtimeBox {
+  flex-shrink: 0;
+  margin: 2px 0 4px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--dsw-alias-border-subtle, rgba(127, 127, 127, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.runtimeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.runtimeRefresh {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 18px;
+  padding: 2px 7px;
+  border-radius: var(--dsw-radius-sm, 4px);
+}
+.runtimeRefresh:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.runtimeRefresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.runtimeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 7px;
+  min-height: 28px;
+}
+.runtimeLabel {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  flex: none;
+  width: 64px;
+}
+.runtimeSelect {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm, 6px);
+  border: 1px solid var(--dsw-alias-border-subtle, rgba(127, 127, 127, 0.24));
+  background: var(--dsw-alias-bg-layer-2, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 0 6px;
+  outline: none;
+}
+.runtimeSelect:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.switchTitle {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 4px 7px 0;
+}
+
+.triggerMirrorButton {
+  position: fixed;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 48px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  box-sizing: border-box;
+  outline: none;
+}
+.triggerMirrorButton:hover,
+.triggerMirrorButton:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.triggerMirrorButton[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.triggerMirrorText {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.triggerMirrorPopover {
+  position: fixed;
+  z-index: 1100;
+  width: 340px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-subtle, rgba(127, 127, 127, 0.2));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, #fff));
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.16);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.triggerMirrorPaneScroll {
+  overflow-y: auto;
+  max-height: min(480px, 70vh);
+  display: flex;
+  flex-direction: column;
+}

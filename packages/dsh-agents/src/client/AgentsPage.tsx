@@ -246,6 +246,7 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
       const catalog = load.phase === 'ready' ? load.state : undefined
       return (
         <MemberForm
+          transport={transport}
           teamId={form.teamId}
           member={form.member}
           busy={busy}

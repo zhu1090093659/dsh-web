@@ -5,6 +5,7 @@ import { AgentsError, isAgentsError } from '../core/errors.ts'
 import {
   HARNESS_PROMPT_MAX_LENGTH,
   type HarnessLiveSessionView,
+  type HarnessRuntimePatch,
   HarnessProfile,
   HarnessSessionStatus,
   HarnessTranscriptEntry,
@@ -69,10 +70,10 @@ interface LiveStreamAttempt {
 interface MirrorRecord {
   readonly localId: string
   harnessSessionId: string
-  readonly profile: HarnessProfile
-  readonly title: string
-  readonly cwd: string
-  readonly firstPromptPrefix?: string
+  profile: HarnessProfile
+  title: string
+  cwd: string
+  firstPromptPrefix?: string
   briefSent: boolean
   readonly displayQueue: DisplayPrompt[]
   readonly queue: QueuedPrompt[]
@@ -92,6 +93,7 @@ interface MirrorRecord {
   readonly droppedRequestIds: Set<string>
   turnError?: string
   lastView?: HarnessLiveSessionView
+  reopening?: Promise<unknown>
   data: NativeMirrorData
   session: NativeMirrorSession
   detach: () => void
@@ -368,9 +370,17 @@ export class NativeAgentMirror {
     return { sessionId: localId }
   }
 
-  async openOnExistingSession(input: { sessionId: string; profile: HarnessProfile; firstPromptPrefix?: string }): Promise<{ sessionId: string }> {
+  async openOnExistingSession(input: { sessionId: string; profile: HarnessProfile; title?: string; firstPromptPrefix?: string }): Promise<{ sessionId: string }> {
     if (this.disposed) throw new AgentsError('harness-start-failed', 'the native mirror is shutting down')
-    if (this.records.has(input.sessionId)) return { sessionId: input.sessionId }
+    const existing = this.records.get(input.sessionId)
+    if (existing !== undefined && !existing.closed) {
+      return await this.rebind({
+        localSessionId: input.sessionId,
+        profile: input.profile,
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.firstPromptPrefix === undefined ? {} : { firstPromptPrefix: input.firstPromptPrefix }),
+      })
+    }
     const openSession = this.harness.openSession
     if (openSession === undefined || this.harness.message === undefined) {
       throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no streaming harness session host')
@@ -484,17 +494,133 @@ export class NativeAgentMirror {
   status(localSessionId: string): NativeMirrorStatusView {
     const record = this.requireRecord(localSessionId)
     const view = record.lastView
+    const runtime = this.harness.sessionRuntime?.(record.harnessSessionId)
     const status: HarnessSessionStatus = view?.status ?? 'idle'
+    const model = runtime?.model ?? view?.model ?? record.profile.model
+    const reasoningEffort = runtime?.reasoningEffort ?? view?.reasoningEffort ?? record.profile.reasoningEffort
+    const sessionMode = runtime?.sessionMode ?? view?.sessionMode ?? record.profile.sessionMode
+    const options = runtime?.options ?? view?.options
     return {
       localSessionId,
       title: record.title,
       profileName: record.profile.name,
+      profileId: record.profile.id,
       status,
       running: record.lastEmittedRunning,
+      ...(model === undefined ? {} : { model }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(sessionMode === undefined ? {} : { sessionMode }),
+      ...(options === undefined ? {} : { options }),
       ...(view?.permission === undefined ? {} : { permission: view.permission }),
       ...(view?.lastError === undefined ? {} : { lastError: view.lastError }),
       ...(record.droppedRequestIds.size === 0 ? {} : { droppedRequestIds: [...record.droppedRequestIds] }),
     }
+  }
+
+  async refreshStatus(localSessionId: string, refresh = false): Promise<NativeMirrorStatusView> {
+    const record = this.requireRecord(localSessionId)
+    if (refresh && !this.harnessSessionAlive(record.harnessSessionId)) {
+      await this.ensureLiveSession(record).catch(() => undefined)
+    }
+    if (refresh && this.harness.refreshSessionRuntime !== undefined) {
+      await this.harness.refreshSessionRuntime(record.harnessSessionId).catch(() => undefined)
+    }
+    return this.status(localSessionId)
+  }
+
+  async configure(input: { localSessionId: string } & HarnessRuntimePatch): Promise<NativeMirrorStatusView> {
+    const record = this.requireRecord(input.localSessionId)
+    if (this.harness.configureSession === undefined) {
+      throw new AgentsError('harness-adapter-unavailable', 'this host cannot configure live harness sessions')
+    }
+    if (record.lastEmittedRunning || record.draining || record.queue.length > 0 || record.turnOpen) {
+      throw new AgentsError('harness-session-busy', 'wait for the current harness turn to finish or stop it before changing model settings')
+    }
+    const patch: HarnessRuntimePatch = {
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
+      ...(input.sessionMode === undefined ? {} : { sessionMode: input.sessionMode }),
+    }
+    if (!this.harnessSessionAlive(record.harnessSessionId)) await this.ensureLiveSession(record)
+    const view = await this.harness.configureSession(record.harnessSessionId, patch)
+    record.lastView = view
+    record.profile = {
+      ...record.profile,
+      ...(view.model !== undefined ? { model: view.model } : {}),
+      ...(view.reasoningEffort !== undefined ? { reasoningEffort: view.reasoningEffort } : {}),
+      ...(view.sessionMode !== undefined ? { sessionMode: view.sessionMode } : {}),
+    }
+    this.persistRegistry()
+    return await this.refreshStatus(record.localId, false)
+  }
+
+  /** Switch a live mirror to another profile or apply live pins without leaving local session history. */
+  async rebind(input: { localSessionId: string; profile: HarnessProfile; title?: string; firstPromptPrefix?: string }): Promise<{ sessionId: string }> {
+    const record = this.requireRecord(input.localSessionId)
+    const openSession = this.harness.openSession
+    if (openSession === undefined || this.harness.message === undefined) {
+      throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no streaming harness session host')
+    }
+    const busy = record.lastEmittedRunning || record.draining || record.queue.length > 0 || record.turnOpen || record.activeHarnessTurn >= 0
+    const restart = mirrorLaunchKey(record.profile) !== mirrorLaunchKey(input.profile)
+    if (busy) {
+      throw new AgentsError('harness-session-busy', 'wait for the current harness turn to finish or stop it before switching profiles')
+    }
+    if (!restart) {
+      const patch: HarnessRuntimePatch = {
+        ...(input.profile.model !== undefined && input.profile.model !== record.profile.model ? { model: input.profile.model } : {}),
+        ...(input.profile.reasoningEffort !== undefined && input.profile.reasoningEffort !== record.profile.reasoningEffort ? { reasoningEffort: input.profile.reasoningEffort } : {}),
+        ...(input.profile.sessionMode !== undefined && input.profile.sessionMode !== record.profile.sessionMode ? { sessionMode: input.profile.sessionMode } : {}),
+      }
+      const configuredModel = record.profile.model
+      const configuredEffort = record.profile.reasoningEffort
+      const configuredMode = record.profile.sessionMode
+      if (Object.keys(patch).length > 0) await this.configure({ localSessionId: record.localId, ...patch })
+      record.profile = {
+        ...input.profile,
+        ...(record.profile.model !== undefined ? { model: record.profile.model } : configuredModel === undefined ? {} : { model: configuredModel }),
+        ...(record.profile.reasoningEffort !== undefined ? { reasoningEffort: record.profile.reasoningEffort } : configuredEffort === undefined ? {} : { reasoningEffort: configuredEffort }),
+        ...(record.profile.sessionMode !== undefined ? { sessionMode: record.profile.sessionMode } : configuredMode === undefined ? {} : { sessionMode: configuredMode }),
+      }
+      const nextPrefix = input.firstPromptPrefix
+      if ((record.firstPromptPrefix ?? '') !== (nextPrefix ?? '')) record.briefSent = false
+      if (nextPrefix === undefined || nextPrefix === '') delete record.firstPromptPrefix
+      else record.firstPromptPrefix = nextPrefix
+      if (input.title !== undefined && input.title !== '') record.title = input.title
+      this.persistRegistry()
+      return { sessionId: record.localId }
+    }
+
+    const cwd = resolveHarnessCwd(input.profile.cwd, record.cwd)
+    const handle = await openSession.call(this.harness, input.profile, { baseCwd: cwd })
+    try {
+      await this.harness.closeSession?.(record.harnessSessionId).catch(() => undefined)
+      record.harnessSessionId = handle.id
+      record.profile = input.profile
+      record.cwd = cwd
+      record.cursorSeq = 0
+      record.activeHarnessTurn = -1
+      record.briefSent = false
+      record.queue.length = 0
+      record.displayQueue.length = 0
+      record.errorNotices.length = 0
+      record.droppedRequestIds.clear()
+      record.cancelRequested = false
+      record.queuePaused = false
+      record.reopenFailures = 0
+      record.lastEmittedRunning = false
+      if (input.firstPromptPrefix === undefined || input.firstPromptPrefix === '') delete record.firstPromptPrefix
+      else record.firstPromptPrefix = input.firstPromptPrefix
+      if (input.title !== undefined && input.title !== '') record.title = input.title
+      const snap = this.snapshotOf(handle.id)
+      if (snap !== undefined) record.lastView = snap.view
+      this.persistRegistry()
+      this.syncRecord(record)
+    } catch (error) {
+      try { await this.harness.closeSession?.(handle.id) } catch { /* best effort */ }
+      throw error
+    }
+    return { sessionId: record.localId }
   }
 
   syncNow(): void {
@@ -570,6 +696,19 @@ export class NativeAgentMirror {
     const snap = this.snapshotOf(harnessSessionId)
     if (snap === undefined) return false
     return snap.view.status !== 'closed' && snap.view.status !== 'failed'
+  }
+
+  private async ensureLiveSession(record: MirrorRecord): Promise<void> {
+    const running = record.reopening
+    if (running !== undefined) {
+      await running
+      return
+    }
+    const task: Promise<unknown> = this.ensureHarnessSession(record).finally(() => {
+      if (record.reopening === task) record.reopening = undefined
+    })
+    record.reopening = task
+    await task
   }
 
   private async ensureHarnessSession(record: MirrorRecord): Promise<HarnessLiveSessionView> {
@@ -1112,4 +1251,14 @@ export class NativeAgentMirror {
       this.warnFn('dsh-agents native mirror registry write failed', error)
     }
   }
+}
+
+/** Fields that require a new CLI process when changed on a live mirror. */
+export function mirrorLaunchKey(profile: HarnessProfile): string {
+  return JSON.stringify([
+    profile.id, profile.adapter, profile.command ?? '', profile.args ?? [], profile.env ?? {},
+    profile.cwd ?? '', profile.transport, profile.sshHost ?? '', profile.cliProfile ?? '',
+    profile.settingsPath ?? '', profile.settings ?? null, profile.appDataDir ?? '', profile.agent ?? '',
+    profile.authMethod ?? '', profile.permissions ?? 'auto',
+  ])
 }

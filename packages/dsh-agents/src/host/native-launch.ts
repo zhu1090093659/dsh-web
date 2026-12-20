@@ -1,13 +1,16 @@
 import { AgentsError } from '../core/errors.ts'
+import { withHarnessOverrides } from '../core/definition.ts'
 import {
   HARNESS_PROMPT_MAX_LENGTH,
   type HarnessProfile,
   type NativeLaunchRequestBody,
   type NativeLaunchResponseBody,
   type NativeMirrorCancelBody,
+  type NativeMirrorConfigureBody,
   type NativeMirrorPermissionBody,
   type NativeMirrorPromptBody,
   type NativeMirrorStatusView,
+  type NativeMirrorSwitchBody,
   type MemberDefinition,
   type TeamDefinition,
 } from '../protocol.ts'
@@ -22,7 +25,9 @@ export interface NativeRouteFace {
   mirrorPrompt(body: NativeMirrorPromptBody): Promise<{ accepted: true }>
   mirrorCancel(body: NativeMirrorCancelBody): Promise<{ accepted: true; droppedRequestIds?: string[] }>
   mirrorPermission(body: NativeMirrorPermissionBody): Promise<{ ok: true }>
-  mirrorStatus(localSessionId: string): NativeMirrorStatusView
+  mirrorConfigure(body: NativeMirrorConfigureBody): Promise<NativeMirrorStatusView>
+  mirrorSwitch(body: NativeMirrorSwitchBody): Promise<NativeLaunchResponseBody>
+  mirrorStatus(localSessionId: string, refresh?: boolean): Promise<NativeMirrorStatusView>
 }
 
 export interface NativeLaunchCoordinatorOptions {
@@ -68,26 +73,37 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
     const dshMember = team !== undefined && member !== undefined && member.harness === undefined
     const dshSquad = team !== undefined && target.kind === 'squad' && team.leadHarness === undefined
     if (dshMember || dshSquad) {
+      if (this.mirror.isMirror(sessionId)) {
+        const fresh: NativeLaunchRequestBody = {
+          target: body.target,
+          ...(body.cwd === undefined ? {} : { cwd: body.cwd }),
+          ...(body.firstMessage === undefined ? {} : { firstMessage: body.firstMessage }),
+          ...(body.requestId === undefined ? {} : { requestId: body.requestId }),
+        }
+        if (target.kind === 'squad') return await this.launchSquad(target.teamId, fresh)
+        if (target.kind === 'member') return await this.launchMember(target.teamId, target.memberId, fresh)
+      }
       const applyPreset = this.applyPreset
       await this.service.prepareSessionTarget(sessionId, team as TeamDefinition, dshMember ? member : undefined, applyPreset === undefined ? undefined : (presetId) => applyPreset(sessionId, presetId))
       return { sessionId, mirror: false }
     }
-    let profile: HarnessProfile | undefined
-    let prefix: string | undefined
-    if (target.kind === 'harness') profile = this.requireProfile(target.harnessId)
-    else if (team !== undefined && target.kind === 'squad' && team.leadHarness !== undefined) {
-      profile = this.requireProfile(team.leadHarness)
-      prefix = harnessLeadPrompt(team, undefined, this.service.harnessLookup())
-    } else if (member?.harness !== undefined) {
-      profile = this.requireProfile(member.harness)
-      prefix = harnessMemberPrompt(member, undefined)
+    const resolved = this.resolveHarnessTarget(body.target, team, member)
+    if (resolved === undefined) throw new AgentsError('harness-not-found', 'no harness profile resolved')
+    const { profile, prefix, title } = resolved
+    if (this.mirror.isMirror(sessionId)) {
+      await this.mirror.rebind({ localSessionId: sessionId, profile, title, ...(prefix === undefined ? {} : { firstPromptPrefix: prefix }) })
+    } else {
+      if (body.firstMessage === undefined || body.firstMessage.trim() === '') throw new AgentsError('invalid-request', 'harness launch in current session needs prompt text')
+      this.assertFirstMessageFits(prefix, body.firstMessage)
+      const opened = await this.mirror.openOnExistingSession({ sessionId, profile, title, ...(prefix === undefined ? {} : { firstPromptPrefix: prefix }) })
+      await this.mirror.prompt({ localSessionId: opened.sessionId, text: body.firstMessage, ...(body.requestId === undefined ? {} : { requestId: body.requestId }) })
+      return { sessionId: opened.sessionId, mirror: true }
     }
-    if (profile === undefined) throw new AgentsError('harness-not-found', 'no harness profile resolved')
-    if (body.firstMessage === undefined || body.firstMessage.trim() === '') throw new AgentsError('invalid-request', 'harness launch in current session needs prompt text')
-    this.assertFirstMessageFits(prefix, body.firstMessage)
-    const opened = await this.mirror.openOnExistingSession({ sessionId, profile, ...(prefix === undefined ? {} : { firstPromptPrefix: prefix }) })
-    await this.mirror.prompt({ localSessionId: opened.sessionId, text: body.firstMessage, ...(body.requestId === undefined ? {} : { requestId: body.requestId }) })
-    return { sessionId: opened.sessionId, mirror: true }
+    if (body.firstMessage !== undefined && body.firstMessage.trim() !== '') {
+      this.assertFirstMessageFits(prefix, body.firstMessage)
+      await this.mirror.prompt({ localSessionId: sessionId, text: body.firstMessage, ...(body.requestId === undefined ? {} : { requestId: body.requestId }) })
+    }
+    return { sessionId, mirror: true }
   }
 
   mirrorIds(): { sessionIds: string[] } {
@@ -106,8 +122,74 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
     return await this.mirror.permission({ localSessionId: body.localSessionId, requestId: body.requestId, optionId: body.optionId })
   }
 
-  mirrorStatus(localSessionId: string): NativeMirrorStatusView {
-    return this.mirror.status(localSessionId)
+  async mirrorConfigure(body: NativeMirrorConfigureBody): Promise<NativeMirrorStatusView> {
+    return await this.mirror.configure({
+      localSessionId: body.localSessionId,
+      ...(body.model === undefined ? {} : { model: body.model }),
+      ...(body.reasoningEffort === undefined ? {} : { reasoningEffort: body.reasoningEffort }),
+      ...(body.sessionMode === undefined ? {} : { sessionMode: body.sessionMode }),
+    })
+  }
+
+  async mirrorSwitch(body: NativeMirrorSwitchBody): Promise<NativeLaunchResponseBody> {
+    if (!this.mirror.isMirror(body.localSessionId)) {
+      throw new AgentsError('harness-session-not-found', 'the session "' + body.localSessionId + '" is not a native harness mirror session')
+    }
+    const target = body.target
+    if (target.kind === 'squad') {
+      const team = this.service.state.teams.find(candidate => candidate.id === target.teamId)
+      if (team === undefined) throw new AgentsError('team-not-found', 'no team has the id "' + target.teamId + '"')
+      if (team.leadHarness === undefined) return await this.launchSquad(team.id, { target: body.target })
+    } else if (target.kind === 'member') {
+      const team = this.service.state.teams.find(candidate => candidate.id === target.teamId)
+      if (team === undefined) throw new AgentsError('team-not-found', 'no team has the id "' + target.teamId + '"')
+      const member = team.members.find(candidate => candidate.id === target.memberId)
+      if (member === undefined) throw new AgentsError('member-not-found', 'no member has the id "' + target.memberId + '"')
+      if (member.harness === undefined) return await this.launchMember(team.id, member.id, { target: body.target })
+    }
+    const resolved = this.resolveHarnessTarget(target)
+    if (resolved === undefined) throw new AgentsError('harness-not-found', 'no harness profile resolved')
+    let { profile } = resolved
+    if (body.model !== undefined) profile = { ...profile, model: body.model }
+    if (body.reasoningEffort !== undefined) profile = { ...profile, reasoningEffort: body.reasoningEffort }
+    await this.mirror.rebind({
+      localSessionId: body.localSessionId,
+      profile,
+      title: resolved.title,
+      ...(resolved.prefix === undefined ? {} : { firstPromptPrefix: resolved.prefix }),
+    })
+    return { sessionId: body.localSessionId, mirror: true }
+  }
+
+  async mirrorStatus(localSessionId: string, refresh?: boolean): Promise<NativeMirrorStatusView> {
+    return await this.mirror.refreshStatus(localSessionId, refresh === true)
+  }
+
+  private resolveHarnessTarget(
+    target: NativeLaunchRequestBody['target'],
+    teamHint?: TeamDefinition,
+    memberHint?: MemberDefinition,
+    modelOverride?: string,
+  ): { profile: HarnessProfile; prefix?: string; title: string } | undefined {
+    if (target.kind === 'harness') {
+      const base = this.requireProfile(target.harnessId)
+      const profile = modelOverride === undefined ? base : { ...base, model: modelOverride }
+      return { profile, title: base.name }
+    }
+    const team = teamHint ?? this.service.state.teams.find(candidate => candidate.id === target.teamId)
+    if (team === undefined) throw new AgentsError('team-not-found', 'team not found')
+    if (target.kind === 'squad') {
+      if (team.leadHarness === undefined) return undefined
+      const base = this.requireProfile(team.leadHarness)
+      const profile = modelOverride === undefined ? base : { ...base, model: modelOverride }
+      return { profile, prefix: harnessLeadPrompt(team, undefined, this.service.harnessLookup()), title: team.name }
+    }
+    const member = memberHint ?? team.members.find(candidate => candidate.id === target.memberId)
+    if (member === undefined) throw new AgentsError('member-not-found', 'member not found')
+    if (member.harness === undefined) return undefined
+    const base = withHarnessOverrides(this.requireProfile(member.harness), member)
+    const profile = modelOverride === undefined ? base : { ...base, model: modelOverride }
+    return { profile, prefix: harnessMemberPrompt(member, undefined), title: team.name + ' / ' + member.name }
   }
 
   private async launchSquad(teamId: string, body: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
@@ -149,7 +231,7 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
       if (run.sessionId === undefined) throw new AgentsError('session-create-failed', 'the host returned no member session id')
       return { sessionId: run.sessionId, mirror: false }
     }
-    const profile = this.requireProfile(member.harness)
+    const profile = withHarnessOverrides(this.requireProfile(member.harness), member)
     const workspaceId = this.service.resolveWorkspacePin(team)
     const baseCwd = this.service.workspaceDirectory(workspaceId) ?? body.cwd ?? process.cwd()
     const prefix = harnessMemberPrompt(member, undefined)

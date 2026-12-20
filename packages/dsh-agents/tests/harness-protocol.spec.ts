@@ -128,12 +128,11 @@ describe('harness member gate', () => {
     expect('value' in gated && gated.value).toEqual({ name: 'Claude helper', harness: 'claude', brief: 'Review the diff' })
   })
 
-  it('operator refuses a harness member that also pins a preset, permission, model or effort', () => {
-    // Given harness members mixed with DSH pins, When gated, Then each mixed draft is refused.
+  it('operator allows harness model overrides and refuses DSH preset or permission on a harness member', () => {
+    // Given a harness member draft with model overrides and DSH-only pins, When gated, Then only CLI-level overrides pass.
+    expect(gateMemberDraft({ name: 'A', harness: 'claude', model: 'sonnet', reasoningEffort: 'high' })).toEqual({ value: { name: 'A', harness: 'claude', model: 'sonnet', reasoningEffort: 'high' } })
     expect('reason' in gateMemberDraft({ name: 'A', harness: 'claude', preset: 'xundong' })).toBe(true)
     expect('reason' in gateMemberDraft({ name: 'A', harness: 'claude', permission: 'read-only' })).toBe(true)
-    expect('reason' in gateMemberDraft({ name: 'A', harness: 'claude', model: 'deepseek/deepseek-chat' })).toBe(true)
-    expect('reason' in gateMemberDraft({ name: 'A', harness: 'claude', reasoningEffort: 'high' })).toBe(true)
     expect('reason' in gateMemberDraft({ name: 'A', harness: 'Bad_Id' })).toBe(true)
   })
 })

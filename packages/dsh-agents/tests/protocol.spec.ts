@@ -42,6 +42,8 @@ describe('frozen route contract', () => {
       '/dsh-agents/api/harness/delete',
       '/dsh-agents/api/harness/discover',
       '/dsh-agents/api/harness/probe',
+      '/dsh-agents/api/harness/options',
+      '/dsh-agents/api/harness/configure',
       '/dsh-agents/api/harness/run',
       '/dsh-agents/api/harness/live',
       '/dsh-agents/api/harness/message',
@@ -53,6 +55,8 @@ describe('frozen route contract', () => {
       '/dsh-agents/api/native-mirror/prompt',
       '/dsh-agents/api/native-mirror/cancel',
       '/dsh-agents/api/native-mirror/permission',
+      '/dsh-agents/api/native-mirror/configure',
+      '/dsh-agents/api/native-mirror/switch',
       '/dsh-agents/api/native-mirror/status',
     ])
   })

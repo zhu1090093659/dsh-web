@@ -16,7 +16,10 @@ import {
   HARNESS_TIMEOUT_MIN_MS,
   HARNESS_TRANSPORTS,
   PIN_MAX_LENGTH,
+  isAgyMagpieWrapperCommand,
+  isCodexCliProfileName,
   isHarnessId,
+  isValidHarnessSettings,
   type HarnessProfile,
   type HarnessTransport,
 } from '../protocol.ts'
@@ -110,6 +113,28 @@ function readHarnessRow(value: unknown): HarnessProfile | undefined {
     if (typeof row.timeoutMs !== 'number' || !Number.isInteger(row.timeoutMs) || row.timeoutMs < HARNESS_TIMEOUT_MIN_MS || row.timeoutMs > HARNESS_TIMEOUT_MAX_MS) return undefined
   }
   if (row.permissions !== undefined && (typeof row.permissions !== 'string' || !(HARNESS_PERMISSION_MODES as readonly string[]).includes(row.permissions))) return undefined
+  const extraTextFields = [
+    ['reasoningEffort', PIN_MAX_LENGTH],
+    ['cliProfile', PIN_MAX_LENGTH],
+    ['settingsPath', HARNESS_COMMAND_MAX_LENGTH],
+    ['appDataDir', HARNESS_COMMAND_MAX_LENGTH],
+    ['agent', PIN_MAX_LENGTH],
+    ['sessionMode', PIN_MAX_LENGTH],
+    ['authMethod', PIN_MAX_LENGTH],
+  ] as const
+  const extra: Partial<HarnessProfile> = {}
+  for (const [key, max] of extraTextFields) {
+    const raw = row[key]
+    if (raw === undefined) continue
+    if (typeof raw !== 'string' || raw.length > max || raw.includes('\u0000')) return undefined
+    if (key === 'cliProfile' && !isCodexCliProfileName(raw)) return undefined
+    ;(extra as Record<string, string>)[key] = raw
+  }
+  if (row.settings !== undefined) {
+    if (!isValidHarnessSettings(row.settings)) return undefined
+    extra.settings = row.settings
+  }
+  if (row.adapter === 'antigravity' && isAgyMagpieWrapperCommand(command) && ((extra.settingsPath !== undefined && extra.settingsPath !== '') || extra.settings !== undefined)) return undefined
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined
   return {
     id: row.id,
@@ -126,6 +151,7 @@ function readHarnessRow(value: unknown): HarnessProfile | undefined {
     ...(sshHost === undefined ? {} : { sshHost }),
     ...(row.timeoutMs === undefined ? {} : { timeoutMs: row.timeoutMs as number }),
     ...(row.permissions === undefined ? {} : { permissions: row.permissions as HarnessProfile['permissions'] }),
+    ...extra,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }

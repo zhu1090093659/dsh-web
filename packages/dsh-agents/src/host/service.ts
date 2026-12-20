@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { AgentsError, isAgentsError } from '../core/errors.ts'
-import { applyMemberDraft, applyTeamDraft, createMember, createTeam, findMember, findTeam, sortTeams, touchTeam } from '../core/definition.ts'
+import { applyMemberDraft, applyTeamDraft, createMember, createTeam, findMember, findTeam, sortTeams, touchTeam, withHarnessOverrides } from '../core/definition.ts'
 import { parseModelPin } from '../core/model-pin.ts'
 import { AgentsLedger, AGENTS_LEDGER_FILE, AGENTS_LEDGER_LOCK_FILE, RUN_HISTORY_LIMIT, type AgentsLedgerData } from './ledger.ts'
 import { agentsHomeDirectory } from './home.ts'
@@ -20,7 +20,9 @@ import type {
   HarnessLiveQuery,
   HarnessLiveSessionView,
   HarnessProfile,
+  HarnessOptionSet,
   HarnessProfileDraft,
+  HarnessRuntimePatch,
   HarnessRunResponseBody,
   MemberDefinition,
   MemberDraft,
@@ -380,6 +382,7 @@ export class AgentsHostService {
     if (prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
       throw new AgentsError('invalid-request', 'the harness prompt is ' + prompt.length + ' characters and the cap is ' + HARNESS_PROMPT_MAX_LENGTH)
     }
+    const effectiveProfile = withHarnessOverrides(profile, member)
     const cwd = this.workspaceDirectory(workspaceId) ?? request.cwd ?? process.cwd()
     const run: RunRecord = {
       id: this.idFactory(),
@@ -392,11 +395,11 @@ export class AgentsHostService {
     this.requireLedger().mutate((document) => {
       document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
     })
-    if (typeof harness.supportsProtocol === 'function' && harness.supportsProtocol(profile)
+    if (typeof harness.supportsProtocol === 'function' && harness.supportsProtocol(effectiveProfile)
       && harness.openSession !== undefined && harness.runSessionTurn !== undefined) {
       let sessionId: string
       try {
-        const handle = await harness.openSession(profile, {
+        const handle = await harness.openSession(effectiveProfile, {
           baseCwd: cwd,
           runId: run.id,
           ...(origin?.parentSessionId === undefined ? {} : { parentSessionId: origin.parentSessionId }),
@@ -426,7 +429,7 @@ export class AgentsHostService {
     }
     let handle: HarnessRunHandle
     try {
-      handle = await harness.startRun(profile, { prompt, cwd })
+      handle = await harness.startRun(effectiveProfile, { prompt, cwd })
     } catch (error) {
       const failure = describe(error)
       this.settleRun(run.id, 'failed', boundFailure(failure))
@@ -482,6 +485,16 @@ export class AgentsHostService {
   async discoverHarnesses(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]> {
     if (this.harness?.discover === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no harness discovery service')
     return await this.harness.discover(signal)
+  }
+
+  async harnessOptions(draft: HarnessProfileDraft, model?: string, refresh?: boolean, signal?: AbortSignal): Promise<HarnessOptionSet> {
+    if (this.harness?.options === undefined) throw new AgentsError('harness-adapter-unavailable', 'harness option discovery is unavailable')
+    return await this.harness.options(draft, model, refresh, signal)
+  }
+
+  async harnessConfigure(id: string, patch: HarnessRuntimePatch): Promise<HarnessLiveSessionView> {
+    if (this.harness?.configureSession === undefined) throw new AgentsError('harness-adapter-unavailable', 'live harness configuration is unavailable')
+    return await this.harness.configureSession(id, patch)
   }
 
   harnessLive(query: HarnessLiveQuery): HarnessLiveSessionView[] {

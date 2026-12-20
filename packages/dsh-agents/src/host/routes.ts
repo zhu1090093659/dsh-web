@@ -11,9 +11,11 @@ import {
   gateMemberRequestBody,
   gateTeamRequestBody,
   parseDescribeRequestBody,
+  parseHarnessConfigureBody,
   parseHarnessDeleteRequestBody,
   parseHarnessLiveQuery,
   parseHarnessMessageBody,
+  parseHarnessOptionsBody,
   parseHarnessPermissionBody,
   parseHarnessProbeRequestBody,
   parseHarnessRequestBody,
@@ -22,9 +24,11 @@ import {
   parseMemberDeleteRequestBody,
   parseNativeLaunchBody,
   parseNativeMirrorCancelBody,
+  parseNativeMirrorConfigureBody,
   parseNativeMirrorPermissionBody,
   parseNativeMirrorPromptBody,
   parseNativeMirrorStatusBody,
+  parseNativeMirrorSwitchBody,
   parseRunRequestBody,
   parseSquadDesignRequestBody,
   parseSquadRunRequestBody,
@@ -349,6 +353,36 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
     },
     {
       kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/options',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessOptionsBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness options request does not carry a valid harness configuration')
+          writeJson(res, 200, { options: await service.harnessOptions(body.harness, body.model, body.refresh, AbortSignal.timeout(35_000)) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/harness/configure',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseHarnessConfigureBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness configure request needs one session id and a model, reasoningEffort or sessionMode')
+          writeJson(res, 200, { session: await service.harnessConfigure(body.id, body) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/harness/run',
       handler: async (req, res): Promise<void> => {
         if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
@@ -519,6 +553,38 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
     },
     {
       kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/configure',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorConfigureBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror configure request needs a mirror session id and a model, reasoningEffort or sessionMode')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, { status: await native.mirrorConfigure(body) })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/switch',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorSwitchBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror switch request needs a mirror session id and a target')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, await native.mirrorSwitch(body))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/native-mirror/status',
       handler: async (req, res): Promise<void> => {
         if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
@@ -527,7 +593,7 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           const body = parseNativeMirrorStatusBody(await post(req, res))
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror status request needs one mirror session id')
           if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, native.mirrorStatus(body.localSessionId))
+          writeJson(res, 200, await native.mirrorStatus(body.localSessionId, body.refresh))
         } catch (error) {
           replyFailure(res, error)
         }

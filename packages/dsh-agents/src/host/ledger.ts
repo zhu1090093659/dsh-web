@@ -82,7 +82,7 @@ function readMemberRow(value: unknown, teamId: string): MemberDefinition | undef
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined
   if (row.harness !== undefined) {
     if (!isHarnessId(row.harness)) return undefined
-    if (row.preset !== undefined || row.permission !== undefined || row.model !== undefined || row.reasoningEffort !== undefined) return undefined
+    if (row.preset !== undefined || row.permission !== undefined) return undefined
   }
   return {
     id: row.id,

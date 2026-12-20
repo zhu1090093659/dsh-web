@@ -181,3 +181,28 @@ describe('Kimi Code interpretation', () => {
     expect(result).toEqual({ ok: false, text: '', error: 'the Kimi Code event stream ended without an assistant message' })
   })
 })
+
+describe('Kimi Code HarnessProfile options', () => {
+  it('operator keeps one-shot and ACP argv unchanged when protocol-level fields are set', () => {
+    // Given a profile with reasoningEffort, sessionMode, authMethod and fields unused by this adapter,
+    const given = profile({ reasoningEffort: 'high', sessionMode: 'plan', authMethod: 'oauth', cliProfile: 'work', settingsPath: '/tmp/s.json', settings: { a: 1 }, appDataDir: '/tmp/data', agent: 'helper' })
+    // When one-shot invocation and ACP launch plans are built,
+    const once = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    const acp = adapter.protocol?.launch(given)
+    // Then neither argv gains extra flags and one-shot stdin stays absent.
+    expect(once.argv).toEqual(['kimi', '--prompt=go', '--output-format', 'stream-json'])
+    expect(once.stdin).toBeUndefined()
+    expect(acp?.argv).toEqual(['kimi', 'acp'])
+  })
+
+  it('operator keeps model and args mapping unchanged alongside session config fields', () => {
+    // Given a profile with model, args, reasoningEffort, sessionMode and authMethod,
+    const given = profile({ model: 'kimi-k2', reasoningEffort: 'max', sessionMode: 'default', authMethod: 'api-key', args: ['--thinking'] })
+    // When one-shot invocation and ACP launch plans are built,
+    const once = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    const acp = adapter.protocol?.launch(given)
+    // Then one-shot still passes --model and args while ACP passes only acp and args.
+    expect(once.argv).toEqual(['kimi', '--prompt=go', '--output-format', 'stream-json', '--model', 'kimi-k2', '--thinking'])
+    expect(acp?.argv).toEqual(['kimi', 'acp', '--thinking'])
+  })
+})

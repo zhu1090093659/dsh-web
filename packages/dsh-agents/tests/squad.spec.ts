@@ -280,6 +280,6 @@ describe('M2 protocol additions stay backwards compatible', () => {
     expect(DSH_AGENTS_ROUTE_PATHS).toContain('/dsh-agents/api/squad/design')
     expect(DSH_AGENTS_ROUTE_PATHS).toContain('/dsh-agents/api/harness/run')
     expect(DSH_AGENTS_ROUTE_PATHS).toContain('/dsh-agents/api/harness/discover')
-    expect(DSH_AGENTS_ROUTE_PATHS).toHaveLength(25)
+    expect(DSH_AGENTS_ROUTE_PATHS).toHaveLength(29)
   })
 })

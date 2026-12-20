@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { AgentsStateView, NativeLaunchTarget } from '../protocol.ts'
+import type { AgentsStateView, HarnessRuntimePatch, NativeLaunchTarget, NativeMirrorStatusView } from '../protocol.ts'
+import { harnessEffortDisabled, harnessEffortsFor } from '../core/harness-presets.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { failureOf } from './host-api.ts'
 import type { MentionStateCache } from './agent-mention.ts'
@@ -13,10 +14,34 @@ export const AGENT_MODEL_PANE_KEY = 'dsh-agents-targets'
 
 const mirrorLabelCache = new Map<string, string>()
 
+const mirrorInvalidationListeners = new Set<(sessionId: string) => void>()
+
+export function subscribeMirrorInvalidation(listener: (sessionId: string) => void): () => void {
+  mirrorInvalidationListeners.add(listener)
+  return () => { mirrorInvalidationListeners.delete(listener) }
+}
+
+export function invalidateMirrorStatus(localSessionId: string): void {
+  for (const listener of [...mirrorInvalidationListeners]) listener(localSessionId)
+}
+
+export function mirrorLabelText(view: NativeMirrorStatusView): string {
+  const model = view.model?.trim() ?? ''
+  const items = view.options?.models ?? []
+  const matched = items.find(item => item.value === model)
+  const modelLabel = model === '' ? '' : (matched?.label ?? model)
+  const effort = view.reasoningEffort?.trim() ?? ''
+  const parts = [view.profileName === '' ? 'Harness' : view.profileName]
+  if (modelLabel !== '' && modelLabel.toLowerCase() !== parts[0].toLowerCase()) parts.push(modelLabel)
+  if (effort !== '' && !modelLabel.toLowerCase().includes(effort.toLowerCase())) parts.push(effort)
+  return parts.join(' · ')
+}
+
 export function MirrorModelLabel(props: { readonly model?: { name?: string }; readonly sessionId?: string; readonly bridge: MirrorBridge; readonly transport: AgentsTransport; readonly targets?: AgentTargetStore }): ReactNode {
   const { sessionId, bridge, transport, targets } = props
   const [, setTick] = useState(0)
   useEffect(() => targets?.subscribe(() => setTick(tick => tick + 1)), [targets])
+  useEffect(() => bridge.subscribe(() => setTick(tick => tick + 1)), [bridge])
   const pending = sessionId === undefined ? undefined : targets?.get(sessionId)
   const isMirror = sessionId !== undefined && bridge.isMirrorSessionId(sessionId)
   const [label, setLabel] = useState<string | undefined>(() => sessionId === undefined ? undefined : mirrorLabelCache.get(sessionId))
@@ -28,17 +53,22 @@ export function MirrorModelLabel(props: { readonly model?: { name?: string }; re
   }, [pending, sessionId, targets, props.model?.name])
   useEffect(() => {
     if (!isMirror || sessionId === undefined) return
-    const cached = mirrorLabelCache.get(sessionId)
-    if (cached !== undefined) { setLabel(cached); return }
     let active = true
-    void transport.nativeMirrorStatus({ localSessionId: sessionId }).then(view => {
-      mirrorLabelCache.set(sessionId, view.profileName)
-      if (active) setLabel(view.profileName)
-    }).catch(() => undefined)
-    return () => { active = false }
+    const load = async (): Promise<void> => {
+      try {
+        const view = await transport.nativeMirrorStatus({ localSessionId: sessionId })
+        const nextLabel = mirrorLabelText(view)
+        mirrorLabelCache.set(sessionId, nextLabel)
+        if (active) setLabel(nextLabel)
+      } catch { /* Keep last known label until the next refresh. */ }
+    }
+    void load()
+    const listener = (changed: string): void => { if (changed === sessionId) void load() }
+    mirrorInvalidationListeners.add(listener)
+    return () => { active = false; mirrorInvalidationListeners.delete(listener) }
   }, [isMirror, sessionId, transport])
-  if (pending !== undefined) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label">{pending.label}</span>
-  if (isMirror) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label">{label ?? 'Harness'}</span>
+  if (pending !== undefined && !isMirror) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label">{pending.label}</span>
+  if (isMirror) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label" title={label}>{label ?? 'Harness'}</span>
   return <span>{props.model?.name ?? ''}</span>
 }
 
@@ -178,6 +208,53 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
   const [query, setQuery] = useState('')
   const [pendingKey, setPendingKey] = useState<string | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const [bridgeTick, setBridgeTick] = useState(0)
+  const [mirrorStatus, setMirrorStatus] = useState<NativeMirrorStatusView | undefined>(undefined)
+  const [configBusy, setConfigBusy] = useState(false)
+  const [configLoading, setConfigLoading] = useState(false)
+  const [configError, setConfigError] = useState<string | undefined>(undefined)
+  useEffect(() => props.bridge.subscribe(() => setBridgeTick(tick => tick + 1)), [props.bridge])
+  const isMirror = useMemo(
+    () => props.sessionId !== undefined && props.bridge.isMirrorSessionId(props.sessionId),
+    [props.sessionId, props.bridge, bridgeTick],
+  )
+
+  const loadMirrorStatus = async (refresh: boolean): Promise<void> => {
+    const sessionId = props.sessionId
+    if (sessionId === undefined) return
+    setConfigLoading(true)
+    try {
+      const view = await transport.nativeMirrorStatus({ localSessionId: sessionId, ...(refresh ? { refresh: true } : {}) })
+      setMirrorStatus(view)
+      invalidateMirrorStatus(sessionId)
+    } catch (error) {
+      setConfigError(failureOf(error).message)
+    } finally {
+      setConfigLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    setConfigError(undefined)
+    if (isMirror && props.sessionId !== undefined) void loadMirrorStatus(true)
+    else setMirrorStatus(undefined)
+  }, [isMirror, props.sessionId])
+
+  const applyRuntimePatch = async (patch: HarnessRuntimePatch): Promise<void> => {
+    const sessionId = props.sessionId
+    if (sessionId === undefined || configBusy || props.locked === true) return
+    setConfigBusy(true)
+    setConfigError(undefined)
+    try {
+      const result = await transport.nativeMirrorConfigure({ localSessionId: sessionId, ...patch })
+      setMirrorStatus(result.status)
+      invalidateMirrorStatus(sessionId)
+    } catch (error) {
+      setConfigError(failureOf(error).message)
+    } finally {
+      setConfigBusy(false)
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -200,6 +277,38 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
 
   const launchItem = async (item: AgentMenuItem): Promise<void> => {
     if (props.locked === true || pendingKey !== undefined) return
+    if (isMirror && props.sessionId !== undefined) {
+      const currentId = props.sessionId
+      setPendingKey(item.key)
+      setActionError(undefined)
+      try {
+        const result = await transport.nativeMirrorSwitch({ localSessionId: currentId, target: item.target })
+        props.targets?.clear(currentId)
+        if (result.mirror) {
+          invalidateMirrorStatus(result.sessionId)
+          props.dismiss?.()
+          return
+        }
+        await props.bridge.refresh([result.sessionId])
+        const opener = props.faces.getSnapshot().openSession
+        if (opener === undefined) throw new Error(t('modelMenu.openUnavailable'))
+        await props.ensureSessionListed?.(result.sessionId)
+        try {
+          opener(result.sessionId)
+        } catch {
+          await props.ensureSessionListed?.(result.sessionId)
+          opener(result.sessionId)
+        }
+        props.dismiss?.()
+      } catch (error) {
+        const message = error instanceof Error && error.message !== '' ? error.message : failureOf(error).message
+        setActionError(message)
+        props.reportFailure?.(message)
+      } finally {
+        setPendingKey(undefined)
+      }
+      return
+    }
     if (props.sessionId !== undefined && props.targets !== undefined) {
       props.targets.set(props.sessionId, { target: item.target, label: item.label })
       props.dismiss?.()
@@ -252,6 +361,76 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
           }}
         />
       </div>
+      {isMirror && props.sessionId !== undefined ? (
+        <section className={css.runtimeBox} data-dsh-plugin="agents" data-dsh-part="mirror-runtime-settings" aria-label={t('modelMenu.runtimeTitle')}>
+          <div className={css.runtimeHeader}>
+            <span className={css.groupLabel}>{t('modelMenu.runtimeTitle')}</span>
+            <button type="button" className={css.runtimeRefresh} disabled={configBusy || configLoading || props.locked === true} onClick={() => { void loadMirrorStatus(true) }}>
+              {t('harness.form.refreshModels')}
+            </button>
+          </div>
+          {(() => {
+            const currentModel = mirrorStatus?.model ?? ''
+            const modelItems = mirrorStatus?.options?.models ?? []
+            const modelListed = currentModel !== '' && modelItems.some(item => item.value === currentModel)
+            const effortLevels = harnessEffortsFor(mirrorStatus?.options, currentModel)
+            const noEffort = harnessEffortDisabled(mirrorStatus?.options, currentModel)
+            const currentEffort = mirrorStatus?.reasoningEffort ?? ''
+            const effortListed = effortLevels.includes(currentEffort)
+            const modes = mirrorStatus?.options?.modes ?? []
+            const currentMode = mirrorStatus?.sessionMode ?? ''
+            const modeListed = modes.some(item => item.value === currentMode)
+            return (
+              <>
+                <label className={css.runtimeRow}>
+                  <span className={css.runtimeLabel}>{t('harness.card.model')}</span>
+                  <select
+                    className={css.runtimeSelect}
+                    data-dsh-part="mirror-runtime-model"
+                    value={currentModel}
+                    disabled={configBusy || configLoading || props.locked === true}
+                    onChange={event => { if (event.target.value !== '') void applyRuntimePatch({ model: event.target.value }) }}
+                  >
+                    {modelItems.map(item => <option key={item.value} value={item.value}>{item.label === item.value ? item.value : item.label + ' · ' + item.value}</option>)}
+                    {currentModel !== '' && !modelListed ? <option value={currentModel}>{currentModel}</option> : null}
+                  </select>
+                </label>
+                <label className={css.runtimeRow}>
+                  <span className={css.runtimeLabel}>{t('harness.card.reasoningEffort')}</span>
+                  <select
+                    className={css.runtimeSelect}
+                    data-dsh-part="mirror-runtime-effort"
+                    value={currentEffort}
+                    disabled={configBusy || configLoading || noEffort || props.locked === true}
+                    onChange={event => { if (event.target.value !== '') void applyRuntimePatch({ reasoningEffort: event.target.value }) }}
+                  >
+                    {effortLevels.length === 0 ? <option value="">{noEffort ? t('form.effortNoLevels') : t('form.effortInherit')}</option> : null}
+                    {effortLevels.map(level => <option key={level} value={level}>{level}</option>)}
+                    {currentEffort !== '' && !effortListed ? <option value={currentEffort}>{currentEffort}</option> : null}
+                  </select>
+                </label>
+                {modes.length === 0 ? null : (
+                  <label className={css.runtimeRow}>
+                    <span className={css.runtimeLabel}>{t('harness.card.sessionMode')}</span>
+                    <select
+                      className={css.runtimeSelect}
+                      data-dsh-part="mirror-runtime-mode"
+                      value={currentMode}
+                      disabled={configBusy || configLoading || props.locked === true}
+                      onChange={event => { if (event.target.value !== '') void applyRuntimePatch({ sessionMode: event.target.value }) }}
+                    >
+                        {modes.map(item => <option key={item.value} value={item.value}>{item.label === item.value ? item.value : item.label + ' · ' + item.value}</option>)}
+                      {currentMode !== '' && !modeListed ? <option value={currentMode}>{currentMode}</option> : null}
+                    </select>
+                  </label>
+                )}
+              </>
+            )
+          })()}
+          {configLoading || configBusy ? <div className={css.status} role="status">{configLoading ? t('agents.loading') : t('modelMenu.configuring')}</div> : null}
+          {configError !== undefined ? <div className={css.error} role="alert">{configError}</div> : null}
+        </section>
+      ) : null}
       {loading && state === undefined ? <div className={css.status} role="status">{t('modelMenu.loading')}</div> : null}
       {loadError !== undefined && state === undefined ? (
         <div className={css.error} role="alert">
@@ -306,9 +485,12 @@ export interface AgentModelMenuDeps {
   readonly targets?: AgentTargetStore
 }
 
-export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuDeps): () => void {
-  const slots = (ctx as unknown as { slots?: ModelMenuSlotsFace }).slots
-  if (typeof slots?.inject !== 'function' || typeof slots.register !== 'function') return () => {}
+export interface AgentMenuSessionHelpers {
+  getCwd: (sessionId: string | undefined) => string | undefined
+  ensureSessionListed: (sessionId: string) => Promise<void>
+}
+
+export function createAgentMenuSessionHelpers(ctx: ClientContext): AgentMenuSessionHelpers {
   const get = (ctx as unknown as { get?: (name: string) => unknown }).get
   const getCwd = (sessionId: string | undefined): string | undefined => {
     const sessions = typeof get === 'function' ? get.call(ctx, 'sessions') : undefined
@@ -323,6 +505,13 @@ export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuD
     if (listed() || typeof sessions?.refresh !== 'function') return
     try { await sessions.refresh() } catch { /* opener retries once after a failed list refresh */ }
   }
+  return { getCwd, ensureSessionListed }
+}
+
+export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuDeps): () => void {
+  const slots = (ctx as unknown as { slots?: ModelMenuSlotsFace }).slots
+  if (typeof slots?.inject !== 'function' || typeof slots.register !== 'function') return () => {}
+  const { getCwd, ensureSessionListed } = createAgentMenuSessionHelpers(ctx)
   const disposers: Array<() => void> = []
   disposers.push(slots.inject('conversation.input.model.options', () => slots.register({
     name: 'conversation.input.model.options',

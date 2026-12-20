@@ -127,7 +127,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 
 ### Harness 配置
 
-- 一份配置包含 `id`（不超过 48 个小写字符、匹配 `/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/` 的小写 slug）、`name`、`adapter`、可选的 `description`、`enabled`、可选的 `command`、`model`、`args`（字符串数组）、`env`（字符串映射）、`cwd`、`transport`（`local` 或 `ssh`）、可选的 `sshHost`、取值在 1000 到 86400000 之间可选的 `timeoutMs`、可选的 `permissions`（`auto` 或 `manual`，默认 `auto`），以及由宿主铸造的 `createdAt` 与 `updatedAt`。
+- 一份配置包含 `id`（不超过 48 个小写字符、匹配 `/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/` 的小写 slug）、`name`、`adapter`、可选的 `description`、`enabled`、可选的 `command`、`model`、可选的 Profile 与模型层字段（`reasoningEffort`、`cliProfile`、`settingsPath`、内联 `settings` JSON 对象、`appDataDir`、`agent`、`sessionMode`、`authMethod`）、`args`（字符串数组）、`env`（字符串映射）、`cwd`、`transport`（`local` 或 `ssh`）、可选的 `sshHost`、取值在 1000 到 86400000 之间可选的 `timeoutMs`、可选的 `permissions`（`auto` 或 `manual`，默认 `auto`），以及由宿主铸造的 `createdAt` 与 `updatedAt`。
 - 草稿带 `id` 时该 id 保持固定：id 未被占用时以它创建配置，已被占用时更新该现有配置；创建时不带 `id` 则从名称派生。面向模型的工具名是 `subagent_` 加把 id 中的 `-` 换成 `_` 的结果（例如 `subagent_claude_code`）；派生名属于保留的内置工具名——`subagent`、`subagent_fork`、`list_subagent_models`、`send_message`、`wait_agent` 或 `interrupt_agent`——的 id 会被拒绝。
 - `ssh` 配置必须指定一个 `dsh-ssh` 主机别名。`dsh-ssh` 在场时别名在保存时校验，未知别名返回 `harness-ssh-host-unknown`；没有 `dsh-ssh` 时配置仍可保存，运行时返回 `harness-ssh-unavailable`。
 - `dsh-agents` 行发布适配器子插件注册所用的 `agentsHarness` cordis 服务。已启用且适配器已安装的配置注册一个名为 `agents-harness:<id>` 的 DSH 子代理提供方与一个模型可调用工具；停用的配置或适配器包未挂载的配置两者都不注册。
@@ -155,7 +155,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 
 - 每个会话拥有一个 CLI 进程。驱动经 stdio 说适配器的流式协议：Kimi Code 与 Antigravity 使用 NDJSON 上的 ACP JSON-RPC 2.0，Claude Code 使用 stream-json 模式，Codex 使用 app-server JSON-RPC 协议。
 - 一轮会把助手文本块、思考块、工具调用与更新，以及状态或错误条目流式写入有界记录：最多 300 条，每条最多 32000 字符。一轮结算后会话回到 `idle` 并接受追加消息；取消中止当前轮次而不关闭会话；关闭结束进程。
-- 模型钉住：Claude 收到 `--model`；Codex 在 `thread/start` 传入配置模型；ACP 在 `session/new` 之后通过 `session/set_config_option` 施加。agent 未声明或拒绝的 ACP 模型钉住会让会话启动失败。
+- 模型、思考档位与会话模式钉住以及空闲时实时配置：Claude 启动传 `--model`、`--effort` 与 `--agent`，运行中经 `set_model` 与 `apply_flag_settings`（`effortLevel`）实时切换。Codex 在 `thread/start` 传 `model` 与 `config.model_reasoning_effort`，每轮 `turn/start` 携带 `model`/`effort`，并按需懒加载 `model/list`。ACP 按 `model` -> `thought_level` -> `mode` 顺序应用 `configOptions`，切模型后用刷新后的选项校验思考档位，未列出的值在本地拒绝。ACP `session/new` 返回 `-32000` / `Authentication required` 时自动按候选尝试非交互 `authenticate`（`profile.authMethod`、缓存可用方法、`gemini-api-key`、其余非终端方法），30 秒预算耗尽才报出可操作错误。`POST /dsh-agents/api/harness/options` 不发任何模型 prompt 即可探测模型、思考档位、模式、Agent、`authMethods`、Codex `cliProfiles`（来自 `<CODEX_HOME>/*.config.toml`）、`settingsFiles`、Antigravity `appDataDirs`、包装器命令与本机 Magpie `/v1/models`（单独放在 `magpieModels`，不混入原生 `models`）。实时 `POST /dsh-agents/api/harness/configure` 在空闲会话上切换 `model`、`reasoningEffort` 或 ACP `sessionMode`。Codex 持久会话通过读取 `<CODEX_HOME>/<cliProfile>.config.toml` 合并为 `thread/start.config` 点分键覆盖来应用 `cliProfile`（文件缺失或名称不安全时明确报错，绝不发送官方协议不存在的 `profile` 参数）。只要有配置补丁在排队或执行，发消息请求就会按忙碌拒绝；镜像运行下拉只列出后端声明的真实可选值，不提供无效的空值默认项。
 
 ### 实时路由与错误码
 
@@ -174,7 +174,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 
 ### 小队成员绑定
 
-- `MemberDefinition` 与 `MemberDraft` 接受可选的 `harness` 配置 id。它与 `preset`、`permission`、`model`、`reasoningEffort` 互斥；同时带 Harness 与其中任一项的草稿以 `invalid-request` 拒绝。
+- `MemberDefinition` 与 `MemberDraft` 接受可选的 `harness` 配置 id。它与 `preset`、`permission` 互斥（混带时以 `invalid-request` 拒绝），但允许携带 `model` 与 `reasoningEffort` 作为该成员对 Harness 配置默认值的覆盖（`withHarnessOverrides`），对持久会话与提供方运行同时生效且不修改保存的配置。
 - `TeamDefinition` 与 `TeamDraft` 接受可选的 `leadHarness` 配置 id，与 `leadPreset` 互斥；同带两者的草稿以 `invalid-request` 拒绝。`POST /dsh-agents/api/run` 接受可选的 `parentSessionId`，让 Harness 成员会话挂在该 DSH 会话下并出现在其活动面板中。
 - `squads_run_member` 与成员卡的运行按钮直接启动 Harness 成员：CLI 运行而不创建 DSH 会话，提示词是成员简报与 `firstMessage` 以空行分隔拼接（两者有其一即可，都没有则返回 `invalid-request`），工作目录在小队钉住工作区时为该工作区路径，否则为宿主进程当前目录。
 - 运行记录携带 `harness` 而没有 `sessionId`；写入时状态为 `running`，在首轮结算时（或一次性兜底路径在 CLI 退出时）结算为 `settled` 或 `failed` 并带上有界失败文本。持久会话会保持打开以接受后续轮次，后续轮次不记录为新的账本运行。缺失的配置、停用的配置或空提示词在任何记录写入之前被拒绝；缺失的适配器或其它启动失败会把已写入的记录标为 failed，并抛出 `harness-start-failed` 或拒绝它的 Harness 域错误码。
@@ -197,8 +197,8 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 
 ### Harness 面板
 
-- 侧边栏「智能体」页面有 小队 / Harness 页签切换。Harness 页签列出配置的适配器标签、配置 id、派生工具名、命令、模型、传输方式、权限审批与启用徽标，并提供 编辑、二次确认的 删除、探活、自动检测并配置 与 添加 Harness 动作；表单覆盖适配器、名称、编辑时只读的 id 字段（带派生工具名预览）、描述、命令、模型、每行一个参数的 args、每行一个 `KEY=VALUE` 的 env、cwd、本机或 `ssh` 传输（带 `sshHosts` 选择器或文本回落）、毫秒超时、权限审批（`auto` 或 `manual`）与启用。自动检测并配置通过只读的 `harness/discover` 路由查找每个已注册适配器的本机 CLI：先查 PATH，再查用户级工具目录（包括 Windows 的 `~/.gemini/bin`、`~/.local/bin`、npm 与 pnpm 全局目录）。检测到且尚无本机配置的 CLI 会保存为启用的本机配置，记录解析出的真实命令路径，默认使用本机与自动批准，已有本机配置不会被覆盖。检测结果以状态分格显示可用版本或本地化的缺失提示，已启用配置以带状态徽标、对齐元信息和操作栏的卡片展示。面板不设固定阅读宽度，状态分格会随可用宽度铺开，配置卡片保持一行一张并横向占满可用宽度。小队列表与成员卡采用相同的整行卡片语言：单列全宽、图标字母、成员数量或运行状态徽标、成员预览、对齐的元信息和右对齐的操作栏。桌面图形客户端不是命令行适配器，只有可执行的 CLI 才会被识别。
-- 成员表单有「运行 Harness（可选）」下拉，默认「DSH 会话」；选中后会隐藏并清空 DSH 预设、权限、模型与思考档位字段。小队表单与整队运行面板提供「Lead 运行方式」选择（DSH 预设或 Harness 配置），选择 Harness 时从已配置档案中选择（可标出停用或未列入当前列表的配置）。运行记录用 Harness 徽标标出 Harness 运行（含 Harness Lead 的整队运行），在 `sessionId` 缺失时隐藏打开会话动作，并在 Harness 会话存活期间按 `runId` 匹配显示实时记录。
+- 侧边栏「智能体」页面有 小队 / Harness 页签切换。Harness 页签列出配置的适配器标签、配置 id、派生工具名、命令、模型、可选的思考档位、Profile 配置层摘要（`cliProfile`、`appDataDir`、`agent`、`settingsPath`）、传输方式、权限审批与启用徽标，并提供 编辑、复制（以新 id 预填创建表单）、二次确认的 删除、探活、自动检测并配置 与 添加 Harness 动作。表单按基本信息、Profile 与模型、运行环境分组：Profile 快速模板（`native` 本机默认、Claude 通过内联 `settings.env` 指向本地 Magpie 网关的隔离路由、Antigravity 检测到 `agy-magpie` 时的包装器模板且不残留冲突 `--settings`）；由 `POST /harness/options` 提供的模型与思考档位下拉（原生与 Magpie 模型分组、按模型过滤档位、支持自定义值与手动刷新）；按适配器提供的 Codex `cliProfile`、Antigravity `appDataDir`、Claude/Antigravity `settingsPath` 与内联 `settings` JSON（校验为 UTF-8 字节不超过 32 KiB 的纯 JSON 对象并递归拒绝 `__proto__`/超深嵌套，优先于 `settingsPath`；Antigravity 命令为 `agy-magpie` 包装器时禁用并拒绝自定义 Settings，因为包装器自带 `--settings` 且要求 `acp` 为首个参数）和 `agent` 选择器，以及 ACP `sessionMode` 与 `authMethod`（默认自动）。自动检测并配置通过只读的 `harness/discover` 路由查找每个已注册适配器的本机 CLI：先查 PATH，再查用户级工具目录（包括 Windows 的 `~/.gemini/bin`、`~/.local/bin`、npm 与 pnpm 全局目录）。检测到且尚无本机配置的 CLI 会保存为启用的本机配置，记录解析出的真实命令路径，默认使用本机与自动批准，已有本机配置不会被覆盖。检测结果以状态分格显示可用版本或本地化的缺失提示，已启用配置以带状态徽标、对齐元信息和操作栏的卡片展示。面板不设固定阅读宽度，状态分格会随可用宽度铺开，配置卡片保持一行一张并横向占满可用宽度。小队列表与成员卡采用相同的整行卡片语言：单列全宽、图标字母、成员数量或运行状态徽标、成员预览、对齐的元信息和右对齐的操作栏。桌面图形客户端不是命令行适配器，只有可执行的 CLI 才会被识别。
+- 成员表单有「运行 Harness（可选）」下拉，默认「DSH 会话」；选中后隐藏 DSH 预设与权限字段，并显示绑定到该配置选项目录的 Harness 模型与思考档位覆盖选择器。小队表单与整队运行面板提供「Lead 运行方式」选择（DSH 预设或 Harness 配置），选择 Harness 时从已配置档案中选择（可标出停用或未列入当前列表的配置）。运行记录用 Harness 徽标标出 Harness 运行（含 Harness Lead 的整队运行），在 `sessionId` 缺失时隐藏打开会话动作，并在 Harness 会话存活期间按 `runId` 匹配显示实时记录。
 
 ## 输入框 @ 唤醒
 
@@ -310,10 +310,10 @@ pnpm --filter ./packages/dsh-agents typecheck
 
 ## 模型选择器直接运行小队与 Harness
 
-模型选择框根菜单（Hero 首页和会话内底部输入框共用）提供「小队与 Harness」入口，进入后可搜索并选择整队、任意小队成员或已启用的 Harness。
+模型选择框根菜单（Hero 首页和会话内底部输入框共用）提供「小队与 Harness」入口，进入后可搜索并选择整队、任意小队成员或已启用的 Harness。未选过目录模型的会话会被宿主模型菜单直接带进模型列表页，因此镜像会话改为在模型按钮上直接显示当前 Harness 运行标签，点击该标签即打开 Harness 切换面板。
 
 - 从模型菜单选 DSH 小队或成员时，只把目标写入当前会话的 AgentTargetStore 并留在当前输入框（模型按钮通过 conversation.input.model.label 显示目标名；改选普通模型自动清除绑定）。首次发送提示词时，才在当前同一个 sessionId 上应用预设、权限、模型与思考档位以及成员简报或小队 Team 账本，然后交给原生 remote.session.prompt 执行，标题按首条消息自动生成。
 - Harness 与绑定 Harness 的成员或 Lead 点选时同样只在本地绑定并留在首页输入框；首次发送时才把原生镜像直接建立在当前这个存活 Session 上（localId = sessionId，不跳页），运行 CLI 回合并以 agent/assistant-stream 帧与原生追加事件渲染。镜像 id 的发送与取消仍经 /native-mirror/* 路由，用户气泡只显示输入原文，简报前缀只发 Harness；思考与 Markdown 流式进入原生助手气泡，工具卡片与停止按钮均为原生，取消、权限审批卡、CLI 重开与跨标签页镜像 id 刷新机制不变。
-- 选中待发送目标或处于镜像会话时，底部模型按钮标签显示目标名或 Harness 名（不显示宿主目录默认模型名，也不带思考档位尾缀）；点击它仍打开模型选择器根菜单，可随时重选「小队与 Harness」或普通模型。外部 Harness 实际模型仍由 Harness 配置决定。
-- 镜像会话输入仅支持文本；携带图片或文件附件会拒绝并在输入框提示；取消正在运行的镜像回合会同时清除仍在队列中未发送的乐观回显气泡。Harness 错误条目会让回合以原生错误 `turn/end` 原因结束，由官方聊天的 `turn-error` 视图直接显示错误，而不会渲染成模型助手正文。带 `firstMessage` 的启动若在投递首条消息时失败，新建的镜像会从侧边栏与镜像登记表中回滚清除。后台超长排队消息被单次丢弃时也会写入原生错误回合并退休滞留的乐观气泡；Harness 会话连续重开失败达到三次后暂停后台队列投递，直到下一次显式发送再恢复，而不是每次轮询都反复拉起进程；轮询到的镜像运行状态也会校正客户端 `running` 与停止按钮。
+- 镜像会话的模型按钮显示 profileName · modelLabel · effort，实时配置或切换成功后经 invalidateMirrorStatus 同步刷新。点击该标签会弹出承载 AgentModelMenuPane 的面板：上半部可实时切换当前 Harness 会话的模型、思考档位与会话模式（仅空闲时下发，后端错误原因直接透传），下半部列出 Harness/小队/成员目标，在同一 sessionId 上原地切换 Profile。非镜像的待发送目标仍在按钮上显示目标名并打开根菜单。
+- 镜像会话输入仅支持文本；携带图片或文件附件会拒绝并在输入框提示；取消正在运行的镜像回合会同时清除仍在队列中未发送的乐观回显气泡。Harness 错误条目会让回合以原生错误 `turn/end` 原因结束，由官方聊天的 `turn-error` 视图直接显示错误，而不会渲染成模型助手正文。带 `firstMessage` 的启动若在投递首条消息时失败，新建的镜像会从侧边栏与镜像登记表中回滚清除。后台超长排队消息被单次丢弃时也会写入原生错误回合并退休滞留的乐观气泡；Harness 会话连续重开失败达到三次后暂停后台队列投递，直到下一次显式发送再恢复，而不是每次轮询都反复拉起进程；轮询到的镜像运行状态也会校正客户端 `running` 与停止按钮。若宿主重启后底层 CLI 会话已不在存活，打开切换面板或应用实时配置时会先自动重开一个去重后的底层会话，再读取选项或下发配置。
 - `@` 唤醒 Harness 或 Harness 成员同样直接打开上述原生会话，不再挂载 `shell.overlay` 唤醒浮层。

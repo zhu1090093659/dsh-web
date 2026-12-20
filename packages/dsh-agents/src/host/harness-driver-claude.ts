@@ -1,7 +1,9 @@
 import type {
+  HarnessOptionItem,
   HarnessPermissionOption,
   HarnessPermissionView,
   HarnessProtocolKind,
+  HarnessRuntimePatch,
   HarnessToolView,
 } from '../protocol.ts'
 import {
@@ -10,12 +12,14 @@ import {
   isRecord,
   type HarnessDriver,
   type HarnessDriverContext,
+  type HarnessRuntimeSnapshot,
   type HarnessStdioExit,
   type HarnessTurnOutcome,
 } from './harness-driver.ts'
 
 const INIT_REQUEST_ID = 'dsh-agents-init'
 const INIT_TIMEOUT_MS = 20_000
+const MODEL_SWITCH_TIMEOUT_MS = 35_000
 const TEXT_MAX = 2_000
 const STDERR_BUFFER_MAX = 8_192
 const STDERR_TAIL_MAX = 1_024
@@ -108,11 +112,17 @@ export class ClaudeStreamJsonHarnessDriver implements HarnessDriver {
   private stderr = ''
   private controlSeq = 0
   private toolSeq = 0
+  private modelsRaw: unknown
+  private agentsRaw: unknown
+  private currentModel: string | undefined
+  private currentEffort: string | undefined
   private closing: Promise<void> | undefined
   private closed = false
 
   constructor(ctx: HarnessDriverContext) {
     this.ctx = ctx
+    this.currentModel = nonEmptyString(ctx.profile.model)
+    this.currentEffort = nonEmptyString(ctx.profile.reasoningEffort)
     this.offStderr = ctx.stdio.onStderr((chunk) => { this.appendStderr(chunk) })
     this.offExit = ctx.stdio.onExit((info) => { this.handleExit(info) })
     this.reader = new NdjsonLineReader(
@@ -127,7 +137,64 @@ export class ClaudeStreamJsonHarnessDriver implements HarnessDriver {
   async start(): Promise<void> {
     const exit = this.currentExitInfo()
     if (exit !== undefined) throw new Error(this.exitError(exit))
-    await this.sendControlRequest(INIT_REQUEST_ID, { subtype: 'initialize' }, INIT_TIMEOUT_MS)
+    const initResponse = await this.sendControlRequest(INIT_REQUEST_ID, { subtype: 'initialize' }, INIT_TIMEOUT_MS)
+    const payload = isRecord(initResponse.response) ? initResponse.response : initResponse
+    this.modelsRaw = payload.models
+    this.agentsRaw = payload.agents
+  }
+
+  async configure(patch: HarnessRuntimePatch): Promise<HarnessRuntimeSnapshot> {
+    if (this.closed) throw new Error('the protocol connection was closed')
+    if (this.activeTurn !== undefined) throw new Error('a turn is already running')
+    if (patch.sessionMode?.trim()) throw new Error('the Claude stream-json session applies model and effort and does not use sessionMode')
+    const model = patch.model?.trim()
+    if (model !== undefined && model !== '') {
+      const response = await this.sendControlRequest('dsh-agents-model-' + String(++this.controlSeq), { subtype: 'set_model', model }, MODEL_SWITCH_TIMEOUT_MS)
+      const inner = isRecord(response.response) ? response.response : response
+      this.currentModel = nonEmptyString(inner.model) ?? model
+    }
+    const effort = patch.reasoningEffort?.trim()
+    if (effort !== undefined && effort !== '') {
+      await this.sendControlRequest('dsh-agents-effort-' + String(++this.controlSeq), { subtype: 'apply_flag_settings', settings: { effortLevel: effort } }, INIT_TIMEOUT_MS)
+      this.currentEffort = effort
+    }
+    return this.runtimeState()
+  }
+
+  runtimeState(): HarnessRuntimeSnapshot {
+    const models: HarnessOptionItem[] = []
+    const efforts: string[] = []
+    for (const entry of Array.isArray(this.modelsRaw) ? this.modelsRaw : []) {
+      if (!isRecord(entry) || typeof entry.value !== 'string' || entry.value === '' || models.length >= 200) continue
+      const entryEfforts = Array.isArray(entry.supportedEffortLevels)
+        ? entry.supportedEffortLevels.filter((level): level is string => typeof level === 'string' && level !== '') : undefined
+      models.push({
+        value: entry.value,
+        label: nonEmptyString(entry.displayName) ?? entry.value,
+        ...(nonEmptyString(entry.description) === undefined ? {} : { description: nonEmptyString(entry.description) }),
+        ...(entryEfforts === undefined ? {} : { efforts: entryEfforts }),
+      })
+      for (const level of entryEfforts ?? []) if (!efforts.includes(level) && efforts.length < 200) efforts.push(level)
+    }
+    const agents: HarnessOptionItem[] = []
+    for (const entry of Array.isArray(this.agentsRaw) ? this.agentsRaw : []) {
+      if (!isRecord(entry) || typeof entry.name !== 'string' || entry.name === '' || agents.length >= 200) continue
+      agents.push({ value: entry.name, label: entry.name, ...(nonEmptyString(entry.description) === undefined ? {} : { description: nonEmptyString(entry.description) }) })
+    }
+    return {
+      ...(this.currentModel === undefined ? {} : { model: this.currentModel }),
+      ...(this.currentEffort === undefined ? {} : { reasoningEffort: this.currentEffort }),
+      options: {
+        models,
+        efforts: efforts.length === 0 ? ['low', 'medium', 'high', 'xhigh', 'max'] : efforts,
+        modes: [],
+        agents,
+        authMethods: [],
+        cliProfiles: [],
+        ...(this.currentModel === undefined ? {} : { currentModel: this.currentModel }),
+        ...(this.currentEffort === undefined ? {} : { currentEffort: this.currentEffort }),
+      },
+    }
   }
 
   async prompt(text: string, signal?: AbortSignal): Promise<HarnessTurnOutcome> {

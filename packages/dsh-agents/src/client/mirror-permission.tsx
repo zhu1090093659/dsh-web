@@ -1,3 +1,5 @@
+import { MirrorTriggerLabelBridge, type MirrorTriggerMenuProps } from './mirror-trigger-label.tsx'
+import { createAgentMenuSessionHelpers, type AgentModelMenuDeps } from './model-menu.tsx'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { HarnessPermissionOption, HarnessPermissionView, NativeMirrorStatusView } from '../protocol.ts'
@@ -215,6 +217,8 @@ export interface MirrorPermissionWatchProps {
   readonly sessionId?: string
   readonly controller: MirrorPermissionController
   readonly bridge: MirrorBridge
+  readonly transport?: AgentsTransport
+  readonly menu?: MirrorTriggerMenuProps
 }
 
 export function MirrorPermissionWatch(props: MirrorPermissionWatchProps): ReactNode {
@@ -227,7 +231,7 @@ export function MirrorPermissionWatch(props: MirrorPermissionWatchProps): ReactN
     return controller.watch(sessionId)
   }, [controller, sessionId, isMirror])
   void bridgeTick
-  return null
+  return <MirrorTriggerLabelBridge sessionId={sessionId} bridge={props.bridge} transport={props.transport} menu={props.menu} />
 }
 
 function rejectOption(options: readonly HarnessPermissionOption[]): HarnessPermissionOption | undefined {
@@ -323,7 +327,7 @@ interface PermissionSlotsFace {
   register(options: Record<string, unknown>, component: unknown): () => void
 }
 
-export function registerMirrorPermissions(ctx: ClientContext, transport: AgentsTransport, bridge: MirrorBridge): () => void {
+export function registerMirrorPermissions(ctx: ClientContext, transport: AgentsTransport, bridge: MirrorBridge, menuDeps?: AgentModelMenuDeps): () => void {
   let publishFn: PublishFn | undefined
   const getPublisher = (): PublishFn | undefined => {
     if (publishFn !== undefined) return publishFn
@@ -356,7 +360,10 @@ export function registerMirrorPermissions(ctx: ClientContext, transport: AgentsT
       name: 'conversation.session.header.actions',
       id: 'dsh-agents-mirror-permission',
       order: 1_000,
-      inject: () => ({ controller, bridge }),
+      inject: () => {
+        const menu = menuDeps === undefined ? undefined : (() => { const helpers = createAgentMenuSessionHelpers(ctx); return { faces: menuDeps.faces, cache: menuDeps.cache, ...(menuDeps.targets === undefined ? {} : { targets: menuDeps.targets }), getCwd: helpers.getCwd, ensureSessionListed: helpers.ensureSessionListed } })()
+        return { controller, bridge, transport, ...(menu === undefined ? {} : { menu }) }
+      },
     }, MirrorPermissionWatch as never)))
   }
   return () => { for (const dispose of disposers.splice(0).reverse()) dispose() }

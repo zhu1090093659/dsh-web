@@ -65,6 +65,11 @@ function transportLabelOf(profile: HarnessProfile): string {
   return host === '' ? 'SSH' : t('harness.card.transportSsh', { host })
 }
 
+function profileLayerOf(profile: HarnessProfile): string | undefined {
+  const parts = [profile.cliProfile, profile.appDataDir, profile.agent, profile.settingsPath].filter((part): part is string => part !== undefined && part !== '')
+  return parts.length === 0 ? undefined : parts.join(' · ')
+}
+
 function permissionsLabelOf(profile: HarnessProfile): string {
   return profile.permissions === 'manual' ? t('harness.card.permissionsManual') : t('harness.card.permissionsAuto')
 }
@@ -74,10 +79,11 @@ interface HarnessCardProps {
   adapters: readonly HarnessAdapterInfo[]
   transport: AgentsTransport
   onEdit: () => void
+  onDuplicate: () => void
   onChanged: () => Promise<void>
 }
 
-function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: HarnessCardProps): ReactNode {
+function HarnessCard({ profile, adapters, transport, onEdit, onDuplicate, onChanged }: HarnessCardProps): ReactNode {
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -140,6 +146,7 @@ function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: Harnes
         </div>
         <div className={css.harnessActions}>
           <button type="button" className={css.primary} disabled={busy} onClick={onEdit}>{t('harness.card.edit')}</button>
+          <button type="button" className={css.secondary} disabled={busy} onClick={onDuplicate}>{t('harness.card.duplicate')}</button>
           <button type="button" className={css.secondary} disabled={busy} onClick={runProbe}>
             {probing ? t('harness.card.probing') : t('harness.card.probe')}
           </button>
@@ -172,6 +179,18 @@ function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: Harnes
             <MetaValue value={profile.model} />
           </div>
         )}
+        {profile.reasoningEffort === undefined ? null : (
+          <div className={css.profileMetaItem}>
+            <dt className={css.profileMetaLabel}>{t('harness.card.reasoningEffort')}</dt>
+            <MetaValue value={profile.reasoningEffort} />
+          </div>
+        )}
+        {profileLayerOf(profile) === undefined ? null : (
+          <div className={css.profileMetaItem}>
+            <dt className={css.profileMetaLabel}>{t('harness.card.profile')}</dt>
+            <MetaValue value={profileLayerOf(profile) as string} />
+          </div>
+        )}
         <div className={css.profileMetaItem}>
           <dt className={css.profileMetaLabel}>{t('harness.card.transport')}</dt>
           <MetaValue value={transportLabelOf(profile)} />
@@ -189,7 +208,7 @@ function HarnessCard({ profile, adapters, transport, onEdit, onChanged }: Harnes
 }
 
 export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): ReactNode {
-  const [editing, setEditing] = useState<{ profile: HarnessProfile | undefined } | undefined>(undefined)
+  const [editing, setEditing] = useState<{ profile?: HarnessProfile; template?: HarnessProfile } | undefined>(undefined)
   const [discovering, setDiscovering] = useState(false)
   const [discovery, setDiscovery] = useState<readonly DiscoveryRow[] | undefined>(undefined)
   const [discoveryError, setDiscoveryError] = useState('')
@@ -235,6 +254,7 @@ export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): 
     return (
       <HarnessForm
         harness={editing.profile}
+        template={editing.template}
         adapters={adapters}
         existingIds={harnesses.map(profile => profile.id)}
         sshHosts={state.sshHosts}
@@ -294,6 +314,7 @@ export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): 
                 adapters={adapters}
                 transport={transport}
                 onEdit={() => { setEditing({ profile }) }}
+                onDuplicate={() => { setEditing({ template: profile }) }}
                 onChanged={refresh}
               />
             </li>

@@ -199,7 +199,7 @@ export function retireMirrorSubmissions(sessions: unknown, sessionId: string, re
   return count
 }
 
-export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: MirrorBridge, transport: AgentsTransport, getSessions?: () => unknown, targets?: AgentTargetStore): () => void {
+export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: MirrorBridge, transport: AgentsTransport, getSessions?: () => unknown, targets?: AgentTargetStore, getOpenSession?: () => ((sessionId: string) => void) | undefined): () => void {
   const inject = (ctx as unknown as {
     inject?: (deps: readonly string[], callback: (inner: ClientContext) => (() => void) | void) => { dispose?: () => unknown }
   }).inject
@@ -255,6 +255,10 @@ export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: Mirr
           bridge.add(sessionId)
           return { ok: true as const, value: { accepted: true } }
         }
+        if (result.sessionId !== sessionId) {
+          getOpenSession?.()?.(result.sessionId)
+          return { ok: true as const, value: { accepted: true } }
+        }
         return undefined
       },
       (error: unknown) => failureResult(error),
@@ -276,7 +280,7 @@ export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: Mirr
         const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
         if (sessionId === '') return undefined
         const pending = targets?.get(sessionId)
-        if (pending !== undefined && !bridge.isMirrorSessionId(sessionId)) return forwardBoundTarget(sessionId, request, pending)
+        if (pending !== undefined) return forwardBoundTarget(sessionId, request, pending)
         if (bridge.isMirrorSessionId(sessionId)) return forwardPrompt(sessionId, request)
         if (bridge.isKnownNonMirror(sessionId)) return undefined
         return afterRefresh(sessionId, () => forwardPrompt(sessionId, request))

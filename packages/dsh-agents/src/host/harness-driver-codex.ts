@@ -1,7 +1,9 @@
 import type {
+  HarnessOptionItem,
   HarnessPermissionOption,
   HarnessPermissionView,
   HarnessProtocolKind,
+  HarnessRuntimePatch,
   HarnessToolStatus,
   HarnessToolView,
 } from '../protocol.ts'
@@ -12,9 +14,11 @@ import {
   isRecord,
   type HarnessDriver,
   type HarnessDriverContext,
+  type HarnessRuntimeSnapshot,
   type HarnessStdioExit,
   type HarnessTurnOutcome,
 } from './harness-driver.ts'
+import { loadCodexProfileOverrides } from './codex-profile.ts'
 
 const START_TIMEOUT_MS = 30_000
 const TEXT_MAX = 2_000
@@ -161,11 +165,17 @@ export class CodexAppServerHarnessDriver implements HarnessDriver {
   private stderr = ''
   private lastError: string | undefined
   private itemSeq = 0
+  private modelOverride: string | undefined
+  private effortOverride: string | undefined
+  private modelOptions: HarnessOptionItem[] = []
+  private effortOptions: string[] = []
   private closing: Promise<void> | undefined
   private closed = false
 
   constructor(ctx: HarnessDriverContext) {
     this.ctx = ctx
+    this.modelOverride = nonEmptyString(ctx.profile.model)
+    this.effortOverride = nonEmptyString(ctx.profile.reasoningEffort)
     ctx.stdio.onStderr((chunk) => { this.appendStderr(chunk) })
     this.peer = new JsonRpcPeer(ctx.stdio, {
       onNotification: (method, params) => { this.handleNotification(method, params) },
@@ -186,10 +196,20 @@ export class CodexAppServerHarnessDriver implements HarnessDriver {
     }, { timeoutMs: START_TIMEOUT_MS })
     this.peer.notify('initialized')
     const manual = this.ctx.profile.permissions === 'manual'
-    const model = this.ctx.profile.model
+    const profileConfig = loadCodexProfileOverrides(this.ctx.profile, this.ctx.cwd)
+    delete profileConfig.profile
+    const modelFromFile = nonEmptyString(profileConfig.model)
+    delete profileConfig.model
+    const model = nonEmptyString(this.ctx.profile.model?.trim()) ?? modelFromFile
+    const effort = nonEmptyString(this.ctx.profile.reasoningEffort?.trim()) ?? nonEmptyString(profileConfig.model_reasoning_effort)
+    this.modelOverride = model
+    this.effortOverride = effort
+    const threadConfig: Record<string, unknown> = { ...profileConfig }
+    if (effort !== undefined) threadConfig.model_reasoning_effort = effort
     const result = await this.peer.request('thread/start', {
       cwd: this.ctx.cwd,
-      ...(model !== undefined && model !== '' ? { model } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(Object.keys(threadConfig).length > 0 ? { config: threadConfig } : {}),
       approvalPolicy: manual ? 'on-request' : 'never',
       sandbox: manual ? 'workspace-write' : 'danger-full-access',
     }, { timeoutMs: START_TIMEOUT_MS })
@@ -222,7 +242,10 @@ export class CodexAppServerHarnessDriver implements HarnessDriver {
         signal.addEventListener('abort', onAbort, { once: true })
         turn.cleanup = () => { signal.removeEventListener('abort', onAbort) }
       }
-      const request = this.peer.request('turn/start', { threadId, input: [{ type: 'text', text }] })
+      const turnParams: Record<string, unknown> = { threadId, input: [{ type: 'text', text }] }
+      if (this.modelOverride !== undefined) turnParams.model = this.modelOverride
+      if (this.effortOverride !== undefined) turnParams.effort = this.effortOverride
+      const request = this.peer.request('turn/start', turnParams)
       request.then((result) => {
         if (turn.settled) return
         const turnId = extractTurnId(result)
@@ -232,6 +255,65 @@ export class CodexAppServerHarnessDriver implements HarnessDriver {
         this.settleTurn(turn, { ok: false, text: this.turnText(turn), error: errorMessage(error), sessionId: threadId })
       })
     })
+  }
+
+  async configure(patch: HarnessRuntimePatch): Promise<HarnessRuntimeSnapshot> {
+    if (this.closed) throw new Error('the protocol connection was closed')
+    if (this.activeTurn !== undefined) throw new Error('a turn is already running')
+    if (patch.sessionMode?.trim()) throw new Error('the Codex app-server session applies model and effort per turn and does not use sessionMode')
+    const model = patch.model?.trim()
+    const effort = patch.reasoningEffort?.trim()
+    if (model) this.modelOverride = model
+    if (effort) this.effortOverride = effort
+    return await this.loadOptions()
+  }
+
+  runtimeState(): HarnessRuntimeSnapshot {
+    return {
+      ...(this.modelOverride === undefined ? {} : { model: this.modelOverride }),
+      ...(this.effortOverride === undefined ? {} : { reasoningEffort: this.effortOverride }),
+      options: {
+        models: this.modelOptions.map(item => ({ ...item, ...(item.efforts === undefined ? {} : { efforts: [...item.efforts] }) })),
+        efforts: [...this.effortOptions],
+        modes: [],
+        agents: [],
+        authMethods: [],
+        cliProfiles: [],
+        ...(this.modelOverride === undefined ? {} : { currentModel: this.modelOverride }),
+        ...(this.effortOverride === undefined ? {} : { currentEffort: this.effortOverride }),
+      },
+    }
+  }
+
+  async loadOptions(): Promise<HarnessRuntimeSnapshot> {
+    if (this.closed) return this.runtimeState()
+    try {
+      const result = await this.peer.request('model/list', { limit: 100, includeHidden: false }, { timeoutMs: START_TIMEOUT_MS })
+      if (isRecord(result) && Array.isArray(result.data)) {
+        const models: HarnessOptionItem[] = []
+        const efforts: string[] = []
+        for (const entry of result.data) {
+          if (!isRecord(entry) || entry.hidden === true || models.length >= 200) continue
+          const value = nonEmptyString(entry.model) ?? nonEmptyString(entry.id)
+          if (value === undefined) continue
+          const entryEfforts: string[] = []
+          for (const level of Array.isArray(entry.supportedReasoningEfforts) ? entry.supportedReasoningEfforts : []) {
+            const id = isRecord(level) ? nonEmptyString(level.reasoningEffort) : undefined
+            if (id !== undefined && !entryEfforts.includes(id)) entryEfforts.push(id)
+            if (id !== undefined && !efforts.includes(id) && efforts.length < 200) efforts.push(id)
+          }
+          models.push({
+            value,
+            label: nonEmptyString(entry.displayName) ?? value,
+            ...(nonEmptyString(entry.description) === undefined ? {} : { description: nonEmptyString(entry.description) }),
+            ...(Array.isArray(entry.supportedReasoningEfforts) ? { efforts: entryEfforts } : {}),
+          })
+        }
+        this.modelOptions = models
+        this.effortOptions = efforts
+      }
+    } catch { /* Older servers without model/list still apply per-turn overrides. */ }
+    return this.runtimeState()
   }
 
   async cancel(): Promise<void> {

@@ -93,11 +93,11 @@ export function apply(ctx: ClientContext): void {
   } catch {
   }
   try {
-    ctx.effect(() => registerMirrorPermissions(ctx, transport, mirrorBridge), 'dsh-agents: native mirror permissions')
+    ctx.effect(() => registerMirrorPermissions(ctx, transport, mirrorBridge, { transport, faces, cache: mentionCache, bridge: mirrorBridge, targets: targetStore }), 'dsh-agents: native mirror permissions')
   } catch {
   }
   try {
-    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport, () => optionalService(ctx, 'sessions'), targetStore)
+    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport, () => optionalService(ctx, 'sessions'), targetStore, () => faces.getSnapshot().openSession)
     ctx.effect(() => disposePromptBridge, 'dsh-agents: native mirror prompt bridge')
   } catch {
   }

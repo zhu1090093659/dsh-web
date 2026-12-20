@@ -13,8 +13,10 @@ import type {
   HarnessProbeResponseBody,
   HarnessLiveQuery,
   HarnessLiveSessionView,
+  HarnessOptionSet,
   HarnessRunResponseBody,
   NativeLaunchRequestBody,
+  NativeLaunchTarget,
   NativeLaunchResponseBody,
   NativeMirrorStatusView,
   MemberDraft,
@@ -218,7 +220,11 @@ export interface AgentsTransport {
   nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }>
   nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true; droppedRequestIds?: string[] }>
   nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }>
-  nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView>
+  nativeMirrorStatus(request: { localSessionId: string; refresh?: boolean }): Promise<NativeMirrorStatusView>
+  nativeMirrorConfigure(request: { localSessionId: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ status: NativeMirrorStatusView }>
+  nativeMirrorSwitch(request: { localSessionId: string; target: NativeLaunchTarget; model?: string; reasoningEffort?: string }): Promise<NativeLaunchResponseBody>
+  harnessOptions(request: { harness: HarnessProfileDraft; model?: string; refresh?: boolean }, signal?: AbortSignal): Promise<HarnessOptionSet>
+  harnessConfigure(request: { id: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ session: HarnessLiveSessionView }>
 }
 
 export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTransport {
@@ -316,8 +322,21 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     async nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
       return await readJson<{ ok: true }>(await send('native-mirror/permission', postInit(request)))
     },
-    async nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView> {
-      return await readJson<NativeMirrorStatusView>(await send('native-mirror/status', postInit(request)))
+    async nativeMirrorConfigure(request: { localSessionId: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ status: NativeMirrorStatusView }> {
+      return await readJson<{ status: NativeMirrorStatusView }>(await send('native-mirror/configure', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
+    },
+    async nativeMirrorSwitch(request: { localSessionId: string; target: NativeLaunchTarget; model?: string; reasoningEffort?: string }): Promise<NativeLaunchResponseBody> {
+      return await readJson<NativeLaunchResponseBody>(await send('native-mirror/switch', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
+    },
+    async harnessOptions(request: { harness: HarnessProfileDraft; model?: string; refresh?: boolean }, signal?: AbortSignal): Promise<HarnessOptionSet> {
+      const body = await readJson<{ options: HarnessOptionSet }>(await send('harness/options', postInit(request), signal, HARNESS_SESSION_TIMEOUT_MS))
+      return body.options
+    },
+    async harnessConfigure(request: { id: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ session: HarnessLiveSessionView }> {
+      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/configure', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
+    },
+    async nativeMirrorStatus(request: { localSessionId: string; refresh?: boolean }): Promise<NativeMirrorStatusView> {
+      return await readJson<NativeMirrorStatusView>(await send('native-mirror/status', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
     },
   }
 }

@@ -46,6 +46,22 @@ function modelOf(profile: HarnessProfile): string | undefined {
   return model === undefined || model === '' ? undefined : model
 }
 
+function reasoningEffortOf(profile: HarnessProfile): string | undefined {
+  const effort = profile.reasoningEffort?.trim()
+  return effort === undefined || effort === '' ? undefined : effort
+}
+
+function agentOf(profile: HarnessProfile): string | undefined {
+  const agent = profile.agent?.trim()
+  return agent === undefined || agent === '' ? undefined : agent
+}
+
+function settingsArgs(profile: HarnessProfile): string[] {
+  if (isRecord(profile.settings)) return ['--settings', JSON.stringify(profile.settings)]
+  const settingsPath = profile.settingsPath?.trim()
+  return settingsPath === undefined || settingsPath === '' ? [] : ['--settings', settingsPath]
+}
+
 function parseEnvelope(stdout: string): Record<string, unknown> | undefined {
   const trimmed = stdout.trim()
   if (trimmed === '') return undefined
@@ -75,6 +91,11 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
   const argv = [commandOf(profile), '-p', '--output-format', 'json', '--dangerously-skip-permissions']
   const model = modelOf(profile)
   if (model !== undefined) argv.push('--model', model)
+  const effort = reasoningEffortOf(profile)
+  if (effort !== undefined) argv.push('--effort', effort)
+  const agent = agentOf(profile)
+  if (agent !== undefined) argv.push('--agent', agent)
+  argv.push(...settingsArgs(profile))
   argv.push(...(profile.args ?? []))
   return { argv, stdin: input.prompt }
 }
@@ -87,6 +108,11 @@ export const protocol: HarnessProtocolDescriptor = {
     else argv.push('--dangerously-skip-permissions')
     const model = modelOf(profile)
     if (model !== undefined) argv.push('--model', model)
+    const effort = reasoningEffortOf(profile)
+    if (effort !== undefined) argv.push('--effort', effort)
+    const agent = agentOf(profile)
+    if (agent !== undefined) argv.push('--agent', agent)
+    argv.push(...settingsArgs(profile))
     argv.push(...(profile.args ?? []))
     return { argv }
   },

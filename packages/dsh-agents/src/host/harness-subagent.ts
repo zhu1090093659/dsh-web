@@ -5,6 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SubagentActivationSpec, SubagentProvider, SubagentResult, SubagentRun } from '@deepseek-ai/dsh-subagent'
 import { HARNESS_PROMPT_MAX_LENGTH, derivedHarnessToolName, type HarnessLiveSessionView, type HarnessProfile } from '../protocol.ts'
+import { withHarnessOverrides } from '../core/definition.ts'
 import type { HarnessAdapterRegistry } from './harness-adapter.ts'
 import type { HarnessTurnOutcome } from './harness-driver.ts'
 import {
@@ -87,7 +88,7 @@ export class HarnessSubagentRuntime {
   private disposers: Array<() => void> = []
   private attached: HarnessSubagentsFace | undefined
   private activeSubagents: HarnessSubagentsFace | undefined
-  private readonly toolContext = new AsyncLocalStorage<{ parentSessionId: string; callId?: string }>()
+  private readonly toolContext = new AsyncLocalStorage<{ parentSessionId: string; callId?: string; model?: string; reasoningEffort?: string }>()
 
   constructor(options: HarnessSubagentRuntimeOptions) {
     this.options = options
@@ -169,9 +170,10 @@ export class HarnessSubagentRuntime {
       async start(request): Promise<SubagentRun> {
         request.signal.throwIfAborted()
         const prompt = promptTextOf(request.prompt)
-        if (supportsProtocol?.(profile) === true && openSession !== undefined && runTurn !== undefined) {
-          const context = toolContext.getStore()
-          const handle = await openSession(profile, {
+        const context = toolContext.getStore()
+        const effective = withHarnessOverrides(profile, context)
+        if (supportsProtocol?.(effective) === true && openSession !== undefined && runTurn !== undefined) {
+          const handle = await openSession(effective, {
             baseCwd: request.cwd,
             ...(context?.parentSessionId === undefined ? {} : { parentSessionId: context.parentSessionId }),
             ...(context?.callId === undefined ? {} : { callId: context.callId }),
@@ -201,7 +203,7 @@ export class HarnessSubagentRuntime {
             },
           }
         }
-        const handle = await startRun(profile, { prompt, cwd: request.cwd, signal: request.signal })
+        const handle = await startRun(effective, { prompt, cwd: request.cwd, signal: request.signal })
         const id = randomUUID() as unknown as SubagentRun['id']
         const result = handle.result.then(toSubagentResult)
         let disposing: Promise<void> | undefined
@@ -226,7 +228,7 @@ export class HarnessSubagentRuntime {
   async startForTool(
     profile: HarnessProfile,
     request: { readonly description: string; readonly name?: string; readonly prompt: string },
-    exec: { readonly parent: Agent; readonly signal: AbortSignal; readonly callId?: string },
+    exec: { readonly parent: Agent; readonly signal: AbortSignal; readonly callId?: string; readonly model?: string; readonly reasoningEffort?: string },
   ): Promise<{ name: string }> {
     const subagents = this.activeSubagents
     if (subagents === undefined) throw new ToolContextUnavailableError('the harness subagent runtime is no longer available')
@@ -235,7 +237,12 @@ export class HarnessSubagentRuntime {
     }
     const callId = exec.callId
     const activation = await this.toolContext.run(
-      { parentSessionId: exec.parent.id, ...(callId === undefined ? {} : { callId }) },
+      {
+        parentSessionId: exec.parent.id,
+        ...(callId === undefined ? {} : { callId }),
+        ...(exec.model === undefined ? {} : { model: exec.model }),
+        ...(exec.reasoningEffort === undefined ? {} : { reasoningEffort: exec.reasoningEffort }),
+      },
       () => subagents.startActivation({
         provider: harnessProviderName(profile.id),
         label: request.description,

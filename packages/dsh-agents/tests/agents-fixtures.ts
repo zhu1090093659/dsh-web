@@ -8,10 +8,12 @@ import type {
   HarnessDiscoveryResult,
   HarnessLiveQuery,
   HarnessLiveSessionView,
+  HarnessOptionSet,
   HarnessProfile,
   HarnessProfileDraft,
   HarnessRunResponseBody,
   NativeLaunchRequestBody,
+  NativeLaunchTarget,
   NativeLaunchResponseBody,
   NativeMirrorStatusView,
   MemberDefinition,
@@ -178,7 +180,11 @@ export interface FakeTransportConfig {
   nativeMirrorPrompt?: (request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }) => Promise<{ accepted: true }>
   nativeMirrorCancel?: (request: { localSessionId: string }) => Promise<{ accepted: true }>
   nativeMirrorPermission?: (request: { localSessionId: string; requestId: string; optionId: string }) => Promise<{ ok: true }>
-  nativeMirrorStatus?: (request: { localSessionId: string }) => Promise<NativeMirrorStatusView>
+  nativeMirrorStatus?: (request: { localSessionId: string; refresh?: boolean }) => Promise<NativeMirrorStatusView>
+  nativeMirrorConfigure?: (request: { localSessionId: string; model?: string; reasoningEffort?: string; sessionMode?: string }) => Promise<{ status: NativeMirrorStatusView }>
+  nativeMirrorSwitch?: (request: { localSessionId: string; target: NativeLaunchTarget; model?: string; reasoningEffort?: string }) => Promise<NativeLaunchResponseBody>
+  harnessOptions?: (request: { harness: HarnessProfileDraft; model?: string; refresh?: boolean }, signal?: AbortSignal) => Promise<HarnessOptionSet>
+  harnessConfigure?: (request: { id: string; model?: string; reasoningEffort?: string; sessionMode?: string }) => Promise<{ session: HarnessLiveSessionView }>
 }
 
 export interface FakeTransport extends AgentsTransport {
@@ -356,9 +362,22 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
       nativeMirrorPermissions.push(request)
       return config.nativeMirrorPermission === undefined ? { ok: true } : config.nativeMirrorPermission(request)
     },
-    async nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView> {
+    async nativeMirrorStatus(request: { localSessionId: string; refresh?: boolean }): Promise<NativeMirrorStatusView> {
       if (config.nativeMirrorStatus !== undefined) return await config.nativeMirrorStatus(request)
       return { localSessionId: request.localSessionId, title: '', profileName: '', status: 'idle', running: false }
+    },
+    async nativeMirrorConfigure(request: { localSessionId: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ status: NativeMirrorStatusView }> {
+      return config.nativeMirrorConfigure === undefined ? { status: { localSessionId: request.localSessionId, title: '', profileName: '', status: 'idle', running: false } } : config.nativeMirrorConfigure(request)
+    },
+    async nativeMirrorSwitch(request: { localSessionId: string; target: NativeLaunchTarget; model?: string; reasoningEffort?: string }): Promise<NativeLaunchResponseBody> {
+      return config.nativeMirrorSwitch === undefined ? { sessionId: request.localSessionId, mirror: true } : config.nativeMirrorSwitch(request)
+    },
+    async harnessOptions(request: { harness: HarnessProfileDraft; model?: string; refresh?: boolean }, signal?: AbortSignal): Promise<HarnessOptionSet> {
+      return config.harnessOptions === undefined ? { models: [], efforts: [], modes: [], agents: [], authMethods: [], cliProfiles: [] } : config.harnessOptions(request, signal)
+    },
+    async harnessConfigure(request: { id: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ session: HarnessLiveSessionView }> {
+      if (config.harnessConfigure !== undefined) return await config.harnessConfigure(request)
+      throw new Error('harnessConfigure is not configured in this fake')
     },
   }
 }

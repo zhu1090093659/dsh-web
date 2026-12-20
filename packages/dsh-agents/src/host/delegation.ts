@@ -24,7 +24,7 @@ export interface HarnessDelegateStarter {
   startForTool(
     profile: HarnessProfile,
     request: { readonly description: string; readonly name?: string; readonly prompt: string },
-    exec: { readonly parent: Agent; readonly signal: AbortSignal; readonly callId?: string },
+    exec: { readonly parent: Agent; readonly signal: AbortSignal; readonly callId?: string; model?: string; reasoningEffort?: string },
   ): Promise<DelegateStartResult>
 }
 
@@ -207,6 +207,8 @@ export class AgentsDelegationRuntime {
         parent: context.parent,
         signal: context.signal,
         ...(context.callId === undefined ? {} : { callId: context.callId }),
+        ...(member?.model === undefined ? {} : { model: member.model }),
+        ...(member?.reasoningEffort === undefined ? {} : { reasoningEffort: member.reasoningEffort }),
       })
     } catch (error) {
       if (isAgentsError(error)) throw error

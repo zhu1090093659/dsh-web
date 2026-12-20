@@ -2,7 +2,11 @@
   "version": 1,
   "metrics": ["lines","statements","functions","branches"],
   "packages": {
-    "dsh-agents": { "lines": 70.62, "statements": 67.11, "functions": 70.32, "branches": 59.99 },
+    "dsh-agents": { "lines": 85.02, "statements": 78.32, "functions": 80.78, "branches": 69.95 },
+    "dsh-agents-antigravity": { "lines": 95.91, "statements": 93.22, "functions": 95.45, "branches": 92.68 },
+    "dsh-agents-claude-code": { "lines": 95.83, "statements": 94.01, "functions": 95.45, "branches": 91.57 },
+    "dsh-agents-codex": { "lines": 94.73, "statements": 92.1, "functions": 95, "branches": 85.29 },
+    "dsh-agents-kimi-code": { "lines": 94.02, "statements": 90.24, "functions": 94.11, "branches": 86.56 },
     "dsh-browser-view": { "lines": 79.92, "statements": 75.41, "functions": 72.54, "branches": 69.85 },
     "dsh-i18n": { "lines": 100, "statements": 100, "functions": 100, "branches": 100 },
     "dsh-liangshen": { "lines": 85.14, "statements": 82.39, "functions": 84.39, "branches": 73.92 },

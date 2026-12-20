@@ -1,8 +1,10 @@
 import type {
   HarnessPermissionKind,
+  HarnessOptionItem,
   HarnessPermissionOption,
   HarnessPermissionView,
   HarnessProtocolKind,
+  HarnessRuntimePatch,
   HarnessToolView,
 } from '../protocol.ts'
 import {
@@ -12,9 +14,11 @@ import {
   isRecord,
   type HarnessDriver,
   type HarnessDriverContext,
+  type HarnessRuntimeSnapshot,
   type HarnessStdioExit,
   type HarnessTurnOutcome,
 } from './harness-driver.ts'
+import { applyAcpConfigPatch, buildAcpOptionSet, openAcpSession, readCurrentAcpValues } from './harness-acp-config.ts'
 
 const START_TIMEOUT_MS = 30_000
 const TEXT_MAX = 2_000
@@ -107,29 +111,6 @@ interface PendingPermission {
   settle(optionId: string | undefined): void
 }
 
-interface ConfigValue {
-  value: string
-  name: string
-}
-
-function collectConfigValues(options: unknown): ConfigValue[] {
-  if (!Array.isArray(options)) return []
-  const out: ConfigValue[] = []
-  for (const entry of options) {
-    if (!isRecord(entry)) continue
-    const value = nonEmptyString(entry.value)
-    if (value !== undefined) {
-      out.push({ value, name: nonEmptyString(entry.name) ?? value })
-      continue
-    }
-    if (Array.isArray(entry.options)) out.push(...collectConfigValues(entry.options))
-  }
-  return out
-}
-
-function sameModel(left: string, right: string): boolean {
-  return left.trim().toLowerCase() === right.trim().toLowerCase()
-}
 
 function buildToolView(toolCallId: string, update: Record<string, unknown>, base: HarnessToolView | undefined): HarnessToolView {
   const title = nonEmptyString(update.title) ?? base?.title ?? toolCallId
@@ -160,6 +141,12 @@ export class AcpHarnessDriver implements HarnessDriver {
   private readonly pendingPermissions = new Map<string, PendingPermission>()
   private sessionIdValue: string | undefined
   private sessionCloseSupported = false
+  private configOptions: unknown[] = []
+  private sessionResult: Record<string, unknown> | undefined
+  private authMethods: HarnessOptionItem[] = []
+  private currentModel: string | undefined
+  private currentEffort: string | undefined
+  private currentMode: string | undefined
   private activeTurn: AcpTurn | undefined
   private exitInfo: HarnessStdioExit | undefined
   private stderr = ''
@@ -168,6 +155,9 @@ export class AcpHarnessDriver implements HarnessDriver {
 
   constructor(ctx: HarnessDriverContext) {
     this.ctx = ctx
+    this.currentModel = nonEmptyString(ctx.profile.model)
+    this.currentEffort = nonEmptyString(ctx.profile.reasoningEffort)
+    this.currentMode = nonEmptyString(ctx.profile.sessionMode)
     ctx.stdio.onStderr((chunk) => { this.appendStderr(chunk) })
     this.peer = new JsonRpcPeer(ctx.stdio, {
       onNotification: (method, params) => { this.handleNotification(method, params) },
@@ -197,37 +187,56 @@ export class AcpHarnessDriver implements HarnessDriver {
     const capabilities = isRecord(init.agentCapabilities) ? init.agentCapabilities : undefined
     const sessionCapabilities = capabilities !== undefined && isRecord(capabilities.sessionCapabilities) ? capabilities.sessionCapabilities : undefined
     this.sessionCloseSupported = isRecord(sessionCapabilities?.close)
-    const created = await this.peer.request('session/new', { cwd: this.ctx.cwd, mcpServers: [] }, { timeoutMs: START_TIMEOUT_MS })
-    if (!isRecord(created) || typeof created.sessionId !== 'string' || created.sessionId === '') {
-      throw new Error('the ACP agent did not return a session id')
-    }
-    const sessionId = created.sessionId
+    const opened = await openAcpSession(this.peer, this.ctx.cwd, this.ctx.profile, init)
+    const sessionId = opened.sessionId
     this.sessionIdValue = sessionId
     this.ctx.events.onSessionId(sessionId)
-    await this.applyModelPin(created.configOptions, sessionId)
+    this.sessionResult = opened.result
+    this.configOptions = opened.configOptions
+    this.authMethods = opened.authMethods
+    const advertised = readCurrentAcpValues(this.configOptions, this.sessionResult)
+    this.currentModel = this.ctx.profile.model?.trim() || advertised.model
+    this.currentEffort = this.ctx.profile.reasoningEffort?.trim() || advertised.reasoningEffort
+    this.currentMode = this.ctx.profile.sessionMode?.trim() || advertised.sessionMode
+    const initial: HarnessRuntimePatch = {
+      ...(this.ctx.profile.model?.trim() ? { model: this.ctx.profile.model.trim() } : {}),
+      ...(this.ctx.profile.reasoningEffort?.trim() ? { reasoningEffort: this.ctx.profile.reasoningEffort.trim() } : {}),
+      ...(this.ctx.profile.sessionMode?.trim() ? { sessionMode: this.ctx.profile.sessionMode.trim() } : {}),
+    }
+    if (initial.model !== undefined || initial.reasoningEffort !== undefined || initial.sessionMode !== undefined) {
+      const patched = await applyAcpConfigPatch(this.peer, sessionId, this.configOptions, initial, { result: this.sessionResult })
+      this.configOptions = patched.configOptions
+      this.currentModel = patched.applied.model ?? this.currentModel
+      this.currentEffort = patched.applied.reasoningEffort ?? this.currentEffort
+      this.currentMode = patched.applied.sessionMode ?? this.currentMode
+    }
   }
 
-  private async applyModelPin(configOptions: unknown, sessionId: string): Promise<void> {
-    const requested = this.ctx.profile.model?.trim() ?? ''
-    if (requested === '') return
-    const options = Array.isArray(configOptions) ? configOptions : []
-    const modelOption = options.find(option => isRecord(option)
-      && typeof option.id === 'string'
-      && (option.id === 'model' || option.category === 'model'))
-    if (!isRecord(modelOption) || typeof modelOption.id !== 'string') {
-      throw new Error('the ACP agent does not advertise a model selector, so model pin "' + requested + '" cannot be applied')
+  async configure(patch: HarnessRuntimePatch): Promise<HarnessRuntimeSnapshot> {
+    if (this.closed) throw new Error('the protocol connection was closed')
+    if (this.activeTurn !== undefined) throw new Error('a turn is already running')
+    if (this.sessionIdValue === undefined) throw new Error('the ACP session has not been started')
+    const patched = await applyAcpConfigPatch(this.peer, this.sessionIdValue, this.configOptions, patch, { result: this.sessionResult })
+    this.configOptions = patched.configOptions
+    this.currentModel = patched.applied.model ?? this.currentModel
+    this.currentEffort = patched.applied.reasoningEffort ?? this.currentEffort
+    this.currentMode = patched.applied.sessionMode ?? this.currentMode
+    return this.runtimeState()
+  }
+
+  runtimeState(): HarnessRuntimeSnapshot {
+    const options = buildAcpOptionSet(this.configOptions, { result: this.sessionResult, authMethods: this.authMethods })
+    return {
+      ...(this.currentModel === undefined ? {} : { model: this.currentModel }),
+      ...(this.currentEffort === undefined ? {} : { reasoningEffort: this.currentEffort }),
+      ...(this.currentMode === undefined ? {} : { sessionMode: this.currentMode }),
+      options: {
+        ...options,
+        ...(this.currentModel === undefined ? {} : { currentModel: this.currentModel }),
+        ...(this.currentEffort === undefined ? {} : { currentEffort: this.currentEffort }),
+        ...(this.currentMode === undefined ? {} : { currentMode: this.currentMode }),
+      },
     }
-    const values = collectConfigValues(modelOption.options)
-    const currentValue = nonEmptyString(modelOption.currentValue)
-    const currentEntry = currentValue === undefined ? undefined : values.find(value => value.value === currentValue)
-    if (currentValue !== undefined && sameModel(currentValue, requested)) return
-    if (currentEntry !== undefined && sameModel(currentEntry.name, requested)) return
-    const matched = values.find(value => sameModel(value.value, requested) || sameModel(value.name, requested))
-    await this.peer.request('session/set_config_option', {
-      sessionId,
-      configId: modelOption.id,
-      value: matched === undefined ? requested : matched.value,
-    }, { timeoutMs: START_TIMEOUT_MS })
   }
 
   async prompt(text: string, signal?: AbortSignal): Promise<HarnessTurnOutcome> {

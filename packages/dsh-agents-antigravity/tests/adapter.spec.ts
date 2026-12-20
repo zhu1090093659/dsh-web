@@ -177,3 +177,72 @@ describe('Antigravity interpretation', () => {
     expect(result).toEqual({ ok: false, text: '', error: 'Antigravity printed no JSON result envelope' })
   })
 })
+
+describe('Antigravity HarnessProfile options', () => {
+  it('operator maps settings, appDataDir, model, effort and agent in one-shot argv order', () => {
+    // Given a profile with inline settings, settingsPath, appDataDir, model, effort, agent and extra args,
+    const given = profile({ settings: { theme: 'dark' }, settingsPath: '/tmp/ignored.json', appDataDir: '/tmp/agy-data', model: 'gemini-3-pro', reasoningEffort: 'high', agent: 'researcher', args: ['--include-files', 'src'] })
+    // When the one-shot invocation is built,
+    const result = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    // Then settings win over settingsPath and all flags appear in the documented order with no stdin.
+    expect(result.argv).toEqual(['agy', '--prompt=go', '--output-format', 'json', '--dangerously-skip-permissions', '--settings', '{"theme":"dark"}', '--app-data-dir', '/tmp/agy-data', '--model', 'gemini-3-pro', '--effort', 'high', '--agent', 'researcher', '--include-files', 'src'])
+    expect(result.stdin).toBeUndefined()
+  })
+
+  it('operator uses trimmed settingsPath when settings is absent or an array and omits blank optional fields', () => {
+    // Given array settings with a padded settingsPath and blank appDataDir, effort and agent,
+    const given = profile({ settings: [] as unknown as Record<string, unknown>, settingsPath: '  /tmp/agy-settings.json  ', appDataDir: '   ', reasoningEffort: ' ', agent: '' })
+    // When one-shot and ACP launch plans are built,
+    const once = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    const acp = adapter.protocol?.launch(given)
+    // Then both use trimmed --settings before their fixed tail and omit blank flags.
+    expect(once.argv).toEqual(['agy', '--prompt=go', '--output-format', 'json', '--dangerously-skip-permissions', '--settings', '/tmp/agy-settings.json'])
+    expect(acp?.argv).toEqual(['agy', '--settings', '/tmp/agy-settings.json', 'acp'])
+  })
+
+  it('operator keeps acp at argv index 1 without settings and puts app-data-dir and agent after acp', () => {
+    // Given a profile with blank settings, padded appDataDir and agent, plus model and effort,
+    const given = profile({ settingsPath: '  ', appDataDir: ' /tmp/agy-data ', agent: ' reviewer ', model: 'gemini-3-pro', reasoningEffort: 'max', args: ['--include-files', 'src'] })
+    // When the ACP launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then acp stays at index 1, app-data-dir and agent follow it, and model and effort stay off argv.
+    expect(result?.argv).toEqual(['agy', 'acp', '--app-data-dir', '/tmp/agy-data', '--agent', 'reviewer', '--include-files', 'src'])
+    expect(result?.argv[1]).toBe('acp')
+    expect(result?.argv).not.toContain('--model')
+    expect(result?.argv).not.toContain('--effort')
+  })
+
+  it('operator puts inline settings before acp in persistent launch and keeps model and effort over ACP', () => {
+    // Given a profile with inline settings, a model and a reasoning effort,
+    const given = profile({ settings: { permissions: { allow: ['read'] } }, model: 'gemini-3-pro', reasoningEffort: 'low' })
+    // When the ACP launch plan is built,
+    const result = adapter.protocol?.launch(given)
+    // Then --settings precedes acp and neither model nor effort appears in argv.
+    expect(result?.argv).toEqual(['agy', '--settings', '{"permissions":{"allow":["read"]}}', 'acp'])
+  })
+
+  it('operator still refuses a manual one-shot invocation carrying new option fields', () => {
+    // Given a manual permissions profile with settings, appDataDir and agent,
+    const given = profile({ permissions: 'manual', settings: { a: 1 }, appDataDir: '/tmp/a', agent: 'b' })
+    // When the one-shot invocation is attempted,
+    // Then it throws the permission refusal.
+    expect(() => adapter.invocation(given, { prompt: 'go', cwd: '/work' })).toThrow(/one-shot invocation cannot ask for permissions/)
+  })
+})
+
+describe('Antigravity wrapper command compatibility', () => {
+  it('operator refuses combining agy-magpie wrapper with custom settings and keeps acp at index 1 without them', () => {
+    // Given the agy-magpie wrapper command with and without custom settings or settingsPath
+    const withObject = profile({ command: '/home/zcl/.local/bin/agy-magpie', settings: { customModelsConfig: {} } })
+    const withPath = profile({ command: 'agy-magpie', settingsPath: '/tmp/user-settings.json' })
+    const cleanWrapper = profile({ command: '/home/zcl/.local/bin/agy-magpie', appDataDir: '/tmp/agy-data' })
+    // When building launch or invocation plans, Then wrapper plus custom settings throws explicitly
+    expect(() => adapter.protocol?.launch(withObject)).toThrow(/agy-magpie wrapper supplies its own --settings/)
+    expect(() => adapter.protocol?.launch(withPath)).toThrow(/agy-magpie wrapper supplies its own --settings/)
+    expect(() => adapter.invocation(withObject, { prompt: 'go', cwd: '/work' })).toThrow(/agy-magpie wrapper supplies its own --settings/)
+    // And clean wrapper keeps acp at argv[1], while native agy keeps settings before acp
+    expect(adapter.protocol?.launch(cleanWrapper).argv).toEqual(['/home/zcl/.local/bin/agy-magpie', 'acp', '--app-data-dir', '/tmp/agy-data'])
+    expect(adapter.protocol?.launch(profile({ settings: { a: 1 } }))?.argv).toEqual(['agy', '--settings', '{"a":1}', 'acp'])
+  })
+})
+

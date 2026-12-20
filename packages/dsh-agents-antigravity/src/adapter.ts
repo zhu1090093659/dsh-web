@@ -46,6 +46,37 @@ function modelOf(profile: HarnessProfile): string | undefined {
   return model === undefined || model === '' ? undefined : model
 }
 
+function appDataDirOf(profile: HarnessProfile): string | undefined {
+  const dir = profile.appDataDir?.trim()
+  return dir === undefined || dir === '' ? undefined : dir
+}
+
+function reasoningEffortOf(profile: HarnessProfile): string | undefined {
+  const effort = profile.reasoningEffort?.trim()
+  return effort === undefined || effort === '' ? undefined : effort
+}
+
+function agentOf(profile: HarnessProfile): string | undefined {
+  const agent = profile.agent?.trim()
+  return agent === undefined || agent === '' ? undefined : agent
+}
+
+function isMagpieWrapperCommand(command: string): boolean {
+  const base = (command.split(/[\\/]/).pop() ?? "").toLowerCase()
+  return base === 'agy-magpie' || base === 'agy-magpie.exe' || base === 'agy-magpie.cmd' || base === 'agy-magpie.bat'
+}
+
+function settingsArgs(profile: HarnessProfile): string[] {
+  const settingsObject = isRecord(profile.settings) && Object.keys(profile.settings).length > 0 ? profile.settings : undefined
+  const settingsPath = profile.settingsPath?.trim()
+  // agy-magpie requires acp in user_args[0] and agy applies only the last --settings, dropping wrapper customModelsConfig.
+  if (isMagpieWrapperCommand(commandOf(profile)) && (settingsObject !== undefined || (settingsPath !== undefined && settingsPath !== ''))) {
+    throw new Error('agy-magpie wrapper supplies its own --settings and requires acp first; use native agy for custom settings or set appDataDir instead')
+  }
+  if (settingsObject !== undefined) return ['--settings', JSON.stringify(settingsObject)]
+  return settingsPath === undefined || settingsPath === '' ? [] : ['--settings', settingsPath]
+}
+
 function parseEnvelope(stdout: string): Record<string, unknown> | undefined {
   const trimmed = stdout.trim()
   if (trimmed === '') return undefined
@@ -63,8 +94,15 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
     throw new Error('Antigravity one-shot invocation cannot ask for permissions; use the ACP session or set permissions to auto')
   }
   const argv = [commandOf(profile), '--prompt=' + input.prompt, '--output-format', 'json', '--dangerously-skip-permissions']
+  argv.push(...settingsArgs(profile))
+  const appDataDir = appDataDirOf(profile)
+  if (appDataDir !== undefined) argv.push('--app-data-dir', appDataDir)
   const model = modelOf(profile)
   if (model !== undefined) argv.push('--model', model)
+  const effort = reasoningEffortOf(profile)
+  if (effort !== undefined) argv.push('--effort', effort)
+  const agent = agentOf(profile)
+  if (agent !== undefined) argv.push('--agent', agent)
   argv.push(...(profile.args ?? []))
   return { argv }
 }
@@ -72,7 +110,14 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
 export const protocol: HarnessProtocolDescriptor = {
   kind: 'acp',
   launch(profile) {
-    return { argv: [commandOf(profile), 'acp', ...(profile.args ?? [])] }
+    const argv = [commandOf(profile), ...settingsArgs(profile), 'acp']
+    const appDataDir = appDataDirOf(profile)
+    if (appDataDir !== undefined) argv.push('--app-data-dir', appDataDir)
+    const agent = agentOf(profile)
+    if (agent !== undefined) argv.push('--agent', agent)
+    argv.push(...(profile.args ?? []))
+    // acp stays argv[1] when settings are unset for wrapper compatibility; model and effort go over ACP.
+    return { argv }
   },
 }
 

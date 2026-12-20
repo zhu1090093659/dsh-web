@@ -74,6 +74,7 @@ describe('the harness management view', () => {
         sshHosts: ['local1'],
       }),
       saveHarness: async draft => harnessOf({ ...draft, id: draft.id ?? 'codex-cli', enabled: draft.enabled ?? true }),
+      harnessOptions: async () => ({ models: [{ value: 'gpt-5', label: 'GPT-5' }], efforts: ['low', 'high'], modes: [], agents: [], authMethods: [], cliProfiles: [] }),
     })
     const view = mount(<AgentsPage transport={transport} />)
     await flush()
@@ -88,7 +89,8 @@ describe('the harness management view', () => {
     typeInto(must(form, 'input[name="id"]') as HTMLInputElement, 'codex-cli')
     typeInto(must(form, 'textarea[name="description"]') as HTMLTextAreaElement, 'Runs Codex')
     typeInto(must(form, 'input[name="command"]') as HTMLInputElement, '/usr/local/bin/codex')
-    typeInto(must(form, 'input[name="model"]') as HTMLInputElement, 'gpt-5')
+    await flush()
+    selectOption(must(form, 'select[name="model"]') as HTMLSelectElement, 'gpt-5')
     typeInto(must(form, 'textarea[name="args"]') as HTMLTextAreaElement, 'exec\n\n--json\n')
     typeInto(must(form, 'textarea[name="env"]') as HTMLTextAreaElement, 'OPENAI_API_KEY=sk-test\nEMPTY=\n')
     typeInto(must(form, 'input[name="cwd"]') as HTMLInputElement, '/repo')
@@ -125,6 +127,7 @@ describe('the harness management view', () => {
     const transport = fakeTransport({
       state: async () => ({ ...stateOf([teamOf()]), harnesses: [existing], harnessAdapters: [harnessAdapterOf()] }),
       saveHarness: async draft => harnessOf({ ...draft, id: draft.id ?? 'codex-cli', enabled: draft.enabled ?? true }),
+      harnessOptions: async () => ({ models: [{ value: 'gpt-5', label: 'GPT-5' }], efforts: ['low', 'high'], modes: [], agents: [], authMethods: [], cliProfiles: [] }),
     })
     const view = mount(<AgentsPage transport={transport} />)
     await flush()
@@ -137,12 +140,13 @@ describe('the harness management view', () => {
     expect(idInput.readOnly).toBe(true)
     expect(idInput.value).toBe('codex-cli')
     expect(form.textContent).toContain(t('harness.form.idHintTool', { tool: derivedHarnessToolName('codex-cli') }))
-    expect((must(form, 'input[name="model"]') as HTMLInputElement).value).toBe('old-model')
+    expect((must(form, 'select[name="model"]') as HTMLSelectElement).value).toBe('old-model')
     expect((must(form, 'textarea[name="args"]') as HTMLTextAreaElement).value).toBe('--old')
     expect((must(form, 'textarea[name="env"]') as HTMLTextAreaElement).value).toBe('OLD=1')
     // When the operator toggles enabled and edits model, args and env
+    await flush()
     click(must(form, 'input[name="enabled"]'))
-    typeInto(must(form, 'input[name="model"]') as HTMLInputElement, 'gpt-5')
+    selectOption(must(form, 'select[name="model"]') as HTMLSelectElement, 'gpt-5')
     typeInto(must(form, 'textarea[name="args"]') as HTMLTextAreaElement, 'exec\n--json')
     typeInto(must(form, 'textarea[name="env"]') as HTMLTextAreaElement, 'OPENAI_API_KEY=sk-new')
     click(buttonByText(form as HTMLElement, t('form.save')))
@@ -363,7 +367,7 @@ describe('harness reserved tool names', () => {
 })
 
 describe('squad member harness binding', () => {
-  it('operator binds a harness to a member and the saved draft drops every DSH preset field', async () => {
+  it('operator binds a harness to a member and overrides model and effort without DSH preset fields', async () => {
     // Given a squad with a preset member, a harness profile and a model catalog
     const saved: MemberDraft[] = []
     const transport = fakeTransport({
@@ -373,6 +377,7 @@ describe('squad member harness binding', () => {
         models: [{ provider: 'deepseek', model: 'deepseek-v4', label: 'DeepSeek V4', efforts: ['low', 'high'] }],
         efforts: ['low', 'high'],
       }),
+      harnessOptions: async () => ({ models: [{ value: 'gpt-5-codex', label: 'GPT-5 Codex', efforts: ['low', 'high'] }], efforts: ['low', 'high'], modes: [], agents: [], authMethods: [], cliProfiles: [] }),
       saveMember: async (_teamId: string, draft: MemberDraft) => {
         saved.push(draft)
         return teamOf({ members: [memberOf({ ...draft, id: 'member-1', teamId: 'team-1', createdAt: 0, updatedAt: 0 })] })
@@ -385,21 +390,24 @@ describe('squad member harness binding', () => {
     click(buttonByText(view.container, t('member.edit')))
     const form = must(view.container, '[data-dsh-part="member-form"]')
     selectOption(must(form, 'select[name="harness"]') as HTMLSelectElement, 'codex-cli')
-    // Then the preset, permission, model and effort pickers disappear
-    expect(form.querySelector('select[name="model"]')).toBeNull()
-    expect(form.querySelector('select[name="reasoningEffort"]')).toBeNull()
+    // Then DSH preset fields disappear while harness model and effort override pickers render
+    expect((must(form, 'select[name="model"]') as HTMLSelectElement).name).toBe('model')
+    expect((must(form, 'select[name="reasoningEffort"]') as HTMLSelectElement).name).toBe('reasoningEffort')
     expect(form.querySelector('[placeholder="' + t('form.presetPlaceholder') + '"]')).toBeNull()
-    // When the operator renames and saves the member
+    // When the operator picks an override model and effort, renames and saves
+    await flush()
+    selectOption(must(form, 'select[name="model"]') as HTMLSelectElement, 'gpt-5-codex')
+    selectOption(must(form, 'select[name="reasoningEffort"]') as HTMLSelectElement, 'high')
     typeInto(must(form, 'input') as HTMLInputElement, 'Harness Reviewer')
     click(buttonByText(form as HTMLElement, t('form.save')))
     await flush()
-    // Then the draft carries only id, name, harness and brief
-    expect(saved).toEqual([{ id: 'member-1', name: 'Harness Reviewer', harness: 'codex-cli', brief: memberOf().brief }])
+    // Then the draft carries the harness id plus CLI model and effort overrides
+    expect(saved).toEqual([{ id: 'member-1', name: 'Harness Reviewer', harness: 'codex-cli', model: 'gpt-5-codex', reasoningEffort: 'high', brief: memberOf().brief }])
   })
 
-  it('operator sees a harness member edit form load its harness and hide the preset fields', async () => {
-    // Given a squad member already bound to a harness
-    const member = memberOf({ harness: 'codex-cli', preset: undefined, permission: undefined, model: undefined })
+  it('operator sees a harness member edit form load its harness and model override while hiding DSH preset fields', async () => {
+    // Given a squad member already bound to a harness with a model override
+    const member = memberOf({ harness: 'codex-cli', preset: undefined, permission: undefined, model: 'custom-codex-model' })
     const transport = fakeTransport({
       state: async () => ({ ...stateOf([teamOf({ members: [member] })]), harnesses: [harnessOf({ id: 'codex-cli', name: 'Codex CLI' })] }),
     })
@@ -409,10 +417,12 @@ describe('squad member harness binding', () => {
     // When the operator opens the member form
     click(buttonByText(view.container, t('member.edit')))
     const form = must(view.container, '[data-dsh-part="member-form"]')
-    // Then the harness row is selected and no DSH pin field renders
+    await flush()
+    // Then the harness row and override model are selected and no DSH preset field renders
     expect((must(form, 'select[name="harness"]') as HTMLSelectElement).value).toBe('codex-cli')
-    expect(form.querySelector('select[name="model"]')).toBeNull()
-    expect(form.querySelector('select[name="reasoningEffort"]')).toBeNull()
+    expect((must(form, 'select[name="model"]') as HTMLSelectElement).value).toBe('custom-codex-model')
+    expect((must(form, 'select[name="reasoningEffort"]') as HTMLSelectElement).name).toBe('reasoningEffort')
+    expect(form.querySelector('[placeholder="' + t('form.presetPlaceholder') + '"]')).toBeNull()
     expect(form.textContent).toContain(t('form.harnessHint'))
   })
 

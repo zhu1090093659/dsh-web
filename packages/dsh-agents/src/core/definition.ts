@@ -1,4 +1,4 @@
-import type { MemberDefinition, MemberDraft, TeamDefinition, TeamDraft } from '../protocol.ts'
+import type { HarnessProfile, MemberDefinition, MemberDraft, TeamDefinition, TeamDraft } from '../protocol.ts'
 
 export function createTeam(draft: TeamDraft, now: number, id: string): TeamDefinition {
   return {
@@ -76,4 +76,16 @@ export function findTeam(teams: readonly TeamDefinition[], teamId: string): Team
 
 export function findMember(team: TeamDefinition, memberId: string): MemberDefinition | undefined {
   return team.members.find(member => member.id === memberId)
+}
+
+/** Apply CLI-level member overrides over a harness profile without mutating the saved ledger row. */
+export function withHarnessOverrides(profile: HarnessProfile, overrides?: { model?: string; reasoningEffort?: string }): HarnessProfile {
+  if (overrides === undefined) return profile
+  const model = overrides.model?.trim()
+  const reasoningEffort = overrides.reasoningEffort?.trim()
+  return {
+    ...profile,
+    ...(model === undefined || model === '' ? {} : { model }),
+    ...(reasoningEffort === undefined || reasoningEffort === '' ? {} : { reasoningEffort }),
+  }
 }

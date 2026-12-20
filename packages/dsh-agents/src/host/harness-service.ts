@@ -2,6 +2,7 @@ import { AgentsError, isAgentsError } from '../core/errors.ts'
 import {
   HARNESS_ID_MAX_LENGTH,
   derivedHarnessToolName,
+  type HarnessOptionSet,
   isHarnessId,
   isReservedHarnessToolName,
   type HarnessAdapterInfo,
@@ -10,11 +11,13 @@ import {
   type HarnessLiveSessionView,
   type HarnessProfile,
   type HarnessProfileDraft,
+  type HarnessRuntimePatch,
 } from '../protocol.ts'
 import type { HarnessAdapterRegistry } from './harness-adapter.ts'
 import { findHarnessCommand } from './harness-command.ts'
 import { createHarnessDriver } from './harness-driver-index.ts'
-import type { HarnessDriverContext, HarnessDriver, HarnessTurnOutcome } from './harness-driver.ts'
+import type { HarnessDriverContext, HarnessDriver, HarnessRuntimeSnapshot, HarnessTurnOutcome } from './harness-driver.ts'
+import { probeHarnessOptions } from './harness-options.ts'
 import { HarnessLedger } from './harness-ledger.ts'
 import { LocalHarnessRunner } from './harness-local.ts'
 import {
@@ -36,6 +39,10 @@ export interface HarnessHostFace {
   delete(id: string): void
   discover?(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]>
   probe(id: string, signal?: AbortSignal): Promise<string>
+  options?(draft: HarnessProfileDraft, model?: string, refresh?: boolean, signal?: AbortSignal): Promise<HarnessOptionSet>
+  configureSession?(id: string, patch: HarnessRuntimePatch): Promise<HarnessLiveSessionView>
+  sessionRuntime?(id: string): HarnessRuntimeSnapshot | undefined
+  refreshSessionRuntime?(id: string): Promise<HarnessRuntimeSnapshot | undefined>
   startRun(profile: HarnessProfile, input: HarnessRunInput): Promise<HarnessRunHandle>
   supportsProtocol?(profile: HarnessProfile): boolean
   openSession?(profile: HarnessProfile, options?: StartHarnessSessionOptions): Promise<HarnessSessionHandle>
@@ -90,6 +97,7 @@ export class HarnessHostService implements HarnessHostFace {
   private readonly active = new Set<HarnessRunHandle>()
   private readonly shutdown = new AbortController()
   private readonly sessions: HarnessSessionManager
+  private readonly sessionTransport: HarnessSessionTransport
 
   constructor(options: HarnessHostServiceOptions) {
     this.adapters = options.adapters
@@ -97,8 +105,9 @@ export class HarnessHostService implements HarnessHostFace {
     this.ssh = options.ssh ?? (() => undefined)
     this.local = options.local ?? new LocalHarnessRunner()
     this.remote = options.remote ?? new SshHarnessRunner({ ssh: this.ssh })
+    this.sessionTransport = options.sessionTransport ?? createHarnessSessionTransport({ ssh: this.ssh })
     this.sessions = new HarnessSessionManager({
-      transport: options.sessionTransport ?? createHarnessSessionTransport({ ssh: this.ssh }),
+      transport: this.sessionTransport,
       driverFactory: options.driverFactory ?? (ctx => createHarnessDriver(ctx)),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.sessionIdleTtlMs === undefined ? {} : { idleTtlMs: options.sessionIdleTtlMs }),
@@ -180,6 +189,14 @@ export class HarnessHostService implements HarnessHostFace {
       enabled: draft.enabled ?? true,
       ...(draft.command === undefined ? {} : { command: draft.command }),
       ...(draft.model === undefined ? {} : { model: draft.model }),
+      ...(draft.reasoningEffort === undefined ? {} : { reasoningEffort: draft.reasoningEffort }),
+      ...(draft.cliProfile === undefined ? {} : { cliProfile: draft.cliProfile }),
+      ...(draft.settingsPath === undefined ? {} : { settingsPath: draft.settingsPath }),
+      ...(draft.settings === undefined ? {} : { settings: structuredClone(draft.settings) }),
+      ...(draft.appDataDir === undefined ? {} : { appDataDir: draft.appDataDir }),
+      ...(draft.agent === undefined ? {} : { agent: draft.agent }),
+      ...(draft.sessionMode === undefined ? {} : { sessionMode: draft.sessionMode }),
+      ...(draft.authMethod === undefined ? {} : { authMethod: draft.authMethod }),
       ...(draft.args === undefined ? {} : { args: [...draft.args] }),
       ...(draft.env === undefined ? {} : { env: { ...draft.env } }),
       ...(draft.cwd === undefined ? {} : { cwd: draft.cwd }),
@@ -271,6 +288,29 @@ export class HarnessHostService implements HarnessHostFace {
     if (adapter.protocol === undefined) throw new AgentsError('harness-adapter-unavailable', 'the adapter "' + adapter.id + '" declares no persistent streaming protocol')
     if (this.shutdown.signal.aborted) throw new AgentsError('harness-start-failed', 'the harness host is shutting down')
     return await this.sessions.start(profile, adapter, options)
+  }
+
+  async options(draft: HarnessProfileDraft, model?: string, refresh?: boolean, signal?: AbortSignal): Promise<HarnessOptionSet> {
+    return await probeHarnessOptions({
+      draft,
+      adapters: this.adapters,
+      sessionTransport: this.sessionTransport,
+      ...(model === undefined ? {} : { model }),
+      ...(refresh === undefined ? {} : { refresh }),
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  async configureSession(id: string, patch: HarnessRuntimePatch): Promise<HarnessLiveSessionView> {
+    return await this.sessions.configure(id, patch)
+  }
+
+  sessionRuntime(id: string): HarnessRuntimeSnapshot | undefined {
+    return this.sessions.runtimeSnapshot(id)
+  }
+
+  async refreshSessionRuntime(id: string): Promise<HarnessRuntimeSnapshot | undefined> {
+    return await this.sessions.refreshRuntimeOptions(id)
   }
 
   async runSessionTurn(sessionId: string, prompt: string, signal?: AbortSignal): Promise<HarnessTurnOutcome> {

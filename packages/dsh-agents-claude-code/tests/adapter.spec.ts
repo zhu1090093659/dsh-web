@@ -174,3 +174,62 @@ describe('Claude Code interpretation', () => {
     expect(result).toEqual({ ok: false, text: '', error: 'Claude Code printed no JSON result envelope' })
   })
 })
+
+describe('Claude Code HarnessProfile options', () => {
+  it('operator passes effort and agent flags to one-shot and stream-json launches while ignoring cliProfile', () => {
+    // Given a profile with model, padded reasoning effort, padded agent and a vendor cliProfile,
+    const given = profile({ model: 'claude-sonnet-4-5', reasoningEffort: '  high  ', agent: '  reviewer  ', cliProfile: 'codex-only' })
+    // When both launch plans are built,
+    const once = adapter.invocation(given, { prompt: 'review', cwd: '/work' })
+    const stream = adapter.protocol?.launch(given)
+    // Then effort and agent follow model in both plans and cliProfile produces no flag.
+    expect(once.argv).toEqual(['claude', '-p', '--output-format', 'json', '--dangerously-skip-permissions', '--model', 'claude-sonnet-4-5', '--effort', 'high', '--agent', 'reviewer'])
+    expect(once.stdin).toBe('review')
+    expect(stream?.argv).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--dangerously-skip-permissions', '--model', 'claude-sonnet-4-5', '--effort', 'high', '--agent', 'reviewer'])
+  })
+
+  it('operator omits effort and agent flags when they are blank', () => {
+    // Given a profile with blank reasoningEffort and agent strings,
+    const given = profile({ reasoningEffort: '   ', agent: '' })
+    // When both launch plans are built,
+    const once = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    const stream = adapter.protocol?.launch(given)
+    // Then neither plan carries --effort or --agent.
+    expect(once.argv).toEqual(['claude', '-p', '--output-format', 'json', '--dangerously-skip-permissions'])
+    expect(stream?.argv).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--dangerously-skip-permissions'])
+  })
+
+  it('operator prefers inline settings over settingsPath in both launch plans', () => {
+    // Given a profile carrying both an inline settings object and a settingsPath,
+    const settings = { alwaysThinkingEnabled: false, env: { SAMPLE: '1' } }
+    const given = profile({ settings, settingsPath: '/tmp/ignored-settings.json' })
+    // When both launch plans are built,
+    const once = adapter.invocation(given, { prompt: 'go', cwd: '/work' })
+    const stream = adapter.protocol?.launch(given)
+    // Then both plans pass the JSON-serialized settings object and never the file path.
+    expect(once.argv).toEqual(['claude', '-p', '--output-format', 'json', '--dangerously-skip-permissions', '--settings', JSON.stringify(settings)])
+    expect(stream?.argv).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--dangerously-skip-permissions', '--settings', JSON.stringify(settings)])
+  })
+
+  it('operator uses trimmed settingsPath when settings is absent or an array and omits settings when path is blank', () => {
+    // Given a padded settingsPath with array settings, then a blank settingsPath,
+    const arraySettings = profile({ settings: [] as unknown as Record<string, unknown>, settingsPath: '  /tmp/claude-settings.json  ' })
+    const blankPath = profile({ settingsPath: '   ' })
+    // When the one-shot invocation is built for each,
+    const fromPath = adapter.invocation(arraySettings, { prompt: 'go', cwd: '/work' })
+    const fromBlank = adapter.invocation(blankPath, { prompt: 'go', cwd: '/work' })
+    // Then the path case emits trimmed --settings and the blank case emits none.
+    expect(fromPath.argv).toEqual(['claude', '-p', '--output-format', 'json', '--dangerously-skip-permissions', '--settings', '/tmp/claude-settings.json'])
+    expect(fromBlank.argv).toEqual(['claude', '-p', '--output-format', 'json', '--dangerously-skip-permissions'])
+  })
+
+  it('operator places effort, agent and settings after manual permission flags in stream-json launch', () => {
+    // Given a manual-permission profile with effort, agent, settings and extra args,
+    const given = profile({ permissions: 'manual', reasoningEffort: 'max', agent: 'planner', settings: {}, args: ['--max-turns', '3'] })
+    // When the persistent launch plan is built,
+    const stream = adapter.protocol?.launch(given)
+    // Then permission flags lead the optional adapter flags, args come last, and one-shot manual stays refused.
+    expect(stream?.argv).toEqual(['claude', '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages', '--permission-prompt-tool=stdio', '--permission-mode', 'default', '--effort', 'max', '--agent', 'planner', '--settings', '{}', '--max-turns', '3'])
+    expect(() => adapter.invocation(given, { prompt: 'go', cwd: '/work' })).toThrow(/one-shot invocation cannot ask for permissions/)
+  })
+})

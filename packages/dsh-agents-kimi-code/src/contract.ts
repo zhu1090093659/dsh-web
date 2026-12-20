@@ -15,6 +15,14 @@ export interface HarnessProfile {
   enabled: boolean
   command?: string
   model?: string
+  reasoningEffort?: string
+  cliProfile?: string
+  settingsPath?: string
+  settings?: Record<string, unknown>
+  appDataDir?: string
+  agent?: string
+  sessionMode?: string
+  authMethod?: string
   args?: string[]
   env?: Record<string, string>
   cwd?: string

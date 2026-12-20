@@ -185,6 +185,8 @@ export function HarnessLiveTranscript({ session, actions, error }: HarnessLiveTr
         </div>
         <div className={css.headMeta}>
           <span>{harnessRuntimeLabel(session)}</span>
+          {session.model === undefined || session.model === '' ? null : <span>{session.model}</span>}
+          {session.reasoningEffort === undefined || session.reasoningEffort === '' ? null : <span>{session.reasoningEffort}</span>}
           {session.activationName === undefined || session.activationName === '' ? null : <span>{session.activationName}</span>}
         </div>
       </header>

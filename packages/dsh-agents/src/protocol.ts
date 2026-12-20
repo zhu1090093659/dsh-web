@@ -46,6 +46,8 @@ export const HARNESS_ENV_MAX = 64
 export const HARNESS_ENV_VALUE_MAX_LENGTH = 4_000
 
 export const HARNESS_CWD_MAX_LENGTH = 1_024
+export const HARNESS_SETTINGS_MAX_BYTES = 32_768
+export const HARNESS_OPTIONS_MAX_ITEMS = 200
 
 export const HARNESS_TIMEOUT_MIN_MS = 1_000
 
@@ -155,6 +157,21 @@ export interface HarnessProfile {
   enabled: boolean
   command?: string
   model?: string
+  reasoningEffort?: string
+  /** Vendor CLI profile layer, such as Codex --profile (~/.codex/<name>.config.toml). */
+  cliProfile?: string
+  /** --settings file path for CLIs that support it (Claude Code, Antigravity root). */
+  settingsPath?: string
+  /** Inline --settings JSON object; takes precedence over settingsPath. */
+  settings?: Record<string, unknown>
+  /** Antigravity --app-data-dir isolating login, settings and state directories. */
+  appDataDir?: string
+  /** CLI sub-agent or agent preset (--agent) for CLIs that support it. */
+  agent?: string
+  /** Initial ACP session mode (category "mode"), such as default, accept-edits or plan. */
+  sessionMode?: string
+  /** Explicit ACP authenticate methodId; omitted means automatic selection. */
+  authMethod?: string
   args?: string[]
   env?: Record<string, string>
   cwd?: string
@@ -168,6 +185,40 @@ export interface HarnessProfile {
 }
 
 export type HarnessProfileDraft = Omit<HarnessProfile, 'id' | 'createdAt' | 'updatedAt' | 'enabled' | 'transport'> & { id?: string; enabled?: boolean; transport?: HarnessTransport }
+
+export interface HarnessOptionItem {
+  value: string
+  label: string
+  description?: string
+  /** Reasoning levels declared for this model; absence means unknown, [] means none. */
+  efforts?: readonly string[]
+}
+
+/** One bounded snapshot of choices offered by a profile, probe or live session. */
+export interface HarnessOptionSet {
+  models: HarnessOptionItem[]
+  efforts: string[]
+  modes: HarnessOptionItem[]
+  agents: HarnessOptionItem[]
+  authMethods: HarnessOptionItem[]
+  cliProfiles: HarnessOptionItem[]
+  currentModel?: string
+  currentEffort?: string
+  currentMode?: string
+  /** Magpie gateway models offered separately from native CLI models so routes never mix silently. */
+  magpieModels?: HarnessOptionItem[]
+  magpieBaseUrl?: string
+  commands?: string[]
+  settingsFiles?: HarnessOptionItem[]
+  appDataDirs?: HarnessOptionItem[]
+  warnings?: string[]
+}
+
+export interface HarnessRuntimePatch {
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+}
 
 /** Serializable adapter facts the agents panel renders without loading the harness plugin. */
 export interface HarnessAdapterInfo {
@@ -246,6 +297,10 @@ export interface HarnessLiveSessionView {
   status: HarnessSessionStatus
   permissions: HarnessPermissionMode
   protocol?: HarnessProtocolKind
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+  options?: HarnessOptionSet
   parentSessionId?: string
   callId?: string
   runId?: string
@@ -441,16 +496,36 @@ export interface NativeMirrorPermissionBody {
   optionId: string
 }
 
+export interface NativeMirrorConfigureBody {
+  localSessionId: string
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+}
+
+export interface NativeMirrorSwitchBody {
+  localSessionId: string
+  target: NativeLaunchTarget
+  model?: string
+  reasoningEffort?: string
+}
+
 export interface NativeMirrorStatusBody {
   localSessionId: string
+  refresh?: boolean
 }
 
 export interface NativeMirrorStatusView {
   localSessionId: string
   title: string
   profileName: string
+  profileId?: string
   status: HarnessSessionStatus
   running: boolean
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+  options?: HarnessOptionSet
   permission?: HarnessPermissionView
   lastError?: string
   droppedRequestIds?: readonly string[]
@@ -498,6 +573,28 @@ export interface HarnessProbeResponseBody {
 
 export interface HarnessDiscoverResponseBody {
   candidates: HarnessDiscoveryResult[]
+}
+
+export interface HarnessOptionsRequestBody {
+  harness: HarnessProfileDraft
+  /** Probe a specific model's reasoning levels without persisting anything. */
+  model?: string
+  refresh?: boolean
+}
+
+export interface HarnessOptionsResponseBody {
+  options: HarnessOptionSet
+}
+
+export interface HarnessConfigureRequestBody {
+  id: string
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+}
+
+export interface HarnessConfigureResponseBody {
+  session: HarnessLiveSessionView
 }
 
 export interface HarnessRunRequestBody {
@@ -570,7 +667,7 @@ function textField(value: unknown, field: string, max: number): Gate<string | un
 
 const MEMBER_DRAFT_FIELDS = ['id', 'name', 'preset', 'harness', 'permission', 'model', 'reasoningEffort', 'brief'] as const
 
-const HARNESS_DRAFT_FIELDS = ['id', 'name', 'adapter', 'description', 'enabled', 'command', 'model', 'args', 'env', 'cwd', 'transport', 'sshHost', 'timeoutMs', 'permissions'] as const
+const HARNESS_DRAFT_FIELDS = ['id', 'name', 'adapter', 'description', 'enabled', 'command', 'model', 'reasoningEffort', 'cliProfile', 'settingsPath', 'settings', 'appDataDir', 'agent', 'sessionMode', 'authMethod', 'args', 'env', 'cwd', 'transport', 'sshHost', 'timeoutMs', 'permissions'] as const
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -604,8 +701,8 @@ export function gateMemberDraft(value: unknown): Gate<MemberDraft> {
   if (harness.value !== undefined && !isHarnessId(harness.value)) {
     return { reason: 'the harness must be a lowercase profile id of at most ' + HARNESS_ID_MAX_LENGTH + ' characters' }
   }
-  if (harness.value !== undefined && (preset.value !== undefined || draft.permission !== undefined || model.value !== undefined || reasoningEffort.value !== undefined)) {
-    return { reason: 'a harness member binds no DSH preset, permission, model or reasoning effort' }
+  if (harness.value !== undefined && (preset.value !== undefined || draft.permission !== undefined)) {
+    return { reason: 'a harness member binds no DSH preset or permission; model and reasoning effort override the harness defaults' }
   }
   return {
     value: {
@@ -653,6 +750,38 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
   const model = textField(draft.model, 'model', HARNESS_MODEL_MAX_LENGTH)
   if ('reason' in model) return model
   if (model.value !== undefined && model.value.includes('\u0000')) return { reason: 'the model must not contain a NUL byte' }
+  const reasoningEffort = textField(draft.reasoningEffort, 'reasoning effort', PIN_MAX_LENGTH)
+  if ('reason' in reasoningEffort) return reasoningEffort
+  const cliProfile = textField(draft.cliProfile, 'CLI profile', PIN_MAX_LENGTH)
+  if ('reason' in cliProfile) return cliProfile
+  if (cliProfile.value !== undefined && !isCodexCliProfileName(cliProfile.value)) return { reason: 'CLI profile must be 1-64 letters, digits, underscores or hyphens and start with a letter or digit' }
+  const settingsPath = textField(draft.settingsPath, 'settings path', HARNESS_COMMAND_MAX_LENGTH)
+  if ('reason' in settingsPath) return settingsPath
+  const appDataDir = textField(draft.appDataDir, 'app data dir', HARNESS_COMMAND_MAX_LENGTH)
+  if ('reason' in appDataDir) return appDataDir
+  const agent = textField(draft.agent, 'agent', PIN_MAX_LENGTH)
+  if ('reason' in agent) return agent
+  const sessionMode = textField(draft.sessionMode, 'session mode', PIN_MAX_LENGTH)
+  if ('reason' in sessionMode) return sessionMode
+  const authMethod = textField(draft.authMethod, 'auth method', PIN_MAX_LENGTH)
+  if ('reason' in authMethod) return authMethod
+  for (const entry of [reasoningEffort, cliProfile, settingsPath, appDataDir, agent, sessionMode, authMethod]) {
+    if (entry.value !== undefined && entry.value.includes('\u0000')) return { reason: 'harness profile text fields must not contain a NUL byte' }
+  }
+  let settings: Record<string, unknown> | undefined
+  if (draft.settings !== undefined) {
+    settings = record(draft.settings)
+    if (settings === undefined) return { reason: 'the settings field must be a JSON object' }
+    let serialized: string
+    try { serialized = JSON.stringify(settings) } catch { return { reason: 'the settings field must be JSON-serializable' } }
+    if (serialized === undefined || new TextEncoder().encode(serialized).byteLength > HARNESS_SETTINGS_MAX_BYTES) {
+      return { reason: 'the settings object exceeds the ' + String(HARNESS_SETTINGS_MAX_BYTES) + ' byte cap' }
+    }
+    if (hasUnsafeSettingsKey(settings, 0)) return { reason: 'the settings object contains an unsafe __proto__ key or exceeds nesting depth 16' }
+  }
+  if (adapter === 'antigravity' && isAgyMagpieWrapperCommand(command.value) && ((settingsPath.value !== undefined && settingsPath.value !== '') || (settings !== undefined && Object.keys(settings).length > 0))) {
+    return { reason: 'agy-magpie wrapper supplies its own --settings and requires acp first; use native agy for custom settings or set appDataDir instead' }
+  }
   const cwd = textField(draft.cwd, 'cwd', HARNESS_CWD_MAX_LENGTH)
   if ('reason' in cwd) return cwd
   if (cwd.value !== undefined && cwd.value.includes('\u0000')) return { reason: 'the cwd must not contain a NUL byte' }
@@ -710,6 +839,14 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
       enabled: draft.enabled ?? true,
       ...(command.value === undefined ? {} : { command: command.value }),
       ...(model.value === undefined ? {} : { model: model.value }),
+      ...(reasoningEffort.value === undefined ? {} : { reasoningEffort: reasoningEffort.value }),
+      ...(cliProfile.value === undefined ? {} : { cliProfile: cliProfile.value }),
+      ...(settingsPath.value === undefined ? {} : { settingsPath: settingsPath.value }),
+      ...(settings === undefined ? {} : { settings }),
+      ...(appDataDir.value === undefined ? {} : { appDataDir: appDataDir.value }),
+      ...(agent.value === undefined ? {} : { agent: agent.value }),
+      ...(sessionMode.value === undefined ? {} : { sessionMode: sessionMode.value }),
+      ...(authMethod.value === undefined ? {} : { authMethod: authMethod.value }),
       ...(args === undefined ? {} : { args }),
       ...(env === undefined ? {} : { env }),
       ...(cwd.value === undefined ? {} : { cwd: cwd.value }),
@@ -719,6 +856,36 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
       ...(draft.permissions === undefined ? {} : { permissions: draft.permissions as HarnessPermissionMode }),
     },
   }
+}
+
+export function isAgyMagpieWrapperCommand(command: string | undefined): boolean {
+  const trimmed = command?.trim() ?? ''
+  if (trimmed === '') return false
+  const base = (trimmed.split(/[\\/]/).pop() ?? '').toLowerCase()
+  return base === 'agy-magpie' || base === 'agy-magpie.exe' || base === 'agy-magpie.cmd' || base === 'agy-magpie.bat'
+}
+
+export function isCodexCliProfileName(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)
+}
+
+export function isValidHarnessSettings(value: unknown): value is Record<string, unknown> {
+  const obj = record(value)
+  if (obj === undefined || hasUnsafeSettingsKey(obj, 0)) return false
+  let serialized: string | undefined
+  try { serialized = JSON.stringify(obj) } catch { return false }
+  return serialized !== undefined && new TextEncoder().encode(serialized).byteLength <= HARNESS_SETTINGS_MAX_BYTES
+}
+
+function hasUnsafeSettingsKey(value: unknown, depth: number): boolean {
+  if (depth > 16) return true
+  if (value === null || typeof value !== 'object') return false
+  if (Array.isArray(value)) return value.some(entry => hasUnsafeSettingsKey(entry, depth + 1))
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (key === '__proto__') return true
+    if (hasUnsafeSettingsKey(entry, depth + 1)) return true
+  }
+  return false
 }
 
 export function parseHarnessRequestBody(value: unknown): HarnessRequestBody | undefined {
@@ -881,7 +1048,13 @@ function parseMirrorSessionIdBody(value: unknown): NativeMirrorCancelBody | unde
 }
 
 export const parseNativeMirrorCancelBody = parseMirrorSessionIdBody
-export const parseNativeMirrorStatusBody = parseMirrorSessionIdBody
+export function parseNativeMirrorStatusBody(value: unknown): NativeMirrorStatusBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['localSessionId', 'refresh']) || (body.refresh !== undefined && typeof body.refresh !== 'boolean')) return undefined
+  const localSessionId = opaqueHandle(body.localSessionId)
+  if (localSessionId === undefined) return undefined
+  return { localSessionId, ...(body.refresh === true ? { refresh: true } : {}) }
+}
 
 export function parseNativeMirrorPermissionBody(value: unknown): NativeMirrorPermissionBody | undefined {
   const body = record(value)
@@ -891,6 +1064,74 @@ export function parseNativeMirrorPermissionBody(value: unknown): NativeMirrorPer
   const optionId = opaqueHandle(body.optionId)
   if (localSessionId === undefined || requestId === undefined || optionId === undefined) return undefined
   return { localSessionId, requestId, optionId }
+}
+
+function runtimePatchFields(body: Record<string, unknown>): { value?: { model?: string; reasoningEffort?: string; sessionMode?: string } } {
+  const model = textField(body.model, 'model', HARNESS_MODEL_MAX_LENGTH)
+  if ('reason' in model) return {}
+  const reasoningEffort = textField(body.reasoningEffort, 'reasoning effort', PIN_MAX_LENGTH)
+  if ('reason' in reasoningEffort) return {}
+  const sessionMode = textField(body.sessionMode, 'session mode', PIN_MAX_LENGTH)
+  if ('reason' in sessionMode) return {}
+  for (const entry of [model, reasoningEffort, sessionMode]) {
+    if (entry.value !== undefined && entry.value.includes('\u0000')) return {}
+  }
+  if (model.value === undefined && reasoningEffort.value === undefined && sessionMode.value === undefined) return {}
+  return {
+    value: {
+      ...(model.value === undefined ? {} : { model: model.value }),
+      ...(reasoningEffort.value === undefined ? {} : { reasoningEffort: reasoningEffort.value }),
+      ...(sessionMode.value === undefined ? {} : { sessionMode: sessionMode.value }),
+    },
+  }
+}
+
+export function parseHarnessOptionsBody(value: unknown): HarnessOptionsRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['harness', 'model', 'refresh']) || (body.refresh !== undefined && typeof body.refresh !== 'boolean')) return undefined
+  const rawHarness = record(body.harness)
+  if (rawHarness === undefined) return undefined
+  const harness = gateHarnessDraft(rawHarness.name === undefined ? { ...rawHarness, name: 'probe' } : rawHarness)
+  if ('reason' in harness) return undefined
+  const model = body.model === undefined ? undefined : textField(body.model, 'model', HARNESS_MODEL_MAX_LENGTH)
+  if (model !== undefined && ('reason' in model || model.value?.includes('\u0000') === true)) return undefined
+  return { harness: harness.value, ...(model?.value === undefined ? {} : { model: model.value }), ...(body.refresh === true ? { refresh: true } : {}) }
+}
+
+export function parseHarnessConfigureBody(value: unknown): HarnessConfigureRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['id', 'model', 'reasoningEffort', 'sessionMode'])) return undefined
+  const id = opaqueHandle(body.id)
+  const patch = runtimePatchFields(body).value
+  if (id === undefined || patch === undefined) return undefined
+  return { id, ...patch }
+}
+
+export function parseNativeMirrorConfigureBody(value: unknown): NativeMirrorConfigureBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['localSessionId', 'model', 'reasoningEffort', 'sessionMode'])) return undefined
+  const localSessionId = opaqueHandle(body.localSessionId)
+  const patch = runtimePatchFields(body).value
+  if (localSessionId === undefined || patch === undefined) return undefined
+  return { localSessionId, ...patch }
+}
+
+export function parseNativeMirrorSwitchBody(value: unknown): NativeMirrorSwitchBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['localSessionId', 'target', 'model', 'reasoningEffort'])) return undefined
+  const localSessionId = opaqueHandle(body.localSessionId)
+  const target = parseNativeLaunchTarget(body.target)
+  if (localSessionId === undefined || target === undefined) return undefined
+  const model = body.model === undefined ? undefined : textField(body.model, 'model', HARNESS_MODEL_MAX_LENGTH)
+  if (model !== undefined && ('reason' in model || model.value?.includes('\u0000') === true)) return undefined
+  const reasoningEffort = body.reasoningEffort === undefined ? undefined : textField(body.reasoningEffort, 'reasoning effort', PIN_MAX_LENGTH)
+  if (reasoningEffort !== undefined && ('reason' in reasoningEffort || reasoningEffort.value?.includes('\u0000') === true)) return undefined
+  return {
+    localSessionId,
+    target,
+    ...(model?.value === undefined ? {} : { model: model.value }),
+    ...(reasoningEffort?.value === undefined ? {} : { reasoningEffort: reasoningEffort.value }),
+  }
 }
 
 export function parseMemberDraft(value: unknown): MemberDraft | undefined {
@@ -1068,6 +1309,8 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/harness/delete',
   DSH_AGENTS_API_PREFIX + '/harness/discover',
   DSH_AGENTS_API_PREFIX + '/harness/probe',
+  DSH_AGENTS_API_PREFIX + '/harness/options',
+  DSH_AGENTS_API_PREFIX + '/harness/configure',
   DSH_AGENTS_API_PREFIX + '/harness/run',
   DSH_AGENTS_API_PREFIX + '/harness/live',
   DSH_AGENTS_API_PREFIX + '/harness/message',
@@ -1079,5 +1322,7 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/native-mirror/prompt',
   DSH_AGENTS_API_PREFIX + '/native-mirror/cancel',
   DSH_AGENTS_API_PREFIX + '/native-mirror/permission',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/configure',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/switch',
   DSH_AGENTS_API_PREFIX + '/native-mirror/status',
 ] as const

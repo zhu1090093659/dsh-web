@@ -90,6 +90,7 @@ function setup(profiles: HarnessProfile[] = []) {
   const mirrorDiscards: string[] = []
   let failMirrorPrompt = false
   const fakeMirror = {
+    isMirror: () => false,
     open: async (input: { title: string; baseCwd: string; firstPromptPrefix?: string }) => {
       mirrorOpens.push(input)
       return { sessionId: 'mirror-local-' + String(mirrorOpens.length) }
@@ -182,6 +183,7 @@ describe('native launch coordinator', () => {
     const sent: Array<{ localSessionId: string; text: string; requestId?: string }> = []
     const newOpens: string[] = []
     const fakeMirror = {
+      isMirror: () => false,
       openOnExistingSession: async (input: { sessionId: string }) => { openedOn.push(input.sessionId); return { sessionId: input.sessionId } },
       open: async () => { newOpens.push('new'); return { sessionId: 'other' } },
       prompt: async (input: { localSessionId: string; text: string; requestId?: string }) => { sent.push(input); return { accepted: true as const } },
@@ -203,7 +205,7 @@ describe('native launch coordinator', () => {
     const withMember = service.saveMember(team.id, { name: '简报成员', preset: 'liangshen', permission: 'workspace-write', brief: '成员专属简报' })
     const memberId = withMember.members[0]!.id
     const presetsApplied: string[] = []
-    const fakeMirror = { openOnExistingSession: async () => { throw new Error('unexpected mirror open') } } as unknown as NativeAgentMirror
+    const fakeMirror = { isMirror: () => false, openOnExistingSession: async () => { throw new Error('unexpected mirror open') } } as unknown as NativeAgentMirror
     const coordinator = new NativeLaunchCoordinator({ service, mirror: fakeMirror, applyPreset: async (_sid, presetId) => { presetsApplied.push(presetId) } })
     // When first prompt prepares the current session id
     const result = await coordinator.launch({ target: { kind: 'member', teamId: team.id, memberId }, sessionId: 'hero-dsh-9', firstMessage: '开始' })

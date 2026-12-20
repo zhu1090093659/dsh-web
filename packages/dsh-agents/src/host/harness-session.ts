@@ -7,6 +7,7 @@ import type {
   HarnessPermissionMode,
   HarnessPermissionView,
   HarnessProfile,
+  HarnessRuntimePatch,
   HarnessProtocolKind,
   HarnessSessionStatus,
   HarnessToolView,
@@ -19,6 +20,7 @@ import {
   type HarnessDriver,
   type HarnessDriverContext,
   type HarnessDriverEvents,
+  type HarnessRuntimeSnapshot,
   type HarnessStdio,
   type HarnessStdioExit,
   type HarnessTurnOutcome,
@@ -69,6 +71,11 @@ export interface HarnessSessionTurnOptions {
 interface InternalSession {
   id: string
   profile: HarnessProfile
+  model?: string
+  reasoningEffort?: string
+  sessionMode?: string
+  configQueue?: Promise<unknown>
+  configuring?: number
   adapter: string
   protocol?: HarnessProtocolKind
   cwd: string
@@ -173,6 +180,9 @@ export class HarnessSessionManager {
     const session: InternalSession = {
       id,
       profile,
+      ...(profile.model === undefined ? {} : { model: profile.model }),
+      ...(profile.reasoningEffort === undefined ? {} : { reasoningEffort: profile.reasoningEffort }),
+      ...(profile.sessionMode === undefined ? {} : { sessionMode: profile.sessionMode }),
       adapter: adapter.id,
       ...(protocol.kind === undefined ? {} : { protocol: protocol.kind }),
       cwd: opened.cwd,
@@ -232,6 +242,10 @@ export class HarnessSessionManager {
       throw new AgentsError('harness-start-failed', message)
     }
     if (driver.sessionId !== undefined && session.nativeSessionId === undefined) session.nativeSessionId = driver.sessionId
+    const startedRuntime = driver.runtimeState?.()
+    if (startedRuntime?.model !== undefined) session.model = startedRuntime.model
+    if (startedRuntime?.reasoningEffort !== undefined) session.reasoningEffort = startedRuntime.reasoningEffort
+    if (startedRuntime?.sessionMode !== undefined) session.sessionMode = startedRuntime.sessionMode
     if (session.status === 'starting') session.status = 'idle'
     this.touched(session)
     this.armIdle(session)
@@ -241,6 +255,9 @@ export class HarnessSessionManager {
   async turn(id: string, text: string, options: HarnessSessionTurnOptions = {}): Promise<HarnessTurnOutcome> {
     const session = this.require(id)
     this.requireOpen(session)
+    if ((session.configuring ?? 0) > 0) {
+      throw new AgentsError('harness-session-busy', 'cannot start a harness turn while a model or reasoning effort change is being applied')
+    }
     if (session.activeTurn !== undefined || session.status === 'waiting-permission') {
       throw new AgentsError('harness-session-busy', 'the harness session "' + id + '" already has a running turn')
     }
@@ -566,6 +583,64 @@ export class HarnessSessionManager {
     if (session.closedTimer !== undefined) { clearTimeout(session.closedTimer); session.closedTimer = undefined }
   }
 
+  configure(id: string, patch: HarnessRuntimePatch): Promise<HarnessLiveSessionView> {
+    const session = this.require(id)
+    this.requireOpen(session)
+    session.configuring = (session.configuring ?? 0) + 1
+    const run = (session.configQueue ?? Promise.resolve()).then(async () => {
+      if (session.status !== 'idle' || session.activeTurn !== undefined) {
+        throw new AgentsError('harness-session-busy', 'cannot change harness model or reasoning effort while a turn is running')
+      }
+      if (session.driver.configure === undefined) {
+        throw new AgentsError('invalid-request', 'this harness session protocol does not support live model or reasoning effort switching')
+      }
+      this.clearIdle(session)
+      try {
+        const snapshot = await session.driver.configure(patch)
+        if (snapshot.model !== undefined) session.model = snapshot.model
+        if (snapshot.reasoningEffort !== undefined) session.reasoningEffort = snapshot.reasoningEffort
+        if (snapshot.sessionMode !== undefined) session.sessionMode = snapshot.sessionMode
+        session.lastError = undefined
+      } catch (error) {
+        if (isAgentsError(error)) throw error
+        throw new AgentsError('invalid-request', describe(error))
+      } finally {
+        if (session.status === 'idle') this.armIdle(session)
+        this.touched(session)
+      }
+      return this.view(session, true)
+    })
+    session.configQueue = run.then(() => undefined, () => undefined)
+    return run.finally(() => { session.configuring = Math.max(0, (session.configuring ?? 1) - 1) })
+  }
+
+  runtimeSnapshot(id: string): HarnessRuntimeSnapshot | undefined {
+    const session = this.sessions.get(id)
+    if (session === undefined) return undefined
+    const runtime = session.driver.runtimeState?.()
+    const model = runtime?.model ?? session.model
+    const reasoningEffort = runtime?.reasoningEffort ?? session.reasoningEffort
+    const sessionMode = runtime?.sessionMode ?? session.sessionMode
+    return {
+      ...(model === undefined ? {} : { model }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(sessionMode === undefined ? {} : { sessionMode }),
+      options: runtime?.options ?? { models: [], efforts: [], modes: [], agents: [], authMethods: [], cliProfiles: [] },
+    }
+  }
+
+  async refreshRuntimeOptions(id: string): Promise<HarnessRuntimeSnapshot | undefined> {
+    const session = this.sessions.get(id)
+    if (session === undefined) return undefined
+    if (session.driver.loadOptions !== undefined) {
+      const snapshot = await session.driver.loadOptions()
+      if (snapshot.model !== undefined) session.model = snapshot.model
+      if (snapshot.reasoningEffort !== undefined) session.reasoningEffort = snapshot.reasoningEffort
+      this.touched(session)
+    }
+    return this.runtimeSnapshot(id)
+  }
+
   private touched(session: InternalSession): void {
     session.updatedAt = this.now()
     this.emitChange(session.id)
@@ -683,8 +758,12 @@ export class HarnessSessionManager {
     this.touched(session)
   }
 
-  private view(session: InternalSession): HarnessLiveSessionView {
+  private view(session: InternalSession, includeOptions = false): HarnessLiveSessionView {
     const permission = session.pendingPermissions.values().next().value as HarnessPermissionView | undefined
+    const runtime = includeOptions ? session.driver.runtimeState?.() : undefined
+    const model = runtime?.model ?? session.model
+    const reasoningEffort = runtime?.reasoningEffort ?? session.reasoningEffort
+    const sessionMode = runtime?.sessionMode ?? session.sessionMode
     return {
       id: session.id,
       profileId: session.profile.id,
@@ -695,6 +774,10 @@ export class HarnessSessionManager {
       status: session.status,
       permissions: session.permissions,
       ...(session.protocol === undefined ? {} : { protocol: session.protocol }),
+      ...(model === undefined ? {} : { model }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(sessionMode === undefined ? {} : { sessionMode }),
+      ...(includeOptions && runtime !== undefined ? { options: runtime.options } : {}),
       ...(session.parentSessionId === undefined ? {} : { parentSessionId: session.parentSessionId }),
       ...(session.callId === undefined ? {} : { callId: session.callId }),
       ...(session.runId === undefined ? {} : { runId: session.runId }),

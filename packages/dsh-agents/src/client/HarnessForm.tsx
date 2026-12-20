@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { failureOf } from './host-api.ts'
 import type { AgentsTransport } from './host-api.ts'
@@ -7,7 +7,6 @@ import {
   DESCRIPTION_MAX_LENGTH,
   HARNESS_COMMAND_MAX_LENGTH,
   HARNESS_CWD_MAX_LENGTH,
-  HARNESS_MODEL_MAX_LENGTH,
   HARNESS_NAME_MAX_LENGTH,
   HARNESS_TIMEOUT_MAX_MS,
   HARNESS_TIMEOUT_MIN_MS,
@@ -15,14 +14,18 @@ import {
   isHarnessId,
   isReservedHarnessToolName,
 } from '../protocol.ts'
-import type { HarnessAdapterInfo, HarnessPermissionMode, HarnessProfile, HarnessProfileDraft, HarnessTransport } from '../protocol.ts'
+import type { HarnessOptionSet, HarnessPermissionMode, HarnessProfile, HarnessProfileDraft, HarnessTransport } from '../protocol.ts'
+import { isAgyMagpieWrapperCommand } from '../protocol.ts'
+import { buildMagpieClaudeSettings, defaultMagpieModel, wrapperCommand } from '../core/harness-presets.ts'
+import { HarnessModelPickers, OptionSelect } from './HarnessOptionControls.tsx'
 import css from './agents.module.css'
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export interface HarnessFormProps {
   harness?: HarnessProfile
-  adapters: readonly HarnessAdapterInfo[]
+  template?: HarnessProfile
+  adapters: readonly import('../protocol.ts').HarnessAdapterInfo[]
   existingIds?: readonly string[]
   sshHosts?: readonly string[]
   transport: AgentsTransport
@@ -48,29 +51,123 @@ function parseArgs(text: string): string[] {
   return text.split(/\r?\n/).map(line => line.trim()).filter(line => line !== '')
 }
 
-function adapterOptionLabel(adapter: HarnessAdapterInfo): string {
+function adapterOptionLabel(adapter: import('../protocol.ts').HarnessAdapterInfo): string {
   return adapter.label + ' · ' + adapter.defaultCommand
 }
 
-export function HarnessForm({ harness, adapters, existingIds, sshHosts, transport, onSaved, onCancel }: HarnessFormProps): ReactNode {
+function parseSettingsObject(text: string): { value?: Record<string, unknown>; invalid: boolean } {
+  const trimmed = text.trim()
+  if (trimmed === '') return { invalid: false }
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { invalid: true }
+    const recordValue = parsed as Record<string, unknown>
+    return Object.keys(recordValue).length === 0 ? { invalid: false } : { value: recordValue, invalid: false }
+  } catch {
+    return { invalid: true }
+  }
+}
+
+export function HarnessForm({ harness, template, adapters, existingIds, sshHosts, transport, onSaved, onCancel }: HarnessFormProps): ReactNode {
   const editing = harness !== undefined
-  const [adapter, setAdapter] = useState(harness?.adapter ?? adapters[0]?.id ?? '')
-  const [name, setName] = useState(harness?.name ?? '')
-  const [id, setId] = useState(harness?.id ?? '')
-  const [description, setDescription] = useState(harness?.description ?? '')
-  const [command, setCommand] = useState(harness?.command ?? '')
-  const [model, setModel] = useState(harness?.model ?? '')
-  const [argsText, setArgsText] = useState((harness?.args ?? []).join('\n'))
-  const [envText, setEnvText] = useState(harness?.env === undefined ? '' : Object.entries(harness.env).map(([key, value]) => key + '=' + value).join('\n'))
-  const [cwd, setCwd] = useState(harness?.cwd ?? '')
-  const [mode, setMode] = useState<HarnessTransport>(harness?.transport ?? 'local')
-  const [sshHost, setSshHost] = useState(harness?.sshHost ?? '')
-  const [timeoutMs, setTimeoutMs] = useState(harness?.timeoutMs === undefined ? '' : String(harness.timeoutMs))
-  const [permissions, setPermissions] = useState<HarnessPermissionMode>(harness?.permissions ?? 'auto')
-  const [enabled, setEnabled] = useState(harness?.enabled ?? true)
+  const seed = harness ?? template
+  const [adapter, setAdapter] = useState(seed?.adapter ?? adapters[0]?.id ?? '')
+  const [name, setName] = useState(editing ? (seed?.name ?? '') : seed !== undefined ? seed.name + ' ' + t('harness.form.copySuffix') : '')
+  const [id, setId] = useState(editing ? (seed?.id ?? '') : '')
+  const [description, setDescription] = useState(seed?.description ?? '')
+  const [command, setCommand] = useState(seed?.command ?? '')
+  const [model, setModel] = useState(seed?.model ?? '')
+  const [reasoningEffort, setReasoningEffort] = useState(seed?.reasoningEffort ?? '')
+  const [cliProfile, setCliProfile] = useState(seed?.cliProfile ?? '')
+  const [settingsPath, setSettingsPath] = useState(seed?.settingsPath ?? '')
+  const [settingsText, setSettingsText] = useState(seed?.settings === undefined ? '' : JSON.stringify(seed.settings, null, 2))
+  const [appDataDir, setAppDataDir] = useState(seed?.appDataDir ?? '')
+  const [agent, setAgent] = useState(seed?.agent ?? '')
+  const [sessionMode, setSessionMode] = useState(seed?.sessionMode ?? '')
+  const [authMethod, setAuthMethod] = useState(seed?.authMethod ?? '')
+  const [argsText, setArgsText] = useState((seed?.args ?? []).join('\n'))
+  const [envText, setEnvText] = useState(seed?.env === undefined ? '' : Object.entries(seed.env).map(([key, value]) => key + '=' + value).join('\n'))
+  const [cwd, setCwd] = useState(seed?.cwd ?? '')
+  const [mode, setMode] = useState<HarnessTransport>(seed?.transport ?? 'local')
+  const [sshHost, setSshHost] = useState(seed?.sshHost ?? '')
+  const [timeoutMs, setTimeoutMs] = useState(seed?.timeoutMs === undefined ? '' : String(seed.timeoutMs))
+  const [permissions, setPermissions] = useState<HarnessPermissionMode>(seed?.permissions ?? 'auto')
+  const [enabled, setEnabled] = useState(seed?.enabled ?? true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [options, setOptions] = useState<HarnessOptionSet | undefined>(undefined)
+  const [optionsLoading, setOptionsLoading] = useState(false)
+  const [optionsError, setOptionsError] = useState('')
+  const [presetNote, setPresetNote] = useState('')
+  const probeSeq = useRef(0)
+
   const selectedAdapter = adapters.find(candidate => candidate.id === adapter)
+  const isAcp = selectedAdapter?.protocol === 'acp' || adapter === 'antigravity' || adapter === 'kimi-code'
+  const supportsSettings = adapter === 'claude-code' || adapter === 'antigravity'
+  const supportsAgent = adapter === 'claude-code' || adapter === 'antigravity'
+  const supportsCliProfile = adapter === 'codex'
+  const supportsAppDataDir = adapter === 'antigravity'
+  const agyWrapperSettingsBlocked = adapter === 'antigravity' && isAgyMagpieWrapperCommand(command.trim() === '' ? undefined : command.trim())
+
+  const buildProbeDraft = (raw: { command?: string; settingsText?: string } = {}): HarnessProfileDraft => {
+    const effectiveCommand = raw.command !== undefined ? raw.command : command
+    const effectiveSettingsText = raw.settingsText !== undefined ? raw.settingsText : settingsText
+    const parsedSettings = parseSettingsObject(effectiveSettingsText)
+    const parsedEnv = parseEnv(envText).env
+    const base: HarnessProfileDraft = {
+      name: name.trim() === '' ? 'probe' : name.trim(),
+      adapter,
+      ...(effectiveCommand.trim() === '' ? {} : { command: effectiveCommand.trim() }),
+      ...(model.trim() === '' ? {} : { model: model.trim() }),
+      ...(reasoningEffort.trim() === '' ? {} : { reasoningEffort: reasoningEffort.trim() }),
+      ...(cliProfile.trim() === '' ? {} : { cliProfile: cliProfile.trim() }),
+      ...(agyWrapperSettingsBlocked || settingsPath.trim() === '' ? {} : { settingsPath: settingsPath.trim() }),
+      ...(agyWrapperSettingsBlocked || parsedSettings.value === undefined ? {} : { settings: parsedSettings.value }),
+      ...(appDataDir.trim() === '' ? {} : { appDataDir: appDataDir.trim() }),
+      ...(agent.trim() === '' ? {} : { agent: agent.trim() }),
+      ...(sessionMode.trim() === '' ? {} : { sessionMode: sessionMode.trim() }),
+      ...(authMethod.trim() === '' ? {} : { authMethod: authMethod.trim() }),
+      ...(parseArgs(argsText).length === 0 ? {} : { args: parseArgs(argsText) }),
+      ...(Object.keys(parsedEnv).length === 0 ? {} : { env: parsedEnv }),
+      ...(cwd.trim() === '' ? {} : { cwd: cwd.trim() }),
+      transport: mode,
+      ...(mode === 'ssh' && sshHost.trim() !== '' ? { sshHost: sshHost.trim() } : {}),
+      permissions,
+    }
+    return base
+  }
+
+  const loadOptions = async (refresh: boolean, modelToProbe?: string, raw: { command?: string; settingsText?: string } = {}): Promise<void> => {
+    if (adapter.trim() === '') return
+    const seq = ++probeSeq.current
+    setOptionsLoading(true)
+    try {
+      const next = await transport.harnessOptions({
+        harness: buildProbeDraft(raw),
+        ...(modelToProbe !== undefined && modelToProbe.trim() !== '' ? { model: modelToProbe.trim() } : {}),
+        ...(refresh ? { refresh: true } : {}),
+      })
+      if (seq !== probeSeq.current) return
+      setOptions(next)
+      setOptionsError('')
+    } catch (failure) {
+      if (seq !== probeSeq.current) return
+      setOptionsError(failureOf(failure).message)
+    } finally {
+      if (seq === probeSeq.current) setOptionsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadOptions(false)
+  }, [adapter])
+
+  useEffect(() => {
+    if (!isAcp || model.trim() === '') return
+    const timer = globalThis.setTimeout(() => { void loadOptions(false, model.trim()) }, 350)
+    return () => { globalThis.clearTimeout(timer) }
+  }, [model, isAcp])
+
   const idValue = editing ? (harness?.id ?? '') : id
   const trimmedId = editing ? idValue : idValue.trim()
   const adapterListed = adapters.some(candidate => candidate.id === adapter)
@@ -78,6 +175,45 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
   const idTaken = !editing && trimmedId !== '' && (existingIds ?? []).includes(trimmedId)
   const idReserved = !editing && trimmedId !== '' && isHarnessId(trimmedId) && isReservedHarnessToolName(derivedHarnessToolName(trimmedId))
   const sshListed = sshHosts === undefined || sshHost === '' || sshHosts.includes(sshHost)
+  const magpieWrapper = wrapperCommand(options?.commands, 'magpie')
+  const magpieSelected = model !== '' && (options?.magpieModels ?? []).some(item => item.value === model)
+  const claudeRoutedToMagpie = settingsText.includes('ANTHROPIC_BASE_URL') && settingsText.includes(options?.magpieBaseUrl ?? '3425')
+
+  const applyPreset = (key: string): void => {
+    if (key === '') return
+    setError('')
+    setPresetNote(t('harness.form.presetApplied'))
+    if (key === 'native') {
+      setCommand('')
+      setModel('')
+      setReasoningEffort('')
+      setCliProfile('')
+      setSettingsPath('')
+      setSettingsText('')
+      setAppDataDir('')
+      setAgent('')
+      setSessionMode('')
+      setAuthMethod('')
+      void loadOptions(true, '', { command: '', settingsText: '' })
+      return
+    }
+    if (key === 'magpie-claude') {
+      const settingsObj = buildMagpieClaudeSettings(options?.magpieBaseUrl)
+      const nextModel = model.trim() === '' ? (defaultMagpieModel(options?.magpieModels) ?? '') : model.trim()
+      setCommand('')
+      setSettingsPath('')
+      setSettingsText(JSON.stringify(settingsObj, null, 2))
+      if (nextModel !== '') setModel(nextModel)
+      void loadOptions(true, nextModel, { command: '', settingsText: JSON.stringify(settingsObj) })
+      return
+    }
+    if (key === 'magpie-wrapper' && magpieWrapper !== undefined) {
+      setCommand(magpieWrapper)
+      setSettingsPath('')
+      setSettingsText('')
+      void loadOptions(true, model, { command: magpieWrapper, settingsText: '' })
+    }
+  }
 
   const submit = (): void => {
     if (saving) return
@@ -105,6 +241,11 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
     const parsed = parseEnv(envText)
     if (parsed.badLine !== undefined) {
       setError(t('harness.form.envInvalid', { line: String(parsed.badLine.line), text: parsed.badLine.text }))
+      return
+    }
+    const parsedSettings = parseSettingsObject(settingsText)
+    if (parsedSettings.invalid) {
+      setError(t('harness.form.settingsInvalid'))
       return
     }
     const trimmedHost = sshHost.trim()
@@ -141,6 +282,14 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
       enabled,
       ...(trimmedCommand === '' ? {} : { command: trimmedCommand }),
       ...(trimmedModel === '' ? {} : { model: trimmedModel }),
+      ...(reasoningEffort.trim() === '' ? {} : { reasoningEffort: reasoningEffort.trim() }),
+      ...(supportsCliProfile && cliProfile.trim() !== '' ? { cliProfile: cliProfile.trim() } : {}),
+      ...(supportsSettings && !agyWrapperSettingsBlocked && settingsPath.trim() !== '' ? { settingsPath: settingsPath.trim() } : {}),
+      ...(supportsSettings && !agyWrapperSettingsBlocked && parsedSettings.value !== undefined ? { settings: parsedSettings.value } : {}),
+      ...(supportsAppDataDir && appDataDir.trim() !== '' ? { appDataDir: appDataDir.trim() } : {}),
+      ...(supportsAgent && agent.trim() !== '' ? { agent: agent.trim() } : {}),
+      ...(isAcp && sessionMode.trim() !== '' ? { sessionMode: sessionMode.trim() } : {}),
+      ...(isAcp && authMethod.trim() !== '' ? { authMethod: authMethod.trim() } : {}),
       ...(args.length === 0 ? {} : { args }),
       ...(Object.keys(env).length === 0 ? {} : { env }),
       ...(trimmedCwd === '' ? {} : { cwd: trimmedCwd }),
@@ -221,16 +370,153 @@ export function HarnessForm({ harness, adapters, existingIds, sshHosts, transpor
             <textarea className={css.textarea} name="description" rows={2} maxLength={DESCRIPTION_MAX_LENGTH} value={description} placeholder={t('harness.form.descriptionPlaceholder')} onChange={(event) => { setDescription(event.target.value) }} />
           </label>
         </fieldset>
+
+        <fieldset className={css.formGroup} data-dsh-part="harness-profile-model-group">
+          <legend className={css.formGroupTitle}>{t('harness.form.profileSection')}</legend>
+          <label className={css.field}>
+            <span className={css.fieldLabel}>{t('harness.form.profileTemplate')}</span>
+            <select className={css.input} name="profilePreset" value="" onChange={(event) => applyPreset(event.target.value)}>
+              <option value="">{t('harness.form.profileTemplate')}</option>
+              <option value="native">{t('harness.form.presetNative')}</option>
+              {adapter === 'claude-code' ? <option value="magpie-claude">{t('harness.form.presetMagpieClaude')}</option> : null}
+              {adapter === 'antigravity' && magpieWrapper !== undefined ? (
+                <option value="magpie-wrapper">{t('harness.form.presetMagpieWrapper', { command: magpieWrapper.split('/').pop() ?? magpieWrapper })}</option>
+              ) : null}
+            </select>
+            <span className={css.fieldHint}>{t('harness.form.profileTemplateHint')}</span>
+          </label>
+          {presetNote === '' ? null : <p className={css.feedback + ' ' + css.feedbackOk} role="status">{presetNote}</p>}
+
+          <HarnessModelPickers
+            model={model}
+            reasoningEffort={reasoningEffort}
+            options={options}
+            loading={optionsLoading}
+            emptyModelLabel={t('harness.form.modelDefault')}
+            emptyEffortLabel={t('harness.form.effortDefault')}
+            onModelChange={setModel}
+            onEffortChange={setReasoningEffort}
+          />
+          <div className={css.inlineRow}>
+            <button type="button" className={css.secondary} name="refreshOptions" disabled={optionsLoading} onClick={() => { void loadOptions(true, model) }}>
+              {t('harness.form.refreshModels')}
+            </button>
+          </div>
+          {optionsError !== '' ? (
+            <span className={css.fieldHint + ' ' + css.fieldHintError} role="alert">{t('harness.form.optionsLoadFailed', { detail: optionsError })}</span>
+          ) : options?.warnings !== undefined && options.warnings.length > 0 ? (
+            <span className={css.fieldHint} role="status">{t('harness.form.optionsLoadFailed', { detail: options.warnings[0] ?? '' })}</span>
+          ) : null}
+          {magpieSelected && adapter === 'claude-code' && !claudeRoutedToMagpie ? (
+            <span className={css.fieldHint}>{t('harness.form.magpieModelRouteHint')}</span>
+          ) : null}
+
+          {supportsCliProfile ? (
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('harness.form.cliProfile')}</span>
+              <OptionSelect
+                name="cliProfile"
+                value={cliProfile}
+                items={options?.cliProfiles ?? []}
+                emptyLabel={t('harness.form.cliProfileEmpty')}
+                allowCustom
+                hint={t('harness.form.cliProfileHint')}
+                onChange={setCliProfile}
+              />
+            </label>
+          ) : null}
+
+          {supportsAppDataDir ? (
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('harness.form.appDataDir')}</span>
+              <OptionSelect
+                name="appDataDir"
+                value={appDataDir}
+                items={options?.appDataDirs ?? []}
+                emptyLabel={t('harness.form.appDataDirEmpty')}
+                allowCustom
+                hint={t('harness.form.appDataDirHint')}
+                onChange={setAppDataDir}
+              />
+            </label>
+          ) : null}
+
+          {supportsSettings ? (
+            <>
+              <label className={css.field}>
+                <span className={css.fieldLabel}>{t('harness.form.settingsPath')}</span>
+                <OptionSelect
+                  name="settingsPath"
+                  value={settingsPath}
+                  disabled={agyWrapperSettingsBlocked}
+                  items={options?.settingsFiles ?? []}
+                  emptyLabel={t('harness.form.settingsPathEmpty')}
+                  allowCustom
+                  onChange={setSettingsPath}
+                />
+              </label>
+              <label className={css.field}>
+                <span className={css.fieldLabel}>{t('harness.form.settingsJson')}</span>
+                <textarea className={css.textarea} name="settings" rows={4} value={settingsText} disabled={agyWrapperSettingsBlocked} onChange={(event) => { setSettingsText(event.target.value) }} />
+                <span className={css.fieldHint}>{agyWrapperSettingsBlocked ? t('harness.form.wrapperSettingsHint') : t('harness.form.settingsJsonHint')}</span>
+              </label>
+            </>
+          ) : null}
+
+          {supportsAgent ? (
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('harness.form.agent')}</span>
+              <OptionSelect
+                name="agent"
+                value={agent}
+                items={options?.agents ?? []}
+                emptyLabel={t('harness.form.agentEmpty')}
+                allowCustom
+                hint={t('harness.form.agentHint')}
+                onChange={setAgent}
+              />
+            </label>
+          ) : null}
+
+          {isAcp ? (
+            <>
+              <label className={css.field}>
+                <span className={css.fieldLabel}>{t('harness.form.sessionMode')}</span>
+                <OptionSelect
+                  name="sessionMode"
+                  value={sessionMode}
+                  items={options?.modes ?? []}
+                  emptyLabel={t('harness.form.sessionModeEmpty')}
+                  allowCustom
+                  onChange={setSessionMode}
+                />
+              </label>
+              <label className={css.field}>
+                <span className={css.fieldLabel}>{t('harness.form.authMethod')}</span>
+                <OptionSelect
+                  name="authMethod"
+                  value={authMethod}
+                  items={[
+                    { value: 'gemini-api-key', label: 'gemini-api-key' },
+                    { value: 'oauth-personal', label: 'oauth-personal' },
+                    ...(options?.authMethods ?? []),
+                  ]}
+                  emptyLabel={t('harness.form.authMethodAuto')}
+                  allowCustom
+                  hint={t('harness.form.authMethodHint')}
+                  onChange={setAuthMethod}
+                />
+              </label>
+            </>
+          ) : null}
+        </fieldset>
+
         <fieldset className={css.formGroup}>
           <legend className={css.formGroupTitle}>{t('form.runtime')}</legend>
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('harness.form.command')}</span>
             <input className={css.input} name="command" value={command} maxLength={HARNESS_COMMAND_MAX_LENGTH} placeholder={selectedAdapter === undefined ? '' : selectedAdapter.defaultCommand} onChange={(event) => { setCommand(event.target.value) }} />
             <span className={css.fieldHint}>{t('harness.form.commandHint')}</span>
-          </label>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('form.model')}</span>
-            <input className={css.input} name="model" value={model} maxLength={HARNESS_MODEL_MAX_LENGTH} placeholder={t('harness.form.modelPlaceholder')} onChange={(event) => { setModel(event.target.value) }} />
           </label>
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('harness.form.args')}</span>

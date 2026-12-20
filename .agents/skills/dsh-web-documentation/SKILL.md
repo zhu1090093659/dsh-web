@@ -15,6 +15,14 @@ Documentation describes current behavior and is part of the shipped interface. R
 - Keep one fact in its owning document and link to it elsewhere. Put temporary handoffs and validation snapshots in `docs/archive/`, not long-lived documentation.
 - Describe behavior, prerequisites, configuration, failure modes, limitations, and security consequences that users or maintainers need. Do not preserve a change narrative in current-state documents.
 
+## Write READMEs as product entry points
+
+The root [README.md](../../../README.md) and its English mirror are concise product pages: what the project is, what it currently offers, how to install it, and where deeper documents live. Lead each capability with the user-visible outcome and link the owning package README or topic doc instead of duplicating protocols, internal identifiers, or long implementation lists. Keep package READMEs as their own user contracts, and keep direction, rationale, and history in Agent Notes and release notes.
+
+## Treat existing media and sponsor blocks as anchored
+
+When rewriting prose, leave existing images, sponsor banners and copy (including links and UTM parameters), image captions or introduction lines, generated contributor ranges, and each block's section and order unchanged unless the task explicitly asks to replace that material. Check counts, version badges, feature switches, and package inventory against `package.json`, aggregate manifests, satellite data, and source before publishing; update the Chinese and English versions together so headings, tables, lists, images, and captions mirror each other.
+
 ## Maintain bilingual README pairs
 
 For an in-scope package README change, update all three files together:

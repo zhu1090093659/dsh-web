@@ -451,6 +451,7 @@ export interface NativeMirrorStatusView {
   running: boolean
   permission?: HarnessPermissionView
   lastError?: string
+  droppedRequestIds?: readonly string[]
 }
 
 /** Bound name and intent so a caller cannot turn the model call into a data pump. */

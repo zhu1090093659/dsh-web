@@ -10,7 +10,7 @@ import { memberBriefFor } from '../src/host/member-prompt.ts'
 import { NativeLaunchCoordinator } from '../src/host/native-launch.ts'
 import type { NativeAgentMirror } from '../src/host/native-mirror.ts'
 import type { HarnessHostFace } from '../src/host/harness-service.ts'
-import type { HarnessProfile, NativeLaunchRequestBody } from '../src/protocol.ts'
+import { HARNESS_PROMPT_MAX_LENGTH, type HarnessProfile, type NativeLaunchRequestBody } from '../src/protocol.ts'
 import { AgentsError } from '../src/core/errors.ts'
 
 const roots: string[] = []
@@ -87,6 +87,8 @@ function setup(profiles: HarnessProfile[] = []) {
   services.push(service)
   const mirrorOpens: Array<{ title: string; baseCwd: string; firstPromptPrefix?: string }> = []
   const mirrorPrompts: Array<{ localSessionId: string; text: string }> = []
+  const mirrorDiscards: string[] = []
+  let failMirrorPrompt = false
   const fakeMirror = {
     open: async (input: { title: string; baseCwd: string; firstPromptPrefix?: string }) => {
       mirrorOpens.push(input)
@@ -94,11 +96,18 @@ function setup(profiles: HarnessProfile[] = []) {
     },
     prompt: async (input: { localSessionId: string; text: string }) => {
       mirrorPrompts.push(input)
+      if (failMirrorPrompt) throw new Error('CLI rejected first prompt')
       return { accepted: true as const }
+    },
+    discard: async (localSessionId: string) => {
+      mirrorDiscards.push(localSessionId)
     },
   } as unknown as NativeAgentMirror
   const coordinator = new NativeLaunchCoordinator({ service, harness: harnessFaceWith(profiles), mirror: fakeMirror })
-  return { service, coordinator, creates, renames, permissions, models, squadRunsSeen, mirrorOpens, mirrorPrompts }
+  return {
+    service, coordinator, creates, renames, permissions, models, squadRunsSeen, mirrorOpens, mirrorPrompts, mirrorDiscards,
+    setFailMirrorPrompt: (value: boolean) => { failMirrorPrompt = value },
+  }
 }
 
 async function errorCodeOf(promise: Promise<unknown>): Promise<string | undefined> {
@@ -177,5 +186,37 @@ describe('native launch coordinator', () => {
     expect(missingCode).toBe('team-not-found')
     expect(mirrorOpens).toEqual([])
     expect(creates).toEqual([])
+  })
+
+  it('user launching a harness member, harness Lead or harness with oversized composed first prompt refuses before opening a mirror', async () => {
+    // Given a harness profile bound to a brief-carrying member and a Lead with member briefs
+    const claude = { id: 'claude', name: 'Claude', adapter: 'claude-code', enabled: true, transport: 'local' as const, createdAt: 1, updatedAt: 1 }
+    const { service, coordinator, mirrorOpens, mirrorPrompts, mirrorDiscards } = setup([claude])
+    const team = service.saveTeam({ name: '简报小队', leadHarness: 'claude' })
+    const withMember = service.saveMember(team.id, { name: '长简报成员', harness: 'claude', brief: 'B'.repeat(200) })
+    const memberId = withMember.members[0]!.id
+    const nearCap = 'x'.repeat(HARNESS_PROMPT_MAX_LENGTH - 50)
+    // When launching each branch with a firstMessage that overflows once its brief prefix is prepended
+    const memberCode = await errorCodeOf(coordinator.launch({ target: { kind: 'member', teamId: team.id, memberId }, firstMessage: nearCap }))
+    const squadCode = await errorCodeOf(coordinator.launch({ target: { kind: 'squad', teamId: team.id }, firstMessage: nearCap }))
+    const harnessCode = await errorCodeOf(coordinator.launch({ target: { kind: 'harness', harnessId: 'claude' }, firstMessage: 'x'.repeat(HARNESS_PROMPT_MAX_LENGTH + 1) }))
+    // Then all three fail with invalid-request before mirror.open, mirror.prompt or discard is ever called
+    expect([memberCode, squadCode, harnessCode]).toEqual(['invalid-request', 'invalid-request', 'invalid-request'])
+    expect(mirrorOpens).toEqual([])
+    expect(mirrorPrompts).toEqual([])
+    expect(mirrorDiscards).toEqual([])
+  })
+
+  it('user launching a mirror with firstMessage calls mirror.discard on prompt failure and rethrows original failure', async () => {
+    // Given a coordinator whose mirror opens but first prompt delivery fails
+    const claude = { id: 'claude', name: 'Claude', adapter: 'claude-code', enabled: true, transport: 'local' as const, createdAt: 1, updatedAt: 1 }
+    const { coordinator, mirrorOpens, mirrorDiscards, setFailMirrorPrompt } = setup([claude])
+    setFailMirrorPrompt(true)
+    // When launching the harness with a firstMessage
+    const message = await coordinator.launch({ target: { kind: 'harness', harnessId: 'claude' }, firstMessage: '首条消息' }).then(() => 'resolved', (error: unknown) => (error as Error).message)
+    // Then discard rolled back the opened session and original failure was rethrown
+    expect(message).toBe('CLI rejected first prompt')
+    expect(mirrorOpens).toHaveLength(1)
+    expect(mirrorDiscards).toEqual(['mirror-local-1'])
   })
 })

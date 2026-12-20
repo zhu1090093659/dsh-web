@@ -21,3 +21,5 @@ Status: implemented
 ## Consequences
 
 远程会话现在通过与本机会话相同的原生对话与会话面板渲染，包含子智能体、后台任务分区以及子会话线程。本机 Host 以远端 id 与 cwd 保存镜像会话；它们在侧边栏隐藏，但会留在本地会话存储中，直到清理；镜像状态只通过登记文件维持。实时镜像每 2 秒轮询；镜像输入暂不支持图片，没有宿主桥时也不支持远端子会话续聊。测试覆盖宿主镜像投影/追加/重启复用、原始镜像读取、客户端原生打开与 prompt 拦截，以及宿主桥 fresh 与 subagent 操作；镜像序列也已用真实远端 mac 会话日志和真实本机 DSH 会话服务跑通。
+
+模型选择器或 `@` 唤醒启动的 CLI Harness 会话复用这一「本机 live Session」模式承载外部 CLI 进程（由 `agent/assistant-stream` 流式帧与仅追加的事件驱动，而不是轮询远端日志），详见[从模型选择器以原生会话启动小队、成员与 CLI Harness](../feature/2026-12-20-agents-native-model-selector.zh.md)。

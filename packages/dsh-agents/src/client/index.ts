@@ -17,7 +17,7 @@ import type { PluginCardContext, SettingsPluginItemOwnerProps } from './plugin-c
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { bridgeSessionFaces, createSessionFaces } from './session-faces.ts'
 import { bridgeAgentMention, createMentionStateCache } from './agent-mention.ts'
-import { createMirrorBridge, installNativeMirrorPromptBridge } from './native-mirror.ts'
+import { createMirrorBridge, installMirrorBridgeSync, installMirrorDisplayBridge, installNativeMirrorPromptBridge } from './native-mirror.ts'
 import { registerMirrorPermissions } from './mirror-permission.tsx'
 import { registerAgentModelMenu } from './model-menu.tsx'
 
@@ -96,11 +96,20 @@ export function apply(ctx: ClientContext): void {
   } catch {
   }
   try {
-    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport)
+    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport, () => optionalService(ctx, 'sessions'))
     ctx.effect(() => disposePromptBridge, 'dsh-agents: native mirror prompt bridge')
   } catch {
   }
-  void transport.nativeMirrorIds().then(({ sessionIds }) => { mirrorBridge.set(sessionIds) }).catch(() => undefined)
+  try {
+    const disposeDisplayBridge = installMirrorDisplayBridge(ctx, mirrorBridge)
+    ctx.effect(() => disposeDisplayBridge, 'dsh-agents: native mirror display bridge')
+  } catch {
+  }
+  try {
+    const disposeBridgeSync = installMirrorBridgeSync(ctx, mirrorBridge, transport)
+    ctx.effect(() => disposeBridgeSync, 'dsh-agents: native mirror id refresh')
+  } catch {
+  }
   try {
     const disposeActivity = registerAgentsSessionActivity(ctx, runMirror, async () => (await transport.state()).runs, transport)
     ctx.effect(() => disposeActivity, 'dsh-agents: session activity')

@@ -772,6 +772,7 @@ describe('remote sidebar view modes', () => {
 
     // When the operator selects branch-only mode
     await act(async () => { rowMeta.set('branch') })
+    // Then only branch metadata stays on the existing row
     expect(tree.querySelector(selector)).toBe(row)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
     expect(row.querySelector('[data-ssh-session-branch]')?.textContent).toBe('main')
@@ -779,6 +780,7 @@ describe('remote sidebar view modes', () => {
 
     // When the operator selects device-only mode
     await act(async () => { rowMeta.set('device') })
+    // Then only device metadata stays on the existing row
     expect(tree.querySelector(selector)).toBe(row)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')?.previousElementSibling?.textContent).toContain('Session sess-meta')
     expect(row.querySelector('[data-ssh-session-branch]')).toBeNull()
@@ -786,6 +788,7 @@ describe('remote sidebar view modes', () => {
 
     // When metadata is disabled entirely
     await act(async () => { rowMeta.set('none') })
+    // Then the metadata line is removed while the row and title stay in place
     expect(tree.querySelector(selector)).toBe(row)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
     expect(row.querySelector('[data-ssh-session-branch]')).toBeNull()
@@ -795,6 +798,7 @@ describe('remote sidebar view modes', () => {
 
     // When an unknown runtime preference arrives
     await act(async () => { rowMeta.set('unexpected') })
+    // Then both metadata kinds are restored on the same row without layout or listener changes
     const restored = row.querySelector('[data-dsh-ssh-session-meta-line]')
     expect(tree.querySelector(selector)).toBe(row)
     expect(restored?.previousElementSibling?.textContent).toContain('Session sess-meta')

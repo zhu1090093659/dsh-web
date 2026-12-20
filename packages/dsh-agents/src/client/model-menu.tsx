@@ -134,6 +134,7 @@ export interface AgentModelMenuPaneProps {
   readonly cache: MentionStateCache
   readonly bridge: MirrorBridge
   readonly getCwd?: (sessionId: string | undefined) => string | undefined
+  readonly ensureSessionListed?: (sessionId: string) => Promise<void>
 }
 
 export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
@@ -175,8 +176,14 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
       if (result.mirror) props.bridge.add(result.sessionId)
       const opener = props.faces.getSnapshot().openSession
       if (opener === undefined) throw new Error(t('modelMenu.openUnavailable'))
+      await props.ensureSessionListed?.(result.sessionId)
+      try {
+        opener(result.sessionId)
+      } catch {
+        await props.ensureSessionListed?.(result.sessionId)
+        opener(result.sessionId)
+      }
       props.dismiss?.()
-      opener(result.sessionId)
     } catch (error) {
       const message = error instanceof Error && error.message !== '' ? error.message : failureOf(error).message
       setActionError(message)
@@ -269,6 +276,15 @@ export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuD
     const sessions = typeof get === 'function' ? get.call(ctx, 'sessions') : undefined
     return cwdFromSessions(sessions, sessionId)
   }
+  const ensureSessionListed = async (sessionId: string): Promise<void> => {
+    const sessions = typeof get === 'function' ? get.call(ctx, 'sessions') as {
+      list?: { getSnapshot?: () => { byId?: Record<string, unknown> } }
+      refresh?: () => Promise<unknown>
+    } | undefined : undefined
+    const listed = (): boolean => typeof sessions?.list?.getSnapshot === 'function' && sessions.list.getSnapshot().byId?.[sessionId] !== undefined
+    if (listed() || typeof sessions?.refresh !== 'function') return
+    try { await sessions.refresh() } catch { /* opener retries once after a failed list refresh */ }
+  }
   const disposers: Array<() => void> = []
   disposers.push(slots.inject('conversation.input.model.options', () => slots.register({
     name: 'conversation.input.model.options',
@@ -285,6 +301,7 @@ export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuD
       cache: deps.cache,
       bridge: deps.bridge,
       getCwd,
+      ensureSessionListed,
     }),
   }, AgentModelMenuPane as never)))
   return () => { for (const dispose of disposers.splice(0).reverse()) dispose() }

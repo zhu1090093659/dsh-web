@@ -18,6 +18,8 @@ export const NATIVE_MIRROR_REGISTRY_FILE = 'native-mirrors.json'
 export const NATIVE_MIRROR_SYNC_DEBOUNCE_MS = 40
 export const NATIVE_MIRROR_SWEEP_MS = 1_500
 export const NATIVE_MIRROR_MAX_QUEUED = 32
+export const NATIVE_MIRROR_MAX_REOPEN_FAILURES = 3
+const TURN_ERROR_MESSAGE_MAX = 2_000
 
 export interface NativeMirrorData {
   flush(): Promise<void>
@@ -81,6 +83,11 @@ interface MirrorRecord {
   streamRevision: number
   lastEmittedRunning: boolean
   cancelRequested: boolean
+  reopenFailures: number
+  queuePaused: boolean
+  readonly errorNotices: string[]
+  readonly droppedRequestIds: Set<string>
+  turnError?: string
   lastView?: HarnessLiveSessionView
   data: NativeMirrorData
   session: NativeMirrorSession
@@ -178,6 +185,12 @@ function callIdOf(entry: HarnessTranscriptEntry): string {
   return 'harness-call-' + String(entry.seq)
 }
 
+function boundedErrorMessage(text: string | undefined): string {
+  const trimmed = text === undefined ? '' : text.trim()
+  const base = trimmed === '' ? 'the harness turn failed' : trimmed
+  return base.length > TURN_ERROR_MESSAGE_MAX ? base.slice(0, TURN_ERROR_MESSAGE_MAX) : base
+}
+
 export class NativeAgentMirror {
   private readonly harness: HarnessHostFace
   private readonly getService: (name: string) => unknown
@@ -252,6 +265,10 @@ export class NativeAgentMirror {
           streamRevision: 0,
           lastEmittedRunning: false,
           cancelRequested: false,
+          reopenFailures: 0,
+          queuePaused: false,
+          errorNotices: [],
+          droppedRequestIds: new Set(),
           data,
           session,
           detach,
@@ -260,14 +277,9 @@ export class NativeAgentMirror {
           draining: false,
           closed: false,
         }
-        if (record.stepOpen) {
-          record.session.append('step/end', { turn: record.mirrorTurn, step: record.mirrorStep })
-          record.stepOpen = false
-        }
-        if (record.turnOpen) {
-          record.session.append('turn/end', { turn: record.mirrorTurn, reason: { kind: 'interrupted' } })
-          record.turnOpen = false
-        }
+        // sessionData.open(mode: 'write') already wrote interruptedTurnClosers to disk; never append duplicates here.
+        record.stepOpen = false
+        record.turnOpen = false
         record.activeHarnessTurn = -1
         this.records.set(record.localId, record)
         this.syncRecord(record)
@@ -285,6 +297,9 @@ export class NativeAgentMirror {
       throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no streaming harness session host')
     }
     const cwd = resolveHarnessCwd(input.profile.cwd, input.baseCwd)
+    // Resolve host services before spawning a CLI so missing services fail without leaking a process.
+    const dataService = this.sessionData()
+    const sessions = this.sessionStore()
     const handle = await openSession.call(this.harness, input.profile, { baseCwd: cwd })
     const localId = 'session-' + randomUUID()
     const header: Record<string, unknown> = {
@@ -295,28 +310,24 @@ export class NativeAgentMirror {
       isSeeded: false,
       delegationDepth: 0,
     }
-    const data = await this.sessionData().create(header)
-    const sessions = this.sessionStore()
-    let session: NativeMirrorSession
+    let data: NativeMirrorData | undefined
+    let session: NativeMirrorSession | undefined
+    let detach: (() => void) | undefined
     try {
+      data = await dataService.create(header)
       session = sessions.prepare(data, { mode: 'restore' })
       await data.flush()
-    } catch (error) {
-      await data.close().catch(() => undefined)
-      await this.harness.closeSession?.(handle.id).catch(() => undefined)
-      throw error
-    }
-    const detach = sessions.enter(session)
-    try {
+      detach = sessions.enter(session)
       sessions.announce(session)
+      session.append('session/title', { title: input.title, messageSeqs: [], source: { kind: 'user' } })
+      await data.flush().catch(() => undefined)
+      if (data === undefined || session === undefined || detach === undefined) throw new AgentsError('session-create-failed', 'the mirror session data was not created')
     } catch (error) {
-      detach()
-      await data.close().catch(() => undefined)
-      await this.harness.closeSession?.(handle.id).catch(() => undefined)
+      if (detach !== undefined) { try { detach() } catch { /* already detached */ } }
+      if (data !== undefined) { try { await data.close() } catch { /* already closed */ } }
+      try { await this.harness.closeSession?.(handle.id) } catch { /* CLI already exited */ }
       throw error
     }
-    session.append('session/title', { title: input.title, messageSeqs: [], source: { kind: 'user' } })
-    await data.flush().catch(() => undefined)
     const record: MirrorRecord = {
       localId,
       harnessSessionId: handle.id,
@@ -336,6 +347,10 @@ export class NativeAgentMirror {
       streamRevision: 0,
       lastEmittedRunning: false,
       cancelRequested: false,
+      reopenFailures: 0,
+      queuePaused: false,
+      errorNotices: [],
+      droppedRequestIds: new Set(),
       data,
       session,
       detach,
@@ -355,6 +370,8 @@ export class NativeAgentMirror {
     if (record.queue.length >= NATIVE_MIRROR_MAX_QUEUED) {
       throw new AgentsError('harness-session-busy', 'too many messages are already queued for this harness session')
     }
+    record.reopenFailures = 0
+    record.queuePaused = false
     const item: QueuedPrompt = { text: input.text, ...(input.requestId === undefined ? {} : { requestId: input.requestId }) }
     record.queue.push(item)
     try {
@@ -367,16 +384,55 @@ export class NativeAgentMirror {
     return { accepted: true }
   }
 
-  async cancel(localSessionId: string): Promise<{ accepted: true }> {
+  async cancel(localSessionId: string): Promise<{ accepted: true; droppedRequestIds: string[] }> {
     const record = this.requireRecord(localSessionId)
-    record.queue.length = 0
+    const dropped = new Set<string>()
+    for (const item of record.queue) if (item.requestId !== undefined) dropped.add(item.requestId)
+    record.queue.splice(0, record.queue.length)
     record.cancelRequested = true
     const cancelSession = this.harness.cancelSession
-    if (cancelSession !== undefined && this.harnessSessionAlive(record.harnessSessionId)) {
-      await cancelSession.call(this.harness, record.harnessSessionId)
+    let cancelFailed = false
+    try {
+      if (cancelSession !== undefined && this.harnessSessionAlive(record.harnessSessionId)) {
+        await cancelSession.call(this.harness, record.harnessSessionId)
+      }
+    } catch (error) {
+      cancelFailed = true
+      this.warnFn('dsh-agents native mirror cancel failed', error)
+    } finally {
+      this.syncRecord(record)
+      if (cancelFailed || !record.turnOpen) record.cancelRequested = false
+      this.persistRegistry()
     }
-    this.syncRecord(record)
-    return { accepted: true }
+    return { accepted: true, droppedRequestIds: [...dropped] }
+  }
+
+  /** Roll back a failed launch mirror so it disappears from the sidebar and native-mirrors.json. */
+  async discard(localSessionId: string): Promise<void> {
+    const record = this.records.get(localSessionId)
+    if (record === undefined) return
+    record.closed = true
+    if (record.timer !== undefined) {
+      clearTimeout(record.timer)
+      record.timer = undefined
+    }
+    try {
+      if (record.liveStream !== undefined) {
+        this.emitStreamFrame(record, { type: 'end', attemptId: record.liveStream.attemptId, revision: this.nextRevision(record), index: record.liveStream.chunkCount, outcome: { kind: 'abandoned' } })
+        record.liveStream = undefined
+      }
+    } catch {
+      record.liveStream = undefined
+    }
+    this.records.delete(record.localId)
+    this.persistRegistry()
+    try { await this.harness.closeSession?.(record.harnessSessionId) } catch (error) { this.warnFn('dsh-agents native mirror discard CLI close failed', error) }
+    try {
+      const registry = this.getService('workspaceRegistry') as { archiveSession?: (id: string) => Promise<void> } | undefined
+      if (typeof registry?.archiveSession === 'function') await registry.archiveSession(record.localId)
+    } catch (error) { this.warnFn('dsh-agents native mirror discard archive failed', error) }
+    try { record.detach() } catch (error) { this.warnFn('dsh-agents native mirror discard detach failed', error) }
+    try { await record.data.close() } catch (error) { this.warnFn('dsh-agents native mirror discard data close failed', error) }
   }
 
   async permission(input: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
@@ -403,6 +459,7 @@ export class NativeAgentMirror {
       running: record.lastEmittedRunning,
       ...(view?.permission === undefined ? {} : { permission: view.permission }),
       ...(view?.lastError === undefined ? {} : { lastError: view.lastError }),
+      ...(record.droppedRequestIds.size === 0 ? {} : { droppedRequestIds: [...record.droppedRequestIds] }),
     }
   }
 
@@ -413,7 +470,7 @@ export class NativeAgentMirror {
       this.syncRecord(record)
     }
     for (const record of [...this.records.values()]) {
-      if (record.closed || record.queue.length === 0) continue
+      if (record.closed || record.queue.length === 0 || record.queuePaused) continue
       void this.drainQueue(record, false).catch(() => undefined)
     }
   }
@@ -506,12 +563,29 @@ export class NativeAgentMirror {
   }
 
   private async drainQueue(record: MirrorRecord, throwOnError: boolean): Promise<void> {
-    if (record.draining || record.closed || this.disposed) return
+    if (record.draining || record.closed || this.disposed || record.queuePaused) return
     record.draining = true
     try {
       let reopenAttempts = 0
-      while (record.queue.length > 0 && !record.closed && !this.disposed) {
-        const view = await this.ensureHarnessSession(record)
+      while (record.queue.length > 0 && !record.closed && !this.disposed && !record.queuePaused) {
+        let view: HarnessLiveSessionView
+        try {
+          view = await this.ensureHarnessSession(record)
+          if (view.canFollowUp || view.activeTurn !== undefined || view.status === 'running') record.reopenFailures = 0
+        } catch (error) {
+          record.reopenFailures += 1
+          if (throwOnError) throw error
+          this.warnFn('dsh-agents native mirror harness session reopen failed', error)
+          if (record.reopenFailures >= NATIVE_MIRROR_MAX_REOPEN_FAILURES) {
+            record.queuePaused = true
+            for (const pending of record.queue) {
+              if (pending.requestId !== undefined) this.markDroppedRequest(record, pending.requestId)
+            }
+            this.pushErrorNotice(record, 'the harness session could not be reopened after ' + String(record.reopenFailures) + ' attempts; queued delivery is paused until you send a new prompt')
+            break
+          }
+          continue
+        }
         if (view.activeTurn !== undefined || view.status === 'running' || view.status === 'waiting-permission') break
         if (!view.canFollowUp) {
           if (reopenAttempts >= 2) {
@@ -524,13 +598,20 @@ export class NativeAgentMirror {
           continue
         }
         reopenAttempts = 0
-        const item = record.queue.shift()!
+        const item = record.queue[0]!
         const driverText = !record.briefSent && record.firstPromptPrefix !== undefined
           ? record.firstPromptPrefix + '\n\n' + item.text
           : item.text
         if (driverText.length > HARNESS_PROMPT_MAX_LENGTH) {
-          throw new AgentsError('invalid-request', 'the composed harness prompt is ' + String(driverText.length) + ' characters and the cap is ' + String(HARNESS_PROMPT_MAX_LENGTH))
+          record.queue.shift()
+          const failure = new AgentsError('invalid-request', 'the composed harness prompt is ' + String(driverText.length) + ' characters and the cap is ' + String(HARNESS_PROMPT_MAX_LENGTH) + '; the oversized queued message was dropped')
+          this.warnFn('dsh-agents native mirror oversized queued prompt dropped', failure)
+          if (throwOnError) throw failure
+          if (item.requestId !== undefined) this.markDroppedRequest(record, item.requestId)
+          this.pushErrorNotice(record, failure.message)
+          continue
         }
+        record.queue.shift()
         const message = this.harness.message
         if (message === undefined) throw new AgentsError('harness-adapter-unavailable', 'this host serves no harness messaging')
         record.displayQueue.push({ text: item.text, ...(item.requestId === undefined ? {} : { requestId: item.requestId }) })
@@ -585,13 +666,57 @@ export class NativeAgentMirror {
   }
 
   private emitStreamFrame(record: MirrorRecord, frame: Record<string, unknown>): void {
-    this.emit('agent/assistant-stream', { agent: { session: record.session }, frame })
+    try {
+      this.emit('agent/assistant-stream', { agent: { session: record.session }, frame })
+    } catch (error) {
+      this.warnFn('dsh-agents native mirror stream emit failed', error)
+    }
   }
 
   private emitStatus(record: MirrorRecord, running: boolean): void {
     if (record.lastEmittedRunning === running) return
     record.lastEmittedRunning = running
-    this.emit('api-session/status', record.localId, running)
+    try {
+      this.emit('api-session/status', record.localId, running)
+    } catch (error) {
+      this.warnFn('dsh-agents native mirror status emit failed', error)
+    }
+  }
+
+  private emitError(localSessionId: string, message: string): void {
+    try {
+      this.emit('api-session/error', localSessionId, message)
+    } catch (error) {
+      this.warnFn('dsh-agents native mirror error emit failed', error)
+    }
+  }
+
+  private markDroppedRequest(record: MirrorRecord, requestId: string): void {
+    record.droppedRequestIds.add(requestId)
+    while (record.droppedRequestIds.size > 256) {
+      const oldest = record.droppedRequestIds.values().next().value
+      if (oldest === undefined) break
+      record.droppedRequestIds.delete(oldest)
+    }
+  }
+
+  private pushErrorNotice(record: MirrorRecord, message: string): void {
+    const bounded = boundedErrorMessage(message)
+    record.errorNotices.push(bounded)
+    while (record.errorNotices.length > 8) record.errorNotices.shift()
+    this.emitError(record.localId, bounded)
+    this.flushErrorNotices(record)
+  }
+
+  /** Surface background delivery failures as native error turns that official chat renders. */
+  private flushErrorNotices(record: MirrorRecord): void {
+    while (!record.turnOpen && !record.closed && record.errorNotices.length > 0) {
+      const message = record.errorNotices.shift()!
+      record.mirrorTurn += 1
+      record.session.append('turn/start', { turn: record.mirrorTurn })
+      record.session.append('turn/end', { turn: record.mirrorTurn, reason: { kind: 'error', error: { message, code: 'UNKNOWN' } } })
+    }
+    void record.data.flush().catch(() => undefined)
   }
 
   private entryTurn(entry: HarnessTranscriptEntry, snap: HarnessSessionSnapshot): number {
@@ -605,12 +730,31 @@ export class NativeAgentMirror {
     return !openSet.has(entry.seq)
   }
 
+  private turnEndReason(record: MirrorRecord, statusFailed = false): Record<string, unknown> {
+    if (record.cancelRequested) return { kind: 'aborted', reason: { kind: 'user' } }
+    if (record.turnError !== undefined || statusFailed) {
+      return { kind: 'error', error: { message: boundedErrorMessage(record.turnError ?? record.lastView?.lastError), code: 'UNKNOWN' } }
+    }
+    return { kind: 'completed' }
+  }
+
+  private appendTurnEnd(record: MirrorRecord, reason: Record<string, unknown>): void {
+    if (record.turnOpen) {
+      record.session.append('turn/end', { turn: record.mirrorTurn, reason })
+      record.turnOpen = false
+      if (reason.kind === 'error' && isRecord(reason.error) && typeof reason.error.message === 'string') {
+        this.emitError(record.localId, reason.error.message)
+      }
+    }
+    record.turnError = undefined
+    record.cancelRequested = false
+  }
+
   private ensureTurn(record: MirrorRecord, harnessTurn: number): void {
     if (record.turnOpen && record.activeHarnessTurn === harnessTurn) return
     if (record.turnOpen) {
       this.endOpenStep(record)
-      record.session.append('turn/end', { turn: record.mirrorTurn, reason: { kind: 'completed' } })
-      record.turnOpen = false
+      this.appendTurnEnd(record, this.turnEndReason(record))
     }
     record.mirrorTurn += 1
     record.activeHarnessTurn = harnessTurn
@@ -636,10 +780,7 @@ export class NativeAgentMirror {
 
   private closeLocalTurn(record: MirrorRecord, reason: Record<string, unknown>): void {
     this.endOpenStep(record)
-    if (record.turnOpen) {
-      record.session.append('turn/end', { turn: record.mirrorTurn, reason })
-      record.turnOpen = false
-    }
+    this.appendTurnEnd(record, reason)
     record.activeHarnessTurn = -1
     record.cancelRequested = false
     this.emitStatus(record, false)
@@ -853,16 +994,21 @@ export class NativeAgentMirror {
               index += 1
               continue
             }
-            if (entry.kind === 'thought' || entry.kind === 'assistant' || entry.kind === 'error') {
+            if (entry.kind === 'error') {
+              // Harness error entries become turn/end error reason + api-session/error, never model assistant text.
+              record.turnError = boundedErrorMessage(entry.text)
+              record.cursorSeq = entry.seq
+              index += 1
+              continue
+            }
+            if (entry.kind === 'thought' || entry.kind === 'assistant') {
               const run: HarnessTranscriptEntry[] = [entry]
               index += 1
-              if (entry.kind !== 'error') {
-                while (index < entries.length) {
-                  const next = entries[index]!
-                  if ((next.kind !== 'thought' && next.kind !== 'assistant') || !this.isEntryReady(next, openSet, activeTurnRunning)) break
-                  run.push(next)
-                  index += 1
-                }
+              while (index < entries.length) {
+                const next = entries[index]!
+                if ((next.kind !== 'thought' && next.kind !== 'assistant') || !this.isEntryReady(next, openSet, activeTurnRunning)) break
+                run.push(next)
+                index += 1
               }
               const blocks: TextContentBlock[] = run.map(item => ({ type: item.kind === 'thought' ? 'reasoning' : 'text', text: item.text }))
               const live = record.liveStream
@@ -882,8 +1028,8 @@ export class NativeAgentMirror {
           }
           const remaining = view.transcript.some(entry => entry.seq > record.cursorSeq)
           if (!activeTurnRunning && !remaining) {
-            const reason = record.cancelRequested ? { kind: 'aborted', reason: { kind: 'user' } } : { kind: 'completed' }
-            this.closeLocalTurn(record, reason)
+            this.closeLocalTurn(record, this.turnEndReason(record, view.status === 'failed'))
+            this.flushErrorNotices(record)
           } else {
             this.emitStatus(record, activeTurnRunning || record.queue.length > 0)
           }
@@ -891,6 +1037,9 @@ export class NativeAgentMirror {
         void record.data.flush().catch(() => undefined)
         this.persistRegistry()
       } while (record.dirty)
+    } catch (error) {
+      // Sync also runs from bare timers; throwing out here would crash the host process.
+      this.warnFn('dsh-agents native mirror sync failed', error)
     } finally {
       record.syncing = false
     }

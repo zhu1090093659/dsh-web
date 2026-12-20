@@ -300,7 +300,8 @@ export class AgentsHostService {
       throw new AgentsError('member-not-found', 'no member has the id "' + request.memberId + '" in team "' + request.teamId + '"')
     }
 
-    const workspaceId = this.resolveWorkspacePin(team)
+    const fallbackCwd = typeof request.cwd === 'string' && request.cwd.trim() !== '' ? request.cwd.trim() : undefined
+    const workspaceId = this.resolveWorkspacePin(team) ?? this.workspaceIdForPath(fallbackCwd)
 
     if (member.harness !== undefined) return await this.runHarnessMember(team, member, request, workspaceId, origin)
 
@@ -311,7 +312,6 @@ export class AgentsHostService {
     const agentPreset = await resolvePinnedPreset(this.gateway, member.preset)
 
     let sessionId: string
-    const fallbackCwd = typeof request.cwd === 'string' && request.cwd.trim() !== '' ? request.cwd.trim() : undefined
     try {
       sessionId = (await this.gateway.createSession({
         ...(workspaceId !== undefined ? { workspaceId } : fallbackCwd !== undefined ? { cwd: fallbackCwd } : {}),
@@ -432,6 +432,17 @@ export class AgentsHostService {
     try {
       const row = this.workspaces?.()?.list().find(workspace => String(workspace.id) === workspaceId)
       return typeof row?.path === 'string' && row.path !== '' ? row.path : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Match a canonical workspace directory so native sessions created for a cwd attach to its Workspace account. */
+  workspaceIdForPath(path: string | undefined): string | undefined {
+    if (path === undefined || path === '') return undefined
+    try {
+      const row = this.workspaces?.()?.list().find(workspace => workspace.path === path)
+      return row === undefined ? undefined : String(row.id)
     } catch {
       return undefined
     }
@@ -599,14 +610,14 @@ export class AgentsHostService {
     const ledger = this.requireLedger()
     const team = findTeam(ledger.snapshot().teams, request.teamId)
     if (team === undefined) throw new AgentsError('team-not-found', 'no team has the id "' + request.teamId + '"')
-    const workspaceId = this.resolveWorkspacePin(team)
+    const fallbackCwd = typeof request.cwd === 'string' && request.cwd.trim() !== '' ? request.cwd.trim() : undefined
+    const workspaceId = this.resolveWorkspacePin(team) ?? this.workspaceIdForPath(fallbackCwd)
     if (team.leadHarness !== undefined) {
       return await this.runHarnessSquad(team, request.goal, request.firstMessage, workspaceId)
     }
     const agentPreset = await resolvePinnedPreset(this.gateway, team.leadPreset)
 
     let sessionId: string
-    const fallbackCwd = typeof request.cwd === 'string' && request.cwd.trim() !== '' ? request.cwd.trim() : undefined
     try {
       sessionId = (await this.gateway.createSession({
         ...(workspaceId !== undefined ? { workspaceId } : fallbackCwd !== undefined ? { cwd: fallbackCwd } : {}),

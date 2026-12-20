@@ -312,6 +312,8 @@ pnpm --filter ./packages/dsh-agents typecheck
 
 模型选择框根菜单（Hero 首页和会话内底部输入框共用）提供「小队与 Harness」入口，进入后可搜索并选择整队、任意小队成员或已启用的 Harness。
 
-- DSH 小队与 DSH 小队成员直接创建真正的 DSH 会话并跳转打开：应用预设、权限、模型与思考档位，成员简报进入系统提示词；整队 Lead 自动开启原生 Team 模式与名册上下文，保留原生任务板与子智能体树。标题由官方按首条消息自动生成。
-- Harness 与绑定 Harness 的成员或 Lead 在本机 Host 建立原生镜像会话（本地 live `Session` + 官方 `agent/assistant-stream` 流式帧与 `surfaceOp: 'append'` 消息事件），以原生 DSH 对话、工具卡片、停止按钮和侧边栏会话行呈现，而不是弹出浮框。原生输入框的发送与取消针对这些镜像会话 id 在 `remote.session` 转发到 `/native-mirror/*` 路由；manual 权限请求通过 `uiSession.registerPendingInteraction` 与 `conversation.approval.card` 在输入框位置显示原生审批卡。CLI 空闲退出后下次发送会自动重开进程并补发首轮简报。
+- DSH 小队与 DSH 小队成员直接创建真正的 DSH 会话并跳转打开：应用预设、权限、模型与思考档位（含 Magpie 模型路由），成员简报进入系统提示词；整队 Lead 自动开启原生 Team 模式与名册上下文，保留原生任务板与子智能体树。当当前会话工作目录属于某个已登记工作区（或小队钉住了工作区）时，会话创建在该工作区内，首条消息发出前原生输入框即绑定该工作区并可输入；发送首条消息后切换为原生对话气泡，标题由官方按首条消息自动生成。
+- Harness 与绑定 Harness 的成员或 Lead 在本机 Host 建立原生镜像会话（本地 live `Session` + 官方 `agent/assistant-stream` 流式帧与 `surfaceOp: 'append'` 消息事件），直接呈现标题为目标名称的原生非空白对话页与底部可用输入框，而不是无工作区 Hero 或浮框。原生输入框的发送与取消针对镜像会话 id 在 `remote.session` 拦截并转发到 `/native-mirror/*`：成员简报与小队 Lead 提示前缀只发给 Harness 进程，原生用户气泡只显示用户输入的文本；思考与 Markdown 实时流式渲染进原生助手气泡，工具调用渲染为原生工具卡片，原生停止按钮取消正在运行的回合。manual 权限请求通过 `uiSession.registerPendingInteraction` 与 `conversation.approval.card` 在输入框位置显示原生审批卡。CLI 空闲退出后下次发送会自动重开进程并补发首轮简报。已知镜像 id 会在启动、窗口聚焦、页面可见性变化与连接重连时以及会话列表出现未知 id 时从 Host 刷新；对未知 id 的发送或取消会先刷新一次镜像列表再决定是否回退，因此在其他标签页打开的镜像也仍然路由到 Harness。
+- 在镜像会话中，底部模型触发器仍打开模型选择器根菜单，因此可以随时再次进入「小队与 Harness」切换其他小队或 Harness。镜像会话上模型触发器显示的标签来自宿主模型目录的默认模型，不改变外部 Harness 实际使用的模型；外部模型由 Harness 配置决定。
+- 镜像会话输入仅支持文本；携带图片或文件附件会拒绝并在输入框提示；取消正在运行的镜像回合会同时清除仍在队列中未发送的乐观回显气泡。Harness 错误条目会让回合以原生错误 `turn/end` 原因结束，由官方聊天的 `turn-error` 视图直接显示错误，而不会渲染成模型助手正文。带 `firstMessage` 的启动若在投递首条消息时失败，新建的镜像会从侧边栏与镜像登记表中回滚清除。后台超长排队消息被单次丢弃时也会写入原生错误回合并退休滞留的乐观气泡；Harness 会话连续重开失败达到三次后暂停后台队列投递，直到下一次显式发送再恢复，而不是每次轮询都反复拉起进程；轮询到的镜像运行状态也会校正客户端 `running` 与停止按钮。
 - `@` 唤醒 Harness 或 Harness 成员同样直接打开上述原生会话，不再挂载 `shell.overlay` 唤醒浮层。

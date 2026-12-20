@@ -1,5 +1,6 @@
 import { AgentsError } from '../core/errors.ts'
 import {
+  HARNESS_PROMPT_MAX_LENGTH,
   type HarnessProfile,
   type NativeLaunchRequestBody,
   type NativeLaunchResponseBody,
@@ -17,7 +18,7 @@ export interface NativeRouteFace {
   launch(body: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody>
   mirrorIds(): { sessionIds: string[] }
   mirrorPrompt(body: NativeMirrorPromptBody): Promise<{ accepted: true }>
-  mirrorCancel(body: NativeMirrorCancelBody): Promise<{ accepted: true }>
+  mirrorCancel(body: NativeMirrorCancelBody): Promise<{ accepted: true; droppedRequestIds?: string[] }>
   mirrorPermission(body: NativeMirrorPermissionBody): Promise<{ ok: true }>
   mirrorStatus(localSessionId: string): NativeMirrorStatusView
 }
@@ -54,7 +55,7 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
     return await this.mirror.prompt({ localSessionId: body.localSessionId, text: body.text, ...(body.requestId === undefined ? {} : { requestId: body.requestId }) })
   }
 
-  async mirrorCancel(body: NativeMirrorCancelBody): Promise<{ accepted: true }> {
+  async mirrorCancel(body: NativeMirrorCancelBody): Promise<{ accepted: true; droppedRequestIds?: string[] }> {
     return await this.mirror.cancel(body.localSessionId)
   }
 
@@ -83,8 +84,9 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
     const workspaceId = this.service.resolveWorkspacePin(team)
     const baseCwd = this.service.workspaceDirectory(workspaceId) ?? body.cwd ?? process.cwd()
     const prefix = harnessLeadPrompt(team, undefined, this.service.harnessLookup())
+    this.assertFirstMessageFits(prefix, body.firstMessage)
     const opened = await this.mirror.open({ profile, title: team.name, baseCwd, firstPromptPrefix: prefix })
-    if (body.firstMessage !== undefined) await this.mirror.prompt({ localSessionId: opened.sessionId, text: body.firstMessage })
+    await this.promptMirrorWithRollback(opened.sessionId, body.firstMessage)
     return { sessionId: opened.sessionId, mirror: true }
   }
 
@@ -108,22 +110,41 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
     const workspaceId = this.service.resolveWorkspacePin(team)
     const baseCwd = this.service.workspaceDirectory(workspaceId) ?? body.cwd ?? process.cwd()
     const prefix = harnessMemberPrompt(member, undefined)
+    this.assertFirstMessageFits(prefix, body.firstMessage)
     const opened = await this.mirror.open({
       profile,
       title: team.name + ' / ' + member.name,
       baseCwd,
       ...(prefix === undefined ? {} : { firstPromptPrefix: prefix }),
     })
-    if (body.firstMessage !== undefined) await this.mirror.prompt({ localSessionId: opened.sessionId, text: body.firstMessage })
+    await this.promptMirrorWithRollback(opened.sessionId, body.firstMessage)
     return { sessionId: opened.sessionId, mirror: true }
   }
 
   private async launchHarness(harnessId: string, body: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
     const profile = this.requireProfile(harnessId)
     const baseCwd = body.cwd ?? process.cwd()
+    this.assertFirstMessageFits(undefined, body.firstMessage)
     const opened = await this.mirror.open({ profile, title: profile.name, baseCwd })
-    if (body.firstMessage !== undefined) await this.mirror.prompt({ localSessionId: opened.sessionId, text: body.firstMessage })
+    await this.promptMirrorWithRollback(opened.sessionId, body.firstMessage)
     return { sessionId: opened.sessionId, mirror: true }
+  }
+
+  private assertFirstMessageFits(prefix: string | undefined, firstMessage: string | undefined): void {
+    if (firstMessage === undefined) return
+    const composed = !prefix ? firstMessage.length : prefix.length + 2 + firstMessage.length
+    if (composed <= HARNESS_PROMPT_MAX_LENGTH) return
+    throw new AgentsError('invalid-request', 'the composed harness prompt is ' + String(composed) + ' characters and the cap is ' + String(HARNESS_PROMPT_MAX_LENGTH))
+  }
+
+  private async promptMirrorWithRollback(sessionId: string, firstMessage: string | undefined): Promise<void> {
+    if (firstMessage === undefined) return
+    try {
+      await this.mirror.prompt({ localSessionId: sessionId, text: firstMessage })
+    } catch (error) {
+      try { await this.mirror.discard(sessionId) } catch { /* keep the original launch failure */ }
+      throw error
+    }
   }
 
   private requireProfile(harnessId: string): HarnessProfile {

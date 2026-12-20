@@ -216,7 +216,7 @@ export interface AgentsTransport {
   nativeLaunch(request: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody>
   nativeMirrorIds(signal?: AbortSignal): Promise<{ sessionIds: string[] }>
   nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }>
-  nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true }>
+  nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true; droppedRequestIds?: string[] }>
   nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }>
   nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView>
 }
@@ -310,8 +310,8 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     async nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }> {
       return await readJson<{ accepted: true }>(await send('native-mirror/prompt', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
     },
-    async nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true }> {
-      return await readJson<{ accepted: true }>(await send('native-mirror/cancel', postInit(request)))
+    async nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true; droppedRequestIds?: string[] }> {
+      return await readJson<{ accepted: true; droppedRequestIds?: string[] }>(await send('native-mirror/cancel', postInit(request)))
     },
     async nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
       return await readJson<{ ok: true }>(await send('native-mirror/permission', postInit(request)))

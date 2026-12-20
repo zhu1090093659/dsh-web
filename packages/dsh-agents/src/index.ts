@@ -184,9 +184,13 @@ function optionalInject(ctx: Context): ((names: string[], callback: (scope: Cont
 }
 
 function warn(ctx: Context, message: string, error?: unknown): void {
-  const logger = (ctx as { logger?: { warn?: (...args: unknown[]) => void } }).logger
-  if (typeof logger?.warn === 'function') logger.warn(message, error)
-  else console.warn(message, error)
+  try {
+    const logger = (ctx as { logger?: { warn?: (...args: unknown[]) => void } }).logger
+    if (typeof logger?.warn === 'function') logger.warn(message, error)
+    else console.warn(message, error)
+  } catch {
+    console.warn(message, error)
+  }
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -298,9 +302,14 @@ export function apply(ctx: Context, config?: Config): void {
         harness: harnessService,
         getService: name => readService(ctx, name, true),
         emit: (event, ...args) => {
-          const target = (ctx as unknown as { root?: unknown }).root ?? ctx
-          const emitFn = (target as { emit?: (name: string, ...rest: unknown[]) => void }).emit
-          if (typeof emitFn === 'function') emitFn.call(target, event, ...args)
+          try {
+            // ctx.root string read fails strict inject checks; root lives on the Context.root symbol.
+            const rootCtx = (ctx as unknown as Record<symbol, unknown>)[Symbol.for('cordis.root')] as { emit?: (name: string, ...rest: unknown[]) => void } | undefined
+            const target = rootCtx ?? (ctx as unknown as { emit?: (name: string, ...rest: unknown[]) => void })
+            if (typeof target.emit === 'function') target.emit(event, ...args)
+          } catch (error) {
+            warn(ctx, '[dsh-agents] native mirror event emit failed', error)
+          }
         },
         dir: agentsHomeDirectory(),
         warn: (message, error) => warn(ctx, '[dsh-agents] ' + message, error),

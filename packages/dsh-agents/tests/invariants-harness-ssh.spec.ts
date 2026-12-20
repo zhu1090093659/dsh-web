@@ -639,23 +639,31 @@ describe('ssh harness start preparation and command invariants', () => {
   })
 
   it('operator starting when mkdir or upload fails cleans the remote directory and leaves no local scratch', async () => {
-    // Given a failing mkdir and an upload that throws
-    const beforeScratch = scratchDirs()
-    const mkdirFail = makeScriptedSsh({ mkdir: { success: false, exitCode: 1, stderr: 'permission denied' } })
-    const uploadFail = makeScriptedSsh({ uploadError: new Error('sftp down') })
+    // Given a failing mkdir and an upload that throws with TMPDIR pointed at a private parent
+    const scratchParent = tempDir('dsh-agents-inv-scratch-')
+    const previousTmpdir = process.env.TMPDIR
+    process.env.TMPDIR = scratchParent
+    try {
+      const beforeScratch = scratchDirs()
+      const mkdirFail = makeScriptedSsh({ mkdir: { success: false, exitCode: 1, stderr: 'permission denied' } })
+      const uploadFail = makeScriptedSsh({ uploadError: new Error('sftp down') })
 
-    // When start runs against both failures
-    const mkdirError = await captureError(() => new SshHarnessRunner({ ssh: () => mkdirFail.face }).start(sshProfile(), testAdapter(), { prompt: 'x', cwd: '/' }))
-    const uploadError = await captureError(() => new SshHarnessRunner({ ssh: () => uploadFail.face }).start(sshProfile(), testAdapter(), { prompt: 'x', cwd: '/' }))
+      // When start runs against both failures
+      const mkdirError = await captureError(() => new SshHarnessRunner({ ssh: () => mkdirFail.face }).start(sshProfile(), testAdapter(), { prompt: 'x', cwd: '/' }))
+      const uploadError = await captureError(() => new SshHarnessRunner({ ssh: () => uploadFail.face }).start(sshProfile(), testAdapter(), { prompt: 'x', cwd: '/' }))
 
-    // Then both wrap the cause, remove the remote run directory and leak no local scratch directory
-    expect(mkdirError.message).toBe('the ssh harness files could not be prepared: the remote run directory could not be created: permission denied')
-    expect(mkdirFail.uploads).toEqual([])
-    expect(mkdirFail.cleanupCommands()).toHaveLength(1)
-    expect(uploadError.message).toBe('the ssh harness files could not be prepared: sftp down')
-    expect(uploadFail.cleanupCommands()).toHaveLength(1)
-    const afterScratch = scratchDirs()
-    expect([...afterScratch].filter(name => !beforeScratch.has(name))).toEqual([])
+      // Then both wrap the cause, remove the remote run directory and leak no local scratch directory
+      expect(mkdirError.message).toBe('the ssh harness files could not be prepared: the remote run directory could not be created: permission denied')
+      expect(mkdirFail.uploads).toEqual([])
+      expect(mkdirFail.cleanupCommands()).toHaveLength(1)
+      expect(uploadError.message).toBe('the ssh harness files could not be prepared: sftp down')
+      expect(uploadFail.cleanupCommands()).toHaveLength(1)
+      const afterScratch = scratchDirs()
+      expect([...afterScratch].filter(name => !beforeScratch.has(name))).toEqual([])
+    } finally {
+      if (previousTmpdir === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmpdir
+    }
   })
 
   it('operator starting with random cwd, env and argv gets normalized remoteCwd and faithfully quoted cmd.sh', async () => {

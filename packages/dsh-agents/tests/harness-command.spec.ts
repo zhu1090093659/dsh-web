@@ -51,7 +51,7 @@ describe('Windows harness command resolution', () => {
     mkdirSync(bin, { recursive: true })
     const executable = join(bin, 'agy.exe')
     writeFileSync(executable, '', 'utf8')
-    const env = { USERPROFILE: home, HOME: home, PATH: '', PATHEXT: '.EXE;.CMD' }
+    const env = { USERPROFILE: home, HOME: home, PATH: '', PATHEXT: '.exe;.cmd' }
     expect(findHarnessCommand('agy', env, 'win32')?.toLowerCase()).toBe(executable.toLowerCase())
     expect(findHarnessCommand('kimi', env, 'win32')).toBeUndefined()
   })

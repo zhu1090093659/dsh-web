@@ -1,10 +1,12 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { NativeAgentMirror, type NativeMirrorData, type NativeMirrorSession, type NativeMirrorSessionDataService, type NativeMirrorSessionStore } from '../src/host/native-mirror.ts'
+import { NATIVE_MIRROR_REGISTRY_FILE, NativeAgentMirror, type NativeMirrorData, type NativeMirrorSession, type NativeMirrorSessionDataService, type NativeMirrorSessionStore } from '../src/host/native-mirror.ts'
+import { NativeLaunchCoordinator } from '../src/host/native-launch.ts'
+import type { AgentsHostService } from '../src/host/service.ts'
 import type { HarnessHostFace } from '../src/host/harness-service.ts'
-import type { HarnessEntryKind, HarnessLiveSessionView, HarnessPermissionView, HarnessProfile, HarnessToolView, HarnessTranscriptEntry } from '../src/protocol.ts'
+import { HARNESS_PROMPT_MAX_LENGTH, type HarnessEntryKind, type HarnessLiveSessionView, type HarnessPermissionView, type HarnessProfile, type HarnessToolView, type HarnessTranscriptEntry } from '../src/protocol.ts'
 
 const NOW = 1_700_000_000_000
 const roots: string[] = []
@@ -65,10 +67,13 @@ interface FakeDataHandle extends NativeMirrorData {
 class FakeSessionDataService implements NativeMirrorSessionDataService {
   readonly logs = new Map<string, FakeSessionLog>()
   readonly headers: Record<string, unknown>[] = []
+  readonly closedDataIds: string[] = []
+  failCreate = false
   private handleFor(log: FakeSessionLog): FakeDataHandle {
-    return { log, flush: async () => undefined, close: async () => undefined }
+    return { log, flush: async () => undefined, close: async () => { this.closedDataIds.push(log.id) } }
   }
   async create(header: Record<string, unknown>): Promise<NativeMirrorData> {
+    if (this.failCreate) throw new Error('sessionData.create failed')
     this.headers.push(header)
     const log = new FakeSessionLog(String(header.id))
     this.logs.set(log.id, log)
@@ -83,13 +88,17 @@ class FakeSessionDataService implements NativeMirrorSessionDataService {
 
 class FakeSessionStore implements NativeMirrorSessionStore {
   readonly announced: string[] = []
+  readonly detached: string[] = []
+  failAnnounce = false
   prepare(data: NativeMirrorData, _options: { mode: 'create' | 'restore' }): NativeMirrorSession {
     return (data as FakeDataHandle).log
   }
-  enter(_session: NativeMirrorSession): () => void {
-    return () => {}
+  enter(session: NativeMirrorSession): () => void {
+    let attached = true
+    return () => { if (attached) { attached = false; this.detached.push(session.id) } }
   }
   announce(session: NativeMirrorSession): void {
+    if (this.failAnnounce) throw new Error('announce failed')
     this.announced.push(session.id)
   }
 }
@@ -109,6 +118,11 @@ class FakeHarnessRuntime {
   readonly opens: Array<{ profileId: string; baseCwd: string }> = []
   readonly sent: Array<{ id: string; text: string }> = []
   readonly cancels: string[] = []
+  readonly closedSessions: string[] = []
+  openAttempts = 0
+  failOpen = false
+  failCancel = false
+  failMessage = false
   readonly permissionAnswers: Array<{ id: string; requestId: string; optionId: string }> = []
   private openCounter = 0
 
@@ -131,6 +145,8 @@ class FakeHarnessRuntime {
   }
 
   openSession = async (profile: HarnessProfile, options: { baseCwd: string }): Promise<{ id: string }> => {
+    this.openAttempts += 1
+    if (this.failOpen) throw new Error('openSession failed')
     this.openCounter += 1
     const id = 'hs-' + String(this.openCounter)
     this.opens.push({ profileId: profile.id, baseCwd: options.baseCwd })
@@ -158,6 +174,7 @@ class FakeHarnessRuntime {
   }
 
   message = (id: string, text: string): HarnessLiveSessionView => {
+    if (this.failMessage) throw new Error('CLI message failed')
     const live = this.liveOf(id)
     this.sent.push({ id, text })
     live.turnCounter += 1
@@ -166,8 +183,12 @@ class FakeHarnessRuntime {
     return live.view
   }
 
+
+
+
   cancelSession = async (id: string): Promise<HarnessLiveSessionView> => {
     this.cancels.push(id)
+    if (this.failCancel) throw new Error('cancelSession failed')
     const live = this.liveOf(id)
     delete live.openThoughtId
     delete live.openAssistantId
@@ -205,6 +226,16 @@ class FakeHarnessRuntime {
     if (live.openThoughtId !== undefined) seqs.push(live.openThoughtId)
     if (live.openAssistantId !== undefined) seqs.push(live.openAssistantId)
     return seqs
+  }
+
+  appendError(harnessId: string, text: string): void {
+    this.pushEntry(this.liveOf(harnessId), 'error', text)
+  }
+
+  closeSession = async (id: string): Promise<void> => {
+    this.closedSessions.push(id)
+    const live = this.liveMap.get(id)
+    if (live !== undefined) live.view = { ...live.view, activeTurn: undefined, status: 'closed', canFollowUp: false }
   }
 
   updateTool(harnessId: string, tool: HarnessToolView): void {
@@ -252,9 +283,10 @@ class FakeHarnessRuntime {
       adapterLabel: () => 'Antigravity',
       onChange: () => () => {},
       openSession: this.openSession,
+      closeSession: this.closeSession,
       message: this.message,
       cancelSession: this.cancelSession,
-      respondPermission: this.respondPermission,
+            respondPermission: this.respondPermission,
       live: (query: { id?: string } = {}) => [...this.liveMap.values()].map(live => live.view).filter(view => query.id === undefined || view.id === query.id),
       sessionSnapshot: (id: string) => {
         const live = this.liveMap.get(id)
@@ -495,5 +527,338 @@ describe('native agent mirror', () => {
     expect(log.ofType('turn/start').map(event => (event.data as { turn: number }).turn)).toEqual([1, 2])
     expect(log.ofType('user/message').at(-1)?.data).toMatchObject({ content: [{ type: 'text', text: '重启后继续' }] })
     restored.dispose()
+  })
+
+  it('operator opening a mirror when sessionData.create rejects closes the already-spawned harness CLI handle', async () => {
+    // Given a mirror whose sessionData service rejects create
+    const { mirror, harness, data } = setup()
+    data.failCreate = true
+    // When opening a mirror fails on sessionData.create
+    const failure = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' }).then(() => undefined, (error: unknown) => error)
+    // Then the failure propagates and the spawned CLI handle was closed with no local records kept
+    expect(failure).toBeInstanceOf(Error)
+    expect(harness.closedSessions).toEqual(['hs-1'])
+    expect(mirror.ids()).toEqual([])
+    expect(data.logs.size).toBe(0)
+  })
+
+  it('operator opening a mirror without sessionData service fails before spawning a harness CLI process', async () => {
+    // Given a mirror host context missing sessionData
+    const profile = profileOf()
+    const harness = new FakeHarnessRuntime(profile)
+    const mirror = new NativeAgentMirror({
+      harness: harness.face(),
+      getService: name => name === 'sessions' ? new FakeSessionStore() : undefined,
+      emit: () => undefined,
+      dir: tempDir(),
+      sweepMs: 0,
+    })
+    // When opening a mirror is attempted
+    const failure = await mirror.open({ profile, title: 'agy', baseCwd: '/work' }).then(() => undefined, (error: unknown) => error)
+    // Then it refuses with harness-adapter-unavailable and never spawns a CLI
+    expect((failure as { code?: unknown }).code).toBe('harness-adapter-unavailable')
+    expect(harness.openAttempts).toBe(0)
+    mirror.dispose()
+  })
+
+  it('operator opening a mirror whose announce fails closes both local data handle and spawned CLI handle', async () => {
+    // Given a mirror store whose announce throws
+    const { mirror, harness, data, store } = setup()
+    store.failAnnounce = true
+    // When opening the mirror fails during announce
+    await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' }).then(() => undefined, () => undefined)
+    const localIds = [...data.logs.keys()]
+    // Then cleanup detached the local session, closed its data and closed the CLI handle
+    expect(localIds).toHaveLength(1)
+    expect(data.closedDataIds).toEqual(localIds)
+    expect(store.detached).toEqual(localIds)
+    expect(harness.closedSessions).toEqual(['hs-1'])
+    expect(mirror.ids()).toEqual([])
+  })
+
+  it('user failing firstMessage during mirror launch discards the mirror from records, registry and sidebar store', async () => {
+    // Given a real mirror and coordinator whose CLI refuses the first message
+    const dir = tempDir()
+    const profile = profileOf({ id: 'claude', name: 'Claude', adapter: 'claude-code' })
+    const harness = new FakeHarnessRuntime(profile)
+    const data = new FakeSessionDataService()
+    const store = new FakeSessionStore()
+    const mirror = new NativeAgentMirror({
+      harness: harness.face(),
+      getService: name => name === 'sessionData' ? data : store,
+      emit: () => undefined,
+      dir,
+      sweepMs: 0,
+    })
+    harness.failMessage = true
+    const coordinator = new NativeLaunchCoordinator({ service: {} as unknown as AgentsHostService, harness: harness.face(), mirror })
+    // When launching with a firstMessage that the harness rejects
+    const failure = await coordinator.launch({ target: { kind: 'harness', harnessId: 'claude' }, firstMessage: '立刻失败的首条消息' }).then(() => undefined, (error: unknown) => error)
+    const registry = JSON.parse(readFileSync(dir + '/' + NATIVE_MIRROR_REGISTRY_FILE, 'utf8')) as { mirrors: unknown[] }
+    // Then original error rethrows, records and registry are empty, CLI and data closed, and restore finds nothing
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('CLI message failed')
+    expect(mirror.ids()).toEqual([])
+    expect(registry.mirrors).toEqual([])
+    expect(harness.closedSessions).toEqual(['hs-1'])
+    expect(store.detached).toHaveLength(1)
+    expect(data.closedDataIds).toEqual(store.detached)
+    const restarted = new NativeAgentMirror({
+      harness: new FakeHarnessRuntime(profile).face(),
+      getService: name => name === 'sessionData' ? data : new FakeSessionStore(),
+      emit: () => undefined,
+      dir,
+      sweepMs: 0,
+    })
+    await restarted.restore()
+    expect(restarted.ids()).toEqual([])
+    restarted.dispose()
+    mirror.dispose()
+  })
+
+  it('user cancelling a mirror with queued requestIds returns dropped ids and clears cancelRequested even if CLI cancel rejects', async () => {
+    // Given a running mirror turn with a second prompt queued behind it
+    const { mirror, harness, logOf } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    await mirror.prompt({ localSessionId: sessionId, text: '第一问', requestId: 'req-1' })
+    await mirror.prompt({ localSessionId: sessionId, text: '排队问题', requestId: 'req-queued' })
+    harness.failCancel = true
+    // When native cancel runs while harness.cancelSession rejects
+    const cancelled = await mirror.cancel(sessionId)
+    // Then cancel still succeeds reporting the dropped request id and queue was cleared
+    expect(cancelled).toEqual({ accepted: true, droppedRequestIds: ['req-queued'] })
+    expect(harness.sent.map(item => item.text)).toEqual(['第一问'])
+    // When the still-open harness turn later completes normally, its turn/end is completed not aborted
+    harness.failCancel = false
+    harness.endTurn('hs-1')
+    mirror.syncNow()
+    expect(logOf(sessionId).ofType('turn/end').at(-1)?.data).toEqual({ turn: 1, reason: { kind: 'completed' } })
+    mirror.dispose()
+  })
+
+  it('user cancelling a healthy running mirror drops queued requestIds and records an aborted turn end', async () => {
+    // Given a running mirror turn with one queued follow-up
+    const { mirror, logOf } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    await mirror.prompt({ localSessionId: sessionId, text: '长跑', requestId: 'req-run' })
+    await mirror.prompt({ localSessionId: sessionId, text: '排队追问', requestId: 'req-q1' })
+    await mirror.prompt({ localSessionId: sessionId, text: '排队二', requestId: 'req-q2' })
+    // When cancelling through the host mirror cancel method
+    const result = await mirror.cancel(sessionId)
+    // Then both queued requestIds are reported for client retirement and turn aborts
+    expect(result).toEqual({ accepted: true, droppedRequestIds: ['req-q1', 'req-q2'] })
+    expect(logOf(sessionId).ofType('turn/end').at(-1)?.data).toEqual({ turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+    mirror.dispose()
+  })
+
+  it('operator oversized queued prompt in background drain is dropped once with session error while next prompt still runs', async () => {
+    // Given a busy mirror with an oversized prompt and a normal prompt queued behind it
+    const { mirror, harness, emitted, logOf } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    await mirror.prompt({ localSessionId: sessionId, text: '首轮占用' })
+    await mirror.prompt({ localSessionId: sessionId, text: 'X'.repeat(HARNESS_PROMPT_MAX_LENGTH + 20), requestId: 'req-oversize' })
+    await mirror.prompt({ localSessionId: sessionId, text: '正常排队消息', requestId: 'req-normal' })
+    // When the running turn ends and the background sweep drains the queue
+    harness.endTurn('hs-1')
+    mirror.syncNow()
+    await mirror.flush(sessionId)
+    mirror.syncNow()
+    // Then oversized item was dropped once with api-session/error and never sent to CLI, and normal prompt was delivered
+    const errors = emitted.filter(item => item.event === 'api-session/error').map(item => item.args)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.[0]).toBe(sessionId)
+    expect(String(errors[0]?.[1])).toContain('dropped')
+    expect(harness.sent.map(item => item.text)).toEqual(['首轮占用', '正常排队消息'])
+    const userTexts = logOf(sessionId).ofType('user/message').map(event => (event.data as { content: Array<{ text: string }> }).content[0]?.text)
+    expect(userTexts).toEqual(['首轮占用', '正常排队消息'])
+    mirror.dispose()
+  })
+
+  it('operator background reopen failures pause delivery after three attempts without dropping queue and a new prompt resumes', async () => {
+    // Given a mirror with a queued follow-up and a closed CLI whose reopen persistently fails
+    const { mirror, harness, emitted } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    await mirror.prompt({ localSessionId: sessionId, text: '当前轮' })
+    await mirror.prompt({ localSessionId: sessionId, text: '排队待重开' })
+    harness.endTurn('hs-1', 'closed')
+    harness.failOpen = true
+    const attemptsBefore = harness.openAttempts
+    // When background flush/sweeps run against a failing reopen
+    await mirror.flush(sessionId)
+    await mirror.flush(sessionId)
+    mirror.syncNow()
+    // Then exactly three reopen attempts happened and further sweeps stop spawning processes with a paused error emitted
+    expect(harness.openAttempts - attemptsBefore).toBe(3)
+    const pauseErrors = emitted.filter(item => item.event === 'api-session/error').map(item => item.args)
+    expect(pauseErrors.some(args => String(args[1]).includes('paused'))).toBe(true)
+    expect(harness.sent.some(item => item.text === '排队待重开')).toBe(false)
+    // When a new explicit prompt arrives after harness recovers, queue pause resets and queued work resumes
+    harness.failOpen = false
+    await mirror.prompt({ localSessionId: sessionId, text: '恢复提示' })
+    expect(harness.sent.map(item => item.text)).toEqual(['当前轮', '排队待重开'])
+    harness.endTurn('hs-' + String(harness.opens.length))
+    await mirror.flush(sessionId)
+    expect(harness.sent.map(item => item.text)).toEqual(['当前轮', '排队待重开', '恢复提示'])
+    mirror.dispose()
+  })
+
+  it('operator foreground prompt throws immediately on reopen failure without retrying three times', async () => {
+    // Given a mirror whose CLI closed and reopen fails, with an empty queue
+    const { mirror, harness } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    harness.endTurn('hs-1', 'closed')
+    harness.failOpen = true
+    const attemptsBefore = harness.openAttempts
+    // When a foreground prompt triggers a reopen
+    const failure = await mirror.prompt({ localSessionId: sessionId, text: '直接发送' }).then(() => undefined, (error: unknown) => error)
+    // Then it rejects on the first failure without consuming retries
+    expect(failure).toBeInstanceOf(Error)
+    expect(harness.openAttempts - attemptsBefore).toBe(1)
+    mirror.dispose()
+  })
+
+  it('operator harness error entries close turn with error reason and api-session error instead of model assistant bubbles', async () => {
+    // Given a mirror turn in progress
+    const { mirror, harness, logOf, emitted } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    await mirror.prompt({ localSessionId: sessionId, text: '触发认证失败' })
+    // When the CLI emits an error transcript entry and fails the turn
+    harness.appendError('hs-1', 'Authentication required')
+    harness.endTurn('hs-1', 'failed')
+    mirror.syncNow()
+    const log = logOf(sessionId)
+    // Then no model assistant bubble is written, turn/end carries bounded LlmFailure, and api-session/error fires
+    expect(log.ofType('assistant/message')).toEqual([])
+    expect(log.ofType('turn/end').at(-1)?.data).toEqual({
+      turn: 1,
+      reason: { kind: 'error', error: { message: 'Authentication required', code: 'UNKNOWN' } },
+    })
+    const errorEvents = emitted.filter(item => item.event === 'api-session/error').map(item => item.args)
+    expect(errorEvents).toContainEqual([sessionId, 'Authentication required'])
+    // When a later turn succeeds normally, its turn/end is completed rather than inheriting the error
+    harness.endTurn('hs-1', 'idle')
+    await mirror.prompt({ localSessionId: sessionId, text: '重试正常问题' })
+    harness.endTurn('hs-1')
+    mirror.syncNow()
+    expect(log.ofType('turn/end').at(-1)?.data).toEqual({ turn: 2, reason: { kind: 'completed' } })
+    mirror.dispose()
+  })
+
+  it('operator failed harness session status without error transcript still closes turn/end as error', async () => {
+    // Given a mirror turn running on a harness session
+    const { mirror, harness, logOf } = setup()
+    const { sessionId } = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work' })
+    await mirror.prompt({ localSessionId: sessionId, text: '进程退出场景' })
+    // When the harness session status becomes failed without an error entry
+    harness.endTurn('hs-1', 'failed')
+    mirror.syncNow()
+    // Then turn/end reason is error with bounded fallback message
+    expect(logOf(sessionId).ofType('turn/end').at(-1)?.data).toEqual({
+      turn: 1,
+      reason: { kind: 'error', error: { message: 'the harness turn failed', code: 'UNKNOWN' } },
+    })
+    mirror.dispose()
+  })
+
+  it('operator restoring a mirror with open turn state appends no duplicate step/end or turn/end closers', async () => {
+    // Given a persisted mirror log whose turn and step were already closed on disk by sessionData.open write mode
+    const dir = tempDir()
+    const data = new FakeSessionDataService()
+    const profile = profileOf()
+    const harnessA = new FakeHarnessRuntime(profile)
+    const first = new NativeAgentMirror({
+      harness: harnessA.face(),
+      getService: name => name === 'sessionData' ? data : new FakeSessionStore(),
+      emit: () => undefined,
+      dir,
+      sweepMs: 0,
+    })
+    const opened = await first.open({ profile, title: 'agy', baseCwd: '/work' })
+    await first.prompt({ localSessionId: opened.sessionId, text: '未完成的轮次' })
+    first.dispose()
+    const log = data.logs.get(opened.sessionId)!
+    log.append('step/end', { turn: 1, step: 1 })
+    log.append('turn/end', { turn: 1, reason: { kind: 'interrupted' } })
+    // When restore opens the persisted mirror whose registry still records open flags
+    const restored = new NativeAgentMirror({
+      harness: new FakeHarnessRuntime(profile).face(),
+      getService: name => name === 'sessionData' ? data : new FakeSessionStore(),
+      emit: () => undefined,
+      dir,
+      sweepMs: 0,
+    })
+    await restored.restore()
+    restored.syncNow()
+    // Then restore did not append any second step/end or turn/end closers
+    expect(log.ofType('step/end')).toHaveLength(1)
+    expect(log.ofType('turn/end')).toHaveLength(1)
+    expect(restored.ids()).toEqual([opened.sessionId])
+    restored.dispose()
+  })
+  it('operator failing to append session title during open detaches closes data and closes spawned CLI handle', async () => {
+    // Given a sessionData service whose log rejects session/title append
+    const harness = new FakeHarnessRuntime(profileOf())
+    let detachCalls = 0
+    let dataClosed = 0
+    const dataService = {
+      create: async () => ({ flush: async () => undefined, close: async () => { dataClosed += 1 } }),
+      open: async () => { throw new Error('unused open') },
+    }
+    const store = {
+      prepare: () => ({ id: 'local-fail', seq: 1, append: (type: string) => { if (type === 'session/title') throw new Error('title append failed'); return { seq: 1 } } }),
+      enter: () => { detachCalls += 1; return () => {} },
+      announce: () => undefined,
+    }
+    const mirror = new NativeAgentMirror({
+      harness: harness.face(),
+      getService: (name: string) => name === 'sessionData' ? dataService : name === 'sessions' ? store : undefined,
+      emit: () => undefined,
+      dir: tempDir(),
+      sweepMs: 0,
+    })
+    // When opening fails on the initial title append, Then resources are cleaned and no record remains
+    await expect(mirror.open({ profile: profileOf(), title: 'Claude', baseCwd: '/work' })).rejects.toThrow('title append failed')
+    expect(detachCalls).toBe(1)
+    expect(dataClosed).toBe(1)
+    expect(harness.closedSessions).toEqual(['hs-1'])
+    expect(mirror.ids()).toEqual([])
+    mirror.dispose()
+  })
+
+  it('user oversized composed prompt in foreground is refused before sending and clears the queue', async () => {
+    // Given a mirror with a brief prefix whose sum with prompt exceeds cap
+    const { mirror, harness, logOf } = setup()
+    const opened = await mirror.open({ profile: profileOf(), title: 'agy', baseCwd: '/work', firstPromptPrefix: 'p'.repeat(120) })
+    const oversized = 'x'.repeat(HARNESS_PROMPT_MAX_LENGTH - 30)
+    // When prompting with an oversized composed body, Then prompt rejects and nothing is queued for later
+    let failed = false
+    try { await mirror.prompt({ localSessionId: opened.sessionId, text: oversized, requestId: 'req-1' }) } catch { failed = true }
+    expect(failed).toBe(true)
+    expect(harness.sent).toEqual([])
+    expect(logOf(opened.sessionId).ofType('user/message')).toEqual([])
+    expect(mirror.status(opened.sessionId).running).toBe(false)
+    mirror.dispose()
+  })
+
+  it('operator discarding a mirror archives its cold log via workspaceRegistry and closes the harness CLI session', async () => {
+    // Given an open mirror backed by stores recording archive and close calls
+    const harness = new FakeHarnessRuntime(profileOf())
+    const data = new FakeSessionDataService()
+    const store = new FakeSessionStore()
+    const archived: string[] = []
+    const mirror = new NativeAgentMirror({
+      harness: harness.face(),
+      getService: (name: string) => name === 'sessionData' ? data : name === 'sessions' ? store : name === 'workspaceRegistry' ? { archiveSession: async (id: string) => { archived.push(id) } } : undefined,
+      emit: () => undefined,
+      dir: tempDir(),
+      sweepMs: 0,
+    })
+    const opened = await mirror.open({ profile: profileOf(), title: 'Claude', baseCwd: '/work' })
+    // When discarding the mirror, Then records, CLI and cold archive state are cleaned together
+    await mirror.discard(opened.sessionId)
+    expect(mirror.ids()).toEqual([])
+    expect(archived).toEqual([opened.sessionId])
+    expect(harness.closedSessions).toEqual(['hs-1'])
+    mirror.dispose()
   })
 })

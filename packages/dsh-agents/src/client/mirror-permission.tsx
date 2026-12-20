@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { HarnessPermissionOption, HarnessPermissionView, NativeMirrorStatusView } from '../protocol.ts'
 import type { AgentsTransport } from './host-api.ts'
-import type { MirrorBridge } from './native-mirror.ts'
+import { retireMirrorSubmissions, type MirrorBridge } from './native-mirror.ts'
 import { t } from './locales.ts'
 import css from './mirror-permission.module.css'
 
@@ -75,12 +75,32 @@ export interface MirrorPermissionControllerOptions {
   bridge: MirrorBridge
   getPublisher(): PublishFn | undefined
   pollMs?: number
+  getSessions?: () => unknown
+}
+
+/** Restore client running state from the host mirror status only when it differs (no loops). */
+export function syncMirrorRunning(sessions: unknown, sessionId: string, running: boolean): boolean {
+  if (typeof sessions !== 'object' || sessions === null || sessionId === '') return false
+  const face = sessions as {
+    list?: { getSnapshot?: () => { byId?: Record<string, { running?: boolean } | undefined> } }
+    handleSessionStatus?: (id: string, running: boolean) => void
+  }
+  if (typeof face.handleSessionStatus !== 'function' || typeof face.list?.getSnapshot !== 'function') return false
+  try {
+    const current = face.list.getSnapshot().byId?.[sessionId]?.running
+    if (typeof current !== 'boolean' || current === running) return false
+    face.handleSessionStatus(sessionId, running)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export class MirrorPermissionController {
   private readonly transport: AgentsTransport
   private readonly bridge: MirrorBridge
   private readonly getPublisher: () => PublishFn | undefined
+  private readonly getSessions: (() => unknown) | undefined
   private readonly pollMs: number
   private readonly entries = new Map<string, WatchEntry>()
   private disposed = false
@@ -89,6 +109,7 @@ export class MirrorPermissionController {
     this.transport = options.transport
     this.bridge = options.bridge
     this.getPublisher = options.getPublisher
+    this.getSessions = options.getSessions
     this.pollMs = options.pollMs ?? MIRROR_PERMISSION_POLL_MS
   }
 
@@ -144,6 +165,12 @@ export class MirrorPermissionController {
   }
 
   private applyView(sessionId: string, entry: WatchEntry, view: NativeMirrorStatusView): void {
+    if (typeof view.running === 'boolean' && this.getSessions !== undefined && this.bridge.isMirrorSessionId(sessionId)) {
+      syncMirrorRunning(this.getSessions(), sessionId, view.running)
+    }
+    if (view.droppedRequestIds !== undefined && view.droppedRequestIds.length > 0 && this.getSessions !== undefined && this.bridge.isMirrorSessionId(sessionId)) {
+      retireMirrorSubmissions(this.getSessions(), sessionId, view.droppedRequestIds)
+    }
     const permission = view.permission
     if (permission === undefined) {
       entry.unpublish?.()
@@ -308,7 +335,15 @@ export function registerMirrorPermissions(ctx: ClientContext, transport: AgentsT
     publishFn = ui.registerPendingInteraction(() => 1)
     return publishFn
   }
-  const controller = new MirrorPermissionController({ transport, bridge, getPublisher })
+  const getSessions = (): unknown => {
+    try {
+      const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+      return typeof get === 'function' ? get.call(ctx, 'sessions') : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const controller = new MirrorPermissionController({ transport, bridge, getPublisher, getSessions })
   const disposers: Array<() => void> = [() => controller.dispose()]
   const slots = (ctx as unknown as { slots?: PermissionSlotsFace }).slots
   if (typeof slots?.inject === 'function' && typeof slots.register === 'function') {

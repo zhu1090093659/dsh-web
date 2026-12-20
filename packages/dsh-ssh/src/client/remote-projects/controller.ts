@@ -383,6 +383,7 @@ export class RemoteProjectsController {
     queuedItem?: QueuedRemotePrompt
   }>()
   private disposed = false
+  private transportErrorMessage: string | null = null
   private loadedOnce = false
   private visibilityListener: (() => void) | undefined
 
@@ -1910,7 +1911,12 @@ export class RemoteProjectsController {
     if (active === null) return
     const runId = active.streamingTurn?.runId
     if (runId) {
-      this.sendOrQueue({ type: 'cancel', runId })
+      this.sendOrQueue({
+        type: 'cancel',
+        runId,
+        alias: active.alias,
+        ...(active.sessionId !== null ? { sessionId: active.sessionId } : {}),
+      })
       return
     }
     if (active.sessionId !== null && active.running) {
@@ -2073,15 +2079,15 @@ export class RemoteProjectsController {
 
       if (this.activeSession !== null) {
         const active = this.activeSession
-        if (active.streamingTurn !== null) {
+        if (active.streamingTurn !== null || active.running) {
+          this.transportErrorMessage = reason ?? 'stream disconnected'
           this.activeSession = {
             ...active,
-            running: false,
+            running: true,
             streamingTurn: null,
             watchState: 'error',
             error: reason ?? 'stream disconnected',
           }
-          this.syncRunningToDevices(active.alias, active.sessionId, false)
         } else if (active.sessionId !== null) {
           this.activeSession = {
             ...active,
@@ -2138,6 +2144,12 @@ export class RemoteProjectsController {
     }, delay)
   }
 
+  private consumeTransportError(currentError: string | null): string | null {
+    const transportMessage = this.transportErrorMessage
+    this.transportErrorMessage = null
+    return transportMessage !== null && currentError === transportMessage ? null : currentError
+  }
+
   private applySnapshotPage(page: RemoteSessionPage, options: { clearStreamingTurn?: boolean; clearError?: boolean } = {}): void {
     const active = this.activeSession
     if (active === null || active.alias !== page.alias || active.sessionId !== page.sessionId) return
@@ -2150,6 +2162,7 @@ export class RemoteProjectsController {
       : (hasEarlierLocal ? active.hasMoreBefore : page.hasMoreBefore)
     const nextStreaming = options.clearStreamingTurn ? null : active.streamingTurn
     const nextRunning = nextStreaming !== null ? true : page.running
+    const afterTransportError = this.consumeTransportError(active.error)
     this.activeSession = {
       ...active,
       title: page.title ?? active.title,
@@ -2173,7 +2186,7 @@ export class RemoteProjectsController {
       hasMoreBefore,
       totalItems: page.unchanged ? active.totalItems : Math.max(page.totalItems, items.length),
       loading: false,
-      error: options.clearError ? null : active.error,
+      error: options.clearError ? null : afterTransportError,
       watchState: this.panelActive ? 'watching' : 'idle',
       transport: page.transport,
     }
@@ -2269,6 +2282,7 @@ export class RemoteProjectsController {
       if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
       const merged = mergeSessionItems(active.items, frame.items)
       const nextRunning = active.streamingTurn !== null ? true : frame.running
+      const afterTransportError = this.consumeTransportError(active.error)
       this.activeSession = {
         ...active,
         title: frame.title ?? active.title,
@@ -2289,6 +2303,7 @@ export class RemoteProjectsController {
         latestSeq: frame.latestSeq ?? (merged.length > 0 ? merged[merged.length - 1]!.seq : active.latestSeq),
         totalItems: Math.max(active.totalItems, merged.length),
         loading: false,
+        error: afterTransportError,
         watchState: 'watching',
         transport: frame.transport,
       }
@@ -2307,7 +2322,7 @@ export class RemoteProjectsController {
         ...active,
         watchState: frame.state === 'paused' ? 'idle' : frame.state,
         loading: frame.state === 'error' ? false : active.loading,
-        ...(frame.error !== undefined ? { error: frame.error } : {}),
+        error: frame.error !== undefined ? frame.error : (frame.state !== 'error' ? this.consumeTransportError(active.error) : active.error),
       }
       this.commit()
       return

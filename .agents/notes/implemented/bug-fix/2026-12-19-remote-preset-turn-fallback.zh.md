@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-当宿主桥不可用（或套接字消失且不用于插话）时，`RemoteProjectsManager.runRemoteTurn` 对文本与图片回合统一调用同一套回退启动器（`remote-scripts.ts` 的 `buildRemoteTurnCommand` / `buildRemoteTurnStdin`）。所有输入（cwd、可选 sessionId、permissionMode、dshBin、dshHome、provider、model、reasoningEffort、agentPreset、prompt 与 base64 图片）以 JSON 经 stdin 传给一个内嵌 base64 Node 启动器（外层先跑 `REMOTE_PATH_SETUP`），不把路径或提示词拼进 shell 位置参数。`manager` 按显式帧模型覆盖、缓存会话模型、设备 `defaultModel` 的顺序解析模型路由。
+当宿主桥不可用（或套接字消失且不用于插话）时，`RemoteProjectsManager.runRemoteTurn` 对文本与图片回合统一调用同一套回退启动器（`remote-scripts.ts` 的 `buildRemoteTurnCommand` / `buildRemoteTurnStdin`）。所有输入（cwd、可选 sessionId、permissionMode、dshBin、dshHome、provider、model、reasoningEffort、agentPreset、prompt 与 base64 图片）以 JSON 经 stdin 传给一个内嵌 base64 Node 启动器（外层先跑 `REMOTE_PATH_SETUP`），不把路径或提示词拼进 shell 位置参数。`manager` 按显式帧模型覆盖、缓存会话模型、设备 `defaultModel` 的顺序解析模型路由。该命令的 SSH 前台部分只是跟随器：它在远端以独立会话（detached）启动真正的启动器，把启动器 NDJSON 写入 `$DSH_HOME/dsh-ssh-turns/<runId>/events.jsonl`、存活状态写入 `status.json`（见 [远程回合生命周期与传输解耦](2026-12-19-ssh-remote-turn-transport-decoupling.zh.md)）；跟随器丢失绝不会杀掉回合。
 
 启动器生成 0700 临时 patch 文件（退出时清理）并按序传给 `dsh --profile sdk-preset`：先 `profiles/headless/cordis.patch.yml`（继承原有 headless 运行使用的模型目录与 MCP client 行），再 `model.yml`（`agent-default-model`）、`preset-default.yml`（指定 `agentPreset` 时设置 `agent-preset-registry.config.default`，用于新会话）、`permission.yml`（设置 `permission.defaultPreset` 并完整保留三个预设定义，用于新会话），以及本机安装 `dsh-liangshen` 时的 `preset-liangshen.yml`（在 profile `node_modules` 或共享 `profiles/node_modules` 下查找其包入口，以独立行 id `dsh-ssh-preset-liangshen` 加载，使其声明始终在子进程宿主平面注册，与 GUI profile 一致）。由于本机装有 `liangshen` 包时就始终加载其声明，即使调用方省略 `agentPreset`，恢复日志记录了 `liangshen` 的会话也能正常挂载。
 

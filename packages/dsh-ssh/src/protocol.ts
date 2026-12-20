@@ -738,7 +738,7 @@ export type RemoteProjectsClientFrame =
       mode?: 'queue' | 'steer'
       stream?: boolean
     }
-  | { type: 'cancel'; runId: string }
+  | { type: 'cancel'; runId: string; alias?: string; sessionId?: string }
   | { type: 'cancel-session'; alias: string; sessionId: string }
   | { type: 'ping' }
 

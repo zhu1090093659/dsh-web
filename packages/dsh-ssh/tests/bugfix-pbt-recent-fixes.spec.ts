@@ -345,6 +345,9 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
     disposers.push(() => { if (socketServer.listening) socketServer.close() })
     let bridgeAlive = true
     const engine = new FakeEngine([hostSummary('lab1')], async (_alias, _command, opts) => {
+      if (opts?.stdin === undefined) {
+        return streamResult({ stdout: Buffer.from(JSON.stringify({ ok: true, sessions: [], signalled: [] }) + '\n', 'utf8') })
+      }
       const stdin = String(opts?.stdin ?? '')
       if (stdin.startsWith('const __INPUT__')) return runNodeStdin(stdin)
       if (stdin.startsWith('{"op":')) {
@@ -394,6 +397,9 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
     let markStreamActive!: () => void
     const streamActive = new Promise<void>((resolve) => { markStreamActive = resolve })
     const engine = new FakeEngine([hostSummary('lab1')], async (_alias, _command, opts) => {
+      if (opts?.stdin === undefined) {
+        return streamResult({ stdout: Buffer.from(JSON.stringify({ ok: true, sessions: [], signalled: [] }) + '\n', 'utf8') })
+      }
       const stdin = String(opts?.stdin ?? '')
       if (stdin.startsWith('const __INPUT__')) return runNodeStdin(stdin)
       if (stdin.startsWith('{"op":')) {
@@ -804,10 +810,15 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
     api.stream.emitFrame({ type: 'turn_done', requestId: 'req-2', runId: 'run-2', alias: 'macbook', sessionId: 'sess-new-1', ok: false, error: 'boom', durationMs: 3 })
     expect(summaryRunning(ctrl, 'macbook', 'sess-new-1')).toBe(false)
 
-    // And a stream disconnect during a live turn also clears the sidebar spinner
+    // When a stream disconnect interrupts a live turn, the spinner stays until watch confirms settlement
     ctrl.sendPrompt('third prompt')
     expect(summaryRunning(ctrl, 'macbook', 'sess-new-1')).toBe(true)
     api.stream.emitClose('socket lost')
+    expect(summaryRunning(ctrl, 'macbook', 'sess-new-1')).toBe(true)
+
+    // Then an authoritative device sync confirming the turn finished clears the sidebar spinner
+    api.syncImpl = async () => [makeDeviceSnapshot('macbook', [sessionSummary('sess-new-1', false)])]
+    await ctrl.syncDevices({ alias: 'macbook' })
     expect(summaryRunning(ctrl, 'macbook', 'sess-new-1')).toBe(false)
   })
 

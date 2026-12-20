@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -427,7 +428,152 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     })
   })
 
-    it('operator requesting /projects/image receives verified PNG bytes with sandbox headers and rejects unsafe paths', async () => {
+    it('operator closing the browser WebSocket keeps remote turns running while explicit cancel still stops them', async () => {
+    // Given a WebSocket stream route backed by a manager tracking an in-flight remote turn
+    const cancelCalls: string[] = []
+    const stoppedWatches: string[] = []
+    let releaseTurn!: () => void
+    const turnGate = new Promise<void>(resolve => { releaseTurn = resolve })
+    const fakeManager = {
+      startWatch: async (key: string) => { void key },
+      stopWatch: (key: string) => { stoppedWatches.push(key) },
+      runRemoteTurn: async (params: { requestId: string; alias: string; cwd: string }, send: (frame: RemoteProjectsServerFrame) => void) => {
+        send({ type: 'turn_started', requestId: params.requestId, runId: 'run-persist-1', alias: params.alias, cwd: params.cwd })
+        await turnGate
+      },
+      cancelTurn: (runId: string) => { cancelCalls.push(runId); return true },
+      cancelDetachedSession: async () => false,
+      cancelRemoteSession: async () => true,
+    }
+    const staging = mkdtempSync(join(tmpdir(), 'dsh-rp-ws-detach-'))
+    const built = makeRoutes({
+      store: {} as never,
+      engine: {} as never,
+      stagingDir: staging,
+      remoteProjects: fakeManager as unknown as RemoteProjectsManager,
+    })
+    const localServer = createServer()
+    localServer.on('upgrade', (req, socket, head) => {
+      built.projectsUpgrade.handler(req, socket, head)
+    })
+    await new Promise<void>(resolve => localServer.listen(0, '127.0.0.1', () => resolve()))
+    const localPort = (localServer.address() as AddressInfo).port
+    const openClient = async () => {
+      const ws = new WebSocket('ws://127.0.0.1:' + localPort + SSH_API.projectsStream)
+      const received: RemoteProjectsServerFrame[] = []
+      let notifyFrame: (() => void) | undefined
+      ws.on('message', (raw) => {
+        received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+        const fn = notifyFrame
+        notifyFrame = undefined
+        fn?.()
+      })
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve())
+        ws.once('error', reject)
+      })
+      const waitFor = async (predicate: () => boolean): Promise<void> => {
+        while (!predicate()) {
+          await new Promise<void>(resolve => { notifyFrame = resolve })
+        }
+      }
+      return { ws, received, waitFor }
+    }
+
+    try {
+      // When the client starts a turn and closes its WebSocket before the turn finishes
+      const first = await openClient()
+      first.ws.send(JSON.stringify({ type: 'subscribe', alias: 'devbox', sessionId: sessionId }))
+      first.ws.send(JSON.stringify({ type: 'send', requestId: 'req-ws-detach', alias: 'devbox', cwd: '/srv/api', sessionId, prompt: 'render long video' }))
+      await first.waitFor(() => first.received.some(f => f.type === 'turn_started'))
+      first.ws.close()
+      await once(first.ws, 'close')
+      await new Promise<void>(resolve => setImmediate(resolve))
+
+      // Then no turn cancellation happened for the socket close, while explicit cancel on a fresh socket still works
+      expect(cancelCalls).toEqual([])
+      expect(stoppedWatches.length).toBeGreaterThanOrEqual(1)
+
+      // When the operator sends an explicit cancel from a fresh WebSocket that never saw turn_started
+      const second = await openClient()
+      try {
+        second.ws.send(JSON.stringify({ type: 'cancel', runId: 'run-persist-1' }))
+        second.ws.send(JSON.stringify({ type: 'ping' }))
+        await second.waitFor(() => second.received.some(f => f.type === 'pong'))
+        expect(cancelCalls).toEqual(['run-persist-1'])
+      } finally {
+        second.ws.close()
+      }
+    } finally {
+      releaseTurn()
+      built.closeProjectsStream()
+      await new Promise<void>(resolve => localServer.close(() => resolve()))
+      rmSync(staging, { recursive: true, force: true })
+    }
+  })
+
+  it('operator cancelling an untracked runId falls back to session-level detached cancellation', async () => {
+    // Given a stream route whose manager no longer tracks the local runId but receives session info
+    const localCalls: string[] = []
+    const detachedCalls: Array<{ alias: string; sessionId: string }> = []
+    const fakeManager = {
+      startWatch: async () => undefined,
+      stopWatch: () => undefined,
+      cancelTurn: (runId: string) => { localCalls.push(runId); return false },
+      cancelDetachedSession: async (alias: string, sessionId: string) => { detachedCalls.push({ alias, sessionId }); return true },
+      cancelRemoteSession: async () => true,
+    }
+    const staging = mkdtempSync(join(tmpdir(), 'dsh-rp-ws-cancel-fb-'))
+    const built = makeRoutes({
+      store: {} as never,
+      engine: {} as never,
+      stagingDir: staging,
+      remoteProjects: fakeManager as unknown as RemoteProjectsManager,
+    })
+    const localServer = createServer()
+    localServer.on('upgrade', (req, socket, head) => {
+      built.projectsUpgrade.handler(req, socket, head)
+    })
+    await new Promise<void>(resolve => localServer.listen(0, '127.0.0.1', () => resolve()))
+    const localPort = (localServer.address() as AddressInfo).port
+    const ws = new WebSocket('ws://127.0.0.1:' + localPort + SSH_API.projectsStream)
+    const received: RemoteProjectsServerFrame[] = []
+    let notifyFrame: (() => void) | undefined
+    ws.on('message', (raw) => {
+      received.push(JSON.parse(String(raw)) as RemoteProjectsServerFrame)
+      const fn = notifyFrame
+      notifyFrame = undefined
+      fn?.()
+    })
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve())
+      ws.once('error', reject)
+    })
+
+    try {
+      // When sending cancel with runId plus alias and sessionId followed by ping
+      ws.send(JSON.stringify({ type: 'cancel', runId: 'run-gone-local', alias: 'devbox', sessionId }))
+      ws.send(JSON.stringify({ type: 'ping' }))
+      const waitFor = async (predicate: () => boolean): Promise<void> => {
+        while (!predicate()) {
+          await new Promise<void>(resolve => { notifyFrame = resolve })
+        }
+      }
+      await waitFor(() => received.some(f => f.type === 'pong'))
+      await new Promise<void>(resolve => setImmediate(resolve))
+
+      // Then both local lookup and detached fallback were attempted
+      expect(localCalls).toEqual(['run-gone-local'])
+      expect(detachedCalls).toEqual([{ alias: 'devbox', sessionId }])
+    } finally {
+      ws.close()
+      built.closeProjectsStream()
+      await new Promise<void>(resolve => localServer.close(() => resolve()))
+      rmSync(staging, { recursive: true, force: true })
+    }
+  })
+
+  it('operator requesting /projects/image receives verified PNG bytes with sandbox headers and rejects unsafe paths', async () => {
     // Given a real PNG object stored in the remote host attachments/v1/objects directory
     const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
     const attHex = '850a58d24cb1f8e691425ba9e5190bd6f51c1003fc4d41ee064fa3407d78dacf'

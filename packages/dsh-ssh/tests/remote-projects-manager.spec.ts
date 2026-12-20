@@ -390,6 +390,18 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
           truncated: false,
         }
       }
+      if (opts?.stdin === undefined) {
+        return {
+          success: true,
+          exitCode: 0,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.from(JSON.stringify({ ok: true, sessions: [], signalled: [] }) + '\n', 'utf8'),
+          stderr: '',
+          durationMs: 1,
+          truncated: false,
+        }
+      }
       return new Promise<StreamExecResult>((resolve) => {
         opts?.signal?.addEventListener('abort', () => {
           cancelObserved = true
@@ -776,6 +788,18 @@ it('operator watching an untitled active session receives tool-result backfills 
           truncated: false,
         }
       }
+      if (opts?.stdin === undefined) {
+        return {
+          success: true,
+          exitCode: 0,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.from(JSON.stringify({ ok: true, sessions: [], signalled: [] }) + '\n', 'utf8'),
+          stderr: '',
+          durationMs: 1,
+          truncated: false,
+        }
+      }
       throw new Error('unexpected remote command')
     })
     const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
@@ -844,6 +868,18 @@ it('operator watching an untitled active session receives tool-result backfills 
           stdout: Buffer.alloc(0),
           stderr: 'DSH_SSH_HOST_TURN_UNAVAILABLE:ENOENT',
           durationMs: 2,
+          truncated: false,
+        }
+      }
+      if (opts?.stdin === undefined) {
+        return {
+          success: true,
+          exitCode: 0,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.from(JSON.stringify({ ok: true, sessions: [], signalled: [] }) + '\n', 'utf8'),
+          stderr: '',
+          durationMs: 1,
           truncated: false,
         }
       }
@@ -1336,5 +1372,242 @@ it('operator watching an untitled active session receives tool-result backfills 
     expect(refreshed.status).toBe('online')
     expect(refreshed.fingerprint).toBe(initial.fingerprint)
     manager.dispose()
+  })
+})
+
+function runLocalShell(command: string): Promise<StreamExecResult> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now()
+    const child = spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    child.stdout.on('data', (c: Buffer) => out.push(c))
+    child.stderr.on('data', (c: Buffer) => err.push(c))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      resolve({
+        success: code === 0,
+        exitCode: code,
+        timedOut: false,
+        cancelled: false,
+        stdout: Buffer.concat(out),
+        stderr: Buffer.concat(err).toString('utf8'),
+        durationMs: Date.now() - started,
+        truncated: false,
+      })
+    })
+  })
+}
+
+describe('remote fallback turn lifecycle resilience', () => {
+  it('operator discovering live detached runs across manager restarts reports running until the remote runner finishes', async () => {
+    // Given an open session log and a live detached runner status file on a device without a host bridge
+    const remoteDsh = makeTempDir('dsh-rp-det-remote-')
+    const localState = makeTempDir('dsh-rp-det-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    seedOpenRemoteTurn(remoteDsh, sessionId)
+    let clock = 1_000_000
+    const runDir = join(remoteDsh, 'dsh-ssh-turns', 'run-det-live-1')
+    mkdirSync(runDir, { recursive: true })
+    const statusPath = join(runDir, 'status.json')
+    writeFileSync(statusPath, JSON.stringify({ pid: process.pid, runId: 'run-det-live-1', sessionId, startedAt: clock, done: false }))
+
+    const engine = new FakeSshEngine([hostSummary('lab-det')], async (_alias, command, opts) => {
+      if (opts?.stdin === undefined) return runLocalShell(command)
+      const stdin = String(opts.stdin)
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      if (stdin.startsWith('{"op":')) {
+        return {
+          success: false,
+          exitCode: 42,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.alloc(0),
+          stderr: 'DSH_SSH_HOST_TURN_UNAVAILABLE:ENOENT:no socket',
+          durationMs: 2,
+          truncated: false,
+        }
+      }
+      throw new Error('unexpected remote command')
+    })
+
+    const { manager: firstManager } = setupManager(engine, localState, 'lab-det', remoteDsh, { now: () => clock })
+    let secondManager: RemoteProjectsManager | undefined
+    try {
+      const firstSync = await firstManager.syncDevice('lab-det')
+      expect(firstSync.hostTurnAvailable).toBe(false)
+      expect(firstSync.projects.flatMap(p => p.sessions).find(s => s.id === sessionId)?.running).toBe(true)
+      firstManager.dispose()
+
+      // When a fresh manager instance (simulating a local host restart) inspects the same session
+      secondManager = new RemoteProjectsManager(engine as unknown as SshEngine, {
+        store: new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json')),
+        now: () => clock,
+      })
+      secondManager.patchDeviceConfig({ alias: 'lab-det', enabled: true, dshHome: remoteDsh })
+      const pageWhileLive = await secondManager.readSession({ alias: 'lab-det', sessionId, limit: 20 })
+
+      // And the detached runner finishes on the remote host
+      writeFileSync(statusPath, JSON.stringify({ pid: process.pid, runId: 'run-det-live-1', sessionId, startedAt: clock, done: true, exitCode: 0, finishedAt: clock + 10_000 }))
+      clock += 10_000
+      const pageAfterFinish = await secondManager.readSession({ alias: 'lab-det', sessionId, limit: 20 })
+
+      // Then running reflects live detached execution before finish and settles idle after finish
+      expect(pageWhileLive.running).toBe(true)
+      expect(pageAfterFinish.running).toBe(false)
+    } finally {
+      firstManager.dispose()
+      secondManager?.dispose()
+    }
+  })
+
+  it('operator detaching local streams via stopAllStreams does not emit a cancelled turn_done', async () => {
+    // Given a fallback turn whose follower stays open until aborted
+    const remoteDsh = makeTempDir('dsh-rp-detach-stop-remote-')
+    const localState = makeTempDir('dsh-rp-detach-stop-local-')
+    seedFakeRemoteDshHome(remoteDsh)
+    const engine = new FakeSshEngine([hostSummary('lab-stop')], async (_alias, _cmd, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('{"prompt":')) {
+        opts?.onStdout?.(Buffer.from(JSON.stringify({ type: 'session', sessionId: 'session-det-9' }) + '\n'))
+        return new Promise<StreamExecResult>((resolve) => {
+          opts?.signal?.addEventListener('abort', () => {
+            resolve({
+              success: false,
+              exitCode: null,
+              timedOut: false,
+              cancelled: true,
+              stdout: Buffer.alloc(0),
+              stderr: '',
+              durationMs: 2,
+              truncated: false,
+              error: 'command cancelled by the caller',
+            })
+          }, { once: true })
+        })
+      }
+      throw new Error('unexpected auxiliary command')
+    })
+    const { manager } = setupManager(engine, localState, 'lab-stop', remoteDsh)
+    const frames: RemoteProjectsServerFrame[] = []
+    const turn = manager.runRemoteTurn(
+      { requestId: 'req-detach-1', alias: 'lab-stop', cwd: '/srv/demo-app', prompt: 'keep going' },
+      frame => frames.push(frame),
+    )
+
+    // When stopAllStreams detaches local followers without user cancellation
+    while (!frames.some(f => f.type === 'turn_started')) await Promise.resolve()
+    manager.stopAllStreams()
+    await turn
+
+    // Then no cancelled turn_done is emitted for the still-running remote turn
+    expect(frames.some(f => f.type === 'turn_started')).toBe(true)
+    expect(frames.some(f => f.type === 'turn_done')).toBe(false)
+    manager.dispose()
+  })
+})
+
+describe('detached liveness and cancel edge cases', () => {
+  it('operator keeping running state when a detached liveness probe times out instead of reporting idle', async () => {
+    // Given a session with an open turn on a bridge-less device and a controllable active-runs probe
+    const remoteDsh = makeTempDir('dsh-rp-probe-timeout-remote-')
+    const localState = makeTempDir('dsh-rp-probe-timeout-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    seedOpenRemoteTurn(remoteDsh, sessionId)
+    let clock = 1_000_000
+    let probeFails = false
+    let activeSessions: Array<{ runId: string; sessionId: string }> = [{ runId: 'r1', sessionId }]
+    const engine = new FakeSshEngine([hostSummary('lab-pto')], async (_alias, _command, opts) => {
+      if (opts?.stdin === undefined) {
+        if (probeFails) throw new Error('simulated probe timeout')
+        return {
+          success: true,
+          exitCode: 0,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.from(JSON.stringify({ ok: true, sessions: activeSessions }) + '\n', 'utf8'),
+          stderr: '',
+          durationMs: 1,
+          truncated: false,
+        }
+      }
+      const stdin = String(opts.stdin)
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      throw new Error('unexpected probe payload')
+    })
+    const { manager } = setupManager(engine, localState, 'lab-pto', remoteDsh, { now: () => clock })
+    try {
+      await manager.syncDevice('lab-pto')
+      const livePage = await manager.readSession({ alias: 'lab-pto', sessionId, limit: 20 })
+      expect(livePage.running).toBe(true)
+
+      // When cache TTL expires and the next liveness probe fails on transport
+      probeFails = true
+      clock += 10_000
+      const timeoutPage = await manager.readSession({ alias: 'lab-pto', sessionId, limit: 20 })
+
+      // Then it conservatively keeps open-turn running instead of asserting idle on unknown probe state
+      expect(timeoutPage.running).toBe(true)
+
+      // When a subsequent probe succeeds and confirms no active runner
+      probeFails = false
+      activeSessions = []
+      clock += 10_000
+      const recoveredPage = await manager.readSession({ alias: 'lab-pto', sessionId, limit: 20 })
+      expect(recoveredPage.running).toBe(false)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  it('operator failing to confirm remote cancellation does not receive a false cancelled turn_done', async () => {
+    // Given a running fallback turn whose control channel fails to execute the cancel command
+    const localState = makeTempDir('dsh-rp-cancel-fail-local-')
+    const engine = new FakeSshEngine([hostSummary('lab-cf')], async (_alias, _cmd, opts) => {
+      if (opts?.stdin === undefined) throw new Error('simulated control ssh failure')
+
+      opts?.onStdout?.(Buffer.from(JSON.stringify({ type: 'session', sessionId: 'session-cf-1' }) + '\n', 'utf8'))
+      return new Promise<StreamExecResult>((resolve) => {
+        opts?.signal?.addEventListener('abort', () => {
+          resolve({
+            success: false,
+            exitCode: null,
+            timedOut: false,
+            cancelled: true,
+            stdout: Buffer.alloc(0),
+            stderr: '',
+            durationMs: 2,
+            truncated: false,
+            error: 'command cancelled by the caller',
+          })
+        }, { once: true })
+      })
+    })
+    const { manager } = setupManager(engine, localState, 'lab-cf', makeTempDir('dsh-rp-cf-home-'))
+    const frames: RemoteProjectsServerFrame[] = []
+    let runId = ''
+    const turn = manager.runRemoteTurn(
+      { requestId: 'req-cf-1', alias: 'lab-cf', cwd: '/srv/work', prompt: 'long job' },
+      (frame) => {
+        frames.push(frame)
+        if (frame.type === 'turn_started') runId = frame.runId
+      },
+    )
+    try {
+      while (!frames.some(f => f.type === 'turn_started')) await Promise.resolve()
+
+      // When the user cancels and remote control cancellation cannot be confirmed
+      expect(manager.cancelTurn(runId)).toBe(true)
+      await turn
+
+      // Then turn_done reports an unconfirmed error instead of cancelled=true
+      const done = frames.find(f => f.type === 'turn_done')
+      expect(done?.type).toBe('turn_done')
+      expect(done?.type === 'turn_done' && done.cancelled).not.toBe(true)
+      expect(done?.type === 'turn_done' && done.ok).toBe(false)
+      expect(done?.type === 'turn_done' && done.error).toContain('could not be confirmed')
+    } finally {
+      manager.dispose()
+    }
   })
 })

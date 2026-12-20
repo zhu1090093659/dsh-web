@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentModelMenuEntry, AgentModelMenuPane, AGENT_MODEL_PANE_KEY, buildAgentMenuSections, registerAgentModelMenu } from '../src/client/model-menu.tsx'
-import { createMirrorBridge } from '../src/client/native-mirror.ts'
+import { createAgentTargetStore, createMirrorBridge } from '../src/client/native-mirror.ts'
 import { createMentionStateCache } from '../src/client/agent-mention.ts'
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import { t } from '../src/client/locales.ts'
@@ -158,6 +158,34 @@ describe('agent model menu', () => {
     expect(openedSessions).toEqual(['dsh-member-session'])
     expect(dismissed).toBe(1)
     expect(transport.nativeLaunches[1]).toEqual({ target: { kind: 'member', teamId: 'team-a', memberId: 'm-fact' } })
+  })
+
+  it('user clicking a target on the home session binds it locally and stays in the current input box', async () => {
+    // Given a menu pane mounted for the home session with a shared target store
+    const targets = createAgentTargetStore()
+    const transport = fakeTransport({ state: async () => rosterState() })
+    const faces = createSessionFaces()
+    const openedSessions: string[] = []
+    faces.offerOpener((sessionId) => { openedSessions.push(sessionId) })
+    const events: string[] = []
+    const view = mount(
+      <AgentModelMenuPane
+        sessionId="hero-draft-1"
+        transport={transport}
+        faces={faces}
+        cache={createMentionStateCache()}
+        bridge={createMirrorBridge()}
+        targets={targets}
+        dismiss={() => { events.push('dismiss') }}
+      />,
+    )
+    await flush()
+    // When clicking Claude in the menu, Then only target binding and dismiss happen without launch or navigation
+    click(view.container.querySelector('button[data-target-key="harness:claude"]') as HTMLButtonElement)
+    expect(targets.get('hero-draft-1')).toEqual({ target: { kind: 'harness', harnessId: 'claude' }, label: 'Claude' })
+    expect(events).toEqual(['dismiss'])
+    expect(openedSessions).toEqual([])
+    expect(transport.nativeLaunches).toEqual([])
   })
 
   it('operator registering the model menu contributes one list option and one keyed pane and releases both on dispose', () => {

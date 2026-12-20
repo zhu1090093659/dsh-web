@@ -8,6 +8,8 @@ import {
   type NativeMirrorPermissionBody,
   type NativeMirrorPromptBody,
   type NativeMirrorStatusView,
+  type MemberDefinition,
+  type TeamDefinition,
 } from '../protocol.ts'
 import { harnessLeadPrompt } from './squad.ts'
 import { harnessMemberPrompt, type AgentsHostService } from './service.ts'
@@ -27,24 +29,65 @@ export interface NativeLaunchCoordinatorOptions {
   service: AgentsHostService
   harness?: HarnessHostFace
   mirror: NativeAgentMirror
+  applyPreset?: (sessionId: string, presetId: string) => Promise<void>
 }
 
 export class NativeLaunchCoordinator implements NativeRouteFace {
   private readonly service: AgentsHostService
   private readonly harness: HarnessHostFace | undefined
   private readonly mirror: NativeAgentMirror
+  private readonly applyPreset?: (sessionId: string, presetId: string) => Promise<void>
 
   constructor(options: NativeLaunchCoordinatorOptions) {
     this.service = options.service
     this.harness = options.harness
     this.mirror = options.mirror
+    this.applyPreset = options.applyPreset
   }
 
   async launch(body: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
+    if (body.sessionId !== undefined) return await this.launchInSession(body.sessionId, body)
     const target = body.target
     if (target.kind === 'squad') return await this.launchSquad(target.teamId, body)
     if (target.kind === 'member') return await this.launchMember(target.teamId, target.memberId, body)
     return await this.launchHarness(target.harnessId, body)
+  }
+
+  private async launchInSession(sessionId: string, body: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
+    const target = body.target
+    let team: TeamDefinition | undefined
+    let member: MemberDefinition | undefined
+    if (target.kind === 'squad' || target.kind === 'member') {
+      team = this.service.state.teams.find(candidate => candidate.id === target.teamId)
+      if (team === undefined) throw new AgentsError('team-not-found', 'team not found')
+      if (target.kind === 'member') {
+        member = team.members.find(candidate => candidate.id === target.memberId)
+        if (member === undefined) throw new AgentsError('member-not-found', 'member not found')
+      }
+    }
+    const dshMember = team !== undefined && member !== undefined && member.harness === undefined
+    const dshSquad = team !== undefined && target.kind === 'squad' && team.leadHarness === undefined
+    if (dshMember || dshSquad) {
+      const applyPreset = this.applyPreset
+      await this.service.prepareSessionTarget(sessionId, team as TeamDefinition, dshMember ? member : undefined, applyPreset === undefined ? undefined : (presetId) => applyPreset(sessionId, presetId))
+      return { sessionId, mirror: false }
+    }
+    let profile: HarnessProfile | undefined
+    let prefix: string | undefined
+    if (target.kind === 'harness') profile = this.requireProfile(target.harnessId)
+    else if (team !== undefined && target.kind === 'squad' && team.leadHarness !== undefined) {
+      profile = this.requireProfile(team.leadHarness)
+      prefix = harnessLeadPrompt(team, undefined, this.service.harnessLookup())
+    } else if (member?.harness !== undefined) {
+      profile = this.requireProfile(member.harness)
+      prefix = harnessMemberPrompt(member, undefined)
+    }
+    if (profile === undefined) throw new AgentsError('harness-not-found', 'no harness profile resolved')
+    if (body.firstMessage === undefined || body.firstMessage.trim() === '') throw new AgentsError('invalid-request', 'harness launch in current session needs prompt text')
+    this.assertFirstMessageFits(prefix, body.firstMessage)
+    const opened = await this.mirror.openOnExistingSession({ sessionId, profile, ...(prefix === undefined ? {} : { firstPromptPrefix: prefix }) })
+    await this.mirror.prompt({ localSessionId: opened.sessionId, text: body.firstMessage, ...(body.requestId === undefined ? {} : { requestId: body.requestId }) })
+    return { sessionId: opened.sessionId, mirror: true }
   }
 
   mirrorIds(): { sessionIds: string[] } {

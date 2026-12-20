@@ -161,3 +161,6 @@
   text-decoration: underline;
   font-size: 12px;
 }
+:global(button:has([data-dsh-part="mirror-model-label"]) > span[class*="triggerEffort"]) {
+  display: none;
+}

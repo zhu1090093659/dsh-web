@@ -415,6 +415,8 @@ export interface NativeLaunchRequestBody {
   target: NativeLaunchTarget
   cwd?: string
   firstMessage?: string
+  sessionId?: string
+  requestId?: string
 }
 
 export interface NativeLaunchResponseBody {
@@ -834,17 +836,23 @@ function parseNativeLaunchTarget(value: unknown): NativeLaunchTarget | undefined
 
 export function parseNativeLaunchBody(value: unknown): NativeLaunchRequestBody | undefined {
   const body = record(value)
-  if (body === undefined || !exactKeys(body, ['target', 'cwd', 'firstMessage'])) return undefined
+  if (body === undefined || !exactKeys(body, ['target', 'cwd', 'firstMessage', 'sessionId', 'requestId'])) return undefined
   const target = parseNativeLaunchTarget(body.target)
   if (target === undefined) return undefined
   const cwd = launchCwd(body.cwd)
   if (cwd === null) return undefined
   if (body.firstMessage !== undefined && (!boundedString(body.firstMessage, FIRST_MESSAGE_MAX_LENGTH) || body.firstMessage.trim() === '')) return undefined
   const firstMessage = typeof body.firstMessage === 'string' ? body.firstMessage : undefined
+  const sessionId = body.sessionId === undefined ? undefined : opaqueHandle(body.sessionId)
+  const requestId = body.requestId === undefined ? undefined : opaqueHandle(body.requestId)
+  if (body.sessionId !== undefined && sessionId === undefined) return undefined
+  if (body.requestId !== undefined && requestId === undefined) return undefined
   return {
     target,
     ...(cwd === undefined ? {} : { cwd }),
     ...(firstMessage === undefined ? {} : { firstMessage }),
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(requestId === undefined ? {} : { requestId }),
   }
 }
 

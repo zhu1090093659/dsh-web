@@ -17,7 +17,7 @@ import type { PluginCardContext, SettingsPluginItemOwnerProps } from './plugin-c
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { bridgeSessionFaces, createSessionFaces } from './session-faces.ts'
 import { bridgeAgentMention, createMentionStateCache } from './agent-mention.ts'
-import { createMirrorBridge, installMirrorBridgeSync, installMirrorDisplayBridge, installNativeMirrorPromptBridge } from './native-mirror.ts'
+import { createAgentTargetStore, createMirrorBridge, installMirrorBridgeSync, installMirrorDisplayBridge, installNativeMirrorPromptBridge } from './native-mirror.ts'
 import { registerMirrorPermissions } from './mirror-permission.tsx'
 import { registerAgentModelMenu } from './model-menu.tsx'
 
@@ -73,6 +73,7 @@ export function apply(ctx: ClientContext): void {
   const harnessMirror = createHarnessStateMirror()
   const mentionCache = createMentionStateCache()
   const mirrorBridge = createMirrorBridge()
+  const targetStore = createAgentTargetStore()
   const harnessViews = createHarnessToolViewRegistry(ctx, baseTransport)
   const transport = observeAgentsTransport(baseTransport, runMirror, (view) => {
     const snapshot = harnessMirror.setState(view)
@@ -88,7 +89,7 @@ export function apply(ctx: ClientContext): void {
   } catch {
   }
   try {
-    ctx.effect(() => registerAgentModelMenu(ctx, { transport, faces, cache: mentionCache, bridge: mirrorBridge }), 'dsh-agents: model selector agent targets')
+    ctx.effect(() => registerAgentModelMenu(ctx, { transport, faces, cache: mentionCache, bridge: mirrorBridge, targets: targetStore }), 'dsh-agents: model selector agent targets')
   } catch {
   }
   try {
@@ -96,7 +97,7 @@ export function apply(ctx: ClientContext): void {
   } catch {
   }
   try {
-    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport, () => optionalService(ctx, 'sessions'))
+    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport, () => optionalService(ctx, 'sessions'), targetStore)
     ctx.effect(() => disposePromptBridge, 'dsh-agents: native mirror prompt bridge')
   } catch {
   }

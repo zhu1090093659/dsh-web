@@ -174,6 +174,47 @@ describe('native launch coordinator', () => {
     expect(mirrorOpens[1]?.firstPromptPrefix).toContain('You lead the agent squad "外部小队"')
   })
 
+  it('user first prompt on a session-bound harness launches mirror on that same session id without opening a new one', async () => {
+    // Given a coordinator with a session-bound mirror fake and an existing session id
+    const claude = { id: 'claude', name: 'Claude', adapter: 'claude-code', enabled: true, transport: 'local' as const, createdAt: 1, updatedAt: 1 }
+    const { service } = setup([claude])
+    const openedOn: string[] = []
+    const sent: Array<{ localSessionId: string; text: string; requestId?: string }> = []
+    const newOpens: string[] = []
+    const fakeMirror = {
+      openOnExistingSession: async (input: { sessionId: string }) => { openedOn.push(input.sessionId); return { sessionId: input.sessionId } },
+      open: async () => { newOpens.push('new'); return { sessionId: 'other' } },
+      prompt: async (input: { localSessionId: string; text: string; requestId?: string }) => { sent.push(input); return { accepted: true as const } },
+    } as unknown as NativeAgentMirror
+    const coordinator = new NativeLaunchCoordinator({ service, harness: harnessFaceWith([claude]), mirror: fakeMirror })
+    // When first prompt arrives with the current session id bound to claude
+    const result = await coordinator.launch({ target: { kind: 'harness', harnessId: 'claude' }, sessionId: 'hero-same-1', firstMessage: '你好', requestId: 'req-77' })
+    // Then mirror runs on the exact same session id and first prompt carries requestId
+    expect(result).toEqual({ sessionId: 'hero-same-1', mirror: true })
+    expect(openedOn).toEqual(['hero-same-1'])
+    expect(newOpens).toEqual([])
+    expect(sent).toEqual([{ localSessionId: 'hero-same-1', text: '你好', requestId: 'req-77' }])
+  })
+
+  it('user first prompt on a session-bound DSH member prepares the same session with brief and pins without creating a session', async () => {
+    // Given a real DSH member with brief and preset pin and an applyPreset recorder
+    const { service, creates, permissions } = setup()
+    const team = service.saveTeam({ name: '绑定小队' })
+    const withMember = service.saveMember(team.id, { name: '简报成员', preset: 'liangshen', permission: 'workspace-write', brief: '成员专属简报' })
+    const memberId = withMember.members[0]!.id
+    const presetsApplied: string[] = []
+    const fakeMirror = { openOnExistingSession: async () => { throw new Error('unexpected mirror open') } } as unknown as NativeAgentMirror
+    const coordinator = new NativeLaunchCoordinator({ service, mirror: fakeMirror, applyPreset: async (_sid, presetId) => { presetsApplied.push(presetId) } })
+    // When first prompt prepares the current session id
+    const result = await coordinator.launch({ target: { kind: 'member', teamId: team.id, memberId }, sessionId: 'hero-dsh-9', firstMessage: '开始' })
+    // Then no new session is created, preset/permission apply to current session, brief seam serves this session
+    expect(result).toEqual({ sessionId: 'hero-dsh-9', mirror: false })
+    expect(creates).toEqual([])
+    expect(presetsApplied).toEqual(['liangshen'])
+    expect(permissions).toEqual([{ sessionId: 'hero-dsh-9', permission: 'workspace-write' }])
+    expect(memberBriefFor({ agent: { id: 'hero-dsh-9' } }, service.promptView())).toBe('成员专属简报')
+  })
+
   it('operator launching an unknown target or a disabled harness gets a named refusal without opening anything', async () => {
     // Given a disabled harness profile and a coordinator
     const disabled = { id: 'off', name: 'Off', adapter: 'claude-code', enabled: false, transport: 'local' as const, createdAt: 1, updatedAt: 1 }

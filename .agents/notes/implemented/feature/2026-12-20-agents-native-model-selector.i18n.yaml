@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-20-agents-native-model-selector.md: db37734133478af6ff64792701dc63d16460f0a0
-2026-12-20-agents-native-model-selector.zh.md: 016f37c4fa6c2baa41bcb3fb1a2295b1ab6e37f2
+2026-12-20-agents-native-model-selector.md: 53bd7e12d4e66e87fcaf8858b1fdc61e60325de6
+2026-12-20-agents-native-model-selector.zh.md: fcde2f04431a931613ed4f0f0654eeee0aadd542

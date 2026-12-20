@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { AgentsStateView, NativeLaunchTarget } from '../protocol.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { failureOf } from './host-api.ts'
 import type { MentionStateCache } from './agent-mention.ts'
-import type { MirrorBridge } from './native-mirror.ts'
+import type { AgentTargetStore, MirrorBridge } from './native-mirror.ts'
 import type { SessionFacesStore } from './session-faces.ts'
 import { t } from './locales.ts'
 import css from './model-menu.module.css'
@@ -13,17 +13,19 @@ export const AGENT_MODEL_PANE_KEY = 'dsh-agents-targets'
 
 const mirrorLabelCache = new Map<string, string>()
 
-export function readComposerDraftText(): string | undefined {
-  if (typeof document === 'undefined') return undefined
-  const editors = [...document.querySelectorAll<HTMLElement>('[contenteditable="true"]')].filter(el => el.offsetParent !== null || el.getClientRects().length > 0)
-  const text = editors.map(el => el.innerText ?? el.textContent ?? '').join('\n').trim()
-  return text !== '' && text.length <= 32_000 ? text : undefined
-}
-
-export function MirrorModelLabel(props: { readonly model?: { name?: string }; readonly sessionId?: string; readonly bridge: MirrorBridge; readonly transport: AgentsTransport }): ReactNode {
-  const { sessionId, bridge, transport } = props
+export function MirrorModelLabel(props: { readonly model?: { name?: string }; readonly sessionId?: string; readonly bridge: MirrorBridge; readonly transport: AgentsTransport; readonly targets?: AgentTargetStore }): ReactNode {
+  const { sessionId, bridge, transport, targets } = props
+  const [, setTick] = useState(0)
+  useEffect(() => targets?.subscribe(() => setTick(tick => tick + 1)), [targets])
+  const pending = sessionId === undefined ? undefined : targets?.get(sessionId)
   const isMirror = sessionId !== undefined && bridge.isMirrorSessionId(sessionId)
   const [label, setLabel] = useState<string | undefined>(() => sessionId === undefined ? undefined : mirrorLabelCache.get(sessionId))
+  const boundModelRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (pending === undefined || sessionId === undefined || targets === undefined) { boundModelRef.current = undefined; return }
+    if (boundModelRef.current === undefined) { boundModelRef.current = props.model?.name; return }
+    if (props.model?.name !== undefined && props.model.name !== boundModelRef.current) targets.clear(sessionId)
+  }, [pending, sessionId, targets, props.model?.name])
   useEffect(() => {
     if (!isMirror || sessionId === undefined) return
     const cached = mirrorLabelCache.get(sessionId)
@@ -35,6 +37,7 @@ export function MirrorModelLabel(props: { readonly model?: { name?: string }; re
     }).catch(() => undefined)
     return () => { active = false }
   }, [isMirror, sessionId, transport])
+  if (pending !== undefined) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label">{pending.label}</span>
   if (isMirror) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label">{label ?? 'Harness'}</span>
   return <span>{props.model?.name ?? ''}</span>
 }
@@ -163,6 +166,7 @@ export interface AgentModelMenuPaneProps {
   readonly bridge: MirrorBridge
   readonly getCwd?: (sessionId: string | undefined) => string | undefined
   readonly ensureSessionListed?: (sessionId: string) => Promise<void>
+  readonly targets?: AgentTargetStore
 }
 
 export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
@@ -196,12 +200,16 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
 
   const launchItem = async (item: AgentMenuItem): Promise<void> => {
     if (props.locked === true || pendingKey !== undefined) return
+    if (props.sessionId !== undefined && props.targets !== undefined) {
+      props.targets.set(props.sessionId, { target: item.target, label: item.label })
+      props.dismiss?.()
+      return
+    }
     setPendingKey(item.key)
     setActionError(undefined)
     try {
       const cwd = props.getCwd?.(props.sessionId)
-      const firstMessage = readComposerDraftText()
-      const result = await transport.nativeLaunch({ target: item.target, ...(cwd === undefined ? {} : { cwd }), ...(firstMessage === undefined ? {} : { firstMessage }) })
+      const result = await transport.nativeLaunch({ target: item.target, ...(cwd === undefined ? {} : { cwd }) })
       if (result.mirror) props.bridge.add(result.sessionId)
       const opener = props.faces.getSnapshot().openSession
       if (opener === undefined) throw new Error(t('modelMenu.openUnavailable'))
@@ -295,6 +303,7 @@ export interface AgentModelMenuDeps {
   readonly faces: SessionFacesStore
   readonly cache: MentionStateCache
   readonly bridge: MirrorBridge
+  readonly targets?: AgentTargetStore
 }
 
 export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuDeps): () => void {
@@ -331,11 +340,12 @@ export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuD
       bridge: deps.bridge,
       getCwd,
       ensureSessionListed,
+      targets: deps.targets,
     }),
   }, AgentModelMenuPane as never)))
   disposers.push(slots.inject('conversation.input.model.label', () => slots.register({
     name: 'conversation.input.model.label',
-    inject: () => ({ bridge: deps.bridge, transport: deps.transport }),
+    inject: () => ({ bridge: deps.bridge, transport: deps.transport, targets: deps.targets }),
   }, MirrorModelLabel as never)))
   return () => { for (const dispose of disposers.splice(0).reverse()) dispose() }
 }

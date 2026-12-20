@@ -1,5 +1,30 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { AgentsTransport } from './host-api.ts'
+import type { NativeLaunchTarget } from '../protocol.ts'
+
+export interface PendingAgentTarget {
+  readonly target: NativeLaunchTarget
+  readonly label: string
+}
+
+export interface AgentTargetStore {
+  get(sessionId: string): PendingAgentTarget | undefined
+  set(sessionId: string, value: PendingAgentTarget): void
+  clear(sessionId: string): void
+  subscribe(listener: () => void): () => void
+}
+
+export function createAgentTargetStore(): AgentTargetStore {
+  const map = new Map<string, PendingAgentTarget>()
+  const listeners = new Set<() => void>()
+  const notify = (): void => { for (const listener of [...listeners]) listener() }
+  return {
+    get: sessionId => map.get(sessionId),
+    set(sessionId, value) { map.set(sessionId, value); notify() },
+    clear(sessionId) { if (map.delete(sessionId)) notify() },
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
+}
 import { t } from './locales.ts'
 
 export interface MirrorBridge {
@@ -174,7 +199,7 @@ export function retireMirrorSubmissions(sessions: unknown, sessionId: string, re
   return count
 }
 
-export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: MirrorBridge, transport: AgentsTransport, getSessions?: () => unknown): () => void {
+export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: MirrorBridge, transport: AgentsTransport, getSessions?: () => unknown, targets?: AgentTargetStore): () => void {
   const inject = (ctx as unknown as {
     inject?: (deps: readonly string[], callback: (inner: ClientContext) => (() => void) | void) => { dispose?: () => unknown }
   }).inject
@@ -215,6 +240,26 @@ export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: Mirr
       },
       (error: unknown) => failureResult(error),
     )
+  const forwardBoundTarget = (sessionId: string, request: Record<string, unknown>, pending: PendingAgentTarget): Promise<RemoteResultLike | undefined> => {
+    const text = textFromContent(request.content)
+    const requestId = typeof request.requestId === 'string' && request.requestId !== '' ? request.requestId : undefined
+    return transport.nativeLaunch({
+      target: pending.target,
+      sessionId,
+      ...(text === undefined ? {} : { firstMessage: text }),
+      ...(requestId === undefined ? {} : { requestId }),
+    }).then(
+      (result) => {
+        targets?.clear(sessionId)
+        if (result.mirror) {
+          bridge.add(sessionId)
+          return { ok: true as const, value: { accepted: true } }
+        }
+        return undefined
+      },
+      (error: unknown) => failureResult(error),
+    )
+  }
   const afterRefresh = async (sessionId: string, forward: () => Promise<RemoteResultLike>): Promise<RemoteResultLike | undefined> => {
     const refreshed = await bridge.refresh([sessionId])
     if (bridge.isMirrorSessionId(sessionId)) return await forward()
@@ -230,6 +275,8 @@ export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: Mirr
         if (!isRecord(request)) return undefined
         const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
         if (sessionId === '') return undefined
+        const pending = targets?.get(sessionId)
+        if (pending !== undefined && !bridge.isMirrorSessionId(sessionId)) return forwardBoundTarget(sessionId, request, pending)
         if (bridge.isMirrorSessionId(sessionId)) return forwardPrompt(sessionId, request)
         if (bridge.isKnownNonMirror(sessionId)) return undefined
         return afterRefresh(sessionId, () => forwardPrompt(sessionId, request))

@@ -29,6 +29,8 @@ export interface NativeMirrorData {
 export interface NativeMirrorSession {
   readonly id: string
   readonly seq: number
+  readonly header?: { readonly cwd?: string }
+  snapshotEvents?(): readonly unknown[]
   append(type: string, data: unknown, opts?: unknown): unknown
 }
 
@@ -38,6 +40,7 @@ export interface NativeMirrorSessionDataService {
 }
 
 export interface NativeMirrorSessionStore {
+  get?(id: string): NativeMirrorSession | undefined
   prepare(data: NativeMirrorData, options: { mode: 'create' | 'restore' }): NativeMirrorSession
   enter(session: NativeMirrorSession): () => void
   announce(session: NativeMirrorSession): void
@@ -363,6 +366,37 @@ export class NativeAgentMirror {
     this.persistRegistry()
     this.syncRecord(record)
     return { sessionId: localId }
+  }
+
+  async openOnExistingSession(input: { sessionId: string; profile: HarnessProfile; firstPromptPrefix?: string }): Promise<{ sessionId: string }> {
+    if (this.disposed) throw new AgentsError('harness-start-failed', 'the native mirror is shutting down')
+    if (this.records.has(input.sessionId)) return { sessionId: input.sessionId }
+    const openSession = this.harness.openSession
+    if (openSession === undefined || this.harness.message === undefined) {
+      throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no streaming harness session host')
+    }
+    const sessions = this.sessionStore()
+    const live = sessions.get?.(input.sessionId)
+    if (live === undefined) throw new AgentsError('session-create-failed', 'no live local session is available for ' + input.sessionId)
+    const cwd = resolveHarnessCwd(input.profile.cwd, live.header?.cwd ?? process.cwd())
+    const handle = await openSession.call(this.harness, input.profile, { baseCwd: cwd })
+    let mirrorTurn = 0
+    for (const event of live.snapshotEvents?.() ?? []) {
+      if (isRecord(event) && event.type === 'turn/start' && isRecord(event.data) && typeof event.data.turn === 'number') mirrorTurn = Math.max(mirrorTurn, event.data.turn)
+    }
+    const data: NativeMirrorData = { flush: async () => undefined, close: async () => undefined }
+    const record: MirrorRecord = {
+      localId: input.sessionId, harnessSessionId: handle.id, profile: input.profile, title: input.profile.name, cwd,
+      ...(input.firstPromptPrefix === undefined || input.firstPromptPrefix === '' ? {} : { firstPromptPrefix: input.firstPromptPrefix }),
+      briefSent: false, displayQueue: [], queue: [], cursorSeq: 0, activeHarnessTurn: -1, mirrorTurn,
+      turnOpen: false, mirrorStep: 0, stepOpen: false, streamRevision: 0, lastEmittedRunning: false,
+      cancelRequested: false, reopenFailures: 0, queuePaused: false, errorNotices: [], droppedRequestIds: new Set(),
+      data, session: live, detach: () => undefined, syncing: false, dirty: false, draining: false, closed: false,
+    }
+    this.records.set(record.localId, record)
+    this.persistRegistry()
+    this.syncRecord(record)
+    return { sessionId: input.sessionId }
   }
 
   async prompt(input: { localSessionId: string; text: string; requestId?: string }): Promise<{ accepted: true }> {

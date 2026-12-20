@@ -314,7 +314,17 @@ export function apply(ctx: Context, config?: Config): void {
         dir: agentsHomeDirectory(),
         warn: (message, error) => warn(ctx, '[dsh-agents] ' + message, error),
       })
-      const nativeLaunch = new NativeLaunchCoordinator({ service, harness: harnessService, mirror: nativeMirror })
+      const nativeLaunch = new NativeLaunchCoordinator({
+        service,
+        harness: harnessService,
+        mirror: nativeMirror,
+        applyPreset: async (sessionId, presetId) => {
+          const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents', true)
+          const presets = readService<{ recompose?(agentCtx: unknown, id: string): Promise<unknown> }>(ctx, 'agentPresets', true)
+          const agent = agents?.get?.(sessionId)
+          if (agent?.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
+        },
+      })
       disposers.push(() => { nativeMirror.dispose() })
       for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch)) disposers.push(ctx.webServer.register(route))
       void nativeMirror.restore().catch((error: unknown) => { warn(ctx, '[dsh-agents] native mirror restore failed', error) })

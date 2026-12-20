@@ -345,6 +345,22 @@ export class AgentsHostService {
     return this.recordRun(team, member, sessionId, 'running')
   }
 
+  async prepareSessionTarget(sessionId: string, team: TeamDefinition, member: MemberDefinition | undefined, applyPreset?: (presetId: string) => Promise<void>): Promise<void> {
+    const presetPin = member !== undefined ? member.preset : team.leadPreset
+    const preset = await resolvePinnedPreset(this.gateway, presetPin)
+    if (preset !== undefined && applyPreset !== undefined) await applyPreset(preset)
+    const route = parseModelPin(member?.model)
+    if (member?.model !== undefined && route === undefined) throw new AgentsError('model-pin-invalid', 'member model pin is not a usable route')
+    if (member?.permission !== undefined) await this.gateway.applyPermission(sessionId, member.permission)
+    if (route !== undefined) await this.gateway.selectModel(sessionId, route, member?.reasoningEffort)
+    if (member !== undefined) {
+      this.recordRun(team, member, sessionId, 'running')
+    } else {
+      const run = this.recordSquadRun(team, sessionId, undefined, 'running')
+      this.onSquadRun?.(run)
+    }
+  }
+
   /** Record and start one harness-backed member run; its process settles the record when it exits. */
   private async runHarnessMember(
     team: TeamDefinition,

@@ -132,7 +132,7 @@ function readHarnessRow(value: unknown): HarnessProfile | undefined {
   }
   if (row.settings !== undefined) {
     if (!isValidHarnessSettings(row.settings)) return undefined
-    extra.settings = row.settings
+    if (Object.keys(row.settings).length > 0) extra.settings = row.settings
   }
   if (row.adapter === 'antigravity' && isAgyMagpieWrapperCommand(command) && ((extra.settingsPath !== undefined && extra.settingsPath !== '') || extra.settings !== undefined)) return undefined
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined

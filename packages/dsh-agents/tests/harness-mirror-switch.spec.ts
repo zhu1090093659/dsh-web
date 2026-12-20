@@ -2,6 +2,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HarnessSessionManager } from '../src/host/harness-session.ts'
+import { FakeStdio } from './driver-fake-stdio.ts'
+import type { HarnessAdapter } from '../src/host/harness-adapter.ts'
+import type { HarnessDriver } from '../src/host/harness-driver.ts'
 import { NATIVE_MIRROR_REGISTRY_FILE, NativeAgentMirror } from '../src/host/native-mirror.ts'
 import { NativeLaunchCoordinator } from '../src/host/native-launch.ts'
 import type { AgentsHostService } from '../src/host/service.ts'
@@ -418,6 +422,83 @@ describe('client mirror prompt bridge target safety', () => {
       expect(originalCalls).toEqual([])
     } finally {
       dispose()
+    }
+  })
+})
+
+describe('mirror prompt delivery during live configure', () => {
+  it('operator retains mirror prompts submitted via prompt/message during configure and delivers them once after configure settles', async () => {
+    // Given a real HarnessSessionManager with deferred configure wired into a NativeAgentMirror
+    let releaseConfigure: (() => void) | undefined
+    let configureEntered = false
+    const promptTexts: string[] = []
+    let notifyFirstPrompt: ((text: string) => void) | undefined
+    const firstPrompt = new Promise<string>((resolve) => { notifyFirstPrompt = resolve })
+    const stubDriver: HarnessDriver = {
+      kind: 'acp',
+      sessionId: 'native-session',
+      start: async () => undefined,
+      prompt: async (text) => {
+        promptTexts.push(text)
+        notifyFirstPrompt?.(text)
+        return { ok: true, text: 'done', sessionId: 'native-session' }
+      },
+      cancel: async () => undefined,
+      close: async () => undefined,
+      respondPermission: () => undefined,
+      configure: async (patch) => {
+        configureEntered = true
+        await new Promise<void>((resolve) => { releaseConfigure = resolve })
+        return { model: patch.model, options: { models: [], efforts: [], modes: [], agents: [], authMethods: [], cliProfiles: [] } }
+      },
+    }
+    const manager = new HarnessSessionManager({
+      transport: { open: async () => ({ cwd: '/work', stdio: new FakeStdio() }) },
+      driverFactory: () => stubDriver,
+    })
+    const adapter: HarnessAdapter = {
+      id: 'antigravity', label: 'Antigravity', description: '', defaultCommand: 'agy',
+      invocation: () => ({ argv: ['agy'] }),
+      interpret: () => ({ ok: true, text: '' }),
+      protocol: { kind: 'acp', launch: () => ({ argv: ['agy', 'acp'] }) },
+    }
+    const baseFace = new MirrorHarnessFake().face()
+    const face: HarnessHostFace = {
+      ...baseFace,
+      openSession: async (profile, opts) => {
+        const handle = await manager.start(profile, adapter, opts?.baseCwd === undefined ? {} : { baseCwd: opts.baseCwd })
+        return { id: handle.id }
+      },
+      closeSession: async id => { await manager.close(id) },
+      message: (id, text) => manager.send(id, text),
+      sessionSnapshot: id => manager.sessionSnapshot(id),
+      onSessionChange: listener => manager.onSessionChange(listener),
+      configureSession: (id, patch) => manager.configure(id, patch),
+    }
+    const mirror = makeMirror(face, tempDir())
+    try {
+      const p = profileOf('race-prof')
+      const opened = await mirror.open({ profile: p, title: 'P', baseCwd: '/work' })
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+      const configurePromise = mirror.configure({ localSessionId: opened.sessionId, model: 'm-two' })
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      expect(configureEntered).toBe(true)
+      // When mirror.prompt submits a message during the in-flight configure
+      const ack = await mirror.prompt({ localSessionId: opened.sessionId, text: 'deliver after configure' })
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      // Then prompt is acknowledged and stays queued instead of being dropped or sent early
+      expect(ack.accepted).toBe(true)
+      expect(promptTexts).toEqual([])
+      // When configure settles and notifies session change listeners
+      releaseConfigure?.()
+      await configurePromise
+      const delivered = await firstPrompt
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      // Then queued message is delivered to the CLI exactly once
+      expect(delivered).toContain('deliver after configure')
+      expect(promptTexts.filter(text => text.includes('deliver after configure'))).toHaveLength(1)
+    } finally {
+      manager.dispose()
     }
   })
 })

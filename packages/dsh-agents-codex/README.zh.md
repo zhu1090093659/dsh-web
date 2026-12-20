@@ -28,7 +28,7 @@ dsh plugin --profile web add @linxin666/dsh-agents-codex@latest
 - `command`：要执行的程序；留空则使用 `codex`，首尾空白会被裁掉。
 - `model`：持久会话里由驱动作为 `thread/start` 参数应用，一次性回退里以 `--model <model>` 传入；留空则沿用 CLI 默认模型。
 - `reasoningEffort`：一次性回退里去空白后非空的值以 `--config` 传 `model_reasoning_effort=<level>`，其中 `<level>` 经 `JSON.stringify` 加引号成为 TOML 字符串（如 `model_reasoning_effort="high"`）；在 app-server 会话里由宿主 Codex 驱动经 `thread/start` 的 `config.model_reasoning_effort` 字段与 `turn/start` 的 `effort` 字段传入，不进启动 argv。
-- `cliProfile`：1–64 位字母、数字、`_` 或 `-`（须以字母或数字开头，拒绝路径分隔符）。一次性 `exec` 回退里非空时传 `--profile <name>`；持久 `app-server` 会话由宿主驱动读取 `<CODEX_HOME>/<cliProfile>.config.toml`（遵循 profile/env 的 `CODEX_HOME`），解析 TOML 并把嵌套表展平为点分键，连同 `model_reasoning_effort` 作为会话级 `thread/start.config` 覆盖下发（显式 Harness `model`/`reasoningEffort` 钉住优先于文件默认值），不做任何全局配置切换。文件缺失或解析失败会明确让会话启动失败；持久启动 argv 绝不带 `--profile`（`codex app-server` 拒绝该标志，且官方 `ThreadStartParams` 没有 `profile` 字段）。
+- `cliProfile`：1–64 位字母、数字、`_` 或 `-`（与 Codex Profile 名字字符集一致，不含点号或路径分隔符）。一次性 `exec` 回退里非空时传 `--profile <name>`；持久 `app-server` 会话由宿主驱动读取 `<CODEX_HOME>/<cliProfile>.config.toml`（遵循 profile/env 的 `CODEX_HOME`），解析 TOML 并把嵌套表展平为点分键，连同 `model_reasoning_effort` 作为会话级 `thread/start.config` 覆盖下发（显式 Harness `model`/`reasoningEffort` 钉住优先于文件默认值），不做任何全局配置切换。文件缺失或解析失败会明确让会话启动失败；持久启动 argv 绝不带 `--profile`（`codex app-server` 拒绝该标志，且官方 `ThreadStartParams` 没有 `profile` 字段）。
 - `settings`：本适配器忽略该字段；Codex 参数不映射 `--settings`。
 - `settingsPath`：本适配器忽略该字段；Codex 参数不映射 `--settings`。
 - `appDataDir`：本适配器忽略该字段；`--app-data-dir` 是 Antigravity 专有参数。

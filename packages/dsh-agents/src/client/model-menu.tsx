@@ -391,6 +391,7 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
                     disabled={configBusy || configLoading || props.locked === true}
                     onChange={event => { if (event.target.value !== '') void applyRuntimePatch({ model: event.target.value }) }}
                   >
+                    {currentModel === '' ? <option value="" disabled>{t('harness.form.modelDefault')}</option> : null}
                     {modelItems.map(item => <option key={item.value} value={item.value}>{item.label === item.value ? item.value : item.label + ' · ' + item.value}</option>)}
                     {currentModel !== '' && !modelListed ? <option value={currentModel}>{currentModel}</option> : null}
                   </select>
@@ -404,7 +405,7 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
                     disabled={configBusy || configLoading || noEffort || props.locked === true}
                     onChange={event => { if (event.target.value !== '') void applyRuntimePatch({ reasoningEffort: event.target.value }) }}
                   >
-                    {effortLevels.length === 0 ? <option value="">{noEffort ? t('form.effortNoLevels') : t('form.effortInherit')}</option> : null}
+                    {currentEffort === '' || effortLevels.length === 0 ? <option value="" disabled>{noEffort ? t('form.effortNoLevels') : t('form.effortInherit')}</option> : null}
                     {effortLevels.map(level => <option key={level} value={level}>{level}</option>)}
                     {currentEffort !== '' && !effortListed ? <option value={currentEffort}>{currentEffort}</option> : null}
                   </select>
@@ -419,8 +420,9 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
                       disabled={configBusy || configLoading || props.locked === true}
                       onChange={event => { if (event.target.value !== '') void applyRuntimePatch({ sessionMode: event.target.value }) }}
                     >
-                        {modes.map(item => <option key={item.value} value={item.value}>{item.label === item.value ? item.value : item.label + ' · ' + item.value}</option>)}
-                      {currentMode !== '' && !modeListed ? <option value={currentMode}>{currentMode}</option> : null}
+                    {currentMode === '' ? <option value="" disabled>{t('harness.form.sessionModeEmpty')}</option> : null}
+                    {modes.map(item => <option key={item.value} value={item.value}>{item.label === item.value ? item.value : item.label + ' · ' + item.value}</option>)}
+                    {currentMode !== '' && !modeListed ? <option value={currentMode}>{currentMode}</option> : null}
                     </select>
                   </label>
                 )}

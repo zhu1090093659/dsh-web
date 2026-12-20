@@ -460,8 +460,8 @@ describe('Review regression guards on wrapper settings and mirror labels', () =>
     expect('settingsPath' in (saved[0] as object)).toBe(false)
   })
 
-  it('user sees only concrete values in mirror runtime selects without dead empty options', async () => {
-    // Given a mirror status exposing two models, three effort levels and two modes
+  it('user sees selected runtime values without empty options once model effort and mode are non-empty', async () => {
+    // Given a mirror status with non-empty model, effort and mode values
     const status = runtimeStatusOf('gemini-4-neon', 'AGY One')
     const transport = fakeTransport({
       state: async () => ({ ...stateOf([]), harnesses: [], harnessAdapters: [] }),
@@ -469,24 +469,68 @@ describe('Review regression guards on wrapper settings and mirror labels', () =>
     })
     const view = mount(
       <AgentModelMenuPane
-        sessionId="mirror-concrete"
+        sessionId="mirror-pinned"
         transport={transport}
         faces={createSessionFaces()}
         cache={createMentionStateCache()}
-        bridge={createMirrorBridge(['mirror-concrete'])}
+        bridge={createMirrorBridge(['mirror-pinned'])}
         dismiss={() => undefined}
       />,
     )
+    // When mirror status loads
     await flush()
     await flush()
-    // When mirror status finishes loading into the runtime selects
-    // Then model, effort and mode selects have no empty value option
+    // Then selects show their concrete current values and no empty options
     const modelSelect = must<HTMLSelectElement>(view.container, 'select[data-dsh-part="mirror-runtime-model"]')
     const effortSelect = must<HTMLSelectElement>(view.container, 'select[data-dsh-part="mirror-runtime-effort"]')
     const modeSelect = must<HTMLSelectElement>(view.container, 'select[data-dsh-part="mirror-runtime-mode"]')
+    expect(modelSelect.value).toBe('gemini-4-neon')
+    expect(effortSelect.value).toBe('low')
+    expect(modeSelect.value).toBe('default')
     expect(modelSelect.querySelector('option[value=""]') === null).toBe(true)
     expect(effortSelect.querySelector('option[value=""]') === null).toBe(true)
     expect(modeSelect.querySelector('option[value=""]') === null).toBe(true)
+  })
+
+  it('user sees disabled placeholders rather than the first catalog item when runtime values are unpinned', async () => {
+    // Given an unpinned mirror status (model, reasoningEffort and sessionMode undefined) with non-empty catalogs
+    const base = runtimeStatusOf('gemini-4-neon', 'AGY One')
+    const unpinned: NativeMirrorStatusView = {
+      localSessionId: base.localSessionId, title: base.title, profileName: base.profileName,
+      status: 'idle', running: false, options: base.options,
+    }
+    const transport = fakeTransport({
+      state: async () => ({ ...stateOf([]), harnesses: [], harnessAdapters: [] }),
+      nativeMirrorStatus: async () => unpinned,
+    })
+    const view = mount(
+      <AgentModelMenuPane
+        sessionId="mirror-unpinned"
+        transport={transport}
+        faces={createSessionFaces()}
+        cache={createMentionStateCache()}
+        bridge={createMirrorBridge(['mirror-unpinned'])}
+        dismiss={() => undefined}
+      />,
+    )
+    // When mirror status loads
+    await flush()
+    await flush()
+    // Then selects keep value "" on disabled placeholders instead of falling back to first option
+    const modelSelect = must<HTMLSelectElement>(view.container, 'select[data-dsh-part="mirror-runtime-model"]')
+    const effortSelect = must<HTMLSelectElement>(view.container, 'select[data-dsh-part="mirror-runtime-effort"]')
+    const modeSelect = must<HTMLSelectElement>(view.container, 'select[data-dsh-part="mirror-runtime-mode"]')
+    expect(modelSelect.value).toBe('')
+    expect(effortSelect.value).toBe('')
+    expect(modeSelect.value).toBe('')
+    expect(must<HTMLOptionElement>(modelSelect, 'option[value=""]').disabled).toBe(true)
+    expect(must<HTMLOptionElement>(effortSelect, 'option[value=""]').disabled).toBe(true)
+    expect(must<HTMLOptionElement>(modeSelect, 'option[value=""]').disabled).toBe(true)
+    expect(must<HTMLOptionElement>(modelSelect, 'option[value=""]').textContent).toBe(t('harness.form.modelDefault'))
+    expect(must<HTMLOptionElement>(modeSelect, 'option[value=""]').textContent).toBe(t('harness.form.sessionModeEmpty'))
+    expect(modelSelect.querySelector('option[value=""]:not([disabled])') === null).toBe(true)
+    expect(effortSelect.querySelector('option[value=""]:not([disabled])') === null).toBe(true)
+    expect(modeSelect.querySelector('option[value=""]:not([disabled])') === null).toBe(true)
   })
 
   it('user leaves original labels untouched when two model triggers share an ambiguous container', async () => {
@@ -522,4 +566,34 @@ describe('Review regression guards on wrapper settings and mirror labels', () =>
       two.button.remove()
     }
   })
+  it('operator omits stale settings and settingsPath from wrapper preset option probes immediately', async () => {
+    // Given an agy form with legacy settings and settingsPath and a detected agy-magpie wrapper command
+    const probed: HarnessProfileDraft[] = []
+    const seed = harnessOf({ id: 'ag-probe', name: 'AG Probe', adapter: 'antigravity', command: 'agy', settingsPath: '/tmp/s.json', settings: { a: 1 } })
+    const transport = fakeTransport({
+      harnessOptions: async request => {
+        probed.push(request.harness)
+        return emptyOptions({ commands: ['/home/zcl/.local/bin/agy-magpie'] })
+      },
+    })
+    const view = mount(
+      <HarnessForm
+        harness={seed}
+        adapters={[harnessAdapterOf({ id: 'antigravity', label: 'Antigravity', defaultCommand: 'agy', protocol: 'acp' })]}
+        transport={transport}
+        onSaved={() => undefined}
+        onCancel={() => undefined}
+      />,
+    )
+    await flush()
+    // When selecting the magpie-wrapper preset before React re-renders command state
+    selectOption(must<HTMLSelectElement>(view.container, 'select[name="profilePreset"]'), 'magpie-wrapper')
+    await flush()
+    // Then wrapper probes omit settings and settingsPath and report no probe failure
+    const wrapperProbes = probed.filter(item => item.command !== undefined && item.command.includes('agy-magpie'))
+    expect(wrapperProbes.length).toBeGreaterThan(0)
+    expect(wrapperProbes.every(item => item.settings === undefined && item.settingsPath === undefined)).toBe(true)
+    expect(view.container.textContent.includes(t('harness.form.presetApplied'))).toBe(true)
+  })
+
 })

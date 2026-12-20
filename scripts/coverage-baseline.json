@@ -2,7 +2,7 @@
   "version": 1,
   "metrics": ["lines","statements","functions","branches"],
   "packages": {
-    "dsh-agents": { "lines": 85.02, "statements": 78.32, "functions": 80.78, "branches": 69.95 },
+    "dsh-agents": { "lines": 85.06, "statements": 78.33, "functions": 80.83, "branches": 70.13 },
     "dsh-agents-antigravity": { "lines": 95.91, "statements": 93.22, "functions": 95.45, "branches": 92.68 },
     "dsh-agents-claude-code": { "lines": 95.83, "statements": 94.01, "functions": 95.45, "branches": 91.57 },
     "dsh-agents-codex": { "lines": 94.73, "statements": 92.1, "functions": 95, "branches": 85.29 },

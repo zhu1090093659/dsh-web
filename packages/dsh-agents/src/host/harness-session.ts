@@ -348,8 +348,8 @@ export class HarnessSessionManager {
   send(id: string, text: string, options: HarnessSessionTurnOptions = {}): HarnessLiveSessionView {
     const session = this.require(id)
     this.requireOpen(session)
-    if (session.activeTurn !== undefined || session.status === 'waiting-permission' || session.status !== 'idle') {
-      throw new AgentsError('harness-session-busy', 'the harness session "' + id + '" already has a running turn')
+    if ((session.configuring ?? 0) > 0 || session.activeTurn !== undefined || session.status === 'waiting-permission' || session.status !== 'idle') {
+      throw new AgentsError('harness-session-busy', (session.configuring ?? 0) > 0 ? 'cannot send a harness message while a model or reasoning effort change is being applied' : 'the harness session "' + id + '" already has a running turn')
     }
     void this.turn(id, text, options).catch((error: unknown) => { this.warn('a harness follow-up turn failed', error) })
     return this.view(session)

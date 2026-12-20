@@ -23,7 +23,8 @@ function defineValue(obj: Record<string, unknown>, key: string, value: unknown):
 }
 
 function segmentPath(key: string): string {
-  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)
+  if (key === '' || key.includes('.')) throw new Error('Codex profile key segment cannot be empty or contain a dot for thread/start config overrides: ' + key)
+  return key
 }
 
 /** Flatten a parsed Codex profile TOML tree into dotted key/value overrides accepted by thread/start config. */

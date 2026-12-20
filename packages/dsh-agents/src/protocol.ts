@@ -754,7 +754,7 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
   if ('reason' in reasoningEffort) return reasoningEffort
   const cliProfile = textField(draft.cliProfile, 'CLI profile', PIN_MAX_LENGTH)
   if ('reason' in cliProfile) return cliProfile
-  if (cliProfile.value !== undefined && !isCodexCliProfileName(cliProfile.value)) return { reason: 'CLI profile must be 1-64 letters, digits, underscores or hyphens and start with a letter or digit' }
+  if (cliProfile.value !== undefined && !isCodexCliProfileName(cliProfile.value)) return { reason: 'CLI profile must be 1-64 letters, digits, underscores or hyphens (no dots or path separators)' }
   const settingsPath = textField(draft.settingsPath, 'settings path', HARNESS_COMMAND_MAX_LENGTH)
   if ('reason' in settingsPath) return settingsPath
   const appDataDir = textField(draft.appDataDir, 'app data dir', HARNESS_COMMAND_MAX_LENGTH)
@@ -779,7 +779,8 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
     }
     if (hasUnsafeSettingsKey(settings, 0)) return { reason: 'the settings object contains an unsafe __proto__ key or exceeds nesting depth 16' }
   }
-  if (adapter === 'antigravity' && isAgyMagpieWrapperCommand(command.value) && ((settingsPath.value !== undefined && settingsPath.value !== '') || (settings !== undefined && Object.keys(settings).length > 0))) {
+  if (settings !== undefined && Object.keys(settings).length === 0) settings = undefined
+  if (adapter === 'antigravity' && isAgyMagpieWrapperCommand(command.value) && ((settingsPath.value !== undefined && settingsPath.value !== '') || settings !== undefined)) {
     return { reason: 'agy-magpie wrapper supplies its own --settings and requires acp first; use native agy for custom settings or set appDataDir instead' }
   }
   const cwd = textField(draft.cwd, 'cwd', HARNESS_CWD_MAX_LENGTH)
@@ -866,7 +867,7 @@ export function isAgyMagpieWrapperCommand(command: string | undefined): boolean 
 }
 
 export function isCodexCliProfileName(value: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)
+  return /^[A-Za-z0-9_-]{1,64}$/.test(value)
 }
 
 export function isValidHarnessSettings(value: unknown): value is Record<string, unknown> {

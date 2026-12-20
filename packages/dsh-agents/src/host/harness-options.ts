@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   HARNESS_OPTIONS_MAX_ITEMS,
+  isCodexCliProfileName,
   type HarnessOptionItem,
   type HarnessOptionSet,
   type HarnessProfile,
@@ -121,7 +122,7 @@ function discoverCodexProfiles(codexHome: string): HarnessOptionItem[] {
     for (const name of readdirSync(codexHome)) {
       if (!name.endsWith('.config.toml') || name === '.config.toml') continue
       const value = name.slice(0, -'.config.toml'.length)
-      if (value === '' || value.length > 120) continue
+      if (!isCodexCliProfileName(value)) continue
       let description: string | undefined
       try {
         const text = readFileSync(join(codexHome, name), 'utf8').slice(0, 32_768)

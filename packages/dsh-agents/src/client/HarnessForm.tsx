@@ -112,6 +112,7 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
   const buildProbeDraft = (raw: { command?: string; settingsText?: string } = {}): HarnessProfileDraft => {
     const effectiveCommand = raw.command !== undefined ? raw.command : command
     const effectiveSettingsText = raw.settingsText !== undefined ? raw.settingsText : settingsText
+    const probeWrapperBlocked = adapter === 'antigravity' && isAgyMagpieWrapperCommand(effectiveCommand)
     const parsedSettings = parseSettingsObject(effectiveSettingsText)
     const parsedEnv = parseEnv(envText).env
     const base: HarnessProfileDraft = {
@@ -121,8 +122,8 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
       ...(model.trim() === '' ? {} : { model: model.trim() }),
       ...(reasoningEffort.trim() === '' ? {} : { reasoningEffort: reasoningEffort.trim() }),
       ...(cliProfile.trim() === '' ? {} : { cliProfile: cliProfile.trim() }),
-      ...(agyWrapperSettingsBlocked || settingsPath.trim() === '' ? {} : { settingsPath: settingsPath.trim() }),
-      ...(agyWrapperSettingsBlocked || parsedSettings.value === undefined ? {} : { settings: parsedSettings.value }),
+      ...(probeWrapperBlocked || settingsPath.trim() === '' ? {} : { settingsPath: settingsPath.trim() }),
+      ...(probeWrapperBlocked || parsedSettings.value === undefined ? {} : { settings: parsedSettings.value }),
       ...(appDataDir.trim() === '' ? {} : { appDataDir: appDataDir.trim() }),
       ...(agent.trim() === '' ? {} : { agent: agent.trim() }),
       ...(sessionMode.trim() === '' ? {} : { sessionMode: sessionMode.trim() }),

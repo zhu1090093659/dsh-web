@@ -16,7 +16,7 @@ import type { HarnessSessionTransport } from '../src/host/harness-session-transp
 import { isRecord } from '../src/host/harness-driver.ts'
 import { gateHarnessDraft, gateMemberDraft, isValidHarnessSettings, parseHarnessConfigureBody, parseHarnessOptionsBody, parseNativeMirrorConfigureBody, parseNativeMirrorSwitchBody } from '../src/protocol.ts'
 import { HarnessLedger } from '../src/host/harness-ledger.ts'
-import { parseCodexProfileToml } from '../src/host/codex-profile.ts'
+import { flattenCodexProfileOverrides, loadCodexProfileOverrides, parseCodexProfileToml } from '../src/host/codex-profile.ts'
 import { FakeStdio, flushMicrotasks, makeAdapter, makeDriverFixture } from './driver-fake-stdio.ts'
 
 const tempDirs: string[] = []
@@ -396,6 +396,7 @@ describe('Harness session manager live configuration', () => {
     await flushMicrotasks()
     // Then turn is refused busy, and after configure settles turn runs on the updated model
     await expect(manager.turn(handle.id, 'early')).rejects.toThrow('while a model or reasoning effort change is being applied')
+    expect(() => manager.send(handle.id, 'early-send')).toThrow('while a model or reasoning effort change is being applied')
     releaseConfigure?.()
     await pendingConfigure
     const outcome = await manager.turn(handle.id, 'after')
@@ -474,11 +475,15 @@ describe('Harness option probes and gates', () => {
     expect(parseNativeMirrorSwitchBody({ localSessionId: 's1', target: { kind: 'harness', harnessId: 'agy' }, model: 'm\u0000' }) === undefined).toBe(true)
     expect('reason' in gateHarnessDraft({ name: 'C', adapter: 'codex', cliProfile: '../escape' })).toBe(true)
     expect('reason' in gateHarnessDraft({ name: 'C', adapter: 'codex', cliProfile: 'a/b' })).toBe(true)
+    expect('reason' in gateHarnessDraft({ name: 'C', adapter: 'codex', cliProfile: 'foo.bar' })).toBe(true)
     expect('value' in gateHarnessDraft({ name: 'C', adapter: 'codex', cliProfile: 'deep-review_2' })).toBe(true)
+    expect('value' in gateHarnessDraft({ name: 'C', adapter: 'codex', cliProfile: '-work_1' })).toBe(true)
     // And agy-magpie wrapper with custom settings or settingsPath is refused while native agy is allowed
     expect('reason' in gateHarnessDraft({ name: 'W', adapter: 'antigravity', command: '/home/zcl/.local/bin/agy-magpie', settings: { modelProvider: 'gemini' } })).toBe(true)
     expect('reason' in gateHarnessDraft({ name: 'W', adapter: 'antigravity', command: 'agy-magpie', settingsPath: '/tmp/s.json' })).toBe(true)
     expect('value' in gateHarnessDraft({ name: 'W', adapter: 'antigravity', command: '/home/zcl/.local/bin/agy-magpie' })).toBe(true)
+    const emptyWrapper = gateHarnessDraft({ name: 'EW', adapter: 'antigravity', command: 'agy-magpie', settings: {} })
+    expect('value' in emptyWrapper && 'settings' in emptyWrapper.value).toBe(false)
     expect('value' in gateHarnessDraft({ name: 'N', adapter: 'antigravity', command: 'agy', settings: { a: 1 } })).toBe(true)
   })
 
@@ -513,6 +518,40 @@ describe('Harness option probes and gates', () => {
         if (error instanceof AgentsError) code = error.code
       }
       expect(code).toBe('ledger-corrupt')
+    }
+  })
+
+  it('operator flattens space-containing TOML keys verbatim and refuses dot-containing key segments', () => {
+    // Given TOML tables keyed by a space name and a dot-containing name
+    const spaced = parseCodexProfileToml('[model_providers."corp space"]\nbase_url = "https://s.test"\n')
+    const dotted = parseCodexProfileToml('[model_providers."my.corp"]\nbase_url = "https://d.test"\n')
+    // When flattening or loading overrides, Then space keys stay verbatim without quotes and dot keys fail explicitly
+    expect(flattenCodexProfileOverrides(spaced)).toEqual({ 'model_providers.corp space.base_url': 'https://s.test' })
+    expect(() => flattenCodexProfileOverrides(dotted)).toThrow('contain a dot')
+    const home = tempDir()
+    writeFileSync(join(home, 'dot-key.config.toml'), '[model_providers."my.corp"]\nbase_url = "x"\n', 'utf8')
+    const prof = { id: 'c', name: 'C', adapter: 'codex', enabled: true, transport: 'local' as const, cliProfile: 'dot-key', env: { CODEX_HOME: home }, createdAt: 1, updatedAt: 1 }
+    expect(() => loadCodexProfileOverrides(prof, home)).toThrow('contain a dot')
+  })
+
+  it('operator round-trips empty settings omissions and tolerates legacy empty settings on ledger reload', () => {
+    // Given gate output for an agy-magpie profile with settings {} and a legacy on-disk row with settings {}
+    const gated = gateHarnessDraft({ name: 'W', adapter: 'antigravity', command: 'agy-magpie', settings: {} })
+    if (!('value' in gated)) throw new Error('expected empty settings {} to be accepted and normalized')
+    expect('settings' in gated.value).toBe(false)
+    const dir = tempDir()
+    const gateRow = { ...gated.value, id: 'gate-empty', enabled: true, transport: 'local', createdAt: 1, updatedAt: 1 }
+    const legacyRow = { id: 'legacy-empty', name: 'Legacy', adapter: 'antigravity', enabled: true, command: 'agy-magpie', settings: {}, transport: 'local', createdAt: 1, updatedAt: 1 }
+    writeFileSync(join(dir, 'harnesses.json'), JSON.stringify({ schemaVersion: 1, revision: 1, harnesses: [gateRow, legacyRow] }), 'utf8')
+    // When reloading through HarnessLedger
+    const ledger = HarnessLedger.open({ dir, now: () => 2_000, pid: process.pid })
+    try {
+      const rows = ledger.snapshot()
+      // Then both profiles load and neither carries a persisted empty settings object
+      expect(rows.map(row => row.id)).toEqual(['gate-empty', 'legacy-empty'])
+      expect(rows.every(row => row.settings === undefined)).toBe(true)
+    } finally {
+      ledger.dispose()
     }
   })
 
@@ -561,6 +600,8 @@ describe('Harness option probes and gates', () => {
     // Given an isolated CODEX_HOME with a profile file and a local fake Magpie gateway
     const home = tempDir()
     writeFileSync(join(home, 'deep-review.config.toml'), 'model = "gpt-5.5"\nmodel_reasoning_effort = "xhigh"\n', 'utf8')
+    writeFileSync(join(home, 'bad.name.config.toml'), 'model = "bad"\n', 'utf8')
+    writeFileSync(join(home, 'space name.config.toml'), 'model = "space"\n', 'utf8')
     writeFileSync(join(home, 'config.toml'), 'model = "base-model"\n', 'utf8')
     const server = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -588,7 +629,7 @@ describe('Harness option probes and gates', () => {
         sessionTransport,
         refresh: true,
       })
-      // Then cliProfiles and Magpie models are separate and Codex native models come from model/list
+      // Then only gate-valid cliProfile names appear and Magpie models stay separate from Codex model/list
       expect(options.cliProfiles).toEqual([{ value: 'deep-review', label: 'deep-review', description: 'gpt-5.5 · xhigh' }])
       expect(options.models.map(item => item.value)).toEqual(['gpt-5.5'])
       expect(options.magpieModels).toEqual([{ value: 'anyrouter/test-model', label: 'Test Model', description: 'Test Model · AnyRouter', efforts: ['low', 'max'] }])

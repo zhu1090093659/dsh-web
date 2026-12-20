@@ -266,4 +266,3 @@ export function installMirrorSessionActions(
     for (const dispose of disposers.splice(0)) dispose()
   }
 }
-

@@ -523,4 +523,3 @@ describe('Review regression guards on wrapper settings and mirror labels', () =>
     }
   })
 })
-

@@ -245,4 +245,3 @@ describe('Antigravity wrapper command compatibility', () => {
     expect(adapter.protocol?.launch(profile({ settings: { a: 1 } }))?.argv).toEqual(['agy', '--settings', '{"a":1}', 'acp'])
   })
 })
-

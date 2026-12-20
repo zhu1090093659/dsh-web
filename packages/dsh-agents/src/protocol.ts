@@ -387,6 +387,10 @@ export interface RunRequestBody {
   firstMessage?: string
   /** DSH session that initiated the wake, so a harness session shows in its activity panel. */
   parentSessionId?: string
+  /** Fallback project directory when the squad pins no workspace; in-process launches only. */
+  cwd?: string
+  /** Leave session title to the official title generator instead of pinning "squad / member". */
+  autoTitle?: boolean
 }
 
 export interface RunResponseBody {
@@ -398,6 +402,55 @@ export interface SquadRunRequestBody {
   teamId: string
   goal?: string
   firstMessage?: string
+  cwd?: string
+  autoTitle?: boolean
+}
+
+export type NativeLaunchTarget =
+  | { kind: 'squad'; teamId: string }
+  | { kind: 'member'; teamId: string; memberId: string }
+  | { kind: 'harness'; harnessId: string }
+
+export interface NativeLaunchRequestBody {
+  target: NativeLaunchTarget
+  cwd?: string
+  firstMessage?: string
+}
+
+export interface NativeLaunchResponseBody {
+  sessionId: string
+  mirror: boolean
+}
+
+export interface NativeMirrorPromptBody {
+  localSessionId: string
+  text: string
+  requestId?: string
+  mode?: 'queue' | 'steer'
+}
+
+export interface NativeMirrorCancelBody {
+  localSessionId: string
+}
+
+export interface NativeMirrorPermissionBody {
+  localSessionId: string
+  requestId: string
+  optionId: string
+}
+
+export interface NativeMirrorStatusBody {
+  localSessionId: string
+}
+
+export interface NativeMirrorStatusView {
+  localSessionId: string
+  title: string
+  profileName: string
+  status: HarnessSessionStatus
+  running: boolean
+  permission?: HarnessPermissionView
+  lastError?: string
 }
 
 /** Bound name and intent so a caller cannot turn the model call into a data pump. */
@@ -749,6 +802,88 @@ export function parseHarnessPermissionBody(value: unknown): HarnessPermissionBod
   return { id, requestId, optionId }
 }
 
+function launchCwd(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (!boundedString(value, HARNESS_CWD_MAX_LENGTH)) return null
+  const trimmed = value.trim()
+  if (trimmed === '' || trimmed.includes('\u0000') || /[\r\n]/.test(trimmed)) return null
+  return trimmed
+}
+
+function parseNativeLaunchTarget(value: unknown): NativeLaunchTarget | undefined {
+  const target = record(value)
+  if (target === undefined) return undefined
+  if (target.kind === 'squad') {
+    if (!exactKeys(target, ['kind', 'teamId'])) return undefined
+    const teamId = definitionId(target.teamId)
+    return teamId === undefined ? undefined : { kind: 'squad', teamId }
+  }
+  if (target.kind === 'member') {
+    if (!exactKeys(target, ['kind', 'teamId', 'memberId'])) return undefined
+    const teamId = definitionId(target.teamId)
+    const memberId = definitionId(target.memberId)
+    return teamId === undefined || memberId === undefined ? undefined : { kind: 'member', teamId, memberId }
+  }
+  if (target.kind === 'harness') {
+    if (!exactKeys(target, ['kind', 'harnessId']) || !isHarnessId(target.harnessId)) return undefined
+    return { kind: 'harness', harnessId: target.harnessId }
+  }
+  return undefined
+}
+
+export function parseNativeLaunchBody(value: unknown): NativeLaunchRequestBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['target', 'cwd', 'firstMessage'])) return undefined
+  const target = parseNativeLaunchTarget(body.target)
+  if (target === undefined) return undefined
+  const cwd = launchCwd(body.cwd)
+  if (cwd === null) return undefined
+  if (body.firstMessage !== undefined && (!boundedString(body.firstMessage, FIRST_MESSAGE_MAX_LENGTH) || body.firstMessage.trim() === '')) return undefined
+  const firstMessage = typeof body.firstMessage === 'string' ? body.firstMessage : undefined
+  return {
+    target,
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(firstMessage === undefined ? {} : { firstMessage }),
+  }
+}
+
+export function parseNativeMirrorPromptBody(value: unknown): NativeMirrorPromptBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['localSessionId', 'text', 'requestId', 'mode'])) return undefined
+  const localSessionId = opaqueHandle(body.localSessionId)
+  if (localSessionId === undefined) return undefined
+  if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > HARNESS_PROMPT_MAX_LENGTH) return undefined
+  const requestId = body.requestId === undefined ? undefined : opaqueHandle(body.requestId)
+  if (body.requestId !== undefined && requestId === undefined) return undefined
+  if (body.mode !== undefined && body.mode !== 'queue' && body.mode !== 'steer') return undefined
+  return {
+    localSessionId,
+    text: body.text,
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(body.mode === undefined ? {} : { mode: body.mode }),
+  }
+}
+
+function parseMirrorSessionIdBody(value: unknown): NativeMirrorCancelBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['localSessionId'])) return undefined
+  const localSessionId = opaqueHandle(body.localSessionId)
+  return localSessionId === undefined ? undefined : { localSessionId }
+}
+
+export const parseNativeMirrorCancelBody = parseMirrorSessionIdBody
+export const parseNativeMirrorStatusBody = parseMirrorSessionIdBody
+
+export function parseNativeMirrorPermissionBody(value: unknown): NativeMirrorPermissionBody | undefined {
+  const body = record(value)
+  if (body === undefined || !exactKeys(body, ['localSessionId', 'requestId', 'optionId'])) return undefined
+  const localSessionId = opaqueHandle(body.localSessionId)
+  const requestId = opaqueHandle(body.requestId)
+  const optionId = opaqueHandle(body.optionId)
+  if (localSessionId === undefined || requestId === undefined || optionId === undefined) return undefined
+  return { localSessionId, requestId, optionId }
+}
+
 export function parseMemberDraft(value: unknown): MemberDraft | undefined {
   const gated = gateMemberDraft(value)
   return 'reason' in gated ? undefined : gated.value
@@ -930,4 +1065,10 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/harness/cancel',
   DSH_AGENTS_API_PREFIX + '/harness/permission',
   DSH_AGENTS_API_PREFIX + '/harness/close',
+  DSH_AGENTS_API_PREFIX + '/native/launch',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/ids',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/prompt',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/cancel',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/permission',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/status',
 ] as const

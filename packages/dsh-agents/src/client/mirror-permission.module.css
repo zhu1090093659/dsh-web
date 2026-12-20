@@ -1,0 +1,53 @@
+.approvalRoot {
+  padding: 8px calc(var(--dsh-composer-side-clearance, 16px) + 16px) 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.cardFallback {
+  width: 100%;
+  max-width: var(--dsh-chat-content-width, 760px);
+  border: 1px solid var(--dsw-alias-state-warn-secondary, var(--dsw-alias-border-secondary));
+  border-radius: var(--dsw-radius-xl, 16px);
+  background: var(--dsw-specific-input-major, var(--dsw-alias-bg-primary));
+  box-shadow: var(--dsw-shadow-lv2, none);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fallbackTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.fallbackSummary {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fallbackActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.optionButton {
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-border-secondary);
+  background: var(--dsw-alias-bg-primary);
+  color: var(--dsw-alias-label-primary);
+  padding: 5px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.optionButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

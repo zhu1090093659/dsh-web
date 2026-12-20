@@ -25,8 +25,8 @@ import {
 } from '../src/protocol.ts'
 
 describe('frozen route contract', () => {
-  it('operator serves exactly the nineteen contract paths under the root-absolute prefix', () => {
-    // Given the frozen contract plus the harness run and discovery routes, When the route list is read, Then it is exactly those API paths.
+  it('operator serves exactly the twenty-five contract paths under the root-absolute prefix', () => {
+    // Given the frozen contract plus the harness and native launch routes, When the route list is read, Then it is exactly those API paths.
     expect(DSH_AGENTS_API_PREFIX).toBe('/dsh-agents/api')
     expect([...DSH_AGENTS_ROUTE_PATHS]).toEqual([
       '/dsh-agents/api/state',
@@ -48,6 +48,12 @@ describe('frozen route contract', () => {
       '/dsh-agents/api/harness/cancel',
       '/dsh-agents/api/harness/permission',
       '/dsh-agents/api/harness/close',
+      '/dsh-agents/api/native/launch',
+      '/dsh-agents/api/native-mirror/ids',
+      '/dsh-agents/api/native-mirror/prompt',
+      '/dsh-agents/api/native-mirror/cancel',
+      '/dsh-agents/api/native-mirror/permission',
+      '/dsh-agents/api/native-mirror/status',
     ])
   })
 

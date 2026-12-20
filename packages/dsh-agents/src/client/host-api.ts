@@ -14,6 +14,9 @@ import type {
   HarnessLiveQuery,
   HarnessLiveSessionView,
   HarnessRunResponseBody,
+  NativeLaunchRequestBody,
+  NativeLaunchResponseBody,
+  NativeMirrorStatusView,
   MemberDraft,
   RunRecord,
   SquadDesignRequestBody,
@@ -210,6 +213,12 @@ export interface AgentsTransport {
   harnessCancel(id: string): Promise<{ session: HarnessLiveSessionView }>
   harnessPermission(id: string, requestId: string, optionId: string): Promise<{ session: HarnessLiveSessionView }>
   harnessClose(id: string): Promise<{ ok: true }>
+  nativeLaunch(request: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody>
+  nativeMirrorIds(signal?: AbortSignal): Promise<{ sessionIds: string[] }>
+  nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }>
+  nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true }>
+  nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }>
+  nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView>
 }
 
 export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTransport {
@@ -291,6 +300,24 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     },
     async harnessClose(id: string): Promise<{ ok: true }> {
       return await readJson<{ ok: true }>(await send('harness/close', postInit({ id }), undefined, HARNESS_SESSION_TIMEOUT_MS))
+    },
+    async nativeLaunch(request: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
+      return await readJson<NativeLaunchResponseBody>(await send('native/launch', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
+    },
+    async nativeMirrorIds(signal?: AbortSignal): Promise<{ sessionIds: string[] }> {
+      return await readJson<{ sessionIds: string[] }>(await send('native-mirror/ids', { method: 'GET', headers: JSON_HEADERS }, signal))
+    },
+    async nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }> {
+      return await readJson<{ accepted: true }>(await send('native-mirror/prompt', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
+    },
+    async nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true }> {
+      return await readJson<{ accepted: true }>(await send('native-mirror/cancel', postInit(request)))
+    },
+    async nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
+      return await readJson<{ ok: true }>(await send('native-mirror/permission', postInit(request)))
+    },
+    async nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView> {
+      return await readJson<NativeMirrorStatusView>(await send('native-mirror/status', postInit(request)))
     },
   }
 }

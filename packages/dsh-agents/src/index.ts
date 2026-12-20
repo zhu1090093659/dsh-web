@@ -16,6 +16,8 @@ import { assembleIdentity, registerMemberPromptSeam, type MemberPromptRegistry }
 import { createAgentsTrust, makeAgentsRoutes } from './host/routes.ts'
 import { captureConnection, type HostConnectionReader } from './host/connection-trust.ts'
 import { createHostRunGateway, resolvePinnedPreset, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
+import { NativeAgentMirror } from './host/native-mirror.ts'
+import { NativeLaunchCoordinator } from './host/native-launch.ts'
 import { AgentsHostService } from './host/service.ts'
 import { readService } from './host/services.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from './tool-surface.ts'
@@ -292,7 +294,21 @@ export function apply(ctx: Context, config?: Config): void {
         warn(ctx, '[dsh-agents] the squad ledger is unusable; every route answers with its named failure and the file is left untouched', error)
       }
       const isTrusted = createAgentsTrust(connection)
-      for (const route of makeAgentsRoutes(service, isTrusted)) disposers.push(ctx.webServer.register(route))
+      const nativeMirror = new NativeAgentMirror({
+        harness: harnessService,
+        getService: name => readService(ctx, name, true),
+        emit: (event, ...args) => {
+          const target = (ctx as unknown as { root?: unknown }).root ?? ctx
+          const emitFn = (target as { emit?: (name: string, ...rest: unknown[]) => void }).emit
+          if (typeof emitFn === 'function') emitFn.call(target, event, ...args)
+        },
+        dir: agentsHomeDirectory(),
+        warn: (message, error) => warn(ctx, '[dsh-agents] ' + message, error),
+      })
+      const nativeLaunch = new NativeLaunchCoordinator({ service, harness: harnessService, mirror: nativeMirror })
+      disposers.push(() => { nativeMirror.dispose() })
+      for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch)) disposers.push(ctx.webServer.register(route))
+      void nativeMirror.restore().catch((error: unknown) => { warn(ctx, '[dsh-agents] native mirror restore failed', error) })
       const systemPrompt = resolveSystemPrompt(ctx)
       if (systemPrompt !== undefined) {
         // Read the ledger at assemble time so edits apply on the next turn.

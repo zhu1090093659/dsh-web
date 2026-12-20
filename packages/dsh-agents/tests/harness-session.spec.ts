@@ -198,6 +198,32 @@ const allowViews: HarnessPermissionView = {
 }
 
 describe('harness session manager lifecycle', () => {
+  it('operator snapshot and change listeners expose open transcript seqs and entry turns during real session turns', async () => {
+    // Given a started persistent session and a recorded change listener
+    const fixture = makeFixture()
+    const handle = await fixture.manager.start(fixture.profile, fixture.adapter)
+    const changed: string[] = []
+    const off = fixture.manager.onSessionChange(id => { changed.push(id) })
+    // When a turn streams a thought delta and a tool update before settling
+    const turnPromise = fixture.manager.turn(handle.id, '检查代码')
+    fixture.drivers[0]?.delta('thought', '先看结构')
+    const mid = fixture.manager.sessionSnapshot(handle.id)
+    fixture.drivers[0]?.tool({ id: 'tool-1', title: 'ls', status: 'completed' })
+    const afterTool = fixture.manager.sessionSnapshot(handle.id)
+    fixture.drivers[0]?.resolve({ ok: true, text: '完成' })
+    await turnPromise
+    off()
+    // Then snapshot open seqs track only open thought entries and entry turns tag each entry with its harness turn
+    expect(mid?.openSeqs).toHaveLength(1)
+    const thoughtEntry = mid?.view.transcript.find(entry => entry.kind === 'thought')
+    expect(mid?.openSeqs).toEqual([thoughtEntry?.seq])
+    expect(mid?.entryTurns.get(thoughtEntry?.seq ?? -1)).toBe(1)
+    expect(afterTool?.openSeqs).toEqual([])
+    expect(changed.length).toBeGreaterThan(0)
+    expect(changed.every(id => id === handle.id)).toBe(true)
+    expect(fixture.manager.sessionSnapshot('missing')).toBeUndefined()
+  })
+
   it('operator starts a persistent session that reports its native id and stays open for follow-ups', async () => {
     // Given a protocol adapter and a default auto-permission profile, When a session starts, Then it becomes idle with metadata and can accept a turn.
     const fixture = makeFixture()

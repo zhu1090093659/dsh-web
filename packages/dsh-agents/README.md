@@ -307,3 +307,11 @@ POST /dsh-agents/api/harness/close
 pnpm --filter ./packages/dsh-agents test
 pnpm --filter ./packages/dsh-agents typecheck
 ```
+
+## Run squads and Harnesses directly from the model selector
+
+The model selector root menu (shared by the Hero and in-session composer) adds a "Squads & Harnesses" entry with a searchable list of whole squads, squad members, and enabled Harness profiles.
+
+- DSH squads and DSH members create a real DSH session and open it natively: preset, permission, model and reasoning pins apply, member briefs join the system prompt, squad Leads enable native Team mode with the roster context, and the title is generated from the first prompt.
+- Harness profiles and harness-bound members or Leads open a native mirrored DSH session on the Host (a live local `Session` fed by `agent/assistant-stream` frames and append-only message events) rendered by the official conversation, tool cards, stop control and sidebar instead of an overlay box. Composer prompts and cancels for these mirror session ids are intercepted on `remote.session` and routed to `/native-mirror/*`; manual permission requests publish through `uiSession.registerPendingInteraction` and render the official `conversation.approval.card` in place of the composer. When the CLI process has closed, the next prompt starts a fresh one and resends the first-turn brief prefix.
+- `@` mentions of a harness or harness-bound member also open this native session directly; the `shell.overlay` wake panel is removed.

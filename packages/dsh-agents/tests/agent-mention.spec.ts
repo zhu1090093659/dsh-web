@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_MENTION_SOURCE, bridgeAgentMention, buildMentionEntries, createAgentMentionSource, createMentionStateCache, filterMentionEntries } from '../src/client/agent-mention.ts'
-import { createHarnessWakeStore } from '../src/client/harness-wake.ts'
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import { t } from '../src/client/locales.ts'
 import { fakeTransport, harnessAdapterOf, harnessOf, memberOf, runOf, stateOf, teamOf } from './agents-fixtures.ts'
@@ -101,8 +100,7 @@ describe('agent mention source', () => {
     const faces = createSessionFaces()
     const opened: string[] = []
     faces.offerOpener((sessionId: string) => { opened.push(sessionId) })
-    const wake = createHarnessWakeStore()
-    const source = createAgentMentionSource({ transport, faces, cache, wake })
+    const source = createAgentMentionSource({ transport, faces, cache })
     const candidates = await source.candidates(sessionOf(), { query: '寻', position: 'leading', drilled: false, signal: new AbortController().signal })
     expect(candidates).toHaveLength(1)
     expect(candidates[0]).toMatchObject({ name: '寻冬', label: '寻冬', section: t('mention.section') })
@@ -113,43 +111,41 @@ describe('agent mention source', () => {
     expect(outcome).toEqual({ kind: 'success', text: t('mention.started', { name: '寻冬', session: 'member-session-9' }) })
     expect(transport.runRequests).toEqual([{ teamId: 'team-1', memberId: 'm-1', firstMessage: '调研一下', parentSessionId: 'session-1' }])
     expect(opened).toEqual(['member-session-9'])
-    expect(wake.getSnapshot()).toBeUndefined()
   })
 
-  it('operator picks a harness-bound member and the claim reports the harness run without opening a session', async () => {
-    // Given a squad member bound to a harness, When the claim submits, Then the run carries the parent session and returns the harness notice.
+  it('operator picks a harness-bound member and the claim opens its native mirrored session', async () => {
+    // Given a squad member bound to a harness, When the claim submits, Then native launch opens the mirrored session instead of a wake overlay.
     const cache = createMentionStateCache()
     cache.set(mentionState())
-    const harnessRun = runOf({ id: 'run-10', teamId: 'team-2', memberId: 'm-2', sessionId: undefined, harness: 'codex-cli' })
-    const transport = fakeTransport({ run: async () => harnessRun })
+    const transport = fakeTransport({ nativeLaunch: async () => ({ sessionId: 'mirror-run-10', mirror: true }) })
     const faces = createSessionFaces()
     const opened: string[] = []
     faces.offerOpener((sessionId: string) => { opened.push(sessionId) })
-    const wake = createHarnessWakeStore()
-    const source = createAgentMentionSource({ transport, faces, cache, wake })
+    const source = createAgentMentionSource({ transport, faces, cache })
     const candidates = await source.candidates(sessionOf(), { query: 'Reviewer', position: 'leading', drilled: false, signal: new AbortController().signal })
     const claim = claimOf(source.onPick(pickOf(candidates[0]!)))
     const outcome = await claim.submit('检查补丁', {} as never, [])
-    expect(outcome).toEqual({ kind: 'success', text: t('mention.harnessStarted', { name: 'Reviewer', harness: 'Codex CLI' }) })
-    expect(transport.runRequests).toEqual([{ teamId: 'team-2', memberId: 'm-2', firstMessage: '检查补丁', parentSessionId: 'session-1' }])
-    expect(opened).toEqual([])
-    expect(wake.getSnapshot()).toEqual({ key: 'run:run-10', profileName: 'Codex CLI', query: { runId: 'run-10' } })
+    expect(outcome).toEqual({ kind: 'success', text: t('mention.nativeOpened', { name: 'Reviewer' }) })
+    expect(transport.nativeLaunches).toEqual([{ target: { kind: 'member', teamId: 'team-2', memberId: 'm-2' }, firstMessage: '检查补丁' }])
+    expect(opened).toEqual(['mirror-run-10'])
   })
 
-  it('operator wakes an enabled harness profile directly and gets a refusal when no task is typed', async () => {
-    // Given a configured harness profile, When picked from @, Then a task wakes it under the parent session and an empty task is refused locally.
+  it('operator wakes an enabled harness profile in a native session and gets a refusal when no task is typed', async () => {
+    // Given a configured harness profile, When picked from @, Then a task launches a native mirror session and an empty task is refused locally.
     const cache = createMentionStateCache()
     cache.set(mentionState())
-    const transport = fakeTransport({ harnessRun: async () => ({ id: 'live-wake' }) })
+    const transport = fakeTransport({ nativeLaunch: async () => ({ sessionId: 'mirror-live-wake', mirror: true }) })
     const faces = createSessionFaces()
-    const wake = createHarnessWakeStore()
-    const source = createAgentMentionSource({ transport, faces, cache, wake })
+    const opened: string[] = []
+    faces.offerOpener((sessionId: string) => { opened.push(sessionId) })
+    const source = createAgentMentionSource({ transport, faces, cache })
     const candidates = await source.candidates(sessionOf(), { query: 'Claude', position: 'leading', drilled: false, signal: new AbortController().signal })
     const claim = claimOf(source.onPick(pickOf(candidates[0]!)))
     expect(await claim.submit('   ', {} as never, [])).toEqual({ kind: 'error', text: t('mention.harnessNeedsTask') })
-    expect(await claim.submit('检查测试', {} as never, [])).toEqual({ kind: 'success', text: t('mention.harnessStarted', { name: 'Claude', harness: 'Harness · Claude Code' }) })
-    expect(transport.harnessRunRequests).toEqual([{ harnessId: 'claude', firstMessage: '检查测试', parentSessionId: 'session-1' }])
-    expect(wake.getSnapshot()).toEqual({ key: 'harness:live-wake', profileName: 'Claude', query: { id: 'live-wake' } })
+    expect(transport.nativeLaunches).toEqual([])
+    expect(await claim.submit('检查测试', {} as never, [])).toEqual({ kind: 'success', text: t('mention.nativeOpened', { name: 'Claude' }) })
+    expect(transport.nativeLaunches).toEqual([{ target: { kind: 'harness', harnessId: 'claude' }, firstMessage: '检查测试' }])
+    expect(opened).toEqual(['mirror-live-wake'])
   })
 
   it('operator gets an error notice and no wake when the claim carries attachments or the host refuses', async () => {

@@ -13,6 +13,7 @@ export interface PresetInfo {
 export interface CreateSessionInput {
   /** Absence must omit workspaceId so the Host uses its default directory. */
   workspaceId?: string
+  cwd?: string
   agentPreset?: string
 }
 
@@ -119,7 +120,7 @@ export function createHostRunGateway(faces: HostRunFaces): MemberRunGateway {
     },
     async createSession(input) {
       const created = await call('session', 'create', {
-        ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
+        ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : input.cwd !== undefined ? { cwd: input.cwd } : {}),
         ...(input.agentPreset === undefined ? {} : { agentPreset: input.agentPreset }),
       }) as { sessionId?: unknown }
       if (typeof created?.sessionId !== 'string' || created.sessionId === '') {

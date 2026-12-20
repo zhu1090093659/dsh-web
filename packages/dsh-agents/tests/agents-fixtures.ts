@@ -11,6 +11,9 @@ import type {
   HarnessProfile,
   HarnessProfileDraft,
   HarnessRunResponseBody,
+  NativeLaunchRequestBody,
+  NativeLaunchResponseBody,
+  NativeMirrorStatusView,
   MemberDefinition,
   MemberDraft,
   RunRecord,
@@ -170,6 +173,12 @@ export interface FakeTransportConfig {
   harnessCancel?: (id: string) => Promise<{ session: HarnessLiveSessionView }>
   harnessPermission?: (id: string, requestId: string, optionId: string) => Promise<{ session: HarnessLiveSessionView }>
   harnessClose?: (id: string) => Promise<{ ok: true }>
+  nativeLaunch?: (request: NativeLaunchRequestBody) => Promise<NativeLaunchResponseBody>
+  nativeMirrorIds?: (signal?: AbortSignal) => Promise<{ sessionIds: string[] }>
+  nativeMirrorPrompt?: (request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }) => Promise<{ accepted: true }>
+  nativeMirrorCancel?: (request: { localSessionId: string }) => Promise<{ accepted: true }>
+  nativeMirrorPermission?: (request: { localSessionId: string; requestId: string; optionId: string }) => Promise<{ ok: true }>
+  nativeMirrorStatus?: (request: { localSessionId: string }) => Promise<NativeMirrorStatusView>
 }
 
 export interface FakeTransport extends AgentsTransport {
@@ -191,6 +200,10 @@ export interface FakeTransport extends AgentsTransport {
   readonly harnessCancels: readonly string[]
   readonly harnessPermissions: readonly { readonly id: string; readonly requestId: string; readonly optionId: string }[]
   readonly harnessCloses: readonly string[]
+  readonly nativeLaunches: readonly NativeLaunchRequestBody[]
+  readonly nativeMirrorPrompts: readonly { readonly localSessionId: string; readonly text: string; readonly requestId?: string; readonly mode?: 'queue' | 'steer' }[]
+  readonly nativeMirrorCancels: readonly { readonly localSessionId: string }[]
+  readonly nativeMirrorPermissions: readonly { readonly localSessionId: string; readonly requestId: string; readonly optionId: string }[]
 }
 
 export function fakeTransport(config: FakeTransportConfig): FakeTransport {
@@ -212,6 +225,10 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   const harnessCancels: string[] = []
   const harnessPermissions: Array<{ id: string; requestId: string; optionId: string }> = []
   const harnessCloses: string[] = []
+  const nativeLaunches: NativeLaunchRequestBody[] = []
+  const nativeMirrorPrompts: Array<{ localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }> = []
+  const nativeMirrorCancels: Array<{ localSessionId: string }> = []
+  const nativeMirrorPermissions: Array<{ localSessionId: string; requestId: string; optionId: string }> = []
   const missing = (route: string): never => { throw new Error(route + ' is not configured in this fake') }
   return {
     get reads(): number { return reads },
@@ -232,6 +249,10 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     get harnessCancels(): readonly string[] { return harnessCancels },
     get harnessPermissions(): readonly { readonly id: string; readonly requestId: string; readonly optionId: string }[] { return harnessPermissions },
     get harnessCloses(): readonly string[] { return harnessCloses },
+    get nativeLaunches(): readonly NativeLaunchRequestBody[] { return nativeLaunches },
+    get nativeMirrorPrompts(): readonly { readonly localSessionId: string; readonly text: string; readonly requestId?: string; readonly mode?: 'queue' | 'steer' }[] { return nativeMirrorPrompts },
+    get nativeMirrorCancels(): readonly { readonly localSessionId: string }[] { return nativeMirrorCancels },
+    get nativeMirrorPermissions(): readonly { readonly localSessionId: string; readonly requestId: string; readonly optionId: string }[] { return nativeMirrorPermissions },
     async state(_signal?: AbortSignal): Promise<AgentsStateView> {
       reads += 1
       return config.state === undefined ? stateOf([]) : config.state(reads)
@@ -315,6 +336,29 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     async harnessClose(id: string): Promise<{ ok: true }> {
       harnessCloses.push(id)
       return config.harnessClose === undefined ? missing('harnessClose') : config.harnessClose(id)
+    },
+    async nativeLaunch(request: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
+      nativeLaunches.push(request)
+      return config.nativeLaunch === undefined ? missing('nativeLaunch') : config.nativeLaunch(request)
+    },
+    async nativeMirrorIds(signal?: AbortSignal): Promise<{ sessionIds: string[] }> {
+      return config.nativeMirrorIds === undefined ? { sessionIds: [] } : config.nativeMirrorIds(signal)
+    },
+    async nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }> {
+      nativeMirrorPrompts.push(request)
+      return config.nativeMirrorPrompt === undefined ? { accepted: true } : config.nativeMirrorPrompt(request)
+    },
+    async nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true }> {
+      nativeMirrorCancels.push(request)
+      return config.nativeMirrorCancel === undefined ? { accepted: true } : config.nativeMirrorCancel(request)
+    },
+    async nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
+      nativeMirrorPermissions.push(request)
+      return config.nativeMirrorPermission === undefined ? { ok: true } : config.nativeMirrorPermission(request)
+    },
+    async nativeMirrorStatus(request: { localSessionId: string }): Promise<NativeMirrorStatusView> {
+      if (config.nativeMirrorStatus !== undefined) return await config.nativeMirrorStatus(request)
+      return { localSessionId: request.localSessionId, title: '', profileName: '', status: 'idle', running: false }
     },
   }
 }

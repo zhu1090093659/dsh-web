@@ -55,6 +55,13 @@ export interface HarnessSessionHandle {
   readonly id: string
 }
 
+export interface HarnessSessionSnapshot {
+  readonly view: HarnessLiveSessionView
+  readonly openSeqs: readonly number[]
+  readonly entryTurns: ReadonlyMap<number, number>
+  readonly turnCounter: number
+}
+
 export interface HarnessSessionTurnOptions {
   signal?: AbortSignal
 }
@@ -77,6 +84,7 @@ interface InternalSession {
   activationName?: string
   nativeSessionId?: string
   transcript: HarnessTranscriptEntry[]
+  entryTurns: Map<number, number>
   nextSeq: number
   turnCounter: number
   activeTurn?: { id: number; startedAt: number; settleForced?: (outcome: HarnessTurnOutcome) => void; abort?: () => void }
@@ -116,6 +124,7 @@ export class HarnessSessionManager {
   private readonly cancelGraceMs: number
   private readonly warn: (message: string, error?: unknown) => void
   private readonly sessions = new Map<string, InternalSession>()
+  private readonly changeListeners = new Set<(sessionId: string) => void>()
   private starting = 0
   private disposed = false
 
@@ -178,6 +187,7 @@ export class HarnessSessionManager {
       ...(options.runId === undefined ? {} : { runId: options.runId }),
       ...(options.activationName === undefined ? {} : { activationName: options.activationName }),
       transcript: [],
+      entryTurns: new Map(),
       nextSeq: 1,
       turnCounter: 0,
       pendingPermissions: new Map(),
@@ -399,6 +409,27 @@ export class HarnessSessionManager {
     return session === undefined ? undefined : this.view(session)
   }
 
+  sessionSnapshot(id: string): HarnessSessionSnapshot | undefined {
+    const session = this.sessions.get(id)
+    if (session === undefined) return undefined
+    const openSeqs: number[] = []
+    if (session.openThoughtId !== undefined) openSeqs.push(session.openThoughtId)
+    if (session.openAssistantId !== undefined && session.openAssistantId !== session.openThoughtId) openSeqs.push(session.openAssistantId)
+    openSeqs.sort((left, right) => left - right)
+    return { view: this.view(session), openSeqs, entryTurns: session.entryTurns, turnCounter: session.turnCounter }
+  }
+
+  onSessionChange(listener: (sessionId: string) => void): () => void {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
+  }
+
+  private emitChange(sessionId: string): void {
+    for (const listener of [...this.changeListeners]) {
+      try { listener(sessionId) } catch (error) { this.warn('a harness session change listener failed', error) }
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -413,6 +444,7 @@ export class HarnessSessionManager {
       try { void session.stdio.close().catch(() => undefined) } catch { /* ignore */ }
     }
     this.sessions.clear()
+    this.changeListeners.clear()
   }
 
   private require(id: string): InternalSession {
@@ -436,6 +468,7 @@ export class HarnessSessionManager {
       for (const session of stale.slice(0, this.sessions.size - this.maxSessions * 3)) {
         this.clearTimers(session)
         this.sessions.delete(session.id)
+        this.emitChange(session.id)
       }
     }
     const live = [...this.sessions.values()].filter(session => session.status !== 'closed' && session.status !== 'failed' && !session.closing)
@@ -445,8 +478,9 @@ export class HarnessSessionManager {
       if (idle === undefined) {
         throw new AgentsError('harness-session-limit', 'the harness host already runs ' + String(live.length) + ' live sessions and none is idle')
       }
-      void this.shutdown(idle, 'closed').catch((error: unknown) => { this.warn('a harness idle session eviction failed', error) })
       this.sessions.delete(idle.id)
+      void this.shutdown(idle, 'closed').catch((error: unknown) => { this.warn('a harness idle session eviction failed', error) })
+      this.emitChange(idle.id)
     }
     this.starting += 1
   }
@@ -522,6 +556,7 @@ export class HarnessSessionManager {
     session.closedTimer = setTimeout(() => {
       this.sessions.delete(session.id)
       void session.stdio.close().catch(() => undefined)
+      this.emitChange(session.id)
     }, this.closedTtlMs)
     session.closedTimer.unref?.()
   }
@@ -533,6 +568,7 @@ export class HarnessSessionManager {
 
   private touched(session: InternalSession): void {
     session.updatedAt = this.now()
+    this.emitChange(session.id)
   }
 
   private closeOpen(session: InternalSession): void {
@@ -549,7 +585,11 @@ export class HarnessSessionManager {
       createdAt: this.now(),
     }
     session.transcript.push(entry)
-    while (session.transcript.length > HARNESS_TRANSCRIPT_MAX_ENTRIES) session.transcript.shift()
+    session.entryTurns.set(entry.seq, session.turnCounter)
+    while (session.transcript.length > HARNESS_TRANSCRIPT_MAX_ENTRIES) {
+      const removed = session.transcript.shift()
+      if (removed !== undefined) session.entryTurns.delete(removed.seq)
+    }
     this.touched(session)
     return entry
   }
@@ -561,7 +601,7 @@ export class HarnessSessionManager {
     const entry = openId === undefined ? undefined : session.transcript.find(candidate => candidate.seq === openId && candidate.kind === kind)
     if (entry !== undefined && entry.text.length + text.length <= HARNESS_ENTRY_MAX_CHARS) {
       entry.text += text
-      session.updatedAt = this.now()
+      this.touched(session)
       return
     }
     if (entry !== undefined) {

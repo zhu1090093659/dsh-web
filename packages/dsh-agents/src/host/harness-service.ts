@@ -21,6 +21,7 @@ import {
   HarnessSessionManager,
   type HarnessSessionHandle,
   type StartHarnessSessionOptions,
+  type HarnessSessionSnapshot,
 } from './harness-session.ts'
 import { createHarnessSessionTransport, type HarnessSessionTransport } from './harness-session-transport.ts'
 import { SshHarnessRunner, type HarnessSshFace } from './harness-ssh.ts'
@@ -45,6 +46,8 @@ export interface HarnessHostFace {
   cancelSession?(id: string): Promise<HarnessLiveSessionView>
   respondPermission?(id: string, requestId: string, optionId: string): Promise<HarnessLiveSessionView>
   closeSession?(id: string): Promise<void>
+  sessionSnapshot?(id: string): HarnessSessionSnapshot | undefined
+  onSessionChange?(listener: (sessionId: string) => void): () => void
   sshHosts(): string[] | undefined
   toolNameFor(profile: HarnessProfile): string
   adapterLabel(adapterId: string): string | undefined
@@ -296,6 +299,14 @@ export class HarnessHostService implements HarnessHostFace {
 
   async closeSession(id: string): Promise<void> {
     await this.sessions.close(id)
+  }
+
+  sessionSnapshot(id: string): HarnessSessionSnapshot | undefined {
+    return this.sessions.sessionSnapshot(id)
+  }
+
+  onSessionChange(listener: (sessionId: string) => void): () => void {
+    return this.sessions.onSessionChange(listener)
   }
 
   sshHosts(): string[] | undefined {

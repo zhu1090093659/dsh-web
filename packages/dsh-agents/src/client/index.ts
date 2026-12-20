@@ -17,7 +17,9 @@ import type { PluginCardContext, SettingsPluginItemOwnerProps } from './plugin-c
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { bridgeSessionFaces, createSessionFaces } from './session-faces.ts'
 import { bridgeAgentMention, createMentionStateCache } from './agent-mention.ts'
-import { createHarnessWakeStore } from './harness-wake.ts'
+import { createMirrorBridge, installNativeMirrorPromptBridge } from './native-mirror.ts'
+import { registerMirrorPermissions } from './mirror-permission.tsx'
+import { registerAgentModelMenu } from './model-menu.tsx'
 
 /** Require locale so dictionaries are registered before the first paint. */
 export const inject = ['slots', 'locale']
@@ -70,7 +72,7 @@ export function apply(ctx: ClientContext): void {
   const baseTransport = createAgentsTransport()
   const harnessMirror = createHarnessStateMirror()
   const mentionCache = createMentionStateCache()
-  const wake = createHarnessWakeStore()
+  const mirrorBridge = createMirrorBridge()
   const harnessViews = createHarnessToolViewRegistry(ctx, baseTransport)
   const transport = observeAgentsTransport(baseTransport, runMirror, (view) => {
     const snapshot = harnessMirror.setState(view)
@@ -79,12 +81,26 @@ export function apply(ctx: ClientContext): void {
   })
   const faces = createSessionFaces()
   bridgeSessionFaces(ctx, faces)
-  ctx.effect(() => registerAgentsPanel(ctx, transport, faces, wake), 'dsh-agents: sidebar row and page')
+  ctx.effect(() => registerAgentsPanel(ctx, transport, faces), 'dsh-agents: sidebar row and page')
   try {
-    const disposeMention = bridgeAgentMention(ctx, transport, faces, mentionCache, wake)
+    const disposeMention = bridgeAgentMention(ctx, transport, faces, mentionCache, mirrorBridge)
     ctx.effect(() => disposeMention, 'dsh-agents: @ agent mention')
   } catch {
   }
+  try {
+    ctx.effect(() => registerAgentModelMenu(ctx, { transport, faces, cache: mentionCache, bridge: mirrorBridge }), 'dsh-agents: model selector agent targets')
+  } catch {
+  }
+  try {
+    ctx.effect(() => registerMirrorPermissions(ctx, transport, mirrorBridge), 'dsh-agents: native mirror permissions')
+  } catch {
+  }
+  try {
+    const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport)
+    ctx.effect(() => disposePromptBridge, 'dsh-agents: native mirror prompt bridge')
+  } catch {
+  }
+  void transport.nativeMirrorIds().then(({ sessionIds }) => { mirrorBridge.set(sessionIds) }).catch(() => undefined)
   try {
     const disposeActivity = registerAgentsSessionActivity(ctx, runMirror, async () => (await transport.state()).runs, transport)
     ctx.effect(() => disposeActivity, 'dsh-agents: session activity')

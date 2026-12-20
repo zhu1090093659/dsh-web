@@ -51,7 +51,7 @@ describe('agents panel registration', () => {
     // When the plugin registers itself
     registerAgentsPanel(ctx as never, transport, faces())
     // Then the row is a list entry with the shell's required options
-    expect(capture.injected).toEqual(['sidebar.panellist', 'main', 'shell.overlay'])
+    expect(capture.injected).toEqual(['sidebar.panellist', 'main'])
     const row = capture.registrations[0].options
     expect(row.name).toBe('sidebar.panellist')
     expect(row.id).toBe(AGENTS_PANEL_ID)
@@ -95,20 +95,17 @@ describe('agents panel registration', () => {
     // When the plugin unloads
     dispose()
     // Then both registrations are released, so a reload can claim them again
-    expect(capture.released).toBe(3)
+    expect(capture.released).toBe(2)
   })
 
-  it('operator sees the live wake panel contributed to the frame-wide overlay seat', () => {
+  it('operator sees no frame-wide wake overlay seat because runs open in native sessions', () => {
     // Given the capture context
+    // When the panel registers
     const { ctx, capture } = captureContext()
-    // When the plugin registers itself
     registerAgentsPanel(ctx as never, transport, faces())
-    // Then the live wake panel is an additive shell.overlay entry with its own id
-    const overlay = capture.registrations[2].options
-    expect(overlay.name).toBe('shell.overlay')
-    expect(overlay.id).toBe('dsh-agents.harness-wake')
-    expect(capture.registrations[2].component).toBeTypeOf('function')
-    expect(overlay.inject).toBeTypeOf('function')
+    // Then only the sidebar row and main page are contributed, never an overlay box
+    expect(capture.injected).toEqual(['sidebar.panellist', 'main'])
+    expect(capture.registrations).toHaveLength(2)
   })
 
   it('operator sees the row glyph supply only an icon, never a label or a button', () => {
@@ -145,7 +142,16 @@ describe('agents entry services', () => {
     // When the plugin applies
     // Then the absent seat degrades instead of failing boot...
     expect(() => { apply(withoutLocale as never) }).not.toThrow()
-    expect(capture.injected).toEqual(['sidebar.panellist', 'main', 'shell.overlay', 'conversation.session.panel.activity.icon', 'conversation.session.panel.activity.item.content'])
+    expect(capture.injected).toEqual([
+      'sidebar.panellist',
+      'main',
+      'conversation.input.model.options',
+      'conversation.input.model.pane',
+      'conversation.composer',
+      'conversation.session.header.actions',
+      'conversation.session.panel.activity.icon',
+      'conversation.session.panel.activity.item.content',
+    ])
     expect(capture.released).toBe(0)
   })
 })

@@ -307,3 +307,11 @@ POST /dsh-agents/api/harness/close
 pnpm --filter ./packages/dsh-agents test
 pnpm --filter ./packages/dsh-agents typecheck
 ```
+
+## 模型选择器直接运行小队与 Harness
+
+模型选择框根菜单（Hero 首页和会话内底部输入框共用）提供「小队与 Harness」入口，进入后可搜索并选择整队、任意小队成员或已启用的 Harness。
+
+- DSH 小队与 DSH 小队成员直接创建真正的 DSH 会话并跳转打开：应用预设、权限、模型与思考档位，成员简报进入系统提示词；整队 Lead 自动开启原生 Team 模式与名册上下文，保留原生任务板与子智能体树。标题由官方按首条消息自动生成。
+- Harness 与绑定 Harness 的成员或 Lead 在本机 Host 建立原生镜像会话（本地 live `Session` + 官方 `agent/assistant-stream` 流式帧与 `surfaceOp: 'append'` 消息事件），以原生 DSH 对话、工具卡片、停止按钮和侧边栏会话行呈现，而不是弹出浮框。原生输入框的发送与取消针对这些镜像会话 id 在 `remote.session` 转发到 `/native-mirror/*` 路由；manual 权限请求通过 `uiSession.registerPendingInteraction` 与 `conversation.approval.card` 在输入框位置显示原生审批卡。CLI 空闲退出后下次发送会自动重开进程并补发首轮简报。
+- `@` 唤醒 Harness 或 Harness 成员同样直接打开上述原生会话，不再挂载 `shell.overlay` 唤醒浮层。

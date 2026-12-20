@@ -20,6 +20,11 @@ import {
   parseHarnessRunBody,
   parseHarnessSessionActionBody,
   parseMemberDeleteRequestBody,
+  parseNativeLaunchBody,
+  parseNativeMirrorCancelBody,
+  parseNativeMirrorPermissionBody,
+  parseNativeMirrorPromptBody,
+  parseNativeMirrorStatusBody,
   parseRunRequestBody,
   parseSquadDesignRequestBody,
   parseSquadRunRequestBody,
@@ -27,6 +32,7 @@ import {
   type AgentsErrorBody,
 } from '../protocol.ts'
 import type { AgentsHostService } from './service.ts'
+import type { NativeRouteFace } from './native-launch.ts'
 
 export const AGENTS_BODY_LIMIT = 64 * 1024
 
@@ -131,7 +137,7 @@ export function replyFailure(res: ServerResponse, error: unknown): void {
 }
 
 /** Register exactly the frozen contract paths, in contract order. */
-export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest): WebRoute[] {
+export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest, native?: NativeRouteFace): WebRoute[] {
   const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.headers['sec-fetch-site'] !== 'cross-site' && isTrusted(req)) return true
     refuse(res, 403, 'forbidden', 'this route is served to this machine\'s own browser only')
@@ -429,6 +435,99 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the close request needs one session id')
           await service.harnessClose(body.id)
           writeJson(res, 200, { ok: true })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native/launch',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeLaunchBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the native launch request needs one squad, member, or harness target')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, await native.launch(body))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/ids',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
+        if (!guard(req, res)) return
+        try {
+          writeJson(res, 200, native === undefined ? { sessionIds: [] } : native.mirrorIds())
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/prompt',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorPromptBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror prompt needs a mirror session id and non-blank text within the prompt cap')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, await native.mirrorPrompt(body))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/cancel',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorCancelBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror cancel request needs one mirror session id')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, await native.mirrorCancel(body))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/permission',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorPermissionBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror permission request needs a mirror session id, a request id and an option id')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, await native.mirrorPermission(body))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/status',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorStatusBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror status request needs one mirror session id')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, native.mirrorStatus(body.localSessionId))
         } catch (error) {
           replyFailure(res, error)
         }

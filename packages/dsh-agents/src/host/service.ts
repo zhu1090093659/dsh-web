@@ -65,7 +65,7 @@ function boundFailure(text: string): string {
 }
 
 /** The harness receives the member brief and the first message as one task text. */
-function harnessMemberPrompt(member: MemberDefinition, firstMessage: string | undefined): string | undefined {
+export function harnessMemberPrompt(member: MemberDefinition, firstMessage: string | undefined): string | undefined {
   const parts: string[] = []
   const brief = member.brief?.trim()
   if (brief !== undefined && brief !== '') parts.push(brief)
@@ -311,17 +311,23 @@ export class AgentsHostService {
     const agentPreset = await resolvePinnedPreset(this.gateway, member.preset)
 
     let sessionId: string
+    const fallbackCwd = typeof request.cwd === 'string' && request.cwd.trim() !== '' ? request.cwd.trim() : undefined
     try {
-      sessionId = (await this.gateway.createSession({ ...(workspaceId === undefined ? {} : { workspaceId }), ...(agentPreset === undefined ? {} : { agentPreset }) })).sessionId
+      sessionId = (await this.gateway.createSession({
+        ...(workspaceId !== undefined ? { workspaceId } : fallbackCwd !== undefined ? { cwd: fallbackCwd } : {}),
+        ...(agentPreset === undefined ? {} : { agentPreset }),
+      })).sessionId
     } catch (error) {
       throw new AgentsError('session-create-failed', 'the host refused to create the member session: ' + describe(error))
     }
 
-    const title = team.name + ' / ' + member.name
-    try {
-      await this.gateway.renameSession(sessionId, title)
-    } catch (error) {
-      throw this.failRun(team, member, sessionId, 'session-rename-failed', 'the session could not be renamed to "' + title + '": ' + describe(error))
+    if (request.autoTitle !== true) {
+      const title = team.name + ' / ' + member.name
+      try {
+        await this.gateway.renameSession(sessionId, title)
+      } catch (error) {
+        throw this.failRun(team, member, sessionId, 'session-rename-failed', 'the session could not be renamed to "' + title + '": ' + describe(error))
+      }
     }
     try {
       if (member.permission !== undefined) await this.gateway.applyPermission(sessionId, member.permission)
@@ -358,7 +364,7 @@ export class AgentsHostService {
     if (prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
       throw new AgentsError('invalid-request', 'the harness prompt is ' + prompt.length + ' characters and the cap is ' + HARNESS_PROMPT_MAX_LENGTH)
     }
-    const cwd = this.workspaceDirectory(workspaceId) ?? process.cwd()
+    const cwd = this.workspaceDirectory(workspaceId) ?? request.cwd ?? process.cwd()
     const run: RunRecord = {
       id: this.idFactory(),
       teamId: team.id,
@@ -421,7 +427,7 @@ export class AgentsHostService {
     return run
   }
 
-  private workspaceDirectory(workspaceId: string | undefined): string | undefined {
+  workspaceDirectory(workspaceId: string | undefined): string | undefined {
     if (workspaceId === undefined) return undefined
     try {
       const row = this.workspaces?.()?.list().find(workspace => String(workspace.id) === workspaceId)
@@ -515,7 +521,7 @@ export class AgentsHostService {
   }
 
   /** No pin uses the Host default; a set pin must validate or the run fails. */
-  private resolveWorkspacePin(team: TeamDefinition): string | undefined {
+  resolveWorkspacePin(team: TeamDefinition): string | undefined {
     const workspaceId = team.workspaceId
     if (workspaceId === undefined) return undefined
     const registry = this.workspaces?.()
@@ -567,7 +573,7 @@ export class AgentsHostService {
     }
   }
 
-  private harnessLookup(): ((id: string) => SquadHarnessInfo | undefined) | undefined {
+  harnessLookup(): ((id: string) => SquadHarnessInfo | undefined) | undefined {
     const harness = this.harness
     if (harness === undefined) return undefined
     return (id: string) => {
@@ -600,19 +606,25 @@ export class AgentsHostService {
     const agentPreset = await resolvePinnedPreset(this.gateway, team.leadPreset)
 
     let sessionId: string
+    const fallbackCwd = typeof request.cwd === 'string' && request.cwd.trim() !== '' ? request.cwd.trim() : undefined
     try {
-      sessionId = (await this.gateway.createSession({ ...(workspaceId === undefined ? {} : { workspaceId }), ...agentPreset === undefined ? {} : { agentPreset } })).sessionId
+      sessionId = (await this.gateway.createSession({
+        ...(workspaceId !== undefined ? { workspaceId } : fallbackCwd !== undefined ? { cwd: fallbackCwd } : {}),
+        ...(agentPreset === undefined ? {} : { agentPreset }),
+      })).sessionId
     } catch (error) {
       throw new AgentsError('session-create-failed', 'the host refused to create the squad Lead session: ' + describe(error))
     }
 
-    const title = team.name + ' / Lead'
-    try {
-      await this.gateway.renameSession(sessionId, title)
-    } catch (error) {
-      const failure = 'the session could not be renamed to "' + title + '": ' + describe(error)
-      this.recordSquadRun(team, sessionId, request.goal, 'failed', failure)
-      throw new AgentsError('session-rename-failed', failure)
+    if (request.autoTitle !== true) {
+      const title = team.name + ' / Lead'
+      try {
+        await this.gateway.renameSession(sessionId, title)
+      } catch (error) {
+        const failure = 'the session could not be renamed to "' + title + '": ' + describe(error)
+        this.recordSquadRun(team, sessionId, request.goal, 'failed', failure)
+        throw new AgentsError('session-rename-failed', failure)
+      }
     }
 
     const run = this.recordSquadRun(team, sessionId, request.goal, 'running')

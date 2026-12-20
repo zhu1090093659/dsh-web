@@ -147,6 +147,7 @@ describe('agents entry services', () => {
       'main',
       'conversation.input.model.options',
       'conversation.input.model.pane',
+      'conversation.input.model.label',
       'conversation.composer',
       'conversation.session.header.actions',
       'conversation.session.panel.activity.icon',

@@ -185,11 +185,11 @@ describe('agent model menu', () => {
       bridge: createMirrorBridge(),
     })
     // Then both model-menu seats are contributed with matching pane identifiers
-    expect(injected).toEqual(['conversation.input.model.options', 'conversation.input.model.pane'])
-    expect(registered.map(entry => entry.name)).toEqual(['conversation.input.model.options', 'conversation.input.model.pane'])
+    expect(injected).toEqual(['conversation.input.model.options', 'conversation.input.model.pane', 'conversation.input.model.label'])
+    expect(registered.map(entry => entry.name)).toEqual(['conversation.input.model.options', 'conversation.input.model.pane', 'conversation.input.model.label'])
     expect(registered[1]?.key).toBe(AGENT_MODEL_PANE_KEY)
     // When disposed, both seats release their registrations
     dispose()
-    expect(released).toBe(2)
+    expect(released).toBe(3)
   })
 })

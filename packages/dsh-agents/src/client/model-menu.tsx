@@ -11,6 +11,34 @@ import css from './model-menu.module.css'
 
 export const AGENT_MODEL_PANE_KEY = 'dsh-agents-targets'
 
+const mirrorLabelCache = new Map<string, string>()
+
+export function readComposerDraftText(): string | undefined {
+  if (typeof document === 'undefined') return undefined
+  const editors = [...document.querySelectorAll<HTMLElement>('[contenteditable="true"]')].filter(el => el.offsetParent !== null || el.getClientRects().length > 0)
+  const text = editors.map(el => el.innerText ?? el.textContent ?? '').join('\n').trim()
+  return text !== '' && text.length <= 32_000 ? text : undefined
+}
+
+export function MirrorModelLabel(props: { readonly model?: { name?: string }; readonly sessionId?: string; readonly bridge: MirrorBridge; readonly transport: AgentsTransport }): ReactNode {
+  const { sessionId, bridge, transport } = props
+  const isMirror = sessionId !== undefined && bridge.isMirrorSessionId(sessionId)
+  const [label, setLabel] = useState<string | undefined>(() => sessionId === undefined ? undefined : mirrorLabelCache.get(sessionId))
+  useEffect(() => {
+    if (!isMirror || sessionId === undefined) return
+    const cached = mirrorLabelCache.get(sessionId)
+    if (cached !== undefined) { setLabel(cached); return }
+    let active = true
+    void transport.nativeMirrorStatus({ localSessionId: sessionId }).then(view => {
+      mirrorLabelCache.set(sessionId, view.profileName)
+      if (active) setLabel(view.profileName)
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [isMirror, sessionId, transport])
+  if (isMirror) return <span data-dsh-plugin="agents" data-dsh-part="mirror-model-label">{label ?? 'Harness'}</span>
+  return <span>{props.model?.name ?? ''}</span>
+}
+
 export interface AgentMenuItem {
   readonly key: string
   readonly target: NativeLaunchTarget
@@ -172,7 +200,8 @@ export function AgentModelMenuPane(props: AgentModelMenuPaneProps): ReactNode {
     setActionError(undefined)
     try {
       const cwd = props.getCwd?.(props.sessionId)
-      const result = await transport.nativeLaunch({ target: item.target, ...(cwd === undefined ? {} : { cwd }) })
+      const firstMessage = readComposerDraftText()
+      const result = await transport.nativeLaunch({ target: item.target, ...(cwd === undefined ? {} : { cwd }), ...(firstMessage === undefined ? {} : { firstMessage }) })
       if (result.mirror) props.bridge.add(result.sessionId)
       const opener = props.faces.getSnapshot().openSession
       if (opener === undefined) throw new Error(t('modelMenu.openUnavailable'))
@@ -304,5 +333,9 @@ export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuD
       ensureSessionListed,
     }),
   }, AgentModelMenuPane as never)))
+  disposers.push(slots.inject('conversation.input.model.label', () => slots.register({
+    name: 'conversation.input.model.label',
+    inject: () => ({ bridge: deps.bridge, transport: deps.transport }),
+  }, MirrorModelLabel as never)))
   return () => { for (const dispose of disposers.splice(0).reverse()) dispose() }
 }

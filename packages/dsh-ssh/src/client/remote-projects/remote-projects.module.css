@@ -2327,7 +2327,6 @@
 }
 
 .sessionMetaLocal {
-  pointer-events: none;
   max-width: 38%;
   margin-inline: 2px 4px;
 }

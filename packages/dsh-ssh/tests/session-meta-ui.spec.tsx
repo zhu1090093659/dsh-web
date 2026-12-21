@@ -478,12 +478,14 @@ describe('local sidebar session metadata', () => {
     // When the shell renders native, Claude Style, and compact local rows or SSH remote rows
     const localTitleStyles = metadataStyles.match(/\[data-dsh-ssh-session-meta-row\]\[data-row-key\^="session:"\]\s*>\s*\[data-dsh-ssh-session-title\]\s*\{([^}]*)\}/)?.[1] ?? ''
     const remoteTitleStyles = source.match(/\.sessionTitle\s*\{([^}]*)\}/)?.[1] ?? ''
+    const localMetaStyles = metadataStyles.match(/\.sessionMetaLocal\s*\{([^}]*)\}/)?.[1] ?? ''
 
     // Then metadata shrinks inline beside the title without absolute placement or a taller fixed row
     expect(metadataStyles).toMatch(/flex:\s*0 1 auto/)
     expect(metadataStyles).not.toMatch(/position:\s*absolute|height:\s*50px|data-dsh-claude-style/)
     expect(localTitleStyles).toMatch(/min-width:\s*min\(50%,\s*112px\)/)
     expect(remoteTitleStyles).toMatch(/min-width:\s*min\(50%,\s*112px\)/)
+    expect(localMetaStyles).not.toMatch(/pointer-events:\s*none/)
     expect(remoteRowStyles).toMatch(/align-items:\s*center/)
     expect(remoteRowStyles).toMatch(/height:\s*28px/)
     expect(remoteRowStyles).not.toMatch(/height:\s*50px/)

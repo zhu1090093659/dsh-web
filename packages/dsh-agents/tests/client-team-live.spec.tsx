@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { TeamLiveTab, openTeamLive, registerTeamLive, TEAM_LIVE_KIND, TEAM_LIVE_TAB_ID } from '../src/client/team-live.tsx'
 import { createSessionFaces } from '../src/client/session-faces.ts'
@@ -7,7 +7,7 @@ import { t } from '../src/client/locales.ts'
 import { buttonByText, click, flush, mount, unmountAll } from './render.tsx'
 import { fakeTeamSource, fakeTransport, liveSessionOf, memberOf, squadRunOf, stateOf, teamOf } from './agents-fixtures.ts'
 
-afterEach(() => { unmountAll() })
+afterEach(() => { unmountAll(); vi.useRealTimers() })
 
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 4; turn += 1) await flush()
@@ -32,6 +32,7 @@ function liveFaces(snapshot: Parameters<typeof fakeTeamSource>[0]) {
 
 describe('live squad right-sidebar page', () => {
   it('operator sees the selected pet portraits in the roster and a larger portrait in member detail', async () => {
+    // Given a running squad with selected pet portraits, When the live page loads and the operator opens Reviewer, Then the roster animates both portraits and the detail shows Jyn's larger running portrait.
     const team = teamOf({ leadPetId: 'whale', members: [memberOf({ id: 'member-review', name: 'Reviewer', petId: 'jyn' })] })
     const projection = { tasks: [{ id: 'task-review', subject: 'Review the release notes', status: 'in_progress', ownerId: 'child-review', ownerName: 'Reviewer', ready: true }] }
     const transport = fakeTransport({ state: async () => stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000, goal: 'Ship the release notes' })]) })
@@ -61,8 +62,8 @@ describe('live squad right-sidebar page', () => {
     click(rows[1] as HTMLElement)
     const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
     const large = detail.querySelector('[data-pet-id="jyn"]')
-    expect(large).not.toBeNull()
-    expect(large?.closest('[class*="avatarLarge"]')).not.toBeNull()
+    expect(large?.getAttribute('data-pet-id')).toBe('jyn')
+    expect(large?.parentElement?.className).toContain('avatarLarge')
     expect(large?.getAttribute('data-pet-track')).toBe('running')
     expect(large?.getAttribute('data-pet-animating')).toBe('true')
   })
@@ -93,8 +94,8 @@ describe('live squad right-sidebar page', () => {
     expect(rows[1]?.textContent).toContain('Review the release notes')
     expect(rows[1]?.textContent).toContain(t('teamLive.elapsed.minutes', { count: '17' }))
     // And completed work and the configured member who never appeared remain folded counts
-    expect(buttonByText(root as HTMLElement, t('teamLive.completed', { count: '1' }))).toBeTruthy()
-    expect(buttonByText(root as HTMLElement, t('teamLive.unspawned', { count: '1' }))).toBeTruthy()
+    expect(buttonByText(root as HTMLElement, t('teamLive.completed', { count: '1' })).getAttribute('aria-expanded')).toBe('false')
+    expect(buttonByText(root as HTMLElement, t('teamLive.unspawned', { count: '1' })).getAttribute('aria-expanded')).toBe('false')
     // When the operator opens the Reviewer
     click(rows[1] as HTMLElement)
     const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
@@ -107,7 +108,7 @@ describe('live squad right-sidebar page', () => {
     expect(opened).toEqual(['child-review'])
     // And going back restores the overview without losing the live view
     click(buttonByText(detail as HTMLElement, t('teamLive.detail.back')))
-    expect(view.container.querySelector('[data-dsh-part="team-live-overview"]')).not.toBeNull()
+    expect(must(view.container, '[data-dsh-part="team-live-overview"]').textContent).toContain('Ship the release notes')
   })
 
   it('operator approves a real Harness permission request from the pinned card', async () => {
@@ -154,6 +155,7 @@ describe('live squad right-sidebar page', () => {
   })
 
   it('operator sees a truthful empty state for a normal conversation with no squad run', async () => {
+    // Given a normal conversation with no squad run, When the live tab loads, Then it states there is no run and renders no squad overview.
     const transport = fakeTransport({ state: async () => stateOf([teamOf()], []) })
     const { faces } = liveFaces({ state: 'pending' })
     const view = mount(<TeamLiveTab sessionId="normal-session" transport={transport} faces={faces} now={now} petCatalog={[]} />)
@@ -164,7 +166,8 @@ describe('live squad right-sidebar page', () => {
     expect(root.querySelector('[data-dsh-part="team-live-overview"]')).toBeNull()
   })
 
-  it('registers one official rightbar tab type and opens it only once the Lead is mounted', () => {
+  it('operator registering the team live panel sees one official rightbar tab type open only once the Lead is mounted', async () => {
+    vi.useFakeTimers()
     // Given the optional right-sidebar services exposed by the Host
     const calls: Array<{ sessionId: string; kind: string }> = []
     let definition: Record<string, unknown> | undefined
@@ -199,12 +202,10 @@ describe('live squad right-sidebar page', () => {
     expect(openTeamLive(ctx, 'lead-1')).toBe(true)
     expect(calls).toEqual([])
     mounted = 'lead-1'
-    // Give the scheduled retry a turn to run
-    return new Promise<void>((resolve) => setTimeout(() => {
-      expect(calls).toEqual([{ sessionId: 'lead-1', kind: TEAM_LIVE_KIND }])
-      dispose()
-      expect(disposed).toBe(2)
-      resolve()
-    }, 150))
+    // When the scheduled opener retries, Then the newly mounted Lead receives exactly one live tab
+    await vi.advanceTimersByTimeAsync(100)
+    expect(calls).toEqual([{ sessionId: 'lead-1', kind: TEAM_LIVE_KIND }])
+    dispose()
+    expect(disposed).toBe(2)
   })
 })

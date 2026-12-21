@@ -83,6 +83,7 @@ describe('agent model menu', () => {
   })
 
   it('user sees no model menu entry while no squad or enabled harness exists, and it reappears with fresh state', async () => {
+    // Given a cache with no squad and only a disabled Harness, When a populated roster replaces it and the empty state returns, Then the keyed menu entry appears only for the populated roster.
     const cache = createMentionStateCache()
     const empty: AgentsStateView = { ...stateOf([]), harnesses: [harnessOf({ id: 'off', name: 'DisabledCLI', adapter: 'codex', enabled: false })] }
     const transport = fakeTransport({ state: async () => empty })
@@ -91,7 +92,7 @@ describe('agent model menu', () => {
     expect(view.container.querySelector('button[data-model-menu-pane]')).toBeNull()
     act(() => { cache.set(rosterState()) })
     await flush()
-    expect(view.container.querySelector('button[data-model-menu-pane]')).not.toBeNull()
+    expect(view.container.querySelector('button[data-model-menu-pane]')?.getAttribute('data-model-menu-pane')).toBe(AGENT_MODEL_PANE_KEY)
     act(() => { cache.set(empty) })
     await flush()
     expect(view.container.querySelector('button[data-model-menu-pane]')).toBeNull()

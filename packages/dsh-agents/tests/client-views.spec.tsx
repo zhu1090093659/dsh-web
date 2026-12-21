@@ -174,7 +174,7 @@ describe('the squad form', () => {
     // And its field carries no text box: an unbound squad is a choice, not a blank to fill.
     expect((workspace.parentElement as HTMLElement).querySelectorAll('input')).toHaveLength(0)
     expect(form.querySelectorAll('select')).toHaveLength(2)
-    expect(must(form, 'select[aria-label="' + t('form.leadPet') + '"]')).toBeTruthy()
+    expect((must(form, 'select[aria-label="' + t('form.leadPet') + '"]') as HTMLElement).tagName).toBe('SELECT')
     expect(form.querySelectorAll('input')).toHaveLength(2)
   })
 

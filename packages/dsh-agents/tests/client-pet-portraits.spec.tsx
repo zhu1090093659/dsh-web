@@ -32,7 +32,8 @@ function member(partial: Partial<TeamLiveMember> & Pick<TeamLiveMember, 'key' | 
 }
 
 describe('optional pet portraits', () => {
-  it('reads still portraits from both sprite atlases and frame sets without accepting malformed entries', () => {
+  it('operator reading the catalog sees sprite atlases and frame sets parsed without malformed entries', () => {
+    // Given a catalog mixing sprite atlases, frame sets, unsupported renderers and malformed entries, When parsePetCatalog reads it, Then only valid supported portraits and their images survive.
     const pets = parsePetCatalog(rawCatalog)
     expect(pets.map(pet => pet.id)).toEqual(['whale', 'jyn', 'paper-doll', 'live'])
     expect(pets[0]?.image).toEqual({ kind: 'atlas', url: '/api/pet/assets/whale/atlas.png', columns: 8, rows: 9, cellWidth: 192, cellHeight: 208 })
@@ -42,7 +43,8 @@ describe('optional pet portraits', () => {
     expect(parsePetCatalog({ not: 'a catalog' })).toEqual([])
   })
 
-  it('keeps explicit assignments, fills unassigned members distinctly and stays stable across child sessions', () => {
+  it('operator assigning portraits sees explicit choices kept, unassigned members filled distinctly and assignments stable across child sessions', () => {
+    // Given members with explicit, missing and unknown pet assignments, When portraits are assigned twice across a changed Lead session key, Then explicit choices survive, unassigned members get distinct supported pets and reruns stay stable.
     const pets = parsePetCatalog(rawCatalog)
     const memberDefinition = (id: string, name: string, petId?: string) => ({ id, teamId: 'team-1', name, createdAt: 1, updatedAt: 1, ...(petId === undefined ? {} : { petId }) })
     const members = [
@@ -66,7 +68,8 @@ describe('optional pet portraits', () => {
     expect(assignPetPortraits([member({ key: 'session:x', name: 'X', role: 'member', petId: 'missing' })], 'team-1', pets).get('session:x')).toBeUndefined()
   })
 
-  it('maps only real member states to pet poses, with settled idle shown as done', () => {
+  it('operator viewing member states sees only real states mapped to pet poses, with settled idle shown as done', () => {
+    // Given recorded member states and an animated catalog, When states map to poses and tracks, Then only real states resolve and settled idle uses done.
     expect(petPoseForState('running')).toBe('working')
     expect(petPoseForState('waiting')).toBe('waiting')
     expect(petPoseForState('failed')).toBe('failed')
@@ -86,7 +89,8 @@ describe('optional pet portraits', () => {
     expect(animatedWhale.tracks?.jumping?.fallback).toBe('idle')
   })
 
-  it('keeps idle and working portraits animating frame by frame, moving one-shot poses to their looping fallback', () => {
+  it('operator watching portraits sees idle and working animate frame by frame and one-shot poses move to their looping fallback', () => {
+    // Given animated portraits under fake timers, When frame durations elapse and a one-shot pose finishes, Then idle and working advance frame by frame while the one-shot pose returns to its looping fallback.
     vi.useFakeTimers()
     const view = mount(<PetPortrait pet={animatedWhale} />)
     const portrait = (): Element => view.container.querySelector('[data-pet-id="whale"]')!
@@ -113,7 +117,8 @@ describe('optional pet portraits', () => {
     expect(donePortrait().getAttribute('data-pet-frame')).toBe('1')
   })
 
-  it('stops a portrait on its pose representative frame when reduced motion is requested', () => {
+  it('operator requesting reduced motion sees a portrait stop on its pose representative frame', () => {
+    // Given reduced motion requested, When a working portrait mounts and time advances, Then it stays on the representative frame without scheduling animation.
     const originalMatchMedia = window.matchMedia
     Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })) })
     vi.useFakeTimers()
@@ -131,7 +136,8 @@ describe('optional pet portraits', () => {
     }
   })
 
-  it('shares one motion timer across portraits and stops it while the page is hidden', () => {
+  it('operator viewing several portraits sees them share one motion timer that stops while the page is hidden', () => {
+    // Given three portraits sharing one motion timer, When frames elapse and the page becomes hidden then visible again, Then animation pauses while hidden and resumes for each portrait.
     vi.useFakeTimers()
     const view = mount(<div><PetPortrait pet={animatedWhale} /><PetPortrait pet={animatedWhale} pose="working" /><PetPortrait pet={animatedWhale} pose="waiting" /></div>)
     const frames = (): Array<string | null> => [...view.container.querySelectorAll('[data-pet-id="whale"]')].map(node => node.getAttribute('data-pet-frame'))
@@ -160,7 +166,8 @@ describe('optional pet portraits', () => {
     }
   })
 
-  it('pauses portraits scrolled outside the pane while visible ones continue animating', () => {
+  it('operator scrolling portraits outside the pane sees off-screen portraits pause while visible ones continue animating', () => {
+    // Given two portraits and intersection callbacks, When the first scrolls outside the pane and time advances, Then only the off-screen portrait pauses on its current frame.
     const callbacks = new Map<Element, (entries: Array<{ target: Element; isIntersecting: boolean }>) => void>()
     const observed: Element[] = []
     const originalObserver = globalThis.IntersectionObserver
@@ -189,7 +196,8 @@ describe('optional pet portraits', () => {
     }
   })
 
-  it('renders atlas and frame portraits as still images while unsupported renderers fall back cleanly', () => {
+  it('operator rendering portraits sees atlas and frame entries as still images while unsupported renderers fall back cleanly', () => {
+    // Given parsed atlas, frame-set and unsupported renderer entries, When portraits mount, Then atlas and frame render as still images while the unsupported renderer falls back without a portrait.
     const pets = parsePetCatalog(rawCatalog)
     const whale = pets[0]!
     const jyn = pets[1]!

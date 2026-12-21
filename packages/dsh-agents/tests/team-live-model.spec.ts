@@ -5,7 +5,7 @@ import type { SquadTeamSnapshot } from '../src/client/team-source.ts'
 import { liveSessionOf, memberOf, squadRunOf, stateOf, teamOf } from './agents-fixtures.ts'
 
 describe('live squad model', () => {
-  it('joins actual DSH children, shared tasks and live Harness sessions without inventing progress', () => {
+  it('operator viewing a running squad sees actual DSH children, shared tasks and live Harness sessions joined without invented progress', () => {
     // Given a running squad with a real child on a claimed task and an external member awaiting permission
     const team = teamOf({
       members: [
@@ -36,7 +36,6 @@ describe('live squad model', () => {
     // When the panel builds the live view
     const model = buildTeamLiveModel({ sessionId: 'lead-1', now: 1_000 + 18 * 60_000, state, snapshot, harnessSessions: [external], tasksProjection: tasks })
     // Then only running members are active and their actions are the tasks they actually claimed
-    expect(model).toBeDefined()
     expect(model?.title).toBe('Ship the review notes')
     expect(model?.status).toBe('waiting')
     expect(model?.statusLabel).toBe(t('teamLive.status.waiting'))
@@ -58,7 +57,8 @@ describe('live squad model', () => {
     expect(JSON.stringify(model)).not.toContain('%')
   })
 
-  it('uses honest fallback wording when the Lead is idle and no shared task projection exists', () => {
+  it('operator viewing an idle Lead without shared tasks sees honest fallback wording', () => {
+    // Given an idle Lead with no shared task projection, When the live model is built, Then fallback wording is used and configured but unspawned members stay separate.
     const team = teamOf({ members: [memberOf({ id: 'member-review', name: 'Reviewer' })] })
     const state = stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000, goal: undefined })])
     const snapshot: SquadTeamSnapshot = { state: 'ready', leadSessionId: 'lead-1', leadRunning: false, rows: [] }
@@ -73,7 +73,8 @@ describe('live squad model', () => {
     expect(model?.unspawned?.map(member => member.name)).toEqual(['Reviewer'])
   })
 
-  it('says the activity is unknown until the live catalog reports a real state', () => {
+  it('operator viewing a pending catalog sees activity remain unknown until a real state is reported', () => {
+    // Given a pending live catalog and a recorded run, When the model is built before and after the Lead reports running, Then activity stays unknown until the real running state arrives.
     const team = teamOf({ members: [memberOf({ id: 'member-review', name: 'Reviewer' })] })
     const state = stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000 })])
     const unknown = buildTeamLiveModel({ sessionId: 'lead-1', now: 2_000, state, snapshot: { state: 'pending' } })
@@ -86,7 +87,8 @@ describe('live squad model', () => {
     expect(started?.active[0]?.action).toBe(t('teamLive.action.lead'))
   })
 
-  it('ignores malformed or deleted tasks rather than turning them into progress', () => {
+  it('operator reading team tasks sees malformed or deleted entries ignored rather than treated as progress', () => {
+    // Given a task projection containing valid, deleted, malformed and null entries, When readTeamTasks runs, Then only the valid task survives.
     expect(readTeamTasks(undefined)).toBeUndefined()
     expect(readTeamTasks({ tasks: 'not-an-array' })).toBeUndefined()
     expect(readTeamTasks({ tasks: [
@@ -97,7 +99,8 @@ describe('live squad model', () => {
     ] })).toEqual([{ id: 'ok', subject: 'Keep me', status: 'pending' }])
   })
 
-  it('states only the latest recorded Harness action', () => {
+  it('operator reading Harness activity sees only the latest recorded action', () => {
+    // Given a live Harness session with an assistant note followed by a running tool, When its activity is summarized, Then only the latest recorded action is reported.
     const session = liveSessionOf({
       status: 'running',
       transcript: [

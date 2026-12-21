@@ -3,7 +3,7 @@
 
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { UsageSectionCard, type UsageSettings } from '../src/client/UsageSectionCard.tsx'
@@ -382,6 +382,71 @@ describe('day pickers', () => {
   })
 })
 
+
+describe('UsageSectionCard partner banner', () => {
+  it('user sees a sponsor-labeled banner above the provider header and tabs with sponsored links', () => {
+    // Given an enabled usage page with overview data
+    document.documentElement.lang = 'zh'
+    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    // When the page renders its top section
+    const banner = screen.getByRole('complementary', { name: '赞助商' })
+    const links = within(banner).getAllByRole('link')
+    const expectedUrl = 'https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=usage-banner&campaign_id=dsh-web&ad_group_id=usage'
+    // Then the banner offers sponsored new-tab links and an inline logo above the tab list
+    expect(links).toHaveLength(3)
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([expectedUrl, expectedUrl, expectedUrl])
+    expect(links.map((link) => link.getAttribute('rel'))).toEqual([
+      'noopener noreferrer sponsored',
+      'noopener noreferrer sponsored',
+      'noopener noreferrer sponsored',
+    ])
+    expect(links.map((link) => link.getAttribute('target'))).toEqual(['_blank', '_blank', '_blank'])
+    expect(within(banner).getByRole('img', { name: 'ModelGo' }).getAttribute('src')?.startsWith('data:image/svg+xml;base64,')).toBe(true)
+    const tablist = screen.getByRole('tablist')
+    expect(banner.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  })
+
+  it('user switching between usage, plans and bank tabs keeps the same partner banner visible', () => {
+    // Given an enabled usage page showing the partner banner on the usage tab
+    document.documentElement.lang = 'zh'
+    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    const initialBanner = screen.getByRole('complementary', { name: '赞助商' })
+    // When the user switches to the plans tab and then the token bank tab
+    fireEvent.click(screen.getByRole('tab', { name: '个人套餐' }))
+    const plansBanner = screen.getByRole('complementary', { name: '赞助商' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
+    const bankBanner = screen.getByRole('complementary', { name: '赞助商' })
+    // Then the same banner element stays mounted across all three tabs
+    expect(plansBanner).toBe(initialBanner)
+    expect(bankBanner).toBe(initialBanner)
+  })
+
+  it('user disabling the plugin stops seeing the partner banner until re-enabled', () => {
+    // Given an enabled usage page with the partner banner rendered
+    document.documentElement.lang = 'zh'
+    const live = fakeForm({ value: { enabled: true } })
+    render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
+    expect(screen.getAllByRole('complementary', { name: '赞助商' })).toHaveLength(1)
+    // When the host reports the plugin disabled and then enabled again
+    act(() => { live.publish({ enabled: false }) })
+    const hiddenWhileDisabled = screen.queryByRole('complementary', { name: '赞助商' })
+    act(() => { live.publish({ enabled: true }) })
+    // Then the banner hides while disabled and returns once enabled
+    expect(hiddenWhileDisabled).toBeNull()
+    expect(screen.getAllByRole('complementary', { name: '赞助商' })).toHaveLength(1)
+  })
+
+  it('user with English interface language sees the English sponsor disclosure and call to action', () => {
+    // Given an enabled usage page with an English document language
+    document.documentElement.lang = 'en'
+    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    // When the partner banner renders
+    const banner = screen.getByRole('complementary', { name: 'Sponsored' })
+    // Then its tag and call-to-action link use the English copy
+    expect(within(banner).getByText('Sponsored').textContent).toBe('Sponsored')
+    expect(within(banner).getByRole('link', { name: 'Sign up' }).getAttribute('href')).toContain('utm_content=usage-banner')
+  })
+})
 
 describe('UsageSectionCard disabled and failed states', () => {
   it('stops polling and keeps the header switch while the plugin is disabled', () => {

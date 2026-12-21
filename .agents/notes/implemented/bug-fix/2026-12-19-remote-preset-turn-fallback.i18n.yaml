@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-19-remote-preset-turn-fallback.md: 1152ba62e96a3f48f493493a7bc35380fb874d64
-2026-12-19-remote-preset-turn-fallback.zh.md: 5f192652a84d226a180ea170e37003d6b1e6989a
+2026-12-19-remote-preset-turn-fallback.md: 4ccf3b3705aa11a8a56b853d4cc8eb11f93d0532
+2026-12-19-remote-preset-turn-fallback.zh.md: 2e16f3d84ebc8c282210ab37eecadc26f8c5f943

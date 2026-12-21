@@ -2503,9 +2503,10 @@ export class RemoteProjectsManager {
     if (result.cancelled || result.exitCode !== 0) return null
     if (result.stdout.length === 0) return 0
     try {
-      const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { ok?: unknown; signalled?: unknown }
+      const parsed = JSON.parse(result.stdout.toString('utf8').trim()) as { ok?: unknown; signalled?: unknown; markerWritten?: unknown }
       if (parsed !== null && typeof parsed === 'object' && parsed.ok === true) {
-        return Array.isArray(parsed.signalled) ? parsed.signalled.length : 0
+        const count = Array.isArray(parsed.signalled) ? parsed.signalled.length : 0
+        return count > 0 ? count : (parsed.markerWritten === true ? 1 : 0)
       }
       return null
     } catch {

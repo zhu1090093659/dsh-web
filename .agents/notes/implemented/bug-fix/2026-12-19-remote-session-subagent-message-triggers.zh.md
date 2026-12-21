@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-两处解析器——`packages/dsh-ssh/src/remote-projects/session-parser.ts` 与 `packages/dsh-ssh/src/remote-projects/remote-scripts.ts` 的内嵌投影——把本机对话客户端识别的触发来源类型（`agent-message`、`team-message`、`subagent-settled`、`goal`、`schedule`、`webhook`、`tool-jobs`、`cordis-host-runner`）归类为新的 `trigger` 项，并在 `context` 元数据里保留来源字段（`senderSessionId` 取自 `senderSessionId` 或 `senderId`，`senderName` 取自 `senderName` 或 `label`，以及 `stopReason`、`provider`）。其余非人类来源仍归为 `context`。
+两处解析器——`packages/dsh-ssh/src/remote-projects/session-parser.ts` 与 `packages/dsh-ssh/src/remote-projects/remote-scripts.ts` 的内嵌投影——把本机对话客户端识别的触发来源类型（`agent-message`、`team-message`、`subagent-settled`、`goal`、`schedule`、`webhook`、`tool-jobs`、`cordis-host-runner`）归类为新的 `trigger` 项，并在 `context` 元数据里保留来源字段（`senderSessionId` 取自 `senderSessionId` 与 `senderId` 中首个非空字符串，`senderName` 取自 `senderName` 与 `label` 中首个非空字符串——`senderName` 为空串时回退 `label` 而不再短路——以及非空的 `stopReason`、`provider`、`form`、`name`、`summary` 与非空 `changes[].action`；本地 `session-parser.ts` 的 `nonEmptyString` 与远端内嵌 `projectJsonl` 的 `nonEmpty` 共用这套不 trim 的规则，`model` 无值时省略而不是序列化为 null，并由 `remote-scripts-hardening-pbt.spec.ts` 与 `session-parser-context-pbt.spec.ts` 的差分测试钉住）。其余非人类来源仍归为 `context`。
 
 `RemoteSessionView.tsx` 用与本机 `TurnTriggerNodeView` 相同的图标和本地化标题渲染 `trigger` 项，包括 `subagent-settled` 按结束原因切换的标题（`completed`、`aborted`、`error`、`max-tokens`、`refusal`、未知或缺失）以及 GitHub 与普通 webhook 的区分；单行摘要作为预览，完整的耐久正文放在可展开的正文里。触发项不再进入右侧边栏「线索收集」，因为该列表只列 `context` 项。本次只扩展了 [远程会话本机风格界面](../feature/2026-12-18-remote-session-native-parity-ui.zh.md) 记录的行类型清单，该记录仍是整体远程对话界面的归属文档。
 

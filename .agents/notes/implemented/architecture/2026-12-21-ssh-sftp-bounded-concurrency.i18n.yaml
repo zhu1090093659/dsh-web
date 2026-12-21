@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-sftp-bounded-concurrency.md: de0fc908b4c1a62af56e4af855c726ad50d878fc
+2026-12-21-ssh-sftp-bounded-concurrency.zh.md: bb0bf5281156087c9492a6f25841877de1a1d778

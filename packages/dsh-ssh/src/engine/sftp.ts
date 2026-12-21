@@ -8,7 +8,47 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, statSync } from 'node:fs
 import { dirname, join, posix, relative, resolve as resolvePath } from 'node:path'
 import { Client, type SFTPWrapper } from 'ssh2'
 import type { RemoteDirEntry, TransferProgress } from '../protocol.ts'
-import { withClient, type PoolEngine } from './connection-pool.ts'
+import { DEFAULTS, withClient, type PoolEngine } from './connection-pool.ts'
+
+const DIRECTORY_UPLOAD_CONCURRENCY = 4
+const MAX_SFTP_CONCURRENCY = 256
+
+function normalizeSftpConcurrency(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULTS.sftpConcurrency
+  return Math.min(MAX_SFTP_CONCURRENCY, Math.max(1, Math.floor(value)))
+}
+
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return []
+  const limit = Math.min(items.length, Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1)
+  const results: R[] = []
+  let cursor = 0
+  let failed = false
+  let firstError: unknown
+  const runWorker = async (): Promise<void> => {
+    while (!failed) {
+      const index = cursor
+      cursor += 1
+      if (index >= items.length) return
+      try {
+        results[index] = await worker(items[index]!, index)
+      } catch (error) {
+        if (!failed) {
+          failed = true
+          firstError = error
+        }
+        return
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => runWorker()))
+  if (failed) throw firstError
+  return results
+}
 
 
 export function walkLocalDir(root: string): string[] {
@@ -44,7 +84,7 @@ export async function upload(
   if (!existsSync(local)) throw new Error('local path not found: \'' + localPath + '\'')
   return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
     const stat = statSync(local)
-    const ensuredDirs = new Set<string>()
+    const ensuredDirs = new Map<string, Promise<void>>()
     let files: string[]
     if (stat.isDirectory()) {
       if (!recursive) throw new Error('\'' + localPath + '\' is a directory — enable recursive upload')
@@ -54,17 +94,18 @@ export async function upload(
       files = ['']
       await ensureRemoteDir(sftp, posix.dirname(remotePath), ensuredDirs)
     }
-    let bytes = 0
     const baseRemote = remotePath.replace(/\/$/, '')
-    for (const rel of files) {
+    const concurrency = normalizeSftpConcurrency(engine.opts.sftpConcurrency)
+    const sizes = await mapWithConcurrency(files, DIRECTORY_UPLOAD_CONCURRENCY, async (rel) => {
       const src = rel === '' ? local : join(local, rel)
-
       const remoteRel = rel.split(/[\\/]/).join('/')
       const dst = rel === '' ? remotePath : baseRemote + '/' + remoteRel
       if (rel !== '') await ensureRemoteDir(sftp, posix.dirname(dst), ensuredDirs)
-      await fastPut(sftp, src, dst, engine.opts.sftpConcurrency, onProgress)
-      bytes += statSync(src).size
-    }
+      await fastPut(sftp, src, dst, concurrency, onProgress)
+      return statSync(src).size
+    })
+    let bytes = 0
+    for (const size of sizes) bytes += size
     return { bytes, files: files.length }
   }))
 }
@@ -92,7 +133,8 @@ export async function download(
     }
     const local = resolvePath(localPath)
     if (!existsSync(dirname(local))) mkdirSync(dirname(local), { recursive: true })
-    await fastGet(sftp, remotePath, local, engine.opts.sftpConcurrency, onProgress)
+    const fileSize = typeof stat.size === 'number' && Number.isFinite(stat.size) && stat.size >= 0 ? stat.size : undefined
+    await fastGet(sftp, remotePath, local, engine.opts.sftpConcurrency, onProgress, fileSize)
     const bytes = statSync(local).size
     if (maxBytes !== undefined && bytes > maxBytes) {
       const err = new Error(`downloaded file exceeds maximum download size (${bytes} > ${maxBytes} bytes)`) as NodeJS.ErrnoException
@@ -154,10 +196,11 @@ function normalizeRemoteDir(remote: string): string {
   return cleaned === '' ? '/' : cleaned
 }
 
-function recordEnsuredPrefixes(segments: string[], upToIndex: number, ensuredDirs?: Set<string>): void {
+function recordEnsuredPrefixes(segments: string[], upToIndex: number, ensuredDirs?: Map<string, Promise<void>>): void {
   if (ensuredDirs === undefined) return
   for (let index = 0; index <= upToIndex; index += 1) {
-    ensuredDirs.add('/' + segments.slice(0, index + 1).join('/'))
+    const dir = '/' + segments.slice(0, index + 1).join('/')
+    if (!ensuredDirs.has(dir)) ensuredDirs.set(dir, Promise.resolve())
   }
 }
 
@@ -176,10 +219,37 @@ function mkdirRemote(sftp: SFTPWrapper, path: string): Promise<void> {
   })
 }
 
-/** Create a remote directory chain with a stat fast path and an ensured-prefix cache. */
-export async function ensureRemoteDir(sftp: SFTPWrapper, remote: string, ensuredDirs?: Set<string>): Promise<void> {
+async function ensureOneDir(sftp: SFTPWrapper, current: string, skipInitialStat: boolean): Promise<void> {
+  if (!skipInitialStat && await statRemote(sftp, current)) return
+  try {
+    await mkdirRemote(sftp, current)
+  } catch (error) {
+    if (!(await statRemote(sftp, current))) throw error
+  }
+}
+
+function memoizedDir(ensuredDirs: Map<string, Promise<void>>, dir: string, create: () => Promise<void>): Promise<void> {
+  const existing = ensuredDirs.get(dir)
+  if (existing !== undefined) return existing
+  const pending = create().catch((error: unknown) => {
+    if (ensuredDirs.get(dir) === pending) ensuredDirs.delete(dir)
+    throw error
+  })
+  ensuredDirs.set(dir, pending)
+  return pending
+}
+
+/** Create a remote directory chain with a stat fast path and an in-flight promise cache. */
+export function ensureRemoteDir(sftp: SFTPWrapper, remote: string, ensuredDirs?: Map<string, Promise<void>>): Promise<void> {
   const normalized = normalizeRemoteDir(remote)
-  if (normalized === '/' || ensuredDirs?.has(normalized) === true) return
+  if (normalized === '/') return Promise.resolve()
+  if (ensuredDirs !== undefined) {
+    return memoizedDir(ensuredDirs, normalized, () => ensureCachedDir(sftp, normalized, ensuredDirs))
+  }
+  return ensureUncachedDir(sftp, normalized)
+}
+
+async function ensureCachedDir(sftp: SFTPWrapper, normalized: string, ensuredDirs: Map<string, Promise<void>>): Promise<void> {
   const segments = normalized.slice(1).split('/').filter(segment => segment !== '')
   if (segments.length === 0) return
 
@@ -188,27 +258,29 @@ export async function ensureRemoteDir(sftp: SFTPWrapper, remote: string, ensured
     recordEnsuredPrefixes(segments, segments.length - 1, ensuredDirs)
     return
   }
+  if (segments.length > 1) {
+    await ensureRemoteDir(sftp, '/' + segments.slice(0, -1).join('/'), ensuredDirs)
+    await ensureOneDir(sftp, normalized, true)
+    return
+  }
+  await ensureOneDir(sftp, normalized, false)
+}
 
+async function ensureUncachedDir(sftp: SFTPWrapper, normalized: string): Promise<void> {
+  const segments = normalized.slice(1).split('/').filter(segment => segment !== '')
+  if (segments.length === 0) return
+  if (segments.length > 1 && await statRemote(sftp, normalized)) return
   for (let index = 0; index < segments.length; index += 1) {
     const current = '/' + segments.slice(0, index + 1).join('/')
-    if (ensuredDirs?.has(current) === true) continue
-    const isLastAfterMissedFastPath = segments.length > 1 && index === segments.length - 1
-    if (!isLastAfterMissedFastPath && await statRemote(sftp, current)) {
-      ensuredDirs?.add(current)
-      continue
-    }
-    try {
-      await mkdirRemote(sftp, current)
-    } catch (error) {
-      if (!(await statRemote(sftp, current))) throw error
-    }
-    ensuredDirs?.add(current)
+    const skipInitialStat = segments.length > 1 && index === segments.length - 1
+    await ensureOneDir(sftp, current, skipInitialStat)
   }
 }
 
 
-export function fastTransfer(sftp: SFTPWrapper, kind: 'put' | 'get', src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<void> {
+export function fastTransfer(sftp: SFTPWrapper, kind: 'put' | 'get', src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void, fileSize?: number): Promise<void> {
   return new Promise((resolve, reject) => {
+    const safeConcurrency = normalizeSftpConcurrency(concurrency)
     // Name the transfer destination on upload and source on download; take final size from the local side.
     const file = kind === 'put' ? dst : src
     const finalSize = (): number => statSync(kind === 'put' ? src : dst).size
@@ -246,8 +318,8 @@ export function fastTransfer(sftp: SFTPWrapper, kind: 'put' | 'get', src: string
         resolve()
       }
     }
-    if (kind === 'put') sftp.fastPut(src, dst, { concurrency, step }, done)
-    else sftp.fastGet(src, dst, { concurrency, step }, done)
+    if (kind === 'put') sftp.fastPut(src, dst, { concurrency: safeConcurrency, step }, done)
+    else sftp.fastGet(src, dst, fileSize !== undefined ? { concurrency: safeConcurrency, step, fileSize } : { concurrency: safeConcurrency, step }, done)
   })
 }
 
@@ -255,6 +327,6 @@ function fastPut(sftp: SFTPWrapper, src: string, dst: string, concurrency: numbe
   return fastTransfer(sftp, 'put', src, dst, concurrency, onProgress)
 }
 
-function fastGet(sftp: SFTPWrapper, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<void> {
-  return fastTransfer(sftp, 'get', src, dst, concurrency, onProgress)
+function fastGet(sftp: SFTPWrapper, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void, fileSize?: number): Promise<void> {
+  return fastTransfer(sftp, 'get', src, dst, concurrency, onProgress, fileSize)
 }

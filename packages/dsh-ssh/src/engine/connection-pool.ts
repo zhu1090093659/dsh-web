@@ -40,7 +40,7 @@ export const DEFAULTS: Required<EngineOptions> = {
   maxOutputBytes: 2 * 1024 * 1024,
   defaultExecTimeoutMs: 60_000,
   defaultMaxWorkers: 8,
-  sftpConcurrency: 8,
+  sftpConcurrency: 64,
 }
 
 

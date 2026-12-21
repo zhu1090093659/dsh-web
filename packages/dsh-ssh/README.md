@@ -120,7 +120,7 @@ Aggregate DSH workspaces and sessions from multiple SSH devices directly into th
 
 - Editing or deleting a managed key changes only its managed record. Existing host key material, imported bodies and private-key files are never rewritten or deleted; confirmations name every referencing host, and a host whose path no longer matches remains a custom-path entry.
 - The remote target path of an upload must be an absolute path (relative paths are rejected).
-- Download does not support a whole directory yet (download files individually); upload supports recursive directories (walks the local directory and transfers file by file).
+- Download does not support a whole directory yet (download files individually); upload supports recursive directories (walks the local directory and transfers files with up to 4 concurrent file transfers and deduplicated directory creation; per-transfer SFTP chunk concurrency defaults to 64 and is clamped to 1..256, bounded to about 2 MiB of in-flight chunk buffer per transfer).
 - exec auto-reconnect on disconnect (up to 3 times) may re-execute non-idempotent commands — watch out for side effects on long commands.
 - A ProxyJump hop is either a host alias configured in this plugin or an OpenSSH `[user@]host[:port]` address (port digits only, decimal `1..65535`); an address hop has no stored credentials, so it reuses the target host's authentication (configure a host entry when the hop needs its own).
 - `proxyCommand` and `proxyJump` cannot be combined on one host (OpenSSH resolves them by "whichever appears first in the config"; a stored entry has no order, so the plugin rejects the pair), and only the first hop of a chain may declare a ProxyCommand.

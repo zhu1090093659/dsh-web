@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { RemoteSessionMirror } from '../src/remote-projects/mirror.ts'
 import type { RemoteProjectsManager } from '../src/remote-projects/manager.ts'
 
@@ -140,11 +140,18 @@ class FakeSession {
   }
   get seq(): number { return this.log.length }
   append(type: string, data: unknown, opts?: { surfaceOp?: unknown; sourceEventSeqs?: unknown }): FakeEvent {
-    const event: FakeEvent = { type, seq: this.log.length, time: 1_700_000_100_000 + this.log.length, data }
-    if (opts?.surfaceOp !== undefined) event.surfaceOp = opts.surfaceOp
-    if (opts?.sourceEventSeqs !== undefined) event.sourceEventSeqs = opts.sourceEventSeqs
-    this.log.push(event)
-    return event
+    const inputs = typeof type === 'string'
+      ? [[type, data, opts] as const]
+      : (type as unknown as ReadonlyArray<readonly [string, unknown, { surfaceOp?: unknown; sourceEventSeqs?: unknown }?]>)
+    const appended: FakeEvent[] = []
+    for (const [itemType, itemData, itemOpts] of inputs) {
+      const event: FakeEvent = { type: itemType, seq: this.log.length, time: 1_700_000_100_000 + this.log.length, data: itemData }
+      if (itemOpts?.surfaceOp !== undefined) event.surfaceOp = itemOpts.surfaceOp
+      if (itemOpts?.sourceEventSeqs !== undefined) event.sourceEventSeqs = itemOpts.sourceEventSeqs
+      this.log.push(event)
+      appended.push(event)
+    }
+    return (typeof type === 'string' ? appended[0] : appended) as FakeEvent
   }
 }
 
@@ -207,6 +214,10 @@ function tempDir(): string {
   return dir
 }
 
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
 describe('remote session native mirror', () => {
   it('operator opening a remote session gets a live local session with mirrored subagent children', async () => {
     // Given a remote host with a parent session catalog and a child session
@@ -227,15 +238,18 @@ describe('remote session native mirror', () => {
     try {
       // When the operator opens the remote parent session
       const result = await mirror.openMirror('mac', 'session-parent')
+      const childLocalId = mirror.localIdForRemote('mac', 'child-1')!
       // Then both parent and child exist as live local sessions
-      expect(result.sessionId).toBe('session-parent')
+      expect(result.sessionId).toMatch(/^session-parent-[0-9a-f]{8}$/)
+      expect(mirror.localIdForRemote('mac', 'session-parent')).toBe(result.sessionId)
       expect(result.title).toBe('Remote build')
-      expect(result.mirrorSessionIds).toEqual(expect.arrayContaining(['session-parent', 'child-1']))
-      expect(host.live.has('session-parent')).toBe(true)
-      expect(host.live.has('child-1')).toBe(true)
-      expect(host.persisted.get('child-1')?.header).toMatchObject({ origin: 'subagent', parentSession: 'session-parent', delegationDepth: 1 })
-      expect(host.live.get('session-parent')?.announced).toBe(true)
-      expect(host.live.get('session-parent')?.log.map(event => event.type)).toEqual(['turn/start', 'user/message', 'subagent/catalog', 'session/title', 'session/end-seed'])
+      expect(result.mirrorSessionIds).toEqual(expect.arrayContaining([result.sessionId, childLocalId]))
+      expect(host.live.has(result.sessionId)).toBe(true)
+      expect(childLocalId).toMatch(/^child-1-[0-9a-f]{8}$/)
+      expect(host.live.has(childLocalId)).toBe(true)
+      expect(host.persisted.get(childLocalId)?.header).toMatchObject({ origin: 'subagent', parentSession: result.sessionId, delegationDepth: 1 })
+      expect(host.live.get(result.sessionId)?.announced).toBe(true)
+      expect(host.live.get(result.sessionId)?.log.map(event => event.type)).toEqual(['turn/start', 'user/message', 'subagent/catalog', 'session/title'])
     } finally {
       mirror.dispose()
     }
@@ -253,7 +267,7 @@ describe('remote session native mirror', () => {
     manager.setLog('mac', 'session-live', log)
     const mirror = makeMirror(manager, host, registryPath)
     try {
-      await mirror.openMirror('mac', 'session-live')
+      const opened = await mirror.openMirror('mac', 'session-live')
       log.events.push(
         rawEvent('plugin:other/ignored', 2, { skipped: true }, { ignorable: true }),
         rawEvent('tool/result', 3, { turn: 1, step: 1, message: { role: 'tool', content: [] } }, { surfaceOp: 'append', sourceEventSeqs: [1] }),
@@ -261,11 +275,11 @@ describe('remote session native mirror', () => {
       manager.bump('mac', 'session-live')
       // When the mirror polls the changed remote log
       await mirror.syncNow()
-      const live = host.live.get('session-live')!
-      // Then only the tool result is appended with its source seq remapped
-      const appended = live.log.slice(3)
+      const live = host.live.get(opened.sessionId)!
+      // Then only the tool result is appended without an injected seed marker and with its source seq remapped
+      const appended = live.log.slice(2)
       expect(appended.map(event => event.type)).toEqual(['tool/result'])
-      expect(appended[0]?.seq).toBe(3)
+      expect(appended[0]?.seq).toBe(2)
       expect(appended[0]?.sourceEventSeqs).toEqual([1])
     } finally {
       mirror.dispose()
@@ -285,10 +299,10 @@ describe('remote session native mirror', () => {
     ]))
     const mirror = makeMirror(manager, host, registryPath)
     try {
-      await mirror.openMirror('mac', 'session-chat')
+      const opened = await mirror.openMirror('mac', 'session-chat')
       manager.promptEvent = { alias: 'mac', sessionId: 'session-chat', prompt: 'next step', requestId: 'req-local-1' }
       // When the operator sends a native mirror prompt
-      const result = await mirror.promptMirror('session-chat', {
+      const result = await mirror.promptMirror(opened.sessionId, {
         requestId: 'req-local-1',
         mode: 'queue',
         content: [{ type: 'text', text: 'next step' }],
@@ -308,10 +322,10 @@ describe('remote session native mirror', () => {
       })
       // Then the remote turn receives the requestId and the fallback user message gets the matching rpcId
       await mirror.syncNow()
-      const live = host.live.get('session-chat')!
+      const live = host.live.get(opened.sessionId)!
       const promptEvent = live.log.find(event => event.type === 'user/message' && event.seq > 3)
       expect(promptEvent?.data).toMatchObject({ source: { kind: 'user', rpcId: 'req-local-1' }, content: [{ type: 'text', text: 'next step' }] })
-      const cancelled = await mirror.cancelMirror('session-chat')
+      const cancelled = await mirror.cancelMirror(opened.sessionId)
       expect(cancelled).toEqual({ accepted: true })
       expect(manager.cancelledRuns).toEqual(['run-1'])
     } finally {
@@ -329,12 +343,12 @@ describe('remote session native mirror', () => {
     ]))
     const mirror = makeMirror(manager, host, registryPath)
     try {
-      await mirror.openMirror('mac', 'session-reject')
+      const opened = await mirror.openMirror('mac', 'session-reject')
       // When the operator sends an image prompt or the Host fails
       // Then the mirror rejects with a clear message
-      await expect(mirror.promptMirror('session-reject', { requestId: 'req-1', content: [{ type: 'image', attachmentId: 'sha256:x' }] })).rejects.toThrow(/text content/)
+      await expect(mirror.promptMirror(opened.sessionId, { requestId: 'req-1', content: [{ type: 'image', attachmentId: 'sha256:x' }] })).rejects.toThrow(/text content/)
       manager.failPrompt = 'remote DSH host is not running'
-      await expect(mirror.promptMirror('session-reject', { requestId: 'req-2', content: [{ type: 'text', text: 'hi' }] })).rejects.toThrow('remote DSH host is not running')
+      await expect(mirror.promptMirror(opened.sessionId, { requestId: 'req-2', content: [{ type: 'text', text: 'hi' }] })).rejects.toThrow('remote DSH host is not running')
     } finally {
       mirror.dispose()
     }
@@ -351,23 +365,23 @@ describe('remote session native mirror', () => {
     ])
     manager.setLog('mac', 'session-restart', log)
     const first = makeMirror(manager, host, registryPath)
-    await first.openMirror('mac', 'session-restart')
+    const openedFirst = await first.openMirror('mac', 'session-restart')
     first.dispose()
     const second = makeMirror(manager, host, registryPath)
     try {
       // When the operator reopens the session and the remote log grows
-      await second.openMirror('mac', 'session-restart')
+      const reopened = await second.openMirror('mac', 'session-restart')
       log.events.push(rawEvent('tool/result', 2, { turn: 1, step: 1, message: { role: 'tool', content: [] } }, { surfaceOp: 'append', sourceEventSeqs: [1] }))
       manager.bump('mac', 'session-restart')
-      // Then the reattached session continues from its previous cut
+      // Then the reattached session continues from its previous cut under the persisted local id
       await second.syncNow()
-      const live = host.live.get('session-restart')!
+      const live = host.live.get(reopened.sessionId)!
+      expect(reopened.sessionId).toBe(openedFirst.sessionId)
       const appended = live.log.at(-1)
       expect(appended?.type).toBe('tool/result')
       expect(appended?.sourceEventSeqs).toEqual([1])
     } finally {
       second.dispose()
-      for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
     }
   })
 
@@ -389,7 +403,7 @@ describe('remote session native mirror', () => {
       })
       expect(created.sessionId).toMatch(/^session-/)
       const live = host.live.get(created.sessionId)!
-      expect(live.log.map(event => event.type)).toEqual(['session/end-seed'])
+      expect(live.log.map(event => event.type)).toEqual([])
       manager.setLog('mac', created.sessionId, makeLog({ id: created.sessionId, createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0, agentPreset: 'liangshen' }, []))
       manager.promptEvent = { alias: 'mac', sessionId: created.sessionId, prompt: 'hello', requestId: 'req-first' }
       await mirror.promptMirror(created.sessionId, { requestId: 'req-first', mode: 'queue', content: [{ type: 'text', text: 'hello' }] })
@@ -408,7 +422,7 @@ describe('remote session native mirror', () => {
       // Then the first prompt is sent with freshSession and the durable message carries the local rpcId
       await mirror.syncNow()
       const promptEvent = live.log.find(event => event.type === 'user/message')
-      expect(promptEvent?.seq).toBe(1)
+      expect(promptEvent?.seq).toBe(0)
       expect(promptEvent?.data).toMatchObject({ source: { kind: 'user', rpcId: 'req-first' } })
       manager.promptEvent = { alias: 'mac', sessionId: created.sessionId, prompt: 'again', requestId: 'req-second' }
       await mirror.promptMirror(created.sessionId, { requestId: 'req-second', mode: 'queue', content: [{ type: 'text', text: 'again' }] })
@@ -432,8 +446,10 @@ describe('remote session native mirror', () => {
     const mirror = makeMirror(manager, host, registryPath)
     try {
       await mirror.openMirror('mac', 'session-parent-2')
+      const childLocalId = mirror.localIdForRemote('mac', 'child-2')!
       // When the operator prompts and then stops the mirrored child
-      await mirror.promptMirror('child-2', { requestId: 'req-child', mode: 'steer', content: [{ type: 'text', text: 'keep going' }] })
+      expect(childLocalId).toMatch(/^child-2-[0-9a-f]{8}$/)
+      await mirror.promptMirror(childLocalId, { requestId: 'req-child', mode: 'steer', content: [{ type: 'text', text: 'keep going' }] })
       expect(manager.subagentPromptCalls.at(-1)).toMatchObject({
         alias: 'mac',
         requestId: 'req-child',
@@ -442,7 +458,7 @@ describe('remote session native mirror', () => {
         prompt: 'keep going',
       })
       // Then both operations target the remote host subagent service
-      await mirror.cancelMirror('child-2')
+      await mirror.cancelMirror(childLocalId)
       expect(manager.subagentInterruptCalls).toEqual(['child-2'])
     } finally {
       mirror.dispose()

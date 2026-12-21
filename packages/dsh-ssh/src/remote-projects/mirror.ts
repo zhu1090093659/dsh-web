@@ -4,7 +4,7 @@
  * without bespoke conversation UI.
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { dshHome } from '../dsh-home.ts'
@@ -34,7 +34,7 @@ interface MirrorEvent {
   time: number
   data: unknown
   surfaceOp?: unknown
-  sourceEventSeqs?: unknown
+  sourceEventSeqs?: number[]
   ignorable?: true
 }
 
@@ -47,6 +47,8 @@ interface MirrorSessionFace {
   readonly id: string
   readonly seq: number
   readonly header: Record<string, unknown>
+  readonly log: ReadonlyArray<{ readonly type: string; readonly seq: number }>
+  append(inputs: ReadonlyArray<readonly [string, unknown] | readonly [string, unknown, unknown]>): Array<{ seq: number }>
   append(type: string, data: unknown, opts?: unknown): unknown
 }
 
@@ -108,6 +110,7 @@ interface MirrorEntry extends MirrorRegistryRecord {
   running: boolean
   syncing: boolean
   error?: string
+  localSeqByRemote: Map<number, number>
 }
 
 export interface MirrorOpenResult {
@@ -149,7 +152,7 @@ function logicalHeader(raw: unknown): MirrorHeader {
   if (!isRecord(raw)) throw new Error('remote session header is not an object')
   const id = typeof raw.id === 'string' ? raw.id.trim() : ''
   if (id === '') throw new Error('remote session header has no id')
-  const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now()
+  const createdAt = typeof raw.createdAt === 'number' && Number.isSafeInteger(raw.createdAt) && raw.createdAt >= 0 ? raw.createdAt : Date.now()
   const version = typeof raw.version === 'number' && Number.isFinite(raw.version) ? raw.version : 4
   const delegationDepth = typeof raw.delegationDepth === 'number' && Number.isInteger(raw.delegationDepth) && raw.delegationDepth >= 0
     ? raw.delegationDepth
@@ -171,6 +174,42 @@ function logicalHeader(raw: unknown): MirrorHeader {
   }
 }
 
+function assertSourceSeq(value: unknown): asserts value is number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) {
+    throw new TypeError('sourceEventSeqs must contain non-negative safe integers')
+  }
+}
+
+/** Local mirror of official decodeSeqRanges so src stays free of session package value imports. */
+export function decodeMirrorSeqRanges(value: unknown, maxEntries = Number.MAX_SAFE_INTEGER): number[] {
+  if (!Array.isArray(value)) throw new TypeError('sourceEventSeqs must be an array')
+  const decoded: number[] = []
+  let hasRange = false
+  for (const entry of value) {
+    if (typeof entry === 'number') {
+      assertSourceSeq(entry)
+      if (decoded.length >= maxEntries) throw new TypeError('sourceEventSeqs exceeds its event sequence')
+      decoded.push(entry)
+      continue
+    }
+    if (!Array.isArray(entry) || entry.length !== 2) throw new TypeError('sourceEventSeqs range entries must be [start, end] pairs')
+    const start: unknown = entry[0]
+    const end: unknown = entry[1]
+    assertSourceSeq(start)
+    assertSourceSeq(end)
+    if (end < start) throw new TypeError('sourceEventSeqs ranges require start <= end')
+    if (end - start + 1 > maxEntries - decoded.length) throw new TypeError('sourceEventSeqs range exceeds its event sequence')
+    for (let seq = start; seq <= end; seq += 1) decoded.push(seq)
+    hasRange = true
+  }
+  if (hasRange) {
+    for (let index = 1; index < decoded.length; index += 1) {
+      if (!(decoded[index]! > decoded[index - 1]!)) throw new TypeError('sourceEventSeqs ranges must be strictly increasing')
+    }
+  }
+  return decoded
+}
+
 function parseMirrorEvents(eventLines: readonly string[]): MirrorEvent[] {
   const events: MirrorEvent[] = []
   for (const line of eventLines) {
@@ -180,18 +219,26 @@ function parseMirrorEvents(eventLines: readonly string[]): MirrorEvent[] {
     const type = typeof parsed.type === 'string' ? parsed.type : ''
     const seq = typeof parsed.seq === 'number' && Number.isSafeInteger(parsed.seq) && parsed.seq >= 0 ? parsed.seq : -1
     if (type === '' || seq < 0) continue
+    let sourceEventSeqs: number[] | undefined
+    if (parsed.sourceEventSeqs !== undefined) {
+      try {
+        sourceEventSeqs = decodeMirrorSeqRanges(parsed.sourceEventSeqs, seq)
+      } catch (error) {
+        throw new Error(`invalid sourceEventSeqs on remote event at seq ${seq}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+      }
+    }
     events.push({
       type,
       seq,
       time: typeof parsed.time === 'number' && Number.isFinite(parsed.time) ? parsed.time : Date.now(),
       data: parsed.data,
       ...(parsed.surfaceOp !== undefined ? { surfaceOp: parsed.surfaceOp } : {}),
-      ...(parsed.sourceEventSeqs !== undefined ? { sourceEventSeqs: parsed.sourceEventSeqs } : {}),
+      ...(sourceEventSeqs !== undefined ? { sourceEventSeqs } : {}),
       ...(parsed.ignorable === true ? { ignorable: true } : {}),
     })
   }
   events.sort((left, right) => left.seq - right.seq)
-  return events
+  return events.filter((event, index) => index === 0 || event.seq !== events[index - 1]!.seq)
 }
 
 function catalogChildIds(events: readonly MirrorEvent[]): string[] {
@@ -256,21 +303,14 @@ function extractTurnOptions(events: readonly MirrorEvent[], header: MirrorHeader
 }
 
 function skippedBefore(skipped: readonly number[], seq: number): number {
-  let count = 0
-  for (const skippedSeq of skipped) {
-    if (skippedSeq >= seq) break
-    count += 1
+  let low = 0
+  let high = skipped.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (skipped[mid]! < seq) low = mid + 1
+    else high = mid
   }
-  return count
-}
-
-function segmentOffsetAt(segments: readonly MirrorSegment[], seq: number): number {
-  let offset = 0
-  for (const segment of segments) {
-    if (segment.start > seq) break
-    offset = segment.offset
-  }
-  return offset
+  return low
 }
 
 function runningAfter(events: readonly MirrorEvent[], initial: boolean): boolean {
@@ -280,14 +320,6 @@ function runningAfter(events: readonly MirrorEvent[], initial: boolean): boolean
     else if (event.type === 'turn/end') running = false
   }
   return running
-}
-
-function inheritedSeedCut(events: readonly MirrorEvent[]): number | undefined {
-  for (const event of events) {
-    if (event.type !== 'session/end-seed' || !isRecord(event.data)) continue
-    if (event.data.inherited === true) return event.seq
-  }
-  return undefined
 }
 
 function normalizeSegments(raw: unknown): MirrorSegment[] {
@@ -303,6 +335,121 @@ function normalizeSegments(raw: unknown): MirrorSegment[] {
   segments.sort((left, right) => left.start - right.start)
   if (segments.length === 0 || segments[0]!.start !== 0) segments.unshift({ start: 0, offset: 0 })
   return segments
+}
+
+function reconstructLocalSeqMap(
+  localLog: ReadonlyArray<{ readonly type: string; readonly seq: number }>,
+  skipped: ReadonlySet<number>,
+  remoteEventCount: number,
+  remoteEvents: readonly MirrorEvent[],
+): Map<number, number> {
+  const remoteBySeq = new Map(remoteEvents.map(event => [event.seq, event]))
+  const expected: number[] = []
+  for (let seq = 0; seq < remoteEventCount; seq += 1) if (!skipped.has(seq)) expected.push(seq)
+  const map = new Map<number, number>()
+  let localIdx = 0
+  let remoteIdx = 0
+  while (localIdx < localLog.length && remoteIdx < expected.length) {
+    const localEvent = localLog[localIdx]!
+    const remoteSeq = expected[remoteIdx]!
+    const remoteEvent = remoteBySeq.get(remoteSeq)
+    if (localEvent.type === 'session/end-seed' && remoteEvent?.type !== 'session/end-seed') {
+      localIdx += 1
+      continue
+    }
+    if (remoteEvent === undefined || localEvent.type === remoteEvent.type) {
+      map.set(remoteSeq, localEvent.seq)
+      localIdx += 1
+      remoteIdx += 1
+      continue
+    }
+    localIdx += 1
+  }
+  return map
+}
+
+function extendSegments(
+  base: readonly MirrorSegment[],
+  localSeqByRemote: ReadonlyMap<number, number>,
+  skippedSeqs: readonly number[],
+  startRemote: number,
+): MirrorSegment[] {
+  const result = base.filter(segment => segment.start < startRemote).map(segment => ({ ...segment }))
+  const remoteSeqs = [...localSeqByRemote.keys()].filter(seq => seq >= startRemote).sort((a, b) => a - b)
+  let lastOffset: number | undefined = result.length > 0 ? result[result.length - 1]!.offset : undefined
+  for (const remoteSeq of remoteSeqs) {
+    const localSeq = localSeqByRemote.get(remoteSeq)!
+    const offset = localSeq - remoteSeq + skippedBefore(skippedSeqs, remoteSeq)
+    if (result.length === 0) result.push({ start: 0, offset })
+    else if (offset !== lastOffset) result.push({ start: remoteSeq, offset })
+    lastOffset = offset
+  }
+  if (result.length === 0 || result[0]!.start !== 0) result.unshift({ start: 0, offset: lastOffset ?? 0 })
+  return result
+}
+
+function isEventSeqValue(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
+}
+
+function mapSurfaceOptions(localSeqByRemote: ReadonlyMap<number, number>, event: MirrorEvent): Record<string, unknown> | undefined {
+  if (!SURFACE_EVENT_TYPES.has(event.type)) {
+    if (event.surfaceOp !== undefined || event.sourceEventSeqs !== undefined) {
+      throw new Error(`remote ${event.type} at seq ${event.seq} is not surface-eligible`)
+    }
+    return undefined
+  }
+  const surfaceOp = event.surfaceOp
+  let mappedOp: unknown
+  if (surfaceOp === 'append') {
+    mappedOp = 'append'
+  } else if (isRecord(surfaceOp) && surfaceOp.op === 'replace') {
+    const startSeq = surfaceOp.startSeq
+    const endSeq = surfaceOp.endSeq
+    if (!isEventSeqValue(startSeq) || !isEventSeqValue(endSeq) || startSeq >= event.seq || endSeq >= event.seq) {
+      throw new Error(`remote replace surfaceOp is malformed at seq ${event.seq}`)
+    }
+    const localStart = localSeqByRemote.get(startSeq)
+    const localEnd = localSeqByRemote.get(endSeq)
+    if (localStart === undefined || localEnd === undefined) {
+      throw new Error(`remote replace surfaceOp references unmirrored seq ${startSeq}..${endSeq}`)
+    }
+    mappedOp = { op: 'replace', startSeq: localStart, endSeq: localEnd }
+  } else {
+    throw new Error(`remote ${event.type} at seq ${event.seq} has invalid surfaceOp`)
+  }
+  let mappedSources: number[] | undefined
+  if (event.sourceEventSeqs !== undefined) {
+    if (event.type === 'assistant/message') throw new Error(`assistant/message cannot carry sourceEventSeqs (seq ${event.seq})`)
+    if (event.sourceEventSeqs.length === 0) throw new Error(`sourceEventSeqs must not be empty (seq ${event.seq})`)
+    const seenRemote = new Set<number>()
+    const seenLocal = new Set<number>()
+    const mapped: number[] = []
+    for (const source of event.sourceEventSeqs) {
+      if (!isEventSeqValue(source) || source >= event.seq) throw new Error(`sourceEventSeqs must reference earlier events at seq ${event.seq}`)
+      if (seenRemote.has(source)) throw new Error(`sourceEventSeqs must not contain duplicates at seq ${event.seq}`)
+      seenRemote.add(source)
+      const localSource = localSeqByRemote.get(source)
+      if (localSource === undefined || seenLocal.has(localSource)) continue
+      seenLocal.add(localSource)
+      mapped.push(localSource)
+    }
+    if (mapped.length > 0) mappedSources = mapped
+  }
+  return { surfaceOp: mappedOp, ...(mappedSources !== undefined ? { sourceEventSeqs: mappedSources } : {}) }
+}
+
+function mapPromptData(data: unknown, pending: { requestId: string; text: string } | undefined): { data: unknown; nextPending: { requestId: string; text: string } | undefined } {
+  if (isRecord(data) && pending !== undefined) {
+    const source = isRecord(data.source) ? data.source : undefined
+    if (source !== undefined && source.kind === 'user') {
+      if (source.rpcId === pending.requestId) return { data, nextPending: undefined }
+      if (pending.text.trim() === messageTextOf(data.content).trim() || typeof source.rpcId !== 'string') {
+        return { data: { ...data, source: { ...source, rpcId: pending.requestId } }, nextPending: undefined }
+      }
+    }
+  }
+  return { data, nextPending: pending }
 }
 
 function promptTextOf(request: MirrorPromptRequest): string {
@@ -330,6 +477,7 @@ export class RemoteSessionMirror {
   private readonly registry = new Map<string, MirrorRegistryRecord>()
   private readonly entries = new Map<string, MirrorEntry>()
   private readonly byRemote = new Map<string, string>()
+  private readonly opening = new Map<string, Promise<MirrorOpenResult>>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private disposed = false
   private syncingAll = false
@@ -357,6 +505,10 @@ export class RemoteSessionMirror {
 
   localIdForRemote(alias: string, remoteId: string): string | undefined {
     return this.byRemote.get(`${alias}\0${remoteId}`) ?? this.findRegistryByRemote(alias, remoteId)?.localId
+  }
+
+  errorFor(localId: string): string | undefined {
+    return this.entries.get(localId)?.error
   }
 
   async syncLocalMirror(localId: string): Promise<number | undefined> {
@@ -426,6 +578,18 @@ export class RemoteSessionMirror {
     if (cleanAlias === '') throw new Error('alias is required')
     const cleanSessionId = validateSessionId(sessionId)
     const key = `${cleanAlias}\0${cleanSessionId}`
+    const inflight = this.opening.get(key)
+    if (inflight !== undefined) return inflight
+    const opening = this.openMirrorInner(cleanAlias, cleanSessionId, key)
+    this.opening.set(key, opening)
+    try {
+      return await opening
+    } finally {
+      if (this.opening.get(key) === opening) this.opening.delete(key)
+    }
+  }
+
+  private async openMirrorInner(cleanAlias: string, cleanSessionId: string, key: string): Promise<MirrorOpenResult> {
     let localId = this.byRemote.get(key) ?? this.findRegistryByRemote(cleanAlias, cleanSessionId)?.localId
     let entry = localId !== undefined ? this.entries.get(localId) : undefined
     if (entry !== undefined) {
@@ -437,6 +601,7 @@ export class RemoteSessionMirror {
     if (localId === undefined) localId = this.pickLocalId(cleanAlias, parsed.header.id)
     entry = await this.createEntry({ alias: cleanAlias, remoteId: parsed.header.id, localId, header: parsed.header, events: parsed.events, raw })
     this.byRemote.set(`${cleanAlias}\0${parsed.header.id}`, localId)
+    this.byRemote.set(key, entry.localId)
     this.upsertRegistry(entry)
     await this.mirrorChildren(entry, parsed.events, 1)
     this.writeRegistry()
@@ -586,12 +751,15 @@ export class RemoteSessionMirror {
   private pickLocalId(alias: string, remoteId: string): string {
     const existing = this.findRegistryByRemote(alias, remoteId)
     if (existing !== undefined) return existing.localId
-    if (this.registry.has(remoteId)) {
-      const record = this.registry.get(remoteId)!
-      if (record.alias === alias && record.remoteId === remoteId) return remoteId
-      throw new Error(`local session id collision for mirrored session ${remoteId}`)
+    for (let attempt = 0; ; attempt += 1) {
+      const material = attempt === 0 ? alias : `${alias}\0${attempt}`
+      const hash = createHash('sha256').update(material).digest('hex').slice(0, 8)
+      const candidate = `${remoteId}-${hash}`
+      if (this.registry.has(candidate) || this.entries.has(candidate)) continue
+      const sessions = this.ctx?.get?.('sessions') as { get?(id: string): unknown } | undefined
+      if (typeof sessions?.get === 'function' && sessions.get(candidate) !== undefined) continue
+      return candidate
     }
-    return remoteId
   }
 
   private findRegistryByRemote(alias: string, remoteId: string): MirrorRegistryRecord | undefined {
@@ -672,78 +840,73 @@ export class RemoteSessionMirror {
     const existingRecord = this.registry.get(params.localId)
     let data: MirrorDataFace | undefined
     let session: MirrorSessionFace | undefined
-    let record = existingRecord
-    if (existingRecord !== undefined) {
-      try {
+    let detach: (() => void) | undefined
+    try {
+      if (existingRecord !== undefined) {
         data = await sessionData.open(params.localId, { mode: 'write' })
         session = sessions.prepare(data, { mode: 'restore' })
         if (session.id !== params.localId) throw new Error('persisted mirror session id mismatch')
         await data.flush()
-      } catch (error) {
-        await data?.close().catch(() => {})
-        throw error
+      } else {
+        const localHeader: MirrorHeader = {
+          ...params.header,
+          id: params.localId,
+          isSeeded: false,
+          ...(params.parentLocalId !== undefined ? { parentSession: params.parentLocalId } : {}),
+        }
+        data = await sessionData.create(localHeader, { seed: [] })
+        session = sessions.prepare(data, { mode: 'create' })
+        if (session.id !== params.localId) throw new Error('created mirror session id mismatch')
       }
-      record = existingRecord
-    } else {
-      try {
-        const inheritedCut = params.header.isSeeded ? inheritedSeedCut(params.events) : undefined
-        data = await sessionData.create(params.header, {
-          seed: params.events,
-          ...(inheritedCut !== undefined ? { inheritedEventCount: inheritedCut } : {}),
-        })
-        session = sessions.prepare(data, { mode: 'restore' })
-        await data.flush()
-      } catch (error) {
-        await data?.close().catch(() => {})
-        throw error
-      }
-      record = {
-        localId: params.localId,
-        alias: params.alias,
-        remoteId: params.remoteId,
-        cwd: params.header.cwd ?? '',
-        ...(params.parentLocalId !== undefined ? { parentLocalId: params.parentLocalId } : {}),
-        remoteEventCount: params.events.length,
-        ...(params.raw.fileVersion !== undefined ? { fileVersion: params.raw.fileVersion } : {}),
-        skippedSeqs: [],
-        depth: params.depth ?? 0,
-      }
+      detach = sessions.enter(session)
+      try { sessions.announce(session) } catch (error) { detach(); detach = undefined; throw error }
+    } catch (error) {
+      if (detach !== undefined) { try { detach() } catch { /* best effort */ } }
+      await data?.close().catch(() => {})
+      throw error
     }
-    const detach = sessions.enter(session)
-    try { sessions.announce(session) } catch (error) { detach(); await data.close().catch(() => {}); throw error }
-    const skippedSeqs = [...(record.skippedSeqs ?? [])]
-    const tailOffset = session.seq - record.remoteEventCount + skippedSeqs.length
-    const baseSegments = normalizeSegments(record.segments)
-    let segments: MirrorSegment[]
-    if (record.remoteEventCount === 0) {
-      segments = tailOffset === 0 ? [{ start: 0, offset: 0 }] : [{ start: 0, offset: tailOffset }]
-    } else if (segmentOffsetAt(baseSegments, record.remoteEventCount) === tailOffset
-      && baseSegments.some(segment => segment.start === record.remoteEventCount)) {
-      segments = baseSegments
-    } else if (segmentOffsetAt(baseSegments, record.remoteEventCount) === tailOffset) {
-      segments = baseSegments
-    } else {
-      segments = [...baseSegments.filter(segment => segment.start < record.remoteEventCount), { start: record.remoteEventCount, offset: tailOffset }]
+    const record: MirrorRegistryRecord = existingRecord ?? {
+      localId: params.localId,
+      alias: params.alias,
+      remoteId: params.remoteId,
+      cwd: params.header.cwd ?? '',
+      ...(params.parentLocalId !== undefined ? { parentLocalId: params.parentLocalId } : {}),
+      remoteEventCount: 0,
+      skippedSeqs: [],
+      depth: params.depth ?? 0,
     }
+    const skippedSeqs = [...new Set(record.skippedSeqs.filter(seq => seq >= 0 && seq < record.remoteEventCount))].sort((a, b) => a - b)
+    const skippedSet = new Set(skippedSeqs)
     const entry: MirrorEntry = {
       ...record,
       cwd: record.cwd !== '' ? record.cwd : (params.header.cwd ?? ''),
-      header: params.header,
-      data,
-      session,
-      detach,
-      segments,
-      turnOptions: extractTurnOptions(params.events, params.header),
-      running: runningAfter(params.events, false),
+      header: session.header as unknown as MirrorHeader,
+      data: data!,
+      session: session!,
+      detach: detach!,
+      remoteEventCount: record.remoteEventCount,
+      skippedSeqs,
+      localSeqByRemote: existingRecord !== undefined
+        ? reconstructLocalSeqMap(session.log, skippedSet, record.remoteEventCount, params.events)
+        : new Map<number, number>(),
+      segments: normalizeSegments(record.segments),
+      turnOptions: extractTurnOptions(params.events.filter(event => event.seq < record.remoteEventCount), params.header),
+      running: runningAfter(params.events.filter(event => event.seq < record.remoteEventCount), false),
       syncing: false,
+    }
+    try {
+      this.applyEvents(entry, params.events)
+      if (params.raw.fileVersion !== undefined) entry.fileVersion = params.raw.fileVersion
+    } catch (error) {
+      if (existingRecord !== undefined) this.registry.set(existingRecord.localId, existingRecord)
+      else this.registry.delete(entry.localId)
+      try { entry.detach() } catch { /* best effort */ }
+      await entry.data.close().catch(() => {})
+      throw error
     }
     this.entries.set(entry.localId, entry)
     this.byRemote.set(`${params.alias}\0${params.remoteId}`, entry.localId)
-    if (existingRecord !== undefined && params.events.length > record.remoteEventCount) {
-      this.applyEvents(entry, params.events.filter(event => event.seq >= record.remoteEventCount))
-    }
     this.upsertRegistry(entry)
-    if (entry.running) this.emitStatus(entry, true)
     return entry
   }
 
@@ -759,103 +922,86 @@ export class RemoteSessionMirror {
     return value as T
   }
 
-  private mapRemoteSeq(entry: MirrorEntry, remoteSeq: number): number {
-    if (entry.skippedSeqs.includes(remoteSeq)) throw new Error(`remote event seq ${remoteSeq} was skipped and has no local event`)
-    return remoteSeq + segmentOffsetAt(entry.segments, remoteSeq) - skippedBefore(entry.skippedSeqs, remoteSeq)
-  }
-
-  private appendRemoteEvent(entry: MirrorEntry, event: MirrorEvent): void {
-    let data = event.data
-    if (event.type === 'user/message' && isRecord(data)) {
-      const source = isRecord(data.source) ? data.source : undefined
-      if (source !== undefined && source.kind === 'user' && entry.pendingPrompt !== undefined) {
-        const pending = entry.pendingPrompt
-        const messageText = messageTextOf(data.content).trim()
-        const matchesText = pending.text.trim() === messageText
-        const matchesRpc = source.rpcId === pending.requestId
-        if (matchesRpc) {
-          entry.pendingPrompt = undefined
-        } else if (matchesText || typeof source.rpcId !== 'string') {
-          const nextSource = { ...source, rpcId: pending.requestId }
-          data = { ...data, source: nextSource }
-          entry.pendingPrompt = undefined
-        }
-      }
-    }
-    let opts: Record<string, unknown> | undefined
-    if (SURFACE_EVENT_TYPES.has(event.type)) {
-      let surfaceOp = event.surfaceOp
-      if (isRecord(surfaceOp) && surfaceOp.op === 'replace') {
-        if (typeof surfaceOp.startSeq !== 'number' || typeof surfaceOp.endSeq !== 'number') {
-          throw new Error('remote replace surfaceOp is malformed')
-        }
-        surfaceOp = {
-          op: 'replace',
-          startSeq: this.mapRemoteSeq(entry, surfaceOp.startSeq),
-          endSeq: this.mapRemoteSeq(entry, surfaceOp.endSeq),
-        }
-      }
-      const sourceEventSeqs = Array.isArray(event.sourceEventSeqs)
-        ? event.sourceEventSeqs.map(seq => typeof seq === 'number' ? this.mapRemoteSeq(entry, seq) : seq)
-        : undefined
-      opts = {
-        ...(surfaceOp !== undefined ? { surfaceOp } : {}),
-        ...(sourceEventSeqs !== undefined ? { sourceEventSeqs } : {}),
-      }
-    }
-    entry.session.append(event.type, data, opts)
-  }
-
   private applyEvents(entry: MirrorEntry, events: readonly MirrorEvent[]): void {
+    const baseLocalSeq = entry.session.seq
+    const startRemote = entry.remoteEventCount
+    let remoteEventCount = entry.remoteEventCount
+    const skippedSeqs = [...entry.skippedSeqs]
+    const localSeqByRemote = new Map(entry.localSeqByRemote)
+    let pendingPrompt = entry.pendingPrompt
+    const tuples: Array<readonly [string, unknown] | readonly [string, unknown, unknown]> = []
+    const tupleRemoteSeqs: number[] = []
     for (const event of events) {
-      if (event.seq < entry.remoteEventCount) continue
-      if (event.seq > entry.remoteEventCount) {
-        throw new Error(`remote session ${entry.remoteId} event gap at seq ${entry.remoteEventCount} (saw ${event.seq})`)
+      if (event.seq < remoteEventCount) continue
+      if (event.seq > remoteEventCount) {
+        throw new Error(`remote session ${entry.remoteId} event gap at seq ${remoteEventCount} (saw ${event.seq})`)
       }
       if (event.ignorable === true) {
-        entry.skippedSeqs.push(event.seq)
-        entry.remoteEventCount = event.seq + 1
+        skippedSeqs.push(event.seq)
+        remoteEventCount = event.seq + 1
         continue
       }
-      this.appendRemoteEvent(entry, event)
-      entry.remoteEventCount = event.seq + 1
+      const mappedData = event.type === 'user/message' ? mapPromptData(event.data, pendingPrompt) : { data: event.data, nextPending: pendingPrompt }
+      pendingPrompt = mappedData.nextPending
+      const opts = mapSurfaceOptions(localSeqByRemote, event)
+      if (opts !== undefined) tuples.push([event.type, mappedData.data, opts])
+      else tuples.push([event.type, mappedData.data])
+      tupleRemoteSeqs.push(event.seq)
+      localSeqByRemote.set(event.seq, baseLocalSeq + tuples.length - 1)
+      remoteEventCount = event.seq + 1
     }
-      const options = extractTurnOptions(events, entry.header)
-      entry.turnOptions = { ...entry.turnOptions, ...options }
-      const nextRunning = runningAfter(events, entry.running)
-      if (nextRunning !== entry.running) {
-        entry.running = nextRunning
-        this.emitStatus(entry, nextRunning)
+    if (tuples.length > 0) {
+      const committed = entry.session.append(tuples)
+      for (let index = 0; index < tupleRemoteSeqs.length; index += 1) {
+        localSeqByRemote.set(tupleRemoteSeqs[index]!, committed[index]?.seq ?? baseLocalSeq + index)
       }
-      this.upsertRegistry(entry)
+    }
+    entry.remoteEventCount = remoteEventCount
+    entry.skippedSeqs = skippedSeqs
+    entry.localSeqByRemote = localSeqByRemote
+    entry.pendingPrompt = pendingPrompt
+    entry.segments = extendSegments(entry.segments, localSeqByRemote, skippedSeqs, startRemote)
+    entry.turnOptions = { ...entry.turnOptions, ...extractTurnOptions(events, entry.header) }
+    const nextRunning = runningAfter(events, entry.running)
+    const runningChanged = nextRunning !== entry.running
+    entry.running = nextRunning
+    this.upsertRegistry(entry)
+    if (runningChanged) this.emitStatus(entry, nextRunning)
   }
 
   private async syncEntry(entry: MirrorEntry): Promise<void> {
     if (entry.syncing || this.disposed) return
     entry.syncing = true
+    let events: MirrorEvent[] = []
     try {
       const raw = await this.manager.readSessionRawMirror(entry.alias, entry.remoteId, {
         previousFileVersion: entry.fileVersion,
         afterSeq: entry.remoteEventCount - 1,
       })
-      if (raw.unchanged) return
-      if (raw.fileVersion !== undefined) entry.fileVersion = raw.fileVersion
-      const events = parseMirrorEvents(raw.eventLines ?? [])
-      if (events.length === 0) { this.upsertRegistry(entry); return }
+      if (raw.unchanged) {
+        entry.error = undefined
+        return
+      }
+      events = parseMirrorEvents(raw.eventLines ?? [])
       this.applyEvents(entry, events)
+      if (raw.fileVersion !== undefined) entry.fileVersion = raw.fileVersion
       entry.error = undefined
-      await this.mirrorChildren(entry, events, entry.depth + 1)
-      this.writeRegistry()
+      this.upsertRegistry(entry)
+    } catch (error) {
+      entry.error = error instanceof Error ? error.message : String(error)
+      throw error
     } finally {
       entry.syncing = false
     }
+    await this.mirrorChildren(entry, events, entry.depth + 1)
+    this.writeRegistry()
   }
 
   private async mirrorChildren(entry: MirrorEntry, events: readonly MirrorEvent[], depth: number): Promise<void> {
     if (depth > MAX_MIRROR_DEPTH || this.registry.size >= MAX_MIRROR_SESSIONS) return
     for (const childId of catalogChildIds(events)) {
       if (this.registry.size >= MAX_MIRROR_SESSIONS) return
-      if (this.byRemote.has(`${entry.alias}\0${childId}`) || this.entries.has(childId)) continue
+      if (this.localIdForRemote(entry.alias, childId) !== undefined) continue
       try {
         const raw = await this.manager.readSessionRawMirror(entry.alias, childId)
         const parsed = this.parseRaw(raw)

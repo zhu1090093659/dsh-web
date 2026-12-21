@@ -97,6 +97,10 @@ function readString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
 function readNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
@@ -372,7 +376,7 @@ function readContextInfo(source: Record<string, unknown>, kind: string): RemoteS
       const record = entry as Record<string, unknown>
       const path = readString(record.path)
       if (path === undefined || path === '') continue
-      const action = readString(record.action)
+      const action = nonEmptyString(record.action)
       changes.push({ path, ...(action !== undefined ? { action } : {}) })
     }
   }
@@ -384,13 +388,13 @@ function readContextInfo(source: Record<string, unknown>, kind: string): RemoteS
       if (label !== undefined && label !== '' && !labels.includes(label)) labels.push(label)
     }
   }
-  const name = readString(source.name)
-  const form = readString(source.form)
-  const summary = readString(source.summary)
-  const senderSessionId = readString(source.senderSessionId) ?? readString(source.senderId)
-  const senderName = readString(source.senderName) ?? readString(source.label)
-  const stopReason = readString(source.stopReason)
-  const provider = readString(source.provider)
+  const name = nonEmptyString(source.name)
+  const form = nonEmptyString(source.form)
+  const summary = nonEmptyString(source.summary)
+  const senderSessionId = nonEmptyString(source.senderSessionId) ?? nonEmptyString(source.senderId)
+  const senderName = nonEmptyString(source.senderName) ?? nonEmptyString(source.label)
+  const stopReason = nonEmptyString(source.stopReason)
+  const provider = nonEmptyString(source.provider)
   return {
     kind,
     ...(form !== undefined ? { form } : {}),
@@ -399,10 +403,10 @@ function readContextInfo(source: Record<string, unknown>, kind: string): RemoteS
     ...(labels.length > 0 ? { labels } : {}),
     ...(name !== undefined ? { name } : {}),
     ...(summary !== undefined ? { summary } : {}),
-    ...(senderSessionId !== undefined && senderSessionId !== '' ? { senderSessionId } : {}),
-    ...(senderName !== undefined && senderName !== '' ? { senderName } : {}),
-    ...(stopReason !== undefined && stopReason !== '' ? { stopReason } : {}),
-    ...(provider !== undefined && provider !== '' ? { provider } : {}),
+    ...(senderSessionId !== undefined ? { senderSessionId } : {}),
+    ...(senderName !== undefined ? { senderName } : {}),
+    ...(stopReason !== undefined ? { stopReason } : {}),
+    ...(provider !== undefined ? { provider } : {}),
   }
 }
 

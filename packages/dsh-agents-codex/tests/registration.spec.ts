@@ -118,6 +118,50 @@ describe('codex adapter registration', () => {
     expect(host.isDisposed()).toBe(false)
   })
 
+
+  it('operator hands adapter registration to a surviving row when rows unload in either order', () => {
+    // Given two rows sharing one agentsHarness service, When rows unload in either order, Then exactly one registration stays live until the last row unloads and none duplicates.
+    const active: HarnessAdapter[] = []
+    const service: AgentsHarnessServiceFace = {
+      apiVersion: 1,
+      registerAdapter(entry: HarnessAdapter): () => void {
+        active.push(entry)
+        return () => { const index = active.indexOf(entry); if (index >= 0) active.splice(index, 1) }
+      },
+      adapterIds(): string[] {
+        return active.map(entry => entry.id)
+      },
+    }
+    const openRow = () => {
+      let cleanup: (() => void) | undefined
+      const scope: AgentsHarnessScope = {
+        get: target => (target === AGENTS_HARNESS_SERVICE ? service : undefined),
+        effect: (callback) => { const result = callback(); if (typeof result === 'function') cleanup = result },
+      }
+      const ctx: AgentsHarnessContext = { get: scope.get, effect: scope.effect, inject: (_names, callback) => { callback(scope); return { dispose: () => undefined } } }
+      apply(ctx)
+      return { dispose: () => { cleanup?.(); cleanup = undefined } }
+    }
+    // When the first of two mounted rows disposes,
+    const first = openRow()
+    const second = openRow()
+    expect(service.adapterIds()).toEqual([adapter.id])
+    first.dispose()
+    // Then the second row takes over the single registration until it also unloads.
+    expect(service.adapterIds()).toEqual([adapter.id])
+    second.dispose()
+    expect(service.adapterIds()).toEqual([])
+    // When two fresh rows mount and the second unloads before the first,
+    const third = openRow()
+    const fourth = openRow()
+    fourth.dispose()
+    // Then the first keeps its registration and cleaning it up leaves none behind.
+    expect(service.adapterIds()).toEqual([adapter.id])
+    third.dispose()
+    expect(service.adapterIds()).toEqual([])
+    expect(active).toEqual([])
+  })
+
   it('operator ignores a context that exposes no inject face', () => {
     // Given a context object without an inject method,
     const ctx = {} as unknown as AgentsHarnessContext

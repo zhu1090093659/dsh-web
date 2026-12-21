@@ -24,6 +24,12 @@ export const AGENTS_LEDGER_LOCK_FILE = 'ledger.json.lock'
 
 export const RUN_HISTORY_LIMIT = 200
 
+export const HARNESS_RUN_HISTORY_FILE = 'harness-run-history.json'
+
+const HARNESS_RUN_HISTORY_SCHEMA_VERSION = 1
+
+const STALE_HARNESS_RUN_FAILURE = 'the host restarted while this harness run was in flight'
+
 export interface AgentsLedgerDocument {
   schemaVersion: typeof DSH_AGENTS_SCHEMA_VERSION
   revision: number
@@ -105,6 +111,8 @@ function readTeamRow(value: unknown): TeamDefinition | undefined {
   if (!isText(row.id, ID_MAX_LENGTH) || !isText(row.name, NAME_MAX_LENGTH)) return undefined
   if (!optionalText(row.description, DESCRIPTION_MAX_LENGTH) || !optionalText(row.workspaceId, PIN_MAX_LENGTH)) return undefined
   if (!optionalText(row.leadPreset, PIN_MAX_LENGTH)) return undefined
+  if (!optionalText(row.leadHarness, HARNESS_ID_MAX_LENGTH)) return undefined
+  if (row.leadHarness !== undefined && (!isHarnessId(row.leadHarness) || row.leadPreset !== undefined)) return undefined
   if (row.order !== undefined && (typeof row.order !== 'number' || !Number.isInteger(row.order))) return undefined
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined
   if (!Array.isArray(row.members)) return undefined
@@ -121,6 +129,7 @@ function readTeamRow(value: unknown): TeamDefinition | undefined {
     ...(row.description === undefined ? {} : { description: row.description as string }),
     ...(row.workspaceId === undefined ? {} : { workspaceId: row.workspaceId as string }),
     ...(row.leadPreset === undefined ? {} : { leadPreset: row.leadPreset as string }),
+    ...(row.leadHarness === undefined ? {} : { leadHarness: row.leadHarness }),
     ...(row.order === undefined ? {} : { order: row.order }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -128,7 +137,7 @@ function readTeamRow(value: unknown): TeamDefinition | undefined {
   }
 }
 
-function readRunRow(value: unknown): RunRecord | undefined {
+export function readRunRow(value: unknown): RunRecord | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const row = value as Record<string, unknown>
   if (!isText(row.id, ID_MAX_LENGTH) || !isText(row.teamId, ID_MAX_LENGTH)) return undefined
@@ -144,7 +153,6 @@ function readRunRow(value: unknown): RunRecord | undefined {
   if (row.sessionId !== undefined && !hasSession) return undefined
   const hasHarness = row.harness !== undefined
   if (hasHarness && !(typeof row.harness === 'string' && isHarnessId(row.harness))) return undefined
-  if (hasHarness && kind === 'squad') return undefined
   if (!hasSession && !hasHarness) return undefined
   if (hasHarness && hasSession) return undefined
   return {
@@ -197,8 +205,47 @@ function parseDocument(text: string): AgentsLedgerDocument {
   return { schemaVersion: DSH_AGENTS_SCHEMA_VERSION, revision: document.revision, teams, runs }
 }
 
+function mergeHarnessRuns(primary: readonly RunRecord[], secondary: readonly RunRecord[]): RunRecord[] {
+  const seen = new Set<string>()
+  const merged: RunRecord[] = []
+  for (const run of [...primary, ...secondary]) {
+    if (seen.has(run.id)) continue
+    seen.add(run.id)
+    const reconciled = run.status === 'running'
+      ? { ...run, status: 'failed' as const, failure: STALE_HARNESS_RUN_FAILURE }
+      : run
+    merged.push(reconciled)
+  }
+  return merged.sort((a, b) => b.createdAt - a.createdAt).slice(0, RUN_HISTORY_LIMIT)
+}
+
+function readHarnessRunHistoryFile(file: string): RunRecord[] {
+  if (!existsSync(file)) return []
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { schemaVersion?: unknown; runs?: unknown } | null
+    if (parsed === null || typeof parsed !== 'object' || parsed.schemaVersion !== HARNESS_RUN_HISTORY_SCHEMA_VERSION || !Array.isArray(parsed.runs)) return []
+    const runs: RunRecord[] = []
+    for (const candidate of parsed.runs) {
+      const run = readRunRow(candidate)
+      if (run === undefined || run.harness === undefined || run.sessionId !== undefined) return []
+      runs.push(run)
+    }
+    return runs.slice(0, RUN_HISTORY_LIMIT)
+  } catch {
+    // Display history never disables squads; the next harness run write replaces it atomically.
+    return []
+  }
+}
+
+function commitHarnessRunHistory(file: string, runs: readonly RunRecord[], ownerPid: number): RunRecord[] {
+  const bounded = runs.slice(0, RUN_HISTORY_LIMIT).map(run => structuredClone(run))
+  commitLedgerFile(file, { schemaVersion: HARNESS_RUN_HISTORY_SCHEMA_VERSION, runs: bounded }, ownerPid)
+  return bounded
+}
+
 export class AgentsLedger {
   readonly file: string
+  readonly harnessRunsFile: string
   readonly lockFile: string
   readonly ownerPid: number
 
@@ -206,15 +253,18 @@ export class AgentsLedger {
   private readonly lockToken: string
   private lockFd: number | undefined
   private document: AgentsLedgerDocument
+  private harnessRuns: RunRecord[]
 
-  private constructor(directory: string, ownerPid: number, now: () => number, lockToken: string, lockFd: number, document: AgentsLedgerDocument) {
+  private constructor(directory: string, ownerPid: number, now: () => number, lockToken: string, lockFd: number, document: AgentsLedgerDocument, harnessRuns: RunRecord[]) {
     this.file = join(directory, AGENTS_LEDGER_FILE)
+    this.harnessRunsFile = join(directory, HARNESS_RUN_HISTORY_FILE)
     this.lockFile = join(directory, AGENTS_LEDGER_LOCK_FILE)
     this.ownerPid = ownerPid
     this.now = now
     this.lockToken = lockToken
     this.lockFd = lockFd
     this.document = document
+    this.harnessRuns = harnessRuns
   }
 
   /** Take the owner lock first; refuse a live owner or corrupt document. */
@@ -227,9 +277,10 @@ export class AgentsLedger {
     const lockToken = ownerPid + '-' + now() + '-' + Math.random().toString(16).slice(2)
     const lockFd = acquireOwnerLock(lockFile, ownerPid, lockToken, now)
     try {
-      const ledger = new AgentsLedger(directory, ownerPid, now, lockToken, lockFd, readDocument(join(directory, AGENTS_LEDGER_FILE)))
+      const ledger = new AgentsLedger(directory, ownerPid, now, lockToken, lockFd, readDocument(join(directory, AGENTS_LEDGER_FILE)), [])
       // Materialize the document before the first write so permissions and revision exist.
       if (!existsSync(ledger.file)) ledger.commit()
+      ledger.loadHarnessRuns(ownerPid)
       return ledger
     } catch (error) {
       closeLock(lockFd)
@@ -244,6 +295,31 @@ export class AgentsLedger {
 
   snapshot(): AgentsLedgerData {
     return { teams: structuredClone(this.document.teams), runs: structuredClone(this.document.runs) }
+  }
+
+  snapshotHarnessRuns(): RunRecord[] {
+    return structuredClone(this.harnessRuns)
+  }
+
+  mutateHarnessRuns<T>(change: (runs: RunRecord[]) => T): T {
+    if (this.lockFd === undefined) throw new AgentsError('ledger-owned', 'the dsh-agents ledger lock is no longer held by this instance')
+    const draft = structuredClone(this.harnessRuns)
+    const result = change(draft)
+    this.harnessRuns = commitHarnessRunHistory(this.harnessRunsFile, draft, this.ownerPid)
+    return result
+  }
+
+  /** Keep sessionless harness runs outside ledger.json so pre-harness builds still parse ledger.json runs. */
+  private loadHarnessRuns(ownerPid: number): void {
+    const stored = readHarnessRunHistoryFile(this.harnessRunsFile)
+    const legacy = this.document.runs.filter(run => run.harness !== undefined)
+    if (legacy.length > 0) {
+      this.mutate((document) => {
+        document.runs = document.runs.filter(run => run.harness === undefined)
+      })
+    }
+    const merged = mergeHarnessRuns(legacy, stored)
+    this.harnessRuns = merged.length > 0 ? commitHarnessRunHistory(this.harnessRunsFile, merged, ownerPid) : merged
   }
 
   mutate<T>(change: (document: AgentsLedgerDocument) => T): T {

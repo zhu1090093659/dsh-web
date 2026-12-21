@@ -218,10 +218,11 @@ describe('harness-backed member runs', () => {
     harness.resolve({ ok: true, text: 'late' })
     await Promise.resolve()
     await Promise.resolve()
-    const onDisk = JSON.parse(readFileSync(join(dir, 'ledger.json'), 'utf8')) as { teams: Array<{ name: string }>; runs: Array<{ status: string }> }
+    const onDisk = JSON.parse(readFileSync(join(dir, 'ledger.json'), 'utf8')) as { teams: Array<{ name: string }>; runs: Array<{ sessionId?: string }> }
     // The reloaded owner's save survives, and the stale run stays reconciled rather than becoming settled from the old instance.
     expect(onDisk.teams.map(entry => entry.name)).toContain('After reload')
-    expect(onDisk.runs[0]?.status).toBe('failed')
+    expect(onDisk.runs.every(entry => typeof entry.sessionId === 'string')).toBe(true)
+    expect(second.state.runs[0]?.status).toBe('failed')
   })
 
   it('operator runs a harness member through a persistent session and settles the ledger when the turn completes', async () => {

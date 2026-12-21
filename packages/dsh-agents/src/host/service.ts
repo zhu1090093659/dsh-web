@@ -92,6 +92,7 @@ export class AgentsHostService {
   private readonly directory: string
   private readonly ledger: AgentsLedger | undefined
   private readonly failure: Error | undefined
+  private runOrder: string[] = []
 
   constructor(options: AgentsHostServiceOptions) {
     const now = options.now ?? Date.now
@@ -111,20 +112,51 @@ export class AgentsHostService {
       this.ledger = undefined
       this.failure = isAgentsError(error) ? error : new AgentsError('ledger-corrupt', describe(error))
     }
-    if (this.ledger !== undefined) this.reconcileHarnessRuns()
+    if (this.ledger !== undefined) this.seedRunOrder()
   }
 
-  /** A clean unload cancels tracked runs; after an unclean crash the ledger may still hold a running harness record. */
-  private reconcileHarnessRuns(): void {
+  private seedRunOrder(): void {
     const ledger = this.ledger
     if (ledger === undefined) return
-    const stale = ledger.snapshot().runs.some(run => run.harness !== undefined && run.status === 'running')
-    if (!stale) return
-    ledger.mutate((document) => {
-      document.runs = document.runs.map(run => run.harness !== undefined && run.status === 'running'
-        ? { ...run, status: 'failed' as const, failure: 'the host restarted while this harness run was in flight' }
-        : run)
+    const data = ledger.snapshot()
+    const initial = [...ledger.snapshotHarnessRuns(), ...data.runs].sort((a, b) => b.createdAt - a.createdAt)
+    this.runOrder = initial.slice(0, RUN_HISTORY_LIMIT).map(run => run.id)
+  }
+
+  private trackRun(runId: string): void {
+    this.runOrder = [runId, ...this.runOrder.filter(id => id !== runId)].slice(0, RUN_HISTORY_LIMIT)
+  }
+
+  private prependHarnessRun(run: RunRecord): void {
+    this.requireLedger().mutateHarnessRuns((runs) => {
+      const index = runs.findIndex(candidate => candidate.id === run.id)
+      if (index >= 0) runs.splice(index, 1)
+      runs.unshift(structuredClone(run))
     })
+    this.trackRun(run.id)
+  }
+
+  private combinedRuns(dshRuns: readonly RunRecord[]): RunRecord[] {
+    const harnessRuns = this.ledger === undefined ? [] : this.ledger.snapshotHarnessRuns()
+    const byId = new Map<string, RunRecord>()
+    for (const run of harnessRuns) byId.set(run.id, run)
+    for (const run of dshRuns) byId.set(run.id, run)
+    const ordered: RunRecord[] = []
+    const seen = new Set<string>()
+    for (const id of this.runOrder) {
+      const run = byId.get(id)
+      if (run !== undefined && !seen.has(id)) {
+        seen.add(id)
+        ordered.push(run)
+      }
+    }
+    for (const run of byId.values()) {
+      if (!seen.has(run.id)) {
+        seen.add(run.id)
+        ordered.push(run)
+      }
+    }
+    return ordered.slice(0, RUN_HISTORY_LIMIT)
   }
 
   get ledgerFile(): string {
@@ -141,7 +173,7 @@ export class AgentsHostService {
 
   get state(): AgentsStateView {
     const data = this.requireLedger().snapshot()
-    return { teams: sortTeams(data.teams), runs: data.runs, host: { ownerPid: this.ownerPid } }
+    return { teams: sortTeams(data.teams), runs: this.combinedRuns(data.runs), host: { ownerPid: this.ownerPid } }
   }
 
   /** Omit unavailable preset, model and workspace fields; empty lists would claim none exist. */
@@ -240,7 +272,8 @@ export class AgentsHostService {
   /** Return an empty view while the ledger is unusable so ordinary turns continue. */
   promptView(): AgentsLedgerData {
     if (this.ledger === undefined) return { teams: [], runs: [] }
-    return this.ledger.snapshot()
+    const data = this.ledger.snapshot()
+    return { teams: data.teams, runs: this.combinedRuns(data.runs) }
   }
 
   saveTeam(draft: TeamDraft): TeamDefinition {
@@ -412,9 +445,7 @@ export class AgentsHostService {
       createdAt: this.now(),
       status: 'running',
     }
-    this.requireLedger().mutate((document) => {
-      document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
-    })
+    this.prependHarnessRun(run)
     if (typeof harness.supportsProtocol === 'function' && harness.supportsProtocol(effectiveProfile)
       && harness.openSession !== undefined && harness.runSessionTurn !== undefined) {
       let sessionId: string
@@ -780,9 +811,7 @@ export class AgentsHostService {
       kind: 'squad',
       ...(goal === undefined ? {} : { goal }),
     }
-    this.requireLedger().mutate((document) => {
-      document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
-    })
+    this.prependHarnessRun(run)
     return run
   }
 
@@ -806,11 +835,22 @@ export class AgentsHostService {
     this.requireLedger().mutate((document) => {
       document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
     })
+    this.trackRun(run.id)
     return run
   }
 
   private settleRun(runId: string, status: RunRecord['status'], failure?: string): void {
-    this.requireLedger().mutate((document) => {
+    const ledger = this.requireLedger()
+    if (ledger.snapshotHarnessRuns().some(run => run.id === runId)) {
+      ledger.mutateHarnessRuns((runs) => {
+        for (let index = 0; index < runs.length; index += 1) {
+          const current = runs[index]
+          if (current !== undefined && current.id === runId) runs[index] = { ...current, status, ...(failure === undefined ? {} : { failure }) }
+        }
+      })
+      return
+    }
+    ledger.mutate((document) => {
       document.runs = document.runs.map(run => run.id === runId
         ? { ...run, status, ...failure === undefined ? {} : { failure } }
         : run)
@@ -836,6 +876,7 @@ export class AgentsHostService {
     this.requireLedger().mutate((document) => {
       document.runs = [run, ...document.runs].slice(0, RUN_HISTORY_LIMIT)
     })
+    this.trackRun(run.id)
     return run
   }
 

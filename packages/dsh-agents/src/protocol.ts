@@ -362,7 +362,7 @@ export interface RunRecord {
   memberId?: string
   /** Absent on a harness run, which owns a CLI process instead of a DSH session. */
   sessionId?: string
-  /** Harness profile id of a harness-backed member run. */
+  /** Harness profile id of a harness run (member or squad Lead). */
   harness?: string
   createdAt: number
   status: 'running' | 'settled' | 'failed'

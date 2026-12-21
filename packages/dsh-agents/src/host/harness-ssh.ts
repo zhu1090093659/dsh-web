@@ -62,6 +62,14 @@ const PID_PGID_FUNC = [
 /** One raw log slice; base64 keeps each transport answer under dsh-ssh's 2 MiB cap. */
 const LOG_CHUNK_RAW_BYTES = 1_000_000
 
+// Combined base64 peaks at ~1.34 MB, staying under both 1.5 MiB budget and dsh-ssh's 2 MiB cap.
+const FAST_STDOUT_RAW_BYTES = 800_000
+const FAST_STDERR_RAW_BYTES = 200_000
+const LOG_FETCH_MAGIC = 'DSH_SSH_LOG_V1'
+const LOG_SPLIT_A = '__DSH_SSH_LOG_SPLIT_A__'
+const LOG_SPLIT_B = '__DSH_SSH_LOG_SPLIT_B__'
+const LOG_CLEANED = 'DSH_SSH_LOG_CLEANED'
+
 const KILL_GRACE_MS = 5_000
 
 const CANCEL_DEADLINE_MS = 10_000
@@ -138,6 +146,62 @@ function parseExitCode(raw: string | undefined): number | null {
   if (!/^-?\d+$/.test(trimmed)) return null
   const value = Number(trimmed)
   return Number.isSafeInteger(value) ? value : null
+}
+
+function fastLogCommand(stdoutPath: string, stderrPath: string, directory: string, withCleanup: boolean): string {
+  const outQ = harnessShellQuote(stdoutPath)
+  const errQ = harnessShellQuote(stderrPath)
+  const lines = [
+    'tail -c ' + String(FAST_STDOUT_RAW_BYTES) + ' ' + outQ + ' 2>/dev/null | base64',
+    'printf \'\\n' + LOG_SPLIT_A + '\\n\'',
+    'tail -c ' + String(FAST_STDERR_RAW_BYTES) + ' ' + errQ + ' 2>/dev/null | base64',
+    'printf \'\\n' + LOG_SPLIT_B + '\\n\'',
+    'printf \'' + LOG_FETCH_MAGIC + '\\n\'',
+    'os=$(wc -c 2>/dev/null < ' + outQ + ' || printf 0)',
+    'es=$(wc -c 2>/dev/null < ' + errQ + ' || printf 0)',
+    'set -f; set -- $os; os=${1:-0}; set -- $es; es=${1:-0}',
+    'printf \'%s\\n\' "$os"',
+    'printf \'%s\\n\' "$es"',
+  ]
+  if (withCleanup) {
+    lines.push(
+      'if [ "$os" -le ' + String(FAST_STDOUT_RAW_BYTES) + ' ] 2>/dev/null && [ "$es" -le ' + String(FAST_STDERR_RAW_BYTES) + ' ] 2>/dev/null; then if rm -rf '
+        + harnessShellQuote(directory) + '; then printf \'' + LOG_CLEANED + '\\n\'; fi; fi',
+    )
+  }
+  return lines.join('\n')
+}
+
+function decodeFastSection(lines: readonly string[], size: number): string | undefined {
+  const b64 = lines.join('').replace(/\s+/g, '')
+  if (b64 !== '' && (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 !== 0)) return undefined
+  const buf = Buffer.from(b64, 'base64')
+  if (buf.length !== size || buf.toString('base64') !== b64) return undefined
+  return buf.toString('utf8')
+}
+
+function parseFastLogReply(stdout: string): { outText?: string; errText?: string; outSize: number; errSize: number; cleaned: boolean } | undefined {
+  const lines = stdout.split('\n')
+  const idxA = lines.indexOf(LOG_SPLIT_A)
+  if (idxA < 0) return undefined
+  const idxB = lines.indexOf(LOG_SPLIT_B, idxA + 1)
+  if (idxB <= idxA) return undefined
+  if ((lines[idxB + 1] ?? '') !== LOG_FETCH_MAGIC) return undefined
+  const outSizeRaw = (lines[idxB + 2] ?? '').trim()
+  const errSizeRaw = (lines[idxB + 3] ?? '').trim()
+  if (!/^\d+$/.test(outSizeRaw) || !/^\d+$/.test(errSizeRaw)) return undefined
+  const outSize = Number(outSizeRaw)
+  const errSize = Number(errSizeRaw)
+  if (!Number.isSafeInteger(outSize) || !Number.isSafeInteger(errSize)) return undefined
+  const trailer = lines.slice(idxB + 4).map(line => line.trim()).filter(line => line !== '')
+  const cleaned = trailer.length === 1 && trailer[0] === LOG_CLEANED
+  if (trailer.length > (cleaned ? 1 : 0)) return undefined
+  if (cleaned && (outSize > FAST_STDOUT_RAW_BYTES || errSize > FAST_STDERR_RAW_BYTES)) return undefined
+  const outText = outSize <= FAST_STDOUT_RAW_BYTES ? decodeFastSection(lines.slice(0, idxA), outSize) : undefined
+  if (outSize <= FAST_STDOUT_RAW_BYTES && outText === undefined) return undefined
+  const errText = errSize <= FAST_STDERR_RAW_BYTES ? decodeFastSection(lines.slice(idxA + 1, idxB), errSize) : undefined
+  if (errSize <= FAST_STDERR_RAW_BYTES && errText === undefined) return undefined
+  return { ...(outText === undefined ? {} : { outText }), ...(errText === undefined ? {} : { errText }), outSize, errSize, cleaned }
 }
 
 function remoteExit(state: HarnessSshExecResult): { state: 'exited' | 'lost' | 'running' | 'failed'; exitCode?: number | null; detail?: string } {
@@ -332,11 +396,24 @@ export class SshHarnessRunner implements HarnessRunner {
       let stdout = ''
       let stderr = ''
       let logError: string | undefined
+      let fastCleaned = false
       if (!lost) {
-        const out = await fetchLog(stdoutPath, HARNESS_STDOUT_MAX_BYTES)
+        let fast: ReturnType<typeof parseFastLogReply>
+        try {
+          const reply = await face.exec(alias, fastLogCommand(stdoutPath, stderrPath, directory, options.skipCleanup !== true), { timeoutMs: 30_000 })
+          fast = reply.success && reply.exitCode === 0 ? parseFastLogReply(reply.stdout) : undefined
+        } catch {
+          fast = undefined
+        }
+        const out = fast?.outText !== undefined
+          ? { text: fast.outText }
+          : await fetchLog(stdoutPath, HARNESS_STDOUT_MAX_BYTES)
+        const err = fast?.errText !== undefined
+          ? { text: fast.errText }
+          : await fetchLog(stderrPath, HARNESS_STDERR_MAX_BYTES)
+        fastCleaned = fast?.cleaned === true
         stdout = out.text
         if (out.error !== undefined) logError = 'the ssh stdout log could not be read: ' + out.error
-        const err = await fetchLog(stderrPath, HARNESS_STDERR_MAX_BYTES)
         stderr = err.text
         if (logError === undefined && err.error !== undefined) logError = 'the ssh stderr log could not be read: ' + err.error
       }
@@ -358,7 +435,7 @@ export class SshHarnessRunner implements HarnessRunner {
       settling = false
       resolveOutcome(outcome)
       resolveClosed()
-      if (options.skipCleanup !== true) await this.cleanup(face, alias, directory)
+      if (options.skipCleanup !== true && !fastCleaned) await this.cleanup(face, alias, directory)
     }
 
     const abortRun = (kind: 'cancel' | 'timeout'): void => {

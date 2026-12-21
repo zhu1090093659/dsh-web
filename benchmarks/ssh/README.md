@@ -137,3 +137,12 @@ Any cold path that starts a fresh process on the remote host pays at least the e
 | `worker.frame.large` (interleaved pair A/B) | 395.93 ms | 9.44 ms | 41.9x |
 
 Standalone `node benchmarks/ssh/run.mjs --filter=worker.frame.large` measured a median of 5.86 ms (min 4.33 ms). The remaining median time is dominated by full `JSON.parse` of the 8 MiB string; framing-only micro-benchmarks without JSON parsing measured 122.1x at 8 MiB and 149.9x at 16 MiB. The linear framer also removes multi-second synchronous host event-loop stalls on large responses.
+
+## Standalone optimization benchmarks (2026-12-21)
+
+Standalone scripts run directly from the repository root without `run.mjs`; each script verifies semantic equivalence (`deepStrictEqual`) between baseline and optimized paths before or during timing and prints median timings with simulated per-exec RTT.
+
+| Script | Scenario | Before median | After median | Ratio | Structural change |
+| --- | --- | ---: | ---: | ---: | --- |
+| `node benchmarks/ssh/perf-agents-log.mjs` (20 ms simulated RTT per exec) | Small one-shot finish log (200 KiB stdout + 20 KiB stderr) | 128.45 ms | 35.97 ms | 3.57x | 5 -> 1 `exec` calls |
+| `node benchmarks/ssh/perf-agents-log.mjs` (20 ms simulated RTT per exec) | Large log (4 MiB stdout + 20 KiB stderr) | 295.65 ms | 289.38 ms | 1.02x | 9 -> 8 `exec` calls (oversized stdout falls back to chunked reads) |

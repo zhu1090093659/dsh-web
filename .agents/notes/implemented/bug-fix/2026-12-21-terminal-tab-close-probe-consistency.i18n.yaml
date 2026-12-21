@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-terminal-tab-close-probe-consistency.md: 1e280a8cb8091067fa89c5abd07e783171ed9c95
+2026-12-21-terminal-tab-close-probe-consistency.zh.md: c39c5cc6feb1df5fe14e77e4b21e5cb5215a9063

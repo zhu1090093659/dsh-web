@@ -82,7 +82,6 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
   /** Last geometry sent on the active socket, used to skip duplicate resizes. */
   const lastSentSizeRef = useRef<{ connection: TerminalConnection; cols: number; rows: number } | null>(null)
   /** Tabs with a background close in flight; prevents duplicate close sockets. */
-  const closingRef = useRef<Set<string>>(new Set())
   const fontSource = terminalFont ?? NO_FONT_SOURCE
   const fontOverride = useSyncExternalStore(fontSource.subscribe, fontSource.get)
   const activeTab = terminalTabs.find(tab => tab.id === activeTerminalTabId)
@@ -327,32 +326,21 @@ export function TerminalTab({ api, controller, presetAlias, terminalFont }: Term
       connection.onOutput = undefined
       connection.onExit = undefined
       connection.onAuthPrompt = undefined
-      if (tab.status === 'connecting') controller.adoptTerminalLink(tabId, connection, 'close')
-      else connection.close()
+      if (tab.status === 'connecting') {
+        controller.adoptTerminalLink(tabId, connection, 'close')
+        controller.closeTerminalTab(tabId)
+        return
+      }
+      connection.close()
+      // A not-yet-open attach socket or an already running close probe cannot be proven by socket.close() alone.
+      if (!(connection.isOpen?.() ?? true) || controller.isClosingTerminalTab(tabId)) {
+        void controller.requestTerminalClose(tabId, sessionId => api.closeTerminalSession(sessionId))
+        return
+      }
       controller.closeTerminalTab(tabId)
       return
     }
-    if (tab.status === 'connected' && tab.sessionId !== undefined) {
-      // Allow one close attempt so a second click cannot open a competing socket for the same session.
-      if (closingRef.current.has(tabId)) return
-      closingRef.current.add(tabId)
-      const sessionId = tab.sessionId
-      void (async () => {
-        try {
-          const gone = await api.closeTerminalSession(sessionId)
-          if (gone) {
-            controller.closeTerminalTab(tabId)
-            return
-          }
-          // An undelivered close may leave the session alive, so keep the tab and session id for retry.
-          controller.markTerminalCloseFailed(tabId, 'undelivered')
-        } finally {
-          closingRef.current.delete(tabId)
-        }
-      })()
-      return
-    }
-    controller.closeTerminalTab(tabId)
+    void controller.requestTerminalClose(tabId, sessionId => api.closeTerminalSession(sessionId))
   }
 
   const submitAuth = (e?: React.FormEvent): void => {

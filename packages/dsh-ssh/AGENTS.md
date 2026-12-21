@@ -106,13 +106,15 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   后台挑战不得清当前输入，提交只发当前标签自己的答案；视图不持有答案状态。
 - **远端 exit 只清 sessionId**：标签、位置与最后一屏输出保留，不得删标签，也不得
   让 placeholder 盖住画面；只有"没有任何标签"时终端区才显示 placeholder。
-- **关闭后台标签**走 `api.closeTerminalSession`：短暂 attach 后发 `close` 帧，
-  不新增 HTTP 路由。判定是"会话是否已不在运行"：帧落到已 OPEN 的 socket，或 Host 回
-  `exit`（未知 id 回 `terminal session expired`）都算已关闭；socket 报错、打开前
-  关闭、或在有界等待（默认 5s）内无结论则算未证明，保留标签与 sessionId 并报
-  `closeError`，不得谎称已关闭。同一标签同时只允许一次关闭尝试（in-flight 防重）；
-  恢复语义是"重试"或"把该标签切到前台用其自身 socket 关闭"，陈旧 `closeError` 在
-  ready / exit / fail 时清除，绝不因为关不掉就静默移除标签。
+- **关闭标签与可证明关闭探测**：close 探测状态放在 `PanelController.requestTerminalClose`（放视图局部 `useRef` 会在切面板重挂后丢失）。
+  非前台已 OPEN socket 的关闭走 `api.closeTerminalSession`：短暂 attach 后发 `close` 帧，不新增 HTTP 路由；
+  判定是"会话是否已不在运行"：帧落到已 OPEN 的 socket，或 Host 回 `exit`（未知 id 回 `terminal session expired`）
+  都算已关闭；socket 报错、打开前关闭、或在有界等待（默认 5s）内无结论则算未证明，保留标签与 sessionId 并报
+  `closeError`。`connected` 但 socket 尚未 OPEN 的 attach 关闭本地 socket 后也转该探测，不依赖未 OPEN socket 的 `close()` 投递；
+  未 ready 新连接仍走 `adoptTerminalLink(..., 'close')`。同一标签的并发关闭调用复用 controller 里同一个 in-flight 尝试
+  （切到前台再点关闭也只 join 该探测，不另开竞争探测、不提前删标签）。探测回调仅在仍是当前 token、tab 仍为
+  `connected` 且 `sessionId` 未变时落地（成功才移除标签，失败才写 `closeError`）；`closeError` 在 ready / exit / fail
+  时清除，陈旧失败绝不复活 `closeError`，绝不因为关不掉就静默移除标签。
 - **终端 socket 走外壳公布的 Host**（`src/client/api.ts` 的 `terminalSocketUrl`）：
   应用交付的页面（桌面版 `dsh-app://app/`）不能在自己的 scheme 上升级 socket，
   但外壳已经通过官方钩子 `__DSH_TRANSPORT__.streamBaseUrl` 公布它拥有的 Host

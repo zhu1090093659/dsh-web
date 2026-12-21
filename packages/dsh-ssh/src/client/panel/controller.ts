@@ -151,6 +151,8 @@ export class PanelController {
   private readonly retainedScreens = new Map<string, RetainedScreen>()
   /** Sockets awaiting a session id; retaining them prevents ownerless Host PTYs. */
   private readonly adoptedLinks = new Map<string, { connection: TerminalConnection; intent: TerminalLinkIntent }>()
+  private readonly terminalCloseAttempts = new Map<string, { token: number; sessionId: string; promise: Promise<void> }>()
+  private terminalCloseAttemptSeq = 0
   /** Cached so getSnapshot stays referentially stable between changes. */
   private snapshot: PanelControllerSnapshot = {
     panelOpen: false,
@@ -272,6 +274,49 @@ export class PanelController {
     this.commit()
   }
 
+
+  isClosingTerminalTab(id: string): boolean {
+    return this.terminalCloseAttempts.has(id)
+  }
+
+  /**
+   * End a connected Host session through a proven close probe. Concurrent callers for the same
+   * tab join the in-flight attempt; only the current attempt for the unchanged sessionId may settle.
+   */
+  requestTerminalClose(id: string, closeHostSession: (sessionId: string) => Promise<boolean>): Promise<void> {
+    const existing = this.terminalCloseAttempts.get(id)
+    if (existing !== undefined) return existing.promise
+    const tab = this.terminalTab(id)
+    if (tab === undefined) return Promise.resolve()
+    if (tab.status !== 'connected' || tab.sessionId === undefined) {
+      this.closeTerminalTab(id)
+      return Promise.resolve()
+    }
+    const sessionId = tab.sessionId
+    const token = this.terminalCloseAttemptSeq + 1
+    this.terminalCloseAttemptSeq = token
+    let hostClose: Promise<boolean>
+    try { hostClose = Promise.resolve(closeHostSession(sessionId)) } catch { hostClose = Promise.resolve(false) }
+    const promise = hostClose.then(
+      (gone) => { this.settleTerminalClose(id, token, sessionId, gone === true) },
+      () => { this.settleTerminalClose(id, token, sessionId, false) },
+    ).finally(() => {
+      if (this.terminalCloseAttempts.get(id)?.token === token) this.terminalCloseAttempts.delete(id)
+    })
+    this.terminalCloseAttempts.set(id, { token, sessionId, promise })
+    return promise
+  }
+
+  private settleTerminalClose(id: string, token: number, sessionId: string, gone: boolean): void {
+    if (this.terminalCloseAttempts.get(id)?.token !== token) return
+    if (gone) {
+      this.closeTerminalTab(id)
+      return
+    }
+    const tab = this.terminalTab(id)
+    if (tab === undefined || tab.status !== 'connected' || tab.sessionId !== sessionId) return
+    this.markTerminalCloseFailed(id, 'undelivered')
+  }
 
   terminalTab(id: string): TerminalTabRecord | undefined {
     return this.terminalTabs.find(tab => tab.id === id)

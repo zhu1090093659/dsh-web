@@ -283,6 +283,8 @@ export interface TerminalConnection {
   detach(): void
   /** Close the socket and end the Host session. */
   close(): void
+  /** Whether the underlying socket is currently OPEN (absent on custom fakes). */
+  isOpen?(): boolean
 }
 
 
@@ -722,6 +724,7 @@ export class SshApi {
         sendFrame({ type: 'close' })
         try { socket.close() } catch { /* already closed */ }
       },
+      isOpen: () => socket.readyState === WebSocket.OPEN,
     }
     socket.onmessage = (event: MessageEvent<string>) => {
       const frame = parseTerminalFrame(event.data)

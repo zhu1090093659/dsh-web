@@ -57,9 +57,14 @@ export function forAll<T>(
   const maxShrinks = options.maxShrinks ?? 200
   const rng = createPrng(seed)
 
+  const syncOnlyMessage = 'forAll predicate must be synchronous (returned a thenable); run async code in an explicit awaited loop instead'
   const check = (value: T): Error | undefined => {
     try {
       const result = predicate(value)
+      if (result !== null && (typeof result === 'object' || typeof result === 'function') && typeof (result as { then?: unknown }).then === 'function') {
+        void Promise.resolve(result).catch(() => undefined)
+        return new Error(syncOnlyMessage)
+      }
       if (result === false) return new Error('predicate returned false')
       return undefined
     } catch (err) {
@@ -71,6 +76,7 @@ export function forAll<T>(
     const size = Math.min(100, 1 + Math.floor((i * 100) / Math.max(1, runs)))
     let failing = arb.generate(rng, size)
     let failure = check(failing)
+    if (failure !== undefined && failure.message === syncOnlyMessage) throw failure
     if (failure === undefined) continue
 
     let shrinks = 0
@@ -81,6 +87,7 @@ export function forAll<T>(
         for (const candidate of arb.shrink(failing)) {
           shrinks += 1
           const nextErr = check(candidate)
+          if (nextErr !== undefined && nextErr.message === syncOnlyMessage) throw nextErr
           if (nextErr !== undefined) {
             failing = candidate
             failure = nextErr
@@ -121,6 +128,7 @@ export const arb = {
     return {
       generate: (rng) => rng.int(min, max),
       *shrink(value) {
+        if (!Number.isFinite(value)) return
         const target = min <= 0 && max >= 0 ? 0 : min
         if (value === target) return
         yield target
@@ -152,8 +160,36 @@ export const arb = {
   },
 
   oneOf<T>(...arbs: readonly Arbitrary<T>[]): Arbitrary<T> {
+    const objectBranches = new WeakMap<object, number>()
+    const primitiveBranches = new Map<string, number>()
+    const keyOf = (value: T): string => typeof value + ':' + String(value)
     return {
-      generate: (rng, size) => rng.pick(arbs).generate(rng, size),
+      generate(rng, size) {
+        const index = rng.int(0, arbs.length - 1)
+        const value = arbs[index]!.generate(rng, size)
+        if (value !== null && typeof value === 'object') objectBranches.set(value, index)
+        else {
+          if (primitiveBranches.size >= 4096) primitiveBranches.clear()
+          primitiveBranches.set(keyOf(value), index)
+        }
+        return value
+      },
+      *shrink(value) {
+        const index = value !== null && typeof value === 'object'
+          ? objectBranches.get(value)
+          : primitiveBranches.get(keyOf(value))
+        if (index === undefined) return
+        const branch = arbs[index]
+        if (branch?.shrink === undefined) return
+        for (const candidate of branch.shrink(value)) {
+          if (candidate !== null && typeof candidate === 'object') objectBranches.set(candidate, index)
+          else {
+            if (primitiveBranches.size >= 4096) primitiveBranches.clear()
+            primitiveBranches.set(keyOf(candidate), index)
+          }
+          yield candidate
+        }
+      },
     }
   },
 
@@ -246,8 +282,31 @@ export const arb = {
   },
 
   map<A, B>(base: Arbitrary<A>, fn: (value: A) => B): Arbitrary<B> {
+    const recent: Array<{ source: A; mapped: B }> = []
     return {
-      generate: (rng, size) => fn(base.generate(rng, size)),
+      generate(rng, size) {
+        const source = base.generate(rng, size)
+        const mapped = fn(source)
+        recent.push({ source, mapped })
+        if (recent.length > 512) recent.shift()
+        return mapped
+      },
+      *shrink(value) {
+        if (base.shrink === undefined) return
+        for (let i = recent.length - 1; i >= 0; i -= 1) {
+          const entry = recent[i]!
+          if (!Object.is(entry.mapped, value)) continue
+          const source = entry.source
+          for (const nextSource of base.shrink(source)) {
+            let mapped: B
+            try { mapped = fn(nextSource) } catch { continue }
+            recent.push({ source: nextSource, mapped })
+            if (recent.length > 512) recent.shift()
+            yield mapped
+          }
+          return
+        }
+      },
     }
   },
 }

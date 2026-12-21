@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-pbt-kernel-shrink-and-async-guards.md: ff476c76f4e733e18b71216a2ec956c36a00bbfa
+2026-12-21-pbt-kernel-shrink-and-async-guards.zh.md: 4c2d92e4b40d482e9a6a5fa20e4b1acd9c85b2c1

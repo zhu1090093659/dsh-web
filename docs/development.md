@@ -63,7 +63,7 @@ node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机
 
 测试环境里的 storage 由 `shared/vitest.setup.ts` 统一修好（Node 25/26 在全局定义了 `localStorage`，那个残桩会存活到 DOM 测试里，机理见该文件头部）；包自带的 vitest setup 必须接上它——用 `shared/vitest.config.ts`、import `shared/vitest.setup.ts`，或加进 `scripts/sync-shared.mjs` 的副本清单——否则该包在 Node 25/26 上跑的是降级路径，覆盖率随之偏低。
 
-失败路径审计是业务特性的交付要求，以下分支必须各有测试，或在交付说明中写明其不可达：并发与幂等（重复提交、竞态、锁过期）、资源耗尽（余额不足、缺货、限流）、基础设施故障（死锁重试、事务回滚、连接中断）、第三方故障（假实现返回 500、网关超时、熔断降级）、校验与安全（越权租户、签名篡改、非法状态流转）。涉及纯函数不变量、解析器、协议帧与安全边界时，复用零外部依赖的确定性属性测试引擎 `shared/testing/pbt.ts`（带固定 seed 与自动 shrinking）编写 `*-pbt.spec.ts` / `*-pbt.test.mjs`。
+失败路径审计是业务特性的交付要求，以下分支必须各有测试，或在交付说明中写明其不可达：并发与幂等（重复提交、竞态、锁过期）、资源耗尽（余额不足、缺货、限流）、基础设施故障（死锁重试、事务回滚、连接中断）、第三方故障（假实现返回 500、网关超时、熔断降级）、校验与安全（越权租户、签名篡改、非法状态流转）。涉及纯函数不变量、解析器、协议帧与安全边界时，复用零外部依赖的确定性属性测试引擎 `shared/testing/pbt.ts`（带固定 seed 与自动 shrinking）编写 `*-pbt.spec.ts` / `*-pbt.test.mjs`。`forAll` 的谓词必须同步返回 `void | boolean`：若误传返回 Promise/thenable 的 async 函数会同步抛错（已挂空 catch 防止 unhandledRejection），异步属性一律改用固定 seed 的 `createPrng` 显式 `for` 循环内 `await` 驱动。内置 `arb.map` 先收缩源值再经映射器转换（跳过让映射器抛错的候选），`arb.oneOf` 只在其来源分支内收缩保持分支有效，二者在 `shrink` 过程中持续登记来源映射以支持多轮链式收缩到最小反例。
 
 ## 常见任务
 

@@ -162,9 +162,23 @@ export function cwdFromSessions(sessions: unknown, sessionId: string | undefined
 export interface AgentModelMenuEntryProps {
   readonly locked?: boolean
   readonly openPane?: (pane: { key: string; title: string }) => void
+  readonly transport?: AgentsTransport
+  readonly cache?: MentionStateCache
 }
 
 export function AgentModelMenuEntry(props: AgentModelMenuEntryProps): ReactNode {
+  const { cache, transport } = props
+  const [state, setState] = useState<AgentsStateView | undefined>(() => cache?.get())
+  useEffect(() => {
+    if (cache === undefined || transport === undefined) return
+    let active = true
+    const read = (): void => { if (active) setState(cache.get()) }
+    const stop = cache.subscribe?.(read)
+    read()
+    if (cache.get() === undefined) void cache.ensure(transport, 0).then(read)
+    return () => { active = false; stop?.() }
+  }, [cache, transport])
+  if (state === undefined || buildAgentMenuSections(state, '').length === 0) return null
   return (
     <button
       type="button"
@@ -519,7 +533,7 @@ export function registerAgentModelMenu(ctx: ClientContext, deps: AgentModelMenuD
     name: 'conversation.input.model.options',
     id: AGENT_MODEL_PANE_KEY,
     order: 20,
-    inject: () => ({}),
+    inject: () => ({ transport: deps.transport, cache: deps.cache }),
   }, AgentModelMenuEntry as never)))
   disposers.push(slots.inject('conversation.input.model.pane', () => slots.register({
     name: 'conversation.input.model.pane',

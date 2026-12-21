@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentModelMenuEntry, AgentModelMenuPane, AGENT_MODEL_PANE_KEY, buildAgentMenuSections, registerAgentModelMenu } from '../src/client/model-menu.tsx'
 import { createAgentTargetStore, createMirrorBridge } from '../src/client/native-mirror.ts'
@@ -66,16 +67,34 @@ describe('agent model menu', () => {
     expect(empty).toEqual([])
   })
 
-  it('user clicking the model menu entry drills into the agents detail pane', () => {
-    // Given an entry with an openPane callback
+  it('user clicking the model menu entry drills into the agents detail pane', async () => {
+    // Given a configured roster and an entry with an openPane callback
     const opened: Array<{ key: string; title: string }> = []
-    const view = mount(<AgentModelMenuEntry openPane={pane => opened.push(pane)} />)
+    const cache = createMentionStateCache()
+    cache.set(rosterState())
+    const view = mount(<AgentModelMenuEntry openPane={pane => opened.push(pane)} cache={cache} transport={fakeTransport({})} />)
+    await flush()
     // When the row is clicked
     const button = view.container.querySelector('button[data-model-menu-pane]') as HTMLButtonElement
     click(button)
     // Then it opens the keyed agents pane whose data attribute matches the pane key
     expect(button.getAttribute('data-model-menu-pane')).toBe(AGENT_MODEL_PANE_KEY)
     expect(opened).toEqual([{ key: AGENT_MODEL_PANE_KEY, title: t('modelMenu.title') }])
+  })
+
+  it('user sees no model menu entry while no squad or enabled harness exists, and it reappears with fresh state', async () => {
+    const cache = createMentionStateCache()
+    const empty: AgentsStateView = { ...stateOf([]), harnesses: [harnessOf({ id: 'off', name: 'DisabledCLI', adapter: 'codex', enabled: false })] }
+    const transport = fakeTransport({ state: async () => empty })
+    const view = mount(<AgentModelMenuEntry cache={cache} transport={transport} />)
+    await flush()
+    expect(view.container.querySelector('button[data-model-menu-pane]')).toBeNull()
+    act(() => { cache.set(rosterState()) })
+    await flush()
+    expect(view.container.querySelector('button[data-model-menu-pane]')).not.toBeNull()
+    act(() => { cache.set(empty) })
+    await flush()
+    expect(view.container.querySelector('button[data-model-menu-pane]')).toBeNull()
   })
 
   it('user selecting a harness row in the model menu launches and opens a native session and closes the menu', async () => {

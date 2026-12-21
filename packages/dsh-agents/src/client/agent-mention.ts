@@ -184,16 +184,20 @@ export interface MentionStateCache {
   get(): AgentsStateView | undefined
   set(view: AgentsStateView | undefined): void
   ensure(transport: AgentsTransport, maxAgeMs?: number, signal?: AbortSignal): Promise<AgentsStateView | undefined>
+  /** Observe fresh state written by any menu, settings surface or fetch. */
+  subscribe?(listener: () => void): () => void
 }
 
 export function createMentionStateCache(): MentionStateCache {
   let current: AgentsStateView | undefined
   let fetchedAt = Number.NEGATIVE_INFINITY
   let pending: Promise<AgentsStateView | undefined> | undefined
+  const listeners = new Set<() => void>()
+  const notify = (): void => { for (const listener of listeners) listener() }
   const load = (transport: AgentsTransport, signal?: AbortSignal): Promise<AgentsStateView | undefined> => {
     if (pending !== undefined) return pending
     const request = transport.state(signal).then(
-      (view) => { current = view; fetchedAt = Date.now(); return view },
+      (view) => { current = view; fetchedAt = Date.now(); notify(); return view },
       () => undefined,
     ).finally(() => { if (pending === request) pending = undefined })
     pending = request
@@ -204,6 +208,11 @@ export function createMentionStateCache(): MentionStateCache {
     set(view) {
       current = view
       fetchedAt = view === undefined ? Number.NEGATIVE_INFINITY : Date.now()
+      notify()
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
     },
     ensure(transport, maxAgeMs = 2_000, signal) {
       if (current !== undefined && Date.now() - fetchedAt < maxAgeMs) return Promise.resolve(current)

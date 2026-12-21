@@ -25,3 +25,5 @@ Status: implemented
 ## Consequences
 
 现有同步调用方行为不变（全仓扫描确认 0 处 `forAll` 传 `async` 回调）。误把 `async` 传给 `forAll` 的测试代码现在立即带可操作信息失败，不再产出假绿。使用 `arb.map` 与 `arb.oneOf` 的属性测试反例现在能缩到最小分支/来源值。异步不变量必须改用 `createPrng(seed)` 显式循环内 `await` 编写。相关机器门禁见 [Business test discipline as machine-enforced gates](2026-09-16-business-test-discipline-gates.md)。
+
+后续波次记录：[2026-12-21-ssh-pbt-wave-and-coverage-strata](./2026-12-21-ssh-pbt-wave-and-coverage-strata.zh.md) 将上述内核规则应用到 K01-K20 属性测试波次。

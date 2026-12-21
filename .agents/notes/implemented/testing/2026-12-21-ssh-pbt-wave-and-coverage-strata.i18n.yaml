@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-pbt-wave-and-coverage-strata.md: a15bee042cd48ddece90c627d74d1fd7d78e0c7d
+2026-12-21-ssh-pbt-wave-and-coverage-strata.zh.md: 0016ec043e505d3f079eec3f23c75168fb92915b

@@ -25,3 +25,5 @@ Storing source/branch lookup in `WeakMap` only without registering shrink-produc
 ## Consequences
 
 Existing synchronous callers see unchanged behavior (a repository scan found zero existing `forAll` calls passing an async callback). Bugs in test code that pass `async` to `forAll` now fail immediately with an actionable error instead of reporting false greens. Properties using `arb.map` and `arb.oneOf` now shrink counterexamples to minimal branch/source values. New property tests for asynchronous invariants must use `createPrng(seed)` loops with explicit `await`. Related machine enforcement is recorded in [Business test discipline as machine-enforced gates](2026-09-16-business-test-discipline-gates.md).
+
+Follow-up wave record: [2026-12-21-ssh-pbt-wave-and-coverage-strata](./2026-12-21-ssh-pbt-wave-and-coverage-strata.md) applies these kernel rules to the K01-K20 property wave.

@@ -146,3 +146,7 @@ Standalone scripts run directly from the repository root without `run.mjs`; each
 | --- | --- | ---: | ---: | ---: | --- |
 | `node benchmarks/ssh/perf-agents-log.mjs` (20 ms simulated RTT per exec) | Small one-shot finish log (200 KiB stdout + 20 KiB stderr) | 128.45 ms | 35.97 ms | 3.57x | 5 -> 1 `exec` calls |
 | `node benchmarks/ssh/perf-agents-log.mjs` (20 ms simulated RTT per exec) | Large log (4 MiB stdout + 20 KiB stderr) | 295.65 ms | 289.38 ms | 1.02x | 9 -> 8 `exec` calls (oversized stdout falls back to chunked reads) |
+| `node benchmarks/ssh/perf-worker-cache.mjs` (10 ms simulated RTT, simulated node boot 30 ms, median of 12 interleaved cycles) | Steady-state worker reconnect after install (119,030-byte script) | 140.15 ms | 43.98 ms | 3.19x | 3 steps / 3 RTTs / 119,030 B upload -> 1 channel open / 1 RTT / 0 B |
+| `node benchmarks/ssh/perf-worker-cache.mjs` (40 ms simulated RTT, median of 12 interleaved cycles) | Steady-state worker reconnect after install | 229.57 ms | 73.82 ms | 3.11x | 3 steps / 3 RTTs / 119,030 B upload -> 1 channel open / 1 RTT / 0 B |
+
+The one-time cache installation during cold start costs more than a plain reconnect (~150.95 ms at 10 ms RTT, ~270.53 ms at 40 ms RTT in the same model); subsequent idle-timeout reconnects within the same host process amortize it. Remote script byte size depends on the embedded parser payload and is read from the live `buildRemoteWorkerScript()` at benchmark runtime.

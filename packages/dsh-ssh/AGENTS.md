@@ -127,7 +127,7 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   均以 0600 原子写入，只存非机密聚合开关、路径覆盖、手动固定目录与项目/会话元数据，绝不落盘凭据或会话正文，
   也不改动 `SshHostSummary` 与跨插件服务 `dshSsh` 的字段契约。
 - 远端探测与会话读取优先走每主机常驻 worker（`RemoteProbeWorker`）：经 `SshEngine.openExecChannel` 复用
-  一条长驻 `node` 进程通道，脚本用 `mktemp` 临时文件上传并在进程退出时自删；远端按递归 `fs.watch`
+  一条长驻 `node` 进程通道，脚本优先按内容 sha256 前 32 hex 复用远端 `${DSH_HOME:-$HOME/.dsh}/.dsh-ssh-worker-<hash32>.js` 缓存（0600 原子 tmp+mv 安装、超 24h 旧 hash 清理，缓存模式设 `DSH_SSH_WORKER_CACHE=1` 不自删）；仅在本进程内已对同 engine+alias 安装过该 hash 时先试单通道缓存快路径（`sh -c` 校验存在与 `wc -c` 字节数后 exec node，4s 未 ready/异常即关闭尝试通道干净回落），未命中或失败回落原 `mktemp` 上传并自删路径并顺手原子安装缓存，监听回调带 `this.channel === channel` 守卫防旧尝试通道迟到事件串扰；远端按递归 `fs.watch`
   变更代次 + 基于 `process.hrtime.bigint()` 单调时钟的 30 秒 TTL 短路无变化探测（抗墙钟回拨），并缓存会话头首行、projcache JSON 与同版本解析结果。worker
   启动或请求失败时回退到一次性 `SshEngine.execStream` 路径（经 stdin 传脚本与 JSON 参数避免 shell 注入与
   `ARG_MAX` 限制）；两条路径都先校 `realpath` 位于远端 `$DSH_HOME/sessions` 内并做 `fileVersion`/`afterSeq`

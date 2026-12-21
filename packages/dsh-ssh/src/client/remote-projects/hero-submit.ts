@@ -170,6 +170,20 @@ export function mountHeroRemoteSubmit(controller: RemoteProjectsController): () 
       return
     }
 
+    if (snap.heroHarness !== null) {
+      if (imageElements.length > 0 || text === '') {
+        controller.rejectHeroHarnessImages()
+        return
+      }
+      if (snap.heroHarnessLaunching) return
+      void controller.sendHeroRemotePrompt(text, [], () => {
+        if (readDraftText(input) !== text) return
+        removeDraftAttachments(card)
+        clearDraftText(input)
+      })
+      return
+    }
+
     const send = (images: Omit<RemoteDraftImage, 'id'>[]): void => {
       const latest = controller.getSnapshot()
       if (latest.heroDevice === 'local' || latest.heroWorkspace === null

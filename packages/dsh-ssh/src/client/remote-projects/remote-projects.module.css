@@ -1822,6 +1822,42 @@
 .composerModelPopover {
   min-width: 280px;
   width: 312px;
+  max-height: max(160px, calc(100vh - 190px));
+  overflow-y: auto;
+}
+
+.composerModelPopover > * {
+  flex-shrink: 0;
+}
+
+.heroHarnessErrorCard {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  max-width: min(360px, 85vw);
+  white-space: normal;
+  border-color: var(--dsw-alias-state-error-primary, #ef4444);
+}
+
+.heroHarnessErrorText {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary, #ef4444);
+  overflow-wrap: anywhere;
+}
+
+.heroHarnessErrorClose {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 18px;
+  padding: 0 2px;
 }
 
 .popoverRow {

@@ -12,6 +12,15 @@ import { assertSshLaunchCommand, harnessShellJoin, harnessShellQuote } from './h
 import { spawnLocalHarnessStdio, type LocalHarnessStdioOptions } from './harness-stdio-local.ts'
 
 const REMOTE_SESSIONS_RELATIVE = '/.dsh/dsh-agents/harness-sessions'
+
+/** Non-interactive SSH sh skips login rc files; prepend common CLI and Node install directories. */
+const REMOTE_HARNESS_PATH_SETUP = [
+  'export PATH="$HOME/.local/bin:$HOME/Library/pnpm/bin:$HOME/Library/pnpm:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.local/share/fnm/aliases/default/bin:$HOME/Library/Application Support/fnm/aliases/default/bin:$HOME/.npm-global/bin:$HOME/.local/share/pnpm:$HOME/.local/share/pnpm/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+  'for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin; do',
+  '  if [ -x "$_d/node" ]; then PATH="$_d:$PATH"; fi',
+  'done',
+  'export PATH',
+].join('\n')
 const REMOTE_KILL_TIMEOUT_MS = 5_000
 const REMOTE_KILL_GRACE_MS = 1_500
 const REMOTE_CLOSE_FALLBACK_MS = 7_000
@@ -196,7 +205,7 @@ async function openSsh(profile: HarnessProfile, adapter: HarnessAdapter, face: H
   const directory = remoteHome.replace(/\/+$/, '') + REMOTE_SESSIONS_RELATIVE + '/' + randomUUID()
   const launch = protocol.launch(profile)
   assertSshLaunchCommand(profile.env, launch.argv)
-  const lines = ['umask 077', 'cd ' + harnessShellQuote(cwd) + ' || exit 125']
+  const lines = ['umask 077', 'cd ' + harnessShellQuote(cwd) + ' || exit 125', REMOTE_HARNESS_PATH_SETUP]
   for (const [key, value] of Object.entries(profile.env ?? {})) lines.push('export ' + key + '=' + harnessShellQuote(value))
   lines.push('echo $$ > ' + harnessShellQuote(directory + '/pid'))
   lines.push('exec ' + harnessShellJoin(launch.argv))

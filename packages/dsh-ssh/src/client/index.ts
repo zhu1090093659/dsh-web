@@ -128,6 +128,16 @@ export function apply(ctx: ClientContext): void {
       if (typeof workspace?.openSession !== 'function') throw new Error('uiWorkspace is unavailable')
       workspace.openSession(sessionId)
     },
+    ensureSessionListed: async (sessionId) => {
+      const sessions = (ctx as unknown as { get?(name: string): unknown }).get?.('sessions') as {
+        list?: { getSnapshot?: () => { byId?: Record<string, unknown> } }
+        refresh?: () => Promise<unknown>
+      } | undefined
+      try {
+        if (sessions?.list?.getSnapshot?.().byId?.[sessionId] !== undefined) return
+        await sessions?.refresh?.()
+      } catch { /* openNativeSession still runs */ }
+    },
   })
   ctx.effect(() => () => { remoteProjects.dispose() }, 'dsh-ssh: remote projects controller')
   // Re-apply a live font change to open terminals without reconnecting.

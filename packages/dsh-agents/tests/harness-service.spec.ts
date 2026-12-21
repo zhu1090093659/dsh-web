@@ -346,7 +346,7 @@ describe('ssh harness runner', () => {
     }
     const instance = new HarnessHostService({ dir, adapters, ssh: () => face, remote: new SshHarnessRunner({ ssh: () => face, pollIntervalMs: 5 }) })
     services.push(instance)
-    const profile = instance.save({ name: 'Remote', adapter: 'fake', transport: 'ssh', sshHost: 'dev' })
+    const profile = instance.save({ name: 'Remote', adapter: 'fake', transport: 'ssh', sshHost: 'dev', args: ['--hang'] })
     const outcome = await (await instance.startRun(profile, { prompt: 'x', cwd: '/' })).result
     expect(outcome.ok).toBe(false)
     expect(outcome.error).toContain('status poll failed')

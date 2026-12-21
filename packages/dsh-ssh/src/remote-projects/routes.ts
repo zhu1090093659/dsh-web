@@ -20,11 +20,13 @@ import {
 } from '../protocol.ts'
 import { RemoteActionError, RemoteImageError, RemotePromptImageError, sanitizePromptImageName, type RemoteProjectsManager } from './manager.ts'
 import type { RemoteSessionMirror } from './mirror.ts'
+import type { RemoteHarnessBridge } from './harness.ts'
 
 export interface RemoteProjectsRoutesDeps {
   manager: RemoteProjectsManager
   allowed: (req: IncomingMessage) => boolean
   mirror?: RemoteSessionMirror
+  harness?: RemoteHarnessBridge
 }
 
 function queryParam(url: URL, name: string): string | undefined {
@@ -142,7 +144,7 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
   upgrade: WebUpgradeRoute
   closeAllClients: () => void
 } {
-  const { manager, allowed, mirror } = deps
+  const { manager, allowed, mirror, harness } = deps
   const mirrorMeta = (): {
     mirrors: string[]
     mirrorTargets: ReturnType<RemoteSessionMirror['targets']>
@@ -770,6 +772,55 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           const status = error instanceof RemoteImageError ? error.status : 500
           writeJson(res, status, { error: errorMessageOf(error) })
         }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsHarnessCatalog,
+      handler: (req, res) => {
+        if (!guard(req, res, 'GET')) return
+        if (harness === undefined) {
+          writeJson(res, 200, { available: false, adapters: [], profiles: [] })
+          return
+        }
+        const result = harness.catalog()
+        writeJson(res, result.status, result.body)
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsHarnessOptions,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        if (harness === undefined) {
+          writeJson(res, 503, { error: 'remote harness bridge is unavailable', code: 'harness-adapter-unavailable' })
+          return
+        }
+        const body = await readJsonBody(req, { objectOnly: true })
+        if (body === null) {
+          writeJson(res, 400, { error: 'invalid JSON body', code: 'invalid-request' })
+          return
+        }
+        const result = await harness.options(body)
+        writeJson(res, result.status, result.body)
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsHarnessLaunch,
+      handler: async (req, res) => {
+        if (!guard(req, res, 'POST')) return
+        if (harness === undefined) {
+          writeJson(res, 503, { error: 'remote harness bridge is unavailable', code: 'harness-adapter-unavailable' })
+          return
+        }
+        const body = await readJsonBody(req, { objectOnly: true })
+        if (body === null) {
+          writeJson(res, 400, { error: 'invalid JSON body', code: 'invalid-request' })
+          return
+        }
+        const result = await harness.launch(body)
+        writeJson(res, result.status, result.body)
       },
     },
   ]

@@ -132,6 +132,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 - `ssh` 配置必须指定一个 `dsh-ssh` 主机别名。`dsh-ssh` 在场时别名在保存时校验，未知别名返回 `harness-ssh-host-unknown`；没有 `dsh-ssh` 时配置仍可保存，运行时返回 `harness-ssh-unavailable`。一次性 `ssh` 运行器在数字 `pid` 文件旁的 `pid.start` 侧车文件记录进程启动标识，并在判活或发取消/超时信号前核对，PID 被其他进程复用时判为 lost 且绝不发信号；只有目标确为进程组组长时才按进程组发信号。
 - `dsh-agents` 行发布适配器子插件注册所用的 `agentsHarness` cordis 服务。已启用且适配器已安装的配置注册一个名为 `agents-harness:<id>` 的 DSH 子代理提供方与一个模型可调用工具；停用的配置或适配器包未挂载的配置两者都不注册。
 - 提供方声明不支持 agent 选项、agent 预设、输出 schema 与深度限制，且 `inheritsParentContext` 为 false。当适配器声明了持久流式协议且传输支持时，一次运行会打开持久会话：每个会话一个进程，把助手文本、思考与工具更新以及状态和错误条目流式写入有界记录，一轮结算后回到 `idle` 并接受追加消息，取消时中止当前轮次而不关闭会话，关闭时结束进程。工具参数为 `description`（必填，简短显示标签）、`prompt`（必填，完整任务文本，最多 32000 字符）与可选的 `name`，启动后立即返回 `{ kind: 'activation', name }`，CLI 在后台运行。DSH 的 `subagent_<id>` 激活仍在首轮结算时向 DSH 交付唯一一份最终 `SubagentResult`；底层会话保持打开，供实时 UI 追加消息、取消与权限审批。未声明 `protocol` 的适配器，或 `dsh-ssh` 面缺少 `openChannel` 的 `ssh` 配置，回落到一次性运行器：它只接受文本提示词、不接收后续消息，并在 CLI 退出时交付结果。
+- 面向同类宿主插件（如 `dsh-ssh`）的可选宿主内部服务 `agentsHarnessNative`（`apiVersion: 1`，在 `src/host/remote-harness.ts`）：成员为 `available()`、`catalog()`、`options(target, probe?)` 与 `launch(target)`。`target` 携带 `sshHost`（`dsh-ssh` 别名）、绝对 POSIX `cwd` 与 `source`（`{ kind: 'adapter', adapter }` 或 `{ kind: 'profile', profileId }`），外加可选的 `model`、`reasoningEffort`、`permissions`、`sessionMode`（仅 ACP 适配器接受非空值）。它不落盘新配置，而是把已注册流式适配器或已启用保存配置组装成 `transport: 'ssh'` 的 `HarnessProfile` 并经 `gateHarnessDraft` 校验（复用同一 `sshHost` 的保存配置时保留其 `command`、`settingsPath`、`appDataDir` 与 `env`（含其为本机配置的 `PATH` 覆盖）；跨主机复用时剔除 `settingsPath`、`appDataDir`、`PATH` 以及 `HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_*`、`NODE_OPTIONS` 等本机路径型环境变量，`command` 仅在不包含 `/` 或 `\` 路径分隔符时继承裸命令名（否则回落适配器默认命令），保留内联 `settings`、其余非路径 `env`、`args` 与 `agent` 等逻辑参数。`NativeAgentMirror` 对 `transport: 'ssh'` 且 `cwd` 以 `/` 开头的配置直接采用该绝对 POSIX 路径作为本地镜像会话 header 的 `cwd`，使本机日志与远端 `cd` 目录在任意宿主操作系统上保持一致）。`launch` 用 `NativeAgentMirror` 在本机打开原生镜像会话并投递 `firstMessage`（投递失败调用 `discard` 回滚镜像），返回 `{ sessionId }`。
 
 ### 适配器
 
@@ -142,7 +143,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 - [dsh-agents-kimi-code](../dsh-agents-kimi-code/README.zh.md)：Kimi Code CLI 的 `kimi-code` 适配器。
 - [dsh-agents-antigravity](../dsh-agents-antigravity/README.zh.md)：Antigravity headless CLI 的 `antigravity` 适配器。
 
-命令行、提示词传输、输出解析、版本探测以及是否通过 `protocol: { kind, launch(profile) }` 声明持久流式协议都归各适配器包所有；版本探测超时为 15 秒，探测失败返回 `harness-probe-failed`。Kimi Code 与 Antigravity 声明 `acp`（`kimi acp` / `agy acp`，NDJSON stdio 上的 JSON-RPC 2.0）；Claude Code 声明 `claude-stream-json`（`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`）；Codex 声明 `codex-app-server`（`codex app-server`）。Claude 与 Codex 走 ACP 需要第三方适配器，因此官方二进制改用各自的原生流式协议。适配器的一次性调用仍保留给兜底路径。适配器遵循各供应商当前文档。适配器同时以独立包和全家桶聚合行安装时是幂等的：已注册的适配器 id 会被跳过，而不是让该行失败。
+命令行、提示词传输、输出解析、版本探测以及是否通过 `protocol: { kind, launch(profile) }` 声明持久流式协议都归各适配器包所有；版本探测超时为 15 秒，探测失败返回 `harness-probe-failed`。Kimi Code 与 Antigravity 声明 `acp`（`kimi acp` / `agy acp`，NDJSON stdio 上的 JSON-RPC 2.0）；Claude Code 声明 `claude-stream-json`（`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`）；Codex 声明 `codex-app-server`（`codex app-server`）。Claude 与 Codex 走 ACP 需要第三方适配器，因此官方二进制改用各自的原生流式协议。适配器的一次性调用仍保留给兜底路径。适配器遵循各供应商当前文档。适配器同时以独立包和全家桶聚合行安装时是幂等的：已注册的适配器 id 会被跳过，而不是让该行失败；同一适配器包的两行并存时，持有注册的一行卸载后，存活的一行会自动接管注册。
 
 ### 权限审批
 
@@ -183,7 +184,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 ### 运行器
 
 - 持久本机会话不经过 shell 直接 spawn CLI，把配置 `env` 合并到宿主环境之上，并把相对 `cwd` 按会话 cwd 解析。在 Windows 上，npm 生成的 `.cmd` 启动器会被解析为 JavaScript 入口并用当前 Node 可执行文件启动，因此本机探测和执行仍直接管理进程，不调用命令 shell。配置的 `timeoutMs` 约束每一轮，到期即中止该轮。
-- 持久 `ssh` 会话要求 `dsh-ssh` 面提供 `openChannel`。它解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-sessions/<uuid>/`（0700 目录），上传 `session.sh`（本地 0600 临时文件，包含 cwd、导出的 env（包括任何密钥）、写 pid 文件与 `exec <argv>`），在远端 chmod 0600，并在远端支持 `setsid --wait` 时用它启动（使 pid 成为进程组组长），否则用 `sh` 启动。关闭会话时杀掉进程组（先 SIGTERM 再经兜底 exec 发 SIGKILL）并删除会话目录；启动失败也会删除。远端 `cwd` 是配置 `cwd` 相对远端 `$HOME` 的路径，给出绝对路径时按绝对路径运行。创建远端目录前会校验环境变量名必须匹配 `[A-Za-z_][A-Za-z0-9_]*`、启动命令名不得以 `-` 开头（与旧一次性 SSH 运行器同一道闸），不合规的配置在上传前直接拒绝。
+- 持久 `ssh` 会话要求 `dsh-ssh` 面提供 `openChannel`。它解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-sessions/<uuid>/`（0700 目录），上传 `session.sh`（本地 0600 临时文件，包含 cwd、PATH 引导、导出的 env（包括任何密钥）、写 pid 文件与 `exec <argv>`），在远端 chmod 0600，并在远端支持 `setsid --wait` 时用它启动（使 pid 成为进程组组长），否则用 `sh` 启动。关闭会话时杀掉进程组（先 SIGTERM 再经兜底 exec 发 SIGKILL）并删除会话目录；启动失败也会删除。远端 `cwd` 是配置 `cwd` 相对远端 `$HOME` 的路径，给出绝对路径时按绝对路径运行。`session.sh` 在 `cd` 之后、导出 `env` 之前先导出基础 `PATH`（含 `$HOME/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin` 以及常见 pnpm/volta/fnm/bun/cargo/asdf/nvm 目录），使非交互 SSH `sh` 能找到 CLI 与 `node`，显式配置的 `env.PATH` 仍在其后覆盖。创建远端目录前会校验环境变量名必须匹配 `[A-Za-z_][A-Za-z0-9_]*`、启动命令名不得以 `-` 开头（与旧一次性 SSH 运行器同一道闸），不合规的配置在上传前直接拒绝。
 - 旧一次性运行器只保留给未声明 `protocol` 的自定义适配器，或 `dsh-ssh` 面没有 `openChannel` 的 `ssh` 部署。本机一次性运行器不经过 shell 直接 spawn CLI，把配置 `env` 合并到宿主环境之上，适配器要求时经 stdin 送入提示词，并把相对 `cwd` 按会话 cwd 解析。可选超时先发 SIGTERM，5 秒后发 SIGKILL。
 - 旧 `ssh` 一次性运行器先解析远端 `$HOME`，在 `umask 077` 下创建 `$HOME/.dsh/dsh-agents/harness-runs/<runId>/`（0700 目录），经 `dsh-ssh` 的 upload 面把本地 0600 临时文件 `prompt.txt`、`cmd.sh`、`wrapper.sh` 上传进去，可用 `setsid` 时以 `setsid` 脱离启动，否则用 `nohup`，每秒轮询一次状态，原子写入退出码，在传输每次调用 2 MiB 上限内用有界 base64 分片读取 stdout 最后 16 MiB 与 stderr 最后 256 KiB，结算后删除运行目录（杀进程无法确认或取消截止时间触发时除外），并先以 SIGTERM、5 秒后以 SIGKILL 取消整个进程组。缺少退出记录时该次运行判为失败。远端 `cwd` 是配置 `cwd` 相对远端 `$HOME` 的路径，留空则在远端 home 运行。
 - 一次性运行器保留 stdout 最后 16 MiB 与 stderr 最后 256 KiB，失败诊断限制在 4 KiB。Harness 提示词限制在 32000 字符以内。
@@ -253,7 +254,8 @@ POST /dsh-agents/api/harness/close
 
 ## 存储
 
-- 单个 JSON 账本 `$DSH_HOME/dsh-agents/ledger.json`，以 fsync 临时文件加 rename 写入，经 `ledger.json.lock` 由唯一 pid 占有。
+- 单个 JSON 账本 `$DSH_HOME/dsh-agents/ledger.json`，以 fsync 临时文件加 rename 写入，经 `ledger.json.lock` 由唯一 pid 占有；其 `runs` 数组只保存会话运行记录，使支持 Harness 之前的版本仍能正常读取。
+- Harness 运行历史保存在 `$DSH_HOME/dsh-agents/harness-run-history.json`（schema 版本 1，最多 200 条，在账本锁保护下以同样的原子 rename 写入），只存没有会话 id 的 Harness 运行记录；打开时滞留的 `running` 记录归为 `failed`、旧版混入账本的 Harness 记录会被迁出，损坏的历史文件会被忽略而不会停用全部小队功能。
 - 不可读、损坏或代次不符的账本会被明确报出并原样保留：本插件从不重置、隔离或覆盖用户的定义。
 - Harness 账本 `$DSH_HOME/dsh-agents/harnesses.json`（schema 版本 1）以同样方式写入并在 `harnesses.json.lock` 下持有；缺失的 Harness 账本在首次打开时创建为空账本，不可读或损坏的则以 `ledger-corrupt` 报出并原样保留。
 - 插件正常卸载会取消所有被跟踪的 Harness 运行，并取消或关闭所有存活的 Harness 会话；宿主异常崩溃后，脱离的本地或远端 CLI 进程可能仍在运行，而记录里的运行会在下次打开时被校正为 `failed`。
@@ -267,6 +269,7 @@ POST /dsh-agents/api/harness/close
 - Harness CLI 按配置的权限审批模式运行。`auto`（默认）自动应答 CLI 的权限请求，保留此前无人值守的全权限行为：ACP 优先选一次性的 `allow_once`，其次 `allow_always`，遇到选择题（同一 allow 类型有多个选项）时停在会话上等人工选择而不是猜测；Claude 以 `--dangerously-skip-permissions` 启动；Codex 以 `approvalPolicy: 'never'` 与 `sandbox: 'danger-full-access'` 启动。`manual` 把权限请求停在会话上（`status: waiting-permission`）并送到本机 loopback/同源 UI：ACP 按 agent 发来的选项原样提供，Claude 的 `can_use_tool` 提供 allow/deny，Codex 的命令与文件修改审批提供 `accept`、`acceptForSession`、`decline` 与 `cancel`；Claude 手动模式以 `--permission-prompt-tool=stdio --permission-mode default` 启动，Codex 手动模式使用 `approvalPolicy: 'on-request'` 与 `sandbox: 'workspace-write'`。无法询问权限的一次性回退会在进程启动前拒绝 `manual` 配置（Claude Code、Codex 与 Antigravity）。
 - Harness 配置的 `command`、`args`、`env` 与 `cwd` 是用户自写的配置，以宿主用户权限（`ssh` 传输时为 SSH 账户权限）执行。本插件没有自己的凭据存储——各 CLI 使用自己的登录——但 `env` 条目（包括用户放入的 API key）以明文存放在仅所有者可读的 Harness 账本（0600）中，并返回给受信任的 agents 面板；持久 SSH 会话也会把它们写进远端 0700 会话目录的 `session.sh`，该目录在关闭或启动失败后删除。旧 `ssh` 运行器以 umask 077 创建远端运行目录（0700 目录；启动器写入的文件在同一 umask 下为 0600），并在确认结算后删除。
 - 提示词经 stdio（一次性兜底路径经 stdin 或 argv）传给 CLI，并被发送到该供应商的模型；Harness 工具不向模型提供模型或预设选择。
+- `agentsHarnessNative` 是宿主进程内的能力面，不注册任何 HTTP 路由；其 `catalog()` 返回完整的 `HarnessProfile`（含 `env` 与 `settings`），消费方插件在向网络或浏览器转发前必须自行投影为非机密字段。它的 `options`/`launch` 在宿主侧构建并校验 profile，要求目标适配器声明持久流式协议且 `dsh-ssh` 提供 `openChannel`，远端 `cwd` 必须是绝对 POSIX 路径。
 
 ## 已知限制
 

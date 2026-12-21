@@ -301,7 +301,9 @@ export class NativeAgentMirror {
     if (openSession === undefined || this.harness.message === undefined) {
       throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no streaming harness session host')
     }
-    const cwd = resolveHarnessCwd(input.profile.cwd, input.baseCwd)
+    const cwd = input.profile.transport === 'ssh' && input.profile.cwd?.startsWith('/') === true
+      ? input.profile.cwd
+      : resolveHarnessCwd(input.profile.cwd, input.baseCwd)
     // Resolve host services before spawning a CLI so missing services fail without leaking a process.
     const dataService = this.sessionData()
     const sessions = this.sessionStore()

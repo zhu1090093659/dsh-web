@@ -115,6 +115,11 @@ describe('openSsh launch gate property tests', () => {
         const expectedScript = [
           'umask 077',
           'cd ' + harnessShellQuote('/home/tester/work') + ' || exit 125',
+          'export PATH="$HOME/.local/bin:$HOME/Library/pnpm/bin:$HOME/Library/pnpm:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.local/share/fnm/aliases/default/bin:$HOME/Library/Application Support/fnm/aliases/default/bin:$HOME/.npm-global/bin:$HOME/.local/share/pnpm:$HOME/.local/share/pnpm/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"',
+          'for _d in "$HOME/.nvm/versions/node"/*/bin "$HOME/.local/share/fnm/node-versions"/*/installation/bin "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin; do',
+          '  if [ -x "$_d/node" ]; then PATH="$_d:$PATH"; fi',
+          'done',
+          'export PATH',
           ...expectedExports,
           'echo $$ > ' + harnessShellQuote(remoteDir + '/pid'),
           'exec ' + harnessShellJoin(argv),

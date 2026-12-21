@@ -18,6 +18,7 @@ import { captureConnection, type HostConnectionReader } from './host/connection-
 import { createHostRunGateway, resolvePinnedPreset, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
 import { NativeAgentMirror } from './host/native-mirror.ts'
 import { NativeLaunchCoordinator } from './host/native-launch.ts'
+import { AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace } from './host/remote-harness.ts'
 import { AgentsHostService } from './host/service.ts'
 import { readService } from './host/services.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from './tool-surface.ts'
@@ -328,6 +329,8 @@ export function apply(ctx: Context, config?: Config): void {
           if (agent?.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
         },
       })
+      const disposeNativeService = tryProvideService(ctx, AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace({ harness: harnessService, mirror: nativeMirror }))
+      if (disposeNativeService !== undefined) disposers.push(disposeNativeService)
       disposers.push(() => { nativeMirror.dispose() })
       for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch)) disposers.push(ctx.webServer.register(route))
       void nativeMirror.restore().catch((error: unknown) => { warn(ctx, '[dsh-agents] native mirror restore failed', error) })

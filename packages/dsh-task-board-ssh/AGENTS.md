@@ -52,6 +52,7 @@
   `workspaces/<runId>/` 是按次工作树，`bundles/` 是 bundle 的中转目录。
   git 运行的分支名一律是 `dsh-task/<runId>`。
 - 账本载荷不含日志字节：写入前过 `trimSshLedgerPayload`，序列化必须严格低于 64 KiB。
+- 轮询 tick 跨运行用有界并发池（默认 `pollConcurrency = 4`，共享 index cursor，保留重入锁与单 run 异常隔离）并行做远端读取；账本同步写依赖 Node 事件循环 run-to-completion 不交错（勿套异步链破坏 `writePayload` 同步契约）。`SshRemote.statusAndTail` 单次 ssh.exec 合并读 status+tail（分隔符缺失如只执行首动词的 fake 内部自动回落分别读），引擎对无 `statusAndTail` 的鸭子 remote 也回落原路径；`writePayload` 与实时 `integration.read` 规范化 JSON（对齐 version、排除自动 updatedAt）全等时跳过 `integration.write`。`trimSshLedgerPayload` 收缩用游标与精确递减字节缓存保持与旧逐项 `slice(1)` 参考结果逐字节等价。
 - 适配器的命令行是快照测试的对象；dsh 与 claude 的输出夹具是真实 CLI 录制的，重新录制
   的命令写在 `tests/fixtures/RECORDING.md`。codex 未实机核实，改动时保持这条标注。
 

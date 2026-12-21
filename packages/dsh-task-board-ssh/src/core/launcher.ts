@@ -112,6 +112,36 @@ export function buildLauncherCommand(input: {
   return `TASK_BOARD_SSH_STATE=${shellQuote(input.stateDir)} ${shellJoin(words)}`
 }
 
+const STATUS_TAIL_TAG = '__dsh_tb_ssh_status_tail__'
+const STATUS_TAIL_DELIMITER = `\n${STATUS_TAIL_TAG}\n`
+
+/**
+ * Runs status then tail in one remote shell; the tag line separates the status line from raw tail bytes.
+ */
+export function buildStatusAndTailCommand(input: {
+  stateDir: string
+  runId: string
+  offset?: number
+  limit?: number
+}): string {
+  const status = buildLauncherCommand({ stateDir: input.stateDir, verb: 'status', runId: input.runId })
+  const tail = buildLauncherCommand({
+    stateDir: input.stateDir,
+    verb: 'tail',
+    runId: input.runId,
+    offset: input.offset ?? 0,
+    ...(input.limit === undefined ? {} : { limit: input.limit }),
+  })
+  return `${status}; printf '\\n%s\\n' ${shellQuote(STATUS_TAIL_TAG)}; ${tail}`
+}
+
+export function parseStatusAndTailOutput(output: string, offset: number): { status: LauncherStatus; text: string; bytes: number } | undefined {
+  const index = output.indexOf(STATUS_TAIL_DELIMITER)
+  if (index === -1) return undefined
+  const text = output.slice(index + STATUS_TAIL_DELIMITER.length)
+  return { status: parseLauncherStatus(output.slice(0, index)), text, bytes: offset + new TextEncoder().encode(text).length }
+}
+
 export function agentScript(command: SshAgentCommand): string {
   // `run_exec` already supplies stdin, so templates without `stdinFile` preserve
   // operator redirections and pipelines verbatim.

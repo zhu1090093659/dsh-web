@@ -11,7 +11,7 @@ import {
   type SshCustomTemplates,
 } from '../core/adapters/index.ts'
 import type { DshSshHost, DshSshService, TaskBoardExtensionHost, TaskBoardLaunchContext, TaskBoardLaunchDecision, TaskBoardStatusChangedEvent, TaskBoardTaskDeletedEvent } from '../core/contract.ts'
-import { SSH_ERROR_MAX_LENGTH, SSH_SUMMARY_MAX_LENGTH } from '../core/ledger.ts'
+import { SSH_ERROR_MAX_LENGTH, SSH_LEDGER_VERSION, SSH_SUMMARY_MAX_LENGTH } from '../core/ledger.ts'
 import { REMOTE_STATE_SUFFIX, runFilePath, type LauncherStatus } from '../core/launcher.ts'
 import { isTerminalRunPhase, type SshAgentKind, type SshAgentTarget, type SshRunPhase, type SshRunRecord, type SshTarget } from '../core/target.ts'
 import type { TaskRecord } from '../core/task-record.ts'
@@ -32,7 +32,7 @@ import {
 import { LOG_WINDOW_BUDGET_BYTES, PUBLISH_BODY_LIMIT_BYTES, SshLogWindows, byteLength, sliceFromByte, takeWithinBudget } from './logs.ts'
 import { SSH_DEGRADED_SUMMARY_MARKER, proxyPreamble, runPrompt } from './prompt.ts'
 import { admitRuns, type SshQueueEntry } from './queue.ts'
-import { SshRemote } from './remote.ts'
+import { SshRemote, type SshRemoteRef, type SshStatusAndTail, type SshTailPage } from './remote.ts'
 import {
   agentProgram,
   lastActivity,
@@ -51,6 +51,8 @@ import type { HostTimerFace } from './timers.ts'
 import { readUntrackedFiles, untrackedNote, type SshWorkspaceStrategyResolver } from './workspace-seam.ts'
 
 export const DEFAULT_POLL_INTERVAL_MS = 2_000
+
+export const DEFAULT_POLL_CONCURRENCY = 4
 
 export const LOST_AFTER_FAILURES = 3
 
@@ -76,6 +78,7 @@ export interface SshRunEngineOptions {
   now?: () => number
   uuid?: () => string
   pollIntervalMs?: number
+  pollConcurrency?: number
   sleep?: (ms: number) => Promise<void>
   commandTimeoutMs?: number
   log?: (message: string, detail?: unknown) => void
@@ -190,6 +193,19 @@ function parseWindow(text: string): string {
   return text.length <= PARSE_WINDOW ? text : text.slice(text.length - PARSE_WINDOW)
 }
 
+type EngineRemote = Omit<SshRemote, 'statusAndTail'> & {
+  statusAndTail?: (ref: SshRemoteRef, offset: number, limit?: number) => Promise<SshStatusAndTail>
+}
+
+function payloadBodyKey(value: unknown): string | undefined {
+  const candidate = value !== null && typeof value === 'object' && !('version' in value)
+    ? { ...(value as Record<string, unknown>), version: SSH_LEDGER_VERSION }
+    : value
+  const parsed = readHostPayload(candidate)
+  if (parsed === undefined) return undefined
+  return JSON.stringify(writeHostPayload(parsed, 0))
+}
+
 /**
  * A deployment override replaces every built-in command template.
  */
@@ -238,13 +254,14 @@ export class SshRunEngine {
   private readonly now: () => number
   private readonly uuid: () => string
   private readonly pollIntervalMs: number
+  private readonly pollConcurrency: number
   private readonly sleep: (ms: number) => Promise<void>
   /**
    * Launch ids remain reserved until the run record takes ownership.
    */
   private readonly reserved = new Map<string, { runId: string; executionId: string; startedAt: number }>()
   private readonly log: (message: string, detail?: unknown) => void
-  private readonly remote: SshRemote
+  private readonly remote: EngineRemote
   private readonly jobs = new Map<string, SshJob>()
   private readonly known = new Map<string, KnownTaskRuns>()
   private readonly pumping = new Set<string>()
@@ -276,6 +293,8 @@ export class SshRunEngine {
     this.now = options.now ?? (() => Date.now())
     this.uuid = options.uuid ?? (() => crypto.randomUUID())
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
+    const concurrency = options.pollConcurrency ?? DEFAULT_POLL_CONCURRENCY
+    this.pollConcurrency = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : DEFAULT_POLL_CONCURRENCY
     this.sleep = options.sleep ?? (ms => new Promise<void>(resolve => { setTimeout(resolve, ms) }))
     this.log = options.log ?? ((message, detail) => {
       if (detail === undefined) console.error('[dsh-task-board-ssh] ' + message)
@@ -1227,10 +1246,23 @@ export class SshRunEngine {
     if (this.disposed || this.polling || !this.enabled()) return
     this.polling = true
     try {
-      for (const job of [...this.jobs.values()]) {
-        if (this.disposed) return
-        await this.pollJob(job)
+      const jobs = [...this.jobs.values()]
+      let cursor = 0
+      const worker = async (): Promise<void> => {
+        while (!this.disposed) {
+          const index = cursor
+          cursor += 1
+          const job = jobs[index]
+          if (job === undefined) return
+          try {
+            await this.pollJob(job)
+          } catch (error) {
+            this.log(`polling run ${job.runId} of task ${job.taskId} failed`, error)
+          }
+        }
       }
+      const workers = Array.from({ length: Math.min(this.pollConcurrency, jobs.length) }, () => worker())
+      await Promise.all(workers)
     } finally {
       this.polling = false
       this.publishSummary()
@@ -1248,9 +1280,18 @@ export class SshRunEngine {
       return
     }
     let status: LauncherStatus
+    let page: SshTailPage | undefined
+    const cursor = this.logs.cursor(job.taskId, run.runId) ?? run.bytes ?? 0
     try {
       const stateDir = await this.remote.stateDir(job.alias)
-      status = await this.remote.status({ alias: job.alias, stateDir, runId: run.runId })
+      const ref = { alias: job.alias, stateDir, runId: run.runId }
+      if (typeof this.remote.statusAndTail === 'function') {
+        const merged = await this.remote.statusAndTail(ref, cursor, LOG_WINDOW_BUDGET_BYTES)
+        status = merged.status
+        page = merged.page
+      } else {
+        status = await this.remote.status(ref)
+      }
     } catch (error) {
       job.failures += 1
       this.log(`the state of run ${run.runId} could not be read (${String(job.failures)} in a row)`, error)
@@ -1267,7 +1308,11 @@ export class SshRunEngine {
         const current = this.payloadOf(job.taskId)
         if (current?.activeRun?.runId === run.runId) this.writePayload(job.taskId, withActiveRun(current, { ...run, bytes, lastActivityAt: this.now() }))
       }
-      await this.readLogIncrement(job.taskId, target, run, bytes ?? 0)
+      if (page !== undefined) {
+        if ((bytes ?? 0) > cursor && page.text !== '') this.logs.push(job.taskId, run.runId, cursor, page.text, bytes ?? 0)
+      } else {
+        await this.readLogIncrement(job.taskId, target, run, bytes ?? 0)
+      }
       return
     }
     if (status.state === 'unknown') {
@@ -1652,6 +1697,12 @@ export class SshRunEngine {
 
 
   private writePayload(taskId: string, next: HostSshPayload): boolean {
+    try {
+      if (typeof this.host.integration.read === 'function') {
+        const current = this.host.integration.read(taskId)
+        if (current !== undefined && payloadBodyKey(current) === payloadBodyKey(next)) return true
+      }
+    } catch {  }
     try {
       this.host.integration.write(taskId, writeHostPayload(next, this.now()))
       return true

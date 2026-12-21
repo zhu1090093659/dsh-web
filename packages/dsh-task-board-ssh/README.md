@@ -72,7 +72,7 @@ A card's target is chosen in the create dialog's Run Mode section, or on its det
 
 ### Extension settings
 
-- `enabled`: the master switch; off withdraws the detail seat, the card badge, the create dialog's row, the four tools and the launch interceptor, and stops polling every run it follows.
+- `enabled`: the master switch; off withdraws the detail seat, the card badge, the create dialog's row, the four tools and the launch interceptor, and stops polling every run it follows. Followed runs poll with a merged status+tail read where supported at bounded cross-run concurrency (default 4), skipping unchanged ledger writes.
 - `defaultMode`, `defaultAgent` and `defaultHost`: what a card opens with before anyone pins a target.
 - `perHostCap`: how many runs one host executes at once, from 1 to 16, default 2; the rest wait in submission order.
 - `agentCommands`: per-agent command templates that replace the built-in command line.

@@ -13,7 +13,9 @@ import {
   buildLauncherCommand,
   buildLauncherInstallCommand,
   buildRunFileCommands,
+  buildStatusAndTailCommand,
   parseLauncherStatus,
+  parseStatusAndTailOutput,
   runDirectory,
   runFilePath,
   stateDirForHome,
@@ -62,6 +64,11 @@ export class SshRemoteError extends Error {
 export interface SshTailPage {
   text: string
   bytes: number
+}
+
+export interface SshStatusAndTail {
+  status: LauncherStatus
+  page: SshTailPage
 }
 
 export interface SshRemoteOptions {
@@ -208,6 +215,20 @@ export class SshRemote {
     }), 'tail')
     const text = result.stdout
     return { text, bytes: offset + new TextEncoder().encode(text).length }
+  }
+
+  async statusAndTail(ref: SshRemoteRef, offset: number, limit?: number): Promise<SshStatusAndTail> {
+    const result = await this.run(ref.alias, buildStatusAndTailCommand({
+      stateDir: ref.stateDir,
+      runId: ref.runId,
+      offset,
+      ...(limit === undefined ? {} : { limit }),
+    }), 'status')
+    const parsed = parseStatusAndTailOutput(result.stdout, offset)
+    if (parsed !== undefined) return { status: parsed.status, page: { text: parsed.text, bytes: parsed.bytes } }
+    const status = await this.status(ref)
+    const page = await this.tail(ref, offset, limit)
+    return { status, page }
   }
 
   /**

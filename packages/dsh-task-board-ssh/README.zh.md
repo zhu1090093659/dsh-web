@@ -72,7 +72,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-task-board-ssh
 
 ### 扩展设置
 
-- `enabled`：总开关；关闭即撤下详情席位、卡片徽标、新建弹窗里的那一行、四个工具与启动拦截器，并停掉对所有在跟运行的轮询。
+- `enabled`：总开关；关闭即撤下详情席位、卡片徽标、新建弹窗里的那一行、四个工具与启动拦截器，并停掉对所有在跟运行的轮询。在跟运行支持时以合并的 status+tail 单次远端读取与有界跨运行并发（默认 4）轮询，状态未变化时跳过重写账本。
 - `defaultMode`、`defaultAgent` 与 `defaultHost`：卡片在还没钉目标时打开的默认值。
 - `perHostCap`：一台主机同时跑几张卡，1 到 16，默认 2；超出的按提交顺序排队。
 - `agentCommands`：按 agent 覆写的命令模板，替换内置命令行。

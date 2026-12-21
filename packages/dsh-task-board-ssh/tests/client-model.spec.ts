@@ -3,7 +3,6 @@ import {
   draftOf,
   draftToTarget,
   isSshRunActive,
-  isSshTargeted,
   readSshLedger,
   sshCardView,
   targetSummaryParts,
@@ -53,7 +52,6 @@ describe('reading a card payload', () => {
     // Then nothing is claimed: no target, idle phase, and no chip
     expect(view.target).toBeUndefined()
     expect(view.phase).toBe('idle')
-    expect(isSshTargeted(task)).toBe(false)
     expect(readSshLedger(task)).toBeUndefined()
   })
 

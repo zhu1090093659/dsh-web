@@ -26,10 +26,6 @@ export function shellWriteFile(path: string, content: string): string {
   return `printf '%s' ${shellQuote(content)} > ${shellQuote(path)}`
 }
 
-export function shellWriteFiles(entries: readonly { path: string; content: string }[]): string {
-  return entries.map(entry => shellWriteFile(entry.path, entry.content)).join(' && ')
-}
-
 export function shellRemoveDir(path: string): string {
   return `rm -rf ${shellQuote(path)}`
 }

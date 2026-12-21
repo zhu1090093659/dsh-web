@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SSH_LEDGER_LIMIT_BYTES, parseSshLedgerPayload, sshLedgerPayloadBytes, trimSshLedgerPayload } from '../src/core/ledger.ts'
+import { SSH_LEDGER_LIMIT_BYTES, parseSshLedgerPayload, trimSshLedgerPayload } from '../src/core/ledger.ts'
 import type { SshLedgerPayload, SshPendingInstruction } from '../src/core/ledger.ts'
 import type { SshRunRecord } from '../src/core/target.ts'
 
@@ -49,7 +49,7 @@ describe('ledger payload trimming', () => {
     const trimmed = trimSshLedgerPayload(payload)
 
     // Then the stored bytes are strictly under 64 KiB, the history is capped, and the newest run survives
-    expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
+    expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
     expect(trimmed.history.length).toBeLessThanOrEqual(50)
     expect(trimmed.history.at(-1)?.runId).toBe('run-20261119-0199')
     expect(trimmed.activeRun?.runId).toBe('run-20261119-0200')
@@ -85,7 +85,7 @@ describe('ledger payload trimming', () => {
     const trimmed = trimSshLedgerPayload(payload, { maxBytes: 120 })
 
     // Then nothing but the version and timestamp is left, and it still fits
-    expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(120)
+    expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(120)
     expect(trimmed.history).toEqual([])
     expect(trimmed.activeRun).toBeUndefined()
     expect(trimmed.target).toBeUndefined()
@@ -224,7 +224,7 @@ describe('queued instruction', () => {
     const trimmed = trimSshLedgerPayload(payload)
 
     // Then the stored bytes stay under 64 KiB, the instruction is verbatim, and the account kept room for it
-    expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
+    expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
     expect(trimmed.pending).toEqual(pending)
     expect(trimmed.history.length).toBeGreaterThan(0)
     expect(trimmed.history.at(-1)?.runId).toBe('run-20261119-0199')
@@ -241,7 +241,7 @@ describe('queued instruction', () => {
     const trimmedWith = trimSshLedgerPayload(withPending, { maxBytes: 30_000 })
 
     // Then the instruction is carried in full and the history paid for it
-    expect(sshLedgerPayloadBytes(trimmedWith)).toBeLessThan(30_000)
+    expect(new TextEncoder().encode(JSON.stringify(trimmedWith)).length).toBeLessThan(30_000)
     expect(trimmedWith.pending?.text).toHaveLength(4_000)
     expect(trimmedWith.history.length).toBeLessThan(trimmedWithout.history.length)
   })
@@ -261,7 +261,7 @@ describe('queued instruction', () => {
     const trimmed = trimSshLedgerPayload(payload, { maxBytes: 200 })
 
     // Then the hard ceiling still holds and only then does the message go
-    expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(200)
+    expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(200)
     expect(trimmed.pending).toBeUndefined()
   })
 
@@ -279,7 +279,7 @@ describe('queued instruction', () => {
 
     // Then the instruction stays and its text is cut to the message ceiling
     expect(trimmed.pending?.text).toHaveLength(4_000)
-    expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
+    expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
   })
 
   it('operator whose pending instruction alone exceeds the ceiling still keeps the card target after pending yields', () => {
@@ -296,7 +296,7 @@ describe('queued instruction', () => {
     const trimmed = trimSshLedgerPayload(payload, { maxBytes: 700 })
 
     // Then pending yields first and the pinned target is preserved rather than discarded
-    expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(700)
+    expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(700)
     expect(trimmed.pending).toBeUndefined()
     expect(trimmed.target).toEqual(target)
   })

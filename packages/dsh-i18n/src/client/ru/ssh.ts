@@ -333,7 +333,6 @@ export const ru: Record<string, string> = {
   'projects.sessionOps.sessionIdCopied': 'Session ID скопирован',
   'projects.sessionOps.sessionIdCopyFailed': 'Не удалось скопировать. Повторите попытку.',
   'projects.sessionOps.archivedNotOpenable': 'Архивированную сессию нельзя открыть. Сначала разархивируйте её.',
-  'projects.sessionOps.archivedBadge': 'В архиве',
   'projects.sessionOps.pinnedBadge': 'Закреплено',
   'projects.sessionOps.unread': 'Непрочитано',
   'projects.sessionOps.failed': 'Ошибка',

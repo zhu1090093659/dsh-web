@@ -158,14 +158,6 @@ function boundPending(pending: SshPendingInstruction): SshPendingInstruction {
   return bounded
 }
 
-function jsonBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length
-}
-
-export function sshLedgerPayloadBytes(payload: SshLedgerPayload): number {
-  return jsonBytes(payload)
-}
-
 /**
  * Trim loss is ordered: bound text, drop oldest history, strip active-run text, drop
  * the active run and target, then finally the pending instruction. When `maxBytes`

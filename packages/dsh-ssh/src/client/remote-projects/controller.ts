@@ -837,13 +837,6 @@ export class RemoteProjectsController {
     return hit === undefined ? undefined : { ...hit }
   }
 
-  localMirrorIdForRemote(alias: string, remoteId: string): string | undefined {
-    for (const [localId, target] of this.mirrorTargets) {
-      if (target.alias === alias && target.remoteId === remoteId) return localId
-    }
-    return undefined
-  }
-
   mirrorTargetsForAlias(alias: string): Array<{ localId: string; remoteId: string }> {
     const out: Array<{ localId: string; remoteId: string }> = []
     for (const [localId, target] of this.mirrorTargets) {

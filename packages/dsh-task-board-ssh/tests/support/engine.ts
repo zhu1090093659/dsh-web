@@ -6,8 +6,8 @@ import type { DshSshService, TaskBoardExtension, TaskBoardExtensionHost } from '
 import { readBoardActionSeat } from '../../src/host/board.ts'
 import { createSshExtension } from '../../src/host/extension.ts'
 import {
-  DEFAULT_SSH_SETTINGS,
   SshSettingsWriter,
+  parseSshSettings,
   type SettingsFace,
   type SshProviderSettings,
 } from '../../src/host/settings.ts'
@@ -51,7 +51,7 @@ export async function runTool(mounted: Mounted, name: string, args: Record<strin
 
 export function mountEngine(options: MountOptions): Mounted {
   const timers = options.timers ?? createManualTimers(0)
-  const settings: SshProviderSettings = { ...DEFAULT_SSH_SETTINGS, ...options.settings }
+  const settings: SshProviderSettings = { ...parseSshSettings({}), ...options.settings }
   const settingsWriter = new SshSettingsWriter(() => options.settingsFace)
   const tools = new Map<string, ToolDefinition>()
   const registered = options.toolRegistry?.names ?? new Set<string>()

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-table-a-dead-export-prune.md: 4f75c5e350bdac087be815bbeb7727db0aad6f0b
+2026-12-21-ssh-table-a-dead-export-prune.zh.md: 66a12480d872bb3f3fb4cddb4bdfdfc57a5287d5

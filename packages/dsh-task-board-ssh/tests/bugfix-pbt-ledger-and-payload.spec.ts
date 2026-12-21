@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { forAll, type Prng } from '../../../shared/testing/pbt.ts'
 import {
   parseSshLedgerPayload,
-  sshLedgerPayloadBytes,
   trimSshLedgerPayload,
   SSH_HISTORY_LIMIT,
   SSH_LEDGER_LIMIT_BYTES,
@@ -146,8 +145,8 @@ describe('task-board ssh ledger trimming properties', () => {
       const trimmed = trimSshLedgerPayload(payload)
       const tight = trimSshLedgerPayload(payload, { maxBytes: 2048, maxHistory: 5 })
       // Then both stay strictly under their budgets, keep the newest history and never split a surrogate pair
-      expect(sshLedgerPayloadBytes(trimmed)).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
-      expect(sshLedgerPayloadBytes(tight)).toBeLessThan(2048)
+      expect(new TextEncoder().encode(JSON.stringify(trimmed)).length).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
+      expect(new TextEncoder().encode(JSON.stringify(tight)).length).toBeLessThan(2048)
       expect(trimmed.history.length).toBeLessThanOrEqual(SSH_HISTORY_LIMIT)
       expect(tight.history.length).toBeLessThanOrEqual(5)
       expect(trimmed.version).toBe(SSH_LEDGER_VERSION)
@@ -300,7 +299,7 @@ describe('task-board ssh payload bookkeeping properties', () => {
         expect(parsed.value.version).toBe(SSH_LEDGER_VERSION)
         expect(parsed.value.updatedAt).toBe(now)
         expect(parsed.value.history.length).toBeLessThanOrEqual(HOST_HISTORY_LIMIT)
-        expect(sshLedgerPayloadBytes(parsed.value)).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
+        expect(new TextEncoder().encode(JSON.stringify(parsed.value)).length).toBeLessThan(SSH_LEDGER_LIMIT_BYTES)
       }
     }, { seed: 0x5c106, runs: 250 })
     expect(report.passed).toBe(250)

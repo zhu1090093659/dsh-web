@@ -75,10 +75,6 @@ export function sshCardView(task: TaskRecord): SshCardView {
   return view
 }
 
-export function isSshTargeted(task: TaskRecord): boolean {
-  return sshCardView(task).target !== undefined
-}
-
 export function isSshRunActive(phase: SshCardPhase): boolean {
   return phase === 'queued' || phase === 'running'
 }

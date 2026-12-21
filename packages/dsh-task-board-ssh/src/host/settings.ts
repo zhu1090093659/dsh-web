@@ -29,15 +29,6 @@ export interface SshProviderSettings {
   agentCommands: Partial<Record<SshAgentKind, SshCustomTemplates>>
 }
 
-export const DEFAULT_SSH_SETTINGS: SshProviderSettings = {
-  enabled: true,
-  defaultHost: '',
-  defaultAgent: DEFAULT_AGENT_KIND,
-  defaultMode: DEFAULT_EXECUTION_MODE,
-  perHostCap: DEFAULT_PER_HOST_CAP,
-  agentCommands: {},
-}
-
 /**
  * Volatile fields arrive as live references, so each read unwraps the current value.
  */

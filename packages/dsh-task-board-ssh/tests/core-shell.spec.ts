@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { shellEnsureDir, shellJoin, shellQuote, shellWriteFile, shellWriteFiles } from '../src/core/shell.ts'
+import { shellEnsureDir, shellJoin, shellQuote, shellWriteFile } from '../src/core/shell.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'dsh-task-board-ssh-shell-'))
 
@@ -73,7 +73,7 @@ describe('remote shell quoting', () => {
     const second = join(scratch, 'b file.txt')
 
     // When one command writes both
-    execFileSync('sh', ['-c', shellWriteFiles([{ path: first, content: 'one' }, { path: second, content: 'two' }])], {
+    execFileSync('sh', ['-c', [{ path: first, content: 'one' }, { path: second, content: 'two' }].map(entry => shellWriteFile(entry.path, entry.content)).join(' && ')], {
       encoding: 'utf8',
     })
 

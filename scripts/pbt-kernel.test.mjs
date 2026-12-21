@@ -75,7 +75,7 @@ test('map shrink skips candidates on which mapper throws instead of crashing shr
 
 test('oneOf shrink stays inside originating branch and reaches branch minimum', () => {
   const branchAForShrink = {
-    generate(rng, size) { return { tag: 'num', n: rng.int(0, 100) } },
+    generate(rng) { return { tag: 'num', n: rng.int(0, 100) } },
     *shrink(v) {
       for (const n of arb.integer(0, 100).shrink(v.n)) yield { tag: 'num', n }
     },

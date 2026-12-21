@@ -38,4 +38,3 @@ Adding a remote protocol cancel frame for PTY sockets or an HTTP close route was
 ## Consequences
 
 Switching panels during attach or during an undelivered close probe can no longer orphan a Host PTY or silently drop a tab whose close was never confirmed. A foreground close click while a probe is in flight now joins that probe instead of issuing a competing socket close; users retry after a failed probe via a subsequent close click. Changes are in the browser client bundle and apply after rebuilding the client bundle and refreshing the page.
-

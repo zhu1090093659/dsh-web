@@ -329,7 +329,7 @@ describe('remote-scripts hardening: satisfiesDshVersionRange differential parity
 
   it('operator generating 30000 random versions and ranges sees satisfiesDshVersionRange match node-semver with zero mismatches', () => {
     // Given a deterministic PRNG generating versions and rich range syntaxes including hyphens, carets, tildes, commas and ||
-    const rng = createPrng(0x51a7e) 
+    const rng = createPrng(0x51a7e)
     const prePool = ['', '-alpha', '-alpha.1', '-rc.1', '-rc.10', '-0', '-0.1', '-1', '-beta.2', '-x-y']
     const genPre = () => rng.pick(prePool)
     const genVer = () => {

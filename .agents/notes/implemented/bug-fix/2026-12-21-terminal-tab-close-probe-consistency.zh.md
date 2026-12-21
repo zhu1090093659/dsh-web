@@ -38,4 +38,3 @@ Status: implemented
 ## Consequences
 
 attach 过程中或关闭探测未决期间切面板，不再把 Host PTY 留成无主孤儿或静默丢失未证明关闭的标签。探测在途时前台再点关闭会 join 同一个探测而不是另发竞争 close；用户可在失败后再次点击关闭重试。改动在浏览器客户端 bundle，重新构建客户端并刷新页面后生效。
-

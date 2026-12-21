@@ -216,6 +216,33 @@ describe('bridge describe', () => {
     expect(result.value.namespaces.map(view => [view.ns, view.entryId])).toEqual([['task-board', 'ui-task-board']])
   })
 
+  it('exposes and writes the dsh-agents namespace through its web-ui-agents profile row (#2151)', async () => {
+    // Given an aggregate profile row named by the agents package and announceToAgent disabled
+    const { seam, writes } = fakeSettings({
+      'web-ui-agents': { value: { announceToAgent: false }, revision: 7 },
+    })
+    const handlers = makeBridgeHandlers(deps(seam, [{ id: 'web-ui-agents', name: '@linxin666/dsh-agents' }]))
+
+    // When the bridge describes its namespaces and writes the announcement switch
+    const described = await handlers.describe()
+    const mutated = await handlers.mutate({
+      ns: 'dsh-agents',
+      ops: [{ op: 'set', path: ['announceToAgent'], value: true }],
+      expectedRevision: 7,
+    })
+
+    // Then the bridge serves the family namespace through the profile row and persists the write there
+    expect(described.ok).toBe(true)
+    if (!described.ok) return
+    expect(described.value.namespaces.map(view => [view.ns, view.entryId])).toEqual([['dsh-agents', 'web-ui-agents']])
+    expect(writes).toEqual([{ ns: 'web-ui-agents', ops: [{ op: 'set', path: ['announceToAgent'], value: true }], expectedRevision: 7 }])
+    expect(mutated.ok).toBe(true)
+    if (!mutated.ok) return
+    expect(mutated.value.ns).toBe('dsh-agents')
+    expect(mutated.value.entryId).toBe('web-ui-agents')
+    expect(mutated.value.value).toEqual({ announceToAgent: true })
+  })
+
   it('serves a namespace already keyed by its family name without an entry id', async () => {
     const { seam } = fakeSettings({ 'task-board': { value: { enabled: true }, revision: 1 } })
     for (const entries of [undefined, [] as FakeRow[]]) {

@@ -86,6 +86,7 @@ describe('resolveNamespaceEntry', () => {
     expect(resolveNamespaceEntry('skin-wallpaper')).toBe('skin-wallpaper')
     expect(resolveNamespaceEntry('usage')).toBe('usage')
     expect(resolveNamespaceEntry('liangshen')).toBe('liangshen')
+    expect(resolveNamespaceEntry('dsh-agents')).toBe('dsh-agents')
     expect(resolveNamespaceEntry('session-archive')).toBe('session-archive')
   })
 
@@ -106,6 +107,7 @@ describe('resolveNamespaceEntry', () => {
     expect(resolveNamespaceEntry('@linxin666/dsh-ssh')).toBe('dsh-ssh')
     expect(resolveNamespaceEntry('@linxin666/dsh-web-all/pet')).toBe('pet')
     expect(resolveNamespaceEntry('@linxin666/dsh-client-ui-skin-center')).toBe('skin-background')
+    expect(resolveNamespaceEntry('@linxin666/dsh-agents')).toBe('dsh-agents')
   })
 
   it('operator resolves each extracted satellite from both spellings after the split', () => {
@@ -190,5 +192,10 @@ describe('composeAllowlist', () => {
 
   it('exposes task-board-ssh in the default family fallback when registered', () => {
     expect(composeAllowlist([], ['task-board', 'task-board-ssh'])).toEqual(['task-board', 'task-board-ssh'])
+  })
+
+  it('exposes dsh-agents in the default family fallback and accepts its package name (#2151)', () => {
+    expect(composeAllowlist([], ['dsh-agents'])).toEqual(['dsh-agents'])
+    expect(composeAllowlist(['@linxin666/dsh-agents'], ['dsh-agents'])).toEqual(['dsh-agents'])
   })
 })

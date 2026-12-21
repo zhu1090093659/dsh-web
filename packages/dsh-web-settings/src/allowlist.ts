@@ -1,5 +1,6 @@
 
 export const FAMILY_NAMESPACES = [
+  'dsh-agents',
   'dsh-ssh',
   'task-board',
   'task-board-ssh',
@@ -22,6 +23,7 @@ export const FAMILY_NAMESPACES = [
  * elsewhere, e.g. localStorage), so the entry is intentionally ignored.
  */
 const NAMESPACE_ALIASES: Readonly<Record<string, string | null>> = {
+  'dsh-agents': 'dsh-agents',
   'dsh-ssh': 'dsh-ssh',
   ssh: 'dsh-ssh',
   'dsh-client-ui-task-board': 'task-board',

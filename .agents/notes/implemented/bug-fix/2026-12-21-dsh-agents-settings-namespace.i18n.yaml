@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-dsh-agents-settings-namespace.md: 4b982b987b06a567e3a80a23c120d94ae0cb5acb
+2026-12-21-dsh-agents-settings-namespace.zh.md: 49832b583954694322d686aa4fff22d599700e15

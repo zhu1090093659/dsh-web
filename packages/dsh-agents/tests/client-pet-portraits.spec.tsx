@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
-import { PetPortrait, assignPetPortraits, parsePetCatalog } from '../src/client/pet-portraits.tsx'
+import { act } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PetPortrait, assignPetPortraits, parsePetCatalog, petPoseForState, resolvePetTrack } from '../src/client/pet-portraits.tsx'
 import type { TeamLiveMember } from '../src/client/team-live-model.ts'
 import { mount, unmountAll } from './render.tsx'
 
-afterEach(() => { unmountAll() })
+afterEach(() => { unmountAll(); vi.useRealTimers() })
+
+const animatedWhale = parsePetCatalog([{
+  id: 'whale', displayName: '鲸鱼娘', renderer: 'sprite2d', atlasUrl: '/api/pet/assets/whale/atlas.png', cell: { width: 192, height: 208 }, columns: 8, atlasRows: 9,
+  tracks: {
+    idle: { frames: [0, 1], durations: [100, 120], loop: true },
+    running: { frames: [0, 1], durations: [60, 70], loop: true },
+    waiting: { frames: [0, 1], durations: [80, 90], loop: true },
+    failed: { frames: [0], durations: [70], loop: false, fallback: 'idle' },
+    jumping: { frames: [0], durations: [80], loop: false, fallback: 'idle' },
+  },
+}])[0]!
 
 const rawCatalog = [
   { id: 'whale', displayName: '鲸鱼娘', renderer: 'sprite2d', atlasUrl: '/api/pet/assets/whale/atlas.png', cell: { width: 192, height: 208 }, columns: 8, atlasRows: 9 },
@@ -52,6 +64,71 @@ describe('optional pet portraits', () => {
     expect(rerun.get('session:child-2')?.id).toBe(auto[1])
     // An uninstalled explicit id leaves no image so the caller can keep initials.
     expect(assignPetPortraits([member({ key: 'session:x', name: 'X', role: 'member', petId: 'missing' })], 'team-1', pets).get('session:x')).toBeUndefined()
+  })
+
+  it('maps only real member states to pet poses, with settled idle shown as done', () => {
+    expect(petPoseForState('running')).toBe('working')
+    expect(petPoseForState('waiting')).toBe('waiting')
+    expect(petPoseForState('failed')).toBe('failed')
+    expect(petPoseForState('idle')).toBe('idle')
+    expect(petPoseForState('idle', true)).toBe('done')
+    expect(petPoseForState('closed')).toBe('done')
+    expect(petPoseForState('unknown')).toBe('idle')
+    expect(resolvePetTrack(animatedWhale, 'working')?.name).toBe('running')
+    expect(resolvePetTrack(animatedWhale, 'waiting')?.name).toBe('waiting')
+    expect(resolvePetTrack(animatedWhale, 'failed')?.name).toBe('failed')
+    expect(resolvePetTrack(animatedWhale, 'done')?.name).toBe('jumping')
+    expect(resolvePetTrack(animatedWhale, 'idle')?.name).toBe('idle')
+    expect(animatedWhale.tracks?.running).toEqual({ kind: 'atlas', frames: [8, 9], durations: [60, 70], loop: true })
+    expect(animatedWhale.tracks?.waiting?.frames).toEqual([16, 17])
+    expect(animatedWhale.tracks?.failed?.frames).toEqual([24])
+    expect(animatedWhale.tracks?.jumping?.frames).toEqual([32])
+    expect(animatedWhale.tracks?.jumping?.fallback).toBe('idle')
+  })
+
+  it('keeps idle and working portraits animating frame by frame, moving one-shot poses to their looping fallback', () => {
+    vi.useFakeTimers()
+    const view = mount(<PetPortrait pet={animatedWhale} />)
+    const portrait = (): Element => view.container.querySelector('[data-pet-id="whale"]')!
+    const atlas = (): Element => portrait().querySelector('span')!
+    expect(portrait().getAttribute('data-pet-pose')).toBe('idle')
+    expect(portrait().getAttribute('data-pet-track')).toBe('idle')
+    expect(portrait().getAttribute('data-pet-frame')).toBe('0')
+    expect(portrait().getAttribute('data-pet-animating')).toBe('true')
+    expect(atlas().getAttribute('style')).toContain('background-position: 0% 0%')
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(portrait().getAttribute('data-pet-frame')).toBe('1')
+    expect(atlas().getAttribute('style')).toContain('14.285714285714285%')
+    act(() => { vi.advanceTimersByTime(120) })
+    expect(portrait().getAttribute('data-pet-frame')).toBe('0')
+    unmountAll()
+    const done = mount(<PetPortrait pet={animatedWhale} pose="done" />)
+    const donePortrait = (): Element => done.container.querySelector('[data-pet-id="whale"]')!
+    expect(donePortrait().getAttribute('data-pet-track')).toBe('jumping')
+    expect(donePortrait().getAttribute('data-pet-animating')).toBe('true')
+    act(() => { vi.advanceTimersByTime(80) })
+    expect(donePortrait().getAttribute('data-pet-track')).toBe('idle')
+    expect(donePortrait().getAttribute('data-pet-animating')).toBe('true')
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(donePortrait().getAttribute('data-pet-frame')).toBe('1')
+  })
+
+  it('stops a portrait on its pose representative frame when reduced motion is requested', () => {
+    const originalMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })) })
+    vi.useFakeTimers()
+    try {
+      const view = mount(<PetPortrait pet={animatedWhale} pose="working" />)
+      const portrait = view.container.querySelector('[data-pet-id="whale"]')
+      expect(portrait?.getAttribute('data-pet-track')).toBe('running')
+      expect(portrait?.getAttribute('data-pet-animating')).toBe('false')
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(portrait?.getAttribute('data-pet-frame')).toBe('0')
+      expect(portrait?.getAttribute('data-pet-pose')).toBe('working')
+    } finally {
+      unmountAll()
+      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: originalMatchMedia })
+    }
   })
 
   it('renders atlas and frame portraits as still images while unsupported renderers fall back cleanly', () => {

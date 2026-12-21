@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { TeamLiveMember } from './team-live-model.ts'
+import type { TeamLiveMember, TeamMemberState } from './team-live-model.ts'
 import css from './pet-portraits.module.css'
 
 export const PET_CATALOG_PATH = '/api/pet/pets'
@@ -10,17 +10,34 @@ export type PetPortraitImage =
   | { kind: 'frame'; url: string }
   | { kind: 'atlas'; url: string; columns: number; rows: number; cellWidth: number; cellHeight: number }
 
+export type PetTrack =
+  | { kind: 'atlas'; frames: number[]; durations: number[]; loop: boolean; fallback?: string }
+  | { kind: 'frames'; frames: string[]; durations: number[]; loop: boolean; fallback?: string }
+
 export interface PetPortraitDefinition {
   id: string
   name: string
   renderer: string
   image?: PetPortraitImage
+  tracks?: Readonly<Record<string, PetTrack>>
 }
 
 export type PetCatalogState =
   | { status: 'loading'; pets: readonly PetPortraitDefinition[] }
   | { status: 'ready'; pets: readonly PetPortraitDefinition[] }
   | { status: 'unavailable'; pets: readonly PetPortraitDefinition[] }
+
+export type PetPose = 'idle' | 'working' | 'waiting' | 'done' | 'failed'
+
+const POSE_TRACKS: Readonly<Record<PetPose, readonly string[]>> = {
+  working: ['running', 'work', 'running-right', 'review', 'waving', 'jumping', 'idle'],
+  waiting: ['waiting', 'shy', 'idle'],
+  done: ['work-success', 'jumping', 'waving', 'idle'],
+  failed: ['failed', 'work-fail', 'idle'],
+  idle: ['idle'],
+}
+
+const DEFAULT_FRAME_DURATION = 350
 
 function objectOf(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -34,7 +51,43 @@ function nonEmpty(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
-/** Read only the fields needed for a still portrait; pet gameplay and live animation remain owned by dsh-pet. */
+function durationsOf(value: unknown, count: number): number[] {
+  const raw = Array.isArray(value) ? value : []
+  return Array.from({ length: count }, (_entry, index) => Math.round(positiveNumber(raw[index], DEFAULT_FRAME_DURATION)))
+}
+
+function atlasTracks(value: unknown, columns: number): Record<string, PetTrack> {
+  const tracks: Record<string, PetTrack> = {}
+  let row = 0
+  for (const [name, candidate] of Object.entries(objectOf(value) ?? {})) {
+    const currentRow = row
+    row += 1
+    const raw = objectOf(candidate)
+    if (raw === undefined || !Array.isArray(raw.frames)) continue
+    const frames = raw.frames
+      .filter((frame): frame is number => typeof frame === 'number' && Number.isInteger(frame) && frame >= 0)
+      .map(frame => currentRow * columns + frame)
+    if (frames.length === 0) continue
+    const fallback = nonEmpty(raw.fallback)
+    tracks[name] = { kind: 'atlas', frames, durations: durationsOf(raw.durations, frames.length), loop: raw.loop !== false, ...(fallback === undefined ? {} : { fallback }) }
+  }
+  return tracks
+}
+
+function imageTracks(value: unknown): Record<string, PetTrack> {
+  const tracks: Record<string, PetTrack> = {}
+  for (const [name, candidate] of Object.entries(objectOf(value) ?? {})) {
+    const raw = objectOf(candidate)
+    if (raw === undefined || !Array.isArray(raw.frames)) continue
+    const frames = raw.frames.map(frame => nonEmpty(frame)).filter((frame): frame is string => frame !== undefined)
+    if (frames.length === 0) continue
+    const fallback = nonEmpty(raw.fallback)
+    tracks[name] = { kind: 'frames', frames, durations: durationsOf(raw.durations, frames.length), loop: raw.loop !== false, ...(fallback === undefined ? {} : { fallback }) }
+  }
+  return tracks
+}
+
+/** Read only portrait and pose-track metadata; feeding, mood and other gameplay stay owned by dsh-pet. */
 export function parsePetCatalog(value: unknown): readonly PetPortraitDefinition[] {
   if (!Array.isArray(value)) return []
   const pets: PetPortraitDefinition[] = []
@@ -47,26 +100,31 @@ export function parsePetCatalog(value: unknown): readonly PetPortraitDefinition[
     if (pets.some(pet => pet.id === id)) continue
     const name = nonEmpty(raw.displayName) ?? id
     let image: PetPortraitImage | undefined
+    let tracks: Record<string, PetTrack> = {}
     const atlas = nonEmpty(raw.atlasUrl)
     if (renderer === 'sprite2d' && atlas !== undefined) {
       const cell = objectOf(raw.cell)
+      const columns = Math.round(positiveNumber(raw.columns, 8))
       image = {
         kind: 'atlas',
         url: atlas,
-        columns: Math.round(positiveNumber(raw.columns, 8)),
+        columns,
         rows: Math.round(positiveNumber(raw.atlasRows, 9)),
         cellWidth: positiveNumber(cell?.width, 192),
         cellHeight: positiveNumber(cell?.height, 208),
       }
+      tracks = atlasTracks(raw.tracks, columns)
     } else if (renderer === 'frames2d') {
-      const tracks = objectOf(raw.frames2d)?.tracks
-      const idle = objectOf(objectOf(tracks)?.idle)
+      const rawTracks = objectOf(objectOf(raw.frames2d)?.tracks)
+      const idle = objectOf(rawTracks?.idle)
       const frames = idle?.frames
-      const frame = Array.isArray(frames) ? nonEmpty(frames[0]) : undefined
+      const frame = Array.isArray(frames) ? frames.map(entry => nonEmpty(entry)).find(entry => entry !== undefined) : undefined
       const url = frame ?? atlas
       if (url !== undefined) image = { kind: 'frame', url }
+      tracks = imageTracks(rawTracks)
     }
-    pets.push({ id, name, renderer, ...(image === undefined ? {} : { image }) })
+    const trackKeys = Object.keys(tracks)
+    pets.push({ id, name, renderer, ...(image === undefined ? {} : { image }), ...(trackKeys.length === 0 ? {} : { tracks }) })
   }
   return pets
 }
@@ -98,23 +156,131 @@ export function usePetCatalog(enabled = true): PetCatalogState {
   return state
 }
 
-export function PetPortrait({ pet, large = false }: { pet: PetPortraitDefinition; large?: boolean }): ReactNode {
-  if (pet.image === undefined) return null
-  if (pet.image.kind === 'frame') {
-    return (
-      <span className={css.portrait + (large ? ' ' + css.large : '')} data-pet-renderer={pet.renderer} data-pet-id={pet.id} aria-hidden="true">
-        <img className={css.frame} src={pet.image.url} alt="" draggable={false} />
-      </span>
-    )
+/** Pose follows real squad state only; a settled idle member may show a success animation. */
+export function petPoseForState(state: TeamMemberState, completed = false): PetPose {
+  switch (state) {
+    case 'running': return 'working'
+    case 'waiting': return 'waiting'
+    case 'failed': return 'failed'
+    case 'closed': return 'done'
+    case 'idle': return completed ? 'done' : 'idle'
+    default: return 'idle'
   }
+}
+
+interface ResolvedTrack {
+  name: string
+  track: PetTrack
+}
+
+export function resolvePetTrack(pet: PetPortraitDefinition, pose: PetPose): ResolvedTrack | undefined {
+  const tracks = pet.tracks
+  if (tracks === undefined) return undefined
+  for (const name of POSE_TRACKS[pose]) {
+    const track = tracks[name]
+    if (track !== undefined && track.frames.length > 0) return { name, track }
+  }
+  for (const [name, track] of Object.entries(tracks)) {
+    if (track.frames.length > 0) return { name, track }
+  }
+  return undefined
+}
+
+function fallbackTrack(pet: PetPortraitDefinition, current: ResolvedTrack): ResolvedTrack | undefined {
+  const tracks = pet.tracks
+  if (tracks === undefined) return undefined
+  const names: string[] = []
+  if (current.track.fallback !== undefined && current.track.fallback !== current.name) names.push(current.track.fallback)
+  if (current.name !== 'idle') names.push('idle')
+  for (const name of names) {
+    const track = tracks[name]
+    if (track !== undefined && track.frames.length > 0) return { name, track: track.loop ? track : { ...track, loop: true } }
+  }
+  return undefined
+}
+
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = (): void => { setReduced(query.matches) }
+    update()
+    query.addEventListener('change', update)
+    return () => { query.removeEventListener('change', update) }
+  }, [])
+  return reduced
+}
+
+function usePetFrame(pet: PetPortraitDefinition, pose: PetPose, animated: boolean): { index: number; trackName: string } {
+  const primary = resolvePetTrack(pet, pose)
+  const reducedMotion = useReducedMotion()
+  const [frame, setFrame] = useState({ index: 0, trackName: primary?.name ?? 'idle' })
+  useEffect(() => {
+    let phase = primary
+    let index = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    setFrame({ index: 0, trackName: phase?.name ?? 'idle' })
+    if (!animated || reducedMotion || phase === undefined || (phase.track.frames.length === 1 && phase.track.loop)) return
+    const advance = (): void => {
+      const current = phase
+      if (current === undefined) return
+      if (index + 1 < current.track.frames.length) {
+        index += 1
+      } else if (current.track.loop) {
+        index = 0
+      } else {
+        const resumed = fallbackTrack(pet, current)
+        phase = resumed
+        index = 0
+      }
+      if (phase !== undefined) setFrame({ index, trackName: phase.name })
+      schedule()
+    }
+    const schedule = (): void => {
+      if (phase === undefined) return
+      const delay = phase.track.durations[index] ?? DEFAULT_FRAME_DURATION
+      timer = setTimeout(advance, delay)
+    }
+    schedule()
+    return () => { if (timer !== undefined) clearTimeout(timer) }
+  }, [animated, reducedMotion, pet, pose, primary?.name])
+  return frame
+}
+
+export function PetPortrait({ pet, pose = 'idle', large = false, animate = true }: { pet: PetPortraitDefinition; pose?: PetPose; large?: boolean; animate?: boolean }): ReactNode {
+  const reducedMotion = useReducedMotion()
+  const frame = usePetFrame(pet, pose, animate)
+  const active = pet.tracks?.[frame.trackName]
+  if (pet.image === undefined) return null
+  const common = {
+    className: css.portrait + (large ? ' ' + css.large : ''),
+    'data-pet-renderer': pet.renderer,
+    'data-pet-id': pet.id,
+    'data-pet-pose': pose,
+    'data-pet-track': frame.trackName,
+    'data-pet-frame': frame.index,
+    'data-pet-animating': animate && !reducedMotion && active !== undefined,
+    'aria-hidden': true,
+  }
+  if (pet.image.kind === 'frame') {
+    const frameUrl = active?.kind === 'frames' ? active.frames[frame.index] ?? pet.image.url : pet.image.url
+    return <span {...common}><img className={css.frame} src={frameUrl} alt="" draggable={false} /></span>
+  }
+  const atlasIndex = active?.kind === 'atlas' ? active.frames[frame.index] ?? active.frames[0] ?? 0 : 0
+  const column = atlasIndex % pet.image.columns
+  const row = Math.floor(atlasIndex / pet.image.columns) % pet.image.rows
+  const positionX = pet.image.columns > 1 ? (column / (pet.image.columns - 1)) * 100 : 0
+  const positionY = pet.image.rows > 1 ? (row / (pet.image.rows - 1)) * 100 : 0
   return (
-    <span className={css.portrait + (large ? ' ' + css.large : '')} data-pet-renderer={pet.renderer} data-pet-id={pet.id} aria-hidden="true">
+    <span {...common}>
       <span
         className={css.atlas}
         style={{
           aspectRatio: pet.image.cellWidth + ' / ' + pet.image.cellHeight,
           backgroundImage: 'url(' + JSON.stringify(pet.image.url) + ')',
           backgroundSize: (pet.image.columns * 100) + '% ' + (pet.image.rows * 100) + '%',
+          backgroundPosition: positionX + '% ' + positionY + '%',
         }}
       />
     </span>
@@ -135,8 +301,8 @@ function petIndex(identity: string, length: number): number {
 }
 
 /**
- * Explicit catalog ids always win. Unassigned agents receive a deterministic, distinct still
- * portrait when available; the map is keyed by the live member key, never by a child session id.
+ * Explicit catalog ids always win. Unassigned agents receive a deterministic, distinct portrait
+ * when available; the map is keyed by the live member key, never by a child session id.
  */
 export function assignPetPortraits(
   members: readonly TeamLiveMember[],
@@ -162,8 +328,7 @@ export function assignPetPortraits(
     const start = petIndex(identity, available.length)
     const free = available.filter(pet => !used.has(pet.id))
     const pool = free.length === 0 ? available : free
-    const offset = free.length === 0 ? start % pool.length : start % pool.length
-    const chosen = pool[offset]
+    const chosen = pool[start % pool.length]
     if (chosen === undefined) continue
     portraits.set(member.key, chosen)
     used.add(chosen.id)

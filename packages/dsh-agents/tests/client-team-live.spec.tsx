@@ -37,20 +37,34 @@ describe('live squad right-sidebar page', () => {
     const transport = fakeTransport({ state: async () => stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000, goal: 'Ship the release notes' })]) })
     const { faces } = liveFaces({ state: 'ready', leadSessionId: 'lead-1', leadRunning: true, rows: [{ id: 'child-review', label: 'Reviewer', mode: 'continuable', createdAt: 2_000, running: true }] })
     const petCatalog = [
-      { id: 'whale', name: 'Whale', renderer: 'sprite2d', image: { kind: 'atlas' as const, url: '/api/pet/assets/whale/atlas.png', columns: 8, rows: 9, cellWidth: 192, cellHeight: 208 } },
-      { id: 'jyn', name: 'Jyn', renderer: 'frames2d', image: { kind: 'frame' as const, url: '/api/pet/assets/jyn/idle-0.png' } },
+      { id: 'whale', name: 'Whale', renderer: 'sprite2d', image: { kind: 'atlas' as const, url: '/api/pet/assets/whale/atlas.png', columns: 8, rows: 9, cellWidth: 192, cellHeight: 208 }, tracks: {
+        idle: { kind: 'atlas' as const, frames: [0, 1], durations: [500, 500], loop: true },
+        running: { kind: 'atlas' as const, frames: [8, 9], durations: [500, 500], loop: true },
+      } },
+      { id: 'jyn', name: 'Jyn', renderer: 'frames2d', image: { kind: 'frame' as const, url: '/api/pet/assets/jyn/idle-0.png' }, tracks: {
+        idle: { kind: 'frames' as const, frames: ['/api/pet/assets/jyn/idle-0.png'], durations: [500], loop: true },
+        running: { kind: 'frames' as const, frames: ['/api/pet/assets/jyn/running-0.png', '/api/pet/assets/jyn/running-1.png'], durations: [500, 500], loop: true },
+      } },
     ]
     const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} useProjection={(key: string) => key === 'agentTeam' ? projection : undefined} now={now} petCatalog={petCatalog} />)
     await settle()
     const rows = view.container.querySelectorAll('[data-dsh-part="team-live-member"]')
     const leadPortrait = rows[0]?.querySelector('[data-pet-id="whale"]')
     expect(leadPortrait?.querySelector('span')?.getAttribute('style')).toContain('/api/pet/assets/whale/atlas.png')
-    expect(rows[1]?.querySelector('[data-pet-id="jyn"] img')?.getAttribute('src')).toBe('/api/pet/assets/jyn/idle-0.png')
+    expect(leadPortrait?.getAttribute('data-pet-pose')).toBe('working')
+    expect(leadPortrait?.getAttribute('data-pet-track')).toBe('running')
+    expect(leadPortrait?.getAttribute('data-pet-animating')).toBe('true')
+    const reviewerPortrait = rows[1]?.querySelector('[data-pet-id="jyn"]')
+    expect(reviewerPortrait?.querySelector('img')?.getAttribute('src')).toBe('/api/pet/assets/jyn/running-0.png')
+    expect(reviewerPortrait?.getAttribute('data-pet-pose')).toBe('working')
+    expect(reviewerPortrait?.getAttribute('data-pet-animating')).toBe('true')
     click(rows[1] as HTMLElement)
     const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
     const large = detail.querySelector('[data-pet-id="jyn"]')
     expect(large).not.toBeNull()
     expect(large?.closest('[class*="avatarLarge"]')).not.toBeNull()
+    expect(large?.getAttribute('data-pet-track')).toBe('running')
+    expect(large?.getAttribute('data-pet-animating')).toBe('true')
   })
 
   it('operator sees the Lead and real teammates, opens one member and follows the session link', async () => {

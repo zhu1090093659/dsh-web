@@ -13,8 +13,8 @@ import type { SquadTeamSnapshot } from './team-source.ts'
 import { useHarnessLive } from './harness-live.ts'
 import type { HarnessLiveActions } from './harness-live.ts'
 import { harnessPermissionOptionLabel } from './HarnessLiveTranscript.tsx'
-import { PetPortrait, assignPetPortraits, usePetCatalog } from './pet-portraits.tsx'
-import type { PetPortraitDefinition } from './pet-portraits.tsx'
+import { PetPortrait, assignPetPortraits, petPoseForState, usePetCatalog } from './pet-portraits.tsx'
+import type { PetPortraitDefinition, PetPose } from './pet-portraits.tsx'
 import { buildTeamLiveModel, dshMemberHistory, harnessTranscriptOf, memberStatusLabel, newestSquadRunForSession } from './team-live-model.ts'
 import type { MemberHistoryEvent, TeamLiveMember, TeamLiveModel } from './team-live-model.ts'
 import css from './team-live.module.css'
@@ -163,11 +163,11 @@ function avatarTone(member: TeamLiveMember): string {
   return hash === 0 ? css.avatarSage : hash === 1 ? css.avatarIris : css.avatarClay
 }
 
-function MemberAvatar({ member, portrait, large = false }: { member: TeamLiveMember; portrait?: PetPortraitDefinition; large?: boolean }): ReactNode {
+function MemberAvatar({ member, portrait, pose, large = false }: { member: TeamLiveMember; portrait?: PetPortraitDefinition; pose?: PetPose; large?: boolean }): ReactNode {
   const hasPet = portrait?.image !== undefined
   return (
     <span className={css.avatar + ' ' + avatarTone(member) + (large ? ' ' + css.avatarLarge : '') + (hasPet ? ' ' + css.avatarPet : '')} aria-hidden="true">
-      {hasPet ? <PetPortrait pet={portrait} large={large} /> : initialOf(member.name)}
+      {hasPet ? <PetPortrait pet={portrait} pose={pose} large={large} /> : initialOf(member.name)}
       {member.state === 'running' ? <span className={css.workingDot} /> : null}
     </span>
   )
@@ -202,12 +202,13 @@ function EmptyInner({ title, text, action }: { title: string; text: string; acti
   )
 }
 
-function MemberRow({ member, portrait, now, onOpen }: { member: TeamLiveMember; portrait?: PetPortraitDefinition; now: number; onOpen: () => void }): ReactNode {
+function MemberRow({ member, portrait, completed, now, onOpen }: { member: TeamLiveMember; portrait?: PetPortraitDefinition; completed: boolean; now: number; onOpen: () => void }): ReactNode {
+  const pose = petPoseForState(member.state, completed)
   const since = member.runtime === 'harness' ? member.harnessSession?.activeTurn?.startedAt ?? member.createdAt : member.createdAt
   const elapsed = member.state === 'running' ? formatElapsed(now - since) : ''
   return (
     <button type="button" className={css.member} onClick={onOpen} aria-label={member.name + ' · ' + member.action} data-dsh-part="team-live-member" data-state={member.state}>
-      <MemberAvatar member={member} portrait={portrait} />
+      <MemberAvatar member={member} portrait={portrait} pose={pose} />
       <span className={css.memberBody}>
         <span className={css.memberNameLine}><span className={css.memberName}>{member.name}</span>{member.role === 'lead' ? <span className={css.leadBadge}>Lead</span> : null}</span>
         <span className={css.memberAction}>{member.action}</span>
@@ -350,7 +351,7 @@ function DetailView({ member, portrait, model, now, harnessActions, harnessError
       </header>
       <section className={css.detailProfile}>
         <div className={css.detailPerson}>
-          <MemberAvatar member={member} portrait={portrait} large />
+          <MemberAvatar member={member} portrait={portrait} pose={petPoseForState(member.state, model.status === 'settled')} large />
           <div className={css.detailIdentity}>
             <div className={css.detailNameRow}><h2 className={css.detailName}>{member.name}</h2><span className={css.statusText} data-state={member.state}><span className={css.statusDot} />{memberStatusLabel(member.state)}</span></div>
             <p className={css.detailContext}>{context}</p>
@@ -416,7 +417,7 @@ function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember
         <>
           <div className={css.sectionHead}><h3>{t('teamLive.happening')}</h3><span>{t('teamLive.peopleShort', { count: String(model.active.length) })}</span></div>
           <div className={css.roster}>
-            {model.active.map(member => <MemberRow key={member.key} member={member} portrait={petPortraits.get(member.key)} now={now} onOpen={() => { onOpenMember(member.key) }} />)}
+            {model.active.map(member => <MemberRow key={member.key} member={member} portrait={petPortraits.get(member.key)} completed={model.status === 'settled'} now={now} onOpen={() => { onOpenMember(member.key) }} />)}
           </div>
         </>
       )}
@@ -424,7 +425,7 @@ function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember
         {model.others.length > 0 ? (
           <>
             <button type="button" className={css.foldRow} aria-expanded={expanded.has('others')} onClick={() => { toggle('others') }}><FoldIcon kind="others" /><span className={css.foldLabel}>{t('teamLive.others', { count: String(model.others.length) })}</span><Chevron open={expanded.has('others')} /></button>
-            {expanded.has('others') ? <div className={css.foldPanel}>{model.others.map(member => <MemberRow key={member.key} member={member} portrait={petPortraits.get(member.key)} now={now} onOpen={() => { onOpenMember(member.key) }} />)}</div> : null}
+            {expanded.has('others') ? <div className={css.foldPanel}>{model.others.map(member => <MemberRow key={member.key} member={member} portrait={petPortraits.get(member.key)} completed={model.status === 'settled'} now={now} onOpen={() => { onOpenMember(member.key) }} />)}</div> : null}
           </>
         ) : null}
         {model.completedTasks.length > 0 ? (

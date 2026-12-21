@@ -150,6 +150,14 @@ describe('agents page narrow viewport', () => {
     expect(liveSheet).toContain('@media (max-width: 360px)')
   })
 
+  it('operator sees pet portraits sit directly on the pane without the initials background or inset', () => {
+    // Given a live member wearing a pet portrait
+    // When the small roster badge or large detail portrait is styled
+    // Then the theme-coloured initials tile is removed and the sprite uses the available size
+    expect(liveSheet).toMatch(/\.avatar\.avatarPet \{[^}]*padding: 0;[^}]*background: transparent;/)
+    expect(liveSheet).toMatch(/\.avatar\.avatarLarge\.avatarPet \{[^}]*padding: 0;[^}]*background: transparent;/)
+  })
+
   it('operator sees the filled action use the shared primary-button tokens', () => {
     // Given the primary action rule
     const primary = rule('.primary')

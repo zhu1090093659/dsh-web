@@ -88,8 +88,8 @@
 .foldPanel .member { margin: 0; }
 .avatar { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; font-size: 14px; font-weight: 700; }
 .avatarLarge { width: 82px; height: 82px; border-radius: 24px; font-size: 26px; }
-.avatarPet { border-radius: 13px; padding: 3px; }
-.avatarLarge.avatarPet { border-radius: 24px; padding: 6px; }
+.avatar.avatarPet { padding: 0; border-radius: 13px; background: transparent; }
+.avatar.avatarLarge.avatarPet { padding: 0; border-radius: 24px; background: transparent; }
 .avatarLarge .workingDot { right: 2px; bottom: 2px; width: 12px; height: 12px; }
 .avatarLead { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 20%, var(--tl-card)); color: var(--tl-amber); }
 .avatarSage { background: color-mix(in srgb, var(--tl-green) 18%, var(--tl-card)); color: var(--tl-green); }

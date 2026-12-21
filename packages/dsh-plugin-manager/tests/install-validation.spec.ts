@@ -33,7 +33,7 @@ function route(path: string) {
     on: (event: string, handler: (code?: number | null) => void) => { if (event === 'close') setTimeout(() => handler(0), 0) },
   })
   const gateway = new CliGateway(facts, {} as NodeJS.ProcessEnv, { findBinary: () => '/fake/dsh', spawnImpl: idleSpawn as never })
-  return makeGatewayRoutes({ facts, gateway, cliAvailable: () => true }).find(r => r.path === path)!.handler
+  return makeGatewayRoutes({ facts, gateway, cliAvailable: () => true, fetchManifest: async () => undefined }).find(r => r.path === path)!.handler
 }
 
 describe('install route spec fencing', () => {

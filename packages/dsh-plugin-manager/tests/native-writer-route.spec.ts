@@ -73,7 +73,7 @@ function handlerFor(facts: ProfileFacts, path: string, options: GateOptions) {
     facts,
     gateway,
     cliAvailable: () => options.cli,
-    ...options.fetchManifest === undefined ? {} : { fetchManifest: options.fetchManifest },
+    fetchManifest: options.fetchManifest ?? (async () => undefined),
   }).find(route => route.path === path)!.handler
 }
 

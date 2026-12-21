@@ -62,7 +62,7 @@ function validateAuth(auth: unknown): string | undefined {
     const hasPrivateKey = typeof a.privateKey === 'string' && a.privateKey.trim() !== ''
     if (!hasPath && !hasPrivateKey) return 'auth.keyPath or auth.privateKey is required for key auth'
     if (a.keyPath !== undefined && typeof a.keyPath !== 'string') return 'auth.keyPath must be a string when provided'
-    if (a.privateKey !== undefined && (typeof a.privateKey !== 'string' || privateKeyError(a.privateKey) !== undefined)) {
+    if (a.privateKey !== undefined && (typeof a.privateKey !== 'string' || privateKeyError(a.privateKey.trim()) !== undefined)) {
       return 'auth.privateKey must be a PEM or OpenSSH private key under 48 KiB'
     }
     if (a.passphrase !== undefined && typeof a.passphrase !== 'string') return 'auth.passphrase must be a string when provided'
@@ -94,6 +94,7 @@ export function validateHostPayload(payload: unknown): string | undefined {
   if (typeof p.host !== 'string' || p.host.trim() === '') return 'host is required'
   if (typeof p.user !== 'string' || p.user.trim() === '') return 'user is required'
   if (hasUnsafeShellChar(p.host.trim())) return 'host contains disallowed whitespace or shell characters'
+  if (p.host.trim().startsWith('-')) return 'host must not start with -'
   if (hasUnsafeShellChar(p.user.trim())) return 'user contains disallowed whitespace or shell characters'
   if (p.auth !== undefined) {
     const authError = validateAuth(p.auth)
@@ -345,6 +346,9 @@ export class HostStore {
     // Validate the whole patch before constructing the entry so a rejection cannot partially mutate cache or disk.
     if (patch.host !== undefined && (typeof patch.host !== 'string' || patch.host.trim() === '')) {
       throw new Error('host is required')
+    }
+    if (typeof patch.host === 'string' && patch.host.trim().startsWith('-')) {
+      throw new Error('host must not start with -')
     }
     if (patch.user !== undefined && (typeof patch.user !== 'string' || patch.user.trim() === '')) {
       throw new Error('user is required')
@@ -860,7 +864,7 @@ function requiredKeyPath(value: string | undefined): string {
 
 function privateKeyError(value: string): string | undefined {
   if (Buffer.byteLength(value, 'utf8') > MAX_PRIVATE_KEY_BYTES) return 'private key is too large'
-  if (!/-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/.test(value)) return 'private key must be PEM or OpenSSH encoded'
+  if (!/^-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/.test(value)) return 'private key must be PEM or OpenSSH encoded'
   return undefined
 }
 

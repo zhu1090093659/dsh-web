@@ -8,6 +8,8 @@
   `src/core/extension.ts` 与 `dsh-ssh` 的 `src/service.ts`，本包在
   `src/core/contract.ts` 同形重述并逐字对齐（含 `launch?.intercept`），跨包协作
   只走 `ctx.inject(['taskBoard'], ...)` 与 `ctx.inject(['dshSsh'], ...)` 的 cordis 服务。
+  `dshSsh` 后增的 `openChannel` 在本包契约中标可选（`openChannel?`）以兼容未提供该成员的旧版
+  服务；`DshSshChannel` 的四个 `on*` 订阅返回类型为 `void | (() => void)`。
   任一侧改形状时，同一批更新本包的 `contract.ts` 与对应断言。
 - 两个服务由同一个依赖作用域同时取：任一侧缺席时本包不登记任何东西，两侧都在时
   才挂上扩展，作用域撤销时整块卸载（`src/index.ts`）。

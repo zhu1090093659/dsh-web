@@ -13,6 +13,10 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   别把该路径或任何明文凭据暴露给模型或日志。
 - 连接池空闲 30 分钟自动断开、断线自动重连（最多 3 次）——重连可能**重放非幂等
   命令**，长命令注意副作用（README「已知限制」）。
+- 主机地址禁止以 `-` 开头（含 trim 后前导，`create` 与 `update` 同拒），防止经
+  ProxyCommand `%h` 展开注入命令行选项；ProxyJump 地址跳端口仅接受纯十进制
+  `1..65535`（拒绝 `2e1`/`0x16` 词法）；内联导入私钥 trim 后必须以
+  `-----BEGIN ... PRIVATE KEY-----` 头起始。
 - exec / cluster 输出**原样返回**（不脱敏），如 `env` 可能把远端环境密钥带回
   对话记录；传输 / 执行消耗**真实远程资源**，Agent 使用前先确认。
 - `ssh_upload` / `ssh_download` 以宿主进程权限直接读写本机任意路径（不经
@@ -61,7 +65,8 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   `hosts.find(alias)`、`exec`、`openChannel`、`upload`、`download`：不复制引擎逻辑，
   不加目录树、PTY 终端、隧道或集群成员。`openChannel(alias, command, { signal })`
   转发 `SshEngine.openExecChannel`，交出共享连接池上一条长驻远端 stdio 通道（非 PTY）：
-  行协议、超时与进程回收由调用方负责，关闭前占用池的在途槽位。需要新的引擎能力先加进引擎，
+  行协议、超时与进程回收由调用方负责，关闭前占用池的在途槽位。`openChannel` 在打开超时（15s）或 signal abort 时本地收敛通道并释放 `withClient` 的 `inFlight` 槽位，不对共享池连接调用 `client.end()`；四个 `on*` 订阅返回可选退订函数（类型 `void | (() => void)` 以保持旧实现兼容）。`dsh-task-board-ssh` 的 `contract.ts` 对后增的 `openChannel` 记为可选成员以保持旧版 `dshSsh` 服务可注入，`DshSshChannel` 成员签名由 AST 对齐测试钉住。
+  需要新的引擎能力先加进引擎，
   再由服务面转发。
 - 服务面不交出机密：`hosts.*` 只给 `SshHostSummary` 已公开的字段，`proxyCommand` 原文
   投影掉（与 `ssh_list` 同一规则），密码 / 口令 / 私钥路径 / agent 路径永不出现；

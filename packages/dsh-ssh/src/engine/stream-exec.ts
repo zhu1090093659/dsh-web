@@ -44,10 +44,10 @@ export interface ExecChannel {
   end(): void
   close(): void
   readonly closed: boolean
-  onData(listener: (chunk: Buffer) => void): void
-  onStderr(listener: (chunk: Buffer) => void): void
-  onError(listener: (error: Error) => void): void
-  onClose(listener: (code: number | null) => void): void
+  onData(listener: (chunk: Buffer) => void): void | (() => void)
+  onStderr(listener: (chunk: Buffer) => void): void | (() => void)
+  onError(listener: (error: Error) => void): void | (() => void)
+  onClose(listener: (code: number | null) => void): void | (() => void)
 }
 
 export interface OpenExecChannelOptions {
@@ -316,6 +316,8 @@ export async function openExecChannelCommand(
   let resolveOpen: ((channel: ExecChannel) => void) | undefined
   let rejectOpen: ((reason: Error) => void) | undefined
   let finishLifetime: (() => void) | undefined
+  let innerResolve: (() => void) | undefined
+  let activeStream: ClientChannel | undefined
 
   const openedPromise = new Promise<ExecChannel>((resolve, reject) => {
     resolveOpen = resolve
@@ -324,9 +326,23 @@ export async function openExecChannelCommand(
   const lifetime = new Promise<void>((resolve) => { finishLifetime = resolve })
   void lifetime
 
+  const settleInner = (): void => {
+    innerResolve?.()
+    innerResolve = undefined
+  }
+
+  const teardownStream = (stream: ClientChannel | undefined): void => {
+    if (stream === undefined) return
+    try { stream.signal('TERM') } catch { /* server may reject signals */ }
+    try { stream.end() } catch { /* ignore */ }
+    try { stream.close() } catch { /* ignore */ }
+    try { stream.destroy() } catch { /* ignore */ }
+  }
+
   const finish = (code: number | null, error?: Error): void => {
     if (closed) return
     closed = true
+    signal?.removeEventListener('abort', onAbort)
     if (!opened) {
       opened = true
       rejectOpen?.(error ?? new Error('remote channel closed before opening'))
@@ -337,23 +353,42 @@ export async function openExecChannelCommand(
     finishLifetime?.()
   }
 
+  const onAbort = (): void => {
+    if (closed) return
+    teardownStream(activeStream)
+    settleInner()
+    finish(null, opened ? undefined : new Error('command cancelled by the caller'))
+  }
+
+  if (signal !== undefined) {
+    signal.addEventListener('abort', onAbort, { once: true })
+    if (signal.aborted) onAbort()
+  }
+
   const runner = withClient(
     engine,
     alias,
     (client) => new Promise<void>((resolve) => {
+      innerResolve = resolve
+      if (closed || isAborted(signal)) {
+        const done = innerResolve
+        innerResolve = undefined
+        done()
+        return
+      }
       client.exec(command, (error, stream) => {
         if (error !== undefined) {
           finish(null, error)
-          resolve()
+          settleInner()
           return
         }
-        if (closed || signal?.aborted) {
+        if (closed || isAborted(signal)) {
           try { stream.close() } catch { /* ignore */ }
           try { stream.destroy() } catch { /* ignore */ }
-          finish(null, new Error('the remote session channel closed before opening'))
-          resolve()
+          settleInner()
           return
         }
+        activeStream = stream
         const channel: ExecChannel = {
           write(data) { return stream.write(data) },
           end() { try { stream.end() } catch { /* already closed */ } },
@@ -364,38 +399,44 @@ export async function openExecChannelCommand(
             try { stream.destroy() } catch { /* ignore */ }
           },
           get closed() { return closed },
-          onData(listener) { dataListeners.add(listener) },
-          onStderr(listener) { stderrListeners.add(listener) },
-          onError(listener) { errorListeners.add(listener) },
-          onClose(listener) { closeListeners.add(listener) },
+          onData(listener) {
+            dataListeners.add(listener)
+            return () => { dataListeners.delete(listener) }
+          },
+          onStderr(listener) {
+            stderrListeners.add(listener)
+            return () => { stderrListeners.delete(listener) }
+          },
+          onError(listener) {
+            errorListeners.add(listener)
+            return () => { errorListeners.delete(listener) }
+          },
+          onClose(listener) {
+            closeListeners.add(listener)
+            return () => { closeListeners.delete(listener) }
+          },
         }
         stream.on('data', (chunk: Buffer) => {
+          if (closed) return
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           for (const listener of dataListeners) listener(buf)
         })
         stream.stderr.on('data', (chunk: Buffer) => {
+          if (closed) return
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
           for (const listener of stderrListeners) listener(buf)
         })
         stream.on('close', (code: number | null) => {
           finish(code)
-          resolve()
+          settleInner()
         })
         stream.on('error', (streamError: Error) => {
           finish(null, streamError)
-          resolve()
+          settleInner()
         })
-        if (signal !== undefined) {
-          const onAbort = (): void => {
-            try { stream.signal('TERM') } catch { /* ignore */ }
-            try { stream.close() } catch { /* ignore */ }
-            try { stream.destroy() } catch { /* ignore */ }
-          }
-          if (signal.aborted) onAbort()
-          else {
-            signal.addEventListener('abort', onAbort, { once: true })
-            stream.on('close', () => signal.removeEventListener('abort', onAbort))
-          }
+        if (isAborted(signal)) {
+          onAbort()
+          return
         }
         if (!opened) {
           opened = true
@@ -408,17 +449,15 @@ export async function openExecChannelCommand(
   )
   runner.catch((error: unknown) => {
     const err = error instanceof Error ? error : new Error(String(error))
-    if (!opened) {
-      opened = true
-      rejectOpen?.(err)
-    } else {
-      finish(null, err)
-    }
+    settleInner()
+    finish(null, err)
   })
   let openTimer: NodeJS.Timeout | undefined
   const openTimeout = new Promise<never>((_, reject) => {
     openTimer = setTimeout(() => {
       const error = new Error('the remote session channel did not open in time')
+      teardownStream(activeStream)
+      settleInner()
       finish(null, error)
       reject(error)
     }, OPEN_TIMEOUT_MS)

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-channel-inflight-worker-cap-and-input-guards.md: a090ae237d6f784fcbc54d45df70cee7e6ad0247
+2026-12-21-ssh-channel-inflight-worker-cap-and-input-guards.zh.md: 96e0e79f6a8cef7306c323fff7c927989be4ad8c

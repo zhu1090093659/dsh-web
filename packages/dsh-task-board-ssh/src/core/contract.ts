@@ -311,9 +311,24 @@ export interface DshSshDownloadResult {
   bytes: number
 }
 
+export interface DshSshChannel {
+  write(data: string | Buffer): boolean
+  end(): void
+  close(): void
+  readonly closed: boolean
+  onData(listener: (chunk: Buffer) => void): void | (() => void)
+  onStderr(listener: (chunk: Buffer) => void): void | (() => void)
+  onError(listener: (error: Error) => void): void | (() => void)
+  onClose(listener: (code: number | null) => void): void | (() => void)
+}
+
+export interface DshSshChannelOptions {
+  signal?: AbortSignal
+}
+
 /**
- * The forwarder intentionally has no streaming member: replayable logs are remote
- * files read by byte offset through `exec`.
+ * Optional members are probed so older deployments degrade. This package consumes
+ * `exec` for replayable logs; `openChannel` is restated for parity with `service.ts`.
  */
 export interface DshSshService {
   readonly apiVersion: typeof DSH_SSH_API_VERSION
@@ -325,6 +340,7 @@ export interface DshSshService {
     find(alias: string): DshSshHost | undefined
   }
   exec(alias: string, command: string, options?: DshSshExecOptions): Promise<DshSshExecResult>
+  openChannel?(alias: string, command: string, options?: DshSshChannelOptions): Promise<DshSshChannel>
   /**
    * Uploads one local file; directories are outside this contract.
    */

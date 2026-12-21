@@ -84,10 +84,10 @@ export interface DshSshChannel {
   end(): void
   close(): void
   readonly closed: boolean
-  onData(listener: (chunk: Buffer) => void): void
-  onStderr(listener: (chunk: Buffer) => void): void
-  onError(listener: (error: Error) => void): void
-  onClose(listener: (code: number | null) => void): void
+  onData(listener: (chunk: Buffer) => void): void | (() => void)
+  onStderr(listener: (chunk: Buffer) => void): void | (() => void)
+  onError(listener: (error: Error) => void): void | (() => void)
+  onClose(listener: (code: number | null) => void): void | (() => void)
 }
 
 export interface DshSshChannelOptions {

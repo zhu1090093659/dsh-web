@@ -74,6 +74,10 @@ export class RemoteProbeWorker {
       throw new RemoteWorkerError('too many pending remote worker requests')
     }
     await this.ensureChannel()
+    if (this.disposed) throw new RemoteWorkerError('remote worker is disposed')
+    if (this.pending.size >= MAX_PENDING_REQUESTS) {
+      throw new RemoteWorkerError('too many pending remote worker requests')
+    }
     const channel = this.channel
     if (channel === undefined || channel.closed) throw new RemoteWorkerError('remote worker is not connected')
     const id = this.nextId

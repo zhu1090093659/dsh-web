@@ -813,7 +813,7 @@ export function gateHarnessDraft(value: unknown): Gate<HarnessProfileDraft> {
         return { reason: 'each env value must be text of at most ' + HARNESS_ENV_VALUE_MAX_LENGTH + ' characters' }
       }
       if (entry.includes('\u0000')) return { reason: 'an env value must not contain a NUL byte' }
-      out[key] = entry
+      Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true })
     }
     env = out
   }

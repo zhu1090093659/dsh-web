@@ -16,6 +16,7 @@ Status: implemented
 ## Decision
 
 `HarnessProfile` 新增八个可选字段——`reasoningEffort`、`cliProfile`、`settingsPath`、`settings`、`appDataDir`、`agent`、`sessionMode` 与 `authMethod`——在 `gateHarnessDraft` 和 `harness-ledger.ts` 中校验，并传入适配器的 `invocation` 与 `protocol.launch`。Profile 切换只作用于当前 Harness 进程和会话：绝不调用 `magpie use` 这类会改写其它 Agent 磁盘配置的全局切换命令。会话存活时的模型与思考档位变更走新增的 `HarnessDriver.configure(patch)`（仅限空闲会话），镜像目标切换走 `NativeAgentMirror.rebind` 复用原本地会话 id。
+- gateHarnessDraft 产出的 env 对象对每个通过校验的键都用 Object.defineProperty 写入，使 __proto__ 这类键成为自有字符串属性而不触发 Object.prototype 的旧 __proto__ setter（保证门禁校验接受的 env 键与落盘后 Object.keys 完全一致）。
 
 ## Profile and model layers
 

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-host-store-cache-inode-identity.md: 453c60eb473dc0bec7a3658c9df66eb8b130f256
+2026-12-21-host-store-cache-inode-identity.zh.md: ce1b152ee749d232429e6234cecb0620def2dc0d

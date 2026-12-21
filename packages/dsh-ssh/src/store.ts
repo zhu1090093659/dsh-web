@@ -673,17 +673,17 @@ export class HostStore {
   }
 
   /** Cache parsed store data by file identity; every save invalidates it. */
-  private cache: { mtimeMs: number; size: number; file: StoreFile } | undefined
+  private cache: { mtimeMs: number; size: number; ino: number; file: StoreFile } | undefined
 
   private load(): StoreFile {
-    let stats: { mtimeMs: number; size: number }
+    let stats: { mtimeMs: number; size: number; ino: number }
     try {
       stats = statSync(this.path)
     } catch {
       this.cache = undefined
       return { version: FORMAT_VERSION, hosts: [] }
     }
-    if (this.cache !== undefined && this.cache.mtimeMs === stats.mtimeMs && this.cache.size === stats.size) {
+    if (this.cache !== undefined && this.cache.mtimeMs === stats.mtimeMs && this.cache.size === stats.size && this.cache.ino === stats.ino) {
       return this.cache.file
     }
     const parsed = this.readStored()
@@ -695,7 +695,7 @@ export class HostStore {
       this.cache = undefined
       return hydrated.file
     }
-    this.cache = { mtimeMs: stats.mtimeMs, size: stats.size, file: hydrated.file }
+    this.cache = { mtimeMs: stats.mtimeMs, size: stats.size, ino: stats.ino, file: hydrated.file }
     return hydrated.file
   }
 

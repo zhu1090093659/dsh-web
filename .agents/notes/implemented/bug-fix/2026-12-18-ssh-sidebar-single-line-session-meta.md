@@ -8,7 +8,7 @@ The session metadata introduced by the [device row and local metadata decision](
 
 ## Decision
 
-Local metadata is inserted after the title as a shrinkable inline flex item in every theme. It has no theme-specific selector, absolute position, padding override, or fixed row height. The metadata line clips overflow and ellipsizes its labels; local metadata is capped at 38% of the row and remote metadata at 40%. The official title, timestamp, and hover actions keep their original flex slots, so native, Claude Style, and compact Claude rows retain the shell's own heights. `showLocalDeviceName` stays an opt-in volatile setting, default `false`, and toggling it updates the existing inline item without remounting the row.
+Local metadata is inserted after the title as a shrinkable inline flex item in every theme. It has no theme-specific selector, absolute position, padding override, or fixed row height. The metadata line clips overflow and ellipsizes its labels; local metadata is capped at 38% of the row and remote metadata at 40%. The title keeps priority with a `min(50%, 112px)` width floor; metadata shrinks and ellipsizes first, so a long branch never collapses the title. The official title, timestamp, and hover actions keep their original flex slots, so native, Claude Style, and compact Claude rows retain the shell's own heights. `showLocalDeviceName` stays an opt-in volatile setting, default `false`, and toggling it updates the existing inline item without remounting the row.
 
 SSH remote rows render title, inline metadata, and relative time in one centered 28px flex line. The absolute `.sessionMetaAnchor` wrapper is removed; the branch and SSH host alias remain direct inline children of the row.
 
@@ -22,8 +22,10 @@ Removing metadata entirely would restore density but sacrifice the at-a-glance b
 
 Overlaying metadata on the title line or absolutely positioning it avoids extra height only by risking overlap with long titles, timestamps, and hover actions. It also depends on theme-specific pixel offsets that the shell does not guarantee.
 
+Letting metadata keep its full 38%/40% cap while the title absorbs the remaining width was the first implementation. In a roughly 200px sidebar a long branch leaves the title only two or three characters, so the title now has a width floor and metadata yields first.
+
 ## Consequences
 
-Every visible local and remote session row stays on one line, so more conversations fit in the sidebar. Long branches, device labels, or titles share the available width; metadata never pushes the timestamp or actions out of the row.
+Every visible local and remote session row stays on one line, so more conversations fit in the sidebar. Long branches, device labels, or titles share the available width, with a readable title floor; metadata yields first and never pushes the timestamp or actions out of the row. Truncated metadata keeps its full value in a tooltip.
 
 The local metadata mount still owns only its `aria-hidden` decoration and restores the row on unmount. Remote rows now render metadata as a direct child instead of an absolutely positioned overlay. Focused sidebar UI tests pin the direct-child placement, live hostname preference, and stylesheet invariants against a second line or 50px row height.

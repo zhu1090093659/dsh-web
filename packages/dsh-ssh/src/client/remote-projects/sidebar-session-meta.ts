@@ -53,6 +53,7 @@ interface SessionsFace {
 const ROW_SELECTOR = '[data-row-key^="session:"]'
 const WORKSPACE_ROW_SELECTOR = '[data-row-key^="workspace:"]'
 const ROW_META_ATTR = 'data-dsh-ssh-session-meta-row'
+const TITLE_ATTR = 'data-dsh-ssh-session-title'
 const LINE_ATTR = 'data-dsh-ssh-session-meta-line'
 const WORKSPACE_DEVICE_ATTR = 'data-dsh-ssh-workspace-device'
 
@@ -109,6 +110,7 @@ function svgIcon(symbolId: string): SVGSVGElement {
 function metaItem(symbolId: string, marker: string, text: string): HTMLSpanElement {
   const item = document.createElement('span')
   item.className = css.sessionMetaItem
+  item.title = text
   item.setAttribute(marker, '')
   item.appendChild(svgIcon(symbolId))
   const label = document.createElement('span')
@@ -145,6 +147,7 @@ function updateWorkspaceRow(row: HTMLElement, label: string, tooltip: string): v
 function clearRow(row: HTMLElement): void {
   row.removeAttribute(ROW_META_ATTR)
   row.querySelector(`:scope > [${LINE_ATTR}]`)?.remove()
+  row.querySelector(`:scope > [${TITLE_ATTR}]`)?.removeAttribute(TITLE_ATTR)
 }
 
 function updateRow(row: HTMLElement, branch: string | null, device: string | undefined): void {
@@ -154,6 +157,7 @@ function updateRow(row: HTMLElement, branch: string | null, device: string | und
   }
   row.setAttribute(ROW_META_ATTR, '1')
   const title = titleElement(row)
+  if (title !== null) title.setAttribute(TITLE_ATTR, '1')
   let line = row.querySelector<HTMLElement>(`:scope > [${LINE_ATTR}]`)
   if (line === null) {
     line = document.createElement('span')
@@ -281,6 +285,7 @@ export function mountLocalSessionMeta(
     unsubscribeSessions?.()
     if (retryTimer !== null) clearTimeout(retryTimer)
     for (const line of Array.from(document.querySelectorAll(`[${LINE_ATTR}]`))) line.remove()
+    for (const title of Array.from(document.querySelectorAll(`[${TITLE_ATTR}]`))) title.removeAttribute(TITLE_ATTR)
     for (const badge of Array.from(document.querySelectorAll(`[${WORKSPACE_DEVICE_ATTR}]`))) badge.remove()
     for (const row of Array.from(document.querySelectorAll(`[${ROW_META_ATTR}]`))) {
       row.removeAttribute(ROW_META_ATTR)

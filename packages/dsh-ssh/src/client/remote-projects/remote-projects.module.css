@@ -607,7 +607,7 @@
 
 .sessionTitle {
   flex: 1;
-  min-width: 0;
+  min-width: min(50%, 112px);
   margin: 0 6px 0 0;
   overflow: hidden;
   font-size: 14px;
@@ -2319,6 +2319,11 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+[data-dsh-ssh-session-meta-row][data-row-key^="session:"] > [data-dsh-ssh-session-title] {
+  flex: 1 1 0;
+  min-width: min(50%, 112px);
 }
 
 .sessionMetaLocal {

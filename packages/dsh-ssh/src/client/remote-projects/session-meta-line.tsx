@@ -17,13 +17,13 @@ export function SessionMetaLine({ branch, device }: SessionMetaLineProps): React
   return (
     <span className={css.sessionMetaLine} data-dsh-ssh-session-meta-line="" aria-hidden="true">
       {branch ? (
-        <span className={css.sessionMetaItem} data-ssh-session-branch="">
+        <span className={css.sessionMetaItem} data-ssh-session-branch="" title={branch}>
           <IconBranchOutlineRegular size={12} />
           <span className={css.sessionMetaText}>{branch}</span>
         </span>
       ) : null}
       {device ? (
-        <span className={css.sessionMetaItem} data-ssh-session-device="">
+        <span className={css.sessionMetaItem} data-ssh-session-device="" title={device}>
           <IconWindowOutlineRegular size={12} />
           <span className={css.sessionMetaText}>{device}</span>
         </span>

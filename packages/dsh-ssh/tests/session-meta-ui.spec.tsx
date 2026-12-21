@@ -228,8 +228,10 @@ describe('local sidebar session metadata', () => {
     expect(line?.getAttribute('aria-hidden')).toBe('true')
     expect(line?.parentElement).toBe(row)
     expect(line?.previousElementSibling).toBe(title)
+    expect(title.getAttribute('data-dsh-ssh-session-title')).toBe('1')
     expect(row.getAttribute('style')).toBeNull()
     expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('dev')
+    expect(line?.querySelector('[data-ssh-session-branch]')?.getAttribute('title')).toBe('dev')
     expect(line?.querySelector('[data-ssh-session-device]')).toBeNull()
 
     // When the forge worktree branch changes and the operator enables the local device name live
@@ -255,6 +257,7 @@ describe('local sidebar session metadata', () => {
     expect(preferenceListeners.size).toBe(0)
     expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
     expect(row.querySelector('[data-dsh-ssh-session-meta-line]')).toBeNull()
+    expect(title.hasAttribute('data-dsh-ssh-session-title')).toBe(false)
   })
 
   it('operator filtering local flat-list metadata through every mode sees rows update live, clear when empty, and keep native row styles', async () => {
@@ -325,6 +328,7 @@ describe('local sidebar session metadata', () => {
     await vi.advanceTimersByTimeAsync(60)
     expect(currentLine()).toBeNull()
     expect(row.hasAttribute('data-dsh-ssh-session-meta-row')).toBe(false)
+    expect(title.hasAttribute('data-dsh-ssh-session-title')).toBe(false)
     expect(title.parentElement).toBe(row)
     expect(row.getAttribute('style')).toBeNull()
 
@@ -472,9 +476,14 @@ describe('local sidebar session metadata', () => {
     const remoteRowStyles = source.match(/\.sessionRow\s*\{([^}]*)\}/)?.[1] ?? ''
 
     // When the shell renders native, Claude Style, and compact local rows or SSH remote rows
+    const localTitleStyles = metadataStyles.match(/\[data-dsh-ssh-session-meta-row\]\[data-row-key\^="session:"\]\s*>\s*\[data-dsh-ssh-session-title\]\s*\{([^}]*)\}/)?.[1] ?? ''
+    const remoteTitleStyles = source.match(/\.sessionTitle\s*\{([^}]*)\}/)?.[1] ?? ''
+
     // Then metadata shrinks inline beside the title without absolute placement or a taller fixed row
     expect(metadataStyles).toMatch(/flex:\s*0 1 auto/)
     expect(metadataStyles).not.toMatch(/position:\s*absolute|height:\s*50px|data-dsh-claude-style/)
+    expect(localTitleStyles).toMatch(/min-width:\s*min\(50%,\s*112px\)/)
+    expect(remoteTitleStyles).toMatch(/min-width:\s*min\(50%,\s*112px\)/)
     expect(remoteRowStyles).toMatch(/align-items:\s*center/)
     expect(remoteRowStyles).toMatch(/height:\s*28px/)
     expect(remoteRowStyles).not.toMatch(/height:\s*50px/)

@@ -742,8 +742,36 @@ describe('launcher status grammar invariants', () => {
     }
 
     // When each text is parsed as launcher status
+    const refStatus = (text: string): Record<string, unknown> => {
+      const first = text.trim().split(String.fromCharCode(10)).find(x => x.trim().length > 0) || ''
+      const fields = new Map<string, string>()
+      for (const tok of first.replaceAll(String.fromCharCode(9), ' ').split(' ')) {
+        if (tok === '') continue
+        const eq = tok.indexOf('=')
+        if (eq > 0) fields.set(tok.slice(0, eq), tok.slice(eq + 1))
+      }
+      const st = fields.get('state')
+      const validStates = ['running', 'exited', 'cancelled', 'lost', 'missing', 'not-running']
+      if (st === undefined || !validStates.includes(st)) return { state: 'unknown' }
+      const ri = (k: string) => {
+        const r = fields.get(k)
+        if (r === undefined || !/^-?[0-9]+$/.test(r)) return undefined
+        const v = Number(r)
+        return Number.isSafeInteger(v) ? v : undefined
+      }
+      const pid = ri('pid'); const ex = ri('exit'); const by = ri('bytes')
+      const started = fields.get('started') === '1' ? true : (fields.get('started') === '0' ? false : undefined)
+      return {
+        state: st,
+        ...(pid !== undefined && pid > 0 ? { pid } : {}),
+        ...(ex !== undefined ? { exitCode: ex } : {}),
+        ...(by !== undefined && by >= 0 ? { bytes: by } : {}),
+        ...(started !== undefined ? { started } : {}),
+      }
+    }
     const report = forAll(gen, (line) => {
       const status = parseLauncherStatus(line)
+      expect(status).toEqual(refStatus(line))
       expect(['running', 'exited', 'cancelled', 'lost', 'missing', 'not-running', 'unknown']).toContain(status.state)
       if (status.pid !== undefined) {
         expect(Number.isInteger(status.pid)).toBe(true)

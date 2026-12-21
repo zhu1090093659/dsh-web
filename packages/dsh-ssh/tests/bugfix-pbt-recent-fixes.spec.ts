@@ -586,21 +586,32 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
   })
 
   it('operator parsing launcher heartbeat lines ignores them without disturbing session or final events', () => {
-    // Given arbitrary heartbeat lines without sessionId, matching the launcher wire shape { type: 'heartbeat' }
+    // Given batches mixing real session frames with varying heartbeat, unknown-type and invalid lines
     const gen = {
       generate(rng: Prng) {
-        const count = rng.int(1, 20)
-        const lines: string[] = []
+        const count = rng.int(2, 20)
+        const items: Array<{ raw: string; expected: Record<string, unknown> | undefined }> = []
         for (let i = 0; i < count; i += 1) {
-          lines.push(JSON.stringify({ type: 'heartbeat' }))
+          if (i === 0) {
+            const sid = 'sess-first-' + rng.int(1, 999999)
+            items.push({ raw: JSON.stringify({ type: rng.pick(['session', 'start', 'started']), sessionId: sid }), expected: { sessionId: sid, event: { kind: 'session', sessionId: sid } } })
+          } else {
+            const kind = rng.int(0, 3)
+            if (kind === 0) items.push({ raw: JSON.stringify({ type: 'heartbeat', seq: rng.int(0, 99999) * 100 + i }), expected: undefined })
+            else if (kind === 1) items.push({ raw: 'not-json-{' + i + '-' + rng.int(0, 9999), expected: undefined })
+            else if (kind === 2) items.push({ raw: JSON.stringify({ type: 'unknown_hb_' + i + '_' + rng.int(0, 999), text: 'x' }), expected: undefined })
+            else { const sid = 'sess-' + i + '-' + rng.int(1, 999999); items.push({ raw: JSON.stringify({ type: 'session', session_id: sid }), expected: { sessionId: sid, event: { kind: 'session', sessionId: sid } } }) }
+          }
         }
-        return lines
+        return items
       },
     }
-    // When every heartbeat line is parsed by the headless event parser
-    const report = forAll(gen, (lines) => {
-      // Then none of them produce a session event or final outcome
-      for (const line of lines) expect(parseHeadlessEventLine(line)).toBeUndefined()
+    // When every line is parsed by real SUT parseHeadlessEventLine
+    const report = forAll(gen, (items) => {
+      const raws = items.map(x => x.raw)
+      // Then lines are never constant duplicates and each matches the exact independent oracle
+      expect(new Set(raws).size).toBe(raws.length)
+      for (const item of items) expect(parseHeadlessEventLine(item.raw)).toEqual(item.expected)
     }, { seed: 0x5b601, runs: 200 })
     expect(report.passed).toBe(200)
   })
@@ -863,16 +874,24 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
     }
     // When parsing jump specs and launcher status lines
     const report = forAll(gen, (text) => {
-      const jump = parseJumpSpec(text)
-      if (jump !== undefined) {
-        expect(jump.host.length).toBeGreaterThan(0)
-        expect(/\s/.test(jump.host)).toBe(false)
-        if (jump.port !== undefined) {
-          expect(Number.isInteger(jump.port)).toBe(true)
-          expect(jump.port).toBeGreaterThanOrEqual(1)
-          expect(jump.port).toBeLessThanOrEqual(65535)
-        }
+      const refJump = (spec: string): { host: string; port?: number; user?: string } | undefined => {
+        const t = spec.trim()
+        if (t === '') return undefined
+        const at = t.lastIndexOf('@')
+        const user = at >= 0 ? t.slice(0, at) : undefined
+        const rest = at >= 0 ? t.slice(at + 1) : t
+        if (rest === '') return undefined
+        let host = rest; let portText: string | undefined
+        if (rest.startsWith('[')) { const end = rest.indexOf(']'); if (end < 0) return undefined; host = rest.slice(1, end); const tail = rest.slice(end + 1); if (tail.startsWith(':')) portText = tail.slice(1); else if (tail !== '') return undefined }
+        else { const c = rest.indexOf(':'); if (c >= 0) { host = rest.slice(0, c); portText = rest.slice(c + 1) } }
+        const ws = (s: string) => Array.from(s).some(ch => ch.charCodeAt(0) <= 32)
+        if (host === '' || ws(host) || (user !== undefined && ws(user))) return undefined
+        let port: number | undefined
+        if (portText !== undefined) { if (!/^[0-9]+$/.test(portText)) return undefined; port = Number(portText); if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined }
+        return { host, ...(port !== undefined ? { port } : {}), ...(user !== undefined && user !== '' ? { user } : {}) }
       }
+      const jump = parseJumpSpec(text)
+      expect(jump).toEqual(refJump(text))
       const status = parseLauncherStatus('state=running pid=' + text + ' exit=' + text + ' bytes=' + text)
       for (const value of [status.pid, status.exitCode, status.bytes]) {
         if (value !== undefined) {

@@ -1,8 +1,9 @@
 import { posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { arb, forAll } from '../../../shared/testing/pbt.ts'
+import { arb, forAll, type Prng } from '../../../shared/testing/pbt.ts'
 import { shellQuote } from '../src/core/shell.ts'
 import { parseSshTarget } from '../src/core/target.ts'
+import { parseLauncherStatus } from '../src/core/launcher.ts'
 
 const SAFE_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-:@~'
 const SHELL_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789 \t\r\n\'"\\$`!;|&<>(){}[]?*#~/'
@@ -70,27 +71,28 @@ describe('cross-platform path, shell quoting and git target properties', () => {
   })
 
   it('user normalizing CRLF text and taking posix basename observes idempotence across random paths', () => {
-    // Given arbitrary multi-segment POSIX paths and mixed line endings
-    const segArb = arb.string('abcdefghijklmnopqrstuvwxyz0123456789._-', 1, 12)
+    // Given multi-line launcher status text separated by LF, CRLF or CR with decimal or non-decimal numeric tokens
     const inputArb = {
-      generate(rng: Parameters<typeof segArb.generate>[0], size: number) {
-        const count = rng.int(1, 6)
-        const parts: string[] = []
-        for (let i = 0; i < count; i += 1) parts.push(segArb.generate(rng, size))
-        const sep = rng.pick(['\n', '\r\n', '\r'])
-        return { path: `/${parts.join('/')}`, text: parts.join(sep), last: parts[parts.length - 1]! }
+      generate(rng: Prng) {
+        const sep = rng.pick([String.fromCharCode(10), String.fromCharCode(13) + String.fromCharCode(10), String.fromCharCode(13)])
+        const mode = rng.pick(['valid', 'hex', 'sci', 'negpid'])
+        const rawPid = String(rng.int(0, 9999))
+        const rawBytes = String(rng.int(0, 99999))
+        return { sep, mode, rawPid, rawBytes }
       },
     }
-    const normalizeLf = (s: string): string => s.replace(/\r\n?/g, '\n')
-    // When normalizing line endings and taking posix.basename repeatedly
-    const report = forAll(inputArb, ({ path, text, last }) => {
-      const base = posix.basename(path)
-      const norm = normalizeLf(text)
-      // Then both operations are idempotent and preserve expected invariants
-      expect(base).toBe(last)
-      expect(posix.basename(base)).toBe(base)
-      expect(normalizeLf(norm)).toBe(norm)
-      expect(norm.includes('\r')).toBe(false)
+    // When real SUT parseLauncherStatus parses the line-ending-mixed status output
+    const report = forAll(inputArb, ({ sep, mode, rawPid, rawBytes }) => {
+      const pidToken = mode === 'hex' ? '0x' + rawPid : (mode === 'sci' ? rawPid + 'e1' : (mode === 'negpid' ? '-' + rawPid : rawPid))
+      const text = sep + 'state=running pid=' + pidToken + ' bytes=' + rawBytes + ' exit=0' + sep
+      const got = parseLauncherStatus(text)
+      const numPid = Number(rawPid)
+      const expPid = mode === 'valid' && numPid > 0 ? numPid : undefined
+      const exp = expPid === undefined ? { state: 'running', exitCode: 0, bytes: Number(rawBytes) } : { state: 'running', pid: expPid, exitCode: 0, bytes: Number(rawBytes) }
+      // Then SUT normalizes CRLF/CR/LF to the exact reference fields and rejects hex/sci/negative pid
+      expect(got).toStrictEqual(exp)
+      expect(got).toStrictEqual(parseLauncherStatus(text.split(sep).join(String.fromCharCode(10))))
+      expect(posix.basename('/a/' + rawPid)).toBe(rawPid)
     }, { seed: 0x15a004, runs: 250 })
     expect(report.passed).toBe(250)
   })

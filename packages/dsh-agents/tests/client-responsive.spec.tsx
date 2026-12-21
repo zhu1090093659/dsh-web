@@ -24,6 +24,7 @@ function sheetPath(): string {
 }
 
 const sheet = readFileSync(sheetPath(), 'utf8')
+const liveSheet = readFileSync(sheetPath().replace('agents.module.css', 'team-live.module.css'), 'utf8')
 
 function rule(selector: string): string {
   const start = sheet.indexOf(selector + ' {')
@@ -134,6 +135,19 @@ describe('agents page narrow viewport', () => {
     const narrow = sheet.slice(sheet.indexOf('@media (max-width: 420px)'))
     expect(narrow).toContain('--agents-inline-inset: 12px')
     expect(narrow).toContain('padding: 8px var(--agents-inline-inset) 20px')
+  })
+
+  it('operator sees live squad overview and detail fill the right-pane width', () => {
+    // Given the live squad stylesheet
+    // When the official right sidebar is wider than a phone-like column
+    // Then neither the root nor its views cap the width or center themselves in unused gutters
+    expect(liveSheet).toMatch(/\.root \{[^}]*width: 100%;/)
+    const views = liveSheet.match(/\.overview, \.detail \{[^}]*\}/)?.[0] ?? ''
+    expect(views).toContain('width: 100%')
+    expect(views).not.toContain('max-width')
+    expect(views).not.toContain('margin:')
+    // And the narrow-pane padding adjustment stays in place.
+    expect(liveSheet).toContain('@media (max-width: 360px)')
   })
 
   it('operator sees the filled action use the shared primary-button tokens', () => {

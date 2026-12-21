@@ -19,6 +19,7 @@
   --tl-red: var(--dsw-alias-state-error-primary);
   --tl-red-wash: color-mix(in srgb, var(--tl-red) 10%, transparent);
   --tl-green: var(--dsw-alias-state-success-primary);
+  width: 100%;
   height: 100%;
   min-height: 0;
   overflow-x: hidden;
@@ -37,7 +38,7 @@
 .root svg { display: block; flex: none; }
 .root h2, .root h3, .root h4, .root p { margin: 0; }
 
-.overview, .detail { display: flex; flex-direction: column; width: 100%; max-width: 548px; min-height: 100%; margin: 0 auto; padding: 24px 25px 22px; }
+.overview, .detail { display: flex; flex-direction: column; width: 100%; min-height: 100%; padding: 24px 25px 22px; }
 .overview { animation: settle .16s ease-out both; }
 @keyframes settle { from { opacity: .55; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .overview { animation: none; } }

@@ -739,9 +739,9 @@ export class SshApi {
     return connection
   }
 
-  async listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }> {
+  async listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }> {
     const response = await fetch(SSH_API.projects)
-    return readJson<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }>(response)
+    return readJson<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }>(response)
   }
 
   async syncRemoteProjects(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<{
@@ -749,13 +749,15 @@ export class SshApi {
     device?: RemoteDeviceSnapshot
     mirrors?: string[]
     mirrorTargets?: MirrorTargetSummary[]
+    mirrorParents?: Record<string, string>
+    mirrorModes?: Record<string, string>
   }> {
     const response = await fetch(SSH_API.projectsSync, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(options),
     })
-    return readJson<{ devices: RemoteDeviceSnapshot[]; device?: RemoteDeviceSnapshot; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[] }>(response)
+    return readJson<{ devices: RemoteDeviceSnapshot[]; device?: RemoteDeviceSnapshot; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }>(response)
   }
 
   async mutateRemoteSession(params: RemoteSessionActionRequest): Promise<RemoteSessionActionResponse> {
@@ -831,13 +833,13 @@ export class SshApi {
   async mirrorRemoteSession(params: {
     alias: string
     sessionId: string
-  }): Promise<{ sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[] }> {
+  }): Promise<{ sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }> {
     const response = await fetch(SSH_API.projectsMirror, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(params),
     })
-    return readJson<{ sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[] }>(response)
+    return readJson<{ sessionId: string; mirrorSessionIds: string[]; title?: string; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }>(response)
   }
 
   async createMirrorSession(params: {
@@ -879,6 +881,20 @@ export class SshApi {
       body: JSON.stringify(params),
     })
     return readJson<{ accepted: true }>(response)
+  }
+
+  async selectMirrorModel(params: {
+    localSessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+  }): Promise<{ selected: { provider: string; model: string; reasoningEffort?: string } }> {
+    const response = await fetch(SSH_API.projectsMirrorModel, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+    return readJson<{ selected: { provider: string; model: string; reasoningEffort?: string } }>(response)
   }
 
   async listRemoteProjectFiles(params: {

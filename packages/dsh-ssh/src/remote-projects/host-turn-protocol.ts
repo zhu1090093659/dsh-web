@@ -82,6 +82,15 @@ export interface HostTurnSubagentInterruptRequest {
   childSessionId: string
 }
 
+export interface HostTurnSelectModelRequest {
+  op: 'select-model'
+  sessionId: string
+  provider: string
+  model: string
+  reasoningEffort?: string
+  subagent?: boolean
+}
+
 export type HostTurnRequest =
   | HostTurnPromptRequest
   | HostTurnListPresetsRequest
@@ -93,6 +102,7 @@ export type HostTurnRequest =
   | HostTurnHelloRequest
   | HostTurnSubagentPromptRequest
   | HostTurnSubagentInterruptRequest
+  | HostTurnSelectModelRequest
 
 export type HostTurnResponse =
   | { type: 'ready'; pid: number }
@@ -117,4 +127,5 @@ export type HostTurnResponse =
   | { type: 'accepted-queue' }
   | { type: 'accepted-subagent'; messageId?: string }
   | { type: 'accepted-interrupt' }
+  | { type: 'selected-model' }
   | { type: 'error'; error: string; code?: string; details?: unknown }

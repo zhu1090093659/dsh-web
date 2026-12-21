@@ -284,6 +284,7 @@ export const SSH_API = {
   projectsMirrorNew: SSH_API_BASE + '/projects/mirror/new',
   projectsMirrorPrompt: SSH_API_BASE + '/projects/mirror/prompt',
   projectsMirrorCancel: SSH_API_BASE + '/projects/mirror/cancel',
+  projectsMirrorModel: SSH_API_BASE + '/projects/mirror/model',
   projectsSessionAction: SSH_API_BASE + '/projects/session-action',
 } as const
 
@@ -433,6 +434,8 @@ export interface RemoteSessionActionResponse {
   result: RemoteSessionActionResult
   mirrors?: string[]
   mirrorTargets?: MirrorTargetSummary[]
+  mirrorParents?: Record<string, string>
+  mirrorModes?: Record<string, string>
 }
 
 export interface RemoteModelOption {

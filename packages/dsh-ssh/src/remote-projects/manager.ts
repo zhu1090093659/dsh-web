@@ -2692,6 +2692,38 @@ export class RemoteProjectsManager {
     throw new Error('remote subagent interrupt returned no acknowledgement')
   }
 
+  /** Change a session or continuable subagent model on the remote DSH host through its own controllers. */
+  async selectRemoteModel(params: {
+    alias: string
+    sessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+    subagent?: boolean
+  }): Promise<void> {
+    const request: HostTurnRequest = {
+      op: 'select-model',
+      sessionId: params.sessionId,
+      provider: params.provider,
+      model: params.model,
+      ...(params.reasoningEffort !== undefined ? { reasoningEffort: params.reasoningEffort } : {}),
+      ...(params.subagent === true ? { subagent: true } : {}),
+    }
+    for (const response of await this.hostTurnResponses(params.alias, request, 'model selection', { timeoutMs: 30_000 })) {
+      if (response.type === 'selected-model') return
+      if (response.type === 'error') {
+        if (response.error === 'unknown operation') {
+          throw new RemoteActionError(
+            'remote dsh-ssh host bridge does not support model selection; update dsh-ssh on the remote host',
+            'ssh/host-turn-model-unsupported',
+          )
+        }
+        throw new RemoteActionError(response.error, response.code ?? 'ssh/host-turn-model-failed', response.details)
+      }
+    }
+    throw new Error('remote model selection returned no acknowledgement')
+  }
+
   /** Fork a side conversation on the remote DSH host from an existing session. */
   async forkRemoteSideSession(alias: string, sessionId: string): Promise<string> {
     const request: HostTurnRequest = {

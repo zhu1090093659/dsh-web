@@ -88,6 +88,12 @@ interface SubagentsFace {
     clientTimeZone?: string
   }, signal: AbortSignal): Promise<{ messageId?: string }>
   interruptByUser?(childSessionId: string): Promise<{ accepted: true }>
+  selectModelByUser?(request: {
+    childSessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+  }, signal: AbortSignal): Promise<unknown>
 }
 
 interface HostContextFace {
@@ -661,6 +667,43 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, 
         throw new Error('remote host did not return a side session id')
       }
       writeLine(socket, { type: 'forked', sessionId: forked.sessionId })
+      socket.end()
+      return
+    }
+    if (request.op === 'select-model') {
+      if (
+        typeof request.sessionId !== 'string' || request.sessionId === ''
+        || typeof request.provider !== 'string' || request.provider === ''
+        || typeof request.model !== 'string' || request.model === ''
+      ) {
+        throw new Error('select-model requires sessionId, provider and model')
+      }
+      const effort = typeof request.reasoningEffort === 'string' && request.reasoningEffort !== ''
+        ? { reasoningEffort: request.reasoningEffort }
+        : {}
+      if (request.subagent === true) {
+        const subagents = readService<SubagentsFace>(ctx, 'subagents')
+        if (subagents === undefined || typeof subagents.selectModelByUser !== 'function') {
+          throw new Error('remote host subagent model selection is unavailable')
+        }
+        await subagents.selectModelByUser({
+          childSessionId: request.sessionId,
+          provider: request.provider,
+          model: request.model,
+          ...effort,
+        }, new AbortController().signal)
+      } else {
+        if (controller === undefined || typeof controller.selectModel !== 'function') {
+          throw new Error('remote host session controller model selection is unavailable')
+        }
+        await controller.selectModel({
+          sessionId: request.sessionId,
+          provider: request.provider,
+          model: request.model,
+          ...effort,
+        })
+      }
+      writeLine(socket, { type: 'selected-model' })
       socket.end()
       return
     }

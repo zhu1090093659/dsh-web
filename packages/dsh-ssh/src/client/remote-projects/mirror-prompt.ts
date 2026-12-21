@@ -1,6 +1,7 @@
 /**
- * Route native composer prompts, cancels, and subagent prompts for mirrored
- * remote sessions to the dsh-ssh Host mirror while leaving other sessions untouched.
+ * Route native composer prompts, cancels, model selections, and subagent prompts
+ * for mirrored remote sessions to the dsh-ssh Host mirror while leaving other
+ * sessions untouched.
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -22,7 +23,10 @@ function errorMessageOf(error: unknown): string {
 }
 
 function failureResult(error: unknown): RemoteResultLike {
-  return { ok: false, error: { code: 'gateway/bad-request', message: errorMessageOf(error) } }
+  const code = error !== null && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string' && (error as { code: string }).code !== ''
+    ? (error as { code: string }).code
+    : 'gateway/bad-request'
+  return { ok: false, error: { code, message: errorMessageOf(error) } }
 }
 
 function isNotMirrorError(error: unknown): boolean {
@@ -56,6 +60,31 @@ async function forwardCancel(api: RemoteProjectsApi, localSessionId: string): Pr
   try {
     await api.cancelMirrorSession({ localSessionId })
     return { ok: true, value: { accepted: true } }
+  } catch (error) {
+    return failureResult(error)
+  }
+}
+
+async function forwardSelectModel(
+  api: RemoteProjectsApi,
+  localSessionId: string,
+  request: Record<string, unknown>,
+): Promise<RemoteResultLike> {
+  if (typeof api.selectMirrorModel !== 'function') return failureResult(new Error('mirror model selection is unavailable'))
+  const provider = typeof request.provider === 'string' ? request.provider.trim() : ''
+  const model = typeof request.model === 'string' ? request.model.trim() : ''
+  if (provider === '' || model === '') return failureResult(new Error('provider and model are required'))
+  const reasoningEffort = typeof request.reasoningEffort === 'string' && request.reasoningEffort !== ''
+    ? request.reasoningEffort
+    : undefined
+  try {
+    const result = await api.selectMirrorModel({
+      localSessionId,
+      provider,
+      model,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    })
+    return { ok: true, value: result }
   } catch (error) {
     return failureResult(error)
   }
@@ -123,6 +152,13 @@ export function installMirrorPromptInterception(
         if (!bridge.isMirrorSessionId(sessionId)) return undefined
         return forwardCancel(api, sessionId)
       },
+      selectModel: (original, args) => {
+        const request = args[0]
+        if (!isRecord(request)) return undefined
+        const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
+        if (!bridge.isMirrorSessionId(sessionId)) return undefined
+        return forwardSelectModel(api, sessionId, request)
+      },
     })))
     feeds.push(inject.call(ctx, ['remote.subagents'], (inner) => patchNamespace(inner, 'remote.subagents', {
       prompt: async (original, args) => {
@@ -142,6 +178,17 @@ export function installMirrorPromptInterception(
         const knownMirror = bridge.isMirrorSessionId(childSessionId)
         if (!knownMirror && !bridge.hasMirrorSessions()) return undefined
         const result = await forwardCancel(api, childSessionId)
+        if (!knownMirror && !result.ok && isNotMirrorError(new Error(result.error.message))) return undefined
+        return result
+      },
+      selectModelByUser: async (original, args) => {
+        const request = args[0]
+        if (!isRecord(request)) return undefined
+        const childSessionId = typeof request.childSessionId === 'string' ? request.childSessionId : ''
+        if (childSessionId === '') return undefined
+        const knownMirror = bridge.isMirrorSessionId(childSessionId)
+        if (!knownMirror && !bridge.hasMirrorSessions()) return undefined
+        const result = await forwardSelectModel(api, childSessionId, request)
         if (!knownMirror && !result.ok && isNotMirrorError(new Error(result.error.message))) return undefined
         return result
       },

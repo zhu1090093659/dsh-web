@@ -143,9 +143,16 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
   closeAllClients: () => void
 } {
   const { manager, allowed, mirror } = deps
-  const mirrorMeta = (): { mirrors: string[]; mirrorTargets: ReturnType<RemoteSessionMirror['targets']> } => ({
+  const mirrorMeta = (): {
+    mirrors: string[]
+    mirrorTargets: ReturnType<RemoteSessionMirror['targets']>
+    mirrorParents: Record<string, string>
+    mirrorModes: Record<string, string>
+  } => ({
     mirrors: mirror?.sessionIds() ?? [],
     mirrorTargets: mirror?.targets() ?? [],
+    mirrorParents: typeof mirror?.parentMap === 'function' ? mirror.parentMap() : {},
+    mirrorModes: typeof mirror?.modeMap === 'function' ? mirror.modeMap() : {},
   })
 
   const guard = (req: IncomingMessage, res: ServerResponse, method: string): boolean => {
@@ -308,6 +315,46 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
           writeJson(res, 200, await mirror.cancelMirror(body.localSessionId))
         } catch (error) {
           writeJson(res, 400, { error: errorMessageOf(error) })
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: SSH_API.projectsMirrorModel,
+      handler: async (req, res) => {
+        if (!allowed(req)) {
+          writeJson(res, 403, { error: 'forbidden: loopback-only' })
+          return
+        }
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { error: `method not allowed: ${req.method}` })
+          return
+        }
+        if (mirror === undefined) {
+          writeJson(res, 503, { error: 'remote session mirror is unavailable' })
+          return
+        }
+        const body = (await readJsonBody(req)) as Record<string, unknown> | null
+        if (
+          body === null
+          || typeof body.localSessionId !== 'string' || body.localSessionId.trim() === ''
+          || typeof body.provider !== 'string' || body.provider.trim() === ''
+          || typeof body.model !== 'string' || body.model.trim() === ''
+        ) {
+          writeJson(res, 400, { error: 'localSessionId, provider and model are required' })
+          return
+        }
+        try {
+          writeJson(res, 200, await mirror.selectModelMirror(body.localSessionId, {
+            provider: body.provider,
+            model: body.model,
+            ...(typeof body.reasoningEffort === 'string' ? { reasoningEffort: body.reasoningEffort } : {}),
+          }))
+        } catch (error) {
+          const code = error !== null && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+            ? (error as { code: string }).code
+            : undefined
+          writeJson(res, 400, { error: errorMessageOf(error), ...(code !== undefined ? { code } : {}) })
         }
       },
     },

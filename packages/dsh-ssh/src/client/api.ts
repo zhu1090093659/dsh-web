@@ -31,6 +31,10 @@ import {
   type RemoteProjectsConfig,
   type RemoteProjectsServerFrame,
   type MirrorTargetSummary,
+  type RemoteHarnessCatalog,
+  type RemoteHarnessOptionSet,
+  type RemoteHarnessOptionsParams,
+  type RemoteHarnessLaunchParams,
   type RemoteSessionActionRequest,
   type RemoteSessionActionResponse,
   type RemoteSessionImage,
@@ -879,6 +883,29 @@ export class SshApi {
       body: JSON.stringify(params),
     })
     return readJson<{ accepted: true }>(response)
+  }
+
+  async listRemoteHarnessCatalog(): Promise<RemoteHarnessCatalog> {
+    const response = await fetch(SSH_API.projectsHarnessCatalog)
+    return readJson<RemoteHarnessCatalog>(response)
+  }
+
+  async getRemoteHarnessOptions(params: RemoteHarnessOptionsParams): Promise<RemoteHarnessOptionSet> {
+    const response = await fetch(SSH_API.projectsHarnessOptions, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+    return readJson<RemoteHarnessOptionSet>(response)
+  }
+
+  async launchRemoteHarness(params: RemoteHarnessLaunchParams): Promise<{ sessionId: string }> {
+    const response = await fetch(SSH_API.projectsHarnessLaunch, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+    return readJson<{ sessionId: string }>(response)
   }
 
   async listRemoteProjectFiles(params: {

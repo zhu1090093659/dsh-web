@@ -17,6 +17,7 @@ import { TerminalSessionRegistry } from './engine/terminal-sessions.ts'
 import { RemoteProjectsManager } from './remote-projects/manager.ts'
 import { RemoteSessionMirror } from './remote-projects/mirror.ts'
 import { makeRemoteProjectsRoutes } from './remote-projects/routes.ts'
+import { createRemoteHarnessBridge } from './remote-projects/harness.ts'
 import { readJsonBody, writeJson } from './http.ts'
 import { isLoopbackRequest } from './loopback.ts'
 import { connectionAdmits, type HostConnectionReader } from './connection-trust.ts'
@@ -595,7 +596,11 @@ export function makeRoutes(deps: SshRoutesDeps): {
     },
   }
 
-  const projectSurface = makeRemoteProjectsRoutes({ manager: remoteProjects, allowed, ...(mirror === undefined ? {} : { mirror }) })
+  const harnessBridge = createRemoteHarnessBridge({
+    ...(deps.ctx === undefined ? {} : { ctx: deps.ctx }),
+    aliasKnown: alias => engine.find(alias) !== undefined,
+  })
+  const projectSurface = makeRemoteProjectsRoutes({ manager: remoteProjects, allowed, harness: harnessBridge, ...(mirror === undefined ? {} : { mirror }) })
 
   return {
     routes: [

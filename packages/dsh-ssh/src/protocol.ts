@@ -285,6 +285,9 @@ export const SSH_API = {
   projectsMirrorPrompt: SSH_API_BASE + '/projects/mirror/prompt',
   projectsMirrorCancel: SSH_API_BASE + '/projects/mirror/cancel',
   projectsSessionAction: SSH_API_BASE + '/projects/session-action',
+  projectsHarnessCatalog: SSH_API_BASE + '/projects/harness/catalog',
+  projectsHarnessOptions: SSH_API_BASE + '/projects/harness/options',
+  projectsHarnessLaunch: SSH_API_BASE + '/projects/harness/launch',
 } as const
 
 
@@ -449,6 +452,74 @@ export interface RemoteModelSelection {
   model: string
   reasoningEffort?: string
 }
+
+export type RemoteHarnessPermissionMode = 'auto' | 'manual'
+
+export type RemoteHarnessSource =
+  | { kind: 'adapter'; adapter: string }
+  | { kind: 'profile'; profileId: string }
+
+export interface RemoteHarnessAdapterOption {
+  id: string
+  label: string
+  defaultCommand: string
+  protocol: string
+}
+
+export interface RemoteHarnessProfileOption {
+  id: string
+  name: string
+  adapter: string
+  adapterLabel: string
+  model?: string
+  reasoningEffort?: string
+  permissions?: RemoteHarnessPermissionMode
+}
+
+export interface RemoteHarnessCatalog {
+  available: boolean
+  adapters: RemoteHarnessAdapterOption[]
+  profiles: RemoteHarnessProfileOption[]
+}
+
+export interface RemoteHarnessOptionItem {
+  value: string
+  label: string
+  description?: string
+  efforts?: string[]
+}
+
+export interface RemoteHarnessOptionSet {
+  models: RemoteHarnessOptionItem[]
+  efforts: string[]
+  modes: RemoteHarnessOptionItem[]
+  currentModel?: string
+  currentEffort?: string
+  currentMode?: string
+  warnings?: string[]
+}
+
+export interface RemoteHarnessTargetParams {
+  alias: string
+  cwd: string
+  source: RemoteHarnessSource
+  model?: string
+  reasoningEffort?: string
+  permissions?: RemoteHarnessPermissionMode
+  sessionMode?: string
+}
+
+export interface RemoteHarnessOptionsParams extends RemoteHarnessTargetParams {
+  refresh?: boolean
+}
+
+export interface RemoteHarnessLaunchParams extends RemoteHarnessTargetParams {
+  firstMessage: string
+  requestId?: string
+}
+
+export const HARNESS_REMOTE_LABEL_MAX_LENGTH = 200
+export const HARNESS_REMOTE_OPTIONS_MAX_ITEMS = 200
 
 export interface RemoteAgentPresetOption {
   id: string

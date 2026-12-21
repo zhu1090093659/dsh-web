@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-remote-hero-cli-harness.md: 1c586771311d2023141cda2e6247f72bd45bcde8
+2026-12-21-remote-hero-cli-harness.zh.md: 8a66ef9d7353cb06581a3ca83c29fe05a4b3fe43

@@ -44,6 +44,8 @@
 
 服务只在总开关打开期间发布，并随插件一同撤走：关闭开关或卸载插件都会卸载每个依赖方的 inject 作用域，用户关掉的插件不会留下仍在操作主机的消费方。
 
+远程 Hero 的外部 CLI Harness 通过消费 `dsh-agents` 发布的宿主内部服务 `agentsHarnessNative`（`apiVersion: 1`）实现，本包不 import `dsh-agents` 的源码，而是按服务名同形重述接口；`dsh-ssh` 负责主机别名与准入校验并投影非机密目录字段，`dsh-agents` 负责校验并执行 SSH 持久 Harness 会话。
+
 ## 安全模型
 
 - `/api/dsh-ssh/*` 与终端 upgrade 优先采用宿主 `connection` 服务的准入判定（已认证 / trusted-host 反向代理），否则沿用严格的 loopback + 同源校验。远程访问必须配置宿主自己的 `--trusted-host`；转发头本身绝不构成放行依据，宿主拒绝或无法裁决时原回环围栏保持不变。
@@ -63,6 +65,7 @@
 - 远程执行宿主声明（DSH 0.3.0-rc.2+）：`ssh_list` 声明 `host: 'independent'`，`ssh_exec` 与 `ssh_cluster` 声明 `host: 'explicit'`（始终按调用方指定的 SSH 别名路由）；`ssh_upload`、`ssh_download` 与 `ssh_tunnel` 刻意不声明 `host`（保持仅本机可用），避免绑定到远程执行宿主的会话把宿主本机的 `localPath` 或 `127.0.0.1` 端口与远端主机混淆。
 - exec / cluster 的远程输出原样返回（不脱敏），命令如 `env` 可能把远端环境中的密钥带回对话记录。
 - `dshSsh` 是宿主进程内的服务，不是网络面：装载进本宿主的任何插件都能经它执行远程命令、传输文件，可达范围与 `ssh_*` 工具相同，且没有按消费方的权限分级。它绝不交出凭据材料——`hosts.list()` 与 `hosts.find()` 只返回主机的公开字段，不含密码、口令、私钥路径、agent 路径与 `proxyCommand` 原文。
+- 远程 Hero 外部 Harness 路由（`GET /api/dsh-ssh/projects/harness/catalog`、`POST /api/dsh-ssh/projects/harness/options`、`POST /api/dsh-ssh/projects/harness/launch`）声明 `auth: 'anonymous'` 并与其他 `/projects*` 路由一样先经 `allowed(req)`（宿主 `connection` 准入或严格 loopback + 同源）裁决；POST 请求体上限 64 KiB、采用严格键白名单、校验主机别名存在且不以 `-` 开头、`cwd` 为不含换行或 NUL 的绝对 POSIX 路径。`catalog` 只投影适配器公开元数据（id、标签、协议、默认命令名）和已启用配置的公开摘要（id、名称、适配器标签、模型、思考档位、权限模式），绝不返回 `env`、`settings`、`command`、`args` 或 `settingsPath`（其中可能含 API key 或本机私有路径）；`launch` 的 HTTP 请求体也不接受 `command`/`env`/`settings`，启动参数只在宿主侧从已注册适配器或账本中已启用的配置构造。外部 CLI 以 SSH 账户权限在所选远端设备上执行，`permissions: auto`（自动批准）会让 CLI 直接放行工具权限请求，`manual`（手动审批）则把请求停在原生会话里等用户确认。
 
 ## 安装
 
@@ -107,6 +110,7 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 - **统一工作区列表**：读取远端 `workspace.json` 与 `session_projcache`，把远程项目直接排进左侧栏「工作区」列表（与本地工作区共用同一套工作区行、会话行、展开与选中样式，不设单独分区），并跟随官方的分组方式（按工作区 / 按工作区树 / 单列表）、排序方式（手动排序 / 最近更新）与归档筛选（隐藏已归档 / 全部对话 / 仅显示已归档）；在单列表视图使用最近更新排序时，本机与各可见设备的会话按更新时间全局混排；子智能体与 side 会话不作为侧边栏行出现，列表在页面可见期间自动刷新并在远端分配新会话 id 后立即同步；同时支持通过 SFTP 手动添加远程项目目录。
 - **会话行元数据与工作区设备**：可显示的种类为当前 Git 分支与设备；`sessionRowMeta` 筛选出现的种类。按工作区分组时会话行保持单行、只带分支，设备移到每个工作区头的右侧：远程工作区头显示状态点与 SSH 主机别名（悬停提示 `user@host` 与状态），本机工作区头在列表混有远程工作区时显示「本机」（开启 `showLocalDeviceName` 时始终显示主机名）。单列表视图没有工作区头，远程行与已开启主机名的本机行在行内标出设备。`none` 省略全部元数据。所有主题下元数据都留在标题同一行：作为标题后的可收缩省略项，本机行最多占行宽 38%，远程行与工作区头最多占 40%，不使用绝对定位或固定行高；远程行同样采用 28px 的单行布局。分支只读解析 `.git/HEAD`（本机 Host 与远端 node 脚本，不执行 git 或 shell），设备名取 SSH 主机别名，经 `POST /api/dsh-ssh/projects/session-meta` 按设备批量获取。
 - **远程会话设备标签**：镜像远程会话的原生对话头部（`conversation.session.header.actions`）显示所属设备与状态点；点开菜单可查看 `user@host`、平台与状态，并打开该设备的终端、强制刷新该设备或进入 SSH 设备管理。
+- **远程 Hero 外部 CLI Harness**：远程设备 Hero 的预设下拉（遮蔽 `conversation.hero.agentPreset` 的官方槽位）在原有 DSH 预设之下提供 `Harness` 分组——列出与「智能体 → Harness」一致的已注册持久流式适配器（Claude Code、Codex、Antigravity、Kimi Code 等）以及已启用的保存配置。选中后模型下拉经 `POST /api/dsh-ssh/projects/harness/options` 从所选远端设备探测该 CLI 的模型、思考档位与 ACP 会话模式（默认使用模型不强制钉住）；权限下拉提供「自动批准 / 手动审批」（对应 Harness 的 `auto`/`manual`）。发送时 `POST /api/dsh-ssh/projects/harness/launch` 经 `agentsHarnessNative` 以所选远端项目的绝对路径为工作目录、所选设备为 `sshHost` 打开持久 SSH CLI 会话并投递首条提示，由 `dsh-agents` 的 `NativeAgentMirror` 投影为本机原生 live Session（追问、停止、流式与工具卡、权限审批卡以及会话内模型切换都复用 `dsh-agents` 原生镜像桥）。该会话的 id 不加入 `dsh-ssh` 的 `mirrorSessionIds`（因此 `mirror-prompt` 与远端会话动作拦截都不碰它），在侧边栏作为本机会话出现，对话头部显示所属 SSH 设备标签；切回 DSH 预设会恢复此前的 DSH 模型与预设选择。跨主机复用保存配置时只在同一 `sshHost` 保留其绝对 `command`、`settingsPath`、`appDataDir` 与 `env.PATH`，跨主机仅继承裸命令名与非路径环境变量（详见 `dsh-agents` README）。Hero 同时只进行一个 Harness 启动（在途期间重复提交被拦截）；启动未完成时切换设备、工作区、DSH 预设或 Harness 会让该次启动失效，晚到的结果只登记设备映射并释放启动槽位，绝不清草稿、不抢导航、不覆盖新状态；正常完成后也仅当输入框内容仍是已提交的原文时才清空。前置条件：本机已启用 `dsh-agents` 与对应适配器子插件、`dsh-ssh` 提供 `openChannel`；远端机器需具备 POSIX `/bin/sh`、可用 SSH 与已安装登录的对应 CLI（不要求远端安装 DSH）。
 - **添加远程项目对话框**：打开即进入目标设备的主目录，可用面包屑（含主目录按钮）、回车即浏览的路径栏与文件夹列表浏览（隐藏文件夹需手动显示），底部显示当前选中的路径与添加按钮，离线设备会被标注，已是该设备项目的路径会被拦截。
 - **原生会话镜像与回退视图**：打开或新建远程会话时，宿主把远端父会话与子智能体会话日志镜像成本机 live Session（官方 `sessionData`/`sessions` 服务），交由本机原生对话、会话面板（环境、子智能体、后台任务、用量）与子智能体线程渲染；镜像会话行在侧边栏隐藏，原生输入框的发送/停止与子智能体续聊会转给远端宿主（新建会话使用同一 id 在远端创建），运行状态以 `api-session/status` 同步。镜像解码 JSONL 落盘的 `sourceEventSeqs` 区间编码，初始读取与增量轮询一致跳过可忽略插件记录，每批事件经官方批量提交成功后才推进 `fileVersion` 游标；不同设备上相同远端 id 的既有会话镜像会分配互不冲突且持久化的本地 id 并经 `mirrorTargets` 下发映射（已持久化的旧映射保留原本地 id）。镜像路由不可用、输入携带图片或使用右侧边栏侧边对话时，回退到本机风格自绘视图：顶部标题/设备标签与会话面板（环境、变更文件、用量、活动），按轮组织的可折叠过程组，每轮页脚提供复制、用量明细与时间，上下文注入行、子智能体与团队消息的触发通知行、重试/指令/回合失败提示，并在实时回合中去重乐观回显。
 - **远程会话行操作与本机对齐**：远程会话行 hover 显示与本机一致的「…」菜单、归档/取消归档与置顶/取消置顶快捷按钮，支持右键与键盘菜单键（ContextMenu / Shift+F10）打开同一菜单、双击标题重命名，静止态显示置顶 pin 标识与未读/出错/运行状态点，当前在主视图打开的镜像远程会话对应行高亮；已归档行点击不打开并提示先取消归档（与本地一致，仍可通过归档筛选或菜单恢复）。菜单走官方共享 `contextMenus` 弹层，依次提供置顶会话、重命名、标为未读/标为已读、分叉会话、复制 Session ID、归档会话/取消归档，复用官方图标与 `commandId` 快捷键角标（如 ⌘⇧U、⌘⇧F、⌘⌥G、⌘⌥A），复制的是远端会话 id；分叉在远端创建普通可见会话（不是 `origin: 'side'`）并沿用本地标题递增规则，菜单触发后不跳走。
@@ -133,6 +137,7 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 - 多设备远程项目聚合要求远端主机具备 POSIX `/bin/sh` 与可用的 `node` 运行时（位于 `PATH` 或 nvm/fnm/volta/Homebrew 常见路径），并读取 JSONL 会话日志（`session.v*.jsonl` / `.jsonl.zstd`）；暂不支持仅启用 SQLite 会话存储（`sessions.sqlite`）的远端或 Windows OpenSSH 主机。
 - 远程会话的重命名、分叉、标为未读/已读与运行中阅读确认要求目标远端机器也安装支持 `session-action` / `list-reading` 操作码的 `dsh-ssh` 版本并重启其 DSH 宿主（运行中的宿主桥才挂载新操作码）；旧版远端桥会返回明确的不支持错误而不会误改本机镜像会话。仅当远端宿主桥套接字不可达（快照已标记 `hostTurnAvailable === false` 或实际请求报 `ssh/host-turn-unavailable`，例如远端宿主未运行时）时，置顶/取消置顶/归档/取消归档才回退到远端 `$DSH_HOME/storages/workspace.json` 对应数组的 0600 原子更新；桥可达但返回业务错误（如 `workspace/session-active`）时绝不走离线写绕过保护。未读状态存于远端 `sessionStatus` 内存服务、随项目同步刷新，本插件不把未读记录落盘到聚合配置。
 - 在没有可用系统钥匙串的宿主上，清单读取仍然可用。需要保留或加密凭据材料的写入仍要求钥匙串；不含凭据的写入可以成功，但该状态下插件不会改写旧版明文存储。
+- 远程 Hero 的 CLI Harness 会话目前仅支持文本输入（携带图片附件时拒绝发送并保留草稿），不做协议级会话恢复（CLI 进程被回收或重开后不携带既往对话上下文，本机历史日志保留）；远端为 Windows OpenSSH 时不支持（SSH Harness 会话依赖 POSIX `sh` 脚本与进程组信号）。
 
 ## 数据遥测
 

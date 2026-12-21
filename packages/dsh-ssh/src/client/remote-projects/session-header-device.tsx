@@ -28,9 +28,11 @@ export function RemoteSessionDeviceChip({ sessionId, controller }: RemoteSession
   const target = typeof sessionId === 'string' && snap.mirrorSessionIds.has(sessionId)
     ? controller.remoteTargetForLocal(sessionId)
     : undefined
-  if (target === undefined) return null
-
-  const alias = target.alias
+  const harnessTarget = target === undefined && typeof sessionId === 'string'
+    ? controller.harnessDeviceForSession(sessionId)
+    : undefined
+  const alias = target?.alias ?? harnessTarget?.alias
+  if (alias === undefined) return null
   const device = snap.devices.find(d => d.alias === alias)
   const syncing = snap.syncingAliases.has(alias) || device?.status === 'syncing'
   const details = [deviceAddress(device), device?.platform, deviceStatusText(device, syncing)]

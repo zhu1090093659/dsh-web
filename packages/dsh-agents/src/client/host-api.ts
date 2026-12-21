@@ -32,6 +32,8 @@ import type {
 const CLIENT_API_PREFIX = DSH_AGENTS_API_PREFIX.slice(1)
 
 const REQUEST_TIMEOUT_MS = 15_000
+/** The first state read may build the Host model catalog before its snapshot is warm. */
+const STATE_TIMEOUT_MS = 30_000
 /** Stay above the Host model timeout so the Host reports its own failure. */
 const DESCRIBE_TIMEOUT_MS = 95_000
 /** A probe starts a CLI process, which can be slower than a plain read. */
@@ -231,7 +233,7 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
   const send = (path: string, init: RequestInit, signal?: AbortSignal, timeoutMs?: number): Promise<Response> => sendWithTimeout(fetchImpl, path, init, signal, timeoutMs)
   return {
     async state(signal?: AbortSignal): Promise<AgentsStateView> {
-      return readJson<AgentsStateView>(await send('state', { method: 'GET', headers: JSON_HEADERS }, signal))
+      return readJson<AgentsStateView>(await send('state', { method: 'GET', headers: JSON_HEADERS }, signal, STATE_TIMEOUT_MS))
     },
     async createTeam(team: TeamDraft): Promise<TeamDefinition> {
       const body = await readJson<{ team: TeamDefinition }>(await send('team', postInit({ team })))

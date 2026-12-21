@@ -55,9 +55,9 @@ export interface Config {
   terminalFontFamily?: string
   /** Pre-ready connect, key-exchange, and authentication ceiling; raise it for slow PAM/LDAP hosts. */
   connectTimeoutMs?: number
-  /** Show the local computer name in local session rows; Git branches stay visible independently. */
+  /** Name the local computer on local workspace headers (and inline on flat-list rows) instead of the generic Local label. */
   showLocalDeviceName?: boolean
-  /** Metadata kinds allowed on local and remote session rows; the local device label also requires showLocalDeviceName. */
+  /** Sidebar metadata kinds: the branch on session rows, the device on workspace headers (inline on flat-list rows). */
   sessionRowMeta?: SessionRowMetaMode
 }
 
@@ -91,9 +91,9 @@ export const Config = z.object({
   connectTimeoutMs: z.number().step(1).min(1_000).max(600_000).default(DEFAULT_CONNECT_TIMEOUT_MS).volatile()
     .description('TCP connect, SSH key exchange and user authentication timeout in milliseconds; raise it for hosts whose authentication is slow.'),
   showLocalDeviceName: z.boolean().default(false).volatile()
-    .description('Show the local computer name in local session rows. Local Git branches remain visible independently.'),
+    .description('Name the local computer on local workspace headers (and inline on flat-list rows) instead of the generic Local label.'),
   sessionRowMeta: z.union(['both', 'branch', 'device', 'none'] as const).default('both').volatile()
-    .description('Session-row metadata kinds to show on local and remote rows. The local device label also requires showLocalDeviceName.'),
+    .description('Sidebar metadata kinds: the branch on session rows, the device on workspace headers (inline on flat-list rows).'),
 })
 
 /** Schema defaults for hand-built contexts; the loader applies them normally. */

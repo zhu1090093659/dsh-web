@@ -40,6 +40,7 @@ import {
   HERO_BRANCH_SLOT_ID,
   HERO_DEVICE_SLOT_ID,
   registerRemoteProjectsSurfaces,
+  SESSION_HEADER_DEVICE_SLOT_ID,
   SIDEBAR_DEVICE_SLOT_ID,
 } from '../src/client/remote-projects/register.tsx'
 import {
@@ -337,6 +338,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
           'conversation.hero.agentPreset': { kind: 'single', scope: 'root' },
           'conversation.input.model': { kind: 'single', scope: 'root' },
           'conversation.input.permission': { kind: 'single', scope: 'root' },
+          'conversation.session.header.actions': { kind: 'list', scope: 'session' },
           main: { kind: 'keyed', scope: 'root' },
         },
       } as never,
@@ -375,6 +377,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(heroEntries).toHaveLength(2)
     expect(heroEntries.map(entry => entry.options.id)).toEqual([HERO_BRANCH_SLOT_ID, HERO_DEVICE_SLOT_ID])
     expect(mainEntries.some(e => e.options.key === SSH_REMOTE_SESSION_PANEL_ID)).toBe(true)
+    expect(core.entries('conversation.session.header.actions').map(entry => entry.options.id)).toEqual([SESSION_HEADER_DEVICE_SLOT_ID])
     expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
     expect(core.entries('conversation.hero.agentPreset')).toHaveLength(1)
     expect(core.entries('conversation.input.model')).toHaveLength(1)
@@ -412,6 +415,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(core.entries('sidebar.session.action')).toHaveLength(0)
     expect(core.entries('conversation.hero.options')).toHaveLength(0)
     expect(core.entries('main')).toHaveLength(0)
+    expect(core.entries('conversation.session.header.actions')).toHaveLength(0)
     expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
   })
 
@@ -1411,7 +1415,7 @@ it('operator leaving a remote session or filtering devices updates local region 
     expect(ctrl.getSnapshot().activeSession?.hasMoreBefore).toBe(false)
   })
 
-  it('operator opening Add Remote Project dialog while sidebar is collapsed browses absolute HOME paths and closes with Escape', async () => {
+  it('operator opening Add Remote Project dialog while sidebar is collapsed lands on HOME, navigates breadcrumbs, reveals hidden folders, and closes with Escape', async () => {
     // Given a collapsed sidebar (no [data-sidebar-scrollport] in DOM) and a remote host returning $HOME and mixed dotfiles
     const api = new FakeRemoteProjectsApi() as FakeRemoteProjectsApi & {
       exec: (alias: string, cmd: string) => Promise<{ exitCode: number; stdout: string; stderr: string }>
@@ -1433,27 +1437,101 @@ it('operator leaving a remote session or filtering devices updates local region 
     let unmountMount: () => void = () => undefined
     await act(async () => { unmountMount = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
     await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
-
-    // When opening the dialog from SSH panel while sidebar scrollport does not exist, browsing empty path, and pressing Escape
-    await act(async () => { ctrl.openAddProjectDialog('macbook') })
-    const dialog = document.body.querySelector('[role="dialog"]')!
-    const browseBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
-      .find(b => b.textContent?.includes('浏览目录') || b.textContent?.includes('Browse'))!
-    await act(async () => { browseBtn.click(); await Promise.resolve(); await Promise.resolve() })
-
-    const dirButtons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+    const settle = async (): Promise<void> => {
+      await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve() })
+    }
+    const folderNames = (root: Element): string[] => [...root.querySelectorAll<HTMLButtonElement>('button')]
       .map(b => b.textContent?.trim() ?? '')
-      .filter(t => ['alpha', 'code', '.cache', '.ssh'].includes(t))
+      .filter(name => ['alpha', 'code', '.cache', '.ssh'].includes(name))
+    const typePath = async (input: HTMLInputElement, value: string): Promise<void> => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
 
-    // Then ls received absolute /Users/zcl (never '.'), non-dotfiles appear before dotfiles, and Escape dismisses the dialog
+    // When opening the dialog from the SSH panel while the sidebar scrollport does not exist
+    await act(async () => { ctrl.openAddProjectDialog('macbook') })
+    await settle()
+    const dialog = document.body.querySelector('[role="dialog"]')!
+
+    // Then it browses the absolute HOME (never '.') and lists visible folders with the current path in the footer
     expect(lsPaths).toEqual(['/Users/zcl'])
-    expect(dirButtons).toEqual(['alpha', 'code', '.cache', '.ssh'])
+    expect(folderNames(dialog)).toEqual(['alpha', 'code'])
+    const crumbs = [...dialog.querySelectorAll<HTMLButtonElement>('nav button')]
+    expect(crumbs.map(b => b.textContent)).toEqual(['', '/', 'Users', 'zcl'])
+    expect(crumbs[crumbs.length - 1]!.getAttribute('aria-current')).toBe('location')
+    expect(dialog.querySelector('footer strong')?.textContent).toBe('/Users/zcl')
+
+    // When the operator reveals hidden folders
+    await act(async () => { dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click() })
+    // Then dotfolders appear after the visible ones
+    expect(folderNames(dialog)).toEqual(['alpha', 'code', '.cache', '.ssh'])
+
+    // When the operator jumps to a breadcrumb and then submits a typed home-relative path with Enter
+    await act(async () => { crumbs.find(b => b.textContent === 'Users')!.click() })
+    await settle()
+    const pathInput = dialog.querySelector<HTMLInputElement>('form input')!
+    await typePath(pathInput, '~/code')
+    await act(async () => { pathInput.form!.requestSubmit() })
+    await settle()
+    // Then each navigation lists the resolved absolute directory
+    expect(lsPaths).toEqual(['/Users/zcl', '/Users', '/Users/zcl/code'])
+    expect(dialog.querySelector('footer strong')?.textContent).toBe('/Users/zcl/code')
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(document.body.querySelector('[role="dialog"]')).toBeNull()
 
+    await act(async () => { unmountMount() })
+  })
+
+  it('operator choosing a folder that is already a project on the device sees the add action blocked with a hint for absolute and HOME-relative paths', async () => {
+    // Given a device whose existing project lives at /Users/zcl/code/app
+    const api = new FakeRemoteProjectsApi() as FakeRemoteProjectsApi & {
+      exec: (alias: string, cmd: string) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+      ls: (alias: string, path: string) => Promise<Array<{ name: string; type: 'dir' | 'file'; size: number; mtimeMs: number }>>
+    }
+    api.exec = async () => ({ exitCode: 0, stdout: '/Users/zcl', stderr: '' })
+    api.ls = async () => []
+    api.devices[0] = {
+      ...api.devices[0]!,
+      projects: [{ id: 'ws-app', alias: 'macbook', path: '/Users/zcl/code/app', title: 'app', manual: false, sessions: [] }],
+    }
+    const ctrl = createController(api)
+    let unmountMount: () => void = () => undefined
+    await act(async () => { unmountMount = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => { ctrl.openAddProjectDialog('macbook') })
+    await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve() })
+    const dialog = document.body.querySelector('[role="dialog"]')!
+    const confirm = [...dialog.querySelectorAll<HTMLButtonElement>('footer button')].find(b => b.textContent === '添加到聚合')!
+    expect(confirm.disabled).toBe(false)
+
+    // When the operator types the existing project path with a trailing slash
+    const pathInput = dialog.querySelector<HTMLInputElement>('form input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pathInput, '/Users/zcl/code/app/')
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Then the duplicate hint shows and the add action stays disabled
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('该目录已在此设备的项目列表中')
+    expect(confirm.disabled).toBe(true)
+
+    // When the operator writes the same directory as a HOME-relative path without pressing Enter
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pathInput, '~/code/app')
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Then the footer resolves it against HOME and the duplicate guard still blocks the add action
+    expect(dialog.querySelector('footer strong')?.textContent).toBe('/Users/zcl/code/app')
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('该目录已在此设备的项目列表中')
+    expect(confirm.disabled).toBe(true)
+
+    await act(async () => { ctrl.closeAddProjectDialog() })
     await act(async () => { unmountMount() })
   })
 

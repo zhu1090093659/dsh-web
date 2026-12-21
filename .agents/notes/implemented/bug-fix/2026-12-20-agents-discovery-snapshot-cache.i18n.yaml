@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-20-agents-discovery-snapshot-cache.md: cdc3ac2e9f7b0cdd03b9d4be1fbfe1a0c4caf402
+2026-12-20-agents-discovery-snapshot-cache.zh.md: 3ee5d21d10559327b6c27eae2e92eae44186110b

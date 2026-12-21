@@ -3,6 +3,7 @@
  * - `sidebar.session.action` (hoc): Device Selector dropdown beside New Session
  * - `conversation.hero.options` (list): Device/Project picker on the New Session hero
  * - `main` (keyed: 'ssh-remote-session'): Central Remote Session View
+ * - `conversation.session.header.actions` (list): device chip on mirrored remote sessions
  * - Left sidebar `[data-sidebar-scrollport]` tree mount
  */
 
@@ -21,14 +22,16 @@ import {
 } from './HeroRemoteControls.tsx'
 import { mountHeroRemoteSubmit } from './hero-submit.ts'
 import { RemoteSessionView } from './RemoteSessionView.tsx'
+import { RemoteSessionDeviceChip } from './session-header-device.tsx'
 import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
-import { mountLocalSessionMeta, type LocalDeviceNamePreference } from './sidebar-session-meta.ts'
+import { mountLocalSessionMeta, type LocalDeviceNamePreference, type WorkspaceDeviceScope } from './sidebar-session-meta.ts'
 import { SessionMetaCache } from './session-meta.ts'
 import type { SessionRowMetaPreference } from './session-row-meta.ts'
 
 export const SIDEBAR_DEVICE_SLOT_ID = 'dsh-ssh-device-selector'
 export const HERO_DEVICE_SLOT_ID = 'dsh-ssh-hero-device'
 export const HERO_BRANCH_SLOT_ID = 'dsh-ssh-hero-branch'
+export const SESSION_HEADER_DEVICE_SLOT_ID = 'dsh-ssh-session-device'
 const HERO_REMOTE_MARKER = 'data-dsh-ssh-remote-hero'
 
 interface SlotsFace {
@@ -76,6 +79,20 @@ function HeroRemotePermissionSlot({ controller }: HeroOptionRuntimeProps): React
 
 function RemoteSessionMainPage({ controller }: RemoteSessionPageRuntimeProps): ReactNode {
   return <RemoteSessionView controller={controller} />
+}
+
+function SessionHeaderDeviceSlot({ sessionId, controller }: { sessionId?: string; controller: RemoteProjectsController }): ReactNode {
+  return <RemoteSessionDeviceChip sessionId={sessionId} controller={controller} />
+}
+
+function createWorkspaceDeviceScope(controller: RemoteProjectsController): WorkspaceDeviceScope {
+  return {
+    get: () => {
+      const snap = controller.getSnapshot()
+      return snap.selectedDevice === 'all' && snap.devices.some(device => device.enabled)
+    },
+    subscribe: controller.subscribe,
+  }
 }
 
 export function registerRemoteProjectsSurfaces(
@@ -230,6 +247,13 @@ export function registerRemoteProjectsSurfaces(
       }
     }))
 
+    disposers.push(slots.inject('conversation.session.header.actions', () => slots.register({
+      name: 'conversation.session.header.actions',
+      id: SESSION_HEADER_DEVICE_SLOT_ID,
+      order: 50,
+      inject: () => ({ controller }),
+    }, SessionHeaderDeviceSlot as never)))
+
     disposers.push(slots.inject('main', () => slots.register({
       name: 'main',
       key: SSH_REMOTE_SESSION_PANEL_ID,
@@ -244,6 +268,7 @@ export function registerRemoteProjectsSurfaces(
   disposers.push(mountLocalSessionMeta(ctx, metaCache, {
     showLocalDeviceName: options.showLocalDeviceName,
     sessionRowMeta: options.sessionRowMeta,
+    workspaceDeviceScope: createWorkspaceDeviceScope(controller),
   }))
 
   return () => {

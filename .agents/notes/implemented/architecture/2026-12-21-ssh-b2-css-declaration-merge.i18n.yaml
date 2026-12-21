@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-b2-css-declaration-merge.md: da471320b1d78bcd151443d50a20cb47eef22bab
+2026-12-21-ssh-b2-css-declaration-merge.zh.md: c4b8d4b34b5e06afde42cd764b92ea9252b421c0

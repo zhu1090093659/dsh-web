@@ -158,10 +158,6 @@
   50% { opacity: 0.35; }
 }
 
-.menuAnchorHost.menuAnchorHost {
-  display: contents;
-}
-
 .sidebarMenuCard.sidebarMenuCard {
   top: var(--ssh-sidebar-menu-top, 108px);
   bottom: auto;
@@ -227,12 +223,11 @@
   box-sizing: border-box;
 }
 
-.menuOptionSelected,
-.deviceRowActive {
+.menuOptionSelected, .deviceRowActive, .menuItem:hover, .btn:hover:not(:disabled), .popoverRow:hover, .dirRow:hover, .usageAnchor > button:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
 }
 
-.menuOption:focus-visible {
+.menuOption:focus-visible, .deviceRowMain:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
   outline: none;
 }
@@ -275,11 +270,6 @@
   box-sizing: border-box;
 }
 
-.deviceRowMain:focus-visible {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
-  outline: none;
-}
-
 .deviceRowMeta {
   flex: 0 1 auto;
   min-width: 0;
@@ -312,7 +302,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spinIcon {
+.spinIcon, .imageSpinner {
     animation: none;
   }
 }
@@ -374,10 +364,6 @@
   cursor: pointer;
   box-sizing: border-box;
   transition: background-color 0.12s ease;
-}
-
-.menuItem:hover, .btn:hover:not(:disabled), .popoverRow:hover, .dirRow:hover, .usageAnchor > button:hover {
-  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
 }
 
 .menuItemIcon {
@@ -465,7 +451,7 @@
 }
 
 /* Remote workspaces rendered inside the shell's Workspaces list */
-[data-dsh-ssh-remote-projects-host], .workspaceList {
+[data-dsh-ssh-remote-projects-host], .workspaceList, .menuAnchorHost.menuAnchorHost {
   display: contents;
 }
 
@@ -531,11 +517,11 @@
 }
 
 @media (hover: hover) {
-  .workspaceRow:hover .workspaceFolderSlot {
+.workspaceRow:hover .workspaceFolderSlot, .sessionRow:hover .sessionResting, .sessionRowMenuOpen .sessionResting, html[data-input-modality="keyboard"] .sessionRow:focus-within .sessionResting {
     display: none;
   }
 
-  .workspaceRow:hover .workspaceChevronSlot, .workspaceRow:hover .workspaceActions, .workspaceRow:focus-within .workspaceActions {
+.workspaceRow:hover .workspaceChevronSlot, .workspaceRow:hover .workspaceActions, .workspaceRow:focus-within .workspaceActions, .sessionRow:hover .sessionActions, .sessionRowMenuOpen .sessionActions, html[data-input-modality="keyboard"] .sessionRow:focus-within .sessionActions {
     display: inline-flex;
   }
 }
@@ -556,9 +542,6 @@
   align-items: center;
   gap: 12px;
   height: 20px;
-}
-
-@media (hover: hover) {
 }
 
 @media (hover: none) {
@@ -711,18 +694,6 @@
     background-color: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.1));
   }
 
-  .sessionRow:hover .sessionActions,
-  .sessionRowMenuOpen .sessionActions,
-  html[data-input-modality="keyboard"] .sessionRow:focus-within .sessionActions {
-    display: inline-flex;
-  }
-
-  .sessionRow:hover .sessionResting,
-  .sessionRowMenuOpen .sessionResting,
-  html[data-input-modality="keyboard"] .sessionRow:focus-within .sessionResting {
-    display: none;
-  }
-
   .sessionRow:hover .sessionTitle {
     text-overflow: clip;
   }
@@ -738,16 +709,12 @@
     display: inline-flex;
   }
 
-  .sessionQuickActions .sessionIconBtn {
-    display: none;
-  }
-
   .sessionQuickActions .sessionIconBtnPinned {
     display: inline-flex;
     order: -1;
   }
 
-  .sessionTime {
+.sessionTime, .sessionQuickActions .sessionIconBtn {
     display: none;
   }
 }
@@ -1101,12 +1068,6 @@
 
 @keyframes dshSshImgSpin {
   to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .imageSpinner {
-    animation: none;
-  }
 }
 
 .imageError {
@@ -2681,7 +2642,7 @@
 
 .diff_add { color: var(--dsw-alias-state-success-primary, #16a34a); }
 .diff_del { color: var(--dsw-alias-state-error-primary, #ef4444); }
-.diff_hunk { color: var(--dsw-alias-state-business-primary, #3b82f6); }
+.diff_hunk, .todoRow[data-status='in_progress'] .todoGlyph { color: var(--dsw-alias-state-business-primary, #3b82f6); }
 .diff_meta { color: var(--dsw-alias-label-tertiary, #888); }
 .diff_ctx { color: var(--dsw-alias-label-secondary, inherit); }
 
@@ -2737,10 +2698,6 @@
 .todoRow[data-status='completed'] .todoText {
   color: var(--dsw-alias-label-tertiary, #888);
   text-decoration: line-through;
-}
-
-.todoRow[data-status='in_progress'] .todoGlyph {
-  color: var(--dsw-alias-state-business-primary, #3b82f6);
 }
 
 .todoDot {

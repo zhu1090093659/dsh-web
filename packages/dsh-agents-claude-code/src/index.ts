@@ -35,6 +35,57 @@ function optionalInject(ctx: AgentsHarnessContext): InjectFace | undefined {
   return undefined
 }
 
+interface MountEntry {
+  disposed: boolean
+  holds: boolean
+  release: (() => void) | undefined
+}
+
+interface MountQueue {
+  entries: MountEntry[]
+}
+
+const QUEUE_KEY = Symbol.for('dsh-agents-adapter-mount-queue:' + adapter.id)
+const localQueues = new WeakMap<AgentsHarnessServiceFace, MountQueue>()
+
+function mountQueueFor(service: AgentsHarnessServiceFace): MountQueue {
+  const holder = service as AgentsHarnessServiceFace & Record<symbol, MountQueue | undefined>
+  if (holder[QUEUE_KEY] !== undefined) return holder[QUEUE_KEY]
+  const existing = localQueues.get(service)
+  if (existing !== undefined) return existing
+  const state: MountQueue = { entries: [] }
+  try {
+    Object.defineProperty(service, QUEUE_KEY, { value: state, configurable: true, enumerable: false })
+    localQueues.set(service, holder[QUEUE_KEY] ?? state)
+    return holder[QUEUE_KEY] ?? state
+  } catch {
+    localQueues.set(service, state)
+    return state
+  }
+}
+
+function pumpQueue(service: AgentsHarnessServiceFace, queue: MountQueue): void {
+  if (queue.entries.some(entry => !entry.disposed && entry.holds)) return
+  if (service.adapterIds().includes(adapter.id)) return
+  const next = queue.entries.find(entry => !entry.disposed)
+  if (next === undefined) return
+  next.release = service.registerAdapter(adapter)
+  next.holds = true
+}
+
+function releaseMount(service: AgentsHarnessServiceFace, queue: MountQueue, entry: MountEntry): void {
+  if (entry.disposed) return
+  entry.disposed = true
+  const index = queue.entries.indexOf(entry)
+  if (index >= 0) queue.entries.splice(index, 1)
+  const release = entry.release
+  const held = entry.holds
+  entry.release = undefined
+  entry.holds = false
+  if (held && release !== undefined) release()
+  pumpQueue(service, queue)
+}
+
 function registerInto(scope: AgentsHarnessScope): void {
   const effect = scope.effect
   if (typeof effect !== 'function') {
@@ -45,8 +96,11 @@ function registerInto(scope: AgentsHarnessScope): void {
   effect.call(scope, () => {
     const service = resolve(scope)
     if (service === undefined) return () => undefined
-    if (service.adapterIds().includes(adapter.id)) return () => undefined
-    return service.registerAdapter(adapter)
+    const queue = mountQueueFor(service)
+    const entry: MountEntry = { disposed: false, holds: false, release: undefined }
+    queue.entries.push(entry)
+    pumpQueue(service, queue)
+    return () => { releaseMount(service, queue, entry) }
   }, 'dsh-agents-claude-code: adapter registration')
 }
 

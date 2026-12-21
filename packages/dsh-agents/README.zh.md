@@ -143,7 +143,7 @@ Harness 配置把任务委派给安装在本机或可经 `dsh-ssh` 到达的外�
 - [dsh-agents-kimi-code](../dsh-agents-kimi-code/README.zh.md)：Kimi Code CLI 的 `kimi-code` 适配器。
 - [dsh-agents-antigravity](../dsh-agents-antigravity/README.zh.md)：Antigravity headless CLI 的 `antigravity` 适配器。
 
-命令行、提示词传输、输出解析、版本探测以及是否通过 `protocol: { kind, launch(profile) }` 声明持久流式协议都归各适配器包所有；版本探测超时为 15 秒，探测失败返回 `harness-probe-failed`。Kimi Code 与 Antigravity 声明 `acp`（`kimi acp` / `agy acp`，NDJSON stdio 上的 JSON-RPC 2.0）；Claude Code 声明 `claude-stream-json`（`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`）；Codex 声明 `codex-app-server`（`codex app-server`）。Claude 与 Codex 走 ACP 需要第三方适配器，因此官方二进制改用各自的原生流式协议。适配器的一次性调用仍保留给兜底路径。适配器遵循各供应商当前文档。适配器同时以独立包和全家桶聚合行安装时是幂等的：已注册的适配器 id 会被跳过，而不是让该行失败。
+命令行、提示词传输、输出解析、版本探测以及是否通过 `protocol: { kind, launch(profile) }` 声明持久流式协议都归各适配器包所有；版本探测超时为 15 秒，探测失败返回 `harness-probe-failed`。Kimi Code 与 Antigravity 声明 `acp`（`kimi acp` / `agy acp`，NDJSON stdio 上的 JSON-RPC 2.0）；Claude Code 声明 `claude-stream-json`（`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages`）；Codex 声明 `codex-app-server`（`codex app-server`）。Claude 与 Codex 走 ACP 需要第三方适配器，因此官方二进制改用各自的原生流式协议。适配器的一次性调用仍保留给兜底路径。适配器遵循各供应商当前文档。适配器同时以独立包和全家桶聚合行安装时是幂等的：已注册的适配器 id 会被跳过，而不是让该行失败；同一适配器包的两行并存时，持有注册的一行卸载后，存活的一行会自动接管注册。
 
 ### 权限审批
 
@@ -254,7 +254,8 @@ POST /dsh-agents/api/harness/close
 
 ## 存储
 
-- 单个 JSON 账本 `$DSH_HOME/dsh-agents/ledger.json`，以 fsync 临时文件加 rename 写入，经 `ledger.json.lock` 由唯一 pid 占有。
+- 单个 JSON 账本 `$DSH_HOME/dsh-agents/ledger.json`，以 fsync 临时文件加 rename 写入，经 `ledger.json.lock` 由唯一 pid 占有；其 `runs` 数组只保存会话运行记录，使支持 Harness 之前的版本仍能正常读取。
+- Harness 运行历史保存在 `$DSH_HOME/dsh-agents/harness-run-history.json`（schema 版本 1，最多 200 条，在账本锁保护下以同样的原子 rename 写入），只存没有会话 id 的 Harness 运行记录；打开时滞留的 `running` 记录归为 `failed`、旧版混入账本的 Harness 记录会被迁出，损坏的历史文件会被忽略而不会停用全部小队功能。
 - 不可读、损坏或代次不符的账本会被明确报出并原样保留：本插件从不重置、隔离或覆盖用户的定义。
 - Harness 账本 `$DSH_HOME/dsh-agents/harnesses.json`（schema 版本 1）以同样方式写入并在 `harnesses.json.lock` 下持有；缺失的 Harness 账本在首次打开时创建为空账本，不可读或损坏的则以 `ledger-corrupt` 报出并原样保留。
 - 插件正常卸载会取消所有被跟踪的 Harness 运行，并取消或关闭所有存活的 Harness 会话；宿主异常崩溃后，脱离的本地或远端 CLI 进程可能仍在运行，而记录里的运行会在下次打开时被校正为 `failed`。

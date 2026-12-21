@@ -1,5 +1,7 @@
 # dsh-ssh 与 dsh-task-board-ssh 历史修复矩阵
 
+> **2026-12-21 校准提示**：下方 118 行表格保留的是矩阵截至 `2efd14503` 的原始状态标签与测试引用，作为历史快照。2026-12-20 全量审计核实其中若干行存在 SUT 错配、部分子根标成全量 `new-pbt` 或漏标已有 PBT。校准后的拓扑计数、错配修正、旧假 PBT 治理和 `2efd14503..HEAD` 新增 `^fix` 提交覆盖见文末 `## 2026-12-21 审计校准与新增修复登记`。
+
 范围：`git log --since='2025-08-01' --format='%h|%ad|%s' --date=short -- packages/dsh-ssh packages/dsh-task-board-ssh` 中 subject 以 `fix` 开头的提交（不区分大小写，含跨包修复中触及这两个包的提交）。
 
 计数对齐命令：
@@ -281,3 +283,47 @@ git log --since='2025-08-01' --format='%h %ad %s' --date=short -- packages/dsh-s
 - 进程/网络/时钟生命周期类（现有测试覆盖）：SFTP 通道释放、连接池在途竞态、ProxyCommand EPIPE、隧道死链、sshd 夹具、设置表面重建、异步卸载竞态等，依赖真实 socket、子进程或微任务时序；已有确定性现有测试，未强行改写为属性测试。
 - 平台相关项（e0fa9dea6）：win32 的 `relative()` 分隔符转换在 POSIX 本机不可复现，由 Windows CI 与现有 walkLocalDir 测试覆盖。
 - 纯清单/门禁类（依赖钉扎、files 通配、engines 下限、Dependabot）：无运行时行为可断言，由 scripts 门禁（family-dsh-engines、family-host-dependencies、aggregate --check、libs-check）覆盖。
+
+## 2026-12-21 审计校准与新增修复登记
+
+### 1. 提交分母校准（按拓扑区间与非 merge `^fix`，不用 `%ct` 过滤）
+
+原表头计数命令没加 `--no-merges`，且范围写 `--since=2025-08-01` 再加日期过滤。审计提醒：`c0d7e2546` / `6e6784ac6` / `7f3db3156` 作者提交时间早于矩阵刷新提交 `2efd14503`，但经合并提交在 `2efd` 之后才进 `dev`，按作者时间过滤会漏。按拓扑区间与 `--no-merges` 实测：
+
+- `git log --no-merges --format=... 2efd14503 -- packages/dsh-ssh packages/dsh-task-board-ssh | grep -cE fix` 非 merge `^fix` 计数 = **118**（与矩阵原 118 行一致）。
+- `2efd14503..HEAD` 同范围同口径新增非 merge `^fix` = **12** 笔；截至本轮全部代码提交（不含后续纯文档提交）两包非 merge `^fix` 合计 **130** 笔。
+- 审计更宽口径提到的 `A∪B` 124 与并集 `U` 125 是把触及 `dsh-ssh`/`dsh-task-board-ssh` 或共享镜像文件的其它包 `fix` 纳入所致（例如 `1a1bb6aa9`、`6b62b1bab` 触及 `dsh-agents`，不落在矩阵 `git log -- <两包路径>` 分母里），此处按矩阵路径分母单列，另把本轮两个 `dsh-agents` 侧相关修复注明：`6b62b1bab`（`gateHarnessDraft` 保留 `__proto__` env 键，由 `packages/dsh-agents/tests/pbt-agents-guards-wave.spec.ts` 第 7 条钉住）。
+
+### 2. 审计指出的矩阵 SUT 错配与标签修正
+
+| 提交 | 审计发现的原矩阵问题 | 校准后的 SUT 与当前证据 |
+| --- | --- | --- |
+| `7f4b5f0a3` | 原表引用 D2/D3（`parseSshLedgerPayload`）、E1/E2（`takeWithinBudget`/`sliceFromByte`）、G3/G4（未改动的 `custom.ts`/`types.ts`），均不是本提交改动的函数 | 实际改动是 `trimSshLedgerPayload`、`SshLogWindows` 类方法与 `withAgentCommand`。现由 `pbt-host-and-adapters-wave.spec.ts` 直接测 `SshLogWindows.push/adopt/take/replay/cursor`（4 条模型属性）与四个真实 adapter 命令构造（`dsh`/`claude`/`codex`/`custom` 的 sh 回读）以及 `trimSshLedgerPayload` 400-run 差分 PBT 覆盖 |
+| `a5b235c75` | 引用 F1-F3 测 `queue.ts`，但该提交未改 `queue.ts` | 队列属性只作 `queue.ts` 自身不变量记录，不再冒充 `a5b235c75` 改动覆盖；`admitRuns`/`normalizePerHostCap` 现由 `pbt-host-and-adapters-wave.spec.ts` 的队列参考模型属性直接覆盖 |
+| `ba415ebd2` | 引用 C1/C2 comparator，函数体未变 | 标签按 `existing-test` 理解，不计为新增 PBT |
+| `b4ad7d413` | 原 B3 `requestRejection` 分支生成次数为 0（假分支覆盖） | 不把该 0 命中属性算覆盖；新波次用 `arb` 加权生成器显式混入拒绝分支样本并加 2 个负向变异断言保证分支必触发 |
+| `13fa8ed2c` / `da0967fc8` / `7f4b5f0a3` | 标 `new-pbt` 但只有部分子根有 PBT | 改为「部分子根 PBT」口径：`13fa8ed2c` 整数词法现由 `pbt-core-pure-wave.spec.ts` 3 条 K15 属性 + `invariants-core.spec.ts` 参考模型强化覆盖；`da0967fc8` 未覆盖子根仍需按各自 SUT 定向属性补 |
+| `3a46f6f17` / `b0a8dc35d` / `f5f873f9a` / `4ff39da50` | 原标 `existing-test`，实际已有部分子根 PBT 被漏标 | `b0a8dc35d` 终端背压滞回现由 K10（`pbt-stream-terminal-sftp-wave.spec.ts`）完整模型覆盖；其余三笔仅部分子根有 PBT，不夸大为全提交覆盖 |
+| `a7ac777ba` / `c7bca41bc` | 漏标已有 PBT | `computeSidebarMenuFrame` 已有 PBT（`bugfix-pbt-recent-fixes.spec.ts`）且新增 CDP 几何场景 2（48 runs 视口收束实测全过）；`c7bca41bc` 部分重试逻辑有属性覆盖 |
+| `7e5762609` / `966788231` | 原 `by-lead` 2 行缺 PBT | `7e5762609` 的预设日志折叠与分页已由 K07 两条属性（`pbt-menu-and-lifecycle-wave.spec.ts`）覆盖；`966788231` 的图片嗅探/`DATA:` 大小写/`partIndex`/`dshHome` 回退已由 K16 三条属性（`pbt-mount-image-mirror-wave.spec.ts`）覆盖 |
+
+旧文件里的假 PBT / 弱预言机（审计 1.4 点名 5 处）已在提交 `5a261c566` 修掉：`utf8-stream-pbt.spec.ts` 改为真实驱动 `TerminalSessionRegistry`（不再只测标准库 `StringDecoder`）、`cross-platform-and-git-pbt.spec.ts` 改为测 `parseLauncherStatus` 换行解析（不再测本地 `normalizeLf`）、R5 改为 session/heartbeat/坏行混合且断言全部行互异并精确 `toEqual` 预言机（不再 `distinctLineValues=1`）、R11 加独立 `parseJumpSpec` 参考解析器精确比对（杀 `() => undefined` 变异体）、`invariants-core.spec.ts` 增加 `parseLauncherStatus` 独立参考对象全等断言。
+
+### 3. `2efd14503..HEAD` 矩阵范围内全部 12 笔非 merge `^fix` 提交与 PBT 映射
+
+| 提交 | 日期 | 主题 | 当前属性/回归测试证据 |
+| --- | --- | --- | --- |
+| `7f3db3156` | 2026-12-19 | fix(dsh-ssh): decouple remote turn lifetime from transport and plugin lifecycle | `packages/dsh-ssh/tests/pbt-menu-and-lifecycle-wave.spec.ts`（K06 断连/插件生命周期不取消远端回合）+ `transport-lifecycle-pbt.spec.ts` |
+| `6e6784ac6` | 2026-12-19 | fix(dsh-ssh): harden status ownership, cancel confirmation, and error preservation | `packages/dsh-ssh/tests/pbt-menu-and-lifecycle-wave.spec.ts`（K03 取消帧 alias/sessionId、K04 错误精确匹配清除）+ `transport-lifecycle-pbt.spec.ts` |
+| `c0d7e2546` | 2026-12-19 | fix(dsh-ssh): close early cancel window with cancel marker handshake | `packages/dsh-ssh/tests/detached-cancel-marker-pbt.spec.ts` + `remote-scripts-hardening-pbt.spec.ts`（K19 早取消 marker，含本轮 C-08 sessionId 残留反例修复） |
+| `599e65fe9` | 2026-12-19 | fix(dsh-ssh): project remote subagent messages as trigger rows | `packages/dsh-ssh/tests/session-parser-context-pbt.spec.ts`（K02 trigger 投影/回退）+ B1 单源 parser（`remote-scripts.ts` 直接调 `__SP.parseSessionJsonl` 消除 Host/远端差分漂移） |
+| `e8fbf7637` | 2026-12-20 | fix(agents): harden native mirror sessions from model selector | 按审计 1.4 核对为测试注释小改，不作为独立行为缺陷根；相关镜像逻辑由镜像不变量测试覆盖 |
+| `bd8d95738` | 2026-12-20 | fix(dsh-ssh): increment menu fork titles and converge incrementally | `packages/dsh-ssh/tests/pbt-menu-and-lifecycle-wave.spec.ts`（K01 `forkRemoteSession` BigInt 标题递增、`mirrorChild` 边界与 `force:false` 收敛） |
+| `942c1c968` | 2026-12-21 | fix(task-board-ssh): verify runner process identity and bound ledger text by code points | `packages/dsh-task-board-ssh/tests/launcher-process-pbt.spec.ts`（runner `pid.start` 身份核对、无 setsid 不杀负 pgid、带启动校验后序杀孙辈、代码点 `boundText`） |
+| `7b52a2220` | 2026-12-21 | fix(dsh-ssh): conserve openChannel pool slots, bound worker pending queue and harden input guards | `packages/dsh-ssh/tests/channel-pool-guards-pbt.spec.ts`（`settleInner` 槽位守恒、worker 64 pending 复核、`parseJumpSpec` 词法、私钥 `^` 锚、host 拒前导 `-`、`on*` disposer） |
+| `deeda8ae0` | 2026-12-21 | fix(dsh-ssh): harden session mirror seq decoding and canonical context projection | `packages/dsh-ssh/tests/mirror-official-invariants-pbt.spec.ts`（官方 Session 真类：区间解码、ignorable 一致、`mapSurfaceOptions`、原子 append、`localId` 防碰撞）+ `session-parser-context-pbt.spec.ts` |
+| `8e5fc5946` | 2026-12-21 | fix(dsh-ssh): harden index cache stamps, semver ranges and detached cancel markers | `packages/dsh-ssh/tests/remote-scripts-hardening-pbt.spec.ts`（`.stamp` 精确戳/`find -H`、UTF-8 字节上限、`satisfiesDshVersionRange` semver 差分、detached 身份）+ `detached-cancel-marker-pbt.spec.ts` |
+| `83c94e4be` | 2026-12-21 | fix(dsh-ssh): include inode in HostStore cache file identity | `packages/dsh-ssh/tests/pbt-store-and-summarize-wave.spec.ts`（K20 `HostStore` 缓存 inode 身份：等尺寸同 mtime rename 确定性反例 + 随机序列） |
+| `963527a0d` | 2026-12-21 | fix(dsh-ssh): unify terminal close probes and reject stale close failures | `packages/dsh-ssh/tests/terminal-close-invariants-pbt.spec.ts`（C-18/19/20 真实组件轨迹与 PRNG 模型） |
+
+此外，`dsh-agents` 侧本轮 PBT 波次新增 `packages/dsh-agents/tests/pbt-agents-guards-wave.spec.ts`（14 条属性）覆盖了 `harnessShellWriteFile` 引号转义、`HarnessAdapterRegistry` 注册/重放/撤销模型、`NdjsonLineReader` 跨 chunk/CRLF/超限恢复、`gateHarnessDraft`/`isValidHarnessSettings` 边界（含本轮新抓出的 `__proto__` 丢键反例）、模型 pin/目录与 ACP 配置递归解析等逻辑根。

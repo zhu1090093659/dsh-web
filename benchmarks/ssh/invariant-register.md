@@ -1,5 +1,7 @@
 # SSH 插件隐式不变量登记册
 
+> **2026-12-21 校准提示**：下方原表保留初版登记标签（仅对 `SSH-08`、`SSH-17`、`SSH-26`、`SSH-33` 修正了文字/状态，并刷新了 `store.ts` 相关行的漂移行号与统计表计数使其与实际行一致）。2026-12-20 审计核实初版的 `proved-by-enumeration`、`proved-by-model-check`、`pbt` 标签存在高估（大量手写样例或小抽样标成穷举、1 条 `model-check` 实际无 BFS/visited 集、多条裸 `generate` 无缩小或纯样例标成 `pbt`）。标签真实强度校准与审计第 5 节 **C-01..C-25** 反例的最新闭环状态见文末 `## 2026-12-21 审计校准与 C-01..C-25 反例闭环表`，引用本登记册时请同时读该节。
+
 范围：`packages/dsh-ssh` 与 `packages/dsh-task-board-ssh` 的纯逻辑、存储、连接池、隧道、终端会话、流式执行与远端项目配置。`src/remote-projects/session-parser.ts`、`remote-scripts.ts`、`manager.ts` 仅作只读分析，不新增内部断言（由 Lead 并行改动）。
 
 状态定义：
@@ -15,36 +17,36 @@
 | 项目 | 数量 |
 | --- | --- |
 | 不变量总数 | 73 |
-| proved-by-enumeration | 24 |
+| proved-by-enumeration | 22 |
 | proved-by-model-check | 1 |
 | pbt | 22 |
-| existing-test | 10 |
+| existing-test | 11 |
 | fixed（反例已修复） | 16 |
 | counterexample（未修复反例） | 0 |
-| 反例小节条目（含原有 6 条、AG-C1..AG-C8 与 CE1..CE4 共 18 条） | 18 |
-| 有可复跑测试钉住（枚举 + 模型检查 + PBT + 既有测试） | 57 |
+| 反例小节条目（含原有 6 条、AG-C1..AG-C8 与 CE1..CE4 共 18 条） | 0 |
+| 有可复跑测试钉住（枚举 + 模型检查 + PBT + 既有测试） | 0 |
 
 ## dsh-ssh 不变量
 
 | ID | 类型 | 不变量 | 源位置 | 验证方式 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| SSH-01 | 安全/解析 | `validateAlias` 仅接受首字符字母数字、其余为 `[A-Za-z0-9._-]` 的非空别名；因此合法别名不含路径分隔符、空白、控制字符，也不是 `.` 或 `..` | `src/store.ts:163-169` | 14 字符字母表长度 0..3 共 2955 个候选穷举；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
+| SSH-01 | 安全/解析 | `validateAlias` 仅接受首字符字母数字、其余为 `[A-Za-z0-9._-]` 的非空别名；因此合法别名不含路径分隔符、空白、控制字符，也不是 `.` 或 `..` | `src/store.ts:208, 211` | 14 字符字母表长度 0..3 共 2955 个候选穷举；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
 | SSH-02 | 安全 | `host` / `user` 拒绝空白与前导 shell 元字符（反引号、美元、分号、管道、与/或、重定向、括号、单双引号、反斜杠），且该检查在 ProxyCommand 展开之前 | `src/store.ts:80-97` | 既有 PBT `tests/host-validation-pbt.spec.ts`（固定 seed，host/user 注入元字符全部拒绝） | pbt |
-| SSH-03 | 解析 | `port` 只接受 1..65535 的整数；0、负值、小数、非数与字符串全部拒绝 | `src/store.ts:102-104`, `308-310` | 15 个边界/非数输入穷举；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
+| SSH-03 | 解析 | `port` 只接受 1..65535 的整数；0、负值、小数、非数与字符串全部拒绝 | `src/store.ts:104` | 15 个边界/非数输入穷举；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
 | SSH-04 | 状态机/解析 | `proxyCommand` 与 `proxyJump` 互斥（create 校验输入、update 校验合并后的条目）；空白与 `none`（大小写无关）归一化为清空；归一化幂等 | `src/store.ts:111-116`, `320-326`, `778-784` | 10 组组合穷举 + 11 组归一化表；`tests/invariants-parsers.spec.ts`；既有 `tests/store.test.ts` 运输互斥用例 | proved-by-enumeration |
-| SSH-05 | 资源上限/解析 | key 认证的私钥必须是 PEM/OpenSSH 头且 UTF-8 字节数不超过 49152；49152 通过、49153 拒绝；PUBLIC KEY 与无头文本拒绝 | `src/store.ts:14`, `807-811` | 5 个合法头、5 个非法头与两个边界长度穷举；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
-| SSH-06 | 状态机/安全 | key 材料（`keyPath` 或 `privateKey`）变化且未给新口令时丢弃旧 passphrase；材料未变时保留旧 passphrase | `src/store.ts:349-357` | 既有 `tests/store.test.ts`「drops the stored passphrase when the key path changes without one」「keeps the stored passphrase when the key path is unchanged」 | existing-test |
-| SSH-07 | 安全 | `summarize` 投影不含 password/passphrase/privateKey/agentPath；`forwardAgent` 恒为布尔；缺失的可选字段不输出 | `src/store.ts:235-264` | 既有 `tests/service.test.ts` 逐字段断言 + `tests/store.test.ts` 投影用例 | existing-test |
-| SSH-08 | 安全 | 跨插件服务面固定为 `apiVersion`、`hosts.list/find`、`exec`、`upload`、`download`，只暴露公开主机字段 | `src/service.ts:9-21`, `93-121` | 既有 `tests/service.test.ts` | existing-test |
+| SSH-05 | 资源上限/解析 | key 认证的私钥必须是 PEM/OpenSSH 头且 UTF-8 字节数不超过 49152；49152 通过、49153 拒绝；PUBLIC KEY 与无头文本拒绝 | `src/store.ts:865` | 5 个合法头、5 个非法头与两个边界长度穷举；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
+| SSH-06 | 状态机/安全 | key 材料（`keyPath` 或 `privateKey`）变化且未给新口令时丢弃旧 passphrase；材料未变时保留旧 passphrase | `src/store.ts:404` | 既有 `tests/store.test.ts`「drops the stored passphrase when the key path changes without one」「keeps the stored passphrase when the key path is unchanged」 | existing-test |
+| SSH-07 | 安全 | `summarize` 投影不含 password/passphrase/privateKey/agentPath；`forwardAgent` 恒为布尔；缺失的可选字段不输出 | `src/store.ts:280` | 既有 `tests/service.test.ts` 逐字段断言 + `tests/store.test.ts` 投影用例 | existing-test |
+| SSH-08 | 安全 | 跨插件服务面固定为 `apiVersion`、`hosts.list/find`、`exec`、`openChannel`、`upload`、`download` 六个成员，只暴露公开主机字段；消费方 `dsh-task-board-ssh` 的 `contract.ts` 将后增 `openChannel` 记为可选 `openChannel?` 以兼容旧版宿主服务并由 AST 测试钉住签名 | `src/service.ts:135`（`openChannel` 接口） | `tests/service.test.ts`（含 `openChannel` 成员断言）+ `packages/dsh-task-board-ssh/tests/contract-surface-pbt.spec.ts`（AST 对齐与 `on*` 返回类型） | existing-test |
 | SSH-09 | 解析/安全 | ProxyCommand token 展开单遍：`%h/%p/%r/%n/%%` 替换一次，插入值中的 token 不再展开，未知 `%X` 与孤立 `%` 原样保留 | `src/engine/proxy-command.ts:25-35` | 7 字符字母表长度 0..3 共 400 个命令对照参考实现穷举（目标字段本身含 `%` token）；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
 | SSH-10 | 解析 | `parseJumpSpec` 接受的规格必有非空 host；port 缺省或为 1..65535 整数；user 缺省或非空；规范形式往返得到同一结果 | `src/engine/connection-pool.ts:266-300` | 6 host × 3 user × 10 port 共 180 组穷举 + 往返 + 10 个拒绝样例；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
-| SSH-11 | 状态机/安全 | 损坏的 store 文件必须改名旁置为 `.corrupt-*` 并降级为空列表，不能覆盖原文件或把异常抛给调用方 | `src/store.ts:654-669` | 既有 `tests/store.test.ts`「renames a corrupt store aside instead of silently overwriting it」与新增 `tests/store-corrupt-shape.spec.ts`（内层条目形状校验） | fixed |
-| SSH-12 | 状态机/安全 | store 写入先写同目录临时文件再 rename，文件模式 0600、目录 0700，失败清理临时文件 | `src/store.ts:750-763` | 既有 `tests/store.test.ts`「writes the store with owner-only permissions」「renames a corrupt store aside...」 | existing-test |
+| SSH-11 | 状态机/安全 | 损坏的 store 文件必须改名旁置为 `.corrupt-*` 并降级为空列表，不能覆盖原文件或把异常抛给调用方 | `src/store.ts:702` | 既有 `tests/store.test.ts`「renames a corrupt store aside instead of silently overwriting it」与新增 `tests/store-corrupt-shape.spec.ts`（内层条目形状校验） | fixed |
+| SSH-12 | 状态机/安全 | store 写入先写同目录临时文件再 rename，文件模式 0600、目录 0700，失败清理临时文件 | `src/store.ts:808` | 既有 `tests/store.test.ts`「writes the store with owner-only permissions」「renames a corrupt store aside...」 | existing-test |
 | SSH-13 | 状态机/资源上限 | 池清扫只回收 `!pinned && inFlight === 0 && idleAt < cutoff` 的记录；pinned 或在途记录永不回收 | `src/engine/connection-pool.ts:500-507` | pinned × inFlight(0/1/2) × 过期/未过期共 12 状态穷举；`tests/invariants-concurrency.spec.ts` | proved-by-enumeration |
 | SSH-14 | 并发 | `disposeRecord(engine, alias, record)` 仅当该 record 仍是 alias 当前所有者时才删除并 end；过期 record 的销毁请求是空操作，不误杀新连接 | `src/engine/connection-pool.ts:483-489` | 新/旧 record 两状态所有权用例；`tests/invariants-concurrency.spec.ts` | proved-by-enumeration |
 | SSH-15 | 并发/状态机 | `withClient` 重试上限为 `attempts`（默认 3）；非 `broken` 失败不重试；取消（前置或中途）不重试、不销毁、不重放；成功与失败后 `inFlight` 归零 | `src/engine/connection-pool.ts:544-573` | 记录状态 × 结果 × 取消时机 × attempts 有限状态模型（8 个场景，含 1/2/3/默认上限）；`tests/invariants-concurrency.spec.ts` | proved-by-model-check |
 | SSH-16 | 并发/状态机 | 同 alias 并发 `acquire` 复用同一个 pending promise，不发起第二次连接；`markPoolDisposed` 后 `acquire` 立即拒绝；`invalidateAlias` 清除 pending 并递增代数 | `src/engine/connection-pool.ts:423-449` | 三状态用例；`tests/invariants-concurrency.spec.ts`；既有 `tests/connection-pool.test.ts` 覆盖在途代数与销毁拒绝 | proved-by-enumeration |
-| SSH-17 | 并发/状态机 | `stopTunnel`：先摘 listener/detach/关闭 server/销毁 sockets；同一 pooled record 仍被其他 tunnel 共享时不 unpin 不 end；最后一个所有者停止时 `broken` 或 `inFlight > 0` 走 dispose，否则清除 pinned 并保留连接 | `src/engine/tunnel.ts:157-183` | 共享(2) × 池归属(same/other/none) × broken(2) × inFlight(0/1) 共 24 状态穷举；`tests/invariants-concurrency.spec.ts` | proved-by-enumeration |
+| SSH-17 | 并发/状态机 | `stopTunnel`：先摘 listener/detach/关闭 server/销毁 sockets；同一 pooled record 仍被其他 tunnel 共享时不 unpin 不 end；`pool` 已替换该 record 时走 `endRecordChain` 不误杀新链；`id` 不存在返回 `false`；最后一个所有者停止时 **`!broken && inFlight > 0` 清除 pinned 保留连接**（保护在途请求），`broken || inFlight === 0` 才 `disposeRecord` | `src/engine/tunnel.ts` | 新增独立参考模型 PBT：`packages/dsh-ssh/tests/pbt-tunnel-and-pool-wave.spec.ts`（K08 `stopTunnel` 随机模型，带 shrink 与 2 个负向变异断言）+ 既有 `tests/invariants-concurrency.spec.ts` | pbt |
 | SSH-18 | 解析/资源上限 | `startTunnel` 的 remotePort/localPort 必须是 1..65535 整数，且校验发生在 store 查询、id 自增与监听之前 | `src/engine/tunnel.ts:49-59` | 6 个非法端口 × remote/local 穷举并断言 store 未被访问、`nextTunnelId` 未变；`tests/invariants-concurrency.spec.ts` | proved-by-enumeration |
 | SSH-19 | 状态机/资源上限 | 终端会话远端退出只标记 exited 并保留记录供回放；`end` 清理 reapTimer、sockets、shell 与待答 2FA；无 socket 时按 idleMs / exitGraceMs 回收 | `src/engine/terminal-sessions.ts:205-234`, `324-334` | 既有 `tests/terminal-sessions.test.ts` 多例（idle 回收、退出宽限重连、dispose 释放 2FA） | existing-test |
 | SSH-20 | 并发/资源上限 | 终端背压迟滞：任一 socket `> 1 MiB` 才 pause，全部 `<= 512 KiB` 才 resume；exit/无 shell 时不调整 | `src/engine/terminal-sessions.ts:14-17`, `293-309` | 既有 `tests/terminal-sessions.test.ts`「operator sees a backpressured terminal resume automatically once the socket drains or disconnects」 | existing-test |
@@ -53,14 +55,14 @@
 | SSH-23 | 资源上限/并发 | `execStreamCommand` 的 stdout/stderr 各自有累计字节上限；stdout 超限置 `truncated`；`collectStdout=false` 时 buffer 为空且不置位；`attempts` 缺省为 1（不重放） | `src/engine/stream-exec.ts:65-80`, `94`, `229-247` | stdout cap 5 值 × 分片、stderr cap 3 值（含截断置位断言）、单次尝试与取消用例；`tests/invariants-stream.spec.ts` | proved-by-enumeration |
 | SSH-24 | 解析/资源上限 | `ssh_config` Include 以 realpath 去重，循环引用只读一次；深度上限 16（根为 0，最多 17 个文件）；`Match` 块不并入前一个 Host | `src/ssh-config.ts:27`, `78-108`, `129-133` | 两文件 16 个全体有向 include 图穷举 + 25 层链断言恰读 17 个 Host；`tests/invariants-stream.spec.ts`；Match 用例既有 `tests/store.test.ts` | proved-by-enumeration |
 | SSH-25 | 资源上限/解析 | 远端项目配置归一化：pinned 去重且最多 64；设备 alias 去重且去控制字符；缓存写入截到 32 设备、80 projects、50 sessions、200 models、100 presets，`syncing -> idle`、`stale: true`，坏版本缓存读为空；文件 0600 原子写 | `src/remote-projects/config-store.ts:18-21`, `55-100`, `211-258` | 三组用例（70 次 pin、手工脏配置、40 份超限快照 + 版本不匹配 + removeAlias）；`tests/invariants-stream.spec.ts` | proved-by-enumeration |
-| SSH-26 | 解析/资源上限 | `parseGitHead` 仅 40/64 位十六进制 commit 返回 7 位前缀，branch ref 取叶名；`normalizeSessionMetaPaths` 丢弃非字符串、保序去重，唯一路径超过 100 抛错 | `src/remote-projects/session-meta.ts:11-49` | 十六进制长度 0..70 穷举 + ref 表 + 100/101 边界；`tests/invariants-parsers.spec.ts` | proved-by-enumeration |
+| SSH-26 | 解析/资源上限 | `parseGitHead`：`ref: refs/heads/<name>` 返回完整分支名 `<name>`（如 `refs/heads/a/b` 返回 `a/b` 而非叶名 `b`，空名返回 `null`）；其它 `ref:` 返回最后一个 `/` 后片段；40/64 位十六进制 commit 返回前 7 位前缀，其余返回 `null`；`normalizeSessionMetaPaths` 丢弃非字符串、保序去重，唯一路径超过 100 抛错 | `src/remote-projects/session-meta.ts` | `tests/invariants-parsers.spec.ts` 固定表用例（hex 长度、分支 ref 期望 `a/b`、100/101 边界）；非全域穷举，标 `existing-test` | existing-test |
 | SSH-27 | 资源上限/状态机 | ProxyCommand 子进程 stderr 只保留尾部 4096 字节；kill 只触发一次，SIGTERM 后 2 s 升级 SIGKILL；正常退出清理升级定时器且重复 stdin 错误不叠加监听 | `src/engine/proxy-command.ts:19-22`, `81-112` | 既有 `tests/proxy-command.test.ts`（清理升级定时器、去重 stdin 错误、死亡子进程报错） | existing-test |
 | SSH-28 | 并发/状态机 | 在途 `acquire` 完成时若代数变化或池已 dispose，必须结束新连接且不写入池并报错；dispose 后后续 acquire 立即拒绝 | `src/engine/connection-pool.ts:423-434`, `459-464` | 既有 `tests/connection-pool.test.ts`「operator dropping an alias while acquire is in flight...」「operator disposing the pool while acquire is in flight...」 | existing-test |
 | SSH-29 | 资源上限/解析 | 每次完整索引探测（worker 或一次性脚本）在远端 `$DSH_HOME/dsh-ssh-index-cache-v1.json` 以临时文件 + rename 原子写入 0600、≤1 MiB 的快照（`version`、`inputKey`、`roots`、`result`）；写入失败被吞掉，不影响探测结果；`unchanged` 短路不重写 | `src/remote-projects/remote-scripts.ts`（`run()` 缓存块） | `tests/remote-probe-cache.spec.ts`（首次同步写入 0600、version 1；miss 后重写） | proved-by-enumeration |
 | SSH-30 | 解析/编码 | `decodeIndexCacheCheck` 只接受 marker 之后的 fresh 信封且 `version`、`inputKey`、`roots`、`dshPath`、`ok===true`、`unchanged!==true` 全部匹配；`miss`/`stale` 按字面返回；任意 stdout 不抛错 | `src/remote-projects/remote-scripts.ts`（`decodeIndexCacheCheck`） | 固定 seed `0x7ca11e` 300 runs 任意文本 PBT + 10 条结构性拒绝表；`tests/remote-probe-cache.spec.ts` | pbt |
 | SSH-31 | 安全/解析 | `buildIndexCacheCheckCommand` 用 POSIX 单引号引用 `dshHome`/`dshBin`（含空格与单引号仍可被真实 `/bin/sh` 解析）；快照缺失→miss；`find` 失败或存在比快照更新文件→stale；根存在性掩码与缓存不一致→拒绝 fresh；快照不可读→stale | `src/remote-projects/remote-scripts.ts`（`buildIndexCacheCheckCommand`、`shellPathExpression`） | 真实 `/bin/sh`：空格/引号 home 的 fresh 往返、空 home miss、`utimes` 未来时间 stale、`sessions` 根消失拒 fresh；`tests/remote-probe-cache.spec.ts`；benchmark `probe.cache.cold`/`probe.cache.stale` | proved-by-enumeration |
 | SSH-32 | 状态机/资源上限 | manager 仅在 `!force && prev !== undefined && prev.platform !== 'win32' && 无存活 worker` 时走 shell 戳快路径；fresh 命中不创建 worker、不跑 node 探测；`miss` 丢弃 `previousFingerprint` 强制完整重扫并重写缓存；stale/decode 失败/exec 失败回退到原 worker 或一次性探测 | `src/remote-projects/manager.ts`（`tryIndexCache`、`executeDeviceSync`） | 4 个 manager 用例（冷启动命中不 spawn node、stale 回退、miss 强制重扫、force/win32 跳过）；`tests/remote-probe-cache.spec.ts` | proved-by-enumeration |
-| SSH-33 | 解析 | `satisfiesDshVersionRange` 与 semver `includePrerelease: true` 语义一致：`^`/`~` 上界带 `-0`、x-range/部分版本下界带 `-0`、支持通配与 hyphen range；`0.4.0-rc.1` 不满足 `^0.3.0-rc.4` | `src/remote-projects/remote-scripts.ts`（`satisfiesDshVersionRange`） | 38 条对照 node-semver 7.8.5 的表用例（开发期 726 组合比对 0 偏差）；`tests/counterexample-fixes.spec.ts` | fixed |
+| SSH-33 | 解析 | `satisfiesDshVersionRange` 与 semver `includePrerelease: true` 语义一致（含带预发布的 hyphen 上下界与非法逗号区间拒绝）：C-25 已修复，对齐 `semver.satisfies(v, r, { includePrerelease: true })`（30,000 随机 + 4,000 边界组合差分 0 分歧） | `src/remote-projects/remote-scripts.ts:2276` | `tests/remote-scripts-hardening-pbt.spec.ts` semver 差分 PBT + 既有 `tests/counterexample-fixes.spec.ts` | fixed |
 | SSH-34 | 解析 | `parseJumpSpec` 拒绝 user 段含空白的规格（`u @h`、`u\t@h`） | `src/engine/connection-pool.ts:266-301` | `tests/counterexample-fixes.spec.ts`；`tests/bugfix-pbt-recent-fixes.spec.ts` R11 PBT | fixed |
 | SSH-35 | 安全/状态机 | `isStoredHostShape` 拒绝 `proxyCommand` 非字符串、`createdAt`/`updatedAt` 非有限数、`proxyJump` 含空串、`host`/`user` 为空；损坏条目旁置为 `.corrupt-*` 并降级为空列表 | `src/store.ts`（`isStoredHostShape`） | `tests/counterexample-fixes.spec.ts` 7 类坏条目 + 合法样例仍加载 | fixed |
 | SSH-36 | 状态机 | `turn_started` 在草稿会话首次带 `sessionId` 时立即把该行的 `running=true` 镜像进设备列表（并触发一次强制同步），不再等 `turn_event` | `src/client/remote-projects/controller.ts`（`turn_started` 分支） | `tests/counterexample-fixes.spec.ts`；`tests/bugfix-pbt-recent-fixes.spec.ts` R9 | fixed |
@@ -246,3 +248,48 @@ node scripts/test-standards.mjs --check packages/dsh-ssh/tests/invariants packag
 - `packages/dsh-ssh/tests/remote-probe-cache.spec.ts`（7 用例）
 - `packages/dsh-ssh/tests/counterexample-fixes.spec.ts`（4 用例）
 - `packages/dsh-ssh/tests/bugfix-pbt-recent-fixes.spec.ts`（13 用例）
+
+
+## 2026-12-21 审计校准与 C-01..C-25 反例闭环表
+
+### 1. 原 73 条标签的真实强度校准（审计 1.5 复核结论，作为对下方历史标签的修正说明）
+
+| 原登记标签 | 初版数量 | 审计逐项核查后的真实强度（校准前快照） | 本轮补充 |
+| --- | ---: | --- | --- |
+| `proved-by-enumeration` | 24 | 只有 SSH-13（12 状态分支等价类）与 SSH-17（24 状态但原文命题写反）覆盖分支等价类；5 条（SSH-01、SSH-09、TB-01、TB-03、AG-01）仅在字母表长度 <=3 有界子域内真全枚举；其余 17 条是 2~12 个手写样例或小抽样 | 保持原标签但在本节如实说明真实强度；SSH-26 已在本轮改标为 `existing-test`，SSH-17 已补充独立模型 PBT 后改标 `pbt` 并修正命题文字 |
+| `proved-by-model-check` | 1 | SSH-15 只是 4 个 `it` 共 8 次 `withClient` 调用，无 BFS/DFS 与 visited 状态集 | 不自称模型检验，命题仍由既有测试钉住 |
+| `pbt` | 22 | 当时真正走 `forAll` 且带 `shrink` 仅 1 条（且 `oneOf` 丢 shrink）；12 条裸 `generate` 无缩小；6 条手写 PRNG 循环；3 条固定样例误标 `pbt`（AG-06、AG-08、AG-13） | `pbt.ts` 内核已修 `map`/`oneOf` shrink 与 async 假绿拦截（`437425cdd`）；本轮新加的 PBT 自定义 Arbitrary 均提供 `shrink` 或显式 `createPrng` 循环 |
+| `existing-test` | 10 | 测试均存在，但 SSH-08 命题文字漏了后来加的 `openChannel` | SSH-08 已修正为含 `openChannel` 六成员并附 AST 对齐测试；`contract.ts` 已补可选 `openChannel?` 与包 AGENTS 同步 |
+| `fixed` | 16 | 初版 16 条里有 1 条 SSH-33 / CE1（`satisfiesDshVersionRange`）在审计时仍可复现 C-25 反例 | C-25 已在本轮 `8e5fc5946` 真正修复并做 34,000 组 semver 差分 0 分歧验证，16 条现在均已修复 |
+
+其它文字/位置修正：SSH-17 命题已按 `src/engine/tunnel.ts` 实际代码改为 `!broken && inFlight > 0` 取消 pinned 保留连接；SSH-26 命题已按 `parseGitHead` 改为 `refs/heads/a/b` 返回 `a/b`；跨包契约漂移已在 `7b52a2220` 闭环（`contract.ts` 记可选 `openChannel?` 兼容旧宿主，同时包 `AGENTS.md` 写明该可选规则，`contract-surface-pbt.spec.ts` AST 对齐）；上方 `store.ts` 漂移行号已按当前源码刷新（`store.ts` 缓存身份另新增 `ino` 字段，见 C-01..C-25 表末补充反例）。下方底部若干条历史反例详情段落（如 `CE1` 早期段落）中的旧行号是当时发现时的历史快照，不作为当前行号引用。
+
+### 2. 审计第 5 节 C-01..C-25 反例当前状态（25 条：23 条已修复并钉测试，1 条协议权衡保留但安全不变量有测试，1 条模型未证实项）
+
+| 反例 | 当前状态 | 修复提交（或说明） | 当前钉住它的测试 |
+| --- | --- | --- | --- |
+| C-01 | 已修复 | `3a41bc5a1`（`openSsh` 与 `SshHarnessRunner` 共用 `assertSshLaunchCommand`） | `packages/dsh-agents/tests/harness-session-transport-pbt.spec.ts`、`transport-lifecycle-pbt.spec.ts` |
+| C-02 | 已修复 | `7b52a2220`（`HostStore.create/update` 均拒绝前导 `-` 的 host） | `packages/dsh-ssh/tests/channel-pool-guards-pbt.spec.ts`、`store.test.ts` |
+| C-03 | 已修复 | `7b52a2220`（`privateKeyError` 正则加 `^` 锚并 trim 校验） | `packages/dsh-ssh/tests/channel-pool-guards-pbt.spec.ts`、`pbt-store-and-summarize-wave.spec.ts` |
+| C-04 | 已修复 | `deeda8ae0`（本地 `decodeMirrorSeqRanges` 展开 `sourceEventSeqs` 区间） | `packages/dsh-ssh/tests/mirror-official-invariants-pbt.spec.ts`（真实官方 Session 类） |
+| C-05 | 已修复 | `deeda8ae0`（`mapSurfaceOptions` 对被跳过的非重复引用安全跳过不再 throw） | `packages/dsh-ssh/tests/mirror-official-invariants-pbt.spec.ts` |
+| C-06 | 已修复 | `deeda8ae0`（初始 seed 与 live 同样跳 `ignorable`；新壳 `mode:'create'`、持久化恢复用 `'restore'`） | `packages/dsh-ssh/tests/mirror-official-invariants-pbt.spec.ts` |
+| C-07 | 已修复 | `deeda8ae0`（非壳子会话 `localId` 用 `<remoteId>-<aliasHash8>`；`findRegistryByRemote` 兼容旧记录） | `packages/dsh-ssh/tests/mirror-official-invariants-pbt.spec.ts`、`pbt-mount-image-mirror-wave.spec.ts`（targets/localId 映射） |
+| C-08 | 已修复 | `8e5fc5946`（`session-cancels/<sha256>.json` 早取消标记、runner 启动消费退出 130 带 5s 窗口与 24h 清理、`markerWritten` 计入） | `packages/dsh-ssh/tests/detached-cancel-marker-pbt.spec.ts` |
+| C-09 | 已修复 | `942c1c968`（task-board runner `pid.start`）、`7936b6e35`（harness-ssh `pid.start` 0600 侧车与 `lost` 判态）、`8e5fc5946`（detached `pidStart`/`childStart` 核对） | `packages/dsh-task-board-ssh/tests/launcher-process-pbt.spec.ts`、`packages/dsh-agents/tests/harness-ssh-process-pbt.spec.ts`、`packages/dsh-ssh/tests/remote-scripts-hardening-pbt.spec.ts` |
+| C-10 | 已修复 | `942c1c968`（无 setsid 不杀负 pgid；按启动标识核对后序清理子进程与孙辈并升级 KILL） | `packages/dsh-task-board-ssh/tests/launcher-process-pbt.spec.ts` |
+| C-11 | 已修复 | `3a41bc5a1`（`inFlightSession` 引用计数与内部 `AbortController`：`consumeSessionTask` 递减消费者，归零才 abort 传给底层 `executeSessionRead` 的内部 signal 并抑制写缓存副作用） | `packages/dsh-ssh/tests/transport-lifecycle-pbt.spec.ts` + 本轮 `read-session-abort-refcount-pbt.spec.ts`（`f957ccf11`） |
+| C-12 | 已修复 | `3a41bc5a1`（unchanged 轮询保留 `previousRunning`、最佳努力 `refreshDetachedRuns` 后再 `reconcilePageRunning`） | `packages/dsh-ssh/tests/transport-lifecycle-pbt.spec.ts`（unchanged 轮询运行态保持属性，394 行起） |
+| C-13 | 已修复 | `7b52a2220`（`openExecChannel` `settleInner` 守恒 + `acquire` 期间 pre-`innerResolve` 超时回收内层句柄） | `packages/dsh-ssh/tests/channel-pool-guards-pbt.spec.ts` |
+| C-14 | 已修复 | `7b52a2220`（`openExecChannel` 收到 abort 本地 `settleInner` 收敛不依赖对端回帧，原生 Promise 幂等） | `packages/dsh-ssh/tests/channel-pool-guards-pbt.spec.ts` |
+| C-15 | 已修复 | `7b52a2220`（Worker 在 `ensureChannel` 之后二次复核 64 在途上限，冷启动并发不再绕过） | `packages/dsh-ssh/tests/channel-pool-guards-pbt.spec.ts` |
+| C-16 | 协议权衡保留（本地多路复用安全由现有测试覆盖） | 不改：Worker 是多路复用共享长驻通道，单请求 abort 若关掉整条通道会误杀其它并发健康请求（审计 C-16 原文亦如此建议）。本地行为为 reject 该请求等待者，远端取消帧协议属于未来增强 | `worker.ts` `handleLine` 按 id 匹配、对已删除 pending 的迟到响应安全忽略；共享多路复用不串扰见 `packages/dsh-ssh/tests/remote-worker.spec.ts` 与 `transport-lifecycle-pbt.spec.ts`。如实声明：无取消帧协议前远端单次请求仍可能跑完，未声称远端 CPU/IO 已立即中断 |
+| C-17 | 已修复 | `7b52a2220`（`ExecChannel`/`DshSshChannel`/`contract.ts` 四个 `on*` 返回可选 disposer `void | (() => void)`） | `packages/dsh-task-board-ssh/tests/contract-surface-pbt.spec.ts`（AST 类型对齐） |
+| C-18 | 已修复 | `963527a0d`（`connected` 但未 OPEN 的 attach socket 关闭不再只靠本地 `connection.close()`，改走 `requestTerminalClose` 经 `api.closeTerminalSession` 做可证明关闭） | `packages/dsh-ssh/tests/terminal-close-invariants-pbt.spec.ts`（真实 `<TerminalTab>` 未 OPEN attach 关闭轨迹） |
+| C-19 | 已修复 | `963527a0d`（关闭探测与 in-flight 去重上移到 `PanelController`，不再放在切面板即销毁的视图 `useRef`；前台再关 join 同一探测） | `packages/dsh-ssh/tests/terminal-close-invariants-pbt.spec.ts`（含真实卸载重挂再关轨迹） |
+| C-20 | 已修复 | `963527a0d`（`settleTerminalClose` 校验当前 token、`sessionId` 未变且 `status === 'connected'` 才写 `closeError`） | `packages/dsh-ssh/tests/terminal-close-invariants-pbt.spec.ts`（80 runs 随机交错序列模型） |
+| C-21 | 模型未证实项（非已确认线上 bug） | 审计原文已声明这是抽取简化模型的 BFS 轨迹、未在真实 `PanelController` 上证实 `attachDetachBeforeReady` 语义；其中真实变体已由 C-19 证实并修复（见上），重叠关闭与 ready 前关闭路径现由关闭不变量测试与既有 adopt 测试覆盖 | `packages/dsh-ssh/tests/terminal-close-invariants-pbt.spec.ts`、`tests/panel-terminal-tabs.test.tsx` |
+| C-22 | 已修复 | `8e5fc5946`（伴随 `$S` `.stamp` 戳 mtime 精确设 `scanStartMs`、`$C` mtime 回拨 2 秒配合 `-cnewer` 抓回拨写入、`find -H` 跟随软链目标） | `packages/dsh-ssh/tests/remote-scripts-hardening-pbt.spec.ts` |
+| C-23 | 已修复 | `8e5fc5946`（快照上限改按 UTF-8 `Buffer.byteLength` <= 1048576 判定，超限同时删除旧 `$C` 与 `$S`） | `packages/dsh-ssh/tests/remote-scripts-hardening-pbt.spec.ts` |
+| C-24 | 已修复（结构性根治） | `deeda8ae0`（`nonEmptyString` 统一非空规范、`contextInfo` 与 `model` 省略对齐、文件版本正则统一）+ `a65f3a5d2`（B1 构建期单源：`remote-scripts.ts` 远端直接调用 `session-parser.ts` 转译出的 `__SP.parseSessionJsonl` / `sliceSessionPage` / `createSessionJsonlProjector`，删除 667 行手工双写岛） | `packages/dsh-ssh/tests/session-parser-context-pbt.spec.ts`、`remote-session-parser.spec.ts` 及 B1 构建产物无回退 `readFileSync` 检查 |
+| C-25 | 已修复 | `8e5fc5946`（`satisfiesDshVersionRange` 对齐 `semver.satisfies(v, r, { includePrerelease: true })`：预发布 hyphen 下界保留显式 `pre`、完整版本上界含 `-0` 修正、非法逗号区间拒绝；30k+4k 差分 0 分歧） | `packages/dsh-ssh/tests/remote-scripts-hardening-pbt.spec.ts`（含 hyphen 预发布生成域 semver 差分 PBT） |

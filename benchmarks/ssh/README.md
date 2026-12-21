@@ -47,6 +47,10 @@ node benchmarks/ssh/run.mjs --out=benchmarks/ssh/baseline.json
 | `agents.ssh.start-status` | `SshHarnessRunner.start` over a fake ssh face: command build, upload, status poll and multi-chunk base64 log fetch (20 runs) |
 | `worker.frame.large` | `RemoteProbeWorker` line framing and envelope decode of one 8 MiB raw JSON frame in 32 KiB chunks |
 
+| `probe.cache.cold` | cold-start probe fast path (shell stamp check + persisted remote snapshot): same 6-session fixture |
+| `probe.cache.stale` | cold-start shell stamp check when a session file is newer than the snapshot (falls back to full probe) |
+| `probe.worker.cold` | persistent remote worker cold start: spawn child, wait ready, first probe on the 6-session fixture |
+
 ## Baseline
 
 The recorded baseline lives in [baseline.json](baseline.json). It was captured on Node v26.13.1, linux-x64, Intel Core i5-13500HX, commit `7e57626093eb` (2026-12-18):
@@ -184,3 +188,41 @@ The script compiles `remote-projects.module.css` with lightningcss (`[hash]_[loc
 | 8. Narrow sidebar overflow | Narrow containers (140-240px) with forced hover action strip do not overflow horizontally | PASS (max row excess 0px) |
 
 Measured page-side elapsed time for all 384 runs: 535-653 ms. For scenes 5 and 8, headless Chrome reports `matchMedia("(hover: hover)")` as false and CDP `setEmulatedMedia` does not override `hover`, so the test stylesheet maps `@media (hover: hover)` to `@media all` and `@media (hover: none)` to `@media not all` (or inverse) with rule bodies unchanged, and uses real CDP `CSS.forcePseudoState` for `:hover`. Design rationale and cross-links are in `.agents/notes/implemented/testing/2026-12-21-ssh-css-cdp-geometry-property-scenes.md`.
+
+
+## Current full-suite run (2026-12-21, commit f957ccf11)
+
+Measured on this checkout with `node benchmarks/ssh/run.mjs --json` on a quiet machine (Node v26.13.1, linux-x64, 13th Gen Intel(R) Core(TM) i5-13500HX). Medians below are this run; ratio is `recorded baseline median / this-run median` against the 2026-12-18 `7e57626093eb` baseline table above, so values >1x mean faster and values <1x mean slower than that old baseline. New scenarios added after that baseline show `n/a (new scenario)`.
+
+| Scenario | Baseline median (2026-12-18) | This-run median (2026-12-21) | Ratio vs baseline |
+| --- | ---: | ---: | ---: |
+| `session.parse.1k` | 15.07 ms | 15.31 ms | 0.98x |
+| `session.parse.6k` | 437.40 ms | 94.85 ms | 4.61x |
+| `session.parse.12k` | 1568.17 ms | 214.57 ms | 7.31x |
+| `session.slice.page` | 0.07 ms | 0.08 ms | 0.87x |
+| `terminal.scrollback` | 15.92 ms | 18.45 ms | 0.86x |
+| `client.flat-order` | 0.78 ms | 0.81 ms | 0.96x |
+| `probe.index` | 95.62 ms | 64.55 ms | 1.48x |
+| `probe.index.unchanged` | 47.71 ms | 54.24 ms | 0.88x |
+| `probe.worker.steady` | n/a (new) | 0.10 ms | n/a (new scenario) |
+| `probe.cache.cold` | n/a (new) | 6.22 ms | n/a (new scenario) |
+| `probe.cache.stale` | n/a (new) | 6.17 ms | n/a (new scenario) |
+| `probe.worker.cold` | n/a (new) | 59.09 ms | n/a (new scenario) |
+| `session.remote-read` | 115.47 ms | 93.69 ms | 1.23x |
+| `store.summaries.1000` | 1.69 ms | 1.86 ms | 0.91x |
+| `store.update` | 1.61 ms | 1.85 ms | 0.87x |
+| `taskboard.ledger.trim` | 0.17 ms | 0.17 ms | 1.02x |
+| `taskboard.launcher.build` | 16.81 ms | 29.98 ms | 0.56x |
+| `taskboard.target.parse` | 1.45 ms | 1.47 ms | 0.99x |
+| `worker.frame.large` | n/a (new) | 10.12 ms | n/a (new scenario) |
+| `agents.shell.quote-join` | n/a (new) | 29.75 ms | n/a (new scenario) |
+| `agents.text.bound` | n/a (new) | 58.59 ms | n/a (new scenario) |
+| `agents.ssh.probe` | n/a (new) | 13.19 ms | n/a (new scenario) |
+| `agents.ssh.start-status` | n/a (new) | 111.18 ms | n/a (new scenario) |
+
+Scenario count verified by `node benchmarks/ssh/run.mjs --list`: 23 scenarios. Honest notes on this snapshot:
+- `session.parse.6k` and `session.parse.12k` still measure 4.61x and 7.31x versus the 2026-12-18 baseline, and `session.slice.page` stayed around 0.08 ms. Pure-append tail projection on top of this now runs through `createSessionJsonlProjector` (measured separately at ~42-55x compute speedup in `benchmarks/ssh/perf-tail-projection.mjs`, which exercises 1- and 10-turn append deltas rather than full cold parses).
+- `probe.worker.steady` median here is 0.10 ms (unrounded 0.0965 ms) versus the 95.62 ms one-shot baseline probe (~991x resident steady-state speedup on this fixture).
+- `taskboard.launcher.build` measured 29.98 ms (0.56x versus 16.81 ms old baseline) after stricter input validation/quoting hardening; this regression against the old unhardened builder is recorded as-is. `store.summaries.1000` and `store.update` also sit slightly slower than the 2026-12-18 numbers (~0.9x), within the same single-digit millisecond range.
+- Several later hot paths have dedicated interleaved A/B scripts in `benchmarks/ssh/` rather than appearing in the 2026-12-18 baseline table: `perf-worker-cache.mjs` (worker cache startup ~3.1-3.2x), `perf-sftp.mjs` (directory put/get ~5.00x/6.18x under simulated RTT), `perf-taskboard-poll.mjs` (~3.86-7.39x poll), `perf-agents-log.mjs` (~3.57x small log finish), and the `worker.frame.large` interleaved A/B above (41.9x median). TCP_NODELAY on loopback OpenSSH and engine channels measured much larger RTT drops on specific channel RTT paths (~175x/857x on engine channel RTT samples in Batch 1).
+

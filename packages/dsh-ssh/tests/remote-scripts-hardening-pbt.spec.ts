@@ -327,7 +327,7 @@ describe('remote-scripts hardening: satisfiesDshVersionRange differential parity
     expect(embeddedResults).toEqual(semverResults)
   })
 
-  it('operator generating 30000 random versions and ranges sees satisfiesDshVersionRange match node-semver within 3 seconds', () => {
+  it('operator generating 30000 random versions and ranges sees satisfiesDshVersionRange match node-semver with zero mismatches', () => {
     // Given a deterministic PRNG generating versions and rich range syntaxes including hyphens, carets, tildes, commas and ||
     const rng = createPrng(0x51a7e) 
     const prePool = ['', '-alpha', '-alpha.1', '-rc.1', '-rc.10', '-0', '-0.1', '-1', '-beta.2', '-x-y']
@@ -366,7 +366,6 @@ describe('remote-scripts hardening: satisfiesDshVersionRange differential parity
       rangePool.push(r)
     }
     // When comparing 30,000 pairs against semver.satisfies with includePrerelease: true
-    const started = Date.now()
     const mismatches: Array<{ v: string; r: string; got: boolean; want: boolean }> = []
     for (let i = 0; i < 30_000; i += 1) {
       const v = rng.pick(versionPool)
@@ -375,10 +374,8 @@ describe('remote-scripts hardening: satisfiesDshVersionRange differential parity
       const want = nodeSemver.satisfies(v, r, { includePrerelease: true })
       if (got !== want && mismatches.length < 20) mismatches.push({ v, r, got, want })
     }
-    const elapsed = Date.now() - started
-    // Then there are zero mismatches and the loop completes well under 3 seconds
+    // Then all 30,000 random comparisons match node-semver exactly (wall-clock timing lives in benchmarks)
     expect(mismatches).toEqual([])
-    expect(elapsed).toBeLessThan(3000)
   })
 
   it('operator running forAll over hyphen caret tilde comparator and comma ranges matches node-semver for 4000 shrinking runs', () => {

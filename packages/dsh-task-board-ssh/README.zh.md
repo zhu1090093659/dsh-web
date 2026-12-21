@@ -7,7 +7,7 @@
 ## 是什么
 
 - 向任务看板登记 `ssh` 提供方扩展，并在看板唯一的启动闸口接管钉住了远端目标的卡片，因此原生运行按钮、定时调度与 `task_board_run` 走同一条路径。
-- 通过一个 POSIX `sh` 启动器在主机上运行 dsh、Claude Code、Codex 或自定义命令，优先用 `setsid nohup` 脱离（主机无 `setsid` 如 macOS 时回退到 `nohup`），使一次运行活过 SSH 连接与本机。
+- 通过一个 POSIX `sh` 启动器在主机上运行 dsh、Claude Code、Codex 或自定义命令，优先用 `setsid nohup` 脱离（主机无 `setsid` 如 macOS 时回退到 `nohup`），使一次运行活过 SSH 连接与本机。启动器在 `pid` 旁的 `pid.start` 文件记录进程启动标识，并在 `status`、`start` 和 `cancel` 中核对身份，PID 被复用时判为 lost 且不发信号；无 `setsid` 时取消绝不向可能属于调用者的负进程组发信号，而是按 PID 向核对过身份的成员进程（含孙辈进程）发信号。
 - 运行的账目留在卡片自己的载荷里，输出留在远端文件里按有界字节偏移分页读回，因此日志随时可以从头回放。
 - 新增模型可见工具（统一入口 `task_board_ssh`，以及作为兼容层保留的 `task_board_ssh_target`、`task_board_ssh_status`、`task_board_ssh_follow_up`）与一个任务详情席位，席位上放目标表单、运行状态、日志视图、追问框与取消。
 - 新建弹窗的「运行方式」区块里也提供同一套目标选择，卡片可以在建出来之前就钉住主机。默认是不指定：这样的卡片建出来时不带目标，建好后仍由详情席位设置，与以前完全一样。

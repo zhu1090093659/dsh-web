@@ -72,9 +72,32 @@ export interface SshLedgerTrimOptions {
  */
 function boundText(text: string, max: number): string {
   if (text.length <= max) return text
-  const characters = Array.from(text)
-  if (characters.length <= max) return text
-  return characters.slice(0, max).join('')
+  let limit = 0
+  if (!Number.isNaN(max)) {
+    const end = Math.trunc(max)
+    if (end < 0) {
+      let total = 0
+      let index = 0
+      while (index < text.length) {
+        const code = text.charCodeAt(index)
+        const paired = code >= 0xd800 && code <= 0xdbff && index + 1 < text.length
+          && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff
+        index += paired ? 2 : 1
+        total += 1
+      }
+      limit = Math.max(0, total + end)
+    } else {
+      limit = end
+    }
+  }
+  let out = ''
+  let count = 0
+  for (const ch of text) {
+    if (count >= limit) break
+    out += ch
+    count += 1
+  }
+  return out
 }
 
 /**

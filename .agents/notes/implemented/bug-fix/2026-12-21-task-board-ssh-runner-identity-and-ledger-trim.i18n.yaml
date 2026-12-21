@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-task-board-ssh-runner-identity-and-ledger-trim.md: 7ed843c1618ca45cb47e5f85e67c7b26411a6d47
+2026-12-21-task-board-ssh-runner-identity-and-ledger-trim.zh.md: 37813f23b36685bc050bb6aa9aadcd6feaef296d

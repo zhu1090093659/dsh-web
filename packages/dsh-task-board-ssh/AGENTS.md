@@ -36,6 +36,7 @@
 
 ## 远端约定
 
+- 运行目录 `runs/<runId>/` 的伴随文件 `pid.start` 记录 wrapper 启动标识（Linux `/proc` stat starttime、非 Linux ps lstart），`status`/`start`/`cancel` 核对身份且僵尸不算存活；无 `setsid` 时 `cancel` 绝不向负 pgid 发信号（避免误杀调用者进程组），只向核对过启动标识的成员 PID（含后序孙辈，必要时 KILL）发信号；`status`/`cancel` 输出行格式不变。无 `pid.start` 的旧目录回落原 `kill -0` 行为。
 - 远端只装一个 POSIX `sh` 脚本（`runner-<hash>.sh`）：不依赖 bash、tmux 或 systemd，
   四个动词 `start`/`status`/`tail`/`cancel`，`start` 对 `runId` 幂等。
 - 拼进远端命令的每个值都过 `src/core/shell.ts`；新增命令构造不得自行拼接字符串。

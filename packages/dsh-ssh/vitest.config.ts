@@ -1,7 +1,9 @@
 import { defineConfig } from 'vitest/config'
 import { DSH_DYNAMIC_CLIENT_ALIASES } from '../../shared/vitest-client-aliases.ts'
+import { sessionParserSourcePlugin } from './session-parser-source-plugin.mjs'
 
 export default defineConfig({
+  plugins: [sessionParserSourcePlugin()],
   resolve: {
     alias: DSH_DYNAMIC_CLIENT_ALIASES,
   },

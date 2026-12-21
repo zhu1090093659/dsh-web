@@ -1,4 +1,5 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
+import { sessionParserSourcePlugin } from './session-parser-source-plugin.mjs'
 
 export default clientBundle('@linxin666/dsh-ssh', ['src/index.ts',], {
   libExternal: [
@@ -10,4 +11,5 @@ export default clientBundle('@linxin666/dsh-ssh', ['src/index.ts',], {
     '@deepseek-ai/dsh-system-prompt',
     '@deepseek-ai/dsh-tools',
   ],
+  lib: { plugins: [sessionParserSourcePlugin()] },
 })

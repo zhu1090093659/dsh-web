@@ -1,0 +1,31 @@
+# Agent Note: Remote session parser single source via build-time ES2018 transpilation
+
+Status: implemented
+
+## Problem
+
+Session parsing and projection were maintained twice: locally in `session-parser.ts` (`parseSessionJsonl` + `sliceSessionPage`) and as a ~667-line closed island of 17 private functions/constants plus `projectJsonl` inside the `String.raw` template `SESSION_READ_BODY` in `remote-scripts.ts`, plus a duplicate ~30-line window slicing block in remote `run()`. Manual dual-editing produced repeated drift counterexamples (empty-string `senderName` fallback, empty `form`/`action`, `model: null` vs omitted `model`, image/file version matching), which previously had to be re-fixed on both sides by hand. A naive `.toString()` inlining of functions is unsafe because the host build targets ES2024 and remote hosts may run older Node versions where `??` / `?.` are syntax errors, while `?raw` imports are unsupported by the repo's tsdown/rolldown pipeline and runtime `require('typescript')` violates `runtime-deps:check` (`typescript` is a devDependency).
+
+## Decision
+
+`session-parser.ts` becomes the single source of truth for parsing, projection, pagination slicing and incremental projection (its only value import is `node:zlib`; all protocol imports are `import type` and erased at transpilation). At build and test time, `session-parser-source-plugin.mjs` (`sessionParserSourcePlugin`) intercepts `load` of `src/remote-projects/session-parser-source.ts` and replaces it with `getSessionParserSource()` returning the precomputed output of `ts.transpileModule(source, { compilerOptions: { target: ES2018, module: CommonJS, removeComments: true } })` as a JS string literal. The plugin is registered on `lib.plugins` in `packages/dsh-ssh/tsdown.config.ts` and on root `plugins` in `packages/dsh-ssh/vitest.config.ts`.
+
+To keep direct plain-Node importers (such as `benchmarks/ssh/scenarios.mjs` and ad-hoc scripts that run without tsdown or Vite) working without a loader flag, `session-parser-source.ts` is a real physical `.ts` module exporting `getSessionParserSource()` whose fallback body lazily transpiles `session-parser.ts` via `createRequire(import.meta.url)('typescript')` and caches the string. Because the build/test plugin overrides `load` of this exact file, `lib/index.js` and vitest use only the inlined string literal; built `lib/index.js` was verified to contain zero fallback `readFileSync(new URL(...))` code and `runtime-deps:check` passes (25 packages).
+
+In `SESSION_READ_BODY` (shared by `buildSessionReadStdin` and the persistent worker script), the closed parser island and duplicate window slicing were replaced by a CommonJS wrapper executing the transpiled string with Node's `require` (`node:zlib` resolves natively on remote) exposing `__SP`, calling `__SP.parseSessionJsonl(text, { maxToolChars, maxTextChars })` and `__SP.sliceSessionPage(parsed, ...)` for windowing. Remote-only shells stay in `remote-scripts.ts` untouched: `tryDecompress` (native `zstdDecompressSync` -> external `zstd -dc` -> `raw-zstd` raw return for Host decompression), `locateSessionFile` with `realpath` confinement, raw mirror mode (`raw: true` + `afterSeq`), `parsedCache` (limit 16), `readProjCacheMeta` (`pcMeta`) field/stats merging and the exact remote result envelope (`mode: 'remote-projected'`). Remote `parsedCache` entries also retain `projector` (`__SP.createSessionJsonlProjector`) and reuse it on `fileVersion` changes with matching tool/text limits (`projector.parse(text)` handles pure append vs full reset and returns immutable snapshots, so previously cached `parsed` objects are never mutated in place).
+
+## Testing
+
+Verified across all three execution pipelines: (1) vitest plugin: full `dsh-ssh` suite passes (74 files, 668 tests), including `remote-scripts-hardening-pbt.spec.ts` VM differential parity (now comparing remote execution against the identical local source), `remote-session-parser.spec.ts`, `remote-probe-cache.spec.ts`, mirror tests and worker tests; (2) tsdown plugin: `dsh-ssh` build passes, `lib/index.js` inlines the transpiled parser string without `fs` fallback code and `lib/client.js` size is unchanged (no client imports `remote-scripts.ts`); `runtime-deps:check` passes; (3) plain Node fallback without plugins: direct `node` import of `remote-scripts.ts` builds and runs `buildSessionReadStdin` in a real child `node` process on a temp JSONL fixture and produces items matching local `parseSessionJsonl`. `ts.transpileModule` output token scan confirmed zero `?.` / `??` / `??=` tokens at ES2018 and only `require("node:zlib")`.
+
+## Alternatives considered
+
+Inlining function `.toString()` directly was rejected: tsdown targets ES2024, so emitted functions can retain `??`/`?.` that older remote Node versions cannot parse.
+
+Using a `virtual:` module specifier without a real on-disk fallback file was rejected after checking `benchmarks/ssh/scenarios.mjs`, which imports `remote-scripts.ts` directly via plain Node without Vite; a `virtual:` specifier would break plain-Node scripts.
+
+Keeping the remote window-slicing loop or only aligning it by convention was replaced by calling the shared `sliceSessionPage` with the remote `limit` clamp, while leaving `pcMeta` merge and wire envelope assembly in remote `run()` so protocol keys stay unchanged.
+
+## Consequences
+
+Manual edits to session fields, context projection or pagination now happen in one file (`session-parser.ts`); host and remote cannot silently diverge on field presence or fallback rules. Future changes to `session-parser.ts` are automatically picked up in tests (via the Vite plugin) and in the next `tsdown` build (and change the content hash of `buildRemoteWorkerScript()`, so worker script caching installs the new hash cleanly). Worker script size includes the transpiled parser payload (uncompressed worker script ~119 KB, compressed or cached on remote at 0600); pure-append parses reuse incremental projectors on both remote and Host. Changes are in host and remote scripts and require restarting the DSH service for host bundle reload. Incremental projector details are in [SSH incremental session projector](2026-12-21-ssh-incremental-session-projector.md) and worker script caching in [ssh-persistent-remote-worker](2026-12-18-ssh-persistent-remote-worker.md).

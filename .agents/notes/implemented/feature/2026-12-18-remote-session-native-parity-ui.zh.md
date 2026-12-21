@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-在 `session-parser.ts` 与 `remote-scripts.ts` 的内嵌远端脚本中同时投影更完整的会话事实：回合起止与结束原因/错误、`todo/write` 快照、完整 token 用量分组、工具调用开始时间与完成状态、嵌套 `tool/ptc-dispatch` 子调用、重试生命周期、斜杠指令生命周期、上下文来源类型以及回合失败/最大 token 条目。分页与增量帧携带 `turns`、`todos`、`contextWindow`；即使没有新的对话条目，turns/todos 变化也会触发增量帧。
+在 `session-parser.ts` 中统一投影更完整的会话事实（内嵌远端脚本由该文件构建期转译生成、共用同一份解析代码，见 [SSH 远端解析器单一事实源](../architecture/2026-12-21-ssh-remote-parser-single-source.zh.md)）：回合起止与结束原因/错误、`todo/write` 快照、完整 token 用量分组、工具调用开始时间与完成状态、嵌套 `tool/ptc-dispatch` 子调用、重试生命周期、斜杠指令生命周期、上下文来源类型以及回合失败/最大 token 条目。分页与增量帧携带 `turns`、`todos`、`contextWindow`；即使没有新的对话条目，turns/todos 变化也会触发增量帧。
 
 远程会话视图对齐本机对话外观：头部包含标题/设备标签、会话面板开关（环境、变更文件、用量、活动）、刷新/终端按钮与右侧栏开关；按轮折叠的过程块显示时长/状态与活动摘要，展开后保留步骤/工具/工具输入详情；每轮一个汇总页脚，提供复制、用量明细与时间；上下文/压缩/重试/指令/回合失败行；Markdown 行内代码文件提及与工具文件链接打开右侧栏。实时回合中，一旦收到匹配的耐久 `user/message`，乐观用户回显立即隐藏。
 

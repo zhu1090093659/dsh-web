@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-18-remote-session-native-parity-ui.md: 42948e358c37c1e6e8e14fdeebab2b9ad81e3d33
-2026-12-18-remote-session-native-parity-ui.zh.md: 6cc99d521cd882043cfa7fce9955e64fffdffcea
+2026-12-18-remote-session-native-parity-ui.md: a84ac6ef1bbef883b01192b0056012b2f86959e8
+2026-12-18-remote-session-native-parity-ui.zh.md: c2a274ae71f71b067a375126f8f489d945a3a669

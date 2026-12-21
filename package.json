@@ -37,6 +37,7 @@
     "test:mount": "bash scripts/e2e-mount.sh",
     "bench:pet": "node satellites/dsh-pet/benchmarks/pet/run.mjs",
     "bench:ssh": "node benchmarks/ssh/run.mjs",
+    "bench:ssh:css-geometry": "node benchmarks/ssh/css-geometry-properties.mjs",
     "coverage:check": "node scripts/coverage-gate.mjs",
     "coverage:write": "node scripts/coverage-gate.mjs --write-baseline",
     "pr:review": "node scripts/pr-review.mjs",

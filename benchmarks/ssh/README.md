@@ -160,3 +160,27 @@ The one-time cache installation during cold start costs more than a plain reconn
 | `node benchmarks/ssh/perf-tail-projection.mjs --turns=10` (same base, median of 20 rounds) | Tail append of 10 turns (+980 lines) | 183.01 ms | 4.35 ms | 42.04x | incremental feed + dirty-COW snapshot; p90 5.89 ms, 20/20 `deepStrictEqual` |
 
 `perf-tail-projection.mjs` times pure `parse` + snapshot build only and runs `assert.deepStrictEqual` against a full re-parse outside timing on every measured round. `perf-sftp.mjs` drives the real `sftp.ts` Promise pools against a deterministic discrete-event virtual RTT clock (32 KiB windows, simulated open/fstat/close RTTs), so its ms figures are simulated RTT times rather than physical wall time; windowed throughput approaches the 8x chunk-concurrency ratio bounded by the fixed round-trip terms.
+
+## CSS CDP viewport geometry property scenes
+
+High-value pure CSS and viewport-layout roots are also checked against real Chromium layout via CDP (separate from default vitest so environments without Chrome never break `pnpm test`):
+
+```sh
+pnpm bench:ssh:css-geometry
+node benchmarks/ssh/css-geometry-properties.mjs --runs=64 --screenshot=/tmp/css-geometry-evidence.png
+```
+
+The script compiles `remote-projects.module.css` with lightningcss (`[hash]_[local]` and the resulting `classMap`), extracts the real `computeSidebarMenuFrame` from `DeviceSelector.tsx` via the TypeScript AST, and drives its own isolated headless Chrome (`--remote-debugging-port=0`, temporary `user-data-dir` under `os.tmpdir()`, `file://` fixture, process-group cleanup in `finally`). No running DSH service, real profile, or `~/.dsh` data is touched.
+
+| Scene | Geometry invariant checked | Latest clean local run (48 runs per scene, 384 total) |
+| --- | --- | --- |
+| 1. `diff_*` dynamic keys | `cls["diff_" + kind]` resolves 5 distinct classes; add/del/hunk/meta/ctx computed colors do not collide | PASS (add rgb(22,163,74), del rgb(239,68,68), hunk rgb(59,130,246), meta rgb(136,136,136)) |
+| 2. Sidebar menu frame bounds | `computeSidebarMenuFrame` + `--ssh-sidebar-menu-*` CSS variables stay inside viewport and max-height | PASS (min right margin 30px; width/left delta 0px) |
+| 3. 28px session row single line | Row height 28px, title single line <=21px, row never wider than container | PASS (height [28,28], max title height 20px, overflow 0px) |
+| 4. Meta width caps | Remote `.sessionMetaLine` <=40% and local `.sessionMetaLocal` <=38%, static in-flow | PASS (max ratios 0.3734 and 0.3584) |
+| 5. Hover vs touch actions | Desktop non-hover actions none, `:hover` actions shown with resting hidden, touch actions shown and time hidden | PASS (48 runs across both modes) |
+| 6. Primary button tokens | Fill never equals `--dsw-alias-brand-primary` sentinel and contrast >= 4.5 | PASS (min contrast ratio 6.22) |
+| 7. Menu scroll and hit test | `.menuPortal` height capped at 440px / `100vh - 24px`; last item fully visible and `elementFromPoint` hit | PASS (max height 440px, all hit tests matched) |
+| 8. Narrow sidebar overflow | Narrow containers (140-240px) with forced hover action strip do not overflow horizontally | PASS (max row excess 0px) |
+
+Measured page-side elapsed time for all 384 runs: 535-653 ms. For scenes 5 and 8, headless Chrome reports `matchMedia("(hover: hover)")` as false and CDP `setEmulatedMedia` does not override `hover`, so the test stylesheet maps `@media (hover: hover)` to `@media all` and `@media (hover: none)` to `@media not all` (or inverse) with rule bodies unchanged, and uses real CDP `CSS.forcePseudoState` for `:hover`. Design rationale and cross-links are in `.agents/notes/implemented/testing/2026-12-21-ssh-css-cdp-geometry-property-scenes.md`.

@@ -37,3 +37,5 @@ Status: implemented
 ## Testing
 
 `packages/dsh-ssh/tests/remote-projects-ui.spec.tsx` 覆盖无远程计数小字的干净触发器标签、经 `display: contents` 锚点宿主保持同级布局、点图钉保持菜单打开并更新 `aria-pressed`、选中项后关闭菜单并归还焦点、跨标准/窄/超窄/移动端几何的 `computeSidebarMenuFrame` 纯函数用例、离线与待同步状态文案区分、不含勾选 SVG 的纯图钉右缘远程行、原生 footer 菜单项、ArrowDown/Escape 键盘遍历与焦点归还、底部触发强制同步、关闭时清理 body CSS 变量，以及触发器在「全部设备」与「本机」间切换标签。
+
+后续相关验证：[2026-12-21-ssh-css-cdp-geometry-property-scenes](../testing/2026-12-21-ssh-css-cdp-geometry-property-scenes.zh.md) 补充了菜单 frame 视口收束等 CDP 视口几何属性场景。

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-css-cdp-geometry-property-scenes.md: 2cad46874d2e66e74e017cd627af327dd2b19ff6
+2026-12-21-ssh-css-cdp-geometry-property-scenes.zh.md: f8901d24f2a13eddaebe4864a609b6f2398f9213

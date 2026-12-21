@@ -37,3 +37,5 @@ Sidebar menus inherit the shell's translucent `MenuSurface` material; on the Lin
 ## Testing
 
 `packages/dsh-ssh/tests/remote-projects-ui.spec.tsx` covers clean trigger labels without remote-count text, sibling layout through the `display: contents` anchor host, pin toggling keeping the menu open and updating `aria-pressed`, selection closing the menu with focus restoration, pure `computeSidebarMenuFrame` cases across standard/narrow/tiny/mobile geometries, distinct offline vs idle status labels, pin-only trailing remote rows without check SVGs, native footer action entries, ArrowDown/Escape keyboard focus walk and return, forced sync from the footer, body CSS variable cleanup on close, and scope labels switching between "全部设备" and "本机".
+
+Related follow-up: [2026-12-21-ssh-css-cdp-geometry-property-scenes](../testing/2026-12-21-ssh-css-cdp-geometry-property-scenes.md) adds CDP viewport geometry property scenes including menu frame viewport containment.

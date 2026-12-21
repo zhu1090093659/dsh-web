@@ -35,6 +35,8 @@ export interface AgentsPageProps {
   transport: AgentsTransport
   openSession?: (sessionId: string) => void
   teamSource?: SquadTeamSource
+  /** Open the live-squad right-sidebar page after launching a DSH Lead. */
+  openTeamLive?: (sessionId: string) => void
 }
 
 function presetsOf(state: AgentsStateView): readonly string[] {
@@ -45,7 +47,7 @@ function workspacesOf(state: AgentsStateView): readonly AgentsWorkspaceOption[] 
   return Array.isArray(state.workspaces) ? state.workspaces : []
 }
 
-export function AgentsPage({ transport, openSession, teamSource }: AgentsPageProps): ReactNode {
+export function AgentsPage({ transport, openSession, teamSource, openTeamLive }: AgentsPageProps): ReactNode {
   const [load, setLoad] = useState<Load>({ phase: 'loading' })
   const [selectedTeamId, setSelectedTeamId] = useState<string | undefined>(undefined)
   const [tab, setTab] = useState<AgentsTab>('squads')
@@ -179,6 +181,10 @@ export function AgentsPage({ transport, openSession, teamSource }: AgentsPagePro
             ? t('squad.harnessLeadStarted', { harness: harnessName })
             : t('squad.runStarted', { session: run.sessionId }),
         })
+        if (run.sessionId !== undefined && openSession !== undefined) {
+          openSession(run.sessionId)
+          openTeamLive?.(run.sessionId)
+        }
         await refresh()
       } catch (error) {
         if (!mounted.current) return

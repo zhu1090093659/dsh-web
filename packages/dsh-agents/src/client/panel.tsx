@@ -9,6 +9,7 @@ import { AgentsPage } from './AgentsPage.tsx'
 import type { AgentsTransport } from './host-api.ts'
 import { t } from './locales.ts'
 import type { SessionFacesStore } from './session-faces.ts'
+import { openTeamLive } from './team-live.tsx'
 
 export const AGENTS_PANEL_ID = 'agents'
 
@@ -41,11 +42,13 @@ export interface AgentsPanelFace {
   transport: AgentsTransport
   /** Subscribe so late providers enable session actions without remounting the page. */
   faces: SessionFacesStore
+  /** Open the live-squad page in a newly launched Lead session. */
+  openTeamLive?: (sessionId: string) => void
 }
 
-export function AgentsPanelPage({ transport, faces }: AgentsPanelFace): ReactNode {
+export function AgentsPanelPage({ transport, faces, openTeamLive: openLive }: AgentsPanelFace): ReactNode {
   const snapshot = useSyncExternalStore(faces.subscribe, faces.getSnapshot, faces.getSnapshot)
-  return <AgentsPage transport={transport} openSession={snapshot.openSession} teamSource={snapshot.teamSource} />
+  return <AgentsPage transport={transport} openSession={snapshot.openSession} teamSource={snapshot.teamSource} openTeamLive={openLive} />
 }
 
 /** Register through slots so shell load order cannot block or fail boot. */
@@ -71,7 +74,7 @@ export function registerAgentsPanel(
   disposers.push(slots.inject('main', () => slots.register({
     name: 'main',
     key: AGENTS_PANEL_ID,
-    inject: (): AgentsPanelFace => ({ transport, faces }),
+    inject: (): AgentsPanelFace => ({ transport, faces, openTeamLive: (sessionId) => { openTeamLive(ctx, sessionId) } }),
   }, AgentsPanelPage as never)))
 
   return () => {

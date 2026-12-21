@@ -8,6 +8,7 @@ export function createTeam(draft: TeamDraft, now: number, id: string): TeamDefin
     ...(draft.workspaceId === undefined ? {} : { workspaceId: draft.workspaceId }),
     ...(draft.leadPreset === undefined ? {} : { leadPreset: draft.leadPreset }),
     ...(draft.leadHarness === undefined ? {} : { leadHarness: draft.leadHarness }),
+    ...(draft.leadPetId === undefined ? {} : { leadPetId: draft.leadPetId }),
     ...(draft.order === undefined ? {} : { order: draft.order }),
     createdAt: now,
     updatedAt: now,
@@ -24,6 +25,7 @@ export function applyTeamDraft(team: TeamDefinition, draft: TeamDraft, now: numb
     ...(draft.workspaceId === undefined ? {} : { workspaceId: draft.workspaceId }),
     ...(draft.leadPreset === undefined ? {} : { leadPreset: draft.leadPreset }),
     ...(draft.leadHarness === undefined ? {} : { leadHarness: draft.leadHarness }),
+    ...(draft.leadPetId === undefined ? {} : { leadPetId: draft.leadPetId }),
     ...(draft.order === undefined ? {} : { order: draft.order }),
     createdAt: team.createdAt,
     updatedAt: now,
@@ -42,6 +44,7 @@ export function createMember(draft: MemberDraft, teamId: string, now: number, id
     ...(draft.model === undefined ? {} : { model: draft.model }),
     ...(draft.reasoningEffort === undefined ? {} : { reasoningEffort: draft.reasoningEffort }),
     ...(draft.brief === undefined ? {} : { brief: draft.brief }),
+    ...(draft.petId === undefined ? {} : { petId: draft.petId }),
     createdAt: now,
     updatedAt: now,
   }

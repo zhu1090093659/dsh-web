@@ -51,7 +51,8 @@ describe('agents squad run', () => {
       },
     })
     const opened: string[] = []
-    const view = mount(<AgentsPage transport={transport} openSession={(sessionId: string) => { opened.push(sessionId) }} />)
+    const liveOpened: string[] = []
+    const view = mount(<AgentsPage transport={transport} openSession={(sessionId: string) => { opened.push(sessionId) }} openTeamLive={(sessionId: string) => { liveOpened.push(sessionId) }} />)
     await flush()
     openSquad(view.container)
     // When the operator types a goal and runs the squad
@@ -69,7 +70,8 @@ describe('agents squad run', () => {
     expect(row.textContent).toContain(t('member.status.running'))
     expect(row.textContent).toContain(t('squad.goalLine', { goal: 'Ship the review notes' }))
     click(buttonByText(row as HTMLElement, t('member.openSession')))
-    expect(opened).toEqual(['lead-9'])
+    expect(opened).toEqual(['lead-9', 'lead-9'])
+    expect(liveOpened).toEqual(['lead-9'])
   })
 
   it('operator sees the three M1 refusals of a squad run as sentences, never as codes', async () => {

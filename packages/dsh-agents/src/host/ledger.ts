@@ -83,7 +83,7 @@ function readMemberRow(value: unknown, teamId: string): MemberDefinition | undef
   if (!isText(row.name, NAME_MAX_LENGTH)) return undefined
   if (!optionalText(row.preset, PIN_MAX_LENGTH) || !optionalText(row.model, PIN_MAX_LENGTH)) return undefined
   if (!optionalText(row.reasoningEffort, PIN_MAX_LENGTH) || !optionalText(row.brief, BRIEF_MAX_LENGTH)) return undefined
-  if (!optionalText(row.harness, HARNESS_ID_MAX_LENGTH)) return undefined
+  if (!optionalText(row.harness, HARNESS_ID_MAX_LENGTH) || !optionalText(row.petId, 80)) return undefined
   if (row.permission !== undefined && !isAgentsPermission(row.permission)) return undefined
   if (!isTimestamp(row.createdAt) || !isTimestamp(row.updatedAt)) return undefined
   if (row.harness !== undefined) {
@@ -100,6 +100,7 @@ function readMemberRow(value: unknown, teamId: string): MemberDefinition | undef
     ...(row.model === undefined ? {} : { model: row.model as string }),
     ...(row.reasoningEffort === undefined ? {} : { reasoningEffort: row.reasoningEffort as string }),
     ...(row.brief === undefined ? {} : { brief: row.brief as string }),
+    ...(row.petId === undefined ? {} : { petId: row.petId as string }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -110,7 +111,7 @@ function readTeamRow(value: unknown): TeamDefinition | undefined {
   const row = value as Record<string, unknown>
   if (!isText(row.id, ID_MAX_LENGTH) || !isText(row.name, NAME_MAX_LENGTH)) return undefined
   if (!optionalText(row.description, DESCRIPTION_MAX_LENGTH) || !optionalText(row.workspaceId, PIN_MAX_LENGTH)) return undefined
-  if (!optionalText(row.leadPreset, PIN_MAX_LENGTH)) return undefined
+  if (!optionalText(row.leadPreset, PIN_MAX_LENGTH) || !optionalText(row.leadPetId, 80)) return undefined
   if (!optionalText(row.leadHarness, HARNESS_ID_MAX_LENGTH)) return undefined
   if (row.leadHarness !== undefined && (!isHarnessId(row.leadHarness) || row.leadPreset !== undefined)) return undefined
   if (row.order !== undefined && (typeof row.order !== 'number' || !Number.isInteger(row.order))) return undefined
@@ -130,6 +131,7 @@ function readTeamRow(value: unknown): TeamDefinition | undefined {
     ...(row.workspaceId === undefined ? {} : { workspaceId: row.workspaceId as string }),
     ...(row.leadPreset === undefined ? {} : { leadPreset: row.leadPreset as string }),
     ...(row.leadHarness === undefined ? {} : { leadHarness: row.leadHarness }),
+    ...(row.leadPetId === undefined ? {} : { leadPetId: row.leadPetId as string }),
     ...(row.order === undefined ? {} : { order: row.order }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

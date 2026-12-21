@@ -935,6 +935,11 @@
   color: var(--dsw-alias-label-secondary, #4b5563);
 }
 
+/* Optional Pet appearance picker: the preview uses the same still portrait as the live squad. */
+.petPickerRow { display: flex; align-items: center; gap: 9px; min-inline-size: 0; }
+.petPickerRow .input { flex: 1; min-inline-size: 0; }
+.petPickerPreview { display: grid; place-items: center; flex: none; inline-size: 36px; block-size: 36px; padding: 3px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, .1)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1, transparent); }
+
 .fieldHint {
   font-size: 12px;
   line-height: 1.4;

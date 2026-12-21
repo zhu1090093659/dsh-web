@@ -96,6 +96,7 @@ function memberSummary(member: MemberDefinition): Record<string, unknown> {
     ...(member.permission === undefined ? {} : { permission: member.permission }),
     ...(member.model === undefined ? {} : { model: member.model }),
     ...(member.reasoningEffort === undefined ? {} : { reasoningEffort: member.reasoningEffort }),
+    ...(member.petId === undefined ? {} : { petId: member.petId }),
   }
 }
 
@@ -107,6 +108,7 @@ function teamSummary(team: TeamDefinition): Record<string, unknown> {
     ...(team.workspaceId === undefined ? {} : { workspaceId: team.workspaceId }),
     ...(team.leadPreset === undefined ? {} : { leadPreset: team.leadPreset }),
     ...(team.leadHarness === undefined ? {} : { leadHarness: team.leadHarness }),
+    ...(team.leadPetId === undefined ? {} : { leadPetId: team.leadPetId }),
     memberCount: team.members.length,
     members: team.members.map(memberSummary),
   }
@@ -258,6 +260,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
       workspaceId: { type: 'string', description: 'Host workspace id every run of this squad lands in. Optional: a squad that pins none runs in the Host default session directory.' },
       leadPreset: { type: 'string', description: 'Agent preset id the whole-squad run composes its Lead session from.' },
       leadHarness: { type: 'string', description: 'Harness profile id that runs the whole-squad Lead as an external CLI agent instead of a DSH session; mutually exclusive with leadPreset.' },
+      leadPetId: { type: 'string', description: 'Optional Pet plugin catalog id used as the Lead portrait; omitted is automatic.' },
       members: {
         type: 'array',
         description: 'Member definitions to add in the same call, in roster order.',
@@ -272,6 +275,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
             model: { type: 'string', description: 'Model route as provider/model, or a bare model id.' },
             reasoningEffort: { type: 'string', description: 'Reasoning effort id for the pinned model; it travels only with a model pin.' },
             brief: { type: 'string', description: 'Member-level brief that becomes this member session system prompt.' },
+            petId: { type: 'string', description: 'Optional Pet plugin catalog id used as this member portrait; omitted is automatic.' },
           },
         },
       },
@@ -285,6 +289,7 @@ function buildCreateTool(host: AgentsToolHost): ToolDefinition {
           ...(args.workspaceId === undefined ? {} : { workspaceId: args.workspaceId }),
           ...(args.leadPreset === undefined ? {} : { leadPreset: args.leadPreset }),
           ...(args.leadHarness === undefined ? {} : { leadHarness: args.leadHarness }),
+          ...(args.leadPetId === undefined ? {} : { leadPetId: args.leadPetId }),
         },
       })
       if (body === undefined) return refused('invalid-request', 'the squad draft is not a usable definition: the name must not be blank and every text field stays within its cap')
@@ -319,6 +324,7 @@ function buildUpdateTool(host: AgentsToolHost): ToolDefinition {
       workspaceId: { type: 'string', description: 'Replacement workspace id; an empty string clears it, and a squad that pins none runs in the Host default session directory.' },
       leadPreset: { type: 'string', description: 'Replacement Lead agent preset id; an empty string clears it.' },
       leadHarness: { type: 'string', description: 'Replacement Lead harness profile id; an empty string clears it. Setting one side clears the other unless both are passed together (which is refused).' },
+      leadPetId: { type: 'string', description: 'Replacement Lead portrait catalog id; an empty string returns to automatic assignment.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args) {
@@ -339,6 +345,7 @@ function buildUpdateTool(host: AgentsToolHost): ToolDefinition {
             workspaceId: merged(args.workspaceId, current.workspaceId),
             leadPreset,
             leadHarness,
+            leadPetId: merged(args.leadPetId, current.leadPetId),
             ...(current.order === undefined ? {} : { order: current.order }),
           },
         })
@@ -391,6 +398,7 @@ function buildMemberAddTool(host: AgentsToolHost): ToolDefinition {
       model: { type: 'string', description: 'Model route as provider/model, or a bare model id.' },
       reasoningEffort: { type: 'string', description: 'Reasoning effort id for the pinned model; it travels only with a model pin.' },
       brief: { type: 'string', description: 'Member-level brief that becomes this member session system prompt; for a harness member it opens the CLI task text.' },
+      petId: { type: 'string', description: 'Optional Pet plugin catalog id used as this member portrait; omitted is automatic.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args) {
@@ -406,6 +414,7 @@ function buildMemberAddTool(host: AgentsToolHost): ToolDefinition {
           ...(args.model === undefined ? {} : { model: args.model }),
           ...(args.reasoningEffort === undefined ? {} : { reasoningEffort: args.reasoningEffort }),
           ...(args.brief === undefined ? {} : { brief: args.brief }),
+          ...(args.petId === undefined ? {} : { petId: args.petId }),
         },
       })
       if (body === undefined) return refused('invalid-request', 'the member draft is not a usable definition: the name must not be blank, a permission must be one of the three sandbox modes, and every text field stays within its cap')
@@ -439,6 +448,7 @@ function buildMemberUpdateTool(host: AgentsToolHost): ToolDefinition {
       model: { type: 'string', description: 'Replacement model route; an empty string clears it.' },
       reasoningEffort: { type: 'string', description: 'Replacement reasoning effort id; an empty string clears it.' },
       brief: { type: 'string', description: 'Replacement member brief; an empty string clears it.' },
+      petId: { type: 'string', description: 'Replacement portrait catalog id; an empty string returns to automatic assignment.' },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args) {
@@ -460,6 +470,7 @@ function buildMemberUpdateTool(host: AgentsToolHost): ToolDefinition {
             model: merged(args.model, member.model),
             reasoningEffort: merged(args.reasoningEffort, member.reasoningEffort),
             brief: merged(args.brief, member.brief),
+            petId: merged(args.petId, member.petId),
           },
         })
         if (body === undefined) return refused('invalid-request', 'the member update is not a usable definition: the name must not be blank, a permission must be one of the three sandbox modes, and every text field stays within its cap')

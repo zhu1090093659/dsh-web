@@ -161,6 +161,34 @@ describe('agents live team', () => {
     expect(seen).toHaveLength(2)
   })
 
+  it('operator sees the Lead and children become active or idle without waiting for the catalog value to change', () => {
+    // Given an empty Lead catalog and mutable Host activity summaries
+    const activity: Record<string, { running?: boolean }> = {}
+    const emptyLead = { subagentCatalog: [] as unknown[] }
+    const list = sessionListOf({ 'lead-1': emptyLead }, activity)
+    const seen: SquadTeamSnapshot[] = []
+    const stop = catalogTeamSource(list).watch('lead-1', (snapshot: SquadTeamSnapshot) => { seen.push(snapshot) })
+    expect(seen).toEqual([{ state: 'pending' }])
+    // When the Host reports that the Lead has started running
+    activity['lead-1'] = { running: true }
+    list.set('lead-1', emptyLead)
+    // Then the page observes it even though the published catalog stayed empty
+    expect(seen.at(-1)).toEqual({ state: 'pending', leadRunning: true })
+    // When the catalog publishes a real child that is currently running
+    const child = { subagentCatalog: subagentCatalogOf([{ id: 'child-review', label: 'Reviewer' }]) }
+    activity['child-review'] = { running: true }
+    list.set('lead-1', child)
+    expect(seen.at(-1)).toMatchObject({ state: 'ready', leadRunning: true, rows: [{ id: 'child-review', label: 'Reviewer', running: true }] })
+    const beforeIdle = seen.length
+    // And when that child finishes while the catalog reference is unchanged
+    activity['child-review'] = { running: false }
+    list.set('lead-1', child)
+    // Then the same reference is still observed as a new activity state
+    expect(seen).toHaveLength(beforeIdle + 1)
+    expect(seen.at(-1)).toMatchObject({ state: 'ready', rows: [{ id: 'child-review', running: false }] })
+    stop()
+  })
+
   it('operator reads an empty catalog as the Lead before it starts anyone', () => {
     // Given a Lead whose published catalog is still empty
     const list = sessionListOf({ 'lead-1': { subagentCatalog: [] } })

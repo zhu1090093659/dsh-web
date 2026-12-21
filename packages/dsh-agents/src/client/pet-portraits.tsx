@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { TeamLiveMember, TeamMemberState } from './team-live-model.ts'
 import css from './pet-portraits.module.css'
 
@@ -199,6 +199,60 @@ function fallbackTrack(pet: PetPortraitDefinition, current: ResolvedTrack): Reso
   return undefined
 }
 
+interface MotionTask {
+  at: number
+  run: () => void
+}
+
+const motionTasks = new Map<symbol, MotionTask>()
+let motionTimer: ReturnType<typeof setTimeout> | undefined
+let visibilityListening = false
+
+function documentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
+/** One timer serves every visible portrait and is suspended while the page is hidden. */
+function armMotion(): void {
+  if (motionTimer !== undefined) {
+    clearTimeout(motionTimer)
+    motionTimer = undefined
+  }
+  if (motionTasks.size === 0 || documentHidden()) return
+  let next = Infinity
+  for (const task of motionTasks.values()) {
+    if (task.at < next) next = task.at
+  }
+  if (!Number.isFinite(next)) return
+  motionTimer = setTimeout(runMotion, Math.max(0, next - Date.now()))
+}
+
+function runMotion(): void {
+  motionTimer = undefined
+  if (documentHidden()) return
+  const now = Date.now()
+  const due = [...motionTasks.entries()].filter(([, task]) => task.at <= now).sort((left, right) => left[1].at - right[1].at)
+  for (const [id, task] of due) {
+    if (motionTasks.get(id) !== task) continue
+    motionTasks.delete(id)
+    task.run()
+  }
+  armMotion()
+}
+
+function scheduleMotion(id: symbol, delay: number, run: () => void): void {
+  if (!visibilityListening && typeof document !== 'undefined') {
+    visibilityListening = true
+    document.addEventListener('visibilitychange', armMotion)
+  }
+  motionTasks.set(id, { at: Date.now() + Math.max(0, delay), run })
+  armMotion()
+}
+
+function cancelMotion(id: symbol): void {
+  if (motionTasks.delete(id)) armMotion()
+}
+
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false)
   useEffect(() => {
@@ -212,55 +266,68 @@ function useReducedMotion(): boolean {
   return reduced
 }
 
-function usePetFrame(pet: PetPortraitDefinition, pose: PetPose, animated: boolean): { index: number; trackName: string } {
+function usePetVisibility(ref: RefObject<HTMLSpanElement | null>, enabled: boolean): boolean {
+  const [visible, setVisible] = useState(true)
+  useEffect(() => {
+    if (!enabled || typeof IntersectionObserver === 'undefined') return
+    const element = ref.current
+    if (element === null) return
+    const observer = new IntersectionObserver(entries => {
+      const entry = entries[entries.length - 1]
+      if (entry !== undefined) setVisible(entry.isIntersecting)
+    }, { rootMargin: '48px' })
+    observer.observe(element)
+    return () => { observer.disconnect() }
+  }, [enabled, ref])
+  return visible
+}
+
+function usePetFrame(pet: PetPortraitDefinition, pose: PetPose, animated: boolean, reducedMotion: boolean, visible: boolean): { index: number; trackName: string } {
   const primary = resolvePetTrack(pet, pose)
-  const reducedMotion = useReducedMotion()
   const [frame, setFrame] = useState({ index: 0, trackName: primary?.name ?? 'idle' })
   useEffect(() => {
     let phase = primary
     let index = 0
-    let timer: ReturnType<typeof setTimeout> | undefined
     setFrame({ index: 0, trackName: phase?.name ?? 'idle' })
-    if (!animated || reducedMotion || phase === undefined || (phase.track.frames.length === 1 && phase.track.loop)) return
+    if (!animated || reducedMotion || !visible || phase === undefined || (phase.track.frames.length === 1 && phase.track.loop)) return
+    const id = Symbol('pet-motion')
     const advance = (): void => {
-      const current = phase
-      if (current === undefined) return
-      if (index + 1 < current.track.frames.length) {
+      if (phase === undefined) return
+      if (index + 1 < phase.track.frames.length) {
         index += 1
-      } else if (current.track.loop) {
+      } else if (phase.track.loop) {
         index = 0
       } else {
-        const resumed = fallbackTrack(pet, current)
+        const resumed = fallbackTrack(pet, phase)
         phase = resumed
         index = 0
       }
-      if (phase !== undefined) setFrame({ index, trackName: phase.name })
-      schedule()
-    }
-    const schedule = (): void => {
       if (phase === undefined) return
-      const delay = phase.track.durations[index] ?? DEFAULT_FRAME_DURATION
-      timer = setTimeout(advance, delay)
+      setFrame({ index, trackName: phase.name })
+      scheduleMotion(id, phase.track.durations[index] ?? DEFAULT_FRAME_DURATION, advance)
     }
-    schedule()
-    return () => { if (timer !== undefined) clearTimeout(timer) }
-  }, [animated, reducedMotion, pet, pose, primary?.name])
+    scheduleMotion(id, phase.track.durations[0] ?? DEFAULT_FRAME_DURATION, advance)
+    return () => { cancelMotion(id) }
+  }, [animated, reducedMotion, visible, pet, pose, primary?.name])
   return frame
 }
 
 export function PetPortrait({ pet, pose = 'idle', large = false, animate = true }: { pet: PetPortraitDefinition; pose?: PetPose; large?: boolean; animate?: boolean }): ReactNode {
   const reducedMotion = useReducedMotion()
-  const frame = usePetFrame(pet, pose, animate)
+  const rootRef = useRef<HTMLSpanElement>(null)
+  const visible = usePetVisibility(rootRef, pet.image !== undefined)
+  const frame = usePetFrame(pet, pose, animate, reducedMotion, visible)
   const active = pet.tracks?.[frame.trackName]
   if (pet.image === undefined) return null
   const common = {
+    ref: rootRef,
     className: css.portrait + (large ? ' ' + css.large : ''),
     'data-pet-renderer': pet.renderer,
     'data-pet-id': pet.id,
     'data-pet-pose': pose,
     'data-pet-track': frame.trackName,
     'data-pet-frame': frame.index,
-    'data-pet-animating': animate && !reducedMotion && active !== undefined,
+    'data-pet-animating': animate && !reducedMotion && visible && active !== undefined,
     'aria-hidden': true,
   }
   if (pet.image.kind === 'frame') {

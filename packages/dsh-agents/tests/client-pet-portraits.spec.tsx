@@ -131,6 +131,64 @@ describe('optional pet portraits', () => {
     }
   })
 
+  it('shares one motion timer across portraits and stops it while the page is hidden', () => {
+    vi.useFakeTimers()
+    const view = mount(<div><PetPortrait pet={animatedWhale} /><PetPortrait pet={animatedWhale} pose="working" /><PetPortrait pet={animatedWhale} pose="waiting" /></div>)
+    const frames = (): Array<string | null> => [...view.container.querySelectorAll('[data-pet-id="whale"]')].map(node => node.getAttribute('data-pet-frame'))
+    expect(vi.getTimerCount()).toBe(1)
+    expect(frames()).toEqual(['0', '0', '0'])
+    act(() => { vi.advanceTimersByTime(60) })
+    expect(frames()).toEqual(['0', '1', '0'])
+    let visibility: 'hidden' | 'visible' = 'hidden'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+    try {
+      act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+      expect(vi.getTimerCount()).toBe(0)
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(frames()).toEqual(['0', '1', '0'])
+      visibility = 'visible'
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        vi.advanceTimersByTime(1)
+      })
+      expect(vi.getTimerCount()).toBe(1)
+      expect(frames()[0]).toBe('1')
+      expect(frames()[2]).toBe('1')
+    } finally {
+      visibility = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+  })
+
+  it('pauses portraits scrolled outside the pane while visible ones continue animating', () => {
+    const callbacks = new Map<Element, (entries: Array<{ target: Element; isIntersecting: boolean }>) => void>()
+    const observed: Element[] = []
+    const originalObserver = globalThis.IntersectionObserver
+    class FakeIntersectionObserver {
+      private readonly callback: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void
+      constructor(callback: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) { this.callback = callback }
+      observe(element: Element): void { observed.push(element); callbacks.set(element, this.callback) }
+      disconnect(): void {}
+    }
+    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: FakeIntersectionObserver })
+    vi.useFakeTimers()
+    try {
+      const view = mount(<div><PetPortrait pet={animatedWhale} /><PetPortrait pet={animatedWhale} pose="working" /></div>)
+      expect(observed).toHaveLength(2)
+      act(() => { callbacks.get(observed[0]!)?.([{ target: observed[0]!, isIntersecting: false }]) })
+      const portraits = [...view.container.querySelectorAll('[data-pet-id="whale"]')]
+      expect(portraits[0]?.getAttribute('data-pet-animating')).toBe('false')
+      expect(portraits[1]?.getAttribute('data-pet-animating')).toBe('true')
+      expect(vi.getTimerCount()).toBe(1)
+      act(() => { vi.advanceTimersByTime(100) })
+      expect(portraits[0]?.getAttribute('data-pet-frame')).toBe('0')
+      expect(portraits[1]?.getAttribute('data-pet-frame')).toBe('1')
+    } finally {
+      unmountAll()
+      Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: originalObserver })
+    }
+  })
+
   it('renders atlas and frame portraits as still images while unsupported renderers fall back cleanly', () => {
     const pets = parsePetCatalog(rawCatalog)
     const whale = pets[0]!

@@ -156,6 +156,10 @@ describe('agents page narrow viewport', () => {
     // Then the theme-coloured initials tile is removed and the sprite uses the available size
     expect(liveSheet).toMatch(/\.avatar\.avatarPet \{[^}]*padding: 0;[^}]*background: transparent;/)
     expect(liveSheet).toMatch(/\.avatar\.avatarLarge\.avatarPet \{[^}]*padding: 0;[^}]*background: transparent;/)
+    // And member rows reserve a larger vertical slot for the moving portrait.
+    expect(liveSheet).toMatch(/\.member \{[^}]*grid-template-columns: 52px minmax\(0, 1fr\) auto;[^}]*padding: 14px 12px;/)
+    expect(liveSheet).toMatch(/\.avatar \{[^}]*width: 52px; height: 52px;/)
+    expect(liveSheet).toMatch(/\.foldPanel \.member \{[^}]*padding-top: 10px; padding-bottom: 10px;/)
   })
 
   it('operator sees the filled action use the shared primary-button tokens', () => {

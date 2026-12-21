@@ -83,10 +83,10 @@
 .sectionHead h3 { color: var(--tl-soft); font-size: 12.5px; font-weight: 700; letter-spacing: .03em; }
 .sectionHead > span { color: var(--tl-quiet); font-size: 12px; }
 .roster { display: flex; flex-direction: column; gap: 1px; margin: 0 -11px; }
-.member { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; column-gap: 11px; width: 100%; padding: 10px 11px; border-radius: 13px; transition: background .14s ease; }
+.member { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; width: 100%; padding: 14px 12px; border-radius: 15px; transition: background .14s ease; }
 .member:hover { background: color-mix(in srgb, var(--tl-card) 82%, transparent); }
 .foldPanel .member { margin: 0; }
-.avatar { position: relative; display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; font-size: 14px; font-weight: 700; }
+.avatar { position: relative; display: grid; flex: none; place-items: center; width: 52px; height: 52px; border-radius: 50%; font-size: 16px; font-weight: 700; }
 .avatarLarge { width: 82px; height: 82px; border-radius: 24px; font-size: 26px; }
 .avatar.avatarPet { padding: 0; border-radius: 13px; background: transparent; }
 .avatar.avatarLarge.avatarPet { padding: 0; border-radius: 24px; background: transparent; }
@@ -117,7 +117,7 @@
 .foldChevron { color: var(--tl-quiet); transition: transform .14s ease; }
 .foldChevron[data-open='true'] { transform: rotate(180deg); }
 .foldPanel { display: flex; flex-direction: column; gap: 2px; margin: 0 -11px 7px; padding: 3px 0 4px; border-radius: 12px; background: color-mix(in srgb, var(--tl-line-soft) 58%, transparent); }
-.foldPanel .member { width: auto; margin: 0 11px; padding-top: 7px; padding-bottom: 7px; }
+.foldPanel .member { width: auto; margin: 0 11px; padding-top: 10px; padding-bottom: 10px; }
 .foldTask { display: flex; align-items: baseline; gap: 8px; padding: 6px 14px; min-width: 0; color: var(--tl-soft); font-size: 12.5px; line-height: 1.6; }
 .taskDot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--tl-quiet); transform: translateY(-2px); }
 .foldTask[data-status='completed'] .taskDot { background: var(--tl-green); }

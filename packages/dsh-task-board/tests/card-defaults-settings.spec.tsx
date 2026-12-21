@@ -369,3 +369,63 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     expect(ops).toEqual([{ op: 'set', path: ['cardDefaultModel'], value: 'alpha/smart' }])
   })
 })
+
+describe('task-board settings: parent-card dispatch preset', () => {
+  const PRESET_FIELD = 'settings-task-board-parent-dispatch-preset'
+
+  function openBoardTopic(container: HTMLElement): void {
+    act(() => { header(container, t('settings.title')).click() })
+    act(() => { header(container, t('settings.enabledTopic')).click() })
+  }
+
+  function presetInput(container: HTMLElement): HTMLInputElement {
+    const input = container.querySelector<HTMLInputElement>(`input#${PRESET_FIELD}`)
+    if (input === null) throw new Error('no parent dispatch preset field')
+    return input
+  }
+
+  it('operator opening the board topic sees the dispatcher preset default to liangshen', async () => {
+    // Given an unconfigured board whose settings card is open
+    const { container } = await renderCard({ stored: { enabled: true } })
+
+    // When the operator expands the board topic
+    openBoardTopic(container)
+
+    // Then the field shows the effective default and explains when it applies
+    expect(presetInput(container).value).toBe('liangshen')
+    expect(container.querySelector(`label[for="${PRESET_FIELD}"]`)?.textContent).toBe(t('settings.parentDispatchPreset'))
+    expect(container.textContent).toContain(t('settings.parentDispatchPresetHintBrief'))
+    expect([...container.querySelectorAll('p[title]')].map(node => node.getAttribute('title'))).toContain(t('settings.parentDispatchPresetHint'))
+  })
+
+  it('operator typing another dispatch preset sees it saved and shown', async () => {
+    // Given an open board topic configured with the default dispatcher
+    const { container, ops, user, controller } = await renderCard({ stored: { enabled: true } })
+    openBoardTopic(container)
+
+    // When the operator enters a trimmed custom preset and saves
+    act(() => { controller.inject().edit('parentDispatchPreset', ' standard ') })
+    await save(controller)
+
+    // Then the board stores the trimmed preset and the field reflects it
+    expect(ops).toEqual([{ op: 'set', path: ['parentDispatchPreset'], value: 'standard' }])
+    expect(user.parentDispatchPreset).toBe('standard')
+    expect(presetInput(container).value).toBe('standard')
+  })
+
+  it('operator clearing a custom dispatch preset sees liangshen restored as the fallback', async () => {
+    // Given a board configured to dispatch with standard
+    const { container, ops, user, controller } = await renderCard({ stored: { enabled: true, parentDispatchPreset: 'standard' } })
+    openBoardTopic(container)
+    expect(presetInput(container).value).toBe('standard')
+
+    // When the operator clears the field and saves
+    act(() => { controller.inject().edit('parentDispatchPreset', '') })
+    await save(controller)
+
+    // Then the stored override is removed and the visible effective value falls back to liangshen
+    expect(ops).toEqual([{ op: 'unset', path: ['parentDispatchPreset'] }])
+    expect(user.parentDispatchPreset).toBeUndefined()
+    expect(presetInput(container).value).toBe('liangshen')
+  })
+})

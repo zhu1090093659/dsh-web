@@ -51,6 +51,7 @@ function cardState(trustForwardedProxy = ''): TaskBoardSettingsCardState {
     trustForwardedProxy: { ...field, text: trustForwardedProxy },
     maxSubtaskDepth: field,
     sessionPollSeconds: field,
+    parentDispatchPreset: field,
     runLaunchWidth: field,
     spendBudgetTokens: { ...field, text: '0' },
     cardDefaultMode: field,

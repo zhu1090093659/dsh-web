@@ -18,7 +18,7 @@ import {
   reasoningPickerEnabled,
   reconcileReasoningEffort,
 } from './board/model-options.ts'
-import { SUBTASK_DEPTH_MAX, SUBTASK_DEPTH_MIN } from '../core/subtask.ts'
+import { SUBTASK_DEPTH_MAX, SUBTASK_DEPTH_MIN, resolveParentDispatchPreset } from '../core/subtask.ts'
 import { SESSION_POLL_MAX_SECONDS, SESSION_POLL_MIN_SECONDS } from '../core/poll-cadence.ts'
 import { RUN_LAUNCH_WIDTH_MAX, RUN_LAUNCH_WIDTH_MIN } from '../core/launch-width.ts'
 import {
@@ -86,6 +86,18 @@ function runLaunchWidthField(): FieldSpec {
   }
 }
 
+function parentDispatchPresetField(): FieldSpec {
+  return {
+    field: 'parentDispatchPreset',
+    entry: 'type',
+    format: value => resolveParentDispatchPreset(typeof value === 'string' ? value : undefined),
+    parse: (text) => {
+      const trimmed = text.trim()
+      return trimmed === '' ? { kind: 'clear' } : { kind: 'set', value: trimmed }
+    },
+  }
+}
+
 function spendBudgetField(): FieldSpec {
   return {
     field: 'spendBudgetTokens',
@@ -120,6 +132,7 @@ export interface TaskBoardSettings {
   trustForwardedProxy?: boolean
   maxSubtaskDepth?: number
   sessionPollSeconds?: number
+  parentDispatchPreset?: string
   runLaunchWidth?: number
   spendBudgetTokens?: number
   cardDefaultMode?: string
@@ -135,6 +148,7 @@ export interface TaskBoardSettingsCardState extends CardShell {
   trustForwardedProxy: CardFieldState
   maxSubtaskDepth: CardFieldState
   sessionPollSeconds: CardFieldState
+  parentDispatchPreset: CardFieldState
   runLaunchWidth: CardFieldState
   spendBudgetTokens: CardFieldState
   cardDefaultMode: CardFieldState
@@ -164,6 +178,7 @@ export class TaskBoardSettingsCardController {
       booleanField('trustForwardedProxy'),
       subtaskDepthField(),
       sessionPollField(),
+      parentDispatchPresetField(),
       runLaunchWidthField(),
       spendBudgetField(),
       textField('cardDefaultMode', 'pick'),
@@ -183,6 +198,7 @@ export class TaskBoardSettingsCardController {
       trustForwardedProxy: this.form.field('trustForwardedProxy'),
       maxSubtaskDepth: this.form.field('maxSubtaskDepth'),
       sessionPollSeconds: this.form.field('sessionPollSeconds'),
+      parentDispatchPreset: this.form.field('parentDispatchPreset'),
       runLaunchWidth: this.form.field('runLaunchWidth'),
       spendBudgetTokens: this.form.field('spendBudgetTokens'),
       cardDefaultMode: this.form.field('cardDefaultMode'),
@@ -380,6 +396,16 @@ export function TaskBoardSettingsCard(props: TaskBoardSettingsCardProps) {
             {...state.maxSubtaskDepth}
             onEdit={(text) => { props.edit('maxSubtaskDepth', text) }}
             onReset={() => { props.resetField('maxSubtaskDepth') }}
+          />
+          <ValueField
+            id="settings-task-board-parent-dispatch-preset"
+            label={t('settings.parentDispatchPreset')}
+            hint={t('settings.parentDispatchPresetHintBrief')}
+            hintTitle={t('settings.parentDispatchPresetHint')}
+            {...fieldProps}
+            {...state.parentDispatchPreset}
+            onEdit={(text) => { props.edit('parentDispatchPreset', text) }}
+            onReset={() => { props.resetField('parentDispatchPreset') }}
           />
           <ValueField
             id="settings-task-board-run-launch-width"

@@ -82,14 +82,15 @@ function timerProbe() {
 
 
 describe('single-session runs', () => {
-  function launchGateway(options: { presets?: readonly string[] } = {}) {
+  function launchGateway(options: { presets?: readonly string[]; brokenPresets?: readonly string[] } = {}) {
     const presets = options.presets ?? ['liangshen']
+    const brokenPresets = options.brokenPresets ?? []
     const prompts: Array<{ sessionId: string; text: string }> = []
     const creates: Array<{ workspaceId?: string; agentPreset?: string }> = []
     let created = 0
     const { gateway } = makeGateway(request => {
       if (request.namespace === 'agentPresets' && request.method === 'list') {
-        return { presets: presets.map(id => ({ id })) }
+        return { presets: presets.map(id => ({ id, ...(brokenPresets.includes(id) ? { broken: 'provider unavailable' } : {}) })) }
       }
       if (request.namespace === 'models' && request.method === 'catalog') return {}
       if (request.namespace !== 'session') throw new Error('unexpected namespace: ' + request.namespace)
@@ -112,7 +113,7 @@ describe('single-session runs', () => {
   function serviceFor(
     ledger: HostTaskLedger,
     gateway: ReturnType<typeof launchGateway>['gateway'],
-    extra: { legacyAgentTeams?: () => boolean } = {},
+    extra: { legacyAgentTeams?: () => boolean; parentDispatchPreset?: () => string } = {},
   ): TaskBoardHostService {
     return new TaskBoardHostService(gateway, {
       ledger,
@@ -195,6 +196,84 @@ describe('single-session runs', () => {
     // Then the execution session is composed from liangshen while the card's
     expect(creates[0].agentPreset).toBe('liangshen')
     expect(ledger.state().tasks.find(task => task.id === 'root')?.mode).toBe('other')
+    service.dispose()
+  })
+
+  it('operator configuring another dispatch preset sees the parent run under it without rewriting the card', async () => {
+    // Given a root pinned to another preset and a board configured to dispatch parents with standard
+    const ledger = new HostTaskLedger(root(), () => NOW)
+    seedTree(ledger, 'other')
+    const { gateway, creates } = launchGateway({ presets: ['other', 'liangshen', 'standard'] })
+    const service = serviceFor(ledger, gateway, { parentDispatchPreset: () => 'standard' })
+
+    // When the user runs the parent
+    service.apply('run-1', { kind: 'run', taskId: 'root' })
+    await flushLaunchChain()
+
+    // Then the fresh session uses the configured dispatcher while the card keeps its own pin
+    expect(creates).toHaveLength(1)
+    expect(creates[0].agentPreset).toBe('standard')
+    expect(ledger.state().tasks.find(task => task.id === 'root')?.mode).toBe('other')
+    service.dispose()
+  })
+
+  it('user configuring a missing dispatch preset sees the card fail closed with the configured id', async () => {
+    // Given a board configured with a dispatch preset the deployment does not serve
+    const ledger = new HostTaskLedger(root(), () => NOW)
+    seedTree(ledger)
+    const { gateway, prompts, creates } = launchGateway({ presets: ['liangshen'] })
+    const service = serviceFor(ledger, gateway, { parentDispatchPreset: () => 'custom-dispatch' })
+
+    // When the user runs the parent
+    service.apply('run-1', { kind: 'run', taskId: 'root' })
+    await flushLaunchChain()
+
+    // Then no session exists and the card names the configured preset as the reason
+    expect(creates).toHaveLength(0)
+    expect(prompts).toHaveLength(0)
+    const rootCard = ledger.state().tasks.find(task => task.id === 'root')
+    expect(rootCard?.status).toBe('failed')
+    expect(rootCard?.executions.at(-1)?.error).toContain('custom-dispatch')
+    expect(rootCard?.executions.at(-1)?.error).toContain('unfinished subtasks')
+    service.dispose()
+  })
+
+  it('user configuring an unavailable dispatch preset sees the card fail closed with its id and reason', async () => {
+    // Given a configured dispatcher preset that the deployment lists as broken
+    const ledger = new HostTaskLedger(root(), () => NOW)
+    seedTree(ledger)
+    const { gateway, prompts, creates } = launchGateway({ presets: ['standard'], brokenPresets: ['standard'] })
+    const service = serviceFor(ledger, gateway, { parentDispatchPreset: () => 'standard' })
+
+    // When the user runs the parent
+    service.apply('run-1', { kind: 'run', taskId: 'root' })
+    await flushLaunchChain()
+
+    // Then the run stops before a session exists and records both the preset and failure detail
+    expect(creates).toHaveLength(0)
+    expect(prompts).toHaveLength(0)
+    const rootCard = ledger.state().tasks.find(task => task.id === 'root')
+    expect(rootCard?.status).toBe('failed')
+    expect(rootCard?.executions.at(-1)?.error).toContain('standard')
+    expect(rootCard?.executions.at(-1)?.error).toContain('provider unavailable')
+    service.dispose()
+  })
+
+  it('operator choosing a non-liangshen dispatch preset on legacy Agent Teams sees the parent run start', async () => {
+    // Given a legacy Agent Teams deployment and a non-liangshen configured dispatcher
+    const ledger = new HostTaskLedger(root(), () => NOW)
+    seedTree(ledger)
+    const { gateway, creates } = launchGateway({ presets: ['liangshen', 'standard'] })
+    const service = serviceFor(ledger, gateway, { legacyAgentTeams: () => true, parentDispatchPreset: () => 'standard' })
+
+    // When the user runs the parent
+    service.apply('run-1', { kind: 'run', taskId: 'root' })
+    await flushLaunchChain()
+
+    // Then the liangshen-only legacy refusal does not block the selected preset
+    expect(creates).toHaveLength(1)
+    expect(creates[0].agentPreset).toBe('standard')
+    expect(ledger.state().tasks.find(task => task.id === 'root')?.status).toBe('running')
     service.dispose()
   })
 

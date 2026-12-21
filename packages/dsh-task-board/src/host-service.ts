@@ -7,7 +7,7 @@ import { newestSettledSessionId, reusableSessionId } from './core/session-reuse.
 import { LaunchAdmissionQueue, type QueuedLaunch } from './host/launch-admission.ts'
 import { HostTaskLedger, type OpenedRun, type OpenExecutionReference } from './host-ledger.ts'
 import { HostExecutionRunner, SessionLaunchError, type GatewayPeer, type SessionCommandDispatcher, type SessionSummary, type TaskBoardWorkspaceRegistry } from './host-runner.ts'
-import { LIANGSHEN_PRESET_ID } from './core/subtask.ts'
+import { DEFAULT_PARENT_DISPATCH_PRESET, resolveParentDispatchPreset } from './core/subtask.ts'
 import { workspaceOwningSession } from './core/workspace-target.ts'
 import { PowerInhibitor } from './power-inhibitor.ts'
 import { TASK_BOARD_SCHEMA_VERSION, type TaskBoardAction, type TaskBoardEventPayload, type TaskBoardSnapshot } from './protocol.ts'
@@ -137,6 +137,7 @@ export class TaskBoardHostService {
   private readonly modelCatalog: () => Promise<ModelCatalogView | undefined>
   private readonly timers: HostTimerFace
   private readonly cardDefaults: () => CardDefaults
+  private readonly parentDispatchPreset: () => string
   private readonly runLaunchWidth: () => number
   private readonly spendBudgetTokens: () => number
   private readonly spendUsedToday: (now: number) => number | undefined
@@ -155,6 +156,7 @@ export class TaskBoardHostService {
     sessionDefaultPermission?: TaskPermission | (() => TaskPermission)
     maxSubtaskDepth?: number
     cardDefaults?: () => CardDefaults
+    parentDispatchPreset?: () => string
     timers?: HostTimerFace
     /** Absent catalog means no capability evidence, so pinned effort is not sent. */
     modelCatalog?: () => Promise<ModelCatalogView | undefined>
@@ -163,7 +165,7 @@ export class TaskBoardHostService {
     spendUsedToday?: (now: number) => number | undefined
     attachments?: () => TaskBoardAttachmentStore | undefined
     modelInfo?: () => ModelInfoResolver | undefined
-    /** Only a positive legacy fingerprint refuses forced dispatcher runs. */
+    /** Only a positive legacy fingerprint refuses forced liangshen dispatcher runs. */
     legacyAgentTeams?: () => boolean
     extensionLogger?: TaskBoardExtensionLogger
   } = {}) {
@@ -185,6 +187,7 @@ export class TaskBoardHostService {
     this.power = options.power ?? new PowerInhibitor()
     this.now = options.now ?? Date.now
     this.cardDefaults = options.cardDefaults ?? (() => ({}))
+    this.parentDispatchPreset = options.parentDispatchPreset ?? (() => DEFAULT_PARENT_DISPATCH_PRESET)
     this.runLaunchWidth = options.runLaunchWidth ?? (() => DEFAULT_RUN_LAUNCH_WIDTH)
     this.spendBudgetTokens = options.spendBudgetTokens ?? (() => DEFAULT_SPEND_BUDGET_TOKENS)
     this.spendUsedToday = options.spendUsedToday ?? (now => usedTokensToday(now))
@@ -513,7 +516,7 @@ export class TaskBoardHostService {
       // forced under the dispatcher preset and told which cards to pick up. The
       // force is applied here, per execution; the card's stored `mode` is
       // never rewritten by it.
-      const forcedPreset = this.ledger.hasOutstandingDescendants(opened.task.id) ? LIANGSHEN_PRESET_ID : undefined
+      const forcedPreset = this.ledger.hasOutstandingDescendants(opened.task.id) ? resolveParentDispatchPreset(this.parentDispatchPreset()) : undefined
       const descendants = forcedPreset === undefined ? [] : this.ledger.outstandingDescendants(opened.task.id)
       const rework = opened.execution.rework
       // A forced preset is not the card's own composition, so continuing a

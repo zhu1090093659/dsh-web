@@ -232,7 +232,7 @@ function invokeWireArgs(namespace: string, method: string, request: Record<strin
 export interface TaskBoardRuntimeFaces {
   attachments?: () => TaskBoardAttachmentStore | undefined
   llm?: () => ModelInfoResolver | undefined
-  /** Only a positive legacy fingerprint refuses forced dispatcher runs. */
+  /** Only a positive legacy fingerprint refuses forced liangshen dispatcher runs. */
   legacyAgentTeams?: () => boolean
 }
 
@@ -293,12 +293,15 @@ export class HostExecutionRunner {
       const presets = await this.invoke('agentPresets', 'list', {}) as { presets?: readonly { id: string; broken?: string }[] }
       const preset = presets.presets?.find(item => item.id === mode)
       if (preset === undefined && options.agentPreset !== undefined) {
-        throw new Error('agent preset not found: ' + mode + ' (a card with unfinished subtasks runs under the '
-          + LIANGSHEN_PRESET_ID + ' preset, which this deployment does not serve)')
+        throw new Error('agent preset not found: ' + mode + ' (a card with unfinished subtasks runs under its configured dispatcher preset, which this deployment does not serve)')
       }
       if (preset === undefined) throw new Error('agent preset not found: ' + mode)
-      if (preset.broken !== undefined) throw new Error('agent preset is unavailable: ' + preset.broken)
-      if (options.agentPreset !== undefined && this.faces.legacyAgentTeams?.() === true) {
+      if (preset.broken !== undefined) {
+        throw new Error(options.agentPreset === undefined
+          ? 'agent preset is unavailable: ' + preset.broken
+          : 'dispatcher preset is unavailable: ' + mode + ' (' + preset.broken + ')')
+      }
+      if (options.agentPreset === LIANGSHEN_PRESET_ID && this.faces.legacyAgentTeams?.() === true) {
         throw new Error(LEGACY_AGENT_TEAMS_REASON)
       }
     }

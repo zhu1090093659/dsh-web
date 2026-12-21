@@ -57,6 +57,7 @@ export function cardState(runLaunchWidth = ''): TaskBoardSettingsCardState {
     trustForwardedProxy: field,
     maxSubtaskDepth: field,
     sessionPollSeconds: field,
+    parentDispatchPreset: { ...field, text: 'liangshen' },
     runLaunchWidth: { ...field, text: runLaunchWidth },
     spendBudgetTokens: { ...field, text: '0' },
     cardDefaultMode: field,

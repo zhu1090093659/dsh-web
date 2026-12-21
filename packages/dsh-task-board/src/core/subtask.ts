@@ -160,6 +160,13 @@ export function hasOutstandingDescendants(
 
 export const LIANGSHEN_PRESET_ID = 'liangshen'
 
+export const DEFAULT_PARENT_DISPATCH_PRESET = LIANGSHEN_PRESET_ID
+
+export function resolveParentDispatchPreset(preset: string | undefined): string {
+  const trimmed = preset?.trim() ?? ''
+  return trimmed === '' ? DEFAULT_PARENT_DISPATCH_PRESET : trimmed
+}
+
 export const LEGACY_AGENT_TEAMS_TOOL = 'spawn_teammate'
 
 export const LEGACY_AGENT_TEAMS_REASON = 'this deployment runs the legacy Agent Teams runtime, which cannot dispatch a card that has unfinished subtasks under the ' + LIANGSHEN_PRESET_ID + ' preset; disable that runtime and restart the Host, or finish the subtasks before running'

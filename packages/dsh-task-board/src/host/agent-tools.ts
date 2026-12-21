@@ -344,7 +344,7 @@ function buildRunTool(host: TaskBoardToolHost): ToolDefinition {
     host: 'independent',
     description: [
       'Run a task on the board now, or re-run a settled one.',
-      'Running a card opens ONE session for that card: no session is opened for its subtasks, and the card agent dispatches them itself with subagent. A card whose subtasks are still unfinished runs under the liangshen agent preset and is told which cards to pick up.',
+      'Running a card opens ONE session for that card: no session is opened for its subtasks, and the card agent dispatches them itself with subagent. A card whose subtasks are still unfinished runs under the configured parent-card dispatcher preset (default liangshen) and is told which cards to pick up.',
       'Clicking a subtask runs that subtask as its own root, again without opening anything for its descendants.',
       'A card whose effective permission is above the deployment session default is refused with confirmation-required until a HUMAN confirms the binding in the board UI; this tool cannot confirm it.',
       'A card whose run a provider takes over (for example a card pinned to a remote host) answers with that run handle at the top level - executionId, runId, logPath, target, estimatedDurationMs - and a note naming the call that blocks until it settles; a second run request against a card that already has a run in flight is refused with a stable code instead of overwriting it.',

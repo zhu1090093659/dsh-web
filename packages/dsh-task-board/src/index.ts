@@ -14,7 +14,7 @@ import { TaskBoardHostService, type HostTimerFace } from './host-service.ts'
 import { createOwnerPeer } from './host-runner.ts'
 import { parseTaskDraft, TaskParseError } from './host-ai.ts'
 import { TASK_PERMISSIONS, isTaskPermission, type TaskPermission } from './core/tasks.ts'
-import { LEGACY_AGENT_TEAMS_TOOL, DEFAULT_SUBTASK_DEPTH, SUBTASK_DEPTH_MAX, SUBTASK_DEPTH_MIN } from './core/subtask.ts'
+import { LEGACY_AGENT_TEAMS_TOOL, DEFAULT_PARENT_DISPATCH_PRESET, DEFAULT_SUBTASK_DEPTH, SUBTASK_DEPTH_MAX, SUBTASK_DEPTH_MIN, resolveParentDispatchPreset } from './core/subtask.ts'
 import { DEFAULT_SESSION_POLL_SECONDS, SESSION_POLL_MAX_SECONDS, SESSION_POLL_MIN_SECONDS } from './core/poll-cadence.ts'
 import { DEFAULT_RUN_LAUNCH_WIDTH, RUN_LAUNCH_WIDTH_MAX, RUN_LAUNCH_WIDTH_MIN } from './core/launch-width.ts'
 import { DEFAULT_SPEND_BUDGET_TOKENS } from './core/spend-budget.ts'
@@ -50,6 +50,8 @@ export interface Config {
   maxSubtaskDepth?: Volatile<number>
   /** Cadence applies only while the board has work to reconcile; idle boards do not poll. */
   sessionPollSeconds?: Volatile<number>
+  /** Parent-card runs with unfinished descendants use this preset; blank falls back to liangshen. */
+  parentDispatchPreset?: Volatile<string>
   /** Launch width queues bursts instead of dropping runs and applies to the next admission. */
   runLaunchWidth?: Volatile<number>
   /** Token cap is read per gate; zero disables it and skipped schedules keep their budget. */
@@ -71,6 +73,7 @@ export interface ConfigInput {
   sessionDefaultPermission?: TaskPermission
   maxSubtaskDepth?: number
   sessionPollSeconds?: number
+  parentDispatchPreset?: string
   runLaunchWidth?: number
   spendBudgetTokens?: number
   cardDefaultMode?: string
@@ -89,6 +92,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   sessionDefaultPermission: z.union(TASK_PERMISSIONS),
   maxSubtaskDepth: z.number().min(SUBTASK_DEPTH_MIN).max(SUBTASK_DEPTH_MAX).default(DEFAULT_SUBTASK_DEPTH).volatile(),
   sessionPollSeconds: z.number().min(SESSION_POLL_MIN_SECONDS).max(SESSION_POLL_MAX_SECONDS).default(DEFAULT_SESSION_POLL_SECONDS).volatile(),
+  parentDispatchPreset: z.string().default(DEFAULT_PARENT_DISPATCH_PRESET).volatile(),
   runLaunchWidth: z.number().min(RUN_LAUNCH_WIDTH_MIN).max(RUN_LAUNCH_WIDTH_MAX).default(DEFAULT_RUN_LAUNCH_WIDTH).volatile(),
   spendBudgetTokens: z.number().min(DEFAULT_SPEND_BUDGET_TOKENS).default(DEFAULT_SPEND_BUDGET_TOKENS).volatile(),
   cardDefaultMode: z.string().default('').volatile(),
@@ -269,6 +273,7 @@ function applyImpl(ctx: Context, config?: Config): void {
   const preventIdleSleep = (): boolean => readConfigField(config?.preventIdleSleep, false)
   const maxSubtaskDepth = (): number => readConfigField(config?.maxSubtaskDepth, DEFAULT_SUBTASK_DEPTH)
   const sessionPollSeconds = (): number => readConfigField(config?.sessionPollSeconds, DEFAULT_SESSION_POLL_SECONDS)
+  const parentDispatchPreset = (): string => resolveParentDispatchPreset(readConfigField(config?.parentDispatchPreset, DEFAULT_PARENT_DISPATCH_PRESET))
   const runLaunchWidth = (): number => readConfigField(config?.runLaunchWidth, DEFAULT_RUN_LAUNCH_WIDTH)
   const spendBudgetTokens = (): number => readConfigField(config?.spendBudgetTokens, DEFAULT_SPEND_BUDGET_TOKENS)
   const sessionDefaultPermission = (): TaskPermission =>
@@ -313,6 +318,7 @@ function applyImpl(ctx: Context, config?: Config): void {
     ownerPeer,
     sessionDefaultPermission,
     maxSubtaskDepth: maxSubtaskDepth(),
+    parentDispatchPreset,
     runLaunchWidth,
     spendBudgetTokens,
     cardDefaults,

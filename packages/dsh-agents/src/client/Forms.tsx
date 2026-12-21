@@ -12,6 +12,7 @@ import type { AgentsModelOption, AgentsWorkspaceOption, HarnessOptionSet, Harnes
 import type { AgentsTransport } from './host-api.ts'
 import { harnessDraftFromProfile } from '../core/harness-presets.ts'
 import { HarnessModelPickers } from './HarnessOptionControls.tsx'
+import { PetPortrait, usePetCatalog } from './pet-portraits.tsx'
 import css from './agents.module.css'
 
 export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string | undefined; leadHarness?: string | undefined }): TeamDraft {
@@ -24,6 +25,7 @@ export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: str
     ...(team.workspaceId === undefined ? {} : { workspaceId: team.workspaceId }),
     ...(leadPreset === undefined ? {} : { leadPreset }),
     ...(leadHarness === undefined ? {} : { leadHarness }),
+    ...(team.leadPetId === undefined ? {} : { leadPetId: team.leadPetId }),
     ...(team.order === undefined ? {} : { order: team.order }),
   }
 }
@@ -44,6 +46,26 @@ export interface TeamFormProps {
   onCancel: () => void
 }
 
+function PetSelect({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }): ReactNode {
+  const catalog = usePetCatalog()
+  const selected = catalog.pets.find(pet => pet.id === value)
+  const unlisted = value !== '' && catalog.status === 'ready' && selected === undefined
+  return (
+    <label className={css.field} data-dsh-part="pet-picker">
+      <span className={css.fieldLabel}>{label}</span>
+      <span className={css.petPickerRow}>
+        {selected?.image === undefined ? null : <span className={css.petPickerPreview}><PetPortrait pet={selected} /></span>}
+        <select className={css.input} aria-label={label} value={value} onChange={(event) => { onChange(event.target.value) }}>
+          <option value="">{t('form.petAuto')}</option>
+          {catalog.pets.filter(pet => pet.image !== undefined).map(pet => <option key={pet.id} value={pet.id}>{pet.name}</option>)}
+          {unlisted ? <option value={value}>{value + t('form.petUnlisted')}</option> : null}
+        </select>
+      </span>
+      <span className={css.fieldHint}>{catalog.status === 'unavailable' ? t('form.petUnavailable') : t('form.petHint')}</span>
+    </label>
+  )
+}
+
 export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescribe, onSubmit, onCancel }: TeamFormProps): ReactNode {
   const [name, setName] = useState(team?.name ?? '')
   const [description, setDescription] = useState(team?.description ?? '')
@@ -51,6 +73,7 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
   const [leadRuntime, setLeadRuntime] = useState<'dsh' | 'harness'>(team?.leadHarness !== undefined ? 'harness' : 'dsh')
   const [leadPreset, setLeadPreset] = useState(team?.leadPreset ?? '')
   const [leadHarness, setLeadHarness] = useState(team?.leadHarness ?? '')
+  const [leadPetId, setLeadPetId] = useState(team?.leadPetId ?? '')
   const [nameTouched, setNameTouched] = useState(false)
   const [error, setError] = useState('')
   const [generating, setGenerating] = useState(false)
@@ -111,6 +134,7 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
       // Send both keys even when cleared so a full replacement removes the other runtime pin.
       leadPreset: leadRuntime === 'dsh' && pinnedLead !== '' ? pinnedLead : undefined,
       leadHarness: leadRuntime === 'harness' && leadHarness !== '' ? leadHarness : undefined,
+      leadPetId: leadPetId === '' ? undefined : leadPetId,
     })
   }
   return (
@@ -226,6 +250,7 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                 <span className={css.fieldHint}>{t('form.leadHarnessHint')}</span>
               </div>
             )}
+            <PetSelect label={t('form.leadPet')} value={leadPetId} onChange={setLeadPetId} />
           </fieldset>
         </div>
         <aside className={css.formPreview} data-dsh-part="team-form-preview" aria-label={t('form.preview')}>
@@ -270,6 +295,7 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, t
   const [model, setModel] = useState(member?.model ?? '')
   const [reasoningEffort, setReasoningEffort] = useState(member?.reasoningEffort ?? '')
   const [brief, setBrief] = useState(member?.brief ?? '')
+  const [petId, setPetId] = useState(member?.petId ?? '')
   const [error, setError] = useState('')
   const levels = effortLevels(models, efforts, model)
   const profileList = harnesses ?? []
@@ -310,6 +336,7 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, t
       ...(member === undefined ? {} : { id: member.id }),
       name: name.trim(),
       brief,
+      ...(petId === '' ? {} : { petId }),
     }
     if (harness !== '') {
       onSubmit(teamId, {
@@ -400,6 +427,7 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, t
           )}
         </>
       ) : null}
+      <PetSelect label={t('form.pet')} value={petId} onChange={setPetId} />
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('form.brief')}</span>
         <textarea className={css.textarea} value={brief} placeholder={t('form.briefPlaceholder')} onChange={(event) => { setBrief(event.target.value) }} />

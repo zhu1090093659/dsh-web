@@ -197,6 +197,18 @@ describe('a refused draft names the field that failed', () => {
     })
     expect(gateTeamRequestBody({ team: { name: 'A' } })).toEqual({ value: { team: { name: 'A' } } })
   })
+
+  it('operator binds optional pet portraits by catalog id and clearing one omits the field', () => {
+    // Given a member and a Lead referencing installed pet ids, When gated, Then the references survive normalization.
+    expect(gateMemberDraft({ name: 'Reviewer', petId: 'starry-doll' })).toEqual({ value: { name: 'Reviewer', petId: 'starry-doll' } })
+    expect(gateTeamDraft({ name: 'Squad', leadPetId: 'whale-refined' })).toEqual({ value: { name: 'Squad', leadPetId: 'whale-refined' } })
+    // And clearing through a blank value removes the optional reference.
+    expect(gateMemberDraft({ name: 'Reviewer', petId: '   ' })).toEqual({ value: { name: 'Reviewer' } })
+    expect(gateTeamDraft({ name: 'Squad', leadPetId: '' })).toEqual({ value: { name: 'Squad' } })
+    // But a value that could never be a catalog id is refused before it reaches the ledger.
+    expect(gateMemberDraft({ name: 'Reviewer', petId: 'Bad Pet' })).toEqual({ reason: 'the pet id must be a lowercase catalog id' })
+    expect(gateTeamDraft({ name: 'Squad', leadPetId: '../whale' })).toEqual({ reason: 'the lead pet id must be a lowercase catalog id' })
+  })
 })
 
 describe('delete and run bodies', () => {

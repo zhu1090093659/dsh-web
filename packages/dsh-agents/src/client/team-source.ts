@@ -105,14 +105,28 @@ function catalogValue(list: SessionListFace, sessionId: string): unknown {
 }
 
 function snapshotOf(list: SessionListFace, sessionId: string, value: unknown): SquadTeamSnapshot {
+  const leadRunning = summaryOf(list, sessionId)
+  const lead = leadRunning === undefined ? {} : { leadRunning }
   // An empty catalog means the Lead has not spawned yet, not that the squad has no members.
-  if (value === undefined) return { state: 'pending' }
+  if (value === undefined) return { state: 'pending', ...lead }
   const rows = readCatalogValue(value)
   // An unreadable catalog is a capability mismatch, not an empty roster.
   if (rows === undefined) return { state: 'unavailable' }
-  const leadRunning = summaryOf(list, sessionId)
-  if (rows.length === 0) return { state: 'pending', ...(leadRunning === undefined ? {} : { leadRunning }) }
-  return { state: 'ready', leadSessionId: sessionId, rows: withActivity(list, rows), ...(leadRunning === undefined ? {} : { leadRunning }) }
+  if (rows.length === 0) return { state: 'pending', ...lead }
+  return { state: 'ready', leadSessionId: sessionId, rows: withActivity(list, rows), ...lead }
+}
+
+function sameSnapshot(left: SquadTeamSnapshot, right: SquadTeamSnapshot): boolean {
+  if (left.state !== right.state) return false
+  if (left.state === 'unavailable' || right.state === 'unavailable') return true
+  if (left.leadRunning !== right.leadRunning) return false
+  if (left.state === 'pending' || right.state === 'pending') return true
+  if (left.leadSessionId !== right.leadSessionId || left.rows.length !== right.rows.length) return false
+  return left.rows.every((row, index) => {
+    const other = right.rows[index]
+    return other !== undefined && row.id === other.id && row.label === other.label && row.name === other.name
+      && row.mode === other.mode && row.createdAt === other.createdAt && row.running === other.running
+  })
 }
 
 export function unavailableTeamSource(): SquadTeamSource {
@@ -141,13 +155,16 @@ export function catalogTeamSource(list: SessionListFace): SquadTeamSource {
         onChange({ state: 'unavailable' })
         return () => {}
       }
-      let raw: unknown = initial.value
-      onChange(snapshotOf(list, sessionId, raw))
+      let current = snapshotOf(list, sessionId, initial.value)
+      onChange(current)
       function publish(): void {
         const next = read()
-        if (!next.readable || next.value === raw) return
-        raw = next.value
-        onChange(snapshotOf(list, sessionId, raw))
+        if (!next.readable) return
+        const following = snapshotOf(list, sessionId, next.value)
+        // A session can start, finish or report child activity without changing the catalog value.
+        if (sameSnapshot(current, following)) return
+        current = following
+        onChange(current)
       }
       let stop: () => void
       try {

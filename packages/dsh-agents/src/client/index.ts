@@ -10,6 +10,7 @@ import { createAgentsTransport } from './host-api.ts'
 import { AGENTS_LOCALE_NAMESPACE, registerAgentLocales } from './locales.ts'
 import type { AgentsKey, LocaleRegistrar } from './locales.ts'
 import { registerAgentsPanel } from './panel.tsx'
+import { registerTeamLive } from './team-live.tsx'
 import { createSquadRunMirror, observeAgentsTransport, registerAgentsSessionActivity } from './session-activity.tsx'
 import { createHarnessStateMirror, createHarnessToolViewRegistry } from './harness-tool-views.ts'
 import { installPluginCard } from './plugin-card-seat.ts'
@@ -83,6 +84,9 @@ export function apply(ctx: ClientContext): void {
   const faces = createSessionFaces()
   bridgeSessionFaces(ctx, faces)
   ctx.effect(() => registerAgentsPanel(ctx, transport, faces), 'dsh-agents: sidebar row and page')
+  ctx.inject(['sidebarRightTabs'], (inner) => {
+    inner.effect(() => registerTeamLive(inner, transport, faces), 'dsh-agents: live squad right sidebar')
+  })
   try {
     const disposeMention = bridgeAgentMention(ctx, transport, faces, mentionCache, mirrorBridge)
     ctx.effect(() => disposeMention, 'dsh-agents: @ agent mention')

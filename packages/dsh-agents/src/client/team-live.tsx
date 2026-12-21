@@ -1,0 +1,568 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
+import type { AgentsTransport } from './host-api.ts'
+import { failureOf } from './host-api.ts'
+import type { AgentsStateView } from '../protocol.ts'
+import { t } from './locales.ts'
+import type { SessionFacesStore } from './session-faces.ts'
+import type { SquadTeamSnapshot } from './team-source.ts'
+import { useHarnessLive } from './harness-live.ts'
+import type { HarnessLiveActions } from './harness-live.ts'
+import { harnessPermissionOptionLabel } from './HarnessLiveTranscript.tsx'
+import { PetPortrait, assignPetPortraits, usePetCatalog } from './pet-portraits.tsx'
+import type { PetPortraitDefinition } from './pet-portraits.tsx'
+import { buildTeamLiveModel, dshMemberHistory, harnessTranscriptOf, memberStatusLabel, newestSquadRunForSession } from './team-live-model.ts'
+import type { MemberHistoryEvent, TeamLiveMember, TeamLiveModel } from './team-live-model.ts'
+import css from './team-live.module.css'
+
+export const TEAM_LIVE_TAB_ID = '@linxin666/dsh-agents/team-live'
+export const TEAM_LIVE_KIND = 'agents-team-live'
+export const TEAM_LIVE_POLL_MS = 5_000
+
+interface SidebarTabsFace {
+  register(definition: Record<string, unknown>): () => void
+}
+interface SidebarRightFace {
+  openTabIn?(sessionId: string, kind: string): void
+  mounted?: { getSnapshot(): unknown }
+}
+interface SidebarSlotsFace {
+  inject(key: string, callback: () => () => void): () => void
+  register(options: Record<string, unknown>, component: unknown): () => void
+}
+
+function optionalService(ctx: ClientContext, name: string): unknown {
+  try {
+    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+    return get === undefined ? undefined : get.call(ctx, name)
+  } catch {
+    return undefined
+  }
+}
+
+export function TeamLiveIcon({ size = 16, className }: { size?: number; className?: string }): ReactNode {
+  return (
+    <svg width={size} height={size} className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  )
+}
+
+/** Open the live-squad page after navigation adopts the freshly launched Lead session. */
+export function openTeamLive(ctx: ClientContext, sessionId: string): boolean {
+  const face = optionalService(ctx, 'sidebarRight') as SidebarRightFace | undefined
+  if (face === undefined || typeof face.openTabIn !== 'function') return false
+  const open = face.openTabIn.bind(face)
+  if (face.mounted === undefined) {
+    open(sessionId, TEAM_LIVE_KIND)
+    return true
+  }
+  let attempts = 0
+  const tryOpen = (): void => {
+    let mounted: unknown
+    try { mounted = face.mounted?.getSnapshot() } catch { mounted = sessionId }
+    if (mounted === sessionId) {
+      try { open(sessionId, TEAM_LIVE_KIND) } catch { /* the session may still be adopting */ }
+      return
+    }
+    attempts += 1
+    if (attempts < 30) globalThis.setTimeout(tryOpen, 100)
+  }
+  globalThis.setTimeout(tryOpen, 0)
+  return true
+}
+
+/** Contribute one right-sidebar page type; a host without it keeps the Agents page unchanged. */
+export function registerTeamLive(ctx: ClientContext, transport: AgentsTransport, faces: SessionFacesStore): () => void {
+  const tabs = optionalService(ctx, 'sidebarRightTabs') as SidebarTabsFace | undefined
+  if (tabs === undefined || typeof tabs.register !== 'function') return () => {}
+  const disposeType = tabs.register({
+    id: TEAM_LIVE_TAB_ID,
+    kind: TEAM_LIVE_KIND,
+    priority: 'extension',
+    title: () => t('teamLive.title'),
+    guide: [{
+      id: 'team-live',
+      order: 45,
+      title: () => t('teamLive.title'),
+      description: () => t('teamLive.guide'),
+      icon: TeamLiveIcon,
+    }],
+  })
+  const slots = ctx.slots as unknown as SidebarSlotsFace
+  const disposeBody = slots.inject('sidebar.right.pane.tab', () => slots.register({
+    name: 'sidebar.right.pane.tab',
+    key: TEAM_LIVE_TAB_ID,
+    inject: () => ({ transport, faces }),
+  }, TeamLiveTab as never))
+  return () => {
+    disposeBody()
+    disposeType()
+  }
+}
+
+export interface TeamLiveTabProps {
+  sessionId?: string
+  transport?: AgentsTransport
+  faces?: SessionFacesStore
+  useProjection?: (key: string) => unknown
+  /** Deterministic clock for component tests; production reads Date.now(). */
+  now?: number
+  /** Catalog override for tests; undefined discovers the optional Pet plugin at runtime. */
+  petCatalog?: readonly PetPortraitDefinition[] | null
+}
+
+interface LoadReady {
+  phase: 'ready'
+  state: AgentsStateView
+  stale?: string
+}
+type Load = { phase: 'loading' } | LoadReady | { phase: 'error'; message: string }
+
+const ignoreProjection = (): unknown => undefined
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message !== '' ? error.message : String(error)
+}
+
+function formatElapsed(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000)
+  if (minutes < 1) return t('teamLive.elapsed.underMinute')
+  if (minutes < 60) return t('teamLive.elapsed.minutes', { count: String(minutes) })
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest === 0 ? t('teamLive.elapsed.hour', { hours: String(hours) }) : t('teamLive.elapsed.hours', { hours: String(hours), minutes: String(rest) })
+}
+
+function formatClock(at: number): string {
+  if (!Number.isFinite(at)) return ''
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return ''
+  try {
+    return new Intl.DateTimeFormat(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit', hour12: false }).format(date)
+  } catch {
+    return date.toISOString().slice(11, 16)
+  }
+}
+
+function initialOf(name: string): string {
+  return Array.from(name.trim())[0]?.toUpperCase() ?? '?'
+}
+
+function avatarTone(member: TeamLiveMember): string {
+  if (member.role === 'lead') return css.avatarLead
+  if (member.runtime === 'harness') return css.avatarClay
+  let hash = 0
+  for (const character of member.key) hash = (hash + (character.codePointAt(0) ?? 0)) % 3
+  return hash === 0 ? css.avatarSage : hash === 1 ? css.avatarIris : css.avatarClay
+}
+
+function MemberAvatar({ member, portrait, large = false }: { member: TeamLiveMember; portrait?: PetPortraitDefinition; large?: boolean }): ReactNode {
+  const hasPet = portrait?.image !== undefined
+  return (
+    <span className={css.avatar + ' ' + avatarTone(member) + (large ? ' ' + css.avatarLarge : '') + (hasPet ? ' ' + css.avatarPet : '')} aria-hidden="true">
+      {hasPet ? <PetPortrait pet={portrait} large={large} /> : initialOf(member.name)}
+      {member.state === 'running' ? <span className={css.workingDot} /> : null}
+    </span>
+  )
+}
+
+function FoldIcon({ kind }: { kind: 'done' | 'pending' | 'unspawned' | 'others' }): ReactNode {
+  return (
+    <span className={css.foldIcon + (kind === 'unspawned' ? ' ' + css.foldIconDotted : '')} aria-hidden="true">
+      {kind === 'done' ? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l4.5 4.5L19 7" /></svg>
+        : kind === 'unspawned' ? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 6v12M6 12h12" /></svg>
+          : <span className={css.foldGlyph}>{kind === 'pending' ? '·' : '–'}</span>}
+    </span>
+  )
+}
+
+function Chevron({ open }: { open: boolean }): ReactNode {
+  return (
+    <svg className={css.foldChevron} viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-open={open}>
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  )
+}
+
+function EmptyInner({ title, text, action }: { title: string; text: string; action?: ReactNode }): ReactNode {
+  return (
+    <div className={css.empty} role="status">
+      <span className={css.emptyGlyph}><TeamLiveIcon size={21} /></span>
+      <p className={css.emptyTitle}>{title}</p>
+      <p className={css.emptyText}>{text}</p>
+      {action}
+    </div>
+  )
+}
+
+function MemberRow({ member, portrait, now, onOpen }: { member: TeamLiveMember; portrait?: PetPortraitDefinition; now: number; onOpen: () => void }): ReactNode {
+  const since = member.runtime === 'harness' ? member.harnessSession?.activeTurn?.startedAt ?? member.createdAt : member.createdAt
+  const elapsed = member.state === 'running' ? formatElapsed(now - since) : ''
+  return (
+    <button type="button" className={css.member} onClick={onOpen} aria-label={member.name + ' · ' + member.action} data-dsh-part="team-live-member" data-state={member.state}>
+      <MemberAvatar member={member} portrait={portrait} />
+      <span className={css.memberBody}>
+        <span className={css.memberNameLine}><span className={css.memberName}>{member.name}</span>{member.role === 'lead' ? <span className={css.leadBadge}>Lead</span> : null}</span>
+        <span className={css.memberAction}>{member.action}</span>
+      </span>
+      <span className={css.memberTime}>{elapsed}</span>
+    </button>
+  )
+}
+
+interface DetailEvent extends MemberHistoryEvent {
+  time: string
+}
+
+function HarnessEvents({ member, harnessActions, pending, respond, actionError }: {
+  member: TeamLiveMember
+  harnessActions: HarnessLiveActions | undefined
+  pending: boolean
+  respond: (optionId: string) => void
+  actionError?: string
+}): ReactNode {
+  const session = member.harnessSession
+  if (session === undefined) return null
+  const entries = harnessTranscriptOf(session).slice(-8)
+  return (
+    <>
+      {member.state === 'waiting' && session.permission !== undefined ? (
+        <section className={css.permissionCard} data-dsh-part="team-live-permission" aria-label={session.permission.title}>
+          <p className={css.permissionLabel}>{t('teamLive.needTitle')}</p>
+          <h4>{session.permission.title}</h4>
+          {session.permission.summary !== undefined && session.permission.summary !== '' ? <p>{session.permission.summary}</p> : null}
+          <div className={css.permissionActions}>
+            {session.permission.options.map(option => {
+              const reject = option.kind === 'reject_once' || option.kind === 'reject_always'
+              const className = reject ? css.permissionDanger : css.permissionPrimary
+              return (
+                <button key={option.optionId} type="button" className={className} disabled={harnessActions === undefined || pending} onClick={() => { respond(option.optionId) }}>
+                  {harnessPermissionOptionLabel(option)}
+                </button>
+              )
+            })}
+          </div>
+          {actionError === undefined ? null : <p className={css.inlineError} role="alert">{actionError}</p>}
+        </section>
+      ) : null}
+      <div className={css.timeline} data-dsh-part="team-live-timeline">
+        {entries.length === 0 ? <p className={css.timelineEmpty}>{t('teamLive.history.noActivity')}</p> : entries.map((entry, index) => {
+          const tool = entry.tool
+          const title = entry.kind === 'tool' ? (tool?.title || t('teamLive.event.tool')) : entry.kind === 'assistant' ? t('teamLive.event.assistant') : entry.kind === 'user' ? t('teamLive.event.you') : entry.kind === 'error' ? t('teamLive.event.error') : t('teamLive.event.status')
+          const detail = entry.kind === 'tool'
+            ? [tool?.summary, tool?.content].filter((part): part is string => part !== undefined && part !== '').join(' · ')
+            : entry.text.replace(/\s+/gu, ' ').trim()
+          const tone = entry.kind === 'error' ? 'error' : index === entries.length - 1 && session.status === 'running' ? 'active' : entry.kind === 'tool' && tool?.status === 'completed' ? 'done' : 'neutral'
+          return (
+            <div className={css.event} data-tone={tone} key={entry.seq}>
+              <span className={css.eventTime}>{formatClock(entry.createdAt)}</span>
+              <span className={css.eventRail}><span className={css.eventDot} /></span>
+              <div className={css.eventBody}><p className={css.eventTitle}>{title}</p>{detail === '' ? null : <p className={css.eventDetail}>{detail.length > 180 ? detail.slice(0, 179) + '…' : detail}</p>}</div>
+            </div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function DshEvents({ member, model }: { member: TeamLiveMember; model: TeamLiveModel }): ReactNode {
+  const events: DetailEvent[] = dshMemberHistory(member, model.run, model.tasks)
+    .filter(event => !event.id.startsWith('task-'))
+    .map(event => ({ ...event, time: event.at === undefined ? '' : formatClock(event.at) }))
+  const owned = member.role === 'lead'
+    ? model.tasks.filter(task => task.ownerId === model.run.sessionId)
+    : member.sessionId === undefined ? [] : model.tasks.filter(task => task.ownerId === member.sessionId)
+  return (
+    <>
+      <div className={css.timeline} data-dsh-part="team-live-timeline">
+        {events.length === 0 ? <p className={css.timelineEmpty}>{t('teamLive.history.noActivity')}</p> : events.map(event => (
+          <div className={css.event} data-tone={event.tone} key={event.id}>
+            <span className={css.eventTime}>{event.time}</span>
+            <span className={css.eventRail}><span className={css.eventDot} /></span>
+            <div className={css.eventBody}><p className={css.eventTitle}>{event.title}</p>{event.detail === undefined ? null : <p className={css.eventDetail}>{event.detail}</p>}</div>
+          </div>
+        ))}
+      </div>
+      {owned.length === 0 ? null : (
+        <section className={css.workSection} aria-label={t('teamLive.detail.tasks')}>
+          <h4>{t('teamLive.detail.tasks')}</h4>
+          <div className={css.workList}>
+            {owned.map(task => (
+              <div className={css.workItem} key={task.id} data-status={task.status}>
+                <span className={css.workStatus}>{task.status === 'completed' ? t('teamLive.task.completed') : task.status === 'in_progress' ? t('teamLive.task.inProgress') : t('teamLive.task.pending')}</span>
+                <span className={css.workSubject}>{task.subject}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
+function DetailView({ member, portrait, model, now, harnessActions, harnessError, openSession, onBack }: {
+  member: TeamLiveMember
+  portrait?: PetPortraitDefinition
+  model: TeamLiveModel
+  now: number
+  harnessActions: HarnessLiveActions | undefined
+  harnessError?: string
+  openSession?: (sessionId: string) => void
+  onBack: () => void
+}): ReactNode {
+  const [pendingOption, setPendingOption] = useState<string | undefined>(undefined)
+  const [actionError, setActionError] = useState<string | undefined>(undefined)
+  useEffect(() => { setPendingOption(undefined); setActionError(undefined) }, [member.key])
+  const permission = member.harnessSession?.permission
+  const respond = (optionId: string): void => {
+    if (harnessActions === undefined || permission === undefined || member.harnessSession === undefined) return
+    setPendingOption(optionId)
+    setActionError(undefined)
+    void Promise.resolve(harnessActions.respond(member.harnessSession.id, permission.requestId, optionId)).then(ok => {
+      if (!ok) setActionError(t('teamLive.permission.failed'))
+    }).catch(error => { setActionError(errorMessage(error)) }).finally(() => { setPendingOption(undefined) })
+  }
+  const context = member.role === 'lead'
+    ? t('teamLive.context.lead')
+    : member.runtime === 'harness'
+      ? member.definition === undefined
+        ? t('teamLive.context.unmatched')
+        : t('teamLive.context.harness', { profile: member.harnessSession?.profileName ?? member.definition.name })
+      : member.definition === undefined ? t('teamLive.context.unmatched') : t('teamLive.context.member')
+  const activeSince = member.runtime === 'harness' ? member.harnessSession?.activeTurn?.startedAt ?? member.createdAt : member.createdAt
+  const runningFor = member.state === 'running' ? formatElapsed(now - activeSince) : ''
+  const canOpen = member.canOpenSession && member.sessionId !== undefined && openSession !== undefined
+  return (
+    <div className={css.detail} data-dsh-part="team-live-detail">
+      <header className={css.detailTop}>
+        <button type="button" className={css.back} onClick={onBack}>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6" /></svg>
+          {t('teamLive.detail.back')}
+        </button>
+      </header>
+      <section className={css.detailProfile}>
+        <div className={css.detailPerson}>
+          <MemberAvatar member={member} portrait={portrait} large />
+          <div className={css.detailIdentity}>
+            <div className={css.detailNameRow}><h2 className={css.detailName}>{member.name}</h2><span className={css.statusText} data-state={member.state}><span className={css.statusDot} />{memberStatusLabel(member.state)}</span></div>
+            <p className={css.detailContext}>{context}</p>
+          </div>
+        </div>
+        <h3 className={css.detailTask}>{member.action}</h3>
+        <p className={css.detailContext}>{runningFor === '' ? t('teamLive.detail.note') : t('teamLive.runningFor', { elapsed: runningFor })}</p>
+      </section>
+      <div className={css.detailDivider} />
+      <div className={css.timelineHead}><h3>{t('teamLive.detail.recent')}</h3><span>{t('teamLive.detail.only', { name: member.name })}</span></div>
+      {member.runtime === 'harness'
+        ? <HarnessEvents member={member} harnessActions={harnessActions} pending={pendingOption !== undefined} respond={respond} actionError={actionError ?? harnessError} />
+        : <DshEvents member={member} model={model} />}
+      {canOpen ? (
+        <div className={css.detailActions}>
+          <button type="button" className={css.openSession} onClick={() => { if (member.sessionId !== undefined) openSession?.(member.sessionId) }}>
+            {t('teamLive.detail.openSession')}
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9" /></svg>
+          </button>
+        </div>
+      ) : null}
+      <footer className={css.detailFoot}>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3 2" /></svg>
+        {t('teamLive.detail.note')}
+      </footer>
+    </div>
+  )
+}
+
+function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember }: {
+  model: TeamLiveModel
+  petPortraits: ReadonlyMap<string, PetPortraitDefinition>
+  now: number
+  expanded: ReadonlySet<string>
+  toggle: (key: string) => void
+  onOpenMember: (key: string) => void
+}): ReactNode {
+  const failure = model.run.failure?.trim() || model.members.find(member => member.state === 'failed')?.action || t('teamLive.unknownReason')
+  return (
+    <div className={css.overview} data-dsh-part="team-live-overview">
+      <header className={css.head}>
+        <div className={css.kicker}><span className={css.kickerIcon}><TeamLiveIcon size={14} /></span>{model.title !== undefined && model.squadName !== undefined ? model.squadName : t('teamLive.title')}</div>
+        <h2 className={css.runTitle}>{model.title ?? model.squadName ?? t('teamLive.title')}</h2>
+        <div className={css.meta}>
+          <span className={css.liveState} data-tone={model.status}><span className={css.liveDot} />{model.statusLabel}</span>
+          <span className={css.dotText}>· {formatElapsed(model.elapsedMs)}</span>
+          <span className={css.metaSummary}><span>{t('teamLive.people', { count: String(model.members.length) })}</span>{model.needs.length === 0 ? null : <><span className={css.metaSep} /><span className={css.attentionText}>{t('teamLive.attention', { count: String(model.needs.length) })}</span></>}</span>
+        </div>
+      </header>
+      {model.status === 'failed' ? <p className={css.runError} role="alert">{t('teamLive.runFailed', { reason: failure })}</p> : null}
+      {model.catalogUnavailable ? <p className={css.infoNote} role="status">{t('teamLive.catalogUnavailable')}</p> : null}
+      {model.needs.map(member => (
+        <section className={css.needs} key={member.key} data-dsh-part="team-live-need">
+          <div className={css.needsTop}>
+            <div className={css.needsLabel}><span className={css.needsMark}>!</span>{t('teamLive.needTitle')}</div>
+            <button type="button" className={css.needsButton} onClick={() => { onOpenMember(member.key) }}>{t('teamLive.viewRequest')}<Arrow /></button>
+          </div>
+          <h3 className={css.needsTitle}>{member.name} · {member.action}</h3>
+          <p className={css.needsDetail}>{member.attentionDetail ?? t('teamLive.needs.detail')}</p>
+        </section>
+      ))}
+      {model.active.length === 0 ? <p className={css.quiet}><span />{t('teamLive.noActive')}</p> : (
+        <>
+          <div className={css.sectionHead}><h3>{t('teamLive.happening')}</h3><span>{t('teamLive.peopleShort', { count: String(model.active.length) })}</span></div>
+          <div className={css.roster}>
+            {model.active.map(member => <MemberRow key={member.key} member={member} portrait={petPortraits.get(member.key)} now={now} onOpen={() => { onOpenMember(member.key) }} />)}
+          </div>
+        </>
+      )}
+      <div className={css.lower}>
+        {model.others.length > 0 ? (
+          <>
+            <button type="button" className={css.foldRow} aria-expanded={expanded.has('others')} onClick={() => { toggle('others') }}><FoldIcon kind="others" /><span className={css.foldLabel}>{t('teamLive.others', { count: String(model.others.length) })}</span><Chevron open={expanded.has('others')} /></button>
+            {expanded.has('others') ? <div className={css.foldPanel}>{model.others.map(member => <MemberRow key={member.key} member={member} portrait={petPortraits.get(member.key)} now={now} onOpen={() => { onOpenMember(member.key) }} />)}</div> : null}
+          </>
+        ) : null}
+        {model.completedTasks.length > 0 ? (
+          <>
+            <button type="button" className={css.foldRow} aria-expanded={expanded.has('completed')} onClick={() => { toggle('completed') }}><FoldIcon kind="done" /><span className={css.foldLabel}>{t('teamLive.completed', { count: String(model.completedTasks.length) })}</span><Chevron open={expanded.has('completed')} /></button>
+            {expanded.has('completed') ? <div className={css.foldPanel}>{model.completedTasks.map(task => <FoldTask key={task.id} task={task} />)}</div> : null}
+          </>
+        ) : null}
+        {model.pendingTasks.length > 0 ? (
+          <>
+            <button type="button" className={css.foldRow} aria-expanded={expanded.has('pending')} onClick={() => { toggle('pending') }}><FoldIcon kind="pending" /><span className={css.foldLabel}>{t('teamLive.pending', { count: String(model.pendingTasks.length) })}</span><Chevron open={expanded.has('pending')} /></button>
+            {expanded.has('pending') ? <div className={css.foldPanel}>{model.pendingTasks.map(task => <FoldTask key={task.id} task={task} />)}</div> : null}
+          </>
+        ) : null}
+        {model.unspawned !== undefined && model.unspawned.length > 0 ? (
+          <>
+            <button type="button" className={css.foldRow} aria-expanded={expanded.has('unspawned')} onClick={() => { toggle('unspawned') }}><FoldIcon kind="unspawned" /><span className={css.foldLabel}>{t('teamLive.unspawned', { count: String(model.unspawned.length) })}</span><Chevron open={expanded.has('unspawned')} /></button>
+            {expanded.has('unspawned') ? <div className={css.foldPanel}>{model.unspawned.map(member => <div className={css.foldPerson} key={member.id}><span>{member.name}</span><small>{member.harness === undefined ? 'DSH' : 'Harness'}</small></div>)}</div> : null}
+          </>
+        ) : null}
+      </div>
+      <footer className={css.foot}><span className={css.footDot} />{t('teamLive.footer')}</footer>
+    </div>
+  )
+}
+
+function FoldTask({ task }: { task: TeamLiveModel['tasks'][number] }): ReactNode {
+  return (
+    <div className={css.foldTask} data-status={task.status}>
+      <span className={css.taskDot} />
+      <span className={css.taskSubject}>{task.subject}</span>
+      {task.ownerName === undefined ? null : <span className={css.taskOwner}>{task.ownerName}</span>}
+    </div>
+  )
+}
+
+function Arrow(): ReactNode {
+  return <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+}
+
+function TeamLiveConnected({ sessionId, transport, faces, useProjection, nowOverride, petCatalogInjected }: {
+  sessionId: string
+  transport: AgentsTransport
+  faces: SessionFacesStore
+  useProjection: (key: string) => unknown
+  nowOverride?: number
+  petCatalogInjected?: readonly PetPortraitDefinition[] | null
+}): ReactNode {
+  const [load, setLoad] = useState<Load>({ phase: 'loading' })
+  const [snapshot, setSnapshot] = useState<SquadTeamSnapshot | undefined>(undefined)
+  const [selectedKey, setSelectedKey] = useState<string | undefined>(undefined)
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [clock, setClock] = useState(() => nowOverride ?? Date.now())
+  const mounted = useRef(true)
+  const facesSnapshot = useSyncExternalStore(faces.subscribe, faces.getSnapshot, faces.getSnapshot)
+  const refresh = useCallback(async (signal?: AbortSignal): Promise<void> => {
+    try {
+      const state = await transport.state(signal)
+      if (!mounted.current) return
+      setLoad({ phase: 'ready', state })
+    } catch (error) {
+      if (signal?.aborted) return
+      const message = failureOf(error).message
+      if (!mounted.current) return
+      setLoad(previous => previous.phase === 'ready' ? { ...previous, stale: message } : { phase: 'error', message })
+    }
+  }, [transport])
+  useEffect(() => {
+    mounted.current = true
+    const controller = new AbortController()
+    void refresh(controller.signal)
+    const timer = globalThis.setInterval(() => { void refresh(controller.signal) }, TEAM_LIVE_POLL_MS)
+    return () => {
+      mounted.current = false
+      controller.abort()
+      globalThis.clearInterval(timer)
+    }
+  }, [refresh])
+  useEffect(() => {
+    if (nowOverride !== undefined) return
+    const timer = globalThis.setInterval(() => { setClock(Date.now()) }, 30_000)
+    return () => { globalThis.clearInterval(timer) }
+  }, [nowOverride])
+  const run = load.phase === 'ready' ? newestSquadRunForSession(load.state, sessionId) : undefined
+  const runId = run?.id
+  const teamSource = facesSnapshot.teamSource
+  useEffect(() => {
+    if (runId === undefined) {
+      setSnapshot(undefined)
+      return
+    }
+    setSnapshot(undefined)
+    return teamSource.watch(sessionId, (next) => { if (mounted.current) setSnapshot(next) })
+  }, [runId, teamSource, sessionId])
+  const harness = useHarnessLive(transport, runId === undefined ? undefined : { parentSessionId: sessionId })
+  const tasksProjection = useProjection('agentTeam')
+  const discoveredPets = usePetCatalog(petCatalogInjected === undefined)
+  const petCatalog = petCatalogInjected === undefined ? (discoveredPets.status === 'ready' ? discoveredPets.pets : []) : petCatalogInjected ?? []
+  const now = nowOverride ?? clock
+  const model = useMemo(() => load.phase === 'ready'
+    ? buildTeamLiveModel({ sessionId, now, state: load.state, snapshot, harnessSessions: harness.sessions, tasksProjection })
+    : undefined, [load.phase, load.phase === 'ready' ? load.state : undefined, sessionId, now, snapshot, harness.sessions, tasksProjection])
+  const petPortraits = useMemo(() => assignPetPortraits(model?.members ?? [], model?.run.teamId ?? '', petCatalog), [model, petCatalog])
+  const toggle = (key: string): void => {
+    setExpanded(previous => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+  let content: ReactNode
+  if (load.phase === 'loading') {
+    content = <EmptyInner title={t('teamLive.title')} text={t('teamLive.loading')} />
+  } else if (load.phase === 'error') {
+    content = <EmptyInner title={t('error.title')} text={t('teamLive.loadError', { message: load.message })} action={<button type="button" className={css.retry} onClick={() => { void refresh() }}>{t('teamLive.retry')}</button>} />
+  } else if (model === undefined) {
+    content = <EmptyInner title={t('teamLive.noRunTitle')} text={t('teamLive.noRunHint')} />
+  } else {
+    const selected = selectedKey === undefined ? undefined : model.members.find(member => member.key === selectedKey)
+    if (selected !== undefined) {
+      content = <DetailView member={selected} portrait={petPortraits.get(selected.key)} model={model} now={now} harnessActions={harness} harnessError={harness.error} openSession={facesSnapshot.openSession} onBack={() => { setSelectedKey(undefined) }} />
+    } else {
+      content = (
+        <>
+          {load.stale === undefined ? null : <p className={css.infoNote} role="status">{t('teamLive.loadError', { message: load.stale })}</p>}
+          {harness.error === undefined ? null : <p className={css.infoNote} role="status">{t('teamLive.harnessError', { message: harness.error })}</p>}
+          <OverviewView model={model} petPortraits={petPortraits} now={now} expanded={expanded} toggle={toggle} onOpenMember={setSelectedKey} />
+        </>
+      )
+    }
+  }
+  return <section className={css.root} data-dsh-plugin="agents" data-dsh-part="team-live" aria-label={t('teamLive.title')}>{content}</section>
+}
+
+export function TeamLiveTab({ sessionId, transport, faces, useProjection = ignoreProjection, now, petCatalog }: TeamLiveTabProps): ReactNode {
+  if (sessionId === undefined || transport === undefined || faces === undefined) {
+    return <section className={css.root} data-dsh-plugin="agents" data-dsh-part="team-live" aria-label={t('teamLive.title')}><EmptyInner title={t('teamLive.title')} text={t('teamLive.loading')} /></section>
+  }
+  return <TeamLiveConnected sessionId={sessionId} transport={transport} faces={faces} useProjection={useProjection} nowOverride={now} petCatalogInjected={petCatalog} />
+}

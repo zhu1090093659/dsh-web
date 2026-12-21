@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { t } from '../src/client/locales.ts'
+import { buildTeamLiveModel, harnessActivityOf, readTeamTasks } from '../src/client/team-live-model.ts'
+import type { SquadTeamSnapshot } from '../src/client/team-source.ts'
+import { liveSessionOf, memberOf, squadRunOf, stateOf, teamOf } from './agents-fixtures.ts'
+
+describe('live squad model', () => {
+  it('joins actual DSH children, shared tasks and live Harness sessions without inventing progress', () => {
+    // Given a running squad with a real child on a claimed task and an external member awaiting permission
+    const team = teamOf({
+      members: [
+        memberOf({ id: 'member-review', name: 'Reviewer' }),
+        memberOf({ id: 'member-release', name: 'Release check', harness: 'codex-cli' }),
+        memberOf({ id: 'member-writer', name: 'Writer' }),
+      ],
+    })
+    const state = stateOf([team], [squadRunOf({ id: 'run-release', sessionId: 'lead-1', createdAt: 1_000, goal: 'Ship the review notes' })])
+    const snapshot: SquadTeamSnapshot = {
+      state: 'ready',
+      leadSessionId: 'lead-1',
+      leadRunning: true,
+      rows: [
+        { id: 'child-review', label: 'Reviewer', mode: 'continuable', createdAt: 2_000, running: true },
+        { id: 'child-builder', label: 'Builder', mode: 'continuable', createdAt: 3_000, running: false },
+      ],
+    }
+    const tasks = { tasks: [
+      { id: 'task-review', subject: 'Review the release diff', status: 'in_progress', ownerId: 'child-review', ownerName: 'Reviewer', ready: true },
+      { id: 'task-done', subject: 'Confirm the change list', status: 'completed', ownerId: 'lead-1', ownerName: 'lead', ready: true },
+      { id: 'task-next', subject: 'Publish the notes', status: 'pending', blockedBy: [], ready: true },
+    ] }
+    const external = liveSessionOf({
+      id: 'harness-live-1', parentSessionId: 'lead-1', runId: undefined, createdAt: 2_500, status: 'waiting-permission',
+      permission: { requestId: 'permission-1', title: 'Install the browser runtime?', summary: 'Playwright needs the browser binary.', options: [] },
+    })
+    // When the panel builds the live view
+    const model = buildTeamLiveModel({ sessionId: 'lead-1', now: 1_000 + 18 * 60_000, state, snapshot, harnessSessions: [external], tasksProjection: tasks })
+    // Then only running members are active and their actions are the tasks they actually claimed
+    expect(model).toBeDefined()
+    expect(model?.title).toBe('Ship the review notes')
+    expect(model?.status).toBe('waiting')
+    expect(model?.statusLabel).toBe(t('teamLive.status.waiting'))
+    expect(model?.elapsedMs).toBe(18 * 60_000)
+    expect(model?.members.map(member => member.name)).toEqual(['Lead', 'Reviewer', 'Builder', 'Release check'])
+    expect(model?.active.map(member => member.name)).toEqual(['Lead', 'Reviewer'])
+    expect(model?.active.find(member => member.name === 'Reviewer')?.action).toBe('Review the release diff')
+    expect(model?.active.find(member => member.name === 'Lead')?.action).toBe(t('teamLive.action.lead'))
+    // And the external member is pinned as a real request rather than put in the active roster
+    expect(model?.needs).toHaveLength(1)
+    expect(model?.needs[0]?.name).toBe('Release check')
+    expect(model?.needs[0]?.action).toBe('Install the browser runtime?')
+    expect(model?.needs[0]?.attentionDetail).toBe('Playwright needs the browser binary.')
+    // And completed and pending work stay counts, with a configured member who never appeared kept separate
+    expect(model?.completedTasks.map(task => task.subject)).toEqual(['Confirm the change list'])
+    expect(model?.pendingTasks.map(task => task.subject)).toEqual(['Publish the notes'])
+    expect(model?.unspawned?.map(member => member.name)).toEqual(['Writer'])
+    expect(model?.others.map(member => member.name)).toEqual(['Builder'])
+    expect(JSON.stringify(model)).not.toContain('%')
+  })
+
+  it('uses honest fallback wording when the Lead is idle and no shared task projection exists', () => {
+    const team = teamOf({ members: [memberOf({ id: 'member-review', name: 'Reviewer' })] })
+    const state = stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000, goal: undefined })])
+    const snapshot: SquadTeamSnapshot = { state: 'ready', leadSessionId: 'lead-1', leadRunning: false, rows: [] }
+    const model = buildTeamLiveModel({ sessionId: 'lead-1', now: 61_000, state, snapshot })
+    expect(model?.title).toBeUndefined()
+    expect(model?.squadName).toBe('Squad one')
+    expect(model?.status).toBe('idle')
+    expect(model?.active).toEqual([])
+    expect(model?.needs).toEqual([])
+    expect(model?.tasks).toEqual([])
+    expect(model?.members.find(member => member.role === 'lead')?.action).toBe(t('teamLive.action.lead'))
+    expect(model?.unspawned?.map(member => member.name)).toEqual(['Reviewer'])
+  })
+
+  it('says the activity is unknown until the live catalog reports a real state', () => {
+    const team = teamOf({ members: [memberOf({ id: 'member-review', name: 'Reviewer' })] })
+    const state = stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000 })])
+    const unknown = buildTeamLiveModel({ sessionId: 'lead-1', now: 2_000, state, snapshot: { state: 'pending' } })
+    expect(unknown?.status).toBe('unknown')
+    expect(unknown?.statusLabel).toBe(t('teamLive.status.unknown'))
+    expect(unknown?.active).toEqual([])
+    const started = buildTeamLiveModel({ sessionId: 'lead-1', now: 2_000, state, snapshot: { state: 'pending', leadRunning: true } })
+    expect(started?.status).toBe('running')
+    expect(started?.active.map(member => member.name)).toEqual(['Lead'])
+    expect(started?.active[0]?.action).toBe(t('teamLive.action.lead'))
+  })
+
+  it('ignores malformed or deleted tasks rather than turning them into progress', () => {
+    expect(readTeamTasks(undefined)).toBeUndefined()
+    expect(readTeamTasks({ tasks: 'not-an-array' })).toBeUndefined()
+    expect(readTeamTasks({ tasks: [
+      { id: 'ok', subject: 'Keep me', status: 'pending' },
+      { id: 'deleted', subject: 'Ignore me', status: 'deleted' },
+      { id: 'broken', subject: 'Missing status' },
+      null,
+    ] })).toEqual([{ id: 'ok', subject: 'Keep me', status: 'pending' }])
+  })
+
+  it('states only the latest recorded Harness action', () => {
+    const session = liveSessionOf({
+      status: 'running',
+      transcript: [
+        { seq: 1, kind: 'assistant', text: 'Checking the installer', createdAt: 10 },
+        { seq: 2, kind: 'tool', text: 'Install runtime', createdAt: 20, tool: { id: 't2', title: 'Install runtime', status: 'in_progress' } },
+      ],
+    })
+    expect(harnessActivityOf(session)).toBe(t('teamLive.action.toolRunning', { title: 'Install runtime' }))
+    expect(harnessActivityOf(liveSessionOf({ status: 'idle', transcript: [] }))).toBe(t('teamLive.action.idle'))
+  })
+})

@@ -25,6 +25,40 @@ import {
 
 const REMOTE_RUNS_RELATIVE = '/.dsh/dsh-agents/harness-runs'
 
+// /proc/<pid>/stat field 22 (starttime) and field 5 (pgrp) are words 20 and 3 after the last ') '.
+const PID_START_FUNC = [
+  'p_start() {',
+  '  s=$(cat "/proc/$1/stat" 2>/dev/null) || s=',
+  '  if [ -n "$s" ]; then',
+  '    r=${s##*) }',
+  '    set -f',
+  '    set -- $r',
+  '    printf %s "${20-}"',
+  '  else',
+  '    LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null',
+  '  fi',
+  '  return 0',
+  '}',
+].join('\n')
+
+const PID_PGID_FUNC = [
+  'p_pgid() {',
+  '  s=$(cat "/proc/$1/stat" 2>/dev/null) || s=',
+  '  if [ -n "$s" ]; then',
+  '    r=${s##*) }',
+  '    set -f',
+  '    set -- $r',
+  '    printf %s "${3-}"',
+  '  else',
+  '    g=$(LC_ALL=C ps -o pgid= -p "$1" 2>/dev/null) || g=',
+  '    set -f',
+  '    set -- $g',
+  '    printf %s "${1-}"',
+  '  fi',
+  '  return 0',
+  '}',
+].join('\n')
+
 /** One raw log slice; base64 keeps each transport answer under dsh-ssh's 2 MiB cap. */
 const LOG_CHUNK_RAW_BYTES = 1_000_000
 
@@ -174,7 +208,16 @@ export class SshHarnessRunner implements HarnessRunner {
       await this.cleanup(face, alias, directory)
       throw new Error('the ssh harness files could not be prepared: ' + (error instanceof Error ? error.message : String(error)), { cause: error })
     }
-    const launch = 'cd ' + directoryQuoted + ' && { if command -v setsid >/dev/null 2>&1; then setsid nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & else nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & fi; echo $! > pid; cat pid; }'
+    const launch = [
+      'cd ' + directoryQuoted + ' || exit 1',
+      PID_START_FUNC,
+      'if command -v setsid >/dev/null 2>&1; then setsid nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & else nohup sh wrapper.sh </dev/null >/dev/null 2>&1 & fi',
+      'p_val=$!',
+      'echo "$p_val" > pid',
+      's_val=$(p_start "$p_val")',
+      '(umask 077 && printf \'%s\\n\' "$s_val" > pid.start)',
+      'cat pid',
+    ].join('\n')
     let started: HarnessSshExecResult
     try {
       started = await face.exec(alias, launch, { timeoutMs: HARNESS_START_TIMEOUT_MS })
@@ -190,6 +233,36 @@ export class SshHarnessRunner implements HarnessRunner {
       throw new Error('the ssh harness could not start: ' + detail)
     }
     const pid = pidText
+    const exitPathQuoted = harnessShellQuote(directory + '/exit')
+    const pidPathQuoted = harnessShellQuote(directory + '/pid')
+    const pidStartPathQuoted = harnessShellQuote(directory + '/pid.start')
+    const precheckCommand = [
+      PID_START_FUNC,
+      PID_PGID_FUNC,
+      'p=' + harnessShellQuote(pid),
+      'case $p in',
+      '  \'\'|*[!0-9]*|0) printf \'skip\\n\' ;;',
+      '  *)',
+      '    if [ -f ' + pidStartPathQuoted + ' ]; then',
+      '      expected=$(cat ' + pidStartPathQuoted + ' 2>/dev/null) || expected=',
+      '      if kill -0 "$p" 2>/dev/null; then',
+      '        current=$(p_start "$p")',
+      '        if [ -n "$current" ] && [ "x$current" = "x$expected" ]; then',
+      '          g=$(p_pgid "$p")',
+      '          if [ -n "$g" ] && [ "x$g" = "x$p" ]; then printf \'group\\n\'; else printf \'pid\\n\'; fi',
+      '        else',
+      '          printf \'skip\\n\'',
+      '        fi',
+      '      else',
+      '        printf \'skip\\n\'',
+      '      fi',
+      '    else',
+      '      g=$(p_pgid "$p")',
+      '      if [ -n "$g" ] && [ "x$g" = "x$p" ]; then printf \'group\\n\'; else printf \'pid\\n\'; fi',
+      '    fi',
+      '    ;;',
+      'esac',
+    ].join('\n')
     let settled = false
     let settling = false
     let cancelled = false
@@ -203,8 +276,19 @@ export class SshHarnessRunner implements HarnessRunner {
     const closed = new Promise<void>((resolve) => { resolveClosed = resolve })
 
     const killRemote = async (signal: 'TERM' | 'KILL'): Promise<boolean> => {
-      const command = 'kill -' + signal + ' -' + pid + ' 2>/dev/null || kill -' + signal + ' ' + pid + ' 2>/dev/null || true'
       try {
+        const checked = await face.exec(alias, precheckCommand, { timeoutMs: 10_000 })
+        if (!checked.success || checked.exitCode !== 0) return false
+        const verdict = checked.stdout.trim()
+        if (verdict === 'skip') return true
+        let command: string
+        if (verdict === 'pid') {
+          command = 'kill -' + signal + ' ' + pid + ' 2>/dev/null || true'
+        } else if (verdict === 'group' || verdict === '') {
+          command = 'kill -' + signal + ' -' + pid + ' 2>/dev/null || kill -' + signal + ' ' + pid + ' 2>/dev/null || true'
+        } else {
+          return false
+        }
         const killed = await face.exec(alias, command, { timeoutMs: 10_000 })
         return killed.success
       } catch {
@@ -306,9 +390,35 @@ export class SshHarnessRunner implements HarnessRunner {
       timeoutTimer.unref?.()
     }
 
-    const statusCommand = 'if [ -f ' + harnessShellQuote(directory + '/exit') + ' ]; then printf \'state=exited\\n\'; cat ' + harnessShellQuote(directory + '/exit')
-      + '; elif kill -0 "$(cat ' + harnessShellQuote(directory + '/pid') + ' 2>/dev/null)" 2>/dev/null; then printf \'state=running\\n\'; elif [ -f '
-      + harnessShellQuote(directory + '/exit') + ' ]; then printf \'state=exited\\n\'; cat ' + harnessShellQuote(directory + '/exit') + '; else printf \'state=lost\\n\'; fi'
+    const statusCommand = [
+      PID_START_FUNC,
+      'if [ -f ' + exitPathQuoted + ' ]; then',
+      "  printf 'state=exited\\n'",
+      '  cat ' + exitPathQuoted,
+      'else',
+      '  p=$(cat ' + pidPathQuoted + ' 2>/dev/null) || p=',
+      '  alive=0',
+      '  if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then alive=1; fi',
+      '  matched=0',
+      '  if [ "$alive" = 1 ]; then',
+      '    if [ -f ' + pidStartPathQuoted + ' ]; then',
+      '      expected=$(cat ' + pidStartPathQuoted + ' 2>/dev/null) || expected=',
+      '      current=$(p_start "$p")',
+      '      if [ -n "$current" ] && [ "x$current" = "x$expected" ]; then matched=1; fi',
+      '    else',
+      '      matched=1',
+      '    fi',
+      '  fi',
+      '  if [ "$matched" = 1 ]; then',
+      "    printf 'state=running\\n'",
+      '  elif [ -f ' + exitPathQuoted + ' ]; then',
+      "    printf 'state=exited\\n'",
+      '    cat ' + exitPathQuoted,
+      '  else',
+      "    printf 'state=lost\\n'",
+      '  fi',
+      'fi',
+    ].join('\n')
 
     const loop = async (): Promise<void> => {
       let failures = 0

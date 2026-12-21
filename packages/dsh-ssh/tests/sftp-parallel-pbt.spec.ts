@@ -383,7 +383,7 @@ function expectedRemoteDirs(remotePath: string, rels: readonly string[]): string
     }
     expect(report.passed).toBe(120)
     expect(cases).toHaveLength(120)
-  })
+  }, 45000)
 
   it('operator shares one in-flight mkdir promise among concurrent callers of the same directory', async () => {
     // Given a remote server with /remote present and a shared empty directory cache

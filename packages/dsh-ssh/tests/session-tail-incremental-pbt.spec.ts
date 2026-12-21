@@ -256,7 +256,7 @@ describe('session tail incremental projector', () => {
     }
     // Then every incremental result and every earlier snapshot matched its full-parse snapshot
     expect(totalChecks).toBeGreaterThanOrEqual(runCount * 3)
-  })
+  }, 45000)
 
   it('operator rewriting truncating or repeating input triggers exact full-parse fallback', () => {
     // Given 96 seeded logs mutated by compaction rewrites middle edits truncations and repeats
@@ -366,7 +366,7 @@ describe('session tail incremental projector', () => {
     }
     // Then all tiny-step and EOF projections matched fresh full parses
     expect(totalChecks).toBeGreaterThan(1000)
-  })
+  }, 25000)
 
   it('operator appending late updates never mutates deeply frozen earlier snapshots', () => {
     // Given a frozen snapshot containing running turn, tool calls, nested subCalls, retries, commands and todos

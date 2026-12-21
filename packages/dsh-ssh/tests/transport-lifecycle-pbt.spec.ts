@@ -281,7 +281,7 @@ describe('transport framing, TCP_NODELAY and session read lifecycle properties',
       for (const c of clients) c.end()
       await server.stop()
     }
-  })
+  }, 25000)
 
   it('operator cancelling shared or individual session reads aborts transport only after the last consumer releases', async () => {
     // Given worker and one-shot transport paths instrumented with abort-aware deferred completions

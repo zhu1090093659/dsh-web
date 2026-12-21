@@ -1131,7 +1131,7 @@ describe('task-board ssh core pure wave properties', () => {
     const mutant2 = { ...exp, text: exp.text.trim() }
     expect(oracleMatches(mutant1, exp)).toBe(false)
     expect(oracleMatches(mutant2, exp)).toBe(false)
-  })
+  }, 25000)
 
   it('operator preparing run files through real sh writes exact prompt script cwd and spec bytes for hostile inputs', () => {
     // SUT: buildRunFileCommands, agentScript

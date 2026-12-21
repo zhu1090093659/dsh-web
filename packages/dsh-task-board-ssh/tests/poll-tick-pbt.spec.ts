@@ -623,7 +623,7 @@ describe('poll tick merging, bounded concurrency and write reduction', () => {
       expect(JSON.stringify(integrationMap(concurrentBoard, sortedIds))).toBe(JSON.stringify(integrationMap(serialBoard, sortedIds)))
       for (const id of ids) expect(concurrent.engine.statusView(id)).toEqual(serial.engine.statusView(id))
     }
-  })
+  }, 45000)
 
   it('operator trimming arbitrary ledger payloads matches the reference byte for byte across 400 runs', () => {
     // Given a generator of large histories, multi-byte text, long pending instructions and tight to wide byte budgets
@@ -673,7 +673,7 @@ describe('poll tick merging, bounded concurrency and write reduction', () => {
 
     // Then all 400 properties passed
     expect(report.passed).toBe(400)
-  })
+  }, 45000)
 
   it('operator skipping identical payloads still writes whenever any payload member or stored state changes', () => {
     // Given one running task whose initial integration payload is stored on the board

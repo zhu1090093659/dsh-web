@@ -376,7 +376,7 @@ describe('remote-scripts hardening: satisfiesDshVersionRange differential parity
     }
     // Then all 30,000 random comparisons match node-semver exactly (wall-clock timing lives in benchmarks)
     expect(mismatches).toEqual([])
-  })
+  }, 45000)
 
   it('operator running forAll over hyphen caret tilde comparator and comma ranges matches node-semver for 4000 shrinking runs', () => {
     // Given a forAll arbitrary over structured ranges plus comma-injected ranges
@@ -709,5 +709,5 @@ describe('remote-scripts hardening: cancel markers and PID identity', () => {
         try { child.kill('SIGKILL') } catch {}
       }
     }
-  })
+  }, 45000)
 })

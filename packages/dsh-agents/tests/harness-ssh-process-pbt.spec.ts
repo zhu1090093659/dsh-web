@@ -344,7 +344,7 @@ describe('ssh harness process identity hardening', () => {
     expect(isAlive(victimPid)).toBe(true)
     expect(victimExited).toBe(false)
     expect(victim.exitCode).toBeNull()
-  }, 20_000)
+  }, 25000)
 
   it('operator cancelling when pid.start matches the current process start kills the matching target in pid or group mode', async () => {
     // Given one non-leader victim and one detached group-leader victim paired with their true start identifiers

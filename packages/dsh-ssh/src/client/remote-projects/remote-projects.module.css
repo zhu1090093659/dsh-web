@@ -2679,6 +2679,12 @@
   white-space: pre;
 }
 
+.diff_add { color: var(--dsw-alias-state-success-primary, #16a34a); }
+.diff_del { color: var(--dsw-alias-state-error-primary, #ef4444); }
+.diff_hunk { color: var(--dsw-alias-state-business-primary, #3b82f6); }
+.diff_meta { color: var(--dsw-alias-label-tertiary, #888); }
+.diff_ctx { color: var(--dsw-alias-label-secondary, inherit); }
+
 .fileEditor {
   width: 100%;
   min-height: 240px;

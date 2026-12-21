@@ -212,6 +212,7 @@ export function connectClient(config: ConnectConfig, onKeyboardInteractive?: Key
     client.on('error', fail)
     try {
       client.connect(config)
+      if (typeof client.setNoDelay === 'function') client.setNoDelay(true)
     } catch (error) {
       fail(error)
     }

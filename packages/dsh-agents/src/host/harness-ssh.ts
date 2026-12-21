@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { AgentsError } from '../core/errors.ts'
 import type { HarnessProfile } from '../protocol.ts'
 import type { HarnessAdapter } from './harness-adapter.ts'
-import { harnessShellJoin, harnessShellQuote } from './harness-shell.ts'
+import { assertSshLaunchCommand, harnessShellJoin, harnessShellQuote } from './harness-shell.ts'
 import {
   HARNESS_DIAGNOSTIC_MAX_BYTES,
   HARNESS_POLL_INTERVAL_MS,
@@ -24,7 +24,6 @@ import {
 } from './harness-runner.ts'
 
 const REMOTE_RUNS_RELATIVE = '/.dsh/dsh-agents/harness-runs'
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /** One raw log slice; base64 keeps each transport answer under dsh-ssh's 2 MiB cap. */
 const LOG_CHUNK_RAW_BYTES = 1_000_000
@@ -143,15 +142,13 @@ export class SshHarnessRunner implements HarnessRunner {
     const directory = remoteHome.replace(/\/+$/, '') + REMOTE_RUNS_RELATIVE + '/' + runId
     const runCwd = remoteCwd(profile.cwd, remoteHome)
     const invocation = adapter.invocation(profile, { prompt: input.prompt, cwd: runCwd })
-    if (invocation.argv.length === 0 || invocation.argv[0].trim() === '') throw new Error('the harness adapter returned no command')
-    if (invocation.argv[0].startsWith('-')) throw new Error('the harness adapter returned an option-like command name')
+    assertSshLaunchCommand(profile.env, invocation.argv)
     const directoryQuoted = harnessShellQuote(directory)
     const stdoutPath = directory + '/stdout.log'
     const stderrPath = directory + '/stderr.log'
     const promptPath = directory + '/prompt.txt'
     const commandLines: string[] = ['cd ' + harnessShellQuote(runCwd) + ' || exit 125']
     for (const [key, value] of Object.entries(profile.env ?? {})) {
-      if (!ENV_KEY_RE.test(key)) throw new Error('the env key "' + key + '" is not a variable name')
       commandLines.push('export ' + key + '=' + harnessShellQuote(value))
     }
     const stdinRedirect = invocation.stdin === undefined ? ' < /dev/null' : ' < ' + harnessShellQuote(promptPath)

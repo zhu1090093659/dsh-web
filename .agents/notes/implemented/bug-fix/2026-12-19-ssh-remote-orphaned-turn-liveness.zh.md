@@ -10,7 +10,7 @@ Status: implemented
 
 远端探测在报告 `hostTurnAvailable` 前先用 `hello` 请求验证宿主回合 socket，残留的 socket 文件不再被当作存活桥接。`RemoteProjectsManager` 在每个活跃本地回合上记录所属会话 id，并把会话运行状态解析为「日志回合未关闭 且（存在拥有该会话的活跃本地回合，或存在拥有该会话的存活远端 detached 运行，或设备快照未报告宿主桥接不可用）」。存活的远端 detached 运行通过 `buildActiveRemoteTurnsCommand` 读取 `$DSH_HOME/dsh-ssh-turns/*/status.json` 并校验进程 pid 存活来发现，按别名缓存 5 秒（仅探测成功时更新缓存与 TTL，探测失败保守保留原运行态），并在无宿主桥设备上调和页面或同步未闭合会话前按需刷新（见 [远程回合生命周期与传输解耦](2026-12-19-ssh-remote-turn-transport-decoupling.zh.md)）。该解析应用于 `readSession` 页面（含缓存分页与 unchanged 读取）、设备同步的会话摘要以及 watch 轮询。当宿主桥接调用（取消、侧栏 fork 或失败的宿主 prompt 尝试）报告桥接不可用时，管理器立即把快照标记为不可用并清除非本地回合的 running 摘要。
 
-watch 轮询每次都会重新评估存活状态，即使会话文件没有变化也会发出 `running: false` 的 delta，让客户端清除会话页头、输入框停止按钮和侧栏转圈。活跃的本地回退回合在结束或被中止前保持运行，之后日志里孤立的未关闭回合会回落为空闲。
+watch 轮询每次都会重新评估存活状态，即使会话文件没有变化也会在存活判定回落空闲时发出 `running: false` 的 delta，让客户端清除会话页头、输入框停止按钮和侧栏转圈。unchanged 的 `readSession` 页以调用方最近一次已知 `previousRunning`（再回落解析 LRU、最后回落 false）为底并在桥不可用时先 best-effort 调 `refreshDetachedRuns`、再统一经 `reconcilePageRunning` 调和（探针失败不提前 return），因此 LRU 被淘汰或未写入时不会把仍在运行的会话误报为空闲，而宿主桥丢失与 detached 运行的活性调和仍然生效。watch 条目持有由 `stopWatch` 中止并传入 `readSession` 的 `AbortController`；去重合并的在途 `readSession` 任务持有内部共享 `AbortController` 并按引用计数管理：单个调用方取消只释放自己的等待，只有最后一个消费者释放或 `invalidateAlias`/`dispose` 中止该条目时才会中止底层 worker 或 `execStream` 传输。活跃的本地回退回合在结束或被中止前保持运行，之后日志里孤立的未关闭回合会回落为空闲。
 
 ## Alternatives considered
 

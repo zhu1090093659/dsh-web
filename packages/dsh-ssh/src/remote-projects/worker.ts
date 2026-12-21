@@ -38,7 +38,8 @@ export class RemoteProbeWorker {
   private spawning: Promise<void> | undefined
   private nextId = 1
   private readonly pending = new Map<number, PendingRequest>()
-  private lineBuffer = ''
+  private readonly lineParts: string[] = []
+  private lineChars = 0
   private stderrTail = ''
   private decoder = new StringDecoder('utf8')
   private idleTimer: NodeJS.Timeout | undefined
@@ -165,7 +166,8 @@ export class RemoteProbeWorker {
 
   private attach(channel: ExecChannel): void {
     this.channel = channel
-    this.lineBuffer = ''
+    this.lineParts.length = 0
+    this.lineChars = 0
     this.stderrTail = ''
     this.decoder = new StringDecoder('utf8')
     this.ready = new Promise<void>((resolve, reject) => {
@@ -198,17 +200,29 @@ export class RemoteProbeWorker {
   }
 
   private onData(chunk: Buffer): void {
-    this.lineBuffer += this.decoder.write(chunk)
-    if (this.lineBuffer.length > MAX_LINE_CHARS) {
+    const text = this.decoder.write(chunk)
+    if (this.lineChars + text.length > MAX_LINE_CHARS) {
       this.closeChannel(new RemoteWorkerError('remote worker line exceeded cap'))
       return
     }
+    let start = 0
     for (;;) {
-      const index = this.lineBuffer.indexOf('\n')
+      const index = text.indexOf('\n', start)
       if (index < 0) break
-      const line = this.lineBuffer.slice(0, index).trim()
-      this.lineBuffer = this.lineBuffer.slice(index + 1)
+      if (index > start) this.lineParts.push(text.slice(start, index))
+      const line = this.lineParts.length === 0
+        ? ''
+        : this.lineParts.length === 1
+          ? this.lineParts[0]!.trim()
+          : this.lineParts.join('').trim()
+      this.lineParts.length = 0
+      this.lineChars = 0
       this.handleLine(line)
+      start = index + 1
+    }
+    if (start < text.length) {
+      this.lineParts.push(text.slice(start))
+      this.lineChars += text.length - start
     }
   }
 

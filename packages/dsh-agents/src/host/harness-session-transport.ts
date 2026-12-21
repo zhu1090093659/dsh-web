@@ -8,7 +8,7 @@ import type { HarnessAdapter } from './harness-adapter.ts'
 import type { HarnessStdio, HarnessStdioExit } from './harness-driver.ts'
 import type { HarnessSshExecChannel, HarnessSshFace } from './harness-ssh.ts'
 import { harnessEnvironment, resolveHarnessCwd } from './harness-runner.ts'
-import { harnessShellJoin, harnessShellQuote } from './harness-shell.ts'
+import { assertSshLaunchCommand, harnessShellJoin, harnessShellQuote } from './harness-shell.ts'
 import { spawnLocalHarnessStdio, type LocalHarnessStdioOptions } from './harness-stdio-local.ts'
 
 const REMOTE_SESSIONS_RELATIVE = '/.dsh/dsh-agents/harness-sessions'
@@ -195,7 +195,7 @@ async function openSsh(profile: HarnessProfile, adapter: HarnessAdapter, face: H
   const cwd = remoteCwd(profile.cwd, remoteHome)
   const directory = remoteHome.replace(/\/+$/, '') + REMOTE_SESSIONS_RELATIVE + '/' + randomUUID()
   const launch = protocol.launch(profile)
-  if (launch.argv.length === 0 || launch.argv[0].trim() === '') throw new Error('the harness adapter returned no command')
+  assertSshLaunchCommand(profile.env, launch.argv)
   const lines = ['umask 077', 'cd ' + harnessShellQuote(cwd) + ' || exit 125']
   for (const [key, value] of Object.entries(profile.env ?? {})) lines.push('export ' + key + '=' + harnessShellQuote(value))
   lines.push('echo $$ > ' + harnessShellQuote(directory + '/pid'))

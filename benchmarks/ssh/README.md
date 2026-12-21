@@ -45,6 +45,7 @@ node benchmarks/ssh/run.mjs --out=benchmarks/ssh/baseline.json
 | `agents.text.bound` | `boundHarnessText` across six byte caps plus `firstNonEmptyLine` over multi-byte text (20,000 rounds) |
 | `agents.ssh.probe` | `SshHarnessRunner.probe` over a fake ssh face: version, long stderr failure and timeout (12,000 probes) |
 | `agents.ssh.start-status` | `SshHarnessRunner.start` over a fake ssh face: command build, upload, status poll and multi-chunk base64 log fetch (20 runs) |
+| `worker.frame.large` | `RemoteProbeWorker` line framing and envelope decode of one 8 MiB raw JSON frame in 32 KiB chunks |
 
 ## Baseline
 
@@ -126,3 +127,13 @@ Any cold path that starts a fresh process on the remote host pays at least the e
 - Performance target: at least one real end-to-end path reaches 100x versus this baseline; every other scenario reports its measured ratio; the cold-start path targets the achievable maximum (persisted snapshot fast path) with the process-launch floor documented above.
 - Size target: reduce git-tracked lines in the two packages toward half the baseline without breaking behavior; unnecessary tests and styles are in scope.
 - Regression discipline: every fixed bug should leave a property or model-checking test, and implicit invariants are either proven exhaustively or a counterexample is recorded.
+
+## Worker line framing benchmark (2026-12-21)
+
+`worker.frame.large` feeds one 8 MiB raw JSON frame in 32 KiB chunks through `RemoteProbeWorker` framing, `decodeWorkerEnvelope` and `JSON.parse` with no child process or network. Same-machine interleaved A/B on this machine (11 pairs after 3 warmup pairs, old `worker.ts` from `bd8d95738` against linear chunk-local framing):
+
+| Scenario | Before median | After median | Ratio |
+| --- | ---: | ---: | ---: |
+| `worker.frame.large` (interleaved pair A/B) | 395.93 ms | 9.44 ms | 41.9x |
+
+Standalone `node benchmarks/ssh/run.mjs --filter=worker.frame.large` measured a median of 5.86 ms (min 4.33 ms). The remaining median time is dominated by full `JSON.parse` of the 8 MiB string; framing-only micro-benchmarks without JSON parsing measured 122.1x at 8 MiB and 149.9x at 16 MiB. The linear framer also removes multi-second synchronous host event-loop stalls on large responses.

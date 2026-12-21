@@ -23,6 +23,7 @@ import { compareSidebarFlatOrder } from '../../packages/dsh-ssh/src/client/remot
 import { trimSshLedgerPayload } from '../../packages/dsh-task-board-ssh/src/core/ledger.ts'
 import { buildLauncherCommand } from '../../packages/dsh-task-board-ssh/src/core/launcher.ts'
 import { parseSshTarget } from '../../packages/dsh-task-board-ssh/src/core/target.ts'
+import { RemoteProbeWorker } from '../../packages/dsh-ssh/src/remote-projects/worker.ts'
 
 const tmpRoots = []
 function tempDir(prefix) {
@@ -550,6 +551,38 @@ export const scenarios = [
         if (!invalid.ok) ok += 1
       }
       return ok
+    },
+  },
+  {
+    id: 'worker.frame.large',
+    description: 'RemoteProbeWorker line framing and envelope decode of one 8 MiB raw JSON frame in 32 KiB chunks',
+    units: 1,
+    iterations: 5,
+    setup() {
+      const payload = JSON.stringify({ ok: true, pad: 'x'.repeat(8 * 1024 * 1024) })
+      const frame = Buffer.from('DSH_SSH_RP_V1:1:raw:' + payload + '\n', 'utf8')
+      const chunks = []
+      for (let off = 0; off < frame.length; off += 32 * 1024) {
+        chunks.push(frame.subarray(off, Math.min(frame.length, off + 32 * 1024)))
+      }
+      state.largeFrameChunks = chunks
+      state.largeFrameExpectedChars = 8 * 1024 * 1024
+    },
+    run() {
+      const worker = new RemoteProbeWorker({}, 'bench')
+      let receivedChars = -1
+      let failure = null
+      worker.pending.set(1, {
+        resolve: (v) => { receivedChars = String(v.payload?.pad ?? '').length; worker.pending.delete(1) },
+        reject: (err) => { failure = err; worker.pending.delete(1) },
+      })
+      for (const chunk of state.largeFrameChunks) worker.onData(chunk)
+      worker.dispose()
+      if (failure !== null) throw failure
+      if (receivedChars !== state.largeFrameExpectedChars) {
+        throw new Error('worker.frame.large payload mismatch: ' + String(receivedChars))
+      }
+      return receivedChars
     },
   },
 ]

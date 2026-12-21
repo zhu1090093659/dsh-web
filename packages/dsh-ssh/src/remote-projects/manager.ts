@@ -208,7 +208,15 @@ interface WatchEntry {
   timer?: ReturnType<typeof setTimeout>
   inFlight: boolean
   disposed: boolean
+  controller: AbortController
   send: (frame: RemoteProjectsServerFrame) => void
+}
+
+interface InFlightSessionEntry {
+  task: Promise<RemoteSessionPage>
+  controller: AbortController
+  consumers: number
+  settled: boolean
 }
 
 const PERMANENT_WATCH_ERROR_RE = /remote session not found|unknown ssh host/i
@@ -321,7 +329,7 @@ export class RemoteProjectsManager {
   private readonly snapshots = new Map<string, RemoteDeviceSnapshot>()
   private readonly backoff = new Map<string, BackoffState>()
   private readonly inFlightSync = new Map<string, Promise<RemoteDeviceSnapshot>>()
-  private readonly inFlightSession = new Map<string, Promise<RemoteSessionPage>>()
+  private readonly inFlightSession = new Map<string, InFlightSessionEntry>()
   private readonly parsedLru = new Map<string, CachedParsedSession>()
   private parsedLruBytes = 0
   private readonly watches = new Map<string, WatchEntry>()
@@ -414,6 +422,7 @@ export class RemoteProjectsManager {
     this.readingInflight.delete(alias)
     for (const key of [...this.inFlightSession.keys()]) {
       if (key.startsWith(`${alias}\0`)) {
+        this.inFlightSession.get(key)?.controller.abort()
         this.inFlightSession.delete(key)
       }
     }
@@ -922,6 +931,7 @@ export class RemoteProjectsManager {
     beforeSeq?: number
     afterSeq?: number
     previousFileVersion?: string
+    previousRunning?: boolean
     signal?: AbortSignal
   }): Promise<RemoteSessionPage> {
     const alias = options.alias.trim()
@@ -943,7 +953,7 @@ export class RemoteProjectsManager {
       limit,
     ].join('\0')
     const existing = this.inFlightSession.get(dedupeKey)
-    if (existing !== undefined) return raceAbort(existing, options.signal)
+    if (existing !== undefined) return this.consumeSessionTask(existing, options.signal)
 
     // Serve earlier-page pagination directly from local LRU cache when we already have this version.
     if (options.beforeSeq !== undefined && options.previousFileVersion !== undefined) {
@@ -960,18 +970,63 @@ export class RemoteProjectsManager {
       }
     }
 
+    const controller = new AbortController()
     const task = this.executeSessionRead(alias, sessionId, {
       filePath: options.filePath ?? this.findKnownSessionFilePath(alias, sessionId),
       limit,
       beforeSeq: options.beforeSeq,
       afterSeq: options.afterSeq,
       previousFileVersion: options.previousFileVersion,
-    }).then(page => this.reconcilePageRunningAsync(page)).finally(() => {
-      this.inFlightSession.delete(dedupeKey)
-    })
+      previousRunning: options.previousRunning,
+      signal: controller.signal,
+    }).then(page => controller.signal.aborted ? page : this.reconcilePageRunningAsync(page))
 
-    this.inFlightSession.set(dedupeKey, task)
-    return raceAbort(task, options.signal)
+    const entry: InFlightSessionEntry = { task, controller, consumers: 0, settled: false }
+    this.inFlightSession.set(dedupeKey, entry)
+    void entry.task.then(
+      () => { entry.settled = true },
+      () => { entry.settled = true },
+    ).finally(() => {
+      if (this.inFlightSession.get(dedupeKey) === entry) this.inFlightSession.delete(dedupeKey)
+    })
+    return this.consumeSessionTask(entry, options.signal)
+  }
+
+  private consumeSessionTask(entry: InFlightSessionEntry, signal?: AbortSignal): Promise<RemoteSessionPage> {
+    if (signal?.aborted) return Promise.reject(new Error('operation aborted'))
+    entry.consumers += 1
+    let released = false
+    const release = (): void => {
+      if (released) return
+      released = true
+      entry.consumers -= 1
+      if (!entry.settled && entry.consumers === 0) entry.controller.abort()
+    }
+    if (signal === undefined) {
+      return entry.task.then(
+        (value) => { release(); return value },
+        (error: unknown) => { release(); throw error },
+      )
+    }
+    return new Promise<RemoteSessionPage>((resolve, reject) => {
+      const onAbort = (): void => {
+        release()
+        reject(new Error('operation aborted'))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      entry.task.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          release()
+          resolve(value)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          release()
+          reject(error)
+        },
+      )
+    })
   }
 
   private async executeSessionRead(
@@ -983,6 +1038,7 @@ export class RemoteProjectsManager {
       beforeSeq?: number
       afterSeq?: number
       previousFileVersion?: string
+      previousRunning?: boolean
       signal?: AbortSignal
     },
   ): Promise<RemoteSessionPage> {
@@ -1044,7 +1100,9 @@ export class RemoteProjectsManager {
     }
 
     if (payload.unchanged) {
-      return {
+      const cachedRunning = this.getLru(alias, sessionId)?.parsed.running
+      const baseRunning = options.previousRunning ?? cachedRunning ?? false
+      const page: RemoteSessionPage = {
         alias,
         sessionId,
         fileVersion: payload.fileVersion ?? options.previousFileVersion,
@@ -1054,7 +1112,7 @@ export class RemoteProjectsManager {
         latestSeq: options.afterSeq ?? null,
         hasMoreBefore: false,
         totalItems: 0,
-        running: this.getLru(alias, sessionId)?.parsed.running ?? false,
+        running: baseRunning,
         transport: {
           mode: 'unchanged',
           compressed,
@@ -1062,6 +1120,10 @@ export class RemoteProjectsManager {
           durationMs,
         },
       }
+      if (baseRunning && !this.isLocalTurnActive(alias, sessionId) && this.snapshots.get(alias)?.hostTurnAvailable === false) {
+        await this.refreshDetachedRuns(alias).catch(() => false)
+      }
+      return this.reconcilePageRunning(page)
     }
 
     if (payload.mode === 'raw-zstd' && typeof payload.rawBase64 === 'string') {
@@ -1654,6 +1716,7 @@ export class RemoteProjectsManager {
       consecutiveErrors: 0,
       inFlight: false,
       disposed: false,
+      controller: new AbortController(),
       send,
     }
     this.watches.set(watchKey, entry)
@@ -1666,21 +1729,29 @@ export class RemoteProjectsManager {
         limit: params.limit,
         afterSeq: params.afterSeq,
         previousFileVersion: params.fileVersion,
+        previousRunning: entry.running,
+        signal: entry.controller.signal,
       })
       if (entry.disposed) return
       entry.consecutiveErrors = 0
-      entry.fileVersion = page.fileVersion ?? entry.fileVersion
-      if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
-      const runningChanged = page.running !== entry.running
-      const titleChanged = page.title !== undefined && page.title !== entry.title
-      const turnsJson = page.turns !== undefined ? JSON.stringify(page.turns) : undefined
-      const todosJson = page.todos !== undefined ? JSON.stringify(page.todos) : undefined
-      const turnsChanged = turnsJson !== undefined && turnsJson !== entry.turnsJson
-      const todosChanged = todosJson !== undefined && todosJson !== entry.todosJson
-      entry.running = page.running
-      if (page.title !== undefined) entry.title = page.title
-      if (turnsJson !== undefined) entry.turnsJson = turnsJson
-      if (todosJson !== undefined) entry.todosJson = todosJson
+      let runningChanged = false
+      let titleChanged = false
+      let turnsChanged = false
+      let todosChanged = false
+      if (!page.unchanged) {
+        entry.fileVersion = page.fileVersion ?? entry.fileVersion
+        if (page.latestSeq !== null) entry.latestSeq = page.latestSeq
+        runningChanged = page.running !== entry.running
+        titleChanged = page.title !== undefined && page.title !== entry.title
+        const turnsJson = page.turns !== undefined ? JSON.stringify(page.turns) : undefined
+        const todosJson = page.todos !== undefined ? JSON.stringify(page.todos) : undefined
+        turnsChanged = turnsJson !== undefined && turnsJson !== entry.turnsJson
+        todosChanged = todosJson !== undefined && todosJson !== entry.todosJson
+        entry.running = page.running
+        if (page.title !== undefined) entry.title = page.title
+        if (turnsJson !== undefined) entry.turnsJson = turnsJson
+        if (todosJson !== undefined) entry.todosJson = todosJson
+      }
 
       if (params.afterSeq !== undefined) {
         if (!page.unchanged && (page.items.length > 0 || runningChanged || titleChanged || turnsChanged || todosChanged)) {
@@ -1722,6 +1793,7 @@ export class RemoteProjectsManager {
     const entry = this.watches.get(watchKey)
     if (entry === undefined) return
     entry.disposed = true
+    entry.controller.abort()
     if (entry.timer !== undefined) {
       clearTimeout(entry.timer)
       entry.timer = undefined
@@ -1751,7 +1823,9 @@ export class RemoteProjectsManager {
         filePath: entry.filePath,
         afterSeq: entry.latestSeq ?? -1,
         previousFileVersion: entry.fileVersion,
+        previousRunning: entry.running,
         limit: 80,
+        signal: entry.controller.signal,
       })
       if (entry.disposed) return
       if (entry.consecutiveErrors > 0) {
@@ -2786,6 +2860,8 @@ export class RemoteProjectsManager {
   dispose(): void {
     this.disposed = true
     this.stopAllStreams()
+    for (const entry of this.inFlightSession.values()) entry.controller.abort()
+    this.inFlightSession.clear()
     this.detachedRunsCache.clear()
     this.detachedRunsInFlight.clear()
     for (const worker of this.workers.values()) worker.dispose()

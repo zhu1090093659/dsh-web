@@ -8,7 +8,7 @@ SSH 相关插件（`packages/dsh-ssh`、`packages/dsh-task-board-ssh`，以及�
 
 ## Decision
 
-新增 `benchmarks/ssh/run.mjs`：独立、确定性的基准运行器，用仓内 TypeScript 编译器转译源码，覆盖 22 个场景，包括会话解析与分页、终端回滚缓冲、侧栏排序、内嵌远程索引与会话读取脚本、常驻 worker 稳态与冷启动、持久化快照冷启动快路径、主机存储读写、任务看板的账本、启动器与目标解析路径，以及 dsh-agents SSH harness runner 的 shell 引用、文本截断、probe 与 start/status 路径。合成夹具创建在系统临时目录并在退出时删除；不触碰真实 SSH 主机、凭据、钥匙串或 `~/.dsh` 数据。`pnpm bench:ssh` 为快捷命令。基线记录在 `benchmarks/ssh/baseline.json`，摘要见 `benchmarks/ssh/README.md`。
+新增 `benchmarks/ssh/run.mjs`：独立、确定性的基准运行器，用仓内 TypeScript 编译器转译源码，覆盖 23 个场景，包括会话解析与分页、终端回滚缓冲、侧栏排序、内嵌远程索引与会话读取脚本、常驻 worker 稳态、冷启动与大帧行缓冲（`worker.frame.large`），持久化快照冷启动快路径、主机存储读写、任务看板的账本、启动器与目标解析路径，以及 dsh-agents SSH harness runner 的 shell 引用、文本截断、probe 与 start/status 路径。合成夹具创建在系统临时目录并在退出时删除；不触碰真实 SSH 主机、凭据、钥匙串或 `~/.dsh` 数据。`pnpm bench:ssh` 为快捷命令。基线记录在 `benchmarks/ssh/baseline.json`，摘要见 `benchmarks/ssh/README.md`。
 
 度量口径：100 倍目标按同一场景、同一台机器改动前后的中位数比较，要求至少一条真实端到端路径达到 100 倍，其余场景逐项报告实测倍率。常驻 worker 稳态承担这条 100 倍结论；字面上的 100 倍冷启动低于实测的进程启动下界（预算 0.96 ms，对空 `node` 启动 46.36 ms、空 `/bin/sh` 1.16 ms），因此冷启动目标取可实现的持久化快照快路径，下界证明记录在 `benchmarks/ssh/README.md`。删减目标按两个包 git 跟踪行数计算（基线 66,883；src 42,146；tests 23,869），可包含不必要的测试与样式文件，前提是测试、类型、lint、文档、i18n、emoji 门禁全绿且不删除行为。
 

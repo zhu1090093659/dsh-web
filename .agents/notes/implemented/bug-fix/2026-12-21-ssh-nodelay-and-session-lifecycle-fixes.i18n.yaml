@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-nodelay-and-session-lifecycle-fixes.md: fc905293da8c8856431a6d4adfd553caa8366cd6
+2026-12-21-ssh-nodelay-and-session-lifecycle-fixes.zh.md: 231bf53b41e271a4f14a5ff00fb45b0de82499cb

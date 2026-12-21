@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-21-ssh-incremental-session-projector.md: a67528d1673433dc8d123043bcc8a7732f2f0715
+2026-12-21-ssh-incremental-session-projector.zh.md: 77f00b04b8b87c4f181f895c7ef424351688c2ca

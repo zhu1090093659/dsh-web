@@ -89,9 +89,10 @@ import {
   DEFAULT_MAX_TEXT_CHARS,
   DEFAULT_MAX_TOOL_CHARS,
   parseHeadlessEventLine,
-  parseSessionJsonl,
+  createSessionJsonlProjector,
   sliceSessionPage,
   type ParsedSessionLog,
+  type SessionJsonlProjector,
 } from './session-parser.ts'
 
 export interface RemoteProjectsManagerOptions {
@@ -189,6 +190,7 @@ interface CachedParsedSession {
   key: string
   fileVersion: string
   parsed: ParsedSessionLog
+  projector?: SessionJsonlProjector
   approxBytes: number
   touchedAt: number
 }
@@ -899,7 +901,7 @@ export class RemoteProjectsManager {
     return entry
   }
 
-  private putLru(alias: string, sessionId: string, fileVersion: string, parsed: ParsedSessionLog, approxBytes: number): void {
+  private putLru(alias: string, sessionId: string, fileVersion: string, parsed: ParsedSessionLog, approxBytes: number, projector?: SessionJsonlProjector): void {
     const key = this.lruKey(alias, sessionId)
     const prev = this.parsedLru.get(key)
     if (prev !== undefined) {
@@ -914,7 +916,7 @@ export class RemoteProjectsManager {
       this.parsedLru.delete(oldestKey)
       if (oldest !== undefined) this.parsedLruBytes -= oldest.approxBytes
     }
-    this.parsedLru.set(key, { key, fileVersion, parsed, approxBytes, touchedAt: this.now() })
+    this.parsedLru.set(key, { key, fileVersion, parsed, approxBytes, touchedAt: this.now(), ...(projector !== undefined ? { projector } : {}) })
     this.parsedLruBytes += approxBytes
   }
 
@@ -1129,12 +1131,14 @@ export class RemoteProjectsManager {
     if (payload.mode === 'raw-zstd' && typeof payload.rawBase64 === 'string') {
       const rawBuf = Buffer.from(payload.rawBase64, 'base64')
       const text = decompressSessionBytes(rawBuf)
-      const parsed = parseSessionJsonl(text, {
+      const prevProjector = this.getLru(alias, sessionId)?.projector
+      const projector = prevProjector ?? createSessionJsonlProjector({
         maxToolChars: DEFAULT_MAX_TOOL_CHARS,
         maxTextChars: DEFAULT_MAX_TEXT_CHARS,
       })
+      const parsed = projector.parse(text)
       const fileVersion = payload.fileVersion ?? `${this.now()}:${rawBuf.length}`
-      this.putLru(alias, sessionId, fileVersion, parsed, Buffer.byteLength(text, 'utf8'))
+      this.putLru(alias, sessionId, fileVersion, parsed, Buffer.byteLength(text, 'utf8'), projector)
       return sliceSessionPage(parsed, {
         alias,
         sessionId,

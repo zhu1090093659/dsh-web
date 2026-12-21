@@ -421,65 +421,287 @@ const TRIGGER_SOURCE_KINDS = new Set([
   'cordis-host-runner',
 ])
 
-export function parseSessionJsonl(text: string, options: ParseSessionOptions = {}): ParsedSessionLog {
-  const maxToolChars = options.maxToolChars ?? DEFAULT_MAX_TOOL_CHARS
-  const maxTextChars = options.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS
+interface ParserScalars {
+  sessionId: string | undefined
+  cwd: string | undefined
+  title: string | undefined
+  model: string | undefined
+  provider: string | undefined
+  reasoningEffort: string | undefined
+  permissionMode: RemotePermissionPreset | undefined
+  agentPreset: string | undefined
+  openTurn: boolean
+  latestEventSeq: number | null
+  turns: number
+  steps: number
+  uncachedInputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  lastContextTokens: number | undefined
+  currentTurnStartTime: number | undefined
+  currentTurnNo: number | undefined
+  currentTurnOutputTokens: number
+  lastDurationMs: number | undefined
+  lastOutputTokens: number | undefined
+  contextWindow: number | undefined
+  llmMs: number
+  toolMs: number
+  decodeMs: number
+  decodeTokens: number
+  hasCompaction: boolean
+  todos: RemoteSessionTodo[] | undefined
+}
 
-  let sessionId: string | undefined
-  let cwd: string | undefined
-  let title: string | undefined
-  let model: string | undefined
-  let provider: string | undefined
-  let reasoningEffort: string | undefined
-  let permissionMode: RemotePermissionPreset | undefined
-  let agentPreset: string | undefined
-  let openTurn = false
-  let latestEventSeq: number | null = null
-  let turns = 0
-  let steps = 0
-  let uncachedInputTokens = 0
-  let outputTokens = 0
-  let cacheReadTokens = 0
-  let cacheWriteTokens = 0
-  let lastContextTokens: number | undefined
-  let currentTurnStartTime: number | undefined
-  let currentTurnNo: number | undefined
-  let currentTurnOutputTokens = 0
-  let lastDurationMs: number | undefined
-  let lastOutputTokens: number | undefined
-  let contextWindow: number | undefined
-  let llmMs = 0
-  let toolMs = 0
-  let decodeMs = 0
-  let decodeTokens = 0
+interface ToolCallUndo {
+  target: RemoteSessionToolCall
+  fields: Record<string, unknown>
+  subCalls: RemoteSessionToolCall[] | undefined
+  children: ToolCallUndo[] | undefined
+}
 
-  const items: RemoteSessionItem[] = []
-  const toolIndex = new Map<string, RemoteSessionToolCall>()
-  const toolOwner = new Map<string, RemoteSessionItem>()
-  const turnMap = new Map<number, RemoteSessionTurn>()
-  const stepStartTimes = new Map<string, number>()
-  const toolStartTimes = new Map<string, number>()
-  const retryItems = new Map<string, RemoteSessionItem>()
-  const commandItems = new Map<string, RemoteSessionItem>()
-  const pendingRetriesByTurn = new Map<number, RemoteSessionItem[]>()
-  const untaggedRetries: RemoteSessionItem[] = []
-  let hasCompaction = false
-  let todos: RemoteSessionTodo[] | undefined
-  const ensureTurn = (turnNo: number): RemoteSessionTurn => {
-    let entry = turnMap.get(turnNo)
-    if (entry === undefined) {
-      entry = { turn: turnNo }
-      turnMap.set(turnNo, entry)
+interface ItemUndo {
+  target: RemoteSessionItem
+  fields: Record<string, unknown>
+  toolCalls: RemoteSessionToolCall[] | undefined
+  toolCallUndo: ToolCallUndo[] | undefined
+}
+
+interface SpeculativeUndo {
+  scalars: ParserScalars
+  itemsLen: number
+  untaggedRetries: RemoteSessionItem[]
+  mapUndo: Array<() => void>
+  itemUndo: ItemUndo[]
+  savedItems: Set<RemoteSessionItem>
+}
+
+interface ParserState {
+  maxToolChars: number
+  maxTextChars: number
+  trackSnapshots: boolean
+  scalars: ParserScalars
+  items: RemoteSessionItem[]
+  toolIndex: Map<string, RemoteSessionToolCall>
+  toolOwner: Map<string, RemoteSessionItem>
+  turnMap: Map<number, RemoteSessionTurn>
+  stepStartTimes: Map<string, number>
+  toolStartTimes: Map<string, number>
+  retryItems: Map<string, RemoteSessionItem>
+  commandItems: Map<string, RemoteSessionItem>
+  pendingRetriesByTurn: Map<number, RemoteSessionItem[]>
+  untaggedRetries: RemoteSessionItem[]
+  publishedItems: RemoteSessionItem[]
+  itemPositions: Map<RemoteSessionItem, number>
+  indexedCount: number
+  dirtyIndices: Set<number>
+  undo: SpeculativeUndo | null
+}
+
+const createParserState = (options: ParseSessionOptions, trackSnapshots: boolean): ParserState => ({
+  maxToolChars: options.maxToolChars ?? DEFAULT_MAX_TOOL_CHARS,
+  maxTextChars: options.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS,
+  trackSnapshots,
+  scalars: {
+    sessionId: undefined,
+    cwd: undefined,
+    title: undefined,
+    model: undefined,
+    provider: undefined,
+    reasoningEffort: undefined,
+    permissionMode: undefined,
+    agentPreset: undefined,
+    openTurn: false,
+    latestEventSeq: null,
+    turns: 0,
+    steps: 0,
+    uncachedInputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    lastContextTokens: undefined,
+    currentTurnStartTime: undefined,
+    currentTurnNo: undefined,
+    currentTurnOutputTokens: 0,
+    lastDurationMs: undefined,
+    lastOutputTokens: undefined,
+    contextWindow: undefined,
+    llmMs: 0,
+    toolMs: 0,
+    decodeMs: 0,
+    decodeTokens: 0,
+    hasCompaction: false,
+    todos: undefined,
+  },
+  items: [],
+  toolIndex: new Map(),
+  toolOwner: new Map(),
+  turnMap: new Map(),
+  stepStartTimes: new Map(),
+  toolStartTimes: new Map(),
+  retryItems: new Map(),
+  commandItems: new Map(),
+  pendingRetriesByTurn: new Map(),
+  untaggedRetries: [],
+  publishedItems: [],
+  itemPositions: new Map(),
+  indexedCount: 0,
+  dirtyIndices: new Set(),
+  undo: null,
+})
+
+const mapSet = <K, V>(s: ParserState, map: Map<K, V>, key: K, value: V): void => {
+  const u = s.undo
+  if (u !== null) {
+    if (map.has(key)) {
+      const prev = map.get(key) as V
+      u.mapUndo.push(() => { map.set(key, prev) })
+    } else {
+      u.mapUndo.push(() => { map.delete(key) })
     }
+  }
+  map.set(key, value)
+}
+
+const mapDelete = <K, V>(s: ParserState, map: Map<K, V>, key: K): void => {
+  const u = s.undo
+  if (u !== null && map.has(key)) {
+    const prev = map.get(key) as V
+    u.mapUndo.push(() => { map.set(key, prev) })
+  }
+  map.delete(key)
+}
+
+const cloneToolCallSnapshot = (tc: RemoteSessionToolCall): RemoteSessionToolCall => ({
+  ...tc,
+  ...(tc.subCalls !== undefined ? { subCalls: tc.subCalls.map(cloneToolCallSnapshot) } : {}),
+})
+
+const cloneItemSnapshot = (item: RemoteSessionItem): RemoteSessionItem => ({
+  ...item,
+  ...(item.toolCalls !== undefined ? { toolCalls: item.toolCalls.map(cloneToolCallSnapshot) } : {}),
+})
+
+const saveToolCallUndo = (tc: RemoteSessionToolCall): ToolCallUndo => {
+  const { subCalls, ...fields } = tc
+  return {
+    target: tc,
+    fields,
+    subCalls,
+    children: subCalls?.map(saveToolCallUndo),
+  }
+}
+
+const restoreToolCallUndo = (u: ToolCallUndo): void => {
+  const t = u.target
+  for (const k of Object.keys(t)) {
+    if (k !== 'subCalls' && !Object.prototype.hasOwnProperty.call(u.fields, k)) {
+      delete (t as unknown as Record<string, unknown>)[k]
+    }
+  }
+  Object.assign(t, u.fields)
+  if (u.subCalls === undefined) {
+    delete t.subCalls
+  } else {
+    u.subCalls.length = u.children?.length ?? 0
+    const children = u.children ?? []
+    for (let i = 0; i < children.length; i += 1) {
+      const c = children[i]!
+      u.subCalls[i] = c.target
+      restoreToolCallUndo(c)
+    }
+    t.subCalls = u.subCalls
+  }
+}
+
+const saveItemUndo = (item: RemoteSessionItem): ItemUndo => {
+  const { toolCalls, ...fields } = item
+  return {
+    target: item,
+    fields,
+    toolCalls,
+    toolCallUndo: toolCalls?.map(saveToolCallUndo),
+  }
+}
+
+const restoreItemUndo = (u: ItemUndo): void => {
+  const item = u.target
+  for (const k of Object.keys(item)) {
+    if (k !== 'toolCalls' && !Object.prototype.hasOwnProperty.call(u.fields, k)) {
+      delete (item as unknown as Record<string, unknown>)[k]
+    }
+  }
+  Object.assign(item, u.fields)
+  if (u.toolCalls === undefined) {
+    delete item.toolCalls
+  } else {
+    item.toolCalls = u.toolCalls
+    const toolCallUndo = u.toolCallUndo ?? []
+    u.toolCalls.length = toolCallUndo.length
+    for (let i = 0; i < toolCallUndo.length; i += 1) {
+      const c = toolCallUndo[i]!
+      u.toolCalls[i] = c.target
+      restoreToolCallUndo(c)
+    }
+  }
+}
+
+const markDirty = (s: ParserState, item: RemoteSessionItem | undefined): void => {
+  if (!s.trackSnapshots || item === undefined) return
+  const u = s.undo
+  if (u !== null && !u.savedItems.has(item)) {
+    u.savedItems.add(item)
+    u.itemUndo.push(saveItemUndo(item))
+  }
+  while (s.indexedCount < s.items.length) {
+    s.itemPositions.set(s.items[s.indexedCount]!, s.indexedCount)
+    s.indexedCount += 1
+  }
+  const idx = s.itemPositions.get(item)
+  if (idx !== undefined) s.dirtyIndices.add(idx)
+}
+
+const rollbackSpeculative = (s: ParserState, u: SpeculativeUndo): void => {
+  Object.assign(s.scalars, u.scalars)
+  s.items.length = u.itemsLen
+  s.untaggedRetries.length = 0
+  for (let i = 0; i < u.untaggedRetries.length; i += 1) {
+    s.untaggedRetries.push(u.untaggedRetries[i]!)
+  }
+  for (let i = u.mapUndo.length - 1; i >= 0; i -= 1) u.mapUndo[i]!()
+  for (let i = 0; i < u.itemUndo.length; i += 1) restoreItemUndo(u.itemUndo[i]!)
+}
+
+function feedSessionChunk(s: ParserState, chunk: string): void {
+  const sc = s.scalars
+  const maxToolChars = s.maxToolChars
+  const maxTextChars = s.maxTextChars
+  const {
+    items,
+    toolIndex,
+    toolOwner,
+    turnMap,
+    stepStartTimes,
+    toolStartTimes,
+    retryItems,
+    commandItems,
+    pendingRetriesByTurn,
+    untaggedRetries,
+  } = s
+  const ensureTurn = (turnNo: number): RemoteSessionTurn => {
+    const prev = turnMap.get(turnNo)
+    const entry: RemoteSessionTurn = prev === undefined ? { turn: turnNo } : { ...prev }
+    mapSet(s, turnMap, turnNo, entry)
     return entry
   }
   const bumpItemSeq = (owner: RemoteSessionItem | undefined, eventSeq: number | undefined): void => {
     if (owner === undefined || eventSeq === undefined) return
+    markDirty(s, owner)
     const prev = owner.updatedSeq ?? owner.seq
     if (eventSeq > prev) owner.updatedSeq = eventSeq
   }
 
-  const lines = text.split('\n')
+  const lines = chunk.split('\n')
   for (let i = 0; i < lines.length; i += 1) {
     const rawLine = lines[i]?.trim()
     if (rawLine === undefined || rawLine === '') continue
@@ -496,14 +718,14 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     if (type === undefined) continue
 
     if (type === 'session') {
-      sessionId = readString(entry.id) ?? sessionId
-      cwd = readString(entry.cwd) ?? cwd
+      sc.sessionId = readString(entry.id) ?? sc.sessionId
+      sc.cwd = readString(entry.cwd) ?? sc.cwd
       continue
     }
 
     const seq = readNumber(entry.seq)
     if (seq !== undefined) {
-      latestEventSeq = latestEventSeq === null ? seq : Math.max(latestEventSeq, seq)
+      sc.latestEventSeq = sc.latestEventSeq === null ? seq : Math.max(sc.latestEventSeq, seq)
     }
     const time = readNumber(entry.time) ?? 0
     const data = (typeof entry.data === 'object' && entry.data !== null
@@ -512,25 +734,25 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
 
     if (type === 'session/title') {
       const t = readString(data.title)?.trim()
-      if (t !== undefined && t !== '') title = t
+      if (t !== undefined && t !== '') sc.title = t
       continue
     }
 
     if (type === 'working-directory/change' || type === 'workspace-root/change') {
       const nextCwd = readString(data.cwd) ?? readString(data.path)
-      if (nextCwd !== undefined && nextCwd !== '') cwd = nextCwd
+      if (nextCwd !== undefined && nextCwd !== '') sc.cwd = nextCwd
       continue
     }
 
     if (type === 'model/selection') {
-      model = readString(data.model) ?? model
-      provider = readString(data.provider) ?? provider
-      reasoningEffort = readString(data.reasoningEffort) ?? reasoningEffort
+      sc.model = readString(data.model) ?? sc.model
+      sc.provider = readString(data.provider) ?? sc.provider
+      sc.reasoningEffort = readString(data.reasoningEffort) ?? sc.reasoningEffort
       continue
     }
 
     if (type === 'request/context') {
-      contextWindow = readNumber(data.contextWindow) ?? contextWindow
+      sc.contextWindow = readNumber(data.contextWindow) ?? sc.contextWindow
       continue
     }
 
@@ -542,9 +764,9 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         ? header.config as Record<string, unknown>
         : undefined
       if (config !== undefined) {
-        model = readString(config.model) ?? model
-        provider = readString(config.provider) ?? provider
-        reasoningEffort = readString(config.reasoningEffort) ?? reasoningEffort
+        sc.model = readString(config.model) ?? sc.model
+        sc.provider = readString(config.provider) ?? sc.provider
+        sc.reasoningEffort = readString(config.reasoningEffort) ?? sc.reasoningEffort
       }
       continue
     }
@@ -552,7 +774,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
     if (type === 'permission/preset' || type === 'sandbox/mode') {
       const preset = readString(data.preset) ?? readString(data.mode) ?? readString(data.value)
       if (preset === 'workspace-write' || preset === 'danger-full-access' || preset === 'read-only') {
-        permissionMode = preset
+        sc.permissionMode = preset
       }
       continue
     }
@@ -561,53 +783,54 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const direct = readString(data.agentPreset)
       const carried = readString(data.dshSshPreset)
       const preset = direct !== undefined && direct !== '' ? direct : carried
-      if (preset !== undefined && preset !== '') agentPreset = preset
+      if (preset !== undefined && preset !== '') sc.agentPreset = preset
       continue
     }
 
     if (type === 'turn/start') {
-      openTurn = true
-      turns += 1
-      currentTurnStartTime = time > 0 ? time : undefined
-      currentTurnOutputTokens = 0
-      const turnNo = readNumber(data.turn) ?? turns
-      currentTurnNo = turnNo
+      sc.openTurn = true
+      sc.turns += 1
+      sc.currentTurnStartTime = time > 0 ? time : undefined
+      sc.currentTurnOutputTokens = 0
+      const turnNo = readNumber(data.turn) ?? sc.turns
+      sc.currentTurnNo = turnNo
       const entry = ensureTurn(turnNo)
       if (time > 0) entry.startedAt = time
       continue
     }
 
     if (type === 'step/start') {
-      steps += 1
+      sc.steps += 1
       const turnNo = readNumber(data.turn)
       const stepNo = readNumber(data.step)
       if (turnNo !== undefined && stepNo !== undefined && time > 0) {
-        stepStartTimes.set(`${turnNo}:${stepNo}`, time)
+        mapSet(s, stepStartTimes, `${turnNo}:${stepNo}`, time)
       }
       continue
     }
 
     if (type === 'turn/end') {
-      openTurn = false
-      if (currentTurnStartTime !== undefined && time >= currentTurnStartTime) {
-        lastDurationMs = Math.max(1, time - currentTurnStartTime)
-        if (currentTurnOutputTokens > 0) lastOutputTokens = currentTurnOutputTokens
+      sc.openTurn = false
+      if (sc.currentTurnStartTime !== undefined && time >= sc.currentTurnStartTime) {
+        sc.lastDurationMs = Math.max(1, time - sc.currentTurnStartTime)
+        if (sc.currentTurnOutputTokens > 0) sc.lastOutputTokens = sc.currentTurnOutputTokens
       }
-      const turnNo = readNumber(data.turn) ?? turns
-      if (currentTurnNo === turnNo) currentTurnNo = undefined
+      const turnNo = readNumber(data.turn) ?? sc.turns
+      if (sc.currentTurnNo === turnNo) sc.currentTurnNo = undefined
       const entry = ensureTurn(turnNo)
       if (time > 0) entry.endedAt = time
       const ended = readTurnEnd(data)
       if (ended.reason !== undefined) entry.reason = ended.reason
       if (ended.error !== undefined) entry.error = ended.error
       const cancelScheduledRetry = (item: RemoteSessionItem): void => {
+        markDirty(s, item)
         if (item.retry?.state !== 'scheduled') return
         item.retry = { ...item.retry, state: 'cancelled' }
         bumpItemSeq(item, seq)
       }
       const turnRetries = pendingRetriesByTurn.get(turnNo)
       if (turnRetries !== undefined) {
-        pendingRetriesByTurn.delete(turnNo)
+        mapDelete(s, pendingRetriesByTurn, turnNo)
         for (const item of turnRetries) cancelScheduledRetry(item)
       }
       if (untaggedRetries.length > 0) {
@@ -643,8 +866,8 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const bounded = truncateText(extracted.text, maxTextChars)
       if (bounded.text === '' && extracted.images.length === 0) continue
       if (sourceKind === 'compact-checkpoint') {
-        if (!hasCompaction) {
-          hasCompaction = true
+        if (!sc.hasCompaction) {
+          sc.hasCompaction = true
           items.push({
             seq: seq ?? items.length,
             time,
@@ -665,7 +888,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
           kind: 'trigger',
           text: bounded.text,
           sourceKind,
-          ...(currentTurnNo !== undefined ? { turn: currentTurnNo } : {}),
+          ...(sc.currentTurnNo !== undefined ? { turn: sc.currentTurnNo } : {}),
           ...(context !== undefined ? { context } : {}),
           ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
           ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
@@ -679,7 +902,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
           kind: 'context',
           text: bounded.text,
           sourceKind,
-          ...(currentTurnNo !== undefined ? { turn: currentTurnNo } : {}),
+          ...(sc.currentTurnNo !== undefined ? { turn: sc.currentTurnNo } : {}),
           context,
           ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
           ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
@@ -691,7 +914,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         time,
         kind: 'user',
         text: bounded.text,
-        ...(currentTurnNo !== undefined ? { turn: currentTurnNo } : {}),
+        ...(sc.currentTurnNo !== undefined ? { turn: sc.currentTurnNo } : {}),
         ...(sourceKind !== undefined ? { sourceKind } : {}),
         ...(extracted.images.length > 0 ? { images: extracted.images } : {}),
         ...(bounded.truncated ? { truncated: true, totalBytes: bounded.totalBytes } : {}),
@@ -719,7 +942,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
           done: false,
           ...(argBound !== undefined ? { arguments: argBound.text } : {}),
         }
-        if (call.callId !== '') toolIndex.set(call.callId, call)
+        if (call.callId !== '') mapSet(s, toolIndex, call.callId, call)
         return call
       })
 
@@ -736,23 +959,23 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         const uIn = readNumber(rawUsage.uncachedInputTokens)
           ?? (rawTotalIn !== undefined ? Math.max(0, rawTotalIn - uCacheRead - uCacheWrite) : 0)
         const uOut = readNumber(rawUsage.outputTokens) ?? readNumber(rawUsage.completion_tokens) ?? 0
-        uncachedInputTokens += uIn
-        outputTokens += uOut
-        cacheReadTokens += uCacheRead
-        cacheWriteTokens += uCacheWrite
-        currentTurnOutputTokens += uOut
+        sc.uncachedInputTokens += uIn
+        sc.outputTokens += uOut
+        sc.cacheReadTokens += uCacheRead
+        sc.cacheWriteTokens += uCacheWrite
+        sc.currentTurnOutputTokens += uOut
         const ctxCandidate = rawTotalIn ?? (uIn + uCacheRead + uCacheWrite)
-        if (ctxCandidate > 0) lastContextTokens = ctxCandidate
+        if (ctxCandidate > 0) sc.lastContextTokens = ctxCandidate
       }
-      const msgModel = readString(msg.model) ?? model
-      const msgProvider = readString(msg.provider) ?? provider
+      const msgModel = readString(msg.model) ?? sc.model
+      const msgProvider = readString(msg.provider) ?? sc.provider
       if (turn !== undefined && step !== undefined) {
         const stepStart = stepStartTimes.get(`${turn}:${step}`)
         if (stepStart !== undefined && time >= stepStart) {
           const elapsed = Math.max(0, time - stepStart)
-          llmMs += elapsed
-          decodeMs += elapsed
-          decodeTokens += usage?.outputTokens ?? 0
+          sc.llmMs += elapsed
+          sc.decodeMs += elapsed
+          sc.decodeTokens += usage?.outputTokens ?? 0
         }
       }
 
@@ -778,7 +1001,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       }
       items.push(assistantItem)
       for (const call of boundedTools) {
-        if (call.callId !== '') toolOwner.set(call.callId, assistantItem)
+        if (call.callId !== '') mapSet(s, toolOwner, call.callId, assistantItem)
       }
       continue
     }
@@ -789,12 +1012,13 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const args = stringifyArguments(data.arguments)
       const argBound = args !== undefined ? truncateText(args, maxToolChars) : undefined
       if (callId !== '' && toolIndex.has(callId)) {
+        markDirty(s, toolOwner.get(callId))
         const existing = toolIndex.get(callId)!
         let changed = false
         if (time > 0 && existing.time !== time) { existing.time = time; changed = true }
         const step = readNumber(data.step)
         if (existing.step === undefined && step !== undefined) { existing.step = step; changed = true }
-        if (!toolStartTimes.has(callId) && time > 0) toolStartTimes.set(callId, time)
+        if (!toolStartTimes.has(callId) && time > 0) mapSet(s, toolStartTimes, callId, time)
         if (existing.arguments === undefined && argBound !== undefined) {
           existing.arguments = argBound.text
           changed = true
@@ -811,27 +1035,28 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         ...(argBound !== undefined ? { arguments: argBound.text } : {}),
       }
       if (call.callId !== '') {
-        toolIndex.set(call.callId, call)
-        if (time > 0) toolStartTimes.set(call.callId, time)
+        mapSet(s, toolIndex, call.callId, call)
+        if (time > 0) mapSet(s, toolStartTimes, call.callId, time)
       }
       const prev = items[items.length - 1]
       const turn = readNumber(data.turn)
       if (prev !== undefined && prev.kind === 'assistant' && (turn === undefined || prev.turn === turn)) {
+        markDirty(s, prev)
         if (prev.toolCalls === undefined) prev.toolCalls = [call]
         else prev.toolCalls.push(call)
-        if (call.callId !== '') toolOwner.set(call.callId, prev)
+        if (call.callId !== '') mapSet(s, toolOwner, call.callId, prev)
         bumpItemSeq(prev, seq)
       } else {
         const toolItem: RemoteSessionItem = {
           seq: seq ?? items.length,
           time,
           kind: 'assistant',
-          ...((turn ?? currentTurnNo) !== undefined ? { turn: turn ?? currentTurnNo } : {}),
+          ...((turn ?? sc.currentTurnNo) !== undefined ? { turn: turn ?? sc.currentTurnNo } : {}),
           text: '',
           toolCalls: [call],
         }
         items.push(toolItem)
-        if (call.callId !== '') toolOwner.set(call.callId, toolItem)
+        if (call.callId !== '') mapSet(s, toolOwner, call.callId, toolItem)
       }
       continue
     }
@@ -842,6 +1067,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const subId = readString(data.subCallId) ?? ''
       const root = rootId !== '' ? toolIndex.get(rootId) : undefined
       if (root === undefined) continue
+      markDirty(s, toolOwner.get(rootId))
       const parent = parentId === rootId || parentId === ''
         ? root
         : findNestedCall(root, parentId)
@@ -898,6 +1124,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const isError = Boolean(msg.isError) || errText !== undefined
 
       if (callId !== '' && toolIndex.has(callId)) {
+        markDirty(s, toolOwner.get(callId))
         const target = toolIndex.get(callId)!
         target.done = true
         target.output = bounded.text
@@ -907,14 +1134,14 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         if (isError) target.isError = true
         if (errText !== undefined) target.error = errText
         const startTime = toolStartTimes.get(callId)
-        if (startTime !== undefined && time >= startTime) toolMs += Math.max(0, time - startTime)
+        if (startTime !== undefined && time >= startTime) sc.toolMs += Math.max(0, time - startTime)
         bumpItemSeq(toolOwner.get(callId), seq)
       }
       continue
     }
 
     if (type === 'todo/write') {
-      todos = readTodos(data.todos) ?? []
+      sc.todos = readTodos(data.todos) ?? []
       continue
     }
 
@@ -944,11 +1171,17 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         retry,
       }
       items.push(item)
-      if (retryId !== '') retryItems.set(retryId, item)
+      if (retryId !== '') mapSet(s, retryItems, retryId, item)
       if (turn !== undefined) {
         const pending = pendingRetriesByTurn.get(turn)
-        if (pending === undefined) pendingRetriesByTurn.set(turn, [item])
-        else pending.push(item)
+        if (pending === undefined) mapSet(s, pendingRetriesByTurn, turn, [item])
+        else {
+          if (s.undo !== null) {
+            const prevLen = pending.length
+            s.undo.mapUndo.push(() => { pending.length = prevLen })
+          }
+          pending.push(item)
+        }
       } else {
         untaggedRetries.push(item)
       }
@@ -959,6 +1192,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const retryId = readString(data.retryId) ?? ''
       const item = retryId !== '' ? retryItems.get(retryId) : undefined
       if (item?.retry !== undefined) {
+        markDirty(s, item)
         item.retry = { ...item.retry, state: 'started' }
         bumpItemSeq(item, seq)
       }
@@ -979,7 +1213,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
         command: { commandId, name, ...(args !== undefined ? { args } : {}), status: 'running' },
       }
       items.push(item)
-      if (commandId !== '') commandItems.set(commandId, item)
+      if (commandId !== '') mapSet(s, commandItems, commandId, item)
       continue
     }
 
@@ -987,6 +1221,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const commandId = readString(data.commandId) ?? ''
       const item = commandId !== '' ? commandItems.get(commandId) : undefined
       if (item?.command !== undefined) {
+        markDirty(s, item)
         const output = readString(data.text)
         item.command = {
           ...item.command,
@@ -1002,7 +1237,7 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       const extracted = extractTextParts(data.summary)
       const bounded = truncateText(extracted.text, maxTextChars)
       if (bounded.text !== '') {
-        hasCompaction = true
+        sc.hasCompaction = true
         items.push({
           seq: seq ?? items.length,
           time,
@@ -1013,46 +1248,134 @@ export function parseSessionJsonl(text: string, options: ParseSessionOptions = {
       }
     }
   }
+}
 
-  const effectiveTurns = turns > 0 ? turns : items.filter(i => i.kind === 'user').length
-  const effectiveSteps = steps > 0 ? steps : items.filter(i => i.kind === 'assistant').length
+const buildSessionResult = (s: ParserState, speculative: boolean): ParsedSessionLog => {
+  const sc = s.scalars
+  const items = s.items
+  const effectiveTurns = sc.turns > 0 ? sc.turns : items.filter(i => i.kind === 'user').length
+  const effectiveSteps = sc.steps > 0 ? sc.steps : items.filter(i => i.kind === 'assistant').length
   const stats: RemoteSessionStats | undefined = (
-    effectiveTurns > 0 || effectiveSteps > 0 || uncachedInputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0
+    effectiveTurns > 0 || effectiveSteps > 0 || sc.uncachedInputTokens > 0 || sc.outputTokens > 0 || sc.cacheReadTokens > 0
   )
     ? {
         turns: effectiveTurns,
         steps: effectiveSteps,
-        uncachedInputTokens,
-        outputTokens,
-        cacheReadTokens,
-        cacheWriteTokens,
-        ...(lastContextTokens !== undefined ? { contextTokens: lastContextTokens } : {}),
-        ...(lastDurationMs !== undefined ? { lastDurationMs } : {}),
-        ...(lastOutputTokens !== undefined ? { lastOutputTokens } : {}),
-        ...(llmMs > 0 ? { llmMs } : {}),
-        ...(toolMs > 0 ? { toolMs } : {}),
-        ...(decodeMs > 0 ? { decodeMs } : {}),
-        ...(decodeTokens > 0 ? { decodeTokens } : {}),
+        uncachedInputTokens: sc.uncachedInputTokens,
+        outputTokens: sc.outputTokens,
+        cacheReadTokens: sc.cacheReadTokens,
+        cacheWriteTokens: sc.cacheWriteTokens,
+        ...(sc.lastContextTokens !== undefined ? { contextTokens: sc.lastContextTokens } : {}),
+        ...(sc.lastDurationMs !== undefined ? { lastDurationMs: sc.lastDurationMs } : {}),
+        ...(sc.lastOutputTokens !== undefined ? { lastOutputTokens: sc.lastOutputTokens } : {}),
+        ...(sc.llmMs > 0 ? { llmMs: sc.llmMs } : {}),
+        ...(sc.toolMs > 0 ? { toolMs: sc.toolMs } : {}),
+        ...(sc.decodeMs > 0 ? { decodeMs: sc.decodeMs } : {}),
+        ...(sc.decodeTokens > 0 ? { decodeTokens: sc.decodeTokens } : {}),
       }
     : undefined
 
-  return {
-    sessionId,
-    cwd,
-    title,
-    model,
-    provider,
-    ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-    ...(permissionMode !== undefined ? { permissionMode } : {}),
-    ...(agentPreset !== undefined ? { agentPreset } : {}),
-    ...(stats !== undefined ? { stats } : {}),
-    turns: [...turnMap.values()].sort((a, b) => a.turn - b.turn),
-    ...(todos !== undefined ? { todos } : {}),
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
-    running: openTurn,
-    items,
-    latestEventSeq,
+  let outItems = items
+  if (s.trackSnapshots) {
+    if (speculative) {
+      outItems = s.publishedItems.slice(0, items.length)
+      for (const idx of s.dirtyIndices) {
+        if (idx < outItems.length) outItems[idx] = cloneItemSnapshot(items[idx]!)
+      }
+      for (let i = outItems.length; i < items.length; i += 1) {
+        outItems.push(cloneItemSnapshot(items[i]!))
+      }
+    } else {
+      const published = s.publishedItems
+      for (const idx of s.dirtyIndices) {
+        if (idx < published.length) published[idx] = cloneItemSnapshot(items[idx]!)
+      }
+      s.dirtyIndices.clear()
+      for (let i = published.length; i < items.length; i += 1) {
+        published.push(cloneItemSnapshot(items[i]!))
+      }
+      published.length = items.length
+      outItems = published.slice()
+    }
   }
+
+  return {
+    sessionId: sc.sessionId,
+    cwd: sc.cwd,
+    title: sc.title,
+    model: sc.model,
+    provider: sc.provider,
+    ...(sc.reasoningEffort !== undefined ? { reasoningEffort: sc.reasoningEffort } : {}),
+    ...(sc.permissionMode !== undefined ? { permissionMode: sc.permissionMode } : {}),
+    ...(sc.agentPreset !== undefined ? { agentPreset: sc.agentPreset } : {}),
+    ...(stats !== undefined ? { stats } : {}),
+    turns: [...s.turnMap.values()].sort((a, b) => a.turn - b.turn),
+    ...(sc.todos !== undefined ? { todos: sc.todos } : {}),
+    ...(sc.contextWindow !== undefined ? { contextWindow: sc.contextWindow } : {}),
+    running: sc.openTurn,
+    items: outItems,
+    latestEventSeq: sc.latestEventSeq,
+  }
+}
+
+export function parseSessionJsonl(text: string, options: ParseSessionOptions = {}): ParsedSessionLog {
+  const state = createParserState(options, false)
+  feedSessionChunk(state, text)
+  return buildSessionResult(state, false)
+}
+
+export interface SessionJsonlProjector {
+  parse(text: string): ParsedSessionLog
+  reset(): void
+}
+
+export function createSessionJsonlProjector(options: ParseSessionOptions = {}): SessionJsonlProjector {
+  let state = createParserState(options, true)
+  let lastText: string | null = null
+  let committedEnd = 0
+
+  const reset = (): void => {
+    state = createParserState(options, true)
+    lastText = null
+    committedEnd = 0
+  }
+
+  const parse = (text: string): ParsedSessionLog => {
+    // String.prototype.startsWith walks chars in CSA (~12ms on 16MB); slice + === uses native String::Equals memcmp.
+    const canAppend = lastText !== null && text.length > lastText.length && text.slice(0, lastText.length) === lastText
+    if (!canAppend) reset()
+
+    const nextCommittedEnd = text.lastIndexOf('\n') + 1
+    if (nextCommittedEnd > committedEnd) {
+      feedSessionChunk(state, text.slice(committedEnd, nextCommittedEnd))
+      committedEnd = nextCommittedEnd
+    }
+    lastText = text
+
+    const tail = text.slice(committedEnd)
+    if (tail.trim() === '') return buildSessionResult(state, false)
+
+    const u: SpeculativeUndo = {
+      scalars: { ...state.scalars },
+      itemsLen: state.items.length,
+      untaggedRetries: state.untaggedRetries.slice(),
+      mapUndo: [],
+      itemUndo: [],
+      savedItems: new Set(),
+    }
+    state.undo = u
+    let result: ParsedSessionLog
+    try {
+      feedSessionChunk(state, tail)
+      result = buildSessionResult(state, true)
+    } finally {
+      rollbackSpeculative(state, u)
+      state.undo = null
+    }
+    return result
+  }
+
+  return { parse, reset }
 }
 
 export function clampPageLimit(limit?: number): number {

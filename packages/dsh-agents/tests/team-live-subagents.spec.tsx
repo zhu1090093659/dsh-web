@@ -5,6 +5,7 @@ import { TeamLiveTab, TEAM_LIVE_POLL_MS } from '../src/client/team-live.tsx'
 import { collectSubagentRows, catalogTeamSource } from '../src/client/team-source.ts'
 import type { SquadTeamSnapshot, SubagentActivityRow } from '../src/client/team-source.ts'
 import { createSessionFaces } from '../src/client/session-faces.ts'
+import type { SubagentSessionRetainer } from '../src/client/subagent-history.ts'
 import { t } from '../src/client/locales.ts'
 import { click, flush, mount, unmountAll } from './render.tsx'
 import { fakeTeamSource, fakeTransport, sessionListOf, squadRunOf, stateOf, subagentCatalogOf, teamOf } from './agents-fixtures.ts'
@@ -126,8 +127,8 @@ describe('live team subagent catalog model', () => {
 })
 
 describe('live team right-sidebar subagent display', () => {
-  it('operator in a normal conversation with a running subagent sees the subagent live instead of the squad empty state and opens its session', async () => {
-    // Given a normal conversation without squad runs and a running one-shot subagent active for 1h23m
+  it('operator in a normal conversation with a running subagent sees pet portraits or bot fallback and opens in-panel live process without navigating away', async () => {
+    // Given a normal conversation with one running one-shot subagent and an opener spy
     const transport = fakeTransport({ state: async () => stateOf([teamOf()], []) })
     const list = sessionListOf(
       { 'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-1', label: '设计千禧年宣传片前期', mode: 'one-shot', createdAt: now - 2 * 60 * 60_000 }]) } },
@@ -138,22 +139,125 @@ describe('live team right-sidebar subagent display', () => {
     faces.offerTeamSource(source)
     const opened: string[] = []
     faces.offerOpener((sessionId: string) => { opened.push(sessionId) })
-    // When the live tab mounts on that conversation
     const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
     await settle()
     const root = must(view.container, '[data-dsh-part="team-live"]')
-    // Then the panel shows the real subagent title, mode and elapsed duration without a fabricated Lead row
     expect(root.textContent).toContain(t('teamLive.subagent.title'))
     expect(root.textContent).toContain('设计千禧年宣传片前期')
     expect(root.textContent).toContain(t('teamLive.subagent.mode.oneShot'))
     expect(root.textContent).toContain(t('teamLive.elapsed.hours', { hours: '1', minutes: '23' }))
     expect(root.textContent).not.toContain('Lead')
     expect(root.textContent).not.toContain(t('teamLive.noRunTitle'))
-    // When the operator clicks the subagent row
-    click(must(view.container, '[data-dsh-part="team-live-member"]'))
-    // Then navigation opens the exact subagent session rather than an in-panel synthetic detail
+    // When the overview renders without a pet catalog
+    const row = must(view.container, 'button[data-dsh-part="team-live-member"]')
+    // Then the non-pet avatar renders a glyph icon rather than the label's first character
+    const avatar = must(row, '[class*="avatar"]')
+    expect(avatar.querySelectorAll('svg')).toHaveLength(1)
+    expect(avatar.textContent).toBe('')
+    // When the operator clicks the subagent card
+    click(row)
+    await settle()
+    const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
+    // Then detail opens in place, offers explicit full-session navigation and returns cleanly
+    expect(opened).toEqual([])
+    expect(detail.textContent).toContain('设计千禧年宣传片前期')
+    expect(detail.textContent).toContain(t('teamLive.subagent.detail.unavailable'))
+    const fullButton = Array.from(detail.querySelectorAll('button')).find(button => button.textContent?.includes(t('teamLive.detail.openSession')))
+    if (fullButton === undefined) throw new Error('expected full session button in subagent detail')
+    click(fullButton)
     expect(opened).toEqual(['sub-1'])
-    expect(view.container.querySelector('[data-dsh-part="team-live-detail"]')).toBeNull()
+    const back = Array.from(detail.querySelectorAll('button')).find(button => button.textContent?.includes(t('teamLive.subagent.detailBack')))
+    if (back === undefined) throw new Error('expected back button in subagent detail')
+    click(back)
+    await settle()
+    expect(view.container.querySelectorAll('[data-dsh-part="team-live-detail"]')).toHaveLength(0)
+    expect(view.container.querySelectorAll('button[data-dsh-part="team-live-member"]')).toHaveLength(1)
+  })
+
+  it('operator viewing a running subagent sees assigned pet portraits and stage notes with streaming text instead of per-tool rows', async () => {
+    // Given a running continuable subagent with durable tool history, a session retainer and a pet catalog
+    const transport = fakeTransport({ state: async () => stateOf([teamOf()], []) })
+    const list = sessionListOf(
+      { 'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-live', label: '开', mode: 'continuable', createdAt: now - 10_000 }]) } },
+      { 'sub-live': { running: true } },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    const durable = (seq: number, type: string, data: unknown) => ({ type: 'event' as const, event: { type, seq, time: now - 10_000 + seq, data } })
+    const transient = (seq: number, text: string) => ({ type: 'transient' as const, event: { type: 'assistant/live-chunk', seq, time: now, data: { attemptId: 'att-1', turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text } } } })
+    type Entry = ReturnType<typeof durable> | ReturnType<typeof transient>
+    let entries: Entry[] = [
+      durable(1, 'user/message', { content: [{ type: 'text', text: '帮我核对第一季度市场数据' }], source: { kind: 'user' } }),
+      durable(2, 'tool/call', { turn: 1, step: 1, callId: 'call-1', name: 'web_search', arguments: '{"query":"Q1 市场数据"}' }),
+      durable(3, 'tool/result', { turn: 1, step: 1, message: { role: 'tool', content: [{ type: 'text', text: '已找到 3 份财报' }], toolCallId: 'call-1' } }),
+      durable(4, 'tool/call', { turn: 1, step: 1, callId: 'prog-1', name: 'progress_update', arguments: '{"message":"已拿到三份财报，开始核对口径"}' }),
+    ]
+    let sessionRunning = true
+    const eventListeners = new Set<() => void>()
+    const sessionListeners = new Set<() => void>()
+    let releases = 0
+    const targets: unknown[] = []
+    const windowFace = {
+      getSnapshot: () => ({ entries, hasMore: false, revision: entries.length, change: { kind: 'replace' as const, entries } }),
+      subscribe: (listener: () => void) => { eventListeners.add(listener); return () => { eventListeners.delete(listener) } },
+    }
+    const sessionFace = {
+      getSnapshot: () => ({ sessionId: 'sub-live', running: sessionRunning, openState: 'open', hasMore: false, loadingOlder: false, openError: null }),
+      subscribe: (listener: () => void) => { sessionListeners.add(listener); return () => { sessionListeners.delete(listener) } },
+      loadOlder: async () => {},
+    }
+    const retainer: SubagentSessionRetainer = {
+      retain: (target) => {
+        targets.push(target)
+        return {
+          sessionId: 'sub-live',
+          binding: { sessionId: 'sub-live', session: sessionFace, eventSource: windowFace, ctx: {} },
+          ready: Promise.resolve({}),
+          release: () => { releases += 1 },
+        } as never
+      },
+    }
+    faces.offerSubagentSessions(retainer)
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[{ id: 'miao', name: 'Miao', renderer: 'frames2d', image: { kind: 'frame', url: '/pet/miao.png' } }]} />)
+    // When the operator opens the subagent card after portraits load
+    await settle()
+    expect(view.container.querySelectorAll('[data-pet-id="miao"]')).toHaveLength(1)
+    click(must(view.container, 'button[data-dsh-part="team-live-member"]'))
+    await settle()
+    // Then detail retains the exact child address and renders task text and stage progress without tool rows
+    expect(targets).toEqual([{ parentSessionId: 'lead-1', childSessionId: 'sub-live', mode: 'continuable' }])
+    const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
+    const timeline = () => must(detail, '[data-dsh-part="team-live-timeline"]')
+    expect(timeline().textContent).toContain('帮我核对第一季度市场数据')
+    expect(timeline().textContent).toContain('已拿到三份财报，开始核对口径')
+    expect(timeline().textContent).not.toContain('web_search')
+    expect(timeline().textContent).not.toContain('已找到 3 份财报')
+    // When live assistant chunks stream in
+    act(() => {
+      entries = [...entries, transient(5, '正在对比'), transient(6, '三份财报的营收口径')]
+      for (const listener of [...eventListeners]) listener()
+    })
+    // Then the joined streaming reply appears immediately as the active item
+    expect(timeline().textContent).toContain('正在对比三份财报的营收口径')
+    expect(must(timeline(), '[data-tone="active"]').textContent).toContain(t('teamLive.subagent.event.replying'))
+    // When a new tool call starts
+    act(() => {
+      entries = [...entries, durable(7, 'tool/call', { turn: 1, step: 2, callId: 'call-2', name: 'code_run', arguments: '{"command":"python check.py"}' })]
+      for (const listener of [...eventListeners, ...sessionListeners]) listener()
+    })
+    // Then the current-action headline names the tool while the stage list stays free of tool arguments
+    expect(detail.textContent).toContain(t('teamLive.action.toolRunning', { title: 'code_run' }))
+    expect(timeline().textContent).not.toContain('python check.py')
+    // When the operator returns to the list
+    const back = Array.from(detail.querySelectorAll('button')).find(button => button.textContent?.includes(t('teamLive.subagent.detailBack')))
+    if (back === undefined) throw new Error('expected back button in subagent detail')
+    click(back)
+    await settle()
+    // Then the session reference and both subscriptions are released
+    expect(releases).toBe(1)
+    expect(eventListeners.size).toBe(0)
+    expect(sessionListeners.size).toBe(0)
+    expect(view.container.querySelectorAll('[data-dsh-part="team-live-detail"]')).toHaveLength(0)
   })
 
   it('operator sees idle subagents without folding, external subagents without a button, and live transitions into the active group', async () => {

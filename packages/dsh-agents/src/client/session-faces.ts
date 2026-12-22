@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { catalogTeamSource, sessionListFace, unavailableTeamSource } from './team-source.ts'
 import type { CatalogRefresh, SquadTeamSource } from './team-source.ts'
+import type { SubagentSessionRetainer } from './subagent-history.ts'
 
 export interface WorkspaceOpener {
   openSession(sessionId: string): void
@@ -11,6 +12,7 @@ export interface WorkspaceOpener {
 export interface SessionFaces {
   readonly openSession: ((sessionId: string) => void) | undefined
   readonly teamSource: SquadTeamSource
+  readonly subagentSessions: SubagentSessionRetainer | undefined
   readonly version: number
 }
 
@@ -19,6 +21,7 @@ export interface SessionFacesStore {
   subscribe(listener: () => void): () => void
   offerOpener(opener: ((sessionId: string) => void) | undefined): void
   offerTeamSource(source: SquadTeamSource | undefined): void
+  offerSubagentSessions(face: SubagentSessionRetainer | undefined): void
 }
 
 export function openerFrom(workspace: unknown): ((sessionId: string) => void) | undefined {
@@ -34,13 +37,15 @@ export function createSessionFaces(): SessionFacesStore {
   const listeners = new Set<() => void>()
   let openSession: ((sessionId: string) => void) | undefined
   let teamSource: SquadTeamSource = fallback
-  let snapshot: SessionFaces = { openSession, teamSource, version: 0 }
+  let subagentSessions: SubagentSessionRetainer | undefined
+  let snapshot: SessionFaces = { openSession, teamSource, subagentSessions, version: 0 }
 
-  const commit = (next: { openSession: typeof openSession; teamSource: SquadTeamSource }): void => {
-    if (next.openSession === openSession && next.teamSource === teamSource) return
+  const commit = (next: { openSession: typeof openSession; teamSource: SquadTeamSource; subagentSessions: SubagentSessionRetainer | undefined }): void => {
+    if (next.openSession === openSession && next.teamSource === teamSource && next.subagentSessions === subagentSessions) return
     openSession = next.openSession
     teamSource = next.teamSource
-    snapshot = { openSession, teamSource, version: snapshot.version + 1 }
+    subagentSessions = next.subagentSessions
+    snapshot = { openSession, teamSource, subagentSessions, version: snapshot.version + 1 }
     for (const listener of listeners) listener()
   }
 
@@ -51,12 +56,23 @@ export function createSessionFaces(): SessionFacesStore {
       return () => { listeners.delete(listener) }
     },
     offerOpener(opener: ((sessionId: string) => void) | undefined): void {
-      commit({ openSession: opener, teamSource })
+      commit({ openSession: opener, teamSource, subagentSessions })
     },
     offerTeamSource(source: SquadTeamSource | undefined): void {
-      commit({ openSession, teamSource: source ?? fallback })
+      commit({ openSession, teamSource: source ?? fallback, subagentSessions })
+    },
+    offerSubagentSessions(face: SubagentSessionRetainer | undefined): void {
+      commit({ openSession, teamSource, subagentSessions: face })
     },
   }
+}
+
+function subagentSessionFace(sessions: unknown): SubagentSessionRetainer | undefined {
+  if (typeof sessions !== 'object' || sessions === null) return undefined
+  const candidate = sessions as { retain?: unknown }
+  if (typeof candidate.retain !== 'function') return undefined
+  const face = sessions as SubagentSessionRetainer
+  return { retain: (target, options) => face.retain(target, options) }
 }
 
 function refreshProjectionsFace(sessions: unknown): CatalogRefresh | undefined {
@@ -80,7 +96,11 @@ export function bridgeSessionFaces(ctx: ClientContext, store: SessionFacesStore)
       const service = inner.get('sessions')
       const list = sessionListFace(service)
       store.offerTeamSource(list === undefined ? undefined : catalogTeamSource(list, refreshProjectionsFace(service)))
-      return () => { store.offerTeamSource(undefined) }
+      store.offerSubagentSessions(subagentSessionFace(service))
+      return () => {
+        store.offerSubagentSessions(undefined)
+        store.offerTeamSource(undefined)
+      }
     }, 'dsh-agents: live team bridge')
   })
 }

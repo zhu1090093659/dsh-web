@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-22-team-live-subagent-stage-detail.md: b3edc05615fda176655ef6f26308564945b3da48
+2026-12-22-team-live-subagent-stage-detail.zh.md: 054c1ef5f853f3ff384d2f64d8504803d353955b

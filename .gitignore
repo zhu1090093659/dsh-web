@@ -62,6 +62,7 @@ packages/*/lib/
 /packages/dsh-agents/src/client/PluginSettingsCard.tsx
 /packages/dsh-agents/src/client/RangeBubble.tsx
 /packages/dsh-agents/src/client/SegmentGroup.tsx
+/packages/dsh-agents/src/client/method-interceptors.ts
 /packages/dsh-agents/src/client/plugin-card-seat.ts
 /packages/dsh-agents/src/client/settings-card.module.css
 /packages/dsh-agents/src/client/settings-entry-form.ts
@@ -123,6 +124,7 @@ packages/*/lib/
 /packages/dsh-skill-explorer/src/loopback.ts
 /packages/dsh-skill-explorer/src/mount-once.ts
 /packages/dsh-skill-explorer/src/pair-access.ts
+/packages/dsh-ssh/src/client/remote-projects/method-interceptors.ts
 /packages/dsh-ssh/src/client/telemetry.ts
 /packages/dsh-ssh/src/connection-trust.ts
 /packages/dsh-ssh/src/dsh-home.ts

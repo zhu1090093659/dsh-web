@@ -2,6 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteSessionReading } from '../../protocol.ts'
 import type { RemoteProjectsController } from './controller.ts'
 import { isRecord, toRpcError, toWorkspaceArchiveError } from './session-action-utils.ts'
+import { installMethodInterceptors } from './method-interceptors.ts'
 
 type ServiceObject = Record<string, unknown>
 type PatchOutcome = { result: unknown } | undefined
@@ -32,52 +33,17 @@ function readStoreSnapshot(store: unknown): ServiceObject {
 
 function patchNamespaceMethods(
   ctx: ClientContext,
-  deps: readonly string[],
   serviceName: string,
   patches: Record<string, PatchHandler>,
 ): () => void {
-  const applyTo = (service: ServiceObject | undefined): (() => void) => {
-    if (service === undefined) return () => {}
-    const restores: Array<() => void> = []
-    for (const [method, handler] of Object.entries(patches)) {
-      const original = service[method]
-      if (typeof original !== 'function') continue
-      const descriptor = Object.getOwnPropertyDescriptor(service, method)
-      const originalFn = original as (...a: unknown[]) => unknown
-      const wrapped = function (this: unknown, ...args: unknown[]): unknown {
-        const outcome = handler(args)
-        if (outcome === undefined) return originalFn.apply(this, args)
-        return outcome.result
-      }
-      try {
-        Object.defineProperty(service, method, { configurable: true, enumerable: true, writable: true, value: wrapped })
-      } catch {
-        continue
-      }
-      restores.push(() => {
-        try {
-          if (descriptor !== undefined) Object.defineProperty(service, method, descriptor)
-          else delete service[method]
-        } catch {
-          // Service disposed before unmount.
-        }
-      })
+  const handlers: Record<string, (args: unknown[]) => unknown> = {}
+  for (const [method, handler] of Object.entries(patches)) {
+    handlers[method] = (args) => {
+      const outcome = handler(args)
+      return outcome === undefined ? undefined : outcome.result
     }
-    return () => { for (const restore of restores.splice(0)) restore() }
   }
-
-  const inject = (ctx as unknown as {
-    inject?: (services: readonly string[], callback: (inner: ClientContext) => (() => void) | void) => { dispose?: () => unknown }
-  }).inject
-  if (typeof inject !== 'function') {
-    return applyTo(getService(ctx, serviceName))
-  }
-  try {
-    const feed = inject.call(ctx, deps, inner => applyTo(getService(inner, serviceName)))
-    return () => { try { void feed.dispose?.() } catch { /* feed already disposed */ } }
-  } catch {
-    return applyTo(getService(ctx, serviceName))
-  }
+  return installMethodInterceptors(ctx, serviceName, handlers)
 }
 
 function sessionStatusReading(ctx: unknown): ServiceObject | undefined {
@@ -108,7 +74,7 @@ export function installMirrorSessionActions(
 ): () => void {
   const disposers: Array<() => void> = []
 
-  disposers.push(patchNamespaceMethods(ctx, ['remote.session'], 'remote.session', {
+  disposers.push(patchNamespaceMethods(ctx, 'remote.session', {
     rename: (args) => {
       const req = args[0]
       if (!isRecord(req) || typeof req.sessionId !== 'string') return undefined
@@ -138,7 +104,7 @@ export function installMirrorSessionActions(
     },
   }))
 
-  disposers.push(patchNamespaceMethods(ctx, ['workspaces'], 'workspaces', {
+  disposers.push(patchNamespaceMethods(ctx, 'workspaces', {
     archiveSession: (args) => {
       const sessionId = typeof args[0] === 'string' ? args[0] : ''
       const target = controller.remoteTargetForLocal(sessionId)
@@ -169,7 +135,7 @@ export function installMirrorSessionActions(
     },
   }))
 
-  disposers.push(patchNamespaceMethods(ctx, ['remote.sessionStatus'], 'remote.sessionStatus', {
+  disposers.push(patchNamespaceMethods(ctx, 'remote.sessionStatus', {
     mark: (args) => {
       if (typeof args[0] !== 'string') return undefined
       const target = controller.remoteTargetForLocal(args[0])

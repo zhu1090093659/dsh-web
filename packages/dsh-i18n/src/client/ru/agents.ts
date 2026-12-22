@@ -395,6 +395,7 @@ export const ru: Record<string, string> = {
   'modelMenu.harnessLead': 'Lead на Harness',
   'modelMenu.openUnavailable': 'Этот интерфейс сейчас не может открыть сессию. Повторите попытку позже.',
   'mirror.textOnly': 'Нативная сессия Harness сейчас принимает только текст. Сначала удалите вложения.',
+  'mirror.harnessLaunchNotMirror': 'Выбранный Harness не перехватил эту сессию (хост вернул ответ без зеркала), поэтому сообщение не отправлено в локальный цикл модели. Повторите попытку или выберите Harness заново.',
   'mirror.permissionFallbackTitle': '{name} запрашивает разрешение',
   'mirror.allowOnce': 'Разрешить один раз',
   'mirror.allowAlways': 'Разрешать всегда',

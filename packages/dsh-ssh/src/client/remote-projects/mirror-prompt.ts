@@ -6,6 +6,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteProjectsApi } from './controller.ts'
+import { installMethodInterceptors } from './method-interceptors.ts'
 
 interface MirrorPromptBridge {
   isMirrorSessionId(sessionId: string): boolean
@@ -90,78 +91,37 @@ async function forwardSelectModel(
   }
 }
 
-type MethodHandler = (original: (...args: unknown[]) => unknown, args: unknown[]) => unknown
-
-function patchNamespace(inner: ClientContext, serviceName: string, patches: Record<string, MethodHandler>): () => void {
-  const service = (inner as unknown as { get?(name: string): unknown }).get?.(serviceName)
-  if (service === undefined || typeof service !== 'object') return () => {}
-  const target = service as Record<string, unknown>
-  const restores: Array<() => void> = []
-  for (const [method, handler] of Object.entries(patches)) {
-    const descriptor = Object.getOwnPropertyDescriptor(target, method)
-    const original = target[method]
-    if (typeof original !== 'function') continue
-    const wrapped = function (this: unknown, ...args: unknown[]): unknown {
-      const overridden = handler(original as (...a: unknown[]) => unknown, args)
-      if (overridden !== undefined && typeof (overridden as { then?: unknown }).then === 'function') {
-        return (overridden as Promise<unknown>).then(value => (
-          value === undefined ? (original as (...a: unknown[]) => unknown).apply(this, args) : value
-        ))
-      }
-      if (overridden !== undefined) return overridden
-      return (original as (...a: unknown[]) => unknown).apply(this, args)
-    }
-    try {
-      Object.defineProperty(target, method, { configurable: true, enumerable: true, writable: true, value: wrapped })
-    } catch {
-      continue
-    }
-    restores.push(() => {
-      try {
-        if (descriptor !== undefined) Object.defineProperty(target, method, descriptor)
-        else delete target[method]
-      } catch { /* namespace service already disposed */ }
-    })
-  }
-  return () => { for (const restore of restores.splice(0)) restore() }
-}
-
 export function installMirrorPromptInterception(
   ctx: ClientContext,
   bridge: MirrorPromptBridge,
   api: RemoteProjectsApi,
 ): () => void {
-  const inject = (ctx as unknown as {
-    inject?: (deps: readonly string[], callback: (inner: ClientContext) => (() => void) | void) => { dispose?: () => unknown }
-  }).inject
-  if (typeof inject !== 'function') return () => {}
-  const feeds: Array<{ dispose?: () => unknown }> = []
-  try {
-    feeds.push(inject.call(ctx, ['remote.session'], (inner) => patchNamespace(inner, 'remote.session', {
-      prompt: (original, args) => {
+  const disposers = [
+    installMethodInterceptors(ctx, 'remote.session', {
+      prompt: (args) => {
         const request = args[0]
         if (!isRecord(request)) return undefined
         const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
         if (!bridge.isMirrorSessionId(sessionId)) return undefined
         return forwardPrompt(api, sessionId, request)
       },
-      cancel: (original, args) => {
+      cancel: (args) => {
         const request = args[0]
         if (!isRecord(request)) return undefined
         const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
         if (!bridge.isMirrorSessionId(sessionId)) return undefined
         return forwardCancel(api, sessionId)
       },
-      selectModel: (original, args) => {
+      selectModel: (args) => {
         const request = args[0]
         if (!isRecord(request)) return undefined
         const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
         if (!bridge.isMirrorSessionId(sessionId)) return undefined
         return forwardSelectModel(api, sessionId, request)
       },
-    })))
-    feeds.push(inject.call(ctx, ['remote.subagents'], (inner) => patchNamespace(inner, 'remote.subagents', {
-      prompt: async (original, args) => {
+    }),
+    installMethodInterceptors(ctx, 'remote.subagents', {
+      prompt: async (args) => {
         const request = args[0]
         if (!isRecord(request)) return undefined
         const childSessionId = typeof request.childSessionId === 'string' ? request.childSessionId : ''
@@ -172,7 +132,7 @@ export function installMirrorPromptInterception(
         if (!knownMirror && !result.ok && isNotMirrorError(new Error(result.error.message))) return undefined
         return result
       },
-      interruptByUser: async (original, args) => {
+      interruptByUser: async (args) => {
         const childSessionId = typeof args[0] === 'string' ? args[0] : ''
         if (childSessionId === '') return undefined
         const knownMirror = bridge.isMirrorSessionId(childSessionId)
@@ -181,7 +141,7 @@ export function installMirrorPromptInterception(
         if (!knownMirror && !result.ok && isNotMirrorError(new Error(result.error.message))) return undefined
         return result
       },
-      selectModelByUser: async (original, args) => {
+      selectModelByUser: async (args) => {
         const request = args[0]
         if (!isRecord(request)) return undefined
         const childSessionId = typeof request.childSessionId === 'string' ? request.childSessionId : ''
@@ -192,13 +152,10 @@ export function installMirrorPromptInterception(
         if (!knownMirror && !result.ok && isNotMirrorError(new Error(result.error.message))) return undefined
         return result
       },
-    })))
-  } catch {
-    // Service injection may be unavailable in minimal client harnesses.
-  }
+    }),
+  ]
   return () => {
-    for (const feed of feeds.splice(0)) {
-      try { void feed.dispose?.() } catch { /* feed already disposed */ }
-    }
+    for (const dispose of disposers.splice(0)) dispose()
   }
 }
+

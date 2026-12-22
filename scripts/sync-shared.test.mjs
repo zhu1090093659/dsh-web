@@ -57,14 +57,14 @@ test('copies cover the settings trio for all consumers plus host and http helper
   // is six client copies and no package-root test setup — the provider's own
   // component tests mount nothing that needs the browser module loader.
   // Host connection-trust copies plus the task-board host helpers bring the
-  // totals to 138 entries / 80 client copies / 47 host copies.
+  // totals to 140 entries / 82 client copies / 47 host copies.
   // dsh-browser-view's real-browser settings card adds seven client copies:
   // the card chrome, form primitives, stylesheet, entry fallback, card seat,
   // bubble) and deliberately none of the entry-bound form fallback: its fields
   // dsh-task-board-ssh also adds src/mount-once.ts (the host-half single-instance
-  assert.equal(entries.length, 138)
+  assert.equal(entries.length, 140)
   const clientTrio = entries.filter(entry => entry.target.includes('/src/client/'))
-  assert.equal(clientTrio.length, 80)
+  assert.equal(clientTrio.length, 82)
   const hostCopies = entries.filter(entry => entry.target.includes('/src/host/')
     || entry.target.includes('/src/dsh-home.ts')
     || entry.target.includes('/src/mount-once.ts')

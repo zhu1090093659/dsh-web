@@ -103,7 +103,8 @@ export function apply(ctx: ClientContext): void {
   try {
     const disposePromptBridge = installNativeMirrorPromptBridge(ctx, mirrorBridge, transport, () => optionalService(ctx, 'sessions'), targetStore, () => faces.getSnapshot().openSession)
     ctx.effect(() => disposePromptBridge, 'dsh-agents: native mirror prompt bridge')
-  } catch {
+  } catch (error) {
+    console.error('[dsh-agents] native mirror prompt bridge failed to install', error)
   }
   try {
     const disposeDisplayBridge = installMirrorDisplayBridge(ctx, mirrorBridge)

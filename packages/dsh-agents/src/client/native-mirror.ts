@@ -1,6 +1,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { AgentsTransport } from './host-api.ts'
 import type { NativeLaunchTarget } from '../protocol.ts'
+import { installMethodInterceptors } from './method-interceptors.ts'
 
 export interface PendingAgentTarget {
   readonly target: NativeLaunchTarget
@@ -136,43 +137,6 @@ function textFromContent(content: unknown): string | undefined {
   return text.trim() === '' ? undefined : text
 }
 
-type MethodHandler = (args: unknown[]) => unknown
-
-function patchNamespace(inner: ClientContext, serviceName: string, patches: Record<string, MethodHandler>): () => void {
-  const get = (inner as unknown as { get?: (name: string) => unknown }).get
-  const service = typeof get === 'function' ? get.call(inner, serviceName) : undefined
-  if (service === undefined || typeof service !== 'object') return () => {}
-  const target = service as Record<string, unknown>
-  const restores: Array<() => void> = []
-  for (const [method, handler] of Object.entries(patches)) {
-    const descriptor = Object.getOwnPropertyDescriptor(target, method)
-    const original = target[method]
-    if (typeof original !== 'function') continue
-    const wrapped = function (this: unknown, ...args: unknown[]): unknown {
-      const overridden = handler(args)
-      if (overridden !== undefined && typeof (overridden as { then?: unknown }).then === 'function') {
-        return (overridden as Promise<unknown>).then(value => (
-          value === undefined ? (original as (...a: unknown[]) => unknown).apply(this, args) : value
-        ))
-      }
-      if (overridden !== undefined) return overridden
-      return (original as (...a: unknown[]) => unknown).apply(this, args)
-    }
-    try {
-      Object.defineProperty(target, method, { configurable: true, enumerable: true, writable: true, value: wrapped })
-    } catch {
-      continue
-    }
-    restores.push(() => {
-      try {
-        if (descriptor !== undefined) Object.defineProperty(target, method, descriptor)
-        else delete target[method]
-      } catch { /* namespace already disposed */ }
-    })
-  }
-  return () => { for (const restore of restores.splice(0)) restore() }
-}
-
 /** Retire cancelled queued optimistic echoes through the local Session's own failure retirement path. */
 export function retireMirrorSubmissions(sessions: unknown, sessionId: string, requestIds: readonly string[]): number {
   if (requestIds.length === 0 || typeof sessions !== 'object' || sessions === null) return 0
@@ -200,10 +164,6 @@ export function retireMirrorSubmissions(sessions: unknown, sessionId: string, re
 }
 
 export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: MirrorBridge, transport: AgentsTransport, getSessions?: () => unknown, targets?: AgentTargetStore, getOpenSession?: () => ((sessionId: string) => void) | undefined): () => void {
-  const inject = (ctx as unknown as {
-    inject?: (deps: readonly string[], callback: (inner: ClientContext) => (() => void) | void) => { dispose?: () => unknown }
-  }).inject
-  if (typeof inject !== 'function') return () => {}
   bridge.setIdsSource(() => transport.nativeMirrorIds())
   const readSessions = (): unknown => {
     if (getSessions !== undefined) {
@@ -221,48 +181,56 @@ export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: Mirr
     if (text === undefined) return Promise.resolve(failureResult(new Error(t('mirror.textOnly'))))
     const requestId = typeof request.requestId === 'string' && request.requestId !== '' ? request.requestId : undefined
     const mode = request.mode === 'steer' ? 'steer' : request.mode === 'queue' ? 'queue' : undefined
-    return transport.nativeMirrorPrompt({
-      localSessionId: sessionId,
-      text,
-      ...(requestId === undefined ? {} : { requestId }),
-      ...(mode === undefined ? {} : { mode }),
-    }).then(
-      () => ({ ok: true as const, value: { accepted: true } }),
-      (error: unknown) => failureResult(error),
-    )
+    return Promise.resolve()
+      .then(() => transport.nativeMirrorPrompt({
+        localSessionId: sessionId,
+        text,
+        ...(requestId === undefined ? {} : { requestId }),
+        ...(mode === undefined ? {} : { mode }),
+      }))
+      .then(
+        () => ({ ok: true as const, value: { accepted: true } }),
+        (error: unknown) => failureResult(error),
+      )
   }
   const forwardCancel = (sessionId: string): Promise<RemoteResultLike> =>
-    transport.nativeMirrorCancel({ localSessionId: sessionId }).then(
-      (result) => {
-        const dropped = Array.isArray(result?.droppedRequestIds) ? result.droppedRequestIds : []
-        if (dropped.length > 0) retireMirrorSubmissions(readSessions(), sessionId, dropped)
-        return { ok: true as const, value: { accepted: true } }
-      },
-      (error: unknown) => failureResult(error),
-    )
+    Promise.resolve()
+      .then(() => transport.nativeMirrorCancel({ localSessionId: sessionId }))
+      .then(
+        (result) => {
+          const dropped = Array.isArray(result?.droppedRequestIds) ? result.droppedRequestIds : []
+          if (dropped.length > 0) retireMirrorSubmissions(readSessions(), sessionId, dropped)
+          return { ok: true as const, value: { accepted: true } }
+        },
+        (error: unknown) => failureResult(error),
+      )
   const forwardBoundTarget = (sessionId: string, request: Record<string, unknown>, pending: PendingAgentTarget): Promise<RemoteResultLike | undefined> => {
     const text = textFromContent(request.content)
     const requestId = typeof request.requestId === 'string' && request.requestId !== '' ? request.requestId : undefined
-    return transport.nativeLaunch({
-      target: pending.target,
-      sessionId,
-      ...(text === undefined ? {} : { firstMessage: text }),
-      ...(requestId === undefined ? {} : { requestId }),
-    }).then(
-      (result) => {
-        targets?.clear(sessionId)
-        if (result.mirror) {
+    return Promise.resolve()
+      .then(() => transport.nativeLaunch({
+        target: pending.target,
+        sessionId,
+        ...(text === undefined ? {} : { firstMessage: text }),
+        ...(requestId === undefined ? {} : { requestId }),
+      }))
+      .then(
+        (result): RemoteResultLike | undefined => {
+          if (!result.mirror) {
+            if (pending.target.kind === 'harness') return failureResult(new Error(t('mirror.harnessLaunchNotMirror')))
+            targets?.clear(sessionId)
+            if (result.sessionId !== sessionId) {
+              getOpenSession?.()?.(result.sessionId)
+              return { ok: true as const, value: { accepted: true } }
+            }
+            return undefined
+          }
+          targets?.clear(sessionId)
           bridge.add(sessionId)
           return { ok: true as const, value: { accepted: true } }
-        }
-        if (result.sessionId !== sessionId) {
-          getOpenSession?.()?.(result.sessionId)
-          return { ok: true as const, value: { accepted: true } }
-        }
-        return undefined
-      },
-      (error: unknown) => failureResult(error),
-    )
+        },
+        (error: unknown) => failureResult(error),
+      )
   }
   const afterRefresh = async (sessionId: string, forward: () => Promise<RemoteResultLike>): Promise<RemoteResultLike | undefined> => {
     const refreshed = await bridge.refresh([sessionId])
@@ -271,41 +239,28 @@ export function installNativeMirrorPromptBridge(ctx: ClientContext, bridge: Mirr
     if (refreshed || bridge.isKnownNonMirror(sessionId)) return undefined
     return failureResult(new Error(t('error.unreachable')))
   }
-  const feeds: Array<{ dispose?: () => unknown }> = []
-  try {
-    feeds.push(inject.call(ctx, ['remote.session'], (inner) => patchNamespace(inner, 'remote.session', {
-      prompt: (args) => {
-        const request = args[0]
-        if (!isRecord(request)) return undefined
-        const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
-        if (sessionId === '') return undefined
-        const pending = targets?.get(sessionId)
-        if (pending !== undefined) return forwardBoundTarget(sessionId, request, pending)
-        if (bridge.isMirrorSessionId(sessionId)) return forwardPrompt(sessionId, request)
-        if (bridge.isKnownNonMirror(sessionId)) return undefined
-        return afterRefresh(sessionId, () => forwardPrompt(sessionId, request))
-      },
-      cancel: (args) => {
-        const request = args[0]
-        if (!isRecord(request)) return undefined
-        const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
-        if (sessionId === '') return undefined
-        if (bridge.isMirrorSessionId(sessionId)) return forwardCancel(sessionId)
-        if (bridge.isKnownNonMirror(sessionId)) return undefined
-        return afterRefresh(sessionId, () => forwardCancel(sessionId))
-      },
-    })))
-  } catch {
-    for (const feed of feeds.splice(0)) {
-      try { void feed.dispose?.() } catch { /* already disposed */ }
-    }
-    return () => {}
-  }
-  return () => {
-    for (const feed of feeds.splice(0)) {
-      try { void feed.dispose?.() } catch { /* already disposed */ }
-    }
-  }
+  return installMethodInterceptors(ctx, 'remote.session', {
+    prompt: (args) => {
+      const request = args[0]
+      if (!isRecord(request)) return undefined
+      const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
+      if (sessionId === '') return undefined
+      const pending = targets?.get(sessionId)
+      if (pending !== undefined) return forwardBoundTarget(sessionId, request, pending)
+      if (bridge.isMirrorSessionId(sessionId)) return forwardPrompt(sessionId, request)
+      if (bridge.isKnownNonMirror(sessionId)) return undefined
+      return afterRefresh(sessionId, () => forwardPrompt(sessionId, request))
+    },
+    cancel: (args) => {
+      const request = args[0]
+      if (!isRecord(request)) return undefined
+      const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
+      if (sessionId === '') return undefined
+      if (bridge.isMirrorSessionId(sessionId)) return forwardCancel(sessionId)
+      if (bridge.isKnownNonMirror(sessionId)) return undefined
+      return afterRefresh(sessionId, () => forwardCancel(sessionId))
+    },
+  })
 }
 
 /** Keep mirror ids fresh across tabs and reconnects: initial load, unknown listed ids, focus/visibility, and reconnect. */

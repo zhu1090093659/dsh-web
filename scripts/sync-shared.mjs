@@ -68,6 +68,14 @@ const MANIFEST = [
   {
     // legacy first-level settings navigation. The service owns keyed mounting;
     // this helper only reconciles the standalone fallback.
+    file: 'method-interceptors.ts',
+    source: 'shared/client/method-interceptors.ts',
+    targets: [
+      'packages/dsh-agents/src/client/method-interceptors.ts',
+      'packages/dsh-ssh/src/client/remote-projects/method-interceptors.ts',
+    ],
+  },
+  {
     file: 'web-extension-page.ts',
     source: 'shared/client/settings/web-extension-page.ts',
     targets: [

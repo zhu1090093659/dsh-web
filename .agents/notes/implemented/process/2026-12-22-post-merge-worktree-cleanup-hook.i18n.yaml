@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-22-post-merge-worktree-cleanup-hook.md: 094d7abec832e8cbc31be46002d027fc4438fac4
+2026-12-22-post-merge-worktree-cleanup-hook.zh.md: ca9f0e183eaf331c34db7a6f614af31b77b89f83

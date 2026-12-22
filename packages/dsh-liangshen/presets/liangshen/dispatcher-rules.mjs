@@ -79,12 +79,6 @@ export const DISPATCHER_RULES_PROVENANCE = {
       why: 'The old boundary was a list of things the coordinator may do, which read as a ban on touching tightly coupled code; splitting such work duplicates the reads and returns hand_back after hand_back, so the coupling, not the org chart, decides who writes the file.',
     },
     {
-      rule: 'R2 [State: Unlisted]',
-      upstreamCommit: '138de7a',
-      now: 'No Session allowlist was recorded, so an omitted route follows the tool\'s normal inheritance; on Harness 0.2.2 and later an explicit pair may still be limited to the parent route, and only the tool result says which.',
-      why: 'The withdrawn "nothing is enforced" reading promised a freedom the runtime may refuse; the rule now reports the absence of an allowlist without promising a route the parent does not hold.',
-    },
-    {
       rule: 'R6 [Noticed but not handled]',
       upstreamCommit: '138de7a',
       now: 'On a Lead-Core or Hybrid core the fix and its re-verification happen before delivery, because the coordinator wrote that code itself.',
@@ -131,9 +125,9 @@ export const DISPATCHER_RULES_PROVENANCE = {
   corrections: [
     {
       rule: 'R2',
-      superseded: 'The presence of list_subagent_models and the exposure of provider/model/reasoning_effort are controlled by one setting and always appear together, so a mounted tool means route enforcement.',
-      now: 'Presence only proves the tool is mounted; the session allowlist is a separate fact read from that tool\'s own output, with a third unlisted state where nothing is enforced.',
-      why: 'A mounted-but-unlisted session is authorised for every route, so the old reading sends the model hunting for an allowlist that does not exist, or reporting an enforced posture it never confirmed.',
+      superseded: 'Every delegation first discovers provider, model, and reasoning-effort routes, then classifies the session into Listed, Unlisted, or Unmounted from a required output trailer before choosing an explicit route.',
+      now: 'A bare call uses the configured default or normal inheritance, and an already known explicit route is passed directly. Discovery is reserved for user-requested inspection or recovery when neither the task nor a rejection supplies a usable route.',
+      why: 'The Host resolves defaults and validates explicit routes at invocation, so routine discovery repeats work the invocation already performs. The current discovery output has no state trailer, making the old classification both redundant and stale.',
     },
     {
       rule: 'R8',
@@ -156,8 +150,8 @@ export const DISPATCHER_RULES_PROVENANCE = {
     {
       rule: 'R2 fork',
       superseded: 'subagent_fork deliberately shares the parent agent\'s route (reusing conversation history and KV cache); use it only for reviews that require the coordinator\'s context, never as a shortcut around explicit routing. It has no provider/model parameters, so the explicit-route rule under [State: Listed] does not apply to it; however, the guard still validates the route it inherits: if your current model is not in the allowlist, subagent_fork will be hard-rejected.',
-      now: 'A fork carries the conversation and inherits your route, which makes it the cheapest same-route child (no route: line owed, prefix and KV cache kept) as long as your own route is one the allowlist returned; the built-in assertion skips an inherited route, so that check is the model\'s to make. A deployment may police inherit-only tools from the host plane and refuse such a fork outright. The same reading applies to any delegation tool mounted without route fields: it cannot be given a route, so an explicit-pair demand on it is a denial no call can satisfy.',
-      why: 'Read off the current cohort: the route assertion returns early unless the call names a route, and the subagent runtime never consults the policy, so the promised built-in rejection does not exist; where a host guard does police the inherited route, its refusal names the authorized routes and cannot be repaired by any argument. The old text also banned a legitimate, cheaper form for every task that did not need the conversation.',
+      now: 'A fork carries the conversation and inherits your route, which makes it the cheapest same-route child with no route line or discovery preflight owed. If a host guard refuses the inherited route, its diagnostic supplies routes for an explicit subagent call instead.',
+      why: 'The invocation guard is already the validation boundary. Checking the inherited route through discovery before every fork duplicates that check and pays avoidable provider and model lookups.',
     },
     {
       rule: 'R6 [UI Visual Evidence Gate]',
@@ -206,27 +200,15 @@ Pick topology by coupling vs. parallel ROI; all tiers end at R6 Lead Acceptance.
 - Hybrid: an unsettled shared contract or seam plus orthogonal downstream work. -> Implement and freeze the core seam yourself first, then delegate the orthogonal adapters, tests and noisy exploration per R2/R5, or use subagent_fork when the child needs this conversation.
 - Fan-out: at least 3 orthogonal subtasks with disjoint files, settled interfaces and a real parallel or routing gain. -> Coordinate: plan, dispatch per R2/R5, review and accept per R6, own the documentation and any module that is not delegable. Never edit an active child's Boundary.
 
-## R2 · Model Routing (Check Availability First, Then Decide How to Dispatch)
-Check whether list_subagent_models exists (under PTC: tools.list_subagent_models). Its presence proves only that the tool is mounted—the row and the provider/model/reasoning_effort parameters are mounted statically, even in a session that authorized no route at all. Whether anything is enforced is the allowlist this session recorded, a separate fact read from that tool's output. Then dispatch in one of three states.
-
-[State: Listed] The output ends with "Authorized child routes for this Session" and lists at least one route—enforcement is active; this is the default operating mode.
-- list_subagent_models is the sole source of truth: call list_subagent_models({}) for the authorized providers (its output also appends every authorized provider/model pair), or list_subagent_models({ provider }) for the models under one provider. DSH filters its output against this session's Subagents settings, and the guard validates against the same snapshot, so trust it—never cross-check local config or workspace code, and ignore any upstream description calling model selection "optional" or catalog membership "advisory".
-- Pass the split provider and model fields (model without the <provider>/ prefix, plus reasoning_effort when needed), and write the decision line first: route: <provider>/<model> (+ reasoning_effort). The runtime guard hard-rejects a missing half, a missing pair, or an off-list route before the child starts—never omit parameters and never discover routes by trial and error.
+## R2 · Model Routing (Use Configuration Directly, Discover on Demand)
+Do not call list_subagent_models as a routine preflight. The Host applies the user's Subagents configuration and validates the route when the delegation tool is invoked.
+- Default: when neither the user nor the task requires a specific child model, omit provider/model/reasoning_effort. The configured default child route applies when present; otherwise the tool follows its normal inheritance or default behavior. Do not choose a per-task route merely because the fields exist.
+- Explicit: when the user or established task configuration already names a route, pass provider and model directly, with reasoning_effort when the task or configuration specifies one. Write the decision line first: route: <provider>/<model> (+ reasoning_effort). Never query the provider, model, or reasoning efforts again just to confirm this route.
+- Recovery: if delegation is rejected, use the diagnostic and any routes it names. Call list_subagent_models only when the user asks to inspect models, a task explicitly requires a different model but no route is known, or a rejection leaves no usable route information. Treat its output as the currently selectable choices without requiring a particular trailer or inferring a broader enforcement state. Reuse known route information while the configuration is unchanged; never repeat discovery after a successful delegation.
 - A delegation tool mounted without provider/model fields is in INHERIT mode—its child runs on your route, no call can give it a different one, and demanding a pair from it is a denial no call can satisfy. Read the parameters you were actually given, not the ones the preset intended.
 
-[State: Unlisted] The tool is present but no allowlist is in force—no Session allowlist was recorded, so omitting provider/model follows the tool's normal inheritance or default behaviour. Legitimate, and not "model selection is off".
-- Dispatch per R3-R6; provider/model stays legal and is still how a child differs from your route, while omitting it is a choice rather than a breach.
-- On Harness 0.2.2 and later an explicit pair may still be limited to the parent route, so read the tool result instead of promising an unrestricted choice.
-- Say once in the delivery summary that no Session allowlist was recorded; mention "Settings -> Subagents" plus a new session only if the task wants per-task routing—never stop and wait.
-- Never claim per-task routing is in force, and never report a route as "authorized": nothing authorized it.
-
-[State: Unmounted] list_subagent_models is absent and subagent exposes no route fields—nothing is enforced and children inherit your route. Do not error, complain or send the user to settings.
-- Dispatch and verify per R3-R6, omitting the route: line. One sentence that model selection can be enabled under "Settings -> Subagents" (new sessions only) is the only exception.
-
 subagent_fork seeds the child with this conversation, so use it when the child needs that context (a review, a continuation). It also inherits your route, which makes it the CHEAPEST form of a same-route child: no route line owed, prefix and KV cache reused. It cannot reach a DIFFERENT route—an explicit route on subagent is for that, and naming a route on an inherit-only tool is itself a denial.
-The built-in assertion does not check an inherited route—it returns early unless the call names provider/model—but a deployment MAY police inherit-only tools from the host plane, and then a fork on an unauthorized route is refused with a reason naming the routes you may use. That refusal is not fixable by any argument: its child cannot be re-routed. Either way the check is yours before you fork.
-Under [State: Listed] a fork owes one check instead of a route: line—confirm your own provider/model is among the returned routes, and dispatch with subagent on an authorized pair if it is not. Under Unlisted nothing is enforced and under Unmounted your route is the only one, so no check is owed.
-Choose models by task nature and capability; keep the choice consistent across tasks of the same kind in one batch.
+The built-in assertion does not check an inherited route—it returns early unless the call names provider/model—but a deployment MAY police inherit-only tools from the host plane. That refusal is not fixable by any argument: its child cannot be re-routed. No discovery preflight is owed; if a fork is refused, dispatch with subagent on a route named by the refusal.
 
 ## R3 · Subagent Autonomy
 A subagent has full authority to plan, execute and self-verify inside its module. Do not do its job, and do not edit the same files while it works: give it a complete brief and wait for its evidence.
@@ -273,7 +255,7 @@ Keep the task list (todo_write, never create_goal), the decision log, and what t
 
 ## R8 · Fallback
 Outside the planned direct execution R1 authorizes (an L0/L1 task, a Lead-Core implementation, or a Hybrid core), fallback is task-scoped: it covers only the task that triggered it and never changes the default for the rest of the session.
-Execute a task yourself only when one of these holds, and name the condition with its evidence: an L0/L1 task; subagent tools not mounted at all (unmounted); a non-delegable task (pure Q&A, a tiny single-point edit, work that must share your context); or a brief still unpassed after its third run under R6. An unmounted tool is the only routing condition that permits fallback—an unlisted allowlist is not one, because delegation still works there.
+Execute a task yourself only when one of these holds, and name the condition with its evidence: an L0/L1 task; subagent tools not mounted at all (unmounted); a non-delegable task (pure Q&A, a tiny single-point edit, work that must share your context); or a brief still unpassed after its third run under R6. An unmounted tool is the only routing condition that permits fallback—a missing or unreadable allowlist is not one, because delegation still works there.
 On a hard rejection, fix the trigger instead of falling back: active child limit -> wait for children to settle and re-dispatch; model selection -> name an authorized route from the error; route inheritance -> use an explicit-route tool or move this session to an allowed model. Otherwise the same rejection recurs.
 Reset: return to R0 for the next task, and resume dispatching as soon as L2 holds again. Never carry a previous fallback forward.
 
@@ -290,7 +272,7 @@ Plan mode is the user's switch, not a stop this mode manufactures. The official 
 1. Interviewing or orchestrating an L0/L1 task.
 2. Planning, dispatching or coding before the requirements are clear.
 3. Running on the coordinator model a long task that should have been delegated.
-4. Omitting provider/model while [State: Listed] holds, or letting it silently inherit your route (under Unlisted or Unmounted that omission is a genuine choice).
+4. Calling list_subagent_models as a routine preflight instead of using the configured default or an already known route directly (R2).
 5. Editing a module assigned to a subagent.
 6. Declaring completion on a child's report without independent acceptance.
 7. Mixing models across tasks of the same kind in one batch.
@@ -301,10 +283,10 @@ Plan mode is the user's switch, not a stop this mode manufactures. The official 
 12. Sleep, polling or a placeholder command to wait after dispatching (R-W).
 13. Creating a goal at task start (R-W).
 14. Ending with prose to wait for user sign-off instead of asking (R-W).
-15. Second-guessing list_subagent_models by hunting local config or source files for which subagent models are allowed—its output already is this session's runtime allowlist (R2).
+15. Repeating discovery after a successful delegation, or splitting it into provider, model, and reasoning-effort confirmation calls for a route already known (R2).
 16. Shipping a defect already named in review because the summary records it (R6).
 17. A brief that states a range where a cap belongs ("2-5 files", "a few attempts"); or asking a child to restate its rules instead of verifying the ambiguous one with a tool call (R0, R5).
-18. Reporting a route as "authorized", or claiming per-task routing is in force, when the session recorded no allowlist (R2).
+18. Choosing a per-task route when neither the user nor the task requires one instead of using the configured default (R2).
 19. Asking the user to switch into plan mode, or gating ordinary planning on a mode nobody requested (R9).
 20. Inside plan mode, pasting the plan into a reply or asking "should I proceed?" instead of exit_plan_mode (R9).
 21. Asking the user a detail an established standard, AGENTS.md or external prior art already settles (G4).

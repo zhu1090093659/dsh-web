@@ -686,7 +686,7 @@ describe('liangshen-minimal-prompt', () => {
         '## R8 · Fallback',
         '## R9 · Plan Pipeline',
         '## Anti-Patterns (Any Occurrence Is a Violation)',
-        '15. Second-guessing list_subagent_models',
+        '15. Repeating discovery after a successful delegation',
         '[Standing Subagent Contract]',
         '[Subagent Report Protocol]',
         '[Coordinator-Only Tools]',
@@ -719,13 +719,13 @@ describe('liangshen-minimal-prompt', () => {
       expect(text).not.toMatch(/\{\{/)
     })
 
-    test('operator forks a same-route child only after checking that route is allowed', () => {
-      // Given the appended block, When the fork guidance is read, Then a fork
-      // Given the appended block, When the fork guidance is read, Then a fork
-      // Given the appended block, When the fork guidance is read, Then a fork
+    test('operator forks without discovery preflight and recovers from a route refusal', () => {
+      // Given the appended block, When the fork guidance is read, Then no
+      // availability query precedes the fork and a guard refusal supplies the
+      // explicit route used for recovery.
       expect(DISPATCHER_RULES).toContain('the CHEAPEST form of a same-route child')
-      expect(DISPATCHER_RULES)
-        .toContain('confirm your own provider/model is among the returned routes')
+      expect(DISPATCHER_RULES).toContain('No discovery preflight is owed')
+      expect(DISPATCHER_RULES).toContain('dispatch with subagent on a route named by the refusal')
       expect(DISPATCHER_RULES).toContain('The built-in assertion does not check an inherited route')
       expect(DISPATCHER_RULES).toContain('a deployment MAY police inherit-only tools from the host plane')
       expect(DISPATCHER_RULES).toContain('That refusal is not fixable by any argument')
@@ -736,6 +736,17 @@ describe('liangshen-minimal-prompt', () => {
       expect(DISPATCHER_RULES).not.toContain('subagent_fork will be hard-rejected')
       expect(DISPATCHER_RULES_PROVENANCE.corrections.some((entry) =>
         entry.rule === 'R2 fork' && entry.superseded.startsWith('subagent_fork deliberately shares'))).toBe(true)
+    })
+
+    test('operator uses configured and known routes without routine model discovery', () => {
+      // Given the routing rules, When a delegation has no explicit model or
+      // already knows its route, Then it invokes directly without discovery.
+      expect(DISPATCHER_RULES).toContain('Do not call list_subagent_models as a routine preflight')
+      expect(DISPATCHER_RULES).toContain('omit provider/model/reasoning_effort')
+      expect(DISPATCHER_RULES).toContain('pass provider and model directly')
+      expect(DISPATCHER_RULES).toContain('never repeat discovery after a successful delegation')
+      expect(DISPATCHER_RULES).not.toContain('[State: Listed]')
+      expect(DISPATCHER_RULES).not.toContain('Authorized child routes for this Session')
     })
 
     test('operator gets the local additions after the reference block, which stays verbatim', async () => {
@@ -753,7 +764,7 @@ describe('liangshen-minimal-prompt', () => {
         '## R0 · Complexity Triage',
         '## R-G · Clarification Interview (L2-Governed Only, Before R9)',
         '## R1 · Execution Topology & Boundary (Coupling × Fan-out ROI)',
-        '## R2 · Model Routing (Check Availability First, Then Decide How to Dispatch)',
+        '## R2 · Model Routing (Use Configuration Directly, Discover on Demand)',
         '## R3 · Subagent Autonomy',
         '## R4 · Subagent Role',
         '## R5 · Dispatch Discipline',
@@ -837,7 +848,6 @@ describe('liangshen-minimal-prompt', () => {
         'Anti-Patterns 21-25',
         '[Coordinator Identity]',
         'R1',
-        'R2 [State: Unlisted]',
         'R6 [Noticed but not handled]',
         'R8',
         '[Execution Economy]',
@@ -855,7 +865,7 @@ describe('liangshen-minimal-prompt', () => {
       expect(DISPATCHER_RULES).toContain('There is no enter_plan_mode and no leave_plan_mode tool')
       expect(DISPATCHER_RULES).toContain('do not ask the user to enter it')
       expect(DISPATCHER_RULES).not.toContain('Ask the user once, through ask_user_question, to switch the session into plan mode')
-      expect(DISPATCHER_RULES).toContain('[State: Unlisted]')
+      expect(DISPATCHER_RULES).toContain('Use Configuration Directly, Discover on Demand')
       expect(DISPATCHER_RULES).toContain('is not one, because delegation still works there')
       expect(DISPATCHER_RULES).toContain('1 first attempt + at most 2 re-dispatches = at most 3 runs total')
       expect(DISPATCHER_RULES).toContain('(5 is a cap, not a range and not a target)')

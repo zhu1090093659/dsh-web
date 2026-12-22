@@ -1,5 +1,5 @@
 import type { AgentsTransport } from '../src/client/host-api.ts'
-import type { SessionListFace, SquadTeamSnapshot, SquadTeamSource } from '../src/client/team-source.ts'
+import type { SessionListFace, SessionSummaryFace, SquadTeamSnapshot, SquadTeamSource } from '../src/client/team-source.ts'
 import type {
   AgentsStateView,
   AgentsWorkspaceOption,
@@ -415,7 +415,7 @@ export interface FakeSessionList extends SessionListFace {
 
 export function sessionListOf(
   initial: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {},
-  byId: Readonly<Record<string, { readonly running?: boolean }>> = {},
+  byId: Readonly<Record<string, SessionSummaryFace>> = {},
 ): FakeSessionList {
   const bySession: Record<string, { values: Readonly<Record<string, unknown>> }> = {}
   for (const [sessionId, values] of Object.entries(initial)) bySession[sessionId] = { values }

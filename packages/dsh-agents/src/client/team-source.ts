@@ -11,27 +11,51 @@ export interface SquadTeammateRow {
   running?: boolean
 }
 
+export interface SubagentActivityRow {
+  id: string
+  parentId?: string
+  label: string
+  mode: SquadTeammateRow['mode']
+  createdAt: number
+  running?: boolean
+  activeSince?: number
+}
+
 export type SquadTeamSnapshot =
   | { state: 'unavailable' }
   | { state: 'pending'; leadRunning?: boolean }
-  | { state: 'ready'; leadSessionId: string; rows: readonly SquadTeammateRow[]; leadRunning?: boolean }
+  | { state: 'ready'; leadSessionId: string; rows: readonly SquadTeammateRow[]; subagents?: readonly SubagentActivityRow[]; leadRunning?: boolean }
 
 export interface SquadTeamSource {
   readonly kind: 'catalog'
   watch(sessionId: string, onChange: (snapshot: SquadTeamSnapshot) => void): () => void
 }
 
+export interface SessionSummaryFace {
+  readonly running?: boolean
+  readonly title?: string
+  readonly formatStatus?: string
+  readonly projectionValues?: {
+    readonly subagentTiming?: {
+      readonly active?: { readonly since?: number } | undefined
+    } | undefined
+  }
+}
+
 export interface SessionListFace {
   getSnapshot(): {
     readonly projectionsBySession?: Readonly<Record<string, SessionProjectionFace | undefined>>
-    readonly byId?: Readonly<Record<string, { readonly running?: boolean } | undefined>>
+    readonly byId?: Readonly<Record<string, SessionSummaryFace | undefined>>
   }
   subscribe(listener: () => void): () => void
 }
 
 export interface SessionProjectionFace {
   readonly values: Readonly<Record<string, unknown>>
+  readonly state?: string
 }
+
+export type CatalogRefresh = (sessionId: string) => Promise<unknown> | unknown
 
 export const SUBAGENT_CATALOG_PROJECTION_KEY = 'subagentCatalog'
 
@@ -104,6 +128,67 @@ function catalogValue(list: SessionListFace, sessionId: string): unknown {
   return values[SUBAGENT_CATALOG_PROJECTION_KEY]
 }
 
+function catalogEntriesIn(
+  projections: Readonly<Record<string, SessionProjectionFace | undefined>> | undefined,
+  sessionId: string,
+): SquadTeammateRow[] | undefined {
+  if (projections === undefined || projections === null) return undefined
+  const row = projections[sessionId]
+  if (row === undefined || row === null || row.values === undefined || row.values === null) return undefined
+  return readCatalogValue(row.values[SUBAGENT_CATALOG_PROJECTION_KEY])
+}
+
+/** Pre-order reachable descendants matching the official subagent activity roster, guarded against cycles and external leaves. */
+export function collectSubagentRows(
+  projections: Readonly<Record<string, SessionProjectionFace | undefined>> | undefined,
+  byId: Readonly<Record<string, SessionSummaryFace | undefined>> | undefined,
+  rootSessionId: string,
+): SubagentActivityRow[] {
+  const out: SubagentActivityRow[] = []
+  const visited = new Set<string>([rootSessionId])
+  const visit = (parentId: string, isRoot: boolean): void => {
+    const entries = catalogEntriesIn(projections, parentId)
+    if (entries === undefined) return
+    for (const entry of entries) {
+      if (visited.has(entry.id)) continue
+      visited.add(entry.id)
+      const summary = byId?.[entry.id]
+      const rawTitle = summary?.title
+      const title = typeof rawTitle === 'string' && rawTitle.trim() !== '' ? rawTitle : undefined
+      const named = entry.name !== undefined && entry.name !== '' ? entry.name : undefined
+      const fallback = entry.mode === 'continuable' || entry.mode === 'external' ? named ?? entry.id.slice(0, 8) : entry.id.slice(0, 8)
+      const label = entry.label ?? title ?? fallback
+      const since = summary?.projectionValues?.subagentTiming?.active?.since
+      const activeSince = typeof since === 'number' && Number.isFinite(since) ? since : undefined
+      const running = entry.mode === 'external' ? false : summary?.running
+      const migration = summary?.formatStatus === 'migration-required' || projections?.[entry.id]?.state === 'migration-required'
+      out.push({
+        id: entry.id,
+        ...(isRoot ? {} : { parentId }),
+        label,
+        mode: entry.mode,
+        createdAt: entry.createdAt,
+        ...(typeof running === 'boolean' ? { running } : {}),
+        ...(activeSince === undefined ? {} : { activeSince }),
+      })
+      if (entry.mode !== 'external' && !migration) visit(entry.id, false)
+    }
+  }
+  visit(rootSessionId, true)
+  return out
+}
+
+function sameSubagents(left: readonly SubagentActivityRow[] | undefined, right: readonly SubagentActivityRow[] | undefined): boolean {
+  const a = left ?? []
+  const b = right ?? []
+  if (a.length !== b.length) return false
+  return a.every((row, index) => {
+    const other = b[index]
+    return other !== undefined && row.id === other.id && row.parentId === other.parentId && row.label === other.label
+      && row.mode === other.mode && row.createdAt === other.createdAt && row.running === other.running && row.activeSince === other.activeSince
+  })
+}
+
 function snapshotOf(list: SessionListFace, sessionId: string, value: unknown): SquadTeamSnapshot {
   const leadRunning = summaryOf(list, sessionId)
   const lead = leadRunning === undefined ? {} : { leadRunning }
@@ -113,7 +198,14 @@ function snapshotOf(list: SessionListFace, sessionId: string, value: unknown): S
   // An unreadable catalog is a capability mismatch, not an empty roster.
   if (rows === undefined) return { state: 'unavailable' }
   if (rows.length === 0) return { state: 'pending', ...lead }
-  return { state: 'ready', leadSessionId: sessionId, rows: withActivity(list, rows), ...lead }
+  let subagents: SubagentActivityRow[] = []
+  try {
+    const state = list.getSnapshot()
+    subagents = collectSubagentRows(state.projectionsBySession, state.byId, sessionId)
+  } catch {
+    subagents = []
+  }
+  return { state: 'ready', leadSessionId: sessionId, rows: withActivity(list, rows), ...(subagents.length === 0 ? {} : { subagents }), ...lead }
 }
 
 function sameSnapshot(left: SquadTeamSnapshot, right: SquadTeamSnapshot): boolean {
@@ -122,11 +214,12 @@ function sameSnapshot(left: SquadTeamSnapshot, right: SquadTeamSnapshot): boolea
   if (left.leadRunning !== right.leadRunning) return false
   if (left.state === 'pending' || right.state === 'pending') return true
   if (left.leadSessionId !== right.leadSessionId || left.rows.length !== right.rows.length) return false
-  return left.rows.every((row, index) => {
+  const sameRows = left.rows.every((row, index) => {
     const other = right.rows[index]
     return other !== undefined && row.id === other.id && row.label === other.label && row.name === other.name
       && row.mode === other.mode && row.createdAt === other.createdAt && row.running === other.running
   })
+  return sameRows && sameSubagents(left.subagents, right.subagents)
 }
 
 export function unavailableTeamSource(): SquadTeamSource {
@@ -139,10 +232,41 @@ export function unavailableTeamSource(): SquadTeamSource {
   }
 }
 
-export function catalogTeamSource(list: SessionListFace): SquadTeamSource {
+export const CATALOG_REFRESH_LIMIT = 32
+
+export function catalogTeamSource(list: SessionListFace, refreshProjections?: CatalogRefresh): SquadTeamSource {
   return {
     kind: 'catalog',
     watch(sessionId: string, onChange: (snapshot: SquadTeamSnapshot) => void): () => void {
+      const requested = new Set<string>()
+      let stopped = false
+      const requestMissing = (): void => {
+        if (refreshProjections === undefined || stopped || requested.size >= CATALOG_REFRESH_LIMIT) return
+        let state: ReturnType<SessionListFace['getSnapshot']>
+        try {
+          state = list.getSnapshot()
+        } catch {
+          return
+        }
+        const projections = state.projectionsBySession
+        const candidates = [sessionId]
+        for (const row of collectSubagentRows(projections, state.byId, sessionId)) {
+          if (row.parentId !== undefined || row.mode === 'external') continue
+          candidates.push(row.id)
+          if (candidates.length >= CATALOG_REFRESH_LIMIT) break
+        }
+        for (const id of candidates) {
+          if (requested.size >= CATALOG_REFRESH_LIMIT) break
+          if (requested.has(id) || catalogEntriesIn(projections, id) !== undefined) continue
+          requested.add(id)
+          try {
+            // A failed explicit projection read must never surface as an unhandled rejection.
+            void Promise.resolve(refreshProjections(id)).catch(() => {})
+          } catch {
+            // Keep local subscription alive when a Host bridge throws synchronously.
+          }
+        }
+      }
       const read = (): { readable: boolean; value: unknown } => {
         try {
           return { readable: true, value: catalogValue(list, sessionId) }
@@ -159,26 +283,32 @@ export function catalogTeamSource(list: SessionListFace): SquadTeamSource {
       onChange(current)
       function publish(): void {
         const next = read()
-        if (!next.readable) return
+        if (!next.readable || stopped) return
         const following = snapshotOf(list, sessionId, next.value)
         // A session can start, finish or report child activity without changing the catalog value.
-        if (sameSnapshot(current, following)) return
-        current = following
-        onChange(current)
+        if (!sameSnapshot(current, following)) {
+          current = following
+          onChange(current)
+        }
+        requestMissing()
       }
       let stop: () => void
       try {
         stop = list.subscribe(publish)
       } catch {
-        return () => {}
+        return () => { stopped = true }
       }
-      return () => { stop() }
+      requestMissing()
+      return () => {
+        stopped = true
+        stop()
+      }
     },
   }
 }
 
-export function createTeamSource(list: SessionListFace | undefined): SquadTeamSource {
-  return list === undefined ? unavailableTeamSource() : catalogTeamSource(list)
+export function createTeamSource(list: SessionListFace | undefined, refreshProjections?: CatalogRefresh): SquadTeamSource {
+  return list === undefined ? unavailableTeamSource() : catalogTeamSource(list, refreshProjections)
 }
 
 export function sessionListFace(sessions: unknown): SessionListFace | undefined {

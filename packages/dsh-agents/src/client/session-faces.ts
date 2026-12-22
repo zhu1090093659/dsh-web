@@ -2,7 +2,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { catalogTeamSource, sessionListFace, unavailableTeamSource } from './team-source.ts'
-import type { SquadTeamSource } from './team-source.ts'
+import type { CatalogRefresh, SquadTeamSource } from './team-source.ts'
 
 export interface WorkspaceOpener {
   openSession(sessionId: string): void
@@ -59,6 +59,14 @@ export function createSessionFaces(): SessionFacesStore {
   }
 }
 
+function refreshProjectionsFace(sessions: unknown): CatalogRefresh | undefined {
+  if (typeof sessions !== 'object' || sessions === null) return undefined
+  const owner = sessions as { refreshProjections?: unknown }
+  if (typeof owner.refreshProjections !== 'function') return undefined
+  const refresh = owner.refreshProjections as (sessionId: string) => Promise<unknown>
+  return (sessionId: string) => refresh.call(sessions, sessionId)
+}
+
 /** Bridge both faces with ctx.inject so providers may appear or unload after apply. */
 export function bridgeSessionFaces(ctx: ClientContext, store: SessionFacesStore): void {
   ctx.inject(['uiWorkspace'], (inner) => {
@@ -69,8 +77,9 @@ export function bridgeSessionFaces(ctx: ClientContext, store: SessionFacesStore)
   })
   ctx.inject(['sessions'], (inner) => {
     inner.effect(() => {
-      const list = sessionListFace(inner.get('sessions'))
-      store.offerTeamSource(list === undefined ? undefined : catalogTeamSource(list))
+      const service = inner.get('sessions')
+      const list = sessionListFace(service)
+      store.offerTeamSource(list === undefined ? undefined : catalogTeamSource(list, refreshProjectionsFace(service)))
       return () => { store.offerTeamSource(undefined) }
     }, 'dsh-agents: live team bridge')
   })

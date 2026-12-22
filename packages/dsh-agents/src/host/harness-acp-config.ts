@@ -99,6 +99,12 @@ function authCandidates(init: unknown, profile: HarnessProfile, methods: readonl
   return out.slice(0, MAX_AUTH_ATTEMPTS)
 }
 
+function authGuidance(profile: HarnessProfile): string {
+  if (profile.adapter === 'kimi-code') return 'for Kimi Code run kimi acp --login'
+  if (profile.adapter === 'antigravity') return 'for Antigravity run agy acp --login or configure GEMINI_API_KEY'
+  return 'complete the adapter sign-in flow in a terminal'
+}
+
 export async function openAcpSession(
   peer: JsonRpcPeer,
   cwd: string,
@@ -153,7 +159,7 @@ export async function openAcpSession(
     throw new Error(
       'the ACP agent requires authentication and automatic sign-in did not succeed ('
       + errorMessage(lastFailure)
-      + '); set the profile auth method or credentials, for Antigravity run agy acp --login or configure GEMINI_API_KEY',
+      + '); set the profile auth method or credentials, ' + authGuidance(profile),
       { cause: error },
     )
   }

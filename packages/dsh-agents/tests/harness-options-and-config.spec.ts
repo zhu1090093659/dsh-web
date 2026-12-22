@@ -104,6 +104,32 @@ describe('ACP runtime configuration and authentication', () => {
     expect(state.options.authMethods.map(item => item.value)).toEqual(['oauth-personal', 'gemini-api-key'])
   })
 
+  it('operator receives Kimi terminal login guidance instead of Antigravity instructions', async () => {
+    // Given Kimi advertises only its terminal device-code login and cannot create a session yet
+    const fixture = makeDriverFixture({
+      protocol: 'acp',
+      profile: { adapter: 'kimi-code', command: '/unique/bin/kimi-terminal-auth' },
+    })
+    fixture.stdio.onWrite((_line, parsed) => {
+      if (!isRecord(parsed)) return
+      if (parsed.method === 'initialize') {
+        fixture.stdio.pushLine({ jsonrpc: '2.0', id: parsed.id, result: { protocolVersion: 1, authMethods: [{ id: 'login', type: 'terminal', name: 'Login with Kimi account' }] } })
+      }
+      if (parsed.method === 'session/new') {
+        fixture.stdio.pushLine({ jsonrpc: '2.0', id: parsed.id, error: { code: -32000, message: 'Authentication required' } })
+      }
+    })
+    const driver = new AcpHarnessDriver(fixture.ctx)
+    // When automatic authentication cannot use the terminal-only method
+    const failure = await driver.start().then(() => undefined, error => error as Error)
+    // Then the failure names Kimi's own login command and never sends a non-interactive authenticate request
+    expect(failure).toBeInstanceOf(Error)
+    if (failure === undefined) throw new Error('expected Kimi session startup to fail without terminal login')
+    expect(failure.message).toContain('for Kimi Code run kimi acp --login')
+    expect(failure.message).not.toContain('Antigravity')
+    expect(fixture.stdio.writtenFrames().filter(frame => frame.method === 'authenticate')).toEqual([])
+  })
+
   it('operator refuses an unlisted ACP model without sending an invalid config value', async () => {
     // Given a running ACP session advertising only two model values
     const fixture = makeDriverFixture({ protocol: 'acp', profile: { command: '/unique/bin/agy-model-refuse' } })

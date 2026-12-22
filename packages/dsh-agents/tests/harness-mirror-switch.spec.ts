@@ -391,6 +391,25 @@ describe('client mirror prompt bridge target safety', () => {
     }
   })
 
+  it('operator coordinator mirrorDiscard closes the underlying CLI and drops the shell from the registry', async () => {
+    // Given an open mirror with one live CLI session
+    const p1 = profileOf('p1')
+    const runtime = new MirrorHarnessFake()
+    const mirror = makeMirror(runtime.face(), tempDir())
+    const opened = await mirror.open({ profile: p1, title: 'P1', baseCwd: '/work' })
+    const coordinator = new NativeLaunchCoordinator({ service: makeServiceFake([], [], []), harness: runtime.face(), mirror })
+
+    // When discarding the mirror by its local session id, then discarding the same id again
+    const first = await coordinator.mirrorDiscard({ localSessionId: opened.sessionId })
+    const second = await coordinator.mirrorDiscard({ localSessionId: opened.sessionId })
+
+    // Then the CLI closed exactly once, the shell left the registry, and the duplicate discard is a no-op
+    expect(first).toEqual({ ok: true })
+    expect(second).toEqual({ ok: true })
+    expect(runtime.closed).toEqual(['cli-1'])
+    expect(mirror.ids()).toEqual([])
+  })
+
   it('user prompt bridge navigates to a new DSH session when a mirror-bound switch returns non-mirror session', async () => {
     // Given a mirror session whose pending target resolves to a new DSH session
     const bridge = createMirrorBridge(['mirror-9'])

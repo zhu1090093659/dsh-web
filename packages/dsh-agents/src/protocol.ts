@@ -1062,6 +1062,8 @@ function parseMirrorSessionIdBody(value: unknown): NativeMirrorCancelBody | unde
 }
 
 export const parseNativeMirrorCancelBody = parseMirrorSessionIdBody
+export type NativeMirrorCloseBody = NativeMirrorCancelBody
+export const parseNativeMirrorCloseBody = parseMirrorSessionIdBody
 export function parseNativeMirrorStatusBody(value: unknown): NativeMirrorStatusBody | undefined {
   const body = record(value)
   if (body === undefined || !exactKeys(body, ['localSessionId', 'refresh']) || (body.refresh !== undefined && typeof body.refresh !== 'boolean')) return undefined
@@ -1343,4 +1345,5 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/native-mirror/configure',
   DSH_AGENTS_API_PREFIX + '/native-mirror/switch',
   DSH_AGENTS_API_PREFIX + '/native-mirror/status',
+  DSH_AGENTS_API_PREFIX + '/native-mirror/close',
 ] as const

@@ -24,6 +24,7 @@ import {
   parseMemberDeleteRequestBody,
   parseNativeLaunchBody,
   parseNativeMirrorCancelBody,
+  parseNativeMirrorCloseBody,
   parseNativeMirrorConfigureBody,
   parseNativeMirrorPermissionBody,
   parseNativeMirrorPromptBody,
@@ -594,6 +595,22 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror status request needs one mirror session id')
           if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
           writeJson(res, 200, await native.mirrorStatus(body.localSessionId, body.refresh))
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/native-mirror/close',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+        if (!guard(req, res)) return
+        try {
+          const body = parseNativeMirrorCloseBody(await post(req, res))
+          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror close request needs one mirror session id')
+          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+          writeJson(res, 200, await native.mirrorDiscard(body))
         } catch (error) {
           replyFailure(res, error)
         }

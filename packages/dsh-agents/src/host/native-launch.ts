@@ -28,6 +28,7 @@ export interface NativeRouteFace {
   mirrorConfigure(body: NativeMirrorConfigureBody): Promise<NativeMirrorStatusView>
   mirrorSwitch(body: NativeMirrorSwitchBody): Promise<NativeLaunchResponseBody>
   mirrorStatus(localSessionId: string, refresh?: boolean): Promise<NativeMirrorStatusView>
+  mirrorDiscard(body: { localSessionId: string }): Promise<{ ok: true }>
 }
 
 export interface NativeLaunchCoordinatorOptions {
@@ -163,6 +164,11 @@ export class NativeLaunchCoordinator implements NativeRouteFace {
 
   async mirrorStatus(localSessionId: string, refresh?: boolean): Promise<NativeMirrorStatusView> {
     return await this.mirror.refreshStatus(localSessionId, refresh === true)
+  }
+
+  async mirrorDiscard(body: { localSessionId: string }): Promise<{ ok: true }> {
+    await this.mirror.discard(body.localSessionId)
+    return { ok: true }
   }
 
   private resolveHarnessTarget(

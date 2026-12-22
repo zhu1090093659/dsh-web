@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MemberRunGateway } from '../src/host/run-gateway.ts'
 import { createAgentsTrust, makeAgentsRoutes, AGENTS_BODY_LIMIT } from '../src/host/routes.ts'
+import type { NativeRouteFace } from '../src/host/native-launch.ts'
 import { AgentsHostService } from '../src/host/service.ts'
 import { DSH_AGENTS_ROUTE_PATHS } from '../src/protocol.ts'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
@@ -269,6 +270,62 @@ describe('running a member', () => {
     expect(response.status).toBe(409)
     expect(response.body.code).toBe('workspace-unknown')
     expect((await get('/dsh-agents/api/state')).body.runs).toEqual([])
+  })
+})
+
+describe('the native mirror close route', () => {
+  it('operator closes one mirror shell by local session id through the coordinator', async () => {
+    // Given a native face recording discard calls
+    const discarded: unknown[] = []
+    const native = {
+      mirrorDiscard: async (body: unknown) => { discarded.push(body); return { ok: true as const } },
+    } as unknown as NativeRouteFace
+    await withRoutes(makeAgentsRoutes(service, undefined, native), async (origin) => {
+      // When posting one local session id
+      const response = await fetch(origin + '/dsh-agents/api/native-mirror/close', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+        body: JSON.stringify({ localSessionId: 'session-m-1' }),
+      })
+      // Then the coordinator receives the id and the response is a plain ok
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ ok: true })
+      expect(discarded).toEqual([{ localSessionId: 'session-m-1' }])
+    })
+  })
+
+  it('user gets a stable refusal for a malformed body, a wrong method, or a host without the native face', async () => {
+    // Given routes with and without a native face
+    const native = { mirrorDiscard: async () => ({ ok: true as const }) } as unknown as NativeRouteFace
+    await withRoutes(makeAgentsRoutes(service, undefined, native), async (origin) => {
+      // When the body is malformed or the method is wrong
+      const malformed = await fetch(origin + '/dsh-agents/api/native-mirror/close', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+        body: JSON.stringify({ sessionId: 'session-m-1' }),
+      })
+      const wrongMethod = await fetch(origin + '/dsh-agents/api/native-mirror/close', {
+        method: 'GET',
+        headers: { 'sec-fetch-site': 'same-origin' },
+      })
+      // Then each refusal carries the stable contract keys
+      expect(malformed.status).toBe(400)
+      expect(wrongMethod.status).toBe(405)
+      for (const response of [malformed, wrongMethod]) {
+        const body = await response.json() as Record<string, unknown>
+        expect(Object.keys(body).sort()).toEqual(['code', 'error', 'ok'])
+      }
+    })
+    await withRoutes(makeAgentsRoutes(service), async (origin) => {
+      // When the host serves no native face, the close route is unavailable
+      const response = await fetch(origin + '/dsh-agents/api/native-mirror/close', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+        body: JSON.stringify({ localSessionId: 'session-m-1' }),
+      })
+      expect(response.status).toBe(503)
+      expect((await response.json() as { code: string }).code).toBe('harness-adapter-unavailable')
+    })
   })
 })
 

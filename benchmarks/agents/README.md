@@ -29,7 +29,7 @@ node benchmarks/agents/run.mjs --compare=benchmarks/agents/baseline.json
 | `reader.ndjson.utf8-896k.4k` | Multibyte UTF-8 split across 4 KiB chunks, with exact decoded-byte verification |
 | `reader.ndjson.small.20k` | 20,000 small JSON lines in 16 KiB chunks, guarding the many-line path |
 | `prompt.team-context.2000` | `teamAgentsContextText` renders 50 squads x 40 members, duplicate-name fallback and 65 Harness profiles |
-| `harness.live.serialize.16x300.stable` | `HarnessSessionManager.live` plus response `JSON.stringify` for 16 unchanged 300-entry transcripts; excludes socket writes |
+| `harness.live.serialize.16x300.stable` | `HarnessSessionManager.liveJson` serializes 16 unchanged 300-entry transcripts and reuses only byte-identical stable responses; excludes socket writes |
 | `codex.profile.parse.7000` | `parseCodexProfileToml` parses 7,000 top-level keys and verifies the resulting projection |
 
 The live fixture starts 16 sessions through the public manager API. That valid fixture depends on the admission-accounting fix in commit `5b47b0e2b75f`; the former implementation leaks successful `starting` reservations and prematurely evicts sessions.

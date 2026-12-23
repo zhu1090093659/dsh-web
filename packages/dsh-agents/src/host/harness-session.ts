@@ -33,6 +33,8 @@ export const HARNESS_SESSION_MAX = 16
 export const HARNESS_TRANSCRIPT_MAX_ENTRIES = 300
 export const HARNESS_ENTRY_MAX_CHARS = 32_000
 export const HARNESS_CANCEL_GRACE_MS = 5_000
+const LIVE_JSON_CACHE_MAX_QUERIES = 16
+const LIVE_JSON_CACHE_MAX_CHARS = 32 * 1024 * 1024
 
 export interface HarnessSessionManagerOptions {
   transport: HarnessSessionTransport
@@ -104,6 +106,7 @@ interface InternalSession {
   closing: boolean
   idleTimer?: NodeJS.Timeout
   closedTimer?: NodeJS.Timeout
+  viewVersion: number
 }
 
 function describe(error: unknown): string {
@@ -134,6 +137,8 @@ export class HarnessSessionManager {
   private readonly changeListeners = new Set<(sessionId: string) => void>()
   private starting = 0
   private disposed = false
+  private readonly liveJsonCache = new Map<string, { signature: string; json: string; chars: number }>()
+  private liveJsonCacheChars = 0
 
   constructor(options: HarnessSessionManagerOptions) {
     this.transport = options.transport
@@ -206,6 +211,7 @@ export class HarnessSessionManager {
       nextSeq: 1,
       turnCounter: 0,
       pendingPermissions: new Map(),
+      viewVersion: 0,
       exited: false,
       closing: false,
     }
@@ -414,16 +420,49 @@ export class HarnessSessionManager {
   }
 
   live(query: HarnessLiveQuery = {}): HarnessLiveSessionView[] {
-    const views: HarnessLiveSessionView[] = []
+    return this.matchingSessions(query).map(session => this.view(session)).sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  liveJson(query: HarnessLiveQuery = {}): string {
+    const sessions = this.matchingSessions(query)
+    const signature = sessions.map(session => session.id + ':' + String(session.viewVersion)).join('|')
+    const key = JSON.stringify([query.id ?? null, query.callId ?? null, query.parentSessionId ?? null, query.runId ?? null, query.profileId ?? null])
+    const cached = this.liveJsonCache.get(key)
+    if (cached?.signature === signature) return cached.json
+    const json = JSON.stringify({ sessions: sessions.map(session => this.view(session)).sort((a, b) => b.updatedAt - a.updatedAt) })
+    this.cacheLiveJson(key, signature, json)
+    return json
+  }
+
+  private matchingSessions(query: HarnessLiveQuery): InternalSession[] {
+    const sessions: InternalSession[] = []
     for (const session of this.sessions.values()) {
       if (query.id !== undefined && session.id !== query.id) continue
       if (query.callId !== undefined && session.callId !== query.callId) continue
       if (query.parentSessionId !== undefined && session.parentSessionId !== query.parentSessionId) continue
       if (query.runId !== undefined && session.runId !== query.runId) continue
       if (query.profileId !== undefined && session.profile.id !== query.profileId) continue
-      views.push(this.view(session))
+      sessions.push(session)
     }
-    return views.sort((a, b) => b.updatedAt - a.updatedAt)
+    return sessions
+  }
+
+  private cacheLiveJson(key: string, signature: string, json: string): void {
+    const previous = this.liveJsonCache.get(key)
+    if (previous !== undefined) {
+      this.liveJsonCache.delete(key)
+      this.liveJsonCacheChars -= previous.chars
+    }
+    if (json.length > LIVE_JSON_CACHE_MAX_CHARS) return
+    this.liveJsonCache.set(key, { signature, json, chars: json.length })
+    this.liveJsonCacheChars += json.length
+    while (this.liveJsonCache.size > LIVE_JSON_CACHE_MAX_QUERIES || this.liveJsonCacheChars > LIVE_JSON_CACHE_MAX_CHARS) {
+      const oldestKey = this.liveJsonCache.keys().next().value as string | undefined
+      if (oldestKey === undefined) break
+      const oldest = this.liveJsonCache.get(oldestKey)!
+      this.liveJsonCache.delete(oldestKey)
+      this.liveJsonCacheChars -= oldest.chars
+    }
   }
 
   get(id: string): HarnessLiveSessionView | undefined {
@@ -467,6 +506,8 @@ export class HarnessSessionManager {
     }
     this.sessions.clear()
     this.changeListeners.clear()
+    this.liveJsonCache.clear()
+    this.liveJsonCacheChars = 0
   }
 
   private require(id: string): InternalSession {
@@ -648,6 +689,7 @@ export class HarnessSessionManager {
 
   private touched(session: InternalSession): void {
     session.updatedAt = this.now()
+    session.viewVersion += 1
     this.emitChange(session.id)
   }
 

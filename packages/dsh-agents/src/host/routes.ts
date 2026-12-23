@@ -48,8 +48,12 @@ const JSON_HEADERS: OutgoingHttpHeaders = {
 }
 
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
+  writeSerializedJson(res, status, JSON.stringify(body))
+}
+
+function writeSerializedJson(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, JSON_HEADERS)
-  res.end(JSON.stringify(body))
+  res.end(body)
 }
 
 function refuse(res: ServerResponse, status: number, code: AgentsErrorBody['code'], message: string): void {
@@ -408,7 +412,7 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
           const index = raw.indexOf('?')
           const query = parseHarnessLiveQuery(index < 0 ? '' : raw.slice(index))
           if (query === undefined) return refuse(res, 400, 'invalid-request', 'the live query must name one of id, callId, parentSessionId, runId or profileId')
-          writeJson(res, 200, { sessions: service.harnessLive(query) })
+          writeSerializedJson(res, 200, service.harnessLiveJson(query))
         } catch (error) {
           replyFailure(res, error)
         }

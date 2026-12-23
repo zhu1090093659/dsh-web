@@ -220,6 +220,39 @@ describe('harness session manager lifecycle', () => {
     }
   })
 
+  it('operator polling serialized live views sees fresh exact output across arbitrary session event sequences', async () => {
+    // Given two real sessions with deterministic interleaved deltas, messages, tools, statuses and filtered queries
+    const fixture = makeFixture({ profile: { permissions: 'manual' } })
+    const first = await fixture.manager.start(fixture.profile, fixture.adapter, { parentSessionId: 'root', callId: 'call-1' })
+    const second = await fixture.manager.start({ ...fixture.profile, id: 'fake-2' }, fixture.adapter, { parentSessionId: 'root', runId: 'run-2' })
+    const queries = [{}, { id: first.id }, { id: second.id }, { parentSessionId: 'root' }, { runId: 'run-2' }, { profileId: 'fake-2' }]
+    const expectExactLiveJson = (): void => {
+      for (const query of queries) expect(fixture.manager.liveJson(query)).toBe(JSON.stringify({ sessions: fixture.manager.live(query) }))
+    }
+    const rng = createPrng(0x51e11e)
+    try {
+      // When protocol events mutate both stable and previously cached transcript entries
+      for (let step = 0; step < 160; step += 1) {
+        const driver = fixture.drivers[rng.int(0, 1)]!
+        if (rng.bool(0.35)) driver.delta('assistant', 'delta-' + String(step))
+        else if (rng.bool(0.25)) driver.message('assistant', 'message-' + String(step))
+        else if (rng.bool(0.5)) driver.tool({ id: 'tool-' + String(step % 7), title: 'Tool ' + String(step), status: step % 2 === 0 ? 'in_progress' : 'completed' })
+        else driver.status('status-' + String(step))
+        // Then every cached or rebuilt serialized response exactly equals the unchanged public live projection
+        expectExactLiveJson()
+      }
+      await fixture.manager.close(first.id)
+      expectExactLiveJson()
+      const cached = fixture.manager.liveJson({})
+      const external = fixture.manager.live({})
+      expect(external[0]?.transcript.length).toBeGreaterThan(0)
+      external[0]!.transcript[0]!.text = 'external mutation must not enter the cache'
+      expect(fixture.manager.liveJson({})).toBe(cached)
+    } finally {
+      fixture.manager.dispose()
+    }
+  })
+
   it('operator snapshot and change listeners expose open transcript seqs and entry turns during real session turns', async () => {
     // Given a started persistent session and a recorded change listener
     const fixture = makeFixture()

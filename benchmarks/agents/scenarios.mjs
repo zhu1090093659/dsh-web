@@ -159,7 +159,7 @@ function makeLiveFixture() {
       }
       cleanups.push(() => { manager.dispose() })
     },
-    run: () => JSON.stringify({ sessions: manager.live({}) }),
+    run: () => manager.liveJson(),
     verify: body => {
       const parsed = JSON.parse(body)
       if (parsed.sessions.length !== 16 || parsed.sessions.some(session => session.transcript.length !== 300)) {
@@ -193,7 +193,7 @@ export const scenarios = [
   },
   {
     id: 'harness.live.serialize.16x300.stable',
-    description: 'HarnessSessionManager.live and JSON.stringify return 16 unchanged 300-entry transcripts',
+    description: 'HarnessSessionManager.liveJson returns 16 unchanged 300-entry transcripts with exact response serialization',
     units: 16,
     iterations: 7,
     setup: async () => { liveFixture = makeLiveFixture(); await liveFixture.setup() },

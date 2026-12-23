@@ -49,6 +49,7 @@ export interface HarnessHostFace {
   runSessionTurn?(sessionId: string, prompt: string, signal?: AbortSignal): Promise<HarnessTurnOutcome>
   tagSessionActivation?(query: { id?: string; callId?: string; parentSessionId?: string }, activationName: string): void
   live?(query?: HarnessLiveQuery): HarnessLiveSessionView[]
+  liveJson?(query?: HarnessLiveQuery): string
   message?(id: string, text: string): HarnessLiveSessionView
   cancelSession?(id: string): Promise<HarnessLiveSessionView>
   respondPermission?(id: string, requestId: string, optionId: string): Promise<HarnessLiveSessionView>
@@ -323,6 +324,10 @@ export class HarnessHostService implements HarnessHostFace {
 
   live(query: HarnessLiveQuery = {}): HarnessLiveSessionView[] {
     return this.sessions.live(query)
+  }
+
+  liveJson(query: HarnessLiveQuery = {}): string {
+    return this.sessions.liveJson(query)
   }
 
   message(id: string, text: string): HarnessLiveSessionView {

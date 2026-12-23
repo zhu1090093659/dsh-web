@@ -553,6 +553,10 @@ export class AgentsHostService {
     return this.harness.live(query)
   }
 
+  harnessLiveJson(query: HarnessLiveQuery): string {
+    return this.harness?.liveJson?.(query) ?? JSON.stringify({ sessions: this.harnessLive(query) })
+  }
+
   async harnessMessage(id: string, text: string): Promise<HarnessLiveSessionView> {
     if (this.harness?.message === undefined) throw new AgentsError('harness-adapter-unavailable', 'this deployment serves no live harness sessions')
     return this.harness.message(id, text)

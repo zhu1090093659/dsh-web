@@ -65,7 +65,7 @@ node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机
 
 失败路径审计是业务特性的交付要求，以下分支必须各有测试，或在交付说明中写明其不可达：并发与幂等（重复提交、竞态、锁过期）、资源耗尽（余额不足、缺货、限流）、基础设施故障（死锁重试、事务回滚、连接中断）、第三方故障（假实现返回 500、网关超时、熔断降级）、校验与安全（越权租户、签名篡改、非法状态流转）。涉及纯函数不变量、解析器、协议帧与安全边界时，复用零外部依赖的确定性属性测试引擎 `shared/testing/pbt.ts`（带固定 seed 与自动 shrinking）编写 `*-pbt.spec.ts` / `*-pbt.test.mjs`。`forAll` 的谓词必须同步返回 `void | boolean`：若误传返回 Promise/thenable 的 async 函数会同步抛错（已挂空 catch 防止 unhandledRejection），异步属性一律改用固定 seed 的 `createPrng` 显式 `for` 循环内 `await` 驱动。内置 `arb.map` 先收缩源值再经映射器转换（跳过让映射器抛错的候选），`arb.oneOf` 只在其来源分支内收缩保持分支有效，二者在 `shrink` 过程中持续登记来源映射以支持多轮链式收缩到最小反例。
 
-用于 bug 回归的新 PBT 建议配独立参考预言机并在同一 `it` 内写 2 条具体错误变异输出的负断言（例如先定义 `oracleMatches(got, expected)`，正属性断言为 `true` 后再断言两个变异体 `toBe(false)`），使 CI 每次运行都机器检查预言机非空泛，不必在 CI 里回放历史 commit。SSH 相关基准用 `pnpm bench:ssh`（23 个场景）复现；高价值纯 CSS 视口几何场景用 `pnpm bench:ssh:css-geometry`（脚本 `benchmarks/ssh/css-geometry-properties.mjs`，自起隔离 headless Chrome 随机调试端口，不触碰 8099 服务）在独立浏览器中测量。
+用于 bug 回归的新 PBT 建议配独立参考预言机并在同一 `it` 内写 2 条具体错误变异输出的负断言（例如先定义 `oracleMatches(got, expected)`，正属性断言为 `true` 后再断言两个变异体 `toBe(false)`），使 CI 每次运行都机器检查预言机非空泛，不必在 CI 里回放历史 commit。智能体家族的性能与删减口径见 `benchmarks/agents/README.md`，用 `pnpm bench:agents` 复现。SSH 相关基准用 `pnpm bench:ssh`（23 个场景）复现；高价值纯 CSS 视口几何场景用 `pnpm bench:ssh:css-geometry`（脚本 `benchmarks/ssh/css-geometry-properties.mjs`，自起隔离 headless Chrome 随机调试端口，不触碰 8099 服务）在独立浏览器中测量。
 
 ## 常见任务
 

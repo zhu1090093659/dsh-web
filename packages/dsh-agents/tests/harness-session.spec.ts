@@ -253,6 +253,47 @@ describe('harness session manager lifecycle', () => {
     }
   })
 
+  it('operator session admission matches an exhaustive bounded start-close reference model', async () => {
+    // Given every four-operation sequence over start, close-oldest and close-newest at capacities two and three
+    let checked = 0
+    for (const maxSessions of [2, 3]) {
+      for (let code = 0; code < 3 ** 4; code += 1) {
+        const fixture = makeFixture({ maxSessions })
+        let expectedActive = 0
+        let digits = code
+        try {
+          // When the real public manager executes one complete bounded operation sequence
+          for (let index = 0; index < 4; index += 1) {
+            const operation = digits % 3
+            digits = Math.floor(digits / 3)
+            if (operation === 0) {
+              await fixture.manager.start(fixture.profile, fixture.adapter)
+              if (expectedActive === maxSessions) expectedActive -= 1
+              expectedActive += 1
+            } else {
+              const active = fixture.manager.live({})
+                .filter(session => session.status !== 'closed' && session.status !== 'failed')
+                .sort((left, right) => left.updatedAt - right.updatedAt)
+              const target = operation === 1 ? active[0] : active.at(-1)
+              if (target !== undefined) {
+                await fixture.manager.close(target.id)
+                expectedActive -= 1
+              }
+            }
+            const actual = fixture.manager.live({}).filter(session => session.status !== 'closed' && session.status !== 'failed')
+            expect(actual).toHaveLength(expectedActive)
+            expect(actual.every(session => session.status === 'idle')).toBe(true)
+          }
+          checked += 1
+        } finally {
+          fixture.manager.dispose()
+        }
+      }
+    }
+    // Then all 162 finite-state traces satisfy the reference admission and eviction semantics
+    expect(checked).toBe(162)
+  })
+
   it('operator snapshot and change listeners expose open transcript seqs and entry turns during real session turns', async () => {
     // Given a started persistent session and a recorded change listener
     const fixture = makeFixture()

@@ -8,7 +8,7 @@ DeepSeek Harness Web GUI 插件 monorepo；每个插件是独立的 Cordis bundl
 | --- | --- |
 | `packages/` | 仓内功能插件与 `dsh-web-all` 聚合包（皮肤/宠物/社区索引/预设中心作为已发布 npm 包消费） |
 | `satellites/` | 4 个卫星仓 git submodule（`dsh-skins`、`dsh-pet`、`dsh-community-plugins`、`dsh-presets`），gitlink 钉扎市场输入 |
-| `shared/` | 跨包事实源：`tsdown.client.ts`（唯一客户端构建预设）、`web-platform.ts`（平台种子表）、`host/`、`client/`、`testing/pbt.ts` |
+| `shared/` | 跨包事实源：`tsdown.client.ts`（唯一客户端构建预设）、`web-platform.ts`（平台种子表）、`host/`、`client/`、`testing/`（`pbt.ts`、跨平台 `posix-shell.ts`） |
 | `scripts/` | 维护、校验与构建脚本（`sync-shared`、`aggregate`、`market-build`、`verify-docs`、`test-standards` 等） |
 | `market/` | `dsh-market.com` 静态站源码（`src/`）、试穿壳（`shell/`）、遥测看板（`telemetry-view/`）、Worker API（`worker/`）与 git-ignored `dist/` |
 | `docs/` | 长期文档与 `release-notes/`；一次性交接/验证快照归 `docs/archive/` |
@@ -24,7 +24,7 @@ DeepSeek Harness Web GUI 插件 monorepo；每个插件是独立的 Cordis bundl
 | 新增插件 / 入桶聚合 | [docs/plugins.md](docs/plugins.md) | — |
 | 架构全景 / 槽位 / 数据目录 | [docs/architecture.md](docs/architecture.md) | — |
 | 市场站 / Workshop / 卫星仓 | [docs/market-and-satellites.md](docs/market-and-satellites.md) | [dsh-web-community-plugin-developer](.agents/skills/dsh-web-community-plugin-developer/SKILL.md) |
-| 日常命令 / 测试纪律 / 覆盖率 / PBT | [docs/development.md](docs/development.md) | — |
+| 日常命令 / 测试纪律 / 多平台测试 / 覆盖率 / PBT | [docs/development.md](docs/development.md) | — |
 | 性能 / 安全 / 并发 / 资源上限 / PBT 工程规范 | [docs/engineering-invariants.md](docs/engineering-invariants.md) | — |
 | Host SDK pin / 运行中服务 / Git 钩子 / 注释细则 | [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md) | — |
 | 编写文档 / README 双语三件套 | [docs/AGENTS.md](docs/AGENTS.md)、[docs/i18n.md](docs/i18n.md) | [dsh-web-documentation](.agents/skills/dsh-web-documentation/SKILL.md) |

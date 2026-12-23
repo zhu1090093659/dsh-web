@@ -1,4 +1,4 @@
-import { posix } from 'node:path'
+import { isAbsolute, posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { arb, forAll, type Prng } from '../../../shared/testing/pbt.ts'
 import { resolveDshHome } from '../src/dsh-home.ts'
@@ -191,7 +191,7 @@ describe('ssh host payload and credential boundary properties', () => {
       const resolved = resolveDshHome(env, HOME)
       // Then the location stays absolute and blank overrides fall back to the home default
       expect(resolved).toBe(expected)
-      expect(resolved.startsWith('/')).toBe(true)
+      expect(isAbsolute(resolved) || posix.isAbsolute(resolved)).toBe(true)
     }, { seed: 0x5b106, runs: 300 })
     expect(report.passed).toBe(300)
   })

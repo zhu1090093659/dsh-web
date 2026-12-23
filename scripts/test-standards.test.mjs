@@ -115,6 +115,32 @@ describe('rule detection', () => {
     assert.equal(counts['tautological-assertion'], 1)
   })
 
+  it('flags direct local shell spawns but not Node fixtures, remote strings or comments', () => {
+    const rules = ['no-hardcoded-sh-spawn']
+    const direct = [
+      "execFileSync('/bin/sh', ['-c', script])",
+      "spawn('sh', ['-c', script])",
+      "spawnSync(\"/bin/bash\", args)",
+      "execSync('/bin/sh -c ls')",
+    ].join('\n')
+    assert.deepEqual(violations(direct, { rules }), { 'no-hardcoded-sh-spawn': 4 })
+    const portable = [
+      "execFileSync(process.execPath, ['fixture.mjs'])",
+      "spawn(posixShellPath(), ['-s'])",
+      "const remote = 'ssh host sh -c ok'",
+      "// execFileSync('/bin/sh') in prose comment",
+      '/* spawn("sh") inside block comment */',
+      'const fixtureText = "execFileSync(\'/bin/sh\', [\'-c\', x])"',
+    ].join('\n')
+    assert.deepEqual(violations(portable, { rules }), {})
+    assert.ok(RULES.includes('no-hardcoded-sh-spawn'))
+  })
+
+  it('applies line waivers to direct shell spawns in platform-guarded fixtures', () => {
+    const source = "execFileSync('/bin/sh', ['-c', cmd]) // test-standards-allow: POSIX sshd harness guarded on win32"
+    assert.deepEqual(violations(source, { rules: ['no-hardcoded-sh-spawn'] }), {})
+  })
+
   it('requires a role-prefixed title in the business lane', () => {
     assert.equal(violations("it('rejects a bad token', () => {})")['bdd-title'], 1)
     assert.equal(violations("it('user with a bad token is rejected', () => {})")['bdd-title'], undefined)

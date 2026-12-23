@@ -113,7 +113,7 @@ function makeBridgeHost() {
   return { socketPath, ready: server.ready, renames, forks, archiveCalls, pinned, archived, records }
 }
 
-describe('host turn session action bridge', () => {
+describe.skipIf(process.platform === 'win32')('host turn session action bridge', () => {
   it('operator renaming a remote session writes through the owning session controller', async () => {
     // Given a bridge server with a remote session controller
     const host = makeBridgeHost()

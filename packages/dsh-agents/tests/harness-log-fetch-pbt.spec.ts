@@ -22,6 +22,8 @@ afterEach(() => {
 })
 
 function killOwnGroup(pid: number): void {
+  // MSYS shell PID files carry pseudo PIDs and stale numbers can alias live Win32 processes.
+  if (process.platform === 'win32') return
   if (!Number.isSafeInteger(pid) || pid <= 1) return
   try {
     const raw = readFileSync('/proc/' + String(pid) + '/stat', 'utf8')

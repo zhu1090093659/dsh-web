@@ -1,9 +1,9 @@
 /**
  * The scripted fake models launcher state; the local fake runs the shipped POSIX launcher through sh.
  */
-import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { posixPathForShell, spawnPosixSh } from '../../../../shared/testing/posix-shell.ts'
 import type { DshSshExecResult, DshSshHost, DshSshService } from '../../src/core/contract.ts'
 import { NOW } from './board.ts'
 
@@ -257,11 +257,11 @@ export interface LocalSshOptions {
 function runLocal(home: string, command: string): Promise<DshSshExecResult> {
   return new Promise(resolve => {
     const started = Date.now()
-    const child = spawn('sh', ['-c', command], {
+    const child = spawnPosixSh(command, {
       cwd: home,
-      env: { HOME: home, PATH: process.env.PATH ?? '/usr/bin:/bin', TMPDIR: home },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { HOME: posixPathForShell(home), PATH: process.env.PATH ?? '/usr/bin:/bin', TMPDIR: posixPathForShell(home) },
     })
+    child.stdin.end()
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', chunk => { stdout += String(chunk) })

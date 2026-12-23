@@ -473,9 +473,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
         ws.once('error', reject)
       })
       const waitFor = async (predicate: () => boolean): Promise<void> => {
-        while (!predicate()) {
-          await new Promise<void>(resolve => { notifyFrame = resolve })
-        }
+        while (!predicate()) await new Promise<void>(resolve => setImmediate(resolve))
       }
       return { ws, received, waitFor }
     }
@@ -488,7 +486,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
       await first.waitFor(() => first.received.some(f => f.type === 'turn_started'))
       first.ws.close()
       await once(first.ws, 'close')
-      await new Promise<void>(resolve => setImmediate(resolve))
+      await first.waitFor(() => stoppedWatches.length >= 1)
 
       // Then no turn cancellation happened for the socket close, while explicit cancel on a fresh socket still works
       expect(cancelCalls).toEqual([])

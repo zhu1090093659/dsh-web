@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createPrng, forAll, type Arbitrary, type Prng } from '../../../shared/testing/pbt.ts'
+import { posixPathForShell, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { AgentsError, isAgentsError, statusForCode } from '../src/core/errors.ts'
 import { parseModelPin } from '../src/core/model-pin.ts'
 import { adapterInfo, HarnessAdapterRegistry, type HarnessAdapter } from '../src/host/harness-adapter.ts'
@@ -129,6 +129,14 @@ function genShellText(rng: Prng, maxPieces: number, allowEmpty: boolean): string
   return out
 }
 
+function shellFileName(text: string): string {
+  let name = text.replaceAll('/', '_').replaceAll(NUL, '')
+  if (process.platform !== 'win32') return name
+  const invalid = '<>:"\\|?*'
+  name = Array.from(name, ch => ch.charCodeAt(0) < 32 || invalid.includes(ch) ? '_' : ch).join('').replace(/[. ]+$/g, '_')
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name) ? 'f-' + name : name
+}
+
 const arbWriteCase: Arbitrary<WriteCase> = {
   generate(rng) {
     const rawPath = rng.bool(0.5) ? genShellText(rng, 12, false) : rng.pick(['', '   ', '-', '-n', '-rf', NUL, 'plain.txt', CJK])
@@ -180,18 +188,20 @@ const arbWriteCase: Arbitrary<WriteCase> = {
       const used = new Set<string>()
       const cases: WriteCase[] = []
       for (let k = 0; k < 24; k += 1) {
-        let name = genShellText(rng, 10, false).replaceAll('/', '_').replaceAll(NUL, '')
+        let name = shellFileName(genShellText(rng, 10, false))
         if (name === '' || name === '.' || name === '..') name = '-dash-' + String(k)
         for (let tries = 0; used.has(name) && tries < 30; tries += 1) name = name + '-' + String(k)
         used.add(name)
         const content = genShellText(rng, 40, true).replaceAll(NUL, '')
         cases.push({ path: batch % 2 === 0 ? name : join(dir, name), content })
       }
-      const script = 'set -e\ncd ' + refQuote(dir) + '\n' + cases.map(c => harnessShellWriteFile(c.path, c.content)).join('\n')
-      const out = execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
-      expect(out).toBe('')
+      const script = 'set -e\ncd ' + refQuote(posixPathForShell(dir)) + '\n' + cases.map(c => harnessShellWriteFile(posixPathForShell(c.path), c.content)).join('\n')
+      const result = runPosixSh(script, { maxBuffer: 8 * 1024 * 1024 })
+      expect(result.stderr.toString('utf8')).toBe('')
+      expect(result.status).toBe(0)
+      expect(result.stdout.toString('utf8')).toBe('')
       for (const c of cases) {
-        expect(readFileSync(c.path.startsWith('/') ? c.path : join(dir, c.path), 'utf8')).toBe(c.content)
+        expect(readFileSync(isAbsolute(c.path) ? c.path : join(dir, c.path), 'utf8')).toBe(c.content)
         roundTrips += 1
       }
     }

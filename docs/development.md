@@ -51,7 +51,7 @@ node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机
 
 ## 测试与门禁
 
-业务测试纪律是仓库契约，由 `scripts/test-standards.mjs` 机械执行，规则与理由写在脚本头部：`no-arbitrary-sleep`（确定性时间用 `vi.useFakeTimers()` 配 `advanceTimersByTime()` 或带超时的 `waitFor`，不写 `setTimeout` / `sleep` 等待）、`no-ad-hoc-mock`（不用 `vi.mock` / `vi.spyOn` 打补丁，注入假实现或用真实后端）、`bdd-title`（`it` / `test` 标题以被测角色开头，如 `user ...`）、`given-when-then`（测试体写明前置条件、动作与可观察结果）、`call-count-only-assertion`（只断言调用次数不构成验证）、`tautological-assertion`（`toBeDefined()` 之类只重申值存在）。
+业务测试纪律是仓库契约，由 `scripts/test-standards.mjs` 机械执行，规则与理由写在脚本头部：`no-arbitrary-sleep`（确定性时间用 `vi.useFakeTimers()` 配 `advanceTimersByTime()` 或带超时的 `waitFor`，不写 `setTimeout` / `sleep` 等待）、`no-ad-hoc-mock`（不用 `vi.mock` / `vi.spyOn` 打补丁，注入假实现或用真实后端）、`bdd-title`（`it` / `test` 标题以被测角色开头，如 `user ...`）、`given-when-then`（测试体写明前置条件、动作与可观察结果）、`call-count-only-assertion`（只断言调用次数不构成验证）、`tautological-assertion`（`toBeDefined()` 之类只重申值存在）、`no-hardcoded-sh-spawn`（不在测试里直接 `spawn`/`execFileSync` 拉起 `'sh'`、`'/bin/sh'` 等本地 shell，改用跨平台夹具或共享 POSIX shell 辅助，POSIX 专属用例显式按平台守卫并加 `test-standards-allow` 理由；规则细则以 `scripts/test-standards.mjs` 头部为准）。
 
 历史测试按「文件 → 规则 → 计数」记入 `scripts/test-standards-baseline.json`：新测试文件从零基线开始，全部规则即刻生效；已有文件的计数只允许下降，修正后运行 `pnpm test:standards:write` 收紧基线。确需例外时在违规行尾或文件头部注释块写 `test-standards-allow: <原因>`，与 `i18n-allow:` 同一约定。
 
@@ -67,8 +67,26 @@ node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机
 
 用于 bug 回归的新 PBT 建议配独立参考预言机并在同一 `it` 内写 2 条具体错误变异输出的负断言（例如先定义 `oracleMatches(got, expected)`，正属性断言为 `true` 后再断言两个变异体 `toBe(false)`），使 CI 每次运行都机器检查预言机非空泛，不必在 CI 里回放历史 commit。SSH 相关基准用 `pnpm bench:ssh`（23 个场景）复现；高价值纯 CSS 视口几何场景用 `pnpm bench:ssh:css-geometry`（脚本 `benchmarks/ssh/css-geometry-properties.mjs`，自起隔离 headless Chrome 随机调试端口，不触碰 8099 服务）在独立浏览器中测量。
 
-## 常见任务
+## 多平台开发与测试
 
+宿主可执行测试的平台（Linux、macOS、Windows）与被测远端平台是两件事：插件远端脚本的目标多是 POSIX/Linux，但跑测试的本机可能是原生 Windows Node。跨平台测试按「被测语义」选择运行方式或守卫，不用注释断言、扩大跳过范围来消红，保持 Linux CI 用例覆盖范围不变。
+
+- **本地子进程夹具跨平台可执行**：验证本机宿主行为的测试（本地 stdio、本地 CLI 调用、cwd/env 传递）优先用 `process.execPath` 启动 `.mjs` 或 `-e` 夹具，不依赖 `#!/bin/sh` shebang、`chmod +x` 或 PATH 上的 `sh`/`bash`——Windows 原生 `CreateProcess` 不解析 shebang，也不把 `/bin/sh` 映射到 MSYS 根目录（native Node 会找 `<当前盘>:\bin\sh` 报 `ENOENT`）。
+- **POSIX shell 片段统一走共享辅助**：验证引号、参数展开、命令拼接或远端脚本逻辑需要在测试本机执行 POSIX `sh` 时，复用 [`shared/testing/posix-shell.ts`](../shared/testing/posix-shell.ts) 的 `runPosixSh`、`spawnPosixSh`、`posixShellEnv`、`posixShellPath`、`posixPathForShell`（相对导入路径按测试文件深度计算），不在测试文件里直接 `spawn`/`execFileSync` `'/bin/sh'` 或裸 `'sh'`（由 `no-hardcoded-sh-spawn` 拦截）。
+- **不用 `-c` argv 传复杂脚本给 MSYS `sh`**：MSYS/Git Bash 的 `sh.exe` 接收 `['-c', script]` 时会经 Windows 命令行解析，脚本内紧邻引号的反斜杠被改写导致引号失配，长脚本还受 Windows 32K 命令行上限约束。`runPosixSh` 在 Windows 走 stdin（`sh -s`）或临时 `.sh` 文件执行（有 `args`/`input` 时写临时脚本文件，使脚本参数 `$1` 与子进程 stdin 互不污染），并在临时文件生命周期内自清理；旧 `execFileSync` 非零抛错的调用改用 `runPosixSh` 后必须显式断言 `res.status`（如 `expect(res.status).toBe(0)`），不能丢掉退出码约束。
+- **子进程 PATH 与本地路径形态**：本机精简 MSYS 运行时或 Windows `System32` 里的同名工具（如 `find.exe`、`ps`）参数语义不同。`posixShellEnv` 在 Windows 把 Git `usr/bin`/`bin` 放到 PATH 前部并保留 node 目录；测试显式传入 `env.PATH` 注入假工具目录（如假 `ps`、假 `dsh`）时，显式 PATH 仍排在 Git 工具目录之前。把 `mkdtempSync` 得到的本机路径嵌入单引号 POSIX shell 字符串前用 `posixPathForShell` 把 `\` 转为 `/`，保证 MSYS 工具和原生 `node` 读到同一路径。
+- **能力探测后真跑，不在失败后改跳过**：环境确实没有 POSIX shell 时（例如未装 Git Bash 的 Windows 机器）用 `describe.skipIf(!posixShellAvailable)` 显式跳过依赖它的用例；`posixShellAvailable` 为 `true` 后脚本执行失败一律判测试失败，绝不吞掉报错改记跳过，否则会把真实回归测成假绿。
+- **权限位、Unix socket 与平台专属宿主能力按最小范围守卫**：`stat.mode & 0o777` 的 `0o600`/`0o700` 断言只在 `process.platform !== 'win32'` 下断言（沿用 `dsh-ssh` 等包既有写法），文件内容、原子写入与行为断言在 Windows 上照常全量验证。源码明确按平台关闭的能力（如 Unix socket 宿主桥在 `win32` 返回 `undefined`）只给真正依赖它的 `it`/`describe` 加 `process.platform !== 'win32'` 守卫，同文件里回退路径与离线逻辑的用例保持全平台可跑；被跳过的平台专属分支可补一条 `it.runIf(process.platform === 'win32')` 用例验证其关闭/回退契约。
+- **不用 MSYS 模拟 Linux 进程与系统语义**：Git Bash/MSYS 能忠实提供 POSIX 引号、重定向和 GNU `find`（含 `-H`/`-cnewer`），但 Git 的 `ps` 不支持 `-o` 输出格式，也不具备 Linux `/proc/<pid>/stat` starttime、负 PGID 进程组信号、`setsid` 等价语义。依赖这些远端 Linux 能力的不变量测试按 `process.platform !== 'win32'`（或精确的 `linux` 能力判断）守卫，并在邻近注释写明所需 OS 能力；覆盖率基线以 CI Linux 为准，平台条件跳过不会在 Linux 减少覆盖率。
+- **路径拼接与测试参考预言机分平台**：被测对象（SUT）里的远端 POSIX 路径用 `node:path/posix` 拼接，本机文件路径用原生 `path`；测试参考预言机（reference oracle）必须同样处理平台分隔符与盘符根，禁止写死 `startsWith('/')` 或 `split('/')` 去切 `process.cwd()` 拼出的路径，也不要在 Windows 上用 `path.join('/remote/...')` 生成混入反斜杠的键再拿去当 POSIX 键比对。修改 `process.env` 的测试在 Windows 注意键名大小写不敏感，按原键名保存并完整恢复。
+- **严禁对未核验来源的 PID 调原生 `process.kill`（宿主安全红线）**：MSYS shell 的 `$!`/`$$`、pid 文件或命令 stdout 解析出的数字 PID 可能是 MSYS 伪 PID，也可能是子进程退出后已被系统复用的整数 PID；在 Windows 上直接 `process.kill(pid, 'SIGKILL')` 会按 Win32 PID 终止恰好同号的任意进程（包括 `explorer.exe` 等桌面/宿主进程，且硬终止不会产生崩溃事件日志）。清理子进程优先调用测试自己持有的 `ChildProcess.kill()` 句柄；确需按 PID 清理时复用 `shared/testing/posix-shell.ts` 的 `killVerifiedTestProcess(pid, uniqueMarker)`——它先核验目标进程命令行包含本测试唯一标记（runId / 临时目录 / 夹具路径）才 `taskkill /T /F`，不符不杀、绝不自杀。
+- **跨 MSYS 会话的脱离子进程不可靠，必须防泄漏**：在 Windows 测试里用 MSYS shell 起脱离当前 shell 的后台长驻进程（`&`/`nohup` 后记录 `$!`）后，另起一个 MSYS shell 无法按旧伪 PID 可靠回收，容易留下 `Atomics.wait` / `--hang` 夹具孤儿进程。依赖跨 shell 进程存活（`kill -0`）、进程组信号或 PID 复用语义的测试用 `process.platform !== 'win32'` 显式守卫（Linux CI 照常全跑）；只验证协议/解析逻辑时用内存假面返回协议响应，不拉真实后台进程。收尾断言不能靠杀旧 PID 数字兜底。
+- **Windows 测试子进程无窗口后台运行**：测试里本地 `spawn`/`spawnSync` 子进程显式传 `windowsHide: true`（POSIX 平台忽略该选项）；经 MSYS shell 执行时 `posixShellEnv` 默认设置 `MSYS=disable_pcon`（调用方显式指定 `MSYS` 时尊重调用方）关闭 ConPTY 伪控制台窗口分配。MSYS 弹出与关闭控制台窗口不仅干扰用户桌面，窗口关闭发出的控制事件还会使子进程以 `0xC000013A`（`STATUS_CONTROL_C_EXIT`）提前退出造成偶发失败。在脚本宿主或后台任务里跑 `pnpm test` 时，也应使用隐藏控制台宿主运行整棵进程树，而不是让无控制台父进程下的每个子进程各自新建可见窗口。
+- **NTFS 惰性 mtime 与脚本内 CR 字节**：测试模拟外部写盘验证 mtime 缓存失效时，写后必须显式 `utimesSync` 推进 mtime（Windows NTFS 惰性目录项时间戳在快速连续写入时可能不前进，导致 store 误判缓存未失效）；不要在测试脚本源文本里嵌字面 `` 字节让 shell 按文本模式读取（MSYS 读脚本文件会吞行尾 ``），需要回车数据字节时用 `cr=$(printf '\r')` 在运行时生成。
+- **多包并发的 worker 总并发要有上界**：`pnpm -r test` 的包并发与每个包 vitest 默认按 CPU 核数派生的 `forks` 会相乘（16 核机器可达 60+ 个 worker 进程，外加每个 worker 同时拉起的 shell/node 子进程），把单次 shell 调用拖到秒级超时并造成跨用例假红。含真实子进程/shell 密集测试的包在包内 `vitest.config.ts` 显式设置有界 `maxWorkers`（如 `4`）与有界 `testTimeout`（如 `30_000`，既有 `dsh-task-board-team` 包亦采用显式超时上限），让总 worker 数不超过物理并发能力，而不是靠放宽断言或扩大跳过消红。
+- **并发与端口/临时资源隔离**：`pnpm -r test` 并发跑多个包，CI 经 `node scripts/test-shard.mjs` 并发跑多个分片。测试里的本地 HTTP/TCP server 监听 `127.0.0.1` 端口 `0`（或注入随机空闲端口），临时目录与 socket 文件名按测试用例隔离，禁止硬编码固定端口、固定 socket 路径或跨包共享临时目录；关闭 server、结束子进程并等句柄 `close` 后再清理目录，避免 Windows 句柄占用引发 `EBUSY` 或跨用例串扰。异步可见状态用有界 `waitFor` 条件轮询（并受 `no-arbitrary-sleep` 约束），不用固定 sleep 赌时序。
+
+## 常见任务
 ### 审核远程 PR
 
 维护者可用 `node scripts/pr-review.mjs` 本地批量审核外部 PR（一次多个，

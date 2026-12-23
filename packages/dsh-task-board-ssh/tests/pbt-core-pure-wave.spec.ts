@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { createPrng, forAll, type Arbitrary, type Prng } from '../../../shared/testing/pbt.ts'
+import { posixPathForShell, posixShellAvailable, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { SSH_ACTION_NAMES, parseSshActionRequest } from '../src/core/action.ts'
 import {
   LAUNCHER_VERBS,
@@ -492,12 +492,18 @@ function oracleParseStatusAndTail(output: string, offset: number): unknown {
   return { status: oracleLauncherStatus(output.slice(0, idx)), text, bytes: offset + Buffer.byteLength(text, 'utf8') }
 }
 
+// runPosixSh normalizes CRLF script text, so carry literal carriage returns through a shell variable.
+function keepRawCarriageReturns(script: string): string {
+  return "DSH_TEST_CR=$(printf '\\r')\n" + script.replace(/\r/g, "'\"$DSH_TEST_CR\"'")
+}
+
 function runSh(script: string, extraEnv?: Record<string, string>): string {
-  return execFileSync('/bin/sh', ['-c', script], {
-    encoding: 'utf8',
+  const result = runPosixSh(keepRawCarriageReturns(script), {
     maxBuffer: 16 * 1024 * 1024,
-    ...(extraEnv === undefined ? {} : { env: { ...process.env, ...extraEnv } }),
+    ...(extraEnv === undefined ? {} : { env: extraEnv }),
   })
+  expect(result.status).toBe(0)
+  return result.stdout.toString('utf8')
 }
 
 type LaunchShape = { stateEnv: string; argcMatch: boolean; argCount: number; scriptOk: boolean; tail: string[] }
@@ -1014,7 +1020,7 @@ describe('task-board ssh core pure wave properties', () => {
     expect(oracleMatches(mutant2, exp)).toBe(false)
   })
 
-  it('operator building launcher commands gets exact env and argv words back from a real sh for hostile paths', () => {
+  it.runIf(posixShellAvailable)('operator building launcher commands gets exact env and argv words back from a real sh for hostile paths', () => {
     // SUT: buildLauncherCommand
     // Given hostile state directories valid run ids and offset limit combinations across all verbs
     const dirPieces = ['srv', 'a b', 'q' + SQ + 's', 'dq' + String.fromCharCode(34), '$HOME', '$(printf nope)', '`printf nope`', BS, ';', '&', '|', '*', '?', '~', '中目录', String.fromCodePoint(0x1f680), '-flag', '\n']
@@ -1066,7 +1072,7 @@ describe('task-board ssh core pure wave properties', () => {
     expect(oracleMatches(mutant2, exp)).toBe(false)
   })
 
-  it('operator combining status and tail commands gets delimiter separated output and exact utf8 byte offsets back', () => {
+  it.runIf(posixShellAvailable)('operator combining status and tail commands gets delimiter separated output and exact utf8 byte offsets back', () => {
     // SUT: buildStatusAndTailCommand, parseStatusAndTailOutput
     // Given hostile state dirs and status or tail fixtures containing unicode and embedded tail tags
     const statusPool = ['state=running pid=42 bytes=0 started=1', 'state=exited exit=3 bytes=64', 'state=exited exit=-1 bytes=0', 'noise first line\nstate=running pid=9', '']
@@ -1096,7 +1102,7 @@ describe('task-board ssh core pure wave properties', () => {
           return { runId, stateDir, tailText, offset, limit, statusText, command }
         })
         writeFileSync(join(outDir, 'calls'), '')
-        runSh(stub + '\n' + cases.map(c => '{ ' + c.command + '; } > "$OUTDIR/o-' + c.runId + '"').join('\n') + '\n', { FIXDIR: root, OUTDIR: outDir })
+        runSh(stub + '\n' + cases.map(c => '{ ' + c.command + '; } > "$OUTDIR/o-' + c.runId + '"').join('\n') + '\n', { FIXDIR: posixPathForShell(root), OUTDIR: posixPathForShell(outDir) })
         for (const c of cases) {
           const out = readFileSync(join(outDir, 'o-' + c.runId), 'utf8')
           const expectedOut = c.statusText + TAIL_TAG + c.tailText
@@ -1133,12 +1139,14 @@ describe('task-board ssh core pure wave properties', () => {
     expect(oracleMatches(mutant2, exp)).toBe(false)
   }, 25000)
 
-  it('operator preparing run files through real sh writes exact prompt script cwd and spec bytes for hostile inputs', () => {
+  it.runIf(posixShellAvailable)('operator preparing run files through real sh writes exact prompt script cwd and spec bytes for hostile inputs', () => {
     // SUT: buildRunFileCommands, agentScript
     // Given hostile prompts commands stdinFile paths cwds and spec payloads without NUL bytes
     const suffixPool = [' ', 'a b', SQ, '$x', ';', '&', '中', '*', String.fromCharCode(34), '-', '.', '..']
+    const localSuffixPool = process.platform === 'win32' ? suffixPool.filter(piece => piece !== '*' && piece !== String.fromCharCode(34)) : suffixPool
     const specPool = [null, 42, 'str' + SQ, { note: '中' + String.fromCodePoint(0x1f680), arr: [1, true, null] }, { k: 'v', nested: { a: 1 } }]
     const root = mkdtempSync(join(tmpdir(), 'dsh-pbt-rf-'))
+    const shellRoot = posixPathForShell(root)
     type FilesShape = { prompt: string; cmd: string; cwd: string; specText: string; entries: string[] }
     const results: Array<{ real: FilesShape; expected: FilesShape }> = []
     const dirChecks: boolean[] = []
@@ -1147,7 +1155,8 @@ describe('task-board ssh core pure wave properties', () => {
       for (let round = 0; round < 4; round += 1) {
         const rng = createPrng(0x6b1540 + round)
         const batch = Array.from({ length: 20 }, (_u, i) => {
-          const stateDir = root + '/s' + round + '_' + i + joinPieces(rng, suffixPool, 0, 3)
+          const rawSuffix = joinPieces(rng, localSuffixPool, 0, 3)
+          const stateDir = shellRoot + '/s' + round + '_' + i + (process.platform === 'win32' ? rawSuffix.replace(/[ .]+$/g, '') : rawSuffix)
           const runId = 'r' + round + '_' + i + joinPieces(rng, ['a', 'Z', '0', '.', '_', '-'], 1, 8)
           const prompt = joinPieces(rng, TEXT_PIECES, 0, 24)
           const cwd = joinPieces(rng, TEXT_PIECES, 0, 16)
@@ -1158,9 +1167,11 @@ describe('task-board ssh core pure wave properties', () => {
           const scriptText = cmd.stdinFile === undefined ? cmd.command : cmd.command + ' < ' + refQuote(cmd.stdinFile)
           expect(agentScript(cmd)).toBe(scriptText)
           const expected: FilesShape = { prompt, cmd: scriptText, cwd, specText: JSON.stringify(spec), entries: ['cmd.sh', 'cwd', 'prompt.txt', 'spec.json'] }
-          return { stateDir, runId, files, expected, safeState: stateDir.startsWith(root + '/') && !stateDir.slice(root.length + 1).includes('/') }
+          return { stateDir, runId, files, expected, safeState: stateDir.startsWith(shellRoot + '/') && !stateDir.slice(shellRoot.length + 1).includes('/') }
         })
-        execFileSync('/bin/sh', ['-c', batch.map(b => b.files.join(' && ')).join('\n') + '\n'], { cwd: root })
+        const result = runPosixSh(keepRawCarriageReturns(batch.map(b => b.files.join(' && ')).join('\n') + '\n'), { cwd: root })
+        expect(result.status).toBe(0)
+        expect(result.stderr.toString('utf8')).toBe('')
         for (const b of batch) {
           dirChecks.push(b.safeState)
           const dir = b.stateDir + '/runs/' + b.runId

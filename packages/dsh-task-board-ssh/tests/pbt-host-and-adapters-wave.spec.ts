@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { createPrng, forAll, type Arbitrary, type Prng } from '../../../shared/testing/pbt.ts'
+import { posixShellAvailable, posixShellEnv, posixShellPath, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import {
   buildAgentCommandLine,
   CLAUDE_PROGRAM,
@@ -74,10 +75,12 @@ function decodeShellFrames(buf: Buffer): string[][] {
 
 function runShellBatch(commands: readonly string[], expectedArgv: readonly (readonly string[])[]): void {
   const script = SHELL_EMIT + commands.join('\n')
-  const syntax = spawnSync('/bin/sh', ['-n', '-c', script])
+  const syntax = spawnSync(posixShellPath(), ['-n'], { input: script, env: posixShellEnv() , windowsHide: true })
   expect(syntax.status).toBe(0)
   expect(syntax.stderr.toString('utf8')).toBe('')
-  const ran = spawnSync('/bin/sh', ['-c', script])
+  // runPosixSh normalizes CRLF script text, so carry literal carriage returns through a shell variable.
+  const carried = "DSH_TEST_CR=$(printf '\\r')\n" + script.replace(/\r/g, "'\"$DSH_TEST_CR\"'")
+  const ran = runPosixSh(carried)
   expect(ran.status).toBe(0)
   expect(ran.stderr.toString('utf8')).toBe('')
   expect(decodeShellFrames(ran.stdout)).toEqual(expectedArgv)
@@ -790,7 +793,7 @@ const logQueryArb: Arbitrary<{ stdout: string; query: SshLogQuery }> = {
 
 describe('task-board ssh host log, queue, payload, inspect and adapter properties', () => {
   // SUT: dshAgentCommand, buildAgentCommandLine, DSH_PROGRAM, DSH_FULL_ACCESS_PRESET
-  it('operator building a dsh command line gets exact headless JSON argv with quoted session and stdin prompt file', () => {
+  it.runIf(posixShellAvailable)('operator building a dsh command line gets exact headless JSON argv with quoted session and stdin prompt file', () => {
     // Given
     const gen = inputArbFor('dsh')
     // When
@@ -822,7 +825,7 @@ describe('task-board ssh host log, queue, payload, inspect and adapter propertie
   })
 
   // SUT: claudeAgentCommand, buildAgentCommandLine, CLAUDE_PROGRAM
-  it('operator building a claude command line gets stream-json bypass argv with resume flag and stdin file', () => {
+  it.runIf(posixShellAvailable)('operator building a claude command line gets stream-json bypass argv with resume flag and stdin file', () => {
     // Given
     const gen = inputArbFor('claude')
     // When
@@ -851,7 +854,7 @@ describe('task-board ssh host log, queue, payload, inspect and adapter propertie
     expect(cmdMatches(mutant2, expSample)).toBe(false)
   })
   // SUT: codexAgentCommand, buildAgentCommandLine, CODEX_PROGRAM
-  it('operator building a codex command line gets exec sandbox argv with positional resume subcommand', () => {
+  it.runIf(posixShellAvailable)('operator building a codex command line gets exec sandbox argv with positional resume subcommand', () => {
     // Given
     const gen = inputArbFor('codex')
     // When
@@ -880,7 +883,7 @@ describe('task-board ssh host log, queue, payload, inspect and adapter propertie
   })
 
   // SUT: customAgentCommand, customResumeSupported, buildAgentCommandLine
-  it('operator running a custom template gets single-pass quoted placeholders and resume template selection', () => {
+  it.runIf(posixShellAvailable)('operator running a custom template gets single-pass quoted placeholders and resume template selection', () => {
     // Given
     const gen: Arbitrary<{ input: SshAgentRunInput; templates: SshCustomTemplates }> = {
       generate(rng, size) {

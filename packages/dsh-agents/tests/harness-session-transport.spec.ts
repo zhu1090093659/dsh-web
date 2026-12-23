@@ -8,7 +8,7 @@ import type { HarnessStdio } from '../src/host/harness-driver.ts'
 import type { HarnessSshFace } from '../src/host/harness-ssh.ts'
 import { createHarnessSessionTransport } from '../src/host/harness-session-transport.ts'
 import type { HarnessProfile } from '../src/protocol.ts'
-import { fakeProfile, makeFakeSshFace } from './harness-helpers.ts'
+import { fakeProfile, fakeRemoteHome, makeFakeSshFace } from './harness-helpers.ts'
 
 const roots: string[] = []
 
@@ -47,14 +47,14 @@ function readLine(stdio: HarnessStdio): Promise<string> {
   })
 }
 
-const shellReader = 'read line; printf "%s|%s|%s\n" "$line" "$PWD" "$FAKE_HARNESS_ENV"'
+const nodeReader = 'const readline=require("node:readline");readline.createInterface({input:process.stdin}).on("line",line=>console.log(line+"|"+process.cwd()+"|"+process.env.FAKE_HARNESS_ENV))'
 
 describe('harness session transport', () => {
   it('operator opens a local persistent stdio process in the resolved cwd with the profile env', async () => {
     // Given a local profile with a relative cwd and one env entry, When the transport opens, Then stdio reflects cwd, env and stays usable for two reads.
     const base = tempDir()
     mkdirSync(join(base, 'sub'))
-    const adapter = echoAdapter('/bin/sh', ['-c', shellReader])
+    const adapter = echoAdapter(process.execPath, ['-e', nodeReader])
     const profile: HarnessProfile = fakeProfile({ cwd: 'sub', env: { FAKE_HARNESS_ENV: 'local-env' } })
     const transport = createHarnessSessionTransport({})
     const opened = await transport.open(profile, adapter, { baseCwd: base })
@@ -76,11 +76,11 @@ describe('harness session transport', () => {
     mkdirSync(join(home, 'work'), { recursive: true })
     const calls: string[] = []
     const face = makeFakeSshFace({ home, hosts: ['dev'], calls })
-    const adapter = echoAdapter('/bin/sh', ['-c', shellReader])
+    const adapter = echoAdapter(process.execPath, ['-e', nodeReader])
     const profile = fakeProfile({ transport: 'ssh', sshHost: 'dev', cwd: 'work', env: { FAKE_HARNESS_ENV: 'remote-env' } })
     const transport = createHarnessSessionTransport({ ssh: () => face })
     const opened = await transport.open(profile, adapter, { baseCwd: dir })
-    expect(opened.cwd).toBe(join(home, 'work'))
+    expect(opened.cwd).toBe(fakeRemoteHome(home) + '/work')
     expect(calls.some(call => call.includes('umask 077'))).toBe(true)
     expect(calls.some(call => call.includes('upload'))).toBe(true)
     const first = readLine(opened.stdio)
@@ -101,7 +101,7 @@ describe('harness session transport', () => {
     const dir = tempDir()
     const home = join(dir, 'home')
     mkdirSync(home, { recursive: true })
-    const adapter = echoAdapter('/bin/sh', ['-c', 'exit 0'])
+    const adapter = echoAdapter(process.execPath, ['-e', 'process.exit(0)'])
     const withoutChannel: HarnessSshFace = makeFakeSshFace({ home, hosts: ['dev'], calls: [] })
     delete (withoutChannel as { openChannel?: unknown }).openChannel
     const transport = createHarnessSessionTransport({ ssh: () => withoutChannel })

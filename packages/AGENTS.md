@@ -75,6 +75,7 @@
 - 每个包必须有 `vitest run` 可通过的测试（`pnpm test` 全仓门禁）。行为变化必须
   带测试；纯 UI 展示层的冒烟测试可放宽为轻量挂载断言。
 - `tests/` 放测试，测试文件不得依赖 DSH 源码 checkout 的 fixture。
+- **多平台测试兼容**：测试在本机可能是原生 Windows、Linux 或 macOS Node 上运行；本地 shell/子进程夹具、POSIX 脚本执行、权限位与 Unix socket 守卫、并发端口与临时目录隔离遵循 [docs/development.md](../docs/development.md) 的「多平台开发与测试」一节，POSIX shell 片段复用 [shared/testing/posix-shell.ts](../shared/testing/posix-shell.ts)。
 - 聚合载具包（`dsh-web-all`）可无单测，但聚合生成脚本必须有 `--check` 一致性门禁（`aggregate.mjs --check`）。
 - 已退役移除包速查（均不再位于 `packages/`，不再承载测试与门禁）：
 

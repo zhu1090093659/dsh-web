@@ -21,6 +21,7 @@ import {
   type RemoteIndexProbeInput,
 } from '../src/remote-projects/remote-scripts.ts'
 import { createPrng } from '../../../shared/testing/pbt.ts'
+import { posixPathForShell, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 
 const tempDirs: string[] = []
 
@@ -89,8 +90,10 @@ function makeFakeDsh(root: string): string {
 }
 
 function nodeProbe(stdin: string | Buffer | undefined): StreamExecResult {
+  const script = (typeof stdin === 'string' ? stdin : stdin?.toString('utf8') ?? '').replace('platform: process.platform', "platform: 'linux'")
   const res = spawnSync(process.execPath, ['-'], {
-    input: stdin ?? '',
+    windowsHide: true,
+    input: script,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, DSH_HOME: '' },
@@ -120,15 +123,15 @@ class ShellAwareEngine {
   async execStream(_alias: string, command: string, options?: StreamExecOptions): Promise<StreamExecResult> {
     if (command.includes('DSH_SSH_PROBE_CACHE:')) {
       this.shellChecks += 1
-      const res = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
+      const res = runPosixSh(command, { maxBuffer: 16 * 1024 * 1024 })
       if (res.error) throw res.error
       return {
         success: res.status === 0,
         exitCode: res.status,
         timedOut: false,
         cancelled: false,
-        stdout: Buffer.from(res.stdout, 'utf8'),
-        stderr: res.stderr,
+        stdout: res.stdout,
+        stderr: res.stderr.toString('utf8'),
         durationMs: 1,
         truncated: false,
       }
@@ -140,7 +143,7 @@ class ShellAwareEngine {
 
 function makeManager(store: RemoteProjectsConfigStore, engine: ShellAwareEngine, remoteHome: string, dshBin: string): RemoteProjectsManager {
   const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
-  manager.patchDeviceConfig({ alias: 'box', enabled: true, dshHome: remoteHome, dshBin })
+  manager.patchDeviceConfig({ alias: 'box', enabled: true, dshHome: posixPathForShell(remoteHome), dshBin: posixPathForShell(dshBin) })
   return manager
 }
 
@@ -162,7 +165,7 @@ describe('cold-start probe cache fast path', () => {
     expect(first.projects[0]?.sessions[0]?.id).toBe(sessionId)
     expect(firstEngine.nodeProbes).toBe(1)
     expect(firstEngine.shellChecks).toBe(0)
-    expect(statSync(join(remoteHome, INDEX_PROBE_CACHE_FILE)).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(statSync(join(remoteHome, INDEX_PROBE_CACHE_FILE)).mode & 0o777).toBe(0o600)
 
     // When a fresh host process syncs the same device without any change
     const coldEngine = new ShellAwareEngine([hostSummary('box')])
@@ -298,16 +301,16 @@ describe('probe cache shell command and envelope decoder', () => {
     const remoteHome = join(root, "dsh home's dir")
     seedRemoteHome(remoteHome)
     const dshBin = makeFakeDsh(root)
-    const input: RemoteIndexProbeInput = { dshHome: remoteHome, dshBin, pinnedProjects: [], maxSessionsPerProject: 60 }
+    const input: RemoteIndexProbeInput = { dshHome: posixPathForShell(remoteHome), dshBin: posixPathForShell(dshBin), pinnedProjects: [], maxSessionsPerProject: 60 }
     const probe = nodeProbe(buildIndexProbeStdin(input))
     expect(probe.success).toBe(true)
     const payload = decodeFramedEnvelope<{ ok: boolean; dshPath?: string; fingerprint?: string }>(probe.stdout).payload
     expect(payload.ok).toBe(true)
 
-    // When the shell stamp check runs through /bin/sh
-    const res = spawnSync('/bin/sh', ['-c', buildIndexCacheCheckCommand({ dshHome: remoteHome, dshBin })], { encoding: 'utf8' })
+    // When the shell stamp check runs through the POSIX shell helper
+    const res = runPosixSh(buildIndexCacheCheckCommand({ dshHome: input.dshHome, dshBin: input.dshBin }))
     expect(res.status).toBe(0)
-    const decoded = decodeIndexCacheCheck(res.stdout, input)
+    const decoded = decodeIndexCacheCheck(res.stdout.toString('utf8'), input)
 
     // Then the fresh verdict round-trips the probe payload
     expect(decoded?.status).toBe('fresh')
@@ -321,13 +324,14 @@ describe('probe cache shell command and envelope decoder', () => {
     const root = makeTempDir('dsh-ssh-probe-empty-')
     const remoteHome = join(root, 'remote')
     mkdirSync(remoteHome, { recursive: true })
-    const input: RemoteIndexProbeInput = { dshHome: remoteHome, dshBin: makeFakeDsh(root), pinnedProjects: [], maxSessionsPerProject: 60 }
+    const input: RemoteIndexProbeInput = { dshHome: posixPathForShell(remoteHome), dshBin: posixPathForShell(makeFakeDsh(root)), pinnedProjects: [], maxSessionsPerProject: 60 }
     // When the shell stamp check runs
-    const res = spawnSync('/bin/sh', ['-c', buildIndexCacheCheckCommand({ dshHome: remoteHome, dshBin: input.dshBin })], { encoding: 'utf8' })
+    const res = runPosixSh(buildIndexCacheCheckCommand({ dshHome: input.dshHome, dshBin: input.dshBin }))
+    const stdout = res.stdout.toString('utf8')
     // Then it reports miss and the decoder agrees
     expect(res.status).toBe(0)
-    expect(res.stdout.trim()).toBe('DSH_SSH_PROBE_CACHE:miss')
-    expect(decodeIndexCacheCheck(res.stdout, input)).toEqual({ status: 'miss' })
+    expect(stdout.trim()).toBe('DSH_SSH_PROBE_CACHE:miss')
+    expect(decodeIndexCacheCheck(stdout, input)).toEqual({ status: 'miss' })
   })
 
   it('operator reading arbitrary cache bytes gets only a fully matching fresh envelope accepted', () => {

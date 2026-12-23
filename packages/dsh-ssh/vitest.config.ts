@@ -14,6 +14,8 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.{spec,test}.{ts,tsx}'],
     pool: 'forks',
+    maxWorkers: 4,
+    testTimeout: 30_000,
     // SDK browser bundles include CSS and must stay vite-transformed.
     server: {
       deps: {

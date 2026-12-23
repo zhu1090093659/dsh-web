@@ -10,6 +10,7 @@ import type { SshHostSummary } from '../src/protocol.ts'
 import { RemoteProjectsConfigStore } from '../src/remote-projects/config-store.ts'
 import { RemoteProjectsManager } from '../src/remote-projects/manager.ts'
 import { waitFor } from './support/wait.ts'
+import { posixPathForShell, runPosixSh, spawnPosixSh } from '../../../shared/testing/posix-shell.ts'
 
 function hostSummary(alias: string): SshHostSummary {
   return {
@@ -44,7 +45,7 @@ function okExec(stdout = ''): ExecLike {
 
 function runNodeScript(stdin: string | Buffer): Promise<{ success: boolean; exitCode: number | null; timedOut: boolean; cancelled: boolean; stdout: Buffer; stderr: string; durationMs: number; truncated: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on('data', (chunk: Buffer) => out.push(chunk))
@@ -70,6 +71,17 @@ function unquoteShell(raw: string): string {
   const value = raw.trim()
   if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).split("'\\''").join("'")
   return value
+}
+
+function shellRemotePath(localPath: string): string {
+  const normalized = posixPathForShell(localPath)
+  if (process.platform === 'win32' && /^[A-Za-z]:\//.test(normalized)) return '/' + normalized[0]!.toLowerCase() + normalized.slice(2)
+  return normalized
+}
+
+function localFromShellPath(remotePath: string): string {
+  if (process.platform === 'win32' && /^\/[A-Za-z]\//.test(remotePath)) return remotePath[1]!.toUpperCase() + ':' + remotePath.slice(2)
+  return remotePath
 }
 
 function channelFromChild(child: ChildProcess): ExecChannel {
@@ -108,11 +120,15 @@ class LocalWorkerEngine {
   openCalls = 0
   closedChannels = 0
   failOpen = false
-  private readonly scripts: string[] = []
+  remoteHome = ''
   private seq = 0
 
   constructor(private readonly tempDir: string) {
     this.hosts = [hostSummary('hostbox')]
+  }
+
+  private env(): NodeJS.ProcessEnv {
+    return this.remoteHome === '' ? {} : { DSH_HOME: shellRemotePath(this.remoteHome) }
   }
 
   list(): SshHostSummary[] { return this.hosts }
@@ -120,36 +136,35 @@ class LocalWorkerEngine {
 
   async exec(_alias: string, command: string): Promise<ExecLike> {
     if (command.startsWith('mktemp ')) {
-      const path = join(this.tempDir, `worker-${this.seq}.js`)
+      const local = join(this.tempDir, `worker-${this.seq}.js`)
       this.seq += 1
-      writeFileSync(path, '')
-      return okExec(path + '\n')
+      writeFileSync(local, '')
+      return okExec(shellRemotePath(local) + '\n')
     }
     if (command.startsWith('rm -f -- ')) {
-      rmSync(unquoteShell(command.slice('rm -f -- '.length)), { force: true })
+      rmSync(localFromShellPath(unquoteShell(command.slice('rm -f -- '.length))), { force: true })
       return okExec()
     }
-    throw new Error('unexpected exec command: ' + command)
+    const res = runPosixSh(command, { env: this.env(), timeoutMs: 10_000 })
+    if (res.error) throw res.error
+    return { success: res.status === 0, exitCode: res.status, timedOut: false, cancelled: false, stdout: res.stdout.toString('utf8'), stderr: res.stderr.toString('utf8'), durationMs: 0, truncated: false }
   }
 
   async execStream(_alias: string, command: string, options?: { stdin?: string | Buffer }) {
     this.execStreamCalls += 1
     if (command.startsWith('cat > ')) {
       this.uploadCalls += 1
-      const path = unquoteShell(command.slice('cat > '.length))
-      this.scripts.push(path)
-      writeFileSync(path, String(options?.stdin ?? ''))
+      const remote = unquoteShell(command.slice('cat > '.length))
+      writeFileSync(localFromShellPath(remote), String(options?.stdin ?? ''))
       return { ...okExec(), stdout: Buffer.alloc(0) }
     }
     return await runNodeScript(options?.stdin ?? '')
   }
 
-  async openExecChannel(_alias: string, _command: string): Promise<ExecChannel> {
+  async openExecChannel(_alias: string, command: string): Promise<ExecChannel> {
     this.openCalls += 1
     if (this.failOpen) throw new Error('worker open refused')
-    const scriptPath = this.scripts.shift()
-    if (scriptPath === undefined) throw new Error('no uploaded worker script')
-    const channel = channelFromChild(spawn(process.execPath, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] }))
+    const channel = channelFromChild(spawnPosixSh(command, { env: this.env() }))
     channel.onClose(() => { this.closedChannels += 1 })
     return channel
   }
@@ -193,6 +208,7 @@ function makeManager(tempRoot: string, engine: LocalWorkerEngine): { manager: Re
   const remoteHome = join(tempRoot, 'remote')
   mkdirSync(localDir, { recursive: true })
   seedRemoteHome(remoteHome)
+  engine.remoteHome = remoteHome
   const manager = new RemoteProjectsManager(engine as unknown as SshEngine, {
     store: new RemoteProjectsConfigStore(join(localDir, 'projects.json'), join(localDir, 'cache.json')),
   })

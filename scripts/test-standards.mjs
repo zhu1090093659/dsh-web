@@ -38,6 +38,10 @@
  *                              called, with no domain state or return value.
  *   tautological-assertion     toBeDefined()/toBeTruthy()/not.toBeNull() only
  *                              restates that a value exists.
+ *   no-hardcoded-sh-spawn      tests spawn/exec local sh, bash, /bin/sh or
+ *                              /bin/bash by literal name: use shared/testing/
+ *                              posix-shell.ts or process.execPath fixtures, or
+ *                              platform-guard POSIX-only cases
  *
  * A rule can be waived per physical line (trailing marker) or for a whole file
  * (marker in the leading comment block) with the marker printed below,
@@ -85,6 +89,7 @@ export const RULES = [
   'given-when-then',
   'call-count-only-assertion',
   'tautological-assertion',
+  'no-hardcoded-sh-spawn',
 ]
 
 /**
@@ -94,7 +99,7 @@ export const RULES = [
  * role would be fiction, so only the mechanical rules apply there.
  */
 const BUSINESS_LANE_RE = /^(?:packages|tests)\//
-const SCRIPT_LANE_RULES = ['no-arbitrary-sleep', 'no-ad-hoc-mock', 'call-count-only-assertion', 'tautological-assertion']
+const SCRIPT_LANE_RULES = ['no-arbitrary-sleep', 'no-ad-hoc-mock', 'call-count-only-assertion', 'tautological-assertion', 'no-hardcoded-sh-spawn']
 
 export function isBusinessLane(relPath) {
   return BUSINESS_LANE_RE.test(relPath)
@@ -105,6 +110,31 @@ const LINE_RULES = [
   { id: 'no-ad-hoc-mock', re: /\b(?:vi|jest)\.(?:mock|doMock|unmock|spyOn)\s*\(|\bsinon\.(?:stub|mock|spy|fake)\s*\(/ },
   { id: 'tautological-assertion', re: /\.(?:toBeDefined|toBeTruthy|toBeFalsy)\s*\(\s*\)|\.not\.(?:toBeNull|toBeUndefined|toBeDefined)\s*\(\s*\)/ },
 ]
+
+// Matches call heads on the masked view (strings/comments blanked) and reads only the literal first argument.
+const SH_SPAWN_RULE = 'no-hardcoded-sh-spawn'
+const SH_SPAWN_CALL_RE = /\b(spawn|spawnSync|execFile|execFileSync|exec|execSync)\s*\(/g
+
+function shSpawnLines(views) {
+  const { code, masked } = views
+  const starts = lineStarts(code)
+  const out = []
+  SH_SPAWN_CALL_RE.lastIndex = 0
+  let m
+  while ((m = SH_SPAWN_CALL_RE.exec(masked))) {
+    let i = m.index + m[0].length
+    while (i < masked.length && /\s/.test(masked[i])) i++
+    if (masked[i] !== '\'' && masked[i] !== '"' && masked[i] !== '`') continue
+    const lit = readStringAt(code, i)
+    if (lit === null) continue
+    if (m[1] === 'exec' || m[1] === 'execSync') {
+      if (lit.value === '/bin/sh' || lit.value === '/bin/bash' || lit.value.startsWith('/bin/sh ') || lit.value.startsWith('/bin/bash ')) out.push(lineOf(starts, m.index))
+    } else if (lit.value === 'sh' || lit.value === 'bash' || lit.value === '/bin/sh' || lit.value === '/bin/bash') {
+      out.push(lineOf(starts, m.index))
+    }
+  }
+  return out
+}
 
 const CALL_COUNT_MATCHERS = new Set(['toHaveBeenCalled', 'toHaveBeenCalledTimes'])
 
@@ -450,6 +480,9 @@ export function scanFile(source, options = {}) {
       if (rule.re.test(text)) add(rule.id, index + 1, (rawLines[index] ?? '').trim().slice(0, 120))
     }
   })
+  if (rules.includes(SH_SPAWN_RULE)) {
+    for (const line of shSpawnLines(views)) add(SH_SPAWN_RULE, line, (rawLines[line - 1] ?? '').trim().slice(0, 120))
+  }
 
   const tests = extractTests(views)
   for (const test of tests) {

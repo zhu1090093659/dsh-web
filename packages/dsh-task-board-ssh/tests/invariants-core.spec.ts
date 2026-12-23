@@ -2,9 +2,9 @@
  * Invariant register proofs for the task-board SSH core: shell quoting, run ids,
  * untrusted target/action/ledger parsing and the ledger byte budget.
  */
-import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { forAll, type Prng } from '../../../shared/testing/pbt.ts'
+import { posixShellAvailable, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { parseSshActionRequest, SSH_ACTION_NAMES } from '../src/core/action.ts'
 import {
   composeDraftPayload,
@@ -200,7 +200,7 @@ function randomLedgerCase(rng: Prng): { payload: SshLedgerPayload; maxBytes: num
   return { payload, maxBytes: rng.int(256, 2048), maxHistory: rng.int(0, 6) }
 }
 
-describe('remote shell word invariants', () => {
+describe.skipIf(!posixShellAvailable)('remote shell word invariants', () => {
   it('operator quoting every short word over shell metacharacters gets back identical bytes from a real sh', () => {
     // Given the exhaustive domain of words up to length three over the shell-special alphabet
     const alphabet = ['a', "'", '"', '$', String.fromCharCode(96), '\\', '\n', ' ', ';', '|', '*', '\t']
@@ -211,8 +211,9 @@ describe('remote shell word invariants', () => {
 
     // When every value is quoted as one POSIX word and expanded by sh
     const script = "printf '%s\\0' " + values.map(shellQuote).join(' ')
-    const raw = execFileSync('sh', ['-c', script], { encoding: 'buffer' })
-    const pieces = raw.toString('utf8').split('\0')
+    const result = runPosixSh(script)
+    expect(result.status).toBe(0)
+    const pieces = result.stdout.toString('utf8').split('\0')
     pieces.pop()
 
     // Then sh returns one word per value with identical bytes
@@ -231,8 +232,9 @@ describe('remote shell word invariants', () => {
     // When the joined list is expanded by a real sh
     const expanded = groups.map((group) => {
       const script = "printf '%s\\0' " + shellJoin(group)
-      const raw = execFileSync('sh', ['-c', script], { encoding: 'buffer' })
-      const pieces = raw.toString('utf8').split('\0')
+      const result = runPosixSh(script)
+      expect(result.status).toBe(0)
+      const pieces = result.stdout.toString('utf8').split('\0')
       pieces.pop()
       return pieces
     })

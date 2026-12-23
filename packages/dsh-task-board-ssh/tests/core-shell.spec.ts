@@ -1,11 +1,11 @@
 /**
  * Real sh expansion makes an executable value fail in the suite instead of on a remote host.
  */
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { posixPathForShell, posixShellAvailable, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { shellEnsureDir, shellJoin, shellQuote, shellWriteFile } from '../src/core/shell.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'dsh-task-board-ssh-shell-'))
@@ -15,10 +15,13 @@ afterAll(() => {
 })
 
 function echoThroughSh(value: string): string {
-  return execFileSync('sh', ['-c', "printf '%s' " + shellQuote(value)], { encoding: 'utf8' })
+  const result = runPosixSh("printf '%s' " + shellQuote(value))
+  expect(result.status).toBe(0)
+  expect(result.stderr.toString('utf8')).toBe('')
+  return result.stdout.toString('utf8')
 }
 
-describe('remote shell quoting', () => {
+describe.skipIf(!posixShellAvailable)('remote shell quoting', () => {
   it('operator quoting a value with quotes, newlines, substitutions and backticks gets it back verbatim', () => {
     // Given values a card, a prompt or a path may legitimately contain
     const tick = String.fromCharCode(96)
@@ -58,10 +61,12 @@ describe('remote shell quoting', () => {
   it('operator writing a file through the remote shell gets the exact bytes back', () => {
     // Given content with quotes, newlines, a substitution and a backtick
     const content = "first 'quoted' line\nsecond $(touch /tmp/nope)\nthird backticked\n"
-    const target = join(scratch, 'written.txt')
+    const target = posixPathForShell(join(scratch, 'written.txt'))
 
     // When the write command runs under a real sh
-    execFileSync('sh', ['-c', shellWriteFile(target, content)], { encoding: 'utf8' })
+    const result = runPosixSh(shellWriteFile(target, content))
+    expect(result.status).toBe(0)
+    expect(result.stderr.toString('utf8')).toBe('')
 
     // Then the file holds exactly those bytes
     expect(readFileSync(target, 'utf8')).toBe(content)
@@ -69,13 +74,13 @@ describe('remote shell quoting', () => {
 
   it('operator writing several files in one command gets them all written', () => {
     // Given two files whose names contain a space
-    const first = join(scratch, 'a file.txt')
-    const second = join(scratch, 'b file.txt')
+    const first = posixPathForShell(join(scratch, 'a file.txt'))
+    const second = posixPathForShell(join(scratch, 'b file.txt'))
 
     // When one command writes both
-    execFileSync('sh', ['-c', [{ path: first, content: 'one' }, { path: second, content: 'two' }].map(entry => shellWriteFile(entry.path, entry.content)).join(' && ')], {
-      encoding: 'utf8',
-    })
+    const result = runPosixSh([{ path: first, content: 'one' }, { path: second, content: 'two' }].map(entry => shellWriteFile(entry.path, entry.content)).join(' && '))
+    expect(result.status).toBe(0)
+    expect(result.stderr.toString('utf8')).toBe('')
 
     // Then each holds its own content
     expect([readFileSync(first, 'utf8'), readFileSync(second, 'utf8')]).toEqual(['one', 'two'])
@@ -83,10 +88,12 @@ describe('remote shell quoting', () => {
 
   it('operator creating a directory whose path has spaces and a quote ends up with that exact directory', () => {
     // Given a path with a space and an apostrophe
-    const target = join(scratch, "dir with space's")
+    const target = posixPathForShell(join(scratch, "dir with space's"))
 
     // When the directory command runs under a real sh
-    execFileSync('sh', ['-c', shellEnsureDir(target)], { encoding: 'utf8' })
+    const result = runPosixSh(shellEnsureDir(target))
+    expect(result.status).toBe(0)
+    expect(result.stderr.toString('utf8')).toBe('')
 
     // Then that literal path is a directory
     expect(statSync(target).isDirectory()).toBe(true)

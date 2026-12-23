@@ -171,7 +171,7 @@ describe('harness profile service', () => {
     mkdirSync(join(dir, 'sub'))
     const cwd = service.save({ name: 'Cwd', adapter: 'fake', args: ['--cwd'], cwd: 'sub' })
     const ran = await (await service.startRun(cwd, { prompt: 'x', cwd: dir })).result
-    expect(ran.text.endsWith('/sub')).toBe(true)
+    expect(ran.text).toBe(join(dir, 'sub'))
   })
 
   it('operator sees a nonzero exit and an adapter-reported failure as failed runs', async () => {
@@ -247,7 +247,7 @@ describe('ssh harness runner', () => {
     expect(ran).toEqual({ ok: true, text: join(home, 'work') })
   })
 
-  it('operator cancels a remote harness run and receives an aborted outcome', async () => {
+  it.runIf(process.platform !== 'win32')('operator cancels a remote harness run and receives an aborted outcome', async () => {
     // Given a hanging remote CLI, When the handle is cancelled, Then the result settles aborted.
     const { service } = fixture({ withSsh: true })
     const hanging = service.save({ name: 'RemoteHang', adapter: 'fake', transport: 'ssh', sshHost: 'dev', args: ['--hang'] })
@@ -309,7 +309,7 @@ describe('ssh harness runner', () => {
     await handle.cancel()
   })
 
-  it('operator times out an ssh harness run when the profile sets a timeout', async () => {
+  it.runIf(process.platform !== 'win32')('operator times out an ssh harness run when the profile sets a timeout', async () => {
     // Given a hanging remote CLI with a short timeout, When it runs, Then the outcome reports the timeout.
     const { service } = fixture({ withSsh: true })
     const hanging = service.save({ name: 'RemoteTimeout', adapter: 'fake', transport: 'ssh', sshHost: 'dev', args: ['--hang'], timeoutMs: 150 })
@@ -327,7 +327,7 @@ describe('ssh harness runner', () => {
     expect(outcome.text.length).toBe(2_500_000)
   })
 
-  it('operator kills the remote process group when three status polls fail', async () => {
+  it.runIf(process.platform !== 'win32')('operator kills the remote process group when three status polls fail', async () => {
     // Given an ssh face whose status polls keep failing, When the third poll fails, Then the runner sends TERM and reports the poll failure.
     const dir = tempDir()
     const home = join(dir, 'remote-home')

@@ -1,9 +1,10 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createPrng, forAll, type Prng } from '../../../shared/testing/pbt.ts'
+import { posixShellEnv, posixShellPath, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { AgentsError } from '../src/core/errors.ts'
 import type { HarnessAdapter, HarnessOutputInput } from '../src/host/harness-adapter.ts'
 import { SshHarnessRunner, type HarnessSshExecOptions, type HarnessSshExecResult, type HarnessSshFace } from '../src/host/harness-ssh.ts'
@@ -19,7 +20,7 @@ import {
   type HarnessRunOutcome,
 } from '../src/host/harness-runner.ts'
 import type { HarnessProfile } from '../src/protocol.ts'
-import { fakeProfile, makeFakeSshFace } from './harness-helpers.ts'
+import { fakeLocalPath, fakeProfile, fakeRemoteHome, makeFakeSshFace } from './harness-helpers.ts'
 
 const NUL = String.fromCharCode(0)
 const SMILE = String.fromCodePoint(0x1f642)
@@ -244,8 +245,9 @@ function probeRef(result: HarnessSshExecResult): HarnessProbeOutcome {
 
 function shRoundtripWords(words: readonly string[]): string[] {
   const script = 'set -- ' + harnessShellJoin(words) + '; printf \'%s\\n\' "$#"; for w do printf \'%s\\0\' "$w"; done'
-  const raw = execFileSync('/bin/sh', ['-c', script], { encoding: 'buffer', timeout: 10_000 })
-  const text = raw.toString('utf8')
+  const result = runPosixSh(script, { timeoutMs: 10_000 })
+  expect(result.status).toBe(0)
+  const text = result.stdout.toString('utf8')
   const newlineAt = text.indexOf('\n')
   const count = Number(text.slice(0, newlineAt))
   const body = text.slice(newlineAt + 1)
@@ -277,11 +279,19 @@ describe('harness shell quoting invariants', () => {
 
     // When each value is quoted and expanded by /bin/sh via printf
     const script = "printf '%s\\0' " + values.map(harnessShellQuote).join(' ')
-    const raw = execFileSync('/bin/sh', ['-c', script], { encoding: 'buffer', timeout: 10_000 })
+    const executed = runPosixSh(script, { timeoutMs: 10_000 })
+    expect(executed.status).toBe(0)
+    const raw = executed.stdout
     const pieces = raw.toString('utf8').split(NUL)
     pieces.pop()
-    const asciiRaw = execFileSync('/bin/sh', ['-c', 'printf %s ' + harnessShellQuote(allAscii)], { encoding: 'buffer', timeout: 10_000 })
-    const unicodeRaw = execFileSync('/bin/sh', ['-c', "printf '%s\\0' " + unicodeSamples.map(harnessShellQuote).join(' ')], { encoding: 'buffer', timeout: 10_000 })
+    const quotedAscii = harnessShellQuote(allAscii)
+    const asciiScript = process.platform === 'win32' ? quotedAscii.replaceAll('\r', "'\"$DSH_TEST_CR\"'") : quotedAscii
+    const asciiResult = runPosixSh('printf %s ' + asciiScript, { timeoutMs: 10_000, ...(process.platform === 'win32' ? { env: posixShellEnv({ DSH_TEST_CR: '\r' }) } : {}) })
+    const unicodeResult = runPosixSh("printf '%s\\0' " + unicodeSamples.map(harnessShellQuote).join(' '), { timeoutMs: 10_000 })
+    expect(asciiResult.status).toBe(0)
+    expect(unicodeResult.status).toBe(0)
+    const asciiRaw = asciiResult.stdout
+    const unicodeRaw = unicodeResult.stdout
     const unicodePieces = unicodeRaw.toString('utf8').split(NUL)
     unicodePieces.pop()
 
@@ -334,7 +344,7 @@ describe('harness shell quoting invariants', () => {
     expect(expanded).toEqual(groups)
     expect(harnessShellJoin([])).toBe('')
     for (const group of groups) expect(harnessShellJoin(group)).toBe(group.map(harnessShellQuote).join(' '))
-  })
+  }, 30_000)
 
   it('operator joining a list with a NUL word at any index gets a RangeError', () => {
     // Given lists whose NUL word sits at index 0, middle or last
@@ -720,7 +730,8 @@ describe('ssh harness start preparation and command invariants', () => {
       expect(firstUpload.content).toBe(expectedCmd)
       expect(scripted.uploads[1]!.content).toBe(WRAPPER_SCRIPT)
       if (stdin !== undefined) expect(scripted.uploads[2]!.content).toBe(stdin)
-      execFileSync('/bin/sh', ['-n'], { input: expectedCmd, timeout: 10_000 })
+      const syntax = spawnSync(posixShellPath(), ['-n'], { input: expectedCmd, env: posixShellEnv(), timeout: 10_000 , windowsHide: true })
+      expect(syntax.status).toBe(0)
     }
     expect(runs).toBe(60)
   })
@@ -751,14 +762,15 @@ describe('ssh harness start preparation and command invariants', () => {
     // Given eight fixed hostile combinations executed by a real local shell under a temp HOME
     const base = tempDir('dsh-agents-inv-e2e-')
     const home = join(base, 'remote home')
+    const remoteHome = fakeRemoteHome(home)
     const sub = "sub'dir 中"
     mkdirSync(join(home, sub), { recursive: true })
     const cases: Array<{ cwd: string | undefined; env: Record<string, string>; extra: string[]; stdin: string | undefined }> = [
       { cwd: sub, env: { MY_KEY: "v'\n$`" }, extra: ['a b', "c'd", '$HOME', '`id`'], stdin: 'prompt\nline2' },
       { cwd: undefined, env: {}, extra: ['', '  '], stdin: '' },
       { cwd: '  ' + sub + '  ', env: { A_1: SMILE + '中' }, extra: ['*', '?', ';', '|'], stdin: 'x'.repeat(5000) },
-      { cwd: '/tmp', env: { EMPTY: '' }, extra: ['--flag=value with space'], stdin: undefined },
-      { cwd: sub, env: { NEWLINE: 'a\nb\rc' }, extra: ['\\', '"double"'], stdin: 'trailing\n' },
+      { cwd: remoteHome + '/sub', env: { EMPTY: '' }, extra: ['--flag=value with space'], stdin: undefined },
+      { cwd: sub, env: { NEWLINE: process.platform === 'win32' ? 'a\nbc' : 'a\nb\rc' }, extra: ['\\', '"double"'], stdin: 'trailing\n' },
       { cwd: undefined, env: { TAB: '\t' }, extra: ['~', '!', '#'], stdin: undefined },
       { cwd: sub, env: {}, extra: ['-n', '-e'], stdin: '  spaced  ' },
       { cwd: 'sub', env: { REL: 'yes' }, extra: ['rel-arg'], stdin: 'rel-stdin' },
@@ -791,7 +803,7 @@ describe('ssh harness start preparation and command invariants', () => {
       // Then the child observes the exact argv, env, cwd and stdin and the remote run directory is removed
       expect(outcome.ok).toBe(true)
       const parsed = JSON.parse(outcome.text) as { argv: string[]; env: Record<string, string>; cwd: string; stdin: string }
-      const expectedCwd = remoteCwdRef(item.cwd, home)
+      const expectedCwd = normalize(fakeLocalPath(remoteCwdRef(item.cwd, remoteHome)))
       expect(parsed.argv).toEqual(item.extra)
       expect(parsed.cwd).toBe(expectedCwd)
       expect(parsed.stdin).toBe(item.stdin ?? '')

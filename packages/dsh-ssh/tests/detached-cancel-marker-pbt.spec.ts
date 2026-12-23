@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createPrng } from '../../../shared/testing/pbt.ts'
+import { runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import type { SshEngine, StreamExecResult } from '../src/engine.ts'
 import { RemoteProjectsConfigStore } from '../src/remote-projects/config-store.ts'
 import { RemoteProjectsManager } from '../src/remote-projects/manager.ts'
@@ -46,14 +46,14 @@ describe('detached turn cancel marker integration', () => {
     store.patchDevice({ alias: 'lab1', enabled: true, dshHome })
     const engine = {
       execStream: async (_alias: string, command: string): Promise<StreamExecResult> => {
-        const res = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: 15_000 })
+        const res = runPosixSh(command, { timeoutMs: 15_000 })
         return {
           success: res.status === 0,
           exitCode: res.status ?? 1,
           timedOut: false,
           cancelled: false,
-          stdout: Buffer.from(res.stdout || '', 'utf8'),
-          stderr: res.stderr || '',
+          stdout: res.stdout,
+          stderr: res.stderr.toString('utf8'),
           durationMs: 1,
           truncated: false,
         }
@@ -76,7 +76,7 @@ describe('detached turn cancel marker integration', () => {
       const marked = new Set<string>()
       for (const name of markerFiles) {
         const full = join(markerDir, name)
-        expect(statSync(full).mode & 0o777).toBe(0o600)
+        if (process.platform !== 'win32') expect(statSync(full).mode & 0o777).toBe(0o600)
         const parsed = JSON.parse(readFileSync(full, 'utf8')) as { sessionId?: unknown }
         if (typeof parsed.sessionId !== 'string') throw new Error('marker missing sessionId')
         marked.add(parsed.sessionId)

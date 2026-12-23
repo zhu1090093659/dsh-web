@@ -153,10 +153,15 @@ export class HarnessSessionManager {
     if (protocol === undefined) throw new AgentsError('harness-adapter-unavailable', 'the adapter "' + adapter.id + '" declares no persistent streaming protocol')
     this.reserveSlot()
     let reserved = true
+    const release = (): void => {
+      if (!reserved) return
+      reserved = false
+      this.starting -= 1
+    }
     try {
-      return await this.startReserved(profile, adapter, protocol, options, () => { reserved = false })
+      return await this.startReserved(profile, adapter, protocol, options, release)
     } finally {
-      if (reserved) this.starting -= 1
+      release()
     }
   }
 

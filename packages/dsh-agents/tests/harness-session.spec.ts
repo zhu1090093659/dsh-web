@@ -11,6 +11,7 @@ import type {
 import { HarnessSessionManager, type HarnessSessionManagerOptions } from '../src/host/harness-session.ts'
 import type { HarnessSessionTransport } from '../src/host/harness-session-transport.ts'
 import type { HarnessPermissionView, HarnessProfile, HarnessProtocolKind, HarnessToolView } from '../src/protocol.ts'
+import { createPrng } from '../../../shared/testing/pbt.ts'
 
 class FakeStdio implements HarnessStdio {
   written = ''
@@ -198,6 +199,27 @@ const allowViews: HarnessPermissionView = {
 }
 
 describe('harness session manager lifecycle', () => {
+  it('operator starting arbitrary session sequences keeps every slot until the public live cap is reached', async () => {
+    // Given deterministic session caps and sequence lengths around the former admission-accounting boundary
+    const rng = createPrng(0x51a7c0de)
+    for (let sample = 0; sample < 40; sample += 1) {
+      const maxSessions = rng.int(2, 16)
+      const total = maxSessions + rng.int(1, 24)
+      const fixture = makeFixture({ maxSessions })
+      try {
+        // When sequential public starts complete and evict through the manager without hitting the concurrent-start refusal
+        for (let started = 1; started <= total; started += 1) {
+          await fixture.manager.start(fixture.profile, fixture.adapter)
+          // Then the public roster retains exactly the live cap rather than leaking phantom starting reservations
+          expect(fixture.manager.live({})).toHaveLength(Math.min(started, maxSessions))
+          expect(fixture.manager.live({}).filter(session => session.status !== 'closed' && session.status !== 'failed')).toHaveLength(Math.min(started, maxSessions))
+        }
+      } finally {
+        fixture.manager.dispose()
+      }
+    }
+  })
+
   it('operator snapshot and change listeners expose open transcript seqs and entry turns during real session turns', async () => {
     // Given a started persistent session and a recorded change listener
     const fixture = makeFixture()

@@ -625,6 +625,362 @@ const ARB_NDJSON: Arbitrary<NdCase> = {
     expect(runNdOracle(crWitness, 16)).toEqual([{ kind: 'line', text: 'hello' }])
   })
 
+function runNdSteps(steps: readonly NdStep[], maxBytes: number): NdEvent[] {
+  const events: NdEvent[] = []
+  const reader = new NdjsonLineReader(
+    line => events.push({ kind: 'line', text: line }),
+    bytes => events.push({ kind: 'oversize', bytes }),
+    maxBytes,
+  )
+  for (const s of steps) {
+    if (s.kind === 'push') reader.push(Buffer.from(s.bytes))
+    else reader.flush()
+  }
+  return events
+}
+
+function ndPush(text: string): NdStep {
+  return { kind: 'push', bytes: Array.from(Buffer.from(text, 'utf8')) }
+}
+
+function ndPushBytes(bytes: readonly number[]): NdStep {
+  return { kind: 'push', bytes: [...bytes] }
+}
+
+const ND_FLUSH: NdStep = { kind: 'flush' }
+
+const ARB_NDJSON_RAW: Arbitrary<NdCase> = {
+  generate(rng) {
+    const maxBytes = rng.pick([0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 31, 64, rng.int(0, 48)])
+    const pool: readonly Buffer[] = [
+      Buffer.from('\n'), Buffer.from('\r\n'), Buffer.from('\r'), Buffer.from('\r\r'), Buffer.from('\r\r\n'),
+      Buffer.from(' \t\r\n'), Buffer.from('\t\v\f'), Buffer.from('\u00a0\n'), Buffer.from('\ufeff'), Buffer.from('\u2003'),
+      Buffer.from('中'), Buffer.from(CJK), Buffer.from(SMP), Buffer.from(SMP + '\n'),
+      Buffer.from([0xe4, 0xb8]), Buffer.from([0xad, 0x0a]), Buffer.from([0xed, 0xa0, 0x80, 0x0a]), Buffer.from([0x80, 0xff, 0xc0]),
+      Buffer.from([0x00, 0x0a]), Buffer.from('{"k":1}'), Buffer.from('  pad  '), Buffer.from(''),
+      Buffer.from('q'.repeat(rng.int(1, 96))), Buffer.from('z'.repeat(rng.int(5, 24)) + '\n'),
+    ]
+    const parts: Buffer[] = []
+    const count = rng.int(2, 20)
+    for (let i = 0; i < count; i += 1) parts.push(rng.pick(pool))
+    const all = Buffer.concat(parts)
+    const maxChunk = rng.pick([2, 4, 9, 24, 80])
+    const steps: NdStep[] = []
+    let pos = 0
+    while (pos < all.length) {
+      if (rng.bool(0.12)) steps.push(ND_FLUSH)
+      if (rng.bool(0.08)) steps.push({ kind: 'push', bytes: [] })
+      const next = Math.min(all.length, pos + rng.int(1, maxChunk))
+      steps.push({ kind: 'push', bytes: Array.from(all.subarray(pos, next)) })
+      pos = next
+    }
+    if (rng.bool(0.7)) steps.push(ND_FLUSH)
+    return { maxBytes, steps }
+  },
+  shrink(value) {
+    const out: NdCase[] = []
+    if (value.maxBytes > 0) out.push({ maxBytes: 0, steps: value.steps })
+    for (const steps of shrinkList(value.steps)) out.push({ maxBytes: value.maxBytes, steps })
+    return out
+  },
+}
+
+interface NdFaults {
+  oversizePendingCount?: boolean
+  earlyReturnOnLineOversize?: boolean
+  decodePerChunk?: boolean
+  stripAllCr?: boolean
+  dropFlushPending?: boolean
+}
+
+function runNdFaultModel(steps: readonly NdStep[], maxBytes: number, fault: NdFaults): NdEvent[] {
+  let pending: number[] = []
+  let pendingText = ''
+  let dropping = false
+  const events: NdEvent[] = []
+
+  const emit = (raw: readonly number[], textOverride?: string): void => {
+    const decoded = textOverride ?? Buffer.from(raw).toString('utf8')
+    const text = fault.stripAllCr ? decoded.replace(/\r+$/, '') : decoded.replace(/\r$/, '')
+    if (text.trim() !== '') events.push({ kind: 'line', text })
+  }
+
+  const push = (chunk: readonly number[]): void => {
+    if (chunk.length === 0) return
+    let piece: number[] = []
+    for (const byte of chunk) {
+      if (byte === 10) {
+        if (dropping) {
+          dropping = false
+          pending = []
+          pendingText = ''
+        } else {
+          const rawLine = [...pending, ...piece]
+          const pieceText = Buffer.from(piece).toString('utf8')
+          const decodedLine = pendingText + pieceText
+          pending = []
+          pendingText = ''
+          if (rawLine.length > maxBytes) {
+            events.push({ kind: 'oversize', bytes: rawLine.length })
+            if (fault.earlyReturnOnLineOversize) return
+          } else emit(rawLine, fault.decodePerChunk ? decodedLine : undefined)
+        }
+        piece = []
+      } else piece.push(byte)
+    }
+    if (piece.length > 0 && !dropping) {
+      if (fault.decodePerChunk) pendingText += Buffer.from(piece).toString('utf8')
+      for (const byte of piece) pending.push(byte)
+      if (pending.length > maxBytes) {
+        const reported = fault.oversizePendingCount ? pending.length : maxBytes
+        dropping = true
+        pending = []
+        pendingText = ''
+        events.push({ kind: 'oversize', bytes: reported })
+      }
+    }
+  }
+
+  const flush = (): void => {
+    if (dropping) {
+      dropping = false
+      pending = []
+      pendingText = ''
+      return
+    }
+    const rest = pending
+    const restText = pendingText
+    pending = []
+    pendingText = ''
+    if (fault.dropFlushPending) return
+    emit(rest, fault.decodePerChunk ? restText : undefined)
+  }
+
+  for (const s of steps) {
+    if (s.kind === 'push') push(s.bytes)
+    else flush()
+  }
+  return events
+}
+
+interface NdMutantCase {
+  name: string
+  fault: NdFaults
+  witness: NdCase
+  expected: NdEvent[]
+}
+
+const zhBytes = Array.from(Buffer.from('中', 'utf8'))
+const smpBytes = Array.from(Buffer.from(SMP, 'utf8'))
+
+const ND_MUTANTS: readonly NdMutantCase[] = [
+  {
+    name: 'reports overflowed pending bytes instead of maxBytes on mid-push oversize',
+    fault: { oversizePendingCount: true },
+    witness: { maxBytes: 4, steps: [ndPush('ab'), ndPush('cdef'), ndPush('zzz\nok\n'), ND_FLUSH] },
+    expected: [{ kind: 'oversize', bytes: 4 }, { kind: 'line', text: 'ok' }],
+  },
+  {
+    name: 'returns early after newline-terminated oversize and discards rest of chunk',
+    fault: { earlyReturnOnLineOversize: true },
+    witness: { maxBytes: 4, steps: [ndPush('ab'), ndPush('cdefghijkl\nok\r\n'), ND_FLUSH] },
+    expected: [{ kind: 'oversize', bytes: 12 }, { kind: 'line', text: 'ok' }],
+  },
+  {
+    name: 'decodes chunks independently and corrupts cross-chunk UTF-8',
+    fault: { decodePerChunk: true },
+    witness: {
+      maxBytes: 64,
+      steps: [
+        ndPushBytes(zhBytes.slice(0, 2)),
+        ndPushBytes([zhBytes[2] ?? 0xad, 10, ...smpBytes.slice(0, 2)]),
+        ndPushBytes(smpBytes.slice(2)),
+        ndPush('\n'),
+      ],
+    },
+    expected: [{ kind: 'line', text: '中' }, { kind: 'line', text: SMP }],
+  },
+  {
+    name: 'strips every trailing CR instead of a single CR',
+    fault: { stripAllCr: true },
+    witness: { maxBytes: 64, steps: [ndPush('x\r\r\ny\r\r'), ND_FLUSH] },
+    expected: [{ kind: 'line', text: 'x\r' }, { kind: 'line', text: 'y\r' }],
+  },
+  {
+    name: 'discards unterminated pending bytes on flush',
+    fault: { dropFlushPending: true },
+    witness: { maxBytes: 64, steps: [ndPush('tail-without-newline'), ND_FLUSH, ndPush('second\r'), ND_FLUSH, ND_FLUSH] },
+    expected: [{ kind: 'line', text: 'tail-without-newline' }, { kind: 'line', text: 'second' }],
+  },
+]
+
+  it('operator NDJSON framing pins exact oversize timing byte counts CR whitespace and every UTF-8 split point', () => {
+    // Given boundary counterexamples for mid-push vs newline oversize, drop resets, CR runs and whitespace-only lines
+    const cases: readonly { maxBytes: number; steps: NdStep[]; expected: NdEvent[] }[] = [
+      {
+        maxBytes: 4,
+        steps: [ndPush('ab'), ndPush(''), ndPush('cd'), ndPush('e'), ndPush('fg'), ndPush(''), ND_FLUSH, ndPush('ok\r\n'), ND_FLUSH],
+        expected: [{ kind: 'oversize', bytes: 4 }, { kind: 'line', text: 'ok' }],
+      },
+      {
+        maxBytes: 4,
+        steps: [ndPush('abcde'), ndPush('fg\nhi'), ndPush('jkl'), ndPush('\nxyz\n')],
+        expected: [{ kind: 'oversize', bytes: 4 }, { kind: 'oversize', bytes: 4 }, { kind: 'line', text: 'xyz' }],
+      },
+      {
+        maxBytes: 4,
+        steps: [ndPush('123456\r\nok\n12345\nz\n')],
+        expected: [{ kind: 'oversize', bytes: 7 }, { kind: 'line', text: 'ok' }, { kind: 'oversize', bytes: 5 }, { kind: 'line', text: 'z' }],
+      },
+      {
+        maxBytes: 64,
+        steps: [
+          ndPush('x\r\r\n\r\r\n \t x \t\n'),
+          ndPush('\u00a0\n\ufeff\u2003\n'),
+          ndPush('end\r\r'),
+          ND_FLUSH,
+          ndPush('\r'),
+          ND_FLUSH,
+        ],
+        expected: [{ kind: 'line', text: 'x\r' }, { kind: 'line', text: ' \t x \t' }, { kind: 'line', text: 'end\r' }],
+      },
+      {
+        maxBytes: 0,
+        steps: [ndPush('\n'), ndPush('a\n'), ndPush('ab'), ndPush('\n\n'), ND_FLUSH],
+        expected: [{ kind: 'oversize', bytes: 1 }, { kind: 'oversize', bytes: 0 }],
+      },
+      {
+        maxBytes: 64,
+        steps: [ndPushBytes([0x00, 0xe4, 0xb8]), ndPushBytes([0x0a])],
+        expected: [{ kind: 'line', text: '\u0000\uFFFD' }],
+      },
+    ]
+    // When running each boundary script while checking oracle state after every single push and flush
+    for (const c of cases) {
+      const realEvents: NdEvent[] = []
+      const reader = new NdjsonLineReader(
+        line => realEvents.push({ kind: 'line', text: line }),
+        bytes => realEvents.push({ kind: 'oversize', bytes }),
+        c.maxBytes,
+      )
+      for (const [i, s] of c.steps.entries()) {
+        if (s.kind === 'push') reader.push(Buffer.from(s.bytes))
+        else reader.flush()
+        expect(realEvents).toEqual(runNdOracle(c.steps.slice(0, i + 1), c.maxBytes))
+      }
+      expect(realEvents).toEqual(c.expected)
+      expect(runNdOracle(c.steps, c.maxBytes)).toEqual(c.expected)
+    }
+    // Then every two-way and three-way byte split of a CRLF UTF-8 line decodes identically with maxBytes=0 boundaries intact
+    const sample = Buffer.from('A中' + SMP + 'B\r\n', 'utf8')
+    const expectedSample: NdEvent[] = [{ kind: 'line', text: 'A中' + SMP + 'B' }]
+    for (let i = 0; i <= sample.length; i += 1) {
+      const twoWay = [ndPushBytes(Array.from(sample.subarray(0, i))), ndPushBytes(Array.from(sample.subarray(i)))]
+      expect(runNdSteps(twoWay, 64)).toEqual(expectedSample)
+      for (let j = i; j <= sample.length; j += 1) {
+        const threeWay = [
+          ndPushBytes(Array.from(sample.subarray(0, i))),
+          ndPushBytes(Array.from(sample.subarray(i, j))),
+          ndPushBytes(Array.from(sample.subarray(j))),
+        ]
+        expect(runNdSteps(threeWay, 64)).toEqual(expectedSample)
+      }
+    }
+    const maxSized = ndPush('x'.repeat(64))
+    expect(runNdSteps([maxSized, ND_FLUSH], 64)).toEqual([{ kind: 'line', text: 'x'.repeat(64) }])
+    expect(runNdSteps([maxSized, ndPush('y'), ND_FLUSH], 64)).toEqual([{ kind: 'oversize', bytes: 64 }])
+  })
+
+  it('operator NDJSON raw-byte boundary PBT matches independent oracle at every step prefix', () => {
+    // Given seeded raw byte streams with dense CR LF invalid UTF-8 multibyte fragments and maxBytes zero
+    const report = forAll(ARB_NDJSON_RAW, ({ maxBytes, steps }) => {
+      const realEvents: NdEvent[] = []
+      const reader = new NdjsonLineReader(
+        line => realEvents.push({ kind: 'line', text: line }),
+        bytes => realEvents.push({ kind: 'oversize', bytes }),
+        maxBytes,
+      )
+      if (!matchesOracle(runNdFaultModel(steps, maxBytes, {}), runNdOracle(steps, maxBytes))) return false
+      for (const [i, s] of steps.entries()) {
+        if (s.kind === 'push') reader.push(Buffer.from(s.bytes))
+        else reader.flush()
+        if (!matchesOracle(realEvents, runNdOracle(steps.slice(0, i + 1), maxBytes))) return false
+      }
+      return matchesOracle(realEvents, runNdOracle(steps, maxBytes))
+    }, { seed: 0x51e4002, runs: 400 })
+    // When checking the fault-model baseline itself against the reference model on all 400 generated cases
+    // Then all 400 cases and every intermediate step prefix match without a counterexample
+    expect(report.passed).toBe(400)
+  })
+
+  it('operator NDJSON multi-chunk assembly round-trips large UTF-8 and 2000 JSON lines through JSON.parse', () => {
+    // Given 200 KB UTF-8 and JSON lines split at pseudo-random irregular offsets interleaved with oversized lines
+    const maxBytes = 256 * 1024
+    const bigLine = 'L'.repeat(70_000) + SMP.repeat(20_000) + CJK.repeat(10_000)
+    const overNewline = 'z'.repeat(300_000)
+    const records = Array.from({ length: 2000 }, (_, i) => ({
+      i,
+      text: 'message-' + String(i) + '-' + (i % 5 === 0 ? CJK + SMP : 'v'.repeat(i % 70)),
+      ok: i % 3 !== 0,
+    }))
+    const jsonBody = records.map((r, i) => JSON.stringify(r) + (i % 2 === 0 ? '\r\n' : '\n')).join('')
+    const combined = Buffer.from(overNewline + '\n' + bigLine + '\r\n' + jsonBody + '{"tail":true}', 'utf8')
+    const rng = createPrng(0x51e4003)
+    const steps: NdStep[] = []
+    let pos = 0
+    while (pos < combined.length) {
+      const size = rng.pick([1, 2, 7, 4095, 4096, 4097, 16384, 32768])
+      const next = Math.min(combined.length, pos + size)
+      steps.push({ kind: 'push', bytes: Array.from(combined.subarray(pos, next)) })
+      pos = next
+    }
+    steps.push(ND_FLUSH)
+    // When decoding through the real reader and running JSON.parse on every JSON payload line
+    const events = runNdSteps(steps, maxBytes)
+    const oracle = runNdOracle(steps, maxBytes)
+    const lines = events.filter((e): e is { kind: 'line'; text: string } => e.kind === 'line').map(e => e.text)
+    const parsedTail = JSON.parse(lines[lines.length - 1] ?? 'null') as unknown
+    const parsedRecords = lines.slice(1, -1).map(line => JSON.parse(line) as unknown)
+    // Then every event matches the oracle, mid-push oversize reports maxBytes, and all parsed objects survive intact
+    expect(matchesOracle(events, oracle)).toBe(true)
+    expect(events[0]).toEqual({ kind: 'oversize', bytes: maxBytes })
+    expect(lines[0]).toBe(bigLine)
+    expect(lines).toHaveLength(2002)
+    expect(parsedRecords).toEqual(records)
+    expect(parsedTail).toEqual({ tail: true })
+  })
+
+  it('operator NDJSON faulty chunk reader mutants fail witnesses and property checks', () => {
+    // Given five faulty decoders covering oversize counts drop continuation per-chunk decode CR runs and flush loss
+    // When each mutant runs its targeted witness and the raw-byte property suite
+    const mutantOutputs = ND_MUTANTS.map(m => ({
+      mutant: m,
+      real: runNdSteps(m.witness.steps, m.witness.maxBytes),
+      oracle: runNdOracle(m.witness.steps, m.witness.maxBytes),
+      output: runNdFaultModel(m.witness.steps, m.witness.maxBytes, m.fault),
+      pbtKilled: false,
+    }))
+    for (const item of mutantOutputs) {
+      let killed = false
+      try {
+        forAll(ARB_NDJSON_RAW, ({ maxBytes, steps }) => (
+          matchesOracle(runNdFaultModel(steps, maxBytes, item.mutant.fault), runNdOracle(steps, maxBytes))
+        ), { seed: 0x51e4004, runs: 300 })
+      } catch {
+        killed = true
+      }
+      item.pbtKilled = killed
+    }
+    // Then real reader and oracle agree on all witnesses while every mutant disagrees and fails PBT
+    expect(runNdFaultModel([ndPush('a\r\nb'), ND_FLUSH], 8, {})).toEqual(runNdOracle([ndPush('a\r\nb'), ND_FLUSH], 8))
+    for (const item of mutantOutputs) {
+      expect(item.real, item.mutant.name).toEqual(item.mutant.expected)
+      expect(item.oracle, item.mutant.name).toEqual(item.mutant.expected)
+      expect(matchesOracle(item.output, item.mutant.expected), item.mutant.name).toBe(false)
+      expect(item.pbtKilled, item.mutant.name).toBe(true)
+    }
+  })
+
 const TOOL_STATUS_MAP = new Map<string, string>([
   ['pending', 'pending'],
   ['in_progress', 'in_progress'], ['inProgress', 'in_progress'], ['running', 'in_progress'], ['started', 'in_progress'],

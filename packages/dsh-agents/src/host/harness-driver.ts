@@ -105,7 +105,8 @@ export function isPermissionChoice(options: readonly HarnessPermissionOption[]):
 
 /** Splits a byte stream into newline-delimited JSON lines with a hard line-size bound. */
 export class NdjsonLineReader {
-  private buffer: Buffer = Buffer.alloc(0)
+  private readonly chunks: Buffer[] = []
+  private pendingBytes = 0
   private dropping = false
   private readonly onLine: (line: string) => void
   private readonly onOversize: (bytes: number) => void
@@ -124,11 +125,17 @@ export class NdjsonLineReader {
       const newline = chunk.indexOf(0x0a, start)
       if (newline < 0) {
         if (this.dropping) return
-        this.buffer = this.buffer.length === 0 ? Buffer.from(chunk.subarray(start)) : Buffer.concat([this.buffer, chunk.subarray(start)])
-        if (this.buffer.length > this.maxBytes) {
+        const tailLength = chunk.length - start
+        if (this.pendingBytes + tailLength > this.maxBytes) {
           this.dropping = true
-          this.buffer = Buffer.alloc(0)
+          this.chunks.length = 0
+          this.pendingBytes = 0
           this.onOversize(this.maxBytes)
+          return
+        }
+        if (tailLength > 0) {
+          this.chunks.push(start === 0 ? chunk : chunk.subarray(start))
+          this.pendingBytes += tailLength
         }
         return
       }
@@ -137,12 +144,22 @@ export class NdjsonLineReader {
         start = newline + 1
         continue
       }
-      const piece = chunk.subarray(start, newline)
-      const lineBuffer = this.buffer.length === 0 ? piece : Buffer.concat([this.buffer, piece])
-      this.buffer = Buffer.alloc(0)
-      if (lineBuffer.length > this.maxBytes) this.onOversize(lineBuffer.length)
-      else {
-        const text = lineBuffer.toString('utf8').replace(/\r$/, '')
+      const tailLength = newline - start
+      const lineLength = this.pendingBytes + tailLength
+      if (lineLength > this.maxBytes) {
+        this.chunks.length = 0
+        this.pendingBytes = 0
+        this.onOversize(lineLength)
+      } else {
+        let text: string
+        if (this.chunks.length === 0) text = chunk.toString('utf8', start, newline)
+        else {
+          if (tailLength > 0) this.chunks.push(chunk.subarray(start, newline))
+          text = Buffer.concat(this.chunks, lineLength).toString('utf8')
+        }
+        this.chunks.length = 0
+        this.pendingBytes = 0
+        if (text.endsWith('\r')) text = text.slice(0, -1)
         if (text.trim() !== '') this.onLine(text)
       }
       start = newline + 1
@@ -150,10 +167,19 @@ export class NdjsonLineReader {
   }
 
   flush(): void {
-    if (this.dropping) { this.dropping = false; this.buffer = Buffer.alloc(0); return }
-    const rest = this.buffer.toString('utf8').replace(/\r$/, '')
-    this.buffer = Buffer.alloc(0)
-    if (rest.trim() !== '') this.onLine(rest)
+    if (this.dropping) {
+      this.dropping = false
+      this.chunks.length = 0
+      this.pendingBytes = 0
+      return
+    }
+    if (this.pendingBytes === 0) return
+    const lineBuffer = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.pendingBytes)
+    this.chunks.length = 0
+    this.pendingBytes = 0
+    let text = lineBuffer.toString('utf8')
+    if (text.endsWith('\r')) text = text.slice(0, -1)
+    if (text.trim() !== '') this.onLine(text)
   }
 }
 

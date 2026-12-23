@@ -4,7 +4,7 @@
  */
 import type { RunRecord, TeamDefinition } from '../protocol.ts'
 import { sortTeams } from '../core/definition.ts'
-import { harnessTargetHandle, memberTargetHandle } from './team-delegate.ts'
+import { createMemberTargetResolver, harnessTargetHandle } from './team-delegate.ts'
 
 export interface SquadRunView {
   readonly run: RunRecord
@@ -114,7 +114,12 @@ export function teamAgentsContextText(
   harnesses: readonly TeamHarnessInfo[] = [],
 ): string {
   const teams = sortTeams(view.teams).filter(team => team.members.length > 0)
-  const bound = new Set(view.teams.flatMap(team => team.members.flatMap(member => member.harness === undefined ? [] : [member.harness])))
+  const bound = new Set<string>()
+  for (const team of view.teams) {
+    for (const member of team.members) {
+      if (member.harness !== undefined) bound.add(member.harness)
+    }
+  }
   const standalone = harnesses
     .filter(info => info.enabled && !bound.has(info.id))
     .slice()
@@ -126,13 +131,18 @@ export function teamAgentsContextText(
     '',
   ]
   if (teams.length > 0) {
+    const handleOf = createMemberTargetResolver(view.teams)
+    const harnessById = new Map<string, TeamHarnessInfo>()
+    for (const info of harnesses) {
+      if (!harnessById.has(info.id)) harnessById.set(info.id, info)
+    }
     lines.push('Squads (' + String(teams.length) + '):')
     for (const team of teams) {
       lines.push('- ' + team.name + (team.description === undefined ? '' : ' - ' + briefSummary(team.description, 200)))
       for (const member of team.members) {
-        const handle = memberTargetHandle(team, member, view)
+        const handle = handleOf(team, member)
         if (member.harness !== undefined) {
-          const info = harnesses.find(candidate => candidate.id === member.harness)
+          const info = harnessById.get(member.harness)
           const runtime = info === undefined
             ? 'harness ' + member.harness + ' (profile unavailable)'
             : 'harness ' + info.name + ' (' + info.adapterLabel + (info.enabled ? '' : ', disabled') + ')'

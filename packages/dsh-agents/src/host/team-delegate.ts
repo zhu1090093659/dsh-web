@@ -45,6 +45,20 @@ export function memberTargetHandle(team: TeamDefinition, member: MemberDefinitio
   return collisions > 1 ? team.id + ' / ' + member.id : base
 }
 
+export function createMemberTargetResolver(teams: readonly TeamDefinition[]): (team: TeamDefinition, member: MemberDefinition) => string {
+  const collisions = new Map<string, number>()
+  for (const team of teams) {
+    for (const member of team.members) {
+      const base = team.name + ' / ' + member.name
+      collisions.set(base, (collisions.get(base) ?? 0) + 1)
+    }
+  }
+  return (team: TeamDefinition, member: MemberDefinition): string => {
+    const base = team.name + ' / ' + member.name
+    return (collisions.get(base) ?? 0) > 1 ? team.id + ' / ' + member.id : base
+  }
+}
+
 export function harnessTargetHandle(profile: { readonly id: string }): string {
   return 'harness:' + profile.id
 }

@@ -427,64 +427,121 @@ const USAGE_TABS = ['usage', 'plans', 'bank'] as const
 type UsageTab = (typeof USAGE_TABS)[number]
 
 
-const CHART_MODEL_CAP = 3
+const CHART_PROVIDER_CAP = 5
 
 
 function RangeCard(props: { range?: UsageOverviewView['usage']['range']; providers: ProviderSnapshotView[]; currentProvider?: string }): ReactNode {
   const { range, providers, currentProvider } = props
+  const [showAllProviders, setShowAllProviders] = useState(false)
   if (range === undefined) return null
   const grandTotal = range.totals.inputTokens + range.totals.outputTokens + range.totals.cacheReadTokens + range.totals.cacheWriteTokens
   const maxProvider = Math.max(1, ...range.providers.map((row) => totalOf(row.totals)))
   const nameOf = (id: string): string => providerDisplayName(id, providers.find((provider) => provider.provider === id)?.displayName ?? id)
+  const leadingProviders = range.providers.slice(0, CHART_PROVIDER_CAP)
+  const extraCurrent = currentProvider !== undefined && !leadingProviders.some((row) => row.provider === currentProvider)
+    ? range.providers.find((row) => row.provider === currentProvider)
+    : undefined
+  const collapsedProviders = extraCurrent === undefined ? leadingProviders : [...leadingProviders, extraCurrent]
+  const visibleProviders = showAllProviders ? range.providers : collapsedProviders
+  const hasHiddenProviders = collapsedProviders.length < range.providers.length
   return (
     <div className={styles.card} data-dsh-part="trend-card">
       <span className={styles.cardTitle}>{t('usage.trend')}</span>
       {range.providers.length === 0 || grandTotal === 0
         ? <span className={styles.muted}>{t('usage.noData')}</span>
-        : <div className={styles.chart} data-dsh-part="usage-chart" data-dsh-layout="trend-grid">
-            {range.providers.map((row) => (
-              <ChartProviderRow key={row.provider} row={row} name={nameOf(row.provider)} max={maxProvider} current={currentProvider === row.provider} />
-            ))}
-            <span className={styles.trendAxis}>
-              <span>{range.from.slice(5)}</span>
-              <span>{range.to.slice(5)}</span>
-            </span>
-          </div>}
+        : <>
+            <div className={styles.chart} data-dsh-part="usage-chart" data-dsh-layout="trend-grid">
+              {visibleProviders.map((row) => (
+                <ChartProviderRow key={row.provider} row={row} name={nameOf(row.provider)} max={maxProvider} current={currentProvider === row.provider} />
+              ))}
+              <span className={styles.trendAxis}>
+                <span>{range.from.slice(5)}</span>
+                <span>{range.to.slice(5)}</span>
+              </span>
+            </div>
+            {range.providers.length > CHART_PROVIDER_CAP && (showAllProviders || hasHiddenProviders) && (
+              <div className={styles.trendFooter}>
+                <button
+                  type="button"
+                  className={styles.refreshBtn}
+                  aria-expanded={showAllProviders}
+                  onClick={() => setShowAllProviders((open) => !open)}
+                >
+                  {showAllProviders ? t('settings.collapse') : t('usage.trend.showAll', { n: range.providers.length })}
+                </button>
+              </div>
+            )}
+          </>}
     </div>
+  )
+}
+
+function TrendChevron(props: { open: boolean }): ReactNode {
+  return (
+    <svg className={styles.chartChevron} data-open={props.open ? '' : undefined} viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m4 6 4 4 4-4" />
+    </svg>
   )
 }
 
 function ChartProviderRow(props: { row: UsageProviderSummary; name: string; max: number; current: boolean }): ReactNode {
   const { row, name, max, current } = props
+  const [modelsOpen, setModelsOpen] = useState(false)
   const total = totalOf(row.totals)
-  const maxModel = Math.max(1, ...row.models.slice(0, CHART_MODEL_CAP).map((model) => totalOf(model.totals)))
-  return (
-    <div className={styles.chartProvider} data-dsh-layout="trend-provider">
-      <span className={styles.chartHead}>
-        <span className={styles.providerName}>
-          {name}
-          {current && <span className={styles.currentBadge}>{t('usage.current')}</span>}
-        </span>
+  const hasModels = row.models.length > 0
+  const maxModel = modelsOpen ? Math.max(1, ...row.models.map((model) => totalOf(model.totals))) : 1
+  const head = (
+    <span className={styles.chartHead}>
+      <span className={styles.providerName}>
+        {name}
+        {current && <span className={styles.currentBadge}>{t('usage.current')}</span>}
+      </span>
+      <span className={styles.chartHeadMeta}>
         <span className={styles.chartTokens}>{formatTokens(total)} · {t('usage.calls', { n: row.totals.calls })}</span>
+        {hasModels && <TrendChevron open={modelsOpen} />}
       </span>
-      <span className={styles.chartBar}>
-        <span className={styles.chartFill} style={{ width: `${Math.max(2, Math.round((total / max) * 100))}%` }} />
-      </span>
-      {row.models.slice(0, CHART_MODEL_CAP).map((model) => {
-        const modelTotal = totalOf(model.totals)
-        return (
-          <span key={model.model} className={styles.chartModel} title={`${row.provider} · ${model.model}: ${formatTokens(modelTotal)}`}>
-            <span className={styles.chartModelName}>{model.model}</span>
-            <span className={styles.chartModelBar}>
-              <span className={styles.chartModelFill} style={{ width: `${Math.max(3, Math.round((modelTotal / maxModel) * 100))}%` }} />
-            </span>
-            <span className={styles.chartTokens}>{formatTokens(modelTotal)}</span>
-          </span>
+    </span>
+  )
+  const bar = (
+    <span className={styles.chartBar}>
+      <span className={styles.chartFill} style={{ width: `${Math.max(2, Math.round((total / max) * 100))}%` }} />
+    </span>
+  )
+  return (
+    <div className={styles.chartProvider} data-dsh-layout="trend-provider" data-provider={row.provider}>
+      {hasModels
+        ? (
+          <button
+            type="button"
+            className={styles.chartProviderToggle}
+            aria-expanded={modelsOpen}
+            onClick={() => setModelsOpen((open) => !open)}
+          >
+            {head}
+            {bar}
+          </button>
         )
-      })}
+        : <>{head}{bar}</>}
+      {modelsOpen && hasModels && (
+        <div className={styles.chartModelList}>
+          {row.models.map((model) => {
+            const modelTotal = totalOf(model.totals)
+            return (
+              <span key={model.model} className={styles.chartModel} title={`${row.provider} · ${model.model}: ${formatTokens(modelTotal)}`}>
+                <span className={styles.chartModelName}>{model.model}</span>
+                <span className={styles.chartModelBar}>
+                  <span className={styles.chartModelFill} style={{ width: `${Math.max(3, Math.round((modelTotal / maxModel) * 100))}%` }} />
+                </span>
+                <span className={styles.chartTokens}>{formatTokens(modelTotal)}</span>
+              </span>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
+
 
 function totalOf(totals: UsageTokenTotals): number {
   return totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens

@@ -326,6 +326,33 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
+}
+
+.chartProviderToggle {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chartProviderToggle:hover .chartFill {
+  background: color-mix(in srgb, currentColor 70%, transparent);
+}
+
+.chartProviderToggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 45%, transparent);
 }
 
 .chartHead {
@@ -334,6 +361,29 @@
   justify-content: space-between;
   gap: 10px;
   font-size: 13px;
+}
+
+.chartHeadMeta {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  flex: none;
+}
+
+.chartChevron {
+  flex: none;
+  opacity: 0.55;
+  transform: rotate(-90deg);
+  transition: transform 120ms ease;
+}
+
+.chartChevron[data-open] {
+  transform: rotate(0deg);
+}
+
+.chartProviderToggle:hover .chartChevron {
+  opacity: 0.9;
 }
 
 .chartTokens {
@@ -356,7 +406,14 @@
   height: 100%;
   border-radius: 999px;
   background: color-mix(in srgb, currentColor 55%, transparent);
-  transition: width 300ms ease;
+  transition: width 300ms ease, background-color 120ms ease;
+}
+
+.chartModelList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
 }
 
 .chartModel {
@@ -398,6 +455,11 @@
   font-size: 10px;
   opacity: 0.5;
   font-variant-numeric: tabular-nums;
+}
+
+.trendFooter {
+  display: flex;
+  justify-content: flex-start;
 }
 
 .muted {

@@ -981,6 +981,276 @@ const ND_MUTANTS: readonly NdMutantCase[] = [
     }
   })
 
+interface NdPushable {
+  push(chunk: Buffer): void
+  flush(): void
+}
+
+type NdReaderFactory = (
+  onLine: (line: string) => void,
+  onOversize: (bytes: number) => void,
+  maxBytes: number,
+) => NdPushable
+
+const REAL_ND_FACTORY: NdReaderFactory = (onLine, onOversize, maxBytes) => new NdjsonLineReader(onLine, onOversize, maxBytes)
+
+class AliasingTailFaultReader implements NdPushable {
+  private readonly chunks: Buffer[] = []
+  private pendingBytes = 0
+  private dropping = false
+  private readonly onLine: (line: string) => void
+  private readonly onOversize: (bytes: number) => void
+  private readonly maxBytes: number
+
+  constructor(onLine: (line: string) => void, onOversize: (bytes: number) => void, maxBytes: number) {
+    this.onLine = onLine
+    this.onOversize = onOversize
+    this.maxBytes = maxBytes
+  }
+
+  push(chunk: Buffer): void {
+    if (chunk.length === 0) return
+    let start = 0
+    for (;;) {
+      const newline = chunk.indexOf(0x0a, start)
+      if (newline < 0) {
+        if (this.dropping) return
+        const tailLength = chunk.length - start
+        if (this.pendingBytes + tailLength > this.maxBytes) {
+          this.dropping = true
+          this.chunks.length = 0
+          this.pendingBytes = 0
+          this.onOversize(this.maxBytes)
+          return
+        }
+        if (tailLength > 0) {
+          this.chunks.push(start === 0 ? chunk : chunk.subarray(start))
+          this.pendingBytes += tailLength
+        }
+        return
+      }
+      if (this.dropping) {
+        this.dropping = false
+        start = newline + 1
+        continue
+      }
+      const tailLength = newline - start
+      const lineLength = this.pendingBytes + tailLength
+      if (lineLength > this.maxBytes) {
+        this.chunks.length = 0
+        this.pendingBytes = 0
+        this.onOversize(lineLength)
+      } else {
+        let text: string
+        if (this.chunks.length === 0) text = chunk.toString('utf8', start, newline)
+        else {
+          if (tailLength > 0) this.chunks.push(chunk.subarray(start, newline))
+          text = Buffer.concat(this.chunks, lineLength).toString('utf8')
+        }
+        this.chunks.length = 0
+        this.pendingBytes = 0
+        if (text.endsWith('\r')) text = text.slice(0, -1)
+        if (text.trim() !== '') this.onLine(text)
+      }
+      start = newline + 1
+    }
+  }
+
+  flush(): void {
+    if (this.dropping) {
+      this.dropping = false
+      this.chunks.length = 0
+      this.pendingBytes = 0
+      return
+    }
+    if (this.pendingBytes === 0) return
+    const lineBuffer = this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks, this.pendingBytes)
+    this.chunks.length = 0
+    this.pendingBytes = 0
+    let text = lineBuffer.toString('utf8')
+    if (text.endsWith('\r')) text = text.slice(0, -1)
+    if (text.trim() !== '') this.onLine(text)
+  }
+}
+
+const ALIAS_ND_FACTORY: NdReaderFactory = (onLine, onOversize, maxBytes) => new AliasingTailFaultReader(onLine, onOversize, maxBytes)
+
+interface NdMutItem { step: NdStep; fill: number | null }
+
+function runNdMutItems(makeReader: NdReaderFactory, maxBytes: number, items: readonly NdMutItem[]): { events: NdEvent[]; perStepMatch: boolean } {
+  const events: NdEvent[] = []
+  const reader = makeReader(
+    line => events.push({ kind: 'line', text: line }),
+    bytes => events.push({ kind: 'oversize', bytes }),
+    maxBytes,
+  )
+  let perStepMatch = true
+  for (const [i, item] of items.entries()) {
+    if (item.step.kind === 'flush') reader.flush()
+    else {
+      const pad = (i * 5) % 9
+      const payload = Buffer.from(item.step.bytes)
+      const scratch = Buffer.alloc(pad + payload.length + 4, 0x41)
+      payload.copy(scratch, pad)
+      reader.push(scratch.subarray(pad, pad + payload.length))
+      if (item.fill !== null) scratch.fill(item.fill)
+    }
+    const prefix = items.slice(0, i + 1).map(entry => entry.step)
+    if (!matchesOracle(events, runNdOracle(prefix, maxBytes))) perStepMatch = false
+  }
+  return { events, perStepMatch }
+}
+
+function checkNdSnapshotProperty(makeReader: NdReaderFactory, maxBytes: number, steps: readonly NdStep[]): boolean {
+  const realEvents: NdEvent[] = []
+  const model = makeNdModel(maxBytes)
+  const reader = makeReader(
+    line => realEvents.push({ kind: 'line', text: line }),
+    bytes => realEvents.push({ kind: 'oversize', bytes }),
+    maxBytes,
+  )
+  for (const [i, s] of steps.entries()) {
+    if (s.kind === 'flush') {
+      reader.flush()
+      model.flush()
+    } else {
+      const pad = (i * 7) % 11
+      const payload = Buffer.from(s.bytes)
+      const scratch = Buffer.alloc(pad + payload.length + 6, 0x41)
+      payload.copy(scratch, pad)
+      reader.push(scratch.subarray(pad, pad + payload.length))
+      const mode = i % 4
+      if (mode === 0) scratch.fill(0x0a)
+      else if (mode === 1) scratch.fill(0x0d)
+      else if (mode === 2) {
+        for (let k = 0; k < scratch.length; k += 1) scratch[k] = (scratch[k] ?? 0) ^ 0xff
+      }
+      model.push(s.bytes)
+    }
+    if (!matchesOracle(realEvents, model.events)) return false
+  }
+  return matchesOracle(realEvents, runNdOracle(steps, maxBytes))
+}
+
+  it('operator NDJSON snapshots pushed tails before caller buffer mutation across multiple tails and flush', () => {
+    // Given multi-tail scripts whose backing scratch buffers (including pushed subarray slices) are overwritten after push
+    const items1: readonly NdMutItem[] = [
+      { step: ndPush('ab'), fill: 0x0a },
+      { step: ndPush('cd'), fill: 0x0a },
+      { step: ndPush('ef\r'), fill: 0x20 },
+      { step: ndPush('\npartial'), fill: 0x0a },
+      { step: ND_FLUSH, fill: null },
+      { step: ndPush('after'), fill: 0x0a },
+      { step: ND_FLUSH, fill: null },
+    ]
+    const expected1: NdEvent[] = [{ kind: 'line', text: 'abcdef' }, { kind: 'line', text: 'partial' }, { kind: 'line', text: 'after' }]
+    const items2: readonly NdMutItem[] = [
+      { step: ndPush('ab'), fill: 0x0a },
+      { step: ndPush('cdef'), fill: 0x0a },
+      { step: ndPush('zz'), fill: 0x0a },
+      { step: ndPush('\nok\n'), fill: 0x0a },
+      { step: ndPush('tail'), fill: 0x0a },
+      { step: ND_FLUSH, fill: null },
+    ]
+    const expected2: NdEvent[] = [{ kind: 'oversize', bytes: 4 }, { kind: 'line', text: 'ok' }, { kind: 'line', text: 'tail' }]
+    // When pushing real and aliasing readers over those scripts while mutating caller buffers immediately after each push
+    const real1 = runNdMutItems(REAL_ND_FACTORY, 32, items1)
+    const real2 = runNdMutItems(REAL_ND_FACTORY, 4, items2)
+    const alias1 = runNdMutItems(ALIAS_ND_FACTORY, 32, items1)
+    // Then snapshot reader matches exact events at every step while the aliasing mutant diverges on fake newline injection
+    expect(real1.perStepMatch).toBe(true)
+    expect(real1.events).toEqual(expected1)
+    expect(real2.perStepMatch).toBe(true)
+    expect(real2.events).toEqual(expected2)
+    expect(alias1.perStepMatch).toBe(false)
+    expect(matchesOracle(alias1.events, expected1)).toBe(false)
+  })
+
+  it('operator NDJSON snapshot tails hold during reentrant push and callback-time buffer writes', () => {
+    // Given callback scripts that push and then mutate reentrant buffers, overwrite unread outer chunk bytes, and overwrite prior tails
+    const runReentrantLine = (makeReader: NdReaderFactory): NdEvent[] => {
+      const events: NdEvent[] = []
+      let bufMain: Buffer | undefined
+      const reader = makeReader(
+        (text) => {
+          events.push({ kind: 'line', text })
+          if (events.length === 1) {
+            const reBuf = Buffer.from('RE-')
+            reader.push(reBuf)
+            reBuf.fill(0x59)
+            bufMain?.fill(0x5a, 6)
+          }
+        },
+        bytes => events.push({ kind: 'oversize', bytes }),
+        32,
+      )
+      const bufTail = Buffer.from('pre-')
+      reader.push(bufTail)
+      bufTail.fill(0x58)
+      bufMain = Buffer.from('L1\nL2\nmid')
+      reader.push(bufMain)
+      bufMain.fill(0x21, 6)
+      reader.flush()
+      return events
+    }
+    const runReentrantOversize = (makeReader: NdReaderFactory): NdEvent[] => {
+      const events: NdEvent[] = []
+      let reentered = false
+      const reader = makeReader(
+        line => events.push({ kind: 'line', text: line }),
+        (bytes) => {
+          events.push({ kind: 'oversize', bytes })
+          if (bytes === 4 && !reentered) {
+            reentered = true
+            const re = Buffer.from('dropme\ninner\n')
+            reader.push(re)
+            re.fill(0x5a)
+          }
+        },
+        4,
+      )
+      const a = Buffer.from('ab')
+      reader.push(a)
+      a.fill(0x0a)
+      const b = Buffer.from('cdefg')
+      reader.push(b)
+      b.fill(0x0a)
+      reader.flush()
+      return events
+    }
+    const expectedReentrantLine: NdEvent[] = [{ kind: 'line', text: 'pre-L1' }, { kind: 'line', text: 'RE-L2' }, { kind: 'line', text: 'ZZZ' }]
+    const expectedReentrantOversize: NdEvent[] = [{ kind: 'oversize', bytes: 4 }, { kind: 'oversize', bytes: 5 }]
+    // When running real and aliasing readers on both reentrant mutation scripts
+    const realLine = runReentrantLine(REAL_ND_FACTORY)
+    const realOver = runReentrantOversize(REAL_ND_FACTORY)
+    const aliasLine = runReentrantLine(ALIAS_ND_FACTORY)
+    // Then real reader matches the original 5d6b9444c outputs and aliasing reader is rejected on mutated tail snapshot
+    expect(realLine).toEqual(expectedReentrantLine)
+    expect(realOver).toEqual(expectedReentrantOversize)
+    expect(matchesOracle(aliasLine, expectedReentrantLine)).toBe(false)
+  })
+
+  it('operator NDJSON snapshot property survives post-push buffer mutation and kills aliasing mutants', () => {
+    // Given 500 seeded raw-byte scripts whose pushed subarray slices are overwritten with LF CR or inverted bytes after push
+    const report = forAll(ARB_NDJSON_RAW, ({ maxBytes, steps }) => checkNdSnapshotProperty(REAL_ND_FACTORY, maxBytes, steps), {
+      seed: 0x51e4005,
+      runs: 500,
+    })
+    let aliasKilled = false
+    try {
+      forAll(ARB_NDJSON_RAW, ({ maxBytes, steps }) => checkNdSnapshotProperty(ALIAS_ND_FACTORY, maxBytes, steps), {
+        seed: 0x51e4005,
+        runs: 300,
+      })
+    } catch {
+      aliasKilled = true
+    }
+    // When running the identical snapshot property against the reference model and against the aliasing reader
+    // Then every real reader run matches snapshot oracle events at every step and the aliasing mutant fails the property
+    expect(report.passed).toBe(500)
+    expect(aliasKilled).toBe(true)
+  })
+
 const TOOL_STATUS_MAP = new Map<string, string>([
   ['pending', 'pending'],
   ['in_progress', 'in_progress'], ['inProgress', 'in_progress'], ['running', 'in_progress'], ['started', 'in_progress'],

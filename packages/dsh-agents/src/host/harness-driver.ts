@@ -134,7 +134,7 @@ export class NdjsonLineReader {
           return
         }
         if (tailLength > 0) {
-          this.chunks.push(start === 0 ? chunk : chunk.subarray(start))
+          this.chunks.push(start === 0 ? Buffer.from(chunk) : Buffer.from(chunk.subarray(start)))
           this.pendingBytes += tailLength
         }
         return

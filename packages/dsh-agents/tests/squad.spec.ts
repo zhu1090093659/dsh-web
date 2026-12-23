@@ -137,7 +137,10 @@ describe('team:squad context', () => {
     expect(text).toContain('Members (2):')
     expect(text).toContain('- Scout | preset xundong | permission read-only, inherited from you: a teammate always runs with its parent session permission | model deepseek/deepseek-v4 | brief: Reads the diff and names the risky parts')
     expect(text).toContain('- Builder | preset michun | permission workspace-write, inherited from you: a teammate always runs with its parent session permission | model deepseek/deepseek-v4 | brief: Builds the change and runs the suite')
-    expect(text).toContain('Start each preset member with the subagent tool')
+    expect(text).toContain('Start every member with agents_delegate whenever that tool is visible')
+    expect(text).toContain('registers each DSH teammate session for the member-brief system-prompt section')
+    expect(text).toContain('Do not start a squad member with subagent or a per-harness tool directly')
+    expect(text).toContain('Only when agents_delegate is not available, start each preset member with the subagent tool')
     expect(text).toContain('asks the Host to switch Team mode on for this session')
   })
 

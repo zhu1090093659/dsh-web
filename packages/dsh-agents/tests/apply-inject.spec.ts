@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { apply, inject, SQUAD_CONTEXT_NAME } from '../src/index.ts'
+import { MEMBER_PROMPT_SECTION_NAME } from '../src/host/member-prompt.ts'
 import { DSH_AGENTS_ROUTE_PATHS } from '../src/protocol.ts'
 
 interface FakeHostOptions {
@@ -18,6 +20,7 @@ interface FakeHost {
   readonly warnings: string[]
   readonly events: string[]
   readonly contexts: Array<{ name: string; text: (context: never) => string }>
+  readonly sections: Array<{ name: string; text: (context: never) => string }>
   release(): void
 }
 
@@ -26,11 +29,15 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
   const warnings: string[] = []
   const events: string[] = []
   const contexts: Array<{ name: string; text: (context: never) => string }> = []
+  const sections: Array<{ name: string; text: (context: never) => string }> = []
   const disposers: Array<() => unknown> = []
   const available = new Map<string, unknown>(Object.entries(services))
 
   const systemPrompt = {
-    section: () => () => undefined,
+    section: (registration: { name: string; text: (context: never) => string }): (() => void) => {
+      sections.push(registration)
+      return () => undefined
+    },
     context: (registration: { name: string; text: (context: never) => string }): (() => void) => {
       contexts.push(registration)
       return () => undefined
@@ -89,6 +96,7 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
     warnings,
     events,
     contexts,
+    sections,
     release: () => {
       for (const dispose of disposers.splice(0)) {
         try {
@@ -312,6 +320,68 @@ describe('Team roster on an enabled root', () => {
       expect(render('child-session')).toBe('')
       enabled = false
       expect(render('team-session')).toBe('')
+    } finally {
+      host.release()
+    }
+  })
+})
+
+describe('member brief for a delegated teammate', () => {
+  it('operator delegating through the mounted row gets the member brief on the reserved teammate session', async () => {
+    // Given a squad stored in the ledger and a Host row with a live spawn provider, When agents_delegate starts a member, Then the member-brief section renders that brief for the reserved child session and nothing for others.
+    const dir = join(home, 'dsh-agents')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'ledger.json'), JSON.stringify({
+      schemaVersion: 1,
+      revision: 1,
+      teams: [{
+        id: 'team-1',
+        name: 'Research',
+        createdAt: 1,
+        updatedAt: 1,
+        members: [{ id: 'member-1', teamId: 'team-1', name: 'Scout', brief: 'Only backend work.', createdAt: 1, updatedAt: 1 }],
+      }],
+      runs: [],
+    }))
+    const registered = new Map<string, ToolDefinition>()
+    const activations: Array<{ childId?: string; prompt?: unknown }> = []
+    const tools = {
+      register(tool: ToolDefinition) {
+        registered.set(tool.name, tool)
+        return () => { registered.delete(tool.name) }
+      },
+      get: (name: string) => registered.get(name),
+    }
+    const subagents = {
+      startActivation: async (spec: { childId?: string; prompt?: unknown }) => {
+        activations.push(spec)
+        return { name: 'agent-1', ...(spec.childId === undefined ? {} : { childId: spec.childId }) }
+      },
+      getProvider: (name: string) => name === 'spawn'
+        ? { name: 'spawn', capabilities: { agentOptions: true, agentPreset: true, depthLimit: true }, continuable: true, inheritsParentContext: false }
+        : undefined,
+      resolveMaxDepth: () => 1,
+      rootOf: (agent: unknown) => agent,
+    }
+    const host = createFakeHost({ tools, subagents }, { strictPropertyReads: true })
+    try {
+      apply(host.ctx, { enabled: true })
+      const delegate = registered.get('agents_delegate')
+      expect(delegate?.name).toBe('agents_delegate')
+      const value = await delegate!.execute(
+        { target: 'Research / Scout', prompt: 'Implement the sync endpoint' },
+        { agent: { id: 'parent-session' }, callId: 'call-1', signal: new AbortController().signal } as never,
+      )
+      expect(value).toEqual({ kind: 'activation', name: 'agent-1' })
+      expect(activations[0]).toMatchObject({
+        childId: expect.any(String),
+        prompt: [{ type: 'text', text: 'Only backend work.\n\nImplement the sync endpoint' }],
+      })
+      const section = host.sections.find(candidate => candidate.name === MEMBER_PROMPT_SECTION_NAME)
+      expect(section?.name).toBe(MEMBER_PROMPT_SECTION_NAME)
+      const childId = String(activations[0]?.childId)
+      expect(section!.text({ agent: { id: childId } } as never)).toBe('Only backend work.')
+      expect(section!.text({ agent: { id: 'ordinary-session' } } as never)).toBe('')
     } finally {
       host.release()
     }

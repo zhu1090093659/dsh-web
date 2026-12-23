@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { AgentsError, isAgentsError } from '../core/errors.ts'
@@ -12,6 +13,7 @@ import {
 } from '../protocol.ts'
 import type { HarnessHostFace } from './harness-service.ts'
 import type { HarnessSubagentsFace } from './harness-subagent.ts'
+import type { DelegatedMemberSession } from './member-prompt.ts'
 import {
   delegatePromptText,
   resolveDelegateTarget,
@@ -45,6 +47,10 @@ export interface DelegationRuntimeOptions {
   readonly harnessStarter?: () => HarnessDelegateStarter | undefined
   readonly subagents: () => DelegationSubagentsFace | undefined
   readonly resolvePreset?: (preset: string) => Promise<string | undefined>
+  /** Bind a Host-started DSH teammate session to its member for the rest of its host-process lifetime. */
+  readonly bindMemberSession?: (binding: DelegatedMemberSession) => () => void
+  /** Reserve the local child session id before activation, so its first system-prompt assembly already carries the brief. */
+  readonly newSessionId?: () => string
   /** The in-process spawn provider registered by the base bundle. */
   readonly providerName?: string
 }
@@ -154,11 +160,14 @@ export class AgentsDelegationRuntime {
     }
     const prompt = delegatePromptText(member.brief, task)
     const label = description ?? member.name
+    const childId = (this.options.newSessionId?.() ?? randomUUID()) as NonNullable<Parameters<DelegationSubagentsFace['startActivation']>[0]['childId']>
+    let release = this.bindMemberSession(team, member, childId)
     try {
       const started = await subagents.startActivation({
         provider: providerName,
         label,
         ...(name === undefined ? {} : { name }),
+        childId,
         prompt: [{ type: 'text', text: prompt }],
         parent: context.parent,
         ...(agentPreset === undefined ? {} : { agentPreset }),
@@ -167,11 +176,20 @@ export class AgentsDelegationRuntime {
         signal: context.signal,
         delivery: 'parent',
       })
+      if (started.childId !== undefined && started.childId !== childId) {
+        release()
+        release = this.bindMemberSession(team, member, started.childId)
+      }
       return { name: started.name }
     } catch (error) {
+      release()
       if (isAgentsError(error)) throw error
       throw new AgentsError('session-create-failed', 'squad member "' + member.name + '" could not start as a teammate: ' + describe(error))
     }
+  }
+
+  private bindMemberSession(team: TeamDefinition, member: MemberDefinition, sessionId: string): () => void {
+    return this.options.bindMemberSession?.({ sessionId, teamId: team.id, memberId: member.id }) ?? (() => undefined)
   }
 
   private async startHarness(

@@ -23,9 +23,14 @@ export function harnessProviderName(profileId: string): string {
   return HARNESS_PROVIDER_PREFIX + profileId
 }
 
+export interface StartedSubagent {
+  readonly name: string
+  readonly childId?: string
+}
+
 export interface HarnessSubagentsFace {
   registerProvider(provider: SubagentProvider): () => void
-  startActivation(spec: SubagentActivationSpec): Promise<{ name: string }>
+  startActivation(spec: SubagentActivationSpec): Promise<StartedSubagent>
   getProvider?(name: string): SubagentProvider | undefined
   resolveMaxDepth?(configured?: number | 'provider-managed'): number | undefined
   rootOf?(caller: Agent): Agent

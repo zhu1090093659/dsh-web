@@ -96,8 +96,8 @@ export function squadContextText(
   }
   lines.push(
     '',
-    'Prefer agents_delegate when that tool is visible: target is the member handle listed above (or the member name) and prompt is the concrete task; the Host applies the preset, model pin and brief itself. A harness member is started the same way and stays an external one-shot run.',
-    'Start each preset member with the subagent tool:',
+    'Start every member with agents_delegate whenever that tool is visible: target is the member handle listed above (or the member name) and prompt is the concrete task. The Host applies the preset or harness, model pin and full brief itself, and registers each DSH teammate session for the member-brief system-prompt section. Do not start a squad member with subagent or a per-harness tool directly while agents_delegate is available: those paths bypass the Host binding and can drop the member rules. A harness member started through agents_delegate stays an external one-shot run.',
+    'Only when agents_delegate is not available, start each preset member with the subagent tool:',
     '- description: the member name exactly as listed above; it becomes that teammate label.',
     '- agent_preset: the member preset id. Like the model parameters it appears only when this deployment offers a selectable preset list; when it is missing, say in your reply which pin this deployment cannot honour instead of dropping it silently.',
     '- provider, model and reasoning_effort: the member model pin. A session that offers no subagent model selection does not show these parameters; when one is missing, say in your reply which pin this deployment cannot honour instead of dropping it silently.',
@@ -127,7 +127,7 @@ export function teamAgentsContextText(
   if (teams.length === 0 && standalone.length === 0) return ''
   const lines = [
     'Agent Teams is enabled in this session. dsh-agents provides the callable agents and harnesses below.',
-    'Call agents_delegate({ target, prompt, name?, description? }) with one exact target string and a concrete task in prompt. The Host applies the member preset, model pin and full brief itself, so do not paste the brief.',
+    'Call agents_delegate({ target, prompt, name?, description? }) with one exact target string and a concrete task in prompt. The Host applies the member preset, model pin and full brief itself, and registers each DSH teammate session for the member-brief system-prompt section, so do not paste the brief. Do not start a listed target with subagent or a per-harness tool directly.',
     '',
   ]
   if (teams.length > 0) {

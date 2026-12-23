@@ -8,9 +8,34 @@ export interface AssembleIdentity {
   sessionId?: string
 }
 
+export interface DelegatedMemberSession {
+  readonly sessionId: string
+  readonly teamId: string
+  readonly memberId: string
+}
+
 export interface MemberPromptView {
   teams: readonly TeamDefinition[]
   runs: readonly RunRecord[]
+  delegatedSessions?: readonly DelegatedMemberSession[]
+}
+
+/** Host-started DSH teammates, keyed by the child session id reserved before activation and retained for follow-up turns. */
+export class MemberSessionBindings {
+  private readonly sessions = new Map<string, { teamId: string; memberId: string }>()
+
+  bind(binding: DelegatedMemberSession): () => void {
+    if (binding.sessionId === '') return () => undefined
+    this.sessions.set(binding.sessionId, { teamId: binding.teamId, memberId: binding.memberId })
+    return () => {
+      const current = this.sessions.get(binding.sessionId)
+      if (current?.teamId === binding.teamId && current.memberId === binding.memberId) this.sessions.delete(binding.sessionId)
+    }
+  }
+
+  snapshot(): readonly DelegatedMemberSession[] {
+    return Array.from(this.sessions, ([sessionId, binding]) => ({ sessionId, ...binding }))
+  }
 }
 
 /** Read both supported agent identity fields; never guess when neither is a string. */
@@ -40,11 +65,12 @@ function latestRunFor(runs: readonly RunRecord[], sessionId: string): RunRecord 
 export function memberBriefFor(context: unknown, view: MemberPromptView): string {
   const identity = assembleIdentity(context)
   if (identity.sessionId === undefined) return ''
-  const run = latestRunFor(view.runs, identity.sessionId)
-  if (run === undefined) return ''
-  const team = view.teams.find(candidate => candidate.id === run.teamId)
+  const membership = latestRunFor(view.runs, identity.sessionId)
+    ?? view.delegatedSessions?.find(candidate => candidate.sessionId === identity.sessionId)
+  if (membership === undefined) return ''
+  const team = view.teams.find(candidate => candidate.id === membership.teamId)
   if (team === undefined) return ''
-  const member = team.members.find(candidate => candidate.id === run.memberId)
+  const member = team.members.find(candidate => candidate.id === membership.memberId)
   if (member === undefined) return ''
   return member.brief?.trim() ?? ''
 }

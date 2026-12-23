@@ -12,7 +12,7 @@ import { HarnessHostService } from './host/harness-service.ts'
 import { HarnessSubagentRuntime, type HarnessSubagentsFace } from './host/harness-subagent.ts'
 import type { HarnessSshFace } from './host/harness-ssh.ts'
 import { agentsHomeDirectory } from './host/home.ts'
-import { assembleIdentity, registerMemberPromptSeam, type MemberPromptRegistry } from './host/member-prompt.ts'
+import { assembleIdentity, MemberSessionBindings, registerMemberPromptSeam, type MemberPromptRegistry } from './host/member-prompt.ts'
 import { createAgentsTrust, makeAgentsRoutes } from './host/routes.ts'
 import { captureConnection, type HostConnectionReader } from './host/connection-trust.ts'
 import { createHostRunGateway, resolvePinnedPreset, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
@@ -268,12 +268,14 @@ export function apply(ctx: Context, config?: Config): void {
     onSquadRun: (run) => { if (run.sessionId !== undefined) enableTeamMode(run.sessionId) },
     harness: harnessService,
   })
+  const memberSessions = new MemberSessionBindings()
   const delegation = new AgentsDelegationRuntime({
     view: () => service.promptView(),
     harness: () => harnessService,
     harnessStarter: () => harnessSubagents,
     subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents', true),
     resolvePreset: preset => resolvePinnedPreset(gateway, preset),
+    bindMemberSession: binding => memberSessions.bind(binding),
   })
   const teamContext = (sessionId: string | undefined): string => {
     let teamMode = false
@@ -341,8 +343,11 @@ export function apply(ctx: Context, config?: Config): void {
       void nativeMirror.restore().catch((error: unknown) => { warn(ctx, '[dsh-agents] native mirror restore failed', error) })
       const systemPrompt = resolveSystemPrompt(ctx)
       if (systemPrompt !== undefined) {
-        // Read the ledger at assemble time so edits apply on the next turn.
-        disposers.push(registerMemberPromptSeam(systemPrompt, () => service.promptView()))
+        // Read the ledger and active teammate bindings at assemble time so edits apply on the next turn.
+        disposers.push(registerMemberPromptSeam(systemPrompt, () => ({
+          ...service.promptView(),
+          delegatedSessions: memberSessions.snapshot(),
+        })))
         const squadRegistry = systemPrompt as unknown as SquadContextRegistry
         if (typeof squadRegistry.context === 'function') {
           disposers.push(registerSquadPromptContext(squadRegistry, teamContext))

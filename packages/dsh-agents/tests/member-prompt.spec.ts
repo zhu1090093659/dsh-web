@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { MEMBER_PROMPT_SECTION_NAME, assembleIdentity, memberBriefFor, registerMemberPromptSeam, type MemberPromptRegistry, type MemberPromptView } from '../src/host/member-prompt.ts'
+import { MEMBER_PROMPT_SECTION_NAME, MemberSessionBindings, assembleIdentity, memberBriefFor, registerMemberPromptSeam, type MemberPromptRegistry, type MemberPromptView } from '../src/host/member-prompt.ts'
 import type { MemberDefinition, RunRecord, TeamDefinition } from '../src/protocol.ts'
 
 const NOW = 1_700_000_000_000
@@ -76,6 +76,40 @@ describe('brief lookup', () => {
       runs: [run('run-old', 'session-1', NOW, 'member-a'), run('run-new', 'session-1', NOW + 50, 'member-b')],
     }
     expect(memberBriefFor({ agent: { id: 'session-1' } }, rerun)).toBe('second')
+  })
+
+  it('user leading a squad gets the member brief in a Host-delegated teammate system prompt', () => {
+    // Given a teammate session bound by the Host, When its prompt assembles, Then the current brief of that member is returned.
+    const delegated: MemberPromptView = {
+      teams: [team([member('member-a', 'Only backend work. Create a feature branch first.')])],
+      runs: [],
+      delegatedSessions: [{ sessionId: 'child-session-1', teamId: 'team-a', memberId: 'member-a' }],
+    }
+    expect(memberBriefFor({ agent: { id: 'child-session-1' } }, delegated)).toBe('Only backend work. Create a feature branch first.')
+  })
+
+  it('operator reads edits and keeps a teammate binding across turns until explicitly released', () => {
+    // Given a reserved child session, When it is bound, edited and explicitly released, Then the brief follows the ledger and disappears only after release.
+    const bindings = new MemberSessionBindings()
+    const release = bindings.bind({ sessionId: 'child-session-1', teamId: 'team-a', memberId: 'member-a' })
+    const read = (current: MemberDefinition[]): string => memberBriefFor(
+      { agent: { id: 'child-session-1' } },
+      { teams: [team(current)], runs: [], delegatedSessions: bindings.snapshot() },
+    )
+    expect(read([member('member-a', 'before')])).toBe('before')
+    expect(read([member('member-a', 'after')])).toBe('after')
+    release()
+    expect(read([member('member-a', 'after')])).toBe('')
+    expect(bindings.snapshot()).toEqual([])
+  })
+
+  it('operator cannot have an old activation release a newer binding for the same session id', () => {
+    // Given one child id rebound to another member, When the previous release runs, Then the newer binding stays active.
+    const bindings = new MemberSessionBindings()
+    const releaseOld = bindings.bind({ sessionId: 'child-session-1', teamId: 'team-a', memberId: 'member-a' })
+    bindings.bind({ sessionId: 'child-session-1', teamId: 'team-a', memberId: 'member-b' })
+    releaseOld()
+    expect(bindings.snapshot()).toEqual([{ sessionId: 'child-session-1', teamId: 'team-a', memberId: 'member-b' }])
   })
 })
 

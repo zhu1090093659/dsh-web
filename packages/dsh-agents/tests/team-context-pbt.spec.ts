@@ -211,7 +211,7 @@ function renderRosterReference(view: SquadLedgerView, harnesses: readonly TeamHa
   if (sortedTeams.length === 0 && standalone.length === 0) return ''
   const lines: string[] = [
     'Agent Teams is enabled in this session. dsh-agents provides the callable agents and harnesses below.',
-    'Call agents_delegate({ target, prompt, name?, description? }) with one exact target string and a concrete task in prompt. The Host applies the member preset, model pin and full brief itself, so do not paste the brief.',
+    'Call agents_delegate({ target, prompt, name?, description? }) with one exact target string and a concrete task in prompt. The Host applies the member preset, model pin and full brief itself, and registers each DSH teammate session for the member-brief system-prompt section, so do not paste the brief. Do not start a listed target with subagent or a per-harness tool directly.',
     '',
   ]
   if (sortedTeams.length > 0) {

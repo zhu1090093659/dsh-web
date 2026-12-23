@@ -20,6 +20,8 @@ Status: implemented
 
 在 Node v26.13.1、linux-x64、Intel Core i5-13500HX 上，中位数 / p95 分别为：`reader.ndjson.3mib.4k` 136.253 / 165.893 ms、`reader.ndjson.3mib.64k` 7.775 / 10.442 ms、`reader.ndjson.utf8-896k.4k` 9.920 / 26.107 ms、`reader.ndjson.small.20k` 4.486 / 6.826 ms、`prompt.team-context.2000` 72.269 / 74.423 ms、`harness.live.serialize.16x300.stable` 8.484 / 9.039 ms、`codex.profile.parse.7000` 4.534 / 5.294 ms。
 
+最终五轮 ABBA 对比记录于 `benchmarks/agents/after.json`。稳定 live 序列化在 checksum 不变的前提下达到墙钟中位数 / p95 385.28x / 357.44x，进程 CPU 中位数 / p95 462.65x / 415.78x。Team context 的墙钟中位数为 46.18x，并保留实测格式化下界；保留 Buffer 快照的 NDJSON 在 3 MiB / 4 KiB 场景为墙钟中位数 / p95 73.20x / 32.14x，不宣称端到端 100 倍。其余 reader 路径均有改善且无实质回退，未优化的 Codex parser 保持在 1 倍附近。最终生产源码为 27,713 行，较基线净减 485 行；在不损失行为的约束下距 50% 目标仍差 13,614 行。
+
 ## Alternatives considered
 
 使用 Vitest Bench 会把结果耦合到测试转译与报告，也不能提供本仓需要的独立前后对比 JSON 契约。因此复用 task-board 与 SSH 的独立运行器模式，并增加 p95、进程 CPU 与 checksum。

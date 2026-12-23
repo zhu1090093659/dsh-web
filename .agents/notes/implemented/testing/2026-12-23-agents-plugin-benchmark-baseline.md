@@ -20,6 +20,8 @@ Constructing the valid 16-session live fixture exposed a separate admission-acco
 
 On Node v26.13.1, linux-x64, Intel Core i5-13500HX, the median / p95 samples are: `reader.ndjson.3mib.4k` 136.253 / 165.893 ms, `reader.ndjson.3mib.64k` 7.775 / 10.442 ms, `reader.ndjson.utf8-896k.4k` 9.920 / 26.107 ms, `reader.ndjson.small.20k` 4.486 / 6.826 ms, `prompt.team-context.2000` 72.269 / 74.423 ms, `harness.live.serialize.16x300.stable` 8.484 / 9.039 ms and `codex.profile.parse.7000` 4.534 / 5.294 ms.
 
+The final five-round ABBA comparison is `benchmarks/agents/after.json`. Stable live serialization reaches 385.28x wall median / 357.44x wall p95 and 462.65x CPU median / 415.78x CPU p95 with an unchanged checksum. Team context reaches 46.18x wall median and retains its measured formatting lower bound; snapshot-safe NDJSON framing reaches 73.20x wall median / 32.14x wall p95 for the 3 MiB 4 KiB case and does not claim end-to-end 100x. The other reader paths improve without a material regression, and the untouched Codex parser stays near unity. Final production source is 27,713 lines: 485 lines net below baseline, leaving a 13,614-line gap to the no-behavior-loss 50% target.
+
 ## Alternatives considered
 
 Running through Vitest Bench would couple results to test transformation and reporting and would not provide this repository's standalone before/after JSON contract. The existing task-board and SSH standalone runner pattern is reused instead, with p95, process-CPU and checksum additions.

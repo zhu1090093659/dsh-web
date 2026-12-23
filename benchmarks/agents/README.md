@@ -51,6 +51,24 @@ The live fixture starts 16 sessions through the public manager API. That valid f
 
 The size baseline is 28,198 lines from `wc -l` over git-tracked `src/**/*.ts`, `tsx` and `css` in the five packages: 26,823 in `dsh-agents` and 356 + 352 + 355 + 312 in the adapters. Generated synchronized copies, tests, documentation and `lib/` are excluded. The 50% target is a net reduction of at least 14,099 lines without deleting working behavior or weakening verification.
 
+## Interleaved result
+
+[after.json](after.json) pools five ABBA rounds of raw wall and process-CPU samples from the fixed `5d6b9444c` baseline and the integrated current tree. Every scenario retained its baseline checksum.
+
+| Scenario | Wall median before -> after | Wall median | Wall p95 | CPU median | CPU p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `reader.ndjson.3mib.4k` | 123.792 -> 1.691 ms | 73.20x | 32.14x | 166.13x | 37.89x |
+| `reader.ndjson.3mib.64k` | 7.905 -> 0.820 ms | 9.64x | 3.22x | 23.61x | 2.14x |
+| `reader.ndjson.utf8-896k.4k` | 11.780 -> 0.909 ms | 12.96x | 13.41x | 36.03x | 8.43x |
+| `reader.ndjson.small.20k` | 4.145 -> 2.095 ms | 1.98x | 3.17x | 1.96x | 2.71x |
+| `prompt.team-context.2000` | 72.281 -> 1.565 ms | 46.18x | 34.84x | 36.54x | 18.07x |
+| `harness.live.serialize.16x300.stable` | 15.435 -> 0.040 ms | 385.28x | 357.44x | 462.65x | 415.78x |
+| `codex.profile.parse.7000` | 4.050 -> 3.939 ms | 1.03x | 0.95x | 0.97x | 1.05x |
+
+Only the unchanged live-response path clears 100x on every reported wall/CPU median and p95 measure. Team formatting and NDJSON assembly retain their measured lower bounds; the reader scenarios exclude JSON parsing and are not an end-to-end 100x claim. The Codex parser was not optimized, and its near-unity ratios show the residual measurement noise.
+
+The integrated tree has 27,713 production-source lines, a net reduction of 485 lines (1.72%) from the original baseline. The measured pruning changes remove 595 lines gross, while correctness and performance implementations offset 110 lines. The remaining gap to the 50% target is 13,614 lines; the no-behavior-loss constraint therefore remains unmet rather than being satisfied by deleting product capabilities.
+
 The suite is an explicit developer command rather than a shared-CI timing gate. Absolute timings vary with machine load; raw samples, environment metadata and output checksums remain available for audit.
 
 ## Audit ledgers

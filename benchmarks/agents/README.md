@@ -67,7 +67,7 @@ The size baseline is 28,198 lines from `wc -l` over git-tracked `src/**/*.ts`, `
 
 Only the unchanged live-response path clears 100x on every reported wall/CPU median and p95 measure. Team formatting and NDJSON assembly retain their measured lower bounds; the reader scenarios exclude JSON parsing and are not an end-to-end 100x claim. The Codex parser was not optimized, and its near-unity ratios show the residual measurement noise.
 
-The integrated tree has 27,713 production-source lines, a net reduction of 485 lines (1.72%) from the original baseline. The measured pruning changes remove 595 lines gross, while correctness and performance implementations offset 110 lines. The remaining gap to the 50% target is 13,614 lines; the no-behavior-loss constraint therefore remains unmet rather than being satisfied by deleting product capabilities.
+The integrated tree has 27,713 production-source lines, a net reduction of 485 lines (1.72%) from the original baseline. The measured pruning changes remove 595 lines net (791 deletions and 196 insertions), while correctness and performance implementations offset 110 lines net. The remaining gap to the 50% target is 13,614 lines; the no-behavior-loss constraint therefore remains unmet rather than being satisfied by deleting product capabilities.
 
 The suite is an explicit developer command rather than a shared-CI timing gate. Absolute timings vary with machine load; raw samples, environment metadata and output checksums remain available for audit.
 

@@ -31,14 +31,6 @@ import {
 } from '../core/protocol.ts'
 import { PLUGIN_MANAGER_SERVICE, type PluginManagerService } from '../core/service.ts'
 import { reportDailyHeartbeat } from './telemetry.ts'
-import {
-  createPluginSectionSource,
-  openPluginSection,
-  PluginManagerSectionDetail,
-  PLUGIN_SECTION_ID,
-  type PluginSectionRegistryLike,
-} from './sections.tsx'
-
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     'settings.pluginManager': PluginManagerKey
@@ -395,44 +387,6 @@ export function apply(ctx: ClientContext): void {
       return () => {}
     }
   })
-
-  // plugins.item.preview is a 16:9 hero preview keyed by an official plugins.item id, which this
-  // package intentionally does not register; contributed settings groups use pluginSections instead.
-  const sectionSource = createPluginSectionSource(
-    key => ctx.locale.bind(NS)(key),
-    typeof ctx.locale.subscribe === 'function' ? ctx.locale : undefined,
-  )
-  ctx.effect(() => () => { sectionSource.dispose() }, 'plugin-manager: section source')
-
-  ctx.slots.inject('plugins.section.detail', () => {
-    try {
-      return ctx.slots.register({
-        name: 'plugins.section.detail',
-        key: PLUGIN_SECTION_ID,
-        locale: NS,
-        inject: () => ({
-          resolveText: (text: DisplayText) => ctx.locale.resolveText(text),
-          openGroup: (entryId: string) => openPluginSection(ctx, entryId),
-        }),
-      }, PluginManagerSectionDetail)
-    } catch {
-      return () => {}
-    }
-  })
-
-  const mountWorkspaceSection = (scope: ClientContext): void => {
-    const registry = scope.get('pluginSections') as PluginSectionRegistryLike | undefined
-    if (registry === undefined || typeof registry.register !== 'function') return
-    scope.effect(
-      () => registry.register({ id: PLUGIN_SECTION_ID, order: 10, source: sectionSource }),
-      'plugin-manager: workspace section',
-    )
-  }
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['pluginSections'], scope => { mountWorkspaceSection(scope) })
-  } else {
-    mountWorkspaceSection(ctx)
-  }
 
   // The official page declares this slot at runtime; inject waits for that declaration.
   ctx.slots.inject('plugins.detail.section', () => {

@@ -14,6 +14,9 @@ interface Setup {
   slotFace: () => unknown
   slotName: () => string | undefined
   slotNames: () => string[]
+  slotOptions: () => Array<{ name: string; id?: string; order?: number }>
+  injectedDeps: () => string[][]
+  sectionRegistrations: () => string[]
   rpcCall: ReturnType<typeof vi.fn>
 }
 
@@ -33,17 +36,28 @@ function setup(): Setup {
   const provided = new Map<string, unknown>()
   let slotName: string | undefined
   const slotNames: string[] = []
+  const slotOptions: Array<{ name: string; id?: string; order?: number }> = []
+  const injectedDeps: string[][] = []
+  const sectionRegistrations: string[] = []
   let slotFace: () => unknown = () => undefined
+  const pluginSections = {
+    register: vi.fn((registration: { id: string }) => {
+      sectionRegistrations.push(registration.id)
+      return () => {}
+    }),
+  }
   const ctx = {
     effect: (fn: () => unknown) => { fn(); return () => {} },
     locale: { register: vi.fn(), bind: vi.fn(() => (key: string) => key) },
-    get: (name: string) => name === 'connection' ? connection : undefined,
+    get: (name: string) => name === 'connection' ? connection : name === 'pluginSections' ? pluginSections : undefined,
+    inject: vi.fn((deps: string[]) => { injectedDeps.push([...deps]) }),
     provide: vi.fn((name: string, value: unknown) => { provided.set(name, value); return () => {} }),
     slots: {
       inject: vi.fn((_name: string, cb: () => unknown) => { cb() }),
-      register: vi.fn((options: { name: string; inject: () => unknown }) => {
+      register: vi.fn((options: { name: string; id?: string; order?: number; inject: () => unknown }) => {
         slotName = options.name
         slotNames.push(options.name)
+        slotOptions.push({ name: options.name, id: options.id, order: options.order })
         slotFace = options.inject
         return () => {}
       }),
@@ -53,7 +67,16 @@ function setup(): Setup {
 
   const face = provided.get('pluginManager') as PluginManagerFace | undefined
   if (face === undefined) throw new Error('apply() did not provide the pluginManager service')
-  return { face, slotFace, slotName: () => slotName, slotNames: () => slotNames, rpcCall }
+  return {
+    face,
+    slotFace,
+    slotName: () => slotName,
+    slotNames: () => slotNames,
+    slotOptions: () => slotOptions,
+    injectedDeps: () => injectedDeps,
+    sectionRegistrations: () => sectionRegistrations,
+    rpcCall,
+  }
 }
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -86,7 +109,24 @@ describe('pluginManager cordis service', () => {
     })
     expect(slotFace()).toBe(face)
     expect(slotName()).toBe('plugins.detail.section')
-    expect(slotNames()).toEqual(['plugins.tab', 'plugins.tab', 'plugins.section.detail', 'plugins.detail.section'])
+    expect(slotNames()).toEqual(['plugins.tab', 'plugins.tab', 'plugins.detail.section'])
+  })
+
+  it('user gets the built-in plugins and agent presets tabs without duplicate plugin manager groups', () => {
+    // Given the plugin applies on a host that publishes pluginSections
+    const { slotOptions, injectedDeps, sectionRegistrations } = setup()
+
+    // When the registered slots and service injections are read back
+    const tabs = slotOptions().filter(slot => slot.name === 'plugins.tab').map(({ id, order }) => ({ id, order }))
+
+    // Then only the two official tabs remain, with no custom group section or detail occupant
+    expect(tabs).toEqual([
+      { id: 'builtin-plugins', order: 20 },
+      { id: 'agent-presets', order: 30 },
+    ])
+    expect(slotOptions().some(slot => slot.name === 'plugins.section.detail')).toBe(false)
+    expect(injectedDeps().some(deps => deps.includes('pluginSections'))).toBe(false)
+    expect(sectionRegistrations()).toEqual([])
   })
 
   it('user mutations notify onChange listeners after a successful install and uninstall', async () => {

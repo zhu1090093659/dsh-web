@@ -5,7 +5,6 @@ export const ru: Record<string, string> = {
   'builtinFailed': 'Не удалось прочитать встроенные плагины: {reason}',
   'builtinFailedDisable': 'Не удалось отключить: {reason}',
   'builtinFailedEnable': 'Не удалось включить: {reason}',
-  'sectionGroupLabel': 'Группы диспетчера плагинов',
   'builtinGroup': 'Встроенные плагины',
   'builtinCategoriesLabel': 'Категории встроенных плагинов',
   'builtinCategoryAll': 'Все',

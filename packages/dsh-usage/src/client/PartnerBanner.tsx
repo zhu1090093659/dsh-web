@@ -4,7 +4,7 @@ import styles from './usage.module.css'
 import { PARTNER_LOGO_DATA_URL } from './partner-logo.generated.ts'
 
 const PARTNER_LINK_PROPS = {
-  href: 'https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=usage-banner&campaign_id=dsh-web&ad_group_id=usage',
+  href: 'https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=app&campaign_id=dsh-web&ad_group_id=app',
   target: '_blank',
   rel: 'noopener noreferrer sponsored',
 } as const

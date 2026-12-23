@@ -498,7 +498,7 @@ describe('UsageSectionCard partner banner', () => {
     // When the page renders its top section
     const banner = screen.getByRole('complementary', { name: '赞助商' })
     const links = within(banner).getAllByRole('link')
-    const expectedUrl = 'https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=usage-banner&campaign_id=dsh-web&ad_group_id=usage'
+    const expectedUrl = 'https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=app&campaign_id=dsh-web&ad_group_id=app'
     // Then the banner offers sponsored new-tab links and an inline logo above the tab list
     expect(links).toHaveLength(3)
     expect(links.map((link) => link.getAttribute('href'))).toEqual([expectedUrl, expectedUrl, expectedUrl])
@@ -551,7 +551,7 @@ describe('UsageSectionCard partner banner', () => {
     const banner = screen.getByRole('complementary', { name: 'Sponsored' })
     // Then its tag and call-to-action link use the English copy
     expect(within(banner).getByText('Sponsored').textContent).toBe('Sponsored')
-    expect(within(banner).getByRole('link', { name: 'Sign up' }).getAttribute('href')).toContain('utm_content=usage-banner')
+    expect(within(banner).getByRole('link', { name: 'Sign up' }).getAttribute('href')).toContain('utm_content=app')
   })
 })
 

@@ -47,10 +47,12 @@ function harnessFace(profiles: readonly HarnessProfile[], adapters: Record<strin
   } as unknown as HarnessHostFace
 }
 
+const SPAWN_CAPABILITIES = { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }
+
 function spawnProvider(overrides: Partial<SubagentProvider> = {}): SubagentProvider {
   return {
     name: 'spawn',
-    capabilities: { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true },
+    capabilities: SPAWN_CAPABILITIES,
     inheritsParentContext: false,
     continuable: true,
     ...overrides,
@@ -282,7 +284,8 @@ describe('delegation runtime', () => {
     expect(await codeOf(() => buildRuntime({ teams: [badPin] }).runtime.delegate({ target: 'Scout', prompt: 'Go' }, { parent, signal }))).toBe('model-pin-invalid')
     const missingProvider = buildRuntime({ provider: undefined })
     expect(await codeOf(() => missingProvider.runtime.delegate({ target: 'Scout', prompt: 'Go' }, { parent, signal }))).toBe('session-create-failed')
-    const noPreset = buildRuntime({ provider: spawnProvider({ capabilities: { agentOptions: true, agentPreset: false, outputSchema: true, depthLimit: true } }) })
+    const noPresetCapabilities = { ...SPAWN_CAPABILITIES, agentPreset: false }
+    const noPreset = buildRuntime({ provider: spawnProvider({ capabilities: noPresetCapabilities }) })
     expect(await codeOf(() => noPreset.runtime.delegate({ target: 'Scout', prompt: 'Go' }, { parent, signal }))).toBe('session-create-failed')
     expect(noPreset.subagents.calls).toEqual([])
   })

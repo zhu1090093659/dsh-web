@@ -97,7 +97,7 @@ function attachmentHarness(store: ReturnType<typeof storeOf>): ConnectionHarness
   harness.gateway.handler = async call => {
     if (call.method === 'list') return { items: [] }
     if (call.method === 'projections') return { kind: 'sequenced', asOfSeq: store.cursor, values: {} }
-    if (call.method === 'page') return store.page(call.args.request as Readonly<Record<string, unknown>>)
+    if (call.method === 'events') return store.page(call.args.request as Readonly<Record<string, unknown>>)
     return { accepted: true }
   }
   return harness
@@ -122,7 +122,7 @@ function multiSessionHarness(stores: ReadonlyMap<string, ReturnType<typeof store
     const named = sessionIdOfCall(call.args)
     const store = named === undefined ? undefined : stores.get(named)
     if (call.method === 'projections') return store === undefined ? null : { kind: 'sequenced', asOfSeq: store.cursor, values: {} }
-    if (call.method === 'page') return store === undefined ? { records: [], hasMore: false } : store.page(call.args.request as Readonly<Record<string, unknown>>)
+    if (call.method === 'events') return store === undefined ? { records: [], hasMore: false } : store.page(call.args.request as Readonly<Record<string, unknown>>)
     return { accepted: true }
   }
   return harness
@@ -154,8 +154,8 @@ describe('attachment path over protocol v1', () => {
     expect(body.image).toEqual({ path: file, mediaType: 'image/png', width: 4, height: 4, bytes: 64 })
     expect(Buffer.from(body.data, 'base64')).toEqual(png(64))
     expect(body.data.startsWith('data:')).toBe(false)
-    expect(harness.gateway.countOf('session', 'page')).toBe(1)
-    expect(harness.gateway.lastArgs('session', 'page')).toEqual({
+    expect(harness.gateway.countOf('session', 'events')).toBe(1)
+    expect(harness.gateway.lastArgs('session', 'events')).toEqual({
       request: {
         address: { kind: 'session', sessionId: 's-1' },
         throughSeq: 1,
@@ -199,7 +199,7 @@ describe('attachment path over protocol v1', () => {
     // Then both are served from one walk
     expect(first.ok).toBe(true)
     expect(second.ok).toBe(true)
-    expect(harness.gateway.countOf('session', 'page')).toBe(1)
+    expect(harness.gateway.countOf('session', 'events')).toBe(1)
     expect(harness.gateway.countOf('session', 'projections')).toBe(2)
   })
 
@@ -217,7 +217,7 @@ describe('attachment path over protocol v1', () => {
     const answer = await ask(harness, 2, { sessionId: 's-1', path: file })
     // Then the whitelist was walked again rather than trusted
     expect(answer.ok).toBe(true)
-    expect(harness.gateway.countOf('session', 'page')).toBe(2)
+    expect(harness.gateway.countOf('session', 'events')).toBe(2)
   })
 
   it('user asks from one session more than the bound, and the least recently used one is evicted', async () => {
@@ -236,12 +236,12 @@ describe('attachment path over protocol v1', () => {
       const answer = await ask(harness, 10 + index, { sessionId: 's-' + index, path: files[index] })
       expect(answer.ok).toBe(true)
     }
-    expect(harness.gateway.countOf('session', 'page')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 1)
+    expect(harness.gateway.countOf('session', 'events')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 1)
     // Then the first session fell out of the memo and is walked again
     await ask(harness, 30, { sessionId: 's-0', path: files[0] })
-    expect(harness.gateway.countOf('session', 'page')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 2)
+    expect(harness.gateway.countOf('session', 'events')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 2)
     await ask(harness, 31, { sessionId: 's-' + ATTACHMENT_WHITELIST_SESSIONS, path: files[ATTACHMENT_WHITELIST_SESSIONS] })
-    expect(harness.gateway.countOf('session', 'page')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 2)
+    expect(harness.gateway.countOf('session', 'events')).toBe(ATTACHMENT_WHITELIST_SESSIONS + 2)
   })
 
   it('user is refused a path this session never named, byte for byte', async () => {
@@ -287,7 +287,7 @@ describe('attachment path over protocol v1', () => {
     expect(answer.ok).toBe(false)
     expect(answer.e?.code).toBe('invalid-args')
     expect(harness.gateway.countOf('session', 'projections')).toBe(0)
-    expect(harness.gateway.countOf('session', 'page')).toBe(0)
+    expect(harness.gateway.countOf('session', 'events')).toBe(0)
   })
 
   it('user is refused a request that names no session or no path', async () => {
@@ -437,7 +437,7 @@ describe('attachment path over protocol v1', () => {
     // Then it is refused as an argument, before any store read: the request side takes absolute paths only
     expect(answer.ok).toBe(false)
     expect(answer.e?.code).toBe('invalid-args')
-    expect(harness.gateway.countOf('session', 'page')).toBe(0)
+    expect(harness.gateway.countOf('session', 'events')).toBe(0)
     const absolute = await ask(harness, 2, { sessionId: 's-1', path: '/tmp/browser-view.png' })
     expect(absolute.ok).toBe(false)
     expect(absolute.e?.code).toBe('path-not-in-session')
@@ -457,7 +457,7 @@ describe('attachment path over protocol v1', () => {
     const answer = await ask(harness, 1, { sessionId: 's-1', path: file })
     // Then the walk reached it, one page at a time
     expect(answer.ok).toBe(true)
-    expect(harness.gateway.countOf('session', 'page')).toBeGreaterThan(1)
+    expect(harness.gateway.countOf('session', 'events')).toBeGreaterThan(1)
   })
 
   it('user is told unknown-session for a session this host does not have', async () => {
@@ -473,7 +473,7 @@ describe('attachment path over protocol v1', () => {
     // Then the harness's own not-found crosses as this method's own code
     expect(answer.ok).toBe(false)
     expect(answer.e?.code).toBe('unknown-session')
-    expect(harness.gateway.countOf('session', 'page')).toBe(0)
+    expect(harness.gateway.countOf('session', 'events')).toBe(0)
   })
 })
 

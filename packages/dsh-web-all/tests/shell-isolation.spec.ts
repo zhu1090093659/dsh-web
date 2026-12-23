@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { PACKAGE_DIR, HOST_BOOT, dshIt, runBootScript } from './boot-harness.ts'
+import { PACKAGE_DIR, HOST_BOOT_URL, dshIt, runBootScript } from './boot-harness.ts'
 import { apply, _resetDegradedRouteForTest } from '../src/shell.ts'
 
 function runBootScenario(rows: unknown[]): { ok: boolean; output: string; error?: string } {
   const script = [
-    `const { boot } = await import(${JSON.stringify(HOST_BOOT)})`,
+    `const { boot } = await import(${JSON.stringify(HOST_BOOT_URL)})`,
     `const rows = ${JSON.stringify(rows)}`,
     `try {`,
     `  const ctx = await boot('shell-it', '__DIR__/cordis.yml', rows)`,

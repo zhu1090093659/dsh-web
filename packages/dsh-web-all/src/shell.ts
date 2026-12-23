@@ -1,5 +1,7 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isAbsolute } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import { listDegraded, recordDegraded } from './degraded.ts'
@@ -251,7 +253,7 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
     }
     let mod: unknown
     try {
-      mod = await import(  spec)
+      mod = await import(isAbsolute(spec) ? pathToFileURL(spec).href : spec)
     } catch (error) {
       recordDegraded(spec, 'import', error)
       return

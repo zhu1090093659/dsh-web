@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { _resetDegradedForTest, listDegraded } from '../src/degraded.ts'
 import { apply, _resetDegradedRouteForTest, Config } from '../src/shell.ts'
-import { HOST_BOOT, dshIt, runBootScript } from './boot-harness.ts'
+import { HOST_BOOT_URL, dshIt, runBootScript } from './boot-harness.ts'
 
 function mockCtx() {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
@@ -134,14 +134,14 @@ describe('shell config sync', () => {
 
 describe('shelled family row configuration (real boot)', () => {
   const familyFixture = [
-    `import z from '__HOST__/schemastery/lib/index.mjs'`,
+    `import z from '__SCHEMATERY__'`,
     `export const Config = z.object({ maxDepth: z.number().min(1).max(3).default(1).volatile() })`,
     `export function apply(ctx, config) { globalThis.__FAMILY = JSON.stringify({ maxDepth: config.maxDepth.get() }) }`,
   ].join('\n')
 
   function familyScenario(id: string, config: string): string {
     return [
-      `const { boot } = await import(${JSON.stringify(HOST_BOOT)})`,
+      `const { boot } = await import(${JSON.stringify(HOST_BOOT_URL)})`,
       `const rows = [`,
       `  { insert: [{ id: ${JSON.stringify(id)}, name: '__PKG__/shells/shell.js', config: ${config} }] },`,
       `  { insert: [{ id: 'good-entry', name: '__DIR__/good.mjs' }] },`,

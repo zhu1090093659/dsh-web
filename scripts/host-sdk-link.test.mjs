@@ -35,32 +35,32 @@ test('client-only platform UI plugins stay on pnpm copies instead of repointing 
   const root = mkdtempSync(join(tmpdir(), 'dsh-host-sdk-link-'))
   try {
     const hostDir = join(root, 'host/@deepseek-ai')
-    const pnpmSlots = join(root, 'pnpm/dsh-client-ui-slots')
+    const pnpmPrimitives = join(root, 'pnpm/dsh-client-ui-primitives')
     const pnpmCordis = join(root, 'pnpm/cordis')
     const repoRoot = join(root, 'repo')
     const pkgScope = join(repoRoot, 'packages/demo/node_modules/@deepseek-ai')
-    mkdirSync(join(hostDir, 'dsh-client-ui-slots'), { recursive: true })
+    mkdirSync(join(hostDir, 'dsh-client-ui-primitives'), { recursive: true })
     mkdirSync(join(hostDir, 'cordis'), { recursive: true })
-    mkdirSync(pnpmSlots, { recursive: true })
+    mkdirSync(pnpmPrimitives, { recursive: true })
     mkdirSync(pnpmCordis, { recursive: true })
     mkdirSync(join(repoRoot, 'packages/demo'), { recursive: true })
     writeFileSync(join(repoRoot, 'packages/demo/package.json'), '{"name":"demo"}\n')
     mkdirSync(join(repoRoot, 'node_modules'), { recursive: true })
     symlinkSync(hostDir, join(repoRoot, 'node_modules/@deepseek-ai'))
     mkdirSync(pkgScope, { recursive: true })
-    symlinkSync(pnpmSlots, join(pkgScope, 'dsh-client-ui-slots'))
+    symlinkSync(pnpmPrimitives, join(pkgScope, 'dsh-client-ui-primitives'))
     symlinkSync(pnpmCordis, join(pkgScope, 'cordis'))
 
-    assert.equal(isClientBuildOnlyPackage('dsh-client-ui-slots'), true)
+    assert.equal(isClientBuildOnlyPackage('dsh-client-ui-slots'), false)
     assert.equal(isClientBuildOnlyPackage('dsh-client-ui-primitives'), true)
     assert.equal(isClientBuildOnlyPackage('dsh-client-ui-dockkit'), true)
     assert.equal(isClientBuildOnlyPackage('dsh-client-locale'), false)
     assert.equal(isClientBuildOnlyPackage('cordis'), false)
-    const host = { dir: hostDir, packages: ['cordis', 'dsh-client-ui-slots'] }
+    const host = { dir: hostDir, packages: ['cordis', 'dsh-client-ui-primitives'] }
     const result = pinWorkspaceScopeEntries(pkgScope, host, () => {})
-    assert.deepEqual(result.foreign, ['dsh-client-ui-slots'])
+    assert.deepEqual(result.foreign, ['dsh-client-ui-primitives'])
     assert.equal(result.repointed, 1)
-    assert.equal(realpathSync(join(pkgScope, 'dsh-client-ui-slots')), realpathSync(pnpmSlots))
+    assert.equal(realpathSync(join(pkgScope, 'dsh-client-ui-primitives')), realpathSync(pnpmPrimitives))
     assert.equal(realpathSync(join(pkgScope, 'cordis')), realpathSync(join(hostDir, 'cordis')))
 
     const verdict = verifyHostSdk(host, repoRoot)
@@ -70,11 +70,11 @@ test('client-only platform UI plugins stay on pnpm copies instead of repointing 
 
     // Reverse drift check: a client-build-only package accidentally pointed at
     // host.dir must fail verification.
-    rmSync(join(pkgScope, 'dsh-client-ui-slots'), { recursive: true, force: true })
-    symlinkSync(join(hostDir, 'dsh-client-ui-slots'), join(pkgScope, 'dsh-client-ui-slots'))
+    rmSync(join(pkgScope, 'dsh-client-ui-primitives'), { recursive: true, force: true })
+    symlinkSync(join(hostDir, 'dsh-client-ui-primitives'), join(pkgScope, 'dsh-client-ui-primitives'))
     const drifted = verifyHostSdk(host, repoRoot)
     assert.equal(drifted.ok, false)
-    assert.ok(drifted.problems.some(p => p.includes('dsh-client-ui-slots') && p.includes('client-build-only')))
+    assert.ok(drifted.problems.some(p => p.includes('dsh-client-ui-primitives') && p.includes('client-build-only')))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

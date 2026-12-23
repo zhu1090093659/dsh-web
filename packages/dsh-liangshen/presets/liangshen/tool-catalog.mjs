@@ -355,107 +355,317 @@ function stateCatalogText(state) {
   return state.text
 }
 
+const TS_IDENT_START_RE = /[A-Za-z_$]/
+const TS_IDENT_PART_RE = /[A-Za-z0-9_$]/
+const TS_WS_RE = /\s/
+const TOOL_ARGS_MAP_RE = /^[ \t]*interface\s+ToolArgsMap\s*\{/m
+const TOOL_SDK_BINDING_RE = /^[ \t]*tools(?:\.[A-Za-z_$][A-Za-z0-9_$]*|\["(?:\\.|[^"\\])*"\])\s*:\s*\(args:/m
+
+function hasToolsSdkSurface(text) {
+  return text.includes('interface ToolArgsMap') || text.includes('Available `run_code` tool')
+}
+
+function skipTsSpace(cursor) {
+  const { text } = cursor
+  let { pos } = cursor
+  while (pos < text.length && TS_WS_RE.test(text[pos])) pos += 1
+  cursor.pos = pos
+}
+
+function readTsBlockComment(cursor) {
+  const end = cursor.text.indexOf('*/', cursor.pos + 2)
+  const isDoc = cursor.text.startsWith('/**', cursor.pos)
+  const inner = isDoc && end !== -1 ? cursor.text.slice(cursor.pos + 3, end).trim() : undefined
+  cursor.pos = end === -1 ? cursor.text.length : end + 2
+  return inner === undefined ? undefined : inner.replaceAll('*\\/', '*/')
+}
+
+function skipTsSpaceAndComments(cursor) {
+  for (;;) {
+    skipTsSpace(cursor)
+    if (!cursor.text.startsWith('/*', cursor.pos)) return
+    readTsBlockComment(cursor)
+  }
+}
+
+function readTsString(cursor) {
+  const quote = cursor.text[cursor.pos]
+  const start = cursor.pos
+  cursor.pos += 1
+  let fallback = ''
+  while (cursor.pos < cursor.text.length) {
+    const ch = cursor.text[cursor.pos]
+    if (ch === '\\') {
+      const next = cursor.text[cursor.pos + 1]
+      cursor.pos += 2
+      if (next === undefined) return fallback
+      if (next === 'n') fallback += '\n'
+      else if (next === 'r') fallback += '\r'
+      else if (next === 't') fallback += '\t'
+      else if (next === 'b') fallback += '\b'
+      else if (next === 'f') fallback += '\f'
+      else fallback += next
+      continue
+    }
+    cursor.pos += 1
+    if (ch === quote) {
+      if (quote === '"') {
+        try { return JSON.parse(cursor.text.slice(start, cursor.pos)) } catch { return fallback }
+      }
+      return fallback
+    }
+    fallback += ch
+  }
+  return fallback
+}
+
+function readTsIdentifier(cursor) {
+  const start = cursor.pos
+  let pos = cursor.pos + 1
+  while (pos < cursor.text.length && TS_IDENT_PART_RE.test(cursor.text[pos])) pos += 1
+  cursor.pos = pos
+  return cursor.text.slice(start, pos)
+}
+
+function skipTsGeneric(cursor) {
+  let depth = 0
+  while (cursor.pos < cursor.text.length) {
+    const ch = cursor.text[cursor.pos]
+    if (ch === '"' || ch === "'") {
+      readTsString(cursor)
+      continue
+    }
+    cursor.pos += 1
+    if (ch === '<') depth += 1
+    else if (ch === '>') {
+      depth -= 1
+      if (depth <= 0) return
+    }
+  }
+}
+
+function skipTsIndexSignature(cursor) {
+  let close = cursor.pos + 1
+  while (close < cursor.text.length && cursor.text[close] !== ']') close += 1
+  cursor.pos = close < cursor.text.length ? close + 1 : cursor.text.length
+  skipTsSpace(cursor)
+  if (cursor.text[cursor.pos] === '?') cursor.pos += 1
+  skipTsSpace(cursor)
+  if (cursor.text[cursor.pos] === ':') {
+    cursor.pos += 1
+    parseTsType(cursor)
+  }
+  skipTsSpace(cursor)
+  if (cursor.text[cursor.pos] === ';' || cursor.text[cursor.pos] === ',') cursor.pos += 1
+}
+
+function readTsMembers(cursor) {
+  const members = []
+  let pendingDoc = ''
+  while (cursor.pos < cursor.text.length) {
+    skipTsSpace(cursor)
+    if (cursor.pos >= cursor.text.length) break
+    const ch = cursor.text[cursor.pos]
+    if (ch === '}') {
+      cursor.pos += 1
+      break
+    }
+    if (ch === '/' && cursor.text[cursor.pos + 1] === '*') {
+      const doc = readTsBlockComment(cursor)
+      if (doc !== undefined) pendingDoc = doc
+      continue
+    }
+    if (ch === '[') {
+      skipTsIndexSignature(cursor)
+      pendingDoc = ''
+      continue
+    }
+    if (ch !== '"' && ch !== "'" && !TS_IDENT_START_RE.test(ch)) {
+      cursor.pos += 1
+      pendingDoc = ''
+      continue
+    }
+    const key = ch === '"' || ch === "'" ? readTsString(cursor) : readTsIdentifier(cursor)
+    skipTsSpace(cursor)
+    if (key === 'readonly' && ch !== '"' && ch !== "'" && cursor.text[cursor.pos] !== ':' && cursor.text[cursor.pos] !== '?') {
+      pendingDoc = ''
+      continue
+    }
+    let optional = false
+    if (cursor.text[cursor.pos] === '?') {
+      optional = true
+      cursor.pos += 1
+    }
+    skipTsSpace(cursor)
+    if (cursor.text[cursor.pos] !== ':') {
+      pendingDoc = ''
+      continue
+    }
+    cursor.pos += 1
+    skipTsSpace(cursor)
+    const typeStart = cursor.pos
+    const schema = parseTsType(cursor)
+    const typeText = cursor.text.slice(typeStart, cursor.pos).trim()
+    skipTsSpace(cursor)
+    if (cursor.text[cursor.pos] === ';' || cursor.text[cursor.pos] === ',') cursor.pos += 1
+    if (key !== '') members.push({ key, optional, schema, description: pendingDoc, typeText })
+    pendingDoc = ''
+  }
+  return members
+}
+
+function parseTsObjectType(cursor) {
+  cursor.pos += 1
+  const members = readTsMembers(cursor)
+  const properties = {}
+  const required = []
+  for (const member of members) {
+    properties[member.key] = member.schema
+    if (!member.optional && !required.includes(member.key)) required.push(member.key)
+  }
+  return { type: 'object', properties, required }
+}
+
+function parseTsType(cursor) {
+  const parts = []
+  const partTexts = []
+  for (;;) {
+    skipTsSpaceAndComments(cursor)
+    const start = cursor.pos
+    const node = parsePrimaryTsType(cursor)
+    if (cursor.pos === start) break
+    parts.push(node)
+    partTexts.push(cursor.text.slice(start, cursor.pos).trim())
+    skipTsSpaceAndComments(cursor)
+    if (cursor.text[cursor.pos] === '|' && cursor.text[cursor.pos + 1] !== '|') {
+      cursor.pos += 1
+      continue
+    }
+    break
+  }
+  if (parts.length === 0) return {}
+  if (parts.length === 1) return parts[0]
+  try {
+    return { enum: partTexts.map(part => JSON.parse(part)) }
+  } catch {
+    return { oneOf: parts }
+  }
+}
+
+function parsePrimaryTsType(cursor) {
+  skipTsSpaceAndComments(cursor)
+  const ch = cursor.text[cursor.pos]
+  let node = {}
+  if (ch === undefined || ch === ';' || ch === ',' || ch === '}' || ch === ')' || ch === ']') return node
+  if (ch === '(') {
+    cursor.pos += 1
+    node = parseTsType(cursor)
+    skipTsSpaceAndComments(cursor)
+    if (cursor.text[cursor.pos] === ')') cursor.pos += 1
+  } else if (ch === '{') {
+    node = parseTsObjectType(cursor)
+  } else if (ch === '"' || ch === "'") {
+    node = { const: readTsString(cursor) }
+  } else if (TS_IDENT_START_RE.test(ch)) {
+    const word = readTsIdentifier(cursor)
+    skipTsSpace(cursor)
+    if (cursor.text[cursor.pos] === '<') {
+      skipTsGeneric(cursor)
+      node = word === 'Record' ? { type: 'object' } : {}
+    } else if (word === 'string' || word === 'number' || word === 'boolean' || word === 'null') {
+      node = { type: word }
+    } else if (word === 'integer') {
+      node = { type: 'number' }
+    } else if (word === 'true' || word === 'false') {
+      node = { const: word === 'true' }
+    }
+  } else if (ch === '-' || (ch >= '0' && ch <= '9')) {
+    const start = cursor.pos
+    cursor.pos += 1
+    while (cursor.pos < cursor.text.length && /[0-9.eE+-]/.test(cursor.text[cursor.pos])) cursor.pos += 1
+    const value = Number(cursor.text.slice(start, cursor.pos))
+    node = Number.isFinite(value) ? { const: value } : {}
+  } else {
+    cursor.pos += 1
+  }
+  for (;;) {
+    skipTsSpace(cursor)
+    if (cursor.text[cursor.pos] !== '[') break
+    let close = cursor.pos + 1
+    while (close < cursor.text.length && TS_WS_RE.test(cursor.text[close])) close += 1
+    if (cursor.text[close] !== ']') break
+    cursor.pos = close + 1
+    node = { type: 'array', items: node }
+  }
+  return node
+}
+
+function parseToolArgsMap(text) {
+  const match = TOOL_ARGS_MAP_RE.exec(text)
+  if (match === null) return undefined
+  const openBrace = match.index + match[0].lastIndexOf('{')
+  const members = readTsMembers({ text, pos: openBrace + 1 })
+  const entries = []
+  const seen = new Set()
+  for (const member of members) {
+    if (member.key === '' || member.key === 'run_code' || seen.has(member.key)) continue
+    seen.add(member.key)
+    const parameters = member.typeText.startsWith('{')
+      ? member.schema
+      : { type: 'object', properties: {}, required: [] }
+    entries.push({ name: member.key, description: member.description, parameters })
+  }
+  return entries
+}
+
+function parseToolSdkSections(text) {
+  const headings = [...text.matchAll(/^Available `run_code` tool `((?:\\.|[^`\\])*)`:[ \t]*$/gm)]
+  if (headings.length === 0) {
+    const hasPreambleFence = /^```ts[ \t]*\r?\n(?:type JsonValue|declare class Image|declare function inspect|declare class ToolCallError)[\s\S]*?^```/m.test(text)
+    return hasPreambleFence ? [] : undefined
+  }
+  const entries = []
+  const seen = new Set()
+  for (let index = 0; index < headings.length; index += 1) {
+    const match = headings[index]
+    const toolName = match[1].replaceAll('\\`', '`')
+    if (toolName === '' || toolName === 'run_code' || seen.has(toolName)) continue
+    const headingEnd = match.index + match[0].length
+    const nextHeading = headings[index + 1]
+    const section = text.slice(headingEnd, nextHeading === undefined ? text.length : nextHeading.index)
+    const fenceOpen = /^```ts[ \t]*(?:\r?\n|$)/m.exec(section)
+    if (fenceOpen === null) continue
+    const contentStart = fenceOpen.index + fenceOpen[0].length
+    const afterOpen = section.slice(contentStart)
+    const fenceClose = /^```[ \t]*(?:\r?\n|$)/m.exec(afterOpen)
+    const fenceBody = fenceClose === null ? afterOpen : afterOpen.slice(0, fenceClose.index)
+    const binding = TOOL_SDK_BINDING_RE.exec(fenceBody)
+    if (binding === null) continue
+    const argsSchema = parseTsType({ text: fenceBody, pos: binding.index + binding[0].length })
+    const parameters = argsSchema.type === 'object'
+      ? { type: 'object', properties: {}, required: [], ...argsSchema }
+      : { type: 'object', properties: {}, required: [] }
+    const description = section
+      .slice(0, fenceOpen.index)
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .join(' ')
+    seen.add(toolName)
+    entries.push({ name: toolName, description, parameters })
+  }
+  return entries
+}
+
 /**
  * Under a PTC root, scoped reads expose only `run_code`; reconstruct bound
  * tools from the rendered `tools:sdk` section without private registry access.
+ * Supports both legacy `interface ToolArgsMap` blocks and per-tool
+ * `Available \`run_code\` tool \`...\`:` headings with `tools.<name>` fences.
  */
 export function parseToolsSdkSurface(sdkText) {
   if (typeof sdkText !== 'string') return undefined
-  const startMatch = /^interface ToolArgsMap \{/m.exec(sdkText)
-  if (startMatch === null) return undefined
-  const bodyStart = startMatch.index + startMatch[0].length
-  const rest = sdkText.slice(bodyStart)
-  const lines = rest.split(/\r?\n/)
-  const entries = []
-  let pendingDoc = ''
-  let current = undefined
-
-  const unquoteKey = (bare, quoted) => {
-    if (bare !== undefined) return bare
-    try {
-      return JSON.parse(`"${quoted}"`)
-    } catch {
-      return quoted
-    }
-  }
-
-  const parseTsType = (raw) => {
-    const trimmed = raw.replace(/;\s*$/, '').trim()
-    if (trimmed === 'string' || trimmed === 'number' || trimmed === 'boolean' || trimmed === 'null') {
-      return { type: trimmed }
-    }
-    if (trimmed === '{' || trimmed.startsWith('Record<')) {
-      return { type: 'object' }
-    }
-    if (trimmed.endsWith('[]')) {
-      const inner = trimmed.slice(0, -2).trim()
-      const unwrapped = inner.startsWith('(') && inner.endsWith(')') ? inner.slice(1, -1) : inner
-      return { type: 'array', items: parseTsType(unwrapped) }
-    }
-    if (trimmed.includes(' | ')) {
-      const parts = trimmed.split(' | ').map(part => part.trim())
-      const literals = []
-      let allLiterals = true
-      for (const part of parts) {
-        try {
-          literals.push(JSON.parse(part))
-        } catch {
-          allLiterals = false
-          break
-        }
-      }
-      if (allLiterals && literals.length > 0) return { enum: literals }
-      return { oneOf: parts.map(parseTsType) }
-    }
-    try {
-      return { const: JSON.parse(trimmed) }
-    } catch {
-      return {}
-    }
-  }
-
-  for (const line of lines) {
-    if (line === '}') break
-    if (current === undefined) {
-      const doc = /^ {2}\/\*\* (.*) \*\/$/.exec(line)
-      if (doc !== null) {
-        pendingDoc = doc[1].replaceAll('*\\/', '*/')
-        continue
-      }
-      const member = /^ {2}(?:([A-Za-z_$][A-Za-z0-9_$]*)|"((?:\\.|[^"\\])*)"):\s*(.*)$/.exec(line)
-      if (member === null) continue
-      const toolName = unquoteKey(member[1], member[2])
-      const rhs = member[3].trim()
-      const entry = {
-        name: toolName,
-        description: pendingDoc,
-        parameters: { type: 'object', properties: {}, required: [] },
-      }
-      pendingDoc = ''
-      if (rhs === '{') {
-        current = entry
-      } else if (toolName !== '' && toolName !== 'run_code') {
-        entries.push(entry)
-      }
-      continue
-    }
-    if (/^ {2}\}(?:\s*&.*)?;?$/.test(line)) {
-      if (current.name !== '' && current.name !== 'run_code') {
-        entries.push(current)
-      }
-      current = undefined
-      continue
-    }
-    const prop = /^ {4}(?:([A-Za-z_$][A-Za-z0-9_$]*)|"((?:\\.|[^"\\])*)")(\?)?:\s*(.*)$/.exec(line)
-    if (prop !== null) {
-      const propName = unquoteKey(prop[1], prop[2])
-      if (propName !== '') {
-        current.parameters.properties[propName] = parseTsType(prop[4] ?? '')
-        if (prop[3] !== '?') current.parameters.required.push(propName)
-      }
-    }
-  }
-  return entries
+  return parseToolArgsMap(sdkText) ?? parseToolSdkSections(sdkText)
 }
 
 export function apply(ctx, config) {
@@ -761,7 +971,7 @@ export function apply(ctx, config) {
         : undefined
       const sdkText = typeof sdkSection?.text === 'string'
         ? sdkSection.text
-        : (typeof assembled?.prompt === 'string' && assembled.prompt.includes('interface ToolArgsMap') ? assembled.prompt : undefined)
+        : (typeof assembled?.prompt === 'string' && hasToolsSdkSurface(assembled.prompt) ? assembled.prompt : undefined)
       const parsed = sdkText === undefined ? undefined : parseToolsSdkSurface(sdkText)
       if (parsed !== undefined) {
         agentSdkSurface.set(agent, parsed)

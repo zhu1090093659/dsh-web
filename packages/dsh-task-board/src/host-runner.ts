@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { InvokeRemoteRequest, TypertGateway } from '@deepseek-ai/dsh-api-gateway'
-import type { SessionAddress, SessionHistoryRecord, SessionListValue, SessionPage, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionAddress, SessionEventsPage, SessionHistoryRecord, SessionListValue, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { CommandResult } from '@deepseek-ai/dsh-commands/types'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import { LEGACY_AGENT_TEAMS_REASON, LIANGSHEN_PRESET_ID } from './core/subtask.ts'
@@ -97,7 +97,7 @@ function recordEvent(record: SessionHistoryRecord): { type: string; seq: number;
   return record.event
 }
 
-function pageEvents(page: SessionPage): Array<{ event: { type: string; seq: number; time: number; data: unknown } }> {
+function pageEvents(page: SessionEventsPage): Array<{ event: { type: string; seq: number; time: number; data: unknown } }> {
   return page.records.map(record => ({ event: recordEvent(record) }))
 }
 
@@ -586,17 +586,17 @@ export class HostExecutionRunner {
     let beforeSeq: number | undefined
     let reachedExecutionBoundary = !opening.hasMore || coveredThrough
     for (let page = 0; page < HISTORY_PAGE_LIMIT && !reachedExecutionBoundary; page += 1) {
-      let history: SessionPage
+      let history: SessionEventsPage
       try {
-        history = await this.invoke('session', 'page', {
+        history = await this.invoke('session', 'events', {
           address: sessionAddress(sessionId),
           throughSeq: opening.cursor,
           maxMessages: 100,
           ...(beforeSeq === undefined ? {} : { beforeSeq }),
-        }) as SessionPage
+        }) as SessionEventsPage
       } catch (error) {
-        console.warn('[dsh-task-board] session/page failed during execution inspection; keeping the outcome pending', error)
-        return { outcome: 'pending', unreadable: true, reason: 'session/page failed: ' + failureText(error) }
+        console.warn('[dsh-task-board] session/events failed during execution inspection; keeping the outcome pending', error)
+        return { outcome: 'pending', unreadable: true, reason: 'session/events failed: ' + failureText(error) }
       }
       const pageEntries = pageEvents(history)
       events.push(...pageEntries)

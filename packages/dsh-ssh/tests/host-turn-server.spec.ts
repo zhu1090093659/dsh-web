@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
-import { createConnection } from 'node:net'
+import { createConnection, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { startHostTurnServer } from '../src/remote-projects/host-turn-server.ts'
+import { handleForkSide, startHostTurnServer } from '../src/remote-projects/host-turn-server.ts'
 import type { HostTurnResponse } from '../src/remote-projects/host-turn-protocol.ts'
 
 const tempDirs: string[] = []
@@ -400,5 +400,236 @@ describe('host turn socket server platform support', () => {
 
     // Then the bridge declines to start because Windows does not support the Unix socket transport
     expect(server).toBeUndefined()
+  })
+})
+
+interface TestForkPlan {
+  cut: { kind: string }
+  meta: { origin: string; parentSession: string }
+  beforePresetMount: (agentCtx: unknown, agent: unknown) => void
+  afterPresetMount: (agentCtx: unknown, agent: unknown) => Promise<void>
+}
+
+function recordingSocket() {
+  const lines: Array<Record<string, unknown>> = []
+  let ended = false
+  const socket = {
+    destroyed: false,
+    writable: true,
+    write(chunk: string) {
+      lines.push(JSON.parse(chunk.trim()) as Record<string, unknown>)
+      return true
+    },
+    end() {
+      ended = true
+    },
+  } as unknown as Socket
+  return { socket, lines, isEnded: () => ended }
+}
+
+function sideBridgeScenario(options: {
+  sourceOrigin?: string
+  projectionValues?: Record<string, unknown>
+  inherited?: Array<{ type: string; data?: unknown }>
+  inheritedEventCount?: number
+  childSessionId?: string
+} = {}) {
+  const inboxItems = ['inherited queued prompt']
+  const appended: Array<{ type: string; data: unknown }> = []
+  const readRanges: Array<[number | undefined, number | undefined]> = []
+  const projectionKeys: Array<readonly string[]> = []
+  const planShapes: Array<{ cut: { kind: string }; meta: { origin: string; parentSession: string } }> = []
+  const forkSessionIds: string[] = []
+  const legacyForkCalls: Array<Record<string, unknown>> = []
+  const hookOrder: string[] = []
+  const inherited = options.inherited ?? []
+  const inheritedEventCount = options.inheritedEventCount ?? inherited.length
+  const childAgent = {
+    inbox: { items: inboxItems, clear() { inboxItems.length = 0 } },
+    session: {
+      inheritedEventCount,
+      async readEvents(from = 0, to = inherited.length) {
+        readRanges.push([from, to])
+        return inherited.slice(from, to)
+      },
+      append(type: string, data: unknown) { appended.push({ type, data }) },
+    },
+  }
+  const projections = {
+    getProjections(_session: unknown, keys: readonly string[]) {
+      projectionKeys.push(keys)
+      return { values: options.projectionValues ?? {} }
+    },
+  }
+  const agentCtx = { get: (name: string) => (name === 'sessionProjections' ? projections : undefined) }
+  const controller = {
+    async fork(request: Record<string, unknown>) {
+      legacyForkCalls.push(request)
+      return { sessionId: 'legacy-side' }
+    },
+    async forkSession(sessionId: string, plan: (source: unknown) => TestForkPlan | Promise<TestForkPlan>) {
+      forkSessionIds.push(sessionId)
+      const chosen = await plan({ header: { origin: options.sourceOrigin ?? 'user', id: sessionId } })
+      planShapes.push({ cut: chosen.cut, meta: chosen.meta })
+      hookOrder.push('before')
+      chosen.beforePresetMount(agentCtx, childAgent)
+      hookOrder.push('after')
+      await chosen.afterPresetMount(agentCtx, childAgent)
+      return { sessionId: options.childSessionId ?? 'session-side-new' }
+    },
+  }
+  const ctx = { get: (name: string) => (name === 'sessionController' ? controller : undefined) }
+  return { ctx, inboxItems, appended, readRanges, projectionKeys, planShapes, forkSessionIds, legacyForkCalls, hookOrder }
+}
+
+describe('host turn side fork bridge', () => {
+  it('operator forking a side conversation on a legacy host falls back to controller fork with side origin', async () => {
+    // Given a controller that exposes only fork and no forkSession
+    const forkCalls: Array<Record<string, unknown>> = []
+    const ctx = {
+      get(name: string) {
+        if (name !== 'sessionController') return undefined
+        return {
+          async fork(request: Record<string, unknown>) {
+            forkCalls.push(request)
+            return { sessionId: 'session-side-legacy' }
+          },
+        }
+      },
+    }
+    const out = recordingSocket()
+
+    // When fork-side is handled on that controller
+    await handleForkSide(ctx, out.socket, 'session-host-1')
+
+    // Then the legacy side fork runs and the bridge answers with its child id and closes the socket
+    expect(forkCalls).toEqual([{ sessionId: 'session-host-1', origin: 'side' }])
+    expect(out.lines).toEqual([{ type: 'forked', sessionId: 'session-side-legacy' }])
+    expect(out.isEnded()).toBe(true)
+  })
+
+  it('operator forking a side conversation on forkSession host cuts at latest-started and clears inherited inbox, todo, plan and goal', async () => {
+    // Given a forkSession controller whose source has an unfinished inherited todo, active plan and live goal
+    const scenario = sideBridgeScenario({
+      inheritedEventCount: 4,
+      inherited: [
+        { type: 'todo/write', data: { todos: [{ id: 't1', status: 'completed' }] } },
+        { type: 'todo/write', data: { todos: [{ id: 't1', status: 'pending' }] } },
+        { type: 'user/message', data: { text: 'work' } },
+        { type: 'turn/start', data: {} },
+        { type: 'todo/write', data: { todos: [] } },
+      ],
+      projectionValues: {
+        todos: [],
+        plan: { active: true, pending: false },
+        goal: { goal: { id: 'goal-1', revision: 3 }, updatedAt: 9_999_999_999_000 },
+      },
+    })
+    const out = recordingSocket()
+
+    // When fork-side runs and the host invokes both preset mount hooks
+    await handleForkSide(scenario.ctx, out.socket, 'session-host-1')
+
+    // Then forkSession is used with the latest-started cut and side meta, beforePresetMount clears inbox first, and afterPresetMount resets todo, plan and goal
+    expect(scenario.forkSessionIds).toEqual(['session-host-1'])
+    expect(scenario.legacyForkCalls).toEqual([])
+    expect(scenario.planShapes).toEqual([{ cut: { kind: 'latest-started' }, meta: { origin: 'side', parentSession: 'session-host-1' } }])
+    expect(scenario.hookOrder).toEqual(['before', 'after'])
+    expect(scenario.inboxItems).toEqual([])
+    expect(scenario.readRanges).toEqual([[0, 4]])
+    expect(scenario.projectionKeys).toEqual([['todos', 'plan', 'goal']])
+    expect(scenario.appended).toEqual([
+      { type: 'todo/write', data: { todos: [] } },
+      { type: 'plan/mode', data: { active: false } },
+      {
+        type: 'goal/change',
+        data: {
+          kind: 'goal/change',
+          version: 1,
+          operation: 'clear',
+          cleared: { id: 'goal-1', revision: 4 },
+          clearedAt: 9_999_999_999_000,
+        },
+      },
+    ])
+    expect(out.lines).toEqual([{ type: 'forked', sessionId: 'session-side-new' }])
+    expect(out.isEnded()).toBe(true)
+  })
+
+  it('operator forking a side conversation clears projected todos and pending plan without emitting goal clear when no goal is active', async () => {
+    // Given a source whose todos projection still lists an item and whose plan is pending after the turn, with no goal
+    const scenario = sideBridgeScenario({
+      inherited: [{ type: 'todo/write', data: { todos: [{ id: 't1', status: 'completed' }] } }],
+      projectionValues: {
+        todos: [{ id: 't2', status: 'in_progress' }],
+        plan: { active: false, pending: true },
+        goal: null,
+      },
+    })
+    const out = recordingSocket()
+
+    // When fork-side runs its preset hooks
+    await handleForkSide(scenario.ctx, out.socket, 'session-host-2')
+
+    // Then only todo/write and plan/mode resets are appended and the forked session id returns
+    expect(scenario.appended).toEqual([
+      { type: 'todo/write', data: { todos: [] } },
+      { type: 'plan/mode', data: { active: false } },
+    ])
+    expect(out.lines).toEqual([{ type: 'forked', sessionId: 'session-side-new' }])
+  })
+
+  it('operator forking a side conversation from an already clean source leaves todo, plan and goal records untouched', async () => {
+    // Given a source whose todos are completed and whose plan and goal projections are inactive or null
+    const scenario = sideBridgeScenario({
+      inherited: [{ type: 'todo/write', data: { todos: [{ id: 't1', status: 'completed' }] } }],
+      projectionValues: {
+        todos: [],
+        plan: { active: false, pending: false },
+        goal: null,
+      },
+    })
+    const out = recordingSocket()
+
+    // When fork-side runs its preset hooks
+    await handleForkSide(scenario.ctx, out.socket, 'session-host-3')
+
+    // Then no state reset records are appended while the inherited inbox is still cancelled
+    expect(scenario.appended).toEqual([])
+    expect(scenario.inboxItems).toEqual([])
+    expect(out.lines).toEqual([{ type: 'forked', sessionId: 'session-side-new' }])
+  })
+
+  it('operator forking a side conversation from a subagent or another side conversation gets a bad-request refusal', async () => {
+    // Given forkSession sources whose header origin is subagent or side
+    const origins = [
+      { origin: 'subagent', error: 'a subagent Session cannot be the source of a side conversation' },
+      { origin: 'side', error: 'a side conversation cannot be the source of another side conversation' },
+    ]
+    const linesByOrigin: Array<Array<Record<string, unknown>>> = []
+
+    // When fork-side evaluates its plan against each refused source origin
+    for (const entry of origins) {
+      const scenario = sideBridgeScenario({ sourceOrigin: entry.origin })
+      const out = recordingSocket()
+      await handleForkSide(scenario.ctx, out.socket, 'session-host-4')
+      linesByOrigin.push(out.lines)
+    }
+
+    // Then each is answered with gateway/bad-request instead of publishing a side child
+    expect(linesByOrigin).toEqual(origins.map(entry => [{ type: 'error', error: entry.error, code: 'gateway/bad-request' }]))
+  })
+
+  it('operator forking a side conversation when the host controller has neither fork method gets an unavailable error', async () => {
+    // Given a sessionController service exposing neither forkSession nor fork
+    const ctx = { get: (name: string) => (name === 'sessionController' ? {} : undefined) }
+    const out = recordingSocket()
+
+    // When fork-side is requested
+    await handleForkSide(ctx, out.socket, 'session-host-5')
+
+    // Then the bridge reports the unavailable controller and closes the socket
+    expect(out.lines).toEqual([{ type: 'error', error: 'remote host session controller unavailable' }])
+    expect(out.isEnded()).toBe(true)
   })
 })

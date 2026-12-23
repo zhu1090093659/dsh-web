@@ -915,7 +915,7 @@ describe('TaskBoardHostService scheduling without a browser', () => {
     ledger.applyRequest('import', { kind: 'import', sourceId: 'browser', tasks: [imported] })
     const { gateway, stream } = makeGateway(request => {
       if (request.method === 'list') return { items: [{ sessionId: 'session-a', running: false }] }
-      if (request.method === 'page') return {
+      if (request.method === 'events') return {
         records: [sessionEvent('turn/end', 10, 1_200, { reason: { kind: 'completed' } })],
         hasMore: false,
       }
@@ -1280,7 +1280,7 @@ describe('TaskBoardHostService poll heartbeat', () => {
     }))
     const { gateway, stream } = makeGateway(request => {
       if (request.method === 'list') return list()
-      if (request.method === 'page') return page()
+      if (request.method === 'events') return page()
       throw new Error('unexpected gateway call')
     }, () => ({
       async *[Symbol.asyncIterator]() {

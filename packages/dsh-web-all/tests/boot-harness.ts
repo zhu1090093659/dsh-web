@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { it } from 'vitest'
 
 export const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -40,6 +40,8 @@ function loadsOwnHostFaces(candidate: string): boolean {
 }
 
 export const HOST_BOOT = resolveHostBoot()
+export const HOST_BOOT_URL = HOST_BOOT === null ? null : pathToFileURL(HOST_BOOT).href
+export const HOST_SCHEMATERY_URL = HOST_BOOT === null ? null : pathToFileURL(require.resolve('@deepseek-ai/schemastery', { paths: [dirname(HOST_BOOT)] })).href
 
 export const HOST_DIR = HOST_BOOT === null ? null : dirname(dirname(dirname(HOST_BOOT)))
 
@@ -63,9 +65,9 @@ export function runBootScript(script: string, fixtures: Record<string, string> =
   if (HOST_BOOT === null || HOST_DIR === null) throw new Error('no usable dsh-app-boot was resolved: run dshIt-gated scenarios only')
   const dir = mkdtempSync(join(tmpdir(), 'dsh-shell-it-'))
   const withPaths = (source: string): string => source
-    .replaceAll('__DIR__', dir)
-    .replaceAll('__PKG__', join(PACKAGE_DIR, 'lib'))
-    .replaceAll('__HOST__', HOST_DIR)
+    .replaceAll('__DIR__', dir.replaceAll('\\', '/'))
+    .replaceAll('__PKG__', join(PACKAGE_DIR, 'lib').replaceAll('\\', '/'))
+    .replaceAll('__SCHEMATERY__', HOST_SCHEMATERY_URL!)
   for (const [name, content] of Object.entries({ ...standardFixtures(), ...fixtures })) {
     writeFileSync(join(dir, name), withPaths(content))
   }

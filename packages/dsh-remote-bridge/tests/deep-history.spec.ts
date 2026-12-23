@@ -100,7 +100,7 @@ function deepHarness(store: ReturnType<typeof storeOf>): ConnectionHarness {
   harness.gateway.handler = async call => {
     if (call.method === 'list') return { items: [] }
     if (call.method === 'projections') return { kind: 'sequenced', asOfSeq: store.cursor, values: {} }
-    if (call.method === 'page') return store.page(call.args.request as Readonly<Record<string, unknown>>)
+    if (call.method === 'events') return store.page(call.args.request as Readonly<Record<string, unknown>>)
     return { accepted: true }
   }
   return harness
@@ -126,8 +126,8 @@ describe('deep history over protocol v1', () => {
     expect(seqs.length).toBeGreaterThan(1)
     expect(seqs.length).toBeLessThan(32)
     expect(page.nextBefore).toBe(Math.min(...seqs))
-    expect(harness.gateway.countOf('session', 'page')).toBe(1)
-    expect(harness.gateway.lastArgs('session', 'page')).toEqual({
+    expect(harness.gateway.countOf('session', 'events')).toBe(1)
+    expect(harness.gateway.lastArgs('session', 'events')).toEqual({
       request: {
         address: { kind: 'session', sessionId: 's-1' },
         throughSeq: 32,
@@ -221,7 +221,7 @@ describe('deep history over protocol v1', () => {
     }
     // Then every one of them is refused for its arguments, before any read happens
     expect(codes).toEqual(['invalid-args', 'invalid-args', 'invalid-args', 'invalid-args', 'invalid-args', 'invalid-args'])
-    expect(harness.gateway.countOf('session', 'page')).toBe(0)
+    expect(harness.gateway.countOf('session', 'events')).toBe(0)
   })
 
   it('user reading below the opening window is served from the store, not from the follow baseline', async () => {
@@ -253,7 +253,7 @@ describe('deep history over protocol v1', () => {
     const first = harness.transport.responseTo(1)?.r
     const second = harness.transport.responseTo(2)?.r
     expect(second).toEqual(first)
-    expect(harness.gateway.countOf('session', 'page')).toBe(2)
+    expect(harness.gateway.countOf('session', 'events')).toBe(2)
     expect(harness.gateway.streamRequests).toHaveLength(0)
   })
 
@@ -266,7 +266,7 @@ describe('deep history over protocol v1', () => {
         return { items: [parentRow('session-parent'), childRow('child-1', 'session-parent')] }
       }
       if (call.method === 'projections') return { kind: 'sequenced', asOfSeq: store.cursor, values: {} }
-      if (call.method === 'page') {
+      if (call.method === 'events') {
         const request = call.args.request as { address?: { kind?: string } }
         if (request.address?.kind !== 'subagent') throw agentBusy()
         return store.page(request)
@@ -278,7 +278,7 @@ describe('deep history over protocol v1', () => {
     // Then its real entries cross, through the address that names its parent
     const page = deepPageOf(harness, 1)
     expect(seqsOf(page.turns)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    expect(harness.gateway.lastArgs('session', 'page')).toMatchObject({
+    expect(harness.gateway.lastArgs('session', 'events')).toMatchObject({
       request: {
         address: { kind: 'subagent', parentSessionId: 'session-parent', childSessionId: 'child-1', mode: 'unknown' },
         throughSeq: 8,
@@ -299,7 +299,7 @@ describe('deep history over protocol v1', () => {
         return { items: [parentRow('session-parent'), childRow('child-1', 'session-parent')] }
       }
       if (call.method === 'projections') return { kind: 'sequenced', asOfSeq: store.cursor, values: {} }
-      if (call.method === 'page') {
+      if (call.method === 'events') {
         const request = call.args.request as { address?: { kind?: string } }
         if (request.address?.kind !== 'subagent') throw agentBusy()
         return store.page(request)
@@ -310,8 +310,8 @@ describe('deep history over protocol v1', () => {
     await harness.connection.handleText(requestFrame(1, 'session.history.deep', { sessionId: 'child-1' }))
     const page = deepPageOf(harness, 1)
     expect(seqsOf(page.turns)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
-    expect(harness.gateway.countOf('session', 'page')).toBe(2)
-    expect(harness.gateway.lastArgs('session', 'page')).toMatchObject({
+    expect(harness.gateway.countOf('session', 'events')).toBe(2)
+    expect(harness.gateway.lastArgs('session', 'events')).toMatchObject({
       request: { address: { kind: 'subagent', childSessionId: 'child-1' } },
     })
   })
@@ -336,7 +336,7 @@ describe('deep history over protocol v1', () => {
       before = page.nextBefore
     }
     // Then the store's own `hasMore` was folded in: the walk continues past every short read
-    expect(harness.gateway.countOf('session', 'page')).toBeGreaterThan(1)
+    expect(harness.gateway.countOf('session', 'events')).toBeGreaterThan(1)
     expect(seen.length).toBe(new Set(seen).size)
     expect([...seen].sort((left, right) => left - right)).toEqual(Array.from({ length: 24 }, (_, index) => index + 1))
   })
@@ -353,7 +353,7 @@ describe('deep history over protocol v1', () => {
     await harness.connection.handleText(requestFrame(1, 'session.history.deep', { sessionId: 's-missing' }))
     // Then the answer names the missing read rather than paging from an invented cut
     expect(answerOf(harness, 1).e?.code).toBe('snapshot-unavailable')
-    expect(harness.gateway.countOf('session', 'page')).toBe(0)
+    expect(harness.gateway.countOf('session', 'events')).toBe(0)
   })
 
   it('user learning the method from hello is told the capability, and served without declaring it', async () => {

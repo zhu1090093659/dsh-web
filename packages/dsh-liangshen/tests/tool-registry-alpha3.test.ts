@@ -180,6 +180,136 @@ describe('parseToolsSdkSurface against real renderToolsSdk output (DSH 0.2.3-alp
       description: 'Fetch one item from demo MCP server',
     })
   })
+
+  it('user recovers legacy ToolArgsMap tools without leaking run_code, output maps or preamble declarations', () => {
+    // Given a legacy tools:sdk block with JSDoc, nested objects, optional fields, arrays, enums and sibling type maps
+    const legacySdk = [
+      '```ts',
+      'type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }',
+      '',
+      'declare class Image { private constructor(); readonly attachmentId: string; readonly path: string; readonly width: number; readonly height: number; }',
+      '',
+      'declare function inspect(...values: unknown[]): void;',
+      '',
+      'interface ToolArgsMap {',
+      '  /** Read a file with *\\/ literal */',
+      '  read: {',
+      '    file_path: string;',
+      '    offset?: number;',
+      '    tags?: string[];',
+      '    mode?: "fast" | "safe";',
+      '    range: {',
+      '      start: number;',
+      '      end?: number;',
+      '    };',
+      '  };',
+      '  list_agents: Record<string, never>;',
+      '  "mcp__demo__get-item": {',
+      '    "item-id": string;',
+      '    verbose?: boolean;',
+      '  };',
+      '  run_code: {',
+      '    code: string;',
+      '  };',
+      '}',
+      '',
+      'interface ToolOutputMap {',
+      '  phantom_output: string;',
+      '}',
+      '',
+      'type ToolName = keyof ToolOutputMap',
+      '',
+      'declare class ToolCallError extends Error {',
+      '  readonly name: "ToolCallError";',
+      '  readonly toolName: ToolName;',
+      '}',
+      '',
+      'declare const tools: {',
+      '  [K in ToolName]: (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;',
+      '}',
+      '```',
+    ].join('\n')
+
+    // When the legacy interface text is parsed and rendered into catalog entries
+    const parsed = parseToolsSdkSurface(legacySdk)
+    const entries = catalogEntries(parsed, 200, { patterns: ['mcp__*'] })
+    const byName = new Map(entries.map((entry: any) => [entry.name, entry]))
+
+    // Then only real non-transport tools return, with their descriptions and typed signatures intact
+    expect(parsed.map((entry: any) => entry.name)).toEqual(['read', 'list_agents', 'mcp__demo__get-item'])
+    expect(parsed[0].description).toBe('Read a file with */ literal')
+    expect(byName.get('read')?.signature).toBe('({ file_path: string, offset?: number, tags?: string[], mode?: "fast" | "safe", range: { start: number, end?: number } })')
+    expect(parsed[1].description).toBe('')
+    expect(byName.get('list_agents')?.signature).toBe('(Record<string, JsonValue>)')
+    expect(byName.get('mcp__demo__get-item')).toMatchObject({
+      namespace: 'demo',
+      signature: '({ item-id: string, verbose?: boolean })',
+    })
+  })
+
+  it('user recovers complex new-format bindings with nested objects, union arrays, image outputs and exotic names once each', () => {
+    // Given real Alpha renderToolsSdk output mixing nested multi-line objects, union arrays, consts, open records and exotic names
+    const sdkTool = (
+      name: string,
+      description: string,
+      parameters: ToolDefinition['parameters'],
+      output: ToolDefinition['parameters'] = { type: 'string' },
+    ) => ({ name, description, parameters, output })
+    const sdk = renderToolsSdk([
+      sdkTool('nested_tool', 'Nested arguments', {
+        type: 'object',
+        properties: {
+          options: { type: 'object', properties: { host: { type: 'string' }, ports: { type: 'array', items: { type: 'integer' } } }, required: ['host'], additionalProperties: false },
+          unionList: { type: 'array', items: { oneOf: [{ type: 'string' }, { type: 'number' }] } },
+          fixed: { type: 'string', const: 'abc' },
+          openMap: { type: 'object', properties: {}, additionalProperties: true },
+        },
+        required: ['options', 'fixed'],
+        additionalProperties: false,
+      }),
+      sdkTool('cua', '', { type: 'object', properties: {}, additionalProperties: true }),
+      sdkTool('read_image', 'Read image', { type: 'object', properties: { file_path: { type: 'string' } }, required: ['file_path'] }, { type: 'object' }),
+      sdkTool('weird`tick"name', 'Escaped name', { type: 'object', properties: { 'with"quote': { type: 'boolean' } }, required: ['with"quote'] }),
+    ], 'function-body')
+
+    // When the new per-tool sections are parsed and their signatures projected
+    const parsed = parseToolsSdkSurface(sdk)
+    const names = parsed.map((entry: any) => entry.name)
+    const entries = catalogEntries(parsed, 200)
+    const byName = new Map(entries.map((entry: any) => [entry.name, entry]))
+
+    // Then each binding appears exactly once with its schema restored and no preamble or return type mixed in
+    expect(names).toEqual(['cua', 'nested_tool', 'read_image', 'weird`tick"name'])
+    expect(new Set(names).size).toBe(names.length)
+    expect(byName.get('nested_tool')?.signature).toBe('({ options: { host: string, ports?: number[] }, unionList?: (string | number)[], fixed: "abc", openMap?: Record<string, JsonValue> })')
+    expect(byName.get('cua')).toMatchObject({ signature: '(Record<string, JsonValue>)', description: '' })
+    expect(byName.get('read_image')?.signature).toBe('({ file_path: string })')
+    expect(parsed[3]).toMatchObject({
+      name: 'weird`tick"name',
+      parameters: { required: ['with"quote'], properties: { 'with"quote': { type: 'boolean' } } },
+    })
+  })
+
+  it('user handles empty new-format rosters, CRLF line endings and non-SDK text without fabricating tools', () => {
+    // Given an empty renderToolsSdk surface (preamble only), a CRLF-formatted two-tool SDK and plain prose
+    const emptySdk = renderToolsSdk([], 'function-body')
+    const twoToolSdk = renderToolsSdk([
+      makeTool('read', 'Read one file'),
+      makeTool('mcp__srv__ping', 'Ping MCP server', { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] }),
+    ], 'function-body')
+
+    // When each variant is passed through the parser
+    const fromEmpty = parseToolsSdkSurface(emptySdk)
+    const fromLf = parseToolsSdkSurface(twoToolSdk)
+    const fromCrlf = parseToolsSdkSurface(twoToolSdk.replace(/\n/g, '\r\n'))
+    const fromProse = parseToolsSdkSurface('Run `tools.read` inside run_code without any declaration block.')
+
+    // Then preamble declarations never become tools, CRLF parses identically to LF and prose is unrecognized
+    expect(fromEmpty).toEqual([])
+    expect(fromCrlf).toEqual(fromLf)
+    expect(fromLf.map((entry: any) => entry.name)).toEqual(['mcp__srv__ping', 'read'])
+    expect(fromProse).toBeUndefined()
+  })
 })
 
 describe('real 0.2.3-alpha.3 ToolsService integration', () => {
@@ -329,5 +459,48 @@ describe('real 0.2.3-alpha.3 ToolsService integration', () => {
     } finally {
       await root.fiber.dispose()
     }
+  })
+
+  it('user reconstructs the PTC catalog from assembled prompt text when the tools:sdk section is absent', async () => {
+    // Given a PTC scope exposing only run_code and an assembly carrying SDK bindings only in its rendered prompt
+    const listeners = new Map<string, (...args: any[]) => any>()
+    const runCodeOnly = [{ name: 'run_code', parameters: { type: 'object', properties: {} } }]
+    const fakeCtx = {
+      on(event: string, listener: (...args: any[]) => any) {
+        listeners.set(event, listener)
+        return () => {}
+      },
+      get(service: string) {
+        return service === 'ptcRuntime' ? {} : undefined
+      },
+    }
+    toolCatalog.apply(fakeCtx as any, { presentation: 'ptc' })
+    const sdkText = renderToolsSdk([
+      makeTool('read', 'Read one file'),
+      makeTool('tool_activate', 'Activate a namespace', {
+        type: 'object',
+        properties: { namespace: { type: 'string' } },
+        required: ['namespace'],
+        additionalProperties: false,
+      }),
+    ], 'function-body')
+    const agent = {
+      id: 'prompt-fallback-agent',
+      session: { id: 'session-prompt-fallback', events: [] },
+      ctx: { get: (service: string) => (service === 'tools' ? { getAll: () => runCodeOnly } : undefined) },
+    }
+
+    // When system-prompt/assemble and agent/pre-step run without a tools:sdk section entry
+    const assemble = listeners.get('system-prompt/assemble')!
+    const preStep = listeners.get('agent/pre-step')!
+    await assemble(undefined, { agent }, async () => ({ prompt: sdkText }))
+    const decision = await preStep({ agent }, async () => ({ kind: 'enter', messages: [] }))
+    const catalog = decision.messages.find((msg: any) => msg?.source?.kind === 'liangshen-tool-catalog')?.content?.[0]?.text
+
+    // Then the catalog lists read and tool_activate from the prompt SDK and omits preamble symbols
+    expect(catalog).toContain('- `read({ input: string })`:')
+    expect(catalog).toContain('- `tool_activate({ namespace: string })`:')
+    expect(catalog).not.toContain('- `ToolCallError')
+    expect(catalog).not.toContain('- `inspect')
   })
 })

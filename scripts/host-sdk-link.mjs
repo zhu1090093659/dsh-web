@@ -25,9 +25,9 @@
  * 2. A dev install creates packages/<pkg>/node_modules/@deepseek-ai/<name> for
  *    every declared SDK devDependency. That path outranks the root pin for the
  *    package's own imports, so every entry the host supplies is repointed at the
- *    host copy. The few the host does not ship (client-only build inputs such as
- *    dsh-client-ui-primitives) keep the registry copy: they are bundled at build
- *    time and never resolve in the running host.
+ *    host copy. Browser component packages with their own React dependency tree
+ *    keep the registry copy. ui-slots follows the host because its declaration
+ *    merges must belong to the same type instance as the domain UI packages.
  *
  * Idempotent and safe to rerun. Packages the host does not supply are never
  * removed.
@@ -69,12 +69,11 @@ const MIN_HOST_PACKAGES = 100
  * (`lib/index.js` exports only `apply() {}`). Their Vitest source aliases
  * (`./src/client/index.ts`) import browser-only dependencies (`react`, `clsx`,
  * `shiki`, `@deepseek-ai/dsh-client-store`, etc.) that live only in pnpm's
- * `.pnpm` tree and are absent from the host tree. Leaving these three on
- * pnpm's copies keeps Vitest client suites working without splitting host
+ * `.pnpm` tree and are absent from the host tree. Leaving these component
+ * packages on pnpm's copies keeps Vitest client suites working without splitting host
  * `cordis` for `dsh-client-locale` and other pinned SDK packages.
  */
 export const CLIENT_BUILD_ONLY_PACKAGES = new Set([
-  'dsh-client-ui-slots',
   'dsh-client-ui-primitives',
   'dsh-client-ui-dockkit',
 ])

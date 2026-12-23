@@ -1521,23 +1521,23 @@ export class BridgeConnection {
 
 
   async #storePageOf(sessionId: string, cut: number, before: number | undefined): Promise<{ readonly ok: true; readonly records: readonly unknown[]; readonly hasMore: boolean } | CallFailure> {
-    let call = await this.#pageCall(this.#addressOf(sessionId), cut, before)
+    let call = await this.#eventsCall(this.#addressOf(sessionId), cut, before)
     if (!call.ok && call.code === CODE_SUBAGENT_ADDRESS_REQUIRED) {
       const parent = await this.#parentOf(sessionId)
       if (parent === undefined) return call
       this.#lineage.set(sessionId, parent)
-      call = await this.#pageCall(subagentAddress(parent, sessionId), cut, before)
+      call = await this.#eventsCall(subagentAddress(parent, sessionId), cut, before)
     }
     if (!call.ok) return call
     const value = call.value
     const records = isRecord(value) && Array.isArray(value.records) ? value.records as readonly unknown[] : undefined
-    if (records === undefined) return refusal(CODE_INTERNAL, 'session/page answered no records')
+    if (records === undefined) return refusal(CODE_INTERNAL, 'session/events answered no records')
     return { ok: true, records, hasMore: isRecord(value) && value.hasMore === true }
   }
 
 
-  async #pageCall(address: SessionAddress, cut: number, before: number | undefined) {
-    return await this.#unary('session', 'page', {
+  async #eventsCall(address: SessionAddress, cut: number, before: number | undefined) {
+    return await this.#unary('session', 'events', {
       address,
       throughSeq: cut,
       ...(before === undefined ? {} : { beforeSeq: before }),

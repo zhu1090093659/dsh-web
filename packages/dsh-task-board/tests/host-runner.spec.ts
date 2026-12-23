@@ -24,7 +24,7 @@ const wireArgsKeys: Record<string, Record<string, readonly string[]>> = {
     rename: ['request'],
     prompt: ['request'],
     list: ['_request'],
-    page: ['request'],
+    events: ['request'],
     follow: ['request'],
     selectModel: ['request'],
     projections: ['request'],
@@ -305,7 +305,7 @@ describe('HostExecutionRunner', () => {
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => {
         if (request.method === 'list') return { items: [{ sessionId: 'session-a', running }] }
-        if (request.method === 'page') {
+        if (request.method === 'events') {
           if (!historyOk) throw new Error('offline')
           return { records: [sessionEvent('turn/end', 10, 1_100, { reason: { kind: 'error' } })], hasMore: false }
         }
@@ -323,8 +323,8 @@ describe('HostExecutionRunner', () => {
       running = false
       await expect(runner.inspect('session-a')).resolves.toEqual({ outcome: 'failed', error: 'agent turn ended with an error' })
       historyOk = false
-      await expect(runner.inspect('session-a')).resolves.toEqual({ outcome: 'pending', unreadable: true, reason: 'session/page failed: offline' })
-      expect(warnSpy).toHaveBeenCalledWith('[dsh-task-board] session/page failed during execution inspection; keeping the outcome pending', expect.any(Error))
+      await expect(runner.inspect('session-a')).resolves.toEqual({ outcome: 'pending', unreadable: true, reason: 'session/events failed: offline' })
+      expect(warnSpy).toHaveBeenCalledWith('[dsh-task-board] session/events failed during execution inspection; keeping the outcome pending', expect.any(Error))
     } finally {
       warnSpy.mockRestore()
     }
@@ -685,7 +685,7 @@ describe('HostExecutionRunner', () => {
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => {
         if (request.method === 'list') return { items: [{ sessionId: 'session-a', running: false }] }
-        if (request.method === 'page') {
+        if (request.method === 'events') {
           return { records: [sessionEvent('turn/end', 10, 1_100, { reason: { kind: 'interrupted' } })], hasMore: false }
         }
         throw new Error('unexpected gateway call')
@@ -705,7 +705,7 @@ describe('HostExecutionRunner', () => {
     const gateway = {
       invoke: fakeInvoke(async (request: GatewayRequest) => {
         if (request.method === 'list') return { items: [{ sessionId: 'session-a', running: false }] }
-        if (request.method === 'page') {
+        if (request.method === 'events') {
           return { records: [sessionEvent('turn/end', 10, 1_100, { reason: {} })], hasMore: false }
         }
         throw new Error('unexpected gateway call')

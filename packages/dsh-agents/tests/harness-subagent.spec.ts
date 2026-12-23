@@ -165,6 +165,20 @@ describe('harness subagent registration', () => {
     expect(subagents.providers.size).toBe(0)
     expect(tools.definitions.size).toBe(0)
   })
+
+  it('operator registers a harness provider declaring outputSchema false so pre-alpha.1 runtimes still refuse structured output', () => {
+    // Given an enabled harness profile and a runtime attached to a subagent registry
+    const { runtime, subagents } = buildRuntime(() => [fakeProfile({ id: 'claude', name: 'Claude' })])
+    const capabilities = { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }
+
+    // When the provider is registered
+    runtime.attachSubagents(subagents.face)
+    const provider = subagents.providers.get(harnessProviderName('claude'))
+
+    // Then its runtime capability map still carries outputSchema false alongside the other unsupported capabilities
+    expect(provider?.capabilities).toMatchObject(capabilities)
+    runtime.dispose()
+  })
 })
 
 describe('harness subagent provider', () => {

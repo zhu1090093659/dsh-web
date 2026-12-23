@@ -37,7 +37,41 @@ interface SessionControllerFace {
   updateQueue?(request: { sessionId: string; itemId: string; action: unknown }): Promise<unknown>
   state?(request: { sessionId: string }, signal: AbortSignal): Promise<{ running?: boolean }>
   fork?(request: { sessionId: string; origin?: 'side'; allowMigration?: boolean }): Promise<{ sessionId: string }>
+  forkSession?(sessionId: string, plan: (source: unknown) => SideForkPlan | Promise<SideForkPlan>): Promise<{ sessionId: string }>
   rename?(request: { sessionId: string; title: string }): Promise<{ title: string; seq: number }>
+}
+
+interface SideForkEventFace {
+  readonly type?: string
+  readonly data?: unknown
+}
+
+interface SideForkSessionFace {
+  readonly inheritedEventCount?: number
+  readEvents?(fromSeq?: number, toSeqExclusive?: number): Promise<readonly SideForkEventFace[]>
+  append?(type: string, data: unknown): unknown
+}
+
+interface SideForkAgentFace {
+  inbox?: { clear?(): void }
+  session?: SideForkSessionFace
+}
+
+interface SideForkPlan {
+  readonly cut: { readonly kind: 'latest-started' }
+  readonly meta: { readonly origin: 'side'; readonly parentSession: string }
+  readonly beforePresetMount: (agentCtx: unknown, agent: SideForkAgentFace) => void
+  readonly afterPresetMount: (agentCtx: unknown, agent: SideForkAgentFace) => Promise<void>
+}
+
+interface SideProjectionsFace {
+  getProjections?(session: unknown, keys: readonly string[]): {
+    values?: {
+      todos?: readonly unknown[] | null
+      plan?: { active?: boolean; pending?: boolean } | null
+      goal?: { goal?: { id?: string; revision?: number } | null; updatedAt?: number } | null
+    }
+  }
 }
 
 interface WorkspaceControllerFace {
@@ -567,6 +601,99 @@ async function handleConnection(ctx: unknown, socket: Socket, heartbeatMs: numbe
   })
 }
 
+function sideProjectionsOf(agentCtx: unknown, ctx: unknown): SideProjectionsFace | undefined {
+  for (const candidate of [agentCtx, ctx]) {
+    if (candidate === null || candidate === undefined || typeof candidate !== 'object') continue
+    const service = readService<SideProjectionsFace>(candidate, 'sessionProjections')
+      ?? (candidate as { sessionProjections?: SideProjectionsFace }).sessionProjections
+    if (service !== undefined && service !== null) return service
+  }
+  return undefined
+}
+
+async function dropInheritedSideState(ctx: unknown, agentCtx: unknown, agent: SideForkAgentFace): Promise<void> {
+  const session = agent.session
+  if (session === undefined) return
+  let hasUnfinishedTodo = false
+  if (typeof session.readEvents === 'function' && typeof session.inheritedEventCount === 'number') {
+    const inherited = await session.readEvents(0, session.inheritedEventCount)
+    let lastTodoWrite: unknown
+    for (let index = inherited.length - 1; index >= 0; index -= 1) {
+      const event = inherited[index]
+      if (event !== undefined && event.type === 'todo/write') {
+        lastTodoWrite = event.data
+        break
+      }
+    }
+    const todos = isRecord(lastTodoWrite) && Array.isArray(lastTodoWrite.todos) ? lastTodoWrite.todos : undefined
+    // todos resets on turn/start while todoReminder still folds raw todo/write events.
+    hasUnfinishedTodo = todos !== undefined && todos.some(todo => !isRecord(todo) || todo.status !== 'completed')
+  }
+  const values = sideProjectionsOf(agentCtx, ctx)?.getProjections?.(session, ['todos', 'plan', 'goal'])?.values
+  if (typeof session.append !== 'function') return
+  if ((values?.todos?.length ?? 0) > 0 || hasUnfinishedTodo) {
+    session.append('todo/write', { todos: [] })
+  }
+  if (values?.plan?.active === true || values?.plan?.pending === true) {
+    session.append('plan/mode', { active: false })
+  }
+  const goal = values?.goal
+  if (goal !== undefined && goal !== null && isRecord(goal.goal)
+    && typeof goal.goal.id === 'string' && typeof goal.goal.revision === 'number') {
+    session.append('goal/change', {
+      kind: 'goal/change',
+      version: 1,
+      operation: 'clear',
+      cleared: { id: goal.goal.id, revision: goal.goal.revision + 1 },
+      clearedAt: Math.max(Date.now(), typeof goal.updatedAt === 'number' ? goal.updatedAt : 0),
+    })
+  }
+}
+
+function sideForkPlanner(ctx: unknown, sessionId: string): (source: unknown) => SideForkPlan {
+  return (source) => {
+    const origin = isRecord(source) && isRecord(source.header) && typeof source.header.origin === 'string'
+      ? source.header.origin
+      : undefined
+    if (origin === 'subagent' || origin === 'side') {
+      throw Object.assign(
+        new Error(origin === 'subagent'
+          ? 'a subagent Session cannot be the source of a side conversation'
+          : 'a side conversation cannot be the source of another side conversation'),
+        { code: 'gateway/bad-request' },
+      )
+    }
+    return {
+      cut: { kind: 'latest-started' },
+      meta: { origin: 'side', parentSession: sessionId },
+      beforePresetMount: (_agentCtx, agent) => { agent.inbox?.clear?.() },
+      afterPresetMount: (agentCtx, agent) => dropInheritedSideState(ctx, agentCtx, agent),
+    }
+  }
+}
+
+export async function handleForkSide(ctx: unknown, socket: Socket, sessionId: string): Promise<void> {
+  try {
+    const controller = readService<SessionControllerFace>(ctx, 'sessionController')
+    if (controller === undefined || (typeof controller.forkSession !== 'function' && typeof controller.fork !== 'function')) {
+      throw new Error('remote host session controller unavailable')
+    }
+    if (typeof sessionId !== 'string' || sessionId === '') {
+      throw new Error('sessionId is required')
+    }
+    const forked = typeof controller.forkSession === 'function'
+      ? await controller.forkSession(sessionId, sideForkPlanner(ctx, sessionId))
+      : await controller.fork?.({ sessionId, origin: 'side' })
+    if (typeof forked?.sessionId !== 'string' || forked.sessionId === '') {
+      throw new Error('remote host did not return a side session id')
+    }
+    writeLine(socket, { type: 'forked', sessionId: forked.sessionId })
+  } catch (error) {
+    writeDispatchError(socket, error)
+  }
+  socket.end()
+}
+
 async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, heartbeatMs: number): Promise<void> {
   if (request.op === 'hello') {
     writeLine(socket, { type: 'ready', pid: process.pid })
@@ -656,18 +783,7 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, 
       return
     }
     if (request.op === 'fork-side') {
-      if (controller === undefined || typeof controller.fork !== 'function') {
-        throw new Error('remote host session controller unavailable')
-      }
-      if (typeof request.sessionId !== 'string' || request.sessionId === '') {
-        throw new Error('sessionId is required')
-      }
-      const forked = await controller.fork({ sessionId: request.sessionId, origin: 'side' })
-      if (typeof forked?.sessionId !== 'string' || forked.sessionId === '') {
-        throw new Error('remote host did not return a side session id')
-      }
-      writeLine(socket, { type: 'forked', sessionId: forked.sessionId })
-      socket.end()
+      await handleForkSide(ctx, socket, request.sessionId)
       return
     }
     if (request.op === 'select-model') {

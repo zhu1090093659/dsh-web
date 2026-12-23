@@ -163,9 +163,11 @@ export class HarnessSubagentRuntime {
     const closeSession = this.options.closeSession
     const supportsProtocol = this.options.supportsProtocol
     const toolContext = this.toolContext
+    // Pre-alpha.1 hosts read capabilities.outputSchema during admission; variable indirection avoids alpha.1 excess-property checks on the removed key.
+    const capabilities = { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }
     return {
       name: providerName,
-      capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
+      capabilities,
       inheritsParentContext: false,
       async start(request): Promise<SubagentRun> {
         request.signal.throwIfAborted()

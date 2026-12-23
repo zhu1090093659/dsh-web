@@ -28,16 +28,17 @@ describe('DSH Remote wire argument layout', () => {
 
   it('user opens, cancels or re-targets a session and every request rides the plain parameter name', () => {
     // Given the four other request-shaped session endpoints
-    const endpoints = [['page'], ['follow'], ['cancel'], ['selectModel']] as const
+    const endpoints = [['events'], ['follow'], ['cancel'], ['selectModel']] as const
     // When the bridge builds their named arguments
     const built = endpoints.map(([method]) => wireArgs('session', method, { address: 'a' }))
-    // Then each is the single request key the descriptors declare
+    // Then each is the single request key the descriptors declare and the retired page row is gone
     expect(built).toEqual([
       { request: { address: 'a' } },
       { request: { address: 'a' } },
       { request: { address: 'a' } },
       { request: { address: 'a' } },
     ])
+    expect(wireRowFor('session', 'page')).toBeUndefined()
   })
 
   it('operator reads the table and finds every zero-argument endpoint declared as such', () => {

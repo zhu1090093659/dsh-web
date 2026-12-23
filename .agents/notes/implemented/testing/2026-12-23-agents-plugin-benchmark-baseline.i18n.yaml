@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-23-agents-plugin-benchmark-baseline.md: 1e0eaf77e3569e2153d2cba02160ed2d8dda2eea
-2026-12-23-agents-plugin-benchmark-baseline.zh.md: ee8834adc39f3237f4d11a73853de6443da470f8
+2026-12-23-agents-plugin-benchmark-baseline.md: d9a7e430ec6a3898288a59e2a99aae7ff51f7243
+2026-12-23-agents-plugin-benchmark-baseline.zh.md: 0157356ade4ca67c4f9090b16ed9318021790d7e

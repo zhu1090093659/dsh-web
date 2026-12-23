@@ -12,7 +12,7 @@ Status: implemented
 
 比较契约是同一场景、同一台机器和同一 Node 版本。`--compare` 报告墙钟与进程 CPU 的中位数/p95 倍率并拒绝 checksum 变化。计时标记只作诊断，不单独充当门禁，因为开发期间无关负载已显著移动同一份代码的结果；最终验收使用基线/当前交错运行。选定的 100 倍目标必须在交错比较中让中位数与 p95 同时达标，否则保留具体下界反例。单一场景提速不能表述为整个产品提速 100 倍。模型、网络、外部 CLI 与 socket 成本不会从端到端结论中静默消失；它们不在这些受控场景内，需要独立集成证据。
 
-基线记录于 `benchmarks/agents/baseline.json`，摘要见 `benchmarks/agents/README.md`。体积分母是五包 git 跟踪生产 TypeScript、TSX 与 CSS 的 28,198 条 `wc -l` 行；生成同步副本、测试、文档和构建产物均不计入。
+基线记录于 `benchmarks/agents/baseline.json`，摘要见 `benchmarks/agents/README.md`。[历史缺陷台账](../../../../benchmarks/agents/bug-fix-matrix.md)、[不变量登记册](../../../../benchmarks/agents/invariant-register.md)与[删减审计](../../../../benchmarks/agents/prune-candidates.md)共用同一冻结源码范围；随机 PBT 与视觉代理不计入已完成的形式证明。`interleaved.mjs` 以 ABBA 基线/当前进程顺序汇聚原始样本，并拒绝 checksum 漂移。体积分母是五包 git 跟踪生产 TypeScript、TSX 与 CSS 的 28,198 条 `wc -l` 行；生成同步副本、测试、文档和构建产物均不计入。
 
 构造合法的 16 会话 live 夹具时发现独立的准入计数缺陷：成功启动没有释放 `starting` 预约。Harness 架构 owning note 记录该不变量与固定 seed 的公开 API 回归属性；基线固定在修复提交 `5b47b0e2b75fc06cfacd7092953b84ddc0f9481e`，避免夹具继续依赖提前淘汰。
 

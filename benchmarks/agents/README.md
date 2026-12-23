@@ -10,6 +10,7 @@ node benchmarks/agents/run.mjs --list
 node benchmarks/agents/run.mjs --filter=reader --iterations=11 --warmup=2
 node benchmarks/agents/run.mjs --out=benchmarks/agents/baseline.json
 node benchmarks/agents/run.mjs --compare=benchmarks/agents/baseline.json
+node benchmarks/agents/interleaved.mjs --baseline=/path/to/dsh-web-at-5d6b9444c --current="$PWD" --rounds=5 --out=benchmarks/agents/after.json
 ```
 
 ## Method
@@ -51,3 +52,9 @@ The live fixture starts 16 sessions through the public manager API. That valid f
 The size baseline is 28,198 lines from `wc -l` over git-tracked `src/**/*.ts`, `tsx` and `css` in the five packages: 26,823 in `dsh-agents` and 356 + 352 + 355 + 312 in the adapters. Generated synchronized copies, tests, documentation and `lib/` are excluded. The 50% target is a net reduction of at least 14,099 lines without deleting working behavior or weakening verification.
 
 The suite is an explicit developer command rather than a shared-CI timing gate. Absolute timings vary with machine load; raw samples, environment metadata and output checksums remain available for audit.
+
+## Audit ledgers
+
+- [Historical defect inventory and PBT coverage contract](bug-fix-matrix.md), with complete [early](bug-fix-matrix-early.md) and [late](bug-fix-matrix-late.md) commit evidence.
+- [Implicit invariant register](invariant-register.md), separating bounded proofs, inductive arguments, seeded PBT and visual proxies.
+- [Production-source pruning audit](prune-candidates.md), including the measured gap to 50% and the product capabilities that must not be deleted under the no-regression constraint.

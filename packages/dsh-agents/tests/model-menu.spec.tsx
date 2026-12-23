@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AgentModelMenuEntry, AgentModelMenuPane, AGENT_MODEL_PANE_KEY, buildAgentMenuSections, registerAgentModelMenu } from '../src/client/model-menu.tsx'
+import { AgentModelMenuEntry, AgentModelMenuPane, AGENT_MODEL_PANE_KEY, buildAgentMenuSections, mirrorLabelText, registerAgentModelMenu } from '../src/client/model-menu.tsx'
 import { createAgentTargetStore, createMirrorBridge } from '../src/client/native-mirror.ts'
 import { createMentionStateCache } from '../src/client/agent-mention.ts'
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import { t } from '../src/client/locales.ts'
-import type { AgentsStateView } from '../src/protocol.ts'
+import type { AgentsStateView, NativeMirrorStatusView } from '../src/protocol.ts'
+import { arb, forAll } from '../../../shared/testing/pbt.ts'
 import { fakeTransport, harnessAdapterOf, harnessOf, memberOf, stateOf, teamOf } from './agents-fixtures.ts'
 import { click, flush, mount, typeInto, unmountAll } from './render.tsx'
 
@@ -239,5 +240,172 @@ describe('agent model menu', () => {
     // When disposed, both seats release their registrations
     dispose()
     expect(released).toBe(3)
+  })
+})
+
+const LABEL_PBT_SEED = 0x91d1001
+const LABEL_PBT_RUNS = 400
+
+function labelOptionSet(models: Array<{ value: string; label: string }>): NonNullable<NativeMirrorStatusView['options']> {
+  return { models, efforts: [], modes: [], agents: [], authMethods: [], cliProfiles: [] }
+}
+
+function labelViewOf(overrides: Partial<NativeMirrorStatusView>): NativeMirrorStatusView {
+  return { localSessionId: 's-label', title: 'Label', status: 'idle', running: false, profileName: 'Harness', ...overrides }
+}
+
+function referenceModelLabel(view: NativeMirrorStatusView): string {
+  const modelId = (view.model ?? '').trim()
+  if (modelId === '') return ''
+  const hit = (view.options?.models ?? []).find(item => item.value === modelId)
+  return hit === undefined ? modelId : hit.label
+}
+
+function referenceMirrorLabel(view: NativeMirrorStatusView): string {
+  const head = view.profileName === '' ? 'Harness' : view.profileName
+  const modelLabel = referenceModelLabel(view)
+  const effort = (view.reasoningEffort ?? '').trim()
+  const segments: string[] = [head]
+  if (modelLabel !== '' && modelLabel.toLowerCase() !== head.toLowerCase()) segments.push(modelLabel)
+  if (effort !== '' && !modelLabel.toLowerCase().includes(effort.toLowerCase())) segments.push(effort)
+  return segments.join(' · ')
+}
+
+const labelViewArb = arb.map(
+  arb.record({
+    profileName: arb.constantFrom('', 'Harness', 'harness', 'Claude', 'claude', 'KIMI', 'Kimi', '  Kimi  ', '  ', 'High', ' · ', '发布助手'),
+    model: arb.oneOf(arb.constantFrom(undefined), arb.constantFrom('', '   ', 'm1', ' m1 ', 'claude-sonnet', 'CLAUDE-SONNET', 'Claude', 'harness', 'HARNESS', 'k2', 'unlisted-model')),
+    effort: arb.oneOf(arb.constantFrom(undefined), arb.constantFrom('', '  ', 'high', 'HIGH', ' high ', 'low', 'medium', 'Claude', 'm1', 'ha')),
+    models: arb.oneOf(
+      arb.constantFrom(undefined),
+      arb.array(
+        arb.record({
+          value: arb.constantFrom('m1', ' m1 ', 'claude-sonnet', 'CLAUDE-SONNET', 'Claude', 'harness', 'k2', 'unlisted-model', ''),
+          label: arb.constantFrom('', 'Claude', 'claude', 'CLAUDE', 'Harness', 'harness', 'Kimi', 'Claude High', 'high', 'k2', 'm1', '发布模型'),
+        }),
+        0,
+        5,
+      ),
+    ),
+  }),
+  (raw): NativeMirrorStatusView => ({
+    localSessionId: 's-label-pbt',
+    title: 'Label PBT',
+    status: 'idle',
+    running: false,
+    profileName: raw.profileName,
+    ...(raw.model === undefined ? {} : { model: raw.model }),
+    ...(raw.effort === undefined ? {} : { reasoningEffort: raw.effort }),
+    ...(raw.models === undefined ? {} : { options: labelOptionSet(raw.models) }),
+  }),
+)
+
+describe('mirror label text composition (D91-1)', () => {
+  it('user sees mirror label keeping profile name with matched catalog label and case-insensitive dedup rules', () => {
+    // Given a fixed-seed finite-domain generator and a local string equality oracle
+    const oracleMatches = (got: string, expected: string): boolean => got === expected
+    let catalogMatches = 0
+    let modelHeadDedups = 0
+    let effortSubstringDedups = 0
+    let emptyProfileDefaults = 0
+    const catalogWitness = labelViewOf({
+      profileName: 'Kimi CLI',
+      model: ' k2 ',
+      reasoningEffort: ' high ',
+      options: labelOptionSet([{ value: 'k2', label: 'K2 Thinking High' }]),
+    })
+    const fallbackWitness = labelViewOf({
+      profileName: '',
+      model: 'h-1',
+      reasoningEffort: 'low',
+      options: labelOptionSet([{ value: 'h-1', label: 'harness' }]),
+    })
+    const dedupWitness = labelViewOf({ profileName: 'Kimi', model: 'm1', options: labelOptionSet([{ value: 'm1', label: 'kimi' }]) })
+    const effortCaseWitness = labelViewOf({
+      profileName: 'Coder',
+      model: 'm1',
+      reasoningEffort: 'high',
+      options: labelOptionSet([{ value: 'm1', label: 'Claude-High' }]),
+    })
+
+    // When mirrorLabelText runs on the fixed-seed property and on rule witnesses
+    const report = forAll(labelViewArb, (view) => {
+      const modelLabel = referenceModelLabel(view)
+      const effort = (view.reasoningEffort ?? '').trim()
+      const head = view.profileName === '' ? 'Harness' : view.profileName
+      if (view.profileName === '') emptyProfileDefaults += 1
+      const trimmedModel = (view.model ?? '').trim()
+      if (trimmedModel !== '' && (view.options?.models ?? []).some(item => item.value === trimmedModel)) catalogMatches += 1
+      if (modelLabel !== '' && modelLabel.toLowerCase() === head.toLowerCase()) modelHeadDedups += 1
+      if (effort !== '' && modelLabel.toLowerCase().includes(effort.toLowerCase())) effortSubstringDedups += 1
+      const expected = referenceMirrorLabel(view)
+      const got = mirrorLabelText(view)
+      expect(oracleMatches(got, expected)).toBe(true)
+      expect(got === head || got.startsWith(head + ' · ')).toBe(true)
+      return true
+    }, { seed: LABEL_PBT_SEED, runs: LABEL_PBT_RUNS })
+    const catalogGot = mirrorLabelText(catalogWitness)
+    const fallbackGot = mirrorLabelText(fallbackWitness)
+    const dedupGot = mirrorLabelText(dedupWitness)
+    const effortCaseGot = mirrorLabelText(effortCaseWitness)
+
+    // Then real labels match the oracle and dropping profile or misapplying dedup/case rules fails it
+    expect(report.passed).toBe(LABEL_PBT_RUNS)
+    expect(report.seed).toBe(LABEL_PBT_SEED)
+    expect(catalogMatches).toBeGreaterThan(0)
+    expect(modelHeadDedups).toBeGreaterThan(0)
+    expect(effortSubstringDedups).toBeGreaterThan(0)
+    expect(emptyProfileDefaults).toBeGreaterThan(0)
+    expect(catalogGot).toBe('Kimi CLI · K2 Thinking High')
+    expect(fallbackGot).toBe('Harness · low')
+    expect(dedupGot).toBe('Kimi')
+    expect(effortCaseGot).toBe('Coder · Claude-High')
+    expect(oracleMatches(catalogGot, referenceMirrorLabel(catalogWitness))).toBe(true)
+    expect(oracleMatches(fallbackGot, referenceMirrorLabel(fallbackWitness))).toBe(true)
+
+    const mutantDropProfileName = (view: NativeMirrorStatusView): string => {
+      const modelLabel = referenceModelLabel(view)
+      const effort = (view.reasoningEffort ?? '').trim()
+      const segments: string[] = []
+      if (modelLabel !== '') segments.push(modelLabel)
+      if (effort !== '' && !modelLabel.toLowerCase().includes(effort.toLowerCase())) segments.push(effort)
+      return segments.join(' · ')
+    }
+    const mutantCaseSensitiveModelDedup = (view: NativeMirrorStatusView): string => {
+      const head = view.profileName === '' ? 'Harness' : view.profileName
+      const modelLabel = referenceModelLabel(view)
+      const effort = (view.reasoningEffort ?? '').trim()
+      const segments: string[] = [head]
+      if (modelLabel !== '' && modelLabel !== head) segments.push(modelLabel)
+      if (effort !== '' && !modelLabel.toLowerCase().includes(effort.toLowerCase())) segments.push(effort)
+      return segments.join(' · ')
+    }
+    const mutantCaseSensitiveEffortDedup = (view: NativeMirrorStatusView): string => {
+      const head = view.profileName === '' ? 'Harness' : view.profileName
+      const modelLabel = referenceModelLabel(view)
+      const effort = (view.reasoningEffort ?? '').trim()
+      const segments: string[] = [head]
+      if (modelLabel !== '' && modelLabel.toLowerCase() !== head.toLowerCase()) segments.push(modelLabel)
+      if (effort !== '' && !modelLabel.includes(effort)) segments.push(effort)
+      return segments.join(' · ')
+    }
+    const mutantIgnoreCatalogLabel = (view: NativeMirrorStatusView): string => {
+      const head = view.profileName === '' ? 'Harness' : view.profileName
+      const rawModel = (view.model ?? '').trim()
+      const effort = (view.reasoningEffort ?? '').trim()
+      const segments: string[] = [head]
+      if (rawModel !== '' && rawModel.toLowerCase() !== head.toLowerCase()) segments.push(rawModel)
+      if (effort !== '' && !rawModel.toLowerCase().includes(effort.toLowerCase())) segments.push(effort)
+      return segments.join(' · ')
+    }
+
+    expect(mutantDropProfileName(catalogWitness)).toBe('K2 Thinking High')
+    expect(oracleMatches(mutantDropProfileName(catalogWitness), referenceMirrorLabel(catalogWitness))).toBe(false)
+    expect(mutantCaseSensitiveModelDedup(dedupWitness)).toBe('Kimi · kimi')
+    expect(oracleMatches(mutantCaseSensitiveModelDedup(dedupWitness), 'Kimi')).toBe(false)
+    expect(mutantCaseSensitiveEffortDedup(effortCaseWitness)).toBe('Coder · Claude-High · high')
+    expect(oracleMatches(mutantCaseSensitiveEffortDedup(effortCaseWitness), 'Coder · Claude-High')).toBe(false)
+    expect(mutantIgnoreCatalogLabel(catalogWitness)).toBe('Kimi CLI · k2 · high')
+    expect(oracleMatches(mutantIgnoreCatalogLabel(catalogWitness), referenceMirrorLabel(catalogWitness))).toBe(false)
   })
 })

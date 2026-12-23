@@ -21,6 +21,7 @@ interface ChainState {
   readonly method: string
   readonly entries: ChainEntry[]
   baseDescriptor: PropertyDescriptor | undefined
+  baseMethod: unknown
   dispatcher: (this: unknown, ...args: unknown[]) => unknown
   tornDown: boolean
 }
@@ -63,8 +64,7 @@ function createDispatcher(raw: Record<string, unknown>, state: ChainState): (thi
   const callBase = (thisArg: unknown, callArgs: unknown[]): unknown => {
     const desc = state.baseDescriptor
     if (desc === undefined) {
-      const inherited = Reflect.get(raw, state.method)
-      return typeof inherited === "function" ? Reflect.apply(inherited, thisArg ?? raw, callArgs) : undefined
+      return typeof state.baseMethod === "function" ? Reflect.apply(state.baseMethod, thisArg ?? raw, callArgs) : undefined
     }
     const fn = typeof desc.get === "function" ? desc.get.call(thisArg ?? raw) : desc.value
     return typeof fn === "function" ? Reflect.apply(fn, thisArg ?? raw, callArgs) : undefined
@@ -114,10 +114,12 @@ export function registerMethodInterceptor(service: unknown, method: string, hand
     installDispatcher(raw, state)
   }
   if (state === undefined || state.tornDown) {
+    const baseDescriptor = Object.getOwnPropertyDescriptor(raw, method)
     const created: ChainState = {
       method,
       entries: [],
-      baseDescriptor: Object.getOwnPropertyDescriptor(raw, method),
+      baseDescriptor,
+      baseMethod: baseDescriptor === undefined ? Reflect.get(raw, method) : undefined,
       dispatcher: () => undefined,
       tornDown: false,
     }

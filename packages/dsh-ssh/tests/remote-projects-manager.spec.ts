@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1266,16 +1267,25 @@ it('operator watching an untitled active session receives tool-result backfills 
     const localState = makeTempDir('dsh-rp-img-local-')
     const remoteDsh = makeTempDir('dsh-rp-img-remote-')
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+    let remoteAccepts = true
     const captured: Array<{ command: string; stdin: string | Buffer | undefined }> = []
     const engine = new FakeSshEngine([hostSummary('lab-img')], async (_alias, command, opts) => {
       captured.push({ command, stdin: opts?.stdin })
       if (opts?.stdin !== undefined) {
+        const stdout = Buffer.from([
+          JSON.stringify({ type: 'session', sessionId: 'session-img-out', cwd: '/srv/img-app' }),
+          ...(remoteAccepts ? [JSON.stringify({ type: 'prompt_accepted', sessionId: 'session-img-out' })] : []),
+          JSON.stringify(remoteAccepts
+            ? { type: 'final', sessionId: 'session-img-out', reason: 'completed', text: 'ok' }
+            : { type: 'error', message: 'remote image admission failed' }),
+        ].join('\n') + '\n', 'utf8')
+        opts.onStdout?.(stdout)
         return {
           success: true,
           exitCode: 0,
           timedOut: false,
           cancelled: false,
-          stdout: Buffer.from(`${JSON.stringify({ type: 'session', sessionId: 'session-img-out', cwd: '/srv/img-app' })}\n${JSON.stringify({ type: 'final', sessionId: 'session-img-out', reason: 'completed', text: 'ok' })}\n`, 'utf8'),
+          stdout,
           stderr: '',
           durationMs: 1,
           truncated: false,
@@ -1298,6 +1308,7 @@ it('operator watching an untitled active session receives tool-result backfills 
     const receipt = manager.storePromptImage({ mediaType: 'image/png', data: png, name: 'shot.png' })
     expect(receipt.mediaType).toBe('image/png')
     expect(receipt.bytes).toBe(png.length)
+    expect(receipt.attachmentId).toBe(`sha256:${createHash('sha256').update(png).digest('hex')}`)
     expect(() => manager.storePromptImage({ mediaType: 'image/jpeg', data: png })).toThrow(/do not match/i)
     expect(() => manager.storePromptImage({ mediaType: 'image/png', data: Buffer.alloc(0) })).toThrow(/empty/i)
     const frames: RemoteProjectsServerFrame[] = []
@@ -1342,6 +1353,94 @@ it('operator watching an untitled active session receives tool-result backfills 
     expect(payload.config).toMatchObject({ cwd: '/srv/img-app', permissionMode: 'workspace-write', dshHome: remoteDsh })
     expect(frames.some(frame => frame.type === 'turn_done' && frame.ok)).toBe(true)
     expect(framesAfterSecond.some(frame => frame.type === 'error' && frame.requestId === 'req-img-2')).toBe(true)
+
+    // When a mirror waits for actual remote acceptance and the first attempt is refused before acceptance
+    const deferred = manager.storePromptImage({ mediaType: 'image/png', data: png, name: 'deferred.png' })
+    remoteAccepts = false
+    const refusedFrames: RemoteProjectsServerFrame[] = []
+    await manager.runRemoteTurn({
+      requestId: 'req-img-deferred-refused',
+      alias: 'lab-img',
+      cwd: '/srv/img-app',
+      sessionId: 'session-img-out',
+      prompt: '',
+      images: [deferred.id],
+      awaitRemoteAccept: true,
+    }, frame => refusedFrames.push(frame))
+    remoteAccepts = true
+    const acceptedFrames: RemoteProjectsServerFrame[] = []
+    await manager.runRemoteTurn({
+      requestId: 'req-img-deferred-accepted',
+      alias: 'lab-img',
+      cwd: '/srv/img-app',
+      sessionId: 'session-img-out',
+      prompt: '',
+      images: [deferred.id],
+      awaitRemoteAccept: true,
+    }, frame => acceptedFrames.push(frame))
+
+    // Then refusal emits no premature start and the same receipt remains available for the accepted retry
+    expect(refusedFrames.some(frame => frame.type === 'turn_started')).toBe(false)
+    expect(refusedFrames.some(frame => frame.type === 'turn_done' && !frame.ok)).toBe(true)
+    expect(acceptedFrames.filter(frame => frame.type === 'turn_started')).toHaveLength(1)
+    expect(acceptedFrames.some(frame => frame.type === 'turn_done' && frame.ok)).toBe(true)
+    const discarded = manager.storePromptImage({ mediaType: 'image/png', data: png })
+    expect(manager.discardPromptImage(discarded.id)).toBe(true)
+    expect(manager.discardPromptImage(discarded.id)).toBe(false)
+    const discardedFrames: RemoteProjectsServerFrame[] = []
+    await manager.runRemoteTurn({
+      requestId: 'req-img-discarded',
+      alias: 'lab-img',
+      cwd: '/srv/img-app',
+      prompt: '',
+      images: [discarded.id],
+    }, frame => discardedFrames.push(frame))
+    expect(discardedFrames.some(frame => frame.type === 'error' && /expired or unknown/.test(frame.error ?? ''))).toBe(true)
+    manager.dispose()
+  })
+
+  it('operator cancelling before remote acceptance keeps the receipt when a late admission arrives', async () => {
+    // Given a headless turn whose acceptance can be emitted after local cancellation
+    const localState = makeTempDir('dsh-rp-late-local-')
+    const remoteDsh = makeTempDir('dsh-rp-late-remote-')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGM4YWODFTEMLQkAZZlQAVIPr1MAAAAASUVORK5CYII=', 'base64')
+    let emit: ((chunk: Buffer) => void) | undefined
+    const engine = new FakeSshEngine([hostSummary('lab-late')], async (_alias, _command, opts) => {
+      emit = opts?.onStdout
+      return {
+        success: false,
+        exitCode: 1,
+        timedOut: false,
+        cancelled: true,
+        stdout: Buffer.alloc(0),
+        stderr: '',
+        durationMs: 1,
+        truncated: false,
+      }
+    })
+    const { manager } = setupManager(engine, localState, 'lab-late', remoteDsh)
+    const receipt = manager.storePromptImage({ mediaType: 'image/png', data: png })
+    let runId = ''
+    const frames: RemoteProjectsServerFrame[] = []
+    const running = manager.runRemoteTurn({
+      requestId: 'req-late-accept',
+      alias: 'lab-late',
+      cwd: '/srv/img-app',
+      sessionId: 'session-img-out',
+      prompt: '',
+      images: [receipt.id],
+      awaitRemoteAccept: true,
+      onRunId: id => { runId = id },
+    }, frame => frames.push(frame))
+    // When the attempt is cancelled before a stale prompt_accepted arrives
+    expect(runId).not.toBe('')
+    expect(manager.cancelTurn(runId)).toBe(true)
+    emit?.(Buffer.from(JSON.stringify({ type: 'prompt_accepted', sessionId: 'session-img-out' }) + '\n', 'utf8'))
+    await running
+    // Then no start is emitted and the cancelled attempt cannot consume the staged image
+    expect(frames.some(frame => frame.type === 'turn_started')).toBe(false)
+    const pending = (manager as unknown as { pendingPromptImages: Map<string, unknown> }).pendingPromptImages
+    expect(pending.has(receipt.id)).toBe(true)
     manager.dispose()
   })
 

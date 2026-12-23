@@ -198,12 +198,13 @@ class FakeHost {
   }
 }
 
-function makeMirror(manager: FakeManager, host: FakeHost, registryPath: string): RemoteSessionMirror {
+function makeMirror(manager: FakeManager, host: FakeHost, registryPath: string, acceptTimeoutMs?: number): RemoteSessionMirror {
   return new RemoteSessionMirror({
     manager: manager as unknown as RemoteProjectsManager,
     ctx: host.ctx,
     pollMs: 0,
     registryPath,
+    ...(acceptTimeoutMs !== undefined ? { acceptTimeoutMs } : {}),
   })
 }
 
@@ -333,7 +334,33 @@ describe('remote session native mirror', () => {
     }
   })
 
-  it('operator sending an image or failed mirror prompt sees a clear rejection', async () => {
+  it('operator sending uploaded images through the native mirror forwards receipt ids for mixed and image-only prompts', async () => {
+    // Given a mirrored parent session
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'session-images', makeLog({ id: 'session-images', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, []))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      const opened = await mirror.openMirror('mac', 'session-images')
+      // When the operator sends text plus an uploaded image and then an image-only prompt
+      await mirror.promptMirror(opened.sessionId, {
+        requestId: 'req-mixed',
+        content: [{ type: 'text', text: 'inspect this' }, { type: 'file', receiptId: 'pimg-mixed' }],
+      })
+      await mirror.promptMirror(opened.sessionId, {
+        requestId: 'req-image-only',
+        content: [{ type: 'file', receiptId: 'pimg-only' }],
+      })
+      // Then both prompts use the existing remote image turn contract without requiring text
+      expect(manager.turnCalls[0]).toMatchObject({ requestId: 'req-mixed', prompt: 'inspect this', images: ['pimg-mixed'] })
+      expect(manager.turnCalls[1]).toMatchObject({ requestId: 'req-image-only', prompt: '', images: ['pimg-only'] })
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator sending an inline image or failed mirror prompt sees a clear rejection', async () => {
     // Given a mirrored session whose Host will refuse the prompt
     const manager = new FakeManager()
     const host = new FakeHost()
@@ -344,7 +371,7 @@ describe('remote session native mirror', () => {
     const mirror = makeMirror(manager, host, registryPath)
     try {
       const opened = await mirror.openMirror('mac', 'session-reject')
-      // When the operator sends an image prompt or the Host fails
+      // When the operator sends an inline image prompt or the Host fails
       // Then the mirror rejects with a clear message
       await expect(mirror.promptMirror(opened.sessionId, { requestId: 'req-1', content: [{ type: 'image', attachmentId: 'sha256:x' }] })).rejects.toThrow(/text content/)
       manager.failPrompt = 'remote DSH host is not running'
@@ -427,6 +454,39 @@ describe('remote session native mirror', () => {
       manager.promptEvent = { alias: 'mac', sessionId: created.sessionId, prompt: 'again', requestId: 'req-second' }
       await mirror.promptMirror(created.sessionId, { requestId: 'req-second', mode: 'queue', content: [{ type: 'text', text: 'again' }] })
       expect(manager.turnCalls.at(-1)?.freshSession).toBeUndefined()
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator whose prompt admission times out clears the request and ignores late acceptance', async () => {
+    // Given a remote turn that never admits the prompt before the bounded timeout
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'session-timeout', makeLog({ id: 'session-timeout', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, []))
+    let lateFrame: ((frame: Record<string, unknown>) => void) | undefined
+    manager.runRemoteTurn = (params, send) => {
+      manager.turnCalls.push(params)
+      lateFrame = send
+      if (typeof params.onRunId === 'function') params.onRunId('run-timeout')
+      return new Promise<void>(() => {})
+    }
+    const mirror = makeMirror(manager, host, registryPath, 5)
+    try {
+      const opened = await mirror.openMirror('mac', 'session-timeout')
+      // When admission expires and a stale acceptance arrives afterwards
+      await expect(mirror.promptMirror(opened.sessionId, {
+        requestId: 'req-timeout',
+        content: [{ type: 'file', receiptId: 'pimg-timeout' }],
+      })).rejects.toThrow('remote prompt was not accepted in time')
+      const entry = (mirror as unknown as { entries: Map<string, { pendingPrompt?: unknown; activeRunId?: string; running: boolean }> }).entries.get(opened.sessionId)!
+      lateFrame?.({ type: 'turn_started', runId: 'run-timeout', requestId: 'req-timeout' })
+      // Then the expired request is cleared and the late frame cannot restart or consume the attempt
+      expect(entry.pendingPrompt).toBeUndefined()
+      expect(manager.cancelledRuns).toContain('run-timeout')
+      expect(entry.activeRunId).toBeUndefined()
+      expect(entry.running).toBe(false)
     } finally {
       mirror.dispose()
     }

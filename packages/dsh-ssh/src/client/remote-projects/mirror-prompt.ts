@@ -7,10 +7,13 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteProjectsApi } from './controller.ts'
 import { installMethodInterceptors } from './method-interceptors.ts'
+import { installMirrorImageUploadInterception } from './mirror-image-upload.ts'
 
 interface MirrorPromptBridge {
   isMirrorSessionId(sessionId: string): boolean
   hasMirrorSessions(): boolean
+  mirrorParentLocalId?(sessionId: string): string | undefined
+  remoteTargetForLocal?(sessionId: string): { alias: string; remoteId: string } | undefined
 }
 
 type RemoteResultLike = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string } }
@@ -51,6 +54,27 @@ async function forwardPrompt(
       ...(request.content !== undefined ? { content: request.content } : {}),
     })
     return { ok: true, value: { accepted: true } }
+  } catch (error) {
+    return failureResult(error)
+  }
+}
+
+async function forwardAttachment(
+  bridge: MirrorPromptBridge,
+  api: RemoteProjectsApi,
+  localSessionId: string,
+  request: Record<string, unknown>,
+): Promise<RemoteResultLike> {
+  if (typeof api.readRemoteSessionAttachment !== 'function') return failureResult(new Error('mirror attachment read is unavailable'))
+  const target = bridge.remoteTargetForLocal?.(localSessionId)
+  const attachment = isRecord(request.attachment) ? request.attachment : undefined
+  const attachmentId = typeof attachment?.attachmentId === 'string' ? attachment.attachmentId : ''
+  if (target === undefined || attachment === undefined || attachmentId === '') {
+    return failureResult(new Error('mirror attachment reference is invalid'))
+  }
+  try {
+    const data = await api.readRemoteSessionAttachment({ alias: target.alias, attachmentId })
+    return { ok: true, value: { attachment, data } }
   } catch (error) {
     return failureResult(error)
   }
@@ -97,6 +121,7 @@ export function installMirrorPromptInterception(
   api: RemoteProjectsApi,
 ): () => void {
   const disposers = [
+    installMirrorImageUploadInterception(ctx, bridge, api),
     installMethodInterceptors(ctx, 'remote.session', {
       prompt: (args) => {
         const request = args[0]
@@ -104,6 +129,13 @@ export function installMirrorPromptInterception(
         const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
         if (!bridge.isMirrorSessionId(sessionId)) return undefined
         return forwardPrompt(api, sessionId, request)
+      },
+      attachment: (args) => {
+        const request = args[0]
+        if (!isRecord(request)) return undefined
+        const sessionId = typeof request.sessionId === 'string' ? request.sessionId : ''
+        if (!bridge.isMirrorSessionId(sessionId)) return undefined
+        return forwardAttachment(bridge, api, sessionId, request)
       },
       cancel: (args) => {
         const request = args[0]
@@ -158,4 +190,3 @@ export function installMirrorPromptInterception(
     for (const dispose of disposers.splice(0)) dispose()
   }
 }
-

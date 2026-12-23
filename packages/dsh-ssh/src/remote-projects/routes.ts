@@ -558,6 +558,17 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
       kind: 'exact',
       path: SSH_API.projectsPromptImage,
       handler: async (req, res) => {
+        if (req.method === 'DELETE') {
+          if (!guard(req, res, 'DELETE')) return
+          const id = queryParam(new URL(req.url ?? '/', 'http://localhost'), 'id')
+          if (id === undefined) {
+            writeJson(res, 400, { error: 'id is required' })
+            return
+          }
+          manager.discardPromptImage(id)
+          writeJson(res, 200, { ok: true })
+          return
+        }
         if (!guard(req, res, 'POST')) return
         const mediaType = normalizePromptImageType(
           typeof req.headers['content-type'] === 'string' ? req.headers['content-type'] : undefined,

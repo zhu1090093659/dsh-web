@@ -114,6 +114,8 @@ export interface RemoteProjectsApi {
     name?: string
     dataBase64: string
   }): Promise<RemotePromptImageUploadReceipt>
+  discardRemotePromptImage?(params: { id: string }): Promise<void>
+  readRemoteSessionAttachment?(params: { alias: string; attachmentId: string }): Promise<string>
   sessionMeta?(paths: string[], alias?: string): Promise<{ device: string; branches: Record<string, string | null> }>
   readRemoteProjectFile?(params: { alias: string; cwd: string; path: string }): Promise<RemoteProjectFileContent>
   writeRemoteProjectFile?(params: { alias: string; cwd: string; path: string; content: string }): Promise<{ path: string; size: number }>

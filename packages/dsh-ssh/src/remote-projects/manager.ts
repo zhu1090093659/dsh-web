@@ -4,7 +4,7 @@
  * live interactive remote turns over the shared SshEngine connection pool.
  */
 
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { SshEngine } from '../engine.ts'
 import type {
   RemoteDeviceConfig,
@@ -112,7 +112,7 @@ export interface RemoteProjectsManagerOptions {
   now?: () => number
 }
 
-const MAX_REMOTE_IMAGE_BYTES = 12 * 1024 * 1024
+const MAX_REMOTE_IMAGE_BYTES = REMOTE_PROMPT_IMAGE_MAX_BYTES
 const MAX_IMAGE_LRU_BYTES = 24 * 1024 * 1024
 const MAX_IMAGE_LRU_ENTRIES = 64
 const PROMPT_IMAGE_TTL_MS = 10 * 60 * 1000
@@ -1938,6 +1938,7 @@ export class RemoteProjectsManager {
     this.pendingPromptImageBytes += entry.data.length
     return {
       id,
+      attachmentId: `sha256:${createHash('sha256').update(entry.data).digest('hex')}`,
       mediaType: entry.mediaType,
       bytes: entry.data.length,
       ...(entry.name !== undefined ? { name: entry.name } : {}),
@@ -1990,6 +1991,12 @@ export class RemoteProjectsManager {
     }
   }
 
+  discardPromptImage(id: string): boolean {
+    if (!this.pendingPromptImages.has(id)) return false
+    this.removePromptImages([id])
+    return true
+  }
+
   /**
    * Launch an interactive turn on a remote host via `dsh headless --json`,
    * streaming NDJSON live events back over the WebSocket with clean cancellation.
@@ -2010,6 +2017,8 @@ export class RemoteProjectsManager {
       mode?: 'queue' | 'steer'
       stream?: boolean
       freshSession?: boolean
+      awaitRemoteAccept?: boolean
+      onRunId?: (runId: string) => void
     },
     send: (frame: RemoteProjectsServerFrame) => void,
   ): Promise<void> {
@@ -2073,6 +2082,7 @@ export class RemoteProjectsManager {
       abort,
     }
     this.activeTurns.set(runId, activeEntry)
+    params.onRunId?.(runId)
     const started = this.now()
     let resolvedSessionId = cleanSessionId
     let imagesRemoved = false
@@ -2118,7 +2128,7 @@ export class RemoteProjectsManager {
         let hostSessionId = cleanSessionId
         let hostLineRemainder = ''
         const acceptHost = (sessionId: string): void => {
-          if (hostAccepted) return
+          if (hostAccepted || activeEntry.cancelRequested === true || abort.signal.aborted || this.activeTurns.get(runId) !== activeEntry) return
           hostAccepted = true
           if (sessionId !== '') hostSessionId = sessionId
           if (hostSessionId !== undefined) activeEntry.sessionId = hostSessionId
@@ -2300,19 +2310,38 @@ export class RemoteProjectsManager {
       }))
       const command = buildRemoteTurnCommand(turnInput)
       const stdin = buildRemoteTurnStdin(turnInput, prompt, imageInputs)
-      if (imageIds.length > 0) {
+      const awaitRemoteAccept = params.awaitRemoteAccept === true
+      if (!awaitRemoteAccept && imageIds.length > 0) {
         this.removePromptImages(imageIds)
         imagesRemoved = true
       }
-
-      send({
-        type: 'turn_started',
-        requestId: params.requestId,
-        runId,
-        alias,
-        cwd: cleanCwd,
-        ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
-      })
+      if (!awaitRemoteAccept) {
+        send({
+          type: 'turn_started',
+          requestId: params.requestId,
+          runId,
+          alias,
+          cwd: cleanCwd,
+          ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+        })
+      }
+      let remoteAccepted = !awaitRemoteAccept
+      const acceptRemote = (): void => {
+        if (remoteAccepted || activeEntry.cancelRequested === true || abort.signal.aborted || this.activeTurns.get(runId) !== activeEntry) return
+        remoteAccepted = true
+        if (imageIds.length > 0) {
+          this.removePromptImages(imageIds)
+          imagesRemoved = true
+        }
+        send({
+          type: 'turn_started',
+          requestId: params.requestId,
+          runId,
+          alias,
+          cwd: cleanCwd,
+          ...(cleanSessionId !== undefined ? { sessionId: cleanSessionId } : {}),
+        })
+      }
 
       let finalOutcome: { ok: boolean; text?: string; error?: string } | undefined
       let lineRemainder = ''
@@ -2324,6 +2353,7 @@ export class RemoteProjectsManager {
           resolvedSessionId = decoded.sessionId
           activeEntry.sessionId = decoded.sessionId
         }
+        if (decoded.accepted === true) acceptRemote()
         if (decoded.event !== undefined) {
           send({
             type: 'turn_event',

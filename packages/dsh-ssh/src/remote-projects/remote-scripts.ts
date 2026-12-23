@@ -2920,6 +2920,7 @@ async function main() {
     }
     if (contentBlocks.length === 0) throw new Error('prompt cannot be empty');
     await rpc('session/prompt', { sessionId, contentBlocks });
+    emitLine({ type: 'prompt_accepted', sessionId });
     let waitError = '';
     try {
       await rpc('session/wait', { sessionId });

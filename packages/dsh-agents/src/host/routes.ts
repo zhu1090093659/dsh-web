@@ -160,20 +160,43 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
     return await readJson(req)
   }
 
-  return ([
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/state',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
-        if (!guard(req, res)) return
-        try {
-          writeJson(res, 200, await service.stateView())
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
+  const get = (path: string, run: () => unknown): WebRoute => ({
+    kind: 'exact',
+    path,
+    handler: async (req, res): Promise<void> => {
+      if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
+      if (!guard(req, res)) return
+      try {
+        writeJson(res, 200, await run())
+      } catch (error) {
+        replyFailure(res, error)
+      }
     },
+  })
+  const routePost = <T>(
+    path: string, parse: (value: unknown) => T | undefined, invalid: string,
+    run: (body: T, native: NativeRouteFace) => unknown, needsNative = false,
+  ): WebRoute => ({
+    kind: 'exact',
+    path,
+    handler: async (req, res): Promise<void> => {
+      if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+      if (!guard(req, res)) return
+      try {
+        const body = parse(await post(req, res))
+        if (body === undefined) return refuse(res, 400, 'invalid-request', invalid)
+        if (needsNative && native === undefined) {
+          return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
+        }
+        writeJson(res, 200, await run(body, native as NativeRouteFace))
+      } catch (error) {
+        replyFailure(res, error)
+      }
+    },
+  })
+
+  return ([
+    get(DSH_AGENTS_API_PREFIX + '/state', () => service.stateView()),
     {
       kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/team',
@@ -189,22 +212,11 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
         }
       },
     },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/team/delete',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseTeamDeleteRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the request does not name one team')
-          service.deleteTeam(body.teamId)
-          writeJson(res, 200, { ok: true })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
+    routePost(DSH_AGENTS_API_PREFIX + '/team/delete', parseTeamDeleteRequestBody, 'the request does not name one team',
+      body => {
+        service.deleteTeam(body.teamId)
+        return { ok: true }
+      }),
     {
       kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/member',
@@ -220,187 +232,33 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
         }
       },
     },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/member/delete',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseMemberDeleteRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the request does not name one member of one team')
-          writeJson(res, 200, { team: service.deleteMember(body.teamId, body.memberId) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/run',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseRunRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the run request does not name one member of one team')
-          const origin = body.parentSessionId === undefined ? undefined : { parentSessionId: body.parentSessionId }
-          writeJson(res, 200, { run: await service.run(body, origin) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/squad/run',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseSquadRunRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the squad run request does not name one team')
-          writeJson(res, 200, { run: await service.runSquad(body) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/squad/design',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseSquadDesignRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the squad design request needs a non-blank guided prompt within its length cap')
-          writeJson(res, 200, await service.openSquadDesigner(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/describe',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseDescribeRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the describe request names no squad')
-          // Let the Host bound the model call; the browser reads the response body before waiting.
-          writeJson(res, 200, { description: await service.describe(body) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness request does not carry one valid harness draft')
-          writeJson(res, 200, { harness: service.saveHarness(body.harness) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/delete',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessDeleteRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the request does not name one harness and confirm its deletion')
-          service.deleteHarness(body.harnessId)
-          writeJson(res, 200, { ok: true })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/discover',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
-        if (!guard(req, res)) return
-        try {
-          writeJson(res, 200, { candidates: await service.discoverHarnesses() })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/probe',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessProbeRequestBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the probe request does not name one harness')
-          writeJson(res, 200, { version: await service.probeHarness(body.harnessId) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/options',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessOptionsBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness options request does not carry a valid harness configuration')
-          writeJson(res, 200, { options: await service.harnessOptions(body.harness, body.model, body.refresh, AbortSignal.timeout(35_000)) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/configure',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessConfigureBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness configure request needs one session id and a model, reasoningEffort or sessionMode')
-          writeJson(res, 200, { session: await service.harnessConfigure(body.id, body) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/run',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessRunBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the harness run request needs one harness id and a non-blank task within the prompt cap')
-          writeJson(res, 200, await service.harnessRun(body.harnessId, body.firstMessage, body.parentSessionId))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
+    routePost(DSH_AGENTS_API_PREFIX + '/member/delete', parseMemberDeleteRequestBody, 'the request does not name one member of one team', body => ({ team: service.deleteMember(body.teamId, body.memberId) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/run', parseRunRequestBody, 'the run request does not name one member of one team',
+      async body => {
+        const origin = body.parentSessionId === undefined ? undefined : { parentSessionId: body.parentSessionId }
+        return { run: await service.run(body, origin) }
+      }),
+    routePost(DSH_AGENTS_API_PREFIX + '/squad/run', parseSquadRunRequestBody, 'the squad run request does not name one team', async body => ({ run: await service.runSquad(body) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/squad/design', parseSquadDesignRequestBody, 'the squad design request needs a non-blank guided prompt within its length cap', body => service.openSquadDesigner(body)),
+    routePost(DSH_AGENTS_API_PREFIX + '/describe', parseDescribeRequestBody, 'the describe request names no squad',
+      async body => {
+        // Let the Host bound the model call; the browser reads the response body before waiting.
+        return { description: await service.describe(body) }
+      }),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness', parseHarnessRequestBody, 'the harness request does not carry one valid harness draft', body => ({ harness: service.saveHarness(body.harness) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/delete', parseHarnessDeleteRequestBody, 'the request does not name one harness and confirm its deletion',
+      body => {
+        service.deleteHarness(body.harnessId)
+        return { ok: true }
+      }),
+    get(DSH_AGENTS_API_PREFIX + '/harness/discover', async () => ({ candidates: await service.discoverHarnesses() })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/probe', parseHarnessProbeRequestBody, 'the probe request does not name one harness', async body => ({ version: await service.probeHarness(body.harnessId) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/options', parseHarnessOptionsBody, 'the harness options request does not carry a valid harness configuration',
+      async body => ({ options: await service.harnessOptions(body.harness, body.model, body.refresh, AbortSignal.timeout(35_000)) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/configure', parseHarnessConfigureBody, 'the harness configure request needs one session id and a model, reasoningEffort or sessionMode',
+      async body => ({ session: await service.harnessConfigure(body.id, body) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/run', parseHarnessRunBody, 'the harness run request needs one harness id and a non-blank task within the prompt cap',
+      body => service.harnessRun(body.harnessId, body.firstMessage, body.parentSessionId)),
     {
       kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/harness/live',
@@ -418,207 +276,26 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
         }
       },
     },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/message',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessMessageBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the message request needs one session id and a non-blank text within the prompt cap')
-          writeJson(res, 200, { session: await service.harnessMessage(body.id, body.text) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/cancel',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessSessionActionBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the cancel request needs one session id')
-          writeJson(res, 200, { session: await service.harnessCancel(body.id) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/permission',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessPermissionBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the permission request needs a session id, a request id and an option id')
-          writeJson(res, 200, { session: await service.harnessPermission(body.id, body.requestId, body.optionId) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/harness/close',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseHarnessSessionActionBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the close request needs one session id')
-          await service.harnessClose(body.id)
-          writeJson(res, 200, { ok: true })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native/launch',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeLaunchBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the native launch request needs one squad, member, or harness target')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.launch(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/ids',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
-        if (!guard(req, res)) return
-        try {
-          writeJson(res, 200, native === undefined ? { sessionIds: [] } : native.mirrorIds())
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/prompt',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorPromptBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror prompt needs a mirror session id and non-blank text within the prompt cap')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.mirrorPrompt(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/cancel',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorCancelBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror cancel request needs one mirror session id')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.mirrorCancel(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/permission',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorPermissionBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror permission request needs a mirror session id, a request id and an option id')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.mirrorPermission(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/configure',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorConfigureBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror configure request needs a mirror session id and a model, reasoningEffort or sessionMode')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, { status: await native.mirrorConfigure(body) })
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/switch',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorSwitchBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror switch request needs a mirror session id and a target')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.mirrorSwitch(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/status',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorStatusBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror status request needs one mirror session id')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.mirrorStatus(body.localSessionId, body.refresh))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: DSH_AGENTS_API_PREFIX + '/native-mirror/close',
-      handler: async (req, res): Promise<void> => {
-        if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
-        if (!guard(req, res)) return
-        try {
-          const body = parseNativeMirrorCloseBody(await post(req, res))
-          if (body === undefined) return refuse(res, 400, 'invalid-request', 'the mirror close request needs one mirror session id')
-          if (native === undefined) return refuse(res, 503, 'harness-adapter-unavailable', 'native agent sessions are unavailable on this host')
-          writeJson(res, 200, await native.mirrorDiscard(body))
-        } catch (error) {
-          replyFailure(res, error)
-        }
-      },
-    },
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/message', parseHarnessMessageBody, 'the message request needs one session id and a non-blank text within the prompt cap',
+      async body => ({ session: await service.harnessMessage(body.id, body.text) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/cancel', parseHarnessSessionActionBody, 'the cancel request needs one session id', async body => ({ session: await service.harnessCancel(body.id) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/permission', parseHarnessPermissionBody, 'the permission request needs a session id, a request id and an option id',
+      async body => ({ session: await service.harnessPermission(body.id, body.requestId, body.optionId) })),
+    routePost(DSH_AGENTS_API_PREFIX + '/harness/close', parseHarnessSessionActionBody, 'the close request needs one session id',
+      async body => {
+        await service.harnessClose(body.id)
+        return { ok: true }
+      }),
+    routePost(DSH_AGENTS_API_PREFIX + '/native/launch', parseNativeLaunchBody, 'the native launch request needs one squad, member, or harness target', (body, native) => native.launch(body), true),
+    get(DSH_AGENTS_API_PREFIX + '/native-mirror/ids', () => native === undefined ? { sessionIds: [] } : native.mirrorIds()),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/prompt', parseNativeMirrorPromptBody, 'the mirror prompt needs a mirror session id and non-blank text within the prompt cap', (body, native) => native.mirrorPrompt(body), true),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/cancel', parseNativeMirrorCancelBody, 'the mirror cancel request needs one mirror session id', (body, native) => native.mirrorCancel(body), true),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/permission', parseNativeMirrorPermissionBody, 'the mirror permission request needs a mirror session id, a request id and an option id',
+      (body, native) => native.mirrorPermission(body), true),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/configure', parseNativeMirrorConfigureBody, 'the mirror configure request needs a mirror session id and a model, reasoningEffort or sessionMode',
+      async (body, native) => ({ status: await native.mirrorConfigure(body) }), true),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/switch', parseNativeMirrorSwitchBody, 'the mirror switch request needs a mirror session id and a target', (body, native) => native.mirrorSwitch(body), true),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/status', parseNativeMirrorStatusBody, 'the mirror status request needs one mirror session id', (body, native) => native.mirrorStatus(body.localSessionId, body.refresh), true),
+    routePost(DSH_AGENTS_API_PREFIX + '/native-mirror/close', parseNativeMirrorCloseBody, 'the mirror close request needs one mirror session id', (body, native) => native.mirrorDiscard(body), true),
   ] satisfies WebRoute[]).map((route): WebRoute => ({ ...route, auth: 'anonymous' }))
 }

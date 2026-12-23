@@ -10,10 +10,12 @@ import { CardForm, booleanField, type CardActions, type CardShell, type FieldSta
 
 export interface AgentsSettings {
   announceToAgent?: boolean
+  autoOpenTeamLive?: boolean
 }
 
 export interface AgentsSettingsCardState extends CardShell {
   announceToAgent: CardFieldState
+  autoOpenTeamLive: CardFieldState
 }
 
 export interface AgentsSettingsCardFace extends CardActions {
@@ -27,7 +29,7 @@ export class AgentsSettingsCardController {
   private readonly store: SnapshotStore<AgentsSettingsCardState>
 
   constructor(scope: ConfigForm<AgentsSettings>) {
-    this.form = new CardForm(scope, [booleanField('announceToAgent')])
+    this.form = new CardForm(scope, [booleanField('announceToAgent'), booleanField('autoOpenTeamLive')])
     this.store = this.form.bind(() => this.projection())
   }
 
@@ -35,6 +37,7 @@ export class AgentsSettingsCardController {
     return {
       ...this.form.shell(),
       announceToAgent: this.form.field('announceToAgent'),
+      autoOpenTeamLive: this.form.field('autoOpenTeamLive'),
     }
   }
 
@@ -88,6 +91,17 @@ export function AgentsSettingsCard(props: AgentsSettingsCardProps) {
         {...state.announceToAgent}
         onEdit={(text) => { props.edit('announceToAgent', text) }}
         onReset={() => { props.resetField('announceToAgent') }}
+      />
+      <BooleanField
+        id="settings-agents-auto-open-team-live"
+        label={t('settings.autoOpenTeamLive')}
+        hint={t('settings.autoOpenTeamLiveHint')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.autoOpenTeamLive}
+        onEdit={(text) => { props.edit('autoOpenTeamLive', text) }}
+        onReset={() => { props.resetField('autoOpenTeamLive') }}
       />
     </PluginSettingsCard>
   )

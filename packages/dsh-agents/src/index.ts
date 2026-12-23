@@ -29,6 +29,7 @@ export const inject = ['systemPrompt', 'typertGateway', 'webServer']
 export type ConfigInput = {
   enabled?: boolean
   announceToAgent?: boolean
+  autoOpenTeamLive?: boolean
 }
 
 type ConfigField<T> = Volatile<T> | T
@@ -36,17 +37,21 @@ type ConfigField<T> = Volatile<T> | T
 export interface Config {
   enabled?: ConfigField<boolean>
   announceToAgent?: ConfigField<boolean>
+  autoOpenTeamLive?: ConfigField<boolean>
 }
 
-/** enabled reloads the row; announceToAgent is volatile so commits reach the running fiber. */
+/** enabled reloads the row; announceToAgent and autoOpenTeamLive are volatile so commits reach the running fiber. */
 export const Config: z<ConfigInput, Config> = z.object({
   enabled: z.boolean().default(true).description('Mount the agent squad ledger, its routes, the member-brief section, the squad tools, and the Team-mode switch a squad Lead needs.'),
   announceToAgent: z.boolean().default(false).volatile().description('Announce the squad tool surface to every agent through one system-prompt section. The section names only the tools this session can really see.'),
+  autoOpenTeamLive: z.boolean().default(true).volatile().description('Open the Squad live right-sidebar tab when a subagent starts running in the on-screen session and the tab is not already shown.'),
 })
 
 export const DEFAULT_ENABLED = true
 
 export const DEFAULT_ANNOUNCE_TO_AGENT = false
+
+export const DEFAULT_AUTO_OPEN_TEAM_LIVE = true
 
 function captureAgentsConnection(ctx: Context): HostConnectionReader {
   try {

@@ -1782,7 +1782,7 @@ function boolFieldModel(val: unknown, def: boolean, field: string, coerceStrings
 
 function cfgErr(message: string): Outcome { return { ok: false, name: 'ValidationError', code: '', message } }
 
-function configModel(input: unknown, announceDefault = false, coerceStrings = false): Outcome {
+function configModel(input: unknown, announceDefault = false, coerceStrings = false, autoOpenDefault = true): Outcome {
   if (input !== undefined && input !== null) {
     if (typeof input !== 'object' || Array.isArray(input)) return cfgErr('expected object but got ' + String(input))
   }
@@ -1791,23 +1791,29 @@ function configModel(input: unknown, announceDefault = false, coerceStrings = fa
   if (en.err !== undefined) return cfgErr(en.err)
   const an = boolFieldModel(rec.announceToAgent, announceDefault, 'announceToAgent', coerceStrings)
   if (an.err !== undefined) return cfgErr(an.err)
+  const ao = boolFieldModel(rec.autoOpenTeamLive, autoOpenDefault, 'autoOpenTeamLive', coerceStrings)
+  if (ao.err !== undefined) return cfgErr(ao.err)
   const extras: Record<string, unknown> = {}
-  for (const k of Object.keys(rec)) if (k !== 'enabled' && k !== 'announceToAgent') extras[k] = rec[k]
+  for (const k of Object.keys(rec)) if (k !== 'enabled' && k !== 'announceToAgent' && k !== 'autoOpenTeamLive') extras[k] = rec[k]
   return {
     ok: true,
-    value: { enabled: en.v, announceVolatile: an.v, volatileOwnKeys: ['get'], extras },
+    value: { enabled: en.v, announceVolatile: an.v, autoOpenVolatile: ao.v, volatileOwnKeys: ['get'], autoOpenVolatileOwnKeys: ['get'], extras },
   }
 }
 
 function projectRealConfig(out: Record<string, unknown>): Record<string, unknown> {
   const av = out.announceToAgent
+  const ao = out.autoOpenTeamLive
   const getOk = typeof av === 'object' && av !== null && typeof (av as { get?: unknown }).get === 'function'
+  const autoGetOk = typeof ao === 'object' && ao !== null && typeof (ao as { get?: unknown }).get === 'function'
   const extras: Record<string, unknown> = {}
-  for (const k of Object.keys(out)) if (k !== 'enabled' && k !== 'announceToAgent') extras[k] = out[k]
+  for (const k of Object.keys(out)) if (k !== 'enabled' && k !== 'announceToAgent' && k !== 'autoOpenTeamLive') extras[k] = out[k]
   return {
     enabled: out.enabled,
     announceVolatile: getOk ? (av as { get: () => unknown }).get() : 'MISSING_GETTER',
+    autoOpenVolatile: autoGetOk ? (ao as { get: () => unknown }).get() : 'MISSING_GETTER',
     volatileOwnKeys: typeof av === 'object' && av !== null ? Object.keys(av) : ['BAD'],
+    autoOpenVolatileOwnKeys: typeof ao === 'object' && ao !== null ? Object.keys(ao) : ['BAD'],
     extras,
   }
 }
@@ -1819,6 +1825,7 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
     const obj: Record<string, unknown> = {}
     if (rng.bool(0.85)) obj.enabled = rng.pick(fieldPool)
     if (rng.bool(0.85)) obj.announceToAgent = rng.pick(fieldPool)
+    if (rng.bool(0.85)) obj.autoOpenTeamLive = rng.pick(fieldPool)
     if (rng.bool(0.2)) obj.extraTag = rng.pick<unknown>(['keep', '', 0, -1, CJK, SMP, { k: 1 }])
     return obj
   },
@@ -1827,6 +1834,7 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
     const out: unknown[] = [{}]
     if ('enabled' in value) out.push({ enabled: value.enabled })
     if ('announceToAgent' in value) out.push({ announceToAgent: value.announceToAgent })
+    if ('autoOpenTeamLive' in value) out.push({ autoOpenTeamLive: value.autoOpenTeamLive })
     return out
   },
 }
@@ -1834,8 +1842,8 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
   it('operator validating plugin Config settings defaults volatile announce flags and rejects non-boolean values', () => {
     // Given config inputs with omitted/null fields, non-boolean coercions, extra keys and invalid root shapes
     const parseCfg = Config as unknown as (input?: unknown) => Record<string, unknown>
-    const mutant1 = (input: unknown): Outcome => configModel(input, true, false)
-    const mutant2 = (input: unknown): Outcome => configModel(input, false, true)
+    const mutant1 = (input: unknown): Outcome => configModel(input, true, false, false)
+    const mutant2 = (input: unknown): Outcome => configModel(input, false, true, false)
     // When running Config schema resolution against independent settings oracle over 200 runs
     const report = forAll(ARB_CONFIG_INPUT, (input) => {
       const real = outcomeOf(() => projectRealConfig(parseCfg(input)))
@@ -1859,6 +1867,12 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
     })
     expect(outcomeOf(() => parseCfg({ announceToAgent: 'bad' }))).toEqual({
       ok: false, name: 'ValidationError', code: '', message: '$.announceToAgent expected boolean but got bad',
+    })
+    expect((emptyA.autoOpenTeamLive as { get: () => boolean }).get()).toBe(true)
+    expect(emptyA.autoOpenTeamLive === emptyB.autoOpenTeamLive).toBe(false)
+    expect((enabledOnly.autoOpenTeamLive as { get: () => boolean }).get()).toBe(true)
+    expect(outcomeOf(() => parseCfg({ autoOpenTeamLive: 'bad' }))).toEqual({
+      ok: false, name: 'ValidationError', code: '', message: '$.autoOpenTeamLive expected boolean but got bad',
     })
     expect(outcomeOf(() => parseCfg([]))).toEqual({
       ok: false, name: 'ValidationError', code: '', message: 'expected object but got ',

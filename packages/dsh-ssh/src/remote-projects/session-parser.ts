@@ -62,6 +62,7 @@ export interface SliceSessionOptions {
 
 export interface DecodedHeadlessLine {
   sessionId?: string
+  accepted?: boolean
   event?: RemoteTurnLiveEvent
   final?: { ok: boolean; text?: string; error?: string }
 }
@@ -1467,6 +1468,10 @@ export function parseHeadlessEventLine(rawLine: string): DecodedHeadlessLine | u
 
   const type = readString(obj.type)
   const sessionId = readString(obj.sessionId) ?? readString(obj.session_id)
+
+  if (type === 'prompt_accepted') {
+    return sessionId !== undefined ? { sessionId, accepted: true } : undefined
+  }
 
   if (type === 'session' || type === 'start' || type === 'started') {
     return sessionId !== undefined

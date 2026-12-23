@@ -557,20 +557,25 @@ function mapPromptData(data: unknown, pending: { requestId: string; text: string
   return { data, nextPending: pending }
 }
 
-function promptTextOf(request: MirrorPromptRequest): string {
+function promptContentOf(request: MirrorPromptRequest): { text: string; images: string[] } {
   const content = request.content
   if (Array.isArray(content)) {
+    const images: string[] = []
     for (const part of content) {
       if (typeof part === 'string') continue
+      if (isRecord(part) && part.type === 'file' && typeof part.receiptId === 'string' && part.receiptId.startsWith('pimg-')) {
+        images.push(part.receiptId)
+        continue
+      }
       if (!isRecord(part) || part.type !== 'text') {
-        throw new Error('native mirror prompts only support text content')
+        throw new Error('native mirror prompts only support text content and uploaded images')
       }
     }
     const text = messageTextOf(content)
-    if (text.trim() === '') throw new Error('prompt cannot be empty')
-    return text
+    if (text.trim() === '' && images.length === 0) throw new Error('prompt cannot be empty')
+    return { text, images }
   }
-  if (typeof request.prompt === 'string' && request.prompt.trim() !== '') return request.prompt
+  if (typeof request.prompt === 'string' && request.prompt.trim() !== '') return { text: request.prompt, images: [] }
   throw new Error('prompt cannot be empty')
 }
 
@@ -579,6 +584,7 @@ export class RemoteSessionMirror {
   private readonly ctx: MirrorContext | undefined
   private readonly registryPath: string
   private readonly pollMs: number
+  private readonly acceptTimeoutMs: number
   private readonly registry = new Map<string, MirrorRegistryRecord>()
   private readonly entries = new Map<string, MirrorEntry>()
   private readonly byRemote = new Map<string, string>()
@@ -593,10 +599,11 @@ export class RemoteSessionMirror {
   private readonly resolvingParents = new Set<string>()
   private readonly pendingAliasByLocal = new Map<string, string>()
 
-  constructor(options: { manager: RemoteProjectsManager; ctx?: MirrorContext; pollMs?: number; registryPath?: string }) {
+  constructor(options: { manager: RemoteProjectsManager; ctx?: MirrorContext; pollMs?: number; registryPath?: string; acceptTimeoutMs?: number }) {
     this.manager = options.manager
     this.ctx = options.ctx
     this.pollMs = options.pollMs ?? MIRROR_POLL_MS
+    this.acceptTimeoutMs = options.acceptTimeoutMs ?? 30_000
     this.registryPath = options.registryPath ?? mirrorRegistryPath()
     this.loadRegistry()
     this.setupProjectionHooks()
@@ -768,12 +775,13 @@ export class RemoteSessionMirror {
   async promptMirror(localSessionId: string, request: MirrorPromptRequest): Promise<{ accepted: true }> {
     const entry = this.entries.get(localSessionId)
     if (entry === undefined) throw new Error('mirror session is not open')
-    const text = promptTextOf(request)
+    const { text, images } = promptContentOf(request)
     const requestId = typeof request.requestId === 'string' && request.requestId !== '' ? request.requestId : randomUUID()
     const mode = request.mode === 'steer' ? 'steer' : 'queue'
     const cwd = entry.cwd
     if (cwd === undefined || cwd === '') throw new Error('mirror session has no remote working directory')
     if (entry.header.origin === 'subagent') {
+      if (images.length > 0) throw new Error('native mirror subagent prompts only support text content')
       entry.pendingPrompt = { requestId, text }
       try {
         await this.manager.promptRemoteSubagent({
@@ -795,6 +803,7 @@ export class RemoteSessionMirror {
     const fresh = entry.fresh === true
     let accepted = false
     let settled = false
+    let expired = false
     let resolveOutcome: () => void = () => {}
     let rejectOutcome: (error: Error) => void = () => {}
     const outcome = new Promise<void>((resolve, reject) => { resolveOutcome = resolve; rejectOutcome = reject })
@@ -804,9 +813,20 @@ export class RemoteSessionMirror {
       if (error !== undefined) rejectOutcome(error)
       else resolveOutcome()
     }
-    const timer = setTimeout(() => { finish(new Error('remote prompt was not accepted in time')) }, 30_000)
+    const timer = setTimeout(() => {
+      if (settled) return
+      expired = true
+      if (entry.pendingPrompt?.requestId === requestId) entry.pendingPrompt = undefined
+      if (entry.activeRunId !== undefined) {
+        this.manager.cancelTurn(entry.activeRunId)
+        entry.activeRunId = undefined
+      }
+      if (entry.running) { entry.running = false; this.emitStatus(entry, false) }
+      finish(new Error('remote prompt was not accepted in time'))
+    }, this.acceptTimeoutMs)
     timer.unref?.()
     const send = (frame: Record<string, unknown>): void => {
+      if (expired) return
       if (frame.type === 'turn_started') {
         accepted = true
         if (fresh) entry.fresh = false
@@ -830,6 +850,11 @@ export class RemoteSessionMirror {
           entry.pendingPrompt = undefined
           finish(new Error(message))
         } else {
+          if (frame.ok !== true && frame.cancelled !== true) {
+            const message = typeof frame.error === 'string' && frame.error !== '' ? frame.error : 'remote turn failed'
+            entry.error = message
+            try { this.ctx?.emit?.('api-session/error', entry.localId, message) } catch { /* error forwarding is best effort */ }
+          }
           if (typeof frame.runId === 'string' && entry.activeRunId === frame.runId) entry.activeRunId = undefined
           if (entry.running) { entry.running = false; this.emitStatus(entry, false) }
           void this.syncEntry(entry).catch(() => {})
@@ -842,8 +867,11 @@ export class RemoteSessionMirror {
       cwd,
       sessionId: entry.remoteId,
       prompt: text,
+      ...(images.length > 0 ? { images } : {}),
       mode,
       ...(fresh ? { freshSession: true } : {}),
+      awaitRemoteAccept: true,
+      onRunId: (runId) => { if (!expired) entry.activeRunId = runId },
       ...(entry.turnOptions.provider !== undefined ? { provider: entry.turnOptions.provider } : {}),
       ...(entry.turnOptions.model !== undefined ? { model: entry.turnOptions.model } : {}),
       ...(entry.turnOptions.reasoningEffort !== undefined ? { reasoningEffort: entry.turnOptions.reasoningEffort } : {}),
@@ -851,6 +879,7 @@ export class RemoteSessionMirror {
       ...(entry.turnOptions.agentPreset !== undefined ? { agentPreset: entry.turnOptions.agentPreset } : {}),
     }, send as never)
     void run.catch((error: unknown) => {
+      if (expired) return
       if (!accepted) {
         entry.pendingPrompt = undefined
         finish(error instanceof Error ? error : new Error(String(error)))

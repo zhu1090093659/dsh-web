@@ -571,6 +571,7 @@ export const REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES = 30 * 1024 * 1024
 /** Stored image receipt returned by the Host before a prompt references it. */
 export interface RemotePromptImageUploadReceipt {
   id: string
+  attachmentId?: string
   mediaType: RemotePromptImageMediaType
   bytes: number
   name?: string

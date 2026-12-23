@@ -625,6 +625,11 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     const badTypeRes = await httpRaw(port, 'POST', SSH_API.projectsPromptImage, pngBytes, {
       'content-type': 'image/jpeg',
     })
+    const discardedRes = await httpRaw(port, 'POST', SSH_API.projectsPromptImage, pngBytes, {
+      'content-type': 'image/png',
+    })
+    const discardedId = (discardedRes.body.image as { id: string }).id
+    const deleteRes = await httpJson(port, 'DELETE', `${SSH_API.projectsPromptImage}?id=${encodeURIComponent(discardedId)}`)
     const image = uploadRes.body.image as { id: string; mediaType: string; bytes: number; name?: string }
 
     // When the client sends an image-only turn referencing the uploaded image id over the WebSocket
@@ -649,6 +654,7 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(uploadRes.status).toBe(201)
     expect(image).toMatchObject({ mediaType: 'image/png', bytes: pngBytes.length, name: 'shot.png' })
     expect(badTypeRes.status).toBe(415)
+    expect(deleteRes.status).toBe(200)
     const lastStdin = turnStdins[turnStdins.length - 1] ?? ''
     const payload = JSON.parse(lastStdin) as {
       prompt: string

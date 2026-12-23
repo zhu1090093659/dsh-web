@@ -110,6 +110,14 @@ function query(params: Record<string, string | number | undefined>): string {
   return text === '' ? '' : '?' + text
 }
 
+function encodeBase64Bytes(data: Uint8Array): string {
+  let binary = ''
+  for (let offset = 0; offset < data.length; offset += 0x8000) {
+    binary += String.fromCharCode(...data.subarray(offset, offset + 0x8000))
+  }
+  return btoa(binary)
+}
+
 function decodeBase64Bytes(data: string): Uint8Array {
   const clean = data.replace(/\s+/g, '')
   const binary = atob(clean)
@@ -1026,6 +1034,25 @@ export class SshApi {
     })
     const body = await readJson<{ image: RemotePromptImageUploadReceipt }>(response)
     return body.image
+  }
+
+  async discardRemotePromptImage(params: { id: string }): Promise<void> {
+    const response = await fetch(SSH_API.projectsPromptImage + query({ id: params.id }), { method: 'DELETE' })
+    await readJson<{ ok: true }>(response)
+  }
+
+  async readRemoteSessionAttachment(params: { alias: string; attachmentId: string }): Promise<string> {
+    const target = buildRemoteImageUrl({
+      alias: params.alias,
+      image: { source: 'attachment', attachmentId: params.attachmentId },
+    })
+    if (target === undefined) throw new SshApiError('remote attachment URL is unavailable')
+    const response = await fetch(target)
+    if (!response.ok) {
+      const text = await response.text()
+      throw new SshApiError(extractError(text) ?? `HTTP ${response.status}`)
+    }
+    return encodeBase64Bytes(new Uint8Array(await response.arrayBuffer()))
   }
 
   async sessionMeta(paths: string[], alias?: string): Promise<RemoteSessionMeta> {

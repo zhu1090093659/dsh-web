@@ -211,7 +211,7 @@ export interface RemoteIndexProbeOutput {
 
 export const INDEX_PROBE_CACHE_FILE = 'dsh-ssh-index-cache-v1.json'
 export const INDEX_PROBE_CACHE_VERSION = 1
-const PROBE_CACHE_ROOTS = ['sessions', 'storages', 'profiles', 'settings.yaml', 'dsh-ssh-host-turn.sock']
+const PROBE_CACHE_ROOTS = ['sessions', 'storages', 'profiles', 'settings.yaml', 'dsh-ssh-host-turn.sock', 'dsh-ssh-mirrors.json']
 const PROBE_CACHE_MARKER = 'DSH_SSH_PROBE_CACHE:'
 const PROBE_CACHE_MAX_BYTES = 1024 * 1024
 const SCRIPT_PROBE_CACHE_KEY = String.raw`function probeCacheInputKey(input) {
@@ -259,7 +259,7 @@ export function buildIndexCacheCheckCommand(input: { dshHome?: string; dshBin?: 
     binSelect,
     'set --',
     'R=""',
-    'for P in "$H/sessions" "$H/storages" "$H/profiles" "$H/settings.yaml" "$H/dsh-ssh-host-turn.sock"; do if [ -e "$P" ]; then R="${R}1"; set -- "$@" "$P"; else R="${R}0"; fi; done',
+    'for P in "$H/sessions" "$H/storages" "$H/profiles" "$H/settings.yaml" "$H/dsh-ssh-host-turn.sock" "$H/dsh-ssh-mirrors.json"; do if [ -e "$P" ]; then R="${R}1"; set -- "$@" "$P"; else R="${R}0"; fi; done',
     'if [ -n "$D" ] && [ -e "$D" ]; then set -- "$@" "$D"; fi',
     'if [ "$#" -gt 0 ]; then',
     '  N=$(find -H "$@" \\( -newer "$S" -o -cnewer "$S" \\) -print 2>/dev/null) || { printf \'DSH_SSH_PROBE_CACHE:stale\\n\'; exit 0; }',
@@ -468,8 +468,12 @@ try {
   const wsPath = path.join(dshHome, 'storages', 'workspace.json');
   const projCacheDir = path.join(dshHome, 'storages', 'session_projcache', 'sessions');
   const sessionsRoot = path.join(dshHome, 'sessions');
+  const mirrorRegistryPath = path.join(dshHome, 'dsh-ssh-mirrors.json');
 
   const fpParts = [];
+  let mirrorRegistrySource = null;
+  try { mirrorRegistrySource = fs.readFileSync(mirrorRegistryPath, 'utf8'); } catch {}
+  fpParts.push('mr:' + (mirrorRegistrySource === null ? 'none' : crypto.createHash('sha256').update(mirrorRegistrySource).digest('hex')));
   const wsStat = safeStat(wsPath);
   if (wsStat) fpParts.push('ws:' + Math.trunc(wsStat.mtimeMs) + ':' + wsStat.size);
   else fpParts.push('ws:none');
@@ -539,7 +543,7 @@ try {
   } catch {}
   if (hostTurnAvailable) hostTurnAvailable = await readHostTurnHello(hostTurnSocketPath);
   fpParts.push('ht:' + (hostTurnAvailable ? '1' : '0'));
-  fpParts.push('pv:3');
+  fpParts.push('pv:4');
 
   function readHostTurnHello(sockPath) {
     return new Promise(function(resolve) {
@@ -738,6 +742,19 @@ try {
   const pinnedSet = new Set(Array.isArray(globalState.pinnedSessionIds) ? globalState.pinnedSessionIds : []);
   const archivedSet = new Set(Array.isArray(globalState.archivedSessionIds) ? globalState.archivedSessionIds : []);
 
+  const mirrorSessionIds = new Set();
+  let mirrorRegistry = null;
+  if (mirrorRegistrySource !== null) {
+    try { mirrorRegistry = JSON.parse(mirrorRegistrySource); } catch {}
+  }
+  if (mirrorRegistry && mirrorRegistry.version === 1 && mirrorRegistry.sessions && typeof mirrorRegistry.sessions === 'object' && !Array.isArray(mirrorRegistry.sessions)) {
+    for (const [localId, record] of Object.entries(mirrorRegistry.sessions)) {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+      if (typeof record.alias !== 'string' || record.alias.trim() === '' || typeof record.remoteId !== 'string' || record.remoteId.trim() === '') continue;
+      mirrorSessionIds.add(localId);
+    }
+  }
+
   const sessionMap = new Map();
   const allSessionIds = new Set([...projCacheFiles.keys(), ...diskSessionFiles.keys()]);
   for (const wid of workspaceOrder) {
@@ -748,6 +765,7 @@ try {
   }
 
   for (const sid of allSessionIds) {
+    if (mirrorSessionIds.has(sid)) continue;
     const pc = projCacheFiles.get(sid);
     const sf = diskSessionFiles.get(sid);
     let cwd = '';

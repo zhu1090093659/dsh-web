@@ -141,7 +141,7 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   并紧随写入伴随戳文件 `$C.stamp`（$S，0600 原子写，内容 `scanStartMs`，mtime 精确设为 `scanStartMs / 1000`）；
   无存活 worker 且非强制刷新、非 Windows 远端时，manager 先经 POSIX shell 戳检查（要求 $C 与 $S 均存在，
   跑 `find -H` 对参数路径跟随符号链接并做分组 `-newer $S` 或 `-cnewer $S` 检查覆盖 sessions / storages / profiles /
-  settings.yaml / host-turn 套接字 / 解析出的 dsh 二进制——`-H` 检查软链目标 dsh，`-cnewer` 抓 utimes 回拨 mtime，
+  settings.yaml / host-turn 套接字 / 镜像登记文件 / 解析出的 dsh 二进制——`-H` 检查软链目标 dsh，`-cnewer` 抓 utimes 回拨 mtime，
   2 秒回拨只作用于 $C 不作用于 $S 所以不误判扫描前写入的文件）命中快照；`find` 失败、$C/$S 缺失（旧无 .stamp 判 miss 重建）或解码不通过一律按 stale/miss 回退到完整探测，`miss` 时丢弃 previousFingerprint 强制重写缓存。
   `decodeIndexCacheCheck` 只接受 version、inputKey、ok、dshPath 全部匹配的 fresh 信封。DSH 安装目录自带的
   preset 文件不在戳覆盖范围（由下一次完整探测更新）。

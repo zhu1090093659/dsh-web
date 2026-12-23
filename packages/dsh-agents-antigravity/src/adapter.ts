@@ -41,26 +41,6 @@ function commandOf(profile: HarnessProfile): string {
   return configured === undefined || configured === '' ? defaultCommand : configured
 }
 
-function modelOf(profile: HarnessProfile): string | undefined {
-  const model = profile.model?.trim()
-  return model === undefined || model === '' ? undefined : model
-}
-
-function appDataDirOf(profile: HarnessProfile): string | undefined {
-  const dir = profile.appDataDir?.trim()
-  return dir === undefined || dir === '' ? undefined : dir
-}
-
-function reasoningEffortOf(profile: HarnessProfile): string | undefined {
-  const effort = profile.reasoningEffort?.trim()
-  return effort === undefined || effort === '' ? undefined : effort
-}
-
-function agentOf(profile: HarnessProfile): string | undefined {
-  const agent = profile.agent?.trim()
-  return agent === undefined || agent === '' ? undefined : agent
-}
-
 function isMagpieWrapperCommand(command: string): boolean {
   const base = (command.split(/[\\/]/).pop() ?? "").toLowerCase()
   return base === 'agy-magpie' || base === 'agy-magpie.exe' || base === 'agy-magpie.cmd' || base === 'agy-magpie.bat'
@@ -95,13 +75,13 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
   }
   const argv = [commandOf(profile), '--prompt=' + input.prompt, '--output-format', 'json', '--dangerously-skip-permissions']
   argv.push(...settingsArgs(profile))
-  const appDataDir = appDataDirOf(profile)
+  const appDataDir = profile.appDataDir?.trim() || undefined
   if (appDataDir !== undefined) argv.push('--app-data-dir', appDataDir)
-  const model = modelOf(profile)
+  const model = profile.model?.trim() || undefined
   if (model !== undefined) argv.push('--model', model)
-  const effort = reasoningEffortOf(profile)
+  const effort = profile.reasoningEffort?.trim() || undefined
   if (effort !== undefined) argv.push('--effort', effort)
-  const agent = agentOf(profile)
+  const agent = profile.agent?.trim() || undefined
   if (agent !== undefined) argv.push('--agent', agent)
   argv.push(...(profile.args ?? []))
   return { argv }
@@ -111,9 +91,9 @@ export const protocol: HarnessProtocolDescriptor = {
   kind: 'acp',
   launch(profile) {
     const argv = [commandOf(profile), ...settingsArgs(profile), 'acp']
-    const appDataDir = appDataDirOf(profile)
+    const appDataDir = profile.appDataDir?.trim() || undefined
     if (appDataDir !== undefined) argv.push('--app-data-dir', appDataDir)
-    const agent = agentOf(profile)
+    const agent = profile.agent?.trim() || undefined
     if (agent !== undefined) argv.push('--agent', agent)
     argv.push(...(profile.args ?? []))
     // acp stays argv[1] when settings are unset for wrapper compatibility; model and effort go over ACP.

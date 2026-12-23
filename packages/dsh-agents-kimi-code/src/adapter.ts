@@ -33,11 +33,6 @@ function commandOf(profile: HarnessProfile): string {
   return configured === undefined || configured === '' ? defaultCommand : configured
 }
 
-function modelOf(profile: HarnessProfile): string | undefined {
-  const model = profile.model?.trim()
-  return model === undefined || model === '' ? undefined : model
-}
-
 function hasNoToolCalls(value: unknown): boolean {
   return value === undefined || value === null || (Array.isArray(value) && value.length === 0)
 }
@@ -59,7 +54,7 @@ function parseEvents(stdout: string): Record<string, unknown>[] {
 
 export function invocation(profile: HarnessProfile, input: HarnessInvocationInput): HarnessInvocation {
   const argv = [commandOf(profile), '--prompt=' + input.prompt, '--output-format', 'stream-json']
-  const model = modelOf(profile)
+  const model = profile.model?.trim() || undefined
   if (model !== undefined) argv.push('--model', model)
   argv.push(...(profile.args ?? []))
   return { argv }

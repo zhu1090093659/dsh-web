@@ -37,21 +37,6 @@ function commandOf(profile: HarnessProfile): string {
   return configured === undefined || configured === '' ? defaultCommand : configured
 }
 
-function modelOf(profile: HarnessProfile): string | undefined {
-  const model = profile.model?.trim()
-  return model === undefined || model === '' ? undefined : model
-}
-
-function cliProfileOf(profile: HarnessProfile): string | undefined {
-  const cliProfile = profile.cliProfile?.trim()
-  return cliProfile === undefined || cliProfile === '' ? undefined : cliProfile
-}
-
-function reasoningEffortOf(profile: HarnessProfile): string | undefined {
-  const effort = profile.reasoningEffort?.trim()
-  return effort === undefined || effort === '' ? undefined : effort
-}
-
 function parseEvents(stdout: string): Record<string, unknown>[] {
   const events: Record<string, unknown>[] = []
   for (const line of stdout.split(/\r?\n/)) {
@@ -83,11 +68,11 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
     throw new Error('Codex one-shot invocation cannot ask for permissions; use the app-server session or set permissions to auto')
   }
   const argv = [commandOf(profile), 'exec', '--json', '--sandbox', 'danger-full-access', '--skip-git-repo-check']
-  const cliProfile = cliProfileOf(profile)
+  const cliProfile = profile.cliProfile?.trim() || undefined
   if (cliProfile !== undefined) argv.push('--profile', cliProfile)
-  const model = modelOf(profile)
+  const model = profile.model?.trim() || undefined
   if (model !== undefined) argv.push('--model', model)
-  const effort = reasoningEffortOf(profile)
+  const effort = profile.reasoningEffort?.trim() || undefined
   if (effort !== undefined) argv.push('--config', 'model_reasoning_effort=' + JSON.stringify(effort))
   argv.push(...(profile.args ?? []))
   argv.push('-')

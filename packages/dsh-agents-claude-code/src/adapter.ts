@@ -41,21 +41,6 @@ function commandOf(profile: HarnessProfile): string {
   return configured === undefined || configured === '' ? defaultCommand : configured
 }
 
-function modelOf(profile: HarnessProfile): string | undefined {
-  const model = profile.model?.trim()
-  return model === undefined || model === '' ? undefined : model
-}
-
-function reasoningEffortOf(profile: HarnessProfile): string | undefined {
-  const effort = profile.reasoningEffort?.trim()
-  return effort === undefined || effort === '' ? undefined : effort
-}
-
-function agentOf(profile: HarnessProfile): string | undefined {
-  const agent = profile.agent?.trim()
-  return agent === undefined || agent === '' ? undefined : agent
-}
-
 function settingsArgs(profile: HarnessProfile): string[] {
   if (isRecord(profile.settings)) return ['--settings', JSON.stringify(profile.settings)]
   const settingsPath = profile.settingsPath?.trim()
@@ -89,11 +74,11 @@ export function invocation(profile: HarnessProfile, input: HarnessInvocationInpu
     throw new Error('Claude Code one-shot invocation cannot ask for permissions; use the persistent stream-json session or set permissions to auto')
   }
   const argv = [commandOf(profile), '-p', '--output-format', 'json', '--dangerously-skip-permissions']
-  const model = modelOf(profile)
+  const model = profile.model?.trim() || undefined
   if (model !== undefined) argv.push('--model', model)
-  const effort = reasoningEffortOf(profile)
+  const effort = profile.reasoningEffort?.trim() || undefined
   if (effort !== undefined) argv.push('--effort', effort)
-  const agent = agentOf(profile)
+  const agent = profile.agent?.trim() || undefined
   if (agent !== undefined) argv.push('--agent', agent)
   argv.push(...settingsArgs(profile))
   argv.push(...(profile.args ?? []))
@@ -106,11 +91,11 @@ export const protocol: HarnessProtocolDescriptor = {
     const argv = [commandOf(profile), '-p', '--output-format', 'stream-json', '--verbose', '--input-format', 'stream-json', '--include-partial-messages']
     if ((profile.permissions ?? 'auto') === 'manual') argv.push('--permission-prompt-tool=stdio', '--permission-mode', 'default')
     else argv.push('--dangerously-skip-permissions')
-    const model = modelOf(profile)
+    const model = profile.model?.trim() || undefined
     if (model !== undefined) argv.push('--model', model)
-    const effort = reasoningEffortOf(profile)
+    const effort = profile.reasoningEffort?.trim() || undefined
     if (effort !== undefined) argv.push('--effort', effort)
-    const agent = agentOf(profile)
+    const agent = profile.agent?.trim() || undefined
     if (agent !== undefined) argv.push('--agent', agent)
     argv.push(...settingsArgs(profile))
     argv.push(...(profile.args ?? []))

@@ -383,6 +383,113 @@ describe('day pickers', () => {
 })
 
 
+function trendSnapshot(count: number, currentId: string): UsageOverviewView {
+  const snapshot = overview([])
+  const rows = Array.from({ length: count }, (_, index) => {
+    const total = (count - index) * 1000
+    return {
+      provider: `provider-${index + 1}`,
+      totals: { ...emptyTotals(), inputTokens: total, calls: count - index },
+      models: [0.5, 0.25, 0.15, 0.1].map((share, modelIndex) => ({
+        model: `model-${index + 1}-${modelIndex + 1}`,
+        totals: { ...emptyTotals(), inputTokens: Math.round(total * share), calls: 1 },
+      })),
+    }
+  })
+  snapshot.usage.range = {
+    from: '2026-01-01',
+    to: '2026-01-30',
+    totals: { ...emptyTotals(), inputTokens: rows.reduce((sum, row) => sum + row.totals.inputTokens, 0), calls: count },
+    providers: rows,
+  }
+  snapshot.current = { provider: currentId, model: '', source: 'live' }
+  return snapshot
+}
+
+function trendCardOf(container: HTMLElement): HTMLElement {
+  const card = container.querySelector('[data-dsh-part="trend-card"]')
+  if (!(card instanceof HTMLElement)) throw new Error('trend card not rendered')
+  return card
+}
+
+function trendRowIds(card: HTMLElement): Array<string | null> {
+  return Array.from(card.querySelectorAll('[data-dsh-layout="trend-provider"]')).map((el) => el.getAttribute('data-provider'))
+}
+
+describe('30-day trend', () => {
+  it('user sees the top five 30-day providers and expands model details on demand', () => {
+    // Given eight ranked providers with four models each and an in-top-five current route
+    document.documentElement.lang = 'zh-CN'
+    const { container } = render(<UsageSectionCard {...cardProps(trendSnapshot(8, 'provider-2'))} />)
+    const card = trendCardOf(container)
+    // When the trend card first renders
+    // Then only the top five providers appear and model rows stay collapsed
+    expect(trendRowIds(card)).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5'])
+    expect(within(card).getByText('当前').textContent).toBe('当前')
+    expect(within(card).queryByText('model-1-1')).toBeNull()
+    const toggle = within(card).getByRole('button', { name: /provider-1/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    // When the user expands and then collapses the first provider row
+    fireEvent.click(toggle)
+    // Then all returned model rows for that provider appear, and collapse hides them again
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(['model-1-1', 'model-1-2', 'model-1-3', 'model-1-4'].map((id) => within(card).getByText(id).textContent)).toEqual(['model-1-1', 'model-1-2', 'model-1-3', 'model-1-4'])
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(within(card).queryByText('model-1-1')).toBeNull()
+  })
+
+  it('user reveals and collapses remaining 30-day providers while keeping an out-of-top-five current provider visible', () => {
+    // Given eight providers where the current provider ranks eighth
+    document.documentElement.lang = 'zh-CN'
+    const { container } = render(<UsageSectionCard {...cardProps(trendSnapshot(8, 'provider-8'))} />)
+    const card = trendCardOf(container)
+    // When the trend card renders collapsed
+    const initialIds = trendRowIds(card)
+    // Then the top five plus the current provider appear in source order
+    expect(initialIds).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5', 'provider-8'])
+    const rows = card.querySelectorAll('[data-dsh-layout="trend-provider"]')
+    expect(within(rows[5] as HTMLElement).getByText('当前').textContent).toBe('当前')
+    expect(within(card).queryByText('provider-6')).toBeNull()
+    const showAll = within(card).getByRole('button', { name: '查看全部 8 个提供方' })
+    expect(showAll.getAttribute('aria-expanded')).toBe('false')
+    // When the user expands all providers and then collapses them
+    fireEvent.click(showAll)
+    // Then every provider appears with models still collapsed, and collapsing restores the compact set
+    expect(trendRowIds(card)).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5', 'provider-6', 'provider-7', 'provider-8'])
+    expect(within(card).queryByText('model-6-1')).toBeNull()
+    const collapseAll = within(card).getByRole('button', { name: '收起' })
+    expect(collapseAll.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(collapseAll)
+    expect(trendRowIds(card)).toEqual(initialIds)
+  })
+
+  it('user sees no expand-all control for five or fewer 30-day providers', () => {
+    // Given four providers in the 30-day window
+    document.documentElement.lang = 'zh-CN'
+    const snapshot = trendSnapshot(4, 'provider-1')
+    // When the trend card renders
+    const { container } = render(<UsageSectionCard {...cardProps(snapshot)} />)
+    const card = trendCardOf(container)
+    // Then all four providers render and no expand-all button is offered
+    expect(trendRowIds(card)).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4'])
+    expect(within(card).queryByRole('button', { name: /查看全部/ })).toBeNull()
+  })
+
+  it('user sees no redundant expand-all control when a sixth current provider already fills the compact list', () => {
+    // Given six providers where the current provider ranks sixth
+    document.documentElement.lang = 'zh-CN'
+    const snapshot = trendSnapshot(6, 'provider-6')
+    // When the trend card renders
+    const { container } = render(<UsageSectionCard {...cardProps(snapshot)} />)
+    const card = trendCardOf(container)
+    // Then all six providers already appear and no expand-all button is offered
+    expect(trendRowIds(card)).toHaveLength(6)
+    expect(trendRowIds(card)[5]).toBe('provider-6')
+    expect(within(card).queryByRole('button', { name: /查看全部/ })).toBeNull()
+  })
+})
+
 describe('UsageSectionCard partner banner', () => {
   it('user sees a sponsor-labeled banner above the provider header and tabs with sponsored links', () => {
     // Given an enabled usage page with overview data

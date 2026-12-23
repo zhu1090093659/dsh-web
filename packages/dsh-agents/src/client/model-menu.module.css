@@ -111,8 +111,7 @@
   display: flex;
 }
 .option:hover:not(:disabled),
-.option:focus-visible,
-.optionActive {
+.option:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .option:disabled {
@@ -230,13 +229,6 @@
   opacity: 0.55;
   cursor: default;
 }
-.switchTitle {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
-  padding: 4px 7px 0;
-}
-
 .triggerMirrorButton {
   position: fixed;
   z-index: 1001;

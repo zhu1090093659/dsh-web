@@ -85,18 +85,6 @@ export function createHarnessToolViewRegistry(source: unknown, transport: Agents
   }
 }
 
-export function registerHarnessToolViews(
-  ctx: unknown,
-  profiles: readonly HarnessProfile[],
-  harnessAdapters: readonly HarnessAdapterInfo[],
-  transport: AgentsTransport,
-  existing?: HarnessToolViewRegistry,
-): HarnessToolViewRegistry {
-  const registry = existing ?? createHarnessToolViewRegistry(ctx, transport)
-  registry.sync(profiles, harnessAdapters)
-  return registry
-}
-
 export interface HarnessStateSnapshot {
   readonly profiles: readonly HarnessProfile[]
   readonly adapters: readonly HarnessAdapterInfo[]

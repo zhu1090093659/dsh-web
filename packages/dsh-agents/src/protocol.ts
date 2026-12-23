@@ -237,12 +237,6 @@ export interface HarnessAdapterInfo {
   protocol?: HarnessProtocolKind
 }
 
-export interface HarnessProbeResult {
-  ok: boolean
-  version?: string
-  error?: string
-}
-
 /** One registered adapter's local CLI availability, discovered without saving a profile. */
 export interface HarnessDiscoveryResult {
   adapter: string
@@ -421,10 +415,6 @@ export interface TeamRequestBody {
   team: TeamDraft
 }
 
-export interface TeamResponseBody {
-  team: TeamDefinition
-}
-
 export interface TeamDeleteRequestBody {
   teamId: string
 }
@@ -432,10 +422,6 @@ export interface TeamDeleteRequestBody {
 export interface MemberRequestBody {
   teamId: string
   member: MemberDraft
-}
-
-export interface MemberResponseBody {
-  team: TeamDefinition
 }
 
 export interface MemberDeleteRequestBody {
@@ -453,10 +439,6 @@ export interface RunRequestBody {
   cwd?: string
   /** Leave session title to the official title generator instead of pinning "squad / member". */
   autoTitle?: boolean
-}
-
-export interface RunResponseBody {
-  run: RunRecord
 }
 
 /** The goal travels through team:squad, never through the reserved first user message. */
@@ -561,10 +543,6 @@ export interface HarnessRequestBody {
   harness: HarnessProfileDraft
 }
 
-export interface HarnessResponseBody {
-  harness: HarnessProfile
-}
-
 export interface HarnessDeleteRequestBody {
   harnessId: string
   confirm: true
@@ -589,19 +567,11 @@ export interface HarnessOptionsRequestBody {
   refresh?: boolean
 }
 
-export interface HarnessOptionsResponseBody {
-  options: HarnessOptionSet
-}
-
 export interface HarnessConfigureRequestBody {
   id: string
   model?: string
   reasoningEffort?: string
   sessionMode?: string
-}
-
-export interface HarnessConfigureResponseBody {
-  session: HarnessLiveSessionView
 }
 
 export interface HarnessRunRequestBody {
@@ -613,10 +583,6 @@ export interface HarnessRunRequestBody {
 export interface HarnessRunResponseBody {
   id: string
   session?: HarnessLiveSessionView
-}
-
-export interface OkResponseBody {
-  ok: true
 }
 
 export interface AgentsErrorBody {
@@ -1062,7 +1028,6 @@ function parseMirrorSessionIdBody(value: unknown): NativeMirrorCancelBody | unde
 }
 
 export const parseNativeMirrorCancelBody = parseMirrorSessionIdBody
-export type NativeMirrorCloseBody = NativeMirrorCancelBody
 export const parseNativeMirrorCloseBody = parseMirrorSessionIdBody
 export function parseNativeMirrorStatusBody(value: unknown): NativeMirrorStatusBody | undefined {
   const body = record(value)

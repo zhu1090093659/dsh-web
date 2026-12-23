@@ -203,9 +203,3 @@ export async function loadOfferedPresets(gateway: Pick<MemberRunGateway, 'listPr
   const offered = presets.filter(preset => preset.broken === undefined).map(preset => preset.id)
   return { ok: true, value: offered.length === 0 ? undefined : offered }
 }
-
-/** Omit unusable presets so a pinned Lead cannot fail later. */
-export async function listOfferedPresets(gateway: Pick<MemberRunGateway, 'listPresets'>): Promise<readonly string[] | undefined> {
-  const result = await loadOfferedPresets(gateway)
-  return result.ok ? result.value : undefined
-}

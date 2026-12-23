@@ -28,6 +28,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteDirectoryEntry, RemoteProjectsController, RemoteRightPanelTab } from './controller.ts'
+import { localWorkingDirectoryOf } from '../../remote-projects/working-directory.ts'
 import css from './remote-projects.module.css'
 
 const GUIDE_ENTRIES: ReadonlyArray<{
@@ -192,7 +193,7 @@ function DirectoryBranch({ controller, path, name, depth, kind }: {
 }
 
 function FilesBody({ controller, active }: { controller: RemoteProjectsController; active: ActiveRemoteSession }): ReactNode {
-  const root = active.cwd || active.projectPath
+  const root = localWorkingDirectoryOf(active)
   const [entries, setEntries] = useState<RemoteDirectoryEntry[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)

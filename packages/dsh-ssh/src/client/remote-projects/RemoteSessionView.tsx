@@ -31,6 +31,7 @@ import {
   IconFolderOpenOutlineRegular,
   IconGlobeOutlineRegular,
   IconGoalOutlineRegular,
+  IconHubOutlineRegular,
   IconPanelLeftOutlineRegular,
   IconPaperPlaneOutlineRegular,
   IconQuestionOutlineRegular,
@@ -61,6 +62,7 @@ import type {
 import { buildRemoteImageUrl } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import type { ActiveRemoteSession, RemoteProjectsController, StreamingTurnState } from './controller.ts'
+import { resolveSessionWorkingPaths } from '../../remote-projects/working-directory.ts'
 import { RemoteComposer } from './RemoteComposer.tsx'
 import { RemoteImageGallery } from './RemoteImageGallery.tsx'
 import { RemoteRightSidebar } from './RemoteRightSidebar.tsx'
@@ -1057,7 +1059,7 @@ function countTools(items: readonly RemoteSessionItem[]): { total: number; subag
   return { total, subagents }
 }
 
-function SessionPanel({ controller, active, device }: {
+export function SessionPanel({ controller, active, device }: {
   controller: RemoteProjectsController; active: ActiveRemoteSession
   device?: { host: string; hostname?: string; user?: string }
 }): ReactNode {
@@ -1079,14 +1081,22 @@ function SessionPanel({ controller, active, device }: {
     ? Math.round((stats.cacheReadTokens / (stats.uncachedInputTokens + stats.cacheReadTokens + stats.cacheWriteTokens)) * 100)
     : undefined
   const changed = panel.git?.repo === true ? panel.git.files.length : undefined
+  const dirs = resolveSessionWorkingPaths(active)
   return (
     <div className={css.sessionPanel} role="dialog" aria-label={tt('projects.session.sessionPanel')} data-ssh-session-panel="">
       <div className={css.sessionPanelTitle}>{tt('projects.session.environment')}</div>
       <div className={css.sessionPanelRow}>
         <IconFolderOpenOutlineRegular size={15} />
         <span className={css.sessionPanelPrimary}>{active.projectTitle}</span>
-        <span className={css.sessionPanelValue} title={active.cwd}>{active.cwd}</span>
+        <span className={css.sessionPanelValue} title={dirs.localDirectory} data-ssh-local-cwd={dirs.localDirectory}>{dirs.localDirectory}</span>
       </div>
+      {dirs.host !== null && (
+        <div className={css.sessionPanelRow} data-ssh-exec-host="" data-ssh-exec-host-id={dirs.host.id}>
+          <IconHubOutlineRegular size={15} />
+          <span className={css.sessionPanelPrimary}>{dirs.host.id}</span>
+          <span className={css.sessionPanelValue} title={dirs.host.cwd}>{dirs.host.cwd}</span>
+        </div>
+      )}
       <div className={css.sessionPanelRow}>
         <IconBranchOutlineRegular size={15} />
         <span className={css.sessionPanelPrimary}>{active.branch ?? active.alias}</span>
@@ -1247,7 +1257,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
   }), [copyLabel, copiedLabel, codeLabel, wrapLabel, unwrapLabel, footnotesLabel])
 
   const activeAlias = active?.alias ?? ''
-  const activeCwd = active?.cwd || active?.projectPath || ''
+  const activeCwd = active === null || active === undefined ? '' : resolveSessionWorkingPaths(active).executionDirectory
   const pathImages = useMemo<MarkdownPathImages>(() => ({
     resolve: (rawValue: string): string | undefined => {
       if (activeAlias === '') return undefined
@@ -1488,7 +1498,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
                   footers={footers}
                   alias={active.alias}
                   sessionId={active.sessionId}
-                  cwd={active.cwd || active.projectPath}
+                  cwd={activeCwd}
                   markdownLabels={markdownLabels}
                   pathImages={pathImages}
                   fileMentions={fileMentions}
@@ -1505,7 +1515,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
                   showProcess={streamingTurn !== null && !mergeLiveIntoProcess}
                   alias={active.alias}
                   sessionId={active.sessionId}
-                  cwd={active.cwd || active.projectPath}
+                  cwd={activeCwd}
                   markdownLabels={markdownLabels}
                   onOpenFile={openFile}
                 />

@@ -529,6 +529,8 @@ describe('remote-scripts hardening: session projection and image lookup parity',
     const wireRemote = JSON.parse(JSON.stringify(remote)) as RemoteSessionReadOutput
     const remotePage = {
       alias: 'box', sessionId, cwd: wireRemote.cwd, title: wireRemote.title, fileVersion: wireRemote.fileVersion,
+      ...(wireRemote.workingDirectory !== undefined ? { workingDirectory: wireRemote.workingDirectory } : {}),
+      ...(wireRemote.workingDirectoryHost !== undefined ? { workingDirectoryHost: wireRemote.workingDirectoryHost } : {}),
       unchanged: false, items: wireRemote.items ?? [], earliestSeq: wireRemote.earliestSeq ?? null, latestSeq: wireRemote.latestSeq ?? null,
       hasMoreBefore: Boolean(wireRemote.hasMoreBefore), totalItems: wireRemote.totalItems ?? 0, running: Boolean(wireRemote.running),
       ...(wireRemote.model !== undefined ? { model: wireRemote.model } : {}),

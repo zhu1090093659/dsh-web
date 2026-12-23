@@ -133,6 +133,8 @@ export class TaskBoardHostService {
   private active = true
   private readonly launches: LaunchAdmissionQueue
   private readonly unreadablePolls = new Map<string, number>()
+  private readonly queueResumeInFlight = new Set<string>()
+  private readonly queueResumeAttempted = new Set<string>()
   private preventIdleSleep = false
   private readonly modelCatalog: () => Promise<ModelCatalogView | undefined>
   private readonly timers: HostTimerFace
@@ -490,6 +492,8 @@ export class TaskBoardHostService {
 
   dispose(): void {
     this.disposed = true
+    this.queueResumeInFlight.clear()
+    this.queueResumeAttempted.clear()
     // Launches still waiting for a slot can never start now: settle them so
     // their cards leave the running column here, instead of waiting for the
     // next Host start's interrupted-start recovery. Launches already in flight
@@ -712,25 +716,80 @@ export class TaskBoardHostService {
   ): Promise<void> {
     for (const execution of executions) {
       if (execution.sessionId === undefined) continue
+      const summary = sessions.find(item => item.sessionId === execution.sessionId)
+      if (summary !== undefined && summary.running) this.queueResumeAttempted.delete(execution.executionId)
       try {
         // Durable historical teammates may expose their completed turn while the roster still reports running.
         const result = await this.runner.inspect(execution.sessionId, execution.startedAt, sessions, {
           whileRunning: execution.teamMember,
         })
-        if (result.outcome === 'pending') {
-          if (result.unreadable === true) this.noteUnreadableInspection(execution, result.reason)
-          else this.unreadablePolls.delete(execution.executionId)
+        if (result.outcome !== 'pending') {
+          this.queueResumeAttempted.delete(execution.executionId)
+          this.unreadablePolls.delete(execution.executionId)
+          this.settleAndNotify(execution.taskId, execution.executionId, result.outcome, 'error' in result ? result.error : undefined, result.summary)
+          continue
+        }
+        if (result.unreadable === true) {
+          this.noteUnreadableInspection(execution, result.reason)
           continue
         }
         this.unreadablePolls.delete(execution.executionId)
-        this.settleAndNotify(execution.taskId, execution.executionId, result.outcome, 'error' in result ? result.error : undefined, result.summary)
+        await this.reconcileStalledQueue(execution, sessions, summary)
       } catch {
-        // A transient inspection failure never settles a running execution.
+        // A transient inspection or queue-resume failure never settles a running execution.
       }
     }
     const open = new Set(executions.map(execution => execution.executionId))
     for (const executionId of [...this.unreadablePolls.keys()]) {
       if (!open.has(executionId)) this.unreadablePolls.delete(executionId)
+    }
+    for (const executionId of [...this.queueResumeAttempted.keys()]) {
+      if (!open.has(executionId)) this.queueResumeAttempted.delete(executionId)
+    }
+  }
+
+  /**
+   * Wake an idle session's already-pending inbox once per stall episode. `inspect`
+   * has already ruled out a settleable `turn/end`, and unreadable history never
+   * reaches here. Once a wake succeeded or was refused by the host, polls only
+   * re-read the inbox projection to re-arm after a drain, never repeating the wake
+   * RPC every cadence. Precheck failures and an absent `session/resumeQueue`
+   * endpoint never mark `attempted`: the runner caches endpoint absence itself and
+   * short-circuits later polls, while transient precheck failures retry next poll.
+   */
+  private async reconcileStalledQueue(
+    execution: OpenExecutionReference,
+    sessions: readonly SessionSummary[],
+    summary: SessionSummary | undefined,
+  ): Promise<void> {
+    const sessionId = execution.sessionId
+    if (sessionId === undefined || this.disposed) return
+    if (summary === undefined || summary.running !== false) return
+    const executionId = execution.executionId
+    if (this.queueResumeInFlight.has(executionId)) return
+    const alreadyAttempted = this.queueResumeAttempted.has(executionId)
+    this.queueResumeInFlight.add(executionId)
+    try {
+      const outcome = await this.runner.resumeQueue(sessionId, alreadyAttempted ? { sessions, wake: false } : { sessions })
+      if (this.disposed) return
+      if (outcome.resumed) {
+        this.queueResumeAttempted.add(executionId)
+        return
+      }
+      if (outcome.reason === 'inbox-pending' && alreadyAttempted) return
+      if (outcome.reason === 'queue-empty' || outcome.reason === 'running' || outcome.reason === 'unsupported') {
+        this.queueResumeAttempted.delete(executionId)
+        return
+      }
+      if (!alreadyAttempted) this.queueResumeAttempted.delete(executionId)
+    } catch (error) {
+      if (this.disposed) return
+      this.queueResumeAttempted.add(executionId)
+      if (!alreadyAttempted) {
+        safeConsoleError('[dsh-task-board] queue resume failed for session ' + sessionId + '; execution stays pending until session state changes', error)
+      }
+    } finally {
+      this.queueResumeInFlight.delete(executionId)
     }
   }
 

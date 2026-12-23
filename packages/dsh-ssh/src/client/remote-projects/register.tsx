@@ -1,6 +1,7 @@
 /**
  * Registers all multi-device remote project surfaces into DSH's official slots:
- * - `sidebar.session.action` (hoc): Device Selector dropdown beside New Session
+ * - `sidebar.workspaces.header.action` (list, when declared): Add remote project icon button
+ * - `sidebar.session.action` (hoc): Device Selector dropdown beside New Session (keeps device scope, sync, and manage; also keeps Add project while the header slot is undeclared)
  * - `conversation.hero.options` (list): Device/Project picker on the New Session hero
  * - `main` (keyed: 'ssh-remote-session'): Central Remote Session View
  * - `conversation.session.header.actions` (list): device chip on mirrored remote sessions
@@ -12,7 +13,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SshApi } from '../api.ts'
 import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './controller.ts'
-import { HeroDeviceOption, SidebarDeviceAction } from './DeviceSelector.tsx'
+import { HeroDeviceOption, SidebarDeviceAction, WorkspaceHeaderAddAction } from './DeviceSelector.tsx'
 import { HeroRemoteWorkspacePicker } from './HeroRemoteWorkspacePicker.tsx'
 import {
   HeroRemoteAgentPresetControl,
@@ -29,6 +30,7 @@ import { SessionMetaCache } from './session-meta.ts'
 import type { SessionRowMetaPreference } from './session-row-meta.ts'
 
 export const SIDEBAR_DEVICE_SLOT_ID = 'dsh-ssh-device-selector'
+export const WORKSPACE_HEADER_ADD_SLOT_ID = 'dsh-ssh-workspace-header-add'
 export const HERO_DEVICE_SLOT_ID = 'dsh-ssh-hero-device'
 export const HERO_BRANCH_SLOT_ID = 'dsh-ssh-hero-branch'
 export const SESSION_HEADER_DEVICE_SLOT_ID = 'dsh-ssh-session-device'
@@ -55,6 +57,10 @@ interface RemoteSessionPageRuntimeProps {
 
 function SidebarDeviceActionSlot({ wide, children, controller }: SidebarActionRuntimeProps): ReactNode {
   return <SidebarDeviceAction wide={wide} controller={controller}>{children}</SidebarDeviceAction>
+}
+
+function WorkspaceHeaderAddSlot({ busy, controller }: { busy?: boolean; controller: RemoteProjectsController }): ReactNode {
+  return <WorkspaceHeaderAddAction busy={busy} controller={controller} />
 }
 
 function HeroDeviceOptionSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
@@ -155,6 +161,26 @@ export function registerRemoteProjectsSurfaces(
   markHeroRemote()
 
   if (typeof slots?.inject === 'function' && typeof slots?.register === 'function') {
+    disposers.push(slots.inject('sidebar.workspaces.header.action', () => {
+      let registered: (() => void) | null = null
+      try {
+        registered = slots.register({
+          name: 'sidebar.workspaces.header.action',
+          id: WORKSPACE_HEADER_ADD_SLOT_ID,
+          order: 100,
+          inject: () => ({ controller }),
+        }, WorkspaceHeaderAddSlot as never)
+      } catch {
+        controller.setWorkspaceHeaderAddActive(false)
+        return () => {}
+      }
+      controller.setWorkspaceHeaderAddActive(true)
+      return () => {
+        controller.setWorkspaceHeaderAddActive(false)
+        registered?.()
+      }
+    }))
+
     disposers.push(slots.inject('sidebar.session.action', () => slots.register({
       name: 'sidebar.session.action',
       id: SIDEBAR_DEVICE_SLOT_ID,

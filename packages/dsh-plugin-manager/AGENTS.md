@@ -14,6 +14,8 @@ packages/AGENTS.md 的全局/包级规则。
   `declare module` 重新声明（跨包禁止 value import，与家族卡片复用
   `plugins.bundle.config` 的做法一致）。宿主交付的 `PluginPageSubject`（`bundle` / `row` /
   `item`）是契约观察，不是 import。
+  Alpha 上 `plugins.detail.section`（list，`{ subject }`）与 `plugins.section.detail`（keyed，`key = section.id`，owner 含 `entryId` 与 `selectEntry`）是两个并存的槽，**不得互相替代**：`PluginUpdatePatch` 只留在 `plugins.detail.section`。
+- **分组条目与新详情槽（`src/client/sections.tsx`）**：经 `ctx.inject(['pluginSections'], ...)`（无 `ctx.inject` 时 `get` 一次回退）注册 `pluginSections` section `PLUGIN_SECTION_ID = 'plugin-manager-groups'`（order 10，entries `builtin-plugins` / `agent-presets`，绝不写 `packageName` 否则官方会改跳包详情页；不写 `ownedPackages`；`source` 快照 label 随 `ctx.locale.subscribe` 失效重建，`dispose` 退订语言订阅）。经 `ctx.slots.inject('plugins.section.detail', ...)` 注册 `key: PLUGIN_SECTION_ID` 的 `PluginManagerSectionDetail`（`PluginManagerSectionDetail` 按 `entryId` 渲染 `BuiltinPlugins` 的 `plugins`/`presets` 视图，未知 `entryId` 返回 `null`）。相关入口按钮先调注入的 `openGroup` → `openPluginSection(ctx, entryId)`（即 `ctx.get('pluginNavigation')?.openSection(PLUGIN_SECTION_ID, entryId)`，仅接受本包两个 entry id），失败/缺席返回 `false` 再回退 owner `selectEntry(entryId)`。官方侧栏搜索直接索引 section `entries[].label` 并走 `selectSectionEntry`/`openSection` 打开本槽。`plugins.tab` 两个原注册保留；列表级批量工具条不强迁入详情槽；`plugins.item.preview` 是官方 `plugins.item` 内置项 hero 的 16:9 预览槽（本包无 `plugins.item` 注册，禁止强塞）。新增 zh 键必须同步 `dsh-i18n` 的 ru 镜像。
 - **行 id 不与官方行重叠，`name` 保持恰好等于包名**：本包独立安装的行 id 是
   `ui-plugin-manager-update-check`；官方 `@deepseek-ai/dsh-web-app` 的 `ui-plugin-manager`
   归官方插件页（唯一注册 `sidebar.panellist` 的半区），两行必须并存——loader 同 id 后来者胜

@@ -35,6 +35,8 @@ export type RemotePermissionPreset = 'workspace-write' | 'danger-full-access' | 
 export interface ParsedSessionLog {
   sessionId?: string
   cwd?: string
+  workingDirectory?: string | null
+  workingDirectoryHost?: { id: string; cwd: string } | null
   title?: string
   model?: string
   provider?: string
@@ -425,6 +427,8 @@ const TRIGGER_SOURCE_KINDS = new Set([
 interface ParserScalars {
   sessionId: string | undefined
   cwd: string | undefined
+  workingDirectory: string | null
+  workingDirectoryHost: { id: string; cwd: string } | null
   title: string | undefined
   model: string | undefined
   provider: string | undefined
@@ -506,6 +510,8 @@ const createParserState = (options: ParseSessionOptions, trackSnapshots: boolean
   scalars: {
     sessionId: undefined,
     cwd: undefined,
+    workingDirectory: null,
+    workingDirectoryHost: null,
     title: undefined,
     model: undefined,
     provider: undefined,
@@ -721,6 +727,7 @@ function feedSessionChunk(s: ParserState, chunk: string): void {
     if (type === 'session') {
       sc.sessionId = readString(entry.id) ?? sc.sessionId
       sc.cwd = readString(entry.cwd) ?? sc.cwd
+      sc.workingDirectory = readString(entry.cwd) ?? null
       continue
     }
 
@@ -739,7 +746,24 @@ function feedSessionChunk(s: ParserState, chunk: string): void {
       continue
     }
 
-    if (type === 'working-directory/change' || type === 'workspace-root/change') {
+    if (type === 'workspace-root/change') {
+      const nextCwd = readString(data.cwd) ?? readString(data.path)
+      if (nextCwd !== undefined && nextCwd !== '') {
+        sc.cwd = nextCwd
+        sc.workingDirectory = nextCwd
+      }
+      const host = typeof data.host === 'object' && data.host !== null
+        ? data.host as Record<string, unknown>
+        : undefined
+      const hostId = host === undefined ? undefined : readString(host.id)
+      const hostCwd = host === undefined ? undefined : readString(host.cwd)
+      sc.workingDirectoryHost = hostId !== undefined && hostId !== '' && hostCwd !== undefined && hostCwd !== ''
+        ? { id: hostId, cwd: hostCwd }
+        : null
+      continue
+    }
+
+    if (type === 'working-directory/change') {
       const nextCwd = readString(data.cwd) ?? readString(data.path)
       if (nextCwd !== undefined && nextCwd !== '') sc.cwd = nextCwd
       continue
@@ -1303,6 +1327,8 @@ const buildSessionResult = (s: ParserState, speculative: boolean): ParsedSession
   return {
     sessionId: sc.sessionId,
     cwd: sc.cwd,
+    workingDirectory: sc.workingDirectory,
+    workingDirectoryHost: sc.workingDirectoryHost,
     title: sc.title,
     model: sc.model,
     provider: sc.provider,
@@ -1398,6 +1424,8 @@ export function sliceSessionPage(parsed: ParsedSessionLog, options: SliceSession
     alias: options.alias,
     sessionId: options.sessionId,
     cwd: parsed.cwd,
+    workingDirectory: parsed.workingDirectory ?? null,
+    workingDirectoryHost: parsed.workingDirectoryHost ?? null,
     title: parsed.title,
     fileVersion: options.fileVersion,
     unchanged: false,

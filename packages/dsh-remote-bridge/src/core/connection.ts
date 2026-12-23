@@ -16,6 +16,7 @@ import type { PairingService } from './pairing.ts'
 import type { PushNotifier } from './push.ts'
 import { pushEventOfTurnEnd } from './push.ts'
 import type { ListedQuestion, QuestionAnswerItem, QuestionClaims, QuestionListPayload } from './questions.ts'
+import { resumeSessionQueue } from './queue-resume.ts'
 import type { TurnEndQuietGate } from './turn-end-quiet.ts'
 import { uiEventFits, uiEventOf } from './ui.ts'
 import type { ListedCard, UiCards, UiListPayload } from './ui.ts'
@@ -561,6 +562,9 @@ export class BridgeConnection {
   readonly #transport: BridgeTransport
   readonly #sequence = new EventSequence()
   readonly #subscriptions = new Map<string, Subscription>()
+  readonly #queueResumeStates = new Map<string, { epoch: number; state: 'in-flight' | 'attempted' }>()
+  readonly #queueResumeEpochs = new Map<string, number>()
+  readonly #queueResumeCache = { endpointAbsent: false }
   readonly #receipts = new Set<string>()
   readonly #toolCalls = new ToolCallIndex()
   readonly #messages = new MessageIndex()
@@ -739,6 +743,9 @@ export class BridgeConnection {
     }
     for (const subscription of this.#subscriptions.values()) subscription.controller.abort()
     this.#subscriptions.clear()
+    this.#queueResumeStates.clear()
+    this.#queueResumeEpochs.clear()
+    this.#queueResumeCache.endpointAbsent = false
 
     for (const dispose of this.#jobWatches.values()) dispose()
     this.#jobWatches.clear()
@@ -1307,24 +1314,75 @@ export class BridgeConnection {
 
 
 
+    let answer: DispatchOutcome
     if (payload.sinceSeq !== undefined && this.#capabilities.has(CAP_SESSION_SNAPSHOT_SINCE)) {
       const sinceSeq = pageNumber(payload.sinceSeq)
       if (sinceSeq === undefined) return refusal(CODE_INVALID_ARGS, 'session.snapshot sinceSeq must be a non-negative integer')
-
-
-
-
       if (this.#capabilities.has(CAP_SESSION_SNAPSHOT_PAGE)) {
         const budget = pageBudgetOf(payload.maxBytes, METHOD_SESSION_SNAPSHOT)
         if (!budget.ok) return budget
       }
       const incremental = this.#sinceAnswer(projection, window, sinceSeq, lastSeq, id)
-      if (incremental !== undefined) return { ok: true, r: incremental }
-      const baseline = this.#baselineAnswer(sessionId, projection, lastSeq, payload, id)
-      if (!baseline.ok) return baseline
-      return { ok: true, r: { ...baseline.r, mode: 'full', reset: true } }
+      if (incremental !== undefined) {
+        answer = { ok: true, r: incremental }
+      } else {
+        const baseline = this.#baselineAnswer(sessionId, projection, lastSeq, payload, id)
+        if (!baseline.ok) return baseline
+        answer = { ok: true, r: { ...baseline.r, mode: 'full', reset: true } }
+      }
+    } else {
+      answer = this.#baselineAnswer(sessionId, projection, lastSeq, payload, id)
     }
-    return this.#baselineAnswer(sessionId, projection, lastSeq, payload, id)
+    if (answer.ok && this.#subscriptions.get(sessionId)?.address.kind === 'session') {
+      this.#kickQueueResumeAfterSnapshot(sessionId)
+    }
+    return answer
+  }
+
+  /**
+   * After a successful `session.snapshot` re-established follow and returned its
+   * baseline, wake an idle session's already-pending inbox once per stall episode.
+   * Concurrent and repeated snapshots never duplicate an in-flight or already
+   * attempted wake; business refusals/failures of the wake are logged through the
+   * bridge log and never change the snapshot answer. Running/drained/not-found
+   * checks inside `resumeSessionQueue` do no wake RPC. An absent `session/resumeQueue`
+   * endpoint is cached in `#queueResumeCache.endpointAbsent`, short-circuiting all
+   * later snapshots on this connection before any RPC without prompt or log noise.
+   */
+  #kickQueueResumeAfterSnapshot(sessionId: string): void {
+    if (this.#disposed || this.#queueResumeCache.endpointAbsent || this.#queueResumeStates.has(sessionId)) return
+    const epoch = this.#queueResumeEpochs.get(sessionId) ?? 0
+    const record = { epoch, state: 'in-flight' as 'in-flight' | 'attempted' }
+    this.#queueResumeStates.set(sessionId, record)
+    void (async () => {
+      try {
+        const reply = await resumeSessionQueue(
+          { gateway: this.#options.gateway, peer: this.#options.ownerPeer, cache: this.#queueResumeCache },
+          sessionId,
+        )
+        if (this.#disposed || this.#queueResumeStates.get(sessionId) !== record) return
+        if (!reply.ok) {
+          if (reply.stage === 'precheck' || reply.code === CODE_HOST_SESSION_NOT_FOUND) {
+            this.#queueResumeStates.delete(sessionId)
+            return
+          }
+          record.state = 'attempted'
+          this.#options.log(`session ${sessionId} queue resume after snapshot refused: ${reply.code}: ${reply.msg}`)
+          return
+        }
+        if (reply.r.resumed) record.state = 'attempted'
+        else this.#queueResumeStates.delete(sessionId)
+      } catch (error) {
+        if (this.#disposed || this.#queueResumeStates.get(sessionId) !== record) return
+        record.state = 'attempted'
+        this.#options.log(`session ${sessionId} queue resume after snapshot failed: ${failureText(error)}`)
+      }
+    })()
+  }
+
+  #resetQueueResumeState(sessionId: string): void {
+    this.#queueResumeEpochs.set(sessionId, (this.#queueResumeEpochs.get(sessionId) ?? 0) + 1)
+    this.#queueResumeStates.delete(sessionId)
   }
 
 
@@ -2823,13 +2881,19 @@ export class BridgeConnection {
 
 
 
-        else if (isTurnStartDelta(delta)) this.#options.turnEndQuiet?.noteTurnStarted(subscription.sessionId)
+        else if (isTurnStartDelta(delta)) {
+          this.#resetQueueResumeState(subscription.sessionId)
+          this.#options.turnEndQuiet?.noteTurnStarted(subscription.sessionId)
+        }
       }
     } catch (error) {
       if (!subscription.controller.signal.aborted) {
         this.#options.log(`session ${subscription.sessionId} follow stream ended: ${failureText(error)}`)
       }
     } finally {
+      if (this.#subscriptions.get(subscription.sessionId) === subscription) {
+        this.#resetQueueResumeState(subscription.sessionId)
+      }
       this.#forget(subscription)
     }
   }

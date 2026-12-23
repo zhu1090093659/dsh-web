@@ -184,7 +184,7 @@ export function writeProjcacheSessionFile(home: string, id: string, entry: { tit
   writeFileSync(join(dir, `${id}.json`), JSON.stringify(payload))
 }
 
-export function fakeContext(host: FakeHost): unknown {
+export function fakeContext(host: FakeHost, extra: { sessionPersistence?: unknown } = {}): unknown {
   const sessionController = {
     async list() {
       return { items: host.feedItems }
@@ -208,10 +208,12 @@ export function fakeContext(host: FakeHost): unknown {
   return {
     workspaceRegistry: host.registry,
     sessions: liveStore,
+    ...(extra.sessionPersistence !== undefined ? { sessionPersistence: extra.sessionPersistence } : {}),
     get(name: string): unknown {
       if (name === 'sessionController') return sessionController
       if (name === 'workspaceRegistry') return host.registry
       if (name === 'sessions') return liveStore
+      if (name === 'sessionPersistence') return extra.sessionPersistence
       return undefined
     },
   }

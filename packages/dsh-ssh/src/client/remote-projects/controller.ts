@@ -27,6 +27,7 @@ import type {
   RemoteSessionTodo,
   RemoteSessionTransportMeta,
   RemoteSessionTurn,
+  RemoteWorkingDirectoryHost,
   RemoteHarnessCatalog,
   RemoteHarnessLaunchParams,
   RemoteHarnessOptionSet,
@@ -37,6 +38,7 @@ import type {
 import type { RemoteProjectsStreamConnection } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import { REMOTE_PROMPT_IMAGE_MAX_COUNT, REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES } from '../../protocol.ts'
+import { localWorkingDirectoryOf } from '../../remote-projects/working-directory.ts'
 
 export const SSH_REMOTE_SESSION_PANEL_ID = 'ssh-remote-session' as const
 const SELECTED_DEVICE_STORAGE_KEY = 'dsh-ssh:selected-device'
@@ -228,6 +230,8 @@ export interface ActiveRemoteSession {
   sessionId: string | null
   title: string
   cwd: string
+  workingDirectory?: string | null
+  workingDirectoryHost?: RemoteWorkingDirectoryHost | null
   model?: string
   provider?: string
   reasoningEffort?: string
@@ -312,6 +316,7 @@ export interface RemoteProjectsSnapshot {
   archiveConfirmRequest: RemoteArchiveConfirmRequest | null
   addProjectDialogOpen: boolean
   addProjectDefaultAlias: string | null
+  workspaceHeaderAddActive: boolean
 }
 
 export interface RemoteProjectsNavigation {
@@ -496,6 +501,7 @@ export class RemoteProjectsController {
   private pausedByVisibility = false
   private activeSession: ActiveRemoteSession | null = null
   private addProjectDialogOpen = false
+  private workspaceHeaderAddActive = false
   private addProjectDefaultAlias: string | null = null
 
   private stream: RemoteProjectsStreamConnection | null = null
@@ -590,6 +596,7 @@ export class RemoteProjectsController {
       archiveConfirmRequest: this.archiveConfirmRequest,
       addProjectDialogOpen: this.addProjectDialogOpen,
       addProjectDefaultAlias: this.addProjectDefaultAlias,
+      workspaceHeaderAddActive: this.workspaceHeaderAddActive,
     }
   }
 
@@ -1184,6 +1191,12 @@ export class RemoteProjectsController {
   closeAddProjectDialog(): void {
     if (!this.addProjectDialogOpen) return
     this.addProjectDialogOpen = false
+    this.commit()
+  }
+
+  setWorkspaceHeaderAddActive(active: boolean): void {
+    if (this.workspaceHeaderAddActive === active) return
+    this.workspaceHeaderAddActive = active
     this.commit()
   }
 
@@ -1806,7 +1819,7 @@ export class RemoteProjectsController {
       error: null,
     })
     try {
-      const file = await readFile.call(this.api, { alias: active.alias, cwd: active.cwd || active.projectPath, path })
+      const file = await readFile.call(this.api, { alias: active.alias, cwd: localWorkingDirectoryOf(active), path })
       if (this.disposed) return
       const cur = this.activeSession
       if (cur === null || cur.alias !== active.alias || cur.rightPanel.filePath !== path) return
@@ -1849,7 +1862,7 @@ export class RemoteProjectsController {
     try {
       const result = await writeFile.call(this.api, {
         alias: active.alias,
-        cwd: active.cwd || active.projectPath,
+        cwd: localWorkingDirectoryOf(active),
         path,
         content,
       })
@@ -1882,7 +1895,7 @@ export class RemoteProjectsController {
     try {
       const git = await readGit.call(this.api, {
         alias: active.alias,
-        cwd: active.cwd || active.projectPath,
+        cwd: localWorkingDirectoryOf(active),
         ...(path !== undefined ? { path } : {}),
       })
       if (this.disposed) return
@@ -2625,6 +2638,8 @@ export class RemoteProjectsController {
       ...active,
       title: page.title ?? active.title,
       cwd: page.cwd ?? active.cwd,
+      workingDirectory: page.workingDirectory !== undefined ? page.workingDirectory : active.workingDirectory,
+      workingDirectoryHost: page.workingDirectoryHost !== undefined ? page.workingDirectoryHost : active.workingDirectoryHost,
       model: active.modelOverride ? active.modelOverride.model : (page.model ?? active.model),
       provider: active.modelOverride ? active.modelOverride.provider : (page.provider ?? active.provider),
       reasoningEffort: active.modelOverride ? active.modelOverride.reasoningEffort : (page.reasoningEffort ?? active.reasoningEffort),

@@ -1159,6 +1159,8 @@ export class RemoteProjectsManager {
       alias,
       sessionId,
       cwd: payload.cwd,
+      ...(payload.workingDirectory !== undefined ? { workingDirectory: payload.workingDirectory } : {}),
+      ...(payload.workingDirectoryHost !== undefined ? { workingDirectoryHost: payload.workingDirectoryHost } : {}),
       title: payload.title,
       fileVersion: payload.fileVersion,
       unchanged: false,

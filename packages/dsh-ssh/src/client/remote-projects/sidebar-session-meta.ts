@@ -14,6 +14,7 @@ import {
   type SessionRowMetaPreference,
 } from './session-row-meta.ts'
 import { readRemoteSidebarViewState } from './workspace-view-state.ts'
+import { localSessionWorkingDirectory } from '../../remote-projects/working-directory.ts'
 import css from './remote-projects.module.css'
 
 export interface LocalDeviceNamePreference {
@@ -41,6 +42,7 @@ interface SessionSummaryLike {
 interface SessionsSnapshotLike {
   ids: readonly string[]
   byId: Record<string, SessionSummaryLike>
+  projectionsBySession?: Readonly<Record<string, { values?: unknown } | undefined>>
 }
 
 interface SessionsFace {
@@ -217,7 +219,7 @@ export function mountLocalSessionMeta(
     const snapshot = sessions.list.getSnapshot()
     const cwds = new Set<string>()
     for (const id of snapshot.ids) {
-      const cwd = snapshot.byId[id]?.cwd
+      const cwd = localSessionWorkingDirectory(snapshot.byId[id], snapshot.projectionsBySession?.[id]?.values)
       if (typeof cwd === 'string' && /^(?:\/|[A-Za-z]:[\\/])/.test(cwd)) cwds.add(cwd)
     }
     if (cwds.size > 0) cache.request(undefined, [...cwds])
@@ -231,7 +233,7 @@ export function mountLocalSessionMeta(
       const rowKey = element.getAttribute('data-row-key') ?? ''
       const id = rowKey.slice('session:'.length)
       const summary = snapshot.byId[id]
-      const cwd = summary?.cwd
+      const cwd = localSessionWorkingDirectory(summary, snapshot.projectionsBySession?.[id]?.values)
       if (summary === undefined || typeof cwd !== 'string' || cwd === '') {
         clearRow(element)
         continue

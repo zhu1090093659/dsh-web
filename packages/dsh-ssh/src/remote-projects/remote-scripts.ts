@@ -1384,6 +1384,8 @@ export interface RemoteSessionReadOutput {
   mode?: 'remote-projected' | 'raw-zstd' | 'raw-mirror'
   fileVersion?: string
   cwd?: string
+  workingDirectory?: string | null
+  workingDirectoryHost?: { id: string; cwd: string } | null
   title?: string
   model?: string
   provider?: string
@@ -1625,6 +1627,8 @@ try {
     mode: 'remote-projected',
     fileVersion,
     cwd: parsed.cwd,
+    workingDirectory: parsed.workingDirectory !== undefined ? parsed.workingDirectory : (parsed.cwd || null),
+    workingDirectoryHost: parsed.workingDirectoryHost || null,
     title: parsed.title,
     model: finalModel,
     provider: finalProvider,

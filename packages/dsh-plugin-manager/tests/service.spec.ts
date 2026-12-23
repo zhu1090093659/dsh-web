@@ -86,7 +86,7 @@ describe('pluginManager cordis service', () => {
     })
     expect(slotFace()).toBe(face)
     expect(slotName()).toBe('plugins.detail.section')
-    expect(slotNames()).toEqual(['plugins.tab', 'plugins.tab', 'plugins.detail.section'])
+    expect(slotNames()).toEqual(['plugins.tab', 'plugins.tab', 'plugins.section.detail', 'plugins.detail.section'])
   })
 
   it('user mutations notify onChange listeners after a successful install and uninstall', async () => {

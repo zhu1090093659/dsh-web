@@ -26,6 +26,7 @@ import { startPendingVerification } from './pending-verify.ts'
 import { reportDailyHeartbeat } from './telemetry.ts'
 import { installPluginCard } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
+import { sessionDirectoryFactsFromList } from '../core/working-directory.ts'
 import { TaskBoardClientService } from './service.ts'
 import {
   TASK_BOARD_SERVICE_NAME,
@@ -300,9 +301,9 @@ export function apply(ctx: ClientContext): void {
       disposers.push(registerTaskBoardPanel(ctx, controller))
       disposers.push(registerTaskBoardSessionActivity(ctx, controller))
       disposers.push(registerUserMessageTaskAction(ctx, controller, (sessionId) => {
-        const cwd = sessions.list.getSnapshot().byId[sessionId as never]?.cwd
-        if (cwd === undefined || cwd === '') return undefined
-        return workspaces.list.getSnapshot().items.find(item => item.path === cwd)?.workspaceId
+        const facts = sessionDirectoryFactsFromList(sessions.list.getSnapshot(), sessionId)
+        if (facts.localDirectory === undefined || facts.localDirectory === '') return undefined
+        return workspaces.list.getSnapshot().items.find(item => item.path === facts.localDirectory)?.workspaceId
       }))
       const layoutFace = ctx.get('layout') as { panelInfo?: { subscribe(listener: () => void): () => void; getSnapshot(): { activePanelId: unknown } } } | undefined
       if (layoutFace?.panelInfo !== undefined) {

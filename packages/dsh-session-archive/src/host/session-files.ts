@@ -222,6 +222,16 @@ export function isSessionRdb(dbPath: string): boolean {
   }
 }
 
+export function hasRdbSession(dbPath: string, id: string): boolean {
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const row = db.prepare('select f_session_id from t_sessions where f_session_id = ? limit 1').get(id) as { f_session_id?: unknown } | undefined
+    return row !== undefined
+  } finally {
+    db.close()
+  }
+}
+
 export function deleteRdbSession(dbPath: string, id: string): boolean {
   const db = new DatabaseSync(dbPath)
   try {
@@ -249,11 +259,16 @@ export function deleteRdbSession(dbPath: string, id: string): boolean {
  * the realpath against the sessions root before the recursive removal, so no
  * caller-supplied path can delete anything outside session storage.
  */
-export function removeSessionDir(dirPath: string, sessionsRoot: string): void {
+export function assertSessionDirInsideRoot(dirPath: string, sessionsRoot: string): string {
   const rootReal = realpathSync(sessionsRoot)
   const real = realpathSync(dirPath)
   if (real === rootReal || !isInside(rootReal, real)) {
     throw new Error(`refusing to remove '${dirPath}': outside the sessions root`)
   }
+  return real
+}
+
+export function removeSessionDir(dirPath: string, sessionsRoot: string): void {
+  const real = assertSessionDirInsideRoot(dirPath, sessionsRoot)
   rmSync(real, { recursive: true, force: false })
 }

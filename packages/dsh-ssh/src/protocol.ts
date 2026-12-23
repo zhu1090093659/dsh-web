@@ -761,10 +761,17 @@ export interface RemoteSessionTransportMeta {
   durationMs: number
 }
 
+export interface RemoteWorkingDirectoryHost {
+  id: string
+  cwd: string
+}
+
 export interface RemoteSessionPage {
   alias: string
   sessionId: string
   cwd?: string
+  workingDirectory?: string | null
+  workingDirectoryHost?: RemoteWorkingDirectoryHost | null
   title?: string
   fileVersion?: string
   unchanged: boolean

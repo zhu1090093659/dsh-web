@@ -7,13 +7,16 @@
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  Button,
   IconCheckOutlineRegular,
+  IconFolderOpenOutlineRegular,
   IconPinFillRegular,
   IconPinOutlineRegular,
   IconPlusOutlineRegular,
   IconRefreshOutlineRegular,
   IconSettingsOutlineRegular,
   Menu,
+  Tooltip,
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { tt } from '../panel/helpers.ts'
@@ -251,7 +254,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
       label: tt('projects.action.syncAll'),
       icon: <IconRefreshOutlineRegular className={anySyncing ? css.spinIcon : undefined} />,
     },
-    ...(snap.devices.length > 0
+    ...(!snap.workspaceHeaderAddActive && snap.devices.length > 0
       ? [{ id: 'add', label: tt('projects.action.addProject'), icon: <IconPlusOutlineRegular /> }]
       : []),
     { id: 'manage', label: tt('projects.action.manageDevices'), icon: <IconSettingsOutlineRegular /> },
@@ -391,6 +394,39 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
         </div>
       </Menu>
     </>
+  )
+}
+
+export interface WorkspaceHeaderAddActionProps {
+  busy?: boolean
+  controller: RemoteProjectsController
+}
+
+/**
+ * Occupant of `sidebar.workspaces.header.action` for the one semantically matching
+ * device operation: adding a remote folder/project that cannot be picked on this
+ * machine. Remote paths are never handed to owner `addWorkspace` (that API adopts
+ * local machine directories); the dialog stays in the body portal host. Device
+ * scope filtering, sync-all, and device management stay in `sidebar.session.action`.
+ */
+export function WorkspaceHeaderAddAction({ busy = false, controller }: WorkspaceHeaderAddActionProps): ReactNode {
+  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  useEffect(() => {
+    void controller.ensureLoaded()
+  }, [controller])
+  const label = tt('projects.action.addProject')
+  return (
+    <Tooltip label={label} side="bottom" delayMs={500} portal>
+      <Button
+        aria-label={label}
+        disabled={busy || snap.devices.length === 0}
+        onClick={() => { controller.openAddProjectDialog() }}
+        data-dsh-plugin="ssh"
+        data-ssh-workspace-header-add=""
+      >
+        <IconFolderOpenOutlineRegular size={16} />
+      </Button>
+    </Tooltip>
   )
 }
 

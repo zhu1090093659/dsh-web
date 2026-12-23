@@ -41,7 +41,8 @@ export type PluginPageSubject =
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
-    // The official page declares this slot at runtime; re-declare it here to avoid a value import.
+    // Alpha keeps plugins.detail.section (list, { subject }) separate from plugins.section.detail
+    // (keyed by ctx.pluginSections section id, { entryId }). This per-bundle block stays on plugins.detail.section.
     'plugins.detail.section': {
       kind: 'list'
       scope: 'root'

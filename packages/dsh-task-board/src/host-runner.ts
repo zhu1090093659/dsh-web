@@ -81,6 +81,35 @@ function isDefinitionWithdrawn(error: unknown): boolean {
   return code === 'definition-unavailable' || code === 'gateway/definition-unavailable'
 }
 
+function isMethodUnavailable(error: unknown): boolean {
+  const code = (error as { code?: unknown }).code
+  return code === 'method-unavailable' || code === 'gateway/method-unavailable'
+}
+
+function isResumeQueueEndpointAbsent(error: unknown): boolean {
+  return isInvocationUnavailable(error) || isDefinitionWithdrawn(error) || isMethodUnavailable(error)
+}
+
+function pendingInboxCount(inbox: unknown): number | undefined {
+  if (typeof inbox !== 'object' || inbox === null) return undefined
+  const direct = inbox as { 'next-turn'?: unknown; 'next-step'?: unknown; queues?: unknown }
+  const source = direct['next-turn'] !== undefined || direct['next-step'] !== undefined
+    ? direct
+    : (typeof direct.queues === 'object' && direct.queues !== null ? direct.queues : undefined)
+  if (typeof source !== 'object' || source === null) return undefined
+  const nextTurn = (source as { 'next-turn'?: unknown })['next-turn']
+  const nextStep = (source as { 'next-step'?: unknown })['next-step']
+  if (!Array.isArray(nextTurn) || !Array.isArray(nextStep)) return undefined
+  return nextTurn.length + nextStep.length
+}
+
+export type QueueResumeOutcome =
+  | { readonly resumed: true; readonly via: 'resumeQueue' }
+  | {
+    readonly resumed: false
+    readonly reason: 'running' | 'queue-empty' | 'not-found' | 'inbox-unavailable' | 'inbox-pending' | 'unsupported' | 'precheck-failed'
+  }
+
 const SERVICE_UNAVAILABLE_ATTEMPTS = 5
 const SERVICE_UNAVAILABLE_BACKOFF_MS = 2_000
 const HISTORY_PAGE_LIMIT = 100
@@ -242,6 +271,7 @@ export class HostExecutionRunner {
   private readonly unavailableBackoffMs: number
   private readonly ownerPeer: GatewayPeer
   private unsupportedSessionListWarned = false
+  private resumeQueueEndpointAbsent = false
 
   constructor(
     private readonly gateway: SessionGateway | TypertGateway,
@@ -357,6 +387,53 @@ export class HostExecutionRunner {
       mode: 'queue' as const,
       content: [{ type: 'text' as const, text }],
     })
+  }
+
+  /**
+   * Wake an idle executor that already has pending inbox input, without inserting
+   * a new prompt. `session/projections` and `session/list` do not activate an
+   * Agent; on a cold ordinary session the host's `session/resumeQueue` resolves
+   * and wakes it. An empty-content `session/prompt` is a failed-turn retry
+   * continuation that the host refuses on a pending user queue (`session/agent-busy`),
+   * so endpoint absence never falls back to `session/prompt`: it caches
+   * `resumeQueueEndpointAbsent` and answers `unsupported` before any further RPC.
+   * `precheck-failed` marks a transient `list`/`projections` failure that the caller
+   * may retry on the next poll; business refusals from `session/resumeQueue` propagate
+   * unchanged. `sessions` reuses a roster already read by the caller; `wake: false`
+   * only re-checks inbox state without issuing any resume RPC.
+   */
+  async resumeQueue(sessionId: string, options: { sessions?: readonly SessionSummary[]; wake?: boolean } = {}): Promise<QueueResumeOutcome> {
+    if (this.resumeQueueEndpointAbsent) return { resumed: false, reason: 'unsupported' }
+    try {
+      let running: boolean | undefined
+      if (options.sessions !== undefined) {
+        running = options.sessions.find(item => item.sessionId === sessionId)?.running
+      } else {
+        const list = await this.invoke('session', 'list', {}) as SessionListValue
+        running = list.items.find(item => item.sessionId === sessionId)?.running
+      }
+      if (running === true) return { resumed: false, reason: 'running' }
+      const projections = await this.invoke('session', 'projections', { sessionId }) as
+        | { values?: { inbox?: unknown } }
+        | null
+      if (projections === null || projections === undefined) return { resumed: false, reason: 'not-found' }
+      const pending = pendingInboxCount(projections.values?.inbox)
+      if (pending === 0) return { resumed: false, reason: 'queue-empty' }
+      if (pending === undefined) return { resumed: false, reason: 'inbox-unavailable' }
+      if (options.wake === false) return { resumed: false, reason: 'inbox-pending' }
+    } catch {
+      return { resumed: false, reason: 'precheck-failed' }
+    }
+    try {
+      await this.invoke('session', 'resumeQueue', { sessionId })
+      return { resumed: true, via: 'resumeQueue' }
+    } catch (error) {
+      if (isResumeQueueEndpointAbsent(error)) {
+        this.resumeQueueEndpointAbsent = true
+        return { resumed: false, reason: 'unsupported' }
+      }
+      throw error
+    }
   }
 
   private async assertReusedPreset(sessionId: ExecutionSessionId, pinned: string | undefined): Promise<void> {

@@ -153,4 +153,103 @@ describe('official SQLite session persistence compatibility', () => {
       service.stop()
     }
   })
+
+  it('operator on a sessionPersistence backend reporting delete:false refuses the whole batch before any mutation', async () => {
+    // Given official SQLite storage and a delete:false sessionPersistence face with reserveDeletion present
+    const host = createFakeHost({
+      feedItems: [
+        { sessionId: 'session-sql-1', updatedAt: 1000, running: false, blank: false },
+        { sessionId: 'session-other-2', updatedAt: 2000, running: false, blank: false },
+      ],
+      workspaces: [{ id: 'ws-1', path: '/repo', title: 'Repo', sessionIds: ['session-sql-1', 'session-other-2'] }],
+      archivedSessionIds: ['session-sql-1', 'session-other-2'],
+    })
+    temps.push(host.home)
+    const dbPath = createOfficialSqliteDb(host.home, ['session-sql-1'])
+    const sqlLockDir = join(host.home, 'sessions', 'proj-a', 'sql-1')
+    const otherDir = join(host.home, 'sessions', 'proj-a', 'other-2')
+    mkdirSync(sqlLockDir, { recursive: true })
+    mkdirSync(otherDir, { recursive: true })
+    writeFileSync(join(sqlLockDir, 'lock.json'), '{"pid":1}')
+    writeFileSync(join(otherDir, 'session.jsonl'), '{}\n')
+    const reserveCalls: string[] = []
+    const persistence = {
+      capabilities: () => ({ delete: false }),
+      reserveDeletion: (id: string) => {
+        reserveCalls.push(id)
+        return Promise.reject(Object.assign(new Error(`Session "${id}" cannot be deleted`), { code: 'SESSION_DELETE_UNSUPPORTED' }))
+      },
+    }
+    const service = new ArchiveService(fakeContext(host, { sessionPersistence: persistence }) as never, { dshHome: host.home })
+    await service.start()
+    try {
+      // When the user asks to delete both sessions physically
+      const response = await service.deleteSessions(['session-sql-1', 'session-other-2'])
+
+      // Then capability refusal lands before reserveDeletion and nothing is unarchived, unlinked, or removed
+      expect(response.results.map(entry => entry.reason)).toEqual(['missing-seam', 'missing-seam'])
+      expect(response.results.map(entry => entry.status)).toEqual(['failed', 'failed'])
+      expect(reserveCalls).toEqual([])
+      expect(existsSync(sqlLockDir)).toBe(true)
+      expect(existsSync(otherDir)).toBe(true)
+      expect(readOfficialSqliteSessionIds(dbPath).size).toBe(1)
+      expect(host.registry.archivedSessionIds.sort()).toEqual(['session-other-2', 'session-sql-1'])
+      expect(host.registry.workspaces[0]?.sessionIds.sort()).toEqual(['session-other-2', 'session-sql-1'])
+    } finally {
+      service.stop()
+    }
+  })
+
+  it('user on a JSONL delete:true persistence backend still skips SQLite-marked sessions and deletes JSONL via reservation', async () => {
+    // Given one SQLite-managed session and one JSONL directory session while persistence reports delete:true
+    const host = createFakeHost({
+      feedItems: [
+        { sessionId: 'session-sql-1', updatedAt: 1000, running: false, blank: false },
+        { sessionId: 'session-jsonl-2', updatedAt: 2000, running: false, blank: false },
+      ],
+      workspaces: [{ id: 'ws-1', path: '/repo', title: 'Repo', sessionIds: ['session-sql-1', 'session-jsonl-2'] }],
+      archivedSessionIds: ['session-sql-1', 'session-jsonl-2'],
+    })
+    temps.push(host.home)
+    createOfficialSqliteDb(host.home, ['session-sql-1'])
+    const sqlLockDir = join(host.home, 'sessions', 'proj-a', 'sql-1')
+    const jsonlDir = join(host.home, 'sessions', 'proj-a', 'jsonl-2')
+    mkdirSync(sqlLockDir, { recursive: true })
+    mkdirSync(jsonlDir, { recursive: true })
+    writeFileSync(join(jsonlDir, 'session.jsonl'), '{}\n')
+    const reservedIds: string[] = []
+    const deletedIds: string[] = []
+    const persistence = {
+      capabilities: () => ({ delete: true }),
+      reserveDeletion: async (id: string) => {
+        reservedIds.push(id)
+        return {
+          delete: async () => {
+            deletedIds.push(id)
+            rmSync(jsonlDir, { recursive: true, force: true })
+          },
+          release: async () => {},
+        }
+      },
+    }
+    const service = new ArchiveService(fakeContext(host, { sessionPersistence: persistence }) as never, { dshHome: host.home })
+    await service.start()
+    try {
+      // When the user deletes both sessions
+      const response = await service.deleteSessions(['session-sql-1', 'session-jsonl-2'])
+      const byId = new Map(response.results.map(entry => [entry.id, entry]))
+
+      // Then the SQLite session is refused before reservation and the JSONL session is deleted via reservation.delete
+      expect(byId.get('session-sql-1')).toMatchObject({ status: 'failed', reason: 'missing-seam' })
+      expect(byId.get('session-sql-1')?.detail).toContain('.segments/sessions.sqlite')
+      expect(byId.get('session-jsonl-2')).toEqual({ id: 'session-jsonl-2', status: 'ok' })
+      expect(reservedIds).toEqual(['session-jsonl-2'])
+      expect(deletedIds).toEqual(['session-jsonl-2'])
+      expect(existsSync(sqlLockDir)).toBe(true)
+      expect(existsSync(jsonlDir)).toBe(false)
+      expect(host.registry.archivedSessionIds).toEqual(['session-sql-1'])
+    } finally {
+      service.stop()
+    }
+  })
 })

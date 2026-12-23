@@ -17,6 +17,7 @@ import { installUsageSection, openIntegratedUsageSettings } from './section-inte
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { UsageSettingsCardController } from './usage-settings-card.ts'
 import type { UsageDayResponse, UsageDayView, UsageOverviewView } from '../core/types.ts'
+import { singleFlight } from './visible-polling.ts'
 
 
 interface UsageHttpApi {
@@ -38,9 +39,11 @@ async function usageFetch<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
   return (await response.json()) as T
 }
 
+const requestOverview = singleFlight(() => usageFetch<UsageOverviewView>('api/dsh-usage/overview', 'GET'))
+
 const usageApi: UsageHttpApi = {
 
-  overview: () => usageFetch('api/dsh-usage/overview', 'GET'),
+  overview: requestOverview,
   day: async (date: string) => (await usageFetch<UsageDayResponse>('api/dsh-usage/day?date=' + encodeURIComponent(date), 'GET')).day,
   refresh: () => usageFetch('api/dsh-usage/refresh', 'POST'),
 }

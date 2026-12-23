@@ -14,6 +14,7 @@ import { deepseekPeriodAt } from '../core/pricing.ts'
 import { voucherData, drawVoucher, faceValue, formatDay, formatDenomination, loadVoucherArt } from './voucher.ts'
 import type { ObservedSpendView, ProviderSnapshotView, UsageDayView, UsageOverviewView, UsageProviderSummary, UsageTokenTotals, UsageWindowSummary } from '../core/types.ts'
 import { formatSpend, type SpendDisplay } from '../core/spend.ts'
+import { useVisiblePolling } from './visible-polling.ts'
 
 export type { UsageSettings } from './usage-settings-card.ts'
 
@@ -37,7 +38,7 @@ export interface UsageSectionProps extends UsageSectionFace {
 }
 
 
-const SECTION_POLL_MS = 10_000
+export const SECTION_POLL_MS = 60_000
 
 
 const BANK_ALL_DAYS = 'all'
@@ -203,32 +204,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
   const [bankDay, setBankDay] = useState<string | undefined>(undefined)
   const [refreshing, setRefreshing] = useState(false)
   const enabled = card.enabled.text !== 'false'
-
-
-  useEffect(() => {
-
-    if (!enabled) return undefined
-    poll()
-    let timer: number | undefined
-    const start = (): void => {
-      if (timer === undefined && document.visibilityState === 'visible') timer = window.setInterval(poll, SECTION_POLL_MS)
-    }
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'visible') {
-        poll()
-        start()
-      } else if (timer !== undefined) {
-        window.clearInterval(timer)
-        timer = undefined
-      }
-    }
-    start()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      if (timer !== undefined) window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [poll, enabled])
+  const rootRef = useVisiblePolling<HTMLUListElement>(enabled, SECTION_POLL_MS, poll)
 
   const snapshot = ui.snapshot
   const todayDate = snapshot?.usage.today.date
@@ -268,7 +244,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
 
   if (!enabled || ui.status === 'error' || snapshot === null) {
     return (
-      <UsagePage card={card} face={settingsCard} enabled={enabled}>
+      <UsagePage card={card} face={settingsCard} enabled={enabled} rootRef={rootRef}>
         {enabled
           ? (
             <span className={styles.muted} data-dsh-part="status-line">
@@ -290,7 +266,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
   const planProviders = snapshot.providers.filter((provider) => isConfigured(provider) && (provider.planSupported === true || (provider.planSupported === undefined && provider.plan !== undefined)))
 
   return (
-    <UsagePage card={card} face={settingsCard} enabled={enabled}>
+    <UsagePage card={card} face={settingsCard} enabled={enabled} rootRef={rootRef}>
       <div className={styles.section}>
         <div className={styles.header} data-dsh-part="header">
           {}

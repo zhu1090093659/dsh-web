@@ -12,6 +12,7 @@ import { totalTokens } from '../core/ledger.ts'
 import { formatSpend } from '../core/spend.ts'
 import type { BalanceView, ProviderSnapshotView, UsageOverviewView } from '../core/types.ts'
 import type { UsageStoreInstance } from './usage-store.ts'
+import { useVisiblePolling } from './visible-polling.ts'
 
 
 export interface UsageFootCardProps {
@@ -28,7 +29,7 @@ export interface UsageFootCardProps {
 }
 
 
-export const FOOT_CARD_POLL_MS = 30_000
+export const FOOT_CARD_POLL_MS = 300_000
 
 
 export const FOOT_CARD_COLLAPSED_KEY = 'dsh-usage.foot-card.collapsed'
@@ -152,6 +153,8 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   useEffect(() => settings.subscribe(() => bump((count) => count + 1)), [settings])
   useEffect(() => locale?.subscribe(() => bump((count) => count + 1)), [locale])
   const enabled = settings.getSnapshot().value?.enabled ?? true
+  const hiddenRoute = ui.snapshot === null && ui.status === 'error' && /failed: 404/.test(ui.error ?? '')
+  const rootRef = useVisiblePolling<HTMLDivElement>(enabled && !hiddenRoute, FOOT_CARD_POLL_MS, poll)
 
 
   const [collapsed, setCollapsed] = useState(readFootCardCollapsed)
@@ -163,34 +166,10 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   }
 
 
-  useEffect(() => {
-    if (!enabled) return undefined
-    poll()
-    let timer: number | undefined
-    const start = (): void => {
-      if (timer === undefined && document.visibilityState === 'visible') timer = window.setInterval(poll, FOOT_CARD_POLL_MS)
-    }
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'visible') {
-        poll()
-        start()
-      } else if (timer !== undefined) {
-        window.clearInterval(timer)
-        timer = undefined
-      }
-    }
-    start()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      if (timer !== undefined) window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [poll, enabled])
-
   if (!enabled) return null
   const snapshot = ui.snapshot
 
-  if (snapshot === null && ui.status === 'error' && /failed: 404/.test(ui.error ?? '')) return null
+  if (hiddenRoute) return null
 
   const toggle = (
     <button
@@ -208,7 +187,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   if (snapshot === null) {
     const quiet = ui.status === 'error' ? t('usage.error', { error: ui.error ?? '' }) : t('usage.loading')
     return (
-      <div className={cardClass(collapsed)} data-dsh-plugin="usage" data-dsh-part="foot-card">
+      <div ref={rootRef} className={cardClass(collapsed)} data-dsh-plugin="usage" data-dsh-part="foot-card">
         <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
           {collapsed
             ? <span className={styles.footStrip} data-dsh-part="foot-card-strip"><GaugeIcon /><span className={styles.footStripValue}>—</span></span>
@@ -234,7 +213,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
 
   if (collapsed) {
     return (
-      <div className={cardClass(true)} data-dsh-plugin="usage" data-dsh-part="foot-card">
+      <div ref={rootRef} className={cardClass(true)} data-dsh-plugin="usage" data-dsh-part="foot-card">
         <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
           <span className={styles.footStrip} data-dsh-part="foot-card-strip">
             <GaugeIcon />
@@ -250,7 +229,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   }
 
   return (
-    <div className={cardClass(false)} data-dsh-plugin="usage" data-dsh-part="foot-card">
+    <div ref={rootRef} className={cardClass(false)} data-dsh-plugin="usage" data-dsh-part="foot-card">
       <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
         <span className={styles.footHead}>
           <span className={styles.footTitle}><GaugeIcon />{head.label}</span>

@@ -13,7 +13,7 @@ dsh-usage announced the current session provider's status to the pet through `ct
 1. The announce pipeline leaves dsh-usage entirely: `USAGE_ANNOUNCE_SOURCE`, `buildAnnouncement`, `buildLedgerAnnouncement`, `planTone`, `formatMoney`, the host's zh-convention `formatTokens`, `announceCurrent`, and the `bubbleMode` config (schema, `resolveConfig`, the settings select, zh/en/ru copy) are removed. dsh-pet is untouched: its `pet.announce` contract stays available to any sibling plugin, with its docs and code comments no longer naming dsh-usage as the consumer.
 2. The overview document carries the strip-ready current view: `current.displayName` (snapshot first, route-derived otherwise) and `current.today` — today's ledger totals for the provider's adapter family, so aliased routes of one account (`deepseek` / `deepseek-official`) fold together; absent on a day without usage. Both fields are optional so an older host document still renders; the client derives the same facts from the providers list and the today rows when they are missing.
 3. Collapsed, the sidebar panel renders a one-line strip under the entry row — provider name, today's tokens (the section's k/M/B `formatTokens`), the call count, and the priced cost when the family is priced — instead of nothing. The strip stays silent with no session provider or no usage today, and hides in the 56 px rail. The new `sidebar-summary` part is registered in the semantic-attrs contract.
-4. Polling cadence relaxes with the surface: 10 s expanded, 30 s collapsed, paused whenever the page is hidden (previously: only while expanded and visible). Collapsing refreshes once immediately so the strip opens on fresh data.
+4. The retired strip's polling cadence was paired with its surface: 10 s expanded, 30 s collapsed, paused whenever the page was hidden. Both the collapsed strip and that cadence were retired with the sidebar surface; current overview polling is defined by [the visible-only polling note](../bug-fix/2026-12-23-dsh-usage-visible-only-polling.md).
 5. Old configs carrying `bubbleMode` are harmless: the schemastery schema drops unknown keys, so no migration is needed.
 
 ## Alternatives considered
@@ -25,7 +25,7 @@ dsh-usage announced the current session provider's status to the pet through `ct
 ## Consequences
 
 - dsh-usage and dsh-pet no longer share a runtime contract; each evolves independently. The pet keeps its announce contract and loses its only bundled announcer — its bubble stack renders session-driven bubbles only until another plugin announces.
-- The session usage fact moved from an ephemeral TTL-bound bubble to a stable sidebar place that also survives the pet being disabled, at the price of one overview fetch per 30 s while collapsed and visible.
+- The session usage fact moved from an ephemeral TTL-bound bubble to a stable sidebar place that also survives the pet being disabled, with the retired collapsed strip's overview fetch cadence now replaced by the visible-only polling contract.
 - `deepseekPeriodAt` lost its last host consumer (the section computes the period client-side), so it stays in core pricing for the fold-time estimate only.
 
 ## Testing

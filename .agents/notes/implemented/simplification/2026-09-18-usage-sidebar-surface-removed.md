@@ -32,7 +32,7 @@ The removed surface went through one control-layout revision whose reasoning is 
 
 - The sidebar no longer carries a 用量 row in either the wide column or the collapsed rail; the previous change to seat it above Settings is reverted with it.
 - The family rows (dsh-task-board, dsh-ssh, dsh-skill-explorer) keep the panel-row geometry they now share: the shell's 2px inset, 12px radius, 8px content padding, 36px row, 14/22 type, primary ink, and a 16px glyph box (18px in the collapsed rail). Rows without `actions` were already byte-identical, so this removal does not change their rendering.
-- Usage overview polling is driven by the settings section's mount cycle and by the sidebar foot card's 30 s visible-tab loop (added later — see [the foot-card note](../feature/2026-09-23-usage-sidebar-foot-card.md)). The pet's usage bubble was already decoupled from this surface (see [the pet-decoupling note](../simplification/2026-09-17-usage-pet-decoupling-collapsed-summary.md)) and is unaffected.
+- Usage overview polling is driven by the settings section's mount cycle and by the sidebar foot card's 300 s element- and page-visible loop (added later — see [the foot-card note](../feature/2026-09-23-usage-sidebar-foot-card.md) and [the visible-only polling note](../bug-fix/2026-12-23-dsh-usage-visible-only-polling.md)). The pet's usage bubble was already decoupled from this surface (see [the pet-decoupling note](../simplification/2026-09-17-usage-pet-decoupling-collapsed-summary.md)) and is unaffected.
 - `dsh-usage.sidebar.collapsed` is no longer read or written; a stale `localStorage` value is inert.
 
 ## Testing

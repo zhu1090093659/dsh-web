@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { UsageSectionCard, type UsageSettings } from '../src/client/UsageSectionCard.tsx'
+import { SECTION_POLL_MS, UsageSectionCard, type UsageSettings } from '../src/client/UsageSectionCard.tsx'
 import { UsageSettingsCardController, type UsageSettingsCardFace } from '../src/client/usage-settings-card.ts'
 import { type UsageStoreInstance, type UsageUiState } from '../src/client/usage-store.ts'
 import { emptyTotals, type ProviderSnapshotView, type UsageDayView, type UsageOverviewView } from '../src/core/types.ts'
@@ -682,5 +682,32 @@ describe('peak marker', () => {
     const line = document.querySelector('[data-dsh-part="peak-status"]')
     expect(line?.getAttribute('data-peak')).toBe('off')
     expect(line?.textContent).toContain('空闲时段')
+  })
+})
+
+
+describe('UsageSectionCard polling cadence', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('user gets one overview refresh per minute while the usage section is visible', () => {
+    // Given an enabled section whose overview callback records when it runs
+    vi.useFakeTimers()
+    const start = new Date('2026-01-01T00:00:00Z').getTime()
+    vi.setSystemTime(start)
+    const fired: number[] = []
+    const live = fakeForm({ value: { enabled: true } })
+
+    // When the section stays open a few seconds short of one minute and then passes the mark
+    render(<UsageSectionCard {...cardProps(overview(mixed))} poll={() => { fired.push(Date.now()) }} settingsCard={cardOf(live.form)} />)
+    expect(SECTION_POLL_MS).toBe(60_000)
+    expect(fired).toEqual([start])
+    act(() => { vi.advanceTimersByTime(59_999) })
+    expect(fired).toEqual([start])
+    act(() => { vi.advanceTimersByTime(1) })
+
+    // Then the section loaded immediately and refreshes at its slower default interval
+    expect(fired).toEqual([start, start + 60_000])
   })
 })

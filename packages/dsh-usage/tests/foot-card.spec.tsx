@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { FOOT_CARD_COLLAPSED_KEY, UsageFootCard, type UsageFootCardProps } from '../src/client/UsageFootCard.tsx'
+import { FOOT_CARD_COLLAPSED_KEY, FOOT_CARD_POLL_MS, UsageFootCard, type UsageFootCardProps } from '../src/client/UsageFootCard.tsx'
 import type { UsageSettings } from '../src/client/UsageSectionCard.tsx'
 import type { UsageStoreInstance, UsageUiState } from '../src/client/usage-store.ts'
 import { emptyTotals, type ProviderSnapshotView, type UsageOverviewView } from '../src/core/types.ts'
@@ -519,5 +519,31 @@ describe('UsageFootCard DeepSeek pricing clock', () => {
 
     // Then the DeepSeek pricing clock stays off this card
     expect(container.querySelector('[data-dsh-part="peak-status"]')).toBeNull()
+  })
+})
+
+
+describe('UsageFootCard polling cadence', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('user gets one overview refresh every five minutes while the foot card is visible', () => {
+    // Given an enabled foot card whose overview callback records when it runs
+    vi.useFakeTimers()
+    const start = new Date('2026-01-01T00:00:00Z').getTime()
+    vi.setSystemTime(start)
+    const fired: number[] = []
+
+    // When the card stays visible just short of five minutes and then passes the mark
+    render(<UsageFootCard {...cardProps(overview([]), { poll: () => { fired.push(Date.now()) } })} />)
+    expect(FOOT_CARD_POLL_MS).toBe(300_000)
+    expect(fired).toEqual([start])
+    act(() => { vi.advanceTimersByTime(299_999) })
+    expect(fired).toEqual([start])
+    act(() => { vi.advanceTimersByTime(1) })
+
+    // Then the card loaded immediately and refreshes at its slower default interval
+    expect(fired).toEqual([start, start + 300_000])
   })
 })

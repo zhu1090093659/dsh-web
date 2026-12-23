@@ -1,6 +1,6 @@
 
 
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { t } from './locales.ts'
 import styles from './usage.module.css'
 import { PartnerBanner } from './PartnerBanner.tsx'
@@ -8,10 +8,10 @@ import { ChoiceField, PluginSettingsCard, ToggleSwitch, ValueField } from './Plu
 import { POLL_INTERVAL_RANGE, SPEND_CURRENCIES, type UsageSettingsCardFace, type UsageSettingsCardState } from './usage-settings-card.ts'
 
 
-export function UsagePage(props: { card: UsageSettingsCardState; face: UsageSettingsCardFace; enabled: boolean; children: ReactNode }): ReactNode {
-  const { card, face, enabled } = props
+export function UsagePage(props: { card: UsageSettingsCardState; face: UsageSettingsCardFace; enabled: boolean; children: ReactNode; rootRef?: Ref<HTMLUListElement> }): ReactNode {
+  const { card, face, enabled, rootRef } = props
   return (
-    <ul className={styles.sectionList} data-dsh-plugin="usage">
+    <ul ref={rootRef} className={styles.sectionList} data-dsh-plugin="usage">
       <PluginSettingsCard
         t={t}
         titleKey="usage.title"

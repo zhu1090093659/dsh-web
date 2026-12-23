@@ -55,23 +55,6 @@ function liveQueryPath(query: HarnessLiveQuery): string {
   return search === '' ? 'harness/live' : 'harness/live?' + search
 }
 
-export type AgentsFailure =
-  | 'not-mounted'
-  | 'unauthorized'
-  | 'forbidden'
-  | 'rejected'
-  | 'unknown-preset'
-  | 'no-workspace'
-  | 'describe-unavailable'
-  | 'describe-failed'
-  | 'squad-missing'
-  | 'lead-create-failed'
-  | 'lead-prepare-failed'
-  | 'ledger-unavailable'
-  | 'timeout'
-  | 'unreachable'
-  | 'unexpected'
-
 export class AgentsApiError extends Error {
   constructor(readonly failure: AgentsFailure, message: string, readonly status?: number) {
     super(message)
@@ -79,7 +62,7 @@ export class AgentsApiError extends Error {
   }
 }
 
-const FAILURE_KEYS: Record<AgentsFailure, AgentsKey> = {
+const FAILURE_KEYS = {
   'not-mounted': 'error.notMounted',
   'unauthorized': 'error.unauthorized',
   'forbidden': 'error.forbidden',
@@ -95,7 +78,8 @@ const FAILURE_KEYS: Record<AgentsFailure, AgentsKey> = {
   'timeout': 'error.timeout',
   'unreachable': 'error.unreachable',
   'unexpected': 'error.unexpected',
-}
+} satisfies Record<string, AgentsKey>
+export type AgentsFailure = keyof typeof FAILURE_KEYS
 
 function failureMessage(failure: AgentsFailure, params: Record<string, string> = {}): string {
   return t(FAILURE_KEYS[failure], params)
@@ -231,25 +215,16 @@ export interface AgentsTransport {
 
 export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTransport {
   const send = (path: string, init: RequestInit, signal?: AbortSignal, timeoutMs?: number): Promise<Response> => sendWithTimeout(fetchImpl, path, init, signal, timeoutMs)
+  const getJson = async <T>(path: string, signal?: AbortSignal, timeoutMs?: number): Promise<T> =>
+    readJson<T>(await send(path, { method: 'GET', headers: JSON_HEADERS }, signal, timeoutMs))
+  const postJson = async <T>(path: string, body: unknown, signal?: AbortSignal, timeoutMs?: number): Promise<T> =>
+    readJson<T>(await send(path, postInit(body), signal, timeoutMs))
   return {
-    async state(signal?: AbortSignal): Promise<AgentsStateView> {
-      return readJson<AgentsStateView>(await send('state', { method: 'GET', headers: JSON_HEADERS }, signal, STATE_TIMEOUT_MS))
-    },
-    async createTeam(team: TeamDraft): Promise<TeamDefinition> {
-      const body = await readJson<{ team: TeamDefinition }>(await send('team', postInit({ team })))
-      return body.team
-    },
-    async deleteTeam(teamId: string): Promise<void> {
-      await readJson<{ ok: true }>(await send('team/delete', postInit({ teamId })))
-    },
-    async saveMember(teamId: string, member: MemberDraft): Promise<TeamDefinition> {
-      const body = await readJson<{ team: TeamDefinition }>(await send('member', postInit({ teamId, member })))
-      return body.team
-    },
-    async deleteMember(teamId: string, memberId: string): Promise<TeamDefinition> {
-      const body = await readJson<{ team: TeamDefinition }>(await send('member/delete', postInit({ teamId, memberId })))
-      return body.team
-    },
+    state: (signal) => getJson('state', signal, STATE_TIMEOUT_MS),
+    createTeam: (team) => postJson<{ team: TeamDefinition }>('team', { team }).then(body => body.team),
+    deleteTeam: (teamId) => postJson('team/delete', { teamId }).then(() => undefined),
+    saveMember: (teamId, member) => postJson<{ team: TeamDefinition }>('member', { teamId, member }).then(body => body.team),
+    deleteMember: (teamId, memberId) => postJson<{ team: TeamDefinition }>('member/delete', { teamId, memberId }).then(body => body.team),
     async run(teamId: string, memberId: string, firstMessage?: string, parentSessionId?: string): Promise<RunRecord> {
       const payload = {
         teamId,
@@ -257,89 +232,33 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
         ...(firstMessage === undefined ? {} : { firstMessage }),
         ...(parentSessionId === undefined ? {} : { parentSessionId }),
       }
-      const body = await readJson<{ run: RunRecord }>(await send('run', postInit(payload), undefined, HARNESS_SESSION_TIMEOUT_MS))
-      return body.run
+      return (await postJson<{ run: RunRecord }>('run', payload, undefined, HARNESS_SESSION_TIMEOUT_MS)).run
     },
-    async runSquad(request: SquadRunRequestBody): Promise<RunRecord> {
-      const body = await readJson<{ run: RunRecord }>(await send('squad/run', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-      return body.run
-    },
-    async openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody> {
-      return await readJson<SquadDesignResponseBody>(await send('squad/design', postInit(request)))
-    },
-    async describe(request: DescribeRequestBody, signal?: AbortSignal): Promise<string> {
-      const body = await readJson<DescribeResponseBody>(await send('describe', postInit(request), signal, DESCRIBE_TIMEOUT_MS))
-      return body.description
-    },
-    async saveHarness(harness: HarnessProfileDraft): Promise<HarnessProfile> {
-      const body = await readJson<{ harness: HarnessProfile }>(await send('harness', postInit({ harness })))
-      return body.harness
-    },
-    async deleteHarness(harnessId: string): Promise<void> {
-      await readJson<{ ok: true }>(await send('harness/delete', postInit({ harnessId, confirm: true })))
-    },
-    async discoverHarnesses(signal?: AbortSignal): Promise<HarnessDiscoveryResult[]> {
-      const body = await readJson<HarnessDiscoverResponseBody>(await send('harness/discover', { method: 'GET', headers: JSON_HEADERS }, signal, PROBE_TIMEOUT_MS))
-      return body.candidates
-    },
-    async probeHarness(harnessId: string): Promise<string> {
-      const body = await readJson<HarnessProbeResponseBody>(await send('harness/probe', postInit({ harnessId }), undefined, PROBE_TIMEOUT_MS))
-      return body.version
-    },
-    async harnessRun(harnessId: string, firstMessage: string, parentSessionId?: string): Promise<HarnessRunResponseBody> {
-      const payload = {
-        harnessId,
-        firstMessage,
-        ...(parentSessionId === undefined ? {} : { parentSessionId }),
-      }
-      return await readJson<HarnessRunResponseBody>(await send('harness/run', postInit(payload), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async harnessLive(query: HarnessLiveQuery, signal?: AbortSignal): Promise<{ sessions: HarnessLiveSessionView[] }> {
-      return await readJson<{ sessions: HarnessLiveSessionView[] }>(await send(liveQueryPath(query), { method: 'GET', headers: JSON_HEADERS }, signal))
-    },
-    async harnessMessage(id: string, text: string): Promise<{ session: HarnessLiveSessionView }> {
-      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/message', postInit({ id, text })))
-    },
-    async harnessCancel(id: string): Promise<{ session: HarnessLiveSessionView }> {
-      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/cancel', postInit({ id })))
-    },
-    async harnessPermission(id: string, requestId: string, optionId: string): Promise<{ session: HarnessLiveSessionView }> {
-      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/permission', postInit({ id, requestId, optionId })))
-    },
-    async harnessClose(id: string): Promise<{ ok: true }> {
-      return await readJson<{ ok: true }>(await send('harness/close', postInit({ id }), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async nativeLaunch(request: NativeLaunchRequestBody): Promise<NativeLaunchResponseBody> {
-      return await readJson<NativeLaunchResponseBody>(await send('native/launch', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async nativeMirrorIds(signal?: AbortSignal): Promise<{ sessionIds: string[] }> {
-      return await readJson<{ sessionIds: string[] }>(await send('native-mirror/ids', { method: 'GET', headers: JSON_HEADERS }, signal))
-    },
-    async nativeMirrorPrompt(request: { localSessionId: string; text: string; requestId?: string; mode?: 'queue' | 'steer' }): Promise<{ accepted: true }> {
-      return await readJson<{ accepted: true }>(await send('native-mirror/prompt', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async nativeMirrorCancel(request: { localSessionId: string }): Promise<{ accepted: true; droppedRequestIds?: string[] }> {
-      return await readJson<{ accepted: true; droppedRequestIds?: string[] }>(await send('native-mirror/cancel', postInit(request)))
-    },
-    async nativeMirrorPermission(request: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
-      return await readJson<{ ok: true }>(await send('native-mirror/permission', postInit(request)))
-    },
-    async nativeMirrorConfigure(request: { localSessionId: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ status: NativeMirrorStatusView }> {
-      return await readJson<{ status: NativeMirrorStatusView }>(await send('native-mirror/configure', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async nativeMirrorSwitch(request: { localSessionId: string; target: NativeLaunchTarget; model?: string; reasoningEffort?: string }): Promise<NativeLaunchResponseBody> {
-      return await readJson<NativeLaunchResponseBody>(await send('native-mirror/switch', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async harnessOptions(request: { harness: HarnessProfileDraft; model?: string; refresh?: boolean }, signal?: AbortSignal): Promise<HarnessOptionSet> {
-      const body = await readJson<{ options: HarnessOptionSet }>(await send('harness/options', postInit(request), signal, HARNESS_SESSION_TIMEOUT_MS))
-      return body.options
-    },
-    async harnessConfigure(request: { id: string; model?: string; reasoningEffort?: string; sessionMode?: string }): Promise<{ session: HarnessLiveSessionView }> {
-      return await readJson<{ session: HarnessLiveSessionView }>(await send('harness/configure', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
-    async nativeMirrorStatus(request: { localSessionId: string; refresh?: boolean }): Promise<NativeMirrorStatusView> {
-      return await readJson<NativeMirrorStatusView>(await send('native-mirror/status', postInit(request), undefined, HARNESS_SESSION_TIMEOUT_MS))
-    },
+    runSquad: (request) => postJson<{ run: RunRecord }>('squad/run', request, undefined, HARNESS_SESSION_TIMEOUT_MS).then(body => body.run),
+    openSquadDesigner: (request) => postJson('squad/design', request),
+    describe: (request, signal) => postJson<DescribeResponseBody>('describe', request, signal, DESCRIBE_TIMEOUT_MS).then(body => body.description),
+    saveHarness: (harness) => postJson<{ harness: HarnessProfile }>('harness', { harness }).then(body => body.harness),
+    deleteHarness: (harnessId) => postJson('harness/delete', { harnessId, confirm: true }).then(() => undefined),
+    discoverHarnesses: (signal) => getJson<HarnessDiscoverResponseBody>('harness/discover', signal, PROBE_TIMEOUT_MS).then(body => body.candidates),
+    probeHarness: (harnessId) => postJson<HarnessProbeResponseBody>('harness/probe', { harnessId }, undefined, PROBE_TIMEOUT_MS).then(body => body.version),
+    harnessRun: (harnessId, firstMessage, parentSessionId) =>
+      postJson('harness/run', { harnessId, firstMessage, ...(parentSessionId === undefined ? {} : { parentSessionId }) }, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    harnessLive: async (query, signal) => getJson(liveQueryPath(query), signal),
+    harnessMessage: (id, text) => postJson('harness/message', { id, text }),
+    harnessCancel: (id) => postJson('harness/cancel', { id }),
+    harnessPermission: (id, requestId, optionId) => postJson('harness/permission', { id, requestId, optionId }),
+    harnessClose: (id) => postJson('harness/close', { id }, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    nativeLaunch: (request) => postJson('native/launch', request, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    nativeMirrorIds: (signal) => getJson('native-mirror/ids', signal),
+    nativeMirrorPrompt: (request) => postJson('native-mirror/prompt', request, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    nativeMirrorCancel: (request) => postJson('native-mirror/cancel', request),
+    nativeMirrorPermission: (request) => postJson('native-mirror/permission', request),
+    nativeMirrorConfigure: (request) => postJson('native-mirror/configure', request, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    nativeMirrorSwitch: (request) => postJson('native-mirror/switch', request, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    harnessOptions: (request, signal) =>
+      postJson<{ options: HarnessOptionSet }>('harness/options', request, signal, HARNESS_SESSION_TIMEOUT_MS).then(body => body.options),
+    harnessConfigure: (request) => postJson('harness/configure', request, undefined, HARNESS_SESSION_TIMEOUT_MS),
+    nativeMirrorStatus: (request) => postJson('native-mirror/status', request, undefined, HARNESS_SESSION_TIMEOUT_MS),
   }
 }
 

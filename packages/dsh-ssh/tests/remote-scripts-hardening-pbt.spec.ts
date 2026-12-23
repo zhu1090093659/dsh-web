@@ -125,6 +125,69 @@ function seedIndexFixture(home: string): { sessionPath: string; dshBin: string }
 }
 
 describe('remote-scripts hardening: index cache snapshot and stamp check', () => {
+  it('operator aggregating a device excludes its native mirror sessions and refreshes when the mirror registry changes', () => {
+    // Given a native session and a local mirror of a session owned by another device
+    const root = makeTempDir('dsh-ssh-mirror-probe-')
+    const home = join(root, 'home')
+    const { sessionPath, dshBin } = seedIndexFixture(home)
+    const mirrorId = 'sess-cache-hardening-a1b2c3d4'
+    const mirrorDir = join(home, 'sessions', '--srv-cache-hardening--', mirrorId)
+    mkdirSync(mirrorDir, { recursive: true })
+    writeFileSync(join(mirrorDir, 'session.v4.jsonl'), readFileSync(sessionPath, 'utf8').replaceAll('sess-cache-hardening', mirrorId))
+    const workspacePath = join(home, 'storages', 'workspace.json')
+    const workspace = JSON.parse(readFileSync(workspacePath, 'utf8')) as { tables: { workspaces: Record<string, { sessionIds: string[] }> } }
+    workspace.tables.workspaces['ws-1']!.sessionIds.push(mirrorId)
+    writeFileSync(workspacePath, JSON.stringify(workspace))
+    const registryPath = join(home, 'dsh-ssh-mirrors.json')
+    const registry = { version: 1, sessions: { [mirrorId]: { localId: mirrorId, alias: 'local1', remoteId: 'sess-cache-hardening', remoteEventCount: 1 } } }
+    writeFileSync(registryPath, JSON.stringify(registry))
+    const registryMtime = new Date(1_700_000_000_000)
+    utimesSync(registryPath, registryMtime, registryMtime)
+    const input: RemoteIndexProbeInput = { dshHome: home, dshBin, pinnedProjects: [], maxSessionsPerProject: 60 }
+
+    // When the remote index is scanned
+    const first = runNodeStdin(buildIndexProbeStdin(input), { DSH_HOME: '' })
+    const firstPayload = decodeFramedEnvelope<RemoteIndexProbeOutput>(Buffer.from(first.stdout, 'utf8')).payload
+
+    // Then only the native session is returned, and the cache recognizes the registry as an input
+    expect(first.status).toBe(0)
+    expect(firstPayload.projects?.flatMap(project => project.sessions.map(session => session.id))).toEqual(['sess-cache-hardening'])
+    expect(firstPayload.ungroupedSessions).toEqual([])
+    const cacheCheck = buildIndexCacheCheckCommand({ dshHome: home, dshBin })
+    expect(decodeIndexCacheCheck(runSh(cacheCheck).stdout, input)?.status).toBe('fresh')
+    const registryStat = statSync(registryPath)
+    registry.sessions[mirrorId]!.remoteEventCount = 2
+    writeFileSync(registryPath, JSON.stringify(registry))
+    utimesSync(registryPath, registryStat.atime, registryStat.mtime)
+    const rewrittenRegistryStat = statSync(registryPath)
+    expect(rewrittenRegistryStat.size).toBe(registryStat.size)
+    expect(Math.trunc(rewrittenRegistryStat.mtimeMs)).toBe(Math.trunc(registryStat.mtimeMs))
+    expect(decodeIndexCacheCheck(runSh(cacheCheck).stdout, input)?.status).toBe('stale')
+    const second = runNodeStdin(buildIndexProbeStdin({ ...input, previousFingerprint: firstPayload.fingerprint }), { DSH_HOME: '' })
+    const secondPayload = decodeFramedEnvelope<RemoteIndexProbeOutput>(Buffer.from(second.stdout, 'utf8')).payload
+    expect(secondPayload.unchanged).toBe(false)
+    expect(secondPayload.fingerprint).not.toBe(firstPayload.fingerprint)
+    expect(secondPayload.projects?.flatMap(project => project.sessions.map(session => session.id))).toEqual(['sess-cache-hardening'])
+  })
+
+  it('operator aggregating a device with a malformed mirror registry still gets its native sessions', () => {
+    // Given a native session and an unreadable mirror registry
+    const root = makeTempDir('dsh-ssh-mirror-malformed-')
+    const home = join(root, 'home')
+    const { dshBin } = seedIndexFixture(home)
+    writeFileSync(join(home, 'dsh-ssh-mirrors.json'), '{not json')
+    const input: RemoteIndexProbeInput = { dshHome: home, dshBin, pinnedProjects: [], maxSessionsPerProject: 60 }
+
+    // When the remote index is scanned
+    const probe = runNodeStdin(buildIndexProbeStdin(input), { DSH_HOME: '' })
+    const payload = decodeFramedEnvelope<RemoteIndexProbeOutput>(Buffer.from(probe.stdout, 'utf8')).payload
+
+    // Then the malformed optional registry does not fail or hide the native inventory
+    expect(probe.status).toBe(0)
+    expect(payload.ok).toBe(true)
+    expect(payload.projects?.flatMap(project => project.sessions.map(session => session.id))).toEqual(['sess-cache-hardening'])
+  })
+
   it('operator running a full probe writes a snapshot with mtime at or before scan start and a stamp check that hits fresh', () => {
     // Given a seeded remote home and input for a full probe
     const root = makeTempDir('dsh-ssh-cache-mtime-')

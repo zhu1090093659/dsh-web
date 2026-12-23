@@ -1228,29 +1228,35 @@ export class RemoteSessionMirror {
 
   private async mirrorChildren(parentLocalId: string, alias: string, events: readonly MirrorEvent[], depth: number): Promise<void> {
     if (depth > MAX_MIRROR_DEPTH || this.registry.size >= MAX_MIRROR_SESSIONS || this.disposed) return
-    for (const childId of catalogChildIds(events)) {
-      if (this.disposed || this.registry.size >= MAX_MIRROR_SESSIONS) return
-      if (this.localIdForRemote(alias, childId) !== undefined) continue
-      try {
-        const raw = await this.manager.readSessionRawMirror(alias, childId)
-        const parsed = this.parseRaw(raw)
-        const localId = this.pickLocalId(alias, parsed.header.id)
-        if (this.entries.has(localId)) continue
-        await this.mirrorChildren(localId, alias, parsed.events, depth + 1)
-        const childEntry = await this.createEntry({
-          alias,
-          remoteId: parsed.header.id,
-          localId,
-          header: parsed.header,
-          events: parsed.events,
-          raw,
-          parentLocalId,
-          depth,
-        })
-        this.upsertRegistry(childEntry)
-      } catch (error) {
-        this.ctx?.logger?.warn?.(`dsh-ssh mirror child ${childId} failed: ${String(error)}`)
+    let registryChanged = false
+    try {
+      for (const childId of catalogChildIds(events)) {
+        if (this.disposed || this.registry.size >= MAX_MIRROR_SESSIONS) return
+        if (this.localIdForRemote(alias, childId) !== undefined) continue
+        try {
+          const raw = await this.manager.readSessionRawMirror(alias, childId)
+          const parsed = this.parseRaw(raw)
+          const localId = this.pickLocalId(alias, parsed.header.id)
+          if (this.entries.has(localId)) continue
+          await this.mirrorChildren(localId, alias, parsed.events, depth + 1)
+          const childEntry = await this.createEntry({
+            alias,
+            remoteId: parsed.header.id,
+            localId,
+            header: parsed.header,
+            events: parsed.events,
+            raw,
+            parentLocalId,
+            depth,
+          })
+          this.upsertRegistry(childEntry)
+          registryChanged = true
+        } catch (error) {
+          this.ctx?.logger?.warn?.(`dsh-ssh mirror child ${childId} failed: ${String(error)}`)
+        }
       }
+    } finally {
+      if (registryChanged) this.writeRegistry()
     }
   }
 

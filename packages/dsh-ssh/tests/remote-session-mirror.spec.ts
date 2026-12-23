@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -460,6 +460,37 @@ describe('remote session native mirror', () => {
       // Then both operations target the remote host subagent service
       await mirror.cancelMirror(childLocalId)
       expect(manager.subagentInterruptCalls).toEqual(['child-2'])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator whose parent sync fails after creating a child still persists the child mirror registry entry', async () => {
+    // Given an open parent mirror and a later batch that creates a child before encountering an event gap
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    const parentLog = makeLog({ id: 'session-parent-gap', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, [])
+    manager.setLog('mac', 'session-parent-gap', parentLog)
+    manager.setLog('mac', 'child-after-gap', makeLog({ id: 'child-after-gap', createdAt: 2, cwd: '/Users/zcl/app', parentSession: 'session-parent-gap', isSeeded: false, origin: 'subagent', delegationDepth: 1 }, []))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      const opened = await mirror.openMirror('mac', 'session-parent-gap')
+      parentLog.events.push(
+        rawEvent('subagent/catalog', 0, { version: 3, childId: 'child-after-gap', childCreatedAt: 2, mode: 'continuable', label: 'worker', name: 'worker' }),
+        rawEvent('session/title', 2, { title: 'gap' }),
+      )
+      manager.bump('mac', 'session-parent-gap')
+
+      // When the child is created but the parent append fails
+      await mirror.syncNow()
+      const childLocalId = mirror.localIdForRemote('mac', 'child-after-gap')
+
+      // Then the on-disk registry still excludes the child from later remote aggregation
+      expect(childLocalId).toMatch(/^child-after-gap-[0-9a-f]{8}$/)
+      expect(mirror.errorFor(opened.sessionId)).toMatch(/event gap/)
+      const persisted = JSON.parse(readFileSync(registryPath, 'utf8')) as { sessions: Record<string, unknown> }
+      expect(Object.keys(persisted.sessions)).toContain(childLocalId)
     } finally {
       mirror.dispose()
     }

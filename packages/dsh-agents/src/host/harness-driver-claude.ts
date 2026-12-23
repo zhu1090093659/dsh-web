@@ -8,8 +8,12 @@ import type {
 } from '../protocol.ts'
 import {
   NdjsonLineReader,
+  clip,
+  describeExit,
   errorMessage,
   isRecord,
+  nonEmptyString,
+  stringifyClipped,
   type HarnessDriver,
   type HarnessDriverContext,
   type HarnessRuntimeSnapshot,
@@ -20,28 +24,7 @@ import {
 const INIT_REQUEST_ID = 'dsh-agents-init'
 const INIT_TIMEOUT_MS = 20_000
 const MODEL_SWITCH_TIMEOUT_MS = 35_000
-const TEXT_MAX = 2_000
 const STDERR_BUFFER_MAX = 8_192
-const STDERR_TAIL_MAX = 1_024
-
-function clip(text: string, max = TEXT_MAX): string {
-  return text.length <= max ? text : text.slice(0, max) + '…'
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined
-}
-
-function stringifyClipped(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value === 'string') return value === '' ? undefined : clip(value)
-  try {
-    const text = JSON.stringify(value)
-    return text === undefined ? undefined : clip(text)
-  } catch {
-    return clip(String(value))
-  }
-}
 
 function toolResultText(content: unknown): string | undefined {
   if (typeof content === 'string') return content === '' ? undefined : clip(content)
@@ -62,17 +45,6 @@ function toolResultText(content: unknown): string | undefined {
   }
   const joined = parts.join('\n')
   return joined === '' ? undefined : clip(joined)
-}
-
-function describeExit(info: HarnessStdioExit, stderr: string): string {
-  const detail = info.error !== undefined && info.error !== ''
-    ? info.error
-    : info.signal !== undefined && info.signal !== null
-      ? 'signal ' + info.signal
-      : 'exit code ' + String(info.code)
-  const tail = stderr.trim()
-  const clipped = tail.length > STDERR_TAIL_MAX ? tail.slice(-STDERR_TAIL_MAX) : tail
-  return 'the harness process exited: ' + detail + (clipped === '' ? '' : '; stderr: ' + clipped)
 }
 
 interface InternalControlRequest {

@@ -81,6 +81,45 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+const TEXT_MAX = 2_000
+const STDERR_TAIL_MAX = 1_024
+
+export function clip(text: string, max = TEXT_MAX): string {
+  return text.length <= max ? text : text.slice(0, max) + '…'
+}
+
+export function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+export function stringifyClipped(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'string') return value === '' ? undefined : clip(value)
+  try {
+    const text = JSON.stringify(value)
+    return text === undefined ? undefined : clip(text)
+  } catch {
+    return clip(String(value))
+  }
+}
+
+export function describeExit(info: HarnessStdioExit, stderr: string): string {
+  const detail = info.error !== undefined && info.error !== ''
+    ? info.error
+    : info.signal !== undefined && info.signal !== null
+      ? 'signal ' + info.signal
+      : 'exit code ' + String(info.code)
+  const tail = stderr.trim()
+  const clipped = tail.length > STDERR_TAIL_MAX ? tail.slice(-STDERR_TAIL_MAX) : tail
+  return 'the harness process exited: ' + detail + (clipped === '' ? '' : '; stderr: ' + clipped)
+}
+
+export function unsupportedRequestError(): Error {
+  const error = new Error('dsh-agents does not support this server request') as Error & { code?: number }
+  error.code = -32601
+  return error
+}
+
 export function harnessToolStatus(value: unknown): HarnessToolStatus {
   if (typeof value !== 'string') return 'unknown'
   if (value === 'pending') return 'pending'

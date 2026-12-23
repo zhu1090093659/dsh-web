@@ -9,9 +9,14 @@ import type {
 } from '../protocol.ts'
 import {
   JsonRpcPeer,
+  clip,
+  describeExit,
   errorMessage,
   harnessToolStatus,
   isRecord,
+  nonEmptyString,
+  stringifyClipped,
+  unsupportedRequestError,
   type HarnessDriver,
   type HarnessDriverContext,
   type HarnessRuntimeSnapshot,
@@ -21,9 +26,7 @@ import {
 import { loadCodexProfileOverrides } from './codex-profile.ts'
 
 const START_TIMEOUT_MS = 30_000
-const TEXT_MAX = 2_000
 const STDERR_BUFFER_MAX = 8_192
-const STDERR_TAIL_MAX = 1_024
 const INTERRUPT_TIMEOUT_MS = 3_000
 
 const APPROVAL_OPTIONS: readonly HarnessPermissionOption[] = [
@@ -32,42 +35,6 @@ const APPROVAL_OPTIONS: readonly HarnessPermissionOption[] = [
   { optionId: 'decline', name: 'Decline', kind: 'reject_once' },
   { optionId: 'cancel', name: 'Cancel', kind: 'reject_always' },
 ]
-
-function clip(text: string, max = TEXT_MAX): string {
-  return text.length <= max ? text : text.slice(0, max) + '…'
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined
-}
-
-function stringifyClipped(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value === 'string') return value === '' ? undefined : clip(value)
-  try {
-    const text = JSON.stringify(value)
-    return text === undefined ? undefined : clip(text)
-  } catch {
-    return clip(String(value))
-  }
-}
-
-function describeExit(info: HarnessStdioExit, stderr: string): string {
-  const detail = info.error !== undefined && info.error !== ''
-    ? info.error
-    : info.signal !== undefined && info.signal !== null
-      ? 'signal ' + info.signal
-      : 'exit code ' + String(info.code)
-  const tail = stderr.trim()
-  const clipped = tail.length > STDERR_TAIL_MAX ? tail.slice(-STDERR_TAIL_MAX) : tail
-  return 'the harness process exited: ' + detail + (clipped === '' ? '' : '; stderr: ' + clipped)
-}
-
-function unsupportedRequestError(): Error {
-  const error = new Error('dsh-agents does not support this server request') as Error & { code?: number }
-  error.code = -32601
-  return error
-}
 
 function extractThreadId(result: unknown): string | undefined {
   if (!isRecord(result)) return undefined

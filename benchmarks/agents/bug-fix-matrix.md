@@ -20,6 +20,14 @@
 | --- | --- | --- | --- |
 | AG-NEW-001 | 成功启动未释放 `starting` 预约，导致提前淘汰并在并发边界误报容量 | `packages/dsh-agents/tests/harness-session.spec.ts` 的固定 seed 串行 start 属性 | 同一属性在旧实现首次提前淘汰处失败；修复提交 `5b47b0e2b75fc06cfacd7092953b84ddc0f9481e` |
 
+## 本轮补强的历史缺口
+
+| 缺陷 id | 新增机器证据 | 旧实现拒绝证据 |
+| --- | --- | --- |
+| D79-1 | `client-failure-classes.spec.ts` 穷举 run/runSquad 在 44,999/45,000ms 的状态、超时类别和 45 秒文案，并拒绝四个错误阈值/方法变异 | 临时把当前阈值恢复为旧 15 秒，目标测试实际 exit 1；恢复后通过。提交 `781f07385` |
+| D91-1 | `model-menu.spec.tsx` 的 400 组固定 seed 标签属性、独立参考实现与四个错误变异 | 回放旧 `return view.profileName` 规则时属性实际 exit 1；恢复后通过。提交 `875707367` |
+| D91-2 | `native-mirror-prompt-chain.spec.ts` 的 240 组内容序列验证 firstMessage、畸形输入省略、mirror 结果和不落原生模型循环 | 回放旧 undefined 穿透分支时实际进入原生 prompt 并 exit 1；恢复后通过。提交 `875707367` |
+
 ## 相关证据
 
 - [性能基线与测量口径](README.md)

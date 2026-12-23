@@ -122,6 +122,7 @@ function sshProfileFor(overrides: Record<string, unknown> = {}) {
 }
 
 function killOwnGroup(pid: number): void {
+  if (process.platform === 'win32') return
   if (!Number.isSafeInteger(pid) || pid <= 1) return
   if (readPgid(pid) === String(pid)) {
     try { process.kill(-pid, 'SIGKILL') } catch { /* Already gone. */ }
@@ -231,7 +232,7 @@ async function captureRunnerCommands(home: string, targetPid: number): Promise<{
 }
 
 describe('ssh harness process identity hardening', () => {
-  it('operator completing a short ssh command over real sh gets exact exit code and output and writes a matching sidecar', async () => {
+  it.runIf(process.platform !== 'win32')('operator completing a short ssh command over real sh gets exact exit code and output and writes a matching sidecar', async () => {
     // Given a temp HOME fake ssh face and a short node command printing a JSON result
     const home = join(tempDir('dsh-agents-pid-e2e-'), 'home')
     mkdirSync(home, { recursive: true })
@@ -271,7 +272,7 @@ describe('ssh harness process identity hardening', () => {
     expect(existsSync(liveDir)).toBe(false)
   }, 20_000)
 
-  it('operator observing a reused pid with mismatched sidecar reports lost instead of running and leaves the victim alive', async () => {
+  it.runIf(process.platform !== 'win32')('operator observing a reused pid with mismatched sidecar reports lost instead of running and leaves the victim alive', async () => {
     // Given a live unrelated victim whose start identifier differs from the recorded pid.start value
     const victim = await spawnVictim()
     const victimPid = victim.pid ?? 0
@@ -300,7 +301,7 @@ describe('ssh harness process identity hardening', () => {
     expect(tracked.commands.filter(command => command.startsWith('kill -'))).toEqual([])
   }, 20_000)
 
-  it('operator cancelling or timing out a run whose pid was reused skips signals to the unrelated victim', async () => {
+  it.runIf(process.platform !== 'win32')('operator cancelling or timing out a run whose pid was reused skips signals to the unrelated victim', async () => {
     // Given one long-lived unrelated victim and runs naming it with a bogus sidecar start value
     const victim = await spawnVictim()
     const victimPid = victim.pid ?? 0
@@ -346,7 +347,7 @@ describe('ssh harness process identity hardening', () => {
     expect(victim.exitCode).toBeNull()
   }, 25000)
 
-  it('operator cancelling when pid.start matches the current process start kills the matching target in pid or group mode', async () => {
+  it.runIf(process.platform !== 'win32')('operator cancelling when pid.start matches the current process start kills the matching target in pid or group mode', async () => {
     // Given one non-leader victim and one detached group-leader victim paired with their true start identifiers
     const plainVictim = await spawnVictim(false)
     const groupVictim = await spawnVictim(true)
@@ -381,7 +382,7 @@ describe('ssh harness process identity hardening', () => {
     expect(commandLogs[1]).toContain('kill -TERM -' + String(groupPid) + ' 2>/dev/null || kill -TERM ' + String(groupPid) + ' 2>/dev/null || true')
   }, 20_000)
 
-  it('operator querying a legacy pid file without sidecar or with an exit file keeps the original status rules', async () => {
+  it.runIf(process.platform !== 'win32')('operator querying a legacy pid file without sidecar or with an exit file keeps the original status rules', async () => {
     // Given captured status and pre-check commands on a run directory plus a live non-leader victim
     const home = join(tempDir('dsh-agents-pid-legacy-'), 'home')
     mkdirSync(home, { recursive: true })
@@ -407,7 +408,7 @@ describe('ssh harness process identity hardening', () => {
     expect(isAlive(victimPid)).toBe(true)
   }, 20_000)
 
-  it('operator comparing 30 seeded sidecar values against real sh status and kill pre-checks matches exact start equality', async () => {
+  it.runIf(process.platform !== 'win32')('operator comparing 30 seeded sidecar values against real sh status and kill pre-checks matches exact start equality', async () => {
     // Given a live victim, its exact start identifier, and 30 sidecar values spanning matches, offsets, empty and garbage
     const home = join(tempDir('dsh-agents-pid-pbt-'), 'home')
     mkdirSync(home, { recursive: true })

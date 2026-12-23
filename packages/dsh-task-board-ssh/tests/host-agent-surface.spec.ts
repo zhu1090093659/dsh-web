@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { posixPathForShell, posixShellAvailable, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { LOG_LINE_MAX_BYTES, logCommand, readLogAnswer } from '../src/host/inspect.ts'
 import { createBoard, executionsOf, type BoardHarness } from './support/board.ts'
 import { mountEngine, runTool, type Mounted } from './support/engine.ts'
@@ -211,15 +211,16 @@ describe.skipIf(noPosixHost)('running a card through one call', () => {
   })
 })
 
-describe('the filtered log', () => {
+describe.skipIf(!posixShellAvailable)('the filtered log', () => {
   function readLog(lines: string[], query: Parameters<typeof logCommand>[0] extends infer Q ? Omit<Q & object, 'file'> : never) {
     const dir = scratch('dsh-surface-log-')
-    const file = join(dir, 'stdout.log')
+    const file = posixPathForShell(join(dir, 'stdout.log'))
     writeFileSync(file, lines.join('\n') + '\n')
     const full = { ...query, file }
-    const result = spawnSync('sh', ['-c', logCommand(full)], { encoding: 'utf8' })
+    const result = runPosixSh(logCommand(full))
     expect(result.status).toBe(0)
-    return readLogAnswer(result.stdout, full)
+    expect(result.stderr.toString('utf8')).toBe('')
+    return readLogAnswer(result.stdout.toString('utf8'), full)
   }
 
   const noise = { type: 'system', subtype: 'thinking_tokens', tokens: 3 }

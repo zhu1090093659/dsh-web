@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createPrng } from '../../../shared/testing/pbt.ts'
+import { runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import type { HarnessAdapter } from '../src/host/harness-adapter.ts'
 import type { HarnessSshExecChannel, HarnessSshFace } from '../src/host/harness-ssh.ts'
 import { createHarnessSessionTransport } from '../src/host/harness-session-transport.ts'
@@ -129,8 +129,9 @@ describe('openSsh launch gate property tests', () => {
         if (validRuns % 5 === 0) {
           const keys = envEntries.map(([k]) => k)
           const probeScript = expectedExports.join('\n') + '\n' + keys.map(k => 'printf "%s\\0" "$' + k + '"').join('\n')
-          const out = execFileSync('/bin/sh', ['-c', probeScript], { encoding: 'utf8' })
-          const decoded = out.split('\u0000')
+          const result = runPosixSh(probeScript)
+          expect(result.status).toBe(0)
+          const decoded = result.stdout.toString('utf8').split('\u0000')
           decoded.pop()
           expect(decoded).toEqual(envEntries.map(([, v]) => v))
           shellRoundTrips += 1

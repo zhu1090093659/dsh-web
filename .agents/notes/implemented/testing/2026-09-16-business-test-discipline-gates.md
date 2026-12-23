@@ -2,6 +2,8 @@
 
 Status: implemented
 
+Extended (2026-12-23): a seventh rule, `no-hardcoded-sh-spawn`, and the cross-platform POSIX shell test runner are recorded in [cross-platform test shell policy](2026-12-23-cross-platform-test-shell-policy.md).
+
 ## Problem
 
 The suite is large (about 4,400 tests in 406 files) and its quality rules lived only in review conventions: 113 arbitrary waits across 58 files, 161 ad-hoc mock or spy sites across 31 files, 3,991 tests whose titles do not name the role under test, no test body carrying an explicit Given/When/Then structure, and 712 assertion-quality defects (call-count-only tests and tautological assertions). Nothing mechanical prevented the next one, so each review had to re-argue the same points.
@@ -10,9 +12,9 @@ Three gates that already existed were also incomplete. The bilingual dictionary 
 
 ## Decision
 
-- scripts/test-standards.mjs is the business test-discipline gate. It enforces six rules on every test file: no-arbitrary-sleep, no-ad-hoc-mock, bdd-title, given-when-then, call-count-only-assertion and tautological-assertion. Each rule and its rationale are documented in the script header, so the gate explains itself at the point of failure.
+- scripts/test-standards.mjs is the business test-discipline gate. It enforces seven rules on every test file: no-arbitrary-sleep, no-ad-hoc-mock, bdd-title, given-when-then, call-count-only-assertion, tautological-assertion and no-hardcoded-sh-spawn. Each rule and its rationale are documented in the script header, so the gate explains itself at the point of failure.
 - The gate scans three parallel views of each source (raw, comment-blanked with string contents kept, and fully masked), so a fixture string containing setTimeout( or a parenthesis inside a test title can neither hide a violation nor desync block matching.
-- Existing violations are grandfathered per file and per rule in scripts/test-standards-baseline.json (367 files, 8,968 recorded violations). A new test file starts from a zero baseline and is held to every rule; an existing file may not gain violations; a file whose count drops is reported so the baseline ratchets down with pnpm test:standards:write.
+- Existing violations are grandfathered per file and per rule in scripts/test-standards-baseline.json (145 files, 3,125 recorded violations). A new test file starts from a zero baseline and is held to every rule; an existing file may not gain violations; a file whose count drops is reported so the baseline ratchets down with pnpm test:standards:write.
 - Rule scope follows the lane: business-behavior tests under packages/, tests/ and desktop/ carry the full contract, while scripts/ holds repository tooling whose tests are plain unit tests of pure functions and therefore only carry the mechanical rules.
 - A documented exception uses a "test-standards-allow: <reason>" marker, trailing on the physical line or in the file leading comment block, mirroring the existing i18n-allow convention.
 - scripts/emoji-audit.mjs replaces the inline Python emoji step with a reviewed, unit-tested Node gate that runs locally as pnpm emoji:check. It keeps the same code-point ranges and out-of-scope trees, reports file:line:column instead of a character offset, and skips anything that is not strict UTF-8, so an untracked media render or package tarball in a working tree cannot fail it.
@@ -48,7 +50,7 @@ Three gates that already existed were also incomplete. The bilingual dictionary 
 
 ## Testing
 
-- pnpm test:scripts is green with three new specifications: scripts/test-standards.test.mjs (27 tests over the scanner, test extraction, all six rules, waivers, lane scoping and the baseline diff), scripts/emoji-audit.test.mjs (11 tests over the code-point rule, path scope, line/column reporting and the strict-UTF-8 gate) and scripts/coverage-gate.test.mjs (26 tests over metric extraction, the regression comparison and its epsilon, the weighted total, serialization, the vitest argv, package discovery, the bounded fleet - result order, progress order and the in-flight bound - and the ceiling constant).
+- pnpm test:scripts is green with three new specifications: scripts/test-standards.test.mjs (29 tests over the scanner, test extraction, all seven rules, waivers, lane scoping and the baseline diff), scripts/emoji-audit.test.mjs (11 tests over the code-point rule, path scope, line/column reporting and the strict-UTF-8 gate) and scripts/coverage-gate.test.mjs (26 tests over metric extraction, the regression comparison and its epsilon, the weighted total, serialization, the vitest argv, package discovery, the bounded fleet - result order, progress order and the in-flight bound - and the ceiling constant).
 - pnpm test:standards passes against the recorded baseline; a probe spec that adds an arbitrary wait and a non-role title fails with three new violation groups and names the offending lines.
 - The Node emoji gate and the CI Python snippet it replaces agree on the working tree: both scan the same hand-written sources and report zero violations, after the Node version gained the strict-UTF-8 skip that Python had implicitly through its decode exception.
 - pnpm coverage:check ran the full fleet: 17 packages, no package failed to produce coverage, and the baseline was written from that run. Each metric records the lower of this machine and the Linux runner, because the two host-gated suites (the dsh-in-PATH benchmark cases and the installed-host boot cases) skip on the runner.

@@ -1,10 +1,10 @@
-import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import type { HarnessSshExecChannel } from '../src/host/harness-ssh.ts'
 import { dirname, join } from 'node:path'
 import type { HarnessAdapter } from '../src/host/harness-adapter.ts'
 import type { HarnessSshExecResult, HarnessSshFace } from '../src/host/harness-ssh.ts'
 import type { HarnessProfile } from '../src/protocol.ts'
+import { posixPathForShell, posixShellEnv, posixShellPath, resolvePosixShell, spawnPosixSh } from '../../../shared/testing/posix-shell.ts'
 
 export const FAKE_CLI_SOURCE = [
   "import { readFileSync } from 'node:fs'",
@@ -78,6 +78,30 @@ export function fakeProfile(overrides: Partial<HarnessProfile> = {}): HarnessPro
   }
 }
 
+export function fakeRemoteHome(home: string): string {
+  if (process.platform !== 'win32') return home
+  const slashed = posixPathForShell(home)
+  return '/' + slashed[0].toLowerCase() + slashed.slice(2)
+}
+
+export function fakeLocalPath(remotePath: string): string {
+  if (process.platform !== 'win32' || !/^\/[A-Za-z]\//.test(remotePath)) return remotePath
+  return remotePath[1].toUpperCase() + ':' + remotePath.slice(2)
+}
+
+function fakeSshEnv(home: string): NodeJS.ProcessEnv {
+  const remoteHome = fakeRemoteHome(home)
+  if (process.platform !== 'win32') return posixShellEnv({ HOME: remoteHome })
+  const ambient = { ...process.env }
+  delete ambient.DSH_TEST_POSIX_SH
+  for (const key of Object.keys(ambient)) {
+    if (key.toLowerCase() === 'path') ambient[key] = String(ambient[key]).split(';').filter(entry => !entry.toLowerCase().includes('win-bash')).join(';')
+  }
+  const git = resolvePosixShell(ambient)
+  const dirs = [...new Set([dirname(posixShellPath()), git?.usrBin, git?.binDir].filter((dir): dir is string => dir !== undefined && dir !== ''))]
+  return posixShellEnv({ HOME: remoteHome, USERPROFILE: home, ...(dirs.length === 0 ? {} : { PATH: dirs.join(';') }) })
+}
+
 export interface FakeSshHost {
   readonly home: string
   readonly hosts: readonly string[]
@@ -87,9 +111,8 @@ export interface FakeSshHost {
 function runShell(command: string, home: string, timeoutMs: number): Promise<HarnessSshExecResult> {
   return new Promise((resolve) => {
     const started = Date.now()
-    const child = spawn('/bin/sh', ['-c', command], {
-      env: { ...process.env, HOME: home },
-      stdio: ['ignore', 'pipe', 'pipe'],
+    const child = spawnPosixSh(command, {
+      env: fakeSshEnv(home),
     })
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -133,10 +156,13 @@ export function makeFakeSshFace(host: FakeSshHost): HarnessSshFace {
     },
     upload: async (alias, localPath, remotePath) => {
       host.calls.push(alias + ' :: upload ' + remotePath)
-      if (!remotePath.startsWith(host.home)) throw new Error('the fake ssh face uploads only under its home: ' + remotePath)
-      mkdirSync(dirname(remotePath), { recursive: true })
-      copyFileSync(localPath, remotePath)
-      return { bytes: statSync(remotePath).size, files: 1 }
+      const localRemote = fakeLocalPath(remotePath)
+      const normalizedRemote = posixPathForShell(localRemote)
+      const normalizedHome = posixPathForShell(host.home)
+      if (!normalizedRemote.toLowerCase().startsWith(normalizedHome.toLowerCase())) throw new Error('the fake ssh face uploads only under its home: ' + remotePath)
+      mkdirSync(dirname(localRemote), { recursive: true })
+      copyFileSync(localPath, localRemote)
+      return { bytes: statSync(localRemote).size, files: 1 }
     },
     openChannel: async (alias, command) => {
       host.calls.push(alias + ' :: channel ' + command)
@@ -146,9 +172,10 @@ export function makeFakeSshFace(host: FakeSshHost): HarnessSshFace {
 }
 
 function openFakeChannel(command: string, home: string): HarnessSshExecChannel {
-  const child = spawn('/bin/sh', ['-c', command], {
-    env: { ...process.env, HOME: home },
-    stdio: ['pipe', 'pipe', 'pipe'],
+  // Git's setsid starts a fresh MSYS process without the fake HOME, so take the plain sh branch.
+  const launch = process.platform === 'win32' ? command.replace('if setsid --wait true', 'if false') : command
+  const child = spawnPosixSh(launch, {
+    env: fakeSshEnv(home),
   })
   const dataListeners = new Set<(chunk: Buffer) => void>()
   const stderrListeners = new Set<(chunk: Buffer) => void>()

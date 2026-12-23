@@ -17,6 +17,7 @@ afterEach(() => { unmountAll() })
 const field: FieldState = { text: '', overridden: false, invalid: false }
 
 const ANNOUNCE_FIELD_ID = 'settings-agents-announce'
+const AUTO_OPEN_FIELD_ID = 'settings-agents-auto-open-team-live'
 
 function baseState(overrides: Partial<AgentsSettingsCardState> = {}): AgentsSettingsCardState {
   return {
@@ -28,6 +29,7 @@ function baseState(overrides: Partial<AgentsSettingsCardState> = {}): AgentsSett
     saving: false,
     failed: false,
     announceToAgent: field,
+    autoOpenTeamLive: field,
     ...overrides,
   }
 }
@@ -233,6 +235,40 @@ it('operator sees the card lead with the squad mark beside the family cards', ()
     // the switch, Then the control is disabled instead of accepting a draft.
     renderCard(baseState({ writable: false }))
     expect(segmentOptions(ANNOUNCE_FIELD_ID).map(option => option.disabled)).toEqual([true, true, true])
+  })
+
+  it('operator turns subagent auto-open off and resets it back to inherit from the card', () => {
+    // Given a card whose auto-open switch holds a stored true override, When the
+    // operator picks Off and then resets the field, Then the card stages the
+    // autoOpenTeamLive boolean write and its clear rather than touching announceToAgent.
+    const { edit, resetField } = renderCard(baseState({ autoOpenTeamLive: { text: 'true', overridden: true, invalid: false } }))
+    expect(optionLabels(AUTO_OPEN_FIELD_ID)).toEqual(['settings.inherit', 'settings.on', 'settings.off'])
+    pickOption(AUTO_OPEN_FIELD_ID, 'settings.off')
+    const field = document.getElementById(AUTO_OPEN_FIELD_ID)!.parentElement!
+    const reset = Array.from(field.querySelectorAll('button')).find(button => button.textContent === 'settings.reset')
+    if (reset === undefined) throw new Error('no reset control in the auto-open field')
+    click(reset)
+    expect(edit).toHaveBeenCalledWith('autoOpenTeamLive', 'false')
+    expect(resetField).toHaveBeenCalledWith('autoOpenTeamLive')
+  })
+
+  it('operator saves the staged auto-open switch as one set on the autoOpenTeamLive path', async () => {
+    // Given a bound form whose section stores autoOpenTeamLive true, When the
+    // operator stages false through the controller and saves, Then the Host
+    // receives one set on ['autoOpenTeamLive'] carrying false and the form settles clean.
+    const { form, writes } = fakeForm({ user: { autoOpenTeamLive: true } })
+    const controller = new AgentsSettingsCardController(form)
+    try {
+      const face = controller.inject()
+      expect(face.hooks.agentsSettingsCard.getSnapshot().autoOpenTeamLive.text).toBe('true')
+      face.edit('autoOpenTeamLive', 'false')
+      face.save()
+      await settle()
+      expect(writes).toEqual([[{ op: 'set', path: ['autoOpenTeamLive'], value: false }]])
+      expect(face.hooks.agentsSettingsCard.getSnapshot().dirty, 'staged edits after a landed save').toBe(false)
+    } finally {
+      controller.dispose()
+    }
   })
 
   it('operator still gets the switch when the Host does not expose the namespace', () => {

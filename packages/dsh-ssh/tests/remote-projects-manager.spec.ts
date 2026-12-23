@@ -11,6 +11,7 @@ import type { RemoteProjectsServerFrame, SshHostSummary } from '../src/protocol.
 import { RemoteProjectsConfigStore } from '../src/remote-projects/config-store.ts'
 import { RemoteProjectsManager, type RemoteProjectsManagerOptions } from '../src/remote-projects/manager.ts'
 import { ENVELOPE_PREFIX } from '../src/remote-projects/remote-scripts.ts'
+import { runPosixSh } from '../../../shared/testing/posix-shell.ts'
 
 const tempDirs: string[] = []
 
@@ -119,7 +120,7 @@ function seedOpenRemoteTurn(root: string, sessionId: string): { sessionPath: str
 function runLocalNodeScript(stdin: string | Buffer): Promise<StreamExecResult> {
   return new Promise((resolve, reject) => {
     const started = Date.now()
-    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['-'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const out: Buffer[] = []
     const err: Buffer[] = []
     child.stdout.on('data', (c: Buffer) => out.push(c))
@@ -458,7 +459,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     manager.dispose()
   })
 
-  it('operator sending a prompt to a running remote DSH host streams through the host bridge', async () => {
+  it.runIf(process.platform !== 'win32')('operator sending a prompt to a running remote DSH host streams through the host bridge', async () => {
     // Given a remote DSH home whose owning host exposes the turn socket
     const localState = makeTempDir('dsh-rp-host-local-')
     const remoteDsh = makeTempDir('dsh-rp-host-remote-')
@@ -570,7 +571,7 @@ describe('RemoteProjectsManager discovery, caching, and streaming', () => {
     }
   })
 
-  it('operator sending a prompt when the host bridge socket vanished falls back to an sdk-preset turn', async () => {
+  it.runIf(process.platform !== 'win32')('operator sending a prompt when the host bridge socket vanished falls back to an sdk-preset turn', async () => {
     // Given a snapshot that still advertised the host bridge and a socket command that reports unavailable
     const localState = makeTempDir('dsh-rp-fallback-local-')
     const remoteDsh = makeTempDir('dsh-rp-fallback-remote-')
@@ -750,7 +751,7 @@ it('operator watching an untitled active session receives tool-result backfills 
     manager.dispose()
   })
 
-  it('operator watching a remote turn whose host bridge died sees the session settle to idle without a log change', async () => {
+  it.runIf(process.platform !== 'win32')('operator watching a remote turn whose host bridge died sees the session settle to idle without a log change', async () => {
     // Given a synced device whose host bridge was alive and a session log holding an open turn
     const remoteDsh = makeTempDir('dsh-rp-orphan-remote-')
     const localState = makeTempDir('dsh-rp-orphan-local-')
@@ -1475,26 +1476,17 @@ it('operator watching an untitled active session receives tool-result backfills 
 })
 
 function runLocalShell(command: string): Promise<StreamExecResult> {
-  return new Promise((resolve, reject) => {
-    const started = Date.now()
-    const child = spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] })
-    const out: Buffer[] = []
-    const err: Buffer[] = []
-    child.stdout.on('data', (c: Buffer) => out.push(c))
-    child.stderr.on('data', (c: Buffer) => err.push(c))
-    child.on('error', reject)
-    child.on('close', (code) => {
-      resolve({
-        success: code === 0,
-        exitCode: code,
-        timedOut: false,
-        cancelled: false,
-        stdout: Buffer.concat(out),
-        stderr: Buffer.concat(err).toString('utf8'),
-        durationMs: Date.now() - started,
-        truncated: false,
-      })
-    })
+  const started = Date.now()
+  const result = runPosixSh(command)
+  return Promise.resolve({
+    success: result.status === 0,
+    exitCode: result.status,
+    timedOut: false,
+    cancelled: false,
+    stdout: result.stdout,
+    stderr: result.stderr.toString('utf8'),
+    durationMs: Date.now() - started,
+    truncated: false,
   })
 }
 

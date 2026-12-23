@@ -171,7 +171,7 @@ function refNonInlineImage(input: RemoteImageReadInput, fs: FakeFs, envHome: str
     const rawPath = String(input.path || '')
     if (!refRasterExt(rawPath)) return imgError(400, 'unsupported image extension')
     const expanded = refScriptExpandHome(rawPath, fs.home)
-    const resolved = expanded.startsWith('/')
+    const resolved = path.isAbsolute(expanded)
       ? expanded
       : input.cwd ? path.resolve(refScriptExpandHome(String(input.cwd), fs.home), expanded) : null
     if (resolved === null) return imgError(400, 'cwd required for relative image path')
@@ -342,12 +342,12 @@ function runImageScript(input: RemoteImageReadInput, fs: FakeFs, env: Record<str
     readdirSync: (p: string): string[] => {
       const r = fakeRealpath(fs, p)
       if (!fs.dirs.has(r)) throw new Error('ENOTDIR: ' + r)
-      const prefix = r === '/' ? '/' : r + '/'
+      const prefix = r.endsWith(path.sep) ? r : r + path.sep
       const names = new Set<string>()
       const collect = (full: string): void => {
         if (!full.startsWith(prefix)) return
         const rest = full.slice(prefix.length)
-        if (rest !== '' && !rest.includes('/')) names.add(rest)
+        if (rest !== '' && !rest.includes(path.sep)) names.add(rest)
       }
       for (const d of fs.dirs) collect(d)
       for (const f of fs.files.keys()) collect(f)
@@ -395,7 +395,7 @@ function runImageScript(input: RemoteImageReadInput, fs: FakeFs, env: Record<str
 function refScriptExpandHome(p: string, home: string): string {
   if (p === '') return p
   if (p === '~') return home
-  if (p.startsWith('~/')) return refJoin([home, p.slice(2)])
+  if (p.startsWith('~/')) return path.join(home, p.slice(2))
   return p
 }
 
@@ -1106,16 +1106,19 @@ const BS_CHAR = String.fromCharCode(92)
 // Oracle: dsh-home tilde expansion and user root resolution rules
 function refExpandHomeDsh(p: string, home: string): string {
   if (p === '~') return home
-  if (p.startsWith('~/') || p.startsWith('~' + BS_CHAR)) return refJoin([home, p.slice(2)])
+  if (p.startsWith('~/') || p.startsWith('~' + BS_CHAR)) return home.startsWith('/') ? path.posix.join(home, p.slice(2)) : path.join(home, p.slice(2))
   return p
 }
 
 function refResolveUserHome(envVal: string | undefined, defaultDir: string, home: string): string {
+  const isPosix = home.startsWith('/')
+  const j = isPosix ? path.posix.join : path.join
+  const isAbs = isPosix ? path.posix.isAbsolute : path.isAbsolute
   if (envVal !== undefined && envVal.trim() !== '') {
     const expanded = refExpandHomeDsh(envVal.trim(), home)
-    return expanded.startsWith('/') ? expanded : refJoin([process.cwd(), expanded])
+    return isAbs(expanded) ? expanded : j(process.cwd(), expanded)
   }
-  return refJoin([home, defaultDir])
+  return j(home, defaultDir)
 }
 
 
@@ -1715,7 +1718,7 @@ describe('ssh mount image mirror wave pbt', () => {
     ])
     const caseArb = arb.record({ seqField, idxField, maxBytesArb, events: inlineEventsArb() })
     const fixedHome = '/remote-dsh-home'
-    const filePath = path.join(fixedHome, 'sessions', 'ws-a', 'sess-img', 'session.v4.jsonl')
+    const filePath = path.posix.join(fixedHome, 'sessions', 'ws-a', 'sess-img', 'session.v4.jsonl')
     // When running the remote image script on 180 generated inline session logs
     forAll(caseArb, (c) => {
       const text = buildInlineJsonl(c.events)
@@ -1746,7 +1749,7 @@ describe('ssh mount image mirror wave pbt', () => {
     const mutant2 = imgError(415, 'unsupported non-raster image content')
     expect(oracleMatches(mutant1, exp)).toBe(false)
     expect(oracleMatches(mutant2, exp)).toBe(false)
-  })
+  }, 30_000)
   // SUT: buildImageReadStdin (source: 'path' / 'attachment' and readBufferFile guards)
   it('operator reading path or attachment images obeys extension, cwd, hex and size cap rules', () => {
     // Given raster, non-raster, empty, directory, oversized and size-boundary files on an in-memory fake fs
@@ -1808,7 +1811,7 @@ describe('ssh mount image mirror wave pbt', () => {
     const mutant2 = { ok: true, mediaType: 'image/png', bytes: 8, base64: makeImageBytes('png', 32).toString('base64') }
     expect(oracleMatches(mutant1, exp)).toBe(false)
     expect(oracleMatches(mutant2, exp)).toBe(false)
-  })
+  }, 30_000)
   // SUT: buildImageReadStdin (dshHome env fallback and findSessionFile priority)
   it('operator resolving image session files honors DSH_HOME fallback and workspace priority', () => {
     // Given weighted dshHome inputs, DSH_HOME env overrides, hidden dirs and versioned/symlinked logs
@@ -2218,8 +2221,10 @@ describe('ssh mount image mirror wave pbt', () => {
     const origAgents = process.env.DSH_AGENTS_HOME
     const envArb = arb.constantFrom(undefined, '', '   ', '~/live-dsh', '~', '/abs/dsh//sub', 'rel/env-dsh', '0', '\n/abs/nl\n', '-1')
     const setOrDelete = (key: string, val: string | undefined): void => {
-      if (val === undefined) delete process.env[key]
-      else process.env[key] = val
+      for (const existing of Object.keys(process.env)) {
+        if (existing.toLowerCase() === key.toLowerCase()) delete process.env[existing]
+      }
+      if (val !== undefined) process.env[key] = val
     }
     try {
       // When reading live env-backed accessors across 180 random env combinations
@@ -2246,9 +2251,9 @@ describe('ssh mount image mirror wave pbt', () => {
       setOrDelete('DSH_HOME', '~/live-dsh')
       setOrDelete('DSH_AGENTS_HOME', undefined)
       const exp = { dsh: dshHome(), agents: agentsHome() }
-      const oracleExp = { dsh: refExpandHomeDsh('~/live-dsh', homedir()), agents: refJoin([homedir(), '.agents']) }
+      const oracleExp = { dsh: refExpandHomeDsh('~/live-dsh', homedir()), agents: refResolveUserHome(undefined, '.agents', homedir()) }
       expect(oracleMatches(exp, oracleExp)).toBe(true)
-      const mutant1 = { ...exp, agents: refJoin([homedir(), '.dsh']) }
+      const mutant1 = { ...exp, agents: refResolveUserHome(undefined, '.dsh', homedir()) }
       const mutant2 = { ...exp, dsh: '~/live-dsh' }
       expect(oracleMatches(mutant1, oracleExp)).toBe(false)
       expect(oracleMatches(mutant2, oracleExp)).toBe(false)

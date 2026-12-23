@@ -9,7 +9,7 @@ import { createHarnessSessionTransport } from '../src/host/harness-session-trans
 import type { NativeAgentMirror } from '../src/host/native-mirror.ts'
 import { buildRemoteHarnessProfile, createAgentsHarnessNativeFace, type AgentsHarnessNativeFace, type AgentsRemoteHarnessTarget } from '../src/host/remote-harness.ts'
 import type { HarnessOptionSet, HarnessProfile, HarnessProfileDraft } from '../src/protocol.ts'
-import { fakeProfile, makeFakeSshFace } from './harness-helpers.ts'
+import { fakeProfile, fakeRemoteHome, makeFakeSshFace } from './harness-helpers.ts'
 
 const roots: string[] = []
 
@@ -387,7 +387,7 @@ describe('openSsh PATH bootstrap', () => {
     const transport = createHarnessSessionTransport({ ssh: () => face })
     // When opening an ssh transport session and sending a line
     const opened = await transport.open(
-      fakeProfile({ transport: 'ssh', sshHost: 'dev', cwd: home }),
+      fakeProfile({ transport: 'ssh', sshHost: 'dev', cwd: fakeRemoteHome(home) }),
       cliAdapter('fake-user-cli'),
       { baseCwd: home },
     )
@@ -413,7 +413,7 @@ describe('openSsh PATH bootstrap', () => {
     const transport = createHarnessSessionTransport({ ssh: () => face })
     // When opening with an explicit env.PATH pointing at custom-bin
     const opened = await transport.open(
-      fakeProfile({ transport: 'ssh', sshHost: 'dev', cwd: home, env: { PATH: customBin + ':/bin:/usr/bin' } }),
+      fakeProfile({ transport: 'ssh', sshHost: 'dev', cwd: fakeRemoteHome(home), env: { PATH: fakeRemoteHome(customBin) + ':/bin:/usr/bin' } }),
       cliAdapter('which-one-cli'),
       { baseCwd: home },
     )

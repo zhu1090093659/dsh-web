@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { forAll, createPrng } from '../../../shared/testing/pbt.ts'
+import { posixPathForShell, posixShellEnv, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { parseSessionJsonl, sliceSessionPage } from '../src/remote-projects/session-parser.ts'
 import {
   buildActiveRemoteTurnsCommand,
@@ -79,16 +80,13 @@ function writeExecutable(filePath: string, content: string): void {
 }
 
 function runSh(command: string, env?: Record<string, string>): { status: number | null; stdout: string; stderr: string } {
-  const res = spawnSync('/bin/sh', ['-c', command], {
-    encoding: 'utf8',
-    timeout: 20_000,
-    env: env ? { ...process.env, ...env } : process.env,
-  })
-  return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
+  const res = runPosixSh(command, { timeoutMs: 20_000, ...(env !== undefined ? { env } : {}) })
+  return { status: res.status, stdout: res.stdout.toString('utf8'), stderr: res.stderr.toString('utf8') }
 }
 
 function runNodeStdin(stdin: string, env?: Record<string, string>): { status: number | null; stdout: string; stderr: string } {
   const res = spawnSync(process.execPath, ['-'], {
+    windowsHide: true,
     input: stdin,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -193,17 +191,17 @@ describe('remote-scripts hardening: index cache snapshot and stamp check', () =>
     const root = makeTempDir('dsh-ssh-cache-mtime-')
     const home = join(root, 'home')
     const { sessionPath, dshBin } = seedIndexFixture(home)
-    const input: RemoteIndexProbeInput = { dshHome: home, dshBin, pinnedProjects: [], maxSessionsPerProject: 60 }
+    const input: RemoteIndexProbeInput = { dshHome: posixPathForShell(home), dshBin: posixPathForShell(dshBin), pinnedProjects: [], maxSessionsPerProject: 60 }
     const beforeProbeMs = Date.now()
     // When the real probe runs and the shell stamp check runs right after
     const probe = runNodeStdin(buildIndexProbeStdin(input), { DSH_HOME: '' })
     const cachePath = join(home, INDEX_PROBE_CACHE_FILE)
     const cacheStat = statSync(cachePath)
     const stampStat = statSync(cachePath + '.stamp')
-    const check = runSh(buildIndexCacheCheckCommand({ dshHome: home, dshBin }))
+    const check = runSh(buildIndexCacheCheckCommand(input))
     // Then the snapshot is 0600, its mtime is <= scan start, and decodeIndexCacheCheck returns fresh
     expect(probe.status).toBe(0)
-    expect(cacheStat.mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(cacheStat.mode & 0o777).toBe(0o600)
     expect(cacheStat.mtimeMs).toBeLessThanOrEqual(beforeProbeMs)
     expect(stampStat.mtimeMs).toBeGreaterThanOrEqual(beforeProbeMs)
     expect(cacheStat.size).toBeLessThanOrEqual(1048576)
@@ -220,9 +218,9 @@ describe('remote-scripts hardening: index cache snapshot and stamp check', () =>
     const root = makeTempDir('dsh-ssh-cache-ctime-')
     const home = join(root, 'home')
     const { sessionPath, dshBin } = seedIndexFixture(home)
-    const input: RemoteIndexProbeInput = { dshHome: home, dshBin, pinnedProjects: [], maxSessionsPerProject: 60 }
+    const input: RemoteIndexProbeInput = { dshHome: posixPathForShell(home), dshBin: posixPathForShell(dshBin), pinnedProjects: [], maxSessionsPerProject: 60 }
     runNodeStdin(buildIndexProbeStdin(input), { DSH_HOME: '' })
-    const checkCmd = buildIndexCacheCheckCommand({ dshHome: home, dshBin })
+    const checkCmd = buildIndexCacheCheckCommand(input)
     const freshBefore = runSh(checkCmd)
     // When the input content changes but its mtime is backdated far before the scan start
     writeFileSync(sessionPath, readFileSync(sessionPath, 'utf8') + '\n')
@@ -248,14 +246,14 @@ describe('remote-scripts hardening: index cache snapshot and stamp check', () =>
     const root = makeTempDir('dsh-ssh-cache-toctou-')
     const home = join(root, 'home')
     const { sessionPath, dshBin } = seedIndexFixture(home)
-    const input: RemoteIndexProbeInput = { dshHome: home, dshBin, pinnedProjects: [], maxSessionsPerProject: 60 }
+    const input: RemoteIndexProbeInput = { dshHome: posixPathForShell(home), dshBin: posixPathForShell(dshBin), pinnedProjects: [], maxSessionsPerProject: 60 }
     runNodeStdin(buildIndexProbeStdin(input), { DSH_HOME: '' })
     const stampMs = statSync(join(home, INDEX_PROBE_CACHE_FILE) + '.stamp').mtimeMs
     // When the input is modified with mtime 50ms after scan start (inside scan window, older than snapshot write completion)
     writeFileSync(sessionPath, readFileSync(sessionPath, 'utf8').replace('hello', 'ProjAfter'))
     const duringScan = new Date(stampMs + 50)
     utimesSync(sessionPath, duringScan, duringScan)
-    const check = runSh(buildIndexCacheCheckCommand({ dshHome: home, dshBin }))
+    const check = runSh(buildIndexCacheCheckCommand(input))
     // Then the stamp check reports stale instead of fresh
     expect(statSync(sessionPath).mtimeMs).toBeGreaterThan(stampMs)
     expect(check.status).toBe(0)
@@ -271,9 +269,9 @@ describe('remote-scripts hardening: index cache snapshot and stamp check', () =>
     writeExecutable(realDsh, '#!/bin/sh\nexit 0\n')
     const linkDsh = join(root, 'dsh-link')
     symlinkSync(realDsh, linkDsh)
-    const input: RemoteIndexProbeInput = { dshHome: home, dshBin: linkDsh, pinnedProjects: [], maxSessionsPerProject: 60 }
+    const input: RemoteIndexProbeInput = { dshHome: posixPathForShell(home), dshBin: posixPathForShell(linkDsh), pinnedProjects: [], maxSessionsPerProject: 60 }
     runNodeStdin(buildIndexProbeStdin(input), { DSH_HOME: '' })
-    const checkCmd = buildIndexCacheCheckCommand({ dshHome: home, dshBin: linkDsh })
+    const checkCmd = buildIndexCacheCheckCommand(input)
     const freshCheck = runSh(checkCmd)
     // When the symlink target is rewritten in place and its mtime is backdated to hide the edit
     writeFileSync(realDsh, '#!/bin/sh\necho upgraded\nexit 0\n')
@@ -620,18 +618,48 @@ function fakeTurnDshSource(): string {
   ].join('\n') + '\n'
 }
 
+function injectNodeSpawnShim(source: string): string {
+  const marker = "const cp = require('node:child_process');"
+  if (!source.includes(marker)) return source
+  const shim = [
+    "const __nodeCp = require('node:child_process');",
+    "function __spawnTarget(file, args) { return file === process.execPath ? { file, args } : { file: process.execPath, args: [file, ...args] }; }",
+    "const cp = {",
+    "  spawn(file, args, options) { const target = __spawnTarget(file, args); return __nodeCp.spawn(target.file, target.args, Object.assign({}, options, { windowsHide: true })); },",
+    "  spawnSync(file, args, options) { const target = __spawnTarget(file, args); return __nodeCp.spawnSync(target.file, target.args, Object.assign({}, options, { windowsHide: true })); },",
+    "};",
+  ].join('\n')
+  return source.replace(marker, shim)
+}
+
+function windowsTurnScript(command: string): string {
+  const embedded = /Buffer\.from\("([A-Za-z0-9+/=]+)","base64"\)/.exec(command)?.[1]
+  if (embedded === undefined) throw new Error('turn command does not embed a base64 runner')
+  let source = Buffer.from(embedded, 'base64').toString('utf8')
+  const nested = /const LAUNCHER_SOURCE = Buffer\.from\('([A-Za-z0-9+/=]+)', 'base64'\)\.toString\('utf8'\);/.exec(source)
+  if (nested !== null) {
+    const runner = Buffer.from(nested[1]!, 'base64').toString('utf8')
+    source = source.replace(nested[0], 'const LAUNCHER_SOURCE = ' + JSON.stringify(injectNodeSpawnShim(runner)) + ';')
+  }
+  return injectNodeSpawnShim(source)
+}
+
 function runDetachedTurn(root: string, dshHome: string, sessionId: string, runId: string, prompt: string) {
   const dshBin = join(root, 'fake-turn-dsh')
   writeExecutable(dshBin, fakeTurnDshSource())
   const promptLog = join(root, 'turn-prompts-' + runId + '.log')
-  const input = { cwd: root, dshHome, dshBin, sessionId, runId, provider: 'provider-a', model: 'model-a' }
-  const res = spawnSync('/bin/sh', ['-c', buildRemoteTurnCommand(input)], {
-    input: buildRemoteTurnStdin(input, prompt),
-    encoding: 'utf8',
-    timeout: 20_000,
-    env: { ...process.env, HOME: root, FAKE_TURN_LOG: promptLog, PATH: `${process.env.PATH ?? ''}` },
-  })
-  return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', promptLog }
+  const input = { cwd: root, dshHome, dshBin: posixPathForShell(dshBin), sessionId, runId, provider: 'provider-a', model: 'model-a' }
+  const stdin = buildRemoteTurnStdin(input, prompt)
+  const env = { HOME: posixPathForShell(root), FAKE_TURN_LOG: posixPathForShell(promptLog) }
+  if (process.platform === 'win32') {
+    const scriptPath = join(root, 'runner-' + runId + '.cjs')
+    writeFileSync(scriptPath, windowsTurnScript(buildRemoteTurnCommand(input)), 'utf8')
+    const res = spawnSync(process.execPath, [scriptPath], { input: stdin, encoding: 'utf8', timeout: 20_000, env: posixShellEnv(env) , windowsHide: true })
+    if (res.error) throw res.error
+    return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', promptLog }
+  }
+  const res = runPosixSh(buildRemoteTurnCommand(input), { input: stdin, timeoutMs: 20_000, env })
+  return { status: res.status, stdout: res.stdout.toString('utf8'), stderr: res.stderr.toString('utf8'), promptLog }
 }
 
 describe('remote-scripts hardening: cancel markers and PID identity', () => {
@@ -652,15 +680,17 @@ describe('remote-scripts hardening: cancel markers and PID identity', () => {
     expect(cancel.status).toBe(0)
     expect(parsed).toEqual({ ok: true, signalled: [], markerWritten: true })
     expect(files).toHaveLength(1)
-    expect(statSync(scDir).mode & 0o777).toBe(0o700)
-    expect(statSync(markerPath).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') {
+      expect(statSync(scDir).mode & 0o777).toBe(0o700)
+      expect(statSync(markerPath).mode & 0o777).toBe(0o600)
+    }
     expect(marker.sessionId).toBe(sessionId)
     expect(typeof marker.requestedAt).toBe('number')
     // When the runner starts afterwards for that session
     const firstRun = runDetachedTurn(root, dshHome, sessionId, 'run-early-1', 'must not run')
-    const status1 = JSON.parse(readFileSync(join(dshHome, 'dsh-ssh-turns', 'run-early-1', 'status.json'), 'utf8')) as { done: boolean; exitCode: number }
     // Then that turn exits 130 without executing the prompt, and the marker is consumed
-    expect(firstRun.status).toBe(130)
+    expect(firstRun.status, firstRun.stderr).toBe(130)
+    const status1 = JSON.parse(readFileSync(join(dshHome, 'dsh-ssh-turns', 'run-early-1', 'status.json'), 'utf8')) as { done: boolean; exitCode: number }
     expect(existsSync(firstRun.promptLog)).toBe(false)
     expect(status1.done).toBe(true)
     expect(status1.exitCode).toBe(130)
@@ -690,13 +720,13 @@ describe('remote-scripts hardening: cancel markers and PID identity', () => {
     expect(readFileSync(res.promptLog, 'utf8').trim()).toBe('prompt:' + sessionId)
   })
 
-  it('operator cancelling a stale status.json whose pidStart does not match a reused PID never signals the unrelated process', async () => {
+  it.runIf(process.platform !== 'win32')('operator cancelling a stale status.json whose pidStart does not match a reused PID never signals the unrelated process', async () => {
     // Given an unrelated victim process spawned by this test and a status fixture naming its pid with a forged old pidStart
     const root = makeTempDir('dsh-ssh-pid-reuse-')
     const dshHome = join(root, 'dsh-home')
     const runDir = join(dshHome, 'dsh-ssh-turns', 'run-reused-1')
     mkdirSync(runDir, { recursive: true })
-    const victim = trackChild(spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] }))
+    const victim = trackChild(spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }))
     try {
       await once(victim, 'spawn', { signal: AbortSignal.timeout(5000) })
       const victimPid = victim.pid as number
@@ -735,7 +765,7 @@ describe('remote-scripts hardening: cancel markers and PID identity', () => {
     }
   })
 
-  it('operator cancelling when only childPid is live sends a real SIGTERM to childPid and reflects it in signalled', async () => {
+  it.runIf(process.platform !== 'win32')('operator cancelling when only childPid is live sends a real SIGTERM to childPid and reflects it in signalled', async () => {
     // Given a controlled child process with a SIGTERM handler that records receipt and exits with code 42
     const root = makeTempDir('dsh-ssh-child-term-')
     const dshHome = join(root, 'dsh-home')
@@ -744,7 +774,7 @@ describe('remote-scripts hardening: cancel markers and PID identity', () => {
     const readyFile = join(root, 'child-ready.txt')
     const sigFile = join(root, 'child-sigterm.txt')
     const childCode = 'const fs = require(\'node:fs\'); process.on(\'SIGTERM\', () => { fs.writeFileSync(' + JSON.stringify(sigFile) + ', \'received\'); process.exit(42); }); fs.writeFileSync(' + JSON.stringify(readyFile) + ', \'ready\'); process.stdin.resume();'
-    const child = trackChild(spawn(process.execPath, ['-e', childCode], { stdio: ['pipe', 'ignore', 'ignore'] }))
+    const child = trackChild(spawn(process.execPath, ['-e', childCode], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }))
     try {
       let spins = 0
       while (!existsSync(readyFile) && spins < 500_000) {

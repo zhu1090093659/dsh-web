@@ -326,8 +326,8 @@ describe('ssh store paths, summaries, atomic patches and ssh-config properties',
     if (!full.includes('*') && !full.includes('?')) {
       candidates = existsSync(full) ? [full] : []
     } else {
-      const root = full.startsWith('/') ? '/' : ''
-      const segs = full.slice(root.length).split('/').filter(part => part !== '')
+      const root = /^([A-Za-z]:[\\/]|[\\/])/.exec(full)?.[1] ?? ''
+      const segs = full.slice(root.length).split(/[\\/]+/).filter(part => part !== '')
       candidates = refGlobFiles(root === '' ? '.' : root, segs)
     }
     return candidates.filter(path => {
@@ -1466,6 +1466,8 @@ describe('ssh store paths, summaries, atomic patches and ssh-config properties',
         const raw = JSON.parse(readFileSync(file, 'utf8')) as { hosts: Array<Record<string, unknown>> }
         raw.hosts[0]!['location'] = 'ext-loc-' + i
         writeFileSync(file, JSON.stringify(raw, null, 2) + '\n  ', 'utf8')
+        // NTFS lazily updates directory-entry mtime; advance it explicitly so cache reload is deterministic.
+        utimesSync(file, new Date(Date.now() + i * 50), new Date(Date.now() + i * 50))
         model = model.map((m, idx) => (idx === 0 ? { ...m, location: 'ext-loc-' + i } : m))
       }
       const beforeBytes = readFileSync(file, 'utf8')

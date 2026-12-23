@@ -27,6 +27,7 @@
     "types/**/*.d.ts",
     "core/**/*.ts",
     "tests/**/*.ts",
-    "tests/**/*.tsx"
+    "tests/**/*.tsx",
+    "testing/**/*.ts"
   ]
 }

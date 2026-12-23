@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rules": ["no-arbitrary-sleep","no-ad-hoc-mock","bdd-title","given-when-then","call-count-only-assertion","tautological-assertion"],
+  "rules": ["no-arbitrary-sleep","no-ad-hoc-mock","bdd-title","given-when-then","call-count-only-assertion","tautological-assertion","no-hardcoded-sh-spawn"],
   "files": {
     "packages/dsh-i18n/tests/i18n-apply.spec.ts": {"bdd-title":4,"given-when-then":4,"call-count-only-assertion":1},
     "packages/dsh-i18n/tests/ru-dictionaries.spec.ts": {"bdd-title":4,"given-when-then":4},
@@ -85,6 +85,10 @@
     "packages/dsh-ssh/tests/store.test.ts": {"bdd-title":34,"given-when-then":34,"tautological-assertion":4},
     "packages/dsh-ssh/tests/terminal-font.test.ts": {"bdd-title":6,"given-when-then":6},
     "packages/dsh-ssh/tests/tools.test.ts": {"bdd-title":13,"given-when-then":13},
+    "packages/dsh-task-board-ssh/tests/core-launcher-process.spec.ts": {"no-hardcoded-sh-spawn":7},
+    "packages/dsh-task-board-ssh/tests/core-launcher.spec.ts": {"no-hardcoded-sh-spawn":7},
+    "packages/dsh-task-board-ssh/tests/launcher-process-pbt.spec.ts": {"no-hardcoded-sh-spawn":5},
+    "packages/dsh-task-board-ssh/tests/workspace-strategies.spec.ts": {"no-hardcoded-sh-spawn":1},
     "packages/dsh-task-board/tests/ai-parse.spec.tsx": {"bdd-title":4,"given-when-then":4,"tautological-assertion":1},
     "packages/dsh-task-board/tests/announce-default.spec.ts": {"bdd-title":2,"given-when-then":2},
     "packages/dsh-task-board/tests/apply-guard.spec.ts": {"bdd-title":5,"given-when-then":5},
@@ -103,7 +107,7 @@
     "packages/dsh-task-board/tests/host-ai.spec.ts": {"bdd-title":11,"given-when-then":11},
     "packages/dsh-task-board/tests/host-api.spec.ts": {"bdd-title":17,"given-when-then":17},
     "packages/dsh-task-board/tests/host-controller.spec.ts": {"bdd-title":8,"given-when-then":8},
-    "packages/dsh-task-board/tests/host-ledger.spec.ts": {"no-ad-hoc-mock":1,"bdd-title":34,"given-when-then":34,"tautological-assertion":9},
+    "packages/dsh-task-board/tests/host-ledger.spec.ts": {"no-ad-hoc-mock":1,"bdd-title":34,"given-when-then":34,"tautological-assertion":9,"no-hardcoded-sh-spawn":1},
     "packages/dsh-task-board/tests/host-routes.spec.ts": {"bdd-title":10,"given-when-then":10},
     "packages/dsh-task-board/tests/host-runner.spec.ts": {"no-ad-hoc-mock":8,"bdd-title":17,"given-when-then":17},
     "packages/dsh-task-board/tests/host-service.spec.ts": {"no-arbitrary-sleep":1,"no-ad-hoc-mock":4,"bdd-title":14,"given-when-then":14},

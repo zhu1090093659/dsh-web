@@ -316,7 +316,7 @@ function streamPoolEngine(client: unknown): PoolEngine {
 }
 
 describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
-  it('operator resolving orphaned turn liveness across host bridge states gets exact running flags on summaries and pages', async () => {
+  it.runIf(process.platform !== 'win32')('operator resolving orphaned turn liveness across host bridge states gets exact running flags on summaries and pages', async () => {
     // Given a seeded remote home with one open turn and one closed turn, and a controllable host bridge flag
     const remoteDsh = makeTempDir('dsh-rp-pbt-orphan-remote-')
     const localState = makeTempDir('dsh-rp-pbt-orphan-local-')
@@ -439,7 +439,7 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
     expect((await manager.readSession({ alias: 'lab1', sessionId, limit: 20 })).running).toBe(false)
   })
 
-  it('operator watching an unchanged open log turn receives an empty running=false delta when the host bridge dies', async () => {
+  it.runIf(process.platform !== 'win32')('operator watching an unchanged open log turn receives an empty running=false delta when the host bridge dies', async () => {
     // Given a synced device whose host bridge is alive and a watcher on an open log turn
     const remoteDsh = makeTempDir('dsh-rp-pbt-watch-remote-')
     const localState = makeTempDir('dsh-rp-pbt-watch-local-')
@@ -500,7 +500,7 @@ describe('recent ssh bug-fix properties (2026-12-18 to 2026-12-19)', () => {
     manager.stopWatch('w-pbt-orphan')
   })
 
-  it('operator streaming silent host bridge turns receives heartbeats only while unfinished and never after done', async () => {
+  it.runIf(process.platform !== 'win32')('operator streaming silent host bridge turns receives heartbeats only while unfinished and never after done', async () => {
     // Given a host bridge with a manually finished session controller and a short heartbeat interval
     const dir = makeTempDir('dsh-host-turn-pbt-hb-')
     const socketPath = join(dir, 'host-turn.sock')

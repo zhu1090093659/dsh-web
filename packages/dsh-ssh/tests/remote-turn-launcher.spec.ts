@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, promises as fsPromises, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { killVerifiedTestProcess, posixPathForShell, posixShellEnv, runPosixSh, spawnPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { parseHeadlessEventLine } from '../src/remote-projects/session-parser.ts'
 import {
   buildActiveRemoteTurnsCommand,
@@ -18,7 +19,7 @@ type FakeScenario = 'happy' | 'error-turn' | 'approval' | 'image' | 'slow'
 const tempDirs: string[] = []
 
 afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 function makeTempDir(prefix: string): string {
@@ -136,14 +137,76 @@ function seedFakeDshHome(homeRoot: string, presetRange = '>=0.3.0-rc.4'): { dshH
   return { dshHome, liangshenEntry }
 }
 
-function runLauncher(command: string, stdin: string, env: Record<string, string | undefined>): { status: number | null; stdout: string; stderr: string } {
-  const res = spawnSync('/bin/sh', ['-c', command], {
-    input: stdin,
-    env: { ...process.env, ...env, PATH: `${env.PATH ?? process.env.PATH ?? ''}:${dirname(process.execPath)}` },
-    encoding: 'utf8',
-    timeout: 30000,
-  })
-  return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
+function launcherEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const merged = posixShellEnv(env)
+  if (process.platform === 'win32' && merged.HOME !== undefined) {
+    const home = merged.HOME
+    const pathDirs = [join(home, '.local', 'bin'), join(home, '.local', 'share', 'pnpm'), join(home, '.local', 'share', 'pnpm', 'bin')]
+    merged.PATH = [...pathDirs, merged.PATH ?? ''].join(';')
+  }
+  return merged
+}
+
+function injectNodeSpawnShim(source: string): string {
+  const marker = "const cp = require('node:child_process');"
+  if (!source.includes(marker)) return source
+  const shim = [
+    "const __nodeCp = require('node:child_process');",
+    "function __spawnTarget(file, args) { return file === process.execPath ? { file, args } : { file: process.execPath, args: [file, ...args] }; }",
+    "const cp = {",
+    "  spawn(file, args, options) { const target = __spawnTarget(file, args); return __nodeCp.spawn(target.file, target.args, Object.assign({}, options, { windowsHide: true })); },",
+    "  spawnSync(file, args, options) { const target = __spawnTarget(file, args); return __nodeCp.spawnSync(target.file, target.args, Object.assign({}, options, { windowsHide: true })); },",
+    "};",
+  ].join('\n')
+  return source.replace(marker, shim)
+}
+
+function windowsLauncherScript(command: string): string {
+  const embedded = /Buffer\.from\("([A-Za-z0-9+/=]+)","base64"\)/.exec(command)?.[1]
+  if (embedded === undefined) throw new Error('launcher command does not embed a base64 runner')
+  let source = Buffer.from(embedded, 'base64').toString('utf8')
+  const nested = /const LAUNCHER_SOURCE = Buffer\.from\('([A-Za-z0-9+/=]+)', 'base64'\)\.toString\('utf8'\);/.exec(source)
+  if (nested !== null) {
+    const runner = Buffer.from(nested[1]!, 'base64').toString('utf8')
+    source = source.replace(nested[0], 'const LAUNCHER_SOURCE = ' + JSON.stringify(injectNodeSpawnShim(runner)) + ';')
+  }
+  return injectNodeSpawnShim(source)
+}
+
+function writeLauncherScript(command: string): string {
+  const dir = makeTempDir('dsh-launcher-windows-')
+  const scriptPath = join(dir, 'launcher.cjs')
+  writeFileSync(scriptPath, windowsLauncherScript(command), 'utf8')
+  return scriptPath
+}
+
+function runLauncher(command: string, stdin: string, env: NodeJS.ProcessEnv): { status: number | null; stdout: string; stderr: string } {
+  if (process.platform === 'win32') {
+    const res = spawnSync(process.execPath, [writeLauncherScript(command)], {
+      input: stdin,
+      env: launcherEnv(env),
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30000,
+      maxBuffer: 32 * 1024 * 1024,
+    })
+    if (res.error) throw res.error
+    return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' }
+  }
+  const shellEnv = { ...env, PATH: `${env.PATH ?? process.env.PATH ?? ''}:${dirname(process.execPath)}` }
+  const res = runPosixSh(command, { input: stdin, env: shellEnv, timeoutMs: 30000 })
+  return { status: res.status, stdout: res.stdout.toString('utf8'), stderr: res.stderr.toString('utf8') }
+}
+
+function spawnLauncher(command: string, env: NodeJS.ProcessEnv) {
+  if (process.platform === 'win32') {
+    return spawn(process.execPath, [writeLauncherScript(command)], { env: launcherEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  }
+  return spawnPosixSh('exec ' + command, { env })
+}
+
+function runControl(command: string): { status: number | null; stdout: string; stderr: string } {
+  return runLauncher(command, '', {})
 }
 
 function decodeLines(stdout: string) {
@@ -189,7 +252,7 @@ describe('sdk-preset remote turn launcher', () => {
       cwd: projectDir,
       sessionId: 'session-liangshen-1',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       permissionMode: 'danger-full-access',
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
@@ -247,7 +310,7 @@ describe('sdk-preset remote turn launcher', () => {
       cwd: join(root, 'proj'),
       sessionId: 'session-err-1',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
@@ -310,7 +373,7 @@ describe('sdk-preset remote turn launcher', () => {
       cwd: join(root, 'proj'),
       sessionId: 'session-ver-none',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
       agentPreset: 'liangshen',
@@ -342,7 +405,7 @@ describe('sdk-preset remote turn launcher', () => {
     const input = {
       cwd: join(root, 'proj'),
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'anthropic',
       model: 'claude-4',
       agentPreset: 'standard',
@@ -382,7 +445,7 @@ describe('sdk-preset remote turn launcher', () => {
       cwd: join(root, 'proj'),
       sessionId: 'session-appr-1',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       permissionMode: 'danger-full-access',
       provider: 'anthropic',
       model: 'claude-4',
@@ -413,7 +476,7 @@ describe('sdk-preset remote turn launcher', () => {
       cwd: join(root, 'proj'),
       sessionId: 'session-slow-1',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
@@ -432,6 +495,20 @@ describe('sdk-preset remote turn launcher', () => {
     expect(decodeLines(res.stdout).find(item => item.final !== undefined)?.final).toEqual({ ok: true, text: 'Pong from preset' })
   })
 })
+
+async function waitForProcessExit(pid: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return
+      throw error
+    }
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  throw new Error('timed out waiting for the detached runner process to exit')
+}
 
 async function waitForFsCondition(dir: string, predicate: () => boolean, timeoutMs: number): Promise<void> {
   const signal = AbortSignal.timeout(timeoutMs)
@@ -465,19 +542,16 @@ describe('detached preset turn resilience', () => {
       cwd: projectDir,
       sessionId: 'session-detached-1',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
-    const follower = spawn('/bin/sh', ['-c', 'exec ' + buildRemoteTurnCommand(input)], {
-      env: {
-        ...process.env,
-        HOME: root,
-        FAKE_DSH_RECORD: recordBase,
-        FAKE_DSH_SLOW_MS: '1500',
-        DSH_SSH_TURN_HEARTBEAT_MS: '50',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
+    const follower = spawnLauncher(buildRemoteTurnCommand(input), {
+      ...process.env,
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+      FAKE_DSH_SLOW_MS: '1500',
+      DSH_SSH_TURN_HEARTBEAT_MS: '50',
     })
     follower.stdout.resume()
     follower.stderr.resume()
@@ -493,12 +567,21 @@ describe('detached preset turn resilience', () => {
     const eventsFile = join(dshHome, 'dsh-ssh-turns', input.runId, 'events.jsonl')
     const stderrFile = join(dshHome, 'dsh-ssh-turns', input.runId, 'stderr.log')
     const eventsRaw = readFileSync(eventsFile, 'utf8')
-    expect(statSync(eventsFile).mode & 0o777).toBe(0o600)
-    expect(statSync(stderrFile).mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') {
+      expect(statSync(eventsFile).mode & 0o777).toBe(0o600)
+      expect(statSync(stderrFile).mode & 0o777).toBe(0o600)
+    }
     const decoded = decodeLines(eventsRaw)
     const rpcMethods = readFileSync(rpcPath, 'utf8').trim().split('\n').map(line => (JSON.parse(line) as { method: string }).method)
     expect(decoded.find(item => item.final !== undefined)?.final).toEqual({ ok: true, text: 'Pong from preset' })
     expect(rpcMethods).toEqual(['initialize', 'session/resume', 'session/prompt', 'session/wait', 'shutdown'])
+    const statusPath = join(dshHome, 'dsh-ssh-turns', input.runId, 'status.json')
+    await waitForFsCondition(join(dshHome, 'dsh-ssh-turns', input.runId), () => {
+      try { return (JSON.parse(readFileSync(statusPath, 'utf8')) as { done?: boolean }).done === true } catch { return false }
+    }, 10_000)
+    const finished = JSON.parse(readFileSync(statusPath, 'utf8')) as { pid?: number; childPid?: number }
+    if (typeof finished.pid === 'number') await waitForProcessExit(finished.pid, 10_000)
+    if (typeof finished.childPid === 'number') await waitForProcessExit(finished.childPid, 10_000)
   })
 
   it('operator querying and cancelling detached runs through remote control commands controls only live runners', () => {
@@ -515,19 +598,16 @@ describe('detached preset turn resilience', () => {
       cwd: projectDir,
       sessionId: 'session-detached-2',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
-    const follower = spawn('/bin/sh', ['-c', 'exec ' + buildRemoteTurnCommand(input)], {
-      env: {
-        ...process.env,
-        HOME: root,
-        FAKE_DSH_RECORD: recordBase,
-        FAKE_DSH_SLOW_MS: '60000',
-        DSH_SSH_TURN_HEARTBEAT_MS: '50',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
+    const follower = spawnLauncher(buildRemoteTurnCommand(input), {
+      ...process.env,
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+      FAKE_DSH_SLOW_MS: '60000',
+      DSH_SSH_TURN_HEARTBEAT_MS: '50',
     })
     follower.stdout.resume()
     follower.stderr.resume()
@@ -535,11 +615,19 @@ describe('detached preset turn resilience', () => {
 
     // When probing active runs and cancelling by runId
     return (async () => {
-      await once(follower.stdout, 'data', { signal: AbortSignal.timeout(10_000) })
-      const activeBefore = JSON.parse(spawnSync('/bin/sh', ['-c', buildActiveRemoteTurnsCommand({ dshHome })], { encoding: 'utf8', timeout: 10_000 }).stdout.trim()) as { sessions: Array<{ runId: string; sessionId: string }> }
-      const cancelRes = spawnSync('/bin/sh', ['-c', buildRemoteTurnCancelCommand({ dshHome, runId: input.runId })], { encoding: 'utf8', timeout: 10_000 })
+      const statusPath = join(dshHome, 'dsh-ssh-turns', input.runId, 'status.json')
+      await waitForFsCondition(root, () => {
+        try {
+          const st = JSON.parse(readFileSync(statusPath, 'utf8')) as { pid?: unknown; sessionId?: unknown; done?: unknown }
+          return typeof st.pid === 'number' && st.pid > 0 && st.sessionId === input.sessionId && st.done !== true
+        } catch {
+          return false
+        }
+      }, 10_000)
+      const activeBefore = JSON.parse(runControl(buildActiveRemoteTurnsCommand({ dshHome })).stdout.trim()) as { sessions: Array<{ runId: string; sessionId: string }> }
+      const cancelRes = runControl(buildRemoteTurnCancelCommand({ dshHome, runId: input.runId }))
       const [exitCode] = await once(follower, 'close', { signal: AbortSignal.timeout(10_000) })
-      const activeAfter = JSON.parse(spawnSync('/bin/sh', ['-c', buildActiveRemoteTurnsCommand({ dshHome })], { encoding: 'utf8', timeout: 10_000 }).stdout.trim()) as { sessions: unknown[] }
+      const activeAfter = JSON.parse(runControl(buildActiveRemoteTurnsCommand({ dshHome })).stdout.trim()) as { sessions: unknown[] }
 
       // Then active probe reports it before cancel, cancel signals it, and after exit it is no longer active
       expect(activeBefore.sessions.map(s => ({ runId: s.runId, sessionId: s.sessionId }))).toEqual([{ runId: input.runId, sessionId: input.sessionId }])
@@ -565,13 +653,13 @@ describe('detached preset turn resilience', () => {
       cwd: projectDir,
       sessionId: 'session-pre-cancel',
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
 
     // When remote cancel runs first and the turn command is launched afterwards
-    const cancelRes = spawnSync('/bin/sh', ['-c', buildRemoteTurnCancelCommand({ dshHome, runId: input.runId })], { encoding: 'utf8', timeout: 10_000 })
+    const cancelRes = runControl(buildRemoteTurnCancelCommand({ dshHome, runId: input.runId }))
     const res = runLauncher(buildRemoteTurnCommand(input), buildRemoteTurnStdin(input, 'must not start'), {
       ...process.env,
       HOME: root,
@@ -604,20 +692,17 @@ describe('detached initialization resilience', () => {
       runId: 'run-detach-init-1',
       cwd: projectDir,
       dshHome,
-      dshBin: fakeDsh,
+      dshBin: posixPathForShell(fakeDsh),
       provider: 'magpie-anthropic',
       model: 'kimi/kimi-1218-preview',
     }
-    const follower = spawn('/bin/sh', ['-c', 'exec ' + buildRemoteTurnCommand(input)], {
-      env: {
-        ...process.env,
-        HOME: root,
-        FAKE_DSH_RECORD: recordBase,
-        FAKE_DSH_INIT_DELAY_MS: '2000',
-        FAKE_DSH_SLOW_MS: '60000',
-        DSH_SSH_TURN_HEARTBEAT_MS: '50',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
+    const follower = spawnLauncher(buildRemoteTurnCommand(input), {
+      ...process.env,
+      HOME: root,
+      FAKE_DSH_RECORD: recordBase,
+      FAKE_DSH_INIT_DELAY_MS: '2000',
+      FAKE_DSH_SLOW_MS: '60000',
+      DSH_SSH_TURN_HEARTBEAT_MS: '50',
     })
     follower.stdout.resume()
     follower.stderr.resume()
@@ -639,23 +724,35 @@ describe('detached initialization resilience', () => {
     await once(follower, 'close')
 
     // Then active-run discovery finds the runner by its runner-written sessionId without bootstrap alive
-    const activeOut = JSON.parse(spawnSync('/bin/sh', ['-c', buildActiveRemoteTurnsCommand({ dshHome })], { encoding: 'utf8', timeout: 10_000 }).stdout.trim()) as { sessions: Array<{ runId: string; sessionId: string }> }
+    const activeOut = JSON.parse(runControl(buildActiveRemoteTurnsCommand({ dshHome })).stdout.trim()) as { sessions: Array<{ runId: string; sessionId: string }> }
     const found = activeOut.sessions.find(s => s.runId === input.runId)
     expect(found?.sessionId).toBe(readSessionId())
 
     // When cancelling by sessionId rather than runId
-    const cancelRes = spawnSync('/bin/sh', ['-c', buildRemoteTurnCancelCommand({ dshHome, sessionId: found?.sessionId })], { encoding: 'utf8', timeout: 10_000 })
-    await waitForFsCondition(join(spoolRoot, input.runId), () => {
-      try {
-        return (JSON.parse(readFileSync(statusPath, 'utf8')) as { done?: boolean }).done === true
-      } catch {
-        return false
+    const cancelRes = runControl(buildRemoteTurnCancelCommand({ dshHome, sessionId: found?.sessionId }))
+    if (process.platform === 'win32') {
+      const live = JSON.parse(readFileSync(statusPath, 'utf8')) as { pid?: number; childPid?: number }
+      if (typeof live.pid === 'number') await waitForProcessExit(live.pid, 10_000)
+      if (typeof live.childPid === 'number') {
+        killVerifiedTestProcess(live.childPid, posixPathForShell(fakeDsh))
+        await waitForProcessExit(live.childPid, 10_000)
       }
-    }, 10_000)
-    const activeAfter = JSON.parse(spawnSync('/bin/sh', ['-c', buildActiveRemoteTurnsCommand({ dshHome })], { encoding: 'utf8', timeout: 10_000 }).stdout.trim()) as { sessions: unknown[] }
+    } else {
+      await waitForFsCondition(join(spoolRoot, input.runId), () => {
+        try {
+          return (JSON.parse(readFileSync(statusPath, 'utf8')) as { done?: boolean }).done === true
+        } catch {
+          return false
+        }
+      }, 10_000)
+      const finished = JSON.parse(readFileSync(statusPath, 'utf8')) as { pid?: number }
+      if (typeof finished.pid === 'number') await waitForProcessExit(finished.pid, 10_000)
+    }
+    const activeAfter = JSON.parse(runControl(buildActiveRemoteTurnsCommand({ dshHome })).stdout.trim()) as { sessions: unknown[] }
 
     // Then the runner is terminated cleanly and no longer reported active
     expect(cancelRes.status).toBe(0)
     expect((JSON.parse(cancelRes.stdout.trim()) as { signalled: number[] }).signalled).toHaveLength(1)
     expect(activeAfter.sessions).toEqual([])
-  })})
+  }, 30_000)
+})

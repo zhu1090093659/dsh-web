@@ -501,7 +501,7 @@ describe('remote mirror model selection routing', () => {
     expect(failure).toBe('remote model rejected')
   })
 
-  it('operator running selectRemoteModel over the host-turn unix socket invokes remote session and subagent controllers', async () => {
+  it.runIf(process.platform !== 'win32')('operator running selectRemoteModel over the host-turn unix socket invokes remote session and subagent controllers', async () => {
     // Given a real unix socket host-turn server with fake remote sessionController and subagents
     const socketPath = join(makeTempDir('dsh-select-model-sock-'), 'dsh-ssh-host-turn.sock')
     const sessionCalls: Array<Record<string, unknown>> = []

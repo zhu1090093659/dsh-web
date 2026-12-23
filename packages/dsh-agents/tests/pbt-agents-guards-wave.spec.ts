@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createPrng, forAll, type Arbitrary, type Prng } from '../../../shared/testing/pbt.ts'
+import { posixPathForShell, runPosixSh } from '../../../shared/testing/posix-shell.ts'
 import { AgentsError, isAgentsError, statusForCode } from '../src/core/errors.ts'
 import { parseModelPin } from '../src/core/model-pin.ts'
 import { adapterInfo, HarnessAdapterRegistry, type HarnessAdapter } from '../src/host/harness-adapter.ts'
@@ -129,6 +129,14 @@ function genShellText(rng: Prng, maxPieces: number, allowEmpty: boolean): string
   return out
 }
 
+function shellFileName(text: string): string {
+  let name = text.replaceAll('/', '_').replaceAll(NUL, '')
+  if (process.platform !== 'win32') return name
+  const invalid = '<>:"\\|?*'
+  name = Array.from(name, ch => ch.charCodeAt(0) < 32 || invalid.includes(ch) ? '_' : ch).join('').replace(/[. ]+$/g, '_')
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name) ? 'f-' + name : name
+}
+
 const arbWriteCase: Arbitrary<WriteCase> = {
   generate(rng) {
     const rawPath = rng.bool(0.5) ? genShellText(rng, 12, false) : rng.pick(['', '   ', '-', '-n', '-rf', NUL, 'plain.txt', CJK])
@@ -180,18 +188,20 @@ const arbWriteCase: Arbitrary<WriteCase> = {
       const used = new Set<string>()
       const cases: WriteCase[] = []
       for (let k = 0; k < 24; k += 1) {
-        let name = genShellText(rng, 10, false).replaceAll('/', '_').replaceAll(NUL, '')
+        let name = shellFileName(genShellText(rng, 10, false))
         if (name === '' || name === '.' || name === '..') name = '-dash-' + String(k)
         for (let tries = 0; used.has(name) && tries < 30; tries += 1) name = name + '-' + String(k)
         used.add(name)
         const content = genShellText(rng, 40, true).replaceAll(NUL, '')
         cases.push({ path: batch % 2 === 0 ? name : join(dir, name), content })
       }
-      const script = 'set -e\ncd ' + refQuote(dir) + '\n' + cases.map(c => harnessShellWriteFile(c.path, c.content)).join('\n')
-      const out = execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
-      expect(out).toBe('')
+      const script = 'set -e\ncd ' + refQuote(posixPathForShell(dir)) + '\n' + cases.map(c => harnessShellWriteFile(posixPathForShell(c.path), c.content)).join('\n')
+      const result = runPosixSh(script, { maxBuffer: 8 * 1024 * 1024 })
+      expect(result.stderr.toString('utf8')).toBe('')
+      expect(result.status).toBe(0)
+      expect(result.stdout.toString('utf8')).toBe('')
       for (const c of cases) {
-        expect(readFileSync(c.path.startsWith('/') ? c.path : join(dir, c.path), 'utf8')).toBe(c.content)
+        expect(readFileSync(isAbsolute(c.path) ? c.path : join(dir, c.path), 'utf8')).toBe(c.content)
         roundTrips += 1
       }
     }
@@ -2398,7 +2408,7 @@ function boolFieldModel(val: unknown, def: boolean, field: string, coerceStrings
 
 function cfgErr(message: string): Outcome { return { ok: false, name: 'ValidationError', code: '', message } }
 
-function configModel(input: unknown, announceDefault = false, coerceStrings = false): Outcome {
+function configModel(input: unknown, announceDefault = false, coerceStrings = false, autoOpenDefault = true): Outcome {
   if (input !== undefined && input !== null) {
     if (typeof input !== 'object' || Array.isArray(input)) return cfgErr('expected object but got ' + String(input))
   }
@@ -2407,23 +2417,29 @@ function configModel(input: unknown, announceDefault = false, coerceStrings = fa
   if (en.err !== undefined) return cfgErr(en.err)
   const an = boolFieldModel(rec.announceToAgent, announceDefault, 'announceToAgent', coerceStrings)
   if (an.err !== undefined) return cfgErr(an.err)
+  const ao = boolFieldModel(rec.autoOpenTeamLive, autoOpenDefault, 'autoOpenTeamLive', coerceStrings)
+  if (ao.err !== undefined) return cfgErr(ao.err)
   const extras: Record<string, unknown> = {}
-  for (const k of Object.keys(rec)) if (k !== 'enabled' && k !== 'announceToAgent') extras[k] = rec[k]
+  for (const k of Object.keys(rec)) if (k !== 'enabled' && k !== 'announceToAgent' && k !== 'autoOpenTeamLive') extras[k] = rec[k]
   return {
     ok: true,
-    value: { enabled: en.v, announceVolatile: an.v, volatileOwnKeys: ['get'], extras },
+    value: { enabled: en.v, announceVolatile: an.v, autoOpenVolatile: ao.v, volatileOwnKeys: ['get'], autoOpenVolatileOwnKeys: ['get'], extras },
   }
 }
 
 function projectRealConfig(out: Record<string, unknown>): Record<string, unknown> {
   const av = out.announceToAgent
+  const ao = out.autoOpenTeamLive
   const getOk = typeof av === 'object' && av !== null && typeof (av as { get?: unknown }).get === 'function'
+  const autoGetOk = typeof ao === 'object' && ao !== null && typeof (ao as { get?: unknown }).get === 'function'
   const extras: Record<string, unknown> = {}
-  for (const k of Object.keys(out)) if (k !== 'enabled' && k !== 'announceToAgent') extras[k] = out[k]
+  for (const k of Object.keys(out)) if (k !== 'enabled' && k !== 'announceToAgent' && k !== 'autoOpenTeamLive') extras[k] = out[k]
   return {
     enabled: out.enabled,
     announceVolatile: getOk ? (av as { get: () => unknown }).get() : 'MISSING_GETTER',
+    autoOpenVolatile: autoGetOk ? (ao as { get: () => unknown }).get() : 'MISSING_GETTER',
     volatileOwnKeys: typeof av === 'object' && av !== null ? Object.keys(av) : ['BAD'],
+    autoOpenVolatileOwnKeys: typeof ao === 'object' && ao !== null ? Object.keys(ao) : ['BAD'],
     extras,
   }
 }
@@ -2435,6 +2451,7 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
     const obj: Record<string, unknown> = {}
     if (rng.bool(0.85)) obj.enabled = rng.pick(fieldPool)
     if (rng.bool(0.85)) obj.announceToAgent = rng.pick(fieldPool)
+    if (rng.bool(0.85)) obj.autoOpenTeamLive = rng.pick(fieldPool)
     if (rng.bool(0.2)) obj.extraTag = rng.pick<unknown>(['keep', '', 0, -1, CJK, SMP, { k: 1 }])
     return obj
   },
@@ -2443,6 +2460,7 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
     const out: unknown[] = [{}]
     if ('enabled' in value) out.push({ enabled: value.enabled })
     if ('announceToAgent' in value) out.push({ announceToAgent: value.announceToAgent })
+    if ('autoOpenTeamLive' in value) out.push({ autoOpenTeamLive: value.autoOpenTeamLive })
     return out
   },
 }
@@ -2450,8 +2468,8 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
   it('operator validating plugin Config settings defaults volatile announce flags and rejects non-boolean values', () => {
     // Given config inputs with omitted/null fields, non-boolean coercions, extra keys and invalid root shapes
     const parseCfg = Config as unknown as (input?: unknown) => Record<string, unknown>
-    const mutant1 = (input: unknown): Outcome => configModel(input, true, false)
-    const mutant2 = (input: unknown): Outcome => configModel(input, false, true)
+    const mutant1 = (input: unknown): Outcome => configModel(input, true, false, false)
+    const mutant2 = (input: unknown): Outcome => configModel(input, false, true, false)
     // When running Config schema resolution against independent settings oracle over 200 runs
     const report = forAll(ARB_CONFIG_INPUT, (input) => {
       const real = outcomeOf(() => projectRealConfig(parseCfg(input)))
@@ -2475,6 +2493,12 @@ const ARB_CONFIG_INPUT: Arbitrary<unknown> = {
     })
     expect(outcomeOf(() => parseCfg({ announceToAgent: 'bad' }))).toEqual({
       ok: false, name: 'ValidationError', code: '', message: '$.announceToAgent expected boolean but got bad',
+    })
+    expect((emptyA.autoOpenTeamLive as { get: () => boolean }).get()).toBe(true)
+    expect(emptyA.autoOpenTeamLive === emptyB.autoOpenTeamLive).toBe(false)
+    expect((enabledOnly.autoOpenTeamLive as { get: () => boolean }).get()).toBe(true)
+    expect(outcomeOf(() => parseCfg({ autoOpenTeamLive: 'bad' }))).toEqual({
+      ok: false, name: 'ValidationError', code: '', message: '$.autoOpenTeamLive expected boolean but got bad',
     })
     expect(outcomeOf(() => parseCfg([]))).toEqual({
       ok: false, name: 'ValidationError', code: '', message: 'expected object but got ',

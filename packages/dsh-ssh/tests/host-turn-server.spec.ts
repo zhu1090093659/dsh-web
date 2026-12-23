@@ -138,7 +138,7 @@ function createFakeHost(options: { running?: boolean; manual?: boolean } = {}) {
   return { ctx, prompts, permissions, cancelled, forks, created, subagentPrompts, subagentInterrupts, emitted, finishTurn }
 }
 
-describe('host turn socket server', () => {
+describe.skipIf(process.platform === 'win32')('host turn socket server', () => {
   it('operator streaming a prompt through the owning DSH host gets official events and done frames', async () => {
     // Given a fake DSH host exposing SessionController and permission presets
     const socketPath = join(makeTempDir('dsh-host-turn-'), 'dsh-ssh-host-turn.sock')
@@ -388,4 +388,17 @@ describe('host turn socket server', () => {
     expect(host.subagentInterrupts).toEqual(['child-1'])
   })
 
+})
+
+describe('host turn socket server platform support', () => {
+  it.runIf(process.platform === 'win32')('operator requesting a host-turn bridge on Windows gets no server handle', () => {
+    // Given a Windows host and an otherwise valid socket location
+    const socketPath = join(makeTempDir('dsh-host-turn-win32-'), 'dsh-ssh-host-turn.sock')
+
+    // When the host-turn bridge startup is requested
+    const server = startHostTurnServer({}, { socketPath })
+
+    // Then the bridge declines to start because Windows does not support the Unix socket transport
+    expect(server).toBeUndefined()
+  })
 })

@@ -239,7 +239,7 @@ function httpJson(port: number, method: string, path: string, body?: unknown): P
 }
 
 describe('remote session mutations across bridge and offline store', () => {
-  it('operator pin and rename over the live bridge update remote service state and cached device summaries', async () => {
+  it.runIf(process.platform !== 'win32')('operator pin and rename over the live bridge update remote service state and cached device summaries', async () => {
     // Given a synced remote device whose live bridge reports pin and rename support
     const h = await setupHarness()
     // When the operator pins and renames session s1
@@ -254,7 +254,7 @@ describe('remote session mutations across bridge and offline store', () => {
     expect(h.state.title).toBe('Fresh title')
   })
 
-  it('operator archiving a running remote session gets session-active refusal and can confirm stop-and-archive', async () => {
+  it.runIf(process.platform !== 'win32')('operator archiving a running remote session gets session-active refusal and can confirm stop-and-archive', async () => {
     // Given a busy remote session on the live bridge
     const h = await setupHarness()
     // When archive is attempted without stopActivity and then confirmed with it
@@ -289,7 +289,7 @@ describe('remote session mutations across bridge and offline store', () => {
     expect(restoredOnDisk.tables.workspaces.w1.sessionIds).toEqual(['s1'])
   })
 
-  it('operator session-action HTTP route mirrors rename into local mirror, reports conflicts as 409, and enforces guards', async () => {
+  it.runIf(process.platform !== 'win32')('operator session-action HTTP route mirrors rename into local mirror, reports conflicts as 409, and enforces guards', async () => {
     // Given routes with a manager returning action results and a fake mirror registry
     const h = await setupHarness()
     const mirrorStub = {

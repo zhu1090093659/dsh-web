@@ -24,11 +24,13 @@ describe('posix-shell test helper', () => {
     expect(res.stdout.toString('utf8')).toBe('one|two words|payload\nline2')
   })
 
-  it('puts Git usr/bin ahead of ambient PATH and normalizes HOME on Windows', () => {
+  it('puts Git usr/bin ahead of ambient PATH and normalizes HOME on Windows and passes env through otherwise', () => {
+    // Given a base PATH split across case variants and a fixture HOME, When posixShellEnv runs,
+    // Then Windows merges and normalizes PATH/HOME while non-Windows (or missing Git sh) merges plain keys.
     const env = posixShellEnv({ HOME: 'C:\\Users\\tester' }, { PATH: 'C:\\other', Path: 'C:\\windows\\system32' })
-    expect(env.Path).toBeUndefined()
-    expect(typeof env.PATH).toBe('string')
     if (process.platform === 'win32' && posixShellAvailable) {
+      expect(env.Path).toBeUndefined()
+      expect(typeof env.PATH).toBe('string')
       expect(env.HOME).toBe('C:/Users/tester')
       const entries = String(env.PATH).split(';')
       expect(entries[0]).toContain('usr\\bin')
@@ -36,14 +38,25 @@ describe('posix-shell test helper', () => {
       expect(entries.some(e => e.toLowerCase() === 'c:\\windows\\system32')).toBe(true)
       expect(env.MSYS).toBe('disable_pcon')
       expect(posixShellEnv({ MSYS: 'disable_pcon' }, {}).MSYS).toBe('disable_pcon')
+    } else {
+      expect(env).toEqual({ PATH: 'C:\\other', Path: 'C:\\windows\\system32', HOME: 'C:\\Users\\tester' })
     }
   })
 
-  it('keeps an explicit fixture PATH ahead of Git tool directories', () => {
+  it('keeps an explicit fixture PATH ahead of Git tool directories on Windows and ahead of ambient on POSIX', () => {
+    // Given an explicit fixture PATH over an ambient PATH, When posixShellEnv merges them,
+    // Then Windows keeps fixture, Git tools and ambient in that order while non-Windows keeps env's PATH.
     const env = posixShellEnv({ PATH: 'C:\\fixture-bin' }, { PATH: 'C:\\ambient-bin' })
-    const entries = String(env.PATH).split(';')
-    if (process.platform === 'win32' && posixShellAvailable) expect(entries[0]).toBe('C:\\fixture-bin')
-    expect(entries).toContain('C:\\ambient-bin')
+    if (process.platform === 'win32' && posixShellAvailable) {
+      const entries = String(env.PATH).split(';')
+      expect(entries[0]).toBe('C:\\fixture-bin')
+      expect(entries).toContain('C:\\ambient-bin')
+      const usrBinIndex = entries.findIndex(e => /usr\\bin$/i.test(e))
+      expect(usrBinIndex).toBeGreaterThan(0)
+      expect(entries.indexOf('C:\\ambient-bin')).toBeGreaterThan(usrBinIndex)
+    } else {
+      expect(env).toEqual({ PATH: 'C:\\fixture-bin' })
+    }
   })
 
   it('posixPathForShell uses forward slashes only on Windows', () => {

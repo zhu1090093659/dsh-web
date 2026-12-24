@@ -443,13 +443,13 @@ describe('remote projects menu lifecycle and pure logic properties', () => {
   })
 
   // SUT: RemoteProjectsController.consumeTransportError / applySnapshotPage / clearError (K04)
-  it('operator transport recovery clears only exact disconnect errors and preserves new business errors', async () => {
+  it('operator transport recovery clears disconnects and recovered reads while preserving new business errors', async () => {
     // Given an open remote session whose stream drops with the official disconnect text
     const T = 'stream disconnected'
     const bizPool: Array<string | undefined> = ['preset boom', '\u4e1a\u52a1\u5931\u8d25', T, '', '0', undefined]
     const oracleMatches = deepEq
     const RUNS = 90
-    let lastExp = { error: null as string | null, running: false, hasStream: false }
+    let lastExp = { error: null as string | null, source: null as 'read' | 'send' | null, running: false, hasStream: false }
     // When interleaving disconnects, business errors, background snapshots, retries, dismiss, done, and recoveries
     for (let run = 0; run < RUNS; run += 1) {
       const rng = createPrng(0x06e67e01 + run * 977)
@@ -457,15 +457,17 @@ describe('remote projects menu lifecycle and pure logic properties', () => {
       const sid = 's-k04'
       const h = makeHarness([deviceSnap(alias, [summary(sid, 'T', false)])])
       const ctrl = new RemoteProjectsController(h.api, { selectPanel: () => undefined, openSshPanel: () => undefined })
-      const m = { error: null as string | null, tp: null as string | null, running: false, hasStream: false, reqId: null as string | null, reqCounter: 0 }
+      const m = { error: null as string | null, source: null as 'read' | 'send' | null, tp: null as string | null, running: false, hasStream: false, reqId: null as string | null, reqCounter: 0 }
       const consume = (): void => {
         const prevTp = m.tp
         m.tp = null
-        if (prevTp !== null && m.error === prevTp) m.error = null
+        if (prevTp !== null && m.error === prevTp) { m.error = null; m.source = null }
       }
       const applyPageModel = (pageRunning: boolean): void => {
         const nextRunning = m.hasStream ? true : pageRunning
+        const recoveredRead = m.source === 'read'
         consume()
+        if (recoveredRead) { m.error = null; m.source = null }
         m.running = nextRunning
       }
       const deliver = (f: RemoteProjectsServerFrame): boolean => {
@@ -488,24 +490,27 @@ describe('remote projects menu lifecycle and pure logic properties', () => {
               if (m.hasStream || m.running) {
                 m.tp = T
                 m.error = T
+                m.source = 'send'
                 m.running = true
                 m.hasStream = false
               }
             }
           } else if (kind === 1) {
             const text = rng.pick(bizPool) ?? 'fallback-biz'
-            if (deliver({ type: 'error', error: text })) m.error = text
+            if (deliver({ type: 'error', error: text })) { m.error = text; m.source = 'read' }
           } else if (kind === 2) {
             const rf = rng.bool(0.35)
             if (deliver({ type: 'snapshot', page: pageFor(alias, sid, rf) })) applyPageModel(rf)
           } else if (kind === 3) {
             await ctrl.refreshActiveSession()
             m.error = null
+            m.source = null
             m.tp = null
             m.running = m.hasStream
           } else if (kind === 4) {
             ctrl.clearError()
             m.error = null
+            m.source = null
           } else if (kind === 5) {
             const ok = rng.bool(0.5)
             const errText = rng.pick(bizPool)
@@ -516,11 +521,13 @@ describe('remote projects menu lifecycle and pure logic properties', () => {
               m.hasStream = false
               m.running = false
               m.error = null
+              m.source = null
               m.tp = null
             } else if (matched) {
               m.hasStream = false
               m.running = false
               m.error = errText !== undefined ? errText : 'remote turn failed'
+              m.source = 'send'
             }
             await flushMicrotasks()
           } else if (kind === 6) {
@@ -534,18 +541,22 @@ describe('remote projects menu lifecycle and pure logic properties', () => {
               m.reqId = 'req-' + m.reqCounter
               ctrl.sendPrompt('retry ' + st)
               m.error = null
+              m.source = null
               m.hasStream = true
               m.running = true
               liveStream(h)?.emitOpen()
             } else {
               const state = rng.pick<'watching' | 'paused' | 'error'>(['watching', 'paused', 'error'])
-              if (deliver({ type: 'status', alias, sessionId: sid, state }) && state !== 'error') consume()
+              if (deliver({ type: 'status', alias, sessionId: sid, state }) && state !== 'error') {
+                if (state === 'watching' && m.source === 'read') { m.error = null; m.source = null }
+                else consume()
+              }
             }
           }
           // Then active.error, running and streamingTurn visibility match the independent error model
           const active = ctrl.getSnapshot().activeSession
-          const got = { error: active?.error ?? null, running: active?.running ?? false, hasStream: active?.streamingTurn !== null }
-          lastExp = { error: m.error, running: m.running, hasStream: m.hasStream }
+          const got = { error: active?.error ?? null, source: active?.errorSource ?? null, running: active?.running ?? false, hasStream: active?.streamingTurn !== null }
+          lastExp = { error: m.error, source: m.source, running: m.running, hasStream: m.hasStream }
           expect(oracleMatches(got, lastExp)).toBe(true)
         }
       } finally {

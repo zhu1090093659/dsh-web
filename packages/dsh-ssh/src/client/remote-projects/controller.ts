@@ -255,6 +255,7 @@ export interface ActiveRemoteSession {
   loading: boolean
   loadingMore: boolean
   error: string | null
+  errorSource: 'read' | 'send' | null
   watchState: 'idle' | 'connecting' | 'watching' | 'error'
   transport?: RemoteSessionTransportMeta
   streamingTurn: StreamingTurnState | null
@@ -1107,7 +1108,7 @@ export class RemoteProjectsController {
       this.setDraftPrompt(prompt)
       const active = this.activeSession
       if (active !== null) {
-        this.activeSession = { ...active, error: error instanceof Error ? error.message : String(error) }
+        this.activeSession = { ...active, error: error instanceof Error ? error.message : String(error), errorSource: 'send' }
         this.commit()
       }
     }
@@ -1572,6 +1573,7 @@ export class RemoteProjectsController {
         loading: true,
         loadingMore: false,
         error: null,
+        errorSource: null,
         watchState: 'connecting',
         streamingTurn: null,
         queuedPrompts: [],
@@ -1657,6 +1659,7 @@ export class RemoteProjectsController {
       loading: false,
       loadingMore: false,
       error: null,
+      errorSource: null,
       watchState: 'idle',
       streamingTurn: null,
       queuedPrompts: [],
@@ -2002,7 +2005,7 @@ export class RemoteProjectsController {
     const active = this.activeSession
     if (active === null || active.sessionId === null || this.disposed) return
     const { alias, sessionId } = active
-    this.activeSession = { ...active, loading: active.items.length === 0, error: null }
+    this.activeSession = { ...active, loading: active.items.length === 0, error: null, errorSource: null }
     this.commit()
     try {
       const page = await this.api.readRemoteSession({ alias, sessionId, limit: 40 })
@@ -2016,6 +2019,7 @@ export class RemoteProjectsController {
         ...this.activeSession,
         loading: false,
         error: error instanceof Error ? error.message : String(error),
+        errorSource: 'read',
       }
       this.commit()
     }
@@ -2024,7 +2028,7 @@ export class RemoteProjectsController {
   clearError(): void {
     const active = this.activeSession
     if (active === null || active.error === null) return
-    this.activeSession = { ...active, error: null }
+    this.activeSession = { ...active, error: null, errorSource: null }
     this.commit()
   }
 
@@ -2033,7 +2037,7 @@ export class RemoteProjectsController {
     if (active === null || active.sessionId === null || active.loadingMore || !active.hasMoreBefore) return
     if (active.earliestSeq === null) return
     const { alias, sessionId, earliestSeq, fileVersion } = active
-    this.activeSession = { ...active, loadingMore: true, error: null }
+    this.activeSession = { ...active, loadingMore: true, error: null, errorSource: null }
     this.commit()
     try {
       const page = await this.api.readRemoteSession({
@@ -2063,6 +2067,7 @@ export class RemoteProjectsController {
         ...this.activeSession,
         loadingMore: false,
         error: error instanceof Error ? error.message : String(error),
+        errorSource: 'read',
       }
       this.commit()
     }
@@ -2088,7 +2093,7 @@ export class RemoteProjectsController {
     const active = this.activeSession
     if (active === null) return
     if (active.queuedPrompts.length >= 20) {
-      this.activeSession = { ...active, error: tt('projects.composer.queueFull') }
+      this.activeSession = { ...active, error: tt('projects.composer.queueFull'), errorSource: 'send' }
       this.commit()
       return
     }
@@ -2104,6 +2109,7 @@ export class RemoteProjectsController {
       draftPrompt: '',
       draftImages: [],
       error: null,
+      errorSource: null,
       queuedPrompts: [...active.queuedPrompts, item],
     }
     this.commit()
@@ -2199,6 +2205,7 @@ export class RemoteProjectsController {
       ...active,
       ...(queuedItem === undefined ? { draftPrompt: '', draftImages: [] } : {}),
       error: null,
+      errorSource: null,
     }
     this.commit()
     this.ensureStreamOpen()
@@ -2233,7 +2240,7 @@ export class RemoteProjectsController {
     this.pendingPromptSends.delete(requestId)
     const active = this.activeSession
     if (active !== null) {
-      this.activeSession = { ...active, error: null }
+      this.activeSession = { ...active, error: null, errorSource: null }
       this.commit()
     }
     return true
@@ -2258,6 +2265,7 @@ export class RemoteProjectsController {
         draftImages: active.draftImages.length === 0 ? [...pending.images] : active.draftImages,
       } : {}),
       error: error.message,
+      errorSource: 'send',
     }
     this.commit()
     return true
@@ -2279,6 +2287,7 @@ export class RemoteProjectsController {
       ...active,
       ...(clearDraft ? { draftPrompt: '', draftImages: [] } : {}),
       error: null,
+      errorSource: null,
       running: true,
       turnStartedAt: nowMs,
       streamingTurn: {
@@ -2361,6 +2370,7 @@ export class RemoteProjectsController {
       turnStartedAt: undefined,
       streamingTurn: null,
       error: error.message,
+      errorSource: 'send',
     }
     this.syncRunningToDevices(current.alias, current.sessionId, false)
     this.commit()
@@ -2558,6 +2568,7 @@ export class RemoteProjectsController {
             streamingTurn: null,
             watchState: 'error',
             error: reason ?? 'stream disconnected',
+            errorSource: 'send',
           }
         } else if (active.sessionId !== null) {
           this.activeSession = {
@@ -2634,6 +2645,7 @@ export class RemoteProjectsController {
     const nextStreaming = options.clearStreamingTurn ? null : active.streamingTurn
     const nextRunning = nextStreaming !== null ? true : page.running
     const afterTransportError = this.consumeTransportError(active.error)
+    const nextError = options.clearError || active.errorSource === 'read' ? null : afterTransportError
     this.activeSession = {
       ...active,
       title: page.title ?? active.title,
@@ -2659,7 +2671,8 @@ export class RemoteProjectsController {
       hasMoreBefore,
       totalItems: page.unchanged ? active.totalItems : Math.max(page.totalItems, items.length),
       loading: false,
-      error: options.clearError ? null : afterTransportError,
+      error: nextError,
+      errorSource: nextError === null ? null : active.errorSource,
       watchState: this.panelActive ? 'watching' : 'idle',
       transport: page.transport,
     }
@@ -2732,6 +2745,7 @@ export class RemoteProjectsController {
           streamingTurn: null,
           loading: false,
           error: error instanceof Error ? error.message : String(error),
+          errorSource: 'send',
         }
         this.syncRunningToDevices(alias, sessionId, false)
         this.commit()
@@ -2756,6 +2770,7 @@ export class RemoteProjectsController {
       const merged = mergeSessionItems(active.items, frame.items)
       const nextRunning = active.streamingTurn !== null ? true : frame.running
       const afterTransportError = this.consumeTransportError(active.error)
+      const nextError = active.errorSource === 'read' ? null : afterTransportError
       this.activeSession = {
         ...active,
         title: frame.title ?? active.title,
@@ -2776,7 +2791,8 @@ export class RemoteProjectsController {
         latestSeq: frame.latestSeq ?? (merged.length > 0 ? merged[merged.length - 1]!.seq : active.latestSeq),
         totalItems: Math.max(active.totalItems, merged.length),
         loading: false,
-        error: afterTransportError,
+        error: nextError,
+        errorSource: nextError === null ? null : active.errorSource,
         watchState: 'watching',
         transport: frame.transport,
       }
@@ -2791,11 +2807,14 @@ export class RemoteProjectsController {
 
     if (frame.type === 'status') {
       if (active.alias !== frame.alias || active.sessionId !== frame.sessionId) return
+      const recoveredRead = frame.state === 'watching' && active.errorSource === 'read'
+      const error = frame.error !== undefined ? frame.error : (frame.state !== 'error' && !recoveredRead ? this.consumeTransportError(active.error) : recoveredRead ? null : active.error)
       this.activeSession = {
         ...active,
         watchState: frame.state === 'paused' ? 'idle' : frame.state,
         loading: frame.state === 'error' ? false : active.loading,
-        error: frame.error !== undefined ? frame.error : (frame.state !== 'error' ? this.consumeTransportError(active.error) : active.error),
+        error,
+        errorSource: frame.error !== undefined ? 'read' : (error === null ? null : active.errorSource),
       }
       this.commit()
       return
@@ -2902,6 +2921,7 @@ export class RemoteProjectsController {
           sessionId: nextSessionId,
           title: active.title || nextSessionId,
           error: null,
+          errorSource: null,
         }
         this.commit()
         void this.finalizeCompletedTurn(active.alias, nextSessionId, turnRequestId)
@@ -2925,6 +2945,7 @@ export class RemoteProjectsController {
               : active.draftImages,
           } : {}),
           error: frame.ok ? null : (frame.error ?? 'remote turn failed'),
+          errorSource: frame.ok ? null : 'send',
         }
         this.syncRunningToDevices(active.alias, nextSessionId, false)
         this.commit()
@@ -2962,6 +2983,7 @@ export class RemoteProjectsController {
             : active.draftImages,
         } : {}),
         error: frame.error,
+        errorSource: frame.requestId !== undefined ? 'send' : 'read',
       }
       if (clearTurn) this.syncRunningToDevices(active.alias, active.sessionId, false)
       this.commit()

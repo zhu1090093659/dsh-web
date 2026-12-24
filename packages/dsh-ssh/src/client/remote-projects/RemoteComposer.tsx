@@ -701,7 +701,7 @@ export function RemoteComposer({
       {imageNotice !== null && (
         <div className={css.composerNotice} role="alert" data-ssh-composer-image-error="">{imageNotice}</div>
       )}
-      {active.error !== null && (
+      {active.error !== null && active.errorSource === 'send' && (
         <div className={css.composerErrorNotice} role="alert" data-ssh-composer-error="">
           <span className={css.composerErrorText}>{active.error}</span>
           <button

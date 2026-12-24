@@ -2169,6 +2169,51 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(ctrl.getSnapshot().activeSession?.draftImages.map(image => image.name)).toEqual(['shot.png'])
     expect(ctrl.getSnapshot().activeSession?.streamingTurn).toBeNull()
   })
+  it('operator opening an offline remote session sees one read error instead of a duplicate and a false empty state', async () => {
+    // Given an existing remote session whose host cannot resolve during the initial watch
+    const api = new FakeRemoteProjectsApi()
+    const { ctrl, host } = await mountRemoteSession(api)
+    await act(async () => {
+      await ctrl.loadDevices({ syncStale: false })
+      ctrl.openRemoteSession({
+        alias: 'macbook',
+        projectPath: '/Users/zcl/code/app',
+        projectTitle: 'mac-app',
+        sessionId: 'sess-mac-1',
+        sessionTitle: 'Optimize build speed',
+      })
+      api.stream.emitOpen()
+    })
+
+    // When the initial read fails with the DNS error reported by the remote host
+    await act(async () => {
+      api.stream.emitFrame({
+        type: 'status',
+        alias: 'macbook',
+        sessionId: 'sess-mac-1',
+        state: 'error',
+        error: 'getaddrinfo ENOTFOUND zcldeMacBook-Air-2.local',
+      })
+    })
+
+    // Then the timeline owns the retryable read error and the composer stays quiet
+    expect(ctrl.getSnapshot().activeSession?.error).toBe('getaddrinfo ENOTFOUND zcldeMacBook-Air-2.local')
+    expect(ctrl.getSnapshot().activeSession?.errorSource).toBe('read')
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(host.querySelector('[data-ssh-composer-error]')).toBeNull()
+    expect(host.textContent).not.toContain('该会话暂无可显示的消息。')
+
+    // When a later snapshot proves that the remote read has recovered
+    await act(async () => {
+      api.stream.emitFrame({ type: 'snapshot', page: { ...api.earlierPage, running: false } })
+    })
+
+    // Then the stale read error and its retry action clear automatically
+    expect(ctrl.getSnapshot().activeSession?.error).toBeNull()
+    expect(ctrl.getSnapshot().activeSession?.errorSource).toBeNull()
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0)
+  })
+
   it('operator seeing a send failure keeps the composer error visible across background snapshots until dismissed', async () => {
     // Given an open remote session on macbook whose prompt send fails before producing output
     const api = new FakeRemoteProjectsApi()
@@ -2217,6 +2262,8 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     // Then the draft returns and the composer error alert is rendered with the failure reason
     expect(ctrl.getSnapshot().activeSession?.draftPrompt).toBe('还没搞定吗？')
     expect(ctrl.getSnapshot().activeSession?.error).toBe('session runs under agent preset liangshen')
+    expect(ctrl.getSnapshot().activeSession?.errorSource).toBe('send')
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1)
     expect(host.querySelector('[data-ssh-composer-error]')?.textContent).toContain('liangshen')
 
     // When a background snapshot refreshes the session without operator action

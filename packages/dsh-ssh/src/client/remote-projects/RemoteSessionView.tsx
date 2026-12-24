@@ -1457,7 +1457,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
 
           <div ref={scrollRef} className={css.timeline} onScroll={handleScroll}>
             <div className={css.timelineInner}>
-              {active.error !== null && (
+              {active.error !== null && active.errorSource === 'read' && (
                 <div className={css.errorBanner} role="alert">
                   <span>{active.error}</span>
                   {active.sessionId !== null && (
@@ -1483,7 +1483,7 @@ export function RemoteSessionView({ controller }: RemoteSessionViewProps): React
 
               {active.loading && active.items.length === 0 && <div className={css.emptyHero}>{tt('common.loading')}</div>}
 
-              {!active.loading && active.items.length === 0 && active.streamingTurn === null && (
+              {!active.loading && active.items.length === 0 && active.streamingTurn === null && active.errorSource !== 'read' && (
                 <div className={css.emptyHero}>
                   <strong>{active.alias} / {active.projectTitle}</strong>
                   <span>{active.sessionId === null ? tt('projects.session.newHint') : tt('projects.session.noMessages')}</span>

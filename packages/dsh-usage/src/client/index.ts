@@ -18,6 +18,7 @@ import { createServedEntryForm } from './settings-entry-form.ts'
 import { UsageSettingsCardController } from './usage-settings-card.ts'
 import type { UsageDayResponse, UsageDayView, UsageOverviewView } from '../core/types.ts'
 import { singleFlight } from './visible-polling.ts'
+import { mergeKimiCodeSubscription, type KimiCodeStatusResponse } from './kimi-code.ts'
 
 
 interface UsageHttpApi {
@@ -39,13 +40,16 @@ async function usageFetch<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
   return (await response.json()) as T
 }
 
-const requestOverview = singleFlight(() => usageFetch<UsageOverviewView>('api/dsh-usage/overview', 'GET'))
+const withKimiCodeSubscription = async (snapshot: UsageOverviewView): Promise<UsageOverviewView> =>
+  await mergeKimiCodeSubscription(snapshot, () => usageFetch<KimiCodeStatusResponse>('/kimi-code/api/status', 'GET'))
+
+const requestOverview = singleFlight(async () => await withKimiCodeSubscription(await usageFetch<UsageOverviewView>('api/dsh-usage/overview', 'GET')))
 
 const usageApi: UsageHttpApi = {
 
   overview: requestOverview,
   day: async (date: string) => (await usageFetch<UsageDayResponse>('api/dsh-usage/day?date=' + encodeURIComponent(date), 'GET')).day,
-  refresh: () => usageFetch('api/dsh-usage/refresh', 'POST'),
+  refresh: async () => await withKimiCodeSubscription(await usageFetch<UsageOverviewView>('api/dsh-usage/refresh', 'POST')),
 }
 
 
@@ -119,7 +123,7 @@ export function apply(ctx: ClientContext): void {
     const seq = pollSeq + 1
     pollSeq = seq
     usageApi.refresh().then((snapshot) => {
-      pollSeq = seq
+      if (seq !== pollSeq) return
       store.actions.setSnapshot(snapshot)
     }, (error: unknown) => {
       if (seq !== pollSeq) return

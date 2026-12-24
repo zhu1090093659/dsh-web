@@ -34,6 +34,7 @@ function gateway(overrides: Partial<MemberRunGateway> = {}): MemberRunGateway {
 
 interface FakeRegistry {
   list(): readonly Workspace[]
+  environments?: { mainDirectory(id: string): string }
 }
 
 const workspaces: FakeRegistry = { list: (): readonly Workspace[] => [{ id: 'ws-1', name: 'repo' } as unknown as Workspace] }
@@ -554,6 +555,24 @@ describe('workspaces and description drafts this Host can offer', () => {
     expect('workspaces' in await without.stateView()).toBe(false)
     const throwing = { list: (): readonly Workspace[] => { throw new Error('no workspace registry here') } }
     expect('workspaces' in await service({ workspaces: throwing }).stateView()).toBe(false)
+  })
+
+  it('operator resolves workspace directories from default environments when rows carry no direct path', async () => {
+    // Given an environment-backed registry whose Workspace rows name defaultEnvironmentId, When the service lists and matches directories, Then the default environment main directory is used.
+    const environmentWorkspace = {
+      list: (): readonly Workspace[] => [{ id: 'ws-1', title: 'repo', defaultEnvironmentId: 'env-1' } as unknown as Workspace],
+      environments: {
+        mainDirectory: (id: string): string => {
+          if (id !== 'env-1') throw new Error('unknown environment')
+          return '/repo-main'
+        },
+      },
+    }
+    const instance = service({ workspaces: environmentWorkspace })
+    expect(await instance.stateView()).toMatchObject({ workspaces: [{ id: 'ws-1', title: 'repo', path: '/repo-main' }] })
+    expect(instance.workspaceDirectory('ws-1')).toBe('/repo-main')
+    expect(instance.workspaceIdForPath('/repo-main')).toBe('ws-1')
+    expect(instance.workspaceIdForPath('/missing')).toBe(undefined)
   })
 
   it('operator sees a registry that activates after construction on the next state read and the next run', async () => {

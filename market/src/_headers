@@ -2,6 +2,9 @@
 	Cache-Control: public, max-age=300
 	Access-Control-Allow-Origin: *
 
+/usage-partner.json
+	Cache-Control: no-store
+
 /assets/*
 	Cache-Control: public, max-age=86400
 

@@ -21,3 +21,5 @@ Logo 从市场站原文件逐字节复制到 packages/dsh-usage/assets/modelgo-l
 ## Consequences
 
 客户端包体积增加约 14 KB 未压缩 base64（gzip 后约 4 KB），logo 离线即时渲染、零第三方图片请求、点击跳转零 Referer 泄露。赞助商报表可按 utm_content 和 ad_group_id 单独统计来自使用统计设置的点击，而素材或促销文案调整需要随 dsh-usage 发版生效。横幅没有单独的关闭按钮或隐藏开关，与插件总开关同显隐。与包内其他经由本地 t 函数渲染的文案一致，非中文界面在本地函数下渲染包内英文字符串，集中维护的 ru 镜像键用于满足仓库 i18n 门禁。
+
+投放窗口由[服务器控制的投放周期](../bug-fix/2026-12-24-usage-partner-remote-window.zh.md)承接；本记录继续拥有位置、素材与链接组成方式。

@@ -46,6 +46,12 @@ pnpm market:verify         # 按 manifest 逐条核对线上 ASSETS 字节（需
 
 `.github/workflows/deploy-market.yml` 在每次部署时执行 `pnpm sync-shared`、构建 `market/shell`、拉取 pinned 输入、生成并校验 `market/dist`，再部署 Worker。
 
+## 使用统计赞助配置
+
+`market/src/usage-partner.json` 是使用统计赞助横幅的投放事实源，构建后由 `https://dsh-market.com/usage-partner.json` 以 `Cache-Control: no-store` 提供。`version` 固定为 `1`，`enabled` 控制投放开关，`startsAt` 与 `endsAt` 必须是带时区的 ISO 时间，窗口采用 `[startsAt, endsAt)` 半开区间。
+
+修改后运行 `pnpm market:build` 检查产物，再通过 `pnpm deploy:market` 部署。插件的展示、失败隐藏与旧版本限制见 [使用统计包用户契约](../packages/dsh-usage/README.zh.md)。
+
 ## 市场 API 信任边界
 
 - 客户端自报请求头（例如 `x-dsh-market-client`）**不是**信任边界，服务端不得据此放行写操作或豁免限流。

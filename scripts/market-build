@@ -25,6 +25,7 @@
  *   _headers                            copied from market/src/_headers
  *   robots.txt                          copied from market/src/
  *   official-facade.js                  copied from market/src/official-facade.js
+ *   usage-partner.json                  copied from market/src/usage-partner.json
  *   styles.js   window.SKIN_STYLES = { "<id>": { stylesheet, patches } }
  *   manifest.js window.SKIN_MANIFEST = { skins: [...] }  (preview.html compat)
  *   sitemap.xml                         generated from the skin catalog
@@ -822,7 +823,7 @@ async function main() {
   }
 
   const files = new Map()
-  for (const f of ['index.html', 'app.js', 'preview.html', 'official-facade.js', '_headers', 'robots.txt']) {
+  for (const f of ['index.html', 'app.js', 'preview.html', 'official-facade.js', '_headers', 'robots.txt', 'usage-partner.json']) {
     const abs = path.join(SRC_DIR, f)
     if (!fs.existsSync(abs)) throw new Error(`market/src missing: ${f}`)
     files.set(f, fs.readFileSync(abs, 'utf8').replace(/\r\n?/g, '\n'))

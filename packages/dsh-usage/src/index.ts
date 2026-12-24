@@ -6,7 +6,7 @@ import { mountOnce } from './mount-once.ts'
 import { UsageService, type UsageServiceOptions } from './host/usage-service.ts'
 import { captureConnection } from './host/connection-trust.ts'
 import { DEFAULT_CNY_PER_USD, resolveSpendDisplay, type SpendDisplay } from './core/spend.ts'
-import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsageRefreshRoute } from './host/routes.ts'
+import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsagePartnerRoute, makeUsageRefreshRoute } from './host/routes.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -107,6 +107,7 @@ export const apply = mountOnce('@linxin666/dsh-usage', (ctx: Context, config?: U
       makeUsageOverviewRoute(ctx, next, connection),
       makeUsageDayRoute(ctx, next, connection),
       makeUsageRefreshRoute(ctx, next, connection),
+      makeUsagePartnerRoute(ctx, connection),
     ]
       .map((route) => ctx.webServer.register(route))
     return () => {

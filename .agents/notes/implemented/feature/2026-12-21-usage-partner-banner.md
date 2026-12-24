@@ -21,3 +21,5 @@ Embedding the root README sponsor artwork, two 2560 by 640 PNG files of roughly 
 ## Consequences
 
 The client bundle grows by roughly 14 KB uncompressed base64 and about 4 KB compressed, and the logo renders instantly offline with zero third-party image requests and zero referrer leakage on click. Sponsor reporting can distinguish usage settings clicks by utm_content and ad_group_id, while creative or promotional copy updates require a dsh-usage package release. There is no per-banner dismiss button or dedicated hide switch; the banner shares the existing plugin enabled switch. As with other strings rendered through the package local translation helper, non-Chinese languages render the package English strings and the central ru mirror is maintained to satisfy the repository i18n gate.
+
+Campaign activation is governed by [the server-controlled campaign window](../bug-fix/2026-12-24-usage-partner-remote-window.md); this note continues to own the placement, creative, and link composition.

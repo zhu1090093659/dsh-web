@@ -6,7 +6,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { emptyTotals, type UsageDayView, type UsageOverviewView } from '../src/core/types.ts'
 import { isUsageAllowed } from '../src/host/access.ts'
 import type { UsageService } from '../src/host/usage-service.ts'
-import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsageRefreshRoute, USAGE_API_PREFIX } from '../src/host/routes.ts'
+import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsagePartnerRoute, makeUsageRefreshRoute, USAGE_API_PREFIX } from '../src/host/routes.ts'
 
 
 const HOST_CTX = { get: () => undefined } as never
@@ -37,6 +37,7 @@ let refreshes = 0
 beforeAll(async () => {
   refreshes = 0
   const routes: WebRoute[] = [
+    makeUsagePartnerRoute(HOST_CTX, undefined, async () => ({ show: true, remainingMs: 1234 })),
     makeUsageOverviewRoute(HOST_CTX, stubService()),
     makeUsageDayRoute(HOST_CTX, stubService()),
     makeUsageRefreshRoute(HOST_CTX, stubService({ refresh: async () => { refreshes += 1 } })),
@@ -63,6 +64,16 @@ afterAll(async () => {
 const url = (path: string) => `http://127.0.0.1:${port}${path}`
 
 describe('usage routes', () => {
+  it('operator gets the host-resolved partner window without caching', async () => {
+    // Given a host that resolved an active partner campaign
+    // When the browser reads the same-origin partner route
+    const res = await fetch(url(USAGE_API_PREFIX + '/partner'))
+    // Then it receives the visibility and remaining time without a cache
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({ show: true, remainingMs: 1234 })
+  })
+
   it('serves the overview with family JSON headers and no-store', async () => {
     const res = await fetch(url(USAGE_API_PREFIX + '/overview'))
     expect(res.status).toBe(200)
@@ -95,6 +106,22 @@ describe('usage routes', () => {
     expect(res.status).toBe(405)
     expect(refreshes).toBe(0)
   })
+
+  it('operator refuses a non-loopback request for the partner window', async () => {
+    // Given a non-loopback request without an admitted connection
+    const state = { status: 0, body: '' }
+    const res = {
+      writeHead: (status: number) => { state.status = status },
+      end: (body?: string) => { state.body = body ?? '' },
+    } as unknown as ServerResponse
+    const request = { method: 'GET', socket: { remoteAddress: '192.168.1.9' }, headers: { host: '192.168.1.9:3080' } } as unknown as IncomingMessage
+    // When the partner route handles the request
+    await makeUsagePartnerRoute(HOST_CTX).handler(request, res)
+    // Then it refuses access instead of contacting the remote campaign
+    expect(state.status).toBe(403)
+    expect(state.body).toContain('loopback-only')
+  })
+
 
   it('forces one probe cycle and answers with the fresh overview', async () => {
     const res = await fetch(url(USAGE_API_PREFIX + '/refresh'), { method: 'POST' })

@@ -29,7 +29,7 @@ const distTest = (name, fn) => test(name, (t) => {
 })
 
 distTest('market/dist 核心文件齐全', () => {
-  for (const f of ['index.html', 'app.js', 'preview.html', 'styles.js', 'manifest.js', '_headers', 'official-facade.js']) {
+  for (const f of ['index.html', 'app.js', 'preview.html', 'styles.js', 'manifest.js', '_headers', 'official-facade.js', 'usage-partner.json']) {
     assert.ok(exists(f), f + ' missing')
   }
   for (const f of ['skins.json', 'pets.json', 'plugins.json', 'presets.json', 'editor-picks.json']) {

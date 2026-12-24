@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-19-ssh-remote-orphaned-turn-liveness.md: 1e958fc18df1c390074fc3246fc75953f3affcc2
-2026-12-19-ssh-remote-orphaned-turn-liveness.zh.md: cb1455f333d890681afee9b6561f11e3acb7a7b6
+2026-12-19-ssh-remote-orphaned-turn-liveness.md: 6ec49352aeeb94fedecd93acab88701ab3967448
+2026-12-19-ssh-remote-orphaned-turn-liveness.zh.md: 2c2d55752e626a21e95e563795a2d7157f7156ed

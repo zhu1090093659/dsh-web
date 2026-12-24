@@ -782,6 +782,21 @@ async function dispatch(ctx: unknown, socket: Socket, request: HostTurnRequest, 
       socket.end()
       return
     }
+    if (request.op === 'session-states') {
+      if (controller === undefined || typeof controller.state !== 'function') {
+        throw new Error('remote host session controller state is unavailable')
+      }
+      const sessionIds = Array.isArray(request.sessionIds) ? request.sessionIds.slice(0, 200) : []
+      if (sessionIds.some(id => typeof id !== 'string' || id === '')) throw new Error('session-states requires valid sessionIds')
+      const states: Array<{ sessionId: string; running: boolean }> = []
+      for (const sessionId of new Set(sessionIds)) {
+        const state = await controller.state({ sessionId }, AbortSignal.timeout(5_000))
+        states.push({ sessionId, running: state?.running === true })
+      }
+      writeLine(socket, { type: 'session-states', states })
+      socket.end()
+      return
+    }
     if (request.op === 'fork-side') {
       await handleForkSide(ctx, socket, request.sessionId)
       return

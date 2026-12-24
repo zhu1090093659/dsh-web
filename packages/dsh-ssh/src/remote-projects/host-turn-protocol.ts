@@ -48,6 +48,11 @@ export interface HostTurnHelloRequest {
   op: 'hello'
 }
 
+export interface HostTurnSessionStatesRequest {
+  op: 'session-states'
+  sessionIds: string[]
+}
+
 export interface HostTurnForkSideRequest {
   op: 'fork-side'
   requestId: string
@@ -100,6 +105,7 @@ export type HostTurnRequest =
   | HostTurnSessionActionRequest
   | HostTurnListReadingRequest
   | HostTurnHelloRequest
+  | HostTurnSessionStatesRequest
   | HostTurnSubagentPromptRequest
   | HostTurnSubagentInterruptRequest
   | HostTurnSelectModelRequest
@@ -120,6 +126,7 @@ export type HostTurnResponse =
     reading?: RemoteSessionReading
   }
   | { type: 'reading-list'; items: Array<{ sessionId: string } & RemoteSessionReading> }
+  | { type: 'session-states'; states: Array<{ sessionId: string; running: boolean }> }
   | { type: 'event'; event: RemoteTurnLiveEvent }
   | { type: 'heartbeat' }
   | { type: 'done'; ok: boolean; cancelled?: boolean; error?: string }

@@ -340,6 +340,7 @@ export class RemoteProjectsManager {
   private readonly readingInflight = new Map<string, Promise<Map<string, RemoteSessionReading> | undefined>>()
   private readonly detachedRunsCache = new Map<string, { sessionIds: Set<string>; runIds: Set<string>; at: number }>()
   private readonly detachedRunsInFlight = new Map<string, Promise<boolean>>()
+  private readonly hostTurnRunningByAlias = new Map<string, Map<string, boolean>>()
   private readonly projectFilesCache = new Map<string, { fetchedAt: number; files: RemoteProjectFileMatch[]; truncated: boolean }>()
   private readonly imageLru = new Map<string, { fetchedAt: number; payload: RemoteImagePayload }>()
   private imageLruBytes = 0
@@ -418,6 +419,7 @@ export class RemoteProjectsManager {
   invalidateAlias(alias: string): void {
     this.snapshots.delete(alias)
     this.detachedRunsCache.delete(alias)
+    this.hostTurnRunningByAlias.delete(alias)
     this.backoff.delete(alias)
     this.inFlightSync.delete(alias)
     this.readingByAlias.delete(alias)
@@ -634,6 +636,24 @@ export class RemoteProjectsManager {
       pinnedProjects: cfg.pinnedProjects,
       maxSessionsPerProject: 60,
     }
+    const probeLiveness = async (
+      projects: ReadonlyArray<{ sessions: readonly RemoteSessionSummary[] }>,
+      ungroupedSessions: readonly RemoteSessionSummary[],
+      hostTurnAlive: boolean,
+    ): Promise<boolean> => {
+      const openIds = new Set<string>()
+      for (const project of projects) {
+        for (const session of project.sessions) if (session.running) openIds.add(session.id)
+      }
+      for (const session of ungroupedSessions) if (session.running) openIds.add(session.id)
+      if (openIds.size === 0) return true
+      if (!hostTurnAlive) return this.refreshDetachedRuns(host.alias)
+      const [hostOk, detachedOk] = await Promise.all([
+        this.refreshHostTurnRuns(host.alias, [...openIds]),
+        this.refreshDetachedRuns(host.alias),
+      ])
+      return hostOk && detachedOk
+    }
 
     try {
       let payload: RemoteIndexProbeOutput | undefined
@@ -696,33 +716,26 @@ export class RemoteProjectsManager {
           ...(payload.hostTurnAvailable !== undefined ? { hostTurnAvailable: payload.hostTurnAvailable } : {}),
           ...(payload.hostTurnPresetsAvailable !== undefined ? { hostTurnPresetsAvailable: payload.hostTurnPresetsAvailable } : {}),
         }
-        if (refreshed.hostTurnAvailable === false) {
-          const hasOpen = refreshed.projects.some(p => p.sessions.some(s => s.running))
-            || refreshed.ungroupedSessions.some(s => s.running)
-          const probeOk = hasOpen ? await this.refreshDetachedRuns(host.alias) : true
-          const reconcileCached = (session: RemoteSessionSummary): RemoteSessionSummary => {
-            if (!probeOk) return session
-            return this.resolveSessionRunning(host.alias, session.id, session.running, false) ? session : { ...session, running: false }
-          }
-          const nextProjects = refreshed.projects.map(project => ({
-            ...project,
-            sessions: project.sessions.map(reconcileCached),
-          }))
-          const nextUngrouped = refreshed.ungroupedSessions.map(reconcileCached)
-          const reconciled = { ...refreshed, projects: nextProjects, ungroupedSessions: nextUngrouped }
-          this.snapshots.set(host.alias, reconciled)
-          return reconciled
+        const hostTurnAlive = refreshed.hostTurnAvailable === true
+        const probeOk = await probeLiveness(refreshed.projects, refreshed.ungroupedSessions, hostTurnAlive)
+        const reconcileCached = (session: RemoteSessionSummary): RemoteSessionSummary => {
+          if (session.running && !probeOk && !this.isLocalTurnActive(host.alias, session.id)) return session
+          return this.resolveSessionRunning(host.alias, session.id, session.running, hostTurnAlive) ? session : { ...session, running: false }
         }
-        this.snapshots.set(host.alias, refreshed)
-        return refreshed
+        const nextProjects = refreshed.projects.map(project => ({
+          ...project,
+          sessions: project.sessions.map(reconcileCached),
+        }))
+        const nextUngrouped = refreshed.ungroupedSessions.map(reconcileCached)
+        const reconciled = { ...refreshed, projects: nextProjects, ungroupedSessions: nextUngrouped }
+        this.snapshots.set(host.alias, reconciled)
+        return reconciled
       }
 
       const hostTurnAlive = payload.hostTurnAvailable === true
-      const hasOpenSession = (payload.projects ?? []).some(p => p.sessions.some(s => s.running))
-        || (payload.ungroupedSessions ?? []).some(s => s.running)
-      const probeOk = !hostTurnAlive && hasOpenSession ? await this.refreshDetachedRuns(host.alias) : true
+      const probeOk = await probeLiveness(payload.projects ?? [], payload.ungroupedSessions ?? [], hostTurnAlive)
       const reconcileSession = (session: RemoteSessionSummary): RemoteSessionSummary => {
-        if (session.running && !hostTurnAlive && !probeOk && !this.isLocalTurnActive(host.alias, session.id)) return session
+        if (session.running && !probeOk && !this.isLocalTurnActive(host.alias, session.id)) return session
         return this.resolveSessionRunning(host.alias, session.id, session.running, hostTurnAlive)
           ? session
           : { ...session, running: false }
@@ -2594,6 +2607,36 @@ export class RemoteProjectsManager {
     return task
   }
 
+  private async refreshHostTurnRuns(alias: string, sessionIds: readonly string[]): Promise<boolean> {
+    const ids = [...new Set(sessionIds.filter(id => id !== ''))].slice(0, 200)
+    if (ids.length === 0) return true
+    const clear = (): void => {
+      const states = this.hostTurnRunningByAlias.get(alias)
+      for (const id of ids) states?.delete(id)
+    }
+    try {
+      const responses = await this.hostTurnResponses(alias, { op: 'session-states', sessionIds: ids }, 'session states', { timeoutMs: 8_000 })
+      for (const response of responses) {
+        if (response.type !== 'session-states') continue
+        const requested = new Set(ids)
+        const next = this.hostTurnRunningByAlias.get(alias) ?? new Map<string, boolean>()
+        const seen = new Set<string>()
+        for (const item of response.states) {
+          if (!requested.has(item.sessionId) || typeof item.running !== 'boolean') continue
+          next.set(item.sessionId, item.running)
+          seen.add(item.sessionId)
+        }
+        if (seen.size !== requested.size) break
+        this.hostTurnRunningByAlias.set(alias, next)
+        return true
+      }
+    } catch {
+      // Older bridges and transient state failures retain the conservative open-turn fallback.
+    }
+    clear()
+    return false
+  }
+
   private markHostTurnUnavailable(alias: string): void {
     const prev = this.snapshots.get(alias)
     if (prev === undefined) return
@@ -2624,8 +2667,11 @@ export class RemoteProjectsManager {
     if (!openTurn) return false
     if (this.isLocalTurnActive(alias, sessionId)) return true
     if (this.detachedRunsCache.get(alias)?.sessionIds.has(sessionId)) return true
-    if (hostTurnAlive !== undefined) return hostTurnAlive
     const snapshot = this.snapshots.get(alias)
+    const hostUnavailable = hostTurnAlive !== undefined ? !hostTurnAlive : snapshot?.hostTurnAvailable === false
+    const hostRunning = hostUnavailable ? undefined : this.hostTurnRunningByAlias.get(alias)?.get(sessionId)
+    if (hostRunning !== undefined) return hostRunning
+    if (hostTurnAlive !== undefined) return hostTurnAlive
     return snapshot === undefined || snapshot.hostTurnAvailable !== false
   }
 
@@ -2933,6 +2979,7 @@ export class RemoteProjectsManager {
     this.inFlightSession.clear()
     this.detachedRunsCache.clear()
     this.detachedRunsInFlight.clear()
+    this.hostTurnRunningByAlias.clear()
     for (const worker of this.workers.values()) worker.dispose()
     this.workers.clear()
     this.parsedLru.clear()

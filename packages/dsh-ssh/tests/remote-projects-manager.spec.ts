@@ -779,6 +779,22 @@ it('operator watching an untitled active session receives tool-result backfills 
       const stdin = String(opts?.stdin ?? '')
       if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
       if (stdin.startsWith('{"op":')) {
+        const request = JSON.parse(stdin) as { op?: string; sessionIds?: string[] }
+        if (request.op === 'session-states' && socketServer.listening) {
+          return {
+            success: true,
+            exitCode: 0,
+            timedOut: false,
+            cancelled: false,
+            stdout: Buffer.from(JSON.stringify({
+              type: 'session-states',
+              states: (request.sessionIds ?? []).map(sessionId => ({ sessionId, running: true })),
+            }) + '\n', 'utf8'),
+            stderr: '',
+            durationMs: 1,
+            truncated: false,
+          }
+        }
         return {
           success: false,
           exitCode: 42,
@@ -849,6 +865,86 @@ it('operator watching an untitled active session receives tool-result backfills 
       if (socketServer.listening) {
         await new Promise<void>(resolve => socketServer.close(() => resolve()))
       }
+    }
+  })
+
+  it.runIf(process.platform !== 'win32')('operator reusing an unchanged index still clears cached spinners when the live host reports stopped sessions', async () => {
+    // Given a cached open turn whose remote index fingerprint no longer changes
+    const remoteDsh = makeTempDir('dsh-rp-live-state-remote-')
+    const localState = makeTempDir('dsh-rp-live-state-local-')
+    const { sessionId } = seedFakeRemoteDshHome(remoteDsh)
+    seedOpenRemoteTurn(remoteDsh, sessionId)
+    let hostRunning = true
+    let stateQueries = 0
+    const socketPath = join(remoteDsh, 'dsh-ssh-host-turn.sock')
+    const socketServer = createServer((socket) => {
+      socket.setEncoding('utf8')
+      let buffer = ''
+      socket.on('data', (chunk: string) => {
+        buffer += chunk
+        if (!buffer.includes('\n')) return
+        try {
+          const request = JSON.parse(buffer.split('\n')[0]!) as { op?: string }
+          if (request.op === 'hello') socket.end(JSON.stringify({ type: 'ready', pid: 1 }) + '\n')
+          else if (request.op === 'list-presets') socket.end(JSON.stringify({ type: 'presets', presets: [] }) + '\n')
+          else socket.destroy()
+        } catch { socket.destroy() }
+      })
+    })
+    await new Promise<void>(resolve => socketServer.listen(socketPath, resolve))
+    const engine = new FakeSshEngine([hostSummary('lab1')], async (_alias, _command, opts) => {
+      const stdin = String(opts?.stdin ?? '')
+      if (stdin.startsWith('const __INPUT__')) return runLocalNodeScript(stdin)
+      if (stdin.startsWith('{"op":')) {
+        const request = JSON.parse(stdin) as { op?: string; sessionIds?: string[] }
+        if (request.op === 'session-states') {
+          stateQueries += 1
+          return {
+            success: true,
+            exitCode: 0,
+            timedOut: false,
+            cancelled: false,
+            stdout: Buffer.from(JSON.stringify({
+              type: 'session-states',
+              states: (request.sessionIds ?? []).map(id => ({ sessionId: id, running: hostRunning })),
+            }) + '\n', 'utf8'),
+            stderr: '',
+            durationMs: 1,
+            truncated: false,
+          }
+        }
+      }
+      if (opts?.stdin === undefined) {
+        return {
+          success: true,
+          exitCode: 0,
+          timedOut: false,
+          cancelled: false,
+          stdout: Buffer.from(JSON.stringify({ ok: true, sessions: [] }) + '\n', 'utf8'),
+          stderr: '',
+          durationMs: 1,
+          truncated: false,
+        }
+      }
+      throw new Error('unexpected remote command')
+    })
+    const store = new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json'))
+    store.patchDevice({ alias: 'lab1', enabled: true, dshHome: remoteDsh })
+    const manager = new RemoteProjectsManager(engine as unknown as SshEngine, { store })
+    try {
+      const running = await manager.syncDevice('lab1')
+      expect(running.projects[0]?.sessions.find(session => session.id === sessionId)?.running).toBe(true)
+
+      // When the host settles the turn without another session-file or projection-cache change
+      hostRunning = false
+      const stopped = await manager.syncDevice('lab1')
+
+      // Then the unchanged index cannot keep the cached summary spinning
+      expect(stopped.projects[0]?.sessions.find(session => session.id === sessionId)?.running).toBe(false)
+      expect(stateQueries).toBe(2)
+    } finally {
+      manager.dispose()
+      await new Promise<void>(resolve => socketServer.close(() => resolve()))
     }
   })
 

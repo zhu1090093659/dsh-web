@@ -221,6 +221,30 @@ describe.skipIf(process.platform === 'win32')('host turn socket server', () => {
     expect(cancel).toEqual([{ type: 'accepted-cancel' }])
   })
 
+  it('operator querying cached running sessions receives authoritative per-session host states', async () => {
+    // Given a live host whose historical session is no longer running
+    const socketPath = join(makeTempDir('dsh-host-turn-states-'), 'dsh-ssh-host-turn.sock')
+    const host = createFakeHost({ running: false })
+    const server = startHostTurnServer(host.ctx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When a remote index reconciliation asks for that session and a duplicate id
+    const responses = await requestLines(socketPath, {
+      op: 'session-states',
+      sessionIds: ['session-host-1', 'session-host-1'],
+    })
+
+    // Then the host answers once per unique session without starting or cancelling work
+    expect(responses).toEqual([{
+      type: 'session-states',
+      states: [{ sessionId: 'session-host-1', running: false }],
+    }])
+    expect(host.prompts).toHaveLength(0)
+    expect(host.cancelled).toHaveLength(0)
+  })
+
   it('operator opening a new session through the host bridge gets the created session id', async () => {
     // Given a fake host session that must be created for a draft prompt
     const dir = makeTempDir('dsh-host-turn-create-')

@@ -568,6 +568,40 @@
   background: transparent;
 }
 
+.footUpdate {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 6px 0;
+  padding: 5px 26px 5px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  color: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  text-decoration: none;
+}
+
+.footUpdate:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.footUpdate:focus-visible {
+  outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  outline-offset: 1px;
+}
+
+.footUpdate svg {
+  flex: none;
+}
+
+.footUpdate span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .footMain {
   appearance: none;
   box-sizing: border-box;

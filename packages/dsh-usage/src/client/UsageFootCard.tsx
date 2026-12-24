@@ -13,6 +13,7 @@ import { formatSpend } from '../core/spend.ts'
 import type { BalanceView, ProviderSnapshotView, UsageOverviewView } from '../core/types.ts'
 import type { UsageStoreInstance } from './usage-store.ts'
 import { useVisiblePolling } from './visible-polling.ts'
+import { UsageUpdateNotice } from './UsageUpdateNotice.tsx'
 
 
 export interface UsageFootCardProps {
@@ -170,6 +171,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   const snapshot = ui.snapshot
 
   if (hiddenRoute) return null
+  const updateNotice = collapsed ? null : <UsageUpdateNotice />
 
   const toggle = (
     <button
@@ -188,6 +190,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
     const quiet = ui.status === 'error' ? t('usage.error', { error: ui.error ?? '' }) : t('usage.loading')
     return (
       <div ref={rootRef} className={cardClass(collapsed)} data-dsh-plugin="usage" data-dsh-part="foot-card">
+        {updateNotice}
         <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
           {collapsed
             ? <span className={styles.footStrip} data-dsh-part="foot-card-strip"><GaugeIcon /><span className={styles.footStripValue}>—</span></span>
@@ -230,6 +233,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
 
   return (
     <div ref={rootRef} className={cardClass(false)} data-dsh-plugin="usage" data-dsh-part="foot-card">
+      {updateNotice}
       <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
         <span className={styles.footHead}>
           <span className={styles.footTitle}><GaugeIcon />{head.label}</span>

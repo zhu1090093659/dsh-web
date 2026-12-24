@@ -6,7 +6,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { emptyTotals, type UsageDayView, type UsageOverviewView } from '../src/core/types.ts'
 import { isUsageAllowed } from '../src/host/access.ts'
 import type { UsageService } from '../src/host/usage-service.ts'
-import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsagePartnerRoute, makeUsageRefreshRoute, USAGE_API_PREFIX } from '../src/host/routes.ts'
+import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsagePartnerRoute, makeUsageRefreshRoute, makeUsageUpdateRoute, USAGE_API_PREFIX } from '../src/host/routes.ts'
 
 
 const HOST_CTX = { get: () => undefined } as never
@@ -33,11 +33,14 @@ function stubService(overrides: Partial<Pick<UsageService, 'overview' | 'day' | 
 let server: Server
 let port: number
 let refreshes = 0
+let updateLoads = 0
 
 beforeAll(async () => {
   refreshes = 0
+  updateLoads = 0
   const routes: WebRoute[] = [
     makeUsagePartnerRoute(HOST_CTX, undefined, async () => ({ show: true, remainingMs: 1234 })),
+    makeUsageUpdateRoute(HOST_CTX, undefined, async () => { updateLoads += 1; return { current: '0.4.34', latest: '0.5.0' } }),
     makeUsageOverviewRoute(HOST_CTX, stubService()),
     makeUsageDayRoute(HOST_CTX, stubService()),
     makeUsageRefreshRoute(HOST_CTX, stubService({ refresh: async () => { refreshes += 1 } })),
@@ -72,6 +75,26 @@ describe('usage routes', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(await res.json()).toEqual({ show: true, remainingMs: 1234 })
+  })
+
+  it('operator gets the newer family release without caching', async () => {
+    // Given a host that resolved a newer dsh-web release
+    // When the browser reads the update route
+    const res = await fetch(url(USAGE_API_PREFIX + '/update'))
+    // Then it receives the release reminder payload without a cache
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({ current: '0.4.34', latest: '0.5.0' })
+  })
+
+  it('operator gets no registry call when the update route rejects cross-site input', async () => {
+    // Given an update route that has already served its happy path
+    const loads = updateLoads
+    // When a cross-site request attempts to read it
+    const res = await fetch(url(USAGE_API_PREFIX + '/update'), { headers: { 'sec-fetch-site': 'cross-site' } })
+    // Then access is refused before the host can call npm
+    expect(res.status).toBe(403)
+    expect(updateLoads).toBe(loads)
   })
 
   it('serves the overview with family JSON headers and no-store', async () => {

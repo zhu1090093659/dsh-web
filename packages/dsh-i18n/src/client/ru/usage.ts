@@ -35,6 +35,8 @@ export const ru: Record<string, string> = {
   'usage.foot.collapse': 'Свернуть карточку использования',
   'usage.foot.cost': 'Расход сегодня',
   'usage.foot.expand': 'Развернуть карточку использования',
+  'usage.foot.update': 'Доступно обновление dsh-web v{version}',
+  'usage.foot.update.open': 'Открыть описание выпуска dsh-web v{version}',
   'usage.foot.noData': 'Сегодня использования пока не было',
   'usage.foot.open': 'Открыть настройки статистики использования',
   'usage.loading': 'Читаем данные о расходе…',

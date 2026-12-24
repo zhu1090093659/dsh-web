@@ -146,6 +146,7 @@ describe('host apply', () => {
       '/api/dsh-usage/overview',
       '/api/dsh-usage/partner',
       '/api/dsh-usage/refresh',
+      '/api/dsh-usage/update',
     ])
     expect(listeners()).toBe(1)
   })
@@ -162,7 +163,7 @@ describe('host apply', () => {
     const { apply } = await loadPlugin()
     const first = makeCtx()
     apply(first.ctx, {})
-    expect(first.registered.size).toBe(4)
+    expect(first.registered.size).toBe(5)
 
 
 
@@ -181,7 +182,7 @@ describe('host apply', () => {
 
     expect(enabled.registered.size).toBe(0)
     await settle()
-    expect([...enabled.registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/partner', '/api/dsh-usage/refresh'])
+    expect([...enabled.registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/partner', '/api/dsh-usage/refresh', '/api/dsh-usage/update'])
     expect(enabled.listeners()).toBe(1)
   })
 
@@ -218,7 +219,7 @@ describe('host apply', () => {
     apply(third.ctx, {})
     expect(third.registered.size).toBe(0)
     await settle()
-    expect([...third.registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/partner', '/api/dsh-usage/refresh'])
+    expect([...third.registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/partner', '/api/dsh-usage/refresh', '/api/dsh-usage/update'])
     expect(third.listeners()).toBe(1)
     expect(skipped.listeners()).toBe(0)
   })
@@ -231,7 +232,7 @@ describe('host apply', () => {
     apply(second.ctx, {})
     expect(second.registered.size).toBe(0)
     expect(second.listeners()).toBe(0)
-    expect(first.registered.size).toBe(4)
+    expect(first.registered.size).toBe(5)
   })
 })
 
@@ -242,7 +243,7 @@ describe('live settings write (volatile path)', () => {
     const enabled = volatileField(true)
     const { ctx, registered, commitVolatile } = makeCtx()
     apply(ctx, { enabled })
-    expect(registered.size).toBe(4)
+    expect(registered.size).toBe(5)
     // When the user saves the disable, which the Loader commits into that same reference
     enabled.set(false)
     commitVolatile()
@@ -265,7 +266,7 @@ describe('live settings write (volatile path)', () => {
     // Then every usage route comes back on the same activation, after the stopped
 
     await settle()
-    expect([...registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/partner', '/api/dsh-usage/refresh'])
+    expect([...registered.keys()].sort()).toEqual(['/api/dsh-usage/day', '/api/dsh-usage/overview', '/api/dsh-usage/partner', '/api/dsh-usage/refresh', '/api/dsh-usage/update'])
   })
 
   it('operator saving an unrelated field keeps the running service and its routes', async () => {
@@ -279,7 +280,7 @@ describe('live settings write (volatile path)', () => {
     commitVolatile([['pollIntervalSec']])
     // Then the routes stay registered: the edit reached the running instance
 
-    expect(registered.size).toBe(4)
+    expect(registered.size).toBe(5)
   })
 
   it('operator gets the newly committed cadence read at call time, not the activation value', async () => {

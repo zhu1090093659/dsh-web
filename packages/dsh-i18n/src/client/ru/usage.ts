@@ -51,6 +51,8 @@ export const ru: Record<string, string> = {
   'usage.plan.reset': 'Сброс {date}',
   'usage.plan.windows.5h': '5 часов',
   'usage.plan.windows.month': 'Месяц',
+  'usage.plan.windows.monthMembership': 'Месяц подписки',
+  'usage.plan.windows.monthCode': 'Kimi Code в месяц',
   'usage.plan.windows.week': 'Неделя',
   'usage.partner.copyLead': ' | Один API-ключ для Claude, GPT, Gemini, DeepSeek и других моделей. ',
   'usage.partner.cta': 'Регистрация',

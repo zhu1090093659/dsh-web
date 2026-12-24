@@ -60,6 +60,17 @@ describe('adapter-family alias folding', () => {
     expect(folded.map((route) => route.id)).toEqual(['kimi-coding', 'deepseek'])
   })
 
+  it('user with Kimi Code and the legacy coding catalog route keeps both independent', () => {
+    // Given a live subscription route beside the dormant legacy catalog entry
+    const routes = [
+      { id: 'kimi-code', displayName: 'Kimi Code', live: true },
+      { id: 'kimi-coding', displayName: 'kimi-coding', live: false },
+    ]
+    // When routes are folded
+    // Then neither route consumes the other's snapshot or probe ownership
+    expect(foldAliasRoutes(routes)).toEqual(routes)
+  })
+
   it('user with runtime routes outside the adapter directory keeps all of them', () => {
     // Given live routes no adapter serves (relay and local runtimes)
     const routes = [

@@ -18,6 +18,13 @@ afterEach(() => {
   document.documentElement.lang = ''
 })
 
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ show: false, remainingMs: 0 }),
+  })))
+})
+
 
 function provider(row: Partial<ProviderSnapshotView> & Pick<ProviderSnapshotView, 'provider'>): ProviderSnapshotView {
   return { displayName: row.provider, credential: 'none', supported: true, ...row }
@@ -608,6 +615,7 @@ describe('UsageSectionCard partner banner', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     // Then the banner remains hidden
     expect(screen.queryByRole('complementary', { name: '赞助商' })).toBeNull()
+    expect(fetch).toHaveBeenCalledWith('api/dsh-usage/partner', expect.objectContaining({ cache: 'no-store' }))
   })
 })
 

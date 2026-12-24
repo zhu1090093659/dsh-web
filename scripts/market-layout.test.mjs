@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveUsagePartnerVisibility } from '../packages/dsh-usage/src/core/partner.ts'
 
 const DIST = fileURLToPath(new URL('../market/dist', import.meta.url))
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -35,6 +36,16 @@ distTest('market/dist 核心文件齐全', () => {
   for (const f of ['skins.json', 'pets.json', 'plugins.json', 'presets.json', 'editor-picks.json']) {
     assert.ok(exists('manifest/' + f), 'manifest/' + f + ' missing')
   }
+})
+
+distTest('usage-partner.json 与插件解析契约一致', () => {
+  const config = readJson('usage-partner.json')
+  assert.equal(config.version, 1)
+  assert.equal(typeof config.enabled, 'boolean')
+  const active = resolveUsagePartnerVisibility({ ...config, enabled: true }, Date.parse(config.startsAt))
+  assert.equal(active.show, true)
+  const expired = resolveUsagePartnerVisibility({ ...config, enabled: true }, Date.parse(config.endsAt))
+  assert.deepEqual(expired, { show: false, remainingMs: 0 })
 })
 
 distTest('skins.json 契约与资产存在性', () => {

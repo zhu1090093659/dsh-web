@@ -103,4 +103,25 @@ describe('usage partner remote config fetch', () => {
     const rejected = await fetchUsagePartnerVisibility(vi.fn<typeof fetch>().mockRejectedValue(new Error('offline')), () => START + 1)
     expect(rejected).toEqual(hiddenUsagePartner())
   })
+
+  it('operator cancels response bodies rejected before streaming', async () => {
+    // Given responses rejected by status, media type, or declared size
+    const cases: ResponseInit[] = [
+      { status: 503, headers: { 'content-type': 'application/json' } },
+      { status: 200, headers: { 'content-type': 'text/plain' } },
+      { status: 200, headers: { 'content-type': 'application/json', 'content-length': '5000' } },
+    ]
+    for (const init of cases) {
+      let cancellations = 0
+      const response = new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode('{}')) },
+        cancel() { cancellations += 1 },
+      }), init)
+      // When the host rejects the response before reading its body
+      const result = await fetchUsagePartnerVisibility(vi.fn<typeof fetch>().mockResolvedValue(response), () => START + 1)
+      // Then it hides and releases the upstream body immediately
+      expect(result).toEqual(hiddenUsagePartner())
+      expect(cancellations).toBe(1)
+    }
+  })
 })

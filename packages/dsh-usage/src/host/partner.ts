@@ -25,6 +25,10 @@ async function readPartnerJson(response: Response): Promise<unknown> {
   return JSON.parse(text)
 }
 
+async function discardPartnerResponse(response: Response): Promise<void> {
+  if (response.body !== null) await response.body.cancel().catch(() => {})
+}
+
 export async function fetchUsagePartnerVisibility(
   fetchImpl: typeof fetch = fetch,
   now: () => number = Date.now,
@@ -37,8 +41,14 @@ export async function fetchUsagePartnerVisibility(
     }))
     const contentType = response.headers.get('content-type') ?? ''
     const contentLength = Number(response.headers.get('content-length') ?? '0')
-    if (!response.ok || !/^application\/json(?:\s*;|$)/i.test(contentType)) return hiddenUsagePartner()
-    if (Number.isFinite(contentLength) && contentLength > PARTNER_CONFIG_MAX_BYTES) return hiddenUsagePartner()
+    if (!response.ok || !/^application\/json(?:\s*;|$)/i.test(contentType)) {
+      await discardPartnerResponse(response)
+      return hiddenUsagePartner()
+    }
+    if (Number.isFinite(contentLength) && contentLength > PARTNER_CONFIG_MAX_BYTES) {
+      await discardPartnerResponse(response)
+      return hiddenUsagePartner()
+    }
     return resolveUsagePartnerVisibility(await readPartnerJson(response), now())
   } catch {
     return hiddenUsagePartner()

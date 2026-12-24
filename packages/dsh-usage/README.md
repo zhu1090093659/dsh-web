@@ -79,4 +79,4 @@ Restart `dsh web` for the host half; the client half applies on refresh. A full 
 - The voucher's face value covers the ledger's retention window (`retainDays`): pruned days drop out of both the trend chart and the note.
 - The day pickers list only days the ledger recorded usage on: a day without usage is never offered, and a day pruned by retention leaves an empty or zeroed card rather than a different one.
 - The real-spend watch starts at the first official balance observation: earlier consumption is not backfilled, and only observed balance decreases accrue (a balance rise is a top-up and never counts).
-- Installations that predate market-controlled campaign support do not fetch the remote configuration and must upgrade before their sponsor banner can be switched off remotely.
+- Version 0.4.34 contains the sponsor banner but has no remote campaign reader: it ignores both the market `enabled` switch and the campaign `endsAt`. It must be upgraded to a release that explicitly includes market-controlled campaign support before either mechanism can stop the banner.

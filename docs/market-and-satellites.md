@@ -48,9 +48,11 @@ pnpm market:verify         # 按 manifest 逐条核对线上 ASSETS 字节（需
 
 ## 使用统计赞助配置
 
-`market/src/usage-partner.json` 是使用统计赞助横幅的投放事实源，构建后由 `https://dsh-market.com/usage-partner.json` 以 `Cache-Control: no-store` 提供。`version` 固定为 `1`，`enabled` 控制投放开关，`startsAt` 与 `endsAt` 必须是带时区的 ISO 时间，窗口采用 `[startsAt, endsAt)` 半开区间。
+`market/src/usage-partner.json` 是使用统计赞助横幅的投放事实源，构建后由 `https://dsh-market.com/usage-partner.json` 以 `Cache-Control: no-store` 提供。`version` 为数字 `1`，`enabled` 为布尔投放开关，`startsAt` 与 `endsAt` 使用 `YYYY-MM-DDTHH:MM:SS` 加 `Z` 或 `±HH:MM` 的格式，可附 1 至 3 位毫秒；`T`/`Z` 必须大写，偏移不得超过 14 小时。窗口采用 `[startsAt, endsAt)` 半开区间，格式错误或起止倒置均按不展示处理。
 
-修改后运行 `pnpm market:build` 检查产物，再通过 `pnpm deploy:market` 部署。插件的展示、失败隐藏与旧版本限制见 [使用统计包用户契约](../packages/dsh-usage/README.zh.md)。
+修改后运行 `pnpm market:build` 与 `node --test scripts/market-layout.test.mjs` 检查产物及其解析契约，再通过 `pnpm deploy:market` 部署。发布读取该配置的插件版本前，必须先部署并验证 JSON；受支持版本的存续期内不得删除该 URL，否则插件会按失败隐藏处理。插件的展示、失败隐藏与旧版本限制见 [使用统计包用户契约](../packages/dsh-usage/README.zh.md)。
+
+推送 `dev` 且改动命中市场部署工作流的路径过滤时，`Deploy Market` 会自动部署生产环境。手动部署必须基于同一条 `dev` 的同一提交，不能用旧 checkout 覆盖较新的线上配置。部署后运行 `curl --fail --silent --show-error -D - https://dsh-market.com/usage-partner.json`，核对 HTTP 200、预期 JSON 与 `Cache-Control: no-store`；`pnpm market:verify` 只核验皮肤和宠物资产，不覆盖此 JSON 或响应头。
 
 ## 市场 API 信任边界
 

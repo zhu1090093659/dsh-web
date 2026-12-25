@@ -23,7 +23,7 @@ interface SnapshotAnswer {
     readonly tasks?: readonly { readonly id: string }[]
     readonly changed?: readonly { readonly id: string }[]
     readonly removed?: readonly string[]
-    readonly snapshot?: { readonly revision: number }
+    readonly snapshot?: { readonly revision: number; readonly tasks?: readonly { readonly id: string }[] }
   }
 }
 
@@ -43,7 +43,7 @@ async function read(board: () => FakeBoard | undefined, call: BoardCall, since?:
 }
 
 function idsOf(answer: SnapshotAnswer): string[] {
-  const rows = answer.r?.mode === 'reset' ? answer.r.tasks ?? [] : answer.r?.changed ?? []
+  const rows = answer.r?.mode === 'reset' ? answer.r.tasks ?? answer.r.snapshot?.tasks ?? [] : answer.r?.changed ?? []
   return rows.map(row => row.id)
 }
 
@@ -58,7 +58,7 @@ describe('board.snapshot byte-level increments over protocol v1', () => {
     expect(answer.r?.mode).toBe('reset')
     expect(idsOf(answer)).toEqual(['t-1', 't-2'])
     expect(answer.r?.revision).toBe(4)
-    expect(answer.r?.snapshot?.revision).toBe(4)
+    expect(answer.r?.snapshot).toBeUndefined()
     expect(answer.r?.token).not.toBe('')
   })
 
@@ -195,6 +195,8 @@ describe('board.snapshot byte-level increments over protocol v1', () => {
     expect(first.r?.token).toBe('')
     expect(second.r?.mode).toBe('reset')
     expect(second.r?.token).toBe('')
+    expect(first.r?.tasks).toBeUndefined()
+    expect(first.r?.snapshot?.tasks).toEqual(board.tasks)
   })
 
   it('user on a bridge that predates the delta seat is answered today\'s board', async () => {

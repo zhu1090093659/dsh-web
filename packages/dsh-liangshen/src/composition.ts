@@ -428,6 +428,7 @@ export interface PresetOverrides {
   dispatcher?: boolean
   pagedToolPatterns?: string
   idleReclaimSteps?: number
+  planApprovalEnabled?: boolean
 }
 
 export function parsePagedToolPatterns(text: string | undefined): string[] | undefined {
@@ -450,6 +451,7 @@ function overrideTargets(overrides: PresetOverrides): OverrideTarget[] {
   const pagedPatch = () => (paged === undefined ? {} : { pagedToolPatterns: [...paged] })
   // The reclaim threshold is the same three-row invariant as the pattern list.
   const idlePatch = () => (overrides.idleReclaimSteps === undefined ? {} : { idleReclaimSteps: overrides.idleReclaimSteps })
+  const planGuardPatch = () => (overrides.planApprovalEnabled === undefined ? {} : { planApprovalEnabled: overrides.planApprovalEnabled })
   return [
     ['tool-catalog', {
       ...overrides.presentation === undefined ? {} : { presentation: overrides.presentation },
@@ -459,6 +461,7 @@ function overrideTargets(overrides: PresetOverrides): OverrideTarget[] {
     ['tool-activate', { ...pagedPatch(), ...idlePatch() }],
     ['working-context', { ...pagedPatch(), ...idlePatch() }],
     ['minimal-prompt', { ...overrides.dispatcher === undefined ? {} : { dispatcher: overrides.dispatcher } }],
+    ['dispatch-guard', planGuardPatch()],
   ]
 }
 
@@ -478,7 +481,8 @@ export function applyPresetOverrides(
     const [, patch] = target
     if (Object.keys(patch).length === 0) return row
     const config = (row as CompositionRow).config
-    if (typeof config !== 'object' || config === null || Array.isArray(config)) return row
+    if (config === undefined || config === null) return { ...row, config: { ...patch } }
+    if (typeof config !== 'object' || Array.isArray(config)) return row
     return { ...row, config: { ...(config as Record<string, unknown>), ...patch } }
   })
 }

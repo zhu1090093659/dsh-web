@@ -43,6 +43,9 @@ export interface Config {
   pagedToolPatterns?: ConfigField<string>
   /** Reclaim applies only at activation or compaction boundaries to avoid cache rebuilds. */
   idleReclaimSteps?: ConfigField<number>
+  autoEnterPlanMode?: ConfigField<boolean>
+  planApprovalGuard?: ConfigField<boolean>
+  planApprovalThreshold?: ConfigField<number>
 }
 
 export const Config = z.object({
@@ -55,6 +58,9 @@ export const Config = z.object({
   dispatcher: z.boolean().default(true).volatile(),
   pagedToolPatterns: z.string().default('').volatile(),
   idleReclaimSteps: z.number().min(0).default(0).volatile(),
+  autoEnterPlanMode: z.boolean().default(true).volatile(),
+  planApprovalGuard: z.boolean().default(true).volatile(),
+  planApprovalThreshold: z.number().min(0.1).max(0.9).default(0.5).volatile(),
 })
 
 export interface ResolvedConfig {
@@ -64,6 +70,9 @@ export interface ResolvedConfig {
   dispatcher: boolean
   pagedToolPatterns: string
   idleReclaimSteps: number
+  autoEnterPlanMode: boolean
+  planApprovalGuard: boolean
+  planApprovalThreshold: number
 }
 
 export const DEFAULT_CONFIG: ResolvedConfig = {
@@ -73,6 +82,20 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   dispatcher: true,
   pagedToolPatterns: '',
   idleReclaimSteps: 0,
+  autoEnterPlanMode: true,
+  planApprovalGuard: true,
+  planApprovalThreshold: 0.5,
+}
+
+export const LIANGSHEN_WORKFLOW_SERVICE = 'liangshenWorkflow'
+
+export interface LiangshenWorkflowSnapshot {
+  autoEnterPlanMode: boolean
+  planApprovalThreshold: number
+}
+
+export interface LiangshenWorkflowService {
+  get(): LiangshenWorkflowSnapshot
 }
 
 /** Read volatile references through `get()`; plain values pass through. */
@@ -92,6 +115,9 @@ export function resolveConfig(config?: Config): ResolvedConfig {
     dispatcher: readField(config?.dispatcher, DEFAULT_CONFIG.dispatcher),
     pagedToolPatterns: readField(config?.pagedToolPatterns, DEFAULT_CONFIG.pagedToolPatterns),
     idleReclaimSteps: readField(config?.idleReclaimSteps, DEFAULT_CONFIG.idleReclaimSteps),
+    autoEnterPlanMode: readField(config?.autoEnterPlanMode, DEFAULT_CONFIG.autoEnterPlanMode),
+    planApprovalGuard: readField(config?.planApprovalGuard, DEFAULT_CONFIG.planApprovalGuard),
+    planApprovalThreshold: readField(config?.planApprovalThreshold, DEFAULT_CONFIG.planApprovalThreshold),
   }
 }
 
@@ -123,12 +149,33 @@ function hostPackageAvailable(ctx: Context, specifier: string): boolean {
 
 function declaration(ctx: Context, base: PresetDefinition, values: ResolvedConfig): PresetDefinition {
   const plugins = omitUnavailablePresetRows(base.plugins, specifier => hostPackageAvailable(ctx, specifier))
-  return { ...base, plugins: applyPresetOverrides(plugins, values) }
+  return {
+    ...base,
+    plugins: applyPresetOverrides(plugins, {
+      presentation: values.presentation,
+      dispatcher: values.dispatcher,
+      pagedToolPatterns: values.pagedToolPatterns,
+      idleReclaimSteps: values.idleReclaimSteps,
+      planApprovalEnabled: values.planApprovalGuard,
+    }),
+  }
 }
 
 export const apply = mountOnce('@linxin666/dsh-liangshen', applyImpl)
 
 function applyImpl(ctx: Context, config?: Config): void {
+  if (typeof ctx.provide === 'function') {
+    ctx.provide(LIANGSHEN_WORKFLOW_SERVICE, {
+      get: (): LiangshenWorkflowSnapshot => {
+        const values = resolveConfig(config)
+        return {
+          autoEnterPlanMode: values.enabled && values.autoEnterPlanMode,
+          planApprovalThreshold: values.planApprovalThreshold,
+        }
+      },
+    } satisfies LiangshenWorkflowService)
+  }
+
   const registryOf = (): AgentPresetRegistry | undefined => {
     try {
       return ctx.get('agentPresets')
@@ -239,6 +286,9 @@ function applyImpl(ctx: Context, config?: Config): void {
 }
 
 declare module '@deepseek-ai/cordis' {
+  interface Context {
+    liangshenWorkflow?: LiangshenWorkflowService
+  }
   interface Events {
     /**
      * Match the Loader's volatile-config event shape without depending on its package.

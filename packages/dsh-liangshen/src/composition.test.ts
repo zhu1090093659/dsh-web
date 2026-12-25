@@ -337,6 +337,50 @@ describe('applyPresetOverrides', () => {
     const applied = applyPresetOverrides(parsed, { presentation: 'ptc' })
     expect(applied).toEqual(parsed)
   })
+
+  it('operator leaves the shipped config-less dispatch-guard row untouched while planApprovalEnabled is unset', () => {
+    // Given the shipped rows where dispatch-guard declares no config block, When
+    // overrides omit planApprovalEnabled, Then the row and every other row stay equal.
+    const shippedRows = rows()
+    expect(rowOf(shippedRows, 'dispatch-guard').config).toBeUndefined()
+    const applied = applyPresetOverrides(shippedRows, { presentation: 'native', dispatcher: false })
+    expect(rowOf(applied, 'dispatch-guard')).toEqual(rowOf(shippedRows, 'dispatch-guard'))
+    expect(rowOf(applied, 'dispatch-guard')).toBe(rowOf(shippedRows, 'dispatch-guard'))
+  })
+
+  it('operator writes planApprovalEnabled into the dispatch-guard row without mutating other rows or input', () => {
+    // Given the shipped rows, When planApprovalEnabled is true or false, Then the
+    // dispatch-guard row gains config.planApprovalEnabled with name and other rows intact.
+    const shippedRows = rows()
+    for (const enabled of [true, false]) {
+      const applied = applyPresetOverrides(shippedRows, { planApprovalEnabled: enabled })
+      expect(configOf(rowOf(applied, 'dispatch-guard'))).toEqual({ planApprovalEnabled: enabled })
+      expect(rowOf(applied, 'dispatch-guard').name).toBe(rowOf(shippedRows, 'dispatch-guard').name)
+      expect(rowOf(applied, 'minimal-prompt')).toBe(rowOf(shippedRows, 'minimal-prompt'))
+      expect(rowOf(applied, 'tool-catalog')).toBe(rowOf(shippedRows, 'tool-catalog'))
+    }
+    expect(rowOf(shippedRows, 'dispatch-guard').config).toBeUndefined()
+  })
+
+  it('operator preserves existing dispatch-guard config keys and invents no missing row', () => {
+    // Given a dispatch-guard row with custom config and a composition without that row,
+    // When overrides run, Then existing keys survive and no new row is added.
+    const custom = readCompositionRows([
+      '- id: dispatch-guard',
+      '  name: ./dispatch-guard.mjs',
+      '  config:',
+      '    planReadonlyTools: [read]',
+      '',
+    ].join('\n'), presetDir)
+    const applied = applyPresetOverrides(custom, { planApprovalEnabled: false })
+    expect(configOf(rowOf(applied, 'dispatch-guard'))).toEqual({
+      planReadonlyTools: ['read'],
+      planApprovalEnabled: false,
+    })
+
+    const withoutGuard = readCompositionRows('- id: other\n  name: ./other.mjs\n', presetDir)
+    expect(applyPresetOverrides(withoutGuard, { planApprovalEnabled: false })).toEqual(withoutGuard)
+  })
 })
 
 describe('pagedToolPatterns override', () => {

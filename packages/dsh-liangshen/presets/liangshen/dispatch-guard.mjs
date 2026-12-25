@@ -366,6 +366,7 @@ export function dispatchDenialReason(input) {
     shellTools = DEFAULT_SHELL_TOOLS,
     planReadonlyTools = DEFAULT_PLAN_READONLY_TOOLS,
     hasRunningChildren,
+    planApprovalEnabled,
   } = asRecord(input) ?? {}
   if (typeof toolName !== 'string') return undefined
 
@@ -373,7 +374,7 @@ export function dispatchDenialReason(input) {
     return delegatedCallerDenial(toolName)
   }
 
-  if (planModeEffectiveActive(agent, ctx) === true && !planToolAllowed(toolName, args, planReadonlyTools)) {
+  if (planApprovalEnabled !== false && planModeEffectiveActive(agent, ctx) === true && !planToolAllowed(toolName, args, planReadonlyTools)) {
     return planApprovalDenial(toolName)
   }
 
@@ -421,13 +422,14 @@ export function installDispatchGuard(ctx, config = {}) {
     coordinatorTools,
     shellTools,
     planReadonlyTools,
+    planApprovalEnabled: config?.planApprovalEnabled,
   }))
   return typeof dispose === 'function' ? dispose : () => undefined
 }
 
 /**
- * The row's `enabled` key is the off switch; guards are composition policy,
- * not settings-card features.
+ * The row's `enabled` key is the whole-row off switch. `planApprovalEnabled: false`
+ * skips only the plan approval gate; DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN stay active.
  */
 export function apply(ctx, config = {}) {
   if (config?.enabled === false) return

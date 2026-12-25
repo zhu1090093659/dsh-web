@@ -16,9 +16,13 @@ Status: implemented
 
 在 `dispatchDenialReason` 内，被委派调用方的 `DELEGATED_CALLER` 判定最先执行，计划门禁第二，纯等待 `ACTIVE_CHILD_SLEEP_FORBIDDEN` 判定第三。计划未激活（含一切 fail-open 情形）时，第一与第三判定返回的字串与此前逐字节一致。
 
+插件设置卡片新增三个 volatile 字段。`autoEnterPlanMode`（默认 `true`，还受总开关 `enabled` 约束）与 `planApprovalThreshold`（默认 `0.5`，接受 `0.1–0.9` 的闭区间）由 `liangshenWorkflow.get()` 服务发布，每次读取都直接解析当前 Config，避免可选的 auto-router 捕获过期值。`planApprovalGuard`（默认 `true`）经 preset 覆盖层映射为现有守卫行的 `planApprovalEnabled`；关闭它只抑制计划批准检查，不影响被委派调用方与活跃子代理等待两项检查。auto-router 将 `plan_approval_prob` 与服务阈值比较，并且只在组合预设严格为 `liangshen` 的会话中消费服务开关。
+
 ## Testing
 
 `tests/dispatch-guard.test.ts` 覆盖白名单成员、各被拒工具族、放行的读取与评审工具、`str_replace_editor` 的 `view` 门控、按工具名拦截 PTC 嵌套调用、`pending ?? active` 组合与状态迁移、`agent.ctx` 优先与 `ctx.get` 回退、抛错时 fail-open、`serviceFor` 预设来源优先、与相反宿主 `pending`/`active` 冲突下的逐来源 `pending ?? active` 判定及回退链、与 `DELEGATED_CALLER` 和 `ACTIVE_CHILD_SLEEP_FORBIDDEN` 的判定顺序、自定义 `planReadonlyTools`，以及不调用 `restrict`。`tests/plan-approval-gate.test.ts` 挂载真实的 Cordis `ToolsService`、native 根注册表、预设 scope 与隔离 `planMode` 域，通过 `tools.execute` 验证被拒工具函数体未执行、放行工具确实执行、宿主 `active` 仍为 true 时预设 pending 退出照样解锁、工具目录与 `ToolStep` 声明全程不变、销毁守卫 fiber 后恢复执行。交付门禁运行包 Vitest、`tsgo` 类型检查与构建、`scripts/verify-docs.mjs`、`scripts/test-standards.mjs`、`scripts/emoji-audit.mjs` 以及改动源码上的 `oxlint`。
+
+`src/index.test.ts` 与 `src/composition.test.ts` 覆盖新增 volatile 默认值、阈值边界、含总开关的动态工作流服务快照，以及 `planApprovalEnabled` 映射。`tests/settings-card.spec.tsx` 覆盖字段顺序、布尔编辑与重置、数值边界接受、非法及非有限草稿、保存、放弃与继承默认值；语言审计检查 zh、en、ru 键集一致。
 
 ## Alternatives considered
 
@@ -32,6 +36,8 @@ Status: implemented
 
 先跨所有可达控制器扫描布尔 `pending`、都找不到再看 `active` 的做法被否决：它假设只会有一个控制器持有 pending 意图，而宿主根域与预设隔离两个控制器并存时该假设不成立——陈旧的宿主 `pending: true` 会压过预设更新的 `pending: false`，使用户获批后仍被锁死。按「预设优先」逐来源计算 `pending ?? active` 让单控制器状态自洽，并由真正承载梁神计划切换的控制器先决定。
 
+把这些开关放在独立的全局 auto-router 设置页被否决：工作流由梁神拥有，拆分控制项会让预设边界更难理解，也不能为其他预设提供价值。字段留在梁神卡片中，只通过一个小型可选服务发布两项路由消费值，既保留归属，又不让 preset 反向依赖路由插件。
+
 ## Consequences
 
-梁神预设的计划模式从纯提示词建议变成强制的执行边界，而 wire 工具列表、SDK 声明、系统提示段与守卫注册接缝均保持不变。获批计划与显式 `/plan off` 在下一次工具调用即解锁实现操作，无需等下一次 pre-step，即使宿主控制器同时持有相反的过期 pending 标记也一样生效。fail-open 契约是有意且边界清晰的：若所有探测下 `planMode` 都缺失或抛错，本行无法得知计划模式激活而放行调用，以免退化的计划服务把会话锁死，这与本文件其他守卫探针的 fail-open 语义一致。本守卫只约束模型工具调用，不替代宿主文件系统权限或 PTC 沙箱。放行 `run_code` 外壳让程序批量发起调用时，内层每个 `tools.<name>` 调用仍逐一按自身工具名经过本守卫；`run_code` 与本守卫都不构成独立的安全沙箱，模型工具调用之外的宿主权限与沙箱策略仍是执行边界。关闭 `dispatch-guard` 行上的 `enabled` 会同时关闭主控专用工具、纯等待与计划审批三项检查。
+梁神预设的计划模式从纯提示词建议变成强制的执行边界，而 wire 工具列表、SDK 声明、系统提示段与守卫注册接缝均保持不变。路由消费的开关与阈值修改在下一次需要判定的 pre-step 生效；守卫组合修改与其他 preset 塑造字段一样，对之后新建的会话生效。获批计划与显式 `/plan off` 在下一次工具调用即解锁实现操作，无需等下一次 pre-step，即使宿主控制器同时持有相反的过期 pending 标记也一样生效。fail-open 契约是有意且边界清晰的：若所有探测下 `planMode` 都缺失或抛错，本行无法得知计划模式激活而放行调用，以免退化的计划服务把会话锁死，这与本文件其他守卫探针的 fail-open 语义一致。本守卫只约束模型工具调用，不替代宿主文件系统权限或 PTC 沙箱。放行 `run_code` 外壳让程序批量发起调用时，内层每个 `tools.<name>` 调用仍逐一按自身工具名经过本守卫；`run_code` 与本守卫都不构成独立的安全沙箱，模型工具调用之外的宿主权限与沙箱策略仍是执行边界。关闭 `dispatch-guard` 行上的 `enabled` 会同时关闭主控专用工具、纯等待与计划审批三项检查。

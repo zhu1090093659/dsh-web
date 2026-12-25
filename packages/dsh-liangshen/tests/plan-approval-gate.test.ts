@@ -36,7 +36,11 @@ function makeProbeTool(name: string, ran: string[], onRun?: () => string) {
   })
 }
 
-async function setupHarness(origin: 'user' | 'subagent', initialPresetState: Record<string, unknown>) {
+async function setupHarness(
+  origin: 'user' | 'subagent',
+  initialPresetState: Record<string, unknown>,
+  guardConfig: Record<string, unknown> = {},
+) {
   const root = new Context()
   await root.plugin(StubSessionProjections)
   await root.plugin(SystemPrompt).await()
@@ -76,11 +80,16 @@ async function setupHarness(origin: 'user' | 'subagent', initialPresetState: Rec
     return 'approved'
   }))
 
+  let runningChildren: { id: string, status: string }[] = []
+  root.provide('subagents' as never, {
+    list: () => runningChildren,
+  } as never)
+
   const guardFiber = presetScope.ctx.plugin({
     name: guardPlugin.name,
     inject: guardPlugin.inject,
     apply: guardPlugin.apply,
-  })
+  }, guardConfig)
   await guardFiber.await()
 
   const agent = {
@@ -95,12 +104,12 @@ async function setupHarness(origin: 'user' | 'subagent', initialPresetState: Rec
   const stepNames = () => ToolStep.capture(root.tools, agent as never).declarations.map(entry => entry.name).sort()
 
   let seq = 0
-  async function runBatch(toolNames: readonly string[]) {
+  async function runBatch(toolNames: readonly string[], argsByName: Record<string, string> = {}) {
     const signal = new AbortController().signal
     const batch = await root.tools.execute({
       calls: toolNames.map((name) => {
         seq += 1
-        return { type: 'tool-call' as const, id: `call-${seq}` as never, name, arguments: '{}' }
+        return { type: 'tool-call' as const, id: `call-${seq}` as never, name, arguments: argsByName[name] ?? '{}' }
       }),
       signal,
       agent: agent as never,
@@ -113,6 +122,7 @@ async function setupHarness(origin: 'user' | 'subagent', initialPresetState: Rec
     runBatch,
     catalogNames,
     stepNames,
+    setRunningChildren: (next: { id: string, status: string }[]) => { runningChildren = next },
     hostPlanActiveSeenByAgentCtx: () => agent.ctx.get('planMode' as never)?.get(agent as never)?.active,
     setHostPlanState: (next: Record<string, unknown>) => { hostState = { ...next } },
     setPresetPlanState: (next: Record<string, unknown>) => { presetState = { ...next } },
@@ -229,6 +239,79 @@ describe('plan approval gate on the real tool pipeline', () => {
       expect(harness.ran).toEqual(['write', 'bash', 'subagent', 'edit'])
     } finally {
       await harness.dispose()
+    }
+  })
+
+  it('operator keeps plan gate behavior unchanged when planApprovalEnabled is explicitly true', async () => {
+    // Given planApprovalEnabled true on a real preset scope in active plan mode,
+    // When write, bash and subagent dispatch, Then all are refused with no body run.
+    const harness = await setupHarness('user', { active: true, pending: true }, { planApprovalEnabled: true })
+    try {
+      const results = await harness.runBatch(['write', 'bash', 'subagent'])
+      for (const result of results) {
+        expect(result.isError).toBe(true)
+        expect(result.error?.message).toContain('PLAN_APPROVAL_REQUIRED')
+      }
+      expect(harness.ran).toEqual([])
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('operator runs write, bash and subagent in plan mode when planApprovalEnabled is false without changing catalog', async () => {
+    // Given planApprovalEnabled false and active plan mode on a real tool pipeline,
+    // When write, bash and subagent run, Then bodies execute while catalog and step
+    // declarations stay identical.
+    const harness = await setupHarness('user', { active: true, pending: true }, { planApprovalEnabled: false })
+    try {
+      const baselineCatalog = harness.catalogNames()
+      const baselineStep = harness.stepNames()
+
+      const results = await harness.runBatch(['write', 'bash', 'subagent'])
+      for (const result of results) {
+        expect(result.isError).toBe(false)
+      }
+      expect(harness.ran).toEqual(['write', 'bash', 'subagent'])
+      expect(harness.catalogNames()).toEqual(baselineCatalog)
+      expect(harness.stepNames()).toEqual(baselineStep)
+    } finally {
+      await harness.dispose()
+    }
+  })
+
+  it('operator keeps DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN on real pipeline in plan mode when planApprovalEnabled is false', async () => {
+    // Given planApprovalEnabled false and plan mode active on real pipelines, When
+    // a delegated child calls coordinator and execution tools and a root parent
+    // sleeps with a running child, Then only the plan gate is relaxed.
+    const childHarness = await setupHarness('subagent', { active: true, pending: true }, { planApprovalEnabled: false })
+    try {
+      const results = await childHarness.runBatch(['ask_user_question', 'exit_plan_mode', 'write', 'bash', 'subagent'])
+      expect(results[0]?.isError).toBe(true)
+      expect(results[0]?.error?.message).toContain('DELEGATED_CALLER')
+      expect(results[1]?.isError).toBe(true)
+      expect(results[1]?.error?.message).toContain('DELEGATED_CALLER')
+      for (const result of results.slice(2)) {
+        expect(result.isError).toBe(false)
+      }
+      expect(childHarness.ran).toEqual(['write', 'bash', 'subagent'])
+    } finally {
+      await childHarness.dispose()
+    }
+
+    const rootHarness = await setupHarness('user', { active: true }, { planApprovalEnabled: false })
+    try {
+      rootHarness.setRunningChildren([{ id: 'kid-1', status: 'running' }])
+      const sleepResults = await rootHarness.runBatch(['bash'], { bash: JSON.stringify({ command: 'sleep 20' }) })
+      expect(sleepResults[0]?.isError).toBe(true)
+      expect(sleepResults[0]?.error?.message).toContain('ACTIVE_CHILD_SLEEP_FORBIDDEN')
+      expect(rootHarness.ran).toEqual([])
+
+      rootHarness.setRunningChildren([])
+      const awakeResults = await rootHarness.runBatch(['bash'], { bash: JSON.stringify({ command: 'sleep 20' }) })
+      expect(awakeResults[0]?.isError).toBe(false)
+      expect(rootHarness.ran).toEqual(['bash'])
+    } finally {
+      await rootHarness.dispose()
     }
   })
 

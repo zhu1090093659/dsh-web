@@ -822,4 +822,131 @@ describe('liangshen-dispatch-guard', () => {
     expect(registered[0]({ name: 'grep', arguments: {}, agent: root })).toBeUndefined()
     expect(registered[0]({ name: 'read', arguments: {}, agent: root })).toContain('PLAN_APPROVAL_REQUIRED')
   })
+
+  it('operator allows write, bash and subagent in plan mode when planApprovalEnabled is false', () => {
+    // Given plan mode active or pending true with planApprovalEnabled false, When
+    // write, bash (non-sleep) and subagent are evaluated, Then all are allowed.
+    const root = rootAgent()
+    for (const state of [{ active: true }, { active: true, pending: true }, { active: false, pending: true }]) {
+      const ctx = planCtx(state)
+      for (const [toolName, args] of [
+        ['write', {}],
+        ['bash', shellArgs('pnpm build')],
+        ['pwsh', shellArgs('dotnet build')],
+        ['subagent', {}],
+        ['edit', {}],
+        ['apply_patch', {}],
+        ['str_replace_editor', { command: 'create', path: 'a.txt', file_text: 'x' }],
+        ['enter_worktree', {}],
+        ['terminal_open', {}],
+      ] as const) {
+        expect(dispatchDenialReason({
+          agent: root, toolName, args, ctx, planApprovalEnabled: false,
+        }), toolName).toBeUndefined()
+      }
+    }
+  })
+
+  it('operator keeps DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN when planApprovalEnabled is false', () => {
+    // Given plan mode active with planApprovalEnabled false, When a delegated child
+    // calls coordinator tools or a parent with a running child runs pure sleep, Then
+    // delegation and sleep denials still fire while non-sleep shell commands pass.
+    const root = rootAgent()
+    const child = delegatedAgent()
+    for (const ctx of [planCtx({ active: true }), planCtx({ active: false })]) {
+      for (const toolName of ['ask_user_question', 'exit_plan_mode', 'create_goal', 'update_goal', 'present']) {
+        const denial = dispatchDenialReason({
+          agent: child, toolName, args: {}, ctx, planApprovalEnabled: false,
+        })
+        expect(denial, toolName).toContain('DELEGATED_CALLER')
+        expect(denial, toolName).not.toContain('PLAN_APPROVAL_REQUIRED')
+      }
+    }
+
+    const activePlan = planCtx({ active: true })
+    expect(dispatchDenialReason({
+      agent: root,
+      toolName: 'bash',
+      args: shellArgs('sleep 20'),
+      ctx: activePlan,
+      hasRunningChildren: () => true,
+      planApprovalEnabled: false,
+    })).toBe(ACTIVE_CHILD_SLEEP)
+
+    const subagentsCtx = hostWith({ subagents: { list: () => [{ id: 'kid-1', status: 'running' }] } })
+    const subagentsPlanCtx = { ...activePlan, get: (name: string) => name === 'planMode' ? planModeService({ active: true }) : subagentsCtx.get(name) }
+    expect(dispatchDenialReason({
+      agent: root,
+      toolName: 'bash',
+      args: shellArgs('sleep 20'),
+      ctx: subagentsPlanCtx,
+      planApprovalEnabled: false,
+    })).toBe(ACTIVE_CHILD_SLEEP)
+
+    expect(dispatchDenialReason({
+      agent: root,
+      toolName: 'bash',
+      args: shellArgs('sleep 20', true),
+      ctx: activePlan,
+      hasRunningChildren: () => true,
+      planApprovalEnabled: false,
+    })).toBeUndefined()
+  })
+
+  it('operator keeps plan gate and denial order unchanged when planApprovalEnabled is true or omitted', () => {
+    // Given planApprovalEnabled true or omitted, When execution tools or pure sleep
+    // run in active plan mode, Then plan gate denies exactly as before.
+    const root = rootAgent()
+    const ctx = planCtx({ active: true })
+    for (const planApprovalEnabled of [true, undefined]) {
+      for (const toolName of ['write', 'bash', 'subagent']) {
+        const args = toolName === 'bash' ? shellArgs('pnpm build') : {}
+        expect(dispatchDenialReason({
+          agent: root, toolName, args, ctx, planApprovalEnabled,
+        }) ?? '').toContain('PLAN_APPROVAL_REQUIRED')
+      }
+      expect(dispatchDenialReason({
+        agent: root,
+        toolName: 'bash',
+        args: shellArgs('sleep 20'),
+        ctx,
+        hasRunningChildren: () => true,
+        planApprovalEnabled,
+      }) ?? '').toContain('PLAN_APPROVAL_REQUIRED')
+    }
+  })
+
+  it('operator threads planApprovalEnabled through installDispatchGuard and apply without disabling the row', () => {
+    // Given a row mounting apply with planApprovalEnabled false or default, When the
+    // registered guard runs, Then false disables only the plan gate and enabled:false
+    // still disables the whole row.
+    const root = rootAgent()
+    const child = delegatedAgent()
+    const mountGuard = (config: Record<string, unknown>) => {
+      const registered: ((execution: unknown) => string | undefined)[] = []
+      const rowCtx = {
+        get: (name: string) => name === 'planMode' ? planModeService({ active: true }) : undefined,
+        tools: { guard: (fn: (execution: unknown) => string | undefined) => { registered.push(fn); return () => undefined } },
+        effect: (fn: () => () => void) => { fn() },
+        hasRunningChildren: () => true,
+      }
+      apply(rowCtx, config)
+      return registered
+    }
+
+    const relaxed = mountGuard({ planApprovalEnabled: false })
+    expect(relaxed).toHaveLength(1)
+    const guard = relaxed[0]!
+    expect(guard({ name: 'write', arguments: {}, agent: root })).toBeUndefined()
+    expect(guard({ name: 'bash', arguments: { command: 'pnpm test' }, agent: root })).toBeUndefined()
+    expect(guard({ name: 'subagent', arguments: {}, agent: root })).toBeUndefined()
+    expect(guard({ name: 'ask_user_question', arguments: {}, agent: child }) ?? '').toContain('DELEGATED_CALLER')
+    expect(guard({ name: 'bash', arguments: { command: 'sleep 20' }, agent: root })).toBe(ACTIVE_CHILD_SLEEP)
+
+    const enabled = mountGuard({ planApprovalEnabled: true })
+    expect(enabled[0]!({ name: 'write', arguments: {}, agent: root }) ?? '').toContain('PLAN_APPROVAL_REQUIRED')
+
+    const offSwitch = mountGuard({ enabled: false, planApprovalEnabled: false })
+    expect(offSwitch).toHaveLength(0)
+  })
 })

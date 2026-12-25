@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest'
 
 import { PERSONA_SECTION_NAMES, PLAN_POLICY_SECTION_NAME, name as promptName } from '../presets/liangshen/minimal-prompt.mjs'
 import { name as catalogName } from '../presets/liangshen/tool-catalog.mjs'
-import { type CompositionRow, readCompositionRows } from '../src/composition.ts'
+import { type CompositionRow, applyPresetOverrides, readCompositionRows } from '../src/composition.ts'
+import { resolveConfig } from '../src/index.ts'
 
 const preset = readFileSync(join(process.cwd(), 'presets/liangshen/agent.cordis.yml'), 'utf8')
 const presetDir = join(process.cwd(), 'presets', 'liangshen')
@@ -109,6 +110,25 @@ describe('liangshen preset composition', () => {
     expect(row('dispatch-guard')).toContain('name: ./dispatch-guard.mjs')
     expect(row('dispatch-guard')).not.toContain('disabled: true')
     expect(row('guard')).toBe('')
+  })
+
+  it('operator maps resolved planApprovalGuard onto the shipped dispatch-guard row and keeps preset YAML loadable', () => {
+    // Given the shipped preset rows and default or overridden host settings, When
+    // applyPresetOverrides maps planApprovalGuard to planApprovalEnabled, Then the
+    // dispatch-guard row stays mounted with the mapped boolean and rows stay loadable.
+    const shippedRows = readCompositionRows(preset, presetDir)
+    const defaults = resolveConfig({})
+    expect(defaults.planApprovalGuard).toBe(true)
+    const guarded = applyPresetOverrides(shippedRows, { planApprovalEnabled: defaults.planApprovalGuard })
+    const relaxed = applyPresetOverrides(shippedRows, { planApprovalEnabled: false })
+    for (const [rowsList, expected] of [[guarded, true], [relaxed, false]] as const) {
+      const matched = rowsList.filter(entry => (entry as CompositionRow).id === 'dispatch-guard')
+      expect(matched).toHaveLength(1)
+      const entry = matched[0] as CompositionRow
+      expect(entry.name).toMatch(/dispatch-guard\.mjs$/)
+      expect(entry.disabled).toBeUndefined()
+      expect(entry.config).toEqual({ planApprovalEnabled: expected })
+    }
   })
 
   it('does not mount reasoning-effort plugin', () => {

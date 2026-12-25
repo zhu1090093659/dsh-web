@@ -1,7 +1,8 @@
 /**
- * Deny coordinator-only tools to delegated children and foreground waits while
- * their children run. `ctx.tools.guard()` keeps the declared tool surface and
- * prompt prefix stable; unreadable host facts fail open.
+ * Deny coordinator-only tools to delegated children, foreground waits while
+ * their children run, and execution or dispatch tools before plan approval.
+ * `ctx.tools.guard()` keeps the declared tool surface and prompt prefix stable;
+ * unreadable host facts fail open.
  */
 
 export const name = 'liangshen-dispatch-guard'
@@ -26,6 +27,33 @@ export const DEFAULT_SHELL_TOOLS = Object.freeze([
   'bash',
   'pwsh',
   'win_bash',
+])
+
+/**
+ * Read-only, clarification, plan-review, and outer PTC shell names admitted
+ * while plan mode is active. Every other tool name is refused by default;
+ * `str_replace_editor` additionally passes only for `command: 'view'`.
+ */
+export const DEFAULT_PLAN_READONLY_TOOLS = Object.freeze([
+  'run_code',
+  'read',
+  'read_image',
+  'grep',
+  'glob',
+  'web_search',
+  'web_fetch',
+  'skill',
+  'session_search',
+  'session_event_search',
+  'session_trace',
+  'session_event_trace',
+  'session_event_read',
+  'list_agents',
+  'cache_warmup_result',
+  'fact_register',
+  'dispatch_ledger',
+  'ask_user_question',
+  'exit_plan_mode',
 ])
 
 /** Unrecognized statements pass; only an exact pure-wait statement is denied. */
@@ -230,6 +258,96 @@ export function hasRunningChildSubagent(agent, ctx) {
   return false
 }
 
+function agentContextOf(agent) {
+  const caller = asRecord(agent)
+  if (caller === undefined) return undefined
+  try {
+    return caller['ctx']
+  } catch {
+    return undefined
+  }
+}
+
+function readPlanModeOn(contextLike) {
+  const context = asRecord(contextLike)
+  if (context === undefined) return undefined
+  const viaGet = readService(context, 'planMode')
+  if (asRecord(viaGet) !== undefined) return viaGet
+  try {
+    const direct = context['planMode']
+    return asRecord(direct) !== undefined ? direct : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Preset planMode lives in an isolated group realm that ordinary ctx/agent.ctx
+ * lookup does not enter; agentPresets.serviceFor reaches the preset controller
+ * that owns LiangShen /plan and exit_plan_mode pending intents.
+ */
+function presetPlanModeService(agent, ctx) {
+  if (asRecord(agent) === undefined) return undefined
+  const presets = readService(ctx, 'agentPresets') ?? readService(agentContextOf(agent), 'agentPresets')
+  const serviceFor = asRecord(presets)?.['serviceFor']
+  if (typeof serviceFor !== 'function') return undefined
+  try {
+    const service = presets.serviceFor(agent, 'planMode')
+    return asRecord(service) !== undefined ? service : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function effectiveStateOf(source, agent) {
+  try {
+    if (asRecord(source) === undefined || typeof source['get'] !== 'function') return undefined
+    const state = asRecord(source['get'](agent))
+    if (state === undefined) return undefined
+    if (typeof state['pending'] === 'boolean') return state['pending']
+    if (typeof state['active'] === 'boolean') return state['active']
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Source order: preset-isolated planMode, agent.ctx, then ctx.get. Each source
+ * computes its own pending ?? active and the first valid boolean wins; pending
+ * flags are never compared across sources because Host and preset controllers
+ * keep separate pendingIntents that can hold opposite stale values. Unreadable
+ * sources fall through to the next source, and all-unreadable fails open.
+ */
+export function planModeEffectiveActive(agent, ctx) {
+  const sources = [
+    presetPlanModeService(agent, ctx),
+    readPlanModeOn(agentContextOf(agent)),
+    readPlanModeOn(ctx),
+  ]
+  const seen = []
+  for (const source of sources) {
+    if (asRecord(source) === undefined || seen.includes(source)) continue
+    seen.push(source)
+    const effective = effectiveStateOf(source, agent)
+    if (effective !== undefined) return effective
+  }
+  return undefined
+}
+
+function planToolAllowed(toolName, args, readonlyTools) {
+  if (toolName === 'str_replace_editor') {
+    return asRecord(args)?.['command'] === 'view'
+  }
+  return asArray(readonlyTools).includes(toolName)
+}
+
+function planApprovalDenial(toolName) {
+  return `PLAN_APPROVAL_REQUIRED: "${toolName}" is refused while plan mode is active before plan approval. `
+    + 'Use read-only inspection tools (str_replace_editor only with command "view"), ask_user_question, or exit_plan_mode. '
+    + 'Write, shell, worktree, terminal, and delegation or team tools unlock after exit_plan_mode is approved or the user switches plan mode off.'
+}
+
 function delegatedCallerDenial(toolName) {
   return `DELEGATED_CALLER: "${toolName}" is a dispatch-level tool and a delegated subagent must not call it directly. `
     + 'Report back to the dispatcher instead: include status: "hand_back" or status: "blocked" '
@@ -246,12 +364,17 @@ export function dispatchDenialReason(input) {
     agent, toolName, args, ctx,
     coordinatorTools = DEFAULT_COORDINATOR_TOOLS,
     shellTools = DEFAULT_SHELL_TOOLS,
+    planReadonlyTools = DEFAULT_PLAN_READONLY_TOOLS,
     hasRunningChildren,
   } = asRecord(input) ?? {}
   if (typeof toolName !== 'string') return undefined
 
   if (asArray(coordinatorTools).includes(toolName) && isDelegatedCaller(agent, ctx)) {
     return delegatedCallerDenial(toolName)
+  }
+
+  if (planModeEffectiveActive(agent, ctx) === true && !planToolAllowed(toolName, args, planReadonlyTools)) {
+    return planApprovalDenial(toolName)
   }
 
   if (asArray(shellTools).includes(toolName)) {
@@ -287,6 +410,9 @@ export function installDispatchGuard(ctx, config = {}) {
     ? config.coordinatorTools
     : DEFAULT_COORDINATOR_TOOLS
   const shellTools = Array.isArray(config?.shellTools) ? config.shellTools : DEFAULT_SHELL_TOOLS
+  const planReadonlyTools = Array.isArray(config?.planReadonlyTools)
+    ? config.planReadonlyTools
+    : DEFAULT_PLAN_READONLY_TOOLS
   const dispose = register.call(tools, execution => dispatchDenialReason({
     agent: execution?.agent,
     toolName: execution?.name,
@@ -294,6 +420,7 @@ export function installDispatchGuard(ctx, config = {}) {
     ctx,
     coordinatorTools,
     shellTools,
+    planReadonlyTools,
   }))
   return typeof dispose === 'function' ? dispose : () => undefined
 }

@@ -7,7 +7,7 @@ import { agentsHomeDirectory } from './home.ts'
 import { DescribeError, type SquadDescriber } from './describe.ts'
 import { DiscoveryCache } from './discovery-cache.ts'
 import { loadOfferedModelCatalog, preferredModelRoute, type AgentsModelCatalog } from './model-catalog.ts'
-import { loadOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
+import { loadOfferedPresets, listOfferedWorkspaces, resolvePinnedPreset, workspaceRowDirectory, type MemberRunGateway, type WorkspaceRegistryFace } from './run-gateway.ts'
 import { harnessLeadPrompt, squadContextText, squadRunFor, teamAgentsContextText, type SquadHarnessInfo, type TeamHarnessInfo } from './squad.ts'
 import type { HarnessHostFace } from './harness-service.ts'
 import type { HarnessTurnOutcome } from './harness-driver.ts'
@@ -500,8 +500,9 @@ export class AgentsHostService {
   workspaceDirectory(workspaceId: string | undefined): string | undefined {
     if (workspaceId === undefined) return undefined
     try {
-      const row = this.workspaces?.()?.list().find(workspace => String(workspace.id) === workspaceId)
-      return typeof row?.path === 'string' && row.path !== '' ? row.path : undefined
+      const face = this.workspaces?.()
+      const row = face?.list().find(workspace => String(workspace.id) === workspaceId)
+      return workspaceRowDirectory(face, row)
     } catch {
       return undefined
     }
@@ -511,7 +512,8 @@ export class AgentsHostService {
   workspaceIdForPath(path: string | undefined): string | undefined {
     if (path === undefined || path === '') return undefined
     try {
-      const row = this.workspaces?.()?.list().find(workspace => workspace.path === path)
+      const face = this.workspaces?.()
+      const row = face?.list().find(workspace => workspaceRowDirectory(face, workspace) === path)
       return row === undefined ? undefined : String(row.id)
     } catch {
       return undefined

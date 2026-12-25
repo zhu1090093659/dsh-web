@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-25-liangshen-plan-approval-gate.md: 6a6894cdaa70b467eb36a010d7b105b1a539d725
+2026-12-25-liangshen-plan-approval-gate.zh.md: 50a6af33beaf3a2809d22097830c750f7b49fd24

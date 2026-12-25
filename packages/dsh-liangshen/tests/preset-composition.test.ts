@@ -102,11 +102,10 @@ describe('liangshen preset composition', () => {
     }
   })
 
-  it('mounts working-context, tool-activate and both preset-plane guards, and no retired guard row', () => {
+  it('mounts working-context, tool-activate and dispatch-guard, and no route guard or retired guard row', () => {
     expect(row('tool-activate')).toContain('name: ./tool-activate.mjs')
     expect(row('working-context')).toContain('name: ./working-context.mjs')
-    expect(row('subagent-routes')).toContain('name: ./subagent-routes.mjs')
-    expect(row('subagent-routes')).not.toContain('disabled: true')
+    expect(row('subagent-routes')).toBe('')
     expect(row('dispatch-guard')).toContain('name: ./dispatch-guard.mjs')
     expect(row('dispatch-guard')).not.toContain('disabled: true')
     expect(row('guard')).toBe('')

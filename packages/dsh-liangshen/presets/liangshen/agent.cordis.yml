@@ -60,7 +60,8 @@
 - id: subagent-routes
   name: ./subagent-routes.mjs
 
-# Deny coordinator-only tools and foreground waits for delegated callers.
+# Deny coordinator-only tools and foreground waits for delegated callers,
+# and refuse non-readonly tools until plan approval.
 # `ctx.tools.guard()` keeps the declared tool surface and prompt prefix stable;
 # unreadable host facts fail open.
 - id: dispatch-guard

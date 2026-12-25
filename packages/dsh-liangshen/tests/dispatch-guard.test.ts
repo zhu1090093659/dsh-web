@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   DEFAULT_COORDINATOR_TOOLS,
+  DEFAULT_PLAN_READONLY_TOOLS,
   DEFAULT_SHELL_TOOLS,
   apply,
   dispatchDenialReason,
@@ -11,6 +12,7 @@ import {
   isDelegatedCaller,
   isPureSleepCommand,
   name,
+  planModeEffectiveActive,
 } from '../presets/liangshen/dispatch-guard.mjs'
 
 const DELEGATED_ASK = 'DELEGATED_CALLER: "ask_user_question" is a dispatch-level tool and a delegated subagent must not call it directly. '
@@ -34,6 +36,18 @@ function hostWith(services: Record<string, unknown>) {
 
 function shellArgs(command: string, background = false) {
   return background ? { command, run_in_background: true } : { command }
+}
+
+function planModeService(state: Record<string, unknown>) {
+  return { get: () => state }
+}
+
+function planCtx(state: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) {
+  return {
+    get: (serviceName: string) => serviceName === 'planMode'
+      ? (state === undefined ? undefined : planModeService(state))
+      : extra[serviceName],
+  }
 }
 
 describe('liangshen-dispatch-guard', () => {
@@ -368,16 +382,444 @@ describe('liangshen-dispatch-guard', () => {
     expect(effects).toBe(1)
   })
 
-  it('operator can switch the guard off from the row configuration', () => {
-    // Given the row switched off, When the preset mounts it, Then no guard is
-    // Given the row switched off, When the preset mounts it, Then no guard is
-    // Given the row switched off, When the preset mounts it, Then no guard is
-    let calls = 0
-    const ctx = {
-      tools: { guard: () => { calls += 1; return () => undefined } },
-      effect: (fn: () => () => void) => { fn() },
+  it('operator publishes a frozen plan read-only allowlist without mutation or dispatch tools', () => {
+    // Given the exported plan allowlist, When its entries are inspected, Then read and review
+    // names are present while write, shell, worktree, terminal, and delegation names are absent.
+    // Given the list, When checked, Then frozen and minimal.
+    expect(Object.isFrozen(DEFAULT_PLAN_READONLY_TOOLS)).toBe(true)
+    for (const allowed of [
+      'run_code', 'read', 'grep', 'glob', 'ask_user_question', 'exit_plan_mode',
+      'cache_warmup_result', 'fact_register', 'dispatch_ledger',
+    ]) {
+      expect(DEFAULT_PLAN_READONLY_TOOLS).toContain(allowed)
     }
-    apply(ctx, { enabled: false })
-    expect(calls).toBe(0)
+    for (const refused of [
+      'write', 'edit', 'apply_patch', 'str_replace_editor', 'bash', 'pwsh', 'win_bash',
+      'enter_worktree', 'exit_worktree', 'terminal_open', 'subagent', 'subagent_fork',
+      'agents_delegate', 'team_task_create', 'team_task_update', 'tool_activate', 'todo_write',
+    ]) {
+      expect(DEFAULT_PLAN_READONLY_TOOLS).not.toContain(refused)
+    }
+    expect(inject).toEqual(['tools'])
+  })
+
+  it('operator refuses every built-in mutation, shell, worktree, terminal, delegation and team path in plan mode', () => {
+    // Given plan mode active for a root caller, When it calls built-in write, shell, worktree,
+    // terminal, delegation, team, or external mutation tools, Then each is refused with
+    // PLAN_APPROVAL_REQUIRED and never executes.
+    const root = rootAgent()
+    const ctx = planCtx({ active: true })
+    const refusedTools = [
+      'write', 'edit', 'apply_patch', 'bash', 'pwsh', 'win_bash',
+      'enter_worktree', 'exit_worktree',
+      'terminal_open', 'terminal_send', 'terminal_signal', 'terminal_close',
+      'subagent', 'subagent_fork', 'subagent_claude', 'subagent_codex', 'subagent_claude_code',
+      'subagent_agy', 'subagent_kimi_code', 'agents_delegate', 'spawn_teammate',
+      'send_message', 'interrupt_agent', 'team_task_create', 'team_task_update', 'team_comment',
+      'task_board_create', 'task_board_run', 'task_board_update', 'task_board_ssh_exec',
+      'squad_member_add', 'squads_run_member', 'squads_run_all', 'ssh_cluster',
+      'browser_click', 'browser_type', 'mcp__github__create_issue', 'ui_present',
+      'todo_write', 'create_goal', 'update_goal', 'tool_activate', 'session_send_message',
+      'schedule_create', 'schedule_edit', 'load_workspace_dependencies', 'job_kill',
+      'document_render', 'document_convert', 'document_recalculate', 'workflow', 'ralph', 'present',
+    ]
+    for (const toolName of refusedTools) {
+      const args = toolName === 'bash' || toolName === 'pwsh' || toolName === 'win_bash' ? { command: 'pnpm build' } : {}
+      const denial = dispatchDenialReason({ agent: root, toolName, args, ctx })
+      expect(denial, toolName).toContain(`PLAN_APPROVAL_REQUIRED: "${toolName}"`)
+    }
+  })
+
+  it('operator admits read-only retrieval, clarification, plan review, and the run_code shell in plan mode', () => {
+    // Given plan mode active for a root caller, When it calls read-only retrieval, official
+    // clarification, plan review, or the outer run_code program entry, Then none is refused.
+    const root = rootAgent()
+    const ctx = planCtx({ active: true })
+    const allowedTools = [
+      'run_code', 'read', 'read_image', 'grep', 'glob', 'web_search', 'web_fetch', 'skill',
+      'session_search', 'session_event_search', 'session_trace', 'session_event_trace',
+      'session_event_read', 'list_agents', 'ask_user_question', 'exit_plan_mode',
+    ]
+    for (const toolName of allowedTools) {
+      expect(dispatchDenialReason({ agent: root, toolName, args: {}, ctx }), toolName).toBeUndefined()
+    }
+  })
+
+  it('operator admits cache_warmup_result, fact_register and dispatch_ledger in active and pending plan states without unlocking execution tools', () => {
+    // Given plan mode active or pending true, When dispatchDenialReason is called for
+    // cache_warmup_result, fact_register (including revoke) and every dispatch_ledger action
+    // beside write, bash and subagent, Then only the three allowlisted names pass.
+    const root = rootAgent()
+    for (const state of [{ active: true }, { active: false, pending: true }]) {
+      const ctx = planCtx(state)
+      const allowedCalls = [
+        { toolName: 'cache_warmup_result', args: { action: 'page', refId: 'ref://s/1', offset: 0 } },
+        { toolName: 'cache_warmup_result', args: { action: 'release', refId: 'ref://s/1' } },
+        { toolName: 'fact_register', args: { fact: 'settled decision', tag: 'plan' } },
+        { toolName: 'fact_register', args: { revoke: 'plan' } },
+        { toolName: 'dispatch_ledger', args: { action: 'self' } },
+        { toolName: 'dispatch_ledger', args: { action: 'ledger' } },
+        { toolName: 'dispatch_ledger', args: { action: 'guide', topic: 'review' } },
+      ]
+      for (const { toolName, args } of allowedCalls) {
+        expect(dispatchDenialReason({ agent: root, toolName, args, ctx }), `${toolName} in ${JSON.stringify(state)}`).toBeUndefined()
+      }
+      for (const toolName of ['write', 'bash', 'subagent']) {
+        const denial = dispatchDenialReason({ agent: root, toolName, args: {}, ctx })
+        expect(denial, `${toolName} in ${JSON.stringify(state)}`).toContain('PLAN_APPROVAL_REQUIRED')
+      }
+    }
+  })
+
+  it('operator guards run_code inner dispatches by their own tool names', () => {
+    // Given a model step inside plan mode, When a PTC program outer call runs beside nested
+    // sub-dispatches carrying execution.parent, Then the outer run_code passes while nested
+    // bash, write, and subagent calls are refused and nested read calls pass.
+    const root = rootAgent()
+    const ctx = planCtx({ active: true })
+    const parent = { token: 'outer-token', host: undefined }
+    expect(dispatchDenialReason({
+      agent: root, toolName: 'run_code', args: { code: 'await tools.bash({})' }, ctx,
+    })).toBeUndefined()
+    for (const toolName of ['bash', 'write', 'edit', 'apply_patch', 'subagent', 'agents_delegate', 'terminal_open']) {
+      const denial = dispatchDenialReason({
+        agent: root, toolName, args: {}, ctx, parent,
+      })
+      expect(denial, toolName).toContain('PLAN_APPROVAL_REQUIRED')
+    }
+    for (const toolName of ['read', 'grep', 'glob']) {
+      expect(dispatchDenialReason({
+        agent: root, toolName, args: {}, ctx, parent,
+      }), toolName).toBeUndefined()
+    }
+  })
+
+  it('operator admits str_replace_editor only for the exact view command in plan mode', () => {
+    // Given plan mode active, When str_replace_editor is called with view or with create,
+    // str_replace, insert, casing variants, or missing command, Then only exact view passes.
+    const root = rootAgent()
+    const ctx = planCtx({ active: true })
+    expect(dispatchDenialReason({ agent: root, toolName: 'str_replace_editor', args: { command: 'view', path: 'README.md' }, ctx })).toBeUndefined()
+    expect(dispatchDenialReason({ agent: root, toolName: 'str_replace_editor', args: { command: 'view', path: 'src', view_range: [1, 5] }, ctx })).toBeUndefined()
+    for (const args of [
+      { command: 'create', path: 'a.txt', file_text: 'x' },
+      { command: 'str_replace', path: 'a.txt', old_str: 'a', new_str: 'b' },
+      { command: 'insert', path: 'a.txt', insert_line: 1, new_str: 'x' },
+      { command: 'VIEW', path: 'a.txt' },
+      { path: 'a.txt' },
+      {},
+      undefined,
+    ]) {
+      expect(dispatchDenialReason({ agent: root, toolName: 'str_replace_editor', args, ctx })).toContain('PLAN_APPROVAL_REQUIRED')
+    }
+  })
+
+  it('operator computes effective plan state as pending over active', () => {
+    // Given planMode.get returning active/pending combinations, When planModeEffectiveActive
+    // and dispatchDenialReason read them, Then pending wins whenever present and inactive
+    // logged state with no pending unlocks.
+    const root = rootAgent()
+    expect(planModeEffectiveActive(root, planCtx({ active: false, pending: true }))).toBe(true)
+    expect(planModeEffectiveActive(root, planCtx({ active: true, pending: false }))).toBe(false)
+    expect(planModeEffectiveActive(root, planCtx({ active: true }))).toBe(true)
+    expect(planModeEffectiveActive(root, planCtx({ active: false }))).toBe(false)
+
+    const entering = planCtx({ active: false, pending: true })
+    expect(dispatchDenialReason({ agent: root, toolName: 'bash', args: shellArgs('ls'), ctx: entering })).toContain('PLAN_APPROVAL_REQUIRED')
+    expect(dispatchDenialReason({ agent: root, toolName: 'read', args: {}, ctx: entering })).toBeUndefined()
+
+    const exiting = planCtx({ active: true, pending: false })
+    for (const toolName of ['write', 'bash', 'subagent', 'enter_worktree', 'terminal_open']) {
+      expect(dispatchDenialReason({ agent: root, toolName, args: {}, ctx: exiting }), toolName).toBeUndefined()
+    }
+    const inactive = planCtx({ active: false, pending: undefined })
+    expect(dispatchDenialReason({ agent: root, toolName: 'apply_patch', args: {}, ctx: inactive })).toBeUndefined()
+  })
+
+  it('operator unlocks after an approved exit and re-locks only on a fresh plan selection', () => {
+    // Given a stateful fake planMode controller like the official one, When plan starts active,
+    // then exit approval records pending false, then the next step commits active false,
+    // then /plan off and /plan queue intents, Then the guard follows each observable transition.
+    const root = rootAgent()
+    let active = true
+    let pending: boolean | undefined
+    const service = { get: () => (pending === undefined ? { active } : { active, pending }) }
+    const ctx = { get: (name: string) => (name === 'planMode' ? service : undefined) }
+    expect(dispatchDenialReason({ agent: root, toolName: 'write', args: {}, ctx })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    // Official exit_plan_mode writes pending active:false only on approved:true.
+    pending = false
+    expect(dispatchDenialReason({ agent: root, toolName: 'write', args: {}, ctx })).toBeUndefined()
+
+    // Next accepted in-turn pre-step commits the logged plan/mode event.
+    active = false
+    pending = undefined
+    expect(dispatchDenialReason({ agent: root, toolName: 'edit', args: {}, ctx })).toBeUndefined()
+
+    // User enters plan mode during an open turn: pending true engages before commit.
+    pending = true
+    expect(dispatchDenialReason({ agent: root, toolName: 'subagent', args: {}, ctx })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    // A rejected review leaves active and pending untouched, so gate stays engaged.
+    expect(dispatchDenialReason({ agent: root, toolName: 'apply_patch', args: {}, ctx })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    // User switches /plan off: pending false unlocks immediately.
+    active = true
+    pending = false
+    expect(dispatchDenialReason({ agent: root, toolName: 'bash', args: { command: 'pnpm test' }, ctx })).toBeUndefined()
+  })
+
+  it('operator prefers agent.ctx planMode and falls back to ctx.get when absent', () => {
+    // Given planMode reachable from agent.ctx, only from ctx.get, or from neither, When the
+    // guard resolves plan state, Then agent.ctx wins, missing agent.ctx falls back to ctx.get,
+    // and throwing or malformed readers fail open without throwing.
+    const base = rootAgent()
+    const withAgentCtx = { ...base, ctx: hostWith({ planMode: planModeService({ active: true }) }) }
+    expect(dispatchDenialReason({
+      agent: withAgentCtx, toolName: 'write', args: {}, ctx: planCtx({ active: false }),
+    })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    const directPropAgent = { ...base, ctx: { planMode: planModeService({ active: true }) } }
+    expect(dispatchDenialReason({
+      agent: directPropAgent, toolName: 'edit', args: {}, ctx: hostWith({}),
+    })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    const emptyAgentCtx = { ...base, ctx: hostWith({ planMode: undefined }) }
+    expect(dispatchDenialReason({
+      agent: emptyAgentCtx, toolName: 'write', args: {}, ctx: planCtx({ active: true }),
+    })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    expect(dispatchDenialReason({
+      agent: base, toolName: 'write', args: {}, ctx: planCtx({ active: true }),
+    })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    const throwingCtx = { get: () => { throw new Error('cannot get property without inject') } }
+    expect(planModeEffectiveActive(withAgentCtx, throwingCtx)).toBe(true)
+    expect(dispatchDenialReason({ agent: base, toolName: 'write', args: {}, ctx: throwingCtx })).toBeUndefined()
+    expect(dispatchDenialReason({ agent: base, toolName: 'bash', args: {}, ctx: {} })).toBeUndefined()
+    expect(dispatchDenialReason({ agent: base, toolName: 'write', args: {}, ctx: undefined })).toBeUndefined()
+
+    const brokenService = { get: () => { throw new Error('PLAN_STATE_UNAVAILABLE') } }
+    expect(dispatchDenialReason({
+      agent: base, toolName: 'write', args: {}, ctx: hostWith({ planMode: brokenService }),
+    })).toBeUndefined()
+    expect(planModeEffectiveActive(base, planCtx({}))).toBeUndefined()
+    expect(dispatchDenialReason({
+      agent: base, toolName: 'write', args: {}, ctx: planCtx({}),
+    })).toBeUndefined()
+  })
+
+  it('operator reads the preset isolated planMode controller for pending intents', () => {
+    // Given Host root planMode on agent.ctx/ctx and preset planMode inside its isolated realm,
+    // When the preset controller holds a pending exit or pending entry intent, Then the guard
+    // honors that pending intent instead of the Host controller missing intent.
+    const base = rootAgent()
+    const hostPlan = planModeService({ active: true })
+    const presetPlan = planModeService({ active: true, pending: false })
+    const agent = { ...base, ctx: hostWith({ planMode: hostPlan }) }
+    const ctx = hostWith({
+      planMode: hostPlan,
+      agentPresets: {
+        serviceFor: (_a: unknown, name: string) => (name === 'planMode' ? presetPlan : undefined),
+      },
+    })
+    expect(planModeEffectiveActive(agent, ctx)).toBe(false)
+    expect(dispatchDenialReason({ agent, toolName: 'write', args: {}, ctx })).toBeUndefined()
+
+    const enteringPreset = planModeService({ active: false, pending: true })
+    const hostIdle = planModeService({ active: false })
+    const enteringAgent = { ...base, ctx: hostWith({ planMode: hostIdle }) }
+    const enteringCtx = hostWith({
+      planMode: hostIdle,
+      agentPresets: { serviceFor: () => enteringPreset },
+    })
+    expect(dispatchDenialReason({ agent: enteringAgent, toolName: 'bash', args: shellArgs('ls'), ctx: enteringCtx })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    const brokenPresets = hostWith({
+      planMode: hostPlan,
+      agentPresets: { serviceFor: () => { throw new Error('disposed scope') } },
+    })
+    expect(planModeEffectiveActive(base, brokenPresets)).toBe(true)
+  })
+
+  it('operator lets preset effective state win over opposite Host pending or active values within each source', () => {
+    // Given Host and preset controllers holding opposite pending or active values,
+    // When planModeEffectiveActive and dispatchDenialReason run, Then the preset
+    // source pending ?? active decides first without cross-source pending scanning.
+    const base = rootAgent()
+
+    // Case 1: preset pending:false beats Host stale pending:true -> false (unlocked).
+    const c1Host = planModeService({ active: false, pending: true })
+    const c1Preset = planModeService({ active: true, pending: false })
+    const c1Agent = { ...base, ctx: hostWith({ planMode: c1Host }) }
+    const c1Ctx = hostWith({ planMode: c1Host, agentPresets: { serviceFor: () => c1Preset } })
+    expect(planModeEffectiveActive(c1Agent, c1Ctx)).toBe(false)
+    for (const toolName of ['write', 'bash', 'subagent']) {
+      expect(dispatchDenialReason({ agent: c1Agent, toolName, args: {}, ctx: c1Ctx }), toolName).toBeUndefined()
+    }
+
+    // Case 2: preset pending:true beats Host stale pending:false -> true (locked).
+    const c2Host = planModeService({ active: true, pending: false })
+    const c2Preset = planModeService({ active: false, pending: true })
+    const c2Agent = { ...base, ctx: hostWith({ planMode: c2Host }) }
+    const c2Ctx = hostWith({ planMode: c2Host, agentPresets: { serviceFor: () => c2Preset } })
+    expect(planModeEffectiveActive(c2Agent, c2Ctx)).toBe(true)
+    for (const toolName of ['write', 'bash', 'subagent']) {
+      expect(dispatchDenialReason({ agent: c2Agent, toolName, args: {}, ctx: c2Ctx }) ?? '').toContain('PLAN_APPROVAL_REQUIRED')
+    }
+
+    // Case 3: preset active:false with no pending beats Host active:true -> false.
+    const c3Preset = planModeService({ active: false })
+    const c3Host = planModeService({ active: true })
+    const c3Agent = { ...base, ctx: hostWith({ planMode: c3Host }) }
+    const c3Ctx = hostWith({ planMode: c3Host, agentPresets: { serviceFor: () => c3Preset } })
+    expect(planModeEffectiveActive(c3Agent, c3Ctx)).toBe(false)
+    expect(dispatchDenialReason({ agent: c3Agent, toolName: 'write', args: {}, ctx: c3Ctx })).toBeUndefined()
+
+    // Case 4 (no cross-source pending-before-active): preset active:true with no pending
+    // beats Host pending:false on active:false; preset active:false beats Host pending:true.
+    const pActiveTrue = planModeService({ active: true })
+    const hPendingFalse = planModeService({ active: false, pending: false })
+    const a4 = { ...base, ctx: hostWith({ planMode: hPendingFalse }) }
+    expect(planModeEffectiveActive(a4, hostWith({ planMode: hPendingFalse, agentPresets: { serviceFor: () => pActiveTrue } }))).toBe(true)
+    const pActiveFalse = planModeService({ active: false })
+    const hPendingTrue = planModeService({ active: true, pending: true })
+    const a5 = { ...base, ctx: hostWith({ planMode: hPendingTrue }) }
+    expect(planModeEffectiveActive(a5, hostWith({ planMode: hPendingTrue, agentPresets: { serviceFor: () => pActiveFalse } }))).toBe(false)
+  })
+
+  it('operator falls back per source from serviceFor through agent.ctx to ctx.get and fails open when all unreadable', () => {
+    // Given preset source missing, throwing, or returning non-boolean state, When the
+    // resolver walks sources in order, Then it uses the first source yielding a valid
+    // boolean and fails open only when every source is unreadable.
+    const base = rootAgent()
+    const agentPlan = planModeService({ active: true, pending: false })
+    const rowPlan = planModeService({ active: false, pending: true })
+    const agent = { ...base, ctx: hostWith({ planMode: agentPlan }) }
+
+    // serviceFor absent: agent.ctx state computes pending:false ?? active -> false.
+    const noServiceForCtx = hostWith({ planMode: rowPlan, agentPresets: {} })
+    expect(planModeEffectiveActive(agent, noServiceForCtx)).toBe(false)
+
+    // serviceFor returns undefined: same per-source fallback to agent.ctx.
+    const undefinedServiceFor = hostWith({ planMode: rowPlan, agentPresets: { serviceFor: () => undefined } })
+    expect(planModeEffectiveActive(agent, undefinedServiceFor)).toBe(false)
+
+    // serviceFor throws and agent.ctx get also throws -> falls back to row ctx.get pending:true.
+    const brokenAgent = {
+      ...base,
+      ctx: { get: () => { throw new Error('agent ctx unreadable') } },
+    }
+    const fallbackRowCtx = hostWith({
+      planMode: rowPlan,
+      agentPresets: { serviceFor: () => { throw new Error('no preset scope') } },
+    })
+    expect(planModeEffectiveActive(brokenAgent, fallbackRowCtx)).toBe(true)
+
+    // serviceFor get throws and its state non-boolean -> next source decides.
+    const throwingPresetSvc = { get: () => { throw new Error('PLAN_STATE_UNAVAILABLE') } }
+    const nonBooleanPresetSvc = { get: () => ({ pending: 'yes', active: 'on' }) }
+    for (const presetSvc of [throwingPresetSvc, nonBooleanPresetSvc]) {
+      expect(planModeEffectiveActive(agent, hostWith({
+        planMode: rowPlan,
+        agentPresets: { serviceFor: () => presetSvc },
+      }))).toBe(false)
+    }
+
+    // All sources missing or unreadable -> undefined and fail-open on write/bash/subagent.
+    const allBrokenCtx = hostWith({
+      planMode: { get: () => ({}) },
+      agentPresets: { serviceFor: () => ({ get: () => { throw new Error('x') } }) },
+    })
+    const allBrokenAgent = { ...base, ctx: { get: () => { throw new Error('y') } } }
+    expect(planModeEffectiveActive(allBrokenAgent, allBrokenCtx)).toBeUndefined()
+    for (const toolName of ['write', 'bash', 'subagent']) {
+      expect(dispatchDenialReason({ agent: allBrokenAgent, toolName, args: {}, ctx: allBrokenCtx })).toBeUndefined()
+    }
+  })
+
+  it('operator keeps DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN semantics around the plan gate', () => {
+    // Given a delegated child and a parent with running children, When plan mode is off or on,
+    // Then coordinator-only tools still answer DELEGATED_CALLER first, plan-inactive waits
+    // still answer ACTIVE_CHILD_SLEEP_FORBIDDEN, and plan mode refuses child execution tools.
+    const child = delegatedAgent()
+    const activePlan = planCtx({ active: true })
+    for (const toolName of ['ask_user_question', 'exit_plan_mode']) {
+      const denial = dispatchDenialReason({ agent: child, toolName, args: {}, ctx: activePlan })
+      expect(denial, toolName).toContain('DELEGATED_CALLER')
+      expect(denial, toolName).not.toContain('PLAN_APPROVAL_REQUIRED')
+    }
+    expect(dispatchDenialReason({
+      agent: child, toolName: 'subagent', args: {}, ctx: activePlan,
+    })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    const root = rootAgent()
+    expect(dispatchDenialReason({
+      agent: root, toolName: 'bash', args: shellArgs('sleep 20'), ctx: hostWith({}), hasRunningChildren: () => true,
+    })).toBe(ACTIVE_CHILD_SLEEP)
+    expect(dispatchDenialReason({
+      agent: root, toolName: 'bash', args: shellArgs('sleep 20'), ctx: activePlan, hasRunningChildren: () => true,
+    })).toContain('PLAN_APPROVAL_REQUIRED')
+  })
+
+  it('operator registers one monotonic guard without restrict and evaluates plan state per call', () => {
+    // Given a tools registry exposing both guard and restrict, When apply mounts the row and
+    // plan state flips from active to pending false to inactive, Then only guard is used,
+    // restrict is never touched, and each invocation reads fresh plan state.
+    const registered: ((execution: unknown) => string | undefined)[] = []
+    let restrictCalls = 0
+    const tools = {
+      guard: (fn: (execution: unknown) => string | undefined) => {
+        registered.push(fn)
+        return () => undefined
+      },
+      restrict: () => {
+        restrictCalls += 1
+        return () => undefined
+      },
+    }
+    let state: Record<string, unknown> = { active: true }
+    const ctx = {
+      ...planCtx({}),
+      tools,
+      effect: (fn: () => () => void) => { fn() },
+      get: (name: string) => (name === 'planMode' ? planModeService(state) : undefined),
+    }
+    apply(ctx, {})
+    expect(registered).toHaveLength(1)
+    expect(restrictCalls).toBe(0)
+    const guard = registered[0]
+    const root = rootAgent()
+    expect(guard({ name: 'write', arguments: {}, agent: root })).toContain('PLAN_APPROVAL_REQUIRED')
+    expect(guard({ name: 'read', arguments: {}, agent: root })).toBeUndefined()
+
+    state = { active: true, pending: false }
+    expect(guard({ name: 'write', arguments: {}, agent: root })).toBeUndefined()
+    state = { active: false, pending: true }
+    expect(guard({ name: 'subagent', arguments: {}, agent: root })).toContain('PLAN_APPROVAL_REQUIRED')
+    state = { active: false }
+    expect(guard({ name: 'apply_patch', arguments: {}, agent: root })).toBeUndefined()
+    expect(restrictCalls).toBe(0)
+  })
+
+  it('operator honors custom planReadonlyTools config while keeping str_replace_editor view-only', () => {
+    // Given a row configured with a narrower allowlist, When tools are dispatched in plan mode,
+    // Then the configured list replaces the default list and non-view editor commands stay refused.
+    const root = rootAgent()
+    const ctx = planCtx({ active: true })
+    const custom = { planReadonlyTools: ['read'] }
+    expect(dispatchDenialReason({ agent: root, toolName: 'read', args: {}, ctx, ...custom })).toBeUndefined()
+    expect(dispatchDenialReason({ agent: root, toolName: 'grep', args: {}, ctx, ...custom })).toContain('PLAN_APPROVAL_REQUIRED')
+    expect(dispatchDenialReason({ agent: root, toolName: 'str_replace_editor', args: { command: 'view' }, ctx, ...custom })).toBeUndefined()
+    expect(dispatchDenialReason({ agent: root, toolName: 'str_replace_editor', args: { command: 'create' }, ctx, ...custom })).toContain('PLAN_APPROVAL_REQUIRED')
+
+    const registered: ((execution: unknown) => string | undefined)[] = []
+    const rowCtx = {
+      ...ctx,
+      tools: { guard: (fn: (execution: unknown) => string | undefined) => { registered.push(fn); return () => undefined } },
+    }
+    installDispatchGuard(rowCtx, { planReadonlyTools: ['grep'] })
+    expect(registered[0]({ name: 'grep', arguments: {}, agent: root })).toBeUndefined()
+    expect(registered[0]({ name: 'read', arguments: {}, agent: root })).toContain('PLAN_APPROVAL_REQUIRED')
   })
 })

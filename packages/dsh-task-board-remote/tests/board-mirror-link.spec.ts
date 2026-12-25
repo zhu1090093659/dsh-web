@@ -89,6 +89,13 @@ function snapshotOf(board: BoardFace): Record<string, unknown> {
   return (answer as { r: Record<string, unknown> }).r
 }
 
+function tasksOf(body: Record<string, unknown>): Array<Record<string, unknown>> {
+  // Delta-capable clients read rows once from `tasks`; the legacy snapshot nests the same rows.
+  const rows = body.tasks ?? (body.snapshot as Record<string, unknown> | undefined)?.tasks
+  expect(Array.isArray(rows)).toBe(true)
+  return rows as Array<Record<string, unknown>>
+}
+
 describe('a mirror card reaches the phone with its provider payload', () => {
   it('user receives the mirror card with its team payload unchanged inside board.snapshot', () => {
     // Given a ledger holding the mirror card the team provider created
@@ -96,7 +103,7 @@ describe('a mirror card reaches the phone with its provider payload', () => {
     try {
       // When the phone reads the board
       const body = snapshotOf(face)
-      const tasks = body.tasks as Array<Record<string, unknown>>
+      const tasks = tasksOf(body)
       const mirror = tasks.find(task => task.id === 'card-mirror-11')
 
       // Then the card carries the provider's payload as the ledger stored it
@@ -122,7 +129,7 @@ describe('a mirror card reaches the phone with its provider payload', () => {
     try {
       // When the phone reads the board
       const body = snapshotOf(face)
-      const tasks = body.tasks as Array<Record<string, unknown>>
+      const tasks = tasksOf(body)
       // Then nothing was invented for it: the bytes carry no container at all,
       // rather than an empty one a reader would have to tell apart from a payload
       expect(tasks).toHaveLength(1)

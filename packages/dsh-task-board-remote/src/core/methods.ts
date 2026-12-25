@@ -82,6 +82,29 @@ function invalid(msg: string): BoardMethodResult {
 
 const SHARED_UTF8_ENCODER = new TextEncoder()
 
+// GitHub integrations retain the original issue body for the browser's source pane. It duplicates
+// description and is large enough to push an otherwise deliverable board past the frame cap; the
+// phone renders neither it nor any other integration's cached remoteBody. Keep every other field.
+function slimIntegration(task: unknown): unknown {
+  if (!isRecord(task) || !isRecord(task.integrations)) return task
+  const integrations: Record<string, unknown> = { ...task.integrations }
+  let changed = false
+  for (const [name, value] of Object.entries(task.integrations)) {
+    if (!isRecord(value) || !Object.hasOwn(value, 'remoteBody')) continue
+    const { remoteBody: _remoteBody, ...rest } = value
+    integrations[name] = rest
+    changed = true
+  }
+  return changed ? { ...task, integrations } : task
+}
+
+function slimSnapshot(snapshot: BoardSnapshotFace): BoardSnapshotFace {
+  const tasks = (snapshot as Record<string, unknown>).tasks
+  if (!Array.isArray(tasks)) return snapshot
+  const projected = tasks.map(slimIntegration)
+  return projected.some((task, index) => task !== tasks[index]) ? { ...snapshot, tasks: projected } : snapshot
+}
+
 // Refuse oversized bodies before the bridge drops the response frame.
 function carried(r: unknown): BoardMethodResult {
   let bytes: number
@@ -124,15 +147,16 @@ function snapshotAnswer(board: BoardFace | undefined, payload: Readonly<Record<s
   if (board === undefined) return unavailable('the task board is not mounted on this host')
   const read = readSnapshot(board)
   if (!read.ok) return read.result
-  const snapshot = read.snapshot
+  const snapshot = slimSnapshot(read.snapshot)
   const revision = snapshot.revision
   const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : undefined
   const whole = (token: string): BoardMethodResult => carried({
     mode: 'reset',
     token,
-    snapshot,
     revision,
-    ...(tasks === undefined ? {} : { tasks }),
+    // A reset used to duplicate every row in both fields. Delta-capable clients read `tasks`;
+    // older clients read `snapshot`, so each gets its own copy exactly once.
+    ...(call.declares?.(CAP_DELTA) === true && tasks !== undefined ? { tasks } : { snapshot }),
   })
   // Without delta support, drop any retained base and answer a reset.
   const deltas = call.deltas
@@ -178,7 +202,8 @@ async function applyOnce(board: BoardFace, requestId: string, action: Readonly<R
   if (!isRecord(snapshot) || typeof snapshot.revision !== 'number') {
     return unavailable('the task board answered no snapshot with a revision')
   }
-  return carried({ snapshot, revision: snapshot.revision })
+  const projected = slimSnapshot(snapshot as BoardSnapshotFace)
+  return carried({ snapshot: projected, revision: projected.revision })
 }
 
 async function applyAnswer(

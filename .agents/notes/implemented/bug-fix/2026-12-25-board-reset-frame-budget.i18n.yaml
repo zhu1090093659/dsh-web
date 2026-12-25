@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-25-board-reset-frame-budget.md: 43a6a6a6528c722a8a825f33e58f1d2e4b0a2a9c
+2026-12-25-board-reset-frame-budget.zh.md: 8a142ace039949b6fad8e757dca2f53c95af8f7f

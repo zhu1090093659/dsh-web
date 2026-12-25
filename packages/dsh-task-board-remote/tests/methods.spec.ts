@@ -99,7 +99,7 @@ describe('board.snapshot', () => {
     expect(integrations.github?.issueNumber).toBe(12)
     expect('remoteBody' in (integrations.github ?? {})).toBe(false)
     expect(integrations['task-board-team']).toEqual({ issueId: 'i-1' })
-    expect((board.tasks[0]?.integrations as { github?: { remoteBody?: string } }).github?.remoteBody).toBe(big)
+    expect((board.tasks[0]!.integrations as { github?: { remoteBody?: string } }).github?.remoteBody).toBe(big)
   })
 
   it('user applying an action also gets the bounded task view without the cached remote body', async () => {

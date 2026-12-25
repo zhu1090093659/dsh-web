@@ -756,7 +756,7 @@ export class SshApi {
     return readJson<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }>(response)
   }
 
-  async syncRemoteProjects(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<{
+  async syncRemoteProjects(options: { alias?: string; aliases?: string[]; force?: boolean; signal?: AbortSignal } = {}): Promise<{
     devices: RemoteDeviceSnapshot[]
     device?: RemoteDeviceSnapshot
     mirrors?: string[]
@@ -764,10 +764,12 @@ export class SshApi {
     mirrorParents?: Record<string, string>
     mirrorModes?: Record<string, string>
   }> {
+    const { signal, ...body } = options
     const response = await fetch(SSH_API.projectsSync, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(options),
+      body: JSON.stringify(body),
+      ...(signal !== undefined ? { signal } : {}),
     })
     return readJson<{ devices: RemoteDeviceSnapshot[]; device?: RemoteDeviceSnapshot; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }>(response)
   }

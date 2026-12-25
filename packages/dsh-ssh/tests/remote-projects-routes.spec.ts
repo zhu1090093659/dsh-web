@@ -694,3 +694,70 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     expect(closeCode).toBe(1001)
   })
 })
+
+describe('remote projects sync route cancellation', () => {
+  it('operator aborting the sync request aborts the signal handed to the project manager', async () => {
+    // Given a sync route whose manager waits until the request signal aborts
+    let observedSignal: AbortSignal | undefined
+    let markStarted!: () => void
+    let markAborted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    const aborted = new Promise<void>(resolve => { markAborted = resolve })
+    const fakeManager = {
+      syncAll: async (options: { signal?: AbortSignal }) => {
+        observedSignal = options.signal
+        markStarted()
+        return await new Promise<never>((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () => {
+            markAborted()
+            reject(new Error('operation aborted'))
+          }, { once: true })
+        })
+      },
+      syncDevice: async () => { throw new Error('not used') },
+      listDevices: () => [],
+      getConfig: () => ({ version: 1, devices: [] }),
+    }
+    const staging = mkdtempSync(join(tmpdir(), 'dsh-rp-sync-abort-'))
+    const built = makeRoutes({
+      store: {} as never,
+      engine: {} as never,
+      stagingDir: staging,
+      remoteProjects: fakeManager as unknown as RemoteProjectsManager,
+    })
+    const byPath = new Map(built.routes.map(route => [route.path, route.handler]))
+    const localServer = createServer((req, res) => {
+      const handler = byPath.get(new URL(req.url ?? '/', 'http://localhost').pathname)
+      if (handler === undefined) {
+        res.writeHead(404)
+        res.end()
+        return
+      }
+      void Promise.resolve(handler(req, res))
+    })
+    await new Promise<void>(resolve => localServer.listen(0, '127.0.0.1', () => resolve()))
+    const localPort = (localServer.address() as AddressInfo).port
+    const abort = new AbortController()
+
+    try {
+      // When the browser aborts its pending POST /projects/sync request
+      const request = fetch(`http://127.0.0.1:${localPort}${SSH_API.projectsSync}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+        signal: abort.signal,
+      })
+      await started
+      abort.abort()
+      await expect(request).rejects.toThrow()
+
+      // Then the server-side handler observes aborted on the signal passed to manager.syncAll
+      await aborted
+      expect(observedSignal?.aborted).toBe(true)
+    } finally {
+      built.closeProjectsStream()
+      await new Promise<void>(resolve => localServer.close(() => resolve()))
+      rmSync(staging, { recursive: true, force: true })
+    }
+  })
+})

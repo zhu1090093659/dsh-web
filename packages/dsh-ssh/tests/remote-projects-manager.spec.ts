@@ -1798,3 +1798,81 @@ describe('detached liveness and cancel edge cases', () => {
     }
   })
 })
+
+describe('remote project privacy and cancellation', () => {
+  it('operator hiding a discovered project filters it from snapshots across cache reloads and restores it locally', async () => {
+    // Given a synced remote host with one discovered project
+    const localState = makeTempDir('dsh-rp-ignore-local-')
+    const remoteDsh = makeTempDir('dsh-rp-ignore-remote-')
+    seedFakeRemoteDshHome(remoteDsh)
+    const engine = new FakeSshEngine([hostSummary('mac')], async (_alias, _cmd, opts) => {
+      return runLocalNodeScript(opts?.stdin ?? '')
+    })
+    const { manager } = setupManager(engine, localState, 'mac', remoteDsh)
+    try {
+      await manager.syncDevice('mac')
+      expect(manager.listDevices()[0]?.projects[0]?.title).toBe('demo-app')
+
+      // When the operator hides that project in local config
+      manager.patchDeviceConfig({ alias: 'mac', ignoredProjects: [{ path: '/srv/demo-app', title: 'demo-app' }] })
+
+      // Then list and sync projections keep it hidden
+      expect(manager.listDevices()[0]?.projects).toEqual([])
+      const synced = await manager.syncDevice('mac', { force: true })
+      expect(synced.projects).toEqual([])
+
+      // And a fresh manager reading the cache keeps it hidden without connecting
+      const beforeReloadCalls = engine.execCalls
+      const reloaded = new RemoteProjectsManager(engine as unknown as SshEngine, {
+        store: new RemoteProjectsConfigStore(join(localState, 'projects.json'), join(localState, 'cache.json')),
+      })
+      try {
+        expect(reloaded.listDevices()[0]?.projects).toEqual([])
+        expect(engine.execCalls).toBe(beforeReloadCalls)
+
+        // When the operator restores it from the local ignore list, cached metadata is visible again
+        reloaded.patchDeviceConfig({ alias: 'mac', ignoredProjects: [] })
+        expect(reloaded.listDevices()[0]?.projects[0]?.title).toBe('demo-app')
+        expect(engine.execCalls).toBe(beforeReloadCalls)
+      } finally {
+        reloaded.dispose()
+      }
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  it('operator cancelling a sync aborts the transport without recording a device error', async () => {
+    // Given a remote probe that stays pending until its transport signal aborts
+    const localState = makeTempDir('dsh-rp-cancel-local-')
+    let transportSignal: AbortSignal | undefined
+    let started: (() => void) | undefined
+    const probeStarted = new Promise<void>((resolve) => { started = resolve })
+    const engine = new FakeSshEngine([hostSummary('mac')], async (_alias, _cmd, opts) => {
+      transportSignal = opts?.signal
+      started?.()
+      return new Promise<StreamExecResult>((_resolve, reject) => {
+        opts?.signal?.addEventListener('abort', () => { reject(new Error('transport aborted')) }, { once: true })
+      })
+    })
+    const { manager } = setupManager(engine, localState, 'mac', makeTempDir('dsh-rp-cancel-remote-'))
+    try {
+      const abort = new AbortController()
+      const pending = manager.syncDevice('mac', { force: true, signal: abort.signal })
+      await probeStarted
+
+      // When the caller cancels the pending sync
+      abort.abort()
+      await expect(pending).rejects.toThrow('operation aborted')
+
+      // Then the transport saw the abort and the device is not marked failed or backed off
+      expect(transportSignal?.aborted).toBe(true)
+      const device = manager.listDevices()[0]
+      expect(device?.status).toBe('idle')
+      expect(device?.error).toBeUndefined()
+      expect(device?.nextRetryAt).toBeUndefined()
+    } finally {
+      manager.dispose()
+    }
+  })
+})

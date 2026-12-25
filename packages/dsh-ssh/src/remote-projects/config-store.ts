@@ -16,6 +16,7 @@ import type {
 } from '../protocol.ts'
 
 const MAX_PINNED_PER_DEVICE = 64
+const MAX_IGNORED_PER_DEVICE = 256
 const MAX_CACHED_DEVICES = 32
 const MAX_CACHED_PROJECTS_PER_DEVICE = 80
 const MAX_CACHED_SESSIONS_PER_PROJECT = 50
@@ -52,12 +53,12 @@ function sanitizeOptionalPath(value: unknown, field: string): string | undefined
   return trimmed
 }
 
-function sanitizePinnedProjects(value: unknown): RemotePinnedProject[] {
+function sanitizeProjects(value: unknown, limit = MAX_PINNED_PER_DEVICE): RemotePinnedProject[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
   const out: RemotePinnedProject[] = []
   for (const item of value) {
-    if (out.length >= MAX_PINNED_PER_DEVICE) break
+    if (out.length >= limit) break
     if (typeof item !== 'object' || item === null) continue
     const rawPath = (item as { path?: unknown }).path
     if (typeof rawPath !== 'string') continue
@@ -90,12 +91,14 @@ function normalizeDeviceConfig(raw: unknown): RemoteDeviceConfig | undefined {
   } catch {
     return undefined
   }
+  const ignoredProjects = sanitizeProjects(rec.ignoredProjects, MAX_IGNORED_PER_DEVICE)
   return {
     alias,
     enabled,
     ...(dshHomeVal !== undefined ? { dshHome: dshHomeVal } : {}),
     ...(dshBinVal !== undefined ? { dshBin: dshBinVal } : {}),
-    pinnedProjects: sanitizePinnedProjects(rec.pinnedProjects),
+    pinnedProjects: sanitizeProjects(rec.pinnedProjects),
+    ...(ignoredProjects.length > 0 ? { ignoredProjects } : {}),
   }
 }
 
@@ -154,8 +157,11 @@ export class RemoteProjectsConfigStore {
       ? undefined
       : (patch.dshBin !== undefined ? sanitizeOptionalPath(patch.dshBin, 'dshBin') : prev.dshBin)
     const nextPinned = patch.pinnedProjects !== undefined
-      ? sanitizePinnedProjects(patch.pinnedProjects)
+      ? sanitizeProjects(patch.pinnedProjects)
       : prev.pinnedProjects
+    const nextIgnored = patch.ignoredProjects !== undefined
+      ? sanitizeProjects(patch.ignoredProjects, MAX_IGNORED_PER_DEVICE)
+      : prev.ignoredProjects ?? []
 
     const updated: RemoteDeviceConfig = {
       alias,
@@ -163,6 +169,7 @@ export class RemoteProjectsConfigStore {
       ...(nextDshHome !== undefined ? { dshHome: nextDshHome } : {}),
       ...(nextDshBin !== undefined ? { dshBin: nextDshBin } : {}),
       pinnedProjects: nextPinned,
+      ...(nextIgnored.length > 0 ? { ignoredProjects: nextIgnored } : {}),
     }
 
     if (index >= 0) {
@@ -181,10 +188,12 @@ export class RemoteProjectsConfigStore {
     const current = this.getDevice(alias)
     const nextPinned = current.pinnedProjects.filter(p => p.path !== cleanPath)
     nextPinned.unshift(cleanTitle !== undefined ? { path: cleanPath, title: cleanTitle } : { path: cleanPath })
+    const nextIgnored = (current.ignoredProjects ?? []).filter(p => p.path !== cleanPath)
     return this.patchDevice({
       alias,
       enabled: true,
       pinnedProjects: nextPinned.slice(0, MAX_PINNED_PER_DEVICE),
+      ignoredProjects: nextIgnored,
     })
   }
 

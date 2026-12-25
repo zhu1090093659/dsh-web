@@ -177,6 +177,8 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
       ['connectTimeoutMs', true],
       ['showLocalDeviceName', true],
       ['sessionRowMeta', true],
+      ['remoteProjectsAutoRefresh', true],
+      ['showSidebarDeviceSelector', true],
     ])
   })
 
@@ -293,7 +295,7 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
     host.teardown()
   })
 
-  it('operator editing terminalFontFamily, connectTimeoutMs, showLocalDeviceName, or sessionRowMeta never tears down routes, upgrade, or tools', () => {
+  it('operator editing any live display or remote-project setting never tears down routes, upgrade, or tools', () => {
 
     // Given a running instance with active routes, terminal upgrade, and tools
     useDshHome()
@@ -310,6 +312,8 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
     const timeoutRef = config.connectTimeoutMs as unknown as Record<symbol, (next: number) => void>
     const localDeviceRef = config.showLocalDeviceName as unknown as Record<symbol, (next: boolean) => void>
     const rowMetaRef = config.sessionRowMeta as unknown as Record<symbol, (next: 'none') => void>
+    const autoRefreshRef = config.remoteProjectsAutoRefresh as unknown as Record<symbol, (next: boolean) => void>
+    const sideSelectorRef = config.showSidebarDeviceSelector as unknown as Record<symbol, (next: boolean) => void>
     fontRef[VOLATILE_WRITE]('"JetBrains Mono", monospace')
     host.emit('loader/volatile-update')
     timeoutRef[VOLATILE_WRITE](45_000)
@@ -317,6 +321,10 @@ describe('dsh-ssh host surfaces follow the plugin config', () => {
     localDeviceRef[VOLATILE_WRITE](true)
     host.emit('loader/volatile-update')
     rowMetaRef[VOLATILE_WRITE]('none')
+    host.emit('loader/volatile-update')
+    autoRefreshRef[VOLATILE_WRITE](true)
+    host.emit('loader/volatile-update')
+    sideSelectorRef[VOLATILE_WRITE](false)
     host.emit('loader/volatile-update')
 
 

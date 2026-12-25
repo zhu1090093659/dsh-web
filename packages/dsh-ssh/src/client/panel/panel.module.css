@@ -1016,3 +1016,23 @@
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
+
+.projectIgnored {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.projectChipRestore {
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  padding: 0 0 0 4px;
+  font: inherit;
+}
+
+.projectChipRestore:hover {
+  color: var(--dsw-alias-label-primary);
+  text-decoration: underline;
+}

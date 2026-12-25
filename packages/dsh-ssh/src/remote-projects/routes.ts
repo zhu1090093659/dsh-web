@@ -491,18 +491,26 @@ export function makeRemoteProjectsRoutes(deps: RemoteProjectsRoutesDeps): {
         const aliases = Array.isArray(body?.aliases)
           ? body.aliases.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
           : undefined
+        const abort = new AbortController()
+        const abortOnClose = (): void => {
+          if (!res.writableEnded) abort.abort()
+        }
+        res.on('close', abortOnClose)
         try {
           if (alias !== undefined) {
-            await manager.syncDevice(alias, { force })
+            await manager.syncDevice(alias, { force, signal: abort.signal })
             await refreshRouteReading(manager, [alias])
             writeJson(res, 200, { device: manager.listDevices().find(d => d.alias === alias), devices: manager.listDevices(), ...mirrorMeta() })
             return
           }
-          await manager.syncAll({ aliases, force })
+          await manager.syncAll({ aliases, force, signal: abort.signal })
           await refreshRouteReading(manager, aliases ?? manager.listDevices().filter(d => d.enabled).map(d => d.alias))
           writeJson(res, 200, { devices: manager.listDevices(), ...mirrorMeta() })
         } catch (error) {
+          if (abort.signal.aborted) return
           writeJson(res, 400, { error: errorMessageOf(error) })
+        } finally {
+          res.off('close', abortOnClose)
         }
       },
     },

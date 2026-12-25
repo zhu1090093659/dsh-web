@@ -25,6 +25,8 @@ describe('announcement default (issue #839)', () => {
     expect(value.connectTimeoutMs.get()).toBe(30_000)
     expect(value.showLocalDeviceName.get()).toBe(false)
     expect(value.sessionRowMeta.get()).toBe('both')
+    expect(value.remoteProjectsAutoRefresh.get()).toBe(false)
+    expect(value.showSidebarDeviceSelector.get()).toBe(true)
   })
 
   it('operator keeps an explicit true override', () => {

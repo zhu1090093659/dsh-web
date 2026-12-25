@@ -28,6 +28,7 @@ import { mountSidebarRemoteProjects } from './sidebar-mount.tsx'
 import { mountLocalSessionMeta, type LocalDeviceNamePreference, type WorkspaceDeviceScope } from './sidebar-session-meta.ts'
 import { SessionMetaCache } from './session-meta.ts'
 import type { SessionRowMetaPreference } from './session-row-meta.ts'
+import type { RemoteProjectsTogglePreference } from './preferences.ts'
 
 export const SIDEBAR_DEVICE_SLOT_ID = 'dsh-ssh-device-selector'
 export const WORKSPACE_HEADER_ADD_SLOT_ID = 'dsh-ssh-workspace-header-add'
@@ -105,7 +106,11 @@ export function registerRemoteProjectsSurfaces(
   ctx: ClientContext,
   controller: RemoteProjectsController,
   api: SshApi,
-  options: { showLocalDeviceName?: LocalDeviceNamePreference; sessionRowMeta?: SessionRowMetaPreference } = {},
+  options: {
+    showLocalDeviceName?: LocalDeviceNamePreference
+    sessionRowMeta?: SessionRowMetaPreference
+    showSidebarDeviceSelector?: RemoteProjectsTogglePreference
+  } = {},
 ): () => void {
   const slots = (ctx as unknown as { slots?: SlotsFace }).slots
   const disposers: Array<() => void> = []
@@ -181,12 +186,31 @@ export function registerRemoteProjectsSurfaces(
       }
     }))
 
-    disposers.push(slots.inject('sidebar.session.action', () => slots.register({
-      name: 'sidebar.session.action',
-      id: SIDEBAR_DEVICE_SLOT_ID,
-      order: 100,
-      inject: () => ({ controller }),
-    }, SidebarDeviceActionSlot as never)))
+    const registerDeviceSelector = (): (() => void) => {
+      let registered: (() => void) | null = null
+      const sync = (): void => {
+        const visible = options.showSidebarDeviceSelector?.get() !== false
+        if (visible && registered === null) {
+          registered = slots.inject('sidebar.session.action', () => slots.register({
+            name: 'sidebar.session.action',
+            id: SIDEBAR_DEVICE_SLOT_ID,
+            order: 100,
+            inject: () => ({ controller }),
+          }, SidebarDeviceActionSlot as never))
+        } else if (!visible && registered !== null) {
+          registered()
+          registered = null
+        }
+      }
+      sync()
+      const unsubscribe = options.showSidebarDeviceSelector?.subscribe(sync) ?? (() => {})
+      return () => {
+        unsubscribe()
+        registered?.()
+        registered = null
+      }
+    }
+    disposers.push(registerDeviceSelector())
 
     disposers.push(slots.inject('conversation.hero.options', () => slots.register({
       name: 'conversation.hero.options',

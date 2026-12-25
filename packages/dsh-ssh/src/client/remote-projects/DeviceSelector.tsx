@@ -251,7 +251,7 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
   const footer: MenuEntry[] = [
     {
       id: 'sync',
-      label: tt('projects.action.syncAll'),
+      label: tt(anySyncing ? 'projects.action.cancelSync' : 'projects.action.syncAll'),
       icon: <IconRefreshOutlineRegular className={anySyncing ? css.spinIcon : undefined} />,
     },
     ...(!snap.workspaceHeaderAddActive && snap.devices.length > 0
@@ -263,7 +263,8 @@ export function SidebarDeviceAction({ wide, children, controller }: SidebarDevic
   const onFooterSelect = (id: string): void => {
     if (id === 'sync') {
       setOpen(false)
-      void controller.syncDevices({ force: true })
+      if (anySyncing) controller.cancelSync()
+      else void controller.syncDevices({ force: true })
     } else if (id === 'add') {
       close()
       controller.openAddProjectDialog()

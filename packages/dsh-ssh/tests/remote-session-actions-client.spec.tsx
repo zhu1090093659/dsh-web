@@ -115,8 +115,12 @@ function makeClientFixture(options: {
       mirrors: mirrorTargets.map(t => t.localId),
       mirrorTargets,
     }),
-    syncRemoteProjects: async (opts?: { alias?: string; aliases?: string[]; force?: boolean }) => {
-      syncCalls.push(opts ?? {})
+    syncRemoteProjects: async (opts?: { alias?: string; aliases?: string[]; force?: boolean; signal?: AbortSignal }) => {
+      if (opts === undefined) syncCalls.push({})
+      else {
+        const { signal: _signal, ...recorded } = opts
+        syncCalls.push(recorded)
+      }
       return {
         devices: [device],
         mirrors: mirrorTargets.map(t => t.localId),

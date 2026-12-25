@@ -365,8 +365,8 @@ export function dispatchDenialReason(input) {
     coordinatorTools = DEFAULT_COORDINATOR_TOOLS,
     shellTools = DEFAULT_SHELL_TOOLS,
     planReadonlyTools = DEFAULT_PLAN_READONLY_TOOLS,
+    planApprovalGate = true,
     hasRunningChildren,
-    planApprovalEnabled,
   } = asRecord(input) ?? {}
   if (typeof toolName !== 'string') return undefined
 
@@ -374,7 +374,7 @@ export function dispatchDenialReason(input) {
     return delegatedCallerDenial(toolName)
   }
 
-  if (planApprovalEnabled !== false && planModeEffectiveActive(agent, ctx) === true && !planToolAllowed(toolName, args, planReadonlyTools)) {
+  if (planApprovalGate !== false && planModeEffectiveActive(agent, ctx) === true && !planToolAllowed(toolName, args, planReadonlyTools)) {
     return planApprovalDenial(toolName)
   }
 
@@ -414,6 +414,7 @@ export function installDispatchGuard(ctx, config = {}) {
   const planReadonlyTools = Array.isArray(config?.planReadonlyTools)
     ? config.planReadonlyTools
     : DEFAULT_PLAN_READONLY_TOOLS
+  const planApprovalGate = config?.planApprovalGate !== false
   const dispose = register.call(tools, execution => dispatchDenialReason({
     agent: execution?.agent,
     toolName: execution?.name,
@@ -422,14 +423,14 @@ export function installDispatchGuard(ctx, config = {}) {
     coordinatorTools,
     shellTools,
     planReadonlyTools,
-    planApprovalEnabled: config?.planApprovalEnabled,
+    planApprovalGate,
   }))
   return typeof dispose === 'function' ? dispose : () => undefined
 }
 
 /**
- * The row's `enabled` key is the whole-row off switch. `planApprovalEnabled: false`
- * skips only the plan approval gate; DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN stay active.
+ * The row's `enabled` key turns off the whole guard. `planApprovalGate: false`
+ * lifts only the plan-approval check; delegated-caller and sleep guards stay on.
  */
 export function apply(ctx, config = {}) {
   if (config?.enabled === false) return

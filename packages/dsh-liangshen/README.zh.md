@@ -54,6 +54,14 @@
 
 拨杆通过浏览器会话已经完成鉴权的 agent-preset Remote 命名空间驱动会话预设，不额外申请权限。它只在会话为空时改动预设，而那正是它渲染所在的新建会话页。
 
+## 输入框辅助
+
+「Web 扩展 → 梁神模式」设置卡集中提供输入框辅助开关。预测与增强只在组合预设为 `liangshen` 的会话中运行，其他预设保持原有输入框行为。
+
+- **下一条指令预测**默认关闭。助手回合结束且草稿为空、可编辑时，Host 使用会话当前模型路由给出 1 到 3 条完整的后续指令。点击候选或按 `Alt+Enter` 只填入草稿，不会发送；`Alt+Up` / `Alt+Down` 切换候选，`Esc` 收起。输入文字、切换会话或开始新回合都会使待返回或已显示的建议失效。
+- **Prompt 增强**默认关闭。草稿为纯文本且非空时，增强操作让同一 Host 模型路由在保留原意、语言、约束和标识符的前提下改写。结果与原文一起显示，绝不自动发送；只有文字和修订号都未变化时，「应用」才会替换草稿，过期结果不会覆盖后续输入。含引用 chip 的草稿不可增强。
+- 两项能力都使用需要鉴权的 Host 路由和现有 Host LLM 服务，不向浏览器下发额外凭据，也不增加独立模型端点。
+
 ## 智能体团队协作
 
 切换到梁神模式时，插件经宿主的官方 `agentTeams` 服务为根会话开启智能体团队协作：
@@ -132,13 +140,17 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 | `announceToAgent` | `false` | 按需开启：开启后向 agent 系统提示注入本插件公告。默认关闭，保持系统提示词干净。 |
 | `presentation` | `ptc` | 本插件所声明 preset 的 wire 呈现。取值写进 `tool-catalog` 行并驱动组合：它启用的 `@deepseek-ai/dsh-tool-registry-ptc` 行**就是** wire，`ptc` 因此收拢为 `run_code`、`native` 保持原生清单，目录文本描述的就是该组合产生的面。Host 提交改动后立即重新声明 preset，此后新建的会话即采用新值；已开始的会话保持其已声明的组合。已删除的 `both` 取值在注册时被拒绝——旧 profile 请迁移为 `ptc` 或 `native`。 |
 | `dispatcher` | `true` | 身份开关：开启时（出厂默认）所声明的 preset 在 persona 之后追加调度者规则段——复杂度分诊（L0/L1 直接执行；L2 分 L2-Clear 直接写计划后执行与 L2-Governed 走澄清访谈与计划审批）、共享任务板只是记账、不是第二个调度者（R0.5 兼容性闸门已随上游在 0.72.0 删除——新 harness 已整体移除旧代 Agent Teams 运行期，判据恒为缺席，与代次无关的任务板契约抽为常驻段保留）、L2 任务先澄清访谈再规划、Lead & Dispatch 身份与按「耦合度 × 并行收益」三选一的执行拓扑（Lead-Core / Hybrid / Fan-out）、R9 计划模式管线（计划模式是用户的开关：已经在该模式里就只读探索、写计划、经 `exit_plan_mode` 提交；不在就照常规划后执行，不向用户索要这个模式）、派发子代理并逐层审查与验收，以及落在 `todo_write` 的任务跟踪——其后是本地英文补充：访谈类新增内容，加上让任务看板停在做跟踪的表面、而不是派发路径的那一条，以及让登记的事实保持为锚点、而不是当前状态的那一条。这个块在本仓维护：2026-10-18 重新抽取，2026-11-02 按 0.55.0 同步，2026-11-03 再按 0.56.0 及该包尚未发布的 Agent Teams 改动同步一次，2026-11-13 又按 0.72.0 同步一次（二十三条反模式；删除 R0.5 闸门并把任务板契约留为常驻段；R0 补 L2-Clear / L2-Governed 分档与 [Execution Economy] 的「每步最多两次无进展就换招」闸门；G4 要求先检索外部先例（GitHub 文档与仓库、官方文档、论文、规范）再问用户；R1 的三套执行拓扑；Lead & Dispatch 身份；R2 补上 Harness 0.2.2 起显式路由可能仍受父路由限制；R8 改为相对 R1 授权的计划内直执来定义；R6 补上 Lead-Core / Hybrid 主干上「先修后交付」；R2 的 allowlist 三态；R8 被撤回的空 allowlist 兜底；R6 记录化的重派次数、不罚 hand_back、以及只对回归风险的界面改动要求 Before/After（纯文案、纯逻辑或新增改动不需要，无可靠 Before 时 After 加说明即可）；R7 每轮扫描即将升级或过期的项，以及删除测试；R5 的 [Limits] 规则——每个上限都写明它约束什么、单位、上限值、以及是否累计，外加 [Compact Delta Brief] 的精简任务书默认形态；R0 的「按影响而非按工作量停手」；常设子代理契约、报告协议与主控专用工具清单；以及 R9——按「计划模式是用户的开关」做了适配：本部署没有 enter_plan_mode 行，调度者也不主动向用户索要它）；行文按上游那套精简写法处理——每条规则一句判定，正文从约 35,000 字符压到约 22,200 字符，而每一条更正与新增都保留；更正就地应用，而不是作为一条自相矛盾的第二份副本追加；`DISPATCHER_RULES_PROVENANCE` 逐条记录每一次更正与每一处新增，并带上它来自的上游提交；`DISPATCHER_RULES_PROVENANCE.omissions` 记录本预设有意不带的两条上游内容，它们各自指向本预设没挂的工具（`dispatch_ledger` 工具，以及 `enter_plan_mode` / `leave_plan_mode` 两行），`DISPATCHER_RULES_PROVENANCE.removals` 记录上游已删除、本地随之移除的 R0.5 闸门；`node tools/check-dispatcher-rules.mjs` 对已安装的来源包报告漂移。关闭后回到仅含工作纪律的极简 persona。它与 `presentation` 正交：`presentation` 决定工具面，`dispatcher` 决定身份与流程纪律。 |
-| `autoEnterPlanMode` | `true` | 允许可选的 auto-router 在梁神任务的计划批准概率达到配置阈值时请求进入 Plan 模式。`liangshenWorkflow` 服务在每次需要判定的 pre-step 实时读取该值；总开关 `enabled` 也必须开启，且不影响其他预设。 |
-| `planApprovalGuard` | `true` | 在所声明的 preset 中启用 Plan 执行门禁。设为 false 只关闭计划批准检查，`DELEGATED_CALLER` 与 `ACTIVE_CHILD_SLEEP_FORBIDDEN` 守卫仍然生效。组合改动对之后新建的会话生效。 |
-| `planApprovalThreshold` | `0.5` | 计划批准概率阈值，范围为 `0.1–0.9`（含边界）。可选的 auto-router 将 `plan_approval_prob` 与 `liangshenWorkflow` 实时提供的当前值比较：阈值越高，越少自动进入 Plan；阈值越低，越多自动进入。不会改变其他预设或决策服务自身的响应。 |
 | `pagedToolPatterns` | `''` | 按需工具族（插件设置卡片中的「按需工具族」文本字段）：逗号分隔的前缀模式，每项为不含 `*` 的非空字面头部加单个结尾 `*`（例如 `mcp__*, browser_*, task_board_*`）。`parsePagedToolPatterns` 去空白、跳过空项后把解析出的数组同时写入所声明 preset 的 `tool-catalog`、`tool-activate` 与 `working-context` 三行（三行都按各自的 `pagedToolPatterns` 重放同一份会话日志，必须保持同源，否则目录的驱逐限制、`tool_activate` 的激活判定与 working-context 的状态投影会发生分叉，导致被扣留的命名空间无法再被重新激活）。留空或重置时不写覆盖项，继承 preset 出厂的 7 项清单（`['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`）；在设置卡片中，任一条目格式非法时草稿保持未写入状态，Host 侧收到含非法条目的文本时同样忽略并沿用出厂清单。 |
 | `idleReclaimSteps` | `0` | 空闲收回步数（插件设置卡片中的「空闲收回步数」数字字段）：非负整数，经覆盖层同时写入所声明 preset 的 `tool-catalog`、`tool-activate` 与 `working-context` 三行（三行按同一阈值重放会话日志，必须同源，否则目录的扣留、`tool_activate` 的判定与 working-context 的投影会对「哪些命名空间仍活跃」发生分叉）。`0` 或留空/重置继承出厂的「不收回」；负数或小数在设置卡片中保持草稿未写入，Host schema 以 `min(0)` 拒绝。收回是延迟的：过期只在下一次激活或压缩边界应用，不新增前缀缓存重建。 |
+| `autoPlanEntry` | `true` | 允许本地 auto-router 在梁神新任务需要计划批准时自动进入官方 Plan 模式。路由实时读取该设置，其他预设不受影响。 |
+| `planApprovalGate` | `true` | 启用梁神计划批准执行门禁。关闭后只放开这道门禁，子代理调用主控工具的限制与运行中子代理的纯等待守卫仍保留。设置经预设重声明生效，对之后组合的会话生效。 |
+| `promptPrediction` | `false` | 在梁神回合结束且草稿为空时启用下一条指令建议。只有明确采用建议才填入草稿，绝不自动发送。 |
+| `promptEnhancement` | `false` | 为非空纯文本梁神草稿启用增强操作。增强文本必须经预览，并由用户明确执行带修订号防护的应用。 |
+| `predictionCandidates` | `3` | 预测建议条数，取 1 到 3 的整数。 |
 
-各字段都可在 Web 设置界面（插件配置）或 profile patch（`dsh plugin` / `cordis.patch.yml`）中编辑。0.1.7 的设置契约下，插件自身的 Config 就是它的设置页：Host 为每个 profile entry 生成一张表单（entry id 为 `liangshen`，聚合安装下为生成的 `web-ui-liangshen` 行），每个字段都声明为 `volatile()`，因此写入被提交进运行中的插件实例，而不是重挂该行。塑造 preset 的字段（`presentation`、`dispatcher`、`planApprovalGuard`、`pagedToolPatterns` 与 `idleReclaimSteps`）再经声明抵达会话：插件把已提交的取值应用到 `presets/liangshen/agent.cordis.yml` 的对应行并重新声明 preset，因此真正被会话运行的是设置界面的取值，而不是包内文件。组合里没有的行或键绝不会被凭空写入——覆写只会收窄出厂配置。改动对之后新建的会话生效；已开始的会话保持其已声明的组合，因为 registry 拒绝重组已开始的会话。
+各字段都可在 Web 设置界面（插件配置）或 profile patch（`dsh plugin` / `cordis.patch.yml`）中编辑。0.1.7 的设置契约下，插件自身的 Config 就是它的设置页：Host 为每个 profile entry 生成一张表单（entry id 为 `liangshen`，聚合安装下为生成的 `web-ui-liangshen` 行），每个字段都声明为 `volatile()`，因此写入被提交进运行中的插件实例，而不是重挂该行。塑造 preset 的字段（`presentation`、`dispatcher`、`pagedToolPatterns`、`idleReclaimSteps` 与 `planApprovalGate`）再经声明抵达会话：插件把已提交的取值应用到 `presets/liangshen/agent.cordis.yml` 的对应行并重新声明 preset，因此真正被会话运行的是设置界面的取值，而不是包内文件。组合里没有的行或键绝不会被凭空写入——覆写只会收窄出厂配置。改动对之后新建的会话生效；已开始的会话保持其已声明的组合，因为 registry 拒绝重组已开始的会话。
+
+`autoPlanEntry`、`promptPrediction`、`promptEnhancement` 与 `predictionCandidates` 实时读取。两项输入框能力仍要求当前会话记录的预设为 `liangshen`；打开设置不会让其他预设获得这些能力。
 
 ## 行为与限制
 
@@ -148,7 +160,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - 注入的目录是持久消息：每个会话写入一次，另在工具面变化（分页激活、呈现变更）或压缩遮蔽已发布副本时替换一次，并留在历史中供后续请求使用；
 - 未观测到 prompt 组装的步不注入任何内容——目录绝不会由过期视图推测；
 - 若组合中不存在任何被接受的 persona section 名（`deployment:persona-prefix`、`deployment:persona`、`persona`），过滤器会保留组装结果并只告警一次，而不是发出空系统提示词；
-- plan mode 同时由其 `plan:policy` 段与 `dispatch-guard` 行上的执行硬门禁保障（见下方 `dispatch-guard` 条目）：计划模式有效激活期间，写入、shell、工作树、终端、委派与团队工具一律以 `PLAN_APPROVAL_REQUIRED` 拒绝，直到 `exit_plan_mode` 获批或关闭计划模式才解锁；`keepPlanPolicy: false` 只移除提示词策略文本，不会关闭该执行门禁；
+- `planApprovalGate` 开启（默认）时，plan mode 同时由其 `plan:policy` 段与 `dispatch-guard` 行上的执行硬门禁保障（见下方 `dispatch-guard` 条目）：计划模式有效激活期间，写入、shell、工作树、终端、委派与团队工具一律以 `PLAN_APPROVAL_REQUIRED` 拒绝，直到 `exit_plan_mode` 获批或关闭计划模式才解锁；`keepPlanPolicy: false` 只移除提示词策略文本，不会关闭该执行门禁。关闭 `planApprovalGate` 只移除计划批准检查，子代理调用主控工具的限制与运行中子代理的纯等待守卫仍保留；
 - 被分页扣留的工具（出厂模式 `['mcp__*', 'browser_*', 'task_board_*', 'team_*', 'squad*', 'ui_*', 'ssh_*']`，宿主内建工具全部常驻）在模型经 `tool_activate({ namespace })` 激活其命名空间（`__` 结尾头部取余下首个 `__` 段作为 MCP 服务名，其余头部去掉至多一个结尾 `_` 作为插件工具族名）之前不进 wire；同时最多三个分页命名空间保持激活，激活或调用已激活命名空间内的工具都会刷新新近度，激活第四个会把最近最少使用的逐回摘要状态，激活状态在压缩与恢复后从持久事件流重建。`ptc` 下分页同时限制作用域的工具注册表，未激活的命名空间既不进 `tools:sdk`，在 `run_code` 程序内同样不可达；可选 `idleReclaimSteps`（默认 `0` = 关闭）开启延迟空闲收回：连续 N 步无成功激活或调用的命名空间过期，但只在下一次激活或压缩边界应用，不新增前缀缓存重建；应用前仍常驻可达，成功调用即续命，过期与收回同样从持久事件流重放；
 - working-context 行只在其来源（plan-mode 状态、已激活的分页命名空间、进行中的 todo）可读时注入，否则省略；
 - 工具结果超过 4096 字符即被修剪，保留 2048 字符头部与 1024 字符尾部（守护稀疏索引槽位的同时保住错误尾部与退出码），避免超大输出挤占上下文；
@@ -160,7 +172,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - shell 挂载上游标准 Stdio 栈，POSIX 注册 `bash`，win32 注册 `pwsh`——每个宿主恰好挂一个 shell 工具，带简短功能描述标题卡片与确定性退出码；
 - 文件工具继承宿主文件沙箱（不挂载裸 `dsh-fs-local`）；
 - preset 与 shell 访问具有相同信任等级，安装前可自行审阅 `presets/liangshen/`；
-- 插件不发起网络请求，也不增加遥测；
+- 插件不增加遥测。预测与增强只在使用对应 opt-in 功能时经现有 Host LLM 服务发起模型请求，不增加独立端点或凭据存储；
 - 不要在已经产生内容的会话中途切换 preset；
 - 需要 DSH 0.3.0-rc.4 或更高版本。
 

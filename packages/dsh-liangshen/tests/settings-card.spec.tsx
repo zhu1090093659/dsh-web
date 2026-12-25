@@ -3,8 +3,10 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 
 import type {} from '../src/client/index.ts'
+import { zh } from '../src/client/locales.ts'
 import {
   PRESENTATION_CHOICES,
   LiangShenSettingsCard,
@@ -16,10 +18,7 @@ import {
 } from '../src/client/LiangShenSettingsCard.tsx'
 import { numberField, type FieldState } from '../src/client/settings-form.ts'
 
-afterEach(() => {
-  cleanup()
-  vi.useRealTimers()
-})
+afterEach(() => { cleanup() })
 
 const field: FieldState = { text: '', overridden: false, invalid: false }
 
@@ -36,19 +35,21 @@ function baseState(overrides: Partial<LiangShenSettingsCardState> = {}): LiangSh
     announceToAgent: field,
     presentation: field,
     dispatcher: field,
-    autoEnterPlanMode: field,
-    planApprovalGuard: field,
-    planApprovalThreshold: field,
     pagedToolPatterns: field,
     idleReclaimSteps: field,
+    autoPlanEntry: field,
+    planApprovalGate: field,
+    promptPrediction: field,
+    promptEnhancement: field,
+    predictionCandidates: field,
     ...overrides,
   }
 }
 
-function renderCard(state: LiangShenSettingsCardState) {
+function renderCard(state: LiangShenSettingsCardState, t: (key: string) => string = key => key) {
   const edit = vi.fn()
   const props = {
-    t: (key: string) => key,
+    t,
     useLiangShenSettingsCard: (select: (snapshot: LiangShenSettingsCardState) => LiangShenSettingsCardState) => select(state),
     edit,
     resetField: vi.fn(),
@@ -80,13 +81,15 @@ describe('LiangShenSettingsCard', () => {
       'settings-liangshen-announce',
       'settings-liangshen-presentation',
       'settings-liangshen-dispatcher',
-      'settings-liangshen-auto-enter-plan-mode',
-      'settings-liangshen-plan-approval-guard',
-      'settings-liangshen-plan-approval-threshold',
       'settings-liangshen-paged-tool-patterns',
       'settings-liangshen-idle-reclaim-steps',
+      'settings-liangshen-auto-plan-entry',
+      'settings-liangshen-plan-approval-gate',
+      'settings-liangshen-prompt-prediction',
+      'settings-liangshen-prompt-enhancement',
+      'settings-liangshen-prediction-candidates',
     ]) {
-      expect(document.getElementById(id), id).not.toBeNull()
+      expect(document.getElementById(id)?.getAttribute('id'), id).toBe(id)
     }
   })
 
@@ -244,256 +247,117 @@ describe('LiangShenSettingsCard', () => {
     expect(Object.keys(settings).length).toBe(2)
   })
 
-  it('operator sees the plan fields between dispatcher and the paged tool settings', () => {
-    // Given the settings card mounted with its default field state
-    renderCard(baseState())
-    // When the operator reads the field order from dispatcher through idle reclaim
-    const orderedIds = [
-      'settings-liangshen-dispatcher',
-      'settings-liangshen-auto-enter-plan-mode',
-      'settings-liangshen-plan-approval-guard',
-      'settings-liangshen-plan-approval-threshold',
-      'settings-liangshen-paged-tool-patterns',
-      'settings-liangshen-idle-reclaim-steps',
-    ]
-    const nodes = orderedIds.map(id => document.getElementById(id) as HTMLElement)
-    // Then every plan field renders in place ahead of the paged tool settings
-    for (const node of nodes) expect(node).toBeInstanceOf(HTMLElement)
-    for (let index = 0; index < nodes.length - 1; index += 1) {
-      expect(nodes[index]!.compareDocumentPosition(nodes[index + 1]!), orderedIds[index]).toBeGreaterThan(0)
+  it('operator toggles each workflow switch and edits prediction candidates with localized labels', () => {
+    // Given the workflow fields at their defaults, When the operator reads the card
+    // labels and clicks switch or input controls, Then zh copy renders and each edit stages its field.
+    const { edit } = renderCard(baseState({
+      autoPlanEntry: { text: 'true', overridden: false, invalid: false },
+      planApprovalGate: { text: 'true', overridden: false, invalid: false },
+      promptPrediction: { text: 'false', overridden: false, invalid: false },
+      promptEnhancement: { text: 'false', overridden: false, invalid: false },
+      predictionCandidates: { text: '3', overridden: false, invalid: false },
+    }), key => zh[key as keyof typeof zh] ?? key)
+    for (const label of ['自动进入 Plan 模式', '计划批准门禁', '提示词预测', '提示词增强', '预测候选数']) {
+      expect(screen.getByText(label).textContent).toBe(label)
     }
+    expect(screen.getByText(zh['settings.planApprovalGateHint']).textContent).toBe(zh['settings.planApprovalGateHint'])
+
+    fireEvent.click(optionFor('settings-liangshen-auto-plan-entry', '关'))
+    expect(edit).toHaveBeenCalledWith('autoPlanEntry', 'false')
+    fireEvent.click(optionFor('settings-liangshen-plan-approval-gate', '关'))
+    expect(edit).toHaveBeenCalledWith('planApprovalGate', 'false')
+    fireEvent.click(optionFor('settings-liangshen-prompt-prediction', '开'))
+    expect(edit).toHaveBeenCalledWith('promptPrediction', 'true')
+    fireEvent.click(optionFor('settings-liangshen-prompt-enhancement', '开'))
+    expect(edit).toHaveBeenCalledWith('promptEnhancement', 'true')
+    fireEvent.change(document.getElementById('settings-liangshen-prediction-candidates')!, { target: { value: '2' } })
+    expect(edit).toHaveBeenCalledWith('predictionCandidates', '2')
   })
 
-  it('operator edits the plan switches and threshold through the card controls', () => {
-    // Given the plan switches and threshold rendered at their inherit state
-    const { edit } = renderCard(baseState())
-    // When the operator turns the switches off and types a threshold
-    fireEvent.click(optionFor('settings-liangshen-auto-enter-plan-mode', 'settings.off'))
-    fireEvent.click(optionFor('settings-liangshen-plan-approval-guard', 'settings.off'))
-    fireEvent.change(document.getElementById('settings-liangshen-plan-approval-threshold')!, { target: { value: '0.25' } })
-    // Then each control stages its own field name and draft text
-    expect(edit.mock.calls.map(call => call[0])).toEqual(['autoEnterPlanMode', 'planApprovalGuard', 'planApprovalThreshold'])
-    expect(edit).toHaveBeenNthCalledWith(1, 'autoEnterPlanMode', 'false')
-    expect(edit).toHaveBeenNthCalledWith(2, 'planApprovalGuard', 'false')
-    expect(edit).toHaveBeenNthCalledWith(3, 'planApprovalThreshold', '0.25')
-  })
-
-  it('operator sees invalid threshold feedback and resets an overridden plan switch', () => {
-    // Given an overridden auto-enter switch and an invalid threshold draft
-    const resetField = vi.fn()
-    const state = baseState({
-      autoEnterPlanMode: { text: 'false', overridden: true, invalid: false },
-      planApprovalThreshold: { text: '0.91', overridden: false, invalid: true },
-    })
-    const props = {
-      t: (key: string) => key,
-      useLiangShenSettingsCard: (select: (snapshot: LiangShenSettingsCardState) => LiangShenSettingsCardState) => select(state),
-      edit: vi.fn(),
-      resetField,
-      save: vi.fn(),
-      discard: vi.fn(),
-    } as unknown as LiangShenSettingsCardProps
-    render(<LiangShenSettingsCard {...props} />)
-    fireEvent.click(screen.getByRole('button', { expanded: false }))
-    // When the operator reads the threshold error and resets the switch
-    const input = document.getElementById('settings-liangshen-plan-approval-threshold') as HTMLInputElement
-    const autoGroup = document.getElementById('settings-liangshen-auto-enter-plan-mode')!.parentElement!
-    fireEvent.click(Array.from(autoGroup.querySelectorAll('button')).find(button => button.textContent === 'settings.reset')!)
-    // Then the range error shows beside the draft and reset targets autoEnterPlanMode
-    expect(input.getAttribute('aria-invalid')).toBe('true')
-    expect(input.value).toBe('0.91')
-    expect(screen.getByText('settings.planApprovalThresholdInvalid').textContent).toBe('settings.planApprovalThresholdInvalid')
-    expect(resetField.mock.calls.map(call => call[0])).toEqual(['autoEnterPlanMode'])
-  })
-
-  it('operator cannot edit the plan fields while settings are read-only', () => {
-    // Given a read-only settings document
-    renderCard(baseState({ writable: false }))
-    // When the operator inspects the plan controls
-    const threshold = document.getElementById('settings-liangshen-plan-approval-threshold') as HTMLInputElement
-    // Then every plan control is disabled
-    expect(segmentOptions('settings-liangshen-auto-enter-plan-mode').every(option => option.disabled)).toBe(true)
-    expect(segmentOptions('settings-liangshen-plan-approval-guard').every(option => option.disabled)).toBe(true)
-    expect(threshold.disabled).toBe(true)
-  })
-
-  it('operator writes boolean plan picks and resets an override to inherit', async () => {
+  it('operator saves valid workflow edits to the host form and holds invalid candidate drafts', async () => {
+    // Given a writable host settings form bound to the card controller, When the operator
+    // saves booleans and candidate drafts of 0/4/2.5 versus 2/1, Then only valid values write.
     vi.useFakeTimers()
-    // Given stored false overrides on both plan switches
-    const { scope, user, batches } = planForm({ autoEnterPlanMode: false, planApprovalGuard: false })
-    const controller = new LiangShenSettingsCardController(scope)
-    const face = controller.inject()
-    try {
-      // When the operator turns auto-enter on and resets the guard override
-      face.edit('autoEnterPlanMode', 'true')
-      face.resetField('planApprovalGuard')
-      await vi.advanceTimersByTimeAsync(0)
-      // Then auto-enter stores boolean true while the guard returns to default true
-      expect(batches).toEqual([
-        [{ op: 'set', path: ['autoEnterPlanMode'], value: true }],
-        [{ op: 'unset', path: ['planApprovalGuard'] }],
-      ])
-      expect(user.autoEnterPlanMode).toBe(true)
-      expect(Object.hasOwn(user, 'planApprovalGuard')).toBe(false)
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().autoEnterPlanMode).toEqual({ text: 'true', overridden: true, invalid: false })
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalGuard).toEqual({ text: 'true', overridden: false, invalid: false })
-    } finally {
-      controller.dispose()
+    const base: LiangShenSettings = {
+      enabled: true,
+      autoPlanEntry: true,
+      planApprovalGate: true,
+      promptPrediction: false,
+      promptEnhancement: false,
+      predictionCandidates: 3,
     }
-  })
-
-  it('operator saves a valid typed threshold draft explicitly without a second write', async () => {
-    vi.useFakeTimers()
-    // Given a threshold field inheriting the composition default 0.5
-    const { scope, user, batches } = planForm()
+    let value: LiangShenSettings = { ...base }
+    let user: LiangShenSettings = {}
+    const listeners = new Set<() => void>()
+    const mutations: Array<Array<{ op: 'set' | 'unset', path: string[], value?: unknown }>> = []
+    const scope = {
+      getSnapshot: () => ({ status: 'ready', value, base, user, revision: mutations.length, writable: true }),
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+      mutate: async (ops: Array<{ op: 'set' | 'unset', path: string[], value?: unknown }>) => {
+        mutations.push(ops)
+        for (const op of ops) {
+          const key = op.path[0] as keyof LiangShenSettings
+          const nextValue: Record<string, unknown> = { ...value }
+          const nextUser: Record<string, unknown> = { ...user }
+          if (op.op === 'set') nextUser[key] = op.value
+          else delete nextUser[key]
+          nextValue[key] = op.op === 'set' ? op.value : base[key]
+          value = nextValue as LiangShenSettings
+          user = nextUser as LiangShenSettings
+        }
+        for (const listener of listeners) listener()
+        return true
+      },
+    } as unknown as ConfigForm<LiangShenSettings>
     const controller = new LiangShenSettingsCardController(scope)
-    const face = controller.inject()
     try {
-      // When the operator types 0.7 and saves before the typing pause ends
-      face.edit('planApprovalThreshold', '0.7')
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().dirty).toBe(true)
-      face.save()
-      await vi.advanceTimersByTimeAsync(0)
-      await vi.advanceTimersByTimeAsync(600)
-      // Then the number 0.7 lands once and the field settles clean and overridden
-      expect(batches).toEqual([[{ op: 'set', path: ['planApprovalThreshold'], value: 0.7 }]])
-      expect(user.planApprovalThreshold).toBe(0.7)
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalThreshold).toEqual({ text: '0.7', overridden: true, invalid: false })
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().dirty).toBe(false)
-    } finally {
-      controller.dispose()
-    }
-  })
-
-  it('operator discards an unsaved threshold draft back to the stored value', async () => {
-    vi.useFakeTimers()
-    // Given a stored threshold override of 0.8
-    const { scope, user, batches } = planForm({ planApprovalThreshold: 0.8 })
-    const controller = new LiangShenSettingsCardController(scope)
-    const face = controller.inject()
-    try {
-      // When the operator types a different draft and discards before saving
-      face.edit('planApprovalThreshold', '0.2')
-      face.discard()
-      await vi.advanceTimersByTimeAsync(600)
-      // Then nothing is written and the stored 0.8 stays in effect
-      expect(batches).toEqual([])
-      expect(user.planApprovalThreshold).toBe(0.8)
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalThreshold).toEqual({ text: '0.8', overridden: true, invalid: false })
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().dirty).toBe(false)
-    } finally {
-      controller.dispose()
-    }
-  })
-
-  it('operator clears a stored threshold with a blank draft to inherit again', async () => {
-    vi.useFakeTimers()
-    // Given a stored threshold override of 0.8 over the 0.5 composition default
-    const { scope, user, batches } = planForm({ planApprovalThreshold: 0.8 })
-    const controller = new LiangShenSettingsCardController(scope)
-    const face = controller.inject()
-    try {
-      // When the operator blanks the threshold and lets the pause flush
-      face.edit('planApprovalThreshold', '   ')
-      await vi.advanceTimersByTimeAsync(600)
-      // Then the user-layer key is unset and the field inherits 0.5 again
-      expect(batches).toEqual([[{ op: 'unset', path: ['planApprovalThreshold'] }]])
-      expect(Object.hasOwn(user, 'planApprovalThreshold')).toBe(false)
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalThreshold).toEqual({ text: '0.5', overridden: false, invalid: false })
-    } finally {
-      controller.dispose()
-    }
-  })
-
-  it('operator accepts threshold boundaries 0.1, 0.5 and 0.9 as numbers', async () => {
-    vi.useFakeTimers()
-    // Given a threshold field inheriting the composition default 0.5
-    const { scope, user, batches } = planForm()
-    const controller = new LiangShenSettingsCardController(scope)
-    const face = controller.inject()
-    try {
-      // When the operator enters each accepted boundary value in turn
-      // Then each draft is written as a number and settles valid
-      for (const input of ['0.1', '0.5', '0.9']) {
-        face.edit('planApprovalThreshold', input)
-        await vi.advanceTimersByTimeAsync(600)
-        expect(user.planApprovalThreshold, input).toBe(Number(input))
-        expect(batches.at(-1), input).toEqual([{ op: 'set', path: ['planApprovalThreshold'], value: Number(input) }])
-        expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalThreshold, input).toEqual({ text: input, overridden: true, invalid: false })
+      const face = controller.inject()
+      const snapshot = () => controller.inject().hooks.liangShenSettingsCard.getSnapshot()
+      for (const [fieldName, text] of [
+        ['autoPlanEntry', 'false'],
+        ['planApprovalGate', 'false'],
+        ['promptPrediction', 'true'],
+        ['promptEnhancement', 'true'],
+      ] as const) {
+        face.edit(fieldName, text)
+        await vi.advanceTimersByTimeAsync(10)
       }
-    } finally {
-      controller.dispose()
-    }
-  })
+      face.edit('predictionCandidates', '2')
+      await vi.advanceTimersByTimeAsync(700)
+      expect(snapshot().predictionCandidates).toMatchObject({ text: '2', invalid: false, overridden: true })
 
-  it('operator rejects out-of-range NaN and Infinity threshold drafts without saving', async () => {
-    vi.useFakeTimers()
-    // Given a threshold field inheriting the composition default 0.5
-    const { scope, user, batches } = planForm()
-    const controller = new LiangShenSettingsCardController(scope)
-    const face = controller.inject()
-    try {
-      // When the operator enters drafts outside 0.1 to 0.9 or non-finite values
-      // Then every draft stays visible and invalid while nothing is written
-      for (const input of ['0', '0.09', '0.91', '1', 'NaN', 'Infinity']) {
-        face.edit('planApprovalThreshold', input)
-        await vi.advanceTimersByTimeAsync(600)
-        expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalThreshold, input).toEqual({ text: input, overridden: false, invalid: true })
-        expect(face.hooks.liangShenSettingsCard.getSnapshot().invalid, input).toBe(true)
-        expect(batches, input).toEqual([])
-        expect(Object.hasOwn(user, 'planApprovalThreshold'), input).toBe(false)
+      for (const bad of ['0', '4', '2.5']) {
+        face.edit('predictionCandidates', bad)
+        expect(snapshot().predictionCandidates.invalid).toBe(true)
+        await vi.advanceTimersByTimeAsync(700)
+        expect(snapshot().predictionCandidates).toMatchObject({ text: bad, invalid: true })
       }
-      // And discarding clears the invalid state back to the inherited value
-      face.discard()
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().planApprovalThreshold).toEqual({ text: '0.5', overridden: false, invalid: false })
-      expect(face.hooks.liangShenSettingsCard.getSnapshot().invalid).toBe(false)
+      face.edit('predictionCandidates', '1')
+      await vi.advanceTimersByTimeAsync(700)
+      expect(snapshot().predictionCandidates).toMatchObject({ text: '1', invalid: false })
+      expect(user).toMatchObject({
+        autoPlanEntry: false,
+        planApprovalGate: false,
+        promptPrediction: true,
+        promptEnhancement: true,
+        predictionCandidates: 1,
+      })
+      const writtenCandidates = mutations
+        .flat()
+        .filter(op => op.path[0] === 'predictionCandidates' && op.op === 'set')
+        .map(op => op.value)
+      expect(writtenCandidates).toEqual([2, 1])
+
+      face.resetField('predictionCandidates')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(value.predictionCandidates).toBe(3)
+      expect(Object.hasOwn(user, 'predictionCandidates')).toBe(false)
     } finally {
       controller.dispose()
+      vi.useRealTimers()
     }
   })
 })
-
-function planForm(userInitial: Record<string, unknown> = {}, baseOverrides: Record<string, unknown> = {}) {
-  const base = {
-    autoEnterPlanMode: true,
-    planApprovalGuard: true,
-    planApprovalThreshold: 0.5,
-    ...baseOverrides,
-  }
-  const user: Record<string, unknown> = { ...userInitial }
-  const listeners = new Set<() => void>()
-  const batches: Array<Array<{ op: 'set' | 'unset'; path: string[]; value?: unknown }>> = []
-  let revision = 0
-  const scope = {
-    getSnapshot: () => ({
-      status: 'ready' as const,
-      value: { ...base, ...user },
-      base,
-      user: { ...user },
-      revision,
-      writable: true,
-    }),
-    subscribe: (listener: () => void) => {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
-    },
-    set: async () => true,
-    unset: async () => true,
-    mutate: async (batch: Array<{ op: 'set' | 'unset'; path: string[]; value?: unknown }>) => {
-      batches.push(batch)
-      for (const op of batch) {
-        const key = op.path[0]!
-        if (op.op === 'set') user[key] = op.value
-        else delete user[key]
-      }
-      revision += 1
-      for (const listener of [...listeners]) listener()
-      return true
-    },
-  }
-  return {
-    scope: scope as unknown as ConstructorParameters<typeof LiangShenSettingsCardController>[0],
-    user,
-    batches,
-  }
-}

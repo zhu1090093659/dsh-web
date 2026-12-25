@@ -112,22 +112,22 @@ describe('liangshen preset composition', () => {
     expect(row('guard')).toBe('')
   })
 
-  it('operator maps resolved planApprovalGuard onto the shipped dispatch-guard row and keeps preset YAML loadable', () => {
+  it('operator maps resolved planApprovalGate onto the shipped dispatch-guard row and keeps preset YAML loadable', () => {
     // Given the shipped preset rows and default or overridden host settings, When
-    // applyPresetOverrides maps planApprovalGuard to planApprovalEnabled, Then the
+    // applyPresetOverrides maps planApprovalGate to planApprovalGate, Then the
     // dispatch-guard row stays mounted with the mapped boolean and rows stay loadable.
     const shippedRows = readCompositionRows(preset, presetDir)
     const defaults = resolveConfig({})
-    expect(defaults.planApprovalGuard).toBe(true)
-    const guarded = applyPresetOverrides(shippedRows, { planApprovalEnabled: defaults.planApprovalGuard })
-    const relaxed = applyPresetOverrides(shippedRows, { planApprovalEnabled: false })
+    expect(defaults.planApprovalGate).toBe(true)
+    const guarded = applyPresetOverrides(shippedRows, { planApprovalGate: defaults.planApprovalGate })
+    const relaxed = applyPresetOverrides(shippedRows, { planApprovalGate: false })
     for (const [rowsList, expected] of [[guarded, true], [relaxed, false]] as const) {
       const matched = rowsList.filter(entry => (entry as CompositionRow).id === 'dispatch-guard')
       expect(matched).toHaveLength(1)
       const entry = matched[0] as CompositionRow
       expect(entry.name).toMatch(/dispatch-guard\.mjs$/)
       expect(entry.disabled).toBeUndefined()
-      expect(entry.config).toEqual({ planApprovalEnabled: expected })
+      expect(entry.config).toEqual({ planApprovalGate: expected })
     }
   })
 

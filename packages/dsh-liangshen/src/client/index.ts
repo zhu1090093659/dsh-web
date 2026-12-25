@@ -16,6 +16,8 @@ import { LiangShenSettingsCard, LiangShenSettingsCardController, type LiangShenS
 import { en, zh, type LiangShenKey } from './locales.ts'
 import { installPluginCard } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
+import { installPredictionClient } from './prediction.ts'
+import { installEnhancementClient } from './enhancement.ts'
 
 export const NS = 'liangshen'
 
@@ -106,8 +108,10 @@ export function apply(ctx: ClientContext): void {
     // Missing session or Remote services leave the lever inert instead of throwing.
   }
 
+  let settingsForm: ConfigForm<LiangShenSettings> | undefined
   try {
-    const settingsCard = new LiangShenSettingsCardController(bindSettingsForm(ctx))
+    settingsForm = bindSettingsForm(ctx)
+    const settingsCard = new LiangShenSettingsCardController(settingsForm)
     installPluginCard(ctx, {
       bundle: '@linxin666/dsh-liangshen',
       id: 'liangshen',
@@ -120,6 +124,22 @@ export function apply(ctx: ClientContext): void {
   } catch {
     // A missing settings surface removes only the card; the lever stays available.
   }
+
+  installPredictionClient(ctx, () => {
+    const value = settingsForm?.getSnapshot().value
+    return {
+      promptPrediction: value?.promptPrediction === true,
+      predictionCandidates: value?.predictionCandidates ?? 3,
+    }
+  }, {
+    subscribeConfig: listener => settingsForm?.subscribe(listener) ?? (() => {}),
+  })
+
+  installEnhancementClient(ctx, () => ({
+    promptEnhancement: settingsForm?.getSnapshot().value?.promptEnhancement === true,
+  }), {
+    subscribeConfig: listener => settingsForm?.subscribe(listener) ?? (() => {}),
+  })
 
   ctx.slots.inject('conversation.input.right', () => {
     try {

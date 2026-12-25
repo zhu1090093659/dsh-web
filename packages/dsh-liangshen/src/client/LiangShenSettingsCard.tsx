@@ -29,11 +29,13 @@ export interface LiangShenSettings {
   announceToAgent?: boolean
   presentation?: string
   dispatcher?: boolean
-  autoEnterPlanMode?: boolean
-  planApprovalGuard?: boolean
-  planApprovalThreshold?: number
   pagedToolPatterns?: string
   idleReclaimSteps?: number
+  autoPlanEntry?: boolean
+  planApprovalGate?: boolean
+  promptPrediction?: boolean
+  promptEnhancement?: boolean
+  predictionCandidates?: number
 }
 
 export interface LiangShenSettingsCardState extends CardShell {
@@ -41,11 +43,13 @@ export interface LiangShenSettingsCardState extends CardShell {
   announceToAgent: CardFieldState
   presentation: CardFieldState
   dispatcher: CardFieldState
-  autoEnterPlanMode: CardFieldState
-  planApprovalGuard: CardFieldState
-  planApprovalThreshold: CardFieldState
   pagedToolPatterns: CardFieldState
   idleReclaimSteps: CardFieldState
+  autoPlanEntry: CardFieldState
+  planApprovalGate: CardFieldState
+  promptPrediction: CardFieldState
+  promptEnhancement: CardFieldState
+  predictionCandidates: CardFieldState
 }
 
 export interface LiangShenSettingsCardFace extends CardActions {
@@ -64,11 +68,13 @@ export class LiangShenSettingsCardController {
       booleanField('announceToAgent'),
       choiceField('presentation', PRESENTATION_CHOICES),
       booleanField('dispatcher'),
-      booleanField('autoEnterPlanMode'),
-      booleanField('planApprovalGuard'),
-      numberField('planApprovalThreshold', { min: 0.1, max: 0.9 }),
       pagedToolPatternsField('pagedToolPatterns'),
       numberField('idleReclaimSteps', { integer: true, min: 0 }),
+      booleanField('autoPlanEntry'),
+      booleanField('planApprovalGate'),
+      booleanField('promptPrediction'),
+      booleanField('promptEnhancement'),
+      numberField('predictionCandidates', { integer: true, min: 1, max: 3 }),
     ])
     this.store = this.form.bind(() => this.projection())
   }
@@ -80,11 +86,13 @@ export class LiangShenSettingsCardController {
       announceToAgent: this.form.field('announceToAgent'),
       presentation: this.form.field('presentation'),
       dispatcher: this.form.field('dispatcher'),
-      autoEnterPlanMode: this.form.field('autoEnterPlanMode'),
-      planApprovalGuard: this.form.field('planApprovalGuard'),
-      planApprovalThreshold: this.form.field('planApprovalThreshold'),
       pagedToolPatterns: this.form.field('pagedToolPatterns'),
       idleReclaimSteps: this.form.field('idleReclaimSteps'),
+      autoPlanEntry: this.form.field('autoPlanEntry'),
+      planApprovalGate: this.form.field('planApprovalGate'),
+      promptPrediction: this.form.field('promptPrediction'),
+      promptEnhancement: this.form.field('promptEnhancement'),
+      predictionCandidates: this.form.field('predictionCandidates'),
     }
   }
 
@@ -169,39 +177,6 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         onEdit={(text) => { props.edit('dispatcher', text) }}
         onReset={() => { props.resetField('dispatcher') }}
       />
-      <BooleanField
-        id="settings-liangshen-auto-enter-plan-mode"
-        label={t('settings.autoEnterPlanMode')}
-        hint={t('settings.autoEnterPlanModeHint')}
-        onLabel={t('settings.on')}
-        offLabel={t('settings.off')}
-        {...fieldProps}
-        {...state.autoEnterPlanMode}
-        onEdit={(text) => { props.edit('autoEnterPlanMode', text) }}
-        onReset={() => { props.resetField('autoEnterPlanMode') }}
-      />
-      <BooleanField
-        id="settings-liangshen-plan-approval-guard"
-        label={t('settings.planApprovalGuard')}
-        hint={t('settings.planApprovalGuardHint')}
-        onLabel={t('settings.on')}
-        offLabel={t('settings.off')}
-        {...fieldProps}
-        {...state.planApprovalGuard}
-        onEdit={(text) => { props.edit('planApprovalGuard', text) }}
-        onReset={() => { props.resetField('planApprovalGuard') }}
-      />
-      <ValueField
-        id="settings-liangshen-plan-approval-threshold"
-        label={t('settings.planApprovalThreshold')}
-        hint={t('settings.planApprovalThresholdHint')}
-        placeholder="0.5"
-        {...fieldProps}
-        invalidLabel={t('settings.planApprovalThresholdInvalid')}
-        {...state.planApprovalThreshold}
-        onEdit={(text) => { props.edit('planApprovalThreshold', text) }}
-        onReset={() => { props.resetField('planApprovalThreshold') }}
-      />
       <ValueField
         id="settings-liangshen-paged-tool-patterns"
         label={t('settings.pagedToolPatterns')}
@@ -223,6 +198,62 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         {...state.idleReclaimSteps}
         onEdit={(text) => { props.edit('idleReclaimSteps', text) }}
         onReset={() => { props.resetField('idleReclaimSteps') }}
+      />
+      <BooleanField
+        id="settings-liangshen-auto-plan-entry"
+        label={t('settings.autoPlanEntry')}
+        hint={t('settings.autoPlanEntryHint')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.autoPlanEntry}
+        onEdit={(text) => { props.edit('autoPlanEntry', text) }}
+        onReset={() => { props.resetField('autoPlanEntry') }}
+      />
+      <BooleanField
+        id="settings-liangshen-plan-approval-gate"
+        label={t('settings.planApprovalGate')}
+        hint={t('settings.planApprovalGateHint')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.planApprovalGate}
+        onEdit={(text) => { props.edit('planApprovalGate', text) }}
+        onReset={() => { props.resetField('planApprovalGate') }}
+      />
+      <BooleanField
+        id="settings-liangshen-prompt-prediction"
+        label={t('settings.promptPrediction')}
+        hint={t('settings.promptPredictionHint')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.promptPrediction}
+        onEdit={(text) => { props.edit('promptPrediction', text) }}
+        onReset={() => { props.resetField('promptPrediction') }}
+      />
+      <BooleanField
+        id="settings-liangshen-prompt-enhancement"
+        label={t('settings.promptEnhancement')}
+        hint={t('settings.promptEnhancementHint')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.promptEnhancement}
+        onEdit={(text) => { props.edit('promptEnhancement', text) }}
+        onReset={() => { props.resetField('promptEnhancement') }}
+      />
+      <ValueField
+        id="settings-liangshen-prediction-candidates"
+        label={t('settings.predictionCandidates')}
+        hint={t('settings.predictionCandidatesHint')}
+        placeholder="3"
+        numeric
+        {...fieldProps}
+        invalidLabel={t('settings.predictionCandidatesInvalid')}
+        {...state.predictionCandidates}
+        onEdit={(text) => { props.edit('predictionCandidates', text) }}
+        onReset={() => { props.resetField('predictionCandidates') }}
       />
     </PluginSettingsCard>
   )

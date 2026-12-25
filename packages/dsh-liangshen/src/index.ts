@@ -17,10 +17,14 @@ import { applyPresetOverrides, omitUnavailablePresetRows, readPresetDefinition }
 import { LIANGSHEN_PRESET_ID } from './core/lever.ts'
 import { mountOnce } from './mount-once.ts'
 import { installTeamAutostart } from './team-mode.ts'
+import { installPredictionHost } from './host/prediction.ts'
+import { installEnhancementHost } from './host/enhancement.ts'
 
 export const name = 'liangshen'
 
 export const LIANGSHEN_SETTINGS_NAMESPACE = 'liangshen' as SettingsNamespace
+
+export const LIANGSHEN_WORKFLOW_SERVICE = 'liangshenWorkflow'
 
 export const inject = ['systemPrompt']
 
@@ -43,9 +47,11 @@ export interface Config {
   pagedToolPatterns?: ConfigField<string>
   /** Reclaim applies only at activation or compaction boundaries to avoid cache rebuilds. */
   idleReclaimSteps?: ConfigField<number>
-  autoEnterPlanMode?: ConfigField<boolean>
-  planApprovalGuard?: ConfigField<boolean>
-  planApprovalThreshold?: ConfigField<number>
+  autoPlanEntry?: ConfigField<boolean>
+  planApprovalGate?: ConfigField<boolean>
+  promptPrediction?: ConfigField<boolean>
+  promptEnhancement?: ConfigField<boolean>
+  predictionCandidates?: ConfigField<number>
 }
 
 export const Config = z.object({
@@ -58,9 +64,11 @@ export const Config = z.object({
   dispatcher: z.boolean().default(true).volatile(),
   pagedToolPatterns: z.string().default('').volatile(),
   idleReclaimSteps: z.number().min(0).default(0).volatile(),
-  autoEnterPlanMode: z.boolean().default(true).volatile(),
-  planApprovalGuard: z.boolean().default(true).volatile(),
-  planApprovalThreshold: z.number().min(0.1).max(0.9).default(0.5).volatile(),
+  autoPlanEntry: z.boolean().default(true).volatile(),
+  planApprovalGate: z.boolean().default(true).volatile(),
+  promptPrediction: z.boolean().default(false).volatile(),
+  promptEnhancement: z.boolean().default(false).volatile(),
+  predictionCandidates: z.number().step(1).min(1).max(3).default(3).volatile(),
 })
 
 export interface ResolvedConfig {
@@ -70,9 +78,15 @@ export interface ResolvedConfig {
   dispatcher: boolean
   pagedToolPatterns: string
   idleReclaimSteps: number
-  autoEnterPlanMode: boolean
-  planApprovalGuard: boolean
-  planApprovalThreshold: number
+  autoPlanEntry: boolean
+  planApprovalGate: boolean
+  promptPrediction: boolean
+  promptEnhancement: boolean
+  predictionCandidates: number
+}
+
+export interface LiangShenWorkflowService {
+  get(): ResolvedConfig
 }
 
 export const DEFAULT_CONFIG: ResolvedConfig = {
@@ -82,20 +96,11 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   dispatcher: true,
   pagedToolPatterns: '',
   idleReclaimSteps: 0,
-  autoEnterPlanMode: true,
-  planApprovalGuard: true,
-  planApprovalThreshold: 0.5,
-}
-
-export const LIANGSHEN_WORKFLOW_SERVICE = 'liangshenWorkflow'
-
-export interface LiangshenWorkflowSnapshot {
-  autoEnterPlanMode: boolean
-  planApprovalThreshold: number
-}
-
-export interface LiangshenWorkflowService {
-  get(): LiangshenWorkflowSnapshot
+  autoPlanEntry: true,
+  planApprovalGate: true,
+  promptPrediction: false,
+  promptEnhancement: false,
+  predictionCandidates: 3,
 }
 
 /** Read volatile references through `get()`; plain values pass through. */
@@ -104,6 +109,11 @@ function readField<T>(field: ConfigField<T>, fallback: T): T {
   const ref = field as { get?: () => T | undefined }
   const value = typeof ref.get === 'function' ? ref.get() : field as T
   return value === undefined ? fallback : value
+}
+
+function readPredictionCandidates(field: ConfigField<number>): number {
+  const value = readField(field, DEFAULT_CONFIG.predictionCandidates)
+  return Number.isInteger(value) && value >= 1 && value <= 3 ? value : DEFAULT_CONFIG.predictionCandidates
 }
 
 export function resolveConfig(config?: Config): ResolvedConfig {
@@ -115,9 +125,11 @@ export function resolveConfig(config?: Config): ResolvedConfig {
     dispatcher: readField(config?.dispatcher, DEFAULT_CONFIG.dispatcher),
     pagedToolPatterns: readField(config?.pagedToolPatterns, DEFAULT_CONFIG.pagedToolPatterns),
     idleReclaimSteps: readField(config?.idleReclaimSteps, DEFAULT_CONFIG.idleReclaimSteps),
-    autoEnterPlanMode: readField(config?.autoEnterPlanMode, DEFAULT_CONFIG.autoEnterPlanMode),
-    planApprovalGuard: readField(config?.planApprovalGuard, DEFAULT_CONFIG.planApprovalGuard),
-    planApprovalThreshold: readField(config?.planApprovalThreshold, DEFAULT_CONFIG.planApprovalThreshold),
+    autoPlanEntry: readField(config?.autoPlanEntry, DEFAULT_CONFIG.autoPlanEntry),
+    planApprovalGate: readField(config?.planApprovalGate, DEFAULT_CONFIG.planApprovalGate),
+    promptPrediction: readField(config?.promptPrediction, DEFAULT_CONFIG.promptPrediction),
+    promptEnhancement: readField(config?.promptEnhancement, DEFAULT_CONFIG.promptEnhancement),
+    predictionCandidates: readPredictionCandidates(config?.predictionCandidates),
   }
 }
 
@@ -149,32 +161,20 @@ function hostPackageAvailable(ctx: Context, specifier: string): boolean {
 
 function declaration(ctx: Context, base: PresetDefinition, values: ResolvedConfig): PresetDefinition {
   const plugins = omitUnavailablePresetRows(base.plugins, specifier => hostPackageAvailable(ctx, specifier))
-  return {
-    ...base,
-    plugins: applyPresetOverrides(plugins, {
-      presentation: values.presentation,
-      dispatcher: values.dispatcher,
-      pagedToolPatterns: values.pagedToolPatterns,
-      idleReclaimSteps: values.idleReclaimSteps,
-      planApprovalEnabled: values.planApprovalGuard,
-    }),
-  }
+  return { ...base, plugins: applyPresetOverrides(plugins, values) }
 }
 
 export const apply = mountOnce('@linxin666/dsh-liangshen', applyImpl)
 
 function applyImpl(ctx: Context, config?: Config): void {
-  if (typeof ctx.provide === 'function') {
-    ctx.provide(LIANGSHEN_WORKFLOW_SERVICE, {
-      get: (): LiangshenWorkflowSnapshot => {
-        const values = resolveConfig(config)
-        return {
-          autoEnterPlanMode: values.enabled && values.autoEnterPlanMode,
-          planApprovalThreshold: values.planApprovalThreshold,
-        }
-      },
-    } satisfies LiangshenWorkflowService)
-  }
+  installPredictionHost(ctx, () => resolveConfig(config))
+  installEnhancementHost(ctx, () => resolveConfig(config))
+
+  ctx.effect(() => {
+    if (typeof ctx.provide !== 'function') return () => {}
+    const service: LiangShenWorkflowService = { get: () => resolveConfig(config) }
+    return ctx.provide(LIANGSHEN_WORKFLOW_SERVICE, service)
+  }, 'dsh-liangshen: workflow config service')
 
   const registryOf = (): AgentPresetRegistry | undefined => {
     try {
@@ -287,7 +287,7 @@ function applyImpl(ctx: Context, config?: Config): void {
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    liangshenWorkflow?: LiangshenWorkflowService
+    liangshenWorkflow?: LiangShenWorkflowService
   }
   interface Events {
     /**

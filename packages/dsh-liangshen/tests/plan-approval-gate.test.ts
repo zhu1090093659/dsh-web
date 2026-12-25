@@ -242,10 +242,10 @@ describe('plan approval gate on the real tool pipeline', () => {
     }
   })
 
-  it('operator keeps plan gate behavior unchanged when planApprovalEnabled is explicitly true', async () => {
-    // Given planApprovalEnabled true on a real preset scope in active plan mode,
+  it('operator keeps plan gate behavior unchanged when planApprovalGate is explicitly true', async () => {
+    // Given planApprovalGate true on a real preset scope in active plan mode,
     // When write, bash and subagent dispatch, Then all are refused with no body run.
-    const harness = await setupHarness('user', { active: true, pending: true }, { planApprovalEnabled: true })
+    const harness = await setupHarness('user', { active: true, pending: true }, { planApprovalGate: true })
     try {
       const results = await harness.runBatch(['write', 'bash', 'subagent'])
       for (const result of results) {
@@ -258,11 +258,11 @@ describe('plan approval gate on the real tool pipeline', () => {
     }
   })
 
-  it('operator runs write, bash and subagent in plan mode when planApprovalEnabled is false without changing catalog', async () => {
-    // Given planApprovalEnabled false and active plan mode on a real tool pipeline,
+  it('operator runs write, bash and subagent in plan mode when planApprovalGate is false without changing catalog', async () => {
+    // Given planApprovalGate false and active plan mode on a real tool pipeline,
     // When write, bash and subagent run, Then bodies execute while catalog and step
     // declarations stay identical.
-    const harness = await setupHarness('user', { active: true, pending: true }, { planApprovalEnabled: false })
+    const harness = await setupHarness('user', { active: true, pending: true }, { planApprovalGate: false })
     try {
       const baselineCatalog = harness.catalogNames()
       const baselineStep = harness.stepNames()
@@ -279,11 +279,11 @@ describe('plan approval gate on the real tool pipeline', () => {
     }
   })
 
-  it('operator keeps DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN on real pipeline in plan mode when planApprovalEnabled is false', async () => {
-    // Given planApprovalEnabled false and plan mode active on real pipelines, When
+  it('operator keeps DELEGATED_CALLER and ACTIVE_CHILD_SLEEP_FORBIDDEN on real pipeline in plan mode when planApprovalGate is false', async () => {
+    // Given planApprovalGate false and plan mode active on real pipelines, When
     // a delegated child calls coordinator and execution tools and a root parent
     // sleeps with a running child, Then only the plan gate is relaxed.
-    const childHarness = await setupHarness('subagent', { active: true, pending: true }, { planApprovalEnabled: false })
+    const childHarness = await setupHarness('subagent', { active: true, pending: true }, { planApprovalGate: false })
     try {
       const results = await childHarness.runBatch(['ask_user_question', 'exit_plan_mode', 'write', 'bash', 'subagent'])
       expect(results[0]?.isError).toBe(true)
@@ -298,7 +298,7 @@ describe('plan approval gate on the real tool pipeline', () => {
       await childHarness.dispose()
     }
 
-    const rootHarness = await setupHarness('user', { active: true }, { planApprovalEnabled: false })
+    const rootHarness = await setupHarness('user', { active: true }, { planApprovalGate: false })
     try {
       rootHarness.setRunningChildren([{ id: 'kid-1', status: 'running' }])
       const sleepResults = await rootHarness.runBatch(['bash'], { bash: JSON.stringify({ command: 'sleep 20' }) })

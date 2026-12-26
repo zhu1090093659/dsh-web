@@ -23,6 +23,7 @@ Two defects and one missing surface in the dsh-usage pet linkage, reported toget
 
 - **Pricing at display time from peak/off-peak token buckets**: more flexible when prices change, but it doubles every ledger bucket and still cannot reprice history (the peak split is only known at fold time). A single stamped `cost` keeps the ledger shape and matches how the provider actually billed.
 - **BaseURL-based adapter matching** for unknown route ids: more general than the two-id alias, but no current route needs it (the pi-ai profiles carry their own well-known ids) and host tables drift silently; the family fallback already covers id drift.
+- **Built-in spend presets for third-party relay gateways** (requested in issue #2161 for TokenRiver at 0.35 retail / 0.32 negotiated discount tiers): rejected because relay prices are vendor-controlled and account-tiered rather than one published family price book. Stamping either tier onto a route would systematically understate or overstate cost for users on another tier and feed misleading `costCny` into budget consumers (for example squad `budgetCny`). Relay routes stay balance/plan probes only and their spend stays unpriced; vendor-specific promotional copy does not belong in the shipped price book.
 - **Merging the `deepseek` catalog row and the `deepseek-official` live row** in the overview: they are both runtime-offered routes probing the same endpoint; hiding one would need credential-equality heuristics not worth their complexity.
 
 ## Consequences

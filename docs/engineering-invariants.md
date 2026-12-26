@@ -28,6 +28,9 @@
 - **并发失败先排空再清理**：并发 worker 池遇错时记录首错、置位 `failed` 并在每个 `await` 后复查，使用 `Promise.allSettled` 等待全部 worker 退出后再 `rmSync` 临时目录，避免在途写操作重建目录或触发 Windows `EBUSY`。
 - **异步生命周期守卫**：插件单例挂载统一复用 [shared/host/mount-once.ts](../shared/host/mount-once.ts)（禁止各包手写永不释放的全局标志）；`stop()` 后所有异步续体（bootstrap、heartbeat、reconnect、socket connect、sweep）在每个 `await` 后检查 `#started`；租约/同步清理按本次 token 或 `cancel` 引用比对，防旧 attempt 误清活跃状态；`AbortSignal` 注册前先检 `signal.aborted`。
 - **关联元数据同结构存放**：幂等重放缓存与动作指纹等强关联字段合并存入同一条目（`ReplayEntry`），避免双 `Map` 淘汰或 `forget` 时产生同步缺口。
+- **Loader 行 id、`name` 与层级顺序**：loader 把含 `group` 子项在内的所有 entry 按 `id` 扁平建索引，同 `id` 后写覆盖先写且不报错；独立行 `id` 不得与官方 bundle 行重叠，聚合行使用 `web-ui-*` 命名空间并以 `familyIds:` 映射解耦；行 `name` 必须等于提供浏览器半区的包名，官方 `updateBundle` 等 remove-then-install 改写 `dsh.profile.bundles` 顺序后必须恢复原索引（`restoreBundleIndex`）。
+- **补丁目标寻址只认 entry 树**：判断行是否存在或读取声明 `id` 时只遍历顶层行、`insert` 列表与 `group: true` 的 `config` 递归；普通行的 `config` 内的 `id` 字段是业务配置数据而非 loader entry id（#2091）。
+- **Profile 覆盖写回先证权属与存活下限**：清理或修复 `cordis.patch.yml` 前先把可证明的陈旧行 `name` 对齐 bundle 声明，再取「组合快照 ∪ 所有可读 bundle 层声明」作存活下限；快照为空/被截断或任一层声明不可读时 fail-closed 不写盘，绝不把单点 `--dump-config` 缺席当作退役证据。清理只作用于键限于 `id`/`name`/`disabled` 且 `disabled` 为布尔的 bare override，行名修复只改已证明陈旧的 `name` 字段，保留 `config`、非本包形状行与注释，经备份 + 临时文件 + rename 原子落盘；家族根因、禁止模式、防线与信号见 [Owning Note](../.agents/notes/implemented/bug-fix/2026-12-26-cordis-patch-row-identity-family.md)。
 
 ## 4. 资源上限、协议与跨平台边界
 

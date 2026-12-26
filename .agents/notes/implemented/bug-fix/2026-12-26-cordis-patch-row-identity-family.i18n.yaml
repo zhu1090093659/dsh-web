@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-cordis-patch-row-identity-family.md: 5888eaea808a48dc9e26dcf42a46e2838fce6ead
+2026-12-26-cordis-patch-row-identity-family.zh.md: e8c216550b507197ecdb811601c1e396c15bd3f7

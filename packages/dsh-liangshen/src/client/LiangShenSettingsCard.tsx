@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { parsePredictionModelRoute } from '../core/prediction.ts'
+import { parsePredictionModelRoute, PREDICTION_TIMING_CHOICES } from '../core/prediction.ts'
 import { LiangShenMark } from './LiangShenMark.tsx'
 import { BooleanField, ChoiceField, PluginSettingsCard, SegmentField, ValueField, type FieldProps } from './PluginSettingsCard.tsx'
 import { CardForm, booleanField, choiceField, numberField, textField, type CardActions, type CardShell, type FieldSpec, type FieldState as CardFieldState } from './settings-form.ts'
@@ -68,6 +68,8 @@ export interface LiangShenSettings {
   promptEnhancement?: boolean
   predictionCandidates?: number
   predictionModel?: string
+  predictionTiming?: (typeof PREDICTION_TIMING_CHOICES)[number]
+  enhancementModel?: string
 }
 
 export interface LiangShenSettingsCardState extends CardShell {
@@ -84,6 +86,8 @@ export interface LiangShenSettingsCardState extends CardShell {
   promptEnhancement: CardFieldState
   predictionCandidates: CardFieldState
   predictionModel: CardFieldState
+  predictionTiming: CardFieldState
+  enhancementModel: CardFieldState
 }
 
 export interface LiangShenSettingsCardFace extends CardActions {
@@ -114,6 +118,8 @@ export class LiangShenSettingsCardController {
       booleanField('promptEnhancement'),
       predictionCandidatesField('predictionCandidates'),
       predictionModelField('predictionModel'),
+      choiceField('predictionTiming', PREDICTION_TIMING_CHOICES),
+      predictionModelField('enhancementModel'),
     ])
     this.modelCatalog = modelCatalog ?? new PredictionModelCatalogStore()
     this.store = this.form.bind(() => this.projection())
@@ -137,6 +143,8 @@ export class LiangShenSettingsCardController {
       promptEnhancement: this.form.field('promptEnhancement'),
       predictionCandidates: this.form.field('predictionCandidates'),
       predictionModel: this.form.field('predictionModel'),
+      predictionTiming: this.form.field('predictionTiming'),
+      enhancementModel: this.form.field('enhancementModel'),
     }
   }
 
@@ -163,6 +171,7 @@ interface PredictionModelFieldProps extends FieldProps {
   errorHint: string
   unavailableHint: string
   retryLabel: string
+  retryTestId?: string
   catalog: PredictionModelCatalogSnapshot
   onRetry: () => void
 }
@@ -235,7 +244,7 @@ function PredictionModelField(props: PredictionModelFieldProps) {
                 type="button"
                 className={cardCss.reset}
                 disabled={props.disabled}
-                data-testid="liangshen-prediction-model-retry"
+                data-testid={props.retryTestId ?? 'liangshen-prediction-model-retry'}
                 onClick={props.onRetry}
               >
                 {props.retryLabel}
@@ -380,6 +389,17 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         onEdit={(text) => { props.edit('promptPrediction', text) }}
         onReset={() => { props.resetField('promptPrediction') }}
       />
+      <ChoiceField
+        id="settings-liangshen-prediction-timing"
+        label={t('settings.predictionTiming')}
+        hint={t('settings.predictionTimingHint')}
+        choices={PREDICTION_TIMING_CHOICES.map(choice => ({ value: choice, label: t(`predictionTiming.${choice}`) }))}
+        presentation="segment"
+        {...fieldProps}
+        {...state.predictionTiming}
+        onEdit={(text) => { props.edit('predictionTiming', text) }}
+        onReset={() => { props.resetField('predictionTiming') }}
+      />
       <BooleanField
         id="settings-liangshen-prediction-history-reference"
         label={t('settings.predictionHistoryReference')}
@@ -453,6 +473,27 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         {...state.promptEnhancement}
         onEdit={(text) => { props.edit('promptEnhancement', text) }}
         onReset={() => { props.resetField('promptEnhancement') }}
+      />
+      <PredictionModelField
+        {...fieldProps}
+        {...state.enhancementModel}
+        id="settings-liangshen-enhancement-model"
+        label={t('settings.enhancementModel')}
+        hint={t('settings.enhancementModelHint')}
+        invalidLabel={t('settings.predictionModelInvalid')}
+        inheritLabel={t('settings.predictionModelFollow')}
+        unavailableLabel={t('settings.predictionModelUnavailable')}
+        loadingHint={t('settings.predictionModelLoading')}
+        emptyHint={t('settings.predictionModelEmptyHint')}
+        partialHint={t('settings.predictionModelPartialHint')}
+        errorHint={t('settings.predictionModelLoadError')}
+        unavailableHint={t('settings.predictionModelUnavailableHint')}
+        retryLabel={t('settings.predictionModelRetry')}
+        retryTestId="liangshen-enhancement-model-retry"
+        catalog={catalog}
+        onRetry={() => { if (typeof loadModels === 'function') void loadModels() }}
+        onEdit={(text) => { props.edit('enhancementModel', text) }}
+        onReset={() => { props.resetField('enhancementModel') }}
       />
     </PluginSettingsCard>
   )

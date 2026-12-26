@@ -12,13 +12,15 @@ Status: implemented
 
 预测的合格回复要求回合状态 closed、`turn.end` 的 `data.reason.kind === 'completed'`，且官方 `turn-tail` 数据的 `closing` 非空并带非空助手正文。以 `aborted`、`error`、`blocked`、`interrupted` 或 `max-tokens` 结束的回合以及 completed 但无助手正文的回合，都不请求、不渲染候选，也不推进锚点或顶掉上一条合格回复的建议。Host 也在有界最近事件窗口内要求最后一个 `turn/end` 的 reason 为 `completed`，并要求有界上下文在最后一个用户消息之后含非空助手回复正文。
 
-`predictionModel` 为空时预测跟随当前会话模型：Host 先读实时 Agent 的 `model.current()`，再读会话 `modelSelection` 投影的 `next`（回退 `lastUsed`），最后才回退 `requestHeader`；客户端读取 `modelSelection.next`（或会话 `projectionValues` 回退）以感知 `model/selection` 变化。跟随模式下切换当前会话模型会改变请求签名，中止旧在途请求、收起旧候选，并为当前回合请求一次。`predictionModel` 非空时（按首个 `/` 拆 `provider/model`，模型 id 可含更多 `/`，最大长度由 120 + 1 + 200 = 321 派生）只把预测路由到该 provider/model，覆盖值非法或调用失败绝不回退会话模型；增强始终使用当前会话模型。每次预测只发起一次有界模型调用：`PREDICTION_MAX_OUTPUT_TOKENS` 为 4096，Host 的 `PREDICTION_TIMEOUT_MS` 为 60 秒，浏览器的 `PREDICTION_CLIENT_TIMEOUT_MS` 为 66 秒（高于 Host 截止时间以让 Host 超时先结算）。这些预算为推理模型在推理 token 之后输出可见正文预留时间与输出 token 空间——非推理模型仍在流完成时立即返回——并不保证每个模型都产出候选。插件绝不修改 `reasoningEffort`，绝不按任何 provider 特判，绝不自动重试或重复模型调用；无可用正文的 `max-tokens`、超时与中止仍返回空候选。
+`predictionModel` 为空时预测跟随当前会话模型：Host 先读实时 Agent 的 `model.current()`，再读会话 `modelSelection` 投影的 `next`（回退 `lastUsed`），最后才回退 `requestHeader`；客户端读取 `modelSelection.next`（或会话 `projectionValues` 回退）以感知 `model/selection` 变化。跟随模式下切换当前会话模型会改变请求签名，中止旧在途请求、收起旧候选，并为当前回合请求一次。`predictionModel` 非空时（按首个 `/` 拆 `provider/model`，模型 id 可含更多 `/`，最大长度由 120 + 1 + 200 = 321 派生）只把预测路由到该 provider/model，覆盖值非法或调用失败绝不回退会话模型；增强路由由 `enhancementModel` 独立所有。每次预测只发起一次有界模型调用：`PREDICTION_MAX_OUTPUT_TOKENS` 为 4096，Host 的 `PREDICTION_TIMEOUT_MS` 为 60 秒，浏览器的 `PREDICTION_CLIENT_TIMEOUT_MS` 为 66 秒（高于 Host 截止时间以让 Host 超时先结算）。这些预算为推理模型在推理 token 之后输出可见正文预留时间与输出 token 空间——非推理模型仍在流完成时立即返回——并不保证每个模型都产出候选。插件绝不修改 `reasoningEffort`，绝不按任何 provider 特判，绝不自动重试或重复模型调用；无可用正文的 `max-tokens`、超时与中止仍返回空候选。
 
 两项能力都在 Host（`header.agentPreset`）与客户端（`useProjection('agentPreset')` 带回退且失败关闭）拒绝非梁神预设，预测还检查权限与 running/plain/空草稿状态，并只使用公开 slot 与 `InputActions` 契约，不接触私有 Lexical 或消息 DOM。候选生成本身绝不自动发送；显式点击或 `Alt+Enter` 重新核对会话、预设、运行/权限、空 plain 草稿、实时 `draftRev`、owner `turn`/`seq` 与签名/代次，然后执行一次 CAS `insertText` 后紧接同步 `submit()` 并立即收起。
 
-增强是对非空、无引用 occurrence 的纯文本草稿执行的显式操作，使用当前会话模型路由（`getRoute` 优先读实时 Agent `model.current()` 再回退 `requestHeader`，绝不使用 `predictionModel`），绝不自动发送。增强按钮带短文案、非 emoji 图标、可访问名称与清晰加载态。视口宽度至少 640px 时预览将原文与增强文并列为双栏，低于 640px 单栏排列；限高文本框内可滚动，取消与应用按钮位于滚动区外。应用前核对会话、预设、文字、修订号与 phase 后才调用 `inputActions.setDraft`；过期响应不能覆盖后续编辑。
+增强是对非空、无引用 occurrence 的纯文本草稿执行的显式操作，`enhancementModel` 为空时使用当前会话模型路由（`getRoute` 优先读实时 Agent `model.current()` 再回退 `requestHeader`，绝不使用 `predictionModel`），绝不自动发送。增强按钮带短文案、非 emoji 图标、可访问名称与清晰加载态。视口宽度至少 640px 时预览将原文与增强文并列为双栏，低于 640px 单栏排列；限高文本框内可滚动，取消与应用按钮位于滚动区外。应用前核对会话、预设、文字、修订号与 phase 后才调用 `inputActions.setDraft`；过期响应不能覆盖后续编辑。
 
-设置下拉框的模型选项来自 `GET /liangshen/prediction/models`，这是一条要求鉴权、只读的 Host 路由，调用 `listProviders()` 与 `listModels(provider)` 并带单 provider 超时上限（`PREDICTION_MODEL_CATALOG_TIMEOUT_MS`，默认 10 秒）。它只返回有界、去重、派生长度上限 321 的 `{ provider, model, label }` 条目，绝不暴露凭据或端点。部分 provider 失败或超时返回存活模型并置 `partial: true`；全部失败或超时返回受控 `internal_error` 且不暴露细节。浏览器 store 对 GET 应用自身超时（`PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS`，默认 13 秒）并清理 abort/dispose 定时器，在加载与错误间保留上一份 ready 选项。原生 `<select>` 只在 `ready` 目录缺少已存值时标注不可用。用户文案归包内 zh/en 字典与集中的 `dsh-i18n` ru 镜像。
+两个设置下拉框的模型选项都来自 `GET /liangshen/prediction/models`，这是一条要求鉴权、只读的 Host 路由，调用 `listProviders()` 与 `listModels(provider)` 并带单 provider 超时上限（`PREDICTION_MODEL_CATALOG_TIMEOUT_MS`，默认 10 秒）。它只返回有界、去重、派生长度上限 321 的 `{ provider, model, label }` 条目，绝不暴露凭据或端点。部分 provider 失败或超时返回存活模型并置 `partial: true`；全部失败或超时返回受控 `internal_error` 且不暴露细节。浏览器 store 对 GET 应用自身超时（`PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS`，默认 13 秒）并清理 abort/dispose 定时器，在加载与错误间保留上一份 ready 选项。原生 `<select>` 只在 `ready` 目录缺少已存值时标注不可用。用户文案归包内 zh/en 字典与集中的 `dsh-i18n` ru 镜像。
+
+`predictionTiming` 是默认 `turn` 的 volatile `turn | agents | manual` 选择，旧 profile 保持每轮后生成。`agents` 读取官方浏览器 `sessions.list` 快照中 `byId` 的 `origin === 'subagent'` `parentId`/`running`（排除普通 fork），带环保护遍历所有后代层级、忽略无关会话，并订阅列表，在最后个后代落定时重估同一锚点，不轮询也不新增 Host 路由；列表不可用时安全等待。`manual` 发布最新回合操作而不自动请求，只有显式 `request(sessionId)` 才清同签名 tombstone 并启动一次带进度状态的请求；收起手动候选后恢复操作而不重新生成。时机进入 `configKey` 与 `anchorSignature`。非空 `enhancementModel` 使用解析出的精确 provider/model，绝不读取 `predictionModel`，失败不改投；设置变化时客户端立即中止旧请求并清掉过期预览，Host 也独立丢弃迟到的在途旧结果。菜单状态只保留为键盘守卫，不再禁用增强点击或应用；不可增强状态显示不同的本地化提示原因。
 
 ## Testing
 
@@ -47,6 +49,8 @@ Status: implemented
 预测一生成就自动发送，或增强一返回就替换草稿被否决。两条路径都要求用户显式操作，增强在应用时还必须再次确认文字与修订号未变。
 
 为简化替换而读取私有 Lexical 编辑器，或用私有编辑器状态驱动发送被否决。私有节点与内部状态会耦合到壳层内部实现，并可能丢失 chip 或 quote。公开 slot 属主值与公开 InputActions 是唯一编辑器边界。
+
+轮询 Host Agent registry 或新增后代状态 endpoint 被否决。官方浏览器会话列表快照已经提供带订阅清理的血缘与运行状态，事件驱动重估避免第二事实源、轮询开销与新的鉴权面。预测与增强共用 `predictionModel` 也被否决，因为两种操作的费用、时延与质量要求独立。把打开或隐藏菜单视为草稿不可增强同样被否决：菜单守卫属于键盘处理，不属于鼠标资格。
 
 ## Consequences
 

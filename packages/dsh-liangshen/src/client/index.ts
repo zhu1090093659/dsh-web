@@ -132,15 +132,20 @@ export function apply(ctx: ClientContext): void {
       predictionHistoryReference: value?.predictionHistoryReference === true,
       predictionCandidates: value?.predictionCandidates ?? 3,
       predictionModel: typeof value?.predictionModel === 'string' ? value.predictionModel : '',
+      predictionTiming: value?.predictionTiming,
     }
   }, {
     subscribeConfig: listener => settingsForm?.subscribe(listener) ?? (() => {}),
     isConfigReady: () => settingsForm?.getSnapshot().status === 'ready',
   })
 
-  installEnhancementClient(ctx, () => ({
-    promptEnhancement: settingsForm?.getSnapshot().value?.promptEnhancement === true,
-  }), {
+  installEnhancementClient(ctx, () => {
+    const value = settingsForm?.getSnapshot().value
+    return {
+      promptEnhancement: value?.promptEnhancement === true,
+      enhancementModel: typeof value?.enhancementModel === 'string' ? value.enhancementModel : '',
+    }
+  }, {
     subscribeConfig: listener => settingsForm?.subscribe(listener) ?? (() => {}),
   })
 

@@ -207,7 +207,7 @@ describe('liangshen enhancement overlay components', () => {
     expect(nullPreset.fetchCalls).toEqual([])
   })
 
-  it('user button is disabled and issues no request while running empty menu open or chip attached', async () => {
+  it('user button explains ineligible states while menu open remains clickable', async () => {
     // Given: ineligible composer states on an otherwise liangshen session
     const cases: MountOptions[] = [
       { running: true },
@@ -229,11 +229,14 @@ describe('liangshen enhancement overlay components', () => {
         button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
       })
       disabledStates.push(button?.disabled === true)
+      if (entry.draft === '') expect(button?.title).toBe(zh['enhancement.disabledEmpty'])
+      if (entry.running === true) expect(button?.title).toBe(zh['enhancement.disabledRunning'])
+      if (entry.menuOpen === true) expect(button?.title).toBe(zh['enhancement.buttonAria'])
       totalFetch += ctx.fetchCalls.length
     }
-    // Then: every button is disabled and zero host enhancement requests were sent
-    expect(disabledStates).toEqual(cases.map(() => true))
-    expect(totalFetch).toBe(0)
+    // Then: only the menu case stays enabled and sends one host enhancement request
+    expect(disabledStates).toEqual([true, true, true, false, true, true, true])
+    expect(totalFetch).toBe(1)
   })
 
   it('user Escape and Cancel close preview without editing draft while IME Escape stays in editor', async () => {

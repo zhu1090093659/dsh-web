@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
 import { applyPresetOverrides, omitUnavailablePresetRows, readPresetDefinition } from './composition.ts'
 import { LIANGSHEN_PRESET_ID } from './core/lever.ts'
+import { PREDICTION_TIMING_CHOICES, type PredictionTiming } from './core/prediction.ts'
 import { mountOnce } from './mount-once.ts'
 import { installTeamAutostart } from './team-mode.ts'
 import { installPredictionHost } from './host/prediction.ts'
@@ -54,6 +55,8 @@ export interface Config {
   promptEnhancement?: ConfigField<boolean>
   predictionCandidates?: ConfigField<number>
   predictionModel?: ConfigField<string>
+  predictionTiming?: ConfigField<PredictionTiming>
+  enhancementModel?: ConfigField<string>
 }
 
 export const Config = z.object({
@@ -73,6 +76,8 @@ export const Config = z.object({
   promptEnhancement: z.boolean().default(false).volatile(),
   predictionCandidates: z.number().step(1).min(1).max(3).default(3).volatile(),
   predictionModel: z.string().default('').volatile(),
+  predictionTiming: z.union([...PREDICTION_TIMING_CHOICES]).default('turn').volatile(),
+  enhancementModel: z.string().default('').volatile(),
 })
 
 export interface ResolvedConfig {
@@ -89,6 +94,8 @@ export interface ResolvedConfig {
   promptEnhancement: boolean
   predictionCandidates: number
   predictionModel: string
+  predictionTiming: PredictionTiming
+  enhancementModel: string
 }
 
 export interface LiangShenWorkflowService {
@@ -109,6 +116,8 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   promptEnhancement: false,
   predictionCandidates: 3,
   predictionModel: '',
+  predictionTiming: 'turn',
+  enhancementModel: '',
 }
 
 /** Read volatile references through `get()`; plain values pass through. */
@@ -129,6 +138,11 @@ function readPredictionModel(field: ConfigField<string>): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function readPredictionTiming(field: ConfigField<PredictionTiming>): PredictionTiming {
+  const value = readField(field, DEFAULT_CONFIG.predictionTiming)
+  return (PREDICTION_TIMING_CHOICES as readonly unknown[]).includes(value) ? value : DEFAULT_CONFIG.predictionTiming
+}
+
 export function resolveConfig(config?: Config): ResolvedConfig {
   const rawPresentation = readField<Presentation | 'both'>(config?.presentation, DEFAULT_CONFIG.presentation)
   return {
@@ -145,6 +159,8 @@ export function resolveConfig(config?: Config): ResolvedConfig {
     promptEnhancement: readField(config?.promptEnhancement, DEFAULT_CONFIG.promptEnhancement),
     predictionCandidates: readPredictionCandidates(config?.predictionCandidates),
     predictionModel: readPredictionModel(config?.predictionModel),
+    predictionTiming: readPredictionTiming(config?.predictionTiming),
+    enhancementModel: readPredictionModel(config?.enhancementModel),
   }
 }
 

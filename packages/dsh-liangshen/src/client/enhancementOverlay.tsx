@@ -9,6 +9,7 @@ import type {
   EnhancementInputFacts,
   EnhancementSubagentMode,
 } from './enhancement.ts'
+import { enhancementDisabledReason } from './enhancement.ts'
 import css from './enhancement.module.css'
 
 export interface EnhancementInjected {
@@ -112,6 +113,12 @@ export function EnhancementButton(props: EnhancementButtonProps) {
 
   const busy = snapshot.sessionId === currentSessionId && snapshot.status === 'loading'
   const enabled = !busy && enhancement.isEnhanceable(facts)
+  const disabledReason = enabled || busy ? undefined : enhancementDisabledReason(facts)
+  const title = busy
+    ? enhancement.text('enhancement.buttonBusy')
+    : disabledReason === undefined
+      ? enhancement.text('enhancement.buttonAria')
+      : enhancement.text(disabledReason)
   const keepFocus = (event: { preventDefault(): void }): void => { event.preventDefault() }
 
   return (
@@ -122,7 +129,8 @@ export function EnhancementButton(props: EnhancementButtonProps) {
       data-dsh-part="enhancement-button"
       data-testid="liangshen-enhancement-button"
       aria-label={enhancement.text('enhancement.buttonAria')}
-      title={busy ? enhancement.text('enhancement.buttonBusy') : enhancement.text('enhancement.buttonAria')}
+      title={title}
+      data-disabled-reason={disabledReason}
       aria-busy={busy ? 'true' : 'false'}
       disabled={!enabled}
       onMouseDown={keepFocus}

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # =============================================================================
-# dsh-web 挂载冒烟编排（CI plugin-mount 用 checkout intent，release verify-release 与
-# 本地缺省用 registry intent）：
+# dsh-web 挂载冒烟编排（CI plugin-mount 与 NPM_PUBLISH_ENABLED != 'true' 时的 release
+# verify-release 用 checkout intent；NPM_PUBLISH_ENABLED == 'true' 的 verify-release
+# 与本地缺省用 registry intent）：
 #
 #   registry intent（FAMILY_TGZS_DIR 为空）：
 #     不 pack 本地包、不改写依赖，在两个互相隔离的 scratch DSH_HOME 下真装线上包：
@@ -11,13 +12,16 @@
 #       2) legacy profile：先校验线上 @linxin666/dsh-web-ui-all dist-tags.latest
 #          对应 tarball 的 integrity / coverage / dsh.migrate.to，再尝试官方 CLI
 #          真装该线上 legacy 包；若现代运行时兼容门或旧原生依赖使官方安装拒绝，
-#          记录退出码与命令输出（不改版本、不强绕构建），随后在该 legacy profile
-#          安装线上目标聚合包并验证 --dump-config 与无头渲染。若官方真装成功，
-#          则先 dsh plugin remove legacy 再装线上目标包并做同样的迁移后验证。
+#          按判据分类（compatibility-gate / native-lifecycle-failed / cli-exit-nonzero），
+#          同时输出根因匹配行与日志尾部（不改版本、不剥离代理环境、不强绕构建/兼容门），
+#          随后重建干净一次性 scratch 子 profile 安装线上目标聚合包并验证
+#          --dump-config 与无头渲染。若官方真装成功，则先 dsh plugin remove legacy
+#          再装线上目标包并做同样的迁移后验证。
 #
-#   checkout intent（FAMILY_TGZS_DIR 非空，CI plugin-mount 使用）：
-#     pnpm pack 当前 checkout 的聚合包与家族 tarball，经 e2e-mount-rewrite 把
-#     workspace 家族依赖改写为本地 file: tarball，挂载进 scratch profile 并渲染。
+#   checkout intent（FAMILY_TGZS_DIR 非空，CI plugin-mount 与未开 npm 发布的 release 使用）：
+#     调用方预先用 pnpm build + pnpm pack 把家族 tarball 放入 FAMILY_TGZS_DIR；本脚本
+#     只 pack checkout 聚合包并经 e2e-mount-rewrite 把 workspace 家族依赖改写为本地
+#     file: tarball（卫星等外部 @linxin666 依赖仍走 registry），挂载并渲染。
 #
 # 环境变量（均可省略）：
 #   DSH_CMD           dsh 命令；缺省 PATH 上的 dsh，回退 npx 拉官方包
@@ -260,10 +264,18 @@ run_registry_intent() {
     node "$ROOT/scripts/e2e-registry.mjs" assert-deps-absent --dir "$legacy_profile" --name "$LEGACY_PACKAGE"
   else
     local legacy_rc=$?
-    legacy_mode="legacy-artifact-verified-cli-install-rejected"
-    warn "[legacy] 官方 CLI 安装线上 legacy $LEGACY_PACKAGE@$legacy_version 返回退出码 $legacy_rc；不改版本、不强绕构建/兼容门。命令输出尾部："
+    local legacy_failure_kind
+    legacy_failure_kind="$(node "$ROOT/scripts/e2e-registry.mjs" classify-legacy-failure --file "$legacy_log" 2> "$LOG_DIR/legacy-cause-lines.log")"
+    [[ "$legacy_failure_kind" =~ ^[a-z-]+$ ]] || legacy_failure_kind="cli-exit-nonzero"
+    legacy_mode="legacy-artifact-verified-cli-install-rejected:$legacy_failure_kind"
+    warn "[legacy] 官方 CLI 安装线上 legacy $LEGACY_PACKAGE@$legacy_version 返回退出码 $legacy_rc（失败判据分类：$legacy_failure_kind）；不改版本、不剥离代理环境、不强绕构建/兼容门"
+    if [ -s "$LOG_DIR/legacy-cause-lines.log" ]; then
+      warn "[legacy] 根因匹配行（最多 20 行，避免被后续编译日志挤出 tail）："
+      cat "$LOG_DIR/legacy-cause-lines.log" >&2
+    fi
+    warn "[legacy] 命令输出尾部 60 行："
     tail -n 60 "$legacy_log" >&2 || true
-    warn "[legacy] 线上 legacy tarball integrity/coverage/migrate.to 已硬校验通过；失败安装的一次性 scratch profile 留有失败原生构建状态，重建干净 scratch 子目录验证迁移目标安装与渲染"
+    warn "[legacy] 线上 legacy tarball integrity/coverage/migrate.to 已硬校验通过；为排除失败原生构建或半安装残留，重建干净一次性 scratch 子 profile 验证迁移目标安装与渲染"
     rm -rf "$legacy_profile"
     mkdir -p "$legacy_profile"
     seed_profile "$legacy_profile"

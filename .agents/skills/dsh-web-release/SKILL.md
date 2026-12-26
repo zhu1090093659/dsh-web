@@ -43,8 +43,9 @@ whenToUse: Explicit dsh-web release/publish requests; release-pipeline, automati
   恢复记录
   `.agents/notes/archived/process/2026-08-30-restore-npm-publish-alpha.2.md`）。
   若将来 cohort 再次无法从 registry 解析，把开关改回 `'false'`，tag 推送即退回
-  GitHub-Release-only；注意 `verify-release` 缺省走 registry intent 真装线上包，版本未上
-  npm 时须先恢复 npm 发布或改用 `FAMILY_TGZS_DIR` checkout intent 验证构建。
+  GitHub-Release-only；此时 `verify-release` 自动走 checkout intent（按
+  `NPM_PUBLISH_ENABLED != 'true'` 门控执行 `pnpm build`、打包 `packages/dsh-*` 家族
+  tarball 到 `$RUNNER_TEMP/family-tgzs` 并设置 `FAMILY_TGZS_DIR`），不要求 tag 版本已上 npm。
 - 根 package.json 是 private（不发布）；`pnpm -r publish` 自动跳过。它的 `version` 与家族包同步 bump：git / link 安装仓库根别名 bundle 时，插件管理器显示的就是它。
 - **分支模型**：`dev` 是开发分支（集成分支），本地开发与远程 PR 统一以
   `dev` 为目标（远端默认分支）；`main` 是稳定分支（发布分支），只接收
@@ -274,7 +275,7 @@ git checkout dev && git merge main && git push origin dev
 4. **生成 release notes**：只采用已提交的 `docs/release-notes/$TAG.md`。文件缺失时先运行 `node scripts/release-notes.mjs $TAG` 得到提交清单（包含上一 tag 以来的全部常规提交，**含合并进来的分支提交**，不能只走 `--first-parent`，v0.1.15 曾因此漏掉整条 perf/refactor 分支），但该清单不是发布说明；必须按 [docs/AGENTS.md](../../../docs/AGENTS.md) 的发布说明规范改写为固定分组、一句一条的用户可感知变化，并提交后才能继续发布。发布前执行，失败即中止，不触碰 npm；
 5. `pnpm -r publish --no-git-checks --access public`（NPM_TOKEN 写入 ~/.npmrc，拓扑序发布，workspace:* 自动转真实版本；private 包由 pnpm 自动跳过——若某 private 包被聚合依赖引用，先解除引用或改为公开，否则全家桶安装 404），随后 `node scripts/verify-registry.mjs <tag版本>` 校验每个家族包该版本的 `dist-tags.latest`、版本文档、tarball integrity 与内容覆盖，并校验 legacy 包自身 `dist-tags.latest` 与 tarball：pnpm 的逐包成功行不是信任边界，registry 传播会滞后数分钟（v0.3.18 实测约 10 分钟）甚至静默丢版本；断言失败即中止，不进入 legacy 双发步骤；
 6. 仅当仍处于迁移双发窗口、目标包已从 registry 验证可读且旧包该版本尚未占用时，运行 `node scripts/publish-legacy-aggregate.mjs <tag版本>` 发布旧聚合包 `@linxin666/dsh-web-ui-all`；脚本必须有窗口计数 / 跳过已发布版本的保护。窗口结束后不得继续发布旧包，改为执行一次 `npm deprecate @linxin666/dsh-web-ui-all "迁移到 @linxin666/dsh-web-all；详见该版本 Release notes"` 并核对 deprecation 元数据；
-7. `verify-release` job 以 registry intent 运行 `scripts/e2e-mount.sh`（传入 `RELEASE_VERSION`）：在隔离 scratch home 中从 npm 真装线上 `@linxin666/dsh-web-all@<version>` 与处理线上 legacy `@linxin666/dsh-web-ui-all` 到目标版本的迁移验证（`--dump-config` + `dsh web` + Playwright），不打包本地聚合包、不改写依赖；通过后 `gh release create --notes-file` 创建 GitHub Release（notes 即第 4 步生成的内容）；Release 只保留 GitHub 自动源码归档，不附 npm tarball（与官方 DSH 一致，v0.2.4 起约定）。
+7. `verify-release` job 按 `NPM_PUBLISH_ENABLED` 选择 `scripts/e2e-mount.sh` 的 intent：`NPM_PUBLISH_ENABLED == 'true'` 时运行 `Mount + headless-render smoke (registry)`（传 `RELEASE_VERSION`、不设 `FAMILY_TGZS_DIR`、不执行本地 Build/Pack），在隔离 scratch home 中从 npm 真装线上 `@linxin666/dsh-web-all@<version>` 与处理线上 legacy `@linxin666/dsh-web-ui-all` 到目标版本的迁移验证（`--dump-config` + `dsh web` + Playwright），legacy 官方 CLI 安装若被运行时兼容门或原生生命周期构建拒绝则按判据分类记录根因行并在干净 scratch 子 profile 中验证目标安装与迁移，不改版本、不剥离代理环境也不绕过门禁；`NPM_PUBLISH_ENABLED != 'true'` 时运行 `Mount + headless-render smoke (checkout)`（执行 `if: env.NPM_PUBLISH_ENABLED != 'true'` 门控的 `pnpm build` 与 `Pack family tarballs from this checkout`，传 `FAMILY_TGZS_DIR: ${{ runner.temp }}/family-tgzs`），走 checkout intent 打包 checkout 聚合包并把 workspace 家族依赖改写为本地 tarball 后挂载渲染。两条路径通过后都会执行 `gh release create --notes-file` 创建 GitHub Release（notes 即第 4 步生成的内容）；Release 只保留 GitHub 自动源码归档，不附 npm tarball（与官方 DSH 一致，v0.2.4 起约定）。
 
 关注与排障：
 

@@ -2,6 +2,7 @@ name: Release
 
 # A vX.Y.Z tag is the release switch: package versions must equal the tag and the full gate runs.
 # NPM_PUBLISH_ENABLED controls npm publication; publishing requires the repository secret NPM_TOKEN.
+# When NPM_PUBLISH_ENABLED is not 'true', the tag is GitHub-Release-only and verify-release smoke uses checkout intent.
 
 on:
   push:
@@ -195,6 +196,10 @@ jobs:
             exit 1
           fi
 
+      # Checkout intent builds and packs only when npm publication is disabled; the publish path never builds locally.
+      - name: Build checkout packages (npm publish disabled)
+        if: env.NPM_PUBLISH_ENABLED != 'true'
+        run: pnpm build
 
       - name: Cache Playwright browsers
         uses: actions/cache@v4
@@ -206,10 +211,27 @@ jobs:
         timeout-minutes: 10
         run: pnpm exec playwright install chromium
 
+      # Pack family packages from this checkout so checkout intent tests this tag, not lagging registry builds.
+      - name: Pack family tarballs from this checkout
+        if: env.NPM_PUBLISH_ENABLED != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/family-tgzs"
+          for dir in packages/dsh-*; do
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" >/dev/null)
+          done
+
       # Registry intent installs published packages from npm: fresh current aggregate plus legacy package/migration checks.
-      - name: Mount + headless-render smoke
+      - name: Mount + headless-render smoke (registry)
+        if: env.NPM_PUBLISH_ENABLED == 'true'
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
+        run: bash scripts/e2e-mount.sh
+
+      # GitHub-Release-only path: unpublished tag packages cannot come from npm, so use checkout intent explicitly.
+      - name: Mount + headless-render smoke (checkout)
+        if: env.NPM_PUBLISH_ENABLED != 'true'
+        env:
+          FAMILY_TGZS_DIR: ${{ runner.temp }}/family-tgzs
         run: bash scripts/e2e-mount.sh
 
       - name: Download release notes artifact

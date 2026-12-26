@@ -17,8 +17,10 @@ dsh Web GUI 的远程 SSH 运维插件：Host 进程内的持久 ssh2 连接池 
   ProxyCommand `%h` 展开注入命令行选项；ProxyJump 地址跳端口仅接受纯十进制
   `1..65535`（拒绝 `2e1`/`0x16` 词法）；内联导入私钥 trim 后必须以
   `-----BEGIN ... PRIVATE KEY-----` 头起始。
-- exec / cluster 输出**原样返回**（不脱敏），如 `env` 可能把远端环境密钥带回
-  对话记录；传输 / 执行消耗**真实远程资源**，Agent 使用前先确认。
+- exec / cluster 输出**不脱敏**，如 `env` 可能把远端环境密钥带回对话记录；agent 工具 `ssh_exec` /
+  `ssh_cluster` 超过内联预算（默认 64 KiB/流）时尾保留截断并写宿主本机 overflow 文件回传 `overflowPath`
+  （跨插件 `dshSsh.exec` 仍原样返回引擎捕获范围，`execStream` 仅在传 `overflow` 选项时落 spill，溢出文件 0600、
+  私有目录 0700、按 toolCallId 保留最新 3 组并在销毁/退出清理）；传输 / 执行消耗**真实远程资源**，Agent 使用前先确认。
 - `ssh_upload` / `ssh_download` 以宿主进程权限直接读写本机任意路径（不经
   bash 沙箱）；`/api/dsh-ssh/*` 与终端 upgrade 先采用宿主 connection 准入，缺失或拒绝时
   回退严格 loopback（转发头本身绝不放行），隧道只监听 `127.0.0.1`。

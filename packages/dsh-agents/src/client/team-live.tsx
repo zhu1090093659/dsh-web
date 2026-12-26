@@ -6,10 +6,10 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { AgentsTransport } from './host-api.ts'
 import { failureOf } from './host-api.ts'
-import type { AgentsStateView } from '../protocol.ts'
+import type { AgentsModelOption, AgentsStateView } from '../protocol.ts'
 import { t } from './locales.ts'
 import type { SessionFacesStore } from './session-faces.ts'
-import type { SquadTeamSnapshot, SubagentActivityRow } from './team-source.ts'
+import type { SquadTeamSnapshot, SubagentActivityRow, SubagentContextUse, SubagentDriver } from './team-source.ts'
 import { useHarnessLive } from './harness-live.ts'
 import type { HarnessLiveActions } from './harness-live.ts'
 import { harnessPermissionOptionLabel } from './HarnessLiveTranscript.tsx'
@@ -18,7 +18,7 @@ import type { PetPortraitDefinition, PetPose } from './pet-portraits.tsx'
 import { subagentAddressFor, subagentCurrentAction, useSubagentSession } from './subagent-history.ts'
 import type { SubagentSessionRetainer, SubagentTimelineItem } from './subagent-history.ts'
 import type { TeamMemberState } from './team-live-model.ts'
-import { buildTeamLiveModel, dshMemberHistory, harnessTranscriptOf, memberStatusLabel, newestSquadRunForSession } from './team-live-model.ts'
+import { buildTeamLiveModel, dshMemberHistory, formatCompactTokens, harnessTranscriptOf, memberStatusLabel, newestSquadRunForSession, subagentContextPercent, subagentModelLabel, subagentModelRoute } from './team-live-model.ts'
 import type { MemberHistoryEvent, TeamLiveMember, TeamLiveModel } from './team-live-model.ts'
 import css from './team-live.module.css'
 
@@ -211,31 +211,107 @@ interface SubagentListProps {
   rows: readonly SubagentActivityRow[]
   now: number
   portraits: ReadonlyMap<string, PetPortraitDefinition>
+  models?: readonly AgentsModelOption[]
   onSelect: (sessionId: string) => void
 }
 
-function SubagentRow({ row, now, portrait, onSelect }: { row: SubagentActivityRow; now: number; portrait?: PetPortraitDefinition; onSelect?: (sessionId: string) => void }): ReactNode {
+/** A local subagent always explains its driver and context; an external leaf without projections shows neither. */
+function subagentRuntimeText(row: SubagentActivityRow, models?: readonly AgentsModelOption[]): string | undefined {
+  if (row.mode === 'external' && row.driver === undefined && row.context === undefined) return undefined
+  const parts: string[] = []
+  if (row.driver === undefined) {
+    parts.push(t('teamLive.subagent.modelUnknown'))
+  } else {
+    parts.push(subagentModelLabel(row.driver, models))
+    parts.push(row.driver.reasoningEffort === undefined ? t('teamLive.subagent.effort.default') : t('teamLive.subagent.effort', { level: row.driver.reasoningEffort }))
+  }
+  const context = row.context
+  if (context === undefined) {
+    parts.push(t('teamLive.subagent.context') + ' --')
+  } else {
+    const used = '~' + formatCompactTokens(context.usedTokens)
+    const percent = subagentContextPercent(context)
+    parts.push(percent === undefined || context.contextWindow === undefined
+      ? t('teamLive.subagent.context.ariaUsed', { used })
+      : t('teamLive.subagent.context.aria', { percent: String(percent), used, total: formatCompactTokens(context.contextWindow) }))
+  }
+  return parts.join(' · ')
+}
+
+function SubagentContextLine({ context }: { context: SubagentContextUse | undefined }): ReactNode {
+  const percent = context === undefined ? undefined : subagentContextPercent(context)
+  const used = context === undefined ? undefined : '~' + formatCompactTokens(context.usedTokens)
+  const total = context?.contextWindow === undefined ? undefined : formatCompactTokens(context.contextWindow)
+  const tokens = used === undefined ? '--' : total === undefined ? used : used + ' / ' + total
+  const description = percent !== undefined && used !== undefined && total !== undefined
+    ? t('teamLive.subagent.context.aria', { percent: String(percent), used, total })
+    : used !== undefined
+      ? t('teamLive.subagent.context.ariaUsed', { used })
+      : undefined
+  return (
+    <span className={css.subagentContext} title={description} aria-label={description}>
+      <span className={css.subagentContextLabel}>{t('teamLive.subagent.context')}</span>
+      {percent === undefined ? null : (
+        <span className={css.subagentContextTrack} aria-hidden="true">
+          <span className={css.subagentContextFill} style={{ width: percent + '%' }} />
+        </span>
+      )}
+      {percent === undefined ? null : <span className={css.subagentContextPercent}>{percent}%</span>}
+      <span className={css.subagentContextTokens}>{tokens}</span>
+    </span>
+  )
+}
+
+function SubagentRuntime({ driver, context, models }: { driver: SubagentDriver | undefined; context: SubagentContextUse | undefined; models?: readonly AgentsModelOption[] }): ReactNode {
+  const effort = driver?.reasoningEffort
+  return (
+    <span className={css.subagentRuntime}>
+      <span className={css.subagentDriver}>
+        {driver === undefined
+          ? <span className={css.subagentModelUnknown}>{t('teamLive.subagent.modelUnknown')}</span>
+          : <span className={css.subagentModel} title={subagentModelRoute(driver)}>{subagentModelLabel(driver, models)}</span>}
+        {driver === undefined ? null : (
+          <span className={css.subagentEffort} data-default={effort === undefined ? 'true' : undefined}>
+            {effort === undefined ? t('teamLive.subagent.effort.default') : t('teamLive.subagent.effort', { level: effort })}
+          </span>
+        )}
+      </span>
+      <SubagentContextLine context={context} />
+    </span>
+  )
+}
+
+function SubagentRow({ row, now, portrait, models, onSelect }: { row: SubagentActivityRow; now: number; portrait?: PetPortraitDefinition; models?: readonly AgentsModelOption[]; onSelect?: (sessionId: string) => void }): ReactNode {
   const state = subagentStateOf(row)
   const modeLabel = subagentModeLabel(row.mode)
   const elapsed = state === 'running' ? formatElapsed(now - (row.activeSince ?? row.createdAt)) : ''
+  const subtitle = elapsed === '' ? modeLabel : modeLabel + ' · ' + elapsed
   const clickable = onSelect !== undefined && row.mode !== 'external'
+  const runtimeText = subagentRuntimeText(row, models)
+  const label = [row.label, subtitle, runtimeText].filter((part): part is string => part !== undefined && part !== '').join(' · ')
   const content = (
     <>
-      <MemberAvatar member={{ key: row.id, role: 'member', runtime: 'dsh', name: row.label, state }} portrait={portrait} pose={petPoseForState(state)} botFallback />
-      <span className={css.memberBody}>
-        <span className={css.memberNameLine}><span className={css.memberName}>{row.label}</span></span>
-        <span className={css.memberAction}>{modeLabel}</span>
+      <span className={css.subagentHead}>
+        <MemberAvatar member={{ key: row.id, role: 'member', runtime: 'dsh', name: row.label, state }} portrait={portrait} pose={petPoseForState(state)} botFallback />
+        <span className={css.memberBody}>
+          <span className={css.memberNameLine}><span className={css.memberName}>{row.label}</span></span>
+          <span className={css.memberAction}>{subtitle}</span>
+        </span>
+        <span className={css.subagentAside}>
+          <span className={css.subagentPill} data-state={state}><span className={css.subagentPillDot} />{memberStatusLabel(state)}</span>
+          {clickable ? <span className={css.subagentChevron}><ChevronRightIcon /></span> : null}
+        </span>
       </span>
-      <span className={css.subagentAside}>
-        {elapsed === '' ? null : <span className={css.subagentRunTime}>{elapsed}</span>}
-        <span className={css.subagentPill} data-state={state}><span className={css.subagentPillDot} />{memberStatusLabel(state)}</span>
-        {clickable ? <span className={css.subagentChevron}><ChevronRightIcon /></span> : null}
-      </span>
+      {runtimeText === undefined ? null : (
+        <span className={css.subagentRuntimeWrap}>
+          <SubagentRuntime driver={row.driver} context={row.context} models={models} />
+        </span>
+      )}
     </>
   )
   if (clickable && onSelect !== undefined) {
     return (
-      <button type="button" className={css.member + ' ' + css.subagentCard} onClick={() => { onSelect(row.id) }} aria-label={row.label + ' · ' + modeLabel} data-dsh-part="team-live-member" data-state={state}>
+      <button type="button" className={css.member + ' ' + css.subagentCard} onClick={() => { onSelect(row.id) }} aria-label={label} data-dsh-part="team-live-member" data-state={state}>
         {content}
       </button>
     )
@@ -247,13 +323,13 @@ function SubagentRow({ row, now, portrait, onSelect }: { row: SubagentActivityRo
   )
 }
 
-function SubagentGroup({ title, rows, now, portraits, onSelect }: { title: string; rows: readonly SubagentActivityRow[]; now: number; portraits: ReadonlyMap<string, PetPortraitDefinition>; onSelect: (sessionId: string) => void }): ReactNode {
+function SubagentGroup({ title, rows, now, portraits, models, onSelect }: { title: string; rows: readonly SubagentActivityRow[]; now: number; portraits: ReadonlyMap<string, PetPortraitDefinition>; models?: readonly AgentsModelOption[]; onSelect: (sessionId: string) => void }): ReactNode {
   if (rows.length === 0) return null
   return (
     <section aria-label={title}>
       <div className={css.sectionHead}><h3>{title}</h3><span>{t('teamLive.subagent.count', { count: String(rows.length) })}</span></div>
       <div className={css.subagentList}>
-        {rows.map(row => <SubagentRow key={row.id} row={row} now={now} portrait={portraits.get(row.id)} onSelect={onSelect} />)}
+        {rows.map(row => <SubagentRow key={row.id} row={row} now={now} portrait={portraits.get(row.id)} models={models} onSelect={onSelect} />)}
       </div>
     </section>
   )
@@ -263,16 +339,16 @@ function SubagentRoster(props: SubagentListProps): ReactNode {
   if (props.rows.length === 0) return null
   const active = props.rows.filter(row => row.running === true)
   const others = props.rows.filter(row => row.running !== true)
-  if (active.length === 0) return <SubagentGroup title={t('teamLive.subagent.listTitle')} rows={others} now={props.now} portraits={props.portraits} onSelect={props.onSelect} />
+  if (active.length === 0) return <SubagentGroup title={t('teamLive.subagent.listTitle')} rows={others} now={props.now} portraits={props.portraits} models={props.models} onSelect={props.onSelect} />
   return (
     <>
-      <SubagentGroup title={t('teamLive.happening')} rows={active} now={props.now} portraits={props.portraits} onSelect={props.onSelect} />
-      <SubagentGroup title={t('teamLive.subagent.others')} rows={others} now={props.now} portraits={props.portraits} onSelect={props.onSelect} />
+      <SubagentGroup title={t('teamLive.happening')} rows={active} now={props.now} portraits={props.portraits} models={props.models} onSelect={props.onSelect} />
+      <SubagentGroup title={t('teamLive.subagent.others')} rows={others} now={props.now} portraits={props.portraits} models={props.models} onSelect={props.onSelect} />
     </>
   )
 }
 
-function SubagentOverview({ rows, now, portraits, onSelectSubagent }: { rows: readonly SubagentActivityRow[]; now: number; portraits: ReadonlyMap<string, PetPortraitDefinition>; onSelectSubagent: (sessionId: string) => void }): ReactNode {
+function SubagentOverview({ rows, now, portraits, models, onSelectSubagent }: { rows: readonly SubagentActivityRow[]; now: number; portraits: ReadonlyMap<string, PetPortraitDefinition>; models?: readonly AgentsModelOption[]; onSelectSubagent: (sessionId: string) => void }): ReactNode {
   const runningCount = rows.filter(row => row.running === true).length
   const idleCount = rows.filter(row => row.running === false).length
   const anyRunning = runningCount > 0
@@ -294,7 +370,7 @@ function SubagentOverview({ rows, now, portraits, onSelectSubagent }: { rows: re
         <div className={css.subStat} data-tone="idle"><span className={css.subStatValue}>{idleCount}</span><span className={css.subStatLabel}>{t('teamLive.subagent.stat.idle')}</span></div>
         <div className={css.subStat}><span className={css.subStatValue}>{rows.length}</span><span className={css.subStatLabel}>{t('teamLive.subagent.stat.total')}</span></div>
       </div>
-      <SubagentRoster rows={rows} now={now} portraits={portraits} onSelect={onSelectSubagent} />
+      <SubagentRoster rows={rows} now={now} portraits={portraits} models={models} onSelect={onSelectSubagent} />
       <footer className={css.foot}><span className={css.footDot} />{t('teamLive.subagent.footer')}</footer>
     </div>
   )
@@ -524,11 +600,12 @@ function subagentItemTone(item: SubagentTimelineItem): string {
   return 'neutral'
 }
 
-function SubagentDetailView({ row, leadSessionId, now, portrait, retainer, openSession, onBack }: {
+function SubagentDetailView({ row, leadSessionId, now, portrait, models, retainer, openSession, onBack }: {
   row: SubagentActivityRow
   leadSessionId: string
   now: number
   portrait?: PetPortraitDefinition
+  models?: readonly AgentsModelOption[]
   retainer?: SubagentSessionRetainer
   openSession?: (sessionId: string) => void
   onBack: () => void
@@ -538,6 +615,7 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, retainer, openS
   const running = view.phase === 'ready' ? view.running : row.running === true
   const state: TeamMemberState = running ? 'running' : (view.phase === 'ready' || row.running === false) ? 'idle' : 'unknown'
   const modeLabel = subagentModeLabel(row.mode)
+  const runtimeText = subagentRuntimeText(row, models)
   const activeSince = row.activeSince ?? row.createdAt
   const runningFor = running ? formatElapsed(now - activeSince) : ''
   const current = subagentCurrentAction(view)
@@ -565,6 +643,7 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, retainer, openS
             <p className={css.detailContext}>{modeLabel}</p>
           </div>
         </div>
+        {runtimeText === undefined ? null : <div className={css.detailRuntime}><SubagentRuntime driver={row.driver} context={row.context} models={models} /></div>}
         <h3 className={css.detailTask}>{running ? currentText : t('teamLive.action.idle')}</h3>
         {runningFor === '' ? null : <p className={css.detailContext}>{t('teamLive.runningFor', { elapsed: runningFor })}</p>}
       </section>
@@ -613,7 +692,7 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, retainer, openS
   )
 }
 
-function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember, subagentExtras, subagentPortraits, onSelectSubagent }: {
+function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember, subagentExtras, subagentPortraits, models, onSelectSubagent }: {
   model: TeamLiveModel
   petPortraits: ReadonlyMap<string, PetPortraitDefinition>
   now: number
@@ -622,6 +701,7 @@ function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember
   onOpenMember: (key: string) => void
   subagentExtras?: readonly SubagentActivityRow[]
   subagentPortraits?: ReadonlyMap<string, PetPortraitDefinition>
+  models?: readonly AgentsModelOption[]
   onSelectSubagent?: (sessionId: string) => void
 }): ReactNode {
   const failure = model.run.failure?.trim() || model.members.find(member => member.state === 'failed')?.action || t('teamLive.unknownReason')
@@ -683,7 +763,7 @@ function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember
         ) : null}
       </div>
       {subagentExtras !== undefined && subagentExtras.length > 0 && subagentPortraits !== undefined && onSelectSubagent !== undefined ? (
-        <SubagentGroup title={t('teamLive.subagent.title')} rows={subagentExtras} now={now} portraits={subagentPortraits} onSelect={onSelectSubagent} />
+        <SubagentGroup title={t('teamLive.subagent.title')} rows={subagentExtras} now={now} portraits={subagentPortraits} models={models} onSelect={onSelectSubagent} />
       ) : null}
       <footer className={css.foot}><span className={css.footDot} />{t('teamLive.footer')}</footer>
     </div>
@@ -816,6 +896,7 @@ function TeamLiveConnected({ sessionId, transport, faces, useProjection, nowOver
     setSelectedKey(key)
   }
   let content: ReactNode
+  const models = load.phase === 'ready' ? load.state.models : undefined
   if (load.phase === 'loading') {
     content = <EmptyInner title={t('teamLive.title')} text={t('teamLive.loading')} />
   } else if (load.phase === 'error') {
@@ -824,22 +905,22 @@ function TeamLiveConnected({ sessionId, transport, faces, useProjection, nowOver
     if (extraSubagents.length === 0) {
       content = <EmptyInner title={t('teamLive.noRunTitle')} text={t('teamLive.noRunHint')} />
     } else if (selectedSubagent !== undefined) {
-      content = <SubagentDetailView key={selectedSubagent.id} row={selectedSubagent} leadSessionId={sessionId} now={now} portrait={subagentPortraits.get(selectedSubagent.id)} retainer={facesSnapshot.subagentSessions} openSession={facesSnapshot.openSession} onBack={() => { setSelectedSubagentId(undefined) }} />
+      content = <SubagentDetailView key={selectedSubagent.id} row={selectedSubagent} leadSessionId={sessionId} now={now} portrait={subagentPortraits.get(selectedSubagent.id)} models={models} retainer={facesSnapshot.subagentSessions} openSession={facesSnapshot.openSession} onBack={() => { setSelectedSubagentId(undefined) }} />
     } else {
-      content = <SubagentOverview rows={extraSubagents} now={now} portraits={subagentPortraits} onSelectSubagent={selectSubagent} />
+      content = <SubagentOverview rows={extraSubagents} now={now} portraits={subagentPortraits} models={models} onSelectSubagent={selectSubagent} />
     }
   } else {
     const selected = selectedKey === undefined ? undefined : model.members.find(member => member.key === selectedKey)
     if (selected !== undefined) {
       content = <DetailView member={selected} portrait={petPortraits.get(selected.key)} model={model} now={now} harnessActions={harness} harnessError={harness.error} openSession={facesSnapshot.openSession} onBack={() => { setSelectedKey(undefined) }} />
     } else if (selectedSubagent !== undefined) {
-      content = <SubagentDetailView key={selectedSubagent.id} row={selectedSubagent} leadSessionId={sessionId} now={now} portrait={subagentPortraits.get(selectedSubagent.id)} retainer={facesSnapshot.subagentSessions} openSession={facesSnapshot.openSession} onBack={() => { setSelectedSubagentId(undefined) }} />
+      content = <SubagentDetailView key={selectedSubagent.id} row={selectedSubagent} leadSessionId={sessionId} now={now} portrait={subagentPortraits.get(selectedSubagent.id)} models={models} retainer={facesSnapshot.subagentSessions} openSession={facesSnapshot.openSession} onBack={() => { setSelectedSubagentId(undefined) }} />
     } else {
       content = (
         <>
           {load.stale === undefined ? null : <p className={css.infoNote} role="status">{t('teamLive.loadError', { message: load.stale })}</p>}
           {harness.error === undefined ? null : <p className={css.infoNote} role="status">{t('teamLive.harnessError', { message: harness.error })}</p>}
-          <OverviewView model={model} petPortraits={petPortraits} now={now} expanded={expanded} toggle={toggle} onOpenMember={openMember} subagentExtras={extraSubagents} subagentPortraits={subagentPortraits} onSelectSubagent={selectSubagent} />
+          <OverviewView model={model} petPortraits={petPortraits} now={now} expanded={expanded} toggle={toggle} onOpenMember={openMember} subagentExtras={extraSubagents} subagentPortraits={subagentPortraits} models={models} onSelectSubagent={selectSubagent} />
         </>
       )
     }

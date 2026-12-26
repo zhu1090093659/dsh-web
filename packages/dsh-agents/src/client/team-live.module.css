@@ -125,17 +125,31 @@
 .subStatLabel { color: var(--tl-mut); font-size: 11.5px; font-weight: 600; }
 .subStat[data-tone='running'] .subStatValue { color: var(--tl-blue-ink); }
 .subagentList { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
-.subagentCard { padding: 12px 12px !important; border: 1px solid var(--tl-line-soft) !important; border-radius: 14px !important; background: color-mix(in srgb, var(--tl-card) 66%, transparent) !important; }
+.subagentCard { display: flex; flex-direction: column; align-items: stretch; gap: 9px; padding: 12px 12px !important; border: 1px solid var(--tl-line-soft) !important; border-radius: 14px !important; background: color-mix(in srgb, var(--tl-card) 66%, transparent) !important; }
+.subagentHead { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; width: 100%; min-width: 0; }
 button.subagentCard:hover { background: color-mix(in srgb, var(--tl-card) 95%, transparent) !important; border-color: var(--tl-line) !important; }
 .subagentCardStatic { cursor: default; }
 .subagentAside { display: inline-flex; align-items: center; align-self: center; justify-content: flex-end; gap: 7px; white-space: nowrap; }
-.subagentRunTime { color: var(--tl-quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
 .subagentPill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--tl-line-soft); border-radius: 999px; background: color-mix(in srgb, var(--tl-line-soft) 55%, transparent); color: var(--tl-mut); font-size: 11px; font-weight: 600; }
 .subagentPillDot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--tl-quiet); }
 .subagentPill[data-state='running'] { border-color: color-mix(in srgb, var(--tl-blue) 28%, transparent); background: var(--tl-blue-wash); color: var(--tl-blue-ink); }
 .subagentPill[data-state='running'] .subagentPillDot { background: var(--tl-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tl-blue) 16%, transparent); }
 .subagentChevron { display: inline-flex; color: var(--tl-quiet); transition: color .12s ease, transform .12s ease; }
 button.subagentCard:hover .subagentChevron { color: var(--tl-blue-ink); transform: translateX(2px); }
+.subagentRuntimeWrap { display: block; width: 100%; min-width: 0; }
+.subagentRuntime { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; }
+.subagentDriver { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.subagentModel { min-width: 0; overflow: hidden; color: var(--tl-soft); font-size: 12.5px; font-weight: 650; line-height: 1.45; letter-spacing: -.004em; text-overflow: ellipsis; white-space: nowrap; }
+.subagentModelUnknown { min-width: 0; color: var(--tl-quiet); font-size: 12.5px; font-weight: 500; line-height: 1.45; white-space: nowrap; }
+.subagentEffort { display: inline-flex; flex: none; align-items: center; height: 19px; padding: 0 7px; border: 1px solid var(--tl-line-soft); border-radius: 6px; background: color-mix(in srgb, var(--tl-line-soft) 62%, transparent); color: var(--tl-soft); font-size: 11px; font-weight: 650; letter-spacing: .01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.subagentEffort[data-default='true'] { color: var(--tl-quiet); font-weight: 600; }
+.subagentContext { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--tl-mut); font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.subagentContextLabel { flex: none; color: var(--tl-quiet); font-weight: 600; }
+.subagentContextTrack { flex: 1 1 auto; min-width: 36px; height: 4px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--tl-quiet) 24%, transparent); }
+.subagentContextFill { display: block; height: 100%; border-radius: inherit; background: var(--tl-soft); }
+.subagentContextPercent { flex: none; color: var(--tl-soft); font-weight: 650; }
+.subagentContextTokens { flex: none; color: var(--tl-quiet); }
+.detailRuntime { margin-top: 10px; }
 .foldTask { display: flex; align-items: baseline; gap: 8px; padding: 6px 14px; min-width: 0; color: var(--tl-soft); font-size: 12.5px; line-height: 1.6; }
 .taskDot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--tl-quiet); transform: translateY(-2px); }
 .foldTask[data-status='completed'] .taskDot { background: var(--tl-green); }
@@ -226,5 +240,4 @@ button.subagentCard:hover .subagentChevron { color: var(--tl-blue-ink); transfor
   .metaSummary { margin-left: 1px; width: 100%; }
   .detailTask { font-size: 19px; }
   .member { column-gap: 9px; }
-  .subagentRunTime { display: none; }
 }

@@ -11,6 +11,19 @@ export interface SquadTeammateRow {
   running?: boolean
 }
 
+/** Route facts recorded by a subagent Session's modelSelection projection. */
+export interface SubagentDriver {
+  model: string
+  provider?: string
+  reasoningEffort?: string
+}
+
+/** Bounded context occupancy from the Session's contextPressure projection. */
+export interface SubagentContextUse {
+  usedTokens: number
+  contextWindow?: number
+}
+
 export interface SubagentActivityRow {
   id: string
   parentId?: string
@@ -19,6 +32,8 @@ export interface SubagentActivityRow {
   createdAt: number
   running?: boolean
   activeSince?: number
+  driver?: SubagentDriver
+  context?: SubagentContextUse
 }
 
 export type SquadTeamSnapshot =
@@ -39,6 +54,7 @@ export interface SessionSummaryFace {
     readonly subagentTiming?: {
       readonly active?: { readonly since?: number } | undefined
     } | undefined
+    readonly modelSelection?: unknown
   }
 }
 
@@ -63,6 +79,47 @@ const CATALOG_MODES = ['one-shot', 'continuable', 'external', 'unknown'] as cons
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
+}
+
+function countOf(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+/** Read the route the Session's next model step uses; falls back to the last recorded request. */
+export function readSubagentDriver(value: unknown): SubagentDriver | undefined {
+  const projection = recordOf(value)
+  if (projection === undefined) return undefined
+  for (const candidate of [projection.next, projection.lastUsed]) {
+    const selection = recordOf(candidate)
+    if (selection === undefined) continue
+    const model = text(selection.model)
+    if (model === undefined) continue
+    const provider = text(selection.provider)
+    const reasoningEffort = text(selection.reasoningEffort)
+    return {
+      model,
+      ...(provider === undefined ? {} : { provider }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    }
+  }
+  return undefined
+}
+
+/** Read bounded context occupancy; fields stay absent until a provider reports them. */
+export function readSubagentContext(value: unknown): SubagentContextUse | undefined {
+  const pressure = recordOf(value)
+  if (pressure === undefined) return undefined
+  const usedTokens = countOf(pressure.projectedTokens) ?? countOf(pressure.pressureTokens)
+  if (usedTokens === undefined) return undefined
+  const contextWindow = countOf(pressure.contextWindow)
+  return {
+    usedTokens,
+    ...(contextWindow === undefined || contextWindow === 0 ? {} : { contextWindow }),
+  }
 }
 
 function modeOf(value: unknown): SquadTeammateRow['mode'] | undefined {
@@ -162,6 +219,9 @@ export function collectSubagentRows(
       const activeSince = typeof since === 'number' && Number.isFinite(since) ? since : undefined
       const running = entry.mode === 'external' ? false : summary?.running
       const migration = summary?.formatStatus === 'migration-required' || projections?.[entry.id]?.state === 'migration-required'
+      const values = projections?.[entry.id]?.values
+      const driver = readSubagentDriver(values?.modelSelection) ?? readSubagentDriver(summary?.projectionValues?.modelSelection)
+      const context = readSubagentContext(values?.contextPressure)
       out.push({
         id: entry.id,
         ...(isRoot ? {} : { parentId }),
@@ -170,12 +230,24 @@ export function collectSubagentRows(
         createdAt: entry.createdAt,
         ...(typeof running === 'boolean' ? { running } : {}),
         ...(activeSince === undefined ? {} : { activeSince }),
+        ...(driver === undefined ? {} : { driver }),
+        ...(context === undefined ? {} : { context }),
       })
       if (entry.mode !== 'external' && !migration) visit(entry.id, false)
     }
   }
   visit(rootSessionId, true)
   return out
+}
+
+function sameDriver(left: SubagentDriver | undefined, right: SubagentDriver | undefined): boolean {
+  return left === right || (left !== undefined && right !== undefined
+    && left.model === right.model && left.provider === right.provider && left.reasoningEffort === right.reasoningEffort)
+}
+
+function sameContext(left: SubagentContextUse | undefined, right: SubagentContextUse | undefined): boolean {
+  return left === right || (left !== undefined && right !== undefined
+    && left.usedTokens === right.usedTokens && left.contextWindow === right.contextWindow)
 }
 
 function sameSubagents(left: readonly SubagentActivityRow[] | undefined, right: readonly SubagentActivityRow[] | undefined): boolean {
@@ -186,6 +258,7 @@ function sameSubagents(left: readonly SubagentActivityRow[] | undefined, right: 
     const other = b[index]
     return other !== undefined && row.id === other.id && row.parentId === other.parentId && row.label === other.label
       && row.mode === other.mode && row.createdAt === other.createdAt && row.running === other.running && row.activeSince === other.activeSince
+      && sameDriver(row.driver, other.driver) && sameContext(row.context, other.context)
   })
 }
 
@@ -249,15 +322,20 @@ export function catalogTeamSource(list: SessionListFace, refreshProjections?: Ca
           return
         }
         const projections = state.projectionsBySession
-        const candidates = [sessionId]
+        const candidates: Array<{ id: string; subagent: boolean }> = [{ id: sessionId, subagent: false }]
         for (const row of collectSubagentRows(projections, state.byId, sessionId)) {
-          if (row.parentId !== undefined || row.mode === 'external') continue
-          candidates.push(row.id)
+          if (row.mode === 'external') continue
+          candidates.push({ id: row.id, subagent: true })
           if (candidates.length >= CATALOG_REFRESH_LIMIT) break
         }
-        for (const id of candidates) {
+        for (const { id, subagent } of candidates) {
           if (requested.size >= CATALOG_REFRESH_LIMIT) break
-          if (requested.has(id) || catalogEntriesIn(projections, id) !== undefined) continue
+          if (requested.has(id)) continue
+          if (catalogEntriesIn(projections, id) !== undefined) {
+            // A cached catalog block omits summary-excluded projections such as contextPressure.
+            const values = projections?.[id]?.values
+            if (!subagent || (values?.modelSelection !== undefined && values?.contextPressure !== undefined)) continue
+          }
           requested.add(id)
           try {
             // A failed explicit projection read must never surface as an unhandled rejection.

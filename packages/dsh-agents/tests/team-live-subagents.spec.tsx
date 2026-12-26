@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TeamLiveTab, TEAM_LIVE_POLL_MS } from '../src/client/team-live.tsx'
-import { collectSubagentRows, catalogTeamSource } from '../src/client/team-source.ts'
+import { collectSubagentRows, catalogTeamSource, readSubagentContext, readSubagentDriver } from '../src/client/team-source.ts'
 import type { SquadTeamSnapshot, SubagentActivityRow } from '../src/client/team-source.ts'
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import type { SubagentSessionRetainer } from '../src/client/subagent-history.ts'
@@ -123,6 +123,85 @@ describe('live team subagent catalog model', () => {
     // Then neither the loaded root nor the external child is re-requested
     expect(refreshed).toEqual(['sub-local'])
     stop()
+  })
+
+  it('operator watching a loaded child catalog refreshes projections that still lack context pressure once', () => {
+    // Given a direct child whose catalog is loaded but whose contextPressure projection was never fetched
+    const list = sessionListOf({
+      'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-live', label: '运行中的子代理' }]) },
+      'sub-live': { subagentCatalog: [], modelSelection: { next: { provider: 'deepseek', model: 'deepseek-v4' } } },
+    })
+    const refreshed: string[] = []
+    // When following the conversation
+    const stop = catalogTeamSource(list, (id: string) => { refreshed.push(id); return Promise.resolve() }).watch('lead-1', () => {})
+    // Then only that child is asked once for its full projections
+    expect(refreshed).toEqual(['sub-live'])
+    stop()
+  })
+
+  it('operator watching a child with complete projections requests nothing', () => {
+    // Given a direct child that already carries modelSelection and contextPressure
+    const list = sessionListOf({
+      'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-live', label: '运行中的子代理' }]) },
+      'sub-live': {
+        subagentCatalog: [],
+        modelSelection: { next: { provider: 'deepseek', model: 'deepseek-v4' } },
+        contextPressure: { pressureTokens: 1_000, contextWindow: 8_000 },
+      },
+    })
+    const refreshed: string[] = []
+    // When following the conversation
+    const stop = catalogTeamSource(list, (id: string) => { refreshed.push(id); return Promise.resolve() }).watch('lead-1', () => {})
+    // Then no projection read is requested
+    expect(refreshed).toEqual([])
+    stop()
+  })
+
+  it('operator watching nested subagents refreshes their missing projections within the same bound', () => {
+    // Given a loaded root catalog whose child carries a grandchild catalog without projections
+    const list = sessionListOf({
+      'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-child', label: '子代理' }]) },
+      'sub-child': { subagentCatalog: subagentCatalogOf([{ id: 'sub-grand', label: '孙代理' }]) },
+    })
+    const refreshed: string[] = []
+    // When following the conversation
+    const stop = catalogTeamSource(list, (id: string) => { refreshed.push(id); return Promise.resolve() }).watch('lead-1', () => {})
+    // Then both the child and its grandchild get one projection read
+    expect(refreshed).toEqual(['sub-child', 'sub-grand'])
+    stop()
+  })
+
+  it('operator reading route and context facts sees malformed projections left absent instead of invented', () => {
+    // Given absent, empty and malformed route and context payloads
+    // When reading the driver and context facts
+    expect(readSubagentDriver(undefined)).toBeUndefined()
+    expect(readSubagentDriver({ next: { provider: '', model: '' }, lastUsed: null })).toBeUndefined()
+    expect(readSubagentDriver({ next: null, lastUsed: { provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'max' } }))
+      .toEqual({ provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'max' })
+    expect(readSubagentDriver({ next: { provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: '' }, lastUsed: null }))
+      .toEqual({ provider: 'deepseek', model: 'deepseek-v4' })
+    expect(readSubagentContext(undefined)).toBeUndefined()
+    expect(readSubagentContext({ projectedTokens: -1, pressureTokens: 'x', contextWindow: 0 })).toBeUndefined()
+    expect(readSubagentContext({ pressureTokens: 900, contextWindow: 0 })).toEqual({ usedTokens: 900 })
+    expect(readSubagentContext({ pressureTokens: 900, projectedTokens: 1_200, contextWindow: 8_000 }))
+      .toEqual({ usedTokens: 1_200, contextWindow: 8_000 })
+    // Then only well-formed values survive and a zero capacity is treated as absent
+  })
+
+  it('operator reading subagent rows joins the recorded model, effort and context occupancy', () => {
+    // Given a lead with one child whose projection values carry route and context pressure
+    const projections = {
+      'lead-1': { values: { subagentCatalog: subagentCatalogOf([{ id: 'sub-1', label: '调研', mode: 'continuable' }]) } },
+      'sub-1': { values: {
+        modelSelection: { lastUsed: { provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'high' }, next: null },
+        contextPressure: { pressureTokens: 50_000, projectedTokens: 54_000, contextWindow: 128_000 },
+      } },
+    }
+    // When collecting the conversation's subagent rows
+    const rows = collectSubagentRows(projections, {}, 'lead-1')
+    // Then the row carries the driver and bounded context use
+    expect(rows[0]?.driver).toEqual({ provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'high' })
+    expect(rows[0]?.context).toEqual({ usedTokens: 54_000, contextWindow: 128_000 })
   })
 })
 
@@ -294,6 +373,84 @@ describe('live team right-sidebar subagent display', () => {
     expect(runningRows[0]?.textContent).toContain('已完成的子代理')
     expect(root.textContent).toContain(t('teamLive.happening'))
     expect(must(root, '[data-tone="running"]').textContent).toBe(t('teamLive.status.running'))
+  })
+
+  it('operator sees each subagent driven by its model, reasoning level and context occupancy, updated live', async () => {
+    // Given a running continuable subagent on a labelled model with context pressure
+    const transport = fakeTransport({ state: async () => ({
+      ...stateOf([teamOf()], []),
+      models: [{ provider: 'deepseek', model: 'deepseek-v4', label: 'DeepSeek V4', efforts: ['high', 'max'] }],
+    }) })
+    const list = sessionListOf(
+      {
+        'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-1', label: '调研子代理', mode: 'continuable', createdAt: now - 30_000 }]) },
+        'sub-1': {
+          modelSelection: { next: { provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'high' } },
+          contextPressure: { pressureTokens: 50_000, projectedTokens: 54_000, contextWindow: 128_000 },
+        },
+      },
+      { 'sub-1': { running: true, projectionValues: { subagentTiming: { active: { since: now - 60_000 } } } } },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    faces.offerOpener(() => {})
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    await settle()
+    const root = must(view.container, '[data-dsh-part="team-live"]')
+    const row = must(root, 'button[data-dsh-part="team-live-member"]')
+    // Then the card names the model, reasoning level and context reading alongside elapsed time
+    expect(row.textContent).toContain('DeepSeek V4')
+    expect(row.textContent).toContain(t('teamLive.subagent.effort', { level: 'high' }))
+    expect(row.textContent).toContain('42%')
+    expect(row.textContent).toContain('~54K / 128K')
+    expect(row.textContent).toContain(t('teamLive.subagent.mode.continuable'))
+    expect(row.textContent).toContain(t('teamLive.elapsed.minutes', { count: '1' }))
+    // When the subagent switches effort and its context grows
+    act(() => {
+      list.set('sub-1', {
+        modelSelection: { next: { provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'max' } },
+        contextPressure: { pressureTokens: 100_000, contextWindow: 128_000 },
+      })
+    })
+    await settle()
+    // Then the card reflects the new reasoning level and occupancy without reopening
+    expect(root.textContent).toContain(t('teamLive.subagent.effort', { level: 'max' }))
+    expect(root.textContent).toContain('78%')
+    expect(root.textContent).toContain('~100K / 128K')
+    // And opening the detail keeps the same facts visible
+    click(row)
+    await settle()
+    const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
+    expect(detail.textContent).toContain('DeepSeek V4')
+    expect(detail.textContent).toContain(t('teamLive.subagent.effort', { level: 'max' }))
+    expect(detail.textContent).toContain('78%')
+  })
+
+  it('operator sees placeholder facts for a local subagent without projections and no facts for an external leaf', async () => {
+    // Given a local child with no projections yet and an external leaf
+    const transport = fakeTransport({ state: async () => stateOf([teamOf()], []) })
+    const list = sessionListOf(
+      { 'lead-1': { subagentCatalog: subagentCatalogOf([
+        { id: 'sub-new', label: '刚启动的子代理', mode: 'continuable', createdAt: now - 1_000 },
+        { id: 'sub-ext', label: '外部子代理', mode: 'external', createdAt: now - 2_000 },
+      ]) } },
+      { 'sub-new': { running: true }, 'sub-ext': { running: true } },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    faces.offerOpener(() => {})
+    // When the live tab renders both rows
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    await settle()
+    const rows = view.container.querySelectorAll('[data-dsh-part="team-live-member"]')
+    // Then the local row states what is missing instead of inventing a route or occupancy
+    expect(rows[0]?.textContent).toContain(t('teamLive.subagent.modelUnknown'))
+    expect(rows[0]?.textContent).toContain(t('teamLive.subagent.context'))
+    expect(rows[0]?.textContent).toContain('--')
+    expect(rows[0]?.getAttribute('aria-label')).toContain(t('teamLive.subagent.context') + ' --')
+    // And the external leaf adds no unbacked runtime facts
+    expect(rows[1]?.textContent).not.toContain(t('teamLive.subagent.modelUnknown'))
+    expect(rows[1]?.textContent).not.toContain(t('teamLive.subagent.context'))
   })
 
   it('operator on a squad run sees only subagents not already represented by squad members', async () => {

@@ -1,6 +1,6 @@
 import { t } from './locales.ts'
-import type { AgentsStateView, HarnessLiveSessionView, HarnessTranscriptEntry, MemberDefinition, RunRecord, TeamDefinition } from '../protocol.ts'
-import type { SquadTeamSnapshot } from './team-source.ts'
+import type { AgentsModelOption, AgentsStateView, HarnessLiveSessionView, HarnessTranscriptEntry, MemberDefinition, RunRecord, TeamDefinition } from '../protocol.ts'
+import type { SquadTeamSnapshot, SubagentContextUse, SubagentDriver } from './team-source.ts'
 
 export type TeamTaskStatus = 'pending' | 'in_progress' | 'completed'
 
@@ -151,6 +151,32 @@ export function memberStatusLabel(state: TeamMemberState): string {
     case 'closed': return t('teamLive.state.closed')
     default: return t('teamLive.state.unknown')
   }
+}
+
+/** Human model name from the Host catalog, falling back to the provider-owned id. */
+export function subagentModelLabel(driver: SubagentDriver, models?: readonly AgentsModelOption[]): string {
+  const option = models?.find(candidate => candidate.model === driver.model && (driver.provider === undefined || candidate.provider === driver.provider))
+  return option?.label !== undefined && option.label !== '' ? option.label : driver.model
+}
+
+/** Full provider/model route for hover and accessible naming. */
+export function subagentModelRoute(driver: SubagentDriver): string {
+  return driver.provider === undefined ? driver.model : driver.provider + '/' + driver.model
+}
+
+/** Compact token count matching the conversation stats strip (K and M only). */
+export function formatCompactTokens(value: number): string {
+  const safe = Number.isFinite(value) && value > 0 ? value : 0
+  const scaled = (next: number): string => next >= 100 ? String(Math.round(next)) : String(Math.round(next * 10) / 10)
+  if (safe < 1_000) return String(Math.round(safe))
+  if (safe < 1_000_000) return scaled(safe / 1_000) + 'K'
+  return scaled(safe / 1_000_000) + 'M'
+}
+
+/** Bounded context occupancy percentage; absent until both numerator and capacity are known. */
+export function subagentContextPercent(context: SubagentContextUse): number | undefined {
+  if (context.contextWindow === undefined || context.contextWindow <= 0) return undefined
+  return Math.min(100, Math.round(context.usedTokens / context.contextWindow * 100))
 }
 
 export function buildTeamLiveModel(input: {

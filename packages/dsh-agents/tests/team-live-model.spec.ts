@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { t } from '../src/client/locales.ts'
-import { buildTeamLiveModel, harnessActivityOf, readTeamTasks } from '../src/client/team-live-model.ts'
+import { buildTeamLiveModel, formatCompactTokens, harnessActivityOf, readTeamTasks, subagentContextPercent, subagentModelLabel, subagentModelRoute } from '../src/client/team-live-model.ts'
 import type { SquadTeamSnapshot } from '../src/client/team-source.ts'
 import { liveSessionOf, memberOf, squadRunOf, stateOf, teamOf } from './agents-fixtures.ts'
 
@@ -110,5 +110,25 @@ describe('live squad model', () => {
     })
     expect(harnessActivityOf(session)).toBe(t('teamLive.action.toolRunning', { title: 'Install runtime' }))
     expect(harnessActivityOf(liveSessionOf({ status: 'idle', transcript: [] }))).toBe(t('teamLive.action.idle'))
+  })
+
+  it('operator reading subagent driver facts sees catalog labels, compact tokens and bounded occupancy', () => {
+    // Given a catalog entry naming one provider route and a set of token counts
+    const models = [{ provider: 'deepseek', model: 'deepseek-v4', label: 'DeepSeek V4' }]
+    // When the label, full route, compact count and occupancy are resolved
+    expect(subagentModelLabel({ provider: 'deepseek', model: 'deepseek-v4' }, models)).toBe('DeepSeek V4')
+    expect(subagentModelLabel({ provider: 'other', model: 'deepseek-v4' }, models)).toBe('deepseek-v4')
+    expect(subagentModelLabel({ model: 'deepseek-v4' }, undefined)).toBe('deepseek-v4')
+    expect(subagentModelRoute({ provider: 'deepseek', model: 'deepseek-v4' })).toBe('deepseek/deepseek-v4')
+    expect(subagentModelRoute({ model: 'deepseek-v4' })).toBe('deepseek-v4')
+    expect(formatCompactTokens(999)).toBe('999')
+    expect(formatCompactTokens(54_000)).toBe('54K')
+    expect(formatCompactTokens(128_000)).toBe('128K')
+    expect(formatCompactTokens(1_250_000)).toBe('1.3M')
+    // Then occupancy stays bounded and absent without a positive capacity
+    expect(subagentContextPercent({ usedTokens: 54_000, contextWindow: 128_000 })).toBe(42)
+    expect(subagentContextPercent({ usedTokens: 200_000, contextWindow: 128_000 })).toBe(100)
+    expect(subagentContextPercent({ usedTokens: 50_000 })).toBeUndefined()
+    expect(subagentContextPercent({ usedTokens: 50, contextWindow: 0 })).toBeUndefined()
   })
 })

@@ -188,7 +188,7 @@ describe('offline question claim: the phone that is not on the wire', () => {
     expect(harness.sink.sent).toHaveLength(1)
     expect(harness.sink.sent[0]?.target.deviceToken).toBe('token-1')
     expect(harness.sink.sent[0]?.notification).toEqual({
-      aps: { alert: { title: '有待回答的问题', body: '有待回答的问题' }, sound: 'default' },
+      aps: { alert: { title: 'DSH' }, sound: 'default' },
       s: 's-1',
       st: 'question',
       url: 'whale://session/s-1',

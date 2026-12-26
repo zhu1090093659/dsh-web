@@ -1075,7 +1075,6 @@ function applyImpl(ctx: Context, config?: unknown): void {
     ...(pushSender === undefined ? {} : { sender: pushSender }),
     mode: pushMode,
     ...(relaySender === undefined ? {} : { available: relayArmed }),
-    titles: id => sessionMeta.title(id),
     now: () => Date.now(),
     log,
   })

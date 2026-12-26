@@ -201,7 +201,7 @@ describe('UsageFootCard content', () => {
     expect(container.querySelector('[data-dsh-part="foot-card-usage"]')?.textContent).toBe('今日暂无用量')
   })
 
-  it('user sees at most two balances with an overflow count', () => {
+  it('user sees the active balance with an overflow count and the full list on hover', () => {
     // Given three configured providers with probed balances
     document.documentElement.lang = 'zh'
     const over = overview([
@@ -213,9 +213,30 @@ describe('UsageFootCard content', () => {
     // When the foot card renders
     const { container } = render(<UsageFootCard {...cardProps(over)} />)
 
-    // Then the first two balances render with their symbols and the third folds into +1
-    const line = container.querySelector('[data-dsh-part="foot-card-balances"]')?.textContent
-    expect(line).toBe('DeepSeek ¥42.00 · ZenMux $3.10 +1')
+    // Then only the active provider balance renders, the other two fold into +2, and the title lists them all
+    const line = container.querySelector('[data-dsh-part="foot-card-balances"]')
+    expect(line?.textContent).toBe('DeepSeek ¥42.00 +2')
+    expect(line?.getAttribute('title')).toBe('DeepSeek ¥42.00 · ZenMux $3.10 · OpenRouter $9.99')
+  })
+
+  it('user sees the balance of the provider carrying today spend', () => {
+    // Given two configured providers where ZenMux carries today's spend
+    document.documentElement.lang = 'zh'
+    const over = overview([
+      deepseekBalance,
+      provider({ provider: 'zenmux', displayName: 'ZenMux', credential: 'api-key', balanceSupported: true, balance: { currency: 'USD', totalBalance: '3.10', updatedAt: 1 } }),
+    ], { calls: 45, cost: 12.34 })
+    over.usage.today.providers = [
+      { provider: 'zenmux', totals: { ...emptyTotals(), calls: 45, cost: 12.34 }, models: [] },
+    ]
+
+    // When the foot card renders
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the spending provider's balance leads the line and the rest fold into +1
+    const line = container.querySelector('[data-dsh-part="foot-card-balances"]')
+    expect(line?.textContent).toBe('ZenMux $3.10 +1')
+    expect(line?.getAttribute('title')).toBe('DeepSeek ¥42.00 · ZenMux $3.10')
   })
 
   it('user never sees balances of unconfigured providers', () => {
@@ -243,6 +264,61 @@ describe('UsageFootCard content', () => {
     // Then the open callback fires once and the card stays rendered
     expect(opened).toBe(1)
     expect(container.querySelector('[data-dsh-part="foot-card"]')?.textContent).toContain('今日消费')
+  })
+
+  it('user reads the estimate qualifier and scope hints for the headline and token line', () => {
+    // Given a priced day
+    document.documentElement.lang = 'zh'
+    const over = overview([deepseekBalance], { inputTokens: 10_000, outputTokens: 2300, calls: 45, cost: 12.34 })
+
+    // When the foot card renders
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the headline names itself as an estimate and both lines explain their scope on hover
+    const head = container.querySelector('[data-dsh-part="foot-card-main"]')?.firstElementChild
+    expect(head?.firstElementChild?.textContent).toContain('今日消费（估算）')
+    expect(head?.firstElementChild?.getAttribute('title')).toBe('今日消费为估算值，仅统计 DeepSeek 官方路由')
+    const usage = container.querySelector('[data-dsh-part="foot-card-usage"]')
+    expect(usage?.textContent).toBe('12.3k tokens · 45 次调用')
+    expect(usage?.getAttribute('title')).toBe('tokens 与调用次数统计全部已配置提供方')
+  })
+
+  it('user reads a compact call count on a busy day', () => {
+    // Given a day with more than a thousand calls
+    document.documentElement.lang = 'zh'
+    const over = overview([deepseekBalance], { inputTokens: 1_000_000, calls: 1826, cost: 12.34 })
+
+    // When the foot card renders
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the calls count compacts like the token count
+    expect(container.querySelector('[data-dsh-part="foot-card-usage"]')?.textContent).toBe('1M tokens · 1.83k 次调用')
+  })
+
+  it('user reads a relative updated time for a fresh snapshot and the full timestamp on hover', () => {
+    // Given the card mounts twenty seconds after the last snapshot
+    document.documentElement.lang = 'zh'
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-26T06:30:00Z'))
+      const over = { ...overview([], { calls: 2, cost: 1.5 }), updatedAt: Date.now() - 20_000 }
+
+      // When the foot card renders
+      const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+      // Then the stamp reads just now and its title carries the absolute timestamp
+      const meta = container.querySelector('[data-dsh-part="foot-card-main"]')?.lastElementChild?.lastElementChild
+      expect(meta?.textContent).toBe('刚刚更新')
+      expect(meta?.getAttribute('title')).not.toBe('')
+
+      // When five minutes and change pass
+      vi.setSystemTime(new Date('2026-12-26T06:35:01Z'))
+      const later = { ...over, updatedAt: Date.now() - 5 * 60_000 - 1_000 }
+      const next = render(<UsageFootCard {...cardProps(later)} />)
+      expect(next.container.querySelector('[data-dsh-part="foot-card-main"]')?.lastElementChild?.lastElementChild?.textContent).toBe('5 分钟前更新')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('user reads the card in English after a language switch', () => {

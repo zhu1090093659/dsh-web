@@ -36,9 +36,6 @@ export const FOOT_CARD_POLL_MS = 300_000
 export const FOOT_CARD_COLLAPSED_KEY = 'dsh-usage.foot-card.collapsed'
 
 
-const BALANCE_CAP = 2
-
-
 export function readFootCardCollapsed(): boolean {
   try {
     return window.localStorage.getItem(FOOT_CARD_COLLAPSED_KEY) === '1'
@@ -117,27 +114,58 @@ function spendProvider(snapshot: UsageOverviewView): string | undefined {
 }
 
 
-function headline(snapshot: UsageOverviewView): { label: string; value: string; tokenFallback: boolean; provider?: string } {
+function headline(snapshot: UsageOverviewView): { label: string; shortLabel: string; value: string; tokenFallback: boolean; provider?: string } {
   const totals = snapshot.usage.today.totals
-  if (totals.cost > 0) return { label: t('usage.foot.cost'), value: formatSpend(totals.cost, snapshot.display), tokenFallback: false, provider: spendProvider(snapshot) }
-  if (totals.calls > 0) return { label: t('usage.today'), value: formatTokens(totalTokens(totals)) + ' tokens', tokenFallback: true }
-  return { label: t('usage.foot.cost'), value: formatSpend(0, snapshot.display), tokenFallback: false }
+  if (totals.cost > 0) return { label: t('usage.foot.costEstimate'), shortLabel: t('usage.foot.cost'), value: formatSpend(totals.cost, snapshot.display), tokenFallback: false, provider: spendProvider(snapshot) }
+  if (totals.calls > 0) return { label: t('usage.today'), shortLabel: t('usage.today'), value: formatTokens(totalTokens(totals)) + ' tokens', tokenFallback: true }
+  return { label: t('usage.foot.costEstimate'), shortLabel: t('usage.foot.cost'), value: formatSpend(0, snapshot.display), tokenFallback: false }
 }
 
 
 function usageLine(snapshot: UsageOverviewView, tokenFallback: boolean): string {
   const totals = snapshot.usage.today.totals
   if (totals.calls === 0) return t('usage.foot.noData')
-  const calls = t('usage.calls', { n: totals.calls })
+  const calls = t('usage.calls', { n: formatTokens(totals.calls) })
   return tokenFallback ? calls : formatTokens(totalTokens(totals)) + ' tokens · ' + calls
 }
 
 
+function balanceRows(snapshot: UsageOverviewView): ProviderSnapshotView[] {
+  return snapshot.providers.filter(balanceRow)
+}
+
+
 function balanceLine(snapshot: UsageOverviewView): string | undefined {
-  const rows = snapshot.providers.filter(balanceRow)
+  const rows = balanceRows(snapshot)
   if (rows.length === 0) return undefined
-  const shown = rows.slice(0, BALANCE_CAP).map((provider) => providerDisplayName(provider.provider, provider.displayName) + ' ' + formatBalance(provider.balance!))
-  return shown.join(' · ') + (rows.length > BALANCE_CAP ? ' +' + String(rows.length - BALANCE_CAP) : '')
+  const route = spendRoute(snapshot)
+  const primary = rows.find((row) => row.provider === route) ?? rows[0]
+  const line = providerDisplayName(primary.provider, primary.displayName) + ' ' + formatBalance(primary.balance!)
+  return rows.length > 1 ? line + ' +' + String(rows.length - 1) : line
+}
+
+
+function balanceTitle(snapshot: UsageOverviewView): string | undefined {
+  const rows = balanceRows(snapshot)
+  if (rows.length === 0) return undefined
+  return rows.map((row) => providerDisplayName(row.provider, row.displayName) + ' ' + formatBalance(row.balance!)).join(' · ')
+}
+
+
+function updatedLabel(updatedAt: number): string {
+  const age = Date.now() - updatedAt
+  if (!Number.isFinite(age) || age < 60_000) return t('usage.foot.updatedNow')
+  if (age < 3_600_000) return t('usage.foot.updatedMinutes', { n: Math.floor(age / 60_000) })
+  return t('usage.updated', { time: formatClock(updatedAt) })
+}
+
+
+function updatedTitle(updatedAt: number): string {
+  try {
+    return new Date(updatedAt).toLocaleString()
+  } catch {
+    return ''
+  }
 }
 
 
@@ -223,7 +251,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
             <GaugeIcon />
             {head.provider !== undefined && <span className={styles.footStripProvider}>{head.provider}</span>}
             {period !== undefined && <PeakBadge peak={period.peak} boundaryMs={period.boundaryMs} variant="compact" />}
-            <span className={styles.footStripLabel}>{head.label}</span>
+            <span className={styles.footStripLabel}>{head.shortLabel}</span>
             <span className={styles.footStripValue}>{head.value}</span>
           </span>
         </button>
@@ -237,11 +265,11 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
       {updateNotice}
       <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
         <span className={styles.footHead}>
-          <span className={styles.footTitle}><GaugeIcon />{head.label}</span>
+          <span className={styles.footTitle} title={t(head.tokenFallback ? 'usage.foot.tokensHint' : 'usage.foot.costHint')}><GaugeIcon />{head.label}</span>
           <span className={styles.footValue}>{head.value}</span>
         </span>
-        <span className={styles.footLine} data-dsh-part="foot-card-usage">{usageLine(snapshot, head.tokenFallback)}</span>
-        {balances !== undefined && <span className={styles.footLine} data-dsh-part="foot-card-balances">{balances}</span>}
+        <span className={styles.footLine} data-dsh-part="foot-card-usage" title={t('usage.foot.tokensHint')}>{usageLine(snapshot, head.tokenFallback)}</span>
+        {balances !== undefined && <span className={styles.footLine} data-dsh-part="foot-card-balances" title={balanceTitle(snapshot)}>{balances}</span>}
         <span className={styles.footTail}>
           {period !== undefined && (
             <span className={styles.footPeak}>
@@ -251,7 +279,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
               </span>
             </span>
           )}
-          <span className={styles.footMeta}>{t('usage.updated', { time: formatClock(snapshot.updatedAt) })}</span>
+          <span className={styles.footMeta} title={updatedTitle(snapshot.updatedAt)}>{updatedLabel(snapshot.updatedAt)}</span>
         </span>
       </button>
       {toggle}

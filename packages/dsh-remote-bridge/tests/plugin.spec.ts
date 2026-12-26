@@ -6,6 +6,7 @@ import { Duplex, PassThrough } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PAIR_TOKEN_PATH, WS_PATH } from '../src/core/protocol.ts'
+import { edgeMarkerHeaders } from '../src/host/edge-origin.ts'
 import { apply } from '../src/index.ts'
 import { nextTurn, settle } from './support/harness.ts'
 
@@ -249,5 +250,60 @@ describe('the mounted plugin', () => {
     // Then both routes explicitly opt into anonymous access for the plugin's own fence
     expect(routeAuth).toEqual(['anonymous'])
     expect(upgradeAuth).toEqual(['anonymous'])
+  })
+
+  it('user upgrading from a marked untrusted public relay cannot send plaintext protocol frames before AEAD', async () => {
+    // Given the plugin mounted and an upgrade arriving through the relay bridge edge marker
+    const host = mountPlugin()
+    const marked = {
+      url: WS_PATH,
+      method: 'GET',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: {
+        host: 'relay.example',
+        upgrade: 'websocket',
+        connection: 'Upgrade',
+        'sec-websocket-key': WEB_SOCKET_KEY,
+        ...edgeMarkerHeaders('relay-bridge'),
+      },
+    } as unknown as IncomingMessage
+    const pair = socketPair()
+    // When the client writes a plaintext hello frame immediately after upgrade
+    await upgradeHandlerOf(host)(marked, pair.socket, Buffer.alloc(0))
+    pair.inbound.write(maskedTextFrame(JSON.stringify({ t: 'req', id: 1, m: 'hello', p: { proto: 1 } })))
+    await nextTurn()
+    await settle()
+    // Then the wire carries an aead refusal and no protocol greeting answer
+    const wire = pair.serverBytes().toString('latin1')
+    expect(wire).toContain('aead.refused')
+    expect(wire).not.toContain('dsh-remote-bridge')
+  })
+
+  it('operator ignores spoofed edge marker headers on a direct upgrade and answers plaintext hello', async () => {
+    // Given an upgrade whose caller forged edge-token and edge-origin headers without the process secret
+    const host = mountPlugin()
+    const forged = {
+      url: WS_PATH,
+      method: 'GET',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: {
+        host: '127.0.0.1:3080',
+        upgrade: 'websocket',
+        connection: 'Upgrade',
+        'sec-websocket-key': WEB_SOCKET_KEY,
+        'x-dsh-edge-token': 'forged',
+        'x-dsh-edge-origin': 'tunnel',
+      },
+    } as unknown as IncomingMessage
+    const pair = socketPair()
+    // When the client writes a plaintext hello frame
+    await upgradeHandlerOf(host)(forged, pair.socket, Buffer.alloc(0))
+    pair.inbound.write(maskedTextFrame(JSON.stringify({ t: 'req', id: 4, m: 'hello', p: { proto: 1 } })))
+    await nextTurn()
+    await settle()
+    // Then hello was answered normally because forged headers never classify as an untrusted relay
+    const answers = serverFrames(pair.serverBytes()) as Array<{ t: string; id?: number }>
+    expect(answers).toHaveLength(1)
+    expect(answers[0]?.id).toBe(4)
   })
 })

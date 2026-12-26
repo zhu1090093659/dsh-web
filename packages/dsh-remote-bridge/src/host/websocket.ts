@@ -2,7 +2,7 @@
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { BridgeTransport, ConnectionAuth } from '../core/connection.ts'
-import { MAX_FRAME_BYTES, outboundPayloadOf } from '../core/envelope.ts'
+import { AeadSession, MAX_FRAME_BYTES, outboundPayloadOf } from '../core/envelope.ts'
 import type { BridgeHub } from '../core/hub.ts'
 import {
   CLOSE_PROTOCOL_ERROR,
@@ -89,6 +89,11 @@ function stopNagleDelay(socket: Duplex): void {
 
 
 
+export interface WebSocketAeadOptions {
+  readonly required: boolean
+  readonly resolveSecret: (rid: string) => string | undefined
+}
+
 export interface UpgradeHandoff {
 
   readonly socket: Duplex
@@ -99,6 +104,8 @@ export interface UpgradeHandoff {
   readonly hub: BridgeHub
 
   readonly auth?: ConnectionAuth
+
+  readonly aead?: WebSocketAeadOptions
 }
 
 
@@ -116,7 +123,7 @@ export interface UpgradeHandoff {
 export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
   const { socket, secWebSocketKey, head, hub, auth } = handoff
   stopNagleDelay(socket)
-  const carrier = new WebSocketCarrier(socket)
+  const carrier = new WebSocketCarrier(socket, handoff.aead === undefined ? {} : { aead: handoff.aead })
   carrier.handshake(secWebSocketKey)
   const connection = hub.attach(carrier, auth)
   carrier.onMessage(text => { void connection.handleText(text) })
@@ -150,7 +157,9 @@ export class WebSocketCarrier implements BridgeTransport {
 
   readonly #pending: string[] = []
 
-  constructor(socket: Duplex) {
+  readonly #aead: AeadSession | undefined
+
+  constructor(socket: Duplex, options: { readonly aead?: WebSocketAeadOptions } = {}) {
     this.#socket = socket
     // Subscribe before the handshake so post-upgrade frames cannot remain unread in the socket buffer.
 
@@ -161,6 +170,25 @@ export class WebSocketCarrier implements BridgeTransport {
     socket.on('error', () => { this.#shut() })
     socket.on('close', () => { this.#shut() })
     socket.on('end', () => { this.#shut() })
+    if (options.aead !== undefined) {
+      this.#aead = new AeadSession({
+        role: 'responder',
+        requireAead: options.aead.required,
+        resolveSecret: options.aead.resolveSecret,
+        sendText: text => { this.#writeRawText(text) },
+        sendPlaintext: text => { this.#writePlaintext(text) },
+        onPlaintext: text => { this.#receivePlaintext(text) },
+        onClose: (code, reason) => { this.close(code, reason) },
+      })
+    }
+  }
+
+  get aeadReady(): boolean {
+    return this.#aead?.ready ?? false
+  }
+
+  get rejectedAeadFrames(): number {
+    return this.#aead?.rejectedFrames ?? 0
   }
 
 
@@ -268,8 +296,22 @@ export class WebSocketCarrier implements BridgeTransport {
 
   send(text: string): void {
     if (this.#closed) return
+    if (this.#aead !== undefined) {
+      this.#aead.send(text)
+      return
+    }
+    this.#writePlaintext(text)
+  }
+
+  #writePlaintext(text: string): void {
+    if (this.#closed) return
     const payload = outboundPayloadOf(text, this.#deflate)
     this.#socket.write(payload.binary ? encodeBinaryFrame(payload.deflated) : encodeTextFrame(payload.text))
+  }
+
+  #writeRawText(text: string): void {
+    if (this.#closed) return
+    this.#socket.write(encodeTextFrame(text))
   }
 
 
@@ -339,6 +381,15 @@ export class WebSocketCarrier implements BridgeTransport {
       return false
     }
     const text = payload.toString('utf8')
+    if (this.#aead !== undefined) {
+      this.#aead.handleText(text)
+      return !this.#closed
+    }
+    return this.#receivePlaintext(text)
+  }
+
+  #receivePlaintext(text: string): boolean {
+    if (this.#closed) return false
     if (this.#onMessage === undefined) {
       // Bound pre-handler buffering so an unwired carrier closes instead of growing without limit.
 

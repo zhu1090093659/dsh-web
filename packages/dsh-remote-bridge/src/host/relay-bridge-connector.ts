@@ -5,6 +5,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { dirname, join } from 'node:path'
 import { WS_PATH } from '../core/protocol.ts'
+import { EDGE_ORIGIN_HEADER, EDGE_TOKEN_HEADER, edgeMarkerHeaders } from './edge-origin.ts'
 import { dshHome } from './dsh-home.ts'
 import type { RelayBridgeStart } from './relay-connector.ts'
 
@@ -27,6 +28,8 @@ export const BRIDGE_HOP_BY_HOP = new Set([
   'x-forwarded-for',
   'x-forwarded-proto',
   'x-real-ip',
+  EDGE_TOKEN_HEADER,
+  EDGE_ORIGIN_HEADER,
 ])
 
 const HTTP_BODY = 1
@@ -457,7 +460,10 @@ export class RelayBridgeConnector {
       port: upstream.port === '' ? 80 : Number(upstream.port),
       path,
       method,
-      headers: bridgeUpstreamHeaders(frame.headers, host),
+      headers: {
+        ...bridgeUpstreamHeaders(frame.headers, host),
+        ...edgeMarkerHeaders('relay-bridge'),
+      },
     }, (response: http.IncomingMessage) => {
       this.requests.delete(id)
       this.responses.set(id, response)
@@ -494,7 +500,10 @@ export class RelayBridgeConnector {
     }
     const upstream = new URL(this.options.upstream)
     const host = bridgeUpstreamHost(frame.host, this.options.hostname)
-    const headers = bridgeUpstreamHeaders(frame.headers, host)
+    const headers: Record<string, string> = {
+      ...bridgeUpstreamHeaders(frame.headers, host),
+      ...edgeMarkerHeaders('relay-bridge'),
+    }
     headers.connection = 'Upgrade'
     headers.upgrade = 'websocket'
     headers['sec-websocket-key'] = randomBytes(16).toString('base64')

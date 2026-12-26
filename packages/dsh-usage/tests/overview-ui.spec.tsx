@@ -162,7 +162,7 @@ describe('overview loading and error resilience', () => {
     // Then inline status appears while KPI and trend stay mounted
     expect(screen.getByRole('status').textContent).toContain('加载失败：upstream 502')
     expect(document.querySelector('[data-dsh-part="today-card"]')).not.toBe(null)
-    expect(document.querySelector('[data-dsh-part="trend-card"]')).not.toBe(null)
+    expect(document.querySelector('[data-dsh-part="provider-list"]')).not.toBe(null)
     const pollsBefore = polls
     const windowsBefore = windowCalls.length
     // When the user clicks retry on the inline banner
@@ -173,22 +173,26 @@ describe('overview loading and error resilience', () => {
     expect(windowCalls.length).toBeGreaterThan(windowsBefore)
   })
 
-  it('user sees KPI zeros, trend empty hint and breakdown empty hints while quota stays visible when period has no calls', () => {
+  it('user sees KPI zeros and breakdown empty hints on single day and trend empty hint on multi-day while quota stays visible', async () => {
     // Given a plan provider whose selected window has no usage
     const today = localDateKey(Date.now())
     const p = provider({ provider: 'kimi-coding', displayName: 'Kimi', credential: 'api-key', planSupported: true, plan: { windows: [{ key: 'week', percent: 10 }], updatedAt: 1 } })
     const snap = overview([p])
     snap.usage.today = { date: today, totals: emptyTotals(), providers: [] }
-    render(<UsageSectionCard {...cardProps(snap)} />)
-    // When overview renders with zero usage
-    // Then quota remains visible while KPI, trend and both breakdowns show empty or zero states
+    render(<UsageSectionCard {...cardProps(snap, { loadWindow: async (range: { from: string; to: string }) => makeWindow(range) })} />)
+    // When overview renders today with zero usage
+    // Then quota remains visible while KPI and both breakdowns show empty or zero states and single-day trend stays hidden
     expect(document.querySelector('[data-dsh-part="plan-card"]')?.textContent).toContain('每周')
     const kpi = document.querySelector('[data-dsh-part="today-card"]') as HTMLElement
     expect(kpi.querySelector('[data-kpi="total"]')?.textContent).toContain('0')
-    expect(document.querySelector('[data-dsh-part="trend-card"]')?.textContent).toContain('该周期内没有用量记录')
-    expect(document.querySelector('[data-dsh-part="usage-chart"]')).toBeNull()
+    expect(document.querySelector('[data-dsh-part="trend-card"]')).toBeNull()
     expect(screen.getByRole('region', { name: '提供方' }).textContent).toContain('该周期内没有用量记录')
     expect(screen.getByRole('region', { name: '模型' }).textContent).toContain('该周期内没有用量记录')
+    // When multi-day period is selected
+    fireEvent.click(screen.getByRole('button', { name: '近 7 天' }))
+    // Then the multi-day trend card reports its empty state
+    await waitFor(() => { expect(document.querySelector('[data-dsh-part="trend-card"]')?.textContent).toContain('该周期内没有用量记录') })
+    expect(document.querySelector('[data-dsh-part="usage-chart"]')).toBeNull()
   })
 
   it('user ignores stale window responses after switching periods quickly', async () => {

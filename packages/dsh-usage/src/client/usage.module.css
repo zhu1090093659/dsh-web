@@ -1593,6 +1593,13 @@
   white-space: nowrap;
 }
 
+.kpiSubLines {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  row-gap: 0;
+}
+
 /* Trend bars */
 .trendCard {
   display: flex;
@@ -1688,18 +1695,20 @@
   transition: opacity 120ms ease, background-color 120ms ease;
 }
 
-.barButton:hover {
-  background: color-mix(in srgb, currentColor 6%, transparent);
+.barButton:hover .barPillar {
+  outline: 1px solid color-mix(in srgb, currentColor 40%, transparent);
 }
 
-.barButton[data-selected] {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 28%, transparent);
+.barButton:focus-visible {
+  outline: 2px solid color-mix(in srgb, currentColor 55%, transparent);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 .barWell {
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: flex-end;
   width: 100%;
   height: 100%;
@@ -1709,7 +1718,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 38px;
+  max-width: 28px;
   margin: 0 auto;
   min-height: 0;
   border-radius: 3px 3px 0 0;

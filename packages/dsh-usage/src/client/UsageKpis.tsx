@@ -21,9 +21,9 @@ export function UsageKpis(props: { totals: UsageTokenTotals; providers: UsagePro
       <div className={styles.kpiCell} title={cacheTip} data-kpi="total">
         <span className={styles.kpiValue}>{formatTokens(totalTokens(totals))}</span>
         <span className={styles.kpiLabel}>{t('usage.tokens.total')}</span>
-        <span className={styles.kpiSub}>
+        <span className={`${styles.kpiSub} ${styles.kpiSubLines}`}>
           <span className={styles.nowrap}>{`${t('usage.tokens.input')} ${formatTokens(totals.inputTokens)}`}</span>
-          <span className={styles.nowrap}>{`· ${t('usage.tokens.output')} ${formatTokens(totals.outputTokens)}`}</span>
+          <span className={styles.nowrap}>{`${t('usage.tokens.output')} ${formatTokens(totals.outputTokens)}`}</span>
         </span>
       </div>
       <div className={styles.kpiCell} title={cacheTip} data-kpi="cache">

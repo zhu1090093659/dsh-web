@@ -29,12 +29,11 @@ function showAxisLabel(index: number, count: number): boolean {
   return index % step === 0 || index === count - 1
 }
 
-export function TrendChart(props: { daily: UsageDayPoint[]; from: string; to: string; display?: SpendDisplay; onSelectDay: (date: string) => void }): ReactNode {
-  const { daily, from, to, display, onSelectDay } = props
+export function TrendChart(props: { daily: UsageDayPoint[]; display?: SpendDisplay; onSelectDay: (date: string) => void }): ReactNode {
+  const { daily, display, onSelectDay } = props
   const totalsList = daily.map((day) => totalTokens(day.totals))
   const maxDay = Math.max(0, ...totalsList)
   const hasUsage = daily.some((day) => totalTokens(day.totals) > 0 || day.totals.calls > 0)
-  const singleDay = from === to ? from : undefined
   const gap = daily.length > 90 ? '1px' : daily.length > 40 ? '2px' : '3px'
 
   return (
@@ -63,7 +62,6 @@ export function TrendChart(props: { daily: UsageDayPoint[]; from: string; to: st
                 const heightPct = dayTotal > 0 && maxDay > 0 ? Math.max(3, (dayTotal / maxDay) * 100) : 0
                 const outShare = dayTotal > 0 ? (outTokens / dayTotal) * 100 : 0
                 const inShare = dayTotal > 0 ? (inTokens / dayTotal) * 100 : 0
-                const dimmed = singleDay !== undefined && day.date !== singleDay
                 const label = `${day.date} · ${t('usage.tokens.total')} ${formatTokens(dayTotal)} · ${t('usage.calls', { n: formatCount(day.totals.calls) })} · ${t('usage.chart.drill')}`
                 return (
                   <button
@@ -71,11 +69,8 @@ export function TrendChart(props: { daily: UsageDayPoint[]; from: string; to: st
                     type="button"
                     className={styles.barButton}
                     data-date={day.date}
-                    data-selected={singleDay === day.date ? '' : undefined}
                     aria-label={label}
-                    aria-pressed={singleDay === day.date}
                     title={barTitle(day, display)}
-                    style={{ opacity: dimmed ? 0.5 : 1 }}
                     onClick={() => onSelectDay(day.date)}
                   >
                     <span className={styles.barWell}>

@@ -94,6 +94,8 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [windowRefreshTick, setWindowRefreshTick] = useState(0)
   const [windowState, setWindowState] = useState<WindowLoadState>({ key: '', loading: false })
+  const [overviewInViewport, setOverviewInViewport] = useState(true)
+  const overviewPanelRef = useRef<HTMLDivElement | null>(null)
 
   const loadWindowRef = useRef(props.loadWindow)
   loadWindowRef.current = props.loadWindow
@@ -144,12 +146,25 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
   }, [enabled])
 
   useEffect(() => {
-    if (!enabled || autoRefreshSec <= 0 || tab !== 'overview') return undefined
+    const node = overviewPanelRef.current
+    if (!enabled || tab !== 'overview' || node === null || typeof IntersectionObserver === 'undefined') {
+      setOverviewInViewport(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) setOverviewInViewport(entry.isIntersecting)
+    })
+    observer.observe(node)
+    return () => { observer.disconnect() }
+  }, [enabled, tab])
+
+  useEffect(() => {
+    if (!enabled || autoRefreshSec <= 0 || tab !== 'overview' || !overviewInViewport) return undefined
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') setWindowRefreshTick((value) => value + 1)
     }, autoRefreshSec * 1000)
     return () => { window.clearInterval(timer) }
-  }, [enabled, autoRefreshSec, tab])
+  }, [enabled, autoRefreshSec, tab, overviewInViewport])
 
   const todayDate = snapshot?.usage.today.date
   const availableDays = snapshot?.usage.availableDays
@@ -260,7 +275,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
             </SegmentGroup>
 
             {tab === 'overview' && (
-              <div role="tabpanel" id="dsh-usage-panel-overview" aria-labelledby="dsh-usage-tab-overview" className={styles.tabPanel}>
+              <div ref={overviewPanelRef} role="tabpanel" id="dsh-usage-panel-overview" aria-labelledby="dsh-usage-tab-overview" className={styles.tabPanel}>
                 {snapshot === null
                   ? ui.status === 'error'
                     ? (
@@ -308,7 +323,7 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
                         )}
                         <QuotaSection providers={snapshot.providers} currentProvider={snapshot.current.provider} nowMs={nowMs} />
                         <UsageKpis totals={activeWindow.totals} providers={activeWindow.providers} />
-                        <TrendChart daily={activeWindow.daily} from={activeWindow.from} to={activeWindow.to} display={snapshot.display} onSelectDay={(date) => commitSelection({ kind: 'range', from: date, to: date })} />
+                        {activeWindow.from !== activeWindow.to && <TrendChart daily={activeWindow.daily} display={snapshot.display} onSelectDay={(date) => commitSelection({ kind: 'range', from: date, to: date })} />}
                         <ProvidersBreakdown
                           providers={activeWindow.providers}
                           allProviders={snapshot.providers}

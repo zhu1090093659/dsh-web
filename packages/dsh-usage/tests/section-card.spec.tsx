@@ -207,10 +207,13 @@ const mixed = [
 ]
 
 describe('UsageSectionCard overview shell', () => {
-  it('user sees only the overview and Token 银行 tabs and overview blocks ordered quota before KPI before trend', () => {
+  it('user sees only the overview and Token 银行 tabs and overview blocks ordered quota before KPI before trend', async () => {
     // Given a snapshot with configured plan and balance providers
     render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    // When the default overview renders
+    // When multi-day period is selected after the single-day default
+    expect(document.querySelector('[data-dsh-part="trend-card"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '近 7 天' }))
+    await waitFor(() => { expect(document.querySelector('[data-dsh-part="trend-card"]')).not.toBe(null) })
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent)
     const planCard = document.querySelector('[data-dsh-part="plan-card"]')
     const kpi = document.querySelector('[data-dsh-part="today-card"]')
@@ -370,9 +373,9 @@ describe('UsageSectionCard period and drill', () => {
     // When the user clicks the bar three days ago
     const bar = document.querySelector(`[data-dsh-part="usage-chart"] button[data-date="${targetDay}"]`) as HTMLButtonElement
     fireEvent.click(bar)
-    // Then the window reloads that single day, custom range label and bar highlight appear, and KPIs match that day
+    // Then the window reloads that single day and a focused single-day view without a redundant one-bar chart appears, and KPIs match that day
     await waitFor(() => { expect(calls.at(-1)).toEqual({ from: targetDay, to: targetDay }) })
-    expect(bar.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-dsh-part="trend-card"]')).toBeNull()
     expect(screen.getByRole('button', { name: '自定义' }).textContent).toBe(targetDay.slice(5))
     expect(screen.getByRole('button', { name: '今日' }).getAttribute('aria-pressed')).toBe('false')
     const targetTokens = snapshot.usage.days.find((row) => row.date === targetDay)?.totals.inputTokens ?? 0
@@ -745,7 +748,7 @@ describe('UsageSectionCard disabled and failed states', () => {
     const statusLine = screen.getByRole('status')
     expect(statusLine.textContent).toContain('加载失败：network down')
     expect(statusLine.querySelectorAll('button')).toHaveLength(1)
-    expect(document.querySelector('[data-dsh-part="trend-card"]')).not.toBe(null)
+    expect(document.querySelector('[data-dsh-part="provider-list"]')).not.toBe(null)
     expect(screen.getByLabelText('轮询间隔（秒）')).not.toBe(null)
   })
 })

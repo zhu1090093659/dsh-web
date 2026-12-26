@@ -366,6 +366,55 @@ describe('budget integration with dsh-usage face', () => {
     }
   })
 
+  it('operator budget pause re-opens a fresh budget ask after store reload instead of stranding the paused run', async () => {
+    // Given a budget-paused operation persisted to disk, When a fresh FormationService reloads after restart cleared the in-memory ask, Then a fresh budget ask opens and Raise budget resumes it.
+    const feed = new FakeUsageFeed()
+    const live = makeHarness({ usage: feed })
+    try {
+      const started = live.service.start(live.startInput({ confirmBriefing: false, budgetCny: 10 }), { leadSessionId: 'lead-session-1' })
+      feed.totals = { costCny: 20, tokens: 200, calls: 2 }
+      feed.emit()
+      const pausedId = started.operation.id
+      const oldAskId = live.service.getView(pausedId).budgetAskId as string
+      expect(oldAskId.length).toBeGreaterThan(0)
+      live.monitor.asks.close(oldAskId, 'withdrawn')
+      live.service.dispose()
+
+      const restarted = new FormationService({
+        dir: storeDir,
+        asks: {
+          openAsk: input => live.monitor.openAsk(input),
+          closeAsk: (askId, reason) => live.monitor.asks.close(askId, reason),
+        },
+        usage: () => feed,
+        resolveWorkspaceRoot: () => ws,
+      })
+      try {
+        const afterBoot = restarted.getView(pausedId)
+        expect(afterBoot.paused).toBe(true)
+        expect(typeof afterBoot.budgetAskId).toBe('string')
+        expect(afterBoot.budgetAskId).not.toBe(oldAskId)
+        const openIds = live.monitor.listAsks().map(ask => ask.askId)
+        expect(openIds).toContain(afterBoot.budgetAskId)
+
+        const freshAsk = live.monitor.listAsks().find(ask => ask.askId === afterBoot.budgetAskId)
+        live.monitor.answerAsk({
+          askId: afterBoot.budgetAskId,
+          version: freshAsk?.version ?? 1,
+          answers: [{ id: 'budget', selected: ['Raise budget'] }],
+        })
+        await restarted.whenIdle()
+        const resumed = restarted.getView(pausedId)
+        expect(resumed.paused).toBe(false)
+        expect(resumed.budgetRaiseCount).toBe(1)
+      } finally {
+        restarted.dispose()
+      }
+    } finally {
+      live.dispose()
+    }
+  })
+
   it('operator budget cap fails open and marks budgetUnmeasurable when dsh-usage face is absent', () => {
     // Given no usage face on the service, When an operation with budgetCny starts, Then it is not paused on fake zero and reports budgetUnmeasurable.
     const live = makeHarness()

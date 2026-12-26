@@ -254,7 +254,7 @@ export class FormationService {
       for (const op of this.#ops.values()) {
         if (op.phase === 'briefing' && !op.paused) {
           this.#openBriefingAsk(op)
-        } else if (op.phase === 'battle' && op.paused && op.pauseReason === 'budget') {
+        } else if (op.phase === 'battle' || op.phase === 'briefing') {
           this.checkBudget(op.id)
         }
       }
@@ -664,7 +664,8 @@ export class FormationService {
   checkBudget(operationId: string): void {
     if (this.#disposed || this.#store === undefined) return
     const op = this.#ops.get(operationId)
-    if (op === undefined || op.paused || isTerminalPhase(op.phase)) return
+    if (op === undefined || isTerminalPhase(op.phase)) return
+    if (op.paused && (op.pauseReason !== 'budget' || op.budgetAskId !== undefined)) return
     const budget = this.#budgetExceeded(op)
     if (!budget.exceeded) return
 

@@ -94,7 +94,7 @@ function buildFormationPlanTool(host: FormationToolHost | undefined): ToolDefini
         },
       },
       cwd: { type: 'string', description: 'Workspace root directory for objectives; defaults to squad workspace or the Lead session directory.' },
-      budgetCny: { type: 'number', description: 'Optional CNY spend cap measured from dsh-usage; exceeding it pauses the operation and asks the user.' },
+      budgetCny: { type: 'number', description: 'Optional CNY spend cap measured from dsh-usage (prices official DeepSeek routes only; use budgetTokens for subscription or relay routes); exceeding it pauses and asks the user.' },
       budgetTokens: { type: 'number', description: 'Optional token spend cap measured from dsh-usage; exceeding it pauses and asks the user.' },
       confirmBriefing: { type: 'boolean', description: 'Default true: a human Unified Ask must approve the briefing before engineers start. Pass false only when explicitly waiving confirmation.' },
       maxRework: { type: 'number', description: 'Max reworks per failed slot before the Lead must ask the user (default 3, 0..10).' },

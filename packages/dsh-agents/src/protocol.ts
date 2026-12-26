@@ -132,6 +132,12 @@ export const AGENTS_ERROR_CODES = [
   'harness-session-closed',
   'harness-session-limit',
   'harness-permission-unknown',
+  'ask-stale',
+  'ask-version-mismatch',
+  'ask-already-answered',
+  'ask-not-pending',
+  'ask-invalid-answer',
+  'ask-unavailable',
   'internal-error',
 ] as const
 
@@ -1282,6 +1288,8 @@ export function parseDescribeRequestBody(value: unknown): DescribeRequestBody | 
 /** The Host registers exactly these paths and no others. */
 export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/state',
+  DSH_AGENTS_API_PREFIX + '/asks',
+  DSH_AGENTS_API_PREFIX + '/asks/answer',
   DSH_AGENTS_API_PREFIX + '/team',
   DSH_AGENTS_API_PREFIX + '/team/delete',
   DSH_AGENTS_API_PREFIX + '/member',

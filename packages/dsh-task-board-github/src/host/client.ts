@@ -2,7 +2,7 @@
  * Run only in the Host process; credentials never reach the browser or an agent.
  */
 
-import type { GitHubCommentPayload, GitHubIssuePayload, GitHubPullRequestPayload } from '../core/types.ts'
+import type { GitHubCheckRunPayload, GitHubCommentPayload, GitHubIssuePayload, GitHubPullRequestPayload } from '../core/types.ts'
 import { createProxyFetch, resolveProxyUrl, type ProxyConfiguration } from './proxy.ts'
 
 /** Proxy resolution must use the same destination the client dials. */
@@ -298,6 +298,21 @@ export class GitHubApiClient {
   async getPullRequest(owner: string, repo: string, pullNumber: number): Promise<GitHubPullRequestPayload> {
     const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}`
     return await this.request<GitHubPullRequestPayload>(endpoint)
+  }
+
+  async listCheckRuns(owner: string, repo: string, ref: string): Promise<GitHubCheckRunPayload[]> {
+    const params = new URLSearchParams({ per_page: '100' })
+    const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}/check-runs?${params.toString()}`
+    const raw = await this.request<{ check_runs?: GitHubCheckRunPayload[] }>(endpoint)
+    const runs = Array.isArray(raw?.check_runs) ? raw.check_runs : []
+    return runs.filter(run => run !== null && typeof run === 'object' && typeof run.name === 'string' && typeof run.status === 'string')
+  }
+
+  async getCombinedStatus(owner: string, repo: string, ref: string): Promise<{ state: string | null }> {
+    const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}/status`
+    const raw = await this.request<{ state?: string; total_count?: number }>(endpoint)
+    if (raw?.total_count === 0) return { state: null }
+    return { state: typeof raw?.state === 'string' ? raw.state : null }
   }
 
   async getAuthenticatedUser(): Promise<{ login: string; name?: string | null }> {

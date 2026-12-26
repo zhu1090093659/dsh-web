@@ -614,8 +614,12 @@ func (h *Hub) handleCreateQuestion(c *routeContext) error {
 	}
 	options, hasOptions := OptionalArray(body, "options")
 	multiSelect, _ := OptionalBool(body, "multi_select")
+	askID, hasAskID, askVersion, hasAskVersion, err := parseOptionalAskFields(body)
+	if err != nil {
+		return err
+	}
 	question, err := h.CreateQuestion(c.teamID(), c.principal, c.r.PathValue("issueId"), text,
-		options, hasOptions, multiSelect, c.now)
+		options, hasOptions, multiSelect, askID, hasAskID, askVersion, hasAskVersion, c.now)
 	if err != nil {
 		return err
 	}
@@ -630,8 +634,12 @@ func (h *Hub) handleAnswerQuestion(c *routeContext) error {
 	}
 	selected, hasSelected := OptionalArray(body, "selected")
 	custom, hasCustom := OptionalString(body, "custom")
+	askID, hasAskID, askVersion, hasAskVersion, err := parseOptionalAskFields(body)
+	if err != nil {
+		return err
+	}
 	if err := h.AnswerQuestion(c.teamID(), c.principal, c.r.PathValue("questionId"), selected,
-		hasSelected, custom, hasCustom, c.now); err != nil {
+		hasSelected, custom, hasCustom, askID, hasAskID, askVersion, hasAskVersion, c.now); err != nil {
 		return err
 	}
 	WriteJSON(c.w, http.StatusOK, OkBody(nil))

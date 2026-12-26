@@ -122,6 +122,8 @@
         "question": {
           "id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
           "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+          "ask_id": "ask-local-001",
+          "ask_version": 1,
           "text": "Which endpoint should ship first?",
           "options": [
             {
@@ -147,6 +149,8 @@
       "recipient": "all",
       "payload": {
         "question_id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
+        "ask_id": "ask-local-001",
+        "ask_version": 1,
         "answer": {
           "selected": [
             "Plan A"

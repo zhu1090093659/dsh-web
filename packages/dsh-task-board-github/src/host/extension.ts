@@ -6,7 +6,7 @@ import {
 } from '../core/contract.ts'
 import type { HostTimerFace } from '../core/timers.ts'
 import type { WorkspaceRegistryFace } from './service.ts'
-import { GITHUB_EXTENSION_ID, type GitHubRepoConfig } from '../core/types.ts'
+import { GITHUB_EXTENSION_ID, readTaskGitHubMetadata, type GitHubRepoConfig } from '../core/types.ts'
 import type { IssueAnalyzer } from './analysis.ts'
 import { GitHubApiClient, proxyClientOptions } from './client.ts'
 import { GitHubSyncService } from './service.ts'
@@ -119,6 +119,15 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
       }
       sync.start()
     },
+    describeTask(task) {
+      const gh = readTaskGitHubMetadata(task)
+      if (gh === undefined) return undefined
+      const out: Record<string, unknown> = {}
+      if (gh.needsYou === true) out.needsYou = true
+      if (gh.pullRequest?.phase !== undefined) out.phase = gh.pullRequest.phase
+      if (gh.pullRequest?.checks !== undefined && gh.pullRequest.checks !== null) out.checks = gh.pullRequest.checks
+      return Object.keys(out).length === 0 ? undefined : out
+    },
     stop() {
       for (const dispose of disposers.splice(0)) {
         try { dispose() } catch { /* best-effort */ }
@@ -169,6 +178,10 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
           }
           const pullRequest = await service.linkPullRequest(taskId, pullRequestNumber)
           return { ok: true, pullRequest }
+        }
+        case 'dismiss-needs-you': {
+          service.dismissNeedsYou(requireTaskId(request))
+          return { ok: true }
         }
         case 'analyze': {
                     // Validate synchronously, then run the model call in the background because it outlives the action channel.

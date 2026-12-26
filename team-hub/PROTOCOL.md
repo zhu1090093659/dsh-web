@@ -520,12 +520,12 @@ When an agent needs human guidance or user confirmation during execution, it rou
 
 ### Workflow
 1. Host intercepts an agent's question event (such as `ask_user_question` or stuck input signal) in-process from the execution session.
-2. Host sends `POST /api/v1/teams/:teamId/issues/:issueId/questions` with the question text, options, and multi-select flag.
+2. Host sends `POST /api/v1/teams/:teamId/issues/:issueId/questions` with the question text, options, and multi-select flag, plus optional unified-Ask identity `ask_id` and `ask_version` (defaulting to the stored question id and `1` when omitted; when supplied, `ask_id` must be a non-empty string and `ask_version` a positive integer, otherwise `400 VALIDATION_FAILED`).
 3. Hub saves the question with status `pending`, emits WebSocket event `question.created`, and sends APNs push notifications to the issue reviewer, plus the human assignee (if `assignee_type='member'`). By the default reviewer rule (Section 13), every agent-executed issue always has an active human reviewer (defaulting to the issue creator).
-4. An authorized team member responds via Whale iOS App or Web GUI by calling `POST /api/v1/teams/:teamId/questions/:questionId/answer` with request body `{ selected: string[], custom?: string }`. Both `selected` and `custom` MUST NOT be simultaneously empty; if both are omitted or empty, the request is rejected with `400 Bad Request` (`VALIDATION_FAILED`).
-5. Resolution rule: First response wins.
+4. An authorized team member responds via Whale iOS App or Web GUI by calling `POST /api/v1/teams/:teamId/questions/:questionId/answer` with request body `{ selected: string[], custom?: string, ask_id?: string, ask_version?: number }`. Both `selected` and `custom` MUST NOT be simultaneously empty; if both are omitted or empty, the request is rejected with `400 Bad Request` (`VALIDATION_FAILED`). When `ask_id` or `ask_version` is supplied, it must match the pending question's current `ask_id` and `ask_version`; a mismatch is rejected with `409 Conflict` (`QUESTION_STALE`) before any state change, so an answer to a stale or different question never lands on the current one.
+5. Resolution rule: First response wins, bound to `ask_id` + `ask_version`.
 - The first answer sets status to `answered`, recording `first_responder_member_id` and timestamp. - Any competing responses submitted after the first receive `409 Conflict` (`QUESTION_ALREADY_ANSWERED`).
-6. Hub broadcasts WebSocket event `question.answered` containing the selected answer.
+6. Hub broadcasts WebSocket event `question.answered` containing the selected answer together with `ask_id` and `ask_version`.
 7. Host receives the WebSocket event, identifies the waiting agent session, injects the user answer, and resumes agent execution.
 
 ### Question Termination Lifecycle
@@ -580,6 +580,8 @@ While SQLite/D1 persists `options_json` and `answer_json` as serialized strings,
 {
   "id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
   "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+  "ask_id": "ask-local-001",
+  "ask_version": 1,
   "text": "Should we proceed with migration plan A or B?",
   "options": [
     {
@@ -603,6 +605,8 @@ While SQLite/D1 persists `options_json` and `answer_json` as serialized strings,
 Field specifications:
 - `id`: String (`ques_...`).
 - `issue_id`: String (`issue_...`).
+- `ask_id`: String — unified Ask identity, echoed from create or defaulting to `id`.
+- `ask_version`: Number — positive integer version of this Ask (default `1`).
 - `text`: String (question prompt text).
 - `options`: Array of `{ label: string, description?: string }` (parsed from `options_json`).
 - `multi_select`: Boolean (`true` or `false`).
@@ -617,10 +621,12 @@ Request Body:
 ```json
 {
   "selected": ["Plan A"],
-  "custom": "Optional free-text explanation"
+  "custom": "Optional free-text explanation",
+  "ask_id": "ask-local-001",
+  "ask_version": 1
 }
 ```
-Validation: `selected` and `custom` cannot both be empty; if both are empty or omitted, returns HTTP `400 Bad Request` (`VALIDATION_FAILED`).
+Validation: `selected` and `custom` cannot both be empty; if both are empty or omitted, returns HTTP `400 Bad Request` (`VALIDATION_FAILED`). `ask_id` and `ask_version` are optional; when supplied and mismatched with the question's current values, returns HTTP `409 Conflict` (`QUESTION_STALE`).
 
 ### Invariant: Tool Permission Approvals Never Enter Hub
 Tool execution permission approvals (such as `approval/request`, terminal command execution, filesystem write grants outside sandbox, or `danger-full-access` permissions) belong exclusively to the local Host machine security domain. Tool permission approvals MUST NEVER enter `team-hub`. The Hub exposes NO endpoints, NO database schema, and NO WebSocket events for tool permissions. Tool permission requests are resolved strictly on the local machine by the Host owner (via local Web GUI or direct peer-to-peer bridge connection over Tailscale/LAN).
@@ -750,8 +756,8 @@ All HTTP requests and responses use JSON format with UTF-8 encoding.
 | `POST` | `/api/v1/teams/:teamId/issues/:issueId/comments` | Member/Host | `{ content, author_type?, author_agent_id? }` | `{ comment: Comment }` | 201, 400, 401 | `VALIDATION_FAILED` |
 | `GET` | `/api/v1/teams/:teamId/issues/:issueId/activity` | Member | None (query params `before`, `limit`) | `{ activity: Activity[], next_cursor: string | null }` | 200, 400, 401, 403, 404 | `VALIDATION_FAILED`, `UNAUTHORIZED`, `FORBIDDEN`, `ISSUE_NOT_FOUND` |
 | `GET` | `/api/v1/teams/:teamId/questions` | Member | None (query filters `status`, `issue_id`) | `{ questions: Question[] }` | 200, 401, 403 | `UNAUTHORIZED`, `FORBIDDEN` |
-| `POST` | `/api/v1/teams/:teamId/issues/:issueId/questions` | Host | `{ question_text, options?, multi_select? }` | `{ question: Question }` | 201, 400, 401 | `VALIDATION_FAILED` |
-| `POST` | `/api/v1/teams/:teamId/questions/:questionId/answer` | Member | `{ selected: string[], custom?: string }` | `{ ok: true }` | 200, 400, 401, 409 | `VALIDATION_FAILED`, `QUESTION_ALREADY_ANSWERED` |
+| `POST` | `/api/v1/teams/:teamId/issues/:issueId/questions` | Host | `{ question_text, options?, multi_select?, ask_id?, ask_version? }` | `{ question: Question }` | 201, 400, 401 | `VALIDATION_FAILED` |
+| `POST` | `/api/v1/teams/:teamId/questions/:questionId/answer` | Member | `{ selected: string[], custom?: string, ask_id?, ask_version? }` | `{ ok: true }` | 200, 400, 401, 409 | `VALIDATION_FAILED`, `QUESTION_ALREADY_ANSWERED`, `QUESTION_NOT_PENDING`, `QUESTION_STALE` |
 | `POST` | `/api/v1/teams/:teamId/questions/:questionId/withdraw` | Host/Admin | None | `{ ok: true, status: "dismissed" }` | 200, 401, 403, 404, 409 | `UNAUTHORIZED`, `FORBIDDEN`, `HOST_MISMATCH`, `QUESTION_NOT_PENDING` |
 | `POST` | `/api/v1/push-tokens` | Member | `{ platform, device_token, bundle_id, environment }` | `{ ok: true }` | 200, 400, 401 | `VALIDATION_FAILED` |
 | `DELETE` | `/api/v1/push-tokens/:token` | Member | None | `{ ok: true }` | 200, 401 | `UNAUTHORIZED` |
@@ -764,6 +770,8 @@ Internal D1 database columns ending in `*_json` (`options_json`, `answer_json`, 
 {
   "id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
   "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+  "ask_id": "ask-local-001",
+  "ask_version": 1,
   "text": "Should we proceed with migration plan A or B?",
   "options": [
     {
@@ -782,6 +790,8 @@ Internal D1 database columns ending in `*_json` (`options_json`, `answer_json`, 
 
 - `id`: String (`ques_...`).
 - `issue_id`: String (`issue_...`).
+- `ask_id`: String — unified Ask identity, echoed from create or defaulting to `id`.
+- `ask_version`: Number — positive integer version of this Ask (default `1`).
 - `text`: String.
 - `options`: Array of `{ label: string, description?: string }` (parsed from `options_json`).
 - `multi_select`: Boolean.
@@ -792,7 +802,7 @@ Internal D1 database columns ending in `*_json` (`options_json`, `answer_json`, 
 - `answered_at`: Number | `null` (UTC milliseconds timestamp).
 
 Question answer submission request body (`POST /api/v1/teams/:teamId/questions/:questionId/answer`):
-`{ selected: string[], custom?: string }`. Validation constraint: `selected` and `custom` cannot both be empty; if both are empty or omitted, returns HTTP `400 Bad Request` (`VALIDATION_FAILED`).
+`{ selected: string[], custom?: string, ask_id?: string, ask_version?: number }`. Validation constraint: `selected` and `custom` cannot both be empty; if both are empty or omitted, returns HTTP `400 Bad Request` (`VALIDATION_FAILED`). Optional `ask_id` and `ask_version` mismatch returns `409 QUESTION_STALE`.
 
 #### Activity Wire Shape
 ```json
@@ -900,6 +910,7 @@ All error responses adhere to a single unified JSON schema:
 | `HOST_OFFLINE` | 400 | Operation requires target Host to be online. |
 | `QUESTION_ALREADY_ANSWERED` | 409 | Answering failed because another member already answered first. |
 | `QUESTION_NOT_PENDING` | 409 | Question cannot be answered or withdrawn because it is no longer pending. |
+| `QUESTION_STALE` | 409 | Supplied `ask_id` or `ask_version` does not match the current question, so the answer is stale. |
 | `HOST_MISMATCH` | 403 | Host is not authorized to claim, settle, or withdraw questions for this issue or host binding. |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body exceeds configured byte limit. |
 | `RATE_LIMITED` | 429 | Request rate exceeded allowed quota. |

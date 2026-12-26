@@ -5,6 +5,8 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { AgentsError, isAgentsError, statusForCode } from '../core/errors.ts'
+import { UnifiedAskError } from '../core/ask.ts'
+import type { LeadReportMonitor } from './lead-monitor.ts'
 import { connectionAdmits, type HostConnectionReader } from './connection-trust.ts'
 import {
   DSH_AGENTS_API_PREFIX,
@@ -141,12 +143,13 @@ class AlreadyRespondedError extends Error {}
 
 export function replyFailure(res: ServerResponse, error: unknown): void {
   if (error instanceof AlreadyRespondedError || res.writableEnded || res.headersSent) return
+  if (error instanceof UnifiedAskError) return refuse(res, error.status, error.code, error.message)
   if (isAgentsError(error)) return refuse(res, statusForCode(error.code), error.code, error.message)
   refuse(res, 500, 'internal-error', 'the dsh-agents host failed to serve this request')
 }
 
 /** Register exactly the frozen contract paths, in contract order. */
-export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest, native?: NativeRouteFace): WebRoute[] {
+export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest, native?: NativeRouteFace, leadMonitor?: LeadReportMonitor): WebRoute[] {
   const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.headers['sec-fetch-site'] !== 'cross-site' && isTrusted(req)) return true
     refuse(res, 403, 'forbidden', 'this route is served to this machine\'s own browser only')
@@ -197,6 +200,28 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
 
   return ([
     get(DSH_AGENTS_API_PREFIX + '/state', () => service.stateView()),
+    {
+      kind: 'exact',
+      path: DSH_AGENTS_API_PREFIX + '/asks',
+      handler: async (req, res): Promise<void> => {
+        if (req.method !== 'GET') return refuse(res, 405, 'method-not-allowed', 'this route serves GET only')
+        if (!guard(req, res)) return
+        if (leadMonitor === undefined) return refuse(res, 503, 'ask-unavailable', 'the Lead ask monitor is not available')
+        try {
+          writeJson(res, 200, { ok: true, asks: leadMonitor.listAsks() })
+        } catch (error) {
+          replyFailure(res, error)
+        }
+      },
+    },
+    routePost(DSH_AGENTS_API_PREFIX + '/asks/answer',
+      (value): Record<string, unknown> | undefined =>
+        typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined,
+      'the ask answer body must be a JSON object',
+      body => {
+        if (leadMonitor === undefined) throw new AgentsError('ask-unavailable', 'the Lead ask monitor is not available')
+        return { ok: true, ...leadMonitor.answerAsk(body) }
+      }),
     {
       kind: 'exact',
       path: DSH_AGENTS_API_PREFIX + '/team',

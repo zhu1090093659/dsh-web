@@ -157,6 +157,8 @@ export function createTeamExtension(options: TeamExtensionOptions): TaskBoardExt
         }
         case 'refresh':
           return { ok: true, claimed: await live.sweep() }
+        case 'answer-question':
+          return { ok: true, ...(await live.questions.answer(request.payload ?? {})) }
         case 'comment': {
           const text = typeof request.payload?.text === 'string' ? request.payload.text : ''
           if (text.trim() === '') throw new Error('a comment needs non-empty text')

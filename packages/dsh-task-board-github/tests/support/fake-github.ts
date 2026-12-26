@@ -1,4 +1,4 @@
-import type { GitHubIssuePayload, GitHubPullRequestPayload } from '../../src/core/types.ts'
+import type { GitHubCheckRunPayload, GitHubIssuePayload, GitHubPullRequestPayload } from '../../src/core/types.ts'
 
 export function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
@@ -30,6 +30,8 @@ export class FakeGitHubBackend {
   requests = 0
   userReads = 0
   comments: Array<{ issueNumber: number, body: string }> = []
+  checkRuns: Record<string, GitHubCheckRunPayload[]> = {}
+  commitStatuses: Record<string, { state: string, total_count?: number }> = {}
 
   fetch: typeof fetch = async (input, init) => {
     this.requests += 1
@@ -107,6 +109,18 @@ export class FakeGitHubBackend {
     if (pullMatch && method === 'GET') {
       const found = this.pulls.find(candidate => candidate.number === Number(pullMatch[1]))
       return found === undefined ? new Response('Not found', { status: 404 }) : json(found)
+    }
+    const checkRunsMatch = pathname.match(/\/commits\/([^/]+)\/check-runs$/)
+    if (checkRunsMatch && method === 'GET') {
+      const ref = decodeURIComponent(checkRunsMatch[1]!)
+      const runs = this.checkRuns[ref] ?? []
+      return json({ total_count: runs.length, check_runs: runs })
+    }
+    const statusMatch = pathname.match(/\/commits\/([^/]+)\/status$/)
+    if (statusMatch && method === 'GET') {
+      const ref = decodeURIComponent(statusMatch[1]!)
+      const status = this.commitStatuses[ref] ?? { state: 'pending', total_count: 0 }
+      return json({ ...status, statuses: [] })
     }
     return new Response('Unhandled endpoint', { status: 500 })
   }

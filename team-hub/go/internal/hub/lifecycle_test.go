@@ -28,8 +28,8 @@ func TestHealthAndReadiness(t *testing.T) {
 		t.Fatalf("readyz database: %s", ready.text)
 	}
 	migrations, _ := ready.body["migrations"].(map[string]any)
-	// Same guard as config_test: 0001 through 0005.
-	if numberField(migrations, "applied") != 5 {
+	// Same guard as config_test: 0001 through 0006.
+	if numberField(migrations, "applied") != 6 {
 		t.Fatalf("readyz migrations: %s", ready.text)
 	}
 	if pending, ok := migrations["pending"].([]any); !ok || len(pending) != 0 {

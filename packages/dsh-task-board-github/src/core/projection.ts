@@ -217,6 +217,8 @@ export function reconcileIssueWithTask(
         lastRemoteUpdatedAt: Number.isFinite(remoteUpdatedAt) ? remoteUpdatedAt : undefined,
         lastSyncError: undefined,
         pullRequest: previous?.pullRequest,
+        needsYou: previous?.needsYou,
+        ciFollowUp: previous?.ciFollowUp,
         deactivated: hasInclusion ? undefined : true,
         analysis: previous?.analysis,
         analysisPendingSince: previous?.analysisPendingSince,

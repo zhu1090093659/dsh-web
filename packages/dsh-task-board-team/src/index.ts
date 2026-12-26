@@ -17,6 +17,7 @@ import { HubClient } from './host/hub-client.ts'
 import { normalizeBindings, TeamSetup } from './host/setup.ts'
 import type { TeamExtensionSummary, TeamSyncService } from './host/service.ts'
 import { mountOnce } from './mount-once.ts'
+import { makeTeamQuestionRoutes, type TeamWebServerFace } from './host/routes.ts'
 
 export const PACKAGE_NAME = '@linxin666/dsh-client-ui-task-board-team'
 
@@ -175,6 +176,7 @@ function applyImpl(ctx: Context, config?: Config): void {
   let mounted: string | undefined
   let liveService: TeamSyncService | undefined
   let disposeSection: (() => void) | undefined
+  let routesInjection: ReturnType<Context['inject']> | undefined
   let announceLive = false
   let disposed = false
 
@@ -327,10 +329,26 @@ function applyImpl(ctx: Context, config?: Config): void {
 
   installTeamWaterfall(ctx, () => liveService?.questions)
 
+  routesInjection = ctx.inject(['webServer'], (scope: Context) => {
+    scope.effect(() => {
+      const webServer = (scope as unknown as { webServer?: TeamWebServerFace }).webServer
+      if (webServer === undefined || typeof webServer.register !== 'function') return () => {}
+      const disposers = makeTeamQuestionRoutes(() => liveService?.questions).map(route => webServer.register(route))
+      return () => {
+        for (const dispose of disposers) {
+          try { dispose() } catch { /* route fiber already gone */ }
+        }
+      }
+    }, 'task-board-team: ask routes')
+  })
+
   ctx.effect(() => {
     requestSync()
     return () => {
       disposed = true
+      const routes = routesInjection
+      routesInjection = undefined
+      if (routes !== undefined) void routes.dispose()
       teardownProvider()
       try { disposeSection?.() } catch { /* A failed section disposer must not block teardown. */ }
       disposeSection = undefined

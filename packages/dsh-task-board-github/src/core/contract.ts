@@ -57,6 +57,11 @@ export interface TaskBoardTasksFace {
   linked(): readonly TaskBoardLinkedTask[]
 }
 
+export interface TaskBoardSessionsFace {
+  /** Queues a follow-up into the task's current or latest session without reasserting launch pins. */
+  followUp(taskId: string, text: string): Promise<void>
+}
+
 export interface TaskBoardIntegrationFace {
   read(taskId: string): TaskBoardExtensionPayload | undefined
   write(taskId: string, payload: TaskBoardExtensionPayload): void
@@ -89,6 +94,8 @@ export interface TaskBoardEventFace {
 
 export interface TaskBoardExtensionHost {
   tasks: TaskBoardTasksFace
+  /** Optional for API v1; providers probe before using session delivery. */
+  sessions?: TaskBoardSessionsFace
   integration: TaskBoardIntegrationFace
   events: TaskBoardEventFace
   publish(summary: TaskBoardExtensionPayload): void
@@ -105,6 +112,7 @@ export interface TaskBoardExtension {
     /** Release provider work without clearing stored data. */
   stop?(): void
   handleAction?(request: TaskBoardExtensionActionRequest): unknown | Promise<unknown>
+  describeTask?(task: TaskRecord): Record<string, unknown> | undefined
 }
 
 export interface TaskBoardClientMirror {

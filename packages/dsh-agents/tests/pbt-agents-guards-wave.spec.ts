@@ -1936,6 +1936,12 @@ const ARB_DELEGATE: Arbitrary<DelegateCase> = {
   })
 
 const STATUS_TABLE_REF: Record<AgentsErrorCode, number> = {
+  'ask-stale': 409,
+  'ask-version-mismatch': 409,
+  'ask-already-answered': 409,
+  'ask-not-pending': 409,
+  'ask-invalid-answer': 400,
+  'ask-unavailable': 503,
   'invalid-request': 400,
   'body-too-large': 413,
   'json-required': 415,
@@ -2034,8 +2040,8 @@ const ARB_PIN_ERR: Arbitrary<PinErrCase> = {
     }, { seed: 0x51ea001, runs: 200 })
     // Then all 200 runs pass and status/pin mappings cover exact boundaries and negative classifications
     expect(report.passed).toBe(200)
-    expect(AGENTS_ERROR_CODES).toHaveLength(36)
-    expect(new Set(AGENTS_ERROR_CODES).size).toBe(36)
+    expect(AGENTS_ERROR_CODES).toHaveLength(42)
+    expect(new Set(AGENTS_ERROR_CODES).size).toBe(42)
     for (const code of AGENTS_ERROR_CODES) expect(Object.hasOwn(STATUS_TABLE_REF, code)).toBe(true)
     expect(parseModelPin('  p / a/b  ')).toEqual({ provider: 'p', model: 'a/b' })
     expect(parseModelPin('solo')).toEqual({ model: 'solo' })

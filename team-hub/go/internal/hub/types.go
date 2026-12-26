@@ -278,6 +278,8 @@ type Question struct {
 	QuestionText           string
 	OptionsJSON            *string
 	MultiSelect            int64
+	AskID                  string
+	AskVersion             int64
 	Status                 string
 	FirstResponderMemberID *string
 	AnswerJSON             *string
@@ -287,24 +289,34 @@ type Question struct {
 }
 
 const questionColumns = `id, team_id, issue_id, host_id, agent_id, question_text, options_json,
-	multi_select, status, first_responder_member_id, answer_json, answered_at, created_at, expires_at`
+	multi_select, ask_id, ask_version, status, first_responder_member_id, answer_json, answered_at, created_at, expires_at`
 
 // questionColumnsI qualifies the question list for the join the inbox runs.
 const questionColumnsI = `q.id, q.team_id, q.issue_id, q.host_id, q.agent_id, q.question_text,
-	q.options_json, q.multi_select, q.status, q.first_responder_member_id, q.answer_json,
+	q.options_json, q.multi_select, q.ask_id, q.ask_version, q.status, q.first_responder_member_id, q.answer_json,
 	q.answered_at, q.created_at, q.expires_at`
 
 func scanQuestion(sc scanner) (*Question, error) {
 	question := &Question{}
 	var options, responder, answer sql.NullString
+	var askID sql.NullString
+	var askVersion sql.NullInt64
 	var answeredAt sql.NullInt64
 	err := sc.Scan(&question.ID, &question.TeamID, &question.IssueID, &question.HostID,
-		&question.AgentID, &question.QuestionText, &options, &question.MultiSelect,
+		&question.AgentID, &question.QuestionText, &options, &question.MultiSelect, &askID, &askVersion,
 		&question.Status, &responder, &answer, &answeredAt, &question.CreatedAt, &question.ExpiresAt)
 	if err != nil {
 		return nil, err
 	}
 	question.OptionsJSON = nullString(options)
+	question.AskID = deref(nullString(askID))
+	if question.AskID == "" {
+		question.AskID = question.ID
+	}
+	question.AskVersion = 1
+	if askVersion.Valid {
+		question.AskVersion = askVersion.Int64
+	}
 	question.FirstResponderMemberID = nullString(responder)
 	question.AnswerJSON = nullString(answer)
 	question.AnsweredAt = nullInt(answeredAt)
@@ -465,6 +477,8 @@ type QuestionAnswer struct {
 type QuestionView struct {
 	ID                     string           `json:"id"`
 	IssueID                string           `json:"issue_id"`
+	AskID                  string           `json:"ask_id"`
+	AskVersion             int64            `json:"ask_version"`
 	Text                   string           `json:"text"`
 	Options                []QuestionOption `json:"options"`
 	MultiSelect            bool             `json:"multi_select"`
@@ -666,8 +680,16 @@ func normalizeQuestionAnswer(raw any) *QuestionAnswer {
 }
 
 func toQuestionView(row *Question) QuestionView {
+	askID := row.AskID
+	if askID == "" {
+		askID = row.ID
+	}
+	askVersion := row.AskVersion
+	if askVersion < 1 {
+		askVersion = 1
+	}
 	return QuestionView{
-		ID: row.ID, IssueID: row.IssueID, Text: row.QuestionText,
+		ID: row.ID, IssueID: row.IssueID, AskID: askID, AskVersion: askVersion, Text: row.QuestionText,
 		Options:     normalizeQuestionOptions(parseJSONColumn(row.OptionsJSON)),
 		MultiSelect: row.MultiSelect == 1, Status: row.Status,
 		Answer:                 normalizeQuestionAnswer(parseJSONColumn(row.AnswerJSON)),

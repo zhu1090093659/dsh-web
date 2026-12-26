@@ -305,3 +305,89 @@ func TestSweepTakesOfflineHostsAndTheirLeases(t *testing.T) {
 		t.Fatalf("assigned card on an offline host: %v", assigned)
 	}
 }
+
+func TestQuestionAskIdentityAndVersionAreChecked(t *testing.T) {
+	fixture := newQuestionFixture(t)
+	question := fixture.askOK(map[string]any{
+		"question_text": "versioned ask?", "ask_id": "ask-local-1", "ask_version": float64(2),
+		"options": []any{map[string]any{"label": "Yes"}},
+	})
+	questionID := stringField(question, "id")
+	if stringField(question, "ask_id") != "ask-local-1" || numberField(question, "ask_version") != 2 {
+		t.Fatalf("ask identity in response: %v", question)
+	}
+	answerPath := "/api/v1/teams/" + fixture.team.teamID + "/questions/" + questionID + "/answer"
+
+	staleVersion := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"selected": []any{"Yes"}, "ask_id": "ask-local-1", "ask_version": float64(1)},
+	})
+	if staleVersion.status != http.StatusConflict || errorCode(staleVersion.body) != string(CodeQuestionStale) {
+		t.Fatalf("stale version answer: %d %s", staleVersion.status, staleVersion.text)
+	}
+
+	staleAsk := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"selected": []any{"Yes"}, "ask_id": "ask-other", "ask_version": float64(2)},
+	})
+	if staleAsk.status != http.StatusConflict || errorCode(staleAsk.body) != string(CodeQuestionStale) {
+		t.Fatalf("stale ask_id answer: %d %s", staleAsk.status, staleAsk.text)
+	}
+
+	still := fixture.server.api("GET", "/api/v1/teams/"+fixture.team.teamID+"/questions", apiOptions{
+		token: fixture.team.admin.accessToken, query: map[string]string{"status": "pending"},
+	})
+	listedQuestions, _ := still.body["questions"].([]any)
+	if len(listedQuestions) != 1 {
+		t.Fatalf("stale answers must leave the question pending: %s", still.text)
+	}
+
+	accepted := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"selected": []any{"Yes"}, "ask_id": "ask-local-1", "ask_version": float64(2)},
+	})
+	if accepted.status != http.StatusOK {
+		t.Fatalf("matching identity answer: %d %s", accepted.status, accepted.text)
+	}
+
+	repeat := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"selected": []any{"Yes"}, "ask_id": "ask-local-1", "ask_version": float64(2)},
+	})
+	if repeat.status != http.StatusConflict || errorCode(repeat.body) != string(CodeQuestionAnswered) {
+		t.Fatalf("repeated answer: %d %s", repeat.status, repeat.text)
+	}
+
+	fallback := fixture.askOK(map[string]any{"question_text": "default identity?"})
+	fallbackID := stringField(fallback, "id")
+	if stringField(fallback, "ask_id") != fallbackID || numberField(fallback, "ask_version") != 1 {
+		t.Fatalf("default ask identity: %v", fallback)
+	}
+	fallbackPath := "/api/v1/teams/" + fixture.team.teamID + "/questions/" + fallbackID + "/answer"
+	wrongDefaultVersion := fixture.server.api("POST", fallbackPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"custom": "yes", "ask_version": float64(3)},
+	})
+	if wrongDefaultVersion.status != http.StatusConflict || errorCode(wrongDefaultVersion.body) != string(CodeQuestionStale) {
+		t.Fatalf("default identity stale version: %d %s", wrongDefaultVersion.status, wrongDefaultVersion.text)
+	}
+	okDefault := fixture.server.api("POST", fallbackPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"custom": "yes", "ask_id": fallbackID, "ask_version": float64(1)},
+	})
+	if okDefault.status != http.StatusOK {
+		t.Fatalf("default identity valid answer: %d %s", okDefault.status, okDefault.text)
+	}
+
+	for _, bad := range []map[string]any{
+		{"question_text": "bad version", "ask_version": float64(0)},
+		{"question_text": "non-integer version", "ask_version": 1.5},
+		{"question_text": "string version", "ask_version": "two"},
+		{"question_text": "blank ask id", "ask_id": "  "},
+	} {
+		refused := fixture.ask(fixture.host.hostToken, bad)
+		if refused.status != http.StatusBadRequest || errorCode(refused.body) != string(CodeValidationFailed) {
+			t.Fatalf("invalid ask identity %v: %d %s", bad, refused.status, refused.text)
+		}
+	}
+}

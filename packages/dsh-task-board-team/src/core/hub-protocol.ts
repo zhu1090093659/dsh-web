@@ -80,6 +80,8 @@ export interface HubQuestionOption {
 export interface HubQuestion {
   id: string
   issue_id: string
+  ask_id?: string
+  ask_version?: number
   text: string
   options: readonly HubQuestionOption[] | null
   multi_select: boolean

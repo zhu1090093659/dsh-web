@@ -77,6 +77,9 @@ export function readSummary(raw: unknown): TeamExtensionSummary | undefined {
       ? value.pendingQuestions.flatMap(question => typeof question?.taskId === 'string'
         ? [{
             id: typeof question.id === 'string' ? question.id : '',
+            askId: typeof question.askId === 'string' ? question.askId : (typeof question.id === 'string' ? question.id : ''),
+            version: typeof question.version === 'number' && Number.isFinite(question.version) ? question.version : 1,
+            ...(question.ask !== undefined && typeof question.ask === 'object' && question.ask !== null ? { ask: question.ask } : {}),
             taskId: question.taskId,
             issueId: typeof question.issueId === 'string' ? question.issueId : '',
             question: typeof question.question === 'string' ? question.question : '',

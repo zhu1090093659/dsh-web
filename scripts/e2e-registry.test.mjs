@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib'
 import {
   CURRENT_NAME,
   LEGACY_NAME,
+  classifyLegacyCliFailure,
   ensureBundleListed,
   evaluateDump,
   finalizeMigrationProfile,
@@ -157,4 +158,48 @@ test('verifyLegacyArtifact delegates to version doc and tarball integrity plus m
   const bad = await verifyLegacyArtifact({ name, version, migrateTo: '@linxin666/wrong', registry: 'https://registry.test', fetchImpl })
   assert.equal(bad.ok, false)
   assert.match(bad.reason, /dsh[.]migrate[.]to/)
+})
+
+test('classifyLegacyCliFailure labels DSH compatibility-gate rejection over optional native build noise and strips ANSI', () => {
+  const rejectedLine = 'dsh: installation rejected: Plugin dsh-better-sidebar@0.15.2 is incompatible with dsh 0.3.0-rc.4: requirements {}'
+  const morlayLine = 'Plugin @morlay/session-branch@0.0.11 is incompatible with dsh 0.3.0-rc.4: requirements {}'
+  const log = [
+    '\u001b[31mnode_modules/ssh2 install: gyp ERR! build error\u001b[0m',
+    'node_modules/ssh2 install: Failed to build optional crypto binding',
+    '\u001b[31m' + rejectedLine + '\u001b[0m',
+    morlayLine,
+    morlayLine,
+    'dsh: restored package.json, pnpm-lock.yaml, and node_modules.',
+    'Done in 6.9s using pnpm v12.6.0',
+  ].join('\n')
+  const result = classifyLegacyCliFailure(log)
+  assert.equal(result.kind, 'compatibility-gate')
+  assert.equal(result.detailLines.filter(line => line.includes('@morlay/session-branch')).length, 1)
+  assert.ok(result.detailLines.some(line => line.startsWith(rejectedLine)))
+  assert.equal(result.detailLines.some(line => line.includes('gyp ERR!') || line.includes('ssh2')), false)
+})
+
+test('classifyLegacyCliFailure surfaces early node-gyp onError cause lines that fall outside the last 60 lines', () => {
+  const log = [
+    'Error: ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED',
+    'node-pty@1.1.0 install: node scripts/prebuild.js || node-gyp rebuild',
+    'InvalidArgumentError: invalid onError method',
+    ...Array.from({ length: 120 }, (_, i) => 'node_modules/other install: CXX(target) file-' + i + '.o'),
+  ].join('\n')
+  const tail60 = log.split('\n').slice(-60).join('\n')
+  assert.equal(tail60.includes('invalid onError method'), false)
+  const result = classifyLegacyCliFailure(log)
+  assert.equal(result.kind, 'native-lifecycle-failed')
+  assert.ok(result.detailLines.some(line => line.includes('ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED')))
+  assert.ok(result.detailLines.some(line => line.includes('InvalidArgumentError: invalid onError method')))
+  const onErrorOnly = classifyLegacyCliFailure('gyp ERR! stack InvalidArgumentError: invalid onError method')
+  assert.equal(onErrorOnly.kind, 'native-lifecycle-failed')
+})
+
+test('classifyLegacyCliFailure falls back to cli-exit-nonzero on unmatched exits and caps matched lines at 20', () => {
+  assert.deepEqual(classifyLegacyCliFailure('network timeout\nETIMEDOUT\n'), { kind: 'cli-exit-nonzero', detailLines: [] })
+  const many = Array.from({ length: 40 }, (_, i) => 'dsh: installation rejected: plugin ' + i).join('\n')
+  const result = classifyLegacyCliFailure(many)
+  assert.equal(result.kind, 'compatibility-gate')
+  assert.equal(result.detailLines.length, 20)
 })

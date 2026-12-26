@@ -216,6 +216,36 @@ export function evaluateDump(dumpText, { present = '', absent = '' } = {}) {
   return { ok: true, reason: '' }
 }
 
+const LEGACY_CAUSE_PATTERNS = [
+  /dsh: installation rejected:/,
+  /Plugin \S+ is incompatible with /,
+  /ERR_PNPM_[A-Z0-9_]+/,
+  /InvalidArgumentError: invalid onError method/,
+]
+
+// Cause lines are extracted separately from the log tail because native compiler
+// output can push early node-gyp download errors past tail -n 60.
+export function classifyLegacyCliFailure(logText) {
+  const clean = String(logText ?? '').replace(/\u001b\[[0-9;]*m/g, '')
+  const detailLines = []
+  const seen = new Set()
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim()
+    if (line === '' || seen.has(line)) continue
+    if (LEGACY_CAUSE_PATTERNS.some(pattern => pattern.test(line))) {
+      seen.add(line)
+      if (detailLines.length < 20) detailLines.push(line)
+    }
+  }
+  let kind = 'cli-exit-nonzero'
+  if (clean.includes('dsh: installation rejected:')) {
+    kind = 'compatibility-gate'
+  } else if (clean.includes('ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED') || clean.includes('InvalidArgumentError: invalid onError method')) {
+    kind = 'native-lifecycle-failed'
+  }
+  return { kind, detailLines }
+}
+
 function parseCli(argv) {
   const command = argv[0] ?? ''
   const opts = {}
@@ -296,6 +326,13 @@ async function main() {
     case 'check-dump': {
       const result = evaluateDump(readFileSync(opts.file, 'utf8'), { present: opts.present || '', absent: opts.absent || '' })
       if (!result.ok) fail(result.reason)
+      return
+    }
+    case 'classify-legacy-failure': {
+      if (!opts.file) fail('classify-legacy-failure requires --file')
+      const result = classifyLegacyCliFailure(readFileSync(opts.file, 'utf8'))
+      for (const line of result.detailLines) console.error(line)
+      console.log(result.kind)
       return
     }
     default:

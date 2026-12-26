@@ -7,6 +7,14 @@ import { test } from 'node:test'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const has = (text, needle) => text.includes(needle)
 
+function stepBlock(block, name) {
+  const marker = '\n      - name: ' + name + '\n'
+  const start = block.indexOf(marker)
+  assert.ok(start >= 0, 'workflow step must exist: ' + name)
+  const next = block.indexOf('\n      - name: ', start + marker.length)
+  return next === -1 ? block.slice(start) : block.slice(start, next)
+}
+
 test('e2e-mount registry intent never packs local tarballs or invokes dependency rewriting', () => {
   const script = readFileSync(join(ROOT, 'scripts', 'e2e-mount.sh'), 'utf8')
   const start = script.indexOf('run_registry_intent() {')
@@ -22,27 +30,71 @@ test('e2e-mount registry intent never packs local tarballs or invokes dependency
     'check-dump',
     'boot_and_render "$current_home"',
     'boot_and_render "$legacy_home"',
+    'classify-legacy-failure --file "$legacy_log"',
   ]) {
     assert.ok(has(block, required), 'registry intent block must contain: ' + required)
   }
+  for (const forbidden of ['--ignore-scripts', 'allow-version', 'npm_config_proxy', 'unset HTTP_PROXY']) {
+    assert.equal(has(block, forbidden), false, 'registry intent must not bypass official legacy install gates: ' + forbidden)
+  }
 })
 
-test('release.yml hooks verify-release to registry RELEASE_VERSION without local Build and keeps job names', () => {
+test('release.yml verify-release runs registry smoke on publish and explicit checkout lane when npm publish is disabled', () => {
   const workflow = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8')
   for (const required of [
     'name: Build, test, gated npm publish',
     'name: Mount smoke + GitHub Release',
     'node scripts/verify-registry.mjs "${{ steps.tag.outputs.version }}"',
+    '\n  publish:\n',
+    '\n  verify-release:\n',
   ]) {
     assert.ok(has(workflow, required))
   }
+  const publishStart = workflow.indexOf('\n  publish:\n')
   const verifyStart = workflow.indexOf('\n  verify-release:\n')
-  assert.ok(verifyStart > 0)
+  assert.ok(publishStart > 0 && verifyStart > publishStart)
+  const publishBlock = workflow.slice(publishStart, verifyStart)
   const verifyBlock = workflow.slice(verifyStart)
-  assert.equal(has(verifyBlock, '- name: Build\n'), false)
-  assert.equal(has(verifyBlock, 'run: pnpm build'), false)
-  assert.ok(has(verifyBlock, 'RELEASE_VERSION: ${{ github.ref_name }}'))
-  assert.ok(has(verifyBlock, 'run: bash scripts/e2e-mount.sh'))
+
+  for (const publishStep of ['Publish packages to npm', 'Verify published versions on the registry', 'Publish legacy aggregate package']) {
+    assert.ok(has(stepBlock(publishBlock, publishStep), "if: env.NPM_PUBLISH_ENABLED == 'true'"), publishStep + ' must stay gated on npm publish')
+  }
+
+  const registrySmoke = stepBlock(verifyBlock, 'Mount + headless-render smoke (registry)')
+  assert.ok(has(registrySmoke, "if: env.NPM_PUBLISH_ENABLED == 'true'"))
+  assert.ok(has(registrySmoke, 'RELEASE_VERSION: ${{ github.ref_name }}'))
+  assert.ok(has(registrySmoke, 'run: bash scripts/e2e-mount.sh'))
+  assert.equal(has(registrySmoke, 'FAMILY_TGZS_DIR'), false)
+
+  const checkoutBuild = stepBlock(verifyBlock, 'Build checkout packages (npm publish disabled)')
+  assert.ok(has(checkoutBuild, "if: env.NPM_PUBLISH_ENABLED != 'true'"))
+  assert.ok(has(checkoutBuild, 'run: pnpm build'))
+
+  const checkoutPack = stepBlock(verifyBlock, 'Pack family tarballs from this checkout')
+  assert.ok(has(checkoutPack, "if: env.NPM_PUBLISH_ENABLED != 'true'"))
+  assert.ok(has(checkoutPack, 'pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs"'))
+
+  const checkoutSmoke = stepBlock(verifyBlock, 'Mount + headless-render smoke (checkout)')
+  assert.ok(has(checkoutSmoke, "if: env.NPM_PUBLISH_ENABLED != 'true'"))
+  assert.ok(has(checkoutSmoke, 'FAMILY_TGZS_DIR: ${{ runner.temp }}/family-tgzs'))
+  assert.ok(has(checkoutSmoke, 'run: bash scripts/e2e-mount.sh'))
+  assert.equal(has(checkoutSmoke, 'RELEASE_VERSION'), false)
+
+  for (const step of verifyBlock.split('\n      - name: ').slice(1)) {
+    if (has(step, 'pnpm build') || has(step, 'pnpm pack')) {
+      assert.ok(has(step, "if: env.NPM_PUBLISH_ENABLED != 'true'"), 'local build/pack in verify-release must be gated to checkout lane: ' + step.slice(0, 60))
+    }
+  }
+
+  const buildIdx = verifyBlock.indexOf('- name: Build checkout packages (npm publish disabled)')
+  const packIdx = verifyBlock.indexOf('- name: Pack family tarballs from this checkout')
+  const registrySmokeIdx = verifyBlock.indexOf('- name: Mount + headless-render smoke (registry)')
+  const checkoutSmokeIdx = verifyBlock.indexOf('- name: Mount + headless-render smoke (checkout)')
+  const releaseCreateStep = stepBlock(verifyBlock, 'Create GitHub Release')
+  const releaseCreateIdx = verifyBlock.indexOf('- name: Create GitHub Release')
+  assert.ok(buildIdx < packIdx && packIdx < checkoutSmokeIdx, 'checkout build and pack must precede checkout smoke')
+  assert.ok(registrySmokeIdx < releaseCreateIdx && checkoutSmokeIdx < releaseCreateIdx, 'GitHub Release must be created only after smoke steps')
+  assert.equal(has(releaseCreateStep, 'NPM_PUBLISH_ENABLED'), false, 'GitHub Release must still run when npm publish is disabled')
 })
 
 test('frozen CI check contexts keep their exact names', () => {

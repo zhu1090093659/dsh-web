@@ -242,15 +242,17 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
         </span>
         <span className={styles.footLine} data-dsh-part="foot-card-usage">{usageLine(snapshot, head.tokenFallback)}</span>
         {balances !== undefined && <span className={styles.footLine} data-dsh-part="foot-card-balances">{balances}</span>}
-        {period !== undefined && (
-          <span className={styles.footPeak}>
-            <PeakBadge peak={period.peak} boundaryMs={period.boundaryMs} variant="compact" />
-            <span className={styles.footPeakClock}>
-              {t(period.peak ? 'usage.peak.ends' : 'usage.peak.starts', { time: formatClock(period.boundaryMs) })}
+        <span className={styles.footTail}>
+          {period !== undefined && (
+            <span className={styles.footPeak}>
+              <PeakBadge peak={period.peak} boundaryMs={period.boundaryMs} variant="compact" />
+              <span className={styles.footPeakClock}>
+                {t(period.peak ? 'usage.peak.ends' : 'usage.peak.starts', { time: formatClock(period.boundaryMs) })}
+              </span>
             </span>
-          </span>
-        )}
-        <span className={styles.footMeta}>{t('usage.updated', { time: formatClock(snapshot.updatedAt) })}</span>
+          )}
+          <span className={styles.footMeta}>{t('usage.updated', { time: formatClock(snapshot.updatedAt) })}</span>
+        </span>
       </button>
       {toggle}
     </div>

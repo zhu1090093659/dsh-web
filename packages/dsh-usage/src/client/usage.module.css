@@ -703,9 +703,17 @@
 }
 
 .footMeta {
+  flex: none;
   font-size: 10px;
   opacity: 0.5;
   font-variant-numeric: tabular-nums;
+}
+
+.footTail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 

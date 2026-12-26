@@ -488,6 +488,37 @@ describe('UsageFootCard DeepSeek pricing clock', () => {
     expect(badge?.textContent).toBe('空闲')
   })
 
+  it('user reads the updated clock at the trailing edge of the peak row', () => {
+    // Given an expanded card inside a peak window
+    document.documentElement.lang = 'zh'
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-28T02:00:00Z'))
+    const over = overview([deepseekBalance], { calls: 45, cost: 12.34 })
+
+    // When the card renders on the DeepSeek route
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the updated stamp shares the peak row as its trailing child
+    const peak = container.querySelector('[data-dsh-part="peak-status"]')
+    const row = peak?.parentElement?.parentElement
+    expect(row?.lastElementChild?.textContent).toMatch(/^更新于 /)
+    expect(row?.lastElementChild?.previousElementSibling).toBe(peak?.parentElement)
+  })
+
+  it('user reads the updated clock alone when no peak row renders', () => {
+    // Given an expanded card outside the DeepSeek pricing clock
+    document.documentElement.lang = 'zh'
+    const over = overview([], { calls: 2, cost: 1.5 })
+    over.current = { provider: 'openrouter', model: '', source: 'live' }
+
+    // When the card renders
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the updated stamp stays on the card without a peak marker beside it
+    expect(container.querySelector('[data-dsh-part="peak-status"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="foot-card-main"]')?.lastElementChild?.textContent).toMatch(/^更新于 /)
+  })
+
   it('user sees the off-peak marker on a public-holiday weekday', () => {
     // Given the clock stands at Thursday 10:00 Beijing time on National Day, a
 

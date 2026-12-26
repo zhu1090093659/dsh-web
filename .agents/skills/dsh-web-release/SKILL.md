@@ -16,6 +16,7 @@ whenToUse: Explicit dsh-web release/publish requests; release-pipeline, automati
 - 坏版本调查先只读核实影响。deprecate、删除/重推 tag、补发、回滚和修改已发布说明须在当前明确授权范围内；越界则报告所需决定，不自行补救历史未经授权发布。
 - [根规则](../../../AGENTS.md)管安全与常规 dev 同步；本技能只补充获授权的发布集成与发布后版本提交回流。切分支/整合前遵循共享 checkout 保护，先核对基线、索引及其他会话占用；命令块是步骤示例，不是可整段无条件执行的脚本。
 - 审计自动升级读第 0 节；实际发布依次完成版本选择、卫星仓对齐发版、兼容门禁、dev 集成、main 发版与第 5 节验证；失败时读取第 4 节恢复规则。只改文档无需构建、迁移矩阵或发布动作。
+- **发版直接在本仓主 checkout 执行，不另建工作树或发版分支**：全程在主 checkout（`git worktree list` 的主工作目录）按本技能第 3 节 `dev` → `main` → `tag` 操作；禁止调用 `wt switch`、`git worktree add`、`enter_worktree` 或新建 `release/*` 分支，禁止把 `agent-parallel-dev` 的功能开发隔离建议套到发版上（该建议本身服从仓库政策，本条优先）。其他会话刚推 `origin/dev` 或有独立工作树也不改变本条；切 `dev`/`main` 前先确认 `git status --porcelain` 无他人未提交改动（有则停下协调，不 stash、不清理、不强切），结束后切回干净的 `dev`。对 `satellites/<name>` 执行 `git -C` 前先用 `git submodule status` 确认无 `-` 前缀（已初始化），避免空目录向上误入父仓 `.git`。运行时探针仍用 `/tmp/dsh-verify-*` 隔离 `DSH_HOME`（隔离测试 home 不等于隔离 git checkout）。决策见 [release-runs-in-main-checkout Note](../../notes/implemented/process/2026-12-26-release-runs-in-main-checkout.md)。
 
 ## 仓库事实（先读，决定每一步怎么做）
 

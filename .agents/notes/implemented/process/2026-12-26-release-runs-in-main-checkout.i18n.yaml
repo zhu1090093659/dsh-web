@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-release-runs-in-main-checkout.md: 68851b836d7a37b8eee2bfa1266a805937e1ca23
+2026-12-26-release-runs-in-main-checkout.zh.md: 37c3741322466a054f8512daf4dfd751aa17e432

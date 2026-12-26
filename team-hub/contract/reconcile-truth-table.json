@@ -1,0 +1,1285 @@
+{
+  "snapshotApplication": [
+    {
+      "isGenuineFetch": true,
+      "hasLiveState": true,
+      "isHandshake": true,
+      "expect": "reconcile"
+    },
+    {
+      "isGenuineFetch": true,
+      "hasLiveState": true,
+      "isHandshake": false,
+      "expect": "reconcile"
+    },
+    {
+      "isGenuineFetch": true,
+      "hasLiveState": false,
+      "isHandshake": true,
+      "expect": "reconcile"
+    },
+    {
+      "isGenuineFetch": true,
+      "hasLiveState": false,
+      "isHandshake": false,
+      "expect": "reconcile"
+    },
+    {
+      "isGenuineFetch": false,
+      "hasLiveState": true,
+      "isHandshake": true,
+      "expect": "cache-metadata"
+    },
+    {
+      "isGenuineFetch": false,
+      "hasLiveState": true,
+      "isHandshake": false,
+      "expect": "cache-metadata"
+    },
+    {
+      "isGenuineFetch": false,
+      "hasLiveState": false,
+      "isHandshake": true,
+      "expect": "cache-metadata"
+    },
+    {
+      "isGenuineFetch": false,
+      "hasLiveState": false,
+      "isHandshake": false,
+      "expect": "block"
+    }
+  ],
+  "genuineFetch": [
+    {
+      "name": "post-fence unapplied fetch is genuine",
+      "requestedAt": 201,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": null,
+      "scopeMatches": true,
+      "expect": true
+    },
+    {
+      "name": "fetch requested exactly at fence is not post-fence",
+      "requestedAt": 200,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": null,
+      "scopeMatches": true,
+      "expect": false
+    },
+    {
+      "name": "pre-fence cache stamp is rejected",
+      "requestedAt": 199,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": null,
+      "scopeMatches": true,
+      "expect": false
+    },
+    {
+      "name": "unstamped cache object is rejected",
+      "requestedAt": null,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": null,
+      "scopeMatches": true,
+      "expect": false
+    },
+    {
+      "name": "wrong scope snapshot is rejected even with fresh stamp",
+      "requestedAt": 201,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": null,
+      "scopeMatches": false,
+      "expect": false
+    },
+    {
+      "name": "already applied fetch stamp is a cache patch not a second reconcile",
+      "requestedAt": 201,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": 201,
+      "scopeMatches": true,
+      "expect": false
+    },
+    {
+      "name": "newer fetch stamp after an earlier applied one is genuine",
+      "requestedAt": 202,
+      "entryFence": 200,
+      "lastAppliedRequestedAt": 201,
+      "scopeMatches": true,
+      "expect": true
+    }
+  ],
+  "reconcileSnapshot": [
+    {
+      "name": "no live state adopts snapshot minus tombstones",
+      "prev": null,
+      "snapshot": [
+        {
+          "id": "a",
+          "text": "A"
+        },
+        {
+          "id": "gone",
+          "text": "G"
+        },
+        {
+          "id": "b",
+          "text": "B"
+        }
+      ],
+      "requestedAt": 100,
+      "liveWrites": {},
+      "tombstones": [
+        "gone"
+      ],
+      "expectIds": [
+        "a",
+        "b"
+      ],
+      "expectDropped": [],
+      "expectTexts": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "name": "live write after requestedAt keeps newer live copy and live-only rows",
+      "prev": [
+        {
+          "id": "m1",
+          "text": "live-1"
+        },
+        {
+          "id": "m2",
+          "text": "live-2"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1",
+          "text": "snap-1"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {
+        "m1": 1200,
+        "m2": 1100
+      },
+      "tombstones": [],
+      "expectIds": [
+        "m1",
+        "m2"
+      ],
+      "expectDropped": [],
+      "expectTexts": [
+        "live-1",
+        "live-2"
+      ]
+    },
+    {
+      "name": "live write at or before requestedAt yields to server copy",
+      "prev": [
+        {
+          "id": "m1",
+          "text": "live-1"
+        },
+        {
+          "id": "m2",
+          "text": "live-2"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1",
+          "text": "snap-1"
+        },
+        {
+          "id": "m2",
+          "text": "snap-2"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {
+        "m1": 1000,
+        "m2": 900
+      },
+      "tombstones": [],
+      "expectIds": [
+        "m1",
+        "m2"
+      ],
+      "expectDropped": [],
+      "expectTexts": [
+        "snap-1",
+        "snap-2"
+      ]
+    },
+    {
+      "name": "held live row missing from snapshot returns before its original followers not at end",
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "held"
+        },
+        {
+          "id": "reply"
+        },
+        {
+          "id": "tail"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "reply"
+        },
+        {
+          "id": "tail"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {
+        "held": 1050
+      },
+      "tombstones": [],
+      "expectIds": [
+        "m1",
+        "held",
+        "reply",
+        "tail"
+      ],
+      "expectDropped": [],
+      "expectTexts": null
+    },
+    {
+      "name": "unclaimed optimistic row is kept in relative position",
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "optimistic-2",
+          "depth": 0,
+          "role": "user"
+        },
+        {
+          "id": "a1"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "a1"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {},
+      "tombstones": [],
+      "expectIds": [
+        "m1",
+        "optimistic-2",
+        "a1"
+      ],
+      "expectDropped": [],
+      "expectTexts": null
+    },
+    {
+      "name": "optimistic row claimed by snapshot optimisticId is not duplicated",
+      "prev": [
+        {
+          "id": "optimistic-1",
+          "depth": 0,
+          "role": "user"
+        },
+        {
+          "id": "m2"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "srv-1",
+          "optimisticId": "optimistic-1"
+        },
+        {
+          "id": "m2"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {},
+      "tombstones": [],
+      "expectIds": [
+        "srv-1",
+        "m2"
+      ],
+      "expectDropped": [],
+      "expectTexts": null
+    },
+    {
+      "name": "optimistic row superseded by occupied slotId is skipped",
+      "prev": [
+        {
+          "id": "optimistic-1",
+          "slotId": "slot-a",
+          "depth": 0,
+          "role": "user"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "srv-9",
+          "slotId": "slot-a"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {},
+      "tombstones": [],
+      "expectIds": [
+        "srv-9"
+      ],
+      "expectDropped": [],
+      "expectTexts": null
+    },
+    {
+      "name": "tombstone beats fresh live write and is never resurrected",
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "gone"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "gone"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {
+        "gone": 1500
+      },
+      "tombstones": [
+        "gone"
+      ],
+      "expectIds": [
+        "m1"
+      ],
+      "expectDropped": [],
+      "expectTexts": null
+    },
+    {
+      "name": "post-request omission of non-tombstoned old row is an authoritative drop",
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "old"
+        },
+        {
+          "id": "m2"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "m2"
+        }
+      ],
+      "requestedAt": 2000,
+      "liveWrites": {
+        "old": 1900,
+        "m1": 2100
+      },
+      "tombstones": [],
+      "expectIds": [
+        "m1",
+        "m2"
+      ],
+      "expectDropped": [
+        "old"
+      ],
+      "expectTexts": null
+    },
+    {
+      "name": "live write one millisecond after requestedAt survives omission",
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "edge"
+        }
+      ],
+      "snapshot": [
+        {
+          "id": "m1"
+        }
+      ],
+      "requestedAt": 1000,
+      "liveWrites": {
+        "edge": 1001
+      },
+      "tombstones": [],
+      "expectIds": [
+        "m1",
+        "edge"
+      ],
+      "expectDropped": [],
+      "expectTexts": null
+    }
+  ],
+  "cacheMetadata": [
+    {
+      "name": "live message array reference is untouched by metadata-only cache patch",
+      "prev": [
+        {
+          "id": "live-1"
+        },
+        {
+          "id": "live-2"
+        }
+      ],
+      "cached": [
+        {
+          "id": "stale-1"
+        }
+      ],
+      "tombstones": [],
+      "expectIds": [
+        "live-1",
+        "live-2"
+      ],
+      "expectSameArray": true
+    },
+    {
+      "name": "empty live array is still live state and is not replaced by cached rows",
+      "prev": [],
+      "cached": [
+        {
+          "id": "cached-1"
+        }
+      ],
+      "tombstones": [],
+      "expectIds": [],
+      "expectSameArray": true
+    },
+    {
+      "name": "without live state cached rows seed minus tombstones on a copy",
+      "prev": null,
+      "cached": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "gone"
+        }
+      ],
+      "tombstones": [
+        "gone"
+      ],
+      "expectIds": [
+        "a"
+      ],
+      "expectSameArray": false
+    }
+  ],
+  "optimisticMerge": [
+    {
+      "name": "server echo optimisticId claims placeholder in place and keeps UI key",
+      "prev": [
+        {
+          "id": "m0"
+        },
+        {
+          "id": "optimistic-1",
+          "depth": 0,
+          "role": "user"
+        }
+      ],
+      "incoming": {
+        "id": "srv-100",
+        "optimisticId": "optimistic-1",
+        "depth": 0,
+        "role": "user"
+      },
+      "expectIds": [
+        "m0",
+        "srv-100"
+      ],
+      "expectKeys": [
+        "m0",
+        "optimistic-1"
+      ],
+      "expectSlots": [
+        null,
+        null
+      ],
+      "expectDropped": []
+    },
+    {
+      "name": "explicit optimisticId survives across server row replacement",
+      "prev": [
+        {
+          "id": "optimistic-req-7",
+          "optimisticId": "req-7",
+          "depth": 1,
+          "role": "user"
+        }
+      ],
+      "incoming": {
+        "id": "srv-9",
+        "optimisticId": "req-7",
+        "depth": 1,
+        "role": "user"
+      },
+      "expectIds": [
+        "srv-9"
+      ],
+      "expectKeys": [
+        "req-7"
+      ],
+      "expectSlots": [
+        null
+      ],
+      "expectDropped": []
+    },
+    {
+      "name": "position fallback same depth and role keeps placeholder UI key",
+      "prev": [
+        {
+          "id": "a1",
+          "role": "assistant"
+        },
+        {
+          "id": "optimistic-3",
+          "depth": 3,
+          "role": "user"
+        }
+      ],
+      "incoming": {
+        "id": "srv-u3",
+        "depth": 3,
+        "role": "user"
+      },
+      "expectIds": [
+        "a1",
+        "srv-u3"
+      ],
+      "expectKeys": [
+        "a1",
+        "optimistic-3"
+      ],
+      "expectSlots": [
+        null,
+        null
+      ],
+      "expectDropped": []
+    },
+    {
+      "name": "position fallback never swallows different role at same depth",
+      "prev": [
+        {
+          "id": "optimistic-2",
+          "depth": 2,
+          "role": "user"
+        }
+      ],
+      "incoming": {
+        "id": "srv-a2",
+        "depth": 2,
+        "role": "assistant"
+      },
+      "expectIds": [
+        "optimistic-2",
+        "srv-a2"
+      ],
+      "expectKeys": [
+        "optimistic-2",
+        "srv-a2"
+      ],
+      "expectSlots": [
+        null,
+        null
+      ],
+      "expectDropped": []
+    },
+    {
+      "name": "same id in-place update preserves existing slotId and UI key",
+      "prev": [
+        {
+          "id": "m1",
+          "slotId": "slot-1",
+          "optimisticId": "key-1"
+        }
+      ],
+      "incoming": {
+        "id": "m1",
+        "slotId": "slot-new",
+        "text": "updated"
+      },
+      "expectIds": [
+        "m1"
+      ],
+      "expectKeys": [
+        "key-1"
+      ],
+      "expectSlots": [
+        "slot-1"
+      ],
+      "expectDropped": []
+    },
+    {
+      "name": "slot replacement truncates forward and reports path dropped ids",
+      "prev": [
+        {
+          "id": "u1",
+          "slotId": "s-u"
+        },
+        {
+          "id": "v1",
+          "slotId": "s-a"
+        },
+        {
+          "id": "tail",
+          "slotId": "s-tail"
+        }
+      ],
+      "incoming": {
+        "id": "v2",
+        "slotId": "s-a"
+      },
+      "expectIds": [
+        "u1",
+        "v2"
+      ],
+      "expectKeys": [
+        "u1",
+        "v2"
+      ],
+      "expectSlots": [
+        "s-u",
+        "s-a"
+      ],
+      "expectDropped": [
+        "v1",
+        "tail"
+      ]
+    },
+    {
+      "name": "brand new row appends at end",
+      "prev": [
+        {
+          "id": "m1"
+        }
+      ],
+      "incoming": {
+        "id": "m2"
+      },
+      "expectIds": [
+        "m1",
+        "m2"
+      ],
+      "expectKeys": [
+        "m1",
+        "m2"
+      ],
+      "expectSlots": [
+        null,
+        null
+      ],
+      "expectDropped": []
+    }
+  ],
+  "resetBaseline": [
+    {
+      "name": "reset baseline advances watermark and applies post-baseline live rows in seq order",
+      "baseline": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "b"
+        }
+      ],
+      "baselineWatermark": 10,
+      "prevWatermark": 4,
+      "tombstones": [],
+      "buffered": [
+        {
+          "seq": 12,
+          "row": {
+            "id": "c"
+          },
+          "tombstone": false
+        },
+        {
+          "seq": 11,
+          "row": {
+            "id": "d"
+          },
+          "tombstone": false
+        },
+        {
+          "seq": 9,
+          "row": {
+            "id": "stale"
+          },
+          "tombstone": false
+        }
+      ],
+      "expectWatermark": 12,
+      "expectIds": [
+        "a",
+        "b",
+        "d",
+        "c"
+      ]
+    },
+    {
+      "name": "reset baseline applies tombstones before live replay",
+      "baseline": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "gone"
+        },
+        {
+          "id": "c"
+        }
+      ],
+      "baselineWatermark": 5,
+      "prevWatermark": 2,
+      "tombstones": [
+        "gone"
+      ],
+      "buffered": [
+        {
+          "seq": 6,
+          "row": {
+            "id": "c"
+          },
+          "tombstone": false
+        },
+        {
+          "seq": 7,
+          "row": {
+            "id": "a"
+          },
+          "tombstone": true
+        },
+        {
+          "seq": 8,
+          "row": {
+            "id": "new"
+          },
+          "tombstone": false
+        }
+      ],
+      "expectWatermark": 8,
+      "expectIds": [
+        "c",
+        "new"
+      ]
+    },
+    {
+      "name": "stale reset baseline never rewinds watermark or drops buffered rows above baseline watermark",
+      "baseline": [
+        {
+          "id": "base1"
+        },
+        {
+          "id": "base2"
+        }
+      ],
+      "baselineWatermark": 8,
+      "prevWatermark": 12,
+      "tombstones": [],
+      "buffered": [
+        {
+          "seq": 9,
+          "row": {
+            "id": "gap1"
+          },
+          "tombstone": false
+        },
+        {
+          "seq": 11,
+          "row": {
+            "id": "gap2"
+          },
+          "tombstone": false
+        },
+        {
+          "seq": 13,
+          "row": {
+            "id": "after"
+          },
+          "tombstone": false
+        }
+      ],
+      "expectWatermark": 13,
+      "expectIds": [
+        "base1",
+        "base2",
+        "gap1",
+        "gap2",
+        "after"
+      ]
+    },
+    {
+      "name": "buffered rows at or below baseline watermark are already in baseline and not replayed",
+      "baseline": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "b"
+        }
+      ],
+      "baselineWatermark": 10,
+      "prevWatermark": 10,
+      "tombstones": [],
+      "buffered": [
+        {
+          "seq": 11,
+          "row": {
+            "id": "x"
+          },
+          "tombstone": false
+        },
+        {
+          "seq": 10,
+          "row": {
+            "id": "c"
+          },
+          "tombstone": false
+        }
+      ],
+      "expectWatermark": 11,
+      "expectIds": [
+        "a",
+        "b",
+        "x"
+      ]
+    }
+  ],
+  "turnEnd": [
+    {
+      "name": "sync turn-end frame never announces turn completion",
+      "kind": "turn-end",
+      "isSync": true,
+      "eventSeq": 12,
+      "watermark": 10,
+      "expect": false
+    },
+    {
+      "name": "turn-end at watermark is replay not new completion",
+      "kind": "turn-end",
+      "isSync": false,
+      "eventSeq": 10,
+      "watermark": 10,
+      "expect": false
+    },
+    {
+      "name": "turn-end below watermark is replay",
+      "kind": "turn-end",
+      "isSync": false,
+      "eventSeq": 9,
+      "watermark": 10,
+      "expect": false
+    },
+    {
+      "name": "live turn-end above watermark announces completion",
+      "kind": "turn-end",
+      "isSync": false,
+      "eventSeq": 11,
+      "watermark": 10,
+      "expect": true
+    },
+    {
+      "name": "turn-end without seq stamp still announces outside sync",
+      "kind": "turn-end",
+      "isSync": false,
+      "eventSeq": null,
+      "watermark": 10,
+      "expect": true
+    },
+    {
+      "name": "turn-end without watermark announces when not sync",
+      "kind": "turn-end",
+      "isSync": false,
+      "eventSeq": 11,
+      "watermark": null,
+      "expect": true
+    },
+    {
+      "name": "non turn-end kind never announces turn completion",
+      "kind": "text",
+      "isSync": false,
+      "eventSeq": 11,
+      "watermark": 10,
+      "expect": false
+    }
+  ],
+  "vanishGuard": [
+    {
+      "name": "recent live message missing without cause is restored in place and reported",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "m2"
+        },
+        {
+          "id": "m3"
+        }
+      ],
+      "next": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "m3"
+        }
+      ],
+      "liveWrites": {
+        "m2": 999500
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "m1",
+        "m2",
+        "m3"
+      ],
+      "expectRestored": [
+        "m2"
+      ],
+      "expectTelemetry": true,
+      "expectEvent": "thread_messages_vanish_guard_triggered"
+    },
+    {
+      "name": "restored message sits before original followers",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "lost"
+        },
+        {
+          "id": "reply"
+        },
+        {
+          "id": "m4"
+        }
+      ],
+      "next": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "reply"
+        },
+        {
+          "id": "m4"
+        }
+      ],
+      "liveWrites": {
+        "lost": 999900
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "m1",
+        "lost",
+        "reply",
+        "m4"
+      ],
+      "expectRestored": [
+        "lost"
+      ],
+      "expectTelemetry": true,
+      "expectEvent": "thread_messages_vanish_guard_triggered"
+    },
+    {
+      "name": "live write at exact ten minute boundary is outside guard window",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "old"
+        }
+      ],
+      "next": [
+        {
+          "id": "a"
+        }
+      ],
+      "liveWrites": {
+        "old": 400000
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "a"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "message without live write stamp is outside guard window",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "a"
+        },
+        {
+          "id": "untracked"
+        }
+      ],
+      "next": [
+        {
+          "id": "a"
+        }
+      ],
+      "liveWrites": {},
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "a"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "tombstone exemption suppresses resurrection",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "gone"
+        }
+      ],
+      "next": [
+        {
+          "id": "m1"
+        }
+      ],
+      "liveWrites": {
+        "gone": 999900
+      },
+      "tombstones": [
+        "gone"
+      ],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "m1"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "path dropped exemption after authoritative drop suppresses resurrection",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "dropped1"
+        }
+      ],
+      "next": [
+        {
+          "id": "m1"
+        }
+      ],
+      "liveWrites": {
+        "dropped1": 999900
+      },
+      "tombstones": [],
+      "pathDropped": [
+        "dropped1"
+      ],
+      "pendingReplacements": {},
+      "expectIds": [
+        "m1"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "slot continuity exemption when replacement occupies same slotId",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "old-ver",
+          "slotId": "slot-9"
+        },
+        {
+          "id": "tail"
+        }
+      ],
+      "next": [
+        {
+          "id": "new-ver",
+          "slotId": "slot-9"
+        },
+        {
+          "id": "tail"
+        }
+      ],
+      "liveWrites": {
+        "old-ver": 999900
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "new-ver",
+        "tail"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "in-flight pending replacement within TTL is exempt",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "regen"
+        }
+      ],
+      "next": [],
+      "liveWrites": {
+        "regen": 999000
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {
+        "regen": 999000
+      },
+      "expectIds": [],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "expired pending replacement no longer exempts a recently live written row",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "regen"
+        }
+      ],
+      "next": [],
+      "liveWrites": {
+        "regen": 999000
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {
+        "regen": 600000
+      },
+      "expectIds": [
+        "regen"
+      ],
+      "expectRestored": [
+        "regen"
+      ],
+      "expectTelemetry": true,
+      "expectEvent": "thread_messages_vanish_guard_triggered"
+    },
+    {
+      "name": "optimistic placeholder disappearance is exempt from guard",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "optimistic-1"
+        },
+        {
+          "id": "m1"
+        }
+      ],
+      "next": [
+        {
+          "id": "m1"
+        }
+      ],
+      "liveWrites": {
+        "optimistic-1": 999900
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "m1"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    },
+    {
+      "name": "rows still present in next are never duplicated by guard",
+      "now": 1000000,
+      "prev": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "m2"
+        }
+      ],
+      "next": [
+        {
+          "id": "m1"
+        },
+        {
+          "id": "m2"
+        }
+      ],
+      "liveWrites": {
+        "m2": 999900
+      },
+      "tombstones": [],
+      "pathDropped": [],
+      "pendingReplacements": {},
+      "expectIds": [
+        "m1",
+        "m2"
+      ],
+      "expectRestored": [],
+      "expectTelemetry": false,
+      "expectEvent": ""
+    }
+  ]
+}

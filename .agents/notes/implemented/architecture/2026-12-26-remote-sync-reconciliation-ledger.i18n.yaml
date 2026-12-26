@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-remote-sync-reconciliation-ledger.md: cae9ceb0b3d1f83ed9d46c09d504099b0c7146d3
+2026-12-26-remote-sync-reconciliation-ledger.zh.md: 3c11c93c3b07cb39c2746baed9c738f81519f9e7

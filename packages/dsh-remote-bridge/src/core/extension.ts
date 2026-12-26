@@ -1,5 +1,6 @@
 
 import type { RemoteBridgeDeltas } from './delta.ts'
+import type { ReconcileSeat } from './reconcile.ts'
 import { KNOWN_METHODS } from './protocol.ts'
 
 export const REMOTE_BRIDGE_SERVICE = 'remoteBridge'
@@ -8,6 +9,7 @@ export interface RemoteBridgeCall {
   readonly connectionId: string
   declares(capability: string): boolean
   readonly deltas: RemoteBridgeDeltas
+  readonly reconcile?: ReconcileSeat
 }
 
 export type RemoteBridgeMethodResult =

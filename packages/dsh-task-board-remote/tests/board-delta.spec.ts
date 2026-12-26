@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 // Exercise the bridge's real delta engine; a local double would only test itself.
 import { RemoteBridgeDeltas } from '../../dsh-remote-bridge/src/core/delta.ts'
+import { remoteReconcileSeat } from '../../dsh-remote-bridge/src/core/reconcile.ts'
+import { claimAppliedBoardRow, foldBoardSnapshotAnswer } from '../src/core/changes.ts'
 import { createBoardMethods } from '../src/core/methods.ts'
-import { BOARD_DELTA_MAX_ROWS, CAP_DELTA, METHOD_BOARD_SNAPSHOT } from '../src/protocol.ts'
-import type { BoardCall, BoardMethodResult } from '../src/core/seam.ts'
+import { BOARD_DELTA_MAX_ROWS, CAP_DELTA, METHOD_BOARD_APPLY, METHOD_BOARD_SNAPSHOT } from '../src/protocol.ts'
+import type { BoardCall, BoardMethodResult, ReconcileSeatFace } from '../src/core/seam.ts'
 import { FakeBoard } from './support/doubles.ts'
 
 function task(id: string, title = 'Plan the trip'): Record<string, unknown> {
@@ -208,5 +210,103 @@ describe('board.snapshot byte-level increments over protocol v1', () => {
     expect(answer.r?.mode).toBe('reset')
     expect(answer.r?.token).toBe('')
     expect(idsOf(answer)).toEqual(['t-1'])
+  })
+})
+
+describe('board reconciliation fold and optimistic correlation with the bridge ledger', () => {
+  const seat: ReconcileSeatFace = remoteReconcileSeat
+
+  function taskRow(id: string, title = 'Plan the trip'): { id: string; title: string; column: string } {
+    return { id, title, column: 'todo' }
+  }
+
+  it('user folding real bridge delta answers converges to host cards and treats removed ids as tombstones', async () => {
+    // Given a board and a real bridge delta window with a client mirror list
+    const deltas = new RemoteBridgeDeltas()
+    const board = new FakeBoard()
+    board.tasks = [taskRow('t-1'), taskRow('t-2'), taskRow('t-3'), taskRow('t-4'), taskRow('t-5')]
+    const call = deltaCall(deltas)
+    const first = await read(() => board, call)
+    const resetRows = (first.r?.tasks ?? []).map(row => ({ ...row }))
+    const firstFold = foldBoardSnapshotAnswer(undefined, { mode: 'reset', rows: resetRows, revision: first.r?.revision ?? board.revision }, { requestedAt: 100 }, seat)
+    expect(firstFold.rows.map(row => row.id)).toEqual(['t-1', 't-2', 't-3', 't-4', 't-5'])
+
+    // When one card moves, one is deleted and one is added between two fetches
+    board.tasks = [{ ...taskRow('t-1'), column: 'doing' }, taskRow('t-3'), taskRow('t-4'), taskRow('t-5'), taskRow('t-6', 'New card')]
+    board.revision = 9
+    const second = await read(() => board, call, first.r?.token)
+    const changedRows = (second.r?.changed ?? []).map(row => ({ ...row }))
+    const next = foldBoardSnapshotAnswer(firstFold.rows, {
+      mode: 'delta',
+      changed: changedRows,
+      removed: second.r?.removed ?? [],
+      ...(second.r?.revision === undefined ? {} : { revision: second.r.revision }),
+    }, { requestedAt: 100, watermark: firstFold.watermark, tombstones: firstFold.tombstones }, seat)
+    // Then folded rows match host tasks by id, title and column, watermark moved and removed id is tombstoned
+    expect(second.r?.mode).toBe('delta')
+    expect(next.watermark).toBe(9)
+    expect(next.rows).toEqual(board.tasks)
+    expect(next.tombstones.has('t-2')).toBe(true)
+
+    // When a later answer lists a tombstoned id in both removed and changed, tombstone still wins
+    const conflict = foldBoardSnapshotAnswer(next.rows, {
+      mode: 'delta',
+      changed: [taskRow('t-2')],
+      removed: ['t-2'],
+      revision: 10,
+    }, { requestedAt: 100, tombstones: next.tombstones }, seat)
+    expect(conflict.rows.map(row => row.id)).toEqual(['t-1', 't-3', 't-4', 't-5', 't-6'])
+  })
+
+  it('user folding a reset keeps post-fetch live cards in place and exempts authoritative drops from vanish guard', () => {
+    // Given live rows written before and after a reset fetch started
+    const prev = [taskRow('keep'), taskRow('live-new', 'Streamed title'), taskRow('old'), taskRow('after')]
+    const requestedAt = 1_000
+    const liveWrites = new Map([['live-new', 1_200]])
+    // When the reset answer omits live-new and old while carrying keep and after
+    const folded = foldBoardSnapshotAnswer(prev, {
+      mode: 'reset',
+      rows: [taskRow('keep', 'Server title'), taskRow('after')],
+      revision: 12,
+    }, { requestedAt, watermark: 15, liveWrites }, seat)
+    // Then live-new sits before its original follower after, old is dropped into pathDropped and watermark never rewinds
+    expect(folded.rows.map(row => row.id)).toEqual(['keep', 'live-new', 'after'])
+    expect(folded.watermark).toBe(15)
+    expect(folded.pathDropped.has('old')).toBe(true)
+    expect(folded.tombstones.size).toBe(0)
+    // And running vanish guard over prev to folded restores nothing and emits no telemetry
+    const guarded = seat.applyVanishGuard(prev, folded.rows, { now: 1_300, liveWrites, pathDropped: folded.pathDropped, tombstones: folded.tombstones })
+    expect(guarded.restored).toEqual([])
+    expect(guarded.telemetry).toBeUndefined()
+    // And a metadata-only cache update keeps the exact row array reference
+    expect(seat.applyCacheMetadata(folded.rows, [taskRow('stale-cache')])).toBe(folded.rows)
+  })
+
+  it('user applying a card with optimisticId claims its placeholder via correlation echo without touching host action', async () => {
+    // Given a mounted board and an optimistic row keyed by the request id
+    const board = new FakeBoard()
+    const action = { kind: 'create', id: 'card-real-1', input: { title: 'From phone' } }
+    board.tasks = [{ id: 'card-real-1', title: 'From phone' }]
+    const optimisticRow = { id: 'optimistic-req-c1', optimisticId: 'req-c1', title: 'From phone' }
+    // When board.apply is called with top-level optimisticId beside requestId and action
+    const answer = await methodsOf(() => board)[METHOD_BOARD_APPLY]({ requestId: 'req-c1', optimisticId: 'req-c1', action }, deltaCall()) as {
+      ok: true
+      r: { requestId?: string; optimisticId?: string; rowId?: string; revision?: number; snapshot?: { tasks?: { id: string; title?: string }[] } }
+    }
+    // Then response echoes requestId, optimisticId and rowId, and host saw only original requestId and action
+    expect(answer.ok).toBe(true)
+    expect(answer.r.requestId).toBe('req-c1')
+    expect(answer.r.optimisticId).toBe('req-c1')
+    expect(answer.r.rowId).toBe('card-real-1')
+    expect(board.applied).toEqual([{ requestId: 'req-c1', action, initiator: undefined }])
+    const serverRows = answer.r.snapshot?.tasks ?? []
+    const merged = claimAppliedBoardRow([optimisticRow], serverRows, {
+      ...(answer.r.rowId === undefined ? {} : { rowId: answer.r.rowId }),
+      ...(answer.r.optimisticId === undefined ? {} : { optimisticId: answer.r.optimisticId }),
+    }, seat)
+    expect(merged).toHaveLength(1)
+    expect(merged[0]?.id).toBe('card-real-1')
+    expect(seat.uiRowKey(optimisticRow)).toBe('req-c1')
+    expect(merged[0] === undefined ? undefined : seat.uiRowKey(merged[0])).toBe('req-c1')
   })
 })

@@ -25,11 +25,13 @@
 | --- | --- | --- |
 | `board.snapshot` | `{}` 或 `{since}` | `{mode:"reset", token, snapshot, revision, tasks}`——宿主快照逐字转发外加增量键——或 `{mode:"delta", token, revision, changed, removed}` |
 | `board.options` | `{}` | `{catalog, meta:{sessionDefaultPermission?, cardDefaults?, maxSubtaskDepth?}}` |
-| `board.apply` | `{requestId, action}` | `{snapshot, revision}` |
+| `board.apply` | `{requestId, action, optimisticId?}` | `{snapshot, revision, requestId, optimisticId?, rowId?}` |
 
 客户端在 `hello` 的 `cap` 数组里声明 `board.v1`。未声明时三个方法回 `unknown-method`——方法对它而言不属于协议——主题也永不到达它。
 
 另外声明了桥的 `delta.v1` 的客户端，可以把上一次应答的 `token` 当作 `since` 发回来，只会收到动了的部分——`mode:"delta"` 带 `changed` 与 `removed` 里的 id——或者在增量并不明显更小时再收一次整份看板。这件事的判定全归桥（协议 v1 §15）：本行只把看板自己的行交给它，并把应答包成看板的形状。什么都没声明、或没带令牌的客户端永远收到 `mode:"reset"` 与空 `token`，而它读的 `snapshot` 逐字未变——增量键都是可加可忽略的。配对判定在前，与协议方法完全一致。
+
+`board.apply` 成功应答会回传 `requestId`（提供了 `optimisticId` 时一并回传，并从 `action.id` 或 `action.taskId` 带出 `rowId`），方便客户端把乐观卡片与服务端真行认领在一起；`optimisticId` 只留在远端信封层，绝不传进宿主 `action` 或其幂等指纹。客户端合并侧可在 `src/core/changes.ts`（`foldBoardSnapshotAnswer`、`claimAppliedBoardRow`）借助桥的 `reconcile` 座位应用这些应答：delta 的 `removed` id 作为墓碑，reset 基线先对水位与新旧再合并在途 live 行，只改元数据的缓存更新不碰行数组，`board.changed` revision 帧仍只是元数据通知。有状态客户端守卫会在 10 分钟窗口内原位恢复无故丢失的 live 行并上报 `thread_messages_vanish_guard_triggered`。
 
 `action` 是看板动作自身的 JSON 形态（`create`、`update`、`move`、`archive`、`restore`、`delete`、`settle`、`record-external-outcome`、`extension-action` 等），逐字穿过。不传 initiator：看板把该字段定义为发起动作的 DSH 会话 id，而手机不是会话——塞一个替身会把非会话身份写进执行审计，而工作区继承查询也把它当会话 id 读。
 

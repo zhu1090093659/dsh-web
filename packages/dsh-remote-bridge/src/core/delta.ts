@@ -1,5 +1,6 @@
 
 import { randomBytes } from 'node:crypto'
+import { remoteReconcileSeat, type ReconcileSeat } from './reconcile.ts'
 
 export const ROSTER_DELTA_MAX_ROWS = 5000
 export const BOARD_DELTA_MAX_ROWS = 2000
@@ -88,6 +89,7 @@ export class DeltaWindow<T extends DeltaRow> {
 
 export class RemoteBridgeDeltas {
   readonly #windows = new Map<string, DeltaWindow<DeltaRow>>()
+  readonly reconcile: ReconcileSeat = remoteReconcileSeat
 
 
 

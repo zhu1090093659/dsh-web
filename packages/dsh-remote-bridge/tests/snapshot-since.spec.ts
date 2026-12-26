@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_FRAME_BYTES } from '../src/core/envelope.ts'
-import { ControllableStream, answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
+import type { LiveActivityNotifier } from '../src/core/liveactivity.ts'
+import type { PushEvent, PushNotifier } from '../src/core/push.ts'
+import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness } from './support/harness.ts'
 
 function record(type: string, seq: number, time: number, data: unknown): unknown {
   return { type: 'event', event: { type, seq, time, data } }
@@ -220,5 +222,79 @@ describe('incremental snapshots behind session.snapshot.since.v1', () => {
     await openSession(harness, 2, [], 7, { sinceSeq: 7 })
     // Then there is nothing to lose, so nothing is proven wrong: an empty delta
     expect(snapshotOf(harness, 2)).toEqual({ turns: [], lastSeq: 7, mode: 'since', reset: false })
+  })
+})
+
+describe('reset baseline and turn-completion separation over protocol v1', () => {
+  it('user receiving a reset baseline and replayed sync frames never gets historical turn-end side effects', async () => {
+    // Given a phone declaring session.snapshot.since.v1 with recording push and live-activity sinks
+    const pushed: [PushEvent, string][] = []
+    const activityEnds: [string, string][] = []
+    const push = { enabled: true, notify: (event: PushEvent, sessionId: string) => { pushed.push([event, sessionId]) } } as unknown as PushNotifier
+    const liveActivity = { noteTurnEnd: (sessionId: string, reason: string) => { activityEnds.push([sessionId, reason]) } } as unknown as LiveActivityNotifier
+    const harness = makeConnection({ paired: true, push, liveActivity })
+    await greet(harness, [SINCE])
+    const follow = new ControllableStream()
+    harness.gateway.follow = call => follow.attach(call.signal).iterable()
+
+    // When the phone reconnects below the scrolled window and receives a reset baseline at cursor 48
+    const pending = harness.connection.handleText(requestFrame(2, 'session.snapshot', { sessionId: 's-1', sinceSeq: 18 }))
+    follow.push({ type: 'snapshot', header: {}, cursor: 48, hasMore: false, projections: {}, records: SCROLLED_TURNS })
+    await pending
+    await settle()
+    const resetAnswer = snapshotOf(harness, 2)
+
+    // Then history carries completed turns but no session.delta turn-end or turn-end notification fired
+    expect(resetAnswer.mode).toBe('full')
+    expect(resetAnswer.reset).toBe(true)
+    expect(resetAnswer.lastSeq).toBe(48)
+    const turnDeltas = () => harness.transport.ofType('ev').filter(frame => frame.m === 'session.delta' && (frame.p as { kind?: string }).kind === 'turn-end')
+    expect(turnDeltas()).toEqual([])
+    expect(pushed).toEqual([])
+    expect(activityEnds).toEqual([])
+
+    // When follow replays turn/end at and below the baseline watermark, plus a sync-flagged higher turn/end
+    follow.push(record('turn/end', 40, 1_760_000_040_000, { turn: 5, reason: { kind: 'completed' } }))
+    follow.push(record('turn/end', 48, 1_760_000_048_000, { turn: 6, reason: { kind: 'completed' } }))
+    follow.push({ type: 'event', sync: true, event: { type: 'turn/end', seq: 49, time: 1_760_000_049_000, data: { turn: 7, reason: { kind: 'completed' } } } })
+    await settle()
+    // Then none of those replay/sync frames cross as live turn-end or trigger push/activity completion
+    expect(turnDeltas()).toEqual([])
+    expect(pushed).toEqual([])
+    expect(activityEnds).toEqual([])
+
+    // When a genuinely live turn/end arrives above the baseline watermark (49 was sync so watermark is still 48)
+    follow.push(record('turn/end', 50, 1_760_000_050_000, { turn: 7, reason: { kind: 'completed' } }))
+    follow.push(record('turn/end', 50, 1_760_000_050_000, { turn: 7, reason: { kind: 'completed' } }))
+    await settle()
+    // Then exactly one live turn-end delta and one pair of notifications cross and connection disposes cleanly
+    expect(turnDeltas()).toHaveLength(1)
+    expect(turnDeltas()[0]?.p).toMatchObject({ sessionId: 's-1', kind: 'turn-end', reason: 'completed' })
+    expect(pushed).toEqual([['turn-end', 's-1']])
+    expect(activityEnds).toEqual([['s-1', 'completed']])
+    harness.connection.dispose()
+  })
+
+  it('user receiving an incremental since answer without continuity loss also suppresses baseline-overlapped turn/end frames', async () => {
+    // Given a phone declaring session.snapshot.since.v1 whose watermark sits inside the window
+    const harness = makeConnection({ paired: true })
+    await greet(harness, [SINCE])
+    const follow = new ControllableStream()
+    harness.gateway.follow = call => follow.attach(call.signal).iterable()
+    const pending = harness.connection.handleText(requestFrame(2, 'session.snapshot', { sessionId: 's-1', sinceSeq: 18 }))
+    follow.push({ type: 'snapshot', header: {}, cursor: 40, hasMore: false, projections: {}, records: THREE_TURNS })
+    await pending
+    const answer = snapshotOf(harness, 2)
+
+    // When the reopened stream redelivers baseline-overlapped events (seq 20) before a new turn/end (seq 41)
+    follow.push(record('turn/end', 24, 1_760_000_024_000, { turn: 3, reason: { kind: 'completed' } }))
+    follow.push(record('turn/end', 41, 1_760_000_041_000, { turn: 4, reason: { kind: 'completed' } }))
+    await settle()
+    // Then the since answer stays non-reset and only seq 41 crosses as a live turn-end increment
+    expect(answer.mode).toBe('since')
+    expect(answer.reset).toBe(false)
+    const turnDeltas = harness.transport.ofType('ev').filter(frame => frame.m === 'session.delta').map(frame => frame.p as Record<string, unknown>)
+    expect(turnDeltas).toEqual([{ sessionId: 's-1', kind: 'turn-end', reason: 'completed' }])
+    harness.connection.dispose()
   })
 })

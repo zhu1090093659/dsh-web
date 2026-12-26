@@ -161,7 +161,9 @@ through the same route table, so authentication is the ordinary
 `Authorization: Bearer` header (member session token or Host token); a token in
 the query string is not accepted. The handshake then replays what the team's
 replay buffer still holds after `since_seq`, or sends `resync_required` with
-`no_sequence`, `sequence_ahead` or `sequence_too_old`.
+`no_sequence`, `sequence_ahead` or `sequence_too_old`. Replayed catch-up events and
+`resync_required` carry `"sync": true` so a client reconciles watermark and
+tombstones from them without firing live-only side effects.
 
 Frames, frame limits (64 KiB), the per-connection quota (60 frames per minute),
 `ping`/`pong`, `resume` and host-targeted events are the channel's behaviour. The sequence, buffer and sockets live in memory: a restart starts the

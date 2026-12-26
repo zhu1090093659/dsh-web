@@ -128,8 +128,10 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 | `tool-call` | `{callId, name, argumentsDelta}` | 工具调用增量；`argumentsDelta` 可为空串 |
 | `tool-result` | `{callId, output, isError}` | 工具结果 |
 | `turn-end` | `{reason}` | 回合结束；`completed` 之外都算异常结束 |
-| `user-message` | `{text, messageId?, attachments?, actor?}` | 一条用户消息；`actor` 说明它从哪来 |
+| `user-message` | `{text, messageId?, optimisticId?, attachments?, actor?}` | 一条用户消息；`actor` 说明它从哪来；`optimisticId` 回传 `source.rpcId`（即 prompt 的 `requestId`），让乐观气泡认领真行后 UI key 不变 |
 | `subagent` | `{childId, label?, mode?, callId?}` | 宿主登记了一个被委派的子会话；需能力 `subagent.thread.v1` |
+
+跟随流的增量受订阅基线水位（`cursor`）约束：带 `sync: true` 的帧，以及 `seq` 小于等于该水位的事件帧属于同步或重放帧，既不发出 `session.delta`，也不触发「回合结束」副作用（推送、Live Activity 结束或静默门控）。`session.snapshot` 应答（`mode:"since"`，或 `reset:true` 的 `mode:"full"`）只携带历史与水位，自身绝不宣告回合完成。需要对账快照、增量与乐观行的客户端可复用 `src/core/reconcile.ts`（`reconcileSnapshot`、`applyCacheMetadata`、`mergeLiveRow`、`reconcileResetBaseline`、`applyVanishGuard`、`uiRowKey`）：只允许凭墓碑或发起时间晚于最后 live write 的快照删除行，`uiRowKey` 取 `optimisticId ?? id`，消失守卫原位恢复时上报 `thread_messages_vanish_guard_triggered`。
 
 `approval.request` 的摘要取自宿主按客户端语言给出的显示理由，缺失时回落英文、再回落工具名，并附带工具名本身。客户端用 `approval.resolve` 作答，`decision` 取 `allowed-once` 或 `rejected`；未知或过期的 `id` 会被拒绝，而无人应答的请求在两分钟后按 unavailable 结算，宿主视之为拒绝。工具发起请求的那一刻，每一条已配对连接都会收到该事件——首播不在任何能力名之后——而声明了 `approvals.v1` 的连接会在 `hello` 之后再次收到所有仍在等待的请求，因此重连过的手机、或事后才打开该会话的界面，手里依然有卡片。只有未结算的请求会被重放：已作答、已超时、已撤回的请求早已离开认领表，而重新递一次请求绝不会挪动它的两分钟截止时间。该能力只门控这第二次送达，因此它不出现在 `hello` 的 `capabilities` 里、也不改动 `minor`：握手对每个客户端都回同一个帧。桥只在下游有已配对客户端连接时才认领审批请求：一个都没有时，请求交给下一个应答者，而不是干等一台不在场的手机。
 

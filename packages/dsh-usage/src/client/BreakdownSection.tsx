@@ -93,7 +93,8 @@ export function ProvidersBreakdown(props: {
   onSortChange: (sort: BreakdownSort) => void
   display?: SpendDisplay
 }): ReactNode {
-  const { providers, allProviders, currentProvider, grandTotal, hasUsage, sort, onSortChange, display } = props
+  const { providers, allProviders, currentProvider, hasUsage, sort, onSortChange, display } = props
+  const grandTotal = providers.reduce((sum, row) => sum + totalTokens(row.totals), 0)
   const [open, setOpen] = useState(true)
   const [showAll, setShowAll] = useState(false)
   const sorted = sortProvidersForBreakdown(providers, sort)
@@ -162,7 +163,8 @@ export function ModelsBreakdown(props: {
   onSortChange: (sort: BreakdownSort) => void
   display?: SpendDisplay
 }): ReactNode {
-  const { providers, allProviders, grandTotal, hasUsage, sort, onSortChange, display } = props
+  const { providers, allProviders, hasUsage, sort, onSortChange, display } = props
+  const grandTotal = providers.reduce((sum, row) => sum + totalTokens(row.totals), 0)
   const [open, setOpen] = useState(true)
   const [showAll, setShowAll] = useState(false)
   const models = collectModelBreakdown(providers, sort)

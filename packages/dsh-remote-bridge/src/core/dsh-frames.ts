@@ -28,7 +28,7 @@ export type SessionDelta =
   | { readonly kind: 'tool-call'; readonly callId: string; readonly name: string; readonly argumentsDelta: string }
   | { readonly kind: 'tool-result'; readonly callId: string; readonly output: string; readonly isError: boolean }
   | { readonly kind: 'turn-end'; readonly reason: string }
-  | { readonly kind: 'user-message'; readonly text: string; readonly messageId?: string; readonly attachments?: readonly UserMessageAttachment[]; readonly actor?: MessageActor }
+  | { readonly kind: 'user-message'; readonly text: string; readonly messageId?: string; readonly optimisticId?: string; readonly attachments?: readonly UserMessageAttachment[]; readonly actor?: MessageActor }
   | { readonly kind: 'subagent'; readonly childId: string; readonly label?: string; readonly mode?: string; readonly callId?: string }
   | { readonly kind: 'usage'; readonly usage: MessageUsage; readonly turn?: number; readonly step?: number }
 
@@ -350,10 +350,12 @@ function userMessageDelta(data: unknown, messages: MessageIndex): SessionDelta |
   }
   const attachments = imageAttachmentsOf(data.content)
   const actor = actorOf(data)
+  const optimisticId = textField(data.source, 'rpcId')
   return {
     kind: 'user-message',
     text: textOfBlocks(data.content),
     ...(messageId === undefined ? {} : { messageId }),
+    ...(optimisticId === undefined ? {} : { optimisticId }),
     ...(attachments.length === 0 ? {} : { attachments }),
     ...(actor === undefined ? {} : { actor }),
   }

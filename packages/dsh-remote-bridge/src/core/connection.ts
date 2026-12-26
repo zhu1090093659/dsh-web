@@ -5,6 +5,7 @@ import type { ApprovalRegistry } from './approvals.ts'
 import { commandItems, commandsUnavailable } from './commands.ts'
 import type { DeviceRoster, PushEnvironment, PushLiveActivityToken, PushRegistration } from './devices.ts'
 import { ROSTER_DELTA_MAX_ROWS, RemoteBridgeDeltas, type DeltaRow } from './delta.ts'
+import { followEventSeq, isSyncFollowFrame, shouldAnnounceTurnEnd } from './reconcile.ts'
 import { deltaOfFollowFrame, MessageIndex, oldestEntrySeq, pageTurns, readFollowBaseline, SpawnCallIndex, ToolCallIndex, trimUnrenderedEntries, turnsAbove, turnsOfRecords, type FollowBaseline, type SnapshotTurn } from './dsh-frames.ts'
 import { EventSequence, FRAME_TOO_LARGE, MAX_FRAME_BYTES, decodeClientFrame, encodeFrame, errorFrame, responseFrame, type ReqFrame, type ServerFrame } from './envelope.ts'
 import type { RemoteBridgeMethodResult, RemoteBridgeRegistry } from './extension.ts'
@@ -202,6 +203,7 @@ interface Subscription {
   address: SessionAddress
   opened: Promise<Opening>
   advanced: boolean
+  watermark: number
 }
 
 interface CallFailure {
@@ -955,6 +957,7 @@ export class BridgeConnection {
         connectionId: this.#id,
         declares: capability => this.declares(capability),
         deltas: this.#deltas,
+      reconcile: this.#deltas.reconcile,
       })
       if (!isMethodResult(result)) return refusal(CODE_INTERNAL, `${frame.m} answered no result`)
       return result.ok ? { ok: true, r: result.r } : refusal(result.code, result.msg)
@@ -2725,6 +2728,7 @@ export class BridgeConnection {
 
 
       opened: Promise.resolve({ ok: false, code: CODE_SNAPSHOT_UNAVAILABLE, msg: 'the stream was not opened' }),
+      watermark: 0,
     }
     subscription.opened = this.#openSubscription(subscription)
     this.#subscriptions.set(sessionId, subscription)
@@ -2850,6 +2854,7 @@ export class BridgeConnection {
 
 
       this.#authorized.add(subscription.sessionId)
+      subscription.watermark = Math.max(subscription.watermark, baseline.cursor)
       void this.#drain(subscription, iterator)
       return { ok: true, baseline }
     } catch (error) {
@@ -2870,6 +2875,11 @@ export class BridgeConnection {
         const next = await iterator.next()
         if (next.done === true) return
         subscription.advanced = true
+        if (isSyncFollowFrame(next.value)) continue
+        const eventSeq = followEventSeq(next.value)
+        const watermarkBefore = subscription.watermark
+        if (eventSeq !== undefined && eventSeq <= watermarkBefore) continue
+        if (eventSeq !== undefined) subscription.watermark = eventSeq
         const delta = deltaOfFollowFrame(next.value, this.#toolCalls, this.#messages, memory)
         if (delta === undefined) continue
         this.#emit(TOPIC_SESSION_DELTA, { sessionId: subscription.sessionId, ...delta })
@@ -2877,7 +2887,7 @@ export class BridgeConnection {
 
 
 
-        if (delta.kind === 'turn-end') this.#announceTurnEnd(subscription.sessionId, delta.reason)
+        if (delta.kind === 'turn-end' && shouldAnnounceTurnEnd({ kind: delta.kind, isSync: false, eventSeq, watermark: watermarkBefore })) this.#announceTurnEnd(subscription.sessionId, delta.reason)
 
 
 

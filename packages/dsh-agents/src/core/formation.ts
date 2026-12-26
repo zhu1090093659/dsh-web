@@ -84,7 +84,11 @@ export interface SquadObjective {
 }
 
 function hasControlChars(value: string): boolean {
-  return /[\u0000-\u0008\u000a-\u001f\u007f]/.test(value)
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code < 32 || code === 127) return true
+  }
+  return false
 }
 
 export function objectiveDirReason(dir: unknown): string | undefined {
@@ -349,7 +353,7 @@ export function planFormation(input: PlanFormationInput): { value: FormationPlan
     for (const [index, slot] of engineerSlots.entries()) {
       const label = input.formation === 'relay' ? 'Relay handoff ' : 'Cover step '
       pushStep('work', label + String(index + 1) + ': ' + slot.name, false, [{ slotKey: slot.key, role: 'engineer', what: task }])
-      pushStep('review', 'Checked before next step after ' + slot.name, false, [{ slotKey: reviewerSlot.key, role: 'reviewer', what: 'Check the work from \"' + slot.name + '\" before the next engineer or step starts; report what passed and what must be reworked.' }])
+      pushStep('review', 'Checked before next step after ' + slot.name, false, [{ slotKey: reviewerSlot.key, role: 'reviewer', what: 'Check the work from "' + slot.name + '" before the next engineer or step starts; report what passed and what must be reworked.' }])
     }
   }
 

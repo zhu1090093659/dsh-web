@@ -48,15 +48,6 @@ function callerSessionOf(exec: unknown): string | undefined {
   return typeof id === 'string' && id !== '' ? id : undefined
 }
 
-const OBJECTIVE_ITEMS_SCHEMA = {
-  type: 'object' as const,
-  additionalProperties: false,
-  properties: {
-    command: { type: 'string' as const, required: true, description: 'Test command executed inside the workspace by the Host at debrief.' },
-    dir: { type: 'string' as const, description: 'Relative directory inside the workspace root; absolute paths and .. are refused.' },
-  },
-}
-
 function buildFormationPlanTool(host: FormationToolHost | undefined): ToolDefinition {
   return defineTool({
     name: 'squad_formation_plan',

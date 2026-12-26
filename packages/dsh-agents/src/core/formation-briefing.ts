@@ -55,8 +55,7 @@ function budgetSummary(input: FormationBriefingInput): string {
 
 export function buildFormationBriefing(input: FormationBriefingInput): string {
   const { plan } = input
-  const engineers = plan.slots.filter(slot => slot.role === 'engineer')
-  const firstEngineerKind = engineers[0]?.agentKind ?? 'none'
+  const firstEngineerKind = plan.slots.find(slot => slot.role === 'engineer')?.agentKind ?? 'none'
   const reviewerSlot = plan.slots.find(slot => slot.role === 'reviewer')
   const roster = plan.slots.map((slot) => {
     const runtime = slot.runtime === 'harness'

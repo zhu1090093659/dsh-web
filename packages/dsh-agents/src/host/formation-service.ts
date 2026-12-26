@@ -10,7 +10,6 @@ import {
   planFormation,
   type FormationCandidate,
   type FormationLesson,
-  type SquadObjective,
 } from '../core/formation.ts'
 import {
   buildDebriefText,

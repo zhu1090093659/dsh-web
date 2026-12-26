@@ -316,7 +316,6 @@ describe('briefing, debrief and lesson rendering', () => {
     const text = buildDebriefText('op-9', false, 1, [run])
     expect(text).toContain('FAIL (cd packages/a && pnpm test) (exit 1)')
     expect(text).toContain('stays active')
-    expect(text).not.toContain('✓')
-    expect(text).not.toContain('✗')
+    expect(/[\u2713\u2717]/u.test(text)).toBe(false)
   })
 })

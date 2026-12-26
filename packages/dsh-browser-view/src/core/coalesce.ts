@@ -36,7 +36,7 @@ export function coalesceLatest<T>(
     if (disposed || running) return
     running = true
     try {
-      while (!disposed && hasLatest) {
+      while (hasLatest) {
         const item = latest as T
         latest = undefined
         hasLatest = false

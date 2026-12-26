@@ -5,6 +5,8 @@ export type PushEvent = 'turn-end' | 'turn-error' | 'question' | 'approval'
 export type PushRoute = 'direct' | 'relay' | 'off'
 
 export const PUSH_DEDUPE_MS = 30_000
+export const PUSH_STARTUP_QUIET_MS = 20_000
+export const PUSH_DONE_SIGNAL_LIMIT = 512
 export const PUSH_SESSION_INTERVAL_MS = 10_000
 export const PUSH_GLOBAL_PER_MINUTE = 30
 export const PUSH_DEEP_LINK_PREFIX = 'whale://session/'
@@ -61,6 +63,18 @@ export interface PushSender {
   send(target: PushAddress, notification: PushNotification): Promise<PushSendResult>
 }
 
+export interface PushSignalMeta {
+  readonly eventSeq?: number
+  readonly turn?: number
+}
+
+export function pushSignalKey(sessionId: string, meta?: PushSignalMeta): string | undefined {
+  if (meta === undefined) return undefined
+  if (meta.turn !== undefined && Number.isFinite(meta.turn)) return `turn:${sessionId}:${meta.turn}`
+  if (meta.eventSeq !== undefined && Number.isFinite(meta.eventSeq)) return `seq:${sessionId}:${meta.eventSeq}`
+  return undefined
+}
+
 export interface PushNotifierOptions {
   readonly targets: () => readonly PushAddress[]
   readonly sender?: PushSender
@@ -71,6 +85,9 @@ export interface PushNotifierOptions {
   readonly dedupeMs?: number
   readonly sessionIntervalMs?: number
   readonly globalPerMinute?: number
+  readonly startedAt?: number
+  readonly startupQuietMs?: number
+  readonly isViewed?: (sessionId: string) => boolean
 }
 
 export function buildPushNotification(event: PushEvent, sessionId: string): PushNotification {
@@ -128,6 +145,8 @@ export class PushNotifier {
   readonly #options: PushNotifierOptions
   readonly #now: () => number
   readonly #log: (message: string) => void
+  #startedAt: number | undefined
+  readonly #doneSignals = new Map<string, number>()
 
   readonly #dedupe = new Map<string, number>()
 
@@ -139,6 +158,7 @@ export class PushNotifier {
     this.#options = options
     this.#now = options.now ?? (() => Date.now())
     this.#log = options.log ?? (() => undefined)
+    this.#startedAt = options.startedAt
   }
 
 
@@ -196,10 +216,10 @@ export class PushNotifier {
 
 
 
-  notify(event: PushEvent, sessionId: string, onReport?: (report: PushDeliveryReport) => void): void {
+  notify(event: PushEvent, sessionId: string, onReport?: (report: PushDeliveryReport) => void, meta?: PushSignalMeta): void {
     if (!this.enabled) return
     try {
-      this.#announce(event, sessionId, onReport)
+      this.#announce(event, sessionId, onReport, meta)
     } catch (error) {
 
 
@@ -208,7 +228,7 @@ export class PushNotifier {
   }
 
 
-  #announce(event: PushEvent, sessionId: string, onReport?: (report: PushDeliveryReport) => void): void {
+  #announce(event: PushEvent, sessionId: string, onReport?: (report: PushDeliveryReport) => void, meta?: PushSignalMeta): void {
     const sender = this.#options.sender
     if (sender === undefined) return
 
@@ -217,7 +237,7 @@ export class PushNotifier {
     const targets = perToken(this.#options.targets())
     if (targets.length === 0) return
     const now = this.#now()
-    if (!this.#admit(event, sessionId, now)) return
+    if (!this.#admit(event, sessionId, now, meta)) return
     const notification = buildPushNotification(event, sessionId)
     const failures: PushDeliveryFailure[] = []
     let delivered = 0
@@ -259,11 +279,22 @@ export class PushNotifier {
   }
 
 
-  #admit(event: PushEvent, sessionId: string, now: number): boolean {
+  #admit(event: PushEvent, sessionId: string, now: number, meta?: PushSignalMeta): boolean {
     const dedupeMs = this.#options.dedupeMs ?? PUSH_DEDUPE_MS
     const sessionMs = this.#options.sessionIntervalMs ?? PUSH_SESSION_INTERVAL_MS
     const perMinute = this.#options.globalPerMinute ?? PUSH_GLOBAL_PER_MINUTE
     this.#prune(now, dedupeMs)
+    const doneEvent = event === 'turn-end' || event === 'turn-error'
+    if (doneEvent) {
+      if (this.#isViewed(sessionId)) return false
+      const startupMs = this.#options.startupQuietMs ?? 0
+      if (startupMs > 0) {
+        const startedAt = this.#startedAt ?? (this.#startedAt = now)
+        if (now - startedAt < startupMs) return false
+      }
+    }
+    const signalKey = doneEvent ? pushSignalKey(sessionId, meta) : undefined
+    if (signalKey !== undefined && this.#doneSignals.has(signalKey)) return false
     const key = `${sessionId}|${event}`
     const lastSame = this.#dedupe.get(key)
     if (lastSame !== undefined && now - lastSame < dedupeMs) return false
@@ -274,9 +305,27 @@ export class PushNotifier {
     this.#dedupe.set(key, now)
     this.#sessions.set(sessionId, now)
     this.#recent.push(now)
+    if (signalKey !== undefined) {
+      this.#doneSignals.set(signalKey, now)
+      while (this.#doneSignals.size > PUSH_DONE_SIGNAL_LIMIT) {
+        const oldest = this.#doneSignals.keys().next().value
+        if (oldest === undefined) break
+        this.#doneSignals.delete(oldest)
+      }
+    }
     return true
   }
 
+
+  #isViewed(sessionId: string): boolean {
+    const isViewed = this.#options.isViewed
+    if (isViewed === undefined) return false
+    try {
+      return isViewed(sessionId) === true
+    } catch {
+      return false
+    }
+  }
 
   #prune(now: number, dedupeMs: number): void {
     if (this.#dedupe.size > 256) {

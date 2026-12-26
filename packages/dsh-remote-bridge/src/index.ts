@@ -18,7 +18,8 @@ import { BridgeHub } from './core/hub.ts'
 import { createOwnerPeer } from './core/owner-peer.ts'
 import { PairingService, createAeadSecretResolver } from './core/pairing.ts'
 import { LiveActivityNotifier } from './core/liveactivity.ts'
-import { PushNotifier, type PushRoute } from './core/push.ts'
+import { PUSH_STARTUP_QUIET_MS, PushNotifier, type PushRoute } from './core/push.ts'
+import { SessionFocusTracker } from './host/session-focus.ts'
 import { QuestionClaims } from './core/questions.ts'
 import { UiCards } from './core/ui.ts'
 import { WS_PATH } from './core/protocol.ts'
@@ -1064,7 +1065,12 @@ function applyImpl(ctx: Context, config?: unknown): void {
     if (route === 'direct') return { route, ...(apns === undefined ? {} : { keyId: apns.keyId, teamId: apns.teamId }) }
     return route === 'relay' ? { route, relayUrl } : { route }
   }
+  const pushStartedAt = Date.now()
+  const sessionFocus = new SessionFocusTracker(ctx, log)
   const push = new PushNotifier({
+    startedAt: pushStartedAt,
+    startupQuietMs: PUSH_STARTUP_QUIET_MS,
+    isViewed: (sessionId: string) => sessionFocus.isViewed(sessionId),
     targets: () => pushTargets().map(({ push: registration }) => ({
       deviceToken: registration.deviceToken,
       environment: registration.environment,
@@ -1299,6 +1305,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
     return () => {
       disposeUpgrade()
       disposeRoute()
+      sessionFocus.dispose()
       watchers.dispose()
       turnEndQuiet.dispose()
       hub.dispose()

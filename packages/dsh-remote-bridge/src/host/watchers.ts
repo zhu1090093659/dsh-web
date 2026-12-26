@@ -4,7 +4,9 @@ import { isTurnStartDelta, SNAPSHOT_MAX_MESSAGES } from '../core/connection.ts'
 import { deltaOfFollowFrame, MessageIndex, readFollowBaseline, SpawnCallIndex, ToolCallIndex } from '../core/dsh-frames.ts'
 import { failureText, withServiceUnavailableRetry } from '../core/gateway-errors.ts'
 import type { LiveActivityNotifier } from '../core/liveactivity.ts'
-import { pushEventOfTurnEnd, type PushNotifier } from '../core/push.ts'
+import { pushEventOfTurnEnd, type PushNotifier, type PushSignalMeta } from '../core/push.ts'
+import { followEventSeq, isSyncFollowFrame, shouldAnnounceTurnEnd } from '../core/reconcile.ts'
+import { turnNumberOfEventFrame } from '../core/session-view.ts'
 import type { TurnEndQuietGate } from '../core/turn-end-quiet.ts'
 import { sessionAddress, wireArgs, type BridgeGateway, type GatewayPeer } from '../core/wire.ts'
 
@@ -132,18 +134,26 @@ export class StandingWatchers {
 
 
     const memory = { subagentThread: false, spawnCalls: new SpawnCallIndex() }
+    let watermark = 0
     try {
       const first = await iterator.next()
-      if (first.done === true || readFollowBaseline(first.value) === undefined) {
+      const baseline = first.done === true ? undefined : readFollowBaseline(first.value)
+      if (baseline === undefined) {
         this.#options.log(`watcher stream unusable session=${sessionId}`)
         await iterator.return?.()
         this.#settle(sessionId, watching, false)
         return
       }
+      watermark = baseline.cursor
       for (;;) {
         const next = await iterator.next()
         if (next.done === true) break
         if (signal.aborted) break
+        if (isSyncFollowFrame(next.value)) continue
+        const eventSeq = followEventSeq(next.value)
+        const watermarkBefore = watermark
+        if (eventSeq !== undefined && eventSeq <= watermarkBefore) continue
+        if (eventSeq !== undefined) watermark = eventSeq
         const delta = deltaOfFollowFrame(next.value, toolCalls, messages, memory)
         if (delta === undefined) continue
         // Only this session's own increment proves a new turn; child and catalog events do not.
@@ -153,7 +163,9 @@ export class StandingWatchers {
           if (isTurnStartDelta(delta)) this.#options.turnEndQuiet?.noteTurnStarted(sessionId)
           continue
         }
-        this.#turnEnded(sessionId, delta.reason)
+        if (shouldAnnounceTurnEnd({ kind: delta.kind, isSync: false, eventSeq, watermark: watermarkBefore })) {
+          this.#turnEnded(sessionId, delta.reason, { turn: turnNumberOfEventFrame(next.value), eventSeq })
+        }
       }
     } catch (error) {
       if (!signal.aborted) this.#options.log(`watcher stream ended session=${sessionId}: ${failureText(error)}`)
@@ -172,17 +184,17 @@ export class StandingWatchers {
 
 
 
-  #turnEnded(sessionId: string, reason: string): void {
+  #turnEnded(sessionId: string, reason: string, meta?: PushSignalMeta): void {
     try {
       const gate = this.#options.turnEndQuiet
       if (gate !== undefined) {
-        gate.noteTurnEnd(sessionId, reason)
+        gate.noteTurnEnd(sessionId, reason, meta)
 
 
         this.#options.log(`watcher turn-end session=${sessionId} reason=${reason} held=quiet-gate`)
         return
       }
-      this.#options.push?.notify(pushEventOfTurnEnd(reason), sessionId)
+      this.#options.push?.notify(pushEventOfTurnEnd(reason), sessionId, undefined, meta)
       this.#options.liveActivity?.noteTurnEnd(sessionId, reason)
       const pushed = this.#options.liveActivity?.enabled === true ? 'card' : 'notification-only'
       this.#options.log(`watcher turn-end session=${sessionId} reason=${reason} pushed=${pushed}`)

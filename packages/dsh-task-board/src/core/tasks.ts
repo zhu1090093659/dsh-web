@@ -3,7 +3,7 @@ import type { TaskHandover, TaskHandoverInput } from './handover.ts'
 import { normalizeTaskIntegrations, type TaskBoardExtensionPayload } from './extension.ts'
 import { normalizeAttachments, type TaskAttachment } from './attachment.ts'
 
-export type TaskStatus = 'backlog' | 'todo' | 'running' | 'done' | 'failed'
+export type TaskStatus = 'backlog' | 'todo' | 'running' | 'review' | 'done' | 'failed'
 
 export type ExecutionOutcome = 'succeeded' | 'failed' | 'cancelled'
 
@@ -205,9 +205,16 @@ export interface TaskRecord {
   hidden?: boolean
   /** Attachment metadata is Host-verified and additive for old cards. */
   attachments?: TaskAttachment[]
+  lastReply?: string
+  needsYou?: boolean
+  movedAt?: number
+  order?: number
+  error?: string
+  trackedSessionId?: string
+  tracked?: boolean
 }
 
-export const ARCHIVABLE_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'done', 'failed']
+export const ARCHIVABLE_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'review', 'done', 'failed']
 
 
 export const TASK_PERMISSIONS = ['read-only', 'workspace-write', 'danger-full-access'] as const
@@ -251,14 +258,15 @@ export const COLUMNS: readonly { status: TaskStatus; label: string }[] = [
   { status: 'backlog', label: '待规划' },
   { status: 'todo', label: '待办' },
   { status: 'running', label: '进行中' },
+  { status: 'review', label: '待验收' },
   { status: 'done', label: '已完成' },
   { status: 'failed', label: '已失败' },
 ]
 
-export const MANUAL_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'running', 'done', 'failed']
+export const MANUAL_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'running', 'review', 'done', 'failed']
 
 export const ALL_STATUSES: readonly TaskStatus[] = [
-  'backlog', 'todo', 'running', 'done', 'failed',
+  'backlog', 'todo', 'running', 'review', 'done', 'failed',
 ]
 
 export function isTaskStatus(value: unknown): value is TaskStatus {

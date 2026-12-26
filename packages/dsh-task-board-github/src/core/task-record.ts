@@ -1,6 +1,6 @@
 /** Read-only structural restatement of board records; the board package remains the contract owner. */
 
-export type TaskStatus = 'backlog' | 'todo' | 'running' | 'done' | 'failed'
+export type TaskStatus = 'backlog' | 'todo' | 'running' | 'review' | 'done' | 'failed'
 
 export type ExecutionOutcome = 'succeeded' | 'failed' | 'cancelled'
 

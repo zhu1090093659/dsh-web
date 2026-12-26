@@ -1,4 +1,4 @@
-export type TaskStatus = 'backlog' | 'todo' | 'running' | 'done' | 'failed'
+export type TaskStatus = 'backlog' | 'todo' | 'running' | 'review' | 'done' | 'failed'
 
 export type ExecutionOutcome = 'succeeded' | 'failed' | 'cancelled'
 

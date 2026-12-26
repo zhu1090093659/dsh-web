@@ -4,6 +4,7 @@ import { t } from './locales.ts'
 import styles from './usage.module.css'
 import cardCss from './settings-card.module.css'
 import { SegmentGroup } from './SegmentGroup.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import { UsagePage } from './UsagePage.tsx'
 import type { UsageSettingsCardFace } from './usage-settings-card.ts'
 import { isDeepSeekProviderRoute } from '../core/adapters.ts'
@@ -343,7 +344,6 @@ export function UsageSectionCard(props: UsageSectionProps): ReactNode {
                           onSortChange={(next) => { setSort(next); safeStorageSet(USAGE_BREAKDOWN_SORT_KEY, next) }}
                           display={snapshot.display}
                         />
-                        <p className={styles.scopeNote}>{t('usage.footer.scopeNote')}</p>
                       </>
                     )
                     : null}
@@ -455,7 +455,10 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
 
   return (
     <div className={styles.card} data-dsh-part="bank-card">
-      <span className={styles.cardTitle}>{t('usage.bank.title')}</span>
+      <div className={cardCss.labelGroup}>
+        <span className={styles.cardTitle}>{t('usage.bank.title')}</span>
+        <HelpHint content={t('usage.bank.hint')} label={`? ${t('usage.bank.title')}`} />
+      </div>
       {error !== undefined
         ? <span className={styles.errorLine}>{t('usage.day.error', { error })}</span>
         : loading === true
@@ -463,7 +466,6 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
           : data === undefined
             ? <span className={styles.muted}>{t('usage.bank.noUsage')}</span>
             : <>
-            <span className={styles.muted}>{t('usage.bank.hint')}</span>
             <div className={styles.voucherPreview} data-dsh-part="voucher-preview">
               <canvas ref={canvasRef} aria-label={t('usage.bank.title')} />
             </div>

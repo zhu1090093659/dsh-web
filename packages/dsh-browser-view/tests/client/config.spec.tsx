@@ -84,4 +84,57 @@ it('operator types an idle window in the row form and the commit writes a whole 
     expect(mounted.container.textContent).toBe(zh['config.summary'])
     expect(mounted.container.querySelector('input')).toBeNull()
   })
+
+  it('user opens field hints from question-mark buttons without inline hint paragraphs', () => {
+    // Given a ready volatile form rendered as a configuration page
+    // When the user opens each field's help bubble in turn
+    // Then each hint appears only in its tooltip and labels keep their control association
+    const form = formFixture()
+    const mounted = render(<BrowserViewConfig t={translate(zh)} view="page" form={form} />)
+    tree = mounted
+    expect(mounted.container.textContent?.includes(zh['config.realBrowserEnabled.hint'])).toBe(false)
+    expect(mounted.container.textContent?.includes(zh['config.cdpEndpoint.hint'])).toBe(false)
+    expect(mounted.container.textContent?.includes(zh['config.idleCloseDays.hint'])).toBe(false)
+
+    const helpButtons = Array.from(mounted.container.querySelectorAll('[data-help-hint]')) as HTMLButtonElement[]
+    expect(helpButtons).toHaveLength(3)
+
+    actOn(() => { helpButtons[0]?.click() })
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['config.realBrowserEnabled.hint'])
+    actOn(() => { helpButtons[0]?.click() })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    actOn(() => { helpButtons[1]?.click() })
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['config.cdpEndpoint.hint'])
+    actOn(() => { helpButtons[1]?.click() })
+
+    actOn(() => { helpButtons[2]?.click() })
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['config.idleCloseDays.hint'])
+    actOn(() => { helpButtons[2]?.click() })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    const switchInput = mounted.container.querySelector('input[role="switch"]') as HTMLInputElement
+    expect(switchInput.closest('label')?.textContent).toBe(zh['config.realBrowserEnabled'])
+    const endpointInput = mounted.container.querySelector('#browser-view-cdp-endpoint') as HTMLInputElement
+    expect(endpointInput.labels?.[0]?.textContent).toBe(zh['config.cdpEndpoint'])
+  })
+
+  it('user still sees unavailable and write failure states inline without help bubbles replacing them', async () => {
+    // Given an unavailable form and a ready form whose writes are rejected
+    const unavailable = render(<BrowserViewConfig t={translate(zh)} view="page" />)
+    // Then the unavailable reason renders inline and unmount cleans it
+    expect(unavailable.container.textContent).toBe(zh['config.unavailable'])
+    expect(unavailable.container.querySelector('[data-help-hint]')).toBeNull()
+    unavailable.unmount()
+
+    // When a rejected toggle write fails
+    const rejected = formFixture()
+    rejected.mutate.mockResolvedValueOnce(false)
+    const mounted = render(<BrowserViewConfig t={translate(zh)} view="page" form={rejected} />)
+    tree = mounted
+    const toggle = mounted.container.querySelector('input[role="switch"]') as HTMLInputElement
+    await act(async () => { toggle.click(); await Promise.resolve(); await Promise.resolve() })
+    // Then the failure alert remains inline
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe(zh['config.failed'])
+  })
 })

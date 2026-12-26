@@ -183,6 +183,13 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.labelWithHelp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .rowDesc {
   font-size: 12px;
   line-height: 18px;

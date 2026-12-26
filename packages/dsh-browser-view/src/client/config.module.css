@@ -19,6 +19,13 @@
   gap: 6px;
 }
 
+.labelWithHelp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .field input {
   box-sizing: border-box;
   width: 100%;

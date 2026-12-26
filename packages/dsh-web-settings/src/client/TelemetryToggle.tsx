@@ -8,6 +8,7 @@ import {
 } from './telemetry.ts'
 import { ToggleSwitch } from './PluginSettingsCard.tsx'
 import css from './web-ui-settings.module.css'
+import { HelpHint } from './HelpHint.tsx'
 
 export type TelemetryToggleProps = {
   t: (key: WebUIPluginsKey) => string
@@ -34,11 +35,17 @@ export function TelemetryToggle(props: TelemetryToggleProps): ReactNode {
   return (
     <div className={css.row} data-dsh-part="telemetry">
       <div className={css.rowText}>
-        <div className={css.rowTitle} id={titleId}>{t('telemetry.title')}</div>
-        <div className={css.rowDesc}>
-          {t('telemetry.description')}
-          {doNotTrack ? <span className={css.rowNote} role="status">{t('telemetry.dnt')}</span> : null}
+        <div className={css.labelWithHelp}>
+          <div className={css.rowTitle} id={titleId}>{t('telemetry.title')}</div>
+          <HelpHint content={t('telemetry.description')} label={`? ${t('telemetry.title')}`} />
         </div>
+        {doNotTrack
+          ? (
+            <div className={css.rowDesc}>
+              <span className={css.rowNote} role="status">{t('telemetry.dnt')}</span>
+            </div>
+          )
+          : null}
       </div>
       <ToggleSwitch
         labelledBy={titleId}

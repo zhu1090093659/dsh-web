@@ -9,6 +9,7 @@ import { LiangShenMark } from './LiangShenMark.tsx'
 import { BooleanField, ChoiceField, PluginSettingsCard, SegmentField, ValueField, type FieldProps } from './PluginSettingsCard.tsx'
 import { CardForm, booleanField, choiceField, numberField, textField, type CardActions, type CardShell, type FieldSpec, type FieldState as CardFieldState } from './settings-form.ts'
 import cardCss from './settings-card.module.css'
+import { HelpHint } from './HelpHint.tsx'
 import { PredictionModelCatalogStore, type PredictionModelCatalogSnapshot } from './prediction.ts'
 
 const FAMILY_ENTRY_RE = /^[^*]+\*$/
@@ -188,10 +189,27 @@ function PredictionModelField(props: PredictionModelFieldProps) {
   else if (catalog.partial) hint = props.partialHint
   else if (catalog.models.length === 0) hint = props.emptyHint
 
+  const retryButton = catalog.status === 'error'
+    ? (
+      <button
+        type="button"
+        className={cardCss.reset}
+        disabled={props.disabled}
+        data-testid={props.retryTestId ?? 'liangshen-prediction-model-retry'}
+        onClick={props.onRetry}
+      >
+        {props.retryLabel}
+      </button>
+    )
+    : null
+
   return (
     <div className={cardCss.field} data-catalog-status={catalog.status}>
       <div className={cardCss.head}>
-        <label className={cardCss.label} htmlFor={props.id}>{props.label}</label>
+        <span className={cardCss.labelGroup}>
+          <label className={cardCss.label} htmlFor={props.id}>{props.label}</label>
+          <HelpHint content={props.hint} label={`? ${props.label}`} />
+        </span>
         {props.overridden
           ? (
             <span className={cardCss.badges}>
@@ -235,25 +253,17 @@ function PredictionModelField(props: PredictionModelFieldProps) {
           )
         })}
       </select>
-      <p className={props.invalid ? cardCss.invalid : cardCss.hint} title={hint}>
-        {props.invalid ? props.invalidLabel : hint}
-        {catalog.status === 'error'
-          ? (
-            <>
-              {' '}
-              <button
-                type="button"
-                className={cardCss.reset}
-                disabled={props.disabled}
-                data-testid={props.retryTestId ?? 'liangshen-prediction-model-retry'}
-                onClick={props.onRetry}
-              >
-                {props.retryLabel}
-              </button>
-            </>
-          )
+      {props.invalid ? <p className={cardCss.invalid}>{props.invalidLabel}</p> : null}
+      {!props.invalid && hint !== props.hint
+        ? (
+          <p className={cardCss.hint} title={hint}>
+            {hint}
+            {retryButton !== null ? <>{' '}{retryButton}</> : null}
+          </p>
+        )
+        : retryButton !== null
+          ? <p className={cardCss.hint}>{retryButton}</p>
           : null}
-      </p>
     </div>
   )
 }
@@ -435,7 +445,10 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
       />
       <div className={cardCss.field}>
         <div className={cardCss.head}>
-          <span className={cardCss.label}>{t('settings.predictionCandidates')}</span>
+          <span className={cardCss.labelGroup}>
+            <span className={cardCss.label}>{t('settings.predictionCandidates')}</span>
+            <HelpHint content={t('settings.predictionCandidatesHint')} label={`? ${t('settings.predictionCandidates')}`} />
+          </span>
           {state.predictionCandidates.overridden
             ? (
               <span className={cardCss.badges}>
@@ -461,9 +474,9 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
           invalid={state.predictionCandidates.invalid}
           onEdit={(text) => { props.edit('predictionCandidates', text) }}
         />
-        <p className={state.predictionCandidates.invalid ? cardCss.invalid : cardCss.hint} title={t('settings.predictionCandidatesHint')}>
-          {state.predictionCandidates.invalid ? t('settings.predictionCandidatesInvalid') : t('settings.predictionCandidatesHint')}
-        </p>
+        {state.predictionCandidates.invalid
+          ? <p className={cardCss.invalid}>{t('settings.predictionCandidatesInvalid')}</p>
+          : null}
       </div>
       <BooleanField
         id="settings-liangshen-prompt-enhancement"

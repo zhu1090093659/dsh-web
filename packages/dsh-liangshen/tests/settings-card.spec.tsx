@@ -308,7 +308,13 @@ describe('LiangShenSettingsCard', () => {
     for (const label of ['自动进入 Plan 模式', '计划批准门禁', '提示词预测', '提示词增强', '预测候选数', '预测模型']) {
       expect(screen.getByText(label).textContent).toBe(label)
     }
-    expect(screen.getByText(zh['settings.planApprovalGateHint']).textContent).toBe(zh['settings.planApprovalGateHint'])
+    expect(screen.queryByText(zh['settings.planApprovalGateHint'])).toBeNull()
+    const gateLabelGroup = screen.getByText(zh['settings.planApprovalGate']).parentElement as HTMLElement
+    const gateHelp = gateLabelGroup.querySelector('[data-help-hint]') as HTMLButtonElement
+    fireEvent.click(gateHelp)
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['settings.planApprovalGateHint'])
+    fireEvent.click(gateHelp)
+    expect(screen.queryByRole('tooltip')).toBeNull()
 
     fireEvent.click(optionFor('settings-liangshen-auto-plan-entry', '关'))
     expect(edit).toHaveBeenCalledWith('autoPlanEntry', 'false')
@@ -321,6 +327,49 @@ describe('LiangShenSettingsCard', () => {
     fireEvent.click(optionFor('settings-liangshen-prediction-candidates', '2'))
     expect(edit).toHaveBeenCalledWith('predictionCandidates', '2')
     expect(optionFor('settings-liangshen-prediction-candidates', '3').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('operator opens prediction candidates and ready model hints from label help buttons without inline hint text', () => {
+    // Given a ready catalog with models and default field states
+    const readyCatalog: PredictionModelCatalogSnapshot = {
+      status: 'ready',
+      partial: false,
+      models: [{ provider: 'deepseek', model: 'deepseek-chat', label: 'DeepSeek Chat' }],
+    }
+    renderCard(baseState({ predictionCandidates: { text: '2', overridden: false, invalid: false } }), key => zh[key as keyof typeof zh] ?? key, { catalog: readyCatalog })
+    // When reading the body before opening help bubbles
+    expect(screen.queryByText(zh['settings.predictionCandidatesHint'])).toBeNull()
+    expect(screen.queryByText(zh['settings.predictionModelHint'])).toBeNull()
+    expect(screen.queryByText(zh['settings.predictionModelEmptyHint'])).toBeNull()
+    const candidatesGroup = screen.getByText(zh['settings.predictionCandidates']).parentElement as HTMLElement
+    const candidatesHelp = candidatesGroup.querySelector('[data-help-hint]') as HTMLButtonElement
+    // Then each ? opens its matching bubble while the field body stays clean
+    fireEvent.click(candidatesHelp)
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['settings.predictionCandidatesHint'])
+    fireEvent.click(candidatesHelp)
+    const modelSelect = document.getElementById('settings-liangshen-prediction-model') as HTMLSelectElement
+    const modelGroup = modelSelect.parentElement?.querySelector('label[for="settings-liangshen-prediction-model"]')?.parentElement as HTMLElement
+    const modelHelp = modelGroup.querySelector('[data-help-hint]') as HTMLButtonElement
+    fireEvent.click(modelHelp)
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['settings.predictionModelHint'])
+    expect(modelSelect.parentElement?.textContent?.includes(zh['settings.predictionModelHint'])).toBe(false)
+    expect(modelHelp.closest('label')).toBeNull()
+    fireEvent.click(modelHelp)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('operator still sees invalid prediction candidates errors inline without a static hint paragraph', () => {
+    // Given an invalid prediction candidates draft
+    renderCard(baseState({ predictionCandidates: { text: '9', overridden: true, invalid: true } }), key => zh[key as keyof typeof zh] ?? key)
+    // When reading the candidates field container
+    const field = document.getElementById('settings-liangshen-prediction-candidates')?.parentElement as HTMLElement
+    // Then the invalid error stays inline and the static hint only lives in its ?
+    expect(field.textContent?.includes(zh['settings.predictionCandidatesInvalid'])).toBe(true)
+    expect(field.textContent?.includes(zh['settings.predictionCandidatesHint'])).toBe(false)
+    const candidatesHelp = screen.getByRole('button', { name: `? ${zh['settings.predictionCandidates']}` })
+    fireEvent.click(candidatesHelp)
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['settings.predictionCandidatesHint'])
+    fireEvent.click(candidatesHelp)
   })
 
   it('operator saves valid workflow edits to the host form and holds invalid candidate drafts', async () => {

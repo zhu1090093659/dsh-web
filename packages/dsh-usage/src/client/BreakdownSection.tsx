@@ -6,6 +6,7 @@ import { formatSpend, type SpendDisplay } from '../core/spend.ts'
 import { providerDisplayName, t } from './locales.ts'
 import { formatCount, formatPct, formatTokensCompact as formatTokens } from './overview-format.ts'
 import styles from './usage.module.css'
+import { HelpHint } from './HelpHint.tsx'
 
 const PROVIDER_CAP = 5
 const MODEL_CAP = 8
@@ -109,10 +110,13 @@ export function ProvidersBreakdown(props: {
   return (
     <section className={styles.breakdownSection} aria-label={t('usage.breakdown.providers')}>
       <div className={styles.sectionBar}>
-        <button type="button" className={styles.sectionToggle} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          <Chevron open={open} />
-          <span className={styles.sectionLabel}>{t('usage.breakdown.providers')}</span>
-        </button>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <button type="button" className={styles.sectionToggle} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+            <Chevron open={open} />
+            <span className={styles.sectionLabel}>{t('usage.breakdown.providers')}</span>
+          </button>
+          <HelpHint content={t('usage.footer.scopeNote')} label={`? ${t('usage.breakdown.providers')}`} />
+        </span>
         <BreakdownSortSelect sort={sort} onChange={onSortChange} />
       </div>
       {open && (!hasUsage || sorted.length === 0

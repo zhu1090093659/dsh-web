@@ -3,6 +3,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { BROWSER_VIEW_PLUGIN } from './semantic.ts'
 import css from './config.module.css'
+import { HelpHint } from './HelpHint.tsx'
 
 export const BROWSER_VIEW_CONFIG_KEYS = [
   '@linxin666/dsh-client-ui-browser-view#ui-browser-view',
@@ -57,22 +58,28 @@ export function BrowserViewConfig({ t, view, form }: PropsLocale<'browser-view'>
   }
   return (
     <section className={css.root} data-dsh-plugin={BROWSER_VIEW_PLUGIN} aria-busy={pending}>
-      <label className={css.switchRow}>
+      <div className={css.labelWithHelp}>
+        <label className={css.switchRow}>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={enabled}
+            disabled={disabled}
+            onChange={(event) => {
+              void mutate([{ op: 'set', path: ['realBrowserEnabled'], value: event.currentTarget.checked }])
+            }}
+          />
+          <span>{t('config.realBrowserEnabled')}</span>
+        </label>
+        <HelpHint content={t('config.realBrowserEnabled.hint')} label={`? ${t('config.realBrowserEnabled')}`} />
+      </div>
+      <div className={css.field}>
+        <div className={css.labelWithHelp}>
+          <label htmlFor="browser-view-cdp-endpoint">{t('config.cdpEndpoint')}</label>
+          <HelpHint content={t('config.cdpEndpoint.hint')} label={`? ${t('config.cdpEndpoint')}`} />
+        </div>
         <input
-          type="checkbox"
-          role="switch"
-          checked={enabled}
-          disabled={disabled}
-          onChange={(event) => {
-            void mutate([{ op: 'set', path: ['realBrowserEnabled'], value: event.currentTarget.checked }])
-          }}
-        />
-        <span>{t('config.realBrowserEnabled')}</span>
-      </label>
-      <p className={css.hint}>{t('config.realBrowserEnabled.hint')}</p>
-      <label className={css.field}>
-        <span>{t('config.cdpEndpoint')}</span>
-        <input
+          id="browser-view-cdp-endpoint"
           type="text"
           value={draft}
           disabled={disabled}
@@ -86,11 +93,14 @@ export function BrowserViewConfig({ t, view, form }: PropsLocale<'browser-view'>
             }
           }}
         />
-      </label>
-      <p className={css.hint}>{t('config.cdpEndpoint.hint')}</p>
-      <label className={css.field}>
-        <span>{t('config.idleCloseDays')}</span>
+      </div>
+      <div className={css.field}>
+        <div className={css.labelWithHelp}>
+          <label htmlFor="browser-view-idle-close-days">{t('config.idleCloseDays')}</label>
+          <HelpHint content={t('config.idleCloseDays.hint')} label={`? ${t('config.idleCloseDays')}`} />
+        </div>
         <input
+          id="browser-view-idle-close-days"
           type="text"
           inputMode="numeric"
           value={idleDraft}
@@ -105,8 +115,7 @@ export function BrowserViewConfig({ t, view, form }: PropsLocale<'browser-view'>
             }
           }}
         />
-      </label>
-      <p className={css.hint}>{t('config.idleCloseDays.hint')}</p>
+      </div>
       {failed && <p className={css.error} role="alert">{t('config.failed')}</p>}
     </section>
   )

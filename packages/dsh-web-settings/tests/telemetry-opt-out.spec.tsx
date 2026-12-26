@@ -88,6 +88,11 @@ describe('TelemetryToggle', () => {
     // preference is still the default, which is on.
     expect(screen.getByRole('status').textContent).toBe(DNT_NOTE)
     expect(toggle().getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByText(en['telemetry.description'])).toBeNull()
+    const help = screen.getByRole('button', { name: `? ${en['telemetry.title']}` })
+    fireEvent.click(help)
+    expect(screen.getByRole('tooltip').textContent).toBe(en['telemetry.description'])
+    fireEvent.click(help)
   })
 
   it('Visitor whose browser sends Do Not Track and who also opted out sees no note', () => {
@@ -99,5 +104,25 @@ describe('TelemetryToggle', () => {
     // Then: the preference itself explains the state, so the note stays hidden.
     expect(screen.queryByText(DNT_NOTE)).toBeNull()
     expect(toggle().getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('user opens the telemetry description from the title help button without an inline description row', () => {
+    // Given a browser without Do Not Track and no stored preference
+    const { container } = render(<TelemetryToggle t={t} />)
+    // When reading the telemetry row body
+    const row = container.querySelector('[data-dsh-part="telemetry"]') as HTMLElement
+    // Then no inline description or status placeholder occupies the row text area
+    expect(screen.queryByText(en['telemetry.description'])).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(row.querySelector('[role="status"]')).toBeNull()
+    // When the user clicks the title ? button
+    const help = screen.getByRole('button', { name: `? ${en['telemetry.title']}` })
+    fireEvent.click(help)
+    // Then the bubble shows the description and closes on a second click
+    expect(screen.getByRole('tooltip').textContent).toBe(en['telemetry.description'])
+    expect(help.closest('label')).toBeNull()
+    expect(document.getElementById(toggle().getAttribute('aria-labelledby') ?? '')?.textContent).toBe(en['telemetry.title'])
+    fireEvent.click(help)
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 })

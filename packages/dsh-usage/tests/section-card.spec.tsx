@@ -10,6 +10,7 @@ import { type UsageStoreInstance, type UsageUiState } from '../src/client/usage-
 import { calendarDateKeys, shiftDateKey } from '../src/core/period.ts'
 import { addTotals, emptyTotals, type ProviderSnapshotView, type UsageDayView, type UsageOverviewView, type UsageTokenTotals, type UsageWindowView } from '../src/core/types.ts'
 import { localDateKey } from '../src/core/ledger.ts'
+import { zh } from '../src/client/locales.ts'
 
 function todayStr(): string {
   return localDateKey(Date.now())
@@ -229,7 +230,14 @@ describe('UsageSectionCard overview shell', () => {
     expect(kpi !== null && trend !== null && (kpi.compareDocumentPosition(trend) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
     expect(trend !== null && (trend.compareDocumentPosition(providersSection) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
     expect(providersSection.compareDocumentPosition(modelsSection) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(screen.getByText('统计自会话事件流（自插件启用起）；消费估算仅含 DeepSeek 官方路由，额度与余额为当前读数').textContent).toContain('DeepSeek')
+    expect(screen.queryByText(zh['usage.footer.scopeNote'])).toBeNull()
+    const scopeHelp = screen.getByRole('button', { name: `? ${zh['usage.breakdown.providers']}` })
+    expect(scopeHelp.parentElement?.closest('button')).toBeNull()
+    fireEvent.click(scopeHelp)
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['usage.footer.scopeNote'])
+    expect(screen.getByRole('tooltip').textContent).toContain('DeepSeek')
+    fireEvent.click(scopeHelp)
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('user navigates tabs with arrow keys and associates each tab with its tabpanel', () => {
@@ -453,6 +461,34 @@ describe('Token 银行 tab', () => {
     expect(screen.queryByRole('button', { name: '分享' })).toBeNull()
     expect(document.querySelector('[data-dsh-part="bank-card"]')).not.toBe(null)
     expect(document.querySelector('[data-dsh-part="voucher-preview"]')).not.toBe(null)
+  })
+
+  it('user opens the voucher rule hint from the bank card title while minted facts stay inline', () => {
+    // Given a whole-ledger aggregate that can mint a voucher
+    const snapshot = overview([])
+    snapshot.usage.all = {
+      from: '2025-12-01',
+      to: todayStr(),
+      totals: emptyTotals(),
+      providers: [
+        { provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 1_000_000, outputTokens: 234_567, calls: 12, cost: 3.5 }, models: [] },
+        { provider: 'kimi-coding', totals: { ...emptyTotals(), inputTokens: 999_999, calls: 5, cost: 9.99 }, models: [] },
+      ],
+    }
+    // When the user opens Token 银行
+    render(<UsageSectionCard {...cardProps(snapshot)} />)
+    fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
+    // Then the rule lives behind the title ? and minted facts stay inline
+    expect(screen.queryByText(zh['usage.bank.hint'])).toBeNull()
+    expect(screen.getByText('累计铸造 2 鲸元（2.23M tokens）').textContent).toBe('累计铸造 2 鲸元（2.23M tokens）')
+    const bankCard = document.querySelector('[data-dsh-part="bank-card"]') as HTMLElement
+    expect(bankCard.textContent?.includes(zh['usage.bank.hint'])).toBe(false)
+    const help = screen.getByRole('button', { name: `? ${zh['usage.bank.title']}` })
+    expect(help.parentElement?.closest('button')).toBeNull()
+    fireEvent.click(help)
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['usage.bank.hint'])
+    fireEvent.click(help)
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('user sees the official balance watch preferred over the fold-time estimate for the spend line', () => {

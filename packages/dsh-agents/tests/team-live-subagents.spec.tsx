@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TeamLiveTab, TEAM_LIVE_POLL_MS } from '../src/client/team-live.tsx'
+import { AgentsApiError } from '../src/client/host-api.ts'
 import { collectSubagentRows, catalogTeamSource, readSubagentContext, readSubagentDriver } from '../src/client/team-source.ts'
 import type { SquadTeamSnapshot, SubagentActivityRow } from '../src/client/team-source.ts'
 import { createSessionFaces } from '../src/client/session-faces.ts'
@@ -537,5 +538,136 @@ describe('live team right-sidebar subagent display', () => {
     expect(source.watches).toEqual(['lead-1'])
     expect(source.watchers).toBe(1)
     expect(view.container.querySelectorAll('[data-dsh-part="team-live-overview"]')).toHaveLength(1)
+  })
+
+  it('operator viewing a session whose squad ledger read fails still sees subagent cards, runtime facts and detail', async () => {
+    // Given a locked squad ledger state route and a session catalog with one running and one idle subagent
+    const transport = fakeTransport({
+      state: async () => { throw new AgentsApiError('ledger-unavailable', t('error.ledgerUnavailable'), 503) },
+    })
+    const list = sessionListOf(
+      {
+        'lead-1': { subagentCatalog: subagentCatalogOf([
+          { id: 'sub-a', label: '调查子代理甲', mode: 'continuable', createdAt: now - 30_000 },
+          { id: 'sub-b', label: '审查子代理乙', mode: 'one-shot', createdAt: now - 20_000 },
+        ]) },
+        'sub-a': {
+          modelSelection: { next: { provider: 'deepseek', model: 'deepseek-v4', reasoningEffort: 'high' } },
+          contextPressure: { pressureTokens: 50_000, projectedTokens: 54_000, contextWindow: 128_000 },
+        },
+      },
+      {
+        'sub-a': { running: true, projectionValues: { subagentTiming: { active: { since: now - 60_000 } } } },
+        'sub-b': { running: false },
+      },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    faces.offerOpener(() => {})
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    // When the failed state read settles
+    await settle()
+    // Then the subagent overview renders with a non-blocking ledger notice instead of the blocking error panel
+    const root = must(view.container, '[data-dsh-part="team-live"]')
+    must(root, '[data-dsh-part="team-live-overview"]')
+    expect(root.textContent).toContain('调查子代理甲')
+    expect(root.textContent).toContain('审查子代理乙')
+    expect(root.textContent).toContain('deepseek-v4')
+    expect(root.textContent).toContain('42%')
+    expect(root.textContent).toContain(t('teamLive.loadError', { message: t('error.ledgerUnavailable') }))
+    expect(root.textContent).not.toContain(t('error.title'))
+    // When the operator opens the running subagent card
+    click(must(view.container, 'button[data-dsh-part="team-live-member"]'))
+    await settle()
+    // Then the in-panel detail opens with its live notice
+    const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
+    expect(detail.textContent).toContain('调查子代理甲')
+    expect(detail.textContent).toContain(t('teamLive.loadError', { message: t('error.ledgerUnavailable') }))
+    // When the operator returns to the list
+    const back = Array.from(detail.querySelectorAll('button')).find(button => button.textContent?.includes(t('teamLive.subagent.detailBack')))
+    if (back === undefined) throw new Error('expected back button in subagent detail')
+    click(back)
+    await settle()
+    // Then both subagent cards are listed again
+    expect(view.container.querySelectorAll('button[data-dsh-part="team-live-member"]')).toHaveLength(2)
+  })
+
+  it('operator watching subagents while the squad state read is still pending sees them without waiting', async () => {
+    // Given a session catalog with one subagent and a squad state request that never settles
+    const transport = fakeTransport({ state: () => new Promise<never>(() => {}) })
+    const list = sessionListOf(
+      { 'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-1', label: '即时子代理', mode: 'continuable', createdAt: now - 5_000 }]) } },
+      { 'sub-1': { running: true } },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    // When initial effects settle without the state response
+    await settle()
+    // Then subagents render directly without the loading placeholder or an error notice
+    const root = must(view.container, '[data-dsh-part="team-live"]')
+    expect(root.textContent).toContain('即时子代理')
+    expect(root.textContent).not.toContain(t('teamLive.loading'))
+    expect(root.querySelectorAll('p[role="status"]')).toHaveLength(0)
+  })
+
+  it('operator whose squad ledger recovers keeps subagents and drops the non-blocking notice on the next poll', async () => {
+    // Given a subagent session whose first squad state read fails and later polls succeed
+    vi.useFakeTimers()
+    let ledgerReady = false
+    const transport = fakeTransport({
+      state: async () => {
+        if (!ledgerReady) throw new AgentsApiError('ledger-unavailable', t('error.ledgerUnavailable'), 503)
+        return stateOf([teamOf()], [])
+      },
+    })
+    const list = sessionListOf(
+      { 'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-1', label: '持续观察子代理', mode: 'continuable', createdAt: now - 5_000 }]) } },
+      { 'sub-1': { running: true } },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    await settle()
+    const root = must(view.container, '[data-dsh-part="team-live"]')
+    expect(root.textContent).toContain('持续观察子代理')
+    expect(root.textContent).toContain(t('error.ledgerUnavailable'))
+    // When the ledger recovers and the next poll runs
+    ledgerReady = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(TEAM_LIVE_POLL_MS) })
+    await settle()
+    // Then the subagent list remains and the error notice disappears
+    expect(root.textContent).toContain('持续观察子代理')
+    expect(root.textContent).not.toContain(t('error.ledgerUnavailable'))
+    expect(root.querySelectorAll('p[role="status"]')).toHaveLength(0)
+  })
+
+  it('operator without subagents keeps the retryable error panel when the squad ledger is unreadable', async () => {
+    // Given a session without subagents and a squad state route that rejects
+    let attempts = 0
+    const transport = fakeTransport({
+      state: async () => {
+        attempts += 1
+        throw new AgentsApiError('ledger-unavailable', t('error.ledgerUnavailable'), 503)
+      },
+    })
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(sessionListOf({})))
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    // When the failed read settles
+    await settle()
+    // Then the blocking error panel with a retry action renders
+    const root = must(view.container, '[data-dsh-part="team-live"]')
+    expect(attempts).toBe(1)
+    expect(root.textContent).toContain(t('error.title'))
+    expect(root.textContent).toContain(t('error.ledgerUnavailable'))
+    // When the operator clicks retry
+    const retry = Array.from(root.querySelectorAll('button')).find(button => button.textContent === t('teamLive.retry'))
+    if (retry === undefined) throw new Error('expected retry button on team live error panel')
+    click(retry)
+    await settle()
+    // Then a fresh state read runs and still reports the ledger failure
+    expect(attempts).toBe(2)
+    expect(root.textContent).toContain(t('error.ledgerUnavailable'))
   })
 })

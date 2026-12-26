@@ -29,31 +29,35 @@ describe('Given card titles with an issue-form type prefix', () => {
 })
 
 describe('Given the latest execution of a card', () => {
-  it('user sees the column flagged as declared only when it disagrees with the latest run', () => {
-    // Given cards in every column/result combination that matters
+  it('user sees the column flagged as declared only for a failed run in done or a succeeded run in failed', () => {
+    // Given cards in every column/result combination that matters, including auto-cancelled landing in done
     const doneFailed = cardOutcome({ ...base, status: 'done', executions: [run({ result: 'failed' })] }, false)
+    const doneCancelled = cardOutcome({ ...base, status: 'done', executions: [run({ result: 'cancelled' })] }, false)
     const doneOk = cardOutcome({ ...base, status: 'done', executions: [run({})] }, false)
     const failedOk = cardOutcome({ ...base, status: 'failed', executions: [run({})] }, false)
     const open = cardOutcome({ ...base, status: 'running', executions: [run({ endedAt: undefined, result: undefined })] }, false)
     const archived = cardOutcome({ ...base, status: 'done', executions: [run({ result: 'failed' })] }, true)
     const never = cardOutcome(base, false)
     // When the outcome is derived
-    const summary = [doneFailed, doneOk, failedOk, open, archived, never].map(o => [o.tone, o.declared])
-    // Then tone follows the run and declared marks only the contradictions
-    expect(summary).toEqual([['failed', true], ['succeeded', false], ['succeeded', true], ['running', false], [undefined, false], [undefined, false]])
+    const summary = [doneFailed, doneCancelled, doneOk, failedOk, open, archived, never].map(o => [o.tone, o.declared])
+    // Then tone follows the run, cancelled in done is not flagged by hand, and only true disagreements are marked
+    expect(summary).toEqual([
+      ['failed', true], ['cancelled', false], ['succeeded', false], ['succeeded', true], ['running', false], [undefined, false], [undefined, false],
+    ])
   })
   it('user sees each column dated by the instant its cards differ by', () => {
     // Given one card in each situation
     const todo = cardTimeline({ ...base, status: 'todo' }, false)
     const running = cardTimeline({ ...base, status: 'running', executions: [run({ startedAt: 40, endedAt: undefined, result: undefined })] }, false)
+    const runningIdle = cardTimeline({ ...base, status: 'running' }, false)
     const done = cardTimeline({ ...base, status: 'done', executions: [run({ endedAt: 50 })] }, false)
     const doneByHand = cardTimeline({ ...base, status: 'done' }, false)
     const archived = cardTimeline({ ...base, status: 'done', archivedAt: 60 }, true)
     // When the timeline is derived
-    const picked = [todo, running, done, doneByHand, archived].map(entry => [entry.key, entry.at])
-    // Then created, started, settled, updated and archived are chosen in turn
+    const picked = [todo, running, runningIdle, done, doneByHand, archived].map(entry => [entry.key, entry.at])
+    // Then created, started, updated, settled and archived are chosen in turn
     expect(picked).toEqual([
-      ['card.time.created', 10], ['card.time.started', 40], ['card.time.settled', 50], ['card.time.updated', 99], ['card.time.archived', 60],
+      ['card.time.created', 10], ['card.time.started', 40], ['card.time.updated', 99], ['card.time.settled', 50], ['card.time.updated', 99], ['card.time.archived', 60],
     ])
   })
 })
@@ -88,16 +92,17 @@ describe('Given settled cards grouped by recency', () => {
 })
 
 describe('Given the per-column density preference', () => {
-  it('user starts with the done column compact and keeps a saved choice across visits', () => {
-    // Given an empty store, a saved store and a corrupted store
+  it('user starts with the done column compact and keeps only four-column choices across visits', () => {
+    // Given an empty store, a saved store, a corrupted store and a legacy six-column store
     const fresh = memoryStorage()
     const corrupted = memoryStorage({ [COMPACT_COLUMNS_KEY]: '{not json' })
+    const legacy = memoryStorage({ [COMPACT_COLUMNS_KEY]: '["backlog","todo","review"]' })
     const saved = memoryStorage()
     // When the user saves two columns and the board reads each store
-    writeCompactColumns(saved, ['failed', 'bogus' as never, 'todo'])
-    const read = [readCompactColumns(fresh), readCompactColumns(corrupted), readCompactColumns(saved)]
-    // Then defaults cover missing or broken data and only known columns persist, in board order
-    expect(read).toEqual([['done'], ['done'], ['todo', 'failed']])
+    writeCompactColumns(saved, ['failed', 'bogus' as never, 'todo', 'backlog' as never])
+    const read = [readCompactColumns(fresh), readCompactColumns(corrupted), readCompactColumns(legacy), readCompactColumns(saved)]
+    // Then defaults cover missing or broken data, retired columns drop out, and only four known columns persist in board order
+    expect(read).toEqual([['done'], ['done'], ['todo'], ['todo', 'failed']])
     expect(saved.data.get(COMPACT_COLUMNS_KEY)).toBe('["todo","failed"]')
   })
 })

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-task-board-four-columns.md: a479e7acd068ce66fdb77234c04cfb3f4dec4234
+2026-12-26-task-board-four-columns.zh.md: a9e5d68479ff4388d2a4b43210c48fcad013e80f

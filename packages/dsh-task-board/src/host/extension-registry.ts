@@ -26,7 +26,7 @@ import {
   type TaskBoardTaskDeletedEvent,
   type TaskBoardTasksFace,
 } from '../core/extension.ts'
-import { isTaskStatus, type TaskRecord, type TaskStatus } from '../core/tasks.ts'
+import { normalizeTaskStatus, type TaskRecord, type TaskStatus } from '../core/tasks.ts'
 
 export class TaskBoardExtensionError extends Error {
   readonly code: string
@@ -480,7 +480,8 @@ export class TaskBoardExtensionRegistry {
   private createTask(entry: RegistryEntry, draft: TaskBoardTaskDraft, options?: TaskBoardCreateOptions): TaskRecord {
     this.assertActive(entry, 'create a task')
     if (this.applyAction === undefined) throw new TaskBoardExtensionError('unavailable', 'this deployment serves no action applier')
-    if (draft.status !== undefined && !isTaskStatus(draft.status)) throw new TaskBoardExtensionError('invalid-status', 'unknown task status')
+    const status = draft.status === undefined ? undefined : normalizeTaskStatus(draft.status)
+    if (draft.status !== undefined && status === undefined) throw new TaskBoardExtensionError('invalid-status', 'unknown task status')
     const payload = options?.payload
     if (payload !== undefined && !isTaskBoardExtensionPayload(payload)) {
       throw new TaskBoardExtensionError('invalid-payload', 'create payload must be a pure JSON object within the size limit')
@@ -493,7 +494,7 @@ export class TaskBoardExtensionRegistry {
         title: draft.title,
         description: draft.description,
         prompt: draft.prompt,
-        ...(draft.status === undefined ? {} : { status: draft.status }),
+        ...(status === undefined ? {} : { status }),
         ...(draft.parentId === undefined ? {} : { parentId: draft.parentId }),
         ...(draft.workspaceId === undefined ? {} : { workspaceId: draft.workspaceId }),
         ...(draft.mode === undefined ? {} : { mode: draft.mode }),
@@ -523,8 +524,9 @@ export class TaskBoardExtensionRegistry {
   private setStatus(entry: RegistryEntry, taskId: string, status: TaskStatus, initiator?: string): void {
     this.assertActive(entry, 'set a status')
     if (this.applyAction === undefined) throw new TaskBoardExtensionError('unavailable', 'this deployment serves no action applier')
-    if (!isTaskStatus(status)) throw new TaskBoardExtensionError('invalid-status', 'unknown task status')
-    this.applyAction({ kind: 'move', taskId, status }, initiator)
+    const target = normalizeTaskStatus(status)
+    if (target === undefined) throw new TaskBoardExtensionError('invalid-status', 'unknown task status')
+    this.applyAction({ kind: 'move', taskId, status: target }, initiator)
   }
 
   private async followUp(entry: RegistryEntry, taskId: string, text: string): Promise<void> {

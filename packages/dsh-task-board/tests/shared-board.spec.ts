@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTask, startExecution, type TaskRecord } from '../src/core/tasks.ts'
 import {
   LOCAL_ONLY_TASK_FIELDS,
+  SHARED_BOARD_FILE_VERSION,
+  SHARED_TASK_FIELDS,
   mergeSharedTasks,
   parseSharedBoardFile,
   renderSharedBoardFile,
@@ -50,7 +52,7 @@ describe('shared board file boundary and conflict handling', () => {
     // Given cards carrying local workspace, session, reply, attachment, schedule and permission secrets
     const tasks = [
       makeLocalTask('b', { schedule: { enabled: true, mode: 'cron', cron: '0 * * * *', nextRunAt: 99, lastTriggeredAt: undefined, runCount: 0 } }),
-      makeLocalTask('a', { status: 'review', order: 1 }),
+      makeLocalTask('a', { status: 'done', order: 1 }),
     ]
     // When rendering the shared file
     const text = renderSharedBoardFile(tasks)
@@ -156,5 +158,31 @@ describe('shared board file boundary and conflict handling', () => {
     // Then card b is visible again and ledger never lost it
     expect(coordinator.hiddenTaskIds().size).toBe(0)
     expect(local.map(t => t.id).sort()).toEqual(['a', 'b'])
+  })
+
+  it('user parsing a version 1 shared file with legacy statuses maps them without breaking shared sync', () => {
+    // Given a version 1 shared board file whose entries carry legacy backlog and review statuses
+    const projected = JSON.parse(renderSharedBoardFile([makeLocalTask('a'), makeLocalTask('b')])) as { version: number; tasks: Array<Record<string, unknown>> }
+    projected.tasks[0]!.status = 'backlog'
+    projected.tasks[1]!.status = 'review'
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-board-legacy-status-'))
+    cleanups.push(dir)
+    const file = sharedBoardFilePath(dir)
+    writeExternal(file, JSON.stringify(projected), Date.now() - 5_000)
+    // When parsing the file directly and syncing it through the coordinator
+    const parsed = parseSharedBoardFile(JSON.stringify(projected))
+    let local: TaskRecord[] = []
+    const coordinator = new SharedBoardCoordinator(dir, { now: () => 5_000, warn: () => {} })
+    coordinator.sync(() => local, merged => { local = [...merged]; return local })
+    // Then parse returns canonical todo/done, sync is not broken, and bad unknown status still fails
+    expect(SHARED_BOARD_FILE_VERSION).toBe(1)
+    expect(parsed.ok).toBe(true)
+    expect(parsed.ok ? parsed.tasks.map(t => t.status) : []).toEqual(['todo', 'done'])
+    expect(coordinator.isBroken()).toBe(false)
+    expect(local.map(t => t.status)).toEqual(['todo', 'done'])
+    expect(SHARED_TASK_FIELDS).not.toContain('lastReply')
+    expect(SHARED_TASK_FIELDS).not.toContain('needsYou')
+    const bad = parseSharedBoardFile(JSON.stringify({ version: 1, tasks: [{ ...projected.tasks[0], status: 'garbage' }] }))
+    expect(bad.ok).toBe(false)
   })
 })

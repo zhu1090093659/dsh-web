@@ -1,6 +1,6 @@
 /** Retains the v1 browser ledger only as a read-only import and rollback source. */
 import { isValidCron, isValidTimeZone } from './schedule.ts'
-import { SCHEDULE_STOP_REASONS, isTaskPermission, isTaskStatus, normalizeExecutionRework, normalizeTags, normalizeTargetId, type ScheduleRule, type ScheduleStopReason, type TaskFreeze, type TaskRecord, type TaskPermission, type TaskStatus } from './tasks.ts'
+import { SCHEDULE_STOP_REASONS, isTaskPermission, isTaskStatus, normalizeExecutionRework, normalizeTags, normalizeTargetId, normalizeTaskStatus, type ScheduleRule, type ScheduleStopReason, type TaskFreeze, type TaskRecord, type TaskPermission, type TaskStatus } from './tasks.ts'
 import { isExecutionOutcome } from './subtask.ts'
 import { normalizeExecutionSummary } from './execution-summary.ts'
 import type { TaskHandover } from './handover.ts'
@@ -83,7 +83,7 @@ export function isTaskRecord(value: unknown): value is TaskRecord {
 }
 
 function normalizeStatus(status: unknown): TaskStatus {
-  return isTaskStatus(status) ? status : 'todo'
+  return normalizeTaskStatus(status) ?? 'todo'
 }
 
 function optionalInstant(value: unknown): number | undefined {

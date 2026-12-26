@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { BoardController, TASK_BOARD_PANEL_ID, type ExecutionModelOption, type ExecutionPresetOption } from '../core/controller.ts'
 import { modelOptionsFromCatalog, modelOptionsFromDiscoveredModels } from './board/model-options.ts'
 import { presetOptionsFromRoster, readPresetRoster, type PresetRemote } from './board/preset-roster.ts'
@@ -29,6 +30,8 @@ import { installPluginCard } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { sessionDirectoryFactsFromList } from '../core/working-directory.ts'
 import { TaskBoardClientService } from './service.ts'
+import { HomeHeroFrame, type HomeFlagSource, type HomeWorkspaceSource } from './HomeTaskSummary.tsx'
+import { isHomeSummaryToggleOn } from './home-summary-model.ts'
 import {
   TASK_BOARD_SERVICE_NAME,
   type TaskBoardCardDecorationProps,
@@ -244,6 +247,58 @@ export function apply(ctx: ClientContext): void {
     }
     pushWorkspaceOptions()
     disposers.push(workspaces.list.subscribe(pushWorkspaceOptions))
+
+    const selectBoardPanel = (): void => {
+      try {
+        const layout = ctx.get('layout') as { selectPanel?: (id: string | null) => void } | undefined
+        layout?.selectPanel?.(TASK_BOARD_PANEL_ID)
+      } catch {
+      }
+    }
+    const readCurrentWorkspaceId = (): string | undefined => {
+      const sessionSnapshot = sessions.list.getSnapshot()
+      const sessionId = mainViewSessionId(sessionSnapshot.byId)
+      if (sessionId === undefined) return undefined
+      const localDirectory = sessionDirectoryFactsFromList(sessionSnapshot, sessionId).localDirectory
+      if (localDirectory === undefined || localDirectory === '') return undefined
+      return workspaces.list.getSnapshot().items.find(item => item.path === localDirectory)?.workspaceId
+    }
+    let cachedCurrentWorkspaceId = readCurrentWorkspaceId()
+    const currentWorkspaceListeners = new Set<() => void>()
+    const syncCurrentWorkspace = (): void => {
+      const next = readCurrentWorkspaceId()
+      if (next === cachedCurrentWorkspaceId) return
+      cachedCurrentWorkspaceId = next
+      for (const listener of [...currentWorkspaceListeners]) listener()
+    }
+    disposers.push(sessions.list.subscribe(syncCurrentWorkspace))
+    disposers.push(workspaces.list.subscribe(syncCurrentWorkspace))
+    disposers.push(() => { currentWorkspaceListeners.clear() })
+    const currentWorkspace: HomeWorkspaceSource = {
+      getSnapshot: () => cachedCurrentWorkspaceId,
+      subscribe: listener => {
+        currentWorkspaceListeners.add(listener)
+        return () => { currentWorkspaceListeners.delete(listener) }
+      },
+    }
+    const readHomeSummaryEnabled = (): boolean => isHomeSummaryToggleOn(settingsForm.getSnapshot().value)
+    let cachedHomeSummaryEnabled = readHomeSummaryEnabled()
+    const homeSummaryEnabledListeners = new Set<() => void>()
+    const syncHomeSummaryEnabled = (): void => {
+      const next = readHomeSummaryEnabled()
+      if (next === cachedHomeSummaryEnabled) return
+      cachedHomeSummaryEnabled = next
+      for (const listener of [...homeSummaryEnabledListeners]) listener()
+    }
+    disposers.push(settingsForm.subscribe(syncHomeSummaryEnabled))
+    disposers.push(() => { homeSummaryEnabledListeners.clear() })
+    const homeSummaryEnabledSource: HomeFlagSource = {
+      getSnapshot: () => cachedHomeSummaryEnabled,
+      subscribe: listener => {
+        homeSummaryEnabledListeners.add(listener)
+        return () => { homeSummaryEnabledListeners.delete(listener) }
+      },
+    }
     controller.setWorkspaceCreator(async path => {
       const created = await workspaces.create({ path })
       return { workspaceId: created.workspaceId }
@@ -298,6 +353,35 @@ export function apply(ctx: ClientContext): void {
     disposers.push(() => { void modelsCatalogFeed.dispose() })
     void pushModelOptions()
     disposers.push(ctx.on('connection/reset', () => { void pushModelOptions() }))
+    try {
+      const slots = ctx.slots
+      disposers.push(slots.inject('conversation.hero.frame', () => slots.register({
+        name: 'conversation.hero.frame',
+        id: 'task-board-home',
+        order: 50,
+        inject: () => ({
+          controller,
+          currentWorkspace,
+          homeSummaryEnabledSource,
+          onOpenBoard: () => {
+            controller.openBoard()
+            selectBoardPanel()
+          },
+          onOpenTask: (taskId: string) => {
+            if (controller.getSnapshot().archiveView) controller.toggleArchiveView()
+            controller.openTask(taskId)
+            controller.openBoard()
+            selectBoardPanel()
+          },
+          onNewTask: (workspaceId?: string) => {
+            controller.openNewTaskWithDraft({ ...(workspaceId ? { workspaceId } : {}) })
+            selectBoardPanel()
+          },
+        }),
+      }, HomeHeroFrame as never)))
+    } catch (error) {
+      console.error('[dsh-task-board] home summary registration failed:', error)
+    }
     try {
       disposers.push(registerTaskBoardPanel(ctx, controller))
       disposers.push(installTaskBoardCommand(ctx, () => {

@@ -74,7 +74,7 @@ export function planGatherSessions(
     if (session.blank === true || session.parentSessionId !== undefined) continue
     seen.add(session.sessionId)
     const blocked = session.blocked === true
-    const column: TaskStatus = session.running || blocked ? 'running' : 'review'
+    const column: TaskStatus = session.running || blocked ? 'running' : 'done'
     const lastReply = normalizeLastReply(session.lastReply)
     out.push({
       sessionId: session.sessionId,

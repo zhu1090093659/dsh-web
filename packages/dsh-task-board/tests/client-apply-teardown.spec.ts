@@ -31,16 +31,32 @@ interface Registration {
 function applyContext() {
   const disposers: Array<() => void> = []
   const registrations: Registration[] = []
+  const selectPanelCalls: Array<string | null> = []
+  const listenerCounts = { sessions: 0, workspaces: 0 }
   const services: Record<string, unknown> = {
-    sessions: { list: { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} } },
+    sessions: {
+      list: {
+        getSnapshot: () => ({ byId: {} }),
+        subscribe: () => {
+          listenerCounts.sessions += 1
+          return () => { listenerCounts.sessions -= 1 }
+        },
+      },
+    },
     workspaces: {
-      list: { getSnapshot: () => ({ items: [] }), subscribe: () => () => {} },
+      list: {
+        getSnapshot: () => ({ items: [] }),
+        subscribe: () => {
+          listenerCounts.workspaces += 1
+          return () => { listenerCounts.workspaces -= 1 }
+        },
+      },
       create: async () => ({ workspaceId: 'w1' }),
     },
     remote: {},
     connection: { api: {} },
     layout: {
-      selectPanel: () => {},
+      selectPanel: (id: string | null) => { selectPanelCalls.push(id) },
       panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} },
     },
   }
@@ -77,7 +93,7 @@ function applyContext() {
     },
     slots,
   }
-  return { ctx: ctx as never, disposers, registrations }
+  return { ctx: ctx as never, disposers, registrations, selectPanelCalls, listenerCounts }
 }
 
 describe('task-board client apply fiber ownership', () => {
@@ -137,5 +153,38 @@ describe('task-board client apply fiber ownership', () => {
     // Then it is a function, so the shell re-resolves it on every locale change
     expect(typeof label).toBe('function')
     expect((label as () => string)()).toBe('entry.label')
+  })
+
+  it('operator on the home page gets the hero summary seat registered and released with its listeners on teardown', () => {
+    // Given a client context with observable panel selection and list subscriptions
+    const { ctx, disposers, registrations, selectPanelCalls, listenerCounts } = applyContext()
+
+    // When the plugin applies and the injected hero actions run
+    apply(ctx)
+    const hero = registrations.filter(entry => entry.name === 'conversation.hero.frame')
+    const face = (hero[0]?.options.inject as (() => {
+      onOpenBoard: () => void
+      onNewTask: (workspaceId?: string) => void
+      controller: { getSnapshot: () => { boardOpen: boolean }; consumeComposeDraft: () => unknown }
+      currentWorkspace: { getSnapshot: () => string | undefined }
+    }) | undefined)?.()
+    face?.onOpenBoard()
+    face?.onNewTask('w1')
+
+    // Then the hero seat is live, selects the board panel, and every list listener is released on teardown
+    expect(hero).toHaveLength(1)
+    expect(hero[0]!.options.id).toBe('task-board-home')
+    expect(hero[0]!.options.order).toBe(50)
+    expect(selectPanelCalls).toContain('task-board')
+    expect(face?.controller.getSnapshot().boardOpen).toBe(true)
+    expect(face?.controller.consumeComposeDraft()).toEqual({ workspaceId: 'w1' })
+    expect(face?.currentWorkspace.getSnapshot()).toBeUndefined()
+    expect(listenerCounts.sessions).toBeGreaterThan(0)
+    expect(listenerCounts.workspaces).toBeGreaterThan(0)
+
+    for (const dispose of disposers.splice(0).reverse()) dispose()
+    expect(registrations.every(entry => !entry.live)).toBe(true)
+    expect(listenerCounts.sessions).toBe(0)
+    expect(listenerCounts.workspaces).toBe(0)
   })
 })

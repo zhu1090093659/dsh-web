@@ -46,6 +46,7 @@ function cardState(trustForwardedProxy = ''): TaskBoardSettingsCardState {
     saving: false,
     failed: false,
     enabled: { ...field, text: 'true' },
+    homeSummaryEnabled: { ...field, text: 'false' },
     announceToAgent: field,
     preventIdleSleep: field,
     trustForwardedProxy: { ...field, text: trustForwardedProxy },

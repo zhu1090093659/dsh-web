@@ -348,7 +348,7 @@ function SubagentRoster(props: SubagentListProps): ReactNode {
   )
 }
 
-function SubagentOverview({ rows, now, portraits, models, onSelectSubagent }: { rows: readonly SubagentActivityRow[]; now: number; portraits: ReadonlyMap<string, PetPortraitDefinition>; models?: readonly AgentsModelOption[]; onSelectSubagent: (sessionId: string) => void }): ReactNode {
+function SubagentOverview({ rows, now, portraits, models, notice, onSelectSubagent }: { rows: readonly SubagentActivityRow[]; now: number; portraits: ReadonlyMap<string, PetPortraitDefinition>; models?: readonly AgentsModelOption[]; notice?: string; onSelectSubagent: (sessionId: string) => void }): ReactNode {
   const runningCount = rows.filter(row => row.running === true).length
   const idleCount = rows.filter(row => row.running === false).length
   const anyRunning = runningCount > 0
@@ -365,6 +365,7 @@ function SubagentOverview({ rows, now, portraits, models, onSelectSubagent }: { 
           <span className={css.metaSummary}><span>{t('teamLive.subagent.count', { count: String(rows.length) })}</span></span>
         </div>
       </header>
+      {notice === undefined ? null : <p className={css.infoNote} role="status">{notice}</p>}
       <div className={css.subStats}>
         <div className={css.subStat} data-tone={runningCount > 0 ? 'running' : undefined}><span className={css.subStatValue}>{runningCount}</span><span className={css.subStatLabel}>{t('teamLive.subagent.stat.running')}</span></div>
         <div className={css.subStat} data-tone="idle"><span className={css.subStatValue}>{idleCount}</span><span className={css.subStatLabel}>{t('teamLive.subagent.stat.idle')}</span></div>
@@ -600,7 +601,7 @@ function subagentItemTone(item: SubagentTimelineItem): string {
   return 'neutral'
 }
 
-function SubagentDetailView({ row, leadSessionId, now, portrait, models, retainer, openSession, onBack }: {
+function SubagentDetailView({ row, leadSessionId, now, portrait, models, retainer, openSession, notice, onBack }: {
   row: SubagentActivityRow
   leadSessionId: string
   now: number
@@ -608,6 +609,7 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, models, retaine
   models?: readonly AgentsModelOption[]
   retainer?: SubagentSessionRetainer
   openSession?: (sessionId: string) => void
+  notice?: string
   onBack: () => void
 }): ReactNode {
   const address = useMemo(() => subagentAddressFor(row, leadSessionId), [row, leadSessionId])
@@ -635,6 +637,7 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, models, retaine
           {t('teamLive.subagent.detailBack')}
         </button>
       </header>
+      {notice === undefined ? null : <p className={css.infoNote} role="status">{notice}</p>}
       <section className={css.detailProfile}>
         <div className={css.detailPerson}>
           <MemberAvatar member={{ key: row.id, role: 'member', runtime: 'dsh', name: row.label, state }} portrait={portrait} pose={petPoseForState(state)} large botFallback />
@@ -897,18 +900,18 @@ function TeamLiveConnected({ sessionId, transport, faces, useProjection, nowOver
   }
   let content: ReactNode
   const models = load.phase === 'ready' ? load.state.models : undefined
+  const subagentView = (notice?: string): ReactNode => selectedSubagent !== undefined
+    ? <SubagentDetailView key={selectedSubagent.id} row={selectedSubagent} leadSessionId={sessionId} now={now} portrait={subagentPortraits.get(selectedSubagent.id)} models={models} retainer={facesSnapshot.subagentSessions} openSession={facesSnapshot.openSession} notice={notice} onBack={() => { setSelectedSubagentId(undefined) }} />
+    : <SubagentOverview rows={extraSubagents} now={now} portraits={subagentPortraits} models={models} notice={notice} onSelectSubagent={selectSubagent} />
   if (load.phase === 'loading') {
-    content = <EmptyInner title={t('teamLive.title')} text={t('teamLive.loading')} />
+    content = extraSubagents.length === 0 ? <EmptyInner title={t('teamLive.title')} text={t('teamLive.loading')} /> : subagentView()
   } else if (load.phase === 'error') {
-    content = <EmptyInner title={t('error.title')} text={t('teamLive.loadError', { message: load.message })} action={<button type="button" className={css.retry} onClick={() => { void refresh() }}>{t('teamLive.retry')}</button>} />
+    const loadError = t('teamLive.loadError', { message: load.message })
+    content = extraSubagents.length === 0
+      ? <EmptyInner title={t('error.title')} text={loadError} action={<button type="button" className={css.retry} onClick={() => { void refresh() }}>{t('teamLive.retry')}</button>} />
+      : subagentView(loadError)
   } else if (model === undefined) {
-    if (extraSubagents.length === 0) {
-      content = <EmptyInner title={t('teamLive.noRunTitle')} text={t('teamLive.noRunHint')} />
-    } else if (selectedSubagent !== undefined) {
-      content = <SubagentDetailView key={selectedSubagent.id} row={selectedSubagent} leadSessionId={sessionId} now={now} portrait={subagentPortraits.get(selectedSubagent.id)} models={models} retainer={facesSnapshot.subagentSessions} openSession={facesSnapshot.openSession} onBack={() => { setSelectedSubagentId(undefined) }} />
-    } else {
-      content = <SubagentOverview rows={extraSubagents} now={now} portraits={subagentPortraits} models={models} onSelectSubagent={selectSubagent} />
-    }
+    content = extraSubagents.length === 0 ? <EmptyInner title={t('teamLive.noRunTitle')} text={t('teamLive.noRunHint')} /> : subagentView()
   } else {
     const selected = selectedKey === undefined ? undefined : model.members.find(member => member.key === selectedKey)
     if (selected !== undefined) {

@@ -20,7 +20,7 @@ function oracleColumnRanks(tasks: readonly TaskRecord[], column: TaskStatus): st
 describe('board rule property oracles and negative mutants', () => {
   it('operator column placement and parallel top-up respect oracles across generated boards and falsify mutants', () => {
     const rng = createPrng(0x20261226)
-    const columns: TaskStatus[] = ['todo', 'running', 'review', 'done', 'failed', 'backlog']
+    const columns: TaskStatus[] = ['todo', 'running', 'done', 'failed']
     // Given 200 generated boards with random columns, orders, errors and executions
     // When placing a random target into a random column and computing parallel top-up
     for (let run = 0; run < 200; run += 1) {
@@ -83,7 +83,7 @@ describe('board rule property oracles and negative mutants', () => {
       for (const item of a) {
         expect(held.has(item.sessionId)).toBe(false)
         const session = byId.get(item.sessionId)
-        const expectedColumn: TaskStatus = session !== undefined && (session.running || session.blocked === true) ? 'running' : 'review'
+        const expectedColumn: TaskStatus = session !== undefined && (session.running || session.blocked === true) ? 'running' : 'done'
         expect(item.status).toBe(expectedColumn)
       }
       const after = [...existing, ...a.map((item, i) => ({ ...mkTask('g' + String(i), item.status), trackedSessionId: item.sessionId }))]
@@ -94,7 +94,7 @@ describe('board rule property oracles and negative mutants', () => {
     }
     // Then two concrete wrong mutants disagree with the real functions on the same inputs
     const mutantParse = (_text: string) => ({ ok: false as const })
-    const validText = renderSharedBoardFile([mkTask('k', 'review')])
+    const validText = renderSharedBoardFile([mkTask('k', 'done')])
     const real = parseSharedBoardFile(validText)
     expect(real.ok && real.tasks.length === 1).toBe(true)
     expect(mutantParse(validText).ok !== real.ok).toBe(true)

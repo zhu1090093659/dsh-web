@@ -449,10 +449,11 @@ export class GitHubSyncService {
     this.writePayload(taskId, { analysis: undefined, analysisError: undefined, promptHash: generated.promptHash })
   }
 
+  /** Compatibility method name: moves to the todo column. */
   moveToBacklog(taskId: string): void {
     const task = this.host.tasks.get(taskId)
     if (task === undefined || this.metadataOf(task) === undefined) throw new AnalysisRequestError('not-linked', 'task is not linked to a GitHub issue')
-    this.host.tasks.setStatus(taskId, 'backlog', 'github-analysis')
+    this.host.tasks.setStatus(taskId, 'todo', 'github-analysis')
   }
 
     /** Rebuild identities at start and after any lookup miss. */
@@ -952,7 +953,7 @@ export class GitHubSyncService {
     const gh = this.metadataOf(task)
     if (task === undefined || gh === undefined) return
     if (gh.remoteClose?.state === 'deferred' && gh.remoteClose.executionId === execution.id) {
-      const settledColumn: TaskStatus = task.status === 'running' && execution.result === 'succeeded' ? 'review' : task.status
+      const settledColumn: TaskStatus = task.status === 'running' && execution.result === 'succeeded' ? 'done' : task.status
       this.writePayload(taskId, {
         remoteClose: { state: 'settled', executionId: execution.id, settledStatus: settledColumn },
       })

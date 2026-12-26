@@ -127,6 +127,7 @@ function modelRouteField(field: string): FieldSpec {
 
 export interface TaskBoardSettings {
   enabled?: boolean
+  homeSummaryEnabled?: boolean
   announceToAgent?: boolean
   preventIdleSleep?: boolean
   trustForwardedProxy?: boolean
@@ -143,6 +144,7 @@ export interface TaskBoardSettings {
 
 export interface TaskBoardSettingsCardState extends CardShell {
   enabled: CardFieldState
+  homeSummaryEnabled: CardFieldState
   announceToAgent: CardFieldState
   preventIdleSleep: CardFieldState
   trustForwardedProxy: CardFieldState
@@ -173,6 +175,7 @@ export class TaskBoardSettingsCardController {
   constructor(scope: ConfigForm<TaskBoardSettings>, private readonly dispatch: TaskBoardExtensionDispatch) {
     this.form = new CardForm(scope, [
       booleanField('enabled'),
+      booleanField('homeSummaryEnabled'),
       booleanField('announceToAgent'),
       booleanField('preventIdleSleep'),
       booleanField('trustForwardedProxy'),
@@ -193,6 +196,7 @@ export class TaskBoardSettingsCardController {
     return {
       ...this.form.shell(),
       enabled: this.form.field('enabled'),
+      homeSummaryEnabled: this.form.field('homeSummaryEnabled'),
       announceToAgent: this.form.field('announceToAgent'),
       preventIdleSleep: this.form.field('preventIdleSleep'),
       trustForwardedProxy: this.form.field('trustForwardedProxy'),
@@ -330,6 +334,20 @@ export function TaskBoardSettingsCard(props: TaskBoardSettingsCardProps) {
             {...state.enabled}
             onEdit={(text) => { props.edit('enabled', text) }}
             onReset={() => { props.resetField('enabled') }}
+          />
+          <BooleanField
+            id="settings-task-board-home-summary"
+            label={t('settings.homeSummaryEnabled')}
+            hint={t('settings.homeSummaryEnabledHintBrief')}
+            hintTitle={t('settings.homeSummaryEnabledHint')}
+            inheritLabel={t('settings.inherit')}
+            onLabel={t('settings.on')}
+            offLabel={t('settings.off')}
+            {...fieldProps}
+            {...state.homeSummaryEnabled}
+            text={state.homeSummaryEnabled.text || 'false'}
+            onEdit={(text) => { props.edit('homeSummaryEnabled', text) }}
+            onReset={() => { props.resetField('homeSummaryEnabled') }}
           />
           <BooleanField
             id="settings-task-board-announce"

@@ -16,13 +16,13 @@
   渲染在看板自己的设置卡内部——它是这块看板的提供方，配置就该与它所配置的看板同在一处，
   不再占家族设置列表的独立卡片席位。第四席是新建任务弹窗里的提供方新建配置
   （props `{ contribute }`），本包不登记。
-- 远端关闭周期只在扩展内部记录 `remoteClose` 来源并经 `tasks.setStatus` 迁移：非 running 自动完成、running 延迟到结算后的同步；卡片进入 done 后同步不再更新（包括 issue 重开），本地仍可移动。禁止打断执行、伪造执行记录或直接关闭/重开远端 issue。 成功执行处于看板 4 秒稳定期窗口时捕获的延迟结算列记为 `review`，hold 期间不视为人工覆盖；本地 `movedAt` 晚于远端 `issue.updated_at` 时后写赢保护本地列不被更旧的远端时间戳移动。
+- 远端关闭周期只在扩展内部记录 `remoteClose` 来源并经 `tasks.setStatus` 迁移：非 running 自动完成、running 延迟到结算后的同步；卡片进入 done 后同步不再更新（包括 issue 重开），本地仍可移动。禁止打断执行、伪造执行记录或直接关闭/重开远端 issue。 看板列为 `todo` / `running` / `done` / `failed` 四列，非失败执行停止经看板 4 秒稳定期后落 `done`；成功执行处于该稳定期窗口时延迟关闭的预期结算列记为 `done`，卡片仍在 `running` 时不视为人工覆盖，hold 落 `done` 后推进为 `auto-done`（存量 payload 的 `settledStatus: review` / `backlog` 分别归一为 `done` / `todo`）；本地 `movedAt` 晚于远端 `issue.updated_at` 时后写赢保护本地列不被更旧的远端时间戳移动。
 - 看板的账本、列门禁、内容冻结与事件隔离都由看板执行：本包只读写
   `tasks.*` / `integration.*` 能力面。远端不可变身份索引是扩展自己的结构，
   在 `start()` 时从 `tasks.list()`／`tasks.linked()` 建立并随
   `onTaskDeleted` 维护；扩展自身不得抛出未捕获异常。
 - 删除关联卡片经 `onTaskDeleted` -> `handleTaskDeleted` 记 skip 墓碑（`src/core/skip.ts`，上限 `ISSUE_SKIP_MAX = 500`），原子持久化到 `stateFile`（生产为 `$DSH_HOME/task-board-github/sync-state.json`，内存镜像也同步生效），`syncRepository` 对命中墓碑的未物化 issue 跳过建卡直到 `clearIssueSkip` 清除；磁盘损坏或写失败不抛异常，内存墓碑仍生效。
-- 同步内容保护与契约同形：`reconcileIssueWithTask` 对偏离上次一致远端标题/正文（或指纹不符的 Prompt）的本地编辑予以保留，未改过字段正常跟随；`issue.updated_at` 早于已见 `lastRemoteUpdatedAt` 的陈旧快照不改文本且水位单调不减。`src/core/task-record.ts` 的 `TaskStatus` 同形重述含 `review`（含可选 `movedAt`），`computeLabelWriteBack` 对 `review` 不增删状态标签（只处理 PR 阶段标签）。
+- 同步内容保护与契约同形：`reconcileIssueWithTask` 对偏离上次一致远端标题/正文（或指纹不符的 Prompt）的本地编辑予以保留，未改过字段正常跟随；`issue.updated_at` 早于已见 `lastRemoteUpdatedAt` 的陈旧快照不改文本且水位单调不减。`src/core/task-record.ts` 的 `TaskStatus` 同形重述四列 `todo` / `running` / `done` / `failed`（含可选 `movedAt`），四列移动都经 `computeLabelWriteBack` 写回对应 `stateLabels` 状态标签（同时维护 PR 阶段标签）。配置 schema 保留 `stateLabels.backlog` 默认值以兼容已有 profile 与远端标签：远端 `stateLabels.backlog` 标签解析为本地 `todo`，本地 `todo` 写回 `stateLabels.todo` 并移除 `stateLabels.backlog` 标签。AI 分析判定「无需改代码」时，对未冻结且不在 `todo` 列的卡片显示「移到待办」（`prompt.moveTodo`），经兼容 action 名 `move-backlog`（`service.moveToBacklog`）落到 `todo`。
 - 两侧半区都经 `ctx.inject(['taskBoard'], ...)` 等待看板的提供方服务：宿主
   半区登记 provider，浏览器半区安装三个席位；服务后到也能挂上（聚合的
   mount-children 不保证 `ctx.plugin` 的 apply 顺序），服务撤走即自动释放。

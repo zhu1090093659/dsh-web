@@ -146,6 +146,24 @@ describe('parseLedger', () => {
     expect(parsed[1].status).toBe('todo')
   })
 
+  it('user normalizes legacy backlog and review rows on load while isTaskRecord stays strict', () => {
+    // Given persisted rows carrying legacy statuses alongside canonical and unknown ones
+    const base = createTask({ title: 'row', description: '', prompt: '' }, 1, 'base')
+    const raw = JSON.stringify([
+      { ...base, id: 'b', status: 'backlog' },
+      { ...base, id: 'r', status: 'review' },
+      { ...base, id: 'ok', status: 'failed' },
+      { ...base, id: 'u', status: 'unknown-status' },
+    ])
+    // When parsing the ledger and checking strict row guards
+    const parsed = parseLedger(raw)
+    // Then persisted rows normalize to canonical columns and isTaskRecord rejects retired aliases
+    expect(parsed.map(row => row.status)).toEqual(['todo', 'done', 'failed', 'todo'])
+    expect(isTaskRecord({ ...base, status: 'backlog' })).toBe(false)
+    expect(isTaskRecord({ ...base, status: 'review' })).toBe(false)
+    expect(isTaskRecord({ ...base, status: 'todo' })).toBe(true)
+  })
+
   it('loads legacy rows without execution targets and keeps their pins absent', () => {
     const legacy = createTask({ title: 'legacy', description: '', prompt: '' }, 1, 't-1')
     const parsed = parseLedger(JSON.stringify([legacy]))

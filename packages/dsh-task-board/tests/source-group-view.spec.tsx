@@ -77,7 +77,6 @@ describe('TaskBoard source grouping', () => {
     // Given one card in every main column and a local todo
     // When the board renders
     const container = render([
-      task('backlog-z', 'backlog', 'zeta/repo'),
       task('todo-a', 'todo', 'Alpha/Repo'),
       task('todo-local', 'todo'),
       task('running-a', 'running', 'Alpha/Repo'),
@@ -85,11 +84,11 @@ describe('TaskBoard source grouping', () => {
       task('failed-z', 'failed', 'zeta/repo'),
     ])
 
-    // Then all five columns carry the full source label and the local fallback
-    for (const status of ['backlog', 'todo', 'running', 'done', 'failed']) {
+    // Then all four columns carry the full source label and the local fallback
+    expect(container.querySelectorAll('section[data-status]')).toHaveLength(4)
+    for (const status of ['todo', 'running', 'done', 'failed']) {
       expect(sourceGroups(container.querySelector('section[data-status="' + status + '"]')!)).not.toHaveLength(0)
     }
-    expect(sourceLabels(container.querySelector('section[data-status="backlog"]')!)).toEqual(['zeta/repo'])
     expect(sourceLabels(container.querySelector('section[data-status="todo"]')!)).toEqual(['Alpha/Repo', '本地任务'])
     expect(sourceLabels(container.querySelector('section[data-status="running"]')!)).toEqual(['Alpha/Repo'])
     expect(sourceLabels(container.querySelector('section[data-status="done"]')!)).toEqual(['Alpha/Repo'])

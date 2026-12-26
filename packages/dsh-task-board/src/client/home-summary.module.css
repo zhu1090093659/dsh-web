@@ -1,0 +1,325 @@
+.heroFrame {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow-y: auto;
+}
+
+.heroFrame [data-conversation-scroll] {
+  flex: none;
+  overflow: visible;
+}
+
+.card {
+  box-sizing: border-box;
+  width: min(calc(var(--dsh-composer-card-max-width, 712px)), calc(100% - 32px));
+  margin: -16px auto 24px;
+  flex: none;
+  padding: 12px 16px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+}
+
+.headerControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.scopeGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--dsw-alias-bg-base);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+}
+
+.scopeButton {
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.scopeButton[data-active='true'] {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  font-weight: 600;
+}
+
+.scopeButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.openButton,
+.stateButton {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.openButton:hover,
+.stateButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+  min-width: 0;
+}
+
+.countItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.countText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.statusDot,
+.countDot {
+  border-radius: 50%;
+  flex: none;
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+}
+
+.countDot {
+  width: 7px;
+  height: 7px;
+}
+
+.statusDot[data-status='todo'],
+.countDot[data-status='todo'] {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+.statusDot[data-status='running'],
+.countDot[data-status='running'] {
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.statusDot[data-status='done'],
+.countDot[data-status='done'] {
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.statusDot[data-status='failed'],
+.countDot[data-status='failed'] {
+  background: var(--dsw-alias-state-error-primary);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.listItem {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.taskRow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 4px;
+  text-align: left;
+  font-family: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.taskRow:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.taskTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.taskMeta {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 8px;
+  min-width: 0;
+  max-width: 55%;
+}
+
+.needsYouTag {
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-state-warn-primary);
+  white-space: nowrap;
+}
+
+.taskStatusText {
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.taskProject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.viewAllButton {
+  display: block;
+  min-height: 36px;
+  margin-top: 2px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--dsw-alias-state-business-primary);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viewAllButton:hover {
+  text-decoration: underline;
+}
+
+.stateBox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px 0 4px;
+  min-width: 0;
+}
+
+.stateText {
+  margin: 0;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.scopeButton:focus-visible,
+.openButton:focus-visible,
+.stateButton:focus-visible,
+.taskRow:focus-visible,
+.viewAllButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+  .card {
+    padding: 10px 12px;
+  }
+
+  .counts {
+    gap: 6px 12px;
+  }
+
+  .taskRow {
+    min-height: 44px;
+  }
+
+  .scopeButton,
+  .openButton,
+  .stateButton,
+  .viewAllButton {
+    min-height: 40px;
+  }
+
+  .taskMeta {
+    max-width: 48%;
+    gap: 6px;
+  }
+}

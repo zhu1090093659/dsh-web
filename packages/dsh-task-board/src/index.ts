@@ -41,6 +41,7 @@ export const TASK_BOARD_GUIDANCE = '本机已安装 dsh-task-board 插件（DSH 
 export interface Config {
   announceToAgent?: Volatile<boolean>
   enabled?: Volatile<boolean>
+  homeSummaryEnabled?: Volatile<boolean>
   preventIdleSleep?: Volatile<boolean>
   /** Deployment-level proxy authorities reload the row so routes re-register with the new access. */
   trustedProxyHosts?: string[]
@@ -69,6 +70,7 @@ export interface Config {
 export interface ConfigInput {
   announceToAgent?: boolean
   enabled?: boolean
+  homeSummaryEnabled?: boolean
   preventIdleSleep?: boolean
   trustedProxyHosts?: string[]
   proxyTokenEnv?: string
@@ -89,6 +91,7 @@ export interface ConfigInput {
 export const Config: z<ConfigInput, Config> = z.object({
   announceToAgent: z.boolean().default(false).volatile(),
   enabled: z.boolean().default(true).volatile(),
+  homeSummaryEnabled: z.boolean().default(false).volatile(),
   preventIdleSleep: z.boolean().default(false).volatile(),
   trustedProxyHosts: z.array(z.string()).default([]),
   proxyTokenEnv: z.string().min(1).default(DEFAULT_PROXY_TOKEN_ENV),

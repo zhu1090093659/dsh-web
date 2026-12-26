@@ -14,56 +14,98 @@ describe('board responsive css', () => {
     expect(rule).toContain('overflow-y: auto')
   })
 
-  it('keeps the columns container horizontally scrollable', () => {
-    const columnsBlock = css.match(/\.columns\s*\{([^}]*)\}/)?.[1] ?? ''
-    expect(columnsBlock).toContain('overflow-x: auto')
+  it('user on a wide board sees four equal columns filling one screen without horizontal overflow', () => {
+    // Given the wide columns rule
+    const columnsBlock = css.match(/(?:^|\n)\.columns\s*\{([^}]*)\}/m)?.[1] ?? ''
+    // When the column track declaration is read
+    // Then four minmax(0, 1fr) tracks fill one screen and horizontal overflow is off
+    expect(columnsBlock).toContain('grid-template-columns: repeat(4, minmax(0, 1fr))')
+    expect(columnsBlock).toContain('overflow-x: hidden')
     expect(columnsBlock).toContain('overflow-y: hidden')
+    expect(columnsBlock).not.toContain('minmax(220px')
   })
 
-  it('preserves a readable minimum width for every rendered column', () => {
-    const columnsBlock = css.match(/\.columns\s*\{([^}]*)\}/)?.[1] ?? ''
-    expect(columnsBlock).toContain('grid-auto-flow: column')
-    expect(columnsBlock).toContain('grid-auto-columns: minmax(220px, 1fr)')
+  it('user in archive view sees the archive column span the full columns width at every container size', () => {
+    // Given the archive modifier rule on the columns grid
+    const archiveBase = css.match(/(?:^|\n)\.archiveColumns\s*\{([^}]*)\}/m)?.[1] ?? ''
+    const narrowStart = css.indexOf('@container task-board-view (max-width: 880px)')
+    const narrowBlock = css.slice(narrowStart, css.indexOf('@container task-board-view (max-width: 768px)'))
+    // When the wide and narrow archive rules are read
+    // Then archive uses one minmax(0, 1fr) track so its section width equals the columns content width
+    expect(archiveBase).toContain('grid-template-columns: minmax(0, 1fr)')
+    expect(narrowBlock).toMatch(/\.columns\.archiveColumns\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s)
+    expect(narrowBlock).toMatch(/\.columns\.archiveColumns\s*\{[^}]*overflow-x:\s*hidden/s)
   })
 
-  it('renders a visible horizontal scrollbar affordance', () => {
-    expect(css).toMatch(/\.columns::-webkit-scrollbar\s*\{[^}]*height:\s*10px/s)
-    expect(css).toMatch(/\.columns::-webkit-scrollbar-track\s*\{[^}]*background:/s)
-    expect(css).toMatch(/\.columns::-webkit-scrollbar-thumb\s*\{[^}]*background:/s)
-    expect(css).toContain('scrollbar-width: thin')
+  it('user on a container up to 880px swipes four snap columns horizontally', () => {
+    // Given the narrow columns container query
+    const narrowStart = css.indexOf('@container task-board-view (max-width: 880px)')
+    const narrowBlock = css.slice(narrowStart, css.indexOf('@container task-board-view (max-width: 768px)'))
+    // When its columns and column rules are read
+    // Then four 84cqw tracks scroll inline with mandatory snap points
+    expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*84cqw\)/s)
+    expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*overflow-x:\s*auto/s)
+    expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*scroll-snap-type:\s*inline mandatory/s)
+    expect(narrowBlock).toMatch(/\.column\s*\{[^}]*scroll-snap-align:\s*start[^}]*scroll-snap-stop:\s*always/s)
   })
 
-  it('keeps the bottom scrollbar inside the board viewport', () => {
-    const boardBlock = css.match(/\.board\s*\{([^}]*)\}/)?.[1] ?? ''
+  it('user never sees dead backlog or review status rules and keeps a bounded board frame', () => {
+    // Given the whole board stylesheet
+    const boardBlock = css.match(/(?:^|\n)\.board\s*\{([^}]*)\}/m)?.[1] ?? ''
+    // When retired selectors and the board frame are inspected
+    // Then retired backlog/review rules are absent and the board frame stays box-sized
+    expect(css).not.toContain("data-status='backlog'")
+    expect(css).not.toContain("data-status='review'")
     expect(boardBlock).toContain('box-sizing: border-box')
     expect(boardBlock).toContain('height: 100%')
   })
 
-  it('responds to the board container rather than only the viewport', () => {
+  it('user in a 1100px or narrower container sees tools wrap as one row without colliding with host meta', () => {
+    // Given the header, tools and header detailMeta rules plus the 1100px container query
+    const headerBlock = css.match(/(?:^|\n)\.boardHeader\s*\{([^}]*)\}/m)?.[1] ?? ''
+    const toolsBlock = css.match(/(?:^|\n)\.boardTools\s*\{([^}]*)\}/m)?.[1] ?? ''
+    const metaBlock = css.match(/\.boardHeader\s*>\s*\.detailMeta\s*\{([^}]*)\}/)?.[1] ?? ''
+    const queryStart = css.indexOf('@container task-board-view (max-width: 1100px)')
+    const headerQuery = css.slice(queryStart, css.indexOf('@container task-board-view (max-width: 880px)'))
+    // When wrap and breakpoint rules are inspected
+    // Then header and tools wrap, meta stays on one line, and tools take a full starting row below 1100px without squashed buttons
+    expect(headerBlock).toContain('flex-wrap: wrap')
+    expect(toolsBlock).toContain('flex-wrap: wrap')
+    expect(toolsBlock).toContain('min-width: 0')
+    expect(metaBlock).toContain('white-space: nowrap')
+    expect(metaBlock).toContain('flex: 0 0 auto')
+    expect(headerQuery).toMatch(/\.boardTools\s*\{[^}]*flex:\s*1 1 100%/s)
+    expect(headerQuery).toMatch(/\.boardTools\s*\{[^}]*justify-content:\s*flex-start/s)
+    expect(headerQuery).not.toContain('flex: 1 1 0')
+  })
+
+  it('user with project filters sees labels stay intact while selects can shrink inside the toolbar', () => {
+    // Given projectFilter, its label and its inner select rules
+    const filterBlock = css.match(/(?:^|\n)\.projectFilter\s*\{([^}]*)\}/m)?.[1] ?? ''
+    const labelBlock = css.match(/\.projectFilterLabel\s*\{([^}]*)\}/)?.[1] ?? ''
+    const selectRule = css.match(/\.projectFilter\s+\.select\s*\{([^}]*)\}/)?.[1] ?? ''
+    // When shrink rules are read
+    // Then the filter box and select can shrink with min-width 0 while labels stay fixed and buttons never compress text
+    expect(filterBlock).toContain('min-width: 0')
+    expect(labelBlock).toContain('flex: none')
+    expect(selectRule).toContain('min-width: 0')
+    expect(css).toMatch(/\.boardTools button\s*\{[^}]*flex-shrink:\s*0/s)
+  })
+
+  it('user on a phone gets container queries, dynamic viewport overlays and 44px touch targets', () => {
+    // Given the container queries and phone media query
+    const phone = css.slice(css.indexOf('@media (max-width: 768px)'))
+    // When phone layout and touch rules are read
+    // Then container context, 44px targets and safe areas all remain active
     expect(css).toMatch(/\[data-dsh-taskboard-view\]\s*\{[^}]*container-name:\s*task-board-view/s)
     expect(css).toContain('@container task-board-view (max-width: 768px)')
-    expect(css).toContain('@container task-board-view (max-width: 720px)')
     expect(css).toContain('@container task-board-view (max-width: 600px)')
-    expect(css).toMatch(/\.boardHeader\s*\{[^}]*flex-wrap:\s*wrap/s)
-    expect(css).toMatch(/\.search\s*\{[^}]*flex:\s*1 0 100%/s)
-  })
-
-  it('turns phone columns into one-card-per-swipe snap points', () => {
-    expect(css).toMatch(/@container task-board-view \(max-width: 768px\)[\s\S]*?\.columns\s*\{[^}]*grid-auto-columns:\s*86cqw/s)
-    expect(css).toMatch(/@container task-board-view \(max-width: 768px\)[\s\S]*?\.columns\s*\{[^}]*scroll-snap-type:\s*inline mandatory/s)
-    expect(css).toMatch(/\.column\s*\{[^}]*scroll-snap-align:\s*start[^}]*scroll-snap-stop:\s*always/s)
-  })
-
-  it('uses the dynamic viewport and safe areas for phone overlays', () => {
     expect(css).toContain('@media (max-width: 768px)')
     expect(css).toMatch(/\.modalBackdrop\s*\{[^}]*height:\s*100dvh/s)
     expect(css).toMatch(/\.modal,\s*\.detail\s*\{[^}]*height:\s*100dvh[^}]*max-height:\s*none/s)
     expect(css).toContain('env(safe-area-inset-top)')
     expect(css).toContain('env(safe-area-inset-bottom)')
-  })
-
-  it('keeps phone actions reachable with touch-sized controls', () => {
-    expect(css).toMatch(/@media \(max-width: 768px\)[\s\S]*?\.primaryButton,[\s\S]*?\.scheduleToggle\s*\{[^}]*min-height:\s*44px/s)
+    expect(phone).toMatch(/\.primaryButton,[\s\S]*?\.scheduleToggle\s*\{[^}]*min-height:\s*44px/s)
     expect(css).toMatch(/\.modalFooter\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/s)
     expect(css).toMatch(/\.detailFooter\s*\{[^}]*flex-wrap:\s*wrap/s)
   })

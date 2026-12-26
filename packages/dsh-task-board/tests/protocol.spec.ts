@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TAG_NAME_MAX_LENGTH, createTask } from '../src/core/tasks.ts'
-import { parseActionEnvelope } from '../src/protocol.ts'
+import { TASK_BOARD_SCHEMA_VERSION, parseActionEnvelope } from '../src/protocol.ts'
 
 describe('task-board action protocol', () => {
   it('accepts the versioned action union and rejects unknown executable fields', () => {
@@ -16,6 +16,26 @@ describe('task-board action protocol', () => {
       requestId: 'request-c',
       action: { kind: 'set-schedule', taskId: 'task-a', patch: { cron: '* * * * *', nextRunAt: 1 } },
     })).toBeUndefined()
+  })
+
+  it('operator parsing legacy move and import envelopes normalizes retired statuses without a schema bump', () => {
+    // Given legacy move statuses and legacy task rows destined for import
+    const base = createTask({ title: 'Legacy import', description: '', prompt: 'p' }, 1_000, 'task-legacy')
+    const baseReview = { ...createTask({ title: 'Legacy review', description: '', prompt: 'p' }, 1_000, 'task-legacy-2'), lastReply: 'done before' }
+    // When parsing move envelopes for backlog, review and unknown values plus an import carrying legacy rows
+    const moveBacklog = parseActionEnvelope({ requestId: 'mv-b', action: { kind: 'move', taskId: 'task-legacy', status: 'backlog' } })
+    const moveReview = parseActionEnvelope({ requestId: 'mv-r', action: { kind: 'move', taskId: 'task-legacy', status: 'review' } })
+    const moveBad = parseActionEnvelope({ requestId: 'mv-x', action: { kind: 'move', taskId: 'task-legacy', status: 'nope' } })
+    const imported = parseActionEnvelope({
+      requestId: 'imp-legacy',
+      action: { kind: 'import', sourceId: 'old-browser', tasks: [{ ...base, status: 'backlog' }, { ...baseReview, status: 'review' }] },
+    })
+    // Then move envelopes emit canonical todo/done, invalid values are refused, import maps rows, and schema stays 7
+    expect(moveBacklog?.action).toEqual({ kind: 'move', taskId: 'task-legacy', status: 'todo' })
+    expect(moveReview?.action).toEqual({ kind: 'move', taskId: 'task-legacy', status: 'done' })
+    expect(moveBad).toBeUndefined()
+    expect(imported?.action.kind === 'import' ? imported.action.tasks.map(task => task.status) : []).toEqual(['todo', 'done'])
+    expect(TASK_BOARD_SCHEMA_VERSION).toBe(7)
   })
 
   it('operator setting a schedule zone gets it carried, and an unusable one rejected', () => {

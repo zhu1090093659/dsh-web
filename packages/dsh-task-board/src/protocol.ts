@@ -1,6 +1,6 @@
 import type { TaskUpdatePatch } from './core/use-cases/task-update.ts'
 import type { SetSchedulePatch } from './core/use-cases/task-schedule.ts'
-import { SCHEDULE_STOP_REASONS, TAG_NAME_MAX_LENGTH, isTaskPermission, isTaskStatus, isTaskTagList, type NewTaskInput, type ScheduleStopReason, type TaskPermission, type TaskRecord, type TaskStatus } from './core/tasks.ts'
+import { SCHEDULE_STOP_REASONS, TAG_NAME_MAX_LENGTH, isTaskPermission, isTaskTagList, normalizeTaskStatus, type NewTaskInput, type ScheduleStopReason, type TaskPermission, type TaskRecord, type TaskStatus } from './core/tasks.ts'
 import { parseLedger } from './core/store.ts'
 import { isValidTimeZone } from './core/schedule.ts'
 import { sanitizeFreezeSnapshot, type FreezeSnapshot } from './core/freeze-snapshot.ts'
@@ -445,11 +445,13 @@ function parseEnvelopeAction(value: unknown): TaskBoardActionEnvelope | undefine
       return typeof action.parallel === 'number' && Number.isInteger(action.parallel) && action.parallel >= 0 && action.parallel <= BOARD_PARALLEL_MAX
         ? { requestId: envelope.requestId, action: { kind: 'set-parallel', parallel: action.parallel } }
         : undefined
-    case 'move':
+    case 'move': {
       if (!exactKeys(action, ['kind', 'taskId', 'status'])) return undefined
-      return taskId !== undefined && isTaskStatus(action.status)
-        ? { requestId: envelope.requestId, action: action as unknown as Extract<TaskBoardAction, { kind: 'move' }> }
+      const status = normalizeTaskStatus(action.status)
+      return taskId !== undefined && status !== undefined
+        ? { requestId: envelope.requestId, action: { kind: 'move', taskId, status } }
         : undefined
+    }
     case 'extension-action': {
       if (!exactKeys(action, ['kind', 'extensionId', 'action', 'taskId', 'payload'])) return undefined
       if (typeof action.extensionId !== 'string' || action.extensionId.trim() === '' || action.extensionId.length > 128) return undefined

@@ -35,9 +35,11 @@ export interface QuestionReportBody {
   question_text: string
   options?: readonly QuestionOption[]
   multi_select?: boolean
+  ask_id?: string
+  ask_version?: number
 }
 
-export function buildQuestionReport(item: QuestionItem): QuestionReportBody {
+export function buildQuestionReport(item: QuestionItem, identity?: { readonly askId?: string; readonly version?: number }): QuestionReportBody {
   const text = item.header === undefined || item.header.trim() === ''
     ? item.question
     : `${item.header.trim()}: ${item.question}`
@@ -52,6 +54,8 @@ export function buildQuestionReport(item: QuestionItem): QuestionReportBody {
     question_text: text,
     ...(options.length === 0 ? {} : { options }),
     ...(item.multiSelect === true ? { multi_select: true } : {}),
+    ...(identity?.askId !== undefined ? { ask_id: identity.askId } : {}),
+    ...(identity?.version !== undefined ? { ask_version: identity.version } : {}),
   }
 }
 

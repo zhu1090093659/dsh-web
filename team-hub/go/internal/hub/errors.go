@@ -20,6 +20,7 @@ const (
 	CodeHostOffline         Code = "HOST_OFFLINE"
 	CodeQuestionAnswered    Code = "QUESTION_ALREADY_ANSWERED"
 	CodeQuestionNotPending  Code = "QUESTION_NOT_PENDING"
+	CodeQuestionStale       Code = "QUESTION_STALE"
 	CodeHostMismatch        Code = "HOST_MISMATCH"
 	CodePayloadTooLarge     Code = "PAYLOAD_TOO_LARGE"
 	CodeRateLimited         Code = "RATE_LIMITED"
@@ -51,6 +52,7 @@ var statusByCode = map[Code]int{
 	CodeHostOffline:         400,
 	CodeQuestionAnswered:    409,
 	CodeQuestionNotPending:  409,
+	CodeQuestionStale:       409,
 	CodeHostMismatch:        403,
 	CodePayloadTooLarge:     413,
 	CodeRateLimited:         429,

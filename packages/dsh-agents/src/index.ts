@@ -10,6 +10,7 @@ import { AgentsDelegationRuntime } from './host/delegation.ts'
 import { AGENTS_HARNESS_SERVICE, HarnessAdapterRegistry, type AgentsHarnessServiceFace } from './host/harness-adapter.ts'
 import { HarnessHostService } from './host/harness-service.ts'
 import { HarnessSubagentRuntime, type HarnessSubagentsFace } from './host/harness-subagent.ts'
+import { LeadReportMonitor, type LeadSubagentsFace } from './host/lead-monitor.ts'
 import type { HarnessSshFace } from './host/harness-ssh.ts'
 import { agentsHomeDirectory } from './host/home.ts'
 import { assembleIdentity, MemberSessionBindings, registerMemberPromptSeam, type MemberPromptRegistry } from './host/member-prompt.ts'
@@ -339,7 +340,16 @@ export function apply(ctx: Context, config?: Config): void {
       const disposeNativeService = tryProvideService(ctx, AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace({ harness: harnessService, mirror: nativeMirror }))
       if (disposeNativeService !== undefined) disposers.push(disposeNativeService)
       disposers.push(() => { nativeMirror.dispose() })
-      for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch)) disposers.push(ctx.webServer.register(route))
+      const leadMonitor = new LeadReportMonitor({
+        agents: () => resolveAgents(ctx),
+        subagents: () => readService<LeadSubagentsFace>(ctx, 'subagents', true),
+        log: (message, detail) => warn(ctx, '[dsh-agents] ' + message, detail),
+      })
+      disposers.push(() => { leadMonitor.dispose() })
+      disposers.push(ctx.on('subagent/start', (info) => { leadMonitor.handleSubagentStart(info) }))
+      disposers.push(ctx.on('subagent/end', (info) => { leadMonitor.handleSubagentEnd(info) }))
+      disposers.push(ctx.on('user-questions/request', (request, next) => leadMonitor.interceptQuestion(request, next)))
+      for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch, leadMonitor)) disposers.push(ctx.webServer.register(route))
       void nativeMirror.restore().catch((error: unknown) => { warn(ctx, '[dsh-agents] native mirror restore failed', error) })
       const systemPrompt = resolveSystemPrompt(ctx)
       if (systemPrompt !== undefined) {

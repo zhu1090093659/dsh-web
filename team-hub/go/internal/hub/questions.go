@@ -3,7 +3,10 @@ package hub
 // Questions: the host asks, the first member answer wins, an admin or the asking
 // host withdraws, and a pending question past its TTL expires.
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 const (
 	// QuestionTextLimitBytes is section 11's question text cap.
@@ -73,9 +76,53 @@ func questionRecipients(issue *Issue) []string {
 	return recipients
 }
 
+func parseOptionalAskFields(body map[string]any) (string, bool, int64, bool, error) {
+	askID := ""
+	hasAskID := false
+	if raw, exists := body["ask_id"]; exists && raw != nil {
+		text, ok := raw.(string)
+		if !ok || strings.TrimSpace(text) == "" {
+			return "", false, 0, false, FailWith(CodeValidationFailed,
+				"ask_id must be a non-empty string when provided.", map[string]any{"field": "ask_id"})
+		}
+		askID = text
+		hasAskID = true
+	}
+	askVersion := int64(0)
+	hasAskVersion := false
+	if raw, exists := body["ask_version"]; exists && raw != nil {
+		num, ok := raw.(float64)
+		if !ok || num != math.Trunc(num) || num < 1 {
+			return "", false, 0, false, FailWith(CodeValidationFailed,
+				"ask_version must be a positive integer when provided.", map[string]any{"field": "ask_version"})
+		}
+		askVersion = int64(num)
+		hasAskVersion = true
+	}
+	return askID, hasAskID, askVersion, hasAskVersion, nil
+}
+
+func resolveNewAskIdentity(askID string, hasAskID bool, askVersion int64, hasAskVersion bool, fallbackID string) (string, int64, error) {
+	identity := fallbackID
+	if hasAskID {
+		identity = strings.TrimSpace(askID)
+		if identity == "" {
+			return "", 0, FailWith(CodeValidationFailed, "ask_id must be non-empty.", map[string]any{"field": "ask_id"})
+		}
+	}
+	version := int64(1)
+	if hasAskVersion {
+		if askVersion < 1 {
+			return "", 0, FailWith(CodeValidationFailed, "ask_version must be a positive integer.", map[string]any{"field": "ask_version"})
+		}
+		version = askVersion
+	}
+	return identity, version, nil
+}
+
 // CreateQuestion records a question from a running execution.
 func (h *Hub) CreateQuestion(teamID string, host *Principal, issueID, text string, options []any,
-	hasOptions, multiSelect bool, now int64) (*Question, error) {
+	hasOptions, multiSelect bool, askID string, hasAskID bool, askVersion int64, hasAskVersion bool, now int64) (*Question, error) {
 	issue, err := h.FindIssue(teamID, issueID)
 	if err != nil {
 		return nil, err
@@ -115,9 +162,15 @@ func (h *Hub) CreateQuestion(teamID string, host *Principal, issueID, text strin
 	if multiSelect {
 		multi = 1
 	}
+	id := NewID("ques", now)
+	identity, version, idErr := resolveNewAskIdentity(askID, hasAskID, askVersion, hasAskVersion, id)
+	if idErr != nil {
+		return nil, idErr
+	}
 	question := &Question{
-		ID: NewID("ques", now), TeamID: teamID, IssueID: issueID, HostID: host.Host.ID,
+		ID: id, TeamID: teamID, IssueID: issueID, HostID: host.Host.ID,
 		AgentID: agent.ID, QuestionText: text, OptionsJSON: nil, MultiSelect: multi,
+		AskID: identity, AskVersion: version,
 		Status: "pending", CreatedAt: now, ExpiresAt: now + QuestionTTLMS,
 	}
 	if text, ok := optionsJSON.(string); ok {
@@ -125,10 +178,10 @@ func (h *Hub) CreateQuestion(teamID string, host *Principal, issueID, text strin
 	}
 	_, err = h.db.Exec(
 		`INSERT INTO questions (id, team_id, issue_id, host_id, agent_id, question_text,
-		 options_json, multi_select, status, first_responder_member_id, answer_json, answered_at,
-		 created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
+		 options_json, multi_select, ask_id, ask_version, status, first_responder_member_id, answer_json, answered_at,
+		 created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
 		question.ID, question.TeamID, question.IssueID, question.HostID, question.AgentID,
-		question.QuestionText, question.OptionsJSON, question.MultiSelect, question.Status,
+		question.QuestionText, question.OptionsJSON, question.MultiSelect, question.AskID, question.AskVersion, question.Status,
 		question.CreatedAt, question.ExpiresAt)
 	if err != nil {
 		return nil, err
@@ -158,7 +211,7 @@ func (h *Hub) CreateQuestion(teamID string, host *Principal, issueID, text strin
 // AnswerQuestion records the first answer. A conditional UPDATE is the arbiter,
 // so two simultaneous answers cannot both be recorded.
 func (h *Hub) AnswerQuestion(teamID string, actor *Principal, questionID string, selected []any,
-	hasSelected bool, custom string, hasCustom bool, now int64) error {
+	hasSelected bool, custom string, hasCustom bool, askID string, hasAskID bool, askVersion int64, hasAskVersion bool, now int64) error {
 	question, err := h.FindQuestion(teamID, questionID)
 	if err != nil {
 		return err
@@ -169,6 +222,11 @@ func (h *Hub) AnswerQuestion(teamID string, actor *Principal, questionID string,
 	}
 	if question.Status != "pending" {
 		return FailWith(CodeQuestionNotPending, "The question is "+question.Status+".", map[string]any{"status": question.Status})
+	}
+	if (hasAskID && askID != question.AskID) || (hasAskVersion && askVersion != question.AskVersion) {
+		return FailWith(CodeQuestionStale, "This answer targets a stale version or a different question.", map[string]any{
+			"ask_id": question.AskID, "ask_version": question.AskVersion,
+		})
 	}
 	selection := make([]string, 0)
 	if hasSelected {
@@ -199,13 +257,17 @@ func (h *Hub) AnswerQuestion(teamID string, actor *Principal, questionID string,
 	}
 	result, err := h.db.Exec(
 		"UPDATE questions SET status = 'answered', first_responder_member_id = ?, answer_json = ?, "+
-			"answered_at = ? WHERE id = ? AND status = 'pending'",
-		actor.Member.ID, encoded, now, questionID)
+			"answered_at = ? WHERE id = ? AND status = 'pending' AND ask_id = ? AND ask_version = ?",
+		actor.Member.ID, encoded, now, questionID, question.AskID, question.AskVersion)
 	if err != nil {
 		return err
 	}
 	if changed(result) == 0 {
-		return FailWith(CodeQuestionAnswered, "Another member answered this question first.",
+		if latest, findErr := h.FindQuestion(teamID, questionID); findErr == nil && latest.Status == "answered" {
+			return FailWith(CodeQuestionAnswered, "Another member answered this question first.",
+				map[string]any{"question_id": questionID})
+		}
+		return FailWith(CodeQuestionStale, "The question changed before this answer was recorded.",
 			map[string]any{"question_id": questionID})
 	}
 	if err := h.recordActivity(teamID, question.IssueID, "question.answered",
@@ -216,7 +278,8 @@ func (h *Hub) AnswerQuestion(teamID string, actor *Principal, questionID string,
 	return h.publish(teamID, []ChannelEvent{{
 		Event: "question.answered",
 		Payload: map[string]any{
-			"question_id": questionID, "answer": answer, "responder_member_id": actor.Member.ID,
+			"question_id": questionID, "ask_id": question.AskID, "ask_version": question.AskVersion,
+			"answer": answer, "responder_member_id": actor.Member.ID,
 		},
 	}})
 }

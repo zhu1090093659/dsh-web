@@ -30,6 +30,8 @@ describe('frozen route contract', () => {
     expect(DSH_AGENTS_API_PREFIX).toBe('/dsh-agents/api')
     expect([...DSH_AGENTS_ROUTE_PATHS]).toEqual([
       '/dsh-agents/api/state',
+      '/dsh-agents/api/asks',
+      '/dsh-agents/api/asks/answer',
       '/dsh-agents/api/team',
       '/dsh-agents/api/team/delete',
       '/dsh-agents/api/member',

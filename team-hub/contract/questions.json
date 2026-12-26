@@ -1,6 +1,6 @@
 {
   "interface": "questions.create",
-  "description": "The Host routes an agent question to the reviewer of the card.",
+  "description": "The Host routes an agent question (a unified Ask) to the reviewer of the card.",
   "method": "POST",
   "path": "/api/v1/teams/:teamId/issues/:issueId/questions",
   "auth": "Host",
@@ -22,7 +22,9 @@
           "description": "Stage it behind a flag"
         }
       ],
-      "multi_select": false
+      "multi_select": false,
+      "ask_id": "ask-local-001",
+      "ask_version": 1
     }
   },
   "response": {
@@ -31,6 +33,8 @@
       "question": {
         "id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
         "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+        "ask_id": "ask-local-001",
+        "ask_version": 1,
         "text": "Which endpoint should ship first?",
         "options": [
           {
@@ -52,6 +56,7 @@
     }
   },
   "notes": [
-    "options is an array of objects with a label; the answer comes back through the question.answered event."
+    "options is an array of objects with a label; the answer comes back through the question.answered event.",
+    "ask_id and ask_version are optional on create (defaulting to the question id and 1) and echoed in question views and question.answered; an answer carrying a mismatching ask_id or ask_version is refused with 409 QUESTION_STALE."
   ]
 }

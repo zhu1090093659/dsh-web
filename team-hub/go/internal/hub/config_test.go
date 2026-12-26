@@ -85,34 +85,34 @@ func TestApplyMigrationsIsIdempotent(t *testing.T) {
 
 	// The count is a guard, not a description: a new file under migrations/ has to be
 	// counted here and in the readyz check on purpose, so a migration cannot slip in
-	// unnoticed. Five is 0001 through 0005.
+	// unnoticed. Six is 0001 through 0006.
 	applied, newly, err := ApplyMigrations(database, migrationsDir(t))
 	if err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	if len(applied) != 5 || len(newly) != 5 {
-		t.Fatalf("expected five migrations, got applied=%v newly=%v", applied, newly)
+	if len(applied) != 6 || len(newly) != 6 {
+		t.Fatalf("expected six migrations, got applied=%v newly=%v", applied, newly)
 	}
 	again, secondNewly, err := ApplyMigrations(database, migrationsDir(t))
 	if err != nil {
 		t.Fatalf("re-apply migrations: %v", err)
 	}
-	if len(again) != 5 || len(secondNewly) != 0 {
+	if len(again) != 6 || len(secondNewly) != 0 {
 		t.Fatalf("second run was not a no-op: applied=%v newly=%v", again, secondNewly)
 	}
 	done, pending, err := MigrationStatus(database, migrationsDir(t))
 	if err != nil {
 		t.Fatalf("migration status: %v", err)
 	}
-	if len(done) != 5 || len(pending) != 0 {
+	if len(done) != 6 || len(pending) != 0 {
 		t.Fatalf("status wrong: done=%v pending=%v", done, pending)
 	}
 	var rows int
 	if err := database.QueryRow("SELECT COUNT(*) FROM d1_migrations").Scan(&rows); err != nil {
 		t.Fatalf("count ledger: %v", err)
 	}
-	if rows != 5 {
-		t.Fatalf("expected five ledger rows, got %d", rows)
+	if rows != 6 {
+		t.Fatalf("expected six ledger rows, got %d", rows)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestMigrationsComeFromTheRepositoryDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read migrations: %v", err)
 	}
-	if len(entries) != 5 {
-		t.Fatalf("expected the five repository migrations, got %d", len(entries))
+	if len(entries) != 6 {
+		t.Fatalf("expected the six repository migrations, got %d", len(entries))
 	}
 }

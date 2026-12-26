@@ -51,6 +51,12 @@ const STATUS_BY_CODE: Record<AgentsErrorCode, number> = {
   'harness-session-closed': 409,
   'harness-session-limit': 503,
   'harness-permission-unknown': 409,
+  'ask-stale': 409,
+  'ask-version-mismatch': 409,
+  'ask-already-answered': 409,
+  'ask-not-pending': 409,
+  'ask-invalid-answer': 400,
+  'ask-unavailable': 503,
   'internal-error': 500,
 }
 

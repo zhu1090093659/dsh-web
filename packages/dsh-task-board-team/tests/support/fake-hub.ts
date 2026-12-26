@@ -31,6 +31,8 @@ interface FakeIssue {
 
 interface FakeQuestion {
   id: string
+  askId: string
+  askVersion: number
   issueId: string
   text: string
   options: Array<{ label: string; description?: string }>
@@ -166,14 +168,23 @@ export class FakeHub {
         this.failNextQuestion = false
         return failure(400, 'VALIDATION_FAILED', 'the hub cannot store this question')
       }
+      if (body.ask_id !== undefined && (typeof body.ask_id !== 'string' || body.ask_id.trim() === '')) {
+        return failure(400, 'VALIDATION_FAILED', 'ask_id must be a non-empty string')
+      }
+      if (body.ask_version !== undefined && (typeof body.ask_version !== 'number' || !Number.isInteger(body.ask_version) || body.ask_version < 1)) {
+        return failure(400, 'VALIDATION_FAILED', 'ask_version must be a positive integer')
+      }
       this.question += 1
+      const storedId = 'ques_' + String(this.question)
       const options = Array.isArray(body.options)
         ? (body.options as Array<Record<string, unknown>>).flatMap(option => typeof option.label === 'string'
           ? [{ label: option.label, ...(typeof option.description === 'string' ? { description: option.description } : {}) }]
           : [])
         : []
       const stored: FakeQuestion = {
-        id: 'ques_' + String(this.question),
+        id: storedId,
+        askId: typeof body.ask_id === 'string' ? body.ask_id : storedId,
+        askVersion: typeof body.ask_version === 'number' ? body.ask_version : 1,
         issueId: String(tail[1]),
         text: String(body.question_text ?? ''),
         options,
@@ -369,12 +380,19 @@ export class FakeHub {
     return answer
   }
 
-  answer(questionId: string, answer: { selected: string[]; custom?: string }): void {
+  answer(questionId: string, answer: { selected: string[]; custom?: string }, eventExtra?: Record<string, unknown>): void {
     const question = this.questions.get(questionId)
-    if (question === undefined) return
+    if (question === undefined || question.status !== 'pending') return
     question.status = 'answered'
     question.answer = answer
-    this.push('question.answered', { question_id: questionId, answer, responder_member_id: 'mem_reviewer' })
+    this.push('question.answered', {
+      question_id: questionId,
+      ask_id: question.askId,
+      ask_version: question.askVersion,
+      answer,
+      responder_member_id: 'mem_reviewer',
+      ...(eventExtra ?? {}),
+    })
   }
 
   expire(questionId: string, issueId: string): void {
@@ -414,6 +432,8 @@ export class FakeHub {
     return {
       id: question.id,
       issue_id: question.issueId,
+      ask_id: question.askId,
+      ask_version: question.askVersion,
       text: question.text,
       options: question.options,
       multi_select: question.multiSelect,

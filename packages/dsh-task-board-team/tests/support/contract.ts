@@ -41,7 +41,7 @@ export const OPTIONAL_BODY_KEYS: Readonly<Record<string, readonly string[]>> = {
   'issues.claim': ['execution_attempt_id', 'lease_token'],
   'issues.settle': ['error'],
   'hosts.register': [],
-  'questions.create': ['options[].description', 'multi_select'],
+  'questions.create': ['options[].description', 'multi_select', 'ask_id', 'ask_version'],
 }
 
 /** Optional response paths are separate because response nesting differs from request nesting. */

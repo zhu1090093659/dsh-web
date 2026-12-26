@@ -3,7 +3,7 @@ import { isNewerRelease, isReleaseVersion, type UsageUpdateView } from '../core/
 import { t } from './locales.ts'
 import styles from './usage.module.css'
 
-export const USAGE_UPDATE_POLL_MS = 6 * 60 * 60 * 1000
+export const USAGE_UPDATE_POLL_MS = 60 * 60 * 1000
 const UPDATE_FETCH_TIMEOUT_MS = 10_000
 const LATEST_RELEASE_URL = 'https://github.com/zhu1090093659/dsh-web/releases/latest'
 

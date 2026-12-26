@@ -171,7 +171,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   const snapshot = ui.snapshot
 
   if (hiddenRoute) return null
-  const updateNotice = collapsed ? null : <UsageUpdateNotice />
+  const updateNotice = <UsageUpdateNotice />
 
   const toggle = (
     <button
@@ -217,6 +217,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   if (collapsed) {
     return (
       <div ref={rootRef} className={cardClass(true)} data-dsh-plugin="usage" data-dsh-part="foot-card">
+        {updateNotice}
         <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
           <span className={styles.footStrip} data-dsh-part="foot-card-strip">
             <GaugeIcon />

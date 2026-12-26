@@ -57,8 +57,8 @@ describe('UsageUpdateNotice', () => {
     }
   })
 
-  it('user gets a six-hour recheck after a delayed visibility recovery', async () => {
-    // Given a mounted card whose six-hour tick passes while the document is hidden
+  it('user gets a one-hour recheck after a delayed visibility recovery', async () => {
+    // Given a mounted card whose one-hour tick passes while the document is hidden
     vi.useFakeTimers()
     vi.setSystemTime(0)
     let visibility: DocumentVisibilityState = 'visible'
@@ -68,6 +68,7 @@ describe('UsageUpdateNotice', () => {
     const view = render(<UsageUpdateNotice />)
     await act(async () => { await Promise.resolve() })
     expect(fetchImpl).toHaveBeenCalledOnce()
+    expect(USAGE_UPDATE_POLL_MS).toBe(60 * 60 * 1000)
     visibility = 'hidden'
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
     await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_POLL_MS + 300_000) })

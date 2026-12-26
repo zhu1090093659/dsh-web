@@ -3,7 +3,7 @@ import { isNewerRelease, isReleaseVersion, type UsageUpdateView } from '../core/
 import { withIdentityEncoding } from './http.ts'
 
 export const USAGE_UPDATE_REGISTRY_URL = 'https://registry.npmjs.org/@linxin666%2Fdsh-web-all/latest'
-export const USAGE_UPDATE_CACHE_MS = 6 * 60 * 60 * 1000
+export const USAGE_UPDATE_CACHE_MS = 60 * 60 * 1000
 const REGISTRY_TIMEOUT_MS = 5000
 const REGISTRY_MAX_BYTES = 64 * 1024
 

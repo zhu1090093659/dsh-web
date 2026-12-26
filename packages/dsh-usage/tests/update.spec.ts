@@ -26,7 +26,7 @@ describe('dsh-web release update check', () => {
     expect(isNewerRelease('0.4.34', 'not-a-version')).toBe(false)
   })
 
-  it('operator gets a newer registry release with a six-hour cache', async () => {
+  it('operator gets a newer registry release with a one-hour cache', async () => {
     // Given a registry with a newer family release and a controllable clock
     let now = 1000
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => registryResponse('0.5.0'))
@@ -42,6 +42,7 @@ describe('dsh-web release update check', () => {
     expect(third).toEqual(first)
     expect(fetchImpl).toHaveBeenCalledTimes(2)
     expect(fetchImpl.mock.calls[0]?.[0]).toBe(USAGE_UPDATE_REGISTRY_URL)
+    expect(USAGE_UPDATE_CACHE_MS).toBe(60 * 60 * 1000)
   })
 
   it('operator gets no reminder during an outage and a retry after recovery', async () => {
@@ -70,7 +71,7 @@ describe('dsh-web release update check', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2)
   })
 
-  it('operator gets no six-hour cache for malformed successful responses', async () => {
+  it('operator gets no one-hour cache for malformed successful responses', async () => {
     // Given a 200 response with an invalid version followed by a valid release
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(registryResponse('not-semver'))

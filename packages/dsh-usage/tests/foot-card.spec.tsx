@@ -3,7 +3,7 @@
 
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { FOOT_CARD_COLLAPSED_KEY, FOOT_CARD_POLL_MS, UsageFootCard, type UsageFootCardProps } from '../src/client/UsageFootCard.tsx'
 import type { UsageSettings } from '../src/client/UsageSectionCard.tsx'
@@ -400,6 +400,23 @@ describe('UsageFootCard collapse state', () => {
     fireEvent.click(container.querySelector('[data-dsh-part="foot-card-toggle"]')!)
     expect(container.querySelector('[data-dsh-part="foot-card-usage"]')?.textContent).toContain('45 次调用')
     expect(window.localStorage.getItem(FOOT_CARD_COLLAPSED_KEY)).toBe('0')
+  })
+
+  it('user sees the update reminder on the collapsed strip as well', async () => {
+    // Given a collapsed card and a host that found a newer dsh-web release
+    document.documentElement.lang = 'zh'
+    window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ current: '0.4.34', latest: '0.5.0' }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    try {
+      // When the card mounts collapsed
+      const { container } = render(<UsageFootCard {...cardProps(overview([], { calls: 2, cost: 1.5 }))} />)
+      // Then the reminder link sits above the one-line strip and still opens the release notes
+      const link = await screen.findByRole('link', { name: '查看 dsh-web v0.5.0 发布说明' })
+      expect(link.textContent).toBe('dsh-web v0.5.0 可更新')
+      expect(container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent).toContain('¥1.50')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('user opens the usage settings section from the collapsed strip', () => {

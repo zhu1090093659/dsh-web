@@ -122,7 +122,7 @@ jobs:
           echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > ~/.npmrc
           pnpm -r publish --no-git-checks --access public --registry=https://registry.npmjs.org/ --tag latest
 
-      # Registry propagation can lag or lose a version; assert every family version resolves before smoke and release.
+      # Registry propagation can lag or lose a version; verify dist-tags.latest, tarball integrity and coverage before smoke and release.
       - name: Verify published versions on the registry
         if: env.NPM_PUBLISH_ENABLED == 'true'
         run: node scripts/verify-registry.mjs "${{ steps.tag.outputs.version }}"
@@ -195,9 +195,6 @@ jobs:
             exit 1
           fi
 
-      # The aggregate tarball must be produced from a fresh build.
-      - name: Build
-        run: pnpm build
 
       - name: Cache Playwright browsers
         uses: actions/cache@v4
@@ -209,8 +206,10 @@ jobs:
         timeout-minutes: 10
         run: pnpm exec playwright install chromium
 
-      # With publishing enabled the smoke stays on registry packages; when paused it packs workspace family tarballs.
+      # Registry intent installs published packages from npm: fresh current aggregate plus legacy package/migration checks.
       - name: Mount + headless-render smoke
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
         run: bash scripts/e2e-mount.sh
 
       - name: Download release notes artifact

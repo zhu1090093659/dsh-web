@@ -1,42 +1,39 @@
 #!/usr/bin/env bash
 # =============================================================================
-# dsh-web 聚合包挂载冒烟编排（CI + 本地）：
+# dsh-web 挂载冒烟编排（CI plugin-mount 用 checkout intent，release verify-release 与
+# 本地缺省用 registry intent）：
 #
-#   1. `pnpm pack` 打出聚合包 tarball（workspace:* 依赖被 pnpm 改写为真实
-#      版本号，与发布产物一致）；
-#   2. 用官方 CLI 把 tarball 真实挂载进一个全新 scratch profile
-#      （`dsh plugin --profile web add file:<tarball>`，与用户安装路径一致）；
-#   3. 启动真实 `dsh web`（keyless，--port 0 取 OS 分配端口）；
-#   4. 运行 tests/e2e 无头渲染 lane（Playwright Chromium）：以宿主官方帧
-#      锚定启动、断言不内置的 better-sidebar 与被排除的 archive-manager 都
-#      缺席、无崩溃标记（alpha 分支不内置任何右侧面板插件；archive-manager
-#      仍为 alpha.2 排除）。
+#   registry intent（FAMILY_TGZS_DIR 为空）：
+#     不 pack 本地包、不改写依赖，在两个互相隔离的 scratch DSH_HOME 下真装线上包：
+#       1) current profile：dsh plugin add @linxin666/dsh-web-all@<version>，
+#          核对 dependencies、bundle 行、node_modules 版本与 --dump-config，
+#          启动真实 dsh web 并跑 Playwright 无头渲染与宿主日志检查；
+#       2) legacy profile：先校验线上 @linxin666/dsh-web-ui-all dist-tags.latest
+#          对应 tarball 的 integrity / coverage / dsh.migrate.to，再尝试官方 CLI
+#          真装该线上 legacy 包；若现代运行时兼容门或旧原生依赖使官方安装拒绝，
+#          记录退出码与命令输出（不改版本、不强绕构建），随后在该 legacy profile
+#          安装线上目标聚合包并验证 --dump-config 与无头渲染。若官方真装成功，
+#          则先 dsh plugin remove legacy 再装线上目标包并做同样的迁移后验证。
 #
-# 用法：
-#   bash scripts/e2e-mount.sh
-#
-# 依赖改写（scripts/e2e-mount-rewrite，默认 auto 模式）：聚合包 tarball 里
-# 已在 npm 发布的 @linxin666/* 依赖保持 registry 安装（门禁原语义不变），
-# 仅尚未发布的新包（推送 → 发布窗口）自动打包仓库 workspace 改写为 file:
-# tarball——窗口期不再必红。改写为 file: 的家族 tarball 会被递归打补丁：它
-# 自己的 @linxin666/* 依赖（如 dsh-skins → dsh-client-ui-skin-center）走
-# 同一套规则，避免嵌套边在 npm 传播完成前回落到未发布的 registry 版本。
+#   checkout intent（FAMILY_TGZS_DIR 非空，CI plugin-mount 使用）：
+#     pnpm pack 当前 checkout 的聚合包与家族 tarball，经 e2e-mount-rewrite 把
+#     workspace 家族依赖改写为本地 file: tarball，挂载进 scratch profile 并渲染。
 #
 # 环境变量（均可省略）：
-#   DSH_CMD             dsh 命令；缺省 PATH 上的 `dsh`，回退 npx 拉官方包
-#   WEB_UI_ALL_DIR      聚合包目录；缺省 packages/dsh-web-all
-#   FAMILY_TGZS_DIR     本地家族 tarball 目录（手工覆盖，优先级高于 auto
-#                       模式）：给出时把聚合包 tarball 里本仓 workspace 构建的
-#                       @linxin666/* 依赖改写为 file:<目录内同名 tarball>（验证
-#                       仓库当前构建，而非 npm 已发布版本）。已迁出为独立仓库、
-#                       从 npm 消费的家族包（宠物 / 皮肤中心 / 社区索引）仍走
-#                       registry；workspace 包缺 tarball 仍是硬失败。
-#   PORT                固定端口（默认 0 = OS 分配，从日志解析 URL）
-#   DSH_HOME_BASE       覆盖 scratch 根目录（默认 mktemp -d）；指向真实 home 时
-#                       直接拒绝，且调用方给出的根目录不会被整棵删除
-#   KEEP_HOME           非空时保留 scratch home（调试用）
+#   DSH_CMD           dsh 命令；缺省 PATH 上的 dsh，回退 npx 拉官方包
+#   RELEASE_VERSION   registry intent 的目标版本（X.Y.Z 或 vX.Y.Z）；缺省取线上
+#                     @linxin666/dsh-web-all 的 dist-tags.latest
+#   REGISTRY_URL      registry intent 的 npm registry 地址（默认官方源）
+#   LEGACY_VERSION    覆盖线上 legacy 版本；缺省取 @linxin666/dsh-web-ui-all latest
+#   WEB_UI_ALL_DIR    checkout intent 的聚合包目录（默认 packages/dsh-web-all）
+#   FAMILY_TGZS_DIR   checkout intent 的本地家族 tarball 目录；非空时进入 checkout
+#                     intent，且不会回落成线上包
+#   PORT              固定端口（默认 0 = OS 分配，从日志解析带 token 的 URL）
+#   DSH_HOME_BASE     自定义 scratch 父目录；拒绝 /、$HOME 与 $HOME/.dsh。脚本只在
+#                     其中 mktemp 一个本次专属子目录并在退出时清理该子目录
+#   KEEP_HOME         非空时保留 scratch 目录（调试用）
 #
-# 退出码 = playwright 的退出码；服务器与 scratch 目录由 trap 兜底清理。
+# 退出码 = 非零表示任一硬校验、启动、Playwright 或宿主日志检查失败。
 # =============================================================================
 set -euo pipefail
 
@@ -47,15 +44,20 @@ DSH_CMD="${DSH_CMD:-dsh}"
 PORT="${PORT:-0}"
 WEB_UI_ALL_DIR="${WEB_UI_ALL_DIR:-$ROOT/packages/dsh-web-all}"
 FAMILY_TGZS_DIR="${FAMILY_TGZS_DIR:-}"
+REGISTRY_URL="${REGISTRY_URL:-https://registry.npmjs.org}"
+RELEASE_VERSION="${RELEASE_VERSION:-}"
+LEGACY_VERSION="${LEGACY_VERSION:-}"
+CURRENT_PACKAGE="@linxin666/dsh-web-all"
+LEGACY_PACKAGE="@linxin666/dsh-web-ui-all"
 
 say()  { printf '\033[32m[e2e-mount]\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[e2e-mount]\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31m[e2e-mount]\033[0m %s\n' "$*" >&2; exit 1; }
 
-command -v node >/dev/null 2>&1 || die "未找到 node（DSH 运行需要 Node.js >= 20）"
+command -v node >/dev/null 2>&1 || die "未找到 node"
 command -v pnpm >/dev/null 2>&1 || die "未找到 pnpm（dsh plugin 转发给 pnpm）"
 
-if ! command -v "$DSH_CMD" >/dev/null 2>&1; then
+if ! command -v "${DSH_CMD%% *}" >/dev/null 2>&1; then
   if command -v npx >/dev/null 2>&1; then
     say "PATH 上无 ${DSH_CMD}，回退 npx -y --package @deepseek-ai/dsh"
     DSH_CMD="npx -y --package @deepseek-ai/dsh dsh"
@@ -64,167 +66,219 @@ if ! command -v "$DSH_CMD" >/dev/null 2>&1; then
   fi
 fi
 
-[ -f "$WEB_UI_ALL_DIR/package.json" ] || die "聚合包目录不存在：$WEB_UI_ALL_DIR"
-
-OWNED_SCRATCH=""
 if [ -n "${DSH_HOME_BASE:-}" ]; then
-  # 调用方给根目录时先挡住真实 home：该值下面会被当作 scratch 使用与清理。
   _base_real="$(cd "$DSH_HOME_BASE" 2>/dev/null && pwd -P || printf '%s' "$DSH_HOME_BASE")"
   _home_real="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
   case "$_base_real" in
-    "/"|"$_home_real"|"$_home_real/.dsh") die "DSH_HOME_BASE 指向真实 home（$_base_real）；请改用一个专门的 scratch 目录" ;;
+    "/"|"$_home_real"|"$_home_real/.dsh"|"$ROOT") die "DSH_HOME_BASE 指向真实 home 或仓库目录（$_base_real）；请用专门的 scratch 父目录" ;;
   esac
+  mkdir -p "$DSH_HOME_BASE"
   SCRATCH="$DSH_HOME_BASE"
+  RUN_DIR="$(mktemp -d "$SCRATCH/dsh-web-mount.XXXXXX")"
+  OWNED_SCRATCH=""
 else
   SCRATCH="$(mktemp -d /tmp/dsh-web-ui-e2e.XXXXXX)"
+  RUN_DIR="$SCRATCH"
   OWNED_SCRATCH=1
 fi
-export DSH_HOME="$SCRATCH/home"
-WORKSPACE_DIR="$SCRATCH/workspace"
-LOG_DIR="$SCRATCH"
-WEB_LOG="$LOG_DIR/web.log"
-mkdir -p "$DSH_HOME/profiles/web" "$WORKSPACE_DIR"
-say "scratch home: ${DSH_HOME}（DSH_HOME=${DSH_HOME}）"
+LOG_DIR="$RUN_DIR"
 
 SERVER_PID=""
-cleanup() {
-  local code=$?
+kill_server() {
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
+  SERVER_PID=""
+}
+
+cleanup() {
+  local code=$?
+  trap - EXIT
+  kill_server
   if [ -z "${KEEP_HOME:-}" ]; then
-    if [ -n "$OWNED_SCRATCH" ]; then
-      rm -rf "$SCRATCH"
-    else
-      # 调用方提供的根目录只清理本次运行自己的子目录，绝不整棵删除。
-      rm -rf "$SCRATCH/home" "$SCRATCH/workspace"
-    fi
+    rm -rf "$RUN_DIR"
+    if [ -n "$OWNED_SCRATCH" ]; then rm -rf "$SCRATCH"; fi
   else
-    warn "KEEP_HOME 已设置，保留 $SCRATCH"
+    warn "KEEP_HOME 已设置，保留 $RUN_DIR"
   fi
   exit "$code"
 }
 trap cleanup EXIT
 
-say "打包聚合包：pnpm pack（${WEB_UI_ALL_DIR}）..."
-TARBALL="$(cd "$WEB_UI_ALL_DIR" && pnpm pack --silent 2>/dev/null | tail -1)"
-TARBALL="$(cd "$WEB_UI_ALL_DIR" && pwd)/$TARBALL"
-[ -f "$TARBALL" ] || die "pnpm pack 未产出 tarball（${WEB_UI_ALL_DIR}）"
-say "tarball: $TARBALL"
-
-if [ -n "$FAMILY_TGZS_DIR" ]; then
-  [ -d "$FAMILY_TGZS_DIR" ] || die "FAMILY_TGZS_DIR 不存在：$FAMILY_TGZS_DIR"
-fi
-say "解析聚合包 tarball 依赖（auto=仅未发布走本地；FAMILY_TGZS_DIR=${FAMILY_TGZS_DIR:-无}）"
-REWRITE_DIR="$SCRATCH/tarball-rewrite"
-mkdir -p "$REWRITE_DIR"
-# GNU tar reads a "C:\..." argument as a remote host spec; --force-local keeps
-# it a local path on the Windows/MSYS lane. Empty everywhere else.
-TAR_LOCAL=()
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) TAR_LOCAL=(--force-local) ;; esac
-tar ${TAR_LOCAL[@]+"${TAR_LOCAL[@]}"} -xzf "$TARBALL" -C "$REWRITE_DIR"
-PACKAGE_JSON="$REWRITE_DIR/package/package.json"
-REWRITE_ARGS=(--root "$ROOT")
-if [ -n "$FAMILY_TGZS_DIR" ]; then
-  REWRITE_ARGS+=(--family-dir "$FAMILY_TGZS_DIR")
-fi
-node "$ROOT/scripts/e2e-mount-rewrite" "$PACKAGE_JSON" "${REWRITE_ARGS[@]}"
-TARBALL="$SCRATCH/dsh-web-all-rewritten.tgz"
-tar ${TAR_LOCAL[@]+"${TAR_LOCAL[@]}"} -czf "$TARBALL" -C "$REWRITE_DIR" package
-say "改写后 tarball: $TARBALL"
-
-# 步骤 2：引导 scratch profile（web 模板；先写 pnpm-workspace.yaml 的
-# allowBuilds / minimumReleaseAgeExclude，避免 pnpm 11 strict-dep-builds
-# 拦截 node-pty/protobufjs/cloudflared 或拒绝 <24h 新版本——同 install.sh）
-PROFILE_DIR="$DSH_HOME/profiles/web"
-cat > "$PROFILE_DIR/package.json" <<EOF
-{
-  "name": "dsh-profile-web",
-  "private": true,
-  "dependencies": {},
-  "dsh": {
-    "profile": {
-      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]
-    }
-  }
+run_dsh_in_home() {
+  local home="$1"
+  shift
+  DSH_HOME="$home" $DSH_CMD "$@"
 }
-EOF
-printf '[]\n' > "$PROFILE_DIR/cordis.patch.yml"
-cat > "$PROFILE_DIR/pnpm-workspace.yaml" <<'EOF'
-packages:
-  - .
 
-nodeLinker: hoisted
-autoInstallPeers: false
-
-allowBuilds:
-  '@deepseek-ai/dsh-subprocess-local': true
-  koffi: true
-  node-pty: true
-  protobufjs: true
-  cloudflared: true
-  cpu-features: true
-  ssh2: true
-
-minimumReleaseAgeExclude:
-  - '@deepseek-ai/*'
-  - '@linxin666/*'
-EOF
-
-# Native optional packages outside this host's platform are not inputs of this smoke.
-node -e 'const fs = require("fs"); const libc = process.report.getReport().header.glibcVersionRuntime ? "glibc" : "unknown"; fs.appendFileSync(process.argv[1], `\nsupportedArchitectures:\n  os:\n    - ${process.platform}\n  cpu:\n    - ${process.arch}\n  libc:\n    - ${libc}\n`)' "$PROFILE_DIR/pnpm-workspace.yaml"
-
-DSH_COHORT="$(node --input-type=module -e 'import semver from "semver"; import { readFileSync } from "node:fs"; const manifest = JSON.parse(readFileSync(process.argv[1], "utf8")); const version = semver.minVersion(manifest.dsh?.engines?.dsh ?? ""); if (!version) throw new Error("dsh.engines.dsh has no minimum version"); process.stdout.write(version.version)' "$WEB_UI_ALL_DIR/package.json")"
-say "安装官方基础包 @deepseek-ai/dsh-base / dsh-web-app@${DSH_COHORT}..."
-$DSH_CMD plugin --profile web add "@deepseek-ai/dsh-base@${DSH_COHORT}"
-$DSH_CMD plugin --profile web add "@deepseek-ai/dsh-web-app@${DSH_COHORT}"
-
-TARBALL_URL="$(node -e 'const { pathToFileURL } = require("node:url"); console.log(pathToFileURL(process.argv[1]).href)' "$TARBALL")"
-say "执行 dsh plugin --profile web add $TARBALL_URL ..."
-$DSH_CMD plugin --profile web add "$TARBALL_URL"
-
-if ! node -e '
-  const fs = require("fs");
-  const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-  const bundles = p.dsh?.profile?.bundles ?? [];
-  process.exit(bundles.some(b => b === "@linxin666/dsh-web-all") ? 0 : 1);
-' "$PROFILE_DIR/package.json"; then
-  warn "dsh-web-all 未出现在 dsh.profile.bundles 中——挂载未注册"
-  cat "$PROFILE_DIR/package.json"
-  exit 1
-fi
-say "挂载已注册：dsh.profile.bundles 包含 @linxin666/dsh-web-all"
-
-say "启动 dsh web（port=${PORT}）..."
-$DSH_CMD web --port "$PORT" > "$WEB_LOG" 2>&1 &
-SERVER_PID=$!
-
-URL=""
-for _ in $(seq 1 150); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    echo "=== dsh web 提前退出，日志尾部 ===" >&2
-    tail -30 "$WEB_LOG" >&2 || true
-    exit 1
+dsh_step() {
+  local label="$1" home="$2" logname="$3"
+  shift 3
+  local log="$LOG_DIR/$logname"
+  if ! run_dsh_in_home "$home" "$@" > "$log" 2>&1; then
+    warn "步骤失败：$label（日志尾部如下）"
+    tail -n 60 "$log" >&2 || true
+    die "$label 失败"
   fi
-  # alpha.2 hosts print the tokenized root URL (`?token=<launch token>`) and
-  # serve the browser-auth fence against it; the token must survive the parse
-  # or Playwright lands on the 401 page. Capture up to the next token boundary
-  # (the line ends after the URL or at the ` (LAN: ...)` suffix).
-  if URL="$(grep -oE 'dsh web: http://127\.0\.0\.1:[0-9]+[^ )]*' "$WEB_LOG" | head -1 | awk '{print $3}')" && [ -n "$URL" ]; then
+  say "步骤通过：$label"
+}
+
+seed_profile() {
+  local profile_dir="$1"
+  mkdir -p "$profile_dir"
+  node "$ROOT/scripts/e2e-registry.mjs" seed-profile --dir "$profile_dir"
+}
+
+boot_and_render() {
+  local home_dir="$1" workspace_dir="$2" label="$3"
+  local log="$LOG_DIR/web-$label.log"
+  local url=""
+  mkdir -p "$workspace_dir"
+  say "启动 dsh web（$label, port=${PORT}）..."
+  DSH_HOME="$home_dir" DSH_TELEMETRY_DISABLED="${DSH_TELEMETRY_DISABLED:-1}" $DSH_CMD web --port "$PORT" > "$log" 2>&1 &
+  SERVER_PID=$!
+  for _ in $(seq 1 150); do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      warn "[$label] dsh web 提前退出，日志尾部："
+      tail -n 40 "$log" >&2 || true
+      die "[$label] dsh web 提前退出"
+    fi
+    if url="$(grep -oE 'dsh web: http://127\.0\.0\.1:[0-9]+[^ )]*' "$log" | head -1 | awk '{print $3}')" && [ -n "$url" ]; then
+      break
+    fi
+    sleep 1
+  done
+  if [ -z "$url" ]; then
+    tail -n 40 "$log" >&2 || true
+    die "[$label] 150s 内未等到 dsh web 就绪 URL"
+  fi
+  say "[$label] dsh web 就绪：$url"
+  say "[$label] 运行 Playwright 无头渲染 lane..."
+  if ! (cd "$ROOT" && DSH_E2E_URL="$url" DSH_E2E_WORKSPACE="$workspace_dir" pnpm exec playwright test); then
+    tail -n 40 "$log" >&2 || true
+    die "[$label] Playwright 无头渲染失败"
+  fi
+  if node -e 'const fs = require("fs"); const log = fs.readFileSync(process.argv[1], "utf8"); process.exit(/entries? did not activate|failed to import|: never started/.test(log) ? 0 : 1)' "$log"; then
+    tail -n 40 "$log" >&2 || true
+    die "[$label] 宿主日志包含插件导入或激活失败"
+  fi
+  kill_server
+  say "[$label] 挂载、无头渲染与宿主日志检查通过"
+}
+
+run_checkout_intent() {
+  say "intent=checkout：使用 FAMILY_TGZS_DIR=$FAMILY_TGZS_DIR 与当前 checkout 打包产物"
+  [ -f "$WEB_UI_ALL_DIR/package.json" ] || die "聚合包目录不存在：$WEB_UI_ALL_DIR"
+  [ -d "$FAMILY_TGZS_DIR" ] || die "FAMILY_TGZS_DIR 不存在：$FAMILY_TGZS_DIR"
+
+  local pack_dir="$RUN_DIR/pack"
+  mkdir -p "$pack_dir"
+  say "打包 checkout 聚合包（$WEB_UI_ALL_DIR）..."
+  (cd "$WEB_UI_ALL_DIR" && pnpm pack --pack-destination "$pack_dir" --silent >/dev/null)
+  local tarball=""
+  for candidate in "$pack_dir"/*.tgz; do
+    [ -f "$candidate" ] || continue
+    tarball="$candidate"
     break
+  done
+  [ -n "$tarball" ] && [ -f "$tarball" ] || die "pnpm pack 未产出 tarball（$pack_dir）"
+
+  local rewrite_dir="$RUN_DIR/tarball-rewrite"
+  mkdir -p "$rewrite_dir"
+  local tar_local=()
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) tar_local=(--force-local) ;; esac
+  tar ${tar_local[@]+"${tar_local[@]}"} -xzf "$tarball" -C "$rewrite_dir"
+  local package_json="$rewrite_dir/package/package.json"
+  node "$ROOT/scripts/e2e-mount-rewrite" "$package_json" --root "$ROOT" --family-dir "$FAMILY_TGZS_DIR"
+  local rewritten="$RUN_DIR/dsh-web-all-rewritten.tgz"
+  tar ${tar_local[@]+"${tar_local[@]}"} -czf "$rewritten" -C "$rewrite_dir" package
+
+  local home="$RUN_DIR/checkout-home"
+  local profile="$home/profiles/web"
+  mkdir -p "$profile"
+  seed_profile "$profile"
+  export DSH_HOME="$home"
+  local cohort
+  cohort="$(cd "$ROOT" && node --input-type=module -e 'import semver from "semver"; import { readFileSync } from "node:fs"; const manifest = JSON.parse(readFileSync(process.argv[1], "utf8")); const version = semver.minVersion(manifest.dsh?.engines?.dsh ?? ""); if (!version) throw new Error("dsh.engines.dsh has no minimum version"); process.stdout.write(version.version)' "$package_json")"
+  say "安装官方基础包 @deepseek-ai/dsh-base / dsh-web-app@$cohort..."
+  dsh_step "安装 dsh-base@$cohort" "$home" checkout-base.log plugin --profile web add "@deepseek-ai/dsh-base@$cohort"
+  dsh_step "安装 dsh-web-app@$cohort" "$home" checkout-web-app.log plugin --profile web add "@deepseek-ai/dsh-web-app@$cohort"
+  local tarball_url
+  tarball_url="$(node -e 'const { pathToFileURL } = require("node:url"); console.log(pathToFileURL(process.argv[1]).href)' "$rewritten")"
+  dsh_step "挂载 checkout 聚合包 tarball" "$home" checkout-add.log plugin --profile web add "$tarball_url"
+  node "$ROOT/scripts/e2e-registry.mjs" ensure-bundle --dir "$profile" --name "$CURRENT_PACKAGE"
+  local expected_version
+  expected_version="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$package_json")"
+  node "$ROOT/scripts/e2e-registry.mjs" assert-installed --dir "$profile" --name "$CURRENT_PACKAGE" --version "$expected_version"
+  boot_and_render "$home" "$RUN_DIR/workspace-checkout" checkout
+}
+
+run_registry_intent() {
+  say "intent=registry：直接从 $REGISTRY_URL 真装线上包，不 pack 本地包、不改写依赖"
+  export npm_config_registry="$REGISTRY_URL" NPM_CONFIG_REGISTRY="$REGISTRY_URL"
+  local target_args=(--name "$CURRENT_PACKAGE" --registry "$REGISTRY_URL")
+  if [ -n "$RELEASE_VERSION" ]; then target_args+=(--version "$RELEASE_VERSION"); fi
+  local version
+  version="$(node "$ROOT/scripts/e2e-registry.mjs" resolve-target "${target_args[@]}")"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "解析到的目标版本非法：$version"
+
+  local current_home="$RUN_DIR/current-home"
+  local current_profile="$current_home/profiles/web"
+  mkdir -p "$current_profile" "$RUN_DIR/workspace-current"
+  seed_profile "$current_profile"
+  dsh_step "[current] 真装线上聚合包 $CURRENT_PACKAGE@$version" "$current_home" current-add.log plugin --profile web add "$CURRENT_PACKAGE@$version"
+  node "$ROOT/scripts/e2e-registry.mjs" ensure-bundle --dir "$current_profile" --name "$CURRENT_PACKAGE"
+  node "$ROOT/scripts/e2e-registry.mjs" assert-installed --dir "$current_profile" --name "$CURRENT_PACKAGE" --version "$version"
+  dsh_step "[current] --dump-config" "$current_home" dump-current.log --profile web --dump-config
+  node "$ROOT/scripts/e2e-registry.mjs" check-dump --file "$LOG_DIR/dump-current.log" --present "$CURRENT_PACKAGE"
+  boot_and_render "$current_home" "$RUN_DIR/workspace-current" current
+
+  local legacy_home="$RUN_DIR/legacy-home"
+  local legacy_profile="$legacy_home/profiles/web"
+  mkdir -p "$legacy_profile" "$RUN_DIR/workspace-legacy"
+  seed_profile "$legacy_profile"
+  local legacy_version="$LEGACY_VERSION"
+  if [ -z "$legacy_version" ]; then
+    legacy_version="$(node "$ROOT/scripts/e2e-registry.mjs" resolve-target --name "$LEGACY_PACKAGE" --registry "$REGISTRY_URL")"
   fi
-  sleep 1
-done
-[ -n "$URL" ] || { echo "=== 150s 内未等到 dsh web 就绪，日志尾部 ===" >&2; tail -40 "$WEB_LOG" >&2 || true; exit 1; }
-say "dsh web 就绪：${URL}（pid ${SERVER_PID}）"
+  [[ "$legacy_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "解析到的 legacy 版本非法：$legacy_version"
+  say "[legacy] 校验线上 legacy 包 $LEGACY_PACKAGE@$legacy_version tarball integrity / coverage / migrate.to..."
+  node "$ROOT/scripts/e2e-registry.mjs" verify-legacy-artifact --name "$LEGACY_PACKAGE" --version "$legacy_version" --registry "$REGISTRY_URL" --current "$CURRENT_PACKAGE"
 
-say "运行 Playwright 无头渲染 lane..."
-DSH_E2E_URL="$URL" DSH_E2E_WORKSPACE="$WORKSPACE_DIR" \
-  pnpm exec playwright test
+  local legacy_log="$LOG_DIR/legacy-install.log"
+  local legacy_index=-1
+  local legacy_mode=""
+  say "[legacy] 尝试官方 CLI 真装线上 legacy 包 $LEGACY_PACKAGE@$legacy_version..."
+  if run_dsh_in_home "$legacy_home" plugin --profile web add "$LEGACY_PACKAGE@$legacy_version" > "$legacy_log" 2>&1; then
+    legacy_index="$(node "$ROOT/scripts/e2e-registry.mjs" bundle-index --dir "$legacy_profile" --name "$LEGACY_PACKAGE")"
+    node "$ROOT/scripts/e2e-registry.mjs" ensure-bundle --dir "$legacy_profile" --name "$LEGACY_PACKAGE"
+    node "$ROOT/scripts/e2e-registry.mjs" assert-installed --dir "$legacy_profile" --name "$LEGACY_PACKAGE" --version "$legacy_version"
+    legacy_mode="official-cli-installed"
+    say "[legacy] 官方 CLI 真装成功；按迁移路径 remove legacy 后安装线上 $CURRENT_PACKAGE@$version"
+    dsh_step "[legacy] 移除已安装的线上 legacy 包" "$legacy_home" legacy-remove.log plugin --profile web remove "$LEGACY_PACKAGE"
+    node "$ROOT/scripts/e2e-registry.mjs" assert-deps-absent --dir "$legacy_profile" --name "$LEGACY_PACKAGE"
+  else
+    local legacy_rc=$?
+    legacy_mode="legacy-artifact-verified-cli-install-rejected"
+    warn "[legacy] 官方 CLI 安装线上 legacy $LEGACY_PACKAGE@$legacy_version 返回退出码 $legacy_rc；不改版本、不强绕构建/兼容门。命令输出尾部："
+    tail -n 60 "$legacy_log" >&2 || true
+    warn "[legacy] 线上 legacy tarball integrity/coverage/migrate.to 已硬校验通过；失败安装的一次性 scratch profile 留有失败原生构建状态，重建干净 scratch 子目录验证迁移目标安装与渲染"
+    rm -rf "$legacy_profile"
+    mkdir -p "$legacy_profile"
+    seed_profile "$legacy_profile"
+  fi
 
-if ! node -e 'const fs = require("fs"); const log = fs.readFileSync(process.argv[1], "utf8"); process.exit(/entries? did not activate|failed to import|: never started/.test(log) ? 1 : 0)' "$WEB_LOG"; then
-  die "宿主日志包含插件导入或激活失败；完整日志：$WEB_LOG"
+  dsh_step "[legacy profile] 安装线上目标聚合包 $CURRENT_PACKAGE@$version" "$legacy_home" legacy-target-add.log plugin --profile web add "$CURRENT_PACKAGE@$version"
+  node "$ROOT/scripts/e2e-registry.mjs" finalize-migration --dir "$legacy_profile" --legacy "$LEGACY_PACKAGE" --current "$CURRENT_PACKAGE" --version "$version" --legacy-index "$legacy_index"
+  dsh_step "[legacy] 迁移后 --dump-config" "$legacy_home" dump-legacy-migrated.log --profile web --dump-config
+  node "$ROOT/scripts/e2e-registry.mjs" check-dump --file "$LOG_DIR/dump-legacy-migrated.log" --present "$CURRENT_PACKAGE" --absent "$LEGACY_PACKAGE"
+  boot_and_render "$legacy_home" "$RUN_DIR/workspace-legacy" legacy-migrated
+  say "registry intent 汇总：current $CURRENT_PACKAGE@$version 真装+渲染通过；legacy $LEGACY_PACKAGE@$legacy_version（$legacy_mode）迁移到 $CURRENT_PACKAGE@$version 后 --dump-config 与渲染通过"
+}
+
+if [ -n "$FAMILY_TGZS_DIR" ]; then
+  run_checkout_intent
+else
+  run_registry_intent
 fi
-
-say "通过：聚合包挂载到真实 DSH 后无头渲染未崩溃，不内置的 better-sidebar 与被排除的 archive-manager 均缺席"

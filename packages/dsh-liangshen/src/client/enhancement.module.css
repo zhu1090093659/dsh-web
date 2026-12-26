@@ -1,7 +1,7 @@
 .root {
   box-sizing: border-box;
   width: 100%;
-  max-width: var(--dsh-composer-card-max-width, 100%);
+  max-width: min(100%, var(--dsh-composer-card-max-width, 780px));
   display: flex;
   flex-direction: column;
   gap: 6px;

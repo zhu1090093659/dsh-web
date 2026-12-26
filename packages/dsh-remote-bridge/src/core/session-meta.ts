@@ -25,9 +25,33 @@ export interface WorkspaceFace {
   readonly updatedAt?: string
 }
 
+export interface WorkspaceRowFace {
+  readonly id: string
+  readonly path?: string | undefined
+  readonly defaultEnvironmentId?: string | undefined
+  readonly title: string
+  readonly createdAt?: string
+  readonly updatedAt?: string
+}
+
 export interface WorkspacesFace extends ArchiveSetFace {
-  list(): readonly WorkspaceFace[]
+  list(): readonly WorkspaceRowFace[]
+  readonly environments?: { mainDirectory?(id: string): string } | undefined
   readonly pinnedSessionIds: readonly string[]
+}
+
+function resolveWorkspacePath(registry: WorkspacesFace, workspace: WorkspaceRowFace): string {
+  if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path
+  const envId = workspace.defaultEnvironmentId
+  if (typeof envId !== 'string' || envId === '') return ''
+  const mainDirectory = registry.environments?.mainDirectory
+  if (typeof mainDirectory !== 'function') return ''
+  try {
+    const resolved = mainDirectory.call(registry.environments, envId)
+    return typeof resolved === 'string' ? resolved : ''
+  } catch {
+    return ''
+  }
 }
 
 export interface WorkspaceListAnswer {
@@ -116,7 +140,7 @@ export class SessionMeta {
     return {
       workspaces: registry.list().map(workspace => ({
         id: workspace.id,
-        path: workspace.path,
+        path: resolveWorkspacePath(registry, workspace),
         title: workspace.title,
         ...(workspace.createdAt === undefined ? {} : { createdAt: workspace.createdAt }),
         ...(workspace.updatedAt === undefined ? {} : { updatedAt: workspace.updatedAt }),

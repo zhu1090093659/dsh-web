@@ -213,28 +213,28 @@ describe('the local workspace registry', () => {
     expect(unreadable).toBeUndefined()
   })
 
-  it('operator on an environment-backed host resolves the workspace main directory', () => {
-    // Given a v3 registry whose rows carry defaultEnvironmentId and no path
-    const asked: string[] = []
+  it('operator resolving a workspace on an environment-backed registry reads the default environment directory and handles failures', () => {
+    // Given a registry whose workspace rows omit path and resolve directories through environments
     const registry: WorkspaceRegistrySeat = {
-      list: () => [{ id: WORKSPACE_ID, defaultEnvironmentId: 'env-1' }],
+      list: () => [
+        { id: WORKSPACE_ID, defaultEnvironmentId: 'env-1' },
+        { id: 'ws-broken', defaultEnvironmentId: 'env-bad' },
+      ],
       environments: {
-        mainDirectory: (id: string) => {
-          asked.push(id)
-          if (id !== 'env-1') throw new Error('unknown environment')
-          return '/home/dev/environment-main'
+        mainDirectory: (id: string): string => {
+          if (id === 'env-1') return '/repo/from-env'
+          throw new Error('environment unavailable')
         },
       },
     }
 
-    // When the pinned workspace and an unknown id are resolved
+    // When both workspaces are resolved
     const resolved = readWorkspaceDirectory(registry, WORKSPACE_ID)
-    const unknown = readWorkspaceDirectory(registry, 'ws-missing')
+    const broken = readWorkspaceDirectory(registry, 'ws-broken')
 
-    // Then environments.mainDirectory answers for the matching workspace only
-    expect(resolved).toBe('/home/dev/environment-main')
-    expect(unknown).toBeUndefined()
-    expect(asked).toEqual(['env-1'])
+    // Then the resolvable environment returns its directory and the throwing one returns undefined
+    expect(resolved).toBe('/repo/from-env')
+    expect(broken).toBeUndefined()
   })
 
   it('operator whose host serves no workspace registry keeps running, and only a local-source run is refused', () => {

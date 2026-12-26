@@ -4,6 +4,8 @@ Status: implemented
 
 Partially superseded (2026-09-17): the pet-linkage decision below was removed — see [dsh-usage drops the pet bubble](../simplification/2026-09-17-usage-pet-decoupling-collapsed-summary.md). The section, ledger, probes, and pricing decisions stay current. Extended (2026-10-03): a day is now a first-class window served on demand — see [the per-day usage pickers](2026-10-03-usage-per-day-usage-picker.md).
 
+Partially superseded (2026-12-26): the three-tab split (usage, plans, Token Bank) and the standalone day `select` picker on the usage card described in the browser-half bullet are superseded by the two-tab Overview and Token Bank surface with period segments, a calendar range picker and trend-bar drill-down — see [the Magpie-inspired Usage overview](2026-12-26-usage-magpie-overview-ux.md). The Token Bank tab, ledger retention, host probes, spend pricing and `dshUsage` budget service decisions in this note remain current.
+
 ## Problem
 
 DSH routes model calls through pluggable pi-ai providers (kimi-coding, zai-coding-cn, opencode-go, deepseek, ...), each with its own credential and its own billing model — pay-as-you-go balance or a coding-plan quota with rolling windows. Nothing in the family showed any of that: the removed dsh-live-stats estimated tokens client-side but never per-provider, and a third-party community plugin (dsh-provider-usage) covers DeepSeek-centric balances only. The user asked for a first-party plugin that (a) detects balance/plan usage for every configured provider, (b) keeps a live token usage ledger, (c) lives as a first-level settings section below the Workshop entry, and (d) feeds the current provider's status to the pet as a dedicated bubble.

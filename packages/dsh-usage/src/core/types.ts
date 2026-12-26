@@ -58,6 +58,8 @@ export interface UsageDaySummary {
   totals: UsageTokenTotals
 }
 
+export interface UsageDayPoint { date: string; totals: UsageTokenTotals }
+
 
 export interface UsageDayView {
 
@@ -112,6 +114,14 @@ export interface UsageWindowSummary {
   to: string
   totals: UsageTokenTotals
   providers: UsageProviderSummary[]
+}
+
+export interface UsageWindowView {
+  from: string
+  to: string
+  totals: UsageTokenTotals
+  providers: UsageProviderSummary[]
+  daily: UsageDayPoint[]
 }
 
 
@@ -169,6 +179,8 @@ export interface UsageOverviewView {
     range?: UsageWindowSummary
 
     all?: UsageWindowSummary
+
+    window?: UsageWindowView
 
     observedSpend?: ObservedSpendView
   }

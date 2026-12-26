@@ -1,147 +1,56 @@
-
-
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react'
 import type { UsageStoreInstance } from './usage-store.ts'
-import { providerDisplayName, t } from './locales.ts'
+import { t } from './locales.ts'
 import styles from './usage.module.css'
 import cardCss from './settings-card.module.css'
-import { PeakBadge } from './PeakBadge.tsx'
 import { SegmentGroup } from './SegmentGroup.tsx'
 import { UsagePage } from './UsagePage.tsx'
 import type { UsageSettingsCardFace } from './usage-settings-card.ts'
 import { isDeepSeekProviderRoute } from '../core/adapters.ts'
-import { deepseekPeriodAt } from '../core/pricing.ts'
+import { totalTokens, localDateKey } from '../core/ledger.ts'
+import { USAGE_AUTO_REFRESH_KEY, USAGE_BREAKDOWN_SORT_KEY, USAGE_PERIOD_STORAGE_KEY, parseAutoRefreshSec, parseBreakdownSort, parseStoredPeriodSelection, resolvePeriodRange, serializePeriodSelection, type BreakdownSort, type PeriodPreset, type PeriodSelection } from '../core/period.ts'
 import { voucherData, drawVoucher, faceValue, formatDay, formatDenomination, loadVoucherArt } from './voucher.ts'
-import type { ObservedSpendView, ProviderSnapshotView, UsageDayView, UsageOverviewView, UsageProviderSummary, UsageTokenTotals, UsageWindowSummary } from '../core/types.ts'
+import type { ObservedSpendView, UsageDayView, UsageWindowSummary, UsageWindowView } from '../core/types.ts'
 import { formatSpend, type SpendDisplay } from '../core/spend.ts'
 import { useVisiblePolling } from './visible-polling.ts'
+import { fallbackWindowForRange, formatTokensCompact, safeStorageGet, safeStorageSet } from './overview-format.ts'
+import { PeriodBar } from './PeriodBar.tsx'
+import { QuotaSection } from './QuotaSection.tsx'
+import { UsageKpis } from './UsageKpis.tsx'
+import { TrendChart } from './TrendChart.tsx'
+import { ModelsBreakdown, ProvidersBreakdown } from './BreakdownSection.tsx'
 
 export type { UsageSettings } from './usage-settings-card.ts'
 
-
 export interface UsageSectionFace {
-
   store: UsageStoreInstance
-
   poll: () => void
-
   refresh: () => void
-
   loadDay: (date: string) => Promise<UsageDayView>
-
   settingsCard: UsageSettingsCardFace
+  loadWindow?: (range: { from: string; to: string }, signal?: AbortSignal) => Promise<UsageWindowView>
+  refreshAsync?: () => Promise<void>
 }
 
 export interface UsageSectionProps extends UsageSectionFace {
-
   close: () => void
 }
 
-
 export const SECTION_POLL_MS = 60_000
 
-
 const BANK_ALL_DAYS = 'all'
-
+const SECTION_TABS = ['overview', 'bank'] as const
+type SectionTab = (typeof SECTION_TABS)[number]
 
 export function formatTokens(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0'
-  if (value < 1000) return String(value)
-  if (value < 1_000_000) return trim(value / 1000) + 'k'
-  if (value < 1_000_000_000) return trim(value / 1_000_000) + 'M'
-  return trim(value / 1_000_000_000) + 'B'
+  return formatTokensCompact(value)
 }
-
-function trim(value: number): string {
-  return value >= 100 ? String(Math.round(value)) : value.toFixed(value >= 10 ? 1 : 2).replace(/\.?0+$/, '')
-}
-
-function formatTime(ms: number): string {
-  try {
-    return new Date(ms).toLocaleTimeString()
-  } catch {
-    return ''
-  }
-}
-
-function toneClass(percent: number): string {
-  if (percent >= 90) return styles.barLow
-  if (percent >= 70) return styles.barWarn
-  return styles.barFill
-}
-
-
-function isConfigured(provider: ProviderSnapshotView): boolean {
-
-  return provider.credential !== 'none'
-}
-
-function TotalsRow(props: { totals: UsageTokenTotals }): ReactNode {
-  const { totals } = props
-  return (
-    <div className={styles.statRow} data-dsh-layout="usage-totals">
-      <div className={styles.stat} data-dsh-stat="total">
-        <span className={styles.statValue}>{formatTokens(totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens)}</span>
-        <span className={styles.statLabel}>{t('usage.tokens.total')}</span>
-      </div>
-      <div className={styles.stat} data-dsh-stat="input">
-        <span className={styles.statValue}>{formatTokens(totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens)}</span>
-        <span className={styles.statLabel}>{t('usage.tokens.input')}</span>
-      </div>
-      <div className={styles.stat} data-dsh-stat="output">
-        <span className={styles.statValue}>{formatTokens(totals.outputTokens)}</span>
-        <span className={styles.statLabel}>{t('usage.tokens.output')}</span>
-      </div>
-      <div className={styles.stat} data-dsh-stat="cache-read">
-        <span className={styles.statValue}>{formatTokens(totals.cacheReadTokens)}</span>
-        <span className={styles.statLabel}>{t('usage.tokens.cacheRead')}</span>
-      </div>
-      <div className={styles.stat} data-dsh-stat="cache-write">
-        <span className={styles.statValue}>{formatTokens(totals.cacheWriteTokens)}</span>
-        <span className={styles.statLabel}>{t('usage.tokens.cacheWrite')}</span>
-      </div>
-      <div className={styles.stat} data-dsh-stat="calls">
-        <span className={styles.statValue}>{formatTokens(totals.calls)}</span>
-        <span className={styles.statLabel}>{t('usage.calls', { n: totals.calls })}</span>
-      </div>
-    </div>
-  )
-}
-
-function balanceLine(provider: ProviderSnapshotView): ReactNode {
-  if (provider.balance !== undefined) {
-    return <span className={styles.providerBalance}>{provider.balance.currency.toUpperCase() === 'CNY' ? '¥' : provider.balance.currency.toUpperCase() === 'USD' ? '$' : ''}{provider.balance.totalBalance}{provider.balance.currency.toUpperCase() !== 'CNY' && provider.balance.currency.toUpperCase() !== 'USD' ? ' ' + provider.balance.currency.toUpperCase() : ''}</span>
-  }
-  if (provider.credential === 'oauth') return <span className={styles.muted}>{t('usage.oauth')}</span>
-  if (provider.credential === 'none') return <span className={styles.muted}>{t('usage.balance.noCredential')}</span>
-
-  if (provider.balanceSupported === false) return <span className={styles.muted}>{t('usage.balance.unsupported')}</span>
-  if (!provider.supported) return <span className={styles.muted}>{t('usage.balance.unsupported')}</span>
-  return null
-}
-
-function ProviderRow(props: { provider: ProviderSnapshotView; current?: string }): ReactNode {
-  const { provider, current } = props
-  return (
-    <div className={styles.providerRow} data-dsh-part="provider-row">
-      <span className={styles.providerName}>
-        {providerDisplayName(provider.provider, provider.displayName)}
-        {current === provider.provider && <span className={styles.currentBadge}>{t('usage.current')}</span>}
-      </span>
-      <span className={styles.providerTokens}>{balanceLine(provider)}</span>
-    </div>
-  )
-}
-
 
 interface DayLoad {
   status: 'loading' | 'ready' | 'error'
-
   view?: UsageDayView
-
   error?: string
 }
-
 
 function useDayView(loadDay: (date: string) => Promise<UsageDayView>, date: string | undefined, today: string | undefined): DayLoad | undefined {
   const [load, setLoad] = useState<DayLoad | undefined>(undefined)
@@ -152,7 +61,7 @@ function useDayView(loadDay: (date: string) => Promise<UsageDayView>, date: stri
     }
     let cancelled = false
     setLoad({ status: 'loading' })
-    loadDay(date).then(
+    Promise.resolve().then(() => loadDay(date)).then(
       (view) => { if (!cancelled) setLoad({ status: 'ready', view }) },
       (error: unknown) => { if (!cancelled) setLoad({ status: 'error', error: error instanceof Error ? error.message : String(error) }) },
     )
@@ -161,368 +70,330 @@ function useDayView(loadDay: (date: string) => Promise<UsageDayView>, date: stri
   return load
 }
 
-
-function DayPicker(props: {
-  value: string
-  options: string[]
-  today: string
-
-  leading?: { value: string; label: string }
-  onSelect: (date: string) => void
-
-  part: string
-}): ReactNode {
-  const { value, options, today, leading, onSelect, part } = props
-  if (options.length === 0) return null
-  return (
-    <div className={styles.dayPicker}>
-      <label className={styles.dayPickerLabel} htmlFor={'dsh-usage-day-' + part}>{t('usage.day.label')}</label>
-      <select
-        id={'dsh-usage-day-' + part}
-        className={styles.daySelect}
-        value={value}
-        onChange={(event) => { onSelect(event.target.value) }}
-      >
-        {leading !== undefined && <option value={leading.value}>{leading.label}</option>}
-        {options.map((date) => (
-          <option key={date} value={date}>{date === today ? t('usage.day.today') : date}</option>
-        ))}
-      </select>
-    </div>
-  )
+interface WindowLoadState {
+  key: string
+  data?: UsageWindowView
+  loading: boolean
+  error?: string
 }
 
-
 export function UsageSectionCard(props: UsageSectionProps): ReactNode {
-  const { store, poll, refresh, loadDay, settingsCard } = props
+  const { store, poll, loadDay, settingsCard } = props
   const ui = useSyncExternalStore(store.subscribe, store.getSnapshot)
-
   const card = useSyncExternalStore(settingsCard.store.subscribe, settingsCard.store.getSnapshot)
-  const [tab, setTab] = useState<UsageTab>('usage')
-
-  const [usageDay, setUsageDay] = useState<string | undefined>(undefined)
-  const [bankDay, setBankDay] = useState<string | undefined>(undefined)
-  const [refreshing, setRefreshing] = useState(false)
   const enabled = card.enabled.text !== 'false'
   const rootRef = useVisiblePolling<HTMLUListElement>(enabled, SECTION_POLL_MS, poll)
 
+  const [tab, setTab] = useState<SectionTab>('overview')
+  const [bankDay, setBankDay] = useState<string | undefined>(undefined)
+  const [selection, setSelection] = useState<PeriodSelection>(() => parseStoredPeriodSelection(safeStorageGet(USAGE_PERIOD_STORAGE_KEY)))
+  const [autoRefreshSec, setAutoRefreshSec] = useState<number>(() => parseAutoRefreshSec(safeStorageGet(USAGE_AUTO_REFRESH_KEY)))
+  const [sort, setSort] = useState<BreakdownSort>(() => parseBreakdownSort(safeStorageGet(USAGE_BREAKDOWN_SORT_KEY)))
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshingRef = useRef(false)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [windowRefreshTick, setWindowRefreshTick] = useState(0)
+  const [windowState, setWindowState] = useState<WindowLoadState>({ key: '', loading: false })
+  const [overviewInViewport, setOverviewInViewport] = useState(true)
+  const overviewPanelRef = useRef<HTMLDivElement | null>(null)
+
+  const loadWindowRef = useRef(props.loadWindow)
+  loadWindowRef.current = props.loadWindow
+
   const snapshot = ui.snapshot
+  const todayKey = localDateKey(nowMs)
+  const firstAvailableDay = snapshot?.usage.availableDays?.[0]
+  const resolved = resolvePeriodRange(selection, todayKey, firstAvailableDay)
+  const from = resolved.from
+  const to = resolved.to
+  const windowKey = `${from}..${to}`
+  const snapshotUpdatedAt = snapshot?.updatedAt
+
+  useEffect(() => {
+    const load = loadWindowRef.current
+    if (!enabled || load === undefined) return undefined
+    let cancelled = false
+    const controller = new AbortController()
+    setWindowState((prev) => ({ key: windowKey, data: prev.key === windowKey ? prev.data : undefined, loading: true, error: undefined }))
+    Promise.resolve().then(() => load({ from, to }, controller.signal)).then(
+      (data) => { if (!cancelled) setWindowState({ key: windowKey, data, loading: false }) },
+      (error: unknown) => {
+        if (cancelled) return
+        if (error instanceof Error && error.name === 'AbortError') return
+        const message = error instanceof Error ? error.message : String(error)
+        setWindowState((prev) => ({ key: windowKey, data: prev.key === windowKey ? prev.data : undefined, loading: false, error: message }))
+      },
+    )
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [enabled, from, to, windowKey, windowRefreshTick, snapshotUpdatedAt])
+
+  useEffect(() => {
+    if (!enabled) return undefined
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now())
+    }, 60_000)
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') setNowMs(Date.now())
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    const node = overviewPanelRef.current
+    if (!enabled || tab !== 'overview' || node === null || typeof IntersectionObserver === 'undefined') {
+      setOverviewInViewport(true)
+      return undefined
+    }
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) setOverviewInViewport(entry.isIntersecting)
+    })
+    observer.observe(node)
+    return () => { observer.disconnect() }
+  }, [enabled, tab])
+
+  useEffect(() => {
+    if (!enabled || autoRefreshSec <= 0 || tab !== 'overview' || !overviewInViewport) return undefined
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setWindowRefreshTick((value) => value + 1)
+    }, autoRefreshSec * 1000)
+    return () => { window.clearInterval(timer) }
+  }, [enabled, autoRefreshSec, tab, overviewInViewport])
+
   const todayDate = snapshot?.usage.today.date
-
-  const dayOptions = snapshot === null
-    ? []
-    : [...new Set([todayDate, ...(snapshot.usage.availableDays ?? [])]
-      .filter((date): date is string => date !== undefined))].sort().reverse()
-
-  const usageSelection = usageDay !== undefined && dayOptions.includes(usageDay) ? usageDay : undefined
-  const bankSelection = bankDay !== undefined && dayOptions.includes(bankDay) ? bankDay : undefined
-  const selectedDay = usageSelection ?? todayDate
-  const isToday = selectedDay === todayDate
-  const usageDayLoad = useDayView(loadDay, usageSelection, todayDate)
+  const availableDays = snapshot?.usage.availableDays
+  const bankSelection = bankDay !== undefined && (bankDay === todayDate || (availableDays ?? []).includes(bankDay)) ? bankDay : undefined
   const bankDayLoad = useDayView(loadDay, bankSelection, todayDate)
 
-  const day = isToday ? snapshot?.usage.today : usageDayLoad?.view
+  const fallbackWindow = useMemo(
+    () => (snapshot === null ? undefined : fallbackWindowForRange(snapshot, from, to)),
+    [snapshot, from, to],
+  )
+  const activeWindow = windowState.key === windowKey && windowState.data !== undefined ? windowState.data : fallbackWindow
+
+  const commitSelection = (next: PeriodSelection): void => {
+    setSelection(next)
+    safeStorageSet(USAGE_PERIOD_STORAGE_KEY, serializePeriodSelection(next))
+  }
+
+  const onManualRefresh = (): void => {
+    if (refreshingRef.current) return
+    refreshingRef.current = true
+    setRefreshing(true)
+    const task = props.refreshAsync !== undefined
+      ? props.refreshAsync()
+      : Promise.resolve().then(() => props.refresh())
+    Promise.resolve(task).catch(() => {}).finally(() => {
+      refreshingRef.current = false
+      setRefreshing(false)
+      setWindowRefreshTick((value) => value + 1)
+    })
+  }
+
+  const onRetry = (): void => {
+    try {
+      poll()
+    } catch {
+    }
+    setWindowRefreshTick((value) => value + 1)
+  }
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+    event.preventDefault()
+    const tabs = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])
+    const index = tabs.indexOf(event.currentTarget)
+    if (index < 0 || tabs.length === 0) return
+    const nextIndex = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? tabs.length - 1
+        : event.key === 'ArrowRight'
+          ? (index + 1) % tabs.length
+          : (index - 1 + tabs.length) % tabs.length
+    tabs[nextIndex]?.focus()
+    tabs[nextIndex]?.click()
+  }
+
   const bankDayView = bankSelection === undefined
     ? undefined
-    : bankSelection === todayDate ? snapshot?.usage.today : bankDayLoad?.view
+    : bankSelection === todayDate
+      ? snapshot?.usage.today
+      : bankDayLoad?.view
   const bankWindow = bankSelection === undefined
     ? snapshot?.usage.all ?? snapshot?.usage.range
     : bankDayView === undefined
       ? undefined
       : { from: bankDayView.date, to: bankDayView.date, totals: bankDayView.totals, providers: bankDayView.providers }
 
-  const onRefresh = (): void => {
-    setRefreshing(true)
-    try {
-      refresh()
-    } finally {
-
-      window.setTimeout(() => setRefreshing(false), 3000)
-    }
-  }
-
-
-  if (!enabled || ui.status === 'error' || snapshot === null) {
-    return (
-      <UsagePage card={card} face={settingsCard} enabled={enabled} rootRef={rootRef}>
-        {enabled
-          ? (
-            <span className={styles.muted} data-dsh-part="status-line">
-              {ui.status === 'error' ? t('usage.error', { error: ui.error ?? '' }) : t('usage.loading')}
-            </span>
-          )
-          : null}
-      </UsagePage>
-    )
-  }
-
-  const current = snapshot.current
-  const currentProvider = snapshot.providers.find((provider) => provider.provider === current.provider)
-
-  const deepseekPeriod = deepseekPeriodAt(Date.now())
-  const deepseekVisible = isToday && ((current.provider !== undefined && isDeepSeekProviderRoute(current.provider))
-    || snapshot.usage.today.providers.some((row) => isDeepSeekProviderRoute(row.provider)))
-
-  const planProviders = snapshot.providers.filter((provider) => isConfigured(provider) && (provider.planSupported === true || (provider.planSupported === undefined && provider.plan !== undefined)))
+  const deepSeekVisible = activeWindow !== undefined && from === todayKey && to === todayKey && snapshot !== null && (
+    (snapshot.current.provider !== undefined && isDeepSeekProviderRoute(snapshot.current.provider))
+    || snapshot.usage.today.providers.some((row) => isDeepSeekProviderRoute(row.provider))
+    || activeWindow.providers.some((row) => isDeepSeekProviderRoute(row.provider))
+  )
+  const hasUsage = activeWindow !== undefined && (activeWindow.totals.calls > 0 || totalTokens(activeWindow.totals) > 0)
+  const bankOptions = snapshot === null
+    ? []
+    : [...(snapshot.usage.availableDays ?? [])].filter((date) => date !== todayDate).sort().reverse()
 
   return (
     <UsagePage card={card} face={settingsCard} enabled={enabled} rootRef={rootRef}>
-      <div className={styles.section}>
-        <div className={styles.header} data-dsh-part="header">
-          {}
-          <span className={styles.currentProvider}>
-            {currentProvider !== undefined
-              ? `${providerDisplayName(currentProvider.provider, currentProvider.displayName)}${current.model !== undefined && current.model !== '' ? ' · ' + current.model : ''}`
-              : null}
-          </span>
-          <span className={styles.headerActions}>
-            <span className={styles.muted}>{t('usage.updated', { time: formatTime(snapshot.updatedAt) })}</span>
-            <button type="button" className={styles.refreshBtn} onClick={onRefresh} disabled={refreshing}>
-              {refreshing ? t('usage.refreshing') : t('usage.refresh')}
-            </button>
-          </span>
-        </div>
+      {enabled
+        ? (
+          <div className={styles.section}>
+            {snapshot !== null && ui.status === 'error' && (
+              <div className={styles.inlineError} role="status" data-dsh-part="status-line">
+                <span className={styles.errorText}>{t('usage.error', { error: ui.error ?? '' })}</span>
+                <button type="button" className={styles.retryBtn} onClick={onRetry}>{t('usage.retry')}</button>
+              </div>
+            )}
 
-        <SegmentGroup className={styles.tabs} role="tablist" aria-label={t('usage.title')} data-dsh-part="tabs">
-          {USAGE_TABS.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              role="tab"
-              aria-selected={tab === entry}
-              className={`${cardCss.segment} ${styles.tab}`}
-              data-active={tab === entry ? '' : undefined}
-              onClick={() => setTab(entry)}
-            >
-              {t(`usage.tab.${entry}`)}
-            </button>
-          ))}
-        </SegmentGroup>
+            <SegmentGroup className={styles.tabs} role="tablist" aria-label={t('usage.title')} data-dsh-part="tabs">
+              {SECTION_TABS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  id={`dsh-usage-tab-${key}`}
+                  aria-controls={`dsh-usage-panel-${key}`}
+                  aria-selected={tab === key}
+                  tabIndex={tab === key ? 0 : -1}
+                  className={`${cardCss.segment} ${styles.tab}`}
+                  data-active={tab === key ? '' : undefined}
+                  onClick={() => setTab(key)}
+                  onKeyDown={onTabKeyDown}
+                >
+                  {t(key === 'overview' ? 'usage.tab.overview' : 'usage.tab.bank')}
+                </button>
+              ))}
+            </SegmentGroup>
 
-        {tab === 'usage' && (
-          <>
-            <div className={styles.usageSummaryGrid} data-dsh-layout="summary-grid">
-            <div className={styles.card} data-dsh-part="today-card">
-              <span className={styles.cardTitle}>{isToday ? t('usage.today') : t('usage.day.title', { date: selectedDay ?? '' })}</span>
-              <DayPicker
-                part="usage"
-                value={selectedDay ?? ''}
-                options={dayOptions}
-                today={todayDate ?? ''}
-                onSelect={(date) => { setUsageDay(date === todayDate ? undefined : date) }}
-              />
-              {deepseekVisible && (
-                <PeakBadge peak={deepseekPeriod.peak} boundaryMs={deepseekPeriod.boundaryMs} variant="full" />
-              )}
-              {usageDayLoad?.status === 'error'
-                ? <span className={styles.errorLine}>{t('usage.day.error', { error: usageDayLoad.error ?? '' })}</span>
-                : day === undefined
-                  ? <span className={styles.muted}>{t('usage.day.loading')}</span>
-                  : day.totals.calls === 0
-                    ? <span className={styles.muted}>{isToday ? t('usage.noData') : t('usage.day.empty')}</span>
-                    : <TotalsRow totals={day.totals} />}
-              {(day?.totals.cost ?? 0) > 0 && (
-                <div className={styles.providerRow} data-dsh-part="today-cost">
-                  <span className={styles.providerName}>{isToday ? t('usage.today.cost') : t('usage.day.cost')}</span>
-                  <span className={styles.providerTokens}>{formatSpend(day?.totals.cost ?? 0, snapshot.display)}</span>
-                </div>
-              )}
-              {(day?.providers.length ?? 0) > 0 && (
-                <div data-dsh-part="provider-list">
-                  {(day?.providers ?? []).map((row) => (
-                    <div key={row.provider} className={styles.providerRow}>
-                      <span className={styles.providerName}>
-                        {providerDisplayName(row.provider, snapshot.providers.find((provider) => provider.provider === row.provider)?.displayName ?? row.provider)}
-                        {current.provider === row.provider && <span className={styles.currentBadge}>{t('usage.current')}</span>}
-                      </span>
-                      <span className={styles.providerTokens}>{formatTokens(row.totals.inputTokens + row.totals.cacheReadTokens + row.totals.cacheWriteTokens + row.totals.outputTokens)} · {t('usage.calls', { n: row.totals.calls })}{row.totals.cost > 0 ? ` · ${formatSpend(row.totals.cost, snapshot.display)}` : ''}</span>
+            {tab === 'overview' && (
+              <div ref={overviewPanelRef} role="tabpanel" id="dsh-usage-panel-overview" aria-labelledby="dsh-usage-tab-overview" className={styles.tabPanel}>
+                {snapshot === null
+                  ? ui.status === 'error'
+                    ? (
+                      <div className={styles.errorCard} data-dsh-part="status-line">
+                        <span className={styles.errorText}>{t('usage.error', { error: ui.error ?? '' })}</span>
+                        <button type="button" className={styles.retryBtn} onClick={onRetry}>{t('usage.retry')}</button>
+                      </div>
+                    )
+                    : (
+                      <div className={styles.skeletonWrap} role="status" aria-label={t('usage.loading')} aria-busy="true">
+                        <span className={styles.srOnly}>{t('usage.loading')}</span>
+                        <div className={styles.skeletonPair}><span className={styles.skeletonBlock} /><span className={styles.skeletonBlock} /></div>
+                        <span className={`${styles.skeletonBlock} ${styles.skeletonKpi}`} />
+                        <span className={`${styles.skeletonBlock} ${styles.skeletonChart}`} />
+                      </div>
+                    )
+                  : activeWindow !== undefined
+                    ? (
+                      <>
+                        <PeriodBar
+                          from={from}
+                          to={to}
+                          todayKey={todayKey}
+                          {...(firstAvailableDay !== undefined ? { firstAvailableDay } : {})}
+                          selection={selection}
+                          costCny={activeWindow.totals.cost}
+                          {...(snapshot.display !== undefined ? { display: snapshot.display } : {})}
+                          deepSeekVisible={deepSeekVisible}
+                          nowMs={nowMs}
+                          refreshing={refreshing}
+                          autoRefreshSec={autoRefreshSec}
+                          onPreset={(preset: PeriodPreset) => commitSelection({ kind: 'preset', preset })}
+                          onRange={(next) => commitSelection({ kind: 'range', from: next.from, to: next.to })}
+                          onRefresh={onManualRefresh}
+                          onAutoRefresh={(sec) => {
+                            setAutoRefreshSec(sec)
+                            safeStorageSet(USAGE_AUTO_REFRESH_KEY, String(sec))
+                          }}
+                        />
+                        {windowState.key === windowKey && windowState.error !== undefined && (
+                          <div className={styles.inlineError} role="status">
+                            <span className={styles.errorText}>{t('usage.error', { error: windowState.error })}</span>
+                            <button type="button" className={styles.retryBtn} onClick={() => setWindowRefreshTick((value) => value + 1)}>{t('usage.retry')}</button>
+                          </div>
+                        )}
+                        <QuotaSection providers={snapshot.providers} currentProvider={snapshot.current.provider} nowMs={nowMs} />
+                        <UsageKpis totals={activeWindow.totals} providers={activeWindow.providers} />
+                        {activeWindow.from !== activeWindow.to && <TrendChart daily={activeWindow.daily} display={snapshot.display} onSelectDay={(date) => commitSelection({ kind: 'range', from: date, to: date })} />}
+                        <ProvidersBreakdown
+                          providers={activeWindow.providers}
+                          allProviders={snapshot.providers}
+                          currentProvider={snapshot.current.provider}
+                          grandTotal={totalTokens(activeWindow.totals)}
+                          hasUsage={hasUsage}
+                          sort={sort}
+                          onSortChange={(next) => { setSort(next); safeStorageSet(USAGE_BREAKDOWN_SORT_KEY, next) }}
+                          display={snapshot.display}
+                        />
+                        <ModelsBreakdown
+                          providers={activeWindow.providers}
+                          allProviders={snapshot.providers}
+                          grandTotal={totalTokens(activeWindow.totals)}
+                          hasUsage={hasUsage}
+                          sort={sort}
+                          onSortChange={(next) => { setSort(next); safeStorageSet(USAGE_BREAKDOWN_SORT_KEY, next) }}
+                          display={snapshot.display}
+                        />
+                        <p className={styles.scopeNote}>{t('usage.footer.scopeNote')}</p>
+                      </>
+                    )
+                    : null}
+              </div>
+            )}
+
+            {tab === 'bank' && (
+              <div role="tabpanel" id="dsh-usage-panel-bank" aria-labelledby="dsh-usage-tab-bank" className={styles.tabPanel}>
+                {snapshot === null
+                  ? (
+                    <div className={styles.errorCard} data-dsh-part="status-line">
+                      <span className={styles.muted}>{ui.status === 'error' ? t('usage.error', { error: ui.error ?? '' }) : t('usage.loading')}</span>
+                      {ui.status === 'error' && <button type="button" className={styles.retryBtn} onClick={onRetry}>{t('usage.retry')}</button>}
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className={styles.card} data-dsh-part="balance-card">
-              <span className={styles.cardTitle}>{t('usage.balance')}</span>
-              {(() => {
-                const configured = snapshot.providers.filter(isConfigured)
-
-                const rows = configured.filter((provider) => provider.balanceSupported === true || provider.balanceSupported === false || (provider.balanceSupported === undefined && provider.supported))
-                if (rows.length === 0) {
-                  return <span className={styles.muted}>{configured.length === 0 ? t('usage.balance.noneConfigured') : t('usage.balance.unsupported')}</span>
-                }
-                return rows.map((provider) => (
-                  <ProviderRow key={provider.provider} provider={provider} current={current.provider} />
-                ))
-              })()}
-              {snapshot.providers.some((provider) => isConfigured(provider) && provider.error !== undefined) && (
-                <span className={styles.errorLine}>
-                  {snapshot.providers.filter((provider) => isConfigured(provider) && provider.error !== undefined).map((provider) => `${providerDisplayName(provider.provider, provider.displayName)}: ${t('usage.provider.error', { error: provider.error ?? '' })}`).join(t('usage.errorListSeparator'))}
-                </span>
-              )}
-            </div>
-            </div>
-
-            <RangeCard range={snapshot.usage.range} providers={snapshot.providers} currentProvider={current.provider} />
-          </>
-        )}
-
-        {tab === 'plans' && (
-          planProviders.length === 0
-            ? <div className={styles.card}><span className={styles.muted}>{t('usage.plan.noneConfigured')}</span></div>
-            : planProviders.map((provider) => <PlanCard key={provider.provider} provider={provider} current={current.provider} />)
-        )}
-
-        {tab === 'bank' && (
-          <>
-            <DayPicker
-              part="bank"
-              value={bankSelection ?? BANK_ALL_DAYS}
-              options={dayOptions}
-              today={todayDate ?? ''}
-              leading={{ value: BANK_ALL_DAYS, label: t('usage.bank.windowAll') }}
-              onSelect={(date) => { setBankDay(date === BANK_ALL_DAYS ? undefined : date) }}
-            />
-            <VoucherCard
-              window={bankWindow}
-
-              observedSpend={bankSelection === undefined ? snapshot.usage.observedSpend : undefined}
-              loading={bankSelection !== undefined && bankDayLoad?.status === 'loading'}
-              display={snapshot.display}
-              {...(bankDayLoad?.status === 'error' ? { error: bankDayLoad.error ?? '' } : {})}
-            />
-          </>
-        )}
-      </div>
+                  )
+                  : (
+                    <>
+                      <div className={styles.bankToolbar}>
+                        <label className={styles.bankLabel} htmlFor="dsh-usage-day-bank">{t('usage.day.label')}</label>
+                        <select
+                          id="dsh-usage-day-bank"
+                          className={styles.bankSelect}
+                          value={bankSelection ?? BANK_ALL_DAYS}
+                          onChange={(event) => {
+                            const value = event.target.value
+                            setBankDay(value === BANK_ALL_DAYS ? undefined : value)
+                          }}
+                        >
+                          <option value={BANK_ALL_DAYS}>{t('usage.bank.windowAll')}</option>
+                          {todayDate !== undefined && <option value={todayDate}>{t('usage.day.today')}</option>}
+                          {bankOptions.map((date) => <option key={date} value={date}>{date}</option>)}
+                        </select>
+                      </div>
+                      <VoucherCard
+                        window={bankWindow}
+                        observedSpend={bankSelection === undefined ? snapshot.usage.observedSpend : undefined}
+                        loading={bankSelection !== undefined && bankDayLoad?.status === 'loading'}
+                        display={snapshot.display}
+                        {...(bankDayLoad?.status === 'error' ? { error: bankDayLoad.error ?? '' } : {})}
+                      />
+                    </>
+                  )}
+              </div>
+            )}
+          </div>
+        )
+        : null}
     </UsagePage>
   )
 }
-
-
-const USAGE_TABS = ['usage', 'plans', 'bank'] as const
-type UsageTab = (typeof USAGE_TABS)[number]
-
-
-const CHART_PROVIDER_CAP = 5
-
-
-function RangeCard(props: { range?: UsageOverviewView['usage']['range']; providers: ProviderSnapshotView[]; currentProvider?: string }): ReactNode {
-  const { range, providers, currentProvider } = props
-  const [showAllProviders, setShowAllProviders] = useState(false)
-  if (range === undefined) return null
-  const grandTotal = range.totals.inputTokens + range.totals.outputTokens + range.totals.cacheReadTokens + range.totals.cacheWriteTokens
-  const maxProvider = Math.max(1, ...range.providers.map((row) => totalOf(row.totals)))
-  const nameOf = (id: string): string => providerDisplayName(id, providers.find((provider) => provider.provider === id)?.displayName ?? id)
-  const leadingProviders = range.providers.slice(0, CHART_PROVIDER_CAP)
-  const extraCurrent = currentProvider !== undefined && !leadingProviders.some((row) => row.provider === currentProvider)
-    ? range.providers.find((row) => row.provider === currentProvider)
-    : undefined
-  const collapsedProviders = extraCurrent === undefined ? leadingProviders : [...leadingProviders, extraCurrent]
-  const visibleProviders = showAllProviders ? range.providers : collapsedProviders
-  const hasHiddenProviders = collapsedProviders.length < range.providers.length
-  return (
-    <div className={styles.card} data-dsh-part="trend-card">
-      <span className={styles.cardTitle}>{t('usage.trend')}</span>
-      {range.providers.length === 0 || grandTotal === 0
-        ? <span className={styles.muted}>{t('usage.noData')}</span>
-        : <>
-            <div className={styles.chart} data-dsh-part="usage-chart" data-dsh-layout="trend-grid">
-              {visibleProviders.map((row) => (
-                <ChartProviderRow key={row.provider} row={row} name={nameOf(row.provider)} max={maxProvider} current={currentProvider === row.provider} />
-              ))}
-              <span className={styles.trendAxis}>
-                <span>{range.from.slice(5)}</span>
-                <span>{range.to.slice(5)}</span>
-              </span>
-            </div>
-            {range.providers.length > CHART_PROVIDER_CAP && (showAllProviders || hasHiddenProviders) && (
-              <div className={styles.trendFooter}>
-                <button
-                  type="button"
-                  className={styles.refreshBtn}
-                  aria-expanded={showAllProviders}
-                  onClick={() => setShowAllProviders((open) => !open)}
-                >
-                  {showAllProviders ? t('settings.collapse') : t('usage.trend.showAll', { n: range.providers.length })}
-                </button>
-              </div>
-            )}
-          </>}
-    </div>
-  )
-}
-
-function TrendChevron(props: { open: boolean }): ReactNode {
-  return (
-    <svg className={styles.chartChevron} data-open={props.open ? '' : undefined} viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m4 6 4 4 4-4" />
-    </svg>
-  )
-}
-
-function ChartProviderRow(props: { row: UsageProviderSummary; name: string; max: number; current: boolean }): ReactNode {
-  const { row, name, max, current } = props
-  const [modelsOpen, setModelsOpen] = useState(false)
-  const total = totalOf(row.totals)
-  const hasModels = row.models.length > 0
-  const maxModel = modelsOpen ? Math.max(1, ...row.models.map((model) => totalOf(model.totals))) : 1
-  const head = (
-    <span className={styles.chartHead}>
-      <span className={styles.providerName}>
-        {name}
-        {current && <span className={styles.currentBadge}>{t('usage.current')}</span>}
-      </span>
-      <span className={styles.chartHeadMeta}>
-        <span className={styles.chartTokens}>{formatTokens(total)} · {t('usage.calls', { n: row.totals.calls })}</span>
-        {hasModels && <TrendChevron open={modelsOpen} />}
-      </span>
-    </span>
-  )
-  const bar = (
-    <span className={styles.chartBar}>
-      <span className={styles.chartFill} style={{ width: `${Math.max(2, Math.round((total / max) * 100))}%` }} />
-    </span>
-  )
-  return (
-    <div className={styles.chartProvider} data-dsh-layout="trend-provider" data-provider={row.provider}>
-      {hasModels
-        ? (
-          <button
-            type="button"
-            className={styles.chartProviderToggle}
-            aria-expanded={modelsOpen}
-            onClick={() => setModelsOpen((open) => !open)}
-          >
-            {head}
-            {bar}
-          </button>
-        )
-        : <>{head}{bar}</>}
-      {modelsOpen && hasModels && (
-        <div className={styles.chartModelList}>
-          {row.models.map((model) => {
-            const modelTotal = totalOf(model.totals)
-            return (
-              <span key={model.model} className={styles.chartModel} title={`${row.provider} · ${model.model}: ${formatTokens(modelTotal)}`}>
-                <span className={styles.chartModelName}>{model.model}</span>
-                <span className={styles.chartModelBar}>
-                  <span className={styles.chartModelFill} style={{ width: `${Math.max(3, Math.round((modelTotal / maxModel) * 100))}%` }} />
-                </span>
-                <span className={styles.chartTokens}>{formatTokens(modelTotal)}</span>
-              </span>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-}
-
-
-function totalOf(totals: UsageTokenTotals): number {
-  return totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + totals.outputTokens
-}
-
 
 function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: ObservedSpendView; loading?: boolean; error?: string; display?: SpendDisplay }): ReactNode {
   const { window: ledger, observedSpend, loading, error, display } = props
@@ -541,17 +412,16 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
       if (canvas !== null) {
         try {
           drawVoucher(canvas, art, voucher)
-        } catch (error) {
-          if (!cancelled) setDrawError(error instanceof Error ? error.message : String(error))
+        } catch (drawFailure) {
+          if (!cancelled) setDrawError(drawFailure instanceof Error ? drawFailure.message : String(drawFailure))
         }
       }
-    }, (error) => {
-      if (!cancelled) setDrawError(error instanceof Error ? error.message : String(error))
+    }, (artFailure: unknown) => {
+      if (!cancelled) setDrawError(artFailure instanceof Error ? artFailure.message : String(artFailure))
     })
     return () => {
       cancelled = true
     }
-
   }, [dataKey])
 
   const onSave = (): void => {
@@ -579,7 +449,6 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
       try {
         await navigator.share({ files: [file], title: t('usage.bank.title') })
       } catch {
-
       }
     }, 'image/png')
   }
@@ -614,42 +483,6 @@ function VoucherCard(props: { window?: UsageWindowSummary; observedSpend?: Obser
               {shareSupported && <button type="button" className={styles.refreshBtn} onClick={onShare}>{t('usage.bank.share')}</button>}
             </div>
           </>}
-    </div>
-  )
-}
-
-function PlanCard(props: { provider: ProviderSnapshotView; current?: string }): ReactNode {
-  const { provider, current } = props
-  return (
-    <div className={`${styles.card} ${styles.planCard}`} data-dsh-part="plan-card">
-      <div className={styles.planHead}>
-        <span className={styles.planName}>
-          {providerDisplayName(provider.provider, provider.displayName)}
-          {current === provider.provider && <span className={styles.currentBadge}>{t('usage.current')}</span>}
-          {provider.plan?.planName !== undefined ? ` · ${provider.plan.planName}` : ''}
-        </span>
-      </div>
-      {provider.error !== undefined && <span className={styles.errorLine}>{t('usage.provider.error', { error: provider.error })}</span>}
-      {provider.credential === 'none' && provider.plan === undefined
-        ? <span className={styles.muted}>{t('usage.balance.noCredential')}</span>
-        : provider.plan === undefined || provider.plan.windows.length === 0
-          ? <span className={styles.muted}>{t('usage.plan.noPlan')}</span>
-          : provider.plan.windows.map((window) => (
-            <div key={window.key} className={styles.windowRow} data-dsh-part="plan-window">
-              <span className={styles.windowLabel}>
-                <span>{window.name ?? t(`usage.plan.windows.${window.key}`)}</span>
-                <span>{window.percent !== undefined ? `${window.percent >= 10 ? Math.round(window.percent) : window.percent.toFixed(1)}%` : ''}</span>
-              </span>
-              {window.percent !== undefined && (
-                <span className={styles.bar}>
-                  <span className={toneClass(window.percent)} style={{ width: `${Math.min(100, Math.max(0, window.percent))}%`, display: 'block' }} />
-                </span>
-              )}
-              {window.resetsAt !== undefined && (
-                <span className={styles.resetLine}>{t('usage.plan.reset', { date: new Date(window.resetsAt).toLocaleString() })}</span>
-              )}
-            </div>
-          ))}
     </div>
   )
 }

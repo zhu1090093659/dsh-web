@@ -30,7 +30,7 @@ import {
 } from '../core/projection.ts'
 import { isPromptEdited, issueSourceHash, type IssuePromptSource } from '../core/prompt.ts'
 import { addIssueSkip, issueSkipKey, issueSkipKeys, normalizeIssueSkipList, type IssueSkipEntry } from '../core/skip.ts'
-import { workspaceIdForRepository, workspaceMatchCandidateOf, type WorkspaceMatchCandidate } from '../core/workspace-match.ts'
+import { workspaceIdForRepository, type WorkspaceMatchCandidate } from '../core/workspace-match.ts'
 import { IssueAnalysisError, splitModelRoute, type AnalysisRoute, type IssueAnalyzer } from './analysis.ts'
 import { GitHubApiClient, proxyClientOptions } from './client.ts'
 import { buildCiFailureFollowUpMessage, planCiFollowUp, resolvePullRequestCiProjection, summarizeChecks } from '../core/ci.ts'
@@ -50,9 +50,38 @@ export class AnalysisRequestError extends Error {
 }
 
 /** An absent registry leaves every card on the board's workspace inheritance. */
+export interface WorkspaceRegistryEntryFace extends WorkspaceMatchCandidate {
+  readonly title?: string
+  readonly defaultEnvironmentId?: string
+}
+
 export interface WorkspaceRegistryFace {
-  list(): readonly WorkspaceMatchCandidate[]
-  environments?: { mainDirectory(id: string): string }
+  list(): readonly WorkspaceRegistryEntryFace[]
+  readonly environments?: { mainDirectory?(id: string): string }
+}
+
+function normalizeWorkspaceCandidate(
+  registry: WorkspaceRegistryFace,
+  row: WorkspaceRegistryEntryFace,
+): WorkspaceMatchCandidate {
+  let path = typeof row.path === 'string' && row.path !== '' ? row.path : undefined
+  if (path === undefined && typeof row.defaultEnvironmentId === 'string' && row.defaultEnvironmentId !== '') {
+    const mainDirectory = registry.environments?.mainDirectory
+    if (typeof mainDirectory === 'function') {
+      try {
+        const resolved = mainDirectory.call(registry.environments, row.defaultEnvironmentId)
+        if (typeof resolved === 'string' && resolved !== '') path = resolved
+      } catch {
+        // Leave path undefined so the name/title fallback or inheritance still applies.
+      }
+    }
+  }
+  const name = row.name ?? row.title
+  return {
+    id: row.id,
+    ...(path === undefined ? {} : { path }),
+    ...(name === undefined ? {} : { name }),
+  }
 }
 
 export interface GitHubSyncServiceOptions {
@@ -190,14 +219,14 @@ export class GitHubSyncService {
   workspaceIdFor(repository: string): string | undefined {
     const registry = this.workspaceRegistry?.()
     if (registry === undefined) return undefined
-    let workspaces: readonly WorkspaceMatchCandidate[]
+    let workspaces: readonly WorkspaceRegistryEntryFace[]
     try {
       workspaces = registry.list()
     } catch {
       return undefined
     }
     if (!Array.isArray(workspaces)) return undefined
-    const candidates = workspaces.map(row => workspaceMatchCandidateOf(registry.environments, row))
+    const candidates = workspaces.map(row => normalizeWorkspaceCandidate(registry, row))
     return workspaceIdForRepository(repository, candidates)
   }
 

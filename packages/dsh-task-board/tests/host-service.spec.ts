@@ -11,6 +11,7 @@ import { PowerInhibitor } from '../src/power-inhibitor.ts'
 import { createTask, EXECUTION_HISTORY_LIMIT, startExecution, withSchedule } from '../src/core/tasks.ts'
 import { LEGACY_AGENT_TEAMS_REASON } from '../src/core/subtask.ts'
 import { fixtureWorkspaces } from './workspace-fixture.ts'
+import { resolveHostTimers } from '../src/index.ts'
 
 const roots: string[] = []
 const NOW = 1_700_000_000_000
@@ -1427,5 +1428,52 @@ describe('workspace inheritance on creation', () => {
     expect(tasks.find(task => task.id === 'pinned')?.workspaceId).toBe('ws-explicit')
     expect(tasks.find(task => task.id === 'child')?.workspaceId).toBeUndefined()
     service.dispose()
+  })
+})
+
+describe('host timer service resolution', () => {
+  function makeTimer(tag: string, calls: string[]) {
+    return {
+      timeout(callback: () => void, _delay: number): () => void {
+        calls.push(tag)
+        callback()
+        return () => {}
+      },
+      interval(): () => void {
+        return () => {}
+      },
+    }
+  }
+
+  it('operator running on DSH 0.4.0-alpha.2 resolves timers from std:timer', () => {
+    // Given a context exposing only the std:timer service key
+    const calls: string[] = []
+    const modern = makeTimer('std', calls)
+    const ctx = { get: (name: string) => (name === 'std:timer' ? modern : undefined) } as never
+
+    // When resolveHostTimers resolves the host timer face and schedules a timeout
+    const resolved = resolveHostTimers(ctx)
+    resolved?.timeout(() => calls.push('callback'), 0)
+
+    // Then the std:timer implementation is returned and invoked
+    expect(calls).toEqual(['std', 'callback'])
+  })
+
+  it('operator running on earlier DSH hosts falls back to the legacy timer key and prefers std:timer when both exist', () => {
+    // Given a legacy-only context and a dual-registered context
+    const legacyCalls: string[] = []
+    const bothCalls: string[] = []
+    const legacy = makeTimer('legacy', legacyCalls)
+    const modern = makeTimer('std', bothCalls)
+    const legacyCtx = { get: (name: string) => (name === 'timer' ? legacy : undefined) } as never
+    const bothCtx = { get: (name: string) => (name === 'std:timer' ? modern : name === 'timer' ? makeTimer('legacy', bothCalls) : undefined) } as never
+
+    // When resolveHostTimers inspects both contexts
+    resolveHostTimers(legacyCtx)?.timeout(() => {}, 0)
+    resolveHostTimers(bothCtx)?.timeout(() => {}, 0)
+
+    // Then the legacy key still works when alone, and std:timer wins when both are registered
+    expect(legacyCalls).toEqual(['legacy'])
+    expect(bothCalls).toEqual(['std'])
   })
 })

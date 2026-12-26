@@ -1,0 +1,349 @@
+{
+  "minCases": 28,
+  "cases": [
+    {
+      "id": "unauthorized",
+      "code": "UNAUTHORIZED",
+      "status": 401,
+      "envelope": {
+        "error": {
+          "code": "UNAUTHORIZED",
+          "message": "Missing bearer token.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "forbidden",
+      "code": "FORBIDDEN",
+      "status": 403,
+      "envelope": {
+        "error": {
+          "code": "FORBIDDEN",
+          "message": "Caller lacks required role or permission for this operation.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "not-found",
+      "code": "NOT_FOUND",
+      "status": 404,
+      "envelope": {
+        "error": {
+          "code": "NOT_FOUND",
+          "message": "Target resource does not exist.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "issue-not-found",
+      "code": "ISSUE_NOT_FOUND",
+      "status": 404,
+      "envelope": {
+        "error": {
+          "code": "ISSUE_NOT_FOUND",
+          "message": "Issue does not exist.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "host-not-found",
+      "code": "HOST_NOT_FOUND",
+      "status": 404,
+      "envelope": {
+        "error": {
+          "code": "HOST_NOT_FOUND",
+          "message": "Host does not exist.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "member-not-found",
+      "code": "MEMBER_NOT_FOUND",
+      "status": 404,
+      "envelope": {
+        "error": {
+          "code": "MEMBER_NOT_FOUND",
+          "message": "Member does not exist.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "user-not-found",
+      "code": "USER_NOT_FOUND",
+      "status": 404,
+      "envelope": {
+        "error": {
+          "code": "USER_NOT_FOUND",
+          "message": "The email has no account in the account service.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "conflict",
+      "code": "CONFLICT",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "CONFLICT",
+          "message": "Resource state conflict.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "already-member",
+      "code": "ALREADY_MEMBER",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "ALREADY_MEMBER",
+          "message": "The account is already a member of this team.",
+          "details": {
+            "member_id": "mem_01j7b5w8m4f9q2e3r6t1y8u4i6"
+          }
+        }
+      }
+    },
+    {
+      "id": "validation-failed",
+      "code": "VALIDATION_FAILED",
+      "status": 400,
+      "envelope": {
+        "error": {
+          "code": "VALIDATION_FAILED",
+          "message": "title is required and must be a non-empty string.",
+          "details": {
+            "field": "title"
+          }
+        }
+      }
+    },
+    {
+      "id": "unsupported-protocol-version",
+      "code": "UNSUPPORTED_PROTOCOL_VERSION",
+      "status": 400,
+      "envelope": {
+        "error": {
+          "code": "UNSUPPORTED_PROTOCOL_VERSION",
+          "message": "Protocol version is not compatible with 1.0.0.",
+          "details": {
+            "supported": "1.0.0"
+          }
+        }
+      }
+    },
+    {
+      "id": "invalid-state-transition",
+      "code": "INVALID_STATE_TRANSITION",
+      "status": 422,
+      "envelope": {
+        "error": {
+          "code": "INVALID_STATE_TRANSITION",
+          "message": "The issue cannot transition to the requested status.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "lease-expired",
+      "code": "LEASE_EXPIRED",
+      "status": 412,
+      "envelope": {
+        "error": {
+          "code": "LEASE_EXPIRED",
+          "message": "The lease has expired.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "lease-held-by-other",
+      "code": "LEASE_HELD_BY_OTHER",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "LEASE_HELD_BY_OTHER",
+          "message": "The issue is held by another execution attempt.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "host-offline",
+      "code": "HOST_OFFLINE",
+      "status": 400,
+      "envelope": {
+        "error": {
+          "code": "HOST_OFFLINE",
+          "message": "The target host is offline.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "question-already-answered",
+      "code": "QUESTION_ALREADY_ANSWERED",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "QUESTION_ALREADY_ANSWERED",
+          "message": "The question has already been answered.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "question-not-pending",
+      "code": "QUESTION_NOT_PENDING",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "QUESTION_NOT_PENDING",
+          "message": "The question is no longer pending.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "host-mismatch",
+      "code": "HOST_MISMATCH",
+      "status": 403,
+      "envelope": {
+        "error": {
+          "code": "HOST_MISMATCH",
+          "message": "This Host token does not match the bound host.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "payload-too-large",
+      "code": "PAYLOAD_TOO_LARGE",
+      "status": 413,
+      "envelope": {
+        "error": {
+          "code": "PAYLOAD_TOO_LARGE",
+          "message": "Request body exceeds 131072 bytes.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "rate-limited",
+      "code": "RATE_LIMITED",
+      "status": 429,
+      "envelope": {
+        "error": {
+          "code": "RATE_LIMITED",
+          "message": "Request rate exceeded allowed quota.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "account-unavailable",
+      "code": "ACCOUNT_UNAVAILABLE",
+      "status": 502,
+      "envelope": {
+        "error": {
+          "code": "ACCOUNT_UNAVAILABLE",
+          "message": "The account service is unavailable.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "not-configured",
+      "code": "NOT_CONFIGURED",
+      "status": 503,
+      "envelope": {
+        "error": {
+          "code": "NOT_CONFIGURED",
+          "message": "Required external service is not configured on this hub.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "internal-error",
+      "code": "INTERNAL_ERROR",
+      "status": 500,
+      "envelope": {
+        "error": {
+          "code": "INTERNAL_ERROR",
+          "message": "Unhandled internal error.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "invalid-oauth-code",
+      "code": "INVALID_OAUTH_CODE",
+      "status": 400,
+      "envelope": {
+        "error": {
+          "code": "INVALID_OAUTH_CODE",
+          "message": "The authorization code is unknown or expired.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "invalid-pkce",
+      "code": "INVALID_PKCE",
+      "status": 400,
+      "envelope": {
+        "error": {
+          "code": "INVALID_PKCE",
+          "message": "code_verifier does not match the stored code_challenge.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "invalid-refresh-token",
+      "code": "INVALID_REFRESH_TOKEN",
+      "status": 401,
+      "envelope": {
+        "error": {
+          "code": "INVALID_REFRESH_TOKEN",
+          "message": "Refresh token is unknown, revoked, or expired.",
+          "details": {}
+        }
+      }
+    },
+    {
+      "id": "not-linked",
+      "code": "NOT_LINKED",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "NOT_LINKED",
+          "message": "No member of this hub is bound to this account yet.",
+          "details": {
+            "sub": "acct_01j7b5w8m4f9q2e3r6t1y8u4id"
+          }
+        }
+      }
+    },
+    {
+      "id": "identity-taken",
+      "code": "IDENTITY_TAKEN",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "IDENTITY_TAKEN",
+          "message": "This account is already bound to another member.",
+          "details": {}
+        }
+      }
+    }
+  ]
+}

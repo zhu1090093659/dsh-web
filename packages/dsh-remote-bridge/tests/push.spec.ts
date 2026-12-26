@@ -515,7 +515,8 @@ describe('push channel: the payload carries no session content', () => {
     expect(wire).not.toContain('Pick exactly one.')
     expect(sink.sent[0]?.notification.st).toBe('question')
     expect(sink.sent[0]?.notification.s).toBe('s-1')
-    expect('body' in sink.sent[0]?.notification.aps.alert).toBe(false)
+    const alert = sink.sent[0]?.notification.aps.alert ?? {}
+    expect('body' in alert).toBe(false)
   })
 
   it('operator builds the payload directly and it says only what the protocol allows', () => {

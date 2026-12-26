@@ -9,7 +9,7 @@ import type {
   InputTriggerServiceContract,
   InputTriggerSource,
   PickOutcome,
-} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+} from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { AgentsStateView, HarnessProfile, TeamDefinition } from '../protocol.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { failureOf } from './host-api.ts'

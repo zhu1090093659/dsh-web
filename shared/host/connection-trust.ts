@@ -13,12 +13,13 @@ export type HostConnectionReader = () => HostConnectionService | undefined
 
 function resolveConnection(ctx: Context): HostConnectionService | undefined {
   try {
-    const candidate = typeof ctx.get === 'function'
-      ? (ctx.get('connection', false) ?? ctx.get('connection'))
-      : (ctx as { connection?: HostConnectionService }).connection
-    return candidate !== undefined && candidate !== null && typeof candidate.admit === 'function'
-      ? candidate
-      : undefined
+    const lookup = (ctx as { get?: (name: string, strict?: boolean) => unknown }).get
+    const candidate: unknown = typeof lookup === 'function'
+      ? (lookup.call(ctx, 'connection', false) ?? lookup.call(ctx, 'connection'))
+      : (ctx as { connection?: unknown }).connection
+    if (candidate === undefined || candidate === null) return undefined
+    const face = candidate as HostConnectionService
+    return typeof face.admit === 'function' ? face : undefined
   } catch {
     return undefined
   }

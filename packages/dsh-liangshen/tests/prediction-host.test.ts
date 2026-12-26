@@ -28,6 +28,7 @@ import {
   type PredictionSessionLike,
   type PredictionSessionQueryHitLike,
   type PredictionSessionQueryLike,
+  type PredictionSessionSearchLike,
 } from '../src/host/prediction.ts'
 
 class FakeSession implements PredictionSessionLike {
@@ -177,7 +178,7 @@ function makeController(
   config: Partial<PredictionConfig> = {},
   timeoutMs?: number,
   catalogTimeoutMs?: number,
-  extras: Partial<Pick<PredictionHostOptions, 'getSessionQuery' | 'historyTimeoutMs'>> = {},
+  extras: Partial<Pick<PredictionHostOptions, 'getSessionQuery' | 'getSessionSearch' | 'historyTimeoutMs'>> = {},
 ) {
   const resolved: PredictionConfig = {
     promptPrediction: config.promptPrediction ?? true,
@@ -1262,6 +1263,57 @@ describe('prediction history reference host contract', () => {
     expect(promptText).toContain('HISTORY_SECRET_SNIPPET_QQQ')
     expect(promptText).toContain('ADOPTED_FEEDBACK_MARK_XYZ')
     expect(promptText).toContain('DISMISSED_FEEDBACK_MARK_XYZ')
+    controller.dispose()
+  })
+})
+
+describe('prediction native sessionSearch history reference', () => {
+  it('user prediction prefers sessionSearch over sessionQuery and filters non-root and foreign snippets', async () => {
+    // Given a native sessionSearch returning mixed hits and a legacy sessionQuery that must stay untouched
+    const session = new FakeSession('s1')
+    session.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+    session.messages = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '修复登录校验' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '已补上测试' }] },
+    ]
+    const searchCalls: Array<{ query: string; scope?: unknown; excludeSessionIds?: unknown; fields?: unknown }> = []
+    const nativeSearch: PredictionSessionSearchLike = {
+      async search(request) {
+        searchCalls.push({ query: request.query, scope: request.scope, excludeSessionIds: request.excludeSessionIds, fields: request.fields })
+        return {
+          items: [
+            { sessionId: 's1', cwd: '/ws/a', match: { field: 'prompt', snippet: 'SELF_SHOULD_SKIP' } },
+            { sessionId: 's-other', cwd: '/ws/b', match: { field: 'prompt', snippet: 'OTHER_CWD_SKIP' } },
+            { sessionId: 's-sub', cwd: '/ws/a', parentSession: 's-parent', match: { field: 'prompt', snippet: 'SUB_PARENT_SKIP' } },
+            { sessionId: 's-tool', cwd: '/ws/a', match: { field: 'tool-result', snippet: 'TOOL_FIELD_SKIP' } },
+            { sessionId: 's-sec', cwd: '/ws/a', match: { field: 'prompt', snippet: 'password: hunter2secret99 SECRET_WORD' } },
+            { sessionId: 's-valid', cwd: '/ws/a', match: { field: 'prompt', snippet: 'NATIVE_HISTORY_VALID 修复登录态过期' } },
+          ],
+        }
+      },
+    }
+    const legacySq = new FakeSessionQuery()
+    const llm = new FakeLlm()
+    const controller = makeController([session], llm, { promptPrediction: true, predictionHistoryReference: true }, undefined, undefined, {
+      getSessionSearch: () => nativeSearch,
+      getSessionQuery: () => legacySq,
+    })
+
+    // When prediction runs with history reference enabled
+    const result = await controller.predict({ sessionId: 's1', draftRev: 0 })
+
+    // Then sessionSearch serves clean root same-cwd snippets and legacy sessionQuery is never queried
+    expect(result.length).toBeGreaterThan(0)
+    expect(legacySq.calls).toEqual([])
+    expect(searchCalls).toHaveLength(1)
+    expect(searchCalls[0]?.scope).toEqual({ kind: 'workspace', paths: ['/ws/a'] })
+    expect(searchCalls[0]?.excludeSessionIds).toEqual(['s1'])
+    expect(searchCalls[0]?.fields).toEqual(['prompt', 'response'])
+    const promptText = lastPromptUserText(llm)
+    expect(promptText).toContain('NATIVE_HISTORY_VALID')
+    for (const forbidden of ['SELF_SHOULD_SKIP', 'OTHER_CWD_SKIP', 'SUB_PARENT_SKIP', 'TOOL_FIELD_SKIP', 'SECRET_WORD']) {
+      expect(promptText).not.toContain(forbidden)
+    }
     controller.dispose()
   })
 })

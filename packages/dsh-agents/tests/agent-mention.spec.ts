@@ -3,7 +3,7 @@ import { AGENT_MENTION_SOURCE, bridgeAgentMention, buildMentionEntries, createAg
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import { t } from '../src/client/locales.ts'
 import { fakeTransport, harnessAdapterOf, harnessOf, memberOf, runOf, stateOf, teamOf } from './agents-fixtures.ts'
-import type { ClientSessionContext, CommandClaim, InputTriggerPick, InputTriggerSource, PickOutcome } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { ClientSessionContext, CommandClaim, InputTriggerPick, InputTriggerSource, PickOutcome } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { AgentsStateView, RunRecord } from '../src/protocol.ts'
 
 function mentionState(overrides: Partial<AgentsStateView> = {}): AgentsStateView {

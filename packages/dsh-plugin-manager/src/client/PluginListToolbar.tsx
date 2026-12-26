@@ -1,4 +1,4 @@
-// The official page checks one bundle at a time; this provides the list-level check, update and restart flow.
+// The official page checks each registry package and marks single rows; this provides list-level batch update, update-ignore and restart flow.
 
 import { useEffect, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'

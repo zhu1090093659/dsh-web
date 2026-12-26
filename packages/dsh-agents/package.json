@@ -23,7 +23,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.3.0-rc.4"
+      "dsh": ">=0.4.0-alpha.2"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -51,35 +51,36 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.3.0-rc.4",
+    "@deepseek-ai/dsh": ">=0.4.0-alpha.2",
     "react": "^19.3.1"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.20.1"
+    "@deepseek-ai/schemastery": "~3.20.2-alpha.4"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/dsh-agent": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-api-gateway": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-api-session-controller": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-store": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-layout": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-input-trigger": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-settings": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-sidebar": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-client-ui-workspace": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-llm": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-scope": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-skill": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-subagent": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-system-prompt": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-tools": "^0.3.0-rc.4",
-    "@deepseek-ai/dsh-util-values": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-workspace": "^0.3.0-rc.4",
+    "@deepseek-ai/cordis": "~4.2.2-alpha.4",
+    "@deepseek-ai/dsh-agent": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-api-gateway": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-api-session-controller": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-input-trigger": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-store": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-input-trigger": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-layout": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-settings": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-sidebar": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-client-ui-workspace": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-host-webserver": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-llm": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-scope": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-skill": "0.4.0-alpha.2",
+    "@deepseek-ai/dsh-subagent": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-system-prompt": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-tools": "^0.4.0-alpha.2",
+    "@deepseek-ai/dsh-util-values": "0.4.0-alpha.2",
+    "@deepseek-ai/dsh-workspace": "^0.4.0-alpha.2",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.2",
     "@types/react-dom": "~19.3.0",

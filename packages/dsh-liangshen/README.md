@@ -5,7 +5,7 @@ English | [中文](README.zh.md)
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-liangshen?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.4.0--alpha.2-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -179,7 +179,7 @@ All fields are editable in the web settings surface (plugin config) or through t
 - The preset carries the same trust level as shell access — review `presets/liangshen/` before installing;
 - The plugin adds no telemetry. Prediction and enhancement make model requests only through the existing Host LLM service when their opt-in features are used and add no separate model inference endpoint or credential store; both model dropdowns additionally read an authenticated, read-only catalog route that returns only provider, model, and display name fields; prediction candidates are persisted only in this browser's `localStorage` (never synced across devices or to the server) as candidate strings plus non-secret metadata (`sessionId`, `turn`, `seq`, `signature`, `effectiveRoute` provider/model route name, `visible`/`dismissed`/`consumed` flags, and `updatedAt`), never API keys, credentials, or endpoint addresses, and corrupted, wrong-version, oversized, or throwing storage degrades silently without blocking the GUI; Local candidate feedback is likewise stored only in this browser's `localStorage` under `dsh.liangshen.prediction-feedback.v1` (only `workspace`, `sessionId`, `candidate`, `action`, `updatedAt`; no credentials or endpoints, no cross-device or server sync), and when sent it travels only for the matching workspace inside the authenticated prediction POST and is never persisted by the Host. Optional history reference reads only the Host-side session index through `ctx.sessionQuery.searchSessions` filtered to the exact current `cwd` (never parsing session log files on disk and never activating historical Agents), and historical snippets are never returned to the browser, logged into new endpoints, or used to train or fine-tune model weights.
 - Do not switch presets mid-conversation;
-- Requires DSH 0.3.0-rc.4 or later.
+- Requires DSH 0.4.0-alpha.2 or later.
 
 ## License
 

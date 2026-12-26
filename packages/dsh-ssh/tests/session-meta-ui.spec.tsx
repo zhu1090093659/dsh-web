@@ -239,6 +239,17 @@ describe('local sidebar session metadata', () => {
     for (const listener of listeners) listener()
     await vi.advanceTimersByTimeAsync(60)
     expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('feature/x')
+
+    // When the worktree split renames the projection key to sessionWorktree
+    snapshot = { ids: ['s1'], byId: { s1: { cwd: '/repo', projectionValues: { sessionWorktree: { branch: 'feature/split' } } } } }
+    for (const listener of listeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
+    // Then the badge follows sessionWorktree without losing the branch
+    expect(line?.querySelector('[data-ssh-session-branch]')?.textContent).toBe('feature/split')
+
+    snapshot = { ids: ['s1'], byId: { s1: { cwd: '/repo', projectionValues: { forgeWorktree: { branch: 'feature/x' } } } } }
+    for (const listener of listeners) listener()
+    await vi.advanceTimersByTimeAsync(60)
     showDevice = true
     for (const listener of preferenceListeners) listener()
     await vi.advanceTimersByTimeAsync(60)

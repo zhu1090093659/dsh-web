@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { isLoopbackAddress, isLoopbackHost, loopbackDenialOf } from '../src/core/loopback.ts'
 import { PairingService } from '../src/core/pairing.ts'
-import { makePairTokenHandler, makePairTokenRoute } from '../src/host/routes.ts'
+import { makePairTokenHandler, makePairTokenRoute, pairingDialUrlOf } from '../src/host/routes.ts'
 
 class RecordingResponse {
   status = 0
@@ -75,11 +75,14 @@ describe('bootstrap token endpoint', () => {
       originSource: string
       pairingUrl: string
     }
-    // Then the phone-facing code names that origin and carries the same token,
+    // Then the phone-facing code names that origin and carries the token only in the fragment, never in the query
     expect(response.status).toBe(200)
     expect(body.origin).toBe('wss://abc123.dsh-market.com')
     expect(body.originSource).toBe('realtime')
-    expect(body.pairingUrl).toBe(`wss://abc123.dsh-market.com/ios/v1?token=${body.token}`)
+    expect(body.pairingUrl).toBe(`wss://abc123.dsh-market.com/ios/v1#token=${body.token}`)
+    expect(new URL(body.pairingUrl).search).toBe('')
+    expect(new URL(body.pairingUrl).searchParams.has('token')).toBe(false)
+    expect(body.pairingUrl.split('#')[0]).not.toContain(body.token)
     expect(body.url).toBe(`ws://127.0.0.1:3000/ios/v1?token=${body.token}`)
   })
 
@@ -180,11 +183,13 @@ describe('the token response carries the address the route now reads', () => {
     })(loopbackRequest(), response.asServerResponse())
     // When the loopback request is answered
     // Then the seam was consulted once, and the payload names that origin
-    const body = JSON.parse(response.body) as { token: string; origin?: string; originSource?: string; pairingUrl?: string }
+    const body = JSON.parse(response.body) as { token: string; origin?: string; originSource?: string; pairingUrl: string }
     expect(asked).toBe(1)
     expect(body.origin).toBe('https://edge.example.com')
     expect(body.originSource).toBe('realtime')
-    expect(body.pairingUrl).toBe('wss://edge.example.com/ios/v1?token=' + body.token)
+    expect(body.pairingUrl).toBe('wss://edge.example.com/ios/v1#token=' + body.token)
+    expect(new URL(body.pairingUrl).searchParams.has('token')).toBe(false)
+    expect(body.pairingUrl.split('#')[0]).not.toContain(body.token)
   })
 
   it('operator: the payload stays coherent whatever source answered', () => {
@@ -202,6 +207,39 @@ describe('the token response carries the address the route now reads', () => {
     expect(body.pairingUrl).toBe('ws://192.168.1.5:3080/ios/v1?token=' + body.token)
     expect(body.url).toBe('ws://127.0.0.1:3000/ios/v1?token=' + body.token)
     expect(body.originSource).toBe('lan')
+  })
+})
+
+describe('pairing dial URL carrier by address kind', () => {
+  it('operator builds public pairing links with the ticket in the fragment and LAN links in the query', () => {
+    // Given a public https origin, a public http origin and a LAN http origin
+    const origins = ['https://relay.example.com/', 'http://edge.example.com', 'http://192.168.1.5:3080']
+    // When pairingDialUrlOf formats them for phone carriage
+    const publicHttps = pairingDialUrlOf(origins[0] as string, 'tok-1', { fragmentToken: true })
+    const publicHttp = pairingDialUrlOf(origins[1] as string, 'tok-2', { fragmentToken: true })
+    const lan = pairingDialUrlOf(origins[2] as string, 'tok-3', { fragmentToken: false })
+    // Then public links put the ticket after # and LAN keeps the legacy query ticket
+    expect(publicHttps).toBe('wss://relay.example.com/ios/v1#token=tok-1')
+    expect(publicHttp).toBe('ws://edge.example.com/ios/v1#token=tok-2')
+    expect(lan).toBe('ws://192.168.1.5:3080/ios/v1?token=tok-3')
+    for (const link of [publicHttps, publicHttp]) {
+      expect(new URL(link).search).toBe('')
+      expect(link.split('#')[0]).not.toContain('tok-')
+    }
+  })
+
+  it('operator gets a fragment pairingUrl for a configured public base and a query pairingUrl for a private base', () => {
+    // Given configured public and private base URLs classified as env origin
+    const envOrigin = (origin: string) => () => ({ origin, source: 'env' as const })
+    // When the token route answers for each
+    const publicRes = callHandler(fakeRequest({ remoteAddress: '127.0.0.1', host: '127.0.0.1:3000' }), envOrigin('https://relay.example.com'))
+    const privateRes = callHandler(fakeRequest({ remoteAddress: '127.0.0.1', host: '127.0.0.1:3000' }), envOrigin('http://192.168.1.5:3080'))
+    const pub = JSON.parse(publicRes.body) as { token: string; pairingUrl: string }
+    const priv = JSON.parse(privateRes.body) as { token: string; pairingUrl: string }
+    // Then only the public hostname moves its token out of the query string
+    expect(pub.pairingUrl).toBe(`wss://relay.example.com/ios/v1#token=${pub.token}`)
+    expect(new URL(pub.pairingUrl).searchParams.has('token')).toBe(false)
+    expect(priv.pairingUrl).toBe(`ws://192.168.1.5:3080/ios/v1?token=${priv.token}`)
   })
 })
 

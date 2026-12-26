@@ -105,3 +105,21 @@ export function createAeadSecretResolver(
     return matched
   }
 }
+
+export interface AeadSecretMatch {
+  readonly secret: string
+  readonly deviceId?: string
+}
+
+export function createAeadSecretLookup(
+  pairing: PairingService,
+  roster: Pick<DeviceRoster, 'tokenHashes' | 'deviceForTokenHash'>,
+): (rid: string) => AeadSecretMatch | undefined {
+  const resolveSecret = createAeadSecretResolver(pairing, roster)
+  return (rid: string): AeadSecretMatch | undefined => {
+    const secret = resolveSecret(rid)
+    if (secret === undefined) return undefined
+    const device = roster.deviceForTokenHash(secret)
+    return device === undefined ? { secret } : { secret, deviceId: device.deviceId }
+  }
+}

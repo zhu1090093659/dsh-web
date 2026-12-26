@@ -181,9 +181,9 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 
 ## 鉴权
 
-设备令牌随 WebSocket upgrade 以 `Authorization: Bearer <deviceToken>` 携带——这是首选载体——并对不便设置 header 的客户端接受 `?token=<deviceToken>`。比对为定长比较，不会在长度不符时短路。没有有效设备令牌的连接只放行三个方法——`hello`、`pair.begin`、`pair.finish`——其余方法在任何会话工作发生之前一律回 `unpaired`。
+在回环直连（`direct`）与 LAN 转发器（`lan`）连接上，设备令牌随 WebSocket upgrade 以 `Authorization: Bearer <deviceToken>` 携带——这是首选载体——并对不便设置 header 的客户端接受 `?token=<deviceToken>`。比对为定长比较，不会在长度不符时短路。没有有效设备令牌的连接只放行三个方法——`hello`、`pair.begin`、`pair.finish`——其余方法在任何会话工作发生之前一律回 `unpaired`。在不可信公网入口（`tunnel` 与 `relay-bridge`）上，query 与 header 里的令牌都不用于绑定设备身份：URL 只要带 `token` 查询键（包括空的 `?token=`，`hasQueryToken` 判定）就在 `101` 之前回 HTTP `403 Forbidden`，`Authorization` 也不参与身份判定。
 
-在不可信公网中继接入（经 Cloudflare 隧道接入闸门进入，origin 为 `tunnel`；或经中继桥接连接器进入，origin 为 `relay-bridge`）上，任何协议明文帧——包括 `hello` 与 `pair.begin`——之前必须先完成 AEAD：握手完成前收到的明文会收到 `aead.refused`（`aead-required`）并以关闭码 `1008` 关闭，不分发给桥内层。直连回环与 LAN 转发器连接不强制 AEAD，但客户端先发 `aead.hi` 即可协商同一会话。外层 `rid` 是单向 128 位路由标识 `HKDF-SHA256(ikm=SHA-256(secret), salt=<protocol>/routing, info=routing-id, len=16)` 的 base64url：首次配对时 `secret` 是 32 字节 bootstrap token（对 `PairingService` 中未过期待用 token 做非消耗匹配），已配对设备重连时 `secret` 是 `sha256Hex(deviceToken)`（即名册的 `tokenHash`），因此原始令牌不必出现在 `rid` 或线上。会话密钥由临时 P-256 ECDH（65 字节未压缩公钥点）加 HKDF-SHA256 派生，salt 为 `SHA-256(secret)`，transcript 哈希覆盖协议标签、双方临时公钥与双方 16 字节 nonce，`confirmResponder`（`cr`）与 `confirmInitiator`（`ci`）以常量时间比对通过后才进入 ready。AEAD 就绪后，`hello`、`pair.begin` 与 P-256 挑战应答 `pair.finish` 都在 AEAD 内部执行，因此 bootstrap token、nonce、设备公钥、ES256 签名与新签发的设备令牌都不会以明文暴露给公网中继。边缘来源 header（`x-dsh-edge-token`、`x-dsh-edge-origin`）携带本进程随机密钥，由本进程自己的转发器写入并剥离入站客户端自带同名 header：外部调用方无法靠自填 header 伪造 `lan` 或 `direct` 分类。
+在不可信公网中继接入（经 Cloudflare 隧道接入闸门进入，origin 为 `tunnel`；或经中继桥接连接器进入，origin 为 `relay-bridge`）上，任何协议明文帧——包括 `hello` 与 `pair.begin`——之前必须先完成 AEAD：握手完成前收到的明文会收到 `aead.refused`（`aead-required`）并以关闭码 `1008` 关闭，不分发给桥内层。直连回环与 LAN 转发器连接不强制 AEAD，但客户端先发 `aead.hi` 即可协商同一会话。外层 `rid` 是单向 128 位路由标识 `HKDF-SHA256(ikm=SHA-256(secret), salt=<protocol>/routing, info=routing-id, len=16)` 的 base64url：首次配对时 `secret` 是 32 字节 bootstrap token（对 `PairingService` 中未过期待用 token 做非消耗匹配），已配对设备重连时 `secret` 是 `sha256Hex(deviceToken)`（即名册的 `tokenHash`），因此原始令牌不必出现在 `rid` 或线上。会话密钥由临时 P-256 ECDH（65 字节未压缩公钥点）加 HKDF-SHA256 派生，salt 为 `SHA-256(secret)`，transcript 哈希覆盖协议标签、双方临时公钥与双方 16 字节 nonce，`confirmResponder`（`cr`）与 `confirmInitiator`（`ci`）以常量时间比对通过后才进入 ready。AEAD 就绪后，`hello`、`pair.begin` 与 P-256 挑战应答 `pair.finish` 都在 AEAD 内部执行，因此 bootstrap token、nonce、设备公钥、ES256 签名与新签发的设备令牌都不会以明文暴露给公网中继。在公网入口，`serveUpgrade` 还会把 `hub.attach` 推迟到 responder 会话进入 ready（即 `ci` 密钥确认通过）之后，并通过 `createAeadSecretLookup` 与 `DeviceRoster.deviceForTokenHash`（把 `tokenHash` 常量时间匹配到名册行）从 `rid` 解析出的 secret 推导 `auth.deviceId`：`tokenHash` secret 直接得到已配对连接，URL 里没有令牌也不需要 `Authorization` header；bootstrap token secret 得到未配对连接，直到在 AEAD 内跑完 `pair.begin` 与 `pair.finish`；`Authorization` header 即使写着另一台设备也不能改绑身份。公网连接若在 10 秒内（`AEAD_HANDSHAKE_TIMEOUT_MS`，可按 handoff 用 `aeadHandshakeTimeoutMs` 覆盖）未达到 AEAD ready，会以 WebSocket 关闭码 `1008` 关闭且从不挂进 hub。边缘来源 header（`x-dsh-edge-token`、`x-dsh-edge-origin`）携带本进程随机密钥，由本进程自己的转发器写入并剥离入站客户端自带同名 header：外部调用方无法靠自填 header 伪造 `lan` 或 `direct` 分类。
 
 ### Bootstrap token
 
@@ -205,11 +205,11 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
   "url": "ws://127.0.0.1:3080/ios/v1?token=...",
   "origin": "wss://<id>.dsh-market.com",
   "originSource": "realtime",
-  "pairingUrl": "wss://<id>.dsh-market.com/ios/v1?token=..."
+  "pairingUrl": "wss://<id>.dsh-market.com/ios/v1#token=..."
 }
 ```
 
-二维码编码一个 `{token, url}` 文档，其中 `url` 形如 `wss://<origin>/ios/v1?token=...`（由 `pairingDialUrlOf` 将 https 转为 wss、http 转为 ws）。手机 App 扫码即同时得到地址与令牌，无需手动输入。查不到可用地址时字段缺省而非盲目猜测，面板退回裸配对码，手机保持已有地址不变。
+二维码原样编码 `pairingUrl` 字符串（`PairPanel` 取 `pairingUrl ?? token`），查不到地址时编码 43 个 base64url 字符的裸 token。`pairingDialUrlOf` 将 `https` 转为 `wss`、`http` 转为 `ws`，并按 `isLanOrigin(origin, source)` 选择令牌载体：公网 origin（`fragmentToken: true`）的 `pairingUrl` 是 `wss://<origin>/ios/v1#token=<bootstrapToken>`，局域网 origin 则保持 `ws://<origin>/ios/v1?token=<bootstrapToken>`。URL fragment 不会进入 HTTP 请求行，因此公网中继、Cloudflare 边缘或反代日志都收不到 `#token=...`；手机在本地从 fragment 读出 `token`，拨号时使用不带 query 与 fragment 的干净路径 `<origin>/ios/v1`。局域网 `?token=` 链接所在的 `lan` 入口前没有不可信的 TLS 终结中继，保留它可兼容不能设置 `Authorization` header 的分享面板客户端。回环 `url` 字段（`ws://127.0.0.1:.../ios/v1?token=...`）同样保留 query 形式，因为签发它的路由本身只回应带本机 `Host` 的回环请求，那条链接供本机操作者或 CLI 使用，从不发往公网中继。查不到可用 origin 时 `origin`、`originSource` 与 `pairingUrl` 缺省而非盲目猜测，面板退回裸 token，手机保持已有地址不变。
 
 ### 设备令牌
 
@@ -241,7 +241,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 把私网实例发布到公网的中继是**全量反代**：它查出实例当前的隧道目标，只重写 `Host` header，其余原样转发 origin 的响应——唯一按路径区分的规则是对内容哈希的 `/assets/*` 加不可变缓存。WebSocket upgrade 走的是同一跳：Workers 运行时在客户端发出 `Upgrade` 请求且 body 为空时，会让该 `fetch` 升级为 WebSocket。因此协议 v1 只是同一 origin 上的又一条路径：Worker 无需改动、不需要第二条隧道、也不需要多发布一个 origin。
 
-公网 origin 的 TLS 在公网中间人处终结，因此放在 URL 或 HTTP upgrade header 里的凭据（`?token=` 或 `Authorization: Bearer`）对终结 TLS 的中继、Cloudflare 边缘或反代访问日志可见；AEAD 握手与内层协议帧不会把这些原始密钥明文送上链路，`rid` 只暴露单向路由标识。而 `GET /remote-bridge/pair/token` 会像其他路径一样被转发，但它的 loopback 门禁会拒掉这条转发请求，因此配对只能从本机发起。
+公网 origin 的 TLS 在公网中间人处终结，因此放在 URL query（`?token=`）里的凭据会被终结 TLS 的中继、Cloudflare 边缘或反代访问日志看到。公网 `pairingUrl` 因此把 bootstrap token 放在 URL fragment（`#token=...`）里，fragment 不会进入 HTTP upgrade 请求行，而公网 WS upgrade 对任何 `token` 查询键一律回 HTTP `403`。公网入口的设备重连使用 `rid = aeadRoutingId(tokenHash(deviceToken))`、secret 为 `tokenHash(deviceToken)`，upgrade 请求既不需要 `?token=` 也不需要 `Authorization`，原始令牌与 token 哈希都不穿过 TLS 终结点；AEAD 握手与内层协议帧只暴露单向路由标识 `rid`，协议载荷全部在密文里。而 `GET /remote-bridge/pair/token` 会像其他路径一样被转发，但它的 loopback 门禁会拒掉这条转发请求，因此配对只能从本机发起。
 
 ## 接入栈与安全模型
 
@@ -289,9 +289,9 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 面板只做一件事——把活着的那个一次性配对码摆到操作者面前，且只有这一个阅读顺序：
 
 - **卡头与副标题说明目标。** 标题为「iOS App 配对」，副标题「用 iOS App（内测）扫描二维码，把 iPhone 连到这台电脑上。配对码只在本机显示。」，说明操作对象与安全边界。
-- **二维码本身就是那个码。** 它要么装 43 个 base64url 字符的裸 token，要么在宿主说得出自己公网地址时装 `{token,url}` 文档，扫一次就把 iPhone 配好。若放一个宿主没背书过的 URL，App 端的解析器会顺手把 origin 改写成这台机器的 loopback 地址，而那恰恰是 iPhone 够不到的地址。编码串只在二维码部件的 `data-dsh-qr-value` 属性里留一份镜像，供 UI 检查不必解码就比对；它从不以文字形式渲染。
+- **二维码本身就是那个码。** 它要么装 43 个 base64url 字符的裸 token，要么在宿主说得出 origin 时装 `pairingUrl` 字符串（公网为 `#token=` fragment 链接，局域网为 `?token=` 链接），扫一次就把 iPhone 配好。若放一个宿主没背书过的 URL，App 端的解析器会顺手把 origin 改写成这台机器的 loopback 地址，而那恰恰是 iPhone 够不到的地址。编码串只在二维码部件的 `data-dsh-qr-value` 属性里留一份镜像，供 UI 检查不必解码就比对；它从不以文字形式渲染。
 - **二维码下方只有一条状态行。** 活着的码在进度条旁倒数那 30 秒；过期的码在同一个固定高度里直说过期，变的只有那句话。
-- **一条地址说明。** 定位到的公网地址只交代种类，不写成文字：「二维码已包含公网地址，扫码后 iPhone 自动连上这台电脑」。一次性配对码 30 秒即焚，而持久公网主机名一旦以文字渲染，会比它出现的每张截图活得久；二维码本身已带手机需要的地址，「复制配对码」交出的仍是同一个 `{token,url}` 串。局域网字面量不属于这一类事实：当宿主把这个 origin 叫作局域网地址，或者该字面量本身就只在当前网络内可达时，这一行都点名它——「二维码指向局域网地址 {origin}，iPhone 需与本机在同一网络」。定位不到地址时，它直说「没有找到公网地址：先在 App 里把连接地址填成你的公网中继，再扫码。本页的 {host} 只有本机能连。」。
+- **一条地址说明。** 定位到的公网地址只交代种类，不写成文字：「二维码已包含公网地址，扫码后 iPhone 自动连上这台电脑」。一次性配对码 30 秒即焚，而持久公网主机名一旦以文字渲染，会比它出现的每张截图活得久；二维码本身已带手机需要的地址，「复制配对码」交出的仍是同一个 `pairingUrl` 串。局域网字面量不属于这一类事实：当宿主把这个 origin 叫作局域网地址，或者该字面量本身就只在当前网络内可达时，这一行都点名它——「二维码指向局域网地址 {origin}，iPhone 需与本机在同一网络」。定位不到地址时，它直说「没有找到公网地址：先在 App 里把连接地址填成你的公网中继，再扫码。本页的 {host} 只有本机能连。」。
 - **一条一次性说明。** 配对码一次性有效：iPhone 一开始配对就作废，重新取码也会作废上一张。
 - **一行动作。** 复制把二维码里那个字符串原样放进剪贴板，「重新取码」签发新 token 并作废上一张；两者都是同一个库控件、同一个尺寸，交互态不会各走一套。码一旦过期，回到可扫状态的唯一路径就是重新取码：复制被禁用，二维码原地降级变暗，而不是缩小或被移除。
 - **一行内测入口。** 提供「[iOS App 还在内测，欢迎来 Discord 交流](https://discord.gg/JdKTTdpUH)」，整行可点击打开。
@@ -351,12 +351,12 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-bridge
 - **配对即完全控制凭据。** 已配对设备在同一进程内触达宿主：会话、发言、审批。只配对你掌控的设备，吊销方式是移除名册那一行并重启宿主。
 - **进程内调用以 owner 身份发言，且只在桥自己的门禁之后。** 自 DSH 0.2.1 起，宿主网关要求每次调用都指明代表谁发言，桥的回答是自己在挂载时铸造的一个进程内 owner peer（`{kind:'owner'}`），挂到每一次网关调用上。这个声明之所以安全，是因为它只在桥自己的配对检查之后才会被用到——未配对连接在任何网关调用存在之前即被拒——且协议帧的任何字段都不能设定 principal：客户端在载荷里自报的身份会被忽略。该 peer 不接收转发事件交互，因此它也永远收不到宿主转发事件。
 - **token 端点仅 loopback 可达，且看两个条件。** 来源地址必须是 loopback，且 `Host` header 必须写本机。经隧道的请求由本机的隧道客户端终结，所以对一条全互联网可达的请求，来源地址也读作 `127.0.0.1`；而中继与普通隧道都会把 `Host` 改写成公网名。任一条件不成立即 403。token 只存内存、30 秒过期、被一次 `pair.begin` 用掉即焚，本机链接还会写进宿主日志——把那一行日志当作活着的密钥。那一行里手机侧只有地址种类（`(phone: public)` 或 `(phone: lan)`，没有地址时不带后缀）：这一行配对日志正是操作者会粘贴到别处的那一行，公网主机名或局域网字面量写在里面，就会比它对应的配对码活得更久。
-- **配对面板渲染的是一份活密钥，也仅止于此。** 它用同源请求读同一条仅 loopback 门禁的路由，所以在 `curl` 够得到的地方它才够得到，别处都不行。它不能签发设备令牌、不能消耗配对码、不能列名册、不能吊销设备：`pair.begin` 始终是手机那一侧的动作，吊销始终是改名册加重启宿主。二维码里装的是裸 token 或宿主自己那份 `{token,url}` 应答，因此本页的 `127.0.0.1` origin 永远不会被交给手机。
+- **配对面板渲染的是一份活密钥，也仅止于此。** 它用同源请求读同一条仅 loopback 门禁的路由，所以在 `curl` 够得到的地方它才够得到，别处都不行。它不能签发设备令牌、不能消耗配对码、不能列名册、不能吊销设备：`pair.begin` 始终是手机那一侧的动作，吊销始终是改名册加重启宿主。二维码里装的是裸 token 或那份应答里的 `pairingUrl`，因此本页的 `127.0.0.1` origin 永远不会被交给手机。
 - **未配对连接只有三个方法的白名单。** `hello`、`pair.begin`、`pair.finish`；其余方法在分发前即回 `unpaired`，因此没有设备令牌就够不到会话面、审批面与名册面。
 - **设备令牌只存哈希。** 名册保留公钥及其 SHA-256 指纹，从不存令牌本身，所以该文件不是凭据库。令牌丢失、轮换或被拒的处置就是重新配对——这是常规流程而非异常路径（重新签发一条 bootstrap 链接，或在桌面配对流程里重扫），且从不需要手工改名册。
 - **令牌比对不泄漏长度。** 用的是定长比较而非提前返回的比较，因此错误令牌无法被逐字节逼近。
 - **无在线应答端时审批默认拒绝。** 当既无已配对手机在线、也无在线浏览器应答端（`gateway.hasLiveClient()`）时，桥立即返回 `rejected` 且不调用下游 `next()` 链，因此下游自动批准逻辑不能静默放行，悬挂链也不能卡住请求。已认领审批超时、最后手机断开或桥卸载被撤回、或一个客户端都没送达时，同样返回 `rejected`——除非仍有一个在线浏览器应答端能完成它自己的链。调用方 `signal` abort（包括进入前已 abort）返回 `cancelled` 并丢弃迟到的答案。手机沉默永远不等于同意。
-- **header 避开 URL 日志，AEAD 让内层密钥不落在公网明文里。** `Authorization: Bearer <deviceToken>` 让凭据不进入 URL，但 bearer header 与 `?token=` 都对终结公网 TLS 的一方可见；在公网中继路由上，帧级 AEAD 把 `pair.begin`、`pair.finish`、内层 bearer 使用与所有会话载荷放进密文。
+- **公网 URL 不把令牌放进 query，公网身份由 AEAD `rid` 绑定。** 公网 origin 的配对令牌放在 `#token=`（不进入 HTTP 请求），WS upgrade 对 `?token=` 回 HTTP `403` 并忽略 `Authorization` 身份作用；`hub.attach` 只在 `ci` 确认后执行并把 `deviceId` 绑到从 `rid` 解析出的名册 `tokenHash`，帧级 AEAD 把 `pair.begin`、`pair.finish` 与所有会话载荷放进密文。回环与 LAN 仍接受 `Authorization: Bearer` 与 `?token=`，且 AEAD 保持可选。
 - **一张图只能由点过它的那条会话取。** `session.attachment.path` 只在拿到的字符串逐字节等于**这次会话自己的持久 transcript** 点过的某个路径时才回字节：来源是消息体里的 offload 占位符，或持久工具结果发布的图像引用。白名单每次请求都从该会话自己的存储现算，别的什么都不读——走的就是 `session.history.deep` 那条持久读面、同一道栅栏，所以父会话不是本连接可读的委派子会话在任何存储调用之前就被拒——而客户端一个路径都贡献不了。白名单与字节之间还立着四道判定：逐字节相等、`realpath()` 必须解析回它自己（指向别处的软链接被拒而不是被跟随）、那里必须是常规文件、头几个字节必须是四种图像签名之一；扩展名一律不看。白名单之外的文件一个都不读，也不会去列目录。不是宿主绝对路径的条目根本不进白名单，所以 `browser_screenshot` 那个磁盘上没有对应文件的插件命名空间名永远发不出去。
 - **中继档位分流与授权凭据边界。** 名册（`devices.json`）schema 3 → 4，每台设备行新增可选的 `relay: {grant, receivedAt}`。那枚 `grant` 是账号服务签发的 30 天 HS256 凭据，经**已配对的加密连接**由手机交给宿主，宿主只把它原样放进 claim 请求体。宿主因此仍然不知道账号是谁、也不知道档位：它只知道「我有没有一份被中继承认的租约」。档位判定发生在自建中继与账号服务之间的一次回环请求里，中继只把额度写进租约行，不落任何用户标识。`hello.relay`、能力名 `relay.tier.v1`、`relay.grant` 这一帧**只在配置了第二个会合点时才存在**；不配置时握手逐字节等于今天，那一帧回 `unknown-method`。两个配置项名：`relaySecondaryControlUrl` 与 `relaySecondaryPublicSuffix`，缺省都不配置。
 - **`ui_present` 执行宿主边界。** `ui_present` 声明 `host: 'independent'`（DSH 0.3.0-rc.2+）：它仅通过宿主 hub 向已配对的远程客户端推送自包含 HTML 交互卡片，不读写任何宿主或远程执行环境文件系统。
@@ -387,4 +387,5 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-bridge
 - **卡片自己的子帧在桌面端没有被拦。** 手机端把卡片里的嵌套 `<iframe>` 当作跨文档跳转一律拒绝；这里沙箱化的画框没有等价的拦截点，所以页面自己的子帧仍会渲染，只是每一帧都保持不透明源。
 - **keyed 注册经由一条本地缝到达槽位。** 声明 `tool.call.toolview` 的那个 SDK 包不是本包的依赖，因此槽位是经窄化后的 `ctx.slots` 端口到达的，端口里镜像了 owner 的阶段联合；把那个包收作 devDependency 后，这条缝会被 SDK 自己的类型替掉。
 - **只会发明文的客户端无法使用不可信公网入口。** 未实现外层 `aead.hi` / `aead.accept` / `aead.confirm` / `aead` 信封层的手机版本，在隧道与中继桥接连接上会收到 `aead-required` 拒绝；它仍可走回环或局域网直连（直连不强制 AEAD）。
+- **公网手机客户端必须读 `#token=` 并拨干净路径。** 在手机端拨号 URL 里仍带 `?token=` 的公网连接会在 upgrade 处收到 HTTP `403`（中继桥接连接器侧表现为上游非 `101` 失败），而只靠 `Authorization: Bearer`、却不以 `tokenHash` 作 AEAD `secret` 的手机版本会落成未配对连接。iOS 客户端接入公网入口遵循四条规则：（1）解析扫码或粘贴的配对码时在本地同时接受 URL fragment 的 `#token=...`、`?token=` query 与裸 token；（2）连接公网 origin 前从 WebSocket URL 剥掉 query `token` 与 fragment，让请求路径为干净的 `/ios/v1` 且不附令牌 header；（3）首次配对时以 `secret = bootstrapToken` 发起 `aead.hi`，并在 AEAD 内发送 `pair.begin {token}` 与 `pair.finish`；（4）已配对设备重连时以 `secret = tokenHash(deviceToken)`（`sha256Hex(deviceToken)`）与 `rid = aeadRoutingId(secret)` 发起 `aead.hi`，`aead.confirm` 完成后 `hello` 即回 `auth: "paired"`。客户端还必须在 10 秒内完成 AEAD 握手，且不在公网 origin 上回退到 `?token=`；带 `?token=` 的局域网 `pairingUrl` 在局域网内拨号仍然可用。
 - **系统横幅只显示静态应用名。** 因为推送载荷不含会话标题、工作区名与正文字段，系统横幅只显示 `DSH` 与类型/深链元数据，直到手机打开会话并经 AEAD 或直连会话拉取具体内容。

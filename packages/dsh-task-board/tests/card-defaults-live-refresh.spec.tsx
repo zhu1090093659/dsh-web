@@ -208,9 +208,10 @@ async function settle(): Promise<void> {
 }
 
 function executionSelect(container: HTMLElement, label: string): HTMLSelectElement {
-  const field = [...container.querySelectorAll('label')].find(node => node.querySelector('span')?.textContent === label)
-  const select = field?.querySelector('select')
-  if (select === undefined || select === null) throw new Error(`no select labelled ${label}`)
+  const field = [...container.querySelectorAll('label')].find(node => node.textContent === label || node.querySelector('span')?.textContent === label)
+  const byId = field !== undefined && field.htmlFor !== '' ? field.ownerDocument.getElementById(field.htmlFor) : null
+  const select = byId ?? field?.querySelector('select')
+  if (select === undefined || select === null || !(select instanceof HTMLSelectElement)) throw new Error(`no select labelled ${label}`)
   return select
 }
 

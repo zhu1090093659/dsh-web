@@ -935,6 +935,22 @@
   color: var(--dsw-alias-label-secondary, #4b5563);
 }
 
+.labelWithHelp {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.titleHelpRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
 /* Optional Pet appearance picker: the preview uses the same still portrait as the live squad. */
 .petPickerRow { display: flex; align-items: center; gap: 9px; min-inline-size: 0; }
 .petPickerRow .input { flex: 1; min-inline-size: 0; }

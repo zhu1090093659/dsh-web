@@ -5,7 +5,6 @@ import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { BooleanField, PluginSettingsCard } from './PluginSettingsCard.tsx'
 import { SquadMark } from './SquadMark.tsx'
-import css from './settings-card.module.css'
 import { CardForm, booleanField, type CardActions, type CardShell, type FieldState as CardFieldState } from './settings-form.ts'
 
 export interface AgentsSettings {
@@ -78,13 +77,10 @@ export function AgentsSettingsCard(props: AgentsSettingsCardProps) {
       onSave={props.save}
       onDiscard={props.discard}
     >
-      <div className={css.field}>
-        <p className={css.hint}>{t('settings.enabledNote')}</p>
-      </div>
       <BooleanField
         id="settings-agents-announce"
         label={t('settings.announceToAgent')}
-        hint={t('settings.announceToAgentHint')}
+        hint={t('settings.enabledNote') + '\n\n' + t('settings.announceToAgentHint')}
         onLabel={t('settings.on')}
         offLabel={t('settings.off')}
         {...fieldProps}

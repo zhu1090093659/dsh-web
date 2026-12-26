@@ -6,6 +6,7 @@
 
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
 import type { RemoteDeviceSnapshot } from '../../protocol.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { tt } from './helpers.ts'
 import type { RemoteProjectsController } from '../remote-projects/controller.ts'
 import css from './panel.module.css'
@@ -74,10 +75,8 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
   return (
     <div className={css.projectsRoot}>
       <div className={css.projectsToolbar}>
-        <div className={css.projectsSummary}>
-          {tt('projects.panel.summary')}
-        </div>
         <div className={css.projectsToolbarActions}>
+          <HelpHint label={`? ${tt('tab.projects')}`} content={tt('projects.panel.summary')} maxWidth={320} />
           <button
             type="button"
             className={css.ghostButton}

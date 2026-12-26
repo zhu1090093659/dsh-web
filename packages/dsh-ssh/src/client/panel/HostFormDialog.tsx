@@ -2,9 +2,10 @@
  * Never prefill passwords, passphrases, or private keys. The browser receives
  * only key metadata for managed-key matching; secret material resolves on the Host.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { HostPayload, SshAuthKind, SshKeySummary, SshPanelHostSummary } from '../../protocol.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { errorMessage, ModalFormFooter, tt } from './helpers.ts'
 import css from './panel.module.css'
 
@@ -74,6 +75,11 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
   const [keys, setKeys] = useState<SshKeySummary[] | null>(null)
   const [keysError, setKeysError] = useState<string | null>(null)
   const keySelectionTouched = useRef(false)
+  const aliasId = useId()
+  const agentPathId = useId()
+  const passwordId = useId()
+  const proxyJumpId = useId()
+  const proxyCommandId = useId()
 
 
   useEffect(() => {
@@ -186,11 +192,13 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
       <div className={css.modal} role="dialog" aria-modal="true" onClick={event => { event.stopPropagation() }}>
         <h3 className={css.modalTitle}>{editing != null ? tt('form.title.edit', { alias: editing.alias }) : tt('form.title.create')}</h3>
         <div className={css.formRow}>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{tt('form.alias')}</span>
-            <input className={css.input} value={form.alias} disabled={editing != null} onChange={event => { set('alias', event.target.value) }} />
-            <span className={css.hint}>{tt('form.aliasHint')}</span>
-          </label>
+          <div className={css.field}>
+            <div className={css.labelWithHelp}>
+              <label className={css.fieldLabel} htmlFor={aliasId}>{tt('form.alias')}</label>
+              <HelpHint label={`? ${tt('form.alias')}`} content={tt('form.aliasHint')} />
+            </div>
+            <input id={aliasId} className={css.input} value={form.alias} disabled={editing != null} onChange={event => { set('alias', event.target.value) }} />
+          </div>
           <label className={css.field}>
             <span className={css.fieldLabel}>{tt('form.host')}</span>
             <input className={css.input} value={form.host} onChange={event => { set('host', event.target.value) }} />
@@ -207,7 +215,10 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
           </label>
         </div>
         <div className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.auth')}</span>
+          <div className={css.labelWithHelp}>
+            <span className={css.fieldLabel}>{tt('form.auth')}</span>
+            {editing != null && <HelpHint label={`? ${tt('form.auth')}`} content={tt('form.authKeepHint')} maxWidth={320} />}
+          </div>
           <div className={css.radioRow}>
             <label className={css.radioLabel}>
               <input type="radio" name="dsh-ssh-auth" checked={form.authKind === 'key'} onChange={() => { set('authKind', 'key') }} />
@@ -222,12 +233,17 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
               {tt('form.auth.agent')}
             </label>
           </div>
-          {editing != null && <span className={css.hint}>{tt('form.authKeepHint')}</span>}
         </div>
         {form.authKind === 'key' ? (
           <>
             <div className={css.field}>
-              <span className={css.fieldLabel}>{tt('form.managedKey')}</span>
+              <div className={css.labelWithHelp}>
+                <span className={css.fieldLabel}>{tt('form.managedKey')}</span>
+                <HelpHint
+                  label={`? ${tt('form.managedKey')}`}
+                  content={form.managedKeyId !== '' ? tt('form.key.managedHint') : tt('form.key.customHint')}
+                />
+              </div>
               <select
                 className={css.input}
                 aria-label={tt('form.managedKey')}
@@ -238,11 +254,7 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
                 <option value="">{tt('form.key.custom')}</option>
                 {(keys ?? []).map(key => <option key={key.id} value={key.id}>{key.name} — {key.source === 'path' ? key.path : tt('keys.imported')}</option>)}
               </select>
-              <span className={css.hint}>
-                {keysError !== null
-                  ? tt('form.keyListError', { error: keysError })
-                  : form.managedKeyId !== '' ? tt('form.key.managedHint') : tt('form.key.customHint')}
-              </span>
+              {keysError !== null && <span className={css.formError}>{tt('form.keyListError', { error: keysError })}</span>}
             </div>
             <div className={css.formRow}>
             <label className={css.field}>
@@ -257,33 +269,42 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
             </div>
           </>
         ) : form.authKind === 'agent' ? (
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{tt('form.agentPath')}</span>
-            <input className={css.input} value={form.agentPath} onChange={event => { set('agentPath', event.target.value) }} />
-            <span className={css.hint}>{tt('form.agentPathHint')}</span>
-          </label>
+          <div className={css.field}>
+            <div className={css.labelWithHelp}>
+              <label className={css.fieldLabel} htmlFor={agentPathId}>{tt('form.agentPath')}</label>
+              <HelpHint label={`? ${tt('form.agentPath')}`} content={tt('form.agentPathHint')} maxWidth={320} />
+            </div>
+            <input id={agentPathId} className={css.input} value={form.agentPath} onChange={event => { set('agentPath', event.target.value) }} />
+          </div>
         ) : (
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{tt('form.password')}</span>
-            <input className={css.input} type="password" value={form.password} onChange={event => { set('password', event.target.value) }} />
-            <span className={css.hint}>{tt('form.passwordHint')}</span>
-          </label>
+          <div className={css.field}>
+            <div className={css.labelWithHelp}>
+              <label className={css.fieldLabel} htmlFor={passwordId}>{tt('form.password')}</label>
+              <HelpHint label={`? ${tt('form.password')}`} content={tt('form.passwordHint')} />
+            </div>
+            <input id={passwordId} className={css.input} type="password" value={form.password} onChange={event => { set('password', event.target.value) }} />
+          </div>
         )}
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.proxyJump')}</span>
-          <input className={css.input} value={form.proxyJump} onChange={event => { set('proxyJump', event.target.value) }} />
-          <span className={css.hint}>{tt('form.proxyJumpHint')}</span>
-        </label>
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.proxyCommand')}</span>
+        <div className={css.field}>
+          <div className={css.labelWithHelp}>
+            <label className={css.fieldLabel} htmlFor={proxyJumpId}>{tt('form.proxyJump')}</label>
+            <HelpHint label={`? ${tt('form.proxyJump')}`} content={tt('form.proxyJumpHint')} maxWidth={320} />
+          </div>
+          <input id={proxyJumpId} className={css.input} value={form.proxyJump} onChange={event => { set('proxyJump', event.target.value) }} />
+        </div>
+        <div className={css.field}>
+          <div className={css.labelWithHelp}>
+            <label className={css.fieldLabel} htmlFor={proxyCommandId}>{tt('form.proxyCommand')}</label>
+            <HelpHint label={`? ${tt('form.proxyCommand')}`} content={tt('form.proxyCommandHint')} maxWidth={320} />
+          </div>
           <input
+            id={proxyCommandId}
             className={css.input}
             value={form.proxyCommand}
             placeholder="corp-vpn proxy %h %p %r"
             onChange={event => { set('proxyCommand', event.target.value) }}
           />
-          <span className={css.hint}>{tt('form.proxyCommandHint')}</span>
-        </label>
+        </div>
         <label className={css.field}>
           <span className={css.fieldLabel}>{tt('form.forwardAgent')}</span>
           <input type="checkbox" checked={form.forwardAgent} onChange={event => { set('forwardAgent', event.target.checked) }} />

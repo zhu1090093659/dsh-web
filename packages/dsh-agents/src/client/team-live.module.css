@@ -48,6 +48,8 @@
 .kicker { display: flex; align-items: center; gap: 8px; color: var(--tl-soft); font-size: 12px; font-weight: 700; letter-spacing: .025em; }
 .kickerIcon { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--tl-line); border-radius: 8px; background: var(--tl-card); color: var(--tl-soft); }
 .runTitle { margin-top: 17px !important; color: var(--tl-ink); font-size: 23px; font-weight: 700; line-height: 1.36; letter-spacing: -.022em; overflow-wrap: anywhere; }
+.titleHelpRow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; margin-top: 17px; }
+.titleHelpRow .runTitle { margin-top: 0 !important; }
 .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 5px; margin-top: 9px; font-size: 12px; min-height: 20px; }
 .liveState { display: inline-flex; align-items: center; gap: 6px; color: var(--tl-blue-ink); font-weight: 650; }
 .liveDot { width: 7px; height: 7px; border-radius: 50%; background: var(--tl-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tl-blue) 15%, transparent); }

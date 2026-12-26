@@ -10,6 +10,7 @@ import {
 } from '../src/client/TaskBoardSettingsCard.tsx'
 import type { ExecutionPresetOption } from '../src/core/controller.ts'
 import { t } from '../src/client/locales.ts'
+import { openHelpHint } from './help-hint.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -297,7 +298,9 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     // Then it offers nothing but "follow the model/Host default" and explains
     expect([...effort.options].map(option => option.value)).toEqual([''])
     expect(effort.disabled).toBe(true)
-    expect(container.textContent).toContain(t('exec.reasoning.hint.pickModel'))
+    expect(container.textContent).not.toContain(t('exec.reasoning.hint.pickModel'))
+    expect(openHelpHint(container, `? ${t('exec.reasoning')}`).textContent).toBe(t('exec.reasoning.hint.pickModel'))
+    expect(openHelpHint(container, `? ${t('new.agentPreset')}`).textContent).toBe(t('settings.cardDefaultModeHint'))
   })
 
   it('operator defaulting to a model without declared levels sees the reasoning selector locked', async () => {
@@ -312,7 +315,8 @@ describe('task-board settings: new-card defaults of the create dialog', () => {
     const effort = field(container, EFFORT_FIELD)
     expect([...effort.options].map(option => option.value)).toEqual([''])
     expect(effort.disabled).toBe(true)
-    expect(container.textContent).toContain(t('exec.reasoning.hint.noEfforts'))
+    expect(container.textContent).not.toContain(t('exec.reasoning.hint.noEfforts'))
+    expect(openHelpHint(container, `? ${t('exec.reasoning')}`).textContent).toBe(t('exec.reasoning.hint.noEfforts'))
   })
 
   it('operator defaulting to a model that declares levels sees the reasoning selector offer exactly those', async () => {
@@ -394,8 +398,10 @@ describe('task-board settings: parent-card dispatch preset', () => {
     // Then the field shows the effective default and explains when it applies
     expect(presetInput(container).value).toBe('liangshen')
     expect(container.querySelector(`label[for="${PRESET_FIELD}"]`)?.textContent).toBe(t('settings.parentDispatchPreset'))
-    expect(container.textContent).toContain(t('settings.parentDispatchPresetHintBrief'))
-    expect([...container.querySelectorAll('p[title]')].map(node => node.getAttribute('title'))).toContain(t('settings.parentDispatchPresetHint'))
+    expect(container.textContent).not.toContain(t('settings.parentDispatchPresetHintBrief'))
+    const tip = openHelpHint(container, `? ${t('settings.parentDispatchPreset')}`)
+    expect(tip.textContent).toBe(t('settings.parentDispatchPresetHint'))
+    expect(tip.textContent).toContain('liangshen')
   })
 
   it('operator typing another dispatch preset sees it saved and shown', async () => {

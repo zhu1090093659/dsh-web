@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import { act } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
 import { AgentsApiError } from '../src/client/host-api.ts'
 import { t } from '../src/client/locales.ts'
 import css from '../src/client/agents.module.css'
-import { buttonByText, click, flush, mount, typeInto, unmountAll } from './render.tsx'
+import { activeTooltip, buttonByText, click, flush, helpButtonFor, mount, typeInto, unmountAll } from './render.tsx'
 import { fakeTransport, memberOf, stateOf, teamOf } from './agents-fixtures.ts'
 
 afterEach(() => { unmountAll() })
@@ -237,5 +238,54 @@ describe('the squad form', () => {
     await flush()
     expect(form.textContent).toContain('timeout')
     expect((must(form, 'textarea') as HTMLTextAreaElement).value).toContain('Architecture review')
+  })
+
+  it('operator reads page subtitle and squad form explanations from help triggers while name errors stay inline', async () => {
+    // Given a Host with one squad, one preset and one workspace
+    const transport = fakeTransport({
+      state: async () => stateOf([teamOf()], [], ['xundong'], [{ id: 'ws-1', title: 'repo', path: '/repo' }]),
+    })
+    const view = mount(<AgentsPage transport={transport} />)
+    await flush()
+    // When the page renders, Then the subtitle is not standing copy and opens beside the page h2 title
+    expect(view.container.textContent).not.toContain(t('agents.subtitle'))
+    const pageTitle = must(view.container, 'header h2')
+    expect(pageTitle.textContent).toBe(t('agents.title'))
+    const pageHelp = helpButtonFor(pageTitle.parentElement as HTMLElement, '? ' + t('agents.title'))
+    click(pageHelp)
+    expect(activeTooltip().textContent).toBe(t('agents.subtitle'))
+    click(pageHelp)
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    // When the operator opens the new squad form, Then field and group explanations are absent from standing copy
+    click(buttonByText(view.container, t('list.new')))
+    await flush()
+    const form = must(view.container, '[data-dsh-part="team-form"]') as HTMLElement
+    const expectedHints: Array<[string, string]> = [
+      ['? ' + t('form.basics'), t('form.basicsHint')],
+      ['? ' + t('form.name'), t('form.nameHint')],
+      ['? ' + t('form.description'), t('form.descriptionHint')],
+      ['? ' + t('form.runtime'), t('form.runtimeHint')],
+      ['? ' + t('form.workspace'), t('form.workspaceHint')],
+      ['? ' + t('form.leadPreset'), t('form.leadPresetHint')],
+    ]
+    for (const [, expected] of expectedHints) {
+      expect(form.textContent).not.toContain(expected)
+    }
+    // And opening each label or legend help trigger reveals its explanation one tooltip at a time
+    for (const [ariaLabel, expected] of expectedHints) {
+      const button = helpButtonFor(form, ariaLabel)
+      click(button)
+      expect(activeTooltip().textContent).toBe(expected)
+      expect(form.textContent).not.toContain(expected)
+      click(button)
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    }
+    // When the operator leaves an empty name field, Then the required-name error stays inline with error styling
+    const nameInput = must(form, 'input') as HTMLInputElement
+    act(() => { nameInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true })) })
+    const inlineError = must(form, '.' + css.fieldHintError)
+    expect(inlineError.textContent).toBe(t('form.nameRequired'))
+    expect(inlineError.closest('label')).toBeNull()
+    expect(form.textContent).not.toContain(t('form.nameHint'))
   })
 })

@@ -13,6 +13,7 @@ import type { SquadTeamSnapshot, SubagentActivityRow, SubagentContextUse, Subage
 import { useHarnessLive } from './harness-live.ts'
 import type { HarnessLiveActions } from './harness-live.ts'
 import { harnessPermissionOptionLabel } from './HarnessLiveTranscript.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import { PetPortrait, assignPetPortraits, petPoseForState, usePetCatalog } from './pet-portraits.tsx'
 import type { PetPortraitDefinition, PetPose } from './pet-portraits.tsx'
 import { subagentAddressFor, subagentCurrentAction, useSubagentSession } from './subagent-history.ts'
@@ -359,7 +360,10 @@ function SubagentOverview({ rows, now, portraits, models, notice, onSelectSubage
     <div className={css.overview} data-dsh-part="team-live-overview">
       <header className={css.head}>
         <div className={css.kicker}><span className={css.kickerIcon}><TeamLiveIcon size={14} /></span>{t('teamLive.title')}</div>
-        <h2 className={css.runTitle}>{t('teamLive.subagent.title')}</h2>
+        <div className={css.titleHelpRow}>
+          <h2 className={css.runTitle}>{t('teamLive.subagent.title')}</h2>
+          <HelpHint content={t('teamLive.subagent.footer')} label={'? ' + t('teamLive.subagent.title')} maxWidth={320} />
+        </div>
         <div className={css.meta}>
           <span className={css.liveState} data-tone={tone}><span className={css.liveDot} />{statusLabel}</span>
           <span className={css.metaSummary}><span>{t('teamLive.subagent.count', { count: String(rows.length) })}</span></span>
@@ -372,7 +376,6 @@ function SubagentOverview({ rows, now, portraits, models, notice, onSelectSubage
         <div className={css.subStat}><span className={css.subStatValue}>{rows.length}</span><span className={css.subStatLabel}>{t('teamLive.subagent.stat.total')}</span></div>
       </div>
       <SubagentRoster rows={rows} now={now} portraits={portraits} models={models} onSelect={onSelectSubagent} />
-      <footer className={css.foot}><span className={css.footDot} />{t('teamLive.subagent.footer')}</footer>
     </div>
   )
 }
@@ -557,7 +560,7 @@ function DetailView({ member, portrait, model, now, harnessActions, harnessError
         <div className={css.detailPerson}>
           <MemberAvatar member={member} portrait={portrait} pose={petPoseForState(member.state, model.status === 'settled')} large />
           <div className={css.detailIdentity}>
-            <div className={css.detailNameRow}><h2 className={css.detailName}>{member.name}</h2><span className={css.statusText} data-state={member.state}><span className={css.statusDot} />{memberStatusLabel(member.state)}</span></div>
+            <div className={css.detailNameRow}><h2 className={css.detailName}>{member.name}</h2><HelpHint content={t('teamLive.detail.note')} label={'? ' + member.name} maxWidth={320} /><span className={css.statusText} data-state={member.state}><span className={css.statusDot} />{memberStatusLabel(member.state)}</span></div>
             <p className={css.detailContext}>{context}</p>
           </div>
         </div>
@@ -577,10 +580,6 @@ function DetailView({ member, portrait, model, now, harnessActions, harnessError
           </button>
         </div>
       ) : null}
-      <footer className={css.detailFoot}>
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3 2" /></svg>
-        {t('teamLive.detail.note')}
-      </footer>
     </div>
   )
 }
@@ -642,7 +641,7 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, models, retaine
         <div className={css.detailPerson}>
           <MemberAvatar member={{ key: row.id, role: 'member', runtime: 'dsh', name: row.label, state }} portrait={portrait} pose={petPoseForState(state)} large botFallback />
           <div className={css.detailIdentity}>
-            <div className={css.detailNameRow}><h2 className={css.detailName}>{row.label}</h2><span className={css.statusText} data-state={state}><span className={css.statusDot} />{memberStatusLabel(state)}</span></div>
+            <div className={css.detailNameRow}><h2 className={css.detailName}>{row.label}</h2><HelpHint content={t('teamLive.subagent.detailNote')} label={'? ' + row.label} maxWidth={320} /><span className={css.statusText} data-state={state}><span className={css.statusDot} />{memberStatusLabel(state)}</span></div>
             <p className={css.detailContext}>{modeLabel}</p>
           </div>
         </div>
@@ -687,10 +686,6 @@ function SubagentDetailView({ row, leadSessionId, now, portrait, models, retaine
           </button>
         </div>
       ) : null}
-      <footer className={css.detailFoot}>
-        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3 2" /></svg>
-        {t('teamLive.subagent.detailNote')}
-      </footer>
     </div>
   )
 }
@@ -712,7 +707,10 @@ function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember
     <div className={css.overview} data-dsh-part="team-live-overview">
       <header className={css.head}>
         <div className={css.kicker}><span className={css.kickerIcon}><TeamLiveIcon size={14} /></span>{model.title !== undefined && model.squadName !== undefined ? model.squadName : t('teamLive.title')}</div>
-        <h2 className={css.runTitle}>{model.title ?? model.squadName ?? t('teamLive.title')}</h2>
+        <div className={css.titleHelpRow}>
+          <h2 className={css.runTitle}>{model.title ?? model.squadName ?? t('teamLive.title')}</h2>
+          <HelpHint content={t('teamLive.footer')} label={'? ' + t('teamLive.title')} maxWidth={320} />
+        </div>
         <div className={css.meta}>
           <span className={css.liveState} data-tone={model.status}><span className={css.liveDot} />{model.statusLabel}</span>
           <span className={css.dotText}>· {formatElapsed(model.elapsedMs)}</span>
@@ -768,7 +766,6 @@ function OverviewView({ model, petPortraits, now, expanded, toggle, onOpenMember
       {subagentExtras !== undefined && subagentExtras.length > 0 && subagentPortraits !== undefined && onSelectSubagent !== undefined ? (
         <SubagentGroup title={t('teamLive.subagent.title')} rows={subagentExtras} now={now} portraits={subagentPortraits} models={models} onSelect={onSelectSubagent} />
       ) : null}
-      <footer className={css.foot}><span className={css.footDot} />{t('teamLive.footer')}</footer>
     </div>
   )
 }

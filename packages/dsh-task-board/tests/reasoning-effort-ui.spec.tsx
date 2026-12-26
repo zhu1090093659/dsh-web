@@ -6,6 +6,7 @@ import { NewTaskModal } from '../src/client/board/NewTaskModal.tsx'
 import { TaskDetail } from '../src/client/board/TaskDetail.tsx'
 import { t } from '../src/client/locales.ts'
 import { openFormSection } from './form-sections.ts'
+import { closeHelpHints, openHelpHint } from './help-hint.ts'
 import type { BoardController, ControllerSnapshot, ExecutionModelOption } from '../src/core/controller.ts'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import type { TaskUpdatePatch } from '../src/core/use-cases/task-update.ts'
@@ -27,8 +28,13 @@ const MODELS: ExecutionModelOption[] = [
 
 function fieldControl<T extends HTMLElement>(container: HTMLElement, label: string, tag: string): T | undefined {
   const field = [...container.querySelectorAll('label')]
-    .find(node => node.querySelector('span')?.textContent === label)
-  return field?.querySelector<T>(tag) ?? undefined
+    .find(node => node.textContent === label || node.querySelector('span')?.textContent === label)
+  if (field === undefined) return undefined
+  if (field.htmlFor !== '') {
+    const control = field.ownerDocument.getElementById(field.htmlFor)
+    return control instanceof HTMLElement ? (control as T) : undefined
+  }
+  return field.querySelector<T>(tag) ?? undefined
 }
 
 function setSelect(element: HTMLSelectElement, value: string): void {
@@ -124,7 +130,9 @@ describe('reasoning effort in the new-task dialog', () => {
     const effort = fieldControl<HTMLSelectElement>(container, t('exec.reasoning'), 'select')!
     expect(effort.disabled).toBe(true)
     expect(effort.value).toBe('')
-    expect(container.textContent).toContain(t('exec.reasoning.hint.pickModel'))
+    expect(container.textContent).not.toContain(t('exec.reasoning.hint.pickModel'))
+    expect(openHelpHint(container, `? ${t('exec.reasoning')}`).textContent).toBe(t('exec.reasoning.hint.pickModel'))
+    closeHelpHints()
 
     // When the user pins the model that declares reasoning
     const model = fieldControl<HTMLSelectElement>(container, t('new.model'), 'select')!
@@ -133,7 +141,9 @@ describe('reasoning effort in the new-task dialog', () => {
     expect(effort.disabled).toBe(false)
     expect([...effort.options].map(option => option.value)).toEqual(['', 'low', 'high'])
     expect(effort.value).toBe('')
-    expect(container.textContent).toContain(t('exec.reasoning.hint.inherit'))
+    expect(container.textContent).not.toContain(t('exec.reasoning.hint.inherit'))
+    expect(openHelpHint(container, `? ${t('exec.reasoning')}`).textContent).toBe(t('exec.reasoning.hint.inherit'))
+    closeHelpHints()
   })
 
   it('user leaving the effort alone creates a task that pins no effort', async () => {
@@ -182,7 +192,9 @@ describe('reasoning effort in the new-task dialog', () => {
     // Then the stale choice is gone instead of being sent
     expect(effort.value).toBe('')
     expect(effort.disabled).toBe(true)
-    expect(container.textContent).toContain(t('exec.reasoning.hint.noEfforts'))
+    expect(container.textContent).not.toContain(t('exec.reasoning.hint.noEfforts'))
+    expect(openHelpHint(container, `? ${t('exec.reasoning')}`).textContent).toBe(t('exec.reasoning.hint.noEfforts'))
+    closeHelpHints()
     await act(async () => {
       container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     })
@@ -283,6 +295,10 @@ describe('reasoning effort in the task detail editor', () => {
     expect(effort.disabled).toBe(true)
     expect([...effort.options].map(option => option.value)).toContain('high')
     expect(container.textContent).toContain(t('exec.reasoning.hint.unknownModel'))
+    expect([...container.querySelectorAll('p')].some(node => node.textContent === t('exec.reasoning.hint.unknownModel'))).toBe(true)
+    const reasoningHints = [...container.querySelectorAll('button[data-help-hint]')]
+      .filter(node => node.getAttribute('aria-label') === `? ${t('exec.reasoning')}`)
+    expect(reasoningHints).toHaveLength(0)
   })
 
   it('operator on a card whose known model dropped the stored level sees it, but cannot pick it back', async () => {
@@ -295,7 +311,9 @@ describe('reasoning effort in the task detail editor', () => {
     const effort = fieldControl<HTMLSelectElement>(container, t('exec.reasoning'), 'select')!
     expect(effort.disabled).toBe(false)
     expect(effort.value).toBe('medium')
-    expect(container.textContent).toContain(t('exec.reasoning.hint.inherit'))
+    expect(container.textContent).not.toContain(t('exec.reasoning.hint.inherit'))
+    expect(openHelpHint(container, `? ${t('detail.executionSettings')}: ${t('exec.reasoning')}`).textContent)
+      .toBe(t('exec.reasoning.hint.inherit'))
 
     const removed = [...effort.options].find(option => option.value === 'medium')!
     expect(removed.textContent).toBe(`medium${t('exec.reasoning.unknown')}`)

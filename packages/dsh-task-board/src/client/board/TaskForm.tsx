@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { TAG_NAME_MAX_LENGTH, TAG_PROMPT_MAX_LENGTH, TASK_TAG_LIMIT, normalizeTags, type TaskTag } from '../../core/tasks.ts'
 import { t } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import css from '../board.module.css'
 import { IconClose, IconPlus } from './icons.tsx'
 import { useDialog, usePresence, type OverlayPhase } from './overlay.tsx'
@@ -192,8 +193,10 @@ export function TaskTagFields({
 
   return (
     <div className={css.field}>
-      <span className={css.fieldLabel}>{t('new.tags')}</span>
-      <span className={css.fieldHint}>{t('new.tagsHint')}</span>
+      <span className={css.labelWithHelp}>
+        <span className={css.fieldLabel}>{t('new.tags')}</span>
+        <HelpHint content={t('new.tagsHint')} label={`? ${t('new.tags')}`} maxWidth={320} />
+      </span>
       {tags.map((tag, index) => (
         <div className={css.tagRow} key={index}>
           <input

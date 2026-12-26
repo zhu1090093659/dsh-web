@@ -4,7 +4,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { TeamLiveTab, openTeamLive, registerTeamLive, TEAM_LIVE_KIND, TEAM_LIVE_TAB_ID } from '../src/client/team-live.tsx'
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import { t } from '../src/client/locales.ts'
-import { buttonByText, click, flush, mount, unmountAll } from './render.tsx'
+import { activeTooltip, buttonByText, click, flush, helpButtonFor, mount, unmountAll } from './render.tsx'
 import { fakeTeamSource, fakeTransport, liveSessionOf, memberOf, squadRunOf, stateOf, teamOf } from './agents-fixtures.ts'
 
 afterEach(() => { unmountAll(); vi.useRealTimers() })
@@ -109,6 +109,36 @@ describe('live squad right-sidebar page', () => {
     // And going back restores the overview without losing the live view
     click(buttonByText(detail as HTMLElement, t('teamLive.detail.back')))
     expect(must(view.container, '[data-dsh-part="team-live-overview"]').textContent).toContain('Ship the release notes')
+  })
+
+  it('operator reads team live overview and member detail notes from title help triggers instead of footers', async () => {
+    // Given a running squad with a running Reviewer child
+    const team = teamOf({ members: [memberOf({ id: 'member-review', name: 'Reviewer' })] })
+    const transport = fakeTransport({ state: async () => stateOf([team], [squadRunOf({ sessionId: 'lead-1', createdAt: 1_000, goal: 'Ship the release notes' })]) })
+    const { faces } = liveFaces({ state: 'ready', leadSessionId: 'lead-1', leadRunning: true, rows: [{ id: 'child-review', label: 'Reviewer', mode: 'continuable', createdAt: 2_000, running: true }] })
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    await settle()
+    // When the overview renders, Then the footer note is not standing text and has no footer element
+    const overview = must(view.container, '[data-dsh-part="team-live-overview"]')
+    expect(overview.textContent).not.toContain(t('teamLive.footer'))
+    expect(overview.querySelector('footer')).toBeNull()
+    // When the operator opens the overview title help, Then the footer note appears in the tooltip only
+    const overviewHelp = helpButtonFor(overview, '? ' + t('teamLive.title'))
+    click(overviewHelp)
+    expect(activeTooltip().textContent).toBe(t('teamLive.footer'))
+    expect(overview.textContent).not.toContain(t('teamLive.footer'))
+    click(overviewHelp)
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    // When the operator opens the running Reviewer detail, Then its note also lives behind the name heading help
+    const reviewerRow = Array.from(view.container.querySelectorAll('[data-dsh-part="team-live-member"]')).find(row => row.textContent?.includes('Reviewer'))
+    if (reviewerRow === undefined) throw new Error('expected Reviewer member row')
+    click(reviewerRow as HTMLElement)
+    const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
+    expect(detail.textContent).not.toContain(t('teamLive.detail.note'))
+    expect(detail.querySelector('footer')).toBeNull()
+    click(helpButtonFor(detail, '? Reviewer'))
+    expect(activeTooltip().textContent).toBe(t('teamLive.detail.note'))
+    expect(detail.textContent).not.toContain(t('teamLive.detail.note'))
   })
 
   it('operator approves a real Harness permission request from the pinned card', async () => {

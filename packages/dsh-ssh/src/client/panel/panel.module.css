@@ -504,6 +504,13 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.labelWithHelp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .input {
   padding: 7px 10px;
   font-size: 13px;
@@ -878,14 +885,11 @@
   gap: 8px;
 }
 
-.projectsSummary {
-  font-size: 13px;
-  color: var(--dsw-alias-label-secondary);
-}
-
 .projectsToolbarActions {
   display: flex;
+  align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
 .projectsAlert {

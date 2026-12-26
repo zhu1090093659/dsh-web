@@ -67,3 +67,17 @@ export function unmountAll(): void {
   for (const root of roots.splice(0)) act(() => { root.unmount() })
   document.body.replaceChildren()
 }
+
+export function helpButtonFor(container: ParentNode, ariaLabel: string): HTMLButtonElement {
+  const found = Array.from(container.querySelectorAll('button[data-help-hint]')).find(button => button.getAttribute('aria-label') === ariaLabel)
+  if (found === undefined) throw new Error('no help trigger labelled ' + ariaLabel)
+  const ancestor = found.parentElement?.closest('label, button')
+  if (ancestor != null) throw new Error('help trigger nested inside label or button: ' + ancestor.tagName)
+  return found as HTMLButtonElement
+}
+
+export function activeTooltip(): HTMLElement {
+  const tips = document.body.querySelectorAll('[role="tooltip"]')
+  if (tips.length !== 1) throw new Error('expected one tooltip in document.body, found ' + tips.length)
+  return tips[0] as HTMLElement
+}

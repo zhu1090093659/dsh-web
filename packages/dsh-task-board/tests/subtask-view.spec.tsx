@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { LinkSubtaskModal } from '../src/client/board/LinkSubtaskModal.tsx'
 import { NewTaskModal } from '../src/client/board/NewTaskModal.tsx'
 import { openFormSection } from './form-sections.ts'
+import { openHelpHint } from './help-hint.ts'
 import { TaskBoard } from '../src/client/board/TaskBoard.tsx'
 import { TaskDetail } from '../src/client/board/TaskDetail.tsx'
 import { t } from '../src/client/locales.ts'
@@ -126,7 +127,8 @@ describe('task detail subtask block', () => {
 
     // Then the block explains the run instead of promising the subtasks
     const section = container.querySelector('[data-dsh-part="subtasks"]')
-    expect(section?.textContent).toContain(t('detail.subtasks.runHintSettled'))
+    expect(section?.textContent).not.toContain(t('detail.subtasks.runHintSettled'))
+    expect(openHelpHint(container, `? ${t('detail.subtasks')}`).textContent).toBe(t('detail.subtasks.runHintSettled'))
   })
 
   it('user opening a parent with one unfinished subtask is told what the run will do', () => {
@@ -141,7 +143,8 @@ describe('task detail subtask block', () => {
 
     // Then the note counts the unfinished subtask alone
     const section = container.querySelector('[data-dsh-part="subtasks"]')
-    expect(section?.textContent).toContain(t('detail.subtasks.runHint', { count: '1' }))
+    expect(section?.textContent).not.toContain(t('detail.subtasks.runHint', { count: '1' }))
+    expect(openHelpHint(container, `? ${t('detail.subtasks')}`).textContent).toBe(t('detail.subtasks.runHint', { count: '1' }))
   })
 
   it('user opening a parent with unfinished descendants is told what the run does and which preset it is fixed to', () => {
@@ -156,8 +159,10 @@ describe('task detail subtask block', () => {
 
     // Then the note counts every unfinished descendant, states the single
     const section = container.querySelector('[data-dsh-part="subtasks"]')
-    expect(section?.textContent).toContain(t('detail.subtasks.runHint', { count: '2' }))
-    expect(section?.textContent).toContain('liangshen')
+    const tip = openHelpHint(container, `? ${t('detail.subtasks')}`)
+    expect(tip.textContent).toBe(t('detail.subtasks.runHint', { count: '2' }))
+    expect(tip.textContent).toContain('liangshen')
+    expect(section?.textContent).not.toContain('liangshen')
 
     expect(section?.querySelector('input')).toBeNull()
   })
@@ -175,6 +180,7 @@ describe('task detail subtask block', () => {
     expect(section?.textContent).toContain(t('detail.subtasks.empty'))
     expect(section?.textContent).not.toContain(t('detail.subtasks.runHintSettled'))
     expect(section?.textContent).not.toContain('liangshen')
+    expect(section?.querySelectorAll('button[data-help-hint]')).toHaveLength(0)
   })
 
   it('user opening a subtask at the depth limit sees the limit instead of the add controls', () => {
@@ -301,6 +307,22 @@ describe('linking an existing task', () => {
     const container = render(<LinkSubtaskModal controller={controller} parent={parent} onClose={() => {}} />)
 
     // Then no candidate is offered and the empty copy is shown
+    expect(container.textContent).toContain(t('link.subtask.empty'))
+  })
+
+  it('user opening the link dialog finds the link rule in title help while the empty guide stays inline', () => {
+    // Given a board with no free linkable tasks and the link dialog rendered
+    const parent = task('parent')
+    const taken = task('taken', { parentId: 'other' })
+    const { controller } = fakeController([parent, taken])
+
+    // When the user opens the question mark beside the dialog title
+    const container = render(<LinkSubtaskModal controller={controller} parent={parent} onClose={() => {}} />)
+    const tip = openHelpHint(container, `? ${t('link.subtask.title')}`)
+
+    // Then the link rule appears in the tooltip and no longer as a body paragraph
+    expect(tip.textContent).toBe(t('link.subtask.hint'))
+    expect(container.textContent).not.toContain(t('link.subtask.hint'))
     expect(container.textContent).toContain(t('link.subtask.empty'))
   })
 

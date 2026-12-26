@@ -11,6 +11,7 @@ import {
   setupCardEnvironment,
   teardownCardEnvironment,
 } from './settings-card-harness.tsx'
+import { openHelpHint } from './help-hint.ts'
 
 beforeEach(setupCardEnvironment)
 afterEach(teardownCardEnvironment)
@@ -18,7 +19,7 @@ afterEach(teardownCardEnvironment)
 function powerRows(container: HTMLElement): Array<[string, string]> {
   const list = container.querySelector('dl')
   if (list === null) throw new Error('the power facts list did not render')
-  const terms = [...list.querySelectorAll('dt')].map(node => node.textContent ?? '')
+  const terms = [...list.querySelectorAll('dt')].map(node => node.querySelector('span')?.textContent ?? node.textContent ?? '')
   const values = [...list.querySelectorAll('dd')].map(node => node.textContent ?? '')
   return terms.map((term, index) => [term, values[index] ?? ''])
 }
@@ -70,8 +71,23 @@ describe('task-board settings card power facts', () => {
       [zh['settings.powerSchedules'], '1'],
     ])
 
-    const caveat = [...container.querySelectorAll('p')].find(node => node.textContent === zh['settings.powerBoundary'])
-    expect(caveat).toBeInstanceOf(HTMLParagraphElement)
-    expect(caveat?.closest('dl')).toBeNull()
+    expect(container.textContent).not.toContain(zh['settings.powerBoundary'])
+    expect(openHelpHint(container, `? ${zh['settings.powerPhase']}`).textContent).toBe(zh['settings.powerBoundary'])
+  })
+
+  it('operator seeing a host power error reads the error inline while the boundary stays in help', () => {
+    // Given a card whose host pushed a power snapshot carrying a helper error
+    const container = render(cardProps())
+    deliverFrame(powerFrame({ lastError: 'systemd-inhibit exited 1' }))
+
+    // When the operator expands the card and opens the boundary help
+    act(() => { header(container, zh['settings.title']).click() })
+    const tip = openHelpHint(container, `? ${zh['settings.powerPhase']}`)
+
+    // Then the error stays inline next to the facts and the boundary lives in the bubble
+    expect(tip.textContent).toBe(zh['settings.powerBoundary'])
+    expect([...container.querySelectorAll('p')].filter(node => node.textContent === zh['settings.powerError'])).toHaveLength(1)
+    expect(container.textContent).not.toContain(zh['settings.powerBoundary'])
+    expect([...container.querySelectorAll('p')].filter(node => node.textContent === zh['settings.powerBoundary'])).toHaveLength(0)
   })
 })

@@ -13,6 +13,7 @@ import type { AgentsTransport } from './host-api.ts'
 import { harnessDraftFromProfile } from '../core/harness-presets.ts'
 import { HarnessModelPickers } from './HarnessOptionControls.tsx'
 import { PetPortrait, usePetCatalog } from './pet-portraits.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import css from './agents.module.css'
 
 export function teamDraftOf(team: TeamDefinition, overrides?: { leadPreset?: string | undefined; leadHarness?: string | undefined }): TeamDraft {
@@ -51,8 +52,11 @@ function PetSelect({ label, value, onChange }: { label: string; value: string; o
   const selected = catalog.pets.find(pet => pet.id === value)
   const unlisted = value !== '' && catalog.status === 'ready' && selected === undefined
   return (
-    <label className={css.field} data-dsh-part="pet-picker">
-      <span className={css.fieldLabel}>{label}</span>
+    <div className={css.field} data-dsh-part="pet-picker">
+      <span className={css.labelWithHelp}>
+        <span className={css.fieldLabel}>{label}</span>
+        {catalog.status === 'unavailable' ? null : <HelpHint content={t('form.petHint')} label={'? ' + label} maxWidth={320} />}
+      </span>
       <span className={css.petPickerRow}>
         {selected?.image === undefined ? null : <span className={css.petPickerPreview}><PetPortrait pet={selected} /></span>}
         <select className={css.input} aria-label={label} value={value} onChange={(event) => { onChange(event.target.value) }}>
@@ -61,8 +65,8 @@ function PetSelect({ label, value, onChange }: { label: string; value: string; o
           {unlisted ? <option value={value}>{value + t('form.petUnlisted')}</option> : null}
         </select>
       </span>
-      <span className={css.fieldHint}>{catalog.status === 'unavailable' ? t('form.petUnavailable') : t('form.petHint')}</span>
-    </label>
+      {catalog.status === 'unavailable' ? <span className={css.fieldHint}>{t('form.petUnavailable')}</span> : null}
+    </div>
   )
 }
 
@@ -142,14 +146,22 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
       <div className={css.formLayout}>
         <div className={css.formGroups}>
           <fieldset className={css.formGroup} data-dsh-part="team-form-basics">
-            <legend className={css.formGroupTitle}>{t('form.basics')}</legend>
-            <p className={css.formGroupHint}>{t('form.basicsHint')}</p>
-            <label className={css.field}>
-              <span className={css.fieldLabel}>
-                {t('form.name')}
-                <span className={css.fieldRequired} aria-hidden="true">*</span>
+            <legend className={css.formGroupTitle}>
+              <span className={css.labelWithHelp}>
+                {t('form.basics')}
+                <HelpHint content={t('form.basicsHint')} label={'? ' + t('form.basics')} maxWidth={320} />
+              </span>
+            </legend>
+            <div className={css.field}>
+              <span className={css.labelWithHelp}>
+                <label className={css.fieldLabel} htmlFor="team-form-name">
+                  {t('form.name')}
+                  <span className={css.fieldRequired} aria-hidden="true">*</span>
+                </label>
+                <HelpHint content={t('form.nameHint')} label={'? ' + t('form.name')} maxWidth={320} />
               </span>
               <input
+                id="team-form-name"
                 className={css.input}
                 required
                 value={name}
@@ -158,12 +170,13 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                 onChange={(event) => { setName(event.target.value) }}
                 onBlur={() => { setNameTouched(true) }}
               />
-              <span className={css.fieldHint + (invalidName ? ' ' + css.fieldHintError : '')}>
-                {invalidName ? t('form.nameRequired') : t('form.nameHint')}
-              </span>
-            </label>
+              {invalidName ? <span className={css.fieldHint + ' ' + css.fieldHintError}>{t('form.nameRequired')}</span> : null}
+            </div>
             <div className={css.field}>
-              <span className={css.fieldLabel}>{t('form.description')}</span>
+              <span className={css.labelWithHelp}>
+                <span className={css.fieldLabel}>{t('form.description')}</span>
+                <HelpHint content={t('form.descriptionHint')} label={'? ' + t('form.description')} maxWidth={320} />
+              </span>
               <textarea
                 className={css.textarea}
                 rows={3}
@@ -172,8 +185,8 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                 placeholder={t('form.descriptionPlaceholder')}
                 onChange={(event) => { setDescription(event.target.value) }}
               />
-              <div className={css.inlineRow}>
-                {onDescribe === undefined ? null : (
+              {onDescribe === undefined ? null : (
+                <div className={css.inlineRow}>
                   <button
                     type="button"
                     className={css.action + ' ' + css.actionSmall}
@@ -182,17 +195,23 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                   >
                     {generating ? t('form.generating') : t('form.generate')}
                   </button>
-                )}
-                <span className={css.fieldHint}>{t('form.descriptionHint')}</span>
-              </div>
+                </div>
+              )}
               {generateError === '' ? null : <span className={css.fieldHint + ' ' + css.fieldHintError} role="status">{generateError}</span>}
             </div>
           </fieldset>
           <fieldset className={css.formGroup} data-dsh-part="team-form-runtime">
-            <legend className={css.formGroupTitle}>{t('form.runtime')}</legend>
-            <p className={css.formGroupHint}>{t('form.runtimeHint')}</p>
+            <legend className={css.formGroupTitle}>
+              <span className={css.labelWithHelp}>
+                {t('form.runtime')}
+                <HelpHint content={t('form.runtimeHint')} label={'? ' + t('form.runtime')} maxWidth={320} />
+              </span>
+            </legend>
             <div className={css.field}>
-              <span className={css.fieldLabel}>{t('form.workspace')}</span>
+              <span className={css.labelWithHelp}>
+                <span className={css.fieldLabel}>{t('form.workspace')}</span>
+                <HelpHint content={t('form.workspaceHint')} label={'? ' + t('form.workspace')} maxWidth={320} />
+              </span>
               {/* Keep an unlisted workspace selectable so saving cannot silently clear it. */}
               <select className={css.input} aria-label={t('form.workspace')} value={workspaceId} onChange={(event) => { setWorkspaceId(event.target.value) }}>
                 <option value="">{t('form.workspaceInherit')}</option>
@@ -203,11 +222,13 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                   <option key={workspaceId} value={workspaceId}>{workspaceId + t('form.workspaceUnlisted')}</option>
                 )}
               </select>
-              <span className={css.fieldHint}>{t('form.workspaceHint')}</span>
             </div>
             {showLeadRuntime ? (
               <div className={css.field}>
-                <span className={css.fieldLabel}>{t('form.leadRuntime')}</span>
+                <span className={css.labelWithHelp}>
+                  <span className={css.fieldLabel}>{t('form.leadRuntime')}</span>
+                  <HelpHint content={leadRuntime === 'harness' ? t('form.leadRuntimeHarnessHint') : t('form.leadRuntimeDshHint')} label={'? ' + t('form.leadRuntime')} maxWidth={320} />
+                </span>
                 <select
                   className={css.input}
                   aria-label={t('form.leadRuntime')}
@@ -217,12 +238,14 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                   <option value="dsh">{t('form.leadRuntimeDsh')}</option>
                   <option value="harness">{t('form.leadRuntimeHarness')}</option>
                 </select>
-                <span className={css.fieldHint}>{leadRuntime === 'harness' ? t('form.leadRuntimeHarnessHint') : t('form.leadRuntimeDshHint')}</span>
               </div>
             ) : null}
             {leadRuntime === 'dsh' ? (
               <div className={css.field}>
-                <span className={css.fieldLabel}>{t('form.leadPreset')}</span>
+                <span className={css.labelWithHelp}>
+                  <span className={css.fieldLabel}>{t('form.leadPreset')}</span>
+                  <HelpHint content={presets.length === 0 ? t('form.leadPresetHintTyped') : t('form.leadPresetHint')} label={'? ' + t('form.leadPreset')} maxWidth={320} />
+                </span>
                 {presets.length === 0 ? (
                   <input className={css.input} value={leadPreset} placeholder={t('form.leadPresetPlaceholder')} onChange={(event) => { setLeadPreset(event.target.value) }} />
                 ) : (
@@ -231,11 +254,13 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                     {presets.map(id => <option key={id} value={id}>{id}</option>)}
                   </select>
                 )}
-                <span className={css.fieldHint}>{presets.length === 0 ? t('form.leadPresetHintTyped') : t('form.leadPresetHint')}</span>
               </div>
             ) : (
               <div className={css.field}>
-                <span className={css.fieldLabel}>{t('form.leadHarness')}</span>
+                <span className={css.labelWithHelp}>
+                  <span className={css.fieldLabel}>{t('form.leadHarness')}</span>
+                  <HelpHint content={t('form.leadHarnessHint')} label={'? ' + t('form.leadHarness')} maxWidth={320} />
+                </span>
                 <select
                   className={css.input}
                   aria-label={t('form.leadHarness')}
@@ -247,7 +272,6 @@ export function TeamForm({ team, busy, presets, workspaces, harnesses, onDescrib
                   ))}
                   {harnessUnlisted ? <option value={leadHarness}>{leadHarness + t('form.harnessUnlisted')}</option> : null}
                 </select>
-                <span className={css.fieldHint}>{t('form.leadHarnessHint')}</span>
               </div>
             )}
             <PetSelect label={t('form.leadPet')} value={leadPetId} onChange={setLeadPetId} />
@@ -362,9 +386,12 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, t
         <span className={css.fieldLabel}>{t('form.name')}</span>
         <input className={css.input} value={name} placeholder={t('form.namePlaceholder')} onChange={(event) => { setName(event.target.value) }} />
       </label>
-      <label className={css.field}>
-        <span className={css.fieldLabel}>{t('form.harness')}</span>
-        <select className={css.input} name="harness" value={harness} onChange={(event) => {
+      <div className={css.field}>
+        <span className={css.labelWithHelp}>
+          <label className={css.fieldLabel} htmlFor="member-form-harness">{t('form.harness')}</label>
+          {harness === '' ? null : <HelpHint content={t('form.harnessHint')} label={'? ' + t('form.harness')} maxWidth={320} />}
+        </span>
+        <select id="member-form-harness" className={css.input} name="harness" value={harness} onChange={(event) => {
           const next = event.target.value
           if (next !== harness) { setModel(''); setReasoningEffort('') }
           setHarness(next)
@@ -373,8 +400,7 @@ export function MemberForm({ teamId, member, busy, harnesses, models, efforts, t
           {profileList.map(profile => <option key={profile.id} value={profile.id}>{profile.name + (profile.enabled ? '' : t('form.harnessDisabled'))}</option>)}
           {harnessUnlisted ? <option value={harness}>{harness + t('form.harnessUnlisted')}</option> : null}
         </select>
-        {harness === '' ? null : <span className={css.fieldHint}>{t('form.harnessHint')}</span>}
-      </label>
+      </div>
       {harness === '' ? null : (
         <HarnessModelPickers
           model={model}

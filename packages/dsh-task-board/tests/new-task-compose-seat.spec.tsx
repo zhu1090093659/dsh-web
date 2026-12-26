@@ -152,7 +152,7 @@ describe('new-card provider seat', () => {
 
     // Then the create input carries no integrations key, and the run region
     expect('integrations' in input).toBe(false)
-    expect(runRegionBody(modal.container).querySelector('div')).toBeNull()
+    expect(runRegionBody(modal.container).querySelector('[data-provider]')).toBeNull()
   })
 
   it('user picking a target in a provider row creates the card carrying that provider draft', async () => {

@@ -24,7 +24,7 @@ import type {
   HarnessSessionStatus,
   HarnessTranscriptEntry,
 } from '../src/protocol.ts'
-import { buttonByText, click, flush, mount, selectOption, typeInto, unmount, unmountAll } from './render.tsx'
+import { activeTooltip, buttonByText, click, flush, helpButtonFor, mount, selectOption, typeInto, unmount, unmountAll } from './render.tsx'
 import {
   fakeTransport,
   harnessAdapterOf,
@@ -644,7 +644,12 @@ describe('harness permissions settings and live run view', () => {
     const select = must(form, 'select[name="permissions"]') as HTMLSelectElement
     expect(select.value).toBe('auto')
     selectOption(select, 'manual')
-    expect(form.textContent).toContain(t('harness.form.permissionsHint'))
+    expect(form.textContent).not.toContain(t('harness.form.permissionsHint'))
+    click(helpButtonFor(form, '? ' + t('harness.form.permissions')))
+    expect(activeTooltip().textContent).toBe(t('harness.form.permissionsHint'))
+    expect(form.textContent).not.toContain(t('harness.form.permissionsHint'))
+    click(helpButtonFor(form, '? ' + t('harness.form.permissions')))
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
     click(buttonByText(form as HTMLElement, t('form.save')))
     await flush()
     expect(transport.harnessSaves.map(draft => draft.permissions)).toEqual(['manual'])

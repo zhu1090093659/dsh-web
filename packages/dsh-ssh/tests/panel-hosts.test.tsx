@@ -242,10 +242,12 @@ describe('HostsTab agent forwarding', () => {
   }
 
 
-  function fieldOf(container: HTMLElement, label: string): HTMLElement {
-    const field = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))
-    if (field === undefined) throw new Error('field not found: ' + label)
-    return field
+  function inputOf(container: HTMLElement, text: string): HTMLInputElement {
+    const labels = [...container.querySelectorAll('label')].filter(el => el.textContent?.startsWith(text))
+    const label = labels.find(el => el.getAttribute('for') !== null) ?? labels[0]
+    const input = label?.control ?? label?.querySelector('input')
+    if (input == null) throw new Error('field not found: ' + text)
+    return input as HTMLInputElement
   }
 
 
@@ -273,10 +275,10 @@ describe('HostsTab agent forwarding', () => {
 
 
     // When the user fills the required fields and ticks agent forwarding
-    await typeInto(fieldOf(container, '别名').querySelector('input') as HTMLInputElement, 'build-1')
-    await typeInto(fieldOf(container, '主机地址').querySelector('input') as HTMLInputElement, 'build-1.example.com')
-    await typeInto(fieldOf(container, '用户名').querySelector('input') as HTMLInputElement, 'deploy')
-    await typeInto(fieldOf(container, '私钥路径').querySelector('input') as HTMLInputElement, '~/.ssh/id_ed25519')
+    await typeInto(inputOf(container, '别名'), 'build-1')
+    await typeInto(inputOf(container, '主机地址'), 'build-1.example.com')
+    await typeInto(inputOf(container, '用户名'), 'deploy')
+    await typeInto(inputOf(container, '私钥路径'), '~/.ssh/id_ed25519')
     expect(checkboxOf(container).checked).toBe(false)
     await act(async () => { checkboxOf(container).click() })
     await act(async () => { saveButtonOf(container).click() })

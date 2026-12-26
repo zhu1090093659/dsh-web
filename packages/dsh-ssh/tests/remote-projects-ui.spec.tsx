@@ -3185,4 +3185,41 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(ctrl.getSnapshot().config.devices.find(device => device.alias === 'macbook')?.ignoredProjects ?? []).toEqual([])
     expect(api.syncCalls).toEqual([])
   })
+
+  it('operator opens the projects aggregation summary from the toolbar help button instead of an inline banner', async () => {
+    // Given a project aggregation tab mounted after loading devices
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    await act(async () => {
+      root.render(<ProjectsTab controller={ctrl} />)
+      await Promise.resolve()
+    })
+
+    // When the tab renders before the help bubble is opened
+    const helpButton = [...container.querySelectorAll<HTMLButtonElement>('button[data-help-hint]')]
+      .find(button => button.getAttribute('aria-label') === '? 远程项目')
+    if (helpButton === undefined) throw new Error('projects help button missing')
+
+    // Then the summary is absent from inline text and its trigger shares the toolbar with actions
+    expect(container.textContent).not.toContain('勾选需要聚合到左侧栏的 SSH 设备')
+    expect(container.querySelectorAll('[class*="projectsSummary"]')).toHaveLength(0)
+    expect(helpButton.closest('label')).toBeNull()
+    const actionsRow = helpButton.closest('[class*="projectsToolbarActions"]')
+    expect(actionsRow?.textContent).toContain('添加远程项目')
+    expect(actionsRow?.textContent).toContain('刷新远程项目')
+
+    // When the operator clicks the toolbar help button
+    await act(async () => { helpButton.click() })
+
+    // Then the aggregation summary appears in the tooltip while staying out of the inline root text
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    expect(document.querySelector('[role="tooltip"]')?.textContent)
+      .toContain('勾选需要聚合到左侧栏的 SSH 设备，支持按设备增量拉取项目与实时回传会话内容')
+    expect(container.textContent).not.toContain('勾选需要聚合到左侧栏的 SSH 设备')
+  })
 })

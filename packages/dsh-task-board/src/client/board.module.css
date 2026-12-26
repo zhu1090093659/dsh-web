@@ -1102,6 +1102,24 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.labelWithHelp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.titleWithHelp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldHintFullRow {
+  grid-column: 1 / -1;
+}
+
 .input {
   box-sizing: border-box;
   min-height: var(--dsh-tb-control-h);

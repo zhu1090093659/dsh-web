@@ -10,8 +10,8 @@ import {
   render,
   setupCardEnvironment,
   teardownCardEnvironment,
-  titles,
 } from './settings-card-harness.tsx'
+import { openHelpHint } from './help-hint.ts'
 
 beforeEach(setupCardEnvironment)
 afterEach(teardownCardEnvironment)
@@ -96,10 +96,14 @@ describe('task-board settings card disclosure', () => {
     expect(width?.type).toBe('text')
     expect(width?.value).toBe('8')
     expect(container.textContent).toContain(zh['settings.runLaunchWidth'])
-    expect(container.textContent).toContain(zh['settings.runLaunchWidthHintBrief'])
-    expect(titles(container)).toContain(zh['settings.runLaunchWidthHint'])
+    expect(container.textContent).not.toContain(zh['settings.runLaunchWidthHintBrief'])
+    expect(container.textContent).not.toContain(zh['settings.runLaunchWidthHint'])
+    expect(openHelpHint(container, `? ${zh['settings.runLaunchWidth']}`).textContent)
+      .toBe(zh['settings.runLaunchWidthHint'])
     const pollLabel = container.querySelector<HTMLLabelElement>('label[for="settings-task-board-session-poll"]')
     expect(pollLabel?.textContent).toBe(zh['settings.sessionPollSeconds'])
+    const helpLabels = [...container.querySelectorAll('button[data-help-hint]')].map(node => node.getAttribute('aria-label'))
+    expect(new Set(helpLabels).size).toBe(helpLabels.length)
   })
 
   it('operator expanding the new-card-defaults topic reaches the four prefill fields', () => {

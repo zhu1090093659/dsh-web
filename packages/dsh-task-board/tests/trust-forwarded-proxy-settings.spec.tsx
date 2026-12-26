@@ -9,6 +9,7 @@ import {
   type TaskBoardSettingsCardState,
 } from '../src/client/TaskBoardSettingsCard.tsx'
 import { zh } from '../src/client/locales.ts'
+import { openHelpHint } from './help-hint.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -139,10 +140,11 @@ describe('task-board settings: the forwarded-proxy trust switch', () => {
     const control = container.querySelector('#settings-task-board-trust-forwarded-proxy')
     expect(control?.querySelector('[aria-pressed="true"]')?.textContent).toBe(zh['settings.inherit'])
     expect(control?.getAttribute('aria-label')).toBe(zh['settings.trustForwardedProxy'])
-    expect(container.textContent).toContain(zh['settings.trustForwardedProxyHintBrief'])
-    expect([...container.querySelectorAll('p[title]')].map(node => node.getAttribute('title')))
-      .toContain(zh['settings.trustForwardedProxyHint'])
-    expect(zh['settings.trustForwardedProxyHint']).toContain('127.0.0.1')
+    expect(container.textContent).not.toContain(zh['settings.trustForwardedProxyHintBrief'])
+    expect(container.textContent).not.toContain(zh['settings.trustForwardedProxyHint'])
+    const tip = openHelpHint(container, `? ${zh['settings.trustForwardedProxy']}`)
+    expect(tip.textContent).toBe(zh['settings.trustForwardedProxyHint'])
+    expect(tip.textContent).toContain('127.0.0.1')
   })
 
   it('operator sees the stored switch value and the off default reflected in the card', () => {

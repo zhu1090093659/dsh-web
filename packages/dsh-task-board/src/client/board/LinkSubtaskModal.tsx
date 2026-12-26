@@ -3,6 +3,7 @@ import type { BoardController } from '../../core/controller.ts'
 import { DEFAULT_SUBTASK_DEPTH, buildLineageIndex, checkParentLink } from '../../core/subtask.ts'
 import { hasOpenExecution, type TaskRecord } from '../../core/tasks.ts'
 import { t } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import css from '../board.module.css'
 import { useDialog, type OverlayPhase } from './overlay.tsx'
 import { STATUS_KEY } from './status-key.ts'
@@ -47,8 +48,10 @@ export function LinkSubtaskModal({ controller, parent, onClose, phase = 'open' }
   return (
     <div className={css.modalBackdrop} data-state={phase} onMouseDown={dialog.onMouseDown}>
       <div ref={dialog.attach} className={css.modal} role="dialog" aria-modal="true" aria-label={t('link.subtask.title')} tabIndex={-1}>
-        <h2 className={css.modalTitle}>{t('link.subtask.title')}</h2>
-        <p className={css.fieldHint}>{t('link.subtask.hint')}</p>
+        <div className={css.titleWithHelp}>
+          <h2 className={css.modalTitle}>{t('link.subtask.title')}</h2>
+          <HelpHint content={t('link.subtask.hint')} label={`? ${t('link.subtask.title')}`} maxWidth={320} />
+        </div>
         {candidates.length === 0
           ? <p className={css.detailText}>{t('link.subtask.empty')}</p>
           : (

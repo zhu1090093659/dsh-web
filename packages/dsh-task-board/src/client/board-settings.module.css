@@ -38,6 +38,12 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.powerTermLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .powerError {
   margin: 0;
   font-size: 12px;

@@ -1,7 +1,8 @@
 /** Register local key paths or import private-key bodies without ever echoing stored key material. */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
 import type { SshKeyPayload, SshKeySummary } from '../../protocol.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { errorMessage, ModalFormFooter, tt } from './helpers.ts'
 import css from './panel.module.css'
 
@@ -29,6 +30,9 @@ function KeyFormDialog(props: {
   const [note, setNote] = useState(editing?.note ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const keyPathId = useId()
+  const privateKeyId = useId()
+  const passphraseId = useId()
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
@@ -96,15 +100,23 @@ function KeyFormDialog(props: {
           </div>
         </div>
         {source === 'path' ? (
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{tt('form.keyPath')}</span>
-            <input className={css.input} value={path} onChange={event => { setPath(event.target.value) }} />
-            <span className={css.hint}>{tt('keys.pathHint')}</span>
-          </label>
+          <div className={css.field}>
+            <div className={css.labelWithHelp}>
+              <label className={css.fieldLabel} htmlFor={keyPathId}>{tt('form.keyPath')}</label>
+              <HelpHint label={`? ${tt('form.keyPath')}`} content={tt('keys.pathHint')} />
+            </div>
+            <input id={keyPathId} className={css.input} value={path} onChange={event => { setPath(event.target.value) }} />
+          </div>
         ) : (
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{tt('keys.privateKey')}</span>
-            <textarea className={`${css.input} ${css.textarea}`} value={privateKey} spellCheck={false} onChange={event => { setPrivateKey(event.target.value) }} />
+          <div className={css.field}>
+            <div className={css.labelWithHelp}>
+              <label className={css.fieldLabel} htmlFor={privateKeyId}>{tt('keys.privateKey')}</label>
+              <HelpHint
+                label={`? ${tt('keys.privateKey')}`}
+                content={editing?.hasPrivateKey === true ? tt('keys.privateKeyStoredHint') : tt('keys.privateKeyHint')}
+              />
+            </div>
+            <textarea id={privateKeyId} className={`${css.input} ${css.textarea}`} value={privateKey} spellCheck={false} onChange={event => { setPrivateKey(event.target.value) }} />
             <input
               type="file"
               accept=".pem,.key,.txt,text/plain"
@@ -114,14 +126,15 @@ function KeyFormDialog(props: {
                 void file.text().then(setPrivateKey, cause => { setError(errorMessage(cause)) })
               }}
             />
-            <span className={css.hint}>{editing?.hasPrivateKey === true ? tt('keys.privateKeyStoredHint') : tt('keys.privateKeyHint')}</span>
-          </label>
+          </div>
         )}
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.passphrase')}</span>
-          <input className={css.input} type="password" value={passphrase} disabled={clearPassphrase} onChange={event => { setPassphrase(event.target.value) }} />
-          <span className={css.hint}>{tt('keys.passphraseHint')}</span>
-        </label>
+        <div className={css.field}>
+          <div className={css.labelWithHelp}>
+            <label className={css.fieldLabel} htmlFor={passphraseId}>{tt('form.passphrase')}</label>
+            <HelpHint label={`? ${tt('form.passphrase')}`} content={tt('keys.passphraseHint')} />
+          </div>
+          <input id={passphraseId} className={css.input} type="password" value={passphrase} disabled={clearPassphrase} onChange={event => { setPassphrase(event.target.value) }} />
+        </div>
         {editing?.hasPassphrase === true && (
           <label className={css.radioLabel}>
             <input type="checkbox" checked={clearPassphrase} onChange={event => {

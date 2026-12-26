@@ -6,6 +6,7 @@ import { t } from './locales.ts'
 import { effortsOf, modelsOf } from './model-options.ts'
 import { newestSquadRun } from './runs.ts'
 import { teamDraftOf, TeamForm, MemberForm } from './Forms.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import { SquadList } from './SquadList.tsx'
 import { squadDesignerRequest } from './squad-designer.ts'
 import { SquadDetail } from './SquadDetail.tsx'
@@ -350,8 +351,10 @@ export function AgentsPage({ transport, openSession, teamSource, openTeamLive }:
     <div className={css.page} data-dsh-plugin="agents" data-dsh-agents-view="">
       <header className={css.header}>
         <div className={css.headerTitle}>
-          <h2 className={css.title}>{t('agents.title')}</h2>
-          <p className={css.subtitle}>{t('agents.subtitle')}</p>
+          <div className={css.titleHelpRow}>
+            <h2 className={css.title}>{t('agents.title')}</h2>
+            <HelpHint content={t('agents.subtitle')} label={'? ' + t('agents.title')} maxWidth={320} />
+          </div>
         </div>
         <button type="button" className={css.secondary} aria-label={t('agents.refresh')} title={t('agents.refresh')} onClick={() => { void refresh() }}>
           {t('agents.refresh')}

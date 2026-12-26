@@ -1,6 +1,7 @@
 import type { ExecutionPresetOption } from '../core/controller.ts'
 import { inheritPresetLabel, presetChoiceRows } from './board/preset-label.ts'
 import { t } from './locales.ts'
+import { HelpHint } from './HelpHint.tsx'
 import type { FieldProps } from './PluginSettingsCard.tsx'
 import css from './settings-card.module.css'
 
@@ -15,7 +16,10 @@ export function CardDefaultPresetField(props: CardDefaultPresetFieldProps) {
   return (
     <div className={css.field}>
       <div className={css.head}>
-        <label className={css.label} htmlFor={props.id}>{props.label}</label>
+        <span className={css.labelGroup}>
+          <label className={css.label} htmlFor={props.id}>{props.label}</label>
+          <HelpHint content={props.hintTitle ?? props.hint} label={props.helpLabel ?? `? ${props.label}`} />
+        </span>
         {props.overridden
           ? (
             <span className={css.badges}>
@@ -61,9 +65,7 @@ export function CardDefaultPresetField(props: CardDefaultPresetFieldProps) {
           )
           : null}
       </select>
-      <p className={props.invalid ? css.invalid : css.hint} title={props.hintTitle}>
-        {props.invalid ? props.invalidLabel : props.hint}
-      </p>
+      {props.invalid ? <p className={css.invalid}>{props.invalidLabel}</p> : null}
     </div>
   )
 }

@@ -6,6 +6,8 @@ import { NewTaskModal } from '../src/client/board/NewTaskModal.tsx'
 import { EditTaskModal } from '../src/client/board/EditTaskModal.tsx'
 import { t } from '../src/client/locales.ts'
 import { openFormSection } from './form-sections.ts'
+import { AttachmentField } from '../src/client/board/AttachmentField.tsx'
+import { openHelpHint } from './help-hint.ts'
 import type { BoardController, ControllerSnapshot } from '../src/core/controller.ts'
 import type { TaskAttachment } from '../src/core/attachment.ts'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
@@ -118,6 +120,34 @@ function formOf(container: HTMLElement): HTMLFormElement {
   if (form === null) throw new Error('no form in the modal')
   return form
 }
+
+describe('the attachment field hints', () => {
+  it('user reading the attachment label opens upload rules on demand unless a lock reason replaces them inline', () => {
+    // Given an unlocked attachment field with no lock reason attached
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    const selection = { persisted: [], staged: [] }
+    act(() => { root.render(<AttachmentField selection={selection} onChange={() => {}} />) })
+
+    // When the user opens the question mark beside the attachments label
+    const tip = openHelpHint(container, `? ${t('new.attachments')}: ${t('new.attachments.pick')}`)
+
+    // Then the upload rules live in the bubble and not as inline hint text
+    expect(tip.textContent).toBe(t('new.attachmentsHint'))
+    expect(container.textContent).not.toContain(t('new.attachmentsHint'))
+    expect(attachmentsArea(container).getAttribute('aria-label')).toBe(t('new.attachments.drop'))
+
+    // Given the same field locked with the reason input is refused
+    act(() => { root.render(<AttachmentField selection={selection} onChange={() => {}} lockedHint={t('edit.attachmentsLocked')} />) })
+
+    // When the locked label row renders
+    // Then the lock reason stays visible inline and no upload-rules tooltip remains
+    expect(container.textContent).toContain(t('edit.attachmentsLocked'))
+    expect(document.body.querySelectorAll('[role="tooltip"]')).toHaveLength(0)
+  })
+})
 
 describe('the attachment field of the new-task dialog', () => {
   it('user picking a file stages it locally and uploads it only when the card is saved', async () => {

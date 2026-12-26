@@ -10,7 +10,7 @@ import {
   type AgentsSettingsCardState,
 } from '../src/client/AgentsSettingsCard.tsx'
 import type { FieldState } from '../src/client/settings-form.ts'
-import { click, mount, unmountAll } from './render.tsx'
+import { activeTooltip, click, helpButtonFor, mount, unmountAll } from './render.tsx'
 
 afterEach(() => { unmountAll() })
 
@@ -136,12 +136,19 @@ describe('AgentsSettingsCard', () => {
   it('operator sees the announcement switch and what the master switch governs', () => {
     // Given the card rendered with a fixed snapshot, When the operator reads the
     // switch's options, Then it offers exactly the inheritable boolean choices, the
-    // master switch on the profile row stays out of the form, and that switch is
-    // explained as read-only copy.
+    // master switch on the profile row stays out of the form, and that switch's note
+    // sits with the announcement hint behind the announcement label help trigger.
     const { view } = renderCard(baseState())
     expect(optionLabels(ANNOUNCE_FIELD_ID)).toEqual(['settings.inherit', 'settings.on', 'settings.off'])
     expect(document.getElementById('settings-agents-enabled'), 'editable master switch').toBeNull()
-    expect(view.container.textContent).toContain('settings.enabledNote')
+    expect(view.container.textContent).not.toContain('settings.enabledNote')
+    expect(view.container.textContent).not.toContain('settings.announceToAgentHint')
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    // When the operator opens the announcement help trigger
+    click(helpButtonFor(view.container, '? settings.announceToAgent'))
+    // Then one tooltip carries both notes together while standing copy stays clean
+    expect(activeTooltip().textContent).toBe('settings.enabledNote\n\nsettings.announceToAgentHint')
+    expect(view.container.textContent).not.toContain('settings.enabledNote')
   })
 
 it('operator sees the card lead with the squad mark beside the family cards', () => {

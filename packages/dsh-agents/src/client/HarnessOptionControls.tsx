@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { HARNESS_MODEL_MAX_LENGTH, type HarnessOptionItem, type HarnessOptionSet } from '../protocol.ts'
 import { t } from './locales.ts'
 import { harnessEffortDisabled, harnessEffortsFor } from '../core/harness-presets.ts'
+import { HelpHint } from './HelpHint.tsx'
 import css from './agents.module.css'
 
 const CUSTOM_OPTION = '__custom__'
@@ -13,6 +14,7 @@ function optionText(item: HarnessOptionItem): string {
 
 export interface OptionSelectProps {
   name: string
+  label?: string
   value: string
   items: readonly HarnessOptionItem[]
   emptyLabel: string
@@ -22,7 +24,8 @@ export interface OptionSelectProps {
   onChange: (value: string) => void
 }
 
-export function OptionSelect({ name, value, items, emptyLabel, allowCustom = false, disabled = false, hint, onChange }: OptionSelectProps): ReactNode {
+export function OptionSelect({ name, label, value, items, emptyLabel, allowCustom = false, disabled = false, hint, onChange }: OptionSelectProps): ReactNode {
+  const selectId = useId()
   const uniqueItems = items.filter((item, index) => items.findIndex(other => other.value === item.value) === index)
   const listed = uniqueItems.some(item => item.value === value)
   const [customMode, setCustomMode] = useState(false)
@@ -30,7 +33,14 @@ export function OptionSelect({ name, value, items, emptyLabel, allowCustom = fal
   const selectValue = customMode ? CUSTOM_OPTION : value
   return (
     <>
+      {label === undefined ? null : (
+        <span className={css.labelWithHelp}>
+          <label className={css.fieldLabel} htmlFor={selectId}>{label}</label>
+          {hint === undefined || hint === '' ? null : <HelpHint content={hint} label={'? ' + label} maxWidth={320} />}
+        </span>
+      )}
       <select
+        id={selectId}
         className={css.input}
         name={name}
         value={selectValue}
@@ -61,7 +71,6 @@ export function OptionSelect({ name, value, items, emptyLabel, allowCustom = fal
           onChange={event => onChange(event.target.value)}
         />
       ) : null}
-      {hint === undefined || hint === '' ? null : <span className={css.fieldHint}>{hint}</span>}
     </>
   )
 }

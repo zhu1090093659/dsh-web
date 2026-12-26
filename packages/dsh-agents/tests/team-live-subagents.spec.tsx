@@ -8,7 +8,7 @@ import type { SquadTeamSnapshot, SubagentActivityRow } from '../src/client/team-
 import { createSessionFaces } from '../src/client/session-faces.ts'
 import type { SubagentSessionRetainer } from '../src/client/subagent-history.ts'
 import { t } from '../src/client/locales.ts'
-import { click, flush, mount, unmountAll } from './render.tsx'
+import { activeTooltip, click, flush, helpButtonFor, mount, unmountAll } from './render.tsx'
 import { fakeTeamSource, fakeTransport, sessionListOf, squadRunOf, stateOf, subagentCatalogOf, teamOf } from './agents-fixtures.ts'
 
 afterEach(() => {
@@ -252,6 +252,39 @@ describe('live team right-sidebar subagent display', () => {
     await settle()
     expect(view.container.querySelectorAll('[data-dsh-part="team-live-detail"]')).toHaveLength(0)
     expect(view.container.querySelectorAll('button[data-dsh-part="team-live-member"]')).toHaveLength(1)
+  })
+
+  it('operator reads subagent overview and detail notes from title help triggers instead of footers', async () => {
+    // Given a normal conversation with one subagent and no DSH squad run
+    const transport = fakeTransport({ state: async () => stateOf([teamOf()], []) })
+    const list = sessionListOf(
+      { 'lead-1': { subagentCatalog: subagentCatalogOf([{ id: 'sub-1', label: 'Sub Researcher', mode: 'one-shot', createdAt: now - 2 * 60 * 60_000 }]) } },
+      { 'sub-1': { running: true, projectionValues: { subagentTiming: { active: { since: now - 83 * 60_000 } } } } },
+    )
+    const faces = createSessionFaces()
+    faces.offerTeamSource(catalogTeamSource(list))
+    const view = mount(<TeamLiveTab sessionId="lead-1" transport={transport} faces={faces} now={now} petCatalog={[]} />)
+    await settle()
+    // When the subagent overview renders, Then its footer note is absent from standing copy
+    const root = must(view.container, '[data-dsh-part="team-live"]')
+    expect(root.textContent).not.toContain(t('teamLive.subagent.footer'))
+    expect(root.querySelector('footer')).toBeNull()
+    // When the operator opens the subagent overview title help, Then the footer note appears in the tooltip
+    const overviewHelp = helpButtonFor(root, '? ' + t('teamLive.subagent.title'))
+    click(overviewHelp)
+    expect(activeTooltip().textContent).toBe(t('teamLive.subagent.footer'))
+    expect(root.textContent).not.toContain(t('teamLive.subagent.footer'))
+    click(overviewHelp)
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    // When the operator opens the subagent detail, Then detailNote lives behind its title help trigger
+    click(must(view.container, 'button[data-dsh-part="team-live-member"]'))
+    await settle()
+    const detail = must(view.container, '[data-dsh-part="team-live-detail"]')
+    expect(detail.textContent).not.toContain(t('teamLive.subagent.detailNote'))
+    expect(detail.querySelector('footer')).toBeNull()
+    click(helpButtonFor(detail, '? Sub Researcher'))
+    expect(activeTooltip().textContent).toBe(t('teamLive.subagent.detailNote'))
+    expect(detail.textContent).not.toContain(t('teamLive.subagent.detailNote'))
   })
 
   it('operator viewing a running subagent sees assigned pet portraits and stage notes with streaming text instead of per-tool rows', async () => {

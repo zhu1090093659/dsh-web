@@ -210,15 +210,20 @@ describe('tag editor', () => {
   }
 
   it('adds and removes rows through the shared form', () => {
+    // Given an empty tag editor mounted through the shared form
     const editor = mountEditor([])
     const add = addButton(editor.container)
+
+    // When a row is added, filled, and then removed by its remove button
     click(add)
     expect(editor.value()).toHaveLength(1)
-
     typeInto(inputs(editor.container)[0]!, 'work')
     expect(editor.value()[0]!.name).toBe('work')
+    const remove = [...editor.container.querySelectorAll('button')]
+      .find(button => button.getAttribute('aria-label') === t('new.tagRemove', { name: 'work' }))!
+    click(remove)
 
-    click([...editor.container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') !== null)!)
+    // Then the tag list is empty again
     expect(editor.value()).toHaveLength(0)
   })
 

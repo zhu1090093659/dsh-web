@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TaskDetail } from '../src/client/board/TaskDetail.tsx'
 import { t, zh } from '../src/client/locales.ts'
 import { openFormSection } from './form-sections.ts'
+import { closeHelpHints, openHelpHint } from './help-hint.ts'
 import css from '../src/client/board.module.css'
 import { VISIBLE_EXECUTIONS } from '../src/client/board/ExecutionLog.tsx'
 import { OVERLAY_EXIT_MS } from '../src/client/board/overlay.tsx'
@@ -361,7 +362,9 @@ describe('folded execution column', () => {
     expect(right.querySelectorAll('select').length).toBeGreaterThanOrEqual(4)
     expect(right.querySelectorAll('input[type="checkbox"]')).toHaveLength(0)
     expect(right.textContent).not.toContain(t('exec.hint'))
+    expect(right.textContent).not.toContain(t('exec.hint.short'))
     expect(right.textContent).not.toContain(t('exec.reuseSessionHint'))
+    expect(openHelpHint(right, `? ${t('detail.executionSettings')}`).textContent).toBe(t('exec.hint'))
   })
 
   it('user reading a closed fold sees which switches are on, in the short form the view allows', () => {
@@ -394,7 +397,10 @@ describe('folded execution column', () => {
     expect(document.getElementById(header.getAttribute('aria-controls') ?? '')?.id).toBe(header.getAttribute('aria-controls'))
     const boxes = [...rightColumn(container).querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(boxes).toHaveLength(1)
-    expect(container.textContent).toContain(t('exec.reuseSessionHint.short'))
+    expect(container.textContent).not.toContain(t('exec.reuseSessionHint.short'))
+    expect(openHelpHint(container, `? ${t('detail.settings.run')}: ${t('exec.reuseSession')}`).textContent)
+      .toBe(t('exec.reuseSessionHint'))
+    closeHelpHints()
 
     act(() => { boxes[0]!.click() })
     expect(board.updateTask).toHaveBeenCalledWith('card-1', { reuseSession: true })

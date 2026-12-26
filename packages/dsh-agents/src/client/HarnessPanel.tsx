@@ -4,6 +4,7 @@ import { failureOf } from './host-api.ts'
 import type { AgentsTransport } from './host-api.ts'
 import { t } from './locales.ts'
 import { HarnessForm } from './HarnessForm.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import { derivedHarnessToolName } from '../protocol.ts'
 import type { AgentsStateView, HarnessAdapterInfo, HarnessProfile } from '../protocol.ts'
 import css from './agents.module.css'
@@ -279,7 +280,10 @@ export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): 
       {discoveryError === '' ? null : <p className={css.noticeError} role="alert">{discoveryError}</p>}
       {discovery === undefined || discovery.length === 0 ? null : (
         <div className={css.discovery} data-dsh-part="harness-discovery" role="status">
-          <p className={css.discoveryTitle}>{t('harness.discover.title')}</p>
+          <div className={css.titleHelpRow}>
+            <p className={css.discoveryTitle}>{t('harness.discover.title')}</p>
+            <HelpHint content={t('harness.discover.note')} label={'? ' + t('harness.discover.title')} maxWidth={320} />
+          </div>
           <ul className={css.discoveryList}>
             {discovery.map(row => {
               const tone = row.status === 'added' || row.status === 'configured' ? css.statusOn : row.status === 'failed' ? css.statusError : css.statusOff
@@ -297,7 +301,6 @@ export function HarnessPanel({ state, transport, refresh }: HarnessPanelProps): 
               )
             })}
           </ul>
-          <p className={css.discoveryNote}>{t('harness.discover.note')}</p>
         </div>
       )}
       {harnesses.length === 0 ? (

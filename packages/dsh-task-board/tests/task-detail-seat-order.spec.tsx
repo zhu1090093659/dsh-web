@@ -120,7 +120,7 @@ describe('provider seat in the detail panel', () => {
     // When the panel renders
     const seat = container.querySelector('[data-seat="执行目标"]') as HTMLElement
     const settingsHeading = [...container.querySelectorAll('h4')].find(node => node.textContent === t('detail.executionSettings')) as HTMLElement
-    const settings = settingsHeading.parentElement as HTMLElement
+    const settings = settingsHeading.closest('section') as HTMLElement
     const schedule = [...container.querySelectorAll('button[aria-expanded]')].find(node => (node.textContent ?? '').startsWith(t('detail.schedule'))) as HTMLElement
     const history = [...container.querySelectorAll('button[aria-expanded]')].find(node => (node.textContent ?? '').startsWith(t('detail.execution'))) as HTMLElement
 

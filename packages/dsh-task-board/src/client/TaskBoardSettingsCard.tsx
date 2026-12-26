@@ -10,6 +10,7 @@ import { TASK_PERMISSIONS } from '../core/tasks.ts'
 import { parseModelRoute, type ModelCatalogView } from '../core/model-catalog.ts'
 import { CardDefaultPresetField } from './CardDefaultPresetField.tsx'
 import { PluginSettingsCard, BooleanField, ChoiceField, ValueField } from './PluginSettingsCard.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import {
   modelChoiceRows,
   modelOptionsFromCatalog,
@@ -525,20 +526,24 @@ export function TaskBoardSettingsCard(props: TaskBoardSettingsCardProps) {
             seat draws nothing. */}
         {renderSlot('task-board.settings.section', { dispatch })}
       </ul>
-      {/* Live power facts as label/value rows, then the battery caveat: quiet
-          small print that closes the card instead of a run-on sentence. */}
+      {/* Live power facts as label/value rows; the battery caveat rides on the
+          block label's help bubble and never crowds the facts or error line. */}
       <div className={settingsCss.power}>
         <dl className={settingsCss.powerFacts}>
           <dt className={settingsCss.powerTerm}>{t('settings.powerPlatform')}</dt>
           <dd className={settingsCss.powerValue}>{power?.platform ?? t('settings.powerUnknown')}</dd>
-          <dt className={settingsCss.powerTerm}>{t('settings.powerPhase')}</dt>
+          <dt className={settingsCss.powerTerm}>
+            <span className={settingsCss.powerTermLabel}>
+              {t('settings.powerPhase')}
+              <HelpHint content={t('settings.powerBoundary')} label={`? ${t('settings.powerPhase')}`} maxWidth={320} />
+            </span>
+          </dt>
           <dd className={settingsCss.powerValue}>{power?.phase ?? t('settings.powerUnknown')}</dd>
           <dt className={settingsCss.powerTerm}>{t('settings.powerRunning')}</dt>
           <dd className={settingsCss.powerValue}>{String(power?.runningSessions ?? 0)}</dd>
           <dt className={settingsCss.powerTerm}>{t('settings.powerSchedules')}</dt>
           <dd className={settingsCss.powerValue}>{String(power?.armedSchedules ?? 0)}</dd>
         </dl>
-        <p className={settingsCss.powerLine}>{t('settings.powerBoundary')}</p>
         {power?.lastError !== undefined && (
           <p className={settingsCss.powerError}>{t('settings.powerError', { error: power.lastError })}</p>
         )}

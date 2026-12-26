@@ -7,6 +7,7 @@ import { parseFreezeRequest } from '../../core/freeze-snapshot.ts'
 import { effectiveTaskPermission } from '../../core/subtask.ts'
 import { collectKnownTags, TASK_PERMISSIONS, type ScheduleMode, type TaskPermission, type TaskRecord, type TaskTag } from '../../core/tasks.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { SCHEDULE_PRESETS } from '../schedule-presets.ts'
 import { defaultZonedInputValue, nextRunLabel, parseZonedInput, runCapOption, zonedInputValue, zoneChoices } from '../schedule-zone.ts'
 import { CollapsibleSection, ModalShell, TaskContentFields, TaskTagFields, cleanTags } from './TaskForm.tsx'
@@ -602,15 +603,17 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
         forceOpen={composeError !== undefined}
         keepMounted={composeSeat !== null && composeSeat !== undefined}
       >
-        <label className={css.scheduleToggle}>
-          <input
-            type="checkbox"
-            checked={reuseSession}
-            onChange={event => { setReuseSession(event.target.checked) }}
-          />
-          <span>{t('exec.reuseSession')}</span>
-        </label>
-        <p className={css.detailText}>{t('exec.reuseSessionHint')}</p>
+        <div className={css.titleWithHelp}>
+          <label className={css.scheduleToggle}>
+            <input
+              type="checkbox"
+              checked={reuseSession}
+              onChange={event => { setReuseSession(event.target.checked) }}
+            />
+            <span>{t('exec.reuseSession')}</span>
+          </label>
+          <HelpHint content={t('exec.reuseSessionHint')} label={`? ${t('exec.reuseSession')}`} maxWidth={320} />
+        </div>
         {/* A provider's own create-time configuration belongs in the region
             that decides how this card runs, so its rows read after the run
             switches instead of opening a region of the board's own. A page

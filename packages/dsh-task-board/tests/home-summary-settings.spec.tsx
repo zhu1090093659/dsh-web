@@ -9,6 +9,7 @@ import {
   type TaskBoardSettingsCardState,
 } from '../src/client/TaskBoardSettingsCard.tsx'
 import { t } from '../src/client/locales.ts'
+import { openHelpHint } from './help-hint.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -132,9 +133,10 @@ describe('task-board settings: home summary card switch', () => {
     // Then the switch renders off (not inherit) with its brief and full hints and does not throw
     expect(control.getAttribute('aria-label')).toBe(t('settings.homeSummaryEnabled'))
     expect(activeLabel(control)).toBe(t('settings.off'))
-    expect(container.textContent).toContain(t('settings.homeSummaryEnabledHintBrief'))
-    expect([...container.querySelectorAll('p[title]')].map(node => node.getAttribute('title')))
-      .toContain(t('settings.homeSummaryEnabledHint'))
+    expect(container.textContent).not.toContain(t('settings.homeSummaryEnabledHintBrief'))
+    expect(container.textContent).not.toContain(t('settings.homeSummaryEnabledHint'))
+    expect(openHelpHint(container, `? ${t('settings.homeSummaryEnabled')}`).textContent)
+      .toBe(t('settings.homeSummaryEnabledHint'))
     expect(store.getSnapshot().homeSummaryEnabled).toEqual({ text: '', overridden: false, invalid: false })
     controller.dispose()
   })

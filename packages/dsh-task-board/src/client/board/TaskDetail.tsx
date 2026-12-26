@@ -8,6 +8,7 @@ import { canEditTaskContent } from '../../core/use-cases/task-update.ts'
 import { requiresPermissionConfirmation } from '../../core/handover.ts'
 import { DEFAULT_SUBTASK_DEPTH, descendantTasks, directSubtasks, joinsCascadeRun, taskDepth } from '../../core/subtask.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { attachmentImageUrl } from '../host-api.ts'
 import { formatAttachmentBytes } from './AttachmentField.tsx'
 import { SCHEDULE_PRESETS } from '../schedule-presets.ts'
@@ -260,8 +261,10 @@ function ExecutionSettingsSection({ controller, task, pending, executionOptions 
   const advancedSummary = advancedOn.length === 0 ? t('detail.settings.summary.none') : advancedOn.join(' · ')
   return (
     <section className={`${css.detailSection} ${css.settingsGrid}`}>
-      <h4>{t('detail.executionSettings')}</h4>
-      <p className={css.detailText} title={t('exec.hint')}>{t('exec.hint.short')}</p>
+      <div className={css.titleWithHelp}>
+        <h4>{t('detail.executionSettings')}</h4>
+        <HelpHint content={t('exec.hint')} label={`? ${t('detail.executionSettings')}`} maxWidth={320} />
+      </div>
       <label className={css.field}>
         <span className={css.fieldLabel}>{t('new.workspace')}</span>
         <select
@@ -338,18 +341,21 @@ function ExecutionSettingsSection({ controller, task, pending, executionOptions 
         value={reasoningEffort}
         pending={pending}
         onChange={effort => { controller.updateTask(task.id, { reasoningEffort: effort }) }}
+        helpLabel={`? ${t('detail.executionSettings')}: ${t('exec.reasoning')}`}
       />
       <FoldSection title={t('detail.settings.run')} summary={advancedSummary}>
-        <label className={css.scheduleToggle} title={t('exec.reuseSessionHint')}>
-          <input
-            type="checkbox"
-            checked={task.reuseSession === true}
-            disabled={pending}
-            onChange={event => { controller.updateTask(task.id, { reuseSession: event.target.checked }) }}
-          />
-          <span>{t('exec.reuseSession')}</span>
-        </label>
-        <p className={css.detailMeta}>{t('exec.reuseSessionHint.short')}</p>
+        <div className={css.titleWithHelp}>
+          <label className={css.scheduleToggle} title={t('exec.reuseSessionHint')}>
+            <input
+              type="checkbox"
+              checked={task.reuseSession === true}
+              disabled={pending}
+              onChange={event => { controller.updateTask(task.id, { reuseSession: event.target.checked }) }}
+            />
+            <span>{t('exec.reuseSession')}</span>
+          </label>
+          <HelpHint content={t('exec.reuseSessionHint')} label={`? ${t('detail.settings.run')}: ${t('exec.reuseSession')}`} maxWidth={320} />
+        </div>
       </FoldSection>
     </section>
   )
@@ -690,7 +696,12 @@ function SubtaskSection({ controller, task, pending, archived, snapshot }: {
   const editable = !archived && !pending
   return (
     <section className={css.detailSection} data-dsh-part="subtasks">
-      <h4>{t('detail.subtasks')}</h4>
+      <div className={css.titleWithHelp}>
+        <h4>{t('detail.subtasks')}</h4>
+        {children.length > 0 && (
+          <HelpHint content={subtaskDispatchNote(task, tasks, limit)} label={`? ${t('detail.subtasks')}`} maxWidth={320} />
+        )}
+      </div>
       {parent !== undefined && (
         <p className={css.detailText}>
           {t('detail.parent')}:{' '}
@@ -733,9 +744,6 @@ function SubtaskSection({ controller, task, pending, archived, snapshot }: {
             ))}
           </ul>
         )}
-      {children.length > 0 && (
-        <p className={css.detailText}>{subtaskDispatchNote(task, tasks, limit)}</p>
-      )}
       {!archived && (canAddChild
         ? (controller.isHostBacked()
           ? (
@@ -932,7 +940,10 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
 
               {current.attachments !== undefined && current.attachments.length > 0 && (
                 <section className={css.detailSection}>
-                  <h4>{t('detail.attachments')}</h4>
+                  <div className={css.titleWithHelp}>
+                    <h4>{t('detail.attachments')}</h4>
+                    <HelpHint content={t('detail.attachments.removeHint')} label={`? ${t('detail.attachments')}`} maxWidth={320} />
+                  </div>
                   <ul className={css.attachmentList}>
                     {current.attachments.map(attachment => (
                       <li className={css.attachmentRow} key={attachment.attachmentId}>
@@ -952,7 +963,6 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
                       </li>
                     ))}
                   </ul>
-                  <p className={css.detailMeta}>{t('detail.attachments.removeHint')}</p>
                 </section>
               )}
 

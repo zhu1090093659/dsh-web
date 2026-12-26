@@ -18,6 +18,7 @@ import type { HarnessOptionSet, HarnessPermissionMode, HarnessProfile, HarnessPr
 import { isAgyMagpieWrapperCommand } from '../protocol.ts'
 import { buildMagpieClaudeSettings, defaultMagpieModel, wrapperCommand } from '../core/harness-presets.ts'
 import { HarnessModelPickers, OptionSelect } from './HarnessOptionControls.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import css from './agents.module.css'
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -66,6 +67,15 @@ function parseSettingsObject(text: string): { value?: Record<string, unknown>; i
   } catch {
     return { invalid: true }
   }
+}
+
+function FieldLabel(props: { htmlFor: string; label: string; hint?: string }): ReactNode {
+  return (
+    <span className={css.labelWithHelp}>
+      <label className={css.fieldLabel} htmlFor={props.htmlFor}>{props.label}</label>
+      {props.hint === undefined || props.hint === '' ? null : <HelpHint content={props.hint} label={'? ' + props.label} maxWidth={320} />}
+    </span>
+  )
 }
 
 export function HarnessForm({ harness, template, adapters, existingIds, sshHosts, transport, onSaved, onCancel }: HarnessFormProps): ReactNode {
@@ -343,9 +353,10 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
             </span>
             <input className={css.input} name="name" value={name} maxLength={HARNESS_NAME_MAX_LENGTH} placeholder={t('harness.form.namePlaceholder')} onChange={(event) => { setName(event.target.value) }} />
           </label>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('harness.form.id')}</span>
+          <div className={css.field}>
+            <FieldLabel htmlFor="harness-form-id" label={t('harness.form.id')} hint={t('harness.form.idHint')} />
             <input
+              id="harness-form-id"
               className={css.input}
               name="id"
               value={idValue}
@@ -360,12 +371,10 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
               <span className={css.fieldHint + ' ' + css.fieldHintError} role="alert">{t('harness.form.idTaken')}</span>
             ) : idReserved ? (
               <span className={css.fieldHint + ' ' + css.fieldHintError} role="alert">{t('harness.form.idReserved')}</span>
-            ) : trimmedId === '' ? (
-              <span className={css.fieldHint}>{t('harness.form.idHint')}</span>
-            ) : (
+            ) : trimmedId === '' ? null : (
               <span className={css.fieldHint}>{t('harness.form.idHintTool', { tool: derivedHarnessToolName(trimmedId) })}</span>
             )}
-          </label>
+          </div>
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('form.description')}</span>
             <textarea className={css.textarea} name="description" rows={2} maxLength={DESCRIPTION_MAX_LENGTH} value={description} placeholder={t('harness.form.descriptionPlaceholder')} onChange={(event) => { setDescription(event.target.value) }} />
@@ -374,9 +383,9 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
 
         <fieldset className={css.formGroup} data-dsh-part="harness-profile-model-group">
           <legend className={css.formGroupTitle}>{t('harness.form.profileSection')}</legend>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('harness.form.profileTemplate')}</span>
-            <select className={css.input} name="profilePreset" value="" onChange={(event) => applyPreset(event.target.value)}>
+          <div className={css.field}>
+            <FieldLabel htmlFor="harness-form-profile-preset" label={t('harness.form.profileTemplate')} hint={t('harness.form.profileTemplateHint')} />
+            <select id="harness-form-profile-preset" className={css.input} name="profilePreset" value="" onChange={(event) => applyPreset(event.target.value)}>
               <option value="">{t('harness.form.profileTemplate')}</option>
               <option value="native">{t('harness.form.presetNative')}</option>
               {adapter === 'claude-code' ? <option value="magpie-claude">{t('harness.form.presetMagpieClaude')}</option> : null}
@@ -384,8 +393,7 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                 <option value="magpie-wrapper">{t('harness.form.presetMagpieWrapper', { command: magpieWrapper.split('/').pop() ?? magpieWrapper })}</option>
               ) : null}
             </select>
-            <span className={css.fieldHint}>{t('harness.form.profileTemplateHint')}</span>
-          </label>
+          </div>
           {presetNote === '' ? null : <p className={css.feedback + ' ' + css.feedbackOk} role="status">{presetNote}</p>}
 
           <HarnessModelPickers
@@ -413,10 +421,10 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
           ) : null}
 
           {supportsCliProfile ? (
-            <label className={css.field}>
-              <span className={css.fieldLabel}>{t('harness.form.cliProfile')}</span>
+            <div className={css.field}>
               <OptionSelect
                 name="cliProfile"
+                label={t('harness.form.cliProfile')}
                 value={cliProfile}
                 items={options?.cliProfiles ?? []}
                 emptyLabel={t('harness.form.cliProfileEmpty')}
@@ -424,14 +432,14 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                 hint={t('harness.form.cliProfileHint')}
                 onChange={setCliProfile}
               />
-            </label>
+            </div>
           ) : null}
 
           {supportsAppDataDir ? (
-            <label className={css.field}>
-              <span className={css.fieldLabel}>{t('harness.form.appDataDir')}</span>
+            <div className={css.field}>
               <OptionSelect
                 name="appDataDir"
+                label={t('harness.form.appDataDir')}
                 value={appDataDir}
                 items={options?.appDataDirs ?? []}
                 emptyLabel={t('harness.form.appDataDirEmpty')}
@@ -439,7 +447,7 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                 hint={t('harness.form.appDataDirHint')}
                 onChange={setAppDataDir}
               />
-            </label>
+            </div>
           ) : null}
 
           {supportsSettings ? (
@@ -456,19 +464,19 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                   onChange={setSettingsPath}
                 />
               </label>
-              <label className={css.field}>
-                <span className={css.fieldLabel}>{t('harness.form.settingsJson')}</span>
-                <textarea className={css.textarea} name="settings" rows={4} value={settingsText} disabled={agyWrapperSettingsBlocked} onChange={(event) => { setSettingsText(event.target.value) }} />
-                <span className={css.fieldHint}>{agyWrapperSettingsBlocked ? t('harness.form.wrapperSettingsHint') : t('harness.form.settingsJsonHint')}</span>
-              </label>
+              <div className={css.field}>
+                <FieldLabel htmlFor="harness-form-settings" label={t('harness.form.settingsJson')} hint={agyWrapperSettingsBlocked ? undefined : t('harness.form.settingsJsonHint')} />
+                <textarea id="harness-form-settings" className={css.textarea} name="settings" rows={4} value={settingsText} disabled={agyWrapperSettingsBlocked} onChange={(event) => { setSettingsText(event.target.value) }} />
+                {agyWrapperSettingsBlocked ? <span className={css.fieldHint}>{t('harness.form.wrapperSettingsHint')}</span> : null}
+              </div>
             </>
           ) : null}
 
           {supportsAgent ? (
-            <label className={css.field}>
-              <span className={css.fieldLabel}>{t('harness.form.agent')}</span>
+            <div className={css.field}>
               <OptionSelect
                 name="agent"
+                label={t('harness.form.agent')}
                 value={agent}
                 items={options?.agents ?? []}
                 emptyLabel={t('harness.form.agentEmpty')}
@@ -476,7 +484,7 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                 hint={t('harness.form.agentHint')}
                 onChange={setAgent}
               />
-            </label>
+            </div>
           ) : null}
 
           {isAcp ? (
@@ -492,10 +500,10 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                   onChange={setSessionMode}
                 />
               </label>
-              <label className={css.field}>
-                <span className={css.fieldLabel}>{t('harness.form.authMethod')}</span>
+              <div className={css.field}>
                 <OptionSelect
                   name="authMethod"
+                  label={t('harness.form.authMethod')}
                   value={authMethod}
                   items={[
                     { value: 'gemini-api-key', label: 'gemini-api-key' },
@@ -507,18 +515,17 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
                   hint={t('harness.form.authMethodHint')}
                   onChange={setAuthMethod}
                 />
-              </label>
+              </div>
             </>
           ) : null}
         </fieldset>
 
         <fieldset className={css.formGroup}>
           <legend className={css.formGroupTitle}>{t('form.runtime')}</legend>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('harness.form.command')}</span>
-            <input className={css.input} name="command" value={command} maxLength={HARNESS_COMMAND_MAX_LENGTH} placeholder={selectedAdapter === undefined ? '' : selectedAdapter.defaultCommand} onChange={(event) => { setCommand(event.target.value) }} />
-            <span className={css.fieldHint}>{t('harness.form.commandHint')}</span>
-          </label>
+          <div className={css.field}>
+            <FieldLabel htmlFor="harness-form-command" label={t('harness.form.command')} hint={t('harness.form.commandHint')} />
+            <input id="harness-form-command" className={css.input} name="command" value={command} maxLength={HARNESS_COMMAND_MAX_LENGTH} placeholder={selectedAdapter === undefined ? '' : selectedAdapter.defaultCommand} onChange={(event) => { setCommand(event.target.value) }} />
+          </div>
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('harness.form.args')}</span>
             <textarea className={css.textarea} name="args" rows={3} value={argsText} placeholder={t('harness.form.argsPlaceholder')} onChange={(event) => { setArgsText(event.target.value) }} />
@@ -539,33 +546,30 @@ export function HarnessForm({ harness, template, adapters, existingIds, sshHosts
             </select>
           </label>
           {mode === 'ssh' ? (
-            <label className={css.field}>
-              <span className={css.fieldLabel}>{t('harness.form.sshHost')}</span>
+            <div className={css.field}>
+              <FieldLabel htmlFor="harness-form-ssh-host" label={t('harness.form.sshHost')} hint={t('harness.form.sshHint')} />
               {sshHosts === undefined ? (
-                <input className={css.input} name="sshHost" value={sshHost} placeholder={t('harness.form.sshHostPlaceholder')} onChange={(event) => { setSshHost(event.target.value) }} />
+                <input id="harness-form-ssh-host" className={css.input} name="sshHost" value={sshHost} placeholder={t('harness.form.sshHostPlaceholder')} onChange={(event) => { setSshHost(event.target.value) }} />
               ) : (
-                <select className={css.input} name="sshHost" value={sshHost} aria-label={t('harness.form.sshHost')} onChange={(event) => { setSshHost(event.target.value) }}>
+                <select id="harness-form-ssh-host" className={css.input} name="sshHost" value={sshHost} aria-label={t('harness.form.sshHost')} onChange={(event) => { setSshHost(event.target.value) }}>
                   <option value="">{t('harness.form.sshHostPlaceholder')}</option>
                   {sshHosts.map(host => <option key={host} value={host}>{host}</option>)}
                   {sshListed ? null : <option value={sshHost}>{sshHost + t('harness.form.sshHostUnlisted')}</option>}
                 </select>
               )}
-              <span className={css.fieldHint}>{t('harness.form.sshHint')}</span>
-            </label>
+            </div>
           ) : null}
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('harness.form.timeout')}</span>
-            <input className={css.input} name="timeoutMs" inputMode="numeric" value={timeoutMs} placeholder={t('harness.form.timeoutPlaceholder')} onChange={(event) => { setTimeoutMs(event.target.value) }} />
-            <span className={css.fieldHint}>{t('harness.form.timeoutHint')}</span>
-          </label>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{t('harness.form.permissions')}</span>
-            <select className={css.input} name="permissions" value={permissions} onChange={(event) => { setPermissions(event.target.value === 'manual' ? 'manual' : 'auto') }}>
+          <div className={css.field}>
+            <FieldLabel htmlFor="harness-form-timeout" label={t('harness.form.timeout')} hint={t('harness.form.timeoutHint')} />
+            <input id="harness-form-timeout" className={css.input} name="timeoutMs" inputMode="numeric" value={timeoutMs} placeholder={t('harness.form.timeoutPlaceholder')} onChange={(event) => { setTimeoutMs(event.target.value) }} />
+          </div>
+          <div className={css.field}>
+            <FieldLabel htmlFor="harness-form-permissions" label={t('harness.form.permissions')} hint={t('harness.form.permissionsHint')} />
+            <select id="harness-form-permissions" className={css.input} name="permissions" value={permissions} onChange={(event) => { setPermissions(event.target.value === 'manual' ? 'manual' : 'auto') }}>
               <option value="auto">{t('harness.form.permissionsAuto')}</option>
               <option value="manual">{t('harness.form.permissionsManual')}</option>
             </select>
-            <span className={css.fieldHint}>{t('harness.form.permissionsHint')}</span>
-          </label>
+          </div>
           <label className={css.checkField}>
             <input type="checkbox" name="enabled" checked={enabled} onChange={(event) => { setEnabled(event.target.checked) }} />
             <span>{t('harness.form.enabled')}</span>

@@ -2,12 +2,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentsPage } from '../src/client/AgentsPage.tsx'
 import { MemberCard } from '../src/client/MemberCard.tsx'
+import { HarnessForm } from '../src/client/HarnessForm.tsx'
 import { RunHistory } from '../src/client/RunHistory.tsx'
 import { AgentsApiError, createAgentsTransport } from '../src/client/host-api.ts'
 import { t } from '../src/client/locales.ts'
 import { derivedHarnessToolName } from '../src/protocol.ts'
 import type { MemberDraft, RunRecord } from '../src/protocol.ts'
-import { buttonByText, click, flush, mount, selectOption, typeInto, unmountAll } from './render.tsx'
+import { activeTooltip, buttonByText, click, flush, helpButtonFor, mount, selectOption, typeInto, unmountAll } from './render.tsx'
 import { fakeTransport, harnessAdapterOf, harnessOf, memberOf, runOf, stateOf, teamOf } from './agents-fixtures.ts'
 
 afterEach(() => { unmountAll() })
@@ -340,6 +341,13 @@ describe('the harness management view', () => {
     expect(report.textContent).toContain('2.1.0')
     expect(report.textContent).toContain(t('harness.discover.missingHint', { command: 'kimi' }))
     expect(report.textContent).not.toContain('ENOENT')
+    // And the standing discovery rule note moves behind the card title help while missing-command status stays inline
+    expect(report.textContent).not.toContain(t('harness.discover.note'))
+    const discoverHelp = helpButtonFor(report, '? ' + t('harness.discover.title'))
+    click(discoverHelp)
+    expect(activeTooltip().textContent).toBe(t('harness.discover.note'))
+    expect(report.textContent).not.toContain(t('harness.discover.note'))
+    click(discoverHelp)
   })
 })
 
@@ -405,6 +413,97 @@ describe('squad member harness binding', () => {
     expect(saved).toEqual([{ id: 'member-1', name: 'Harness Reviewer', harness: 'codex-cli', model: 'gpt-5-codex', reasoningEffort: 'high', brief: memberOf().brief }])
   })
 
+  it('operator reads harness field format hints from label help triggers while derived and error hints stay inline', async () => {
+    // Given a new Codex harness form with SSH hosts and no typed id yet
+    const transport = fakeTransport({
+      harnessOptions: async () => ({ models: [], efforts: [], modes: [], agents: [], authMethods: [], cliProfiles: [] }),
+    })
+    const view = mount(
+      <HarnessForm
+        adapters={[harnessAdapterOf({ id: 'codex', label: 'Codex adapter', defaultCommand: 'codex' })]}
+        sshHosts={['local1']}
+        transport={transport}
+        onSaved={() => undefined}
+        onCancel={() => undefined}
+      />,
+    )
+    await flush()
+    const form = must(view.container, '[data-dsh-part="harness-form"]')
+    // When the form first renders, Then static format hints are absent from standing copy
+    expect(form.textContent).not.toContain(t('harness.form.idHint'))
+    expect(form.textContent).not.toContain(t('harness.form.profileTemplateHint'))
+    expect(form.textContent).not.toContain(t('harness.form.cliProfileHint'))
+    expect(form.textContent).not.toContain(t('harness.form.commandHint'))
+    expect(form.textContent).not.toContain(t('harness.form.timeoutHint'))
+    expect(form.textContent).not.toContain(t('harness.form.sshHint'))
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    // And each moved hint trigger sits beside its field label outside label and button elements
+    const commandInput = must(form, 'input[name="command"]') as HTMLInputElement
+    const commandLabel = Array.from(form.querySelectorAll('label')).find(label => label.htmlFor === commandInput.id)
+    expect(commandLabel?.parentElement?.querySelector('[data-help-hint]')?.getAttribute('aria-label')).toBe('? ' + t('harness.form.command'))
+    // When the operator opens command, template, cli profile and timeout triggers one at a time
+    const hints: Array<[string, string]> = [
+      ['? ' + t('harness.form.command'), t('harness.form.commandHint')],
+      ['? ' + t('harness.form.profileTemplate'), t('harness.form.profileTemplateHint')],
+      ['? ' + t('harness.form.cliProfile'), t('harness.form.cliProfileHint')],
+      ['? ' + t('harness.form.timeout'), t('harness.form.timeoutHint')],
+    ]
+    for (const [ariaLabel, expected] of hints) {
+      const button = helpButtonFor(form, ariaLabel)
+      click(button)
+      // Then exactly one tooltip shows that hint and standing copy still omits it
+      expect(activeTooltip().textContent).toBe(expected)
+      expect(form.textContent).not.toContain(expected)
+      click(button)
+      expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    }
+    // When the operator switches to SSH transport, Then the ssh hint also lives only behind its help trigger
+    selectOption(must(form, 'select[name="transport"]') as HTMLSelectElement, 'ssh')
+    expect(form.textContent).not.toContain(t('harness.form.sshHint'))
+    click(helpButtonFor(form, '? ' + t('harness.form.sshHost')))
+    expect(activeTooltip().textContent).toBe(t('harness.form.sshHint'))
+    click(helpButtonFor(form, '? ' + t('harness.form.sshHost')))
+    // When the operator types a valid id, Then the derived tool name preview stays inline
+    typeInto(must(form, 'input[name="id"]') as HTMLInputElement, 'codex-cli')
+    expect(form.textContent).toContain(t('harness.form.idHintTool', { tool: derivedHarnessToolName('codex-cli') }))
+    // When the operator types an invalid id, Then the validation error stays inline as an alert
+    typeInto(must(form, 'input[name="id"]') as HTMLInputElement, 'Bad Id')
+    expect(must(form, '[role="alert"]').textContent).toBe(t('harness.form.idInvalid'))
+    expect(transport.harnessSaves).toEqual([])
+  })
+
+  it('operator sees settings JSON help in its label bubble unless wrapper command lock keeps the reason inline', async () => {
+    // Given an antigravity form starting with its native command so JSON settings are editable
+    const transport = fakeTransport({
+      harnessOptions: async () => ({ models: [], efforts: [], modes: [], agents: [], authMethods: [], cliProfiles: [] }),
+    })
+    const view = mount(
+      <HarnessForm
+        harness={harnessOf({ id: 'agy', name: 'AGY', adapter: 'antigravity', command: 'agy' })}
+        adapters={[harnessAdapterOf({ id: 'antigravity', label: 'Antigravity', defaultCommand: 'agy' })]}
+        transport={transport}
+        onSaved={() => undefined}
+        onCancel={() => undefined}
+      />,
+    )
+    await flush()
+    const form = must(view.container, '[data-dsh-part="harness-form"]')
+    // When settings are editable, Then settingsJsonHint is absent inline and appears in the label tooltip
+    expect((must(form, 'textarea[name="settings"]') as HTMLTextAreaElement).disabled).toBe(false)
+    expect(form.textContent).not.toContain(t('harness.form.settingsJsonHint'))
+    const settingsHelp = helpButtonFor(form, '? ' + t('harness.form.settingsJson'))
+    click(settingsHelp)
+    expect(activeTooltip().textContent).toBe(t('harness.form.settingsJsonHint'))
+    click(settingsHelp)
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    // When the operator switches command to an agy-magpie wrapper, Then the lock reason stays inline and settings help hides
+    typeInto(must(form, 'input[name="command"]') as HTMLInputElement, '/home/zcl/.local/bin/agy-magpie')
+    expect((must(form, 'textarea[name="settings"]') as HTMLTextAreaElement).disabled).toBe(true)
+    expect(form.textContent).toContain(t('harness.form.wrapperSettingsHint'))
+    expect(form.textContent).not.toContain(t('harness.form.settingsJsonHint'))
+    expect(Array.from(form.querySelectorAll('button[data-help-hint]')).some(button => button.getAttribute('aria-label') === '? ' + t('harness.form.settingsJson'))).toBe(false)
+  })
+
   it('operator sees a harness member edit form load its harness and model override while hiding DSH preset fields', async () => {
     // Given a squad member already bound to a harness with a model override
     const member = memberOf({ harness: 'codex-cli', preset: undefined, permission: undefined, model: 'custom-codex-model' })
@@ -423,7 +522,10 @@ describe('squad member harness binding', () => {
     expect((must(form, 'select[name="model"]') as HTMLSelectElement).value).toBe('custom-codex-model')
     expect((must(form, 'select[name="reasoningEffort"]') as HTMLSelectElement).name).toBe('reasoningEffort')
     expect(form.querySelector('[placeholder="' + t('form.presetPlaceholder') + '"]')).toBeNull()
-    expect(form.textContent).toContain(t('form.harnessHint'))
+    expect(form.textContent).not.toContain(t('form.harnessHint'))
+    click(helpButtonFor(form, '? ' + t('form.harness')))
+    expect(activeTooltip().textContent).toBe(t('form.harnessHint'))
+    click(helpButtonFor(form, '? ' + t('form.harness')))
   })
 
   it('operator sees a member card name its harness and offer no opener when the run has no session', () => {

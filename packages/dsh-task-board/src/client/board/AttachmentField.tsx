@@ -9,6 +9,7 @@ import {
 } from '../../core/attachment.ts'
 import { attachmentImageUrl } from '../host-api.ts'
 import { t } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import css from '../board.module.css'
 import { IconClose } from './icons.tsx'
 
@@ -205,10 +206,15 @@ export function AttachmentField({
 
   return (
     <div className={css.field} data-dsh-part="form-section">
-      <span className={css.fieldLabel}>{t('new.attachments')}</span>
+      <span className={css.labelWithHelp}>
+        <span className={css.fieldLabel}>{t('new.attachments')}</span>
+        {lockedHint === undefined && (
+          <HelpHint content={t('new.attachmentsHint')} label={`? ${t('new.attachments')}: ${t('new.attachments.pick')}`} maxWidth={320} />
+        )}
+      </span>
       {/* When the caller locks the field (an executed card), the inviting
           upload hint is replaced by why the field refuses input. */}
-      <span className={css.fieldHint}>{lockedHint ?? t('new.attachmentsHint')}</span>
+      {lockedHint !== undefined && <span className={css.fieldHint}>{lockedHint}</span>}
       <div
         className={css.attachmentDrop}
         data-state={dragging && !disabled ? 'active' : undefined}

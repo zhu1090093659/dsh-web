@@ -412,6 +412,57 @@ describe.skipIf(process.platform === 'win32')('host turn socket server', () => {
     expect(host.subagentInterrupts).toEqual(['child-1'])
   })
 
+  it('operator creating or resetting a session on an environment-backed registry resolves workspaceId from environments', async () => {
+    // Given a host whose workspaceRegistry resolves directories through defaultEnvironmentId
+    const socketPath = join(makeTempDir('dsh-host-turn-env-'), 'dsh-ssh-host-turn.sock')
+    const base = createFakeHost({ running: true })
+    const envRegistry = {
+      list: () => [{ id: 'ws-env-1', defaultEnvironmentId: 'env-1' }],
+      environments: {
+        mainDirectory: (id: string): string => (id === 'env-1' ? '/srv/env-app' : ''),
+      },
+    }
+    const envCtx = {
+      ...base.ctx,
+      get(name: string) {
+        if (name === 'workspaceRegistry') return envRegistry
+        return base.ctx.get(name)
+      },
+    }
+    const server = startHostTurnServer(envCtx, { socketPath })
+    if (server === undefined) throw new Error('host turn server did not start')
+    closers.push(() => { server.close() })
+    await server.ready
+
+    // When both a fresh session and a new draft session request that cwd
+    const fresh = await requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-env-fresh',
+      sessionId: 'session-env-fresh',
+      fresh: true,
+      cwd: '/srv/env-app',
+      prompt: 'hi fresh',
+      mode: 'queue',
+      stream: false,
+    })
+    const created = await requestLines(socketPath, {
+      op: 'prompt',
+      requestId: 'req-env-new',
+      cwd: '/srv/env-app',
+      prompt: 'hi new',
+      mode: 'queue',
+      stream: false,
+    })
+
+    // Then both controller.create calls carry the matched workspaceId
+    expect(fresh[0]).toMatchObject({ type: 'accepted', sessionId: 'session-env-fresh' })
+    expect(created[0]).toMatchObject({ type: 'accepted', sessionId: 'session-host-1' })
+    expect(base.created).toEqual([
+      { sessionId: 'session-env-fresh', workspaceId: 'ws-env-1' },
+      { workspaceId: 'ws-env-1' },
+    ])
+  })
+
 })
 
 describe('host turn socket server platform support', () => {

@@ -213,6 +213,30 @@ describe('the local workspace registry', () => {
     expect(unreadable).toBeUndefined()
   })
 
+  it('operator resolving a workspace on an environment-backed registry reads the default environment directory and handles failures', () => {
+    // Given a registry whose workspace rows omit path and resolve directories through environments
+    const registry: WorkspaceRegistrySeat = {
+      list: () => [
+        { id: WORKSPACE_ID, defaultEnvironmentId: 'env-1' },
+        { id: 'ws-broken', defaultEnvironmentId: 'env-bad' },
+      ],
+      environments: {
+        mainDirectory: (id: string): string => {
+          if (id === 'env-1') return '/repo/from-env'
+          throw new Error('environment unavailable')
+        },
+      },
+    }
+
+    // When both workspaces are resolved
+    const resolved = readWorkspaceDirectory(registry, WORKSPACE_ID)
+    const broken = readWorkspaceDirectory(registry, 'ws-broken')
+
+    // Then the resolvable environment returns its directory and the throwing one returns undefined
+    expect(resolved).toBe('/repo/from-env')
+    expect(broken).toBeUndefined()
+  })
+
   it('operator whose host serves no workspace registry keeps running, and only a local-source run is refused', () => {
     // Given the service name the board resolves its own registry under, a host
     const repository = localRepository()

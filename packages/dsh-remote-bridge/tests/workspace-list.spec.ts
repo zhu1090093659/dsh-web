@@ -118,6 +118,36 @@ describe('workspace.list', () => {
     expect(Object.keys((answerOf(harness, 2).r as { workspaces: Record<string, unknown>[] }).workspaces[0] ?? {})).toEqual(['id', 'path', 'title'])
   })
 
+  it('operator listing workspaces on an environment-backed registry receives each default environment main directory', async () => {
+    // Given a registry whose workspace rows omit path and name defaultEnvironmentId, plus one unreadable environment
+    const registry: WorkspacesFace = {
+      list: () => [
+        { id: 'ws-env', defaultEnvironmentId: 'env-1', title: 'env-repo' },
+        { id: 'ws-bad', defaultEnvironmentId: 'env-missing', title: 'bad-repo' },
+      ],
+      environments: {
+        mainDirectory: (id: string): string => {
+          if (id === 'env-1') return '/Users/zcl/code/env-repo'
+          throw new Error('environment missing')
+        },
+      },
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+    }
+    const harness = await listingConnection(registry)
+    // When the operator lists the host's workspaces
+    await harness.connection.handleText(requestFrame(2, 'workspace.list'))
+    // Then the resolvable directory fills path and the unreadable one falls back to an empty string
+    expect(answerOf(harness, 2).r).toEqual({
+      workspaces: [
+        { id: 'ws-env', path: '/Users/zcl/code/env-repo', title: 'env-repo' },
+        { id: 'ws-bad', path: '', title: 'bad-repo' },
+      ],
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+    })
+  })
+
   it('operator listing workspaces on a host that composes no registry is refused instead of told there are none', async () => {
     // Given a host whose profile mounts no workspace registry
     const harness = await listingConnection(undefined)

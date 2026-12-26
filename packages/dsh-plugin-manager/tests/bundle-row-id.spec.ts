@@ -1,6 +1,5 @@
 // Loader ids are global and later-wins: keep this row id unique and its name equal to the package name.
-// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.0-alpha.1 (c6539ebc894).
-// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.0-alpha.1 (c6539ebc894).
+// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.0-alpha.2 (22f5e5ba5fe).
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,14 +30,14 @@ const OFFICIAL_ROW_IDS: ReadonlySet<string> = new Set([
   'action-cards', 'agent', 'agent-default-model', 'agent-instructions', 'agent-loop',
   'agent-preset-registry', 'agent-team', 'api-remotes', 'approval', 'attachment-local',
   'authentication-token', 'authorization', 'auxiliary-model', 'auxiliary-model-auto-review', 'auxiliary-model-session-title',
-  'auxiliary-model-timeline-report', 'auxiliary-model-translation', 'bash-sandbox', 'cli-account', 'client-hmr',
+  'auxiliary-model-timeline-report', 'auxiliary-model-translation', 'bash-sandbox', 'cli-account', 'client-commands', 'client-hmr',
   'client-ui-action-cards', 'client-ui-creation-recommendations', 'client-ui-plugin-recommendations', 'command-compact', 'command-feedback',
   'command-goal', 'commands', 'compaction-basic', 'config-editor', 'connection',
   'cordis-client-runner', 'cordis-host-runner', 'creation-recommendations', 'credentials', 'deepseek-account',
   'deepseek-auth', 'deepseek-chat-import', 'deepseek-llm-api-extensions', 'deliverable-file-references', 'desktop-product-telemetry',
   'device-hub', 'directory-picker', 'entry-customization', 'file-reference-local', 'file-upload',
   'fs-observation-policy', 'fs-sandbox', 'goal', 'goal-round-driver', 'harness-dev-context',
-  'hmr', 'image-offload', 'job-controller', 'jobs', 'llm',
+  'hmr', 'image-offload', 'input-trigger', 'job-controller', 'jobs', 'llm',
   'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'llm-retry', 'locale',
   'mcp-account', 'mcp-manager', 'mcp-resources', 'message-feedback', 'message-quotes',
   'modules', 'office-kit', 'open-in-app', 'otel', 'permission',
@@ -46,8 +45,8 @@ const OFFICIAL_ROW_IDS: ReadonlySet<string> = new Set([
   'product-analytics', 'ptc-runtime', 'pwsh-sandbox', 'remote-access', 'remote-connection',
   'repeat-tool-reminder', 'resources', 'sandbox', 'sandbox-policy', 'schedule',
   'script-realm', 'script-realm-iframe', 'session', 'session-checkpoint-policy', 'session-controller',
-  'session-data-persisted', 'session-log-deepseek', 'session-log-download', 'session-persistence-jsonl', 'session-projection',
-  'session-projection-cache', 'session-query-sqlite', 'session-reference', 'session-stats', 'session-telemetry-otel',
+  'session-data-persisted', 'session-environment', 'session-log-deepseek', 'session-log-download', 'session-persistence-jsonl', 'session-projection',
+  'session-projection-cache', 'session-query-sqlite', 'session-reference', 'session-search-sqlite', 'session-stats', 'session-telemetry-otel',
   'session-title', 'session-title-llm', 'session-turn-outline', 'settings', 'settings-controller',
   'shared-texture', 'shell-env', 'shortcuts', 'skill', 'skill-filesystem',
   'skill-office', 'spill-local', 'spill-policy', 'storage', 'storage-domain',

@@ -110,7 +110,31 @@ interface SessionsFace {
 }
 
 interface WorkspaceRegistryFace {
-  list?(): ReadonlyArray<{ id?: string; path?: string }>
+  list?(): ReadonlyArray<{ id?: string; path?: string; defaultEnvironmentId?: string }>
+  environments?: { mainDirectory?(id: string): string }
+}
+
+function resolveWorkspaceIdByCwd(ctx: unknown, cwd: string): string | undefined {
+  try {
+    const registry = readService<WorkspaceRegistryFace>(ctx, 'workspaceRegistry')
+    const list = registry?.list?.()
+    if (!Array.isArray(list)) return undefined
+    const environments = registry?.environments
+    const mainDirectory = environments?.mainDirectory
+    const workspace = list.find(candidate => {
+      if (typeof candidate.path === 'string' && candidate.path !== '') return candidate.path === cwd
+      const envId = candidate.defaultEnvironmentId
+      if (typeof envId !== 'string' || envId === '' || typeof mainDirectory !== 'function') return false
+      try {
+        return mainDirectory.call(environments, envId) === cwd
+      } catch {
+        return false
+      }
+    })
+    return typeof workspace?.id === 'string' && workspace.id !== '' ? workspace.id : undefined
+  } catch {
+    return undefined
+  }
 }
 
 interface SubagentsFace {
@@ -441,14 +465,7 @@ async function handlePrompt(
         writeLine(socket, { type: 'error', error: 'remote host cannot create sessions' })
         return
       }
-      let workspaceId: string | undefined
-      try {
-        const registry = readService<WorkspaceRegistryFace>(ctx, 'workspaceRegistry')
-        const workspace = registry?.list?.().find(candidate => candidate.path === request.cwd)
-        if (typeof workspace?.id === 'string' && workspace.id !== '') workspaceId = workspace.id
-      } catch {
-        // Fall back to the cwd-only creation request.
-      }
+      const workspaceId = resolveWorkspaceIdByCwd(ctx, request.cwd)
       const agentPreset = typeof request.agentPreset === 'string' && request.agentPreset.trim() !== ''
         ? request.agentPreset.trim()
         : undefined
@@ -467,14 +484,7 @@ async function handlePrompt(
         writeLine(socket, { type: 'error', error: 'remote host cannot create sessions' })
         return
       }
-      let workspaceId: string | undefined
-      try {
-        const registry = readService<WorkspaceRegistryFace>(ctx, 'workspaceRegistry')
-        const workspace = registry?.list?.().find(candidate => candidate.path === request.cwd)
-        if (typeof workspace?.id === 'string' && workspace.id !== '') workspaceId = workspace.id
-      } catch {
-        // Fall back to the cwd-only creation request.
-      }
+      const workspaceId = resolveWorkspaceIdByCwd(ctx, request.cwd)
       const agentPreset = typeof request.agentPreset === 'string' && request.agentPreset.trim() !== ''
         ? request.agentPreset.trim()
         : undefined

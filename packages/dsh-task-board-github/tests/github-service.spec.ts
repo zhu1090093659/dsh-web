@@ -21,7 +21,14 @@ function faceOf(board: FakeBoard): TaskBoardExtensionHost {
 function makeService(
   board: FakeBoard,
   backend: FakeGitHubBackend,
-  options: { repositories?: GitHubRepoConfig[]; now?: () => number; timers?: HostTimerFace; token?: string; workspaces?: Array<{ id: string, path?: string, name?: string }> } = {},
+  options: {
+    repositories?: GitHubRepoConfig[]
+    now?: () => number
+    timers?: HostTimerFace
+    token?: string
+    workspaces?: Array<{ id: string, path?: string, name?: string, title?: string, defaultEnvironmentId?: string }>
+    environments?: { mainDirectory?(id: string): string }
+  } = {},
 ): GitHubSyncService {
   return new GitHubSyncService({
     host: faceOf(board),
@@ -31,7 +38,12 @@ function makeService(
     ...(options.timers === undefined ? {} : { timers: options.timers }),
     ...(options.workspaces === undefined
       ? {}
-      : { workspaceRegistry: () => ({ list: () => options.workspaces ?? [] }) }),
+      : {
+          workspaceRegistry: () => ({
+            list: () => options.workspaces ?? [],
+            ...(options.environments === undefined ? {} : { environments: options.environments }),
+          }),
+        }),
   })
 }
 
@@ -516,5 +528,49 @@ describe('GitHub sync service', () => {
     // Then the card was still materialized, and it simply carries no pin
     const card = cards(board).find(candidate => readTaskGitHubMetadata(candidate)?.issueNumber === 83)
     expect([card?.title, card?.workspaceId]).toEqual(['Issue 83', undefined])
+  })
+
+  it('operator on an environment-backed workspace registry sees a synchronized issue pinned via mainDirectory and title', async () => {
+    // Given a registry exposing defaultEnvironmentId and environments.mainDirectory without a legacy path field
+    const board = new FakeBoard()
+    const backend = new FakeGitHubBackend()
+    backend.issues = [issueFixture(84, ['dsh'])]
+    const service = makeService(board, backend, {
+      workspaces: [
+        { id: 'ws-dsh', title: 'DSH Main', defaultEnvironmentId: 'env-dsh' },
+        { id: 'ws-other', title: 'Other', defaultEnvironmentId: 'env-other' },
+      ],
+      environments: {
+        mainDirectory: id => id === 'env-dsh' ? '/home/dev/code/dsh' : '/home/dev/code/other',
+      },
+    })
+
+    // When the sync materializes the card
+    await service.syncAll()
+
+    // Then it pins to the matching environment directory rather than failing on the missing path property
+    const card = cards(board).find(candidate => readTaskGitHubMetadata(candidate)?.issueNumber === 84)
+    expect(card?.workspaceId).toBe('ws-dsh')
+  })
+
+  it('operator sees sync continue without a pin when environments.mainDirectory throws and no title matches', async () => {
+    // Given a registry whose environment lookup throws for an entry with an unrelated title
+    const board = new FakeBoard()
+    const backend = new FakeGitHubBackend()
+    backend.issues = [issueFixture(85, ['dsh'])]
+    const service = makeService(board, backend, {
+      workspaces: [{ id: 'ws-broken', title: 'Unrelated', defaultEnvironmentId: 'env-broken' }],
+      environments: {
+        mainDirectory: () => { throw new Error('environment offline') },
+      },
+    })
+
+    // When the sync materializes the card
+    const summary = await service.syncAll()
+
+    // Then sync succeeds without errors and leaves the card unpinned
+    expect(summary.errors).toEqual([])
+    const card = cards(board).find(candidate => readTaskGitHubMetadata(candidate)?.issueNumber === 85)
+    expect([card?.title, card?.workspaceId]).toEqual(['Issue 85', undefined])
   })
 })

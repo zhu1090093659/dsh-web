@@ -270,6 +270,30 @@ describe('jobs.changed publishing', () => {
     expect(jobEvents(harness.transport)).toEqual([{ sessionId: 'session-a', scope: 'session', jobs: [] }])
   })
 
+  it('user watching a session is refreshed when a background job emits a detached event', async () => {
+    // Given a listed scope holding one live job owned by session-a
+    const job = hostJob({ owner: 'session-a', status: 'running' })
+    const harness = await declaringConnection([job])
+    await harness.connection.handleText(requestFrame(2, 'jobs.list', { sessionId: 'session-a' }))
+    // When the registry emits a detached event and exposes the updated list
+    harness.registry.set([{ ...job, status: 'detached' }])
+    harness.registry.emit({ type: 'detached', job: { ...job, status: 'detached' } })
+    await settleJobs()
+    // Then the owning scope receives the refreshed job view
+    expect(jobEvents(harness.transport)).toEqual([{
+      sessionId: 'session-a',
+      scope: 'session',
+      jobs: [{
+        id: 'bash-1a2b3c',
+        kind: 'bash',
+        status: 'detached',
+        label: 'pnpm test',
+        ownerSessionId: 'session-a',
+        startedAt: 1_790_000_000_000,
+      }],
+    }])
+  })
+
   it('user watching the unowned scope is sent only unowned changes', async () => {
     // Given a connection that listed only the unowned scope
     const harness = await declaringConnection([hostJob({ owner: 'session-a' })])

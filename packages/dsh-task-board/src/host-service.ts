@@ -1095,9 +1095,9 @@ export class TaskBoardHostService {
       const blocked = flags.known ? flags.blocked === true : false
       if (working || blocked) {
         this.ledger.moveTrackedToDoing(task.id, blocked)
-      } else if (task.status === 'running' && task.tracked === true) {
-        this.armReviewHold(task.id, sessionId, undefined)
-      } else if (task.needsYou === true) {
+      } else if (task.status === 'running' && task.needsYou !== true) {
+        if (!this.reviewHolds.has(task.id)) this.armReviewHold(task.id, sessionId, undefined)
+      } else if (task.status === 'review' && task.needsYou === true) {
         this.ledger.setTaskNeedsYou(task.id, false)
       }
     }

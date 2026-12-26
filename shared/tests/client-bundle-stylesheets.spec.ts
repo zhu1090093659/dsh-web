@@ -74,6 +74,7 @@ describe('client bundle stylesheets meta contract', () => {
     expect(entry.id).toBe('@linxin666/dsh-client-ui-market')
     expect(typeof entry.meta).toBe('function')
     expect(keys).toEqual([
+      'packages/dsh-market/src/client/help-hint.module.css',
       'packages/dsh-market/src/client/market.module.css',
       'packages/dsh-market/src/client/settings-card.module.css',
     ])
